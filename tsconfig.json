@@ -12,5 +12,5 @@
     "noEmit": true,
     "types": ["node", "react", "react-dom"]
   },
-  "include": ["src", "tests"]
+  "include": ["src", "tests", "spike"]
 }
