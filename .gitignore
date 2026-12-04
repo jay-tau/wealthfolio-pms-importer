@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.cache/
+# Never commit Wealthfolio data or private proof runs.
+*.db
+*.sqlite*
+proof*/

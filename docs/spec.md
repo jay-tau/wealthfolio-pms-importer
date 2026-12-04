@@ -1,0 +1,509 @@
+# PMS Importer for Wealthfolio: spec
+
+Status: draft 5, after four review rounds. All numbers in this document are made up. Wealthfolio
+behaviour cited here was read in Wealthfolio v3.13.1's source; the step-1 spike (plan.md) confirms
+it on a real host before any other build step, and any surprise is fixed here first.
+
+## 1. Goal
+
+A Wealthfolio add-on that imports the reports a portfolio management service (PMS) gives its
+clients, so that Wealthfolio shows the same cash, share counts, lot costs and realised gains as the
+PMS's own statements.
+
+The user's words: "I drag and drop, and it gets fixed."
+
+- One page inside Wealthfolio. The user drops a period's report CSVs on it.
+- The add-on recognises each file, builds Wealthfolio activities, shows a check screen and imports.
+- Dropping the same period again, or an overlapping one, imports only what's new.
+- The first time only, it asks which Wealthfolio account to use and confirms each NSE listing. It
+  remembers both.
+- It refuses to import when cash, share counts or costs don't match the statements, and says why in
+  plain words.
+
+### Scope of v1
+
+- CSV exports from the WealthSpectrum client portal (Applied Software). README wording: "Reads
+  WealthSpectrum reports; tested with one PMS." Exact layouts: `docs/wealthspectrum-layouts.md`.
+- Indian listed shares and ETFs, INR, NSE listings.
+- An account imported from the PMS account's inception. Starting mid-life is a later feature.
+- A PMS whose printed prices and charges reproduce its ledger amounts to the paisa (§3.2). Other
+  PMS firms may customise WealthSpectrum reports, and firms on other back-office software produce
+  different files. A new layout is added only when someone supplies real files.
+
+### Not in v1
+
+PDF/XLSX parsing, portal login or scraping, price import, undo or automatic reset, repair of
+restated history, importing into one account from more than one device, the
+performance reports, dividends, TDS, withdrawals, management fees, corporate actions (including
+splits), interest, mutual funds, bonds, F&O, short positions. Rows of an unsupported kind block the
+import with a clear message (§9).
+
+## 2. Architecture
+
+```
+CSV files ─▶ detect + parse (WealthSpectrum) ─▶ Statement
+                                                   │
+     account's activities + add-on storage ────────┤
+                                                   ▼
+ core: resolve ─▶ build ─▶ rounding ─▶ match existing ─▶ check ─▶ plan ─▶ screen ─▶ import ─▶ verify
+```
+
+- **Parsing** (`src/wealthspectrum/`): pure functions from file text to typed records. Detection uses
+  the title row and the exact header row, never the file name. Each parser reads an allowlist of
+  columns (§2.1) and discards everything else as it reads. Anything unexpected (unknown section
+  label, row kind, total row, column or field count) is a problem that blocks the import. Numbers
+  become exact decimals, never JS floats. A second format would be a sibling module producing the
+  same `Statement`; there's no plug-in registry.
+- **Core** (`src/core/`): no UI and no host calls; unit-tested with plain data. Input: the
+  `Statement`, the account's activities (normalised by the host layer, §4), stored state and
+  answers. Output: a plan.
+- **Host layer** (`src/host/`): reads Wealthfolio, normalises what it reads, calls `checkImport` and
+  `import`, waits for recalculation, reads back.
+
+### 2.1 Statement
+
+```ts
+interface Statement {
+  period: { from: LocalDate; to: LocalDate };
+  clientCode: string;          // in memory only: compared across files, then hashed (§7.2)
+  trades: Trade[];
+  ledger: LedgerRow[];
+  openingBalance?: Decimal;    // only if the Bank Book has an Opening Balance row
+  footers: { bankTotal: Amounts; grandTotal: Amounts };
+  openLots: OpenLot[];         // as of `to`
+  openLotTotals: { label: string; quantity: Decimal; totalCost: Decimal }[];  // per group and overall
+  realised: RealisedLot[];     // empty when the period has no sale
+  appraisal?: { cash: Decimal; recPayable: Decimal };
+  capitalFlows?: CapitalFlow[];
+  isinByName: Map<string, string>;
+}
+```
+
+Column allowlists:
+
+| Report | Columns kept |
+| --- | --- |
+| Transaction Statement | Transaction Description, Tran Date, Settlement Date, Security, Exchg, Quantity, Unit Price, Brkg., STT, Settlement Amount; section (settled or not); file position; caption code (check only) |
+| Bank Book | Code (client check only), Transaction Description, Tran Date, Set Date, Security (only on Buy, Sell and Sec. Tran. Tax rows), Buy/Sell Amount, Income, Expenses, Dep/With, Balance; Bank Total and Grand Total amounts |
+| Open Lots | group, security name, Buy Date, Quantity, Unit Cost, Total Cost, ISIN Code; label, Quantity and Total Cost of total rows; caption code (check only) |
+| Capital Gain/Loss | Client ID, Remarks, Security Type, Sale Ref (checks and grouping only, in memory), ISIN, Security (`-<ISIN>` stripped and checked), Sale Date, Sale Quantity, Sale Amount, Purchase Date, Purchase Quantity, Purchase Amount, Realized Gain/Loss; file position |
+| Portfolio Appraisal | Cost of the Cash and Cash Rec/Payable rows; caption code (check only) |
+| Capital Register | Transaction Description, Tran Date, Set Date, and the capital-at-cost Credit and Debit (fields 5 and 6; the headings repeat for the market-value group); caption code (check only) |
+
+Narration, names, bank, demat and broker fields are never read into records.
+
+Name normalisation (for `isinByName`, pairing and `nameHash`): trim, collapse runs of whitespace
+to one space, ASCII upper-case.
+
+## 3. Accounting rules
+
+From one PMS's published accounting policy and its exports.
+
+### 3.1 Files per drop
+
+| Report | Option | Required |
+| --- | --- | --- |
+| Transaction Statement | Regular | Yes |
+| Bank Book | Detail Report | Yes |
+| Open Lots | Generate Upload File = With Gain / Load, Exclude STT From Cost ticked | Yes |
+| Statement of Capital Gain/Loss | default | Yes when the period has a sale |
+| Portfolio Appraisal | Detail, By Asset Class | Recommended |
+| Capital Register | default | Recommended |
+
+One file per kind. Range reports must have equal `from` and `to`; Open Lots and Appraisal must be as
+of `to`. The Capital Gain/Loss CSV has no title or period; it's recognised by its header and must
+contain exactly the period's sales (C9). The client code must be equal in every file that prints one
+(Bank Book Code, Capital Gain/Loss Client ID, the code in each "Account :" caption).
+
+### 3.2 Trades
+
+One BUY or SELL per Transaction Statement row, dated the **trade date**.
+
+| Field | Value |
+| --- | --- |
+| `unitPrice` | Unit Price + Brkg. (buy) or Unit Price − Brkg. (sell). Brkg. is all per-share charges. Example: 100.0000 + 0.0600 = 100.0600 = Open Lots Unit Cost. |
+| `quantity` | Quantity |
+| `amount` | quantity × unitPrice **exactly, unrounded** (e.g. 7 × 100.0633 = 700.4431) |
+| `fee`, `tax` | 0 |
+
+Why: Wealthfolio stores a supplied trade amount as given, derives a BUY lot's cost from it (unit
+cost = amount ÷ quantity) and a SELL's proceeds from it. An exact amount makes each lot's unit cost
+the PMS's unit cost, and each sale's proceeds quantity × the PMS's net sale rate. A rounded amount
+would shift unit costs; fee or tax on the trade would add STT to cost, which the PMS doesn't do.
+
+**Supported only when the printed figures reproduce the ledger.** For every settled trade,
+|Buy/Sell Amount| must be within ₹0.005 of `amount` (C4), whichever way the
+PMS rounds a half paisa. If a PMS keeps unprinted decimals
+in its per-share charges so that this fails, the import is refused with "This PMS's printed prices
+don't reproduce its cash; this add-on can't match it exactly." It never guesses a price.
+
+The asset is always the NSE listing (§5). A share bought on BSE is the same holding; the exchange is
+in the record ID. Each trade's add-on metadata keeps `{ settlementDate, stt, settlementAmount, nameHash }` (nameHash
+= SHA-256 of the normalised printed name; settlementAmount signed, + for a sale), so later drops can
+rebuild which trades were pending, check them at `to`, and match their settlement rows by name.
+
+A trade still pending at `to` must already show it can settle exactly: its Settlement Amount must be
+within ₹0.005 (no STT) or ₹0.01 (with STT) of amount ∓ STT (C4).
+
+### 3.3 STT
+
+STT is an expense, not part of cost. Each trade with non-zero STT gets one **FEE** activity, dated
+the trade date, amount = the Transaction Statement's STT, with no asset (Wealthfolio stores FEE as a
+cash movement and drops any symbol), comment "STT". Its link to the trade is its record ID.
+
+### 3.4 Daily rounding
+
+The PMS computes with more decimals than it prints, and the Bank Book's running balance is the
+rounded exact balance. Wealthfolio's cash after exact trade amounts and printed STT therefore
+differs from the printed balance by fractions of a paisa to a paisa or two.
+
+Definitions, for a day d:
+
+- **in force on d**: stored POSTED add-on activities dated before `from`, plus rebuilt non-rounding
+  activities dated in [from, d], plus rebuilt rounding activities dated before d.
+- **pending on d**: trades (and their STT) with trade date ≤ d < settlement date.
+- **settled(d)** = cash of the activities in force on d, minus the cash of those pending on d.
+
+For each date d in [from, to] that has Bank Book rows (by Set Date):
+
+> rounding(d) = Bank Book Balance after d's last row − settled(d)
+
+If non-zero, it's one activity on d: FEE for a negative value, CREDIT with the refund subtype for a
+positive one (internal, not an external flow), comment "Rounding". The subtype string is fixed by the
+spike (the engine recognises `REFUND`; the SDK lists `FEE_REFUND`). Amounts are sent as positive
+magnitudes.
+
+**Feasibility check (C5)** instead of a fixed allowance. The core tracks an interval [lo, hi] that
+must contain the PMS's exact settled balance:
+
+- At inception it is [0, 0]. At a later `from` it is the interval stored at the last checkpoint
+  (§7.2).
+- Each ledger row moves it by the row's exact cash as Wealthfolio holds it: trade legs exactly
+  (amount, which C4 tied to the printed figures), deposits exactly, and each STT leg by its printed
+  value ± ₹0.005 (the PMS's STT has more decimals).
+- After each row it's intersected with [Balance − ₹0.005, Balance + ₹0.005] (half-up or half-even
+  both fall inside).
+- An empty interval fails C5 at that row, naming it.
+
+A fabricated or wrong balance makes the interval empty; legitimate print rounding never does. The
+rounding activity only snaps Wealthfolio's cash to the printed balance. Every ledger row must be
+matched (C4) before rounding is computed, so rounding can't stand in for a missing or wrong row.
+
+### 3.5 Other ledger rows
+
+| Ledger row | Activity | Date |
+| --- | --- | --- |
+| Cash Deposits | DEPOSIT | set date |
+| Buy, Sell | cash leg of a trade, no activity | — |
+| Sec. Tran. Tax | cash leg of a trade's STT, no activity | — |
+| Opening Balance | none; checked (C5) | — |
+| anything else | blocks the import (§9) | — |
+
+### 3.6 Pending trades and settlement matching
+
+The legs a drop's Bank Book must contain are those of:
+
+- this drop's trades with settlement date ≤ `to` (its "Current Period Settled" section), and
+- **carry-ins**: stored POSTED add-on trades with trade date < `from` ≤ settlement date ≤ `to`.
+
+Pairing, one-to-one, ties in file order:
+
+- Buy/Sell row ↔ trade: name (carry-ins by nameHash), side (sign of Buy/Sell Amount), Tran Date =
+  trade date, Set Date = settlement date, Buy/Sell Amount = round(amount, 2).
+- Sec. Tran. Tax row ↔ STT: name, Tran Date = trade date, Set Date = settlement date, Expenses =
+  STT. (STT rows have Buy/Sell Amount 0, so side isn't used.)
+
+Every due leg must be paired and every Buy/Sell/STT row must pair (C4).
+
+The available exports show pending sales but not yet a Bank Book with their settlement. The first
+real export that contains one is checked before release (§9).
+
+### 3.7 Same-day order and timezone
+
+Wealthfolio orders same-day activities by time, then creation time, then ID. The add-on gives each
+activity a time on its date, independent of report sections: deposits first; then trades ordered by
+ISIN, BUY before SELL, then Transaction Statement file position among same-ISIN same-side trades;
+each trade's STT straight after it; rounding last. Times are seconds after 09:00 in the timezone
+pinned at the first import (Wealthfolio's setting, or UTC if unset). If Wealthfolio's timezone later
+differs from the pinned one, drops are refused with an explanation, so re-drops always rebuild
+identical times.
+
+Order matters only for FIFO within a security. Same-ISIN same-side trades on one day keep their
+relative file position across drops only if they're in the same section; if they have different
+settlement dates and different unit prices, the import is refused as order-ambiguous. A same-day buy and sell of one security where the sale reaches into that day's buy is
+order-sensitive; if Open Lots or Capital Gain/Loss disagree with the BUY-before-SELL replay, C8/C9
+fail and say so.
+
+### 3.8 Prices and report lag
+
+The PMS values at the NSE official close; Wealthfolio's default Yahoo `.NS` closes matched on the
+test date. The add-on doesn't import prices. Detailed reports can lag the portal by weeks, so the
+check screen says "Matches the statement up to <to>".
+
+## 4. Activity fields, reading back, record IDs
+
+### 4.1 Sent fields
+
+| Field | BUY / SELL | FEE (STT) | DEPOSIT | FEE / CREDIT (rounding) |
+| --- | --- | --- | --- | --- |
+| `accountId` | target | target | target | target |
+| `activityType` | BUY / SELL | FEE | DEPOSIT | FEE / CREDIT |
+| `subtype` | — | — | — | — / refund (§3.4) |
+| `symbol` | confirmed listing | `""` | `""` | `""` |
+| `exchangeMic`, `quoteCcy`, `instrumentType` | confirmed listing (§5) | — | — | — |
+| `assetId` | when known (§5) | — | — | — |
+| `quantity`, `unitPrice` | §3.2 | — | — | — |
+| `amount` | §3.2 | STT | Dep/With | \|rounding\| |
+| `fee`, `tax` | "0" | "0" | "0" | "0" |
+| `isExternal` | — | — | — | false on CREDIT only |
+| `currency` | INR | INR | INR | INR |
+| `date` | §3.7 | §3.7 | §3.7 | §3.7 |
+| `comment` | "WealthSpectrum import" | "STT" | "WealthSpectrum import" | "Rounding" |
+| add-on metadata | `{ settlementDate, stt, nameHash }` | — | — | — |
+| `sourceRecordId` | §4.3 | §4.3 | §4.3 | §4.3 |
+
+Every row: `isDraft: false`, `isValid: true`, decimals as strings. The rows sent to `import` are the
+ones `checkImport` returned (with Wealthfolio's resolved fields), provided every row is valid and
+none is flagged a duplicate; otherwise nothing is sent and the screen says why.
+
+### 4.2 Reading back
+
+`activities.getAll` returns raw stored rows. The host layer normalises them before the core sees
+them: strips the exact `addon:<add-on id>:` prefix from `sourceRecordId` (rows without it are
+foreign), unwraps the add-on's metadata, parses `date` to an instant, reads the external flag from
+`metadata.flow.is_external` (CREDIT only), and parses decimals. Only POSTED rows count.
+
+### 4.3 Record IDs
+
+`sourceRecordId` = `ws1:` + hex SHA-256 of a canonical tuple; the add-on sends it bare and Wealthfolio
+stores it prefixed. Wealthfolio derives its own idempotency key.
+
+Canonical tuples (dates ISO, decimals without grouping or trailing zeros, ISINs upper-case):
+
+- trade: `trade, ISIN, trade date, settlement date, side, exchange, quantity, unit price, brkg, n`
+- STT: `stt, <trade tuple>`
+- deposit: `deposit, set date, amount, n`
+- rounding: `rounding, date`
+
+Every traded security has an ISIN before anything is built (§5). `n` counts identical tuples in file
+order; a day is always complete in any export that covers it, so `n` is stable.
+
+## 5. Securities and listings
+
+- Trade and ledger rows name securities only by name. Open Lots and Capital Gain/Loss give the
+  ISIN. A name mapped to two ISINs, or a traded name with no ISIN in the drop, blocks the import and
+  says which report to add. The Bank Book's Symbol Code is never used.
+- First time per ISIN: `searchTicker(ISIN)` (only valid ISINs are sent automatically). Results
+  don't carry the ISIN, so the user confirms the NSE listing on a card showing the printed name and
+  ISIN, with the top `.NS` result preselected. If the search finds nothing suitable (common for
+  ETFs), the user types a search on the card. Known traps: look-alike names (an AMC versus an ETF it
+  runs) and a BSE listing ranked first.
+- Each listing maps to exactly one ISIN, and each Wealthfolio asset to one ISIN; a second ISIN on
+  the same listing or asset is refused.
+- Stored per ISIN (`isin:<ISIN>`): `{ symbol, exchangeMic, quoteCcy, instrumentType, providerId?,
+  providerSymbol?, assetId? }`. New assets are created by the import; afterwards the add-on records
+  each `assetId` from the stored trades. A stored `assetId` is checked with `assets.getProfile`, and
+  a missing one is recovered from the account's stored trades before asking.
+- Mappings are listed on a settings panel. Changing a mapping for an ISIN with imported activities
+  is blocked in v1, including when its asset was deleted; the screen explains why.
+- Before each import, every stored asset is re-read and must still be the confirmed listing: same
+  canonical symbol, exchange XNSE, quote currency INR and instrument type. Otherwise the user is
+  asked to fix the asset in Wealthfolio.
+- Stored listing fields are Wealthfolio's canonical ones from the search result (`canonicalSymbol`,
+  `canonicalExchangeMic`), not the provider's `.NS` symbol.
+
+## 6. Checks
+
+Order: build → rounding (§3.4) → match existing (§7.1) → checks. **Replay** = stored POSTED add-on
+activities dated before `from` + all rebuilt activities in [from, to]; stored rows in [from, to]
+aren't replayed but compared (C11). Any failed check disables Import; the screen gives the two
+numbers, the difference and the rows involved, by report and row number.
+
+| # | Check | Pass when |
+| --- | --- | --- |
+| C1 | Files | Required files present, one per kind; every row, total row and field count understood. Row shapes: Buy has Buy/Sell Amount < 0, Sell > 0, Sec. Tran. Tax Expenses > 0, Cash Deposits Dep/With > 0, each with the other three movement columns 0; Opening Balance has all four 0. Trades have Quantity > 0 and unit price > 0. Gains rows have a seen Remarks and Security Type. Open Lots group totals equal their group's lots (quantity exact; Total Cost within ₹0.005 × lots + ₹0.005), and the overall totals equal all lots |
+| C2 | Period and identity | Equal `from`/`to` across range reports; as-of dates = `to`; client code equal across files and to the stored fingerprint (§7.2). Transaction Statement: from ≤ trade date ≤ to, settlement date ≥ trade date, settled section iff settlement date ≤ to. Bank Book detail rows: from ≤ Set Date ≤ to, Tran Date ≤ Set Date. First import: no Opening Balance row, no Open Lots Buy Date or Capital Gain/Loss Purchase Date before `from`. Later imports: no gap (§7.2) |
+| C3 | Account | No add-on activity that isn't POSTED; active, not archived, INR, SECURITIES, tracking TRANSACTIONS; `meta.accounting` absent (Wealthfolio's defaults, confirmed by the spike as FIFO, generic, account-scoped) or set to exactly those; no lot-selection override; no activity without this add-on's record ID, at any date; the committed-history digest matches (§7.2) |
+| C4 | Ledger legs | §3.6 pairing complete both ways; each Cash Deposits row has its DEPOSIT; each trade's Settlement Amount is within ₹0.01 of amount + STT (buy) or amount − STT (sell), and within ₹0.005 when STT is 0 |
+| C5 | Ledger cash | The feasibility interval (§3.4) never empties. Bank Total and Grand Total column sums are within ₹0.005 × rows + ₹0.005 of the rows' sum, and their Balance equals the last row's. Opening Balance (if any) is inside the interval stored at the checkpoint |
+| C6 | Pending at `to` | Pending trades at `to` include stored POSTED trades from earlier drops with settlement date > `to`. If any trade is pending, the Appraisal is required, and its Cash equals the Grand Total Balance and its Cash Rec/Payable is within ₹0.005 × n + ₹0.005 of Σ printed signed Settlement Amounts of the n pending trades. Replay cash at `to` − Grand Total Balance is within ₹0.01 × n + ₹0.005 of that same sum. Any other Rec/Payable content fails as unsupported (§9) |
+| C7 | Holdings | Per ISIN, replay quantity at `to` = Open Lots quantity; none missing or extra |
+| C8 | Lots | Replay FIFO lots at `to` = Open Lots one-to-one: buy date and quantity exact; unit cost rounds to the printed 4 dp; total cost within ₹0.01 |
+| C9 | Realised | Gains rows are grouped by Sale Ref (in memory) and each group matched to one of this period's sales by ISIN, sale date and quantity; no group or sale left over. Within a group, each row has Purchase Quantity = Sale Quantity and equals a replay disposal: purchase date, quantity, and Sale Amount, Purchase Amount and Realized Gain/Loss within ₹0.01. Per sale, Σ Sale Amount, Σ Purchase Amount and Σ Realized Gain/Loss are each within ₹0.005 × rows + ₹0.005 of the replay's unrounded totals |
+| C10 | Deposits | With Capital Register: its capital-at-cost Credit rows and the period's deposits are equal as multisets of (set date, amount); Debit rows refused (§9) |
+| C11 | Overlap | On committed days (≤ the record's `to`) in [from, to], stored add-on activities and rebuilt ones match one-to-one by record ID; after the record's `to`, stored ones are allowed only as part of an unfinished batch (§7.2). Matching rows agree and on: type, subtype, asset, instant, quantity, unit price, amount, fee, tax, currency, external flag (CREDIT), add-on metadata; none needs review |
+
+The core's FIFO replay follows Wealthfolio's rules: lot cost = BUY amount; unit cost = amount ÷
+quantity; partial relief prorates cost by quantity; SELL proceeds = SELL amount prorated across
+relieved lots.
+
+**After import**, the host layer has subscribed to `events.portfolio.onUpdateComplete` and
+`onUpdateError` before calling `import` (these events aren't scoped to an account). If any row was
+inserted, it reads `portfolio.getHoldings(accountId)` after each completion event and on a short
+poll, retrying while holdings are pending or don't yet reflect the import, until cash, per-asset
+quantities and cost basis equal the **replay's** values at `to` (an absent cash row counts as 0;
+Wealthfolio returns floats, compared within ₹0.0001), or until two minutes pass or an error event
+arrives, which is shown as a failure. This runs only when `to` is the account's latest imported
+date. It proves Wealthfolio agrees with the replay; C5–C9 already proved the replay agrees with the
+statement. Release is gated on the real-host test (§11) proving Wealthfolio's stored lots and
+disposals equal the replay.
+
+## 7. Duplicates, periods and recovery
+
+### 7.1 Matching existing activities
+
+After rounding is built, each built activity is looked up by record ID among the account's stored
+add-on activities. Found: "already imported", not sent. If none are new, `import` isn't called (an
+empty import returns failure); the drop still runs every check and can advance the checkpoint.
+
+### 7.2 Stored state
+
+In add-on storage (which replicates to paired devices):
+
+```
+salt                      random, created once
+account:<accountId>       { fingerprint, timezone, to | null, interval, digest, batch? }
+```
+
+- `fingerprint` = SHA-256(salt + client code). `timezone` is pinned at the first import (§3.7).
+- `interval` = the feasibility interval (§3.4) at `to`.
+- `digest` = SHA-256 over the normalised economic fields (as in C11) of every committed add-on
+  activity, in record-ID order. Each drop recomputes it from stored add-on activities dated ≤ `to`
+  and must match (C3). With `to` null it's the digest of nothing.
+- `batch` = `{ from, to, planHash }`, planHash = SHA-256 of the full normalised plan (every row to
+  be stored for the drop, in record-ID order). Small and fixed-size, so it stays well under the
+  storage value limit.
+- A drop must start on or before `to` + 1 day; a gap is refused: "Your last import ended 17/11. These
+  files start 20/11. Download them from 18/11." With `to` null, C2's first-import rules apply.
+- Without a batch, no add-on activity may be dated after `to` (or exist at all when `to` is null).
+- **Write protocol**, one import at a time per account:
+  1. Re-read the account's activities and the record; rerun C2, C3 and C11 against them.
+  2. Write the record with `batch` (and, on the first import, `fingerprint`, `timezone`, `to: null`,
+     the empty digest) before calling `import`.
+  3. Import, wait (§6), re-read. Every planned row must be stored and POSTED with the planned fields,
+     and no other add-on row may exist after the record's `to`.
+  4. Write `to` = max(stored `to`, new `to`), `interval`, the new `digest`, and clear `batch`.
+- **Recovery**: while a record has a `batch`, only a drop with the same `from`, `to` and planHash is
+  accepted; the screen says which period to drop again. Rows already stored are checked against the
+  plan, extras refuse the drop, the missing rows are sent, then step 4. On the first-run screen, an
+  account whose record matches the drop's fingerprint is offered even though it isn't empty.
+- **One device.** Two devices importing into one account offline can create the same rows twice
+  under different IDs, which sync can't merge. v1 supports importing from one device only; the README
+  and the first-run screen say so.
+
+### 7.3 Overlaps and restatements
+
+When a drop covers imported days, C11 requires the rebuild to equal what's stored. If the PMS
+restated something, or the user edited or deleted an imported activity, the import is refused and
+the screen lists the differences. v1 doesn't repair or delete anything itself: the user deletes the
+account's activities in Wealthfolio (the screen says how), then presses "Forget this account" on the
+settings panel, which clears the record only after confirming the account has no add-on activities
+left, and re-drops from inception.
+
+## 8. User flow and check screen
+
+1. **Drop.** One drop zone and a checklist of the reports needed, ticked as recognised.
+   Unrecognised files are listed by position ("file 3") and kind of problem, without quoting them.
+2. **First time only.**
+   - Account: pick an empty account that passes C3, or one matching §7.2 recovery, or create one with
+     `{ name: "PMS", accountType: "SECURITIES", currency: "INR", trackingMode: "TRANSACTIONS",
+     isDefault: false, isActive: true, isArchived: false }` (exact payload confirmed by the spike).
+   - Listings: one card per ISIN (§5).
+   - A note: "Import into this account from one device only."
+3. **Check screen.** A verdict line ("Matches the statement up to 19/11" or "Doesn't match: 2
+   problems"), the checks with ticks or crosses, activities to add grouped by day, and counts of
+   already-imported rows and settlements of earlier trades. A totals block compares cash, cost and
+   realised gain with the statement.
+4. **Import.** One button, disabled while any check fails. Then §7.2 steps 3–4, the host check (§6)
+   and a result line.
+
+## 9. Unsupported rows
+
+A row kind not in §3.5, a section label or total row not in the layouts doc, or a column change
+blocks the import with a fixed description of what kind of thing it is, the file position and row
+number, and "This add-on doesn't handle this yet". Unknown labels are never echoed (they can hold
+personal text). Not yet seen in a real file, so not supported:
+
+- A Bank Book containing the settlement of a trade pending from an earlier drop (designed in §3.6;
+  verified with a real export before release).
+- Dividends (the PMS accrues on the ex-date), TDS (booked as a withdrawal), withdrawals, management
+  fee and GST (due at each calendar quarter end), other expenses.
+- Corporate actions, interest, mutual funds, bonds, short positions, non-INR.
+
+Each is added only with a real export, a made-up fixture in the same layout, and a spec update.
+
+## 10. Privacy
+
+- Everything runs inside Wealthfolio. Outside requests: Wealthfolio's ticker search (ISINs, or text
+  the user types on a listing card) and Wealthfolio's own quote updates for confirmed listings.
+- Parsers keep only allowlisted columns (§2.1). The client code is kept in memory for C2 and stored
+  only as a salted hash.
+- Record IDs and name hashes are hashes; comments are fixed strings; a created account is named
+  "PMS".
+- The check screen shows the user's own statement values locally. Logs, error messages, parser
+  problems and host errors carry only file positions, rows, columns and fixed labels, never cell
+  values or file names. Wealthfolio may log its own errors for rejected rows; those contain only the
+  activity fields of §4.1.
+- Activities and add-on storage replicate to the user's paired devices like any Wealthfolio data.
+  The README says so.
+
+## 11. Tests
+
+- **Fixtures**: hand-written CSVs in the exact layouts of the layouts doc, with a made-up manager,
+  client code, securities, ISINs (valid check digits, not real issues) and amounts. Each scenario has
+  hand-calculated expected activities and check results, written separately from the code. Fixture
+  files live under `tests/fixtures/` and are listed in a manifest with a synthetic flag; a test fails
+  on any CSV in the repo not in the manifest.
+- **Scenarios**:
+  1. Inception: deposit, buys with and without STT, a second lot of one security, two sales on the
+     last day (NSE and BSE), pending at `to`; sub-paisa drift over consecutive days.
+  2. Next period overlapping by a day: the pending sales settle; nothing duplicated.
+  3. Next period starting the day after: the same settlements, matched as carry-ins.
+  4. Re-drop of scenarios 1 and 2 after 3: nothing new, all checks pass.
+  5. Gap: refused. Different client code: refused. Changed timezone: refused.
+  6. Each check failing alone (one tampered fixture per check): the right message.
+  7. Unknown row kind, section and total row: refused, label not echoed.
+  8. Restated overlap (one amount changed) and a deleted earlier activity: refused.
+  9. A later partial sale that consumes the second of two same-day lots; two same-day sales of one
+     security where one spans two lots.
+  10. Interrupted import (crash after `import`, before step 4): the same drop recovers; a different
+      drop is refused.
+  11. Printed prices that don't reproduce the ledger: refused. A fabricated closing balance:
+      refused. Half-paisa ties printed half-even: accepted.
+  12. A pending trade that settles in a period after the next one (pending across a whole drop).
+- **Unit tests** with `node --test`, as in the CAS importer.
+- **Property tests with [Hegel](https://hegel.dev/)** (TypeScript):
+  - A generator of made-up, internally consistent periods (deposits, buys with and without STT,
+    sales across lots, pending trades, sub-paisa precision, half-paisa ties) that renders them in the
+    exact CSV layouts, plus tampered variants that must fail a named check.
+  - Parser and core properties: parse(render(x)) = x; a consistent period passes every check; each
+    tampering fails its check and no other.
+  - Stateful tests over sequences of drops (overlap, re-drop, gap, a crash between import and
+    checkpoint, recovery) against an in-memory fake of the host. After every step: settled cash equals
+    the Bank Book, lots equal Open Lots, no record ID is stored twice, nothing is imported while a
+    check fails, and the checkpoint never moves backwards.
+  - Shrunk failures are saved as fixtures. Hand-calculated fixtures stay as the independent
+    expected answers.
+- **UI properties with [Bombadil](https://github.com/antithesishq/bombadil)**: it explores the page in
+  the CAS importer's browser harness (fake host, made-up fixtures only) and checks: Import is disabled
+  whenever a check fails; the verdict never says "Matches" while a cross is shown; first-run questions
+  appear once per account and listing; no statement value reaches the console. Never run against a
+  real Wealthfolio or real data; it uses none of ports 1719, 1720, 1723.
+- **Real-host test**: a script that imports the fixtures into a throwaway Wealthfolio profile and
+  compares Wealthfolio's stored lots, disposals (including fully sold positions), cash and holdings
+  with the expected values.
+- **Private proof run** (manual): the user's real exports in a throwaway, unpaired Wealthfolio
+  profile, never the live one. Real files, the profile and notes stay outside the repo;
+  `.gitignore` covers `*.db`, `*.sqlite*` and `proof*/`.
+
+## 12. Packaging and permissions
+
+Same shape as `wealthfolio-cas-importer`: Vite + React + TypeScript, manifest with a route and
+sidebar link, AGPL-3.0-or-later, `pnpm lint`, `pnpm test`, `pnpm bundle`, CI with the Ubuntu/Windows
+zip comparison, tag-driven release, CHANGELOG, Renovate. No Python runtime.
+
+Manifest permissions, each with a plain purpose string: accounts (getAll, create), activities
+(getAll, checkImport, import), portfolio (getHoldings), events
+(portfolio onUpdateComplete and onUpdateError), market-data (searchTicker), assets (getProfile),
+settings (get). Storage is granted to every add-on and isn't declared. Exact function names are
+confirmed against the SDK in step 1.
