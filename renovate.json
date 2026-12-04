@@ -1,0 +1,25 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "packageRules": [
+    {
+      "description": "The host packages follow Wealthfolio's releases; only the build and test tools are updated",
+      "matchPackageNames": [
+        "@tanstack/react-query",
+        "@wealthfolio/**",
+        "date-fns",
+        "lucide-react",
+        "react",
+        "react-dom",
+        "recharts"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "One pull request a week for the build and test tools",
+      "matchPackageNames": ["*"],
+      "groupName": "build and test tools",
+      "schedule": ["before 6am on monday"]
+    }
+  ]
+}

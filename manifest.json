@@ -1,0 +1,74 @@
+{
+  "id": "pms-importer",
+  "name": "PMS Importer (India)",
+  "version": "0.1.0",
+  "description": "Import portfolio management service (PMS) reports into Wealthfolio",
+  "author": "jay-tau",
+  "main": "dist/addon.js",
+  "sdkVersion": "3.13.0",
+  "minWealthfolioVersion": "3.13.0",
+  "enabled": true,
+  "contributes": {
+    "routes": [{ "id": "pms-importer" }],
+    "links": {
+      "sidebar": [
+        {
+          "id": "pms-importer",
+          "route": "pms-importer",
+          "label": "PMS Importer (India)",
+          "icon": "squares-four",
+          "order": 100
+        }
+      ]
+    }
+  },
+  "hostDependencies": {
+    "@tanstack/react-query": "^5.90.0",
+    "@wealthfolio/addon-sdk": "^3.13.0",
+    "@wealthfolio/ui": "^3.13.0",
+    "date-fns": "^4.1.0",
+    "lucide-react": "^1.70.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "recharts": "^3.7.0"
+  },
+  "permissions": [
+    {
+      "category": "accounts",
+      "functions": ["getAll", "create"],
+      "purpose": "List your accounts so you can choose the one the PMS's activities go to, and create that account if you ask for a new one"
+    },
+    {
+      "category": "activities",
+      "functions": ["getAll", "checkImport", "import"],
+      "purpose": "Read the chosen account's activities to skip what's already imported and check it against the statements, then check and import the new trades, deposits and charges"
+    },
+    {
+      "category": "portfolio",
+      "functions": ["getHoldings"],
+      "purpose": "After an import, read the account's cash and holdings to confirm Wealthfolio agrees with the statements"
+    },
+    {
+      "category": "events",
+      "functions": ["onUpdateComplete", "onUpdateError"],
+      "purpose": "Know when Wealthfolio has finished, or failed, recalculating the portfolio after an import"
+    },
+    {
+      "category": "market-data",
+      "functions": ["searchTicker"],
+      "purpose": "Find each security's NSE listing by the ISIN printed on the reports, or by what you type"
+    },
+    {
+      "category": "assets",
+      "functions": ["getProfile"],
+      "purpose": "Check that each security's Wealthfolio asset is still the NSE listing you confirmed"
+    },
+    {
+      "category": "settings",
+      "functions": ["get"],
+      "purpose": "Read Wealthfolio's timezone, so activities land on the dates the statements give"
+    }
+  ],
+  "keywords": ["wealthfolio", "addon"],
+  "license": "AGPL-3.0-or-later"
+}
