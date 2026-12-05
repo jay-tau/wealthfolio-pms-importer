@@ -182,7 +182,7 @@ export function validate(text: string): Validation {
       } else p(i, "unknown row");
     }
     closeSection();
-    if (section < 0) p(8, "no Current Period Settled  Transactions");
+    if (section < 0) p(8, "no settlement section");
     if (trades === 0) p(8, "no trades");
   }
 

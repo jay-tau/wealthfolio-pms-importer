@@ -24,7 +24,7 @@ function transactionStatement(p: Period): string {
   out.push(pad("Current Period Transactions", 10));
   for (const settled of [true, false]) {
     const rows = p.ts.filter((r) => r.settled === settled);
-    if (!settled && rows.length === 0) continue;
+    if (rows.length === 0) continue; // a section with no trades is omitted
     out.push(pad(settled ? "Current Period Settled  Transactions" : "Current Period Not Settled Transactions", 10));
     for (const etf of [false, true]) {
       const group = rows.filter((r) => r.trade.security.etf === etf);

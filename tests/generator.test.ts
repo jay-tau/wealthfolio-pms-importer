@@ -274,6 +274,30 @@ test("percentages of 1,000% or more are grouped and quoted in the Appraisal", ()
   }
 });
 
+test("a period whose only trade is pending prints no Settled section (regression)", () => {
+  const sec = (n: string) => SECURITIES.find((x) => x.name === n)!;
+  const I = sec("EXAMPLE INDUSTRIES LTD");
+  const closes = Object.fromEntries(SECURITIES.map((x) => [x.isin, dec("100")]));
+  const h: History = {
+    clientCode: "ZZ0001", inception: "2026-11-16", days: ["2026-11-16", "2026-11-17"], rounding: "half-even",
+    deposits: [{ seq: 100, date: "2026-11-16", amount: dec("1000") }, { seq: 101, date: "2026-11-17", amount: dec("50") }],
+    trades: [
+      { seq: 0, side: "Buy", security: I, exchange: "NSE", tradeDate: "2026-11-16", settlementDate: "2026-11-16", quantity: dec("5"),
+        unitPrice: dec("100"), brkg: dec("0.01"), sttExact: dec("0.5") },
+      { seq: 1, side: "Sell", security: I, exchange: "NSE", tradeDate: "2026-11-17", settlementDate: "2026-11-18", quantity: dec("2"),
+        unitPrice: dec("101"), brkg: dec("0.01"), sttExact: dec("0.202") },
+    ],
+    closes: { "2026-11-16": closes, "2026-11-17": closes },
+  };
+  const files = render(slice(h, "2026-11-17", "2026-11-17"));
+  assertLayout(files);
+  const ts = files.transactionStatement!;
+  assert.ok(!ts.includes("Current Period Settled  Transactions"), ts);
+  assert.ok(ts.includes("Current Period Not Settled Transactions\n".replace("\n", ",,,,,,,,,\n")), ts);
+  assert.match(ts, /\nSell,17\/11\/2026,18\/11\/2026,EXAMPLE INDUSTRIES LTD,/);
+  assert.ok(files.portfolioAppraisal, "the pending sale needs the Appraisal");
+});
+
 test("ties and pending trades are generated", () => {
   let ties = 0;
   let pending = 0;

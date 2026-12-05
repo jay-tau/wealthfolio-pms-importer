@@ -37,8 +37,9 @@ Sell,19/11/2026,20/11/2026,EXAMPLE INDUSTRIES LTD,BSE,4.000,110.0000,0.0660,0.44
 ```
 
 - "Settled  Transactions" has two spaces. Observed: a security-type group (e.g. `Shares - Equity
-  ETF`) is omitted when it has no rows. Expected but not yet observed: the Not Settled section is
-  omitted when every trade has settled. The parser accepts either section or group being absent; a
+  ETF`) is omitted when it has no rows. Expected but not yet observed: a settlement section is
+  omitted when it has no trades (Not Settled when every trade has settled, Settled when every trade
+  is pending). The parser accepts either section or group being absent; a
   file with no trades at all is refused until one is seen.
 - Quantity 3 decimals, Unit Price 4, Brkg. up to 4, STT and Settlement Amount 2. All positive;
   direction comes from Transaction Description (`Buy`, `Sell`).
