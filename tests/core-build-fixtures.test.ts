@@ -276,7 +276,7 @@ test("an unset or empty timezone gives UTC times", () => {
 test("an unknown timezone, a missing listing and a missing ISIN are typed problems without values", () => {
   const st = drop("s01-inception", "s01");
   const tz = build(st, LISTINGS, "Not/AZone");
-  assert.deepEqual(tz.problems.map((p) => p.code), ["unknown-timezone"]);
+  assert.deepStrictEqual(tz.problems, [{ code: "unknown-timezone", message: "The pinned timezone isn't one this device knows." }]);
   assert.deepEqual(tz.activities, []);
 
   /** The complete problem at each of these trades' Transaction Statement rows. */
@@ -358,6 +358,37 @@ test("same-day buys of one security at one net price get the same times whatever
   const r = build({ ...st, trades: [{ ...late, position: 0 }, ...st.trades.map((t) => ({ ...t, position: t.position + 1 }))] }, LISTINGS, TZ);
   const day = r.activities.filter((a) => a.localDate === "2026-11-16").map((a) => [a.role, a.row.quantity ?? null, a.role === "deposit" ? null : r.trades[a.trade!].trade.settlementDate]);
   assert.deepEqual(day.slice(0, 5), [["deposit", null, null], ["trade", "7", "2026-11-16"], ["stt", null, "2026-11-16"], ["trade", "7", "2026-11-18"], ["stt", null, "2026-11-18"]]);
+});
+
+test("same-day sales of one security at one net price get the same times whatever their file order and section (spec §3.7)", () => {
+  // Scenario 1's first sale and a second, equal sale settling two days later: not order-ambiguous,
+  // but the later one can be printed before or after the first, settled or not, depending on the drop.
+  const st = drop("s01-inception", "s01");
+  const s1 = st.trades.find((t) => t.side === "SELL")!;
+  const laterDay = new Date(`${s1.settlementDate}T00:00:00Z`);
+  laterDay.setUTCDate(laterDay.getUTCDate() + 2);
+  const late = { ...s1, settlementDate: laterDay.toISOString().slice(0, 10) };
+  const variant = (lateFirst: boolean, lateSettled: boolean) => {
+    const others = st.trades.filter((t) => t !== s1);
+    const pair = lateFirst ? [{ ...late, settled: lateSettled }, s1] : [s1, { ...late, settled: lateSettled }];
+    const r = build({ ...st, trades: [...pair, ...others].map((t, position) => ({ ...t, position })) }, LISTINGS, TZ);
+    assert.deepEqual(r.problems, [], `late first: ${lateFirst}, settled: ${lateSettled}`);
+    return r;
+  };
+  const times = (r: ReturnType<typeof build>) => Object.fromEntries(r.activities.map((a) => [a.row.sourceRecordId, `${a.localDate} ${a.order} ${a.instant}`]));
+  const reference = times(variant(false, false));
+  for (const lateFirst of [false, true]) {
+    for (const lateSettled of [false, true]) assert.deepStrictEqual(times(variant(lateFirst, lateSettled)), reference, `late first: ${lateFirst}, settled: ${lateSettled}`);
+  }
+  // The earlier settlement comes first, each sale straight followed by its STT, even when the later
+  // one is listed first.
+  const r = variant(true, true);
+  const isPair = (t: (typeof r.trades)[number]["trade"]) => t.side === "SELL" && t.name === s1.name && t.tradeDate === s1.tradeDate;
+  const pair = r.activities.filter((a) => a.trade !== undefined && isPair(r.trades[a.trade].trade));
+  const sttAfter = s1.stt.isZero() ? [] : ["stt"];
+  assert.deepEqual(pair.map((a) => a.role), ["trade", ...sttAfter, "trade", ...sttAfter]);
+  assert.deepEqual([...new Set(pair.map((a) => r.trades[a.trade!].trade.settlementDate))], [s1.settlementDate, late.settlementDate]);
+  assert.ok(pair.every((a, i) => i === 0 || a.order === pair[i - 1].order + 1), "the pair's rows are consecutive");
 });
 
 test("amounts are quantity × net unit price exactly, never rounded", () => {
