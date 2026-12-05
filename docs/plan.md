@@ -30,7 +30,9 @@ Each step is one issue and one build session, in order. Each ends with tests pas
 10. **Release v0.1.0**; making the repo public is the user's call.
 
 Before step 9 or release: a real Bank Book that contains the settlement of a pending trade must be
-checked against spec §3.6.
+checked against spec §3.6. Two overlapping real exports must list same-day trades with the same
+ISIN, side and settlement date in the same Transaction Statement order, since §3.7 times them by
+file position.
 
 Undecided, not planned: a Lean model of the core rules, compared with the TypeScript in CI and
 used for proofs of key properties. Revisit after step 6.
