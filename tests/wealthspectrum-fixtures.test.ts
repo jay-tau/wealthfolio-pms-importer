@@ -376,6 +376,8 @@ test("Sale Refs group exactly one sale's rows: scenario 9's same-day sales X2 an
   assert.equal(groups((t) => t.replace(",629.62,SR0102,", ",629.62,SR0103,")), "Sale Ref SR0103 groups rows of X2 and X3");
   // X3's second row under X2's Sale Ref: X3's rows split across two.
   assert.equal(groups((t) => t.replace(",210.27,SR0103,17/11/2026,", ",210.27,SR0102,17/11/2026,")), "Sale Ref SR0102 groups rows of X2 and X3");
+  // X3's second row under a Sale Ref of its own: every Sale Ref holds one sale, but X3 is split.
+  assert.equal(groups((t) => t.replace(",210.27,SR0103,17/11/2026,", ",210.27,SR0104,17/11/2026,")), "X3's rows have 2 Sale Refs");
 });
 
 test("a net payable Cash Rec/Payable (pending purchases over sales) parses as a negative Cost", () => {
