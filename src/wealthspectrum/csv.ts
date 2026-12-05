@@ -68,7 +68,8 @@ export function readCsv(text: string, file: number): { records: Rec[]; problems:
   return { records, problems: [] };
 }
 
-const NUMBER = /^-?\d{1,3}(?:,\d{3})*(?:\.(\d+))?$/;
+/** Western grouping with no leading zeros: "0.00", "12.50", "1,234.00"; never "00.00" or "0,123.00". */
+const NUMBER = /^-?(?:0|[1-9]\d{0,2}(?:,\d{3})*)(?:\.(\d+))?$/;
 const DATE = /^(\d\d)\/(\d\d)\/(\d{4})$/;
 
 /** "16/11/2026" → "2026-11-16", or undefined if it isn't a real calendar date. */

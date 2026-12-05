@@ -78,7 +78,11 @@ test("printed numbers: western grouping, a leading minus and the column's decima
   assert.equal(parseNumber("10.000", 3)?.toString(), "10");
   assert.equal(parseNumber("0.06", [0, 4])?.toString(), "0.06");
   assert.equal(parseNumber("7", 0)?.toString(), "7");
-  for (const [bad, dp] of [["1234.00", 2], ["12,34,567.00", 2], ["1.5", 2], ["1.500", 2], ["", 2], ["+1.00", 2], ["1,000", 2], ["(1.00)", 2]] as const) {
+  assert.equal(parseNumber("0.00", 2)?.toString(), "0");
+  assert.equal(parseNumber("-0.70", 2)?.toString(), "-0.7");
+  assert.equal(parseNumber("100,000.00", 2)?.toString(), "100000");
+  for (const [bad, dp] of [["1234.00", 2], ["12,34,567.00", 2], ["1.5", 2], ["1.500", 2], ["", 2], ["+1.00", 2], ["1,000", 2], ["(1.00)", 2],
+    ["00.00", 2], ["0,123.00", 2], ["012", 0], ["-01.00", 2], ["01,234.00", 2]] as const) {
     assert.equal(parseNumber(bad, dp), undefined, bad);
   }
 });
