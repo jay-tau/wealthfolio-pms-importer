@@ -184,6 +184,8 @@ const expectedFiles = () =>
 type Intervals = Record<string, [string, string]>;
 interface Step {
   drop: string;
+  files?: Record<string, string>;
+  openingBalance?: string;
   state?: string | { record?: { to: string | null; intervals?: Intervals } | null; intervalKeys?: Intervals };
   period?: { from: string; to: string };
   checks?: { C5?: { start?: { storedDate: string | null; stored: [string, string]; opening: string | null; overlap: [string, string] } } };
@@ -227,6 +229,20 @@ function committedBefore(steps: Step[], step: Step, where: string): { to: string
   return { to, intervals: keys };
 }
 
+/** A Bank Book's period and Opening Balance (plain decimal, or null without the row). */
+function bankBookHead(path: string | undefined, where: string): { from: string; to: string; opening: string | null } {
+  assert.ok(path, `${where}: no Bank Book`);
+  const v = validate(read(path));
+  assert.equal(v.kind, "bankBook", `${where}: ${path}`);
+  const iso = (dmy: string) => dmy.split("/").reverse().join("-");
+  const m = /^From (\S+) To (\S+)$/.exec(v.records[3][0].value);
+  assert.ok(m, `${where}: period line`);
+  const row = v.records[6].map((f) => f.value);
+  if (row[4] !== "Opening Balance") return { from: iso(m[1]), to: iso(m[2]), opening: null };
+  assert.equal(iso(row[5]), iso(m[1]), `${where}: Opening Balance dated from`);
+  return { from: iso(m[1]), to: iso(m[2]), opening: plain(dec(row[14].replace(/,/g, ""))) };
+}
+
 test("each step's stored interval keys afterwards are the ones its expected file lists", () => {
   let n = 0;
   for (const { d, exp } of expectedFiles()) {
@@ -252,6 +268,11 @@ test("every later drop's C5 start is the latest committed key before `from` (or 
       if (!start) continue;
       n++;
       const where = `${d} ${step.drop}`;
+      // The period and Opening Balance as the dropped Bank Book prints them.
+      const bank = bankBookHead(step.files?.bankBook, where);
+      assert.deepEqual(step.period, { from: bank.from, to: bank.to }, `${where}: period against the Bank Book`);
+      assert.equal(start.opening === null ? null : plain(dec(start.opening)), bank.opening, `${where}: opening against the Bank Book`);
+      if (step.openingBalance !== undefined) assert.equal(plain(dec(step.openingBalance)), bank.opening, `${where}: openingBalance`);
       const { to, intervals } = committedBefore(steps, step, where);
       const from = step.period!.from;
       const candidates = Object.keys(intervals).filter((k) => k < from && k <= to).sort();
