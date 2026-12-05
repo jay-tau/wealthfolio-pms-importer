@@ -378,6 +378,18 @@ test("Sale Refs group exactly one sale's rows: scenario 9's same-day sales X2 an
   assert.equal(groups((t) => t.replace(",210.27,SR0103,17/11/2026,", ",210.27,SR0102,17/11/2026,")), "Sale Ref SR0102 groups rows of X2 and X3");
 });
 
+test("a net payable Cash Rec/Payable (pending purchases over sales) parses as a negative Cost", () => {
+  const files = ["transaction-statement", "bank-book", "open-lots", "capital-gain-loss", "portfolio-appraisal", "capital-register"]
+    .map((n) => read(`s01-inception/${n}.csv`));
+  const row = 'Cash Rec/Payable,"1,987.216",1.00,"1,987.22",1.00,"1,987.22",0,0.00%,15.67%';
+  assert.ok(files[4].includes(row));
+  files[4] = files[4].replace(row, 'Cash Rec/Payable,"-1,987.216",1.00,"-1,987.22",1.00,"-1,987.22",0,0.00%,-15.67%');
+  const d = readDrop(files);
+  assert.deepEqual(d.problems, []);
+  assert.equal(d.statement!.appraisal!.recPayable.toString(), "-1987.22");
+  assert.equal(d.statement!.appraisal!.cash.toString(), "6012.9");
+});
+
 test("Bank Total and Grand Total are read independently, each from its own row", () => {
   const files = ["transaction-statement", "bank-book", "open-lots", "capital-gain-loss", "portfolio-appraisal", "capital-register"]
     .map((n) => read(`s01-inception/${n}.csv`));
