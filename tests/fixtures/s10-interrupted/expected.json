@@ -1,0 +1,60 @@
+{
+  "scenario": 10,
+  "title": "Interrupted import (crash after import, before step 4): the same drop recovers; a different drop is refused",
+  "trades": "base-trades.json",
+  "steps": [
+    {
+      "drop": "s01 again (recovery)",
+      "state": {
+        "account": "10 of scenario 1's planned activities stored and POSTED: all of 16/11 and 17/11",
+        "record": {
+          "to": null,
+          "fingerprint": "SHA-256(salt + \"ZZ0001\")",
+          "timezone": "Asia/Kolkata",
+          "digest": "of nothing",
+          "batch": {
+            "from": "2026-11-16",
+            "to": "2026-11-19",
+            "planHash": "SHA-256 of the 20 activities of s01-inception/expected.json"
+          }
+        }
+      },
+      "files": {
+        "transactionStatement": "s01-inception/transaction-statement.csv",
+        "bankBook": "s01-inception/bank-book.csv",
+        "openLots": "s01-inception/open-lots.csv",
+        "capitalGainLoss": "s01-inception/capital-gain-loss.csv",
+        "portfolioAppraisal": "s01-inception/portfolio-appraisal.csv",
+        "capitalRegister": "s01-inception/capital-register.csv"
+      },
+      "checks": "as scenario 1, all pass (C11 compares the 10 stored rows with the plan; they match)",
+      "activities": "scenario 1's 20; the 10 dated 16/11 and 17/11 are already-imported, the 10 dated 18/11 and 19/11 are new",
+      "newCount": 10,
+      "alreadyImportedCount": 10,
+      "outcome": "import the 10 missing rows, then step 4: clear batch and write to 19/11, interval [6012.895, 6012.905] and the digest of the 20 rows",
+      "checkpoint": {
+        "to": "2026-11-19",
+        "interval": [
+          "6012.895",
+          "6012.905"
+        ]
+      }
+    },
+    {
+      "drop": "different drop while a batch is open",
+      "state": "the same interrupted state",
+      "files": {
+        "transactionStatement": "s03-next-day/transaction-statement.csv",
+        "bankBook": "s03-next-day/bank-book.csv",
+        "openLots": "s03-next-day/open-lots.csv",
+        "capitalGainLoss": "s03-next-day/capital-gain-loss.csv"
+      },
+      "refusal": {
+        "reason": "open batch",
+        "why": "The record has a batch for 16/11 to 19/11. Only a drop with the same from, to and planHash is accepted. The screen asks the user to drop the 16/11 to 19/11 files again."
+      },
+      "outcome": "refused",
+      "newCount": 0
+    }
+  ]
+}

@@ -1,0 +1,246 @@
+{
+  "scenario": 11,
+  "title": "Printed prices that don't reproduce the ledger: refused. A fabricated closing balance: refused. Half-paisa ties printed half-even: accepted.",
+  "securities": {
+    "EXAMPLE INDUSTRIES LTD": {
+      "isin": "INE000X01014",
+      "nameHash": "90f368d7297a07f6910f3e4fb2b335946400aa2849c0d55cea088ed103a7163a"
+    },
+    "EXAMPLE NIFTY 50 ETF": {
+      "isin": "INF000Z01018",
+      "nameHash": "d6455f6a5d563875fd8e6d7d37d713057ac9d5cfac69f456475059627563e138"
+    }
+  },
+  "trades": {
+    "base": "base-trades.json",
+    "own": {
+      "H1": {
+        "side": "BUY",
+        "name": "EXAMPLE NIFTY 50 ETF",
+        "exchange": "NSE",
+        "tradeDate": "2026-11-16",
+        "settlementDate": "2026-11-16",
+        "quantity": "50",
+        "printedUnitPrice": "20.115",
+        "brkg": "0.0119",
+        "unitPrice": "20.1269",
+        "amount": "1006.345",
+        "sttExact": "0",
+        "stt": "0",
+        "settlementAmount": "1006.34",
+        "bankAmount": "-1006.34"
+      },
+      "H2": {
+        "side": "BUY",
+        "name": "EXAMPLE INDUSTRIES LTD",
+        "exchange": "NSE",
+        "tradeDate": "2026-11-16",
+        "settlementDate": "2026-11-16",
+        "quantity": "5",
+        "printedUnitPrice": "125",
+        "brkg": "0.0751",
+        "unitPrice": "125.0751",
+        "amount": "625.3755",
+        "sttExact": "0.625",
+        "stt": "0.62",
+        "settlementAmount": "626",
+        "bankAmount": "-625.38"
+      }
+    }
+  },
+  "steps": [
+    {
+      "drop": "a: prices don't reproduce the ledger",
+      "state": {
+        "account": "new empty INR SECURITIES account, FIFO defaults",
+        "record": null
+      },
+      "files": {
+        "transactionStatement": "s01-inception/transaction-statement.csv",
+        "bankBook": "s11-ledger-precision/a-prices/bank-book.csv",
+        "openLots": "s01-inception/open-lots.csv",
+        "capitalGainLoss": "s01-inception/capital-gain-loss.csv",
+        "portfolioAppraisal": "s01-inception/portfolio-appraisal.csv",
+        "capitalRegister": "s01-inception/capital-register.csv"
+      },
+      "checks": {
+        "C1": "pass",
+        "C2": "pass",
+        "C3": "pass",
+        "C4": {
+          "result": "fail",
+          "why": "Bank Book record 11 (Buy 17/11 EXAMPLE POWER LTD) has -2,948.36, but T3's amount is 2948.3676: |2948.36 − 2948.3676| = 0.0076 > 0.005, and 2948.36 ≠ round(2948.3676, 2) = 2948.37. Neither the leg nor the row pairs.",
+          "message": "This PMS's printed prices don't reproduce its cash; this add-on can't match it exactly."
+        },
+        "C5": {
+          "result": "pass",
+          "why": "The interval stays non-empty (see NOTES.md). Only C4 catches this."
+        },
+        "C6": "not-evaluated",
+        "C7": "pass",
+        "C8": "pass",
+        "C9": "pass",
+        "C10": "pass",
+        "C11": "not-applicable"
+      },
+      "rounding": "not computed (spec §3.4: every ledger row must be matched first)",
+      "outcome": "refused",
+      "newCount": 0
+    },
+    {
+      "drop": "b: fabricated closing balance",
+      "state": {
+        "account": "new empty INR SECURITIES account, FIFO defaults",
+        "record": null
+      },
+      "files": {
+        "transactionStatement": "s01-inception/transaction-statement.csv",
+        "bankBook": "s11-ledger-precision/b-balance/bank-book.csv",
+        "openLots": "s01-inception/open-lots.csv",
+        "capitalGainLoss": "s01-inception/capital-gain-loss.csv",
+        "portfolioAppraisal": "s01-inception/portfolio-appraisal.csv",
+        "capitalRegister": "s01-inception/capital-register.csv"
+      },
+      "checks": {
+        "C1": "pass",
+        "C2": "pass",
+        "C3": "pass",
+        "C4": "pass",
+        "C5": {
+          "result": "fail",
+          "why": "At record 18 (Sec. Tran. Tax 19/11, the last detail row), the interval [6013.6453, 6013.6538] − (0.75 ± 0.005) = [6012.8903, 6012.9088] doesn't meet [6112.895, 6112.905]. Empty."
+        },
+        "C6": {
+          "result": "fail",
+          "why": "Appraisal Cash 6,012.90 ≠ Grand Total Balance 6,112.90. (A rounding CREDIT of 99.9997 would absorb the fabrication, which is why C5 exists.)"
+        },
+        "C7": "pass",
+        "C8": "pass",
+        "C9": "pass",
+        "C10": "pass",
+        "C11": "not-applicable"
+      },
+      "outcome": "refused",
+      "newCount": 0
+    },
+    {
+      "drop": "c: half-paisa ties printed half-even",
+      "state": {
+        "account": "new empty INR SECURITIES account, FIFO defaults",
+        "record": null
+      },
+      "files": {
+        "transactionStatement": "s11-ledger-precision/c-ties/transaction-statement.csv",
+        "bankBook": "s11-ledger-precision/c-ties/bank-book.csv",
+        "openLots": "s11-ledger-precision/c-ties/open-lots.csv",
+        "capitalRegister": "s11-ledger-precision/c-ties/capital-register.csv"
+      },
+      "period": {
+        "from": "2026-11-16",
+        "to": "2026-11-16"
+      },
+      "clientCode": "ZZ0001",
+      "activities": [
+        {
+          "date": "2026-11-16",
+          "order": 1,
+          "type": "DEPOSIT",
+          "amount": "3000.01",
+          "record": [
+            "deposit",
+            "2026-11-16",
+            "3000.01",
+            0
+          ],
+          "status": "new"
+        },
+        {
+          "date": "2026-11-16",
+          "order": 2,
+          "type": "BUY",
+          "trade": "H2",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-16",
+          "order": 3,
+          "type": "FEE",
+          "sttOf": "H2",
+          "amount": "0.62",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-16",
+          "order": 4,
+          "type": "BUY",
+          "trade": "H1",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-16",
+          "order": 5,
+          "type": "FEE",
+          "rounding": "-0.0095",
+          "amount": "0.0095",
+          "status": "new"
+        }
+      ],
+      "pendingAtTo": [],
+      "replay": {
+        "cashAtTo": "1367.66",
+        "holdings": {
+          "INE000X01014": "5",
+          "INF000Z01018": "50"
+        },
+        "lots": [
+          {
+            "isin": "INE000X01014",
+            "buyDate": "2026-11-16",
+            "quantity": "5",
+            "unitCost": "125.0751",
+            "cost": "625.3755"
+          },
+          {
+            "isin": "INF000Z01018",
+            "buyDate": "2026-11-16",
+            "quantity": "50",
+            "unitCost": "20.1269",
+            "cost": "1006.345"
+          }
+        ],
+        "disposals": []
+      },
+      "checks": {
+        "C1": "pass",
+        "C2": "pass",
+        "C3": "pass",
+        "C4": {
+          "result": "pass",
+          "why": "H1: Bank Book -1,006.34 vs amount 1006.345, exactly 0.005 (the bound is inclusive); half-even 1006.34, where half-up would print 1006.35. Pairing must accept either rounding of a tie. Settlement Amount 1,006.34 vs 1006.345 (no STT): 0.005. H2: 626.00 vs 625.3755 + 0.62 = 625.9955: 0.0045."
+        },
+        "C5": {
+          "result": "pass",
+          "why": "After H1 the interval is the single point [1993.665, 1993.665]: exact balance 1993.665 printed half-even as 1,993.66 (half-up 1,993.67). It ends at [1367.6645, 1367.665]."
+        },
+        "C6": "not-applicable",
+        "C7": "pass",
+        "C8": {
+          "result": "pass",
+          "why": "The ETF lot's total cost 1006.345 is printed 1,006.34 (half-even), within ₹0.01."
+        },
+        "C9": "not-applicable",
+        "C10": "pass",
+        "C11": "not-applicable"
+      },
+      "outcome": "import",
+      "newCount": 5,
+      "checkpoint": {
+        "to": "2026-11-16",
+        "interval": [
+          "1367.6645",
+          "1367.665"
+        ]
+      }
+    }
+  ]
+}

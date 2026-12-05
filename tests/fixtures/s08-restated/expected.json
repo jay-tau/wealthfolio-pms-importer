@@ -1,0 +1,97 @@
+{
+  "scenario": 8,
+  "title": "Restated overlap (one amount changed) and a deleted earlier activity: refused",
+  "trades": "base-trades.json",
+  "steps": [
+    {
+      "drop": "restated overlap",
+      "state": {
+        "account": "after scenario 1",
+        "record": {
+          "to": "2026-11-19",
+          "interval": [
+            "6012.895",
+            "6012.905"
+          ],
+          "timezone": "Asia/Kolkata",
+          "batch": null
+        }
+      },
+      "files": {
+        "transactionStatement": "s08-restated/a/transaction-statement.csv",
+        "bankBook": "s08-restated/a/bank-book.csv",
+        "openLots": "s08-restated/a/open-lots.csv",
+        "capitalGainLoss": "s02-overlap/capital-gain-loss.csv"
+      },
+      "period": {
+        "from": "2026-11-19",
+        "to": "2026-11-25"
+      },
+      "restatement": "T6 Brkg. 0.1499 → 0.1500, so unit price 249.95 and amount 749.85 (was 749.8497)",
+      "activities": "as scenario 2, except: 19/11 BUY T6' (brkg 0.15, unitPrice 249.95, amount 749.85) and its STT FEE 0.75 have new record IDs; 19/11 has no rounding (settled = 6763.50 − 749.85 − 0.75 = 6012.90 = Balance); 23/11 rounding is FEE 0.0004 (7444.86 − 7444.8604) instead of CREDIT 0.0096; 25/11 rounding is CREDIT 0.008 (8972.42 − 8972.412) instead of FEE 0.002",
+      "checks": {
+        "C1": "pass",
+        "C2": "pass",
+        "C3": "pass",
+        "C4": "pass",
+        "C5": "pass",
+        "C6": "not-applicable",
+        "C7": "pass",
+        "C8": "pass",
+        "C9": "pass",
+        "C10": "not-applicable",
+        "C11": {
+          "result": "fail",
+          "why": "Committed day 19/11: the stored BUY T6, its STT FEE and the rounding FEE 0.0003 have no rebuilt match. The rebuilt BUY T6' and its STT FEE have no stored match."
+        }
+      },
+      "outcome": "refused",
+      "newCount": 0
+    },
+    {
+      "drop": "deleted earlier activity",
+      "state": {
+        "account": "after scenario 1, then the user deleted the stored STT FEE of T1 (16/11, 0.70)",
+        "record": {
+          "to": "2026-11-19",
+          "interval": [
+            "6012.895",
+            "6012.905"
+          ],
+          "digest": "of scenario 1's 20 activities"
+        }
+      },
+      "files": {
+        "transactionStatement": "s02-overlap/transaction-statement.csv",
+        "bankBook": "s02-overlap/bank-book.csv",
+        "openLots": "s02-overlap/open-lots.csv",
+        "capitalGainLoss": "s02-overlap/capital-gain-loss.csv"
+      },
+      "period": {
+        "from": "2026-11-19",
+        "to": "2026-11-25"
+      },
+      "checks": {
+        "C1": "pass",
+        "C2": "pass",
+        "C3": {
+          "result": "fail",
+          "why": "The digest of the stored add-on activities dated ≤ 19/11 (19 rows) ≠ the record's digest (20 rows)."
+        },
+        "C4": "pass",
+        "C5": "pass",
+        "C6": "not-applicable",
+        "C7": "pass",
+        "C8": "pass",
+        "C9": "pass",
+        "C10": "not-applicable",
+        "C11": {
+          "result": "fail",
+          "why": "Without the 0.70 FEE, settled(19/11) = 6013.6003, so the rebuilt rounding is FEE 0.7003. The stored one is FEE 0.0003: same record ID, different amount."
+        }
+      },
+      "outcome": "refused",
+      "newCount": 0
+    }
+  ]
+}

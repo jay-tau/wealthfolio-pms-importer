@@ -1,0 +1,76 @@
+{
+  "scenario": 1,
+  "title": "Inception: deposits, buys with and without STT, a second lot, two sales on the last day (NSE and BSE) pending at to, sub-paisa drift over consecutive days",
+  "trades": "base-trades.json",
+  "steps": [
+    {
+      "drop": "s01",
+      "state": { "account": "new empty INR SECURITIES account, FIFO defaults", "record": null },
+      "files": {
+        "transactionStatement": "s01-inception/transaction-statement.csv",
+        "bankBook": "s01-inception/bank-book.csv",
+        "openLots": "s01-inception/open-lots.csv",
+        "capitalGainLoss": "s01-inception/capital-gain-loss.csv",
+        "portfolioAppraisal": "s01-inception/portfolio-appraisal.csv",
+        "capitalRegister": "s01-inception/capital-register.csv"
+      },
+      "period": { "from": "2026-11-16", "to": "2026-11-19" },
+      "clientCode": "ZZ0001",
+      "activities": [
+        { "date": "2026-11-16", "order": 1, "type": "DEPOSIT", "amount": "10000", "record": ["deposit", "2026-11-16", "10000", 0], "status": "new" },
+        { "date": "2026-11-16", "order": 2, "type": "BUY", "trade": "T1", "status": "new" },
+        { "date": "2026-11-16", "order": 3, "type": "FEE", "sttOf": "T1", "amount": "0.7", "status": "new" },
+        { "date": "2026-11-16", "order": 4, "type": "BUY", "trade": "T2", "status": "new" },
+        { "date": "2026-11-16", "order": 5, "type": "FEE", "rounding": "-0.0011", "amount": "0.0011", "status": "new" },
+        { "date": "2026-11-17", "order": 1, "type": "BUY", "trade": "T4", "status": "new" },
+        { "date": "2026-11-17", "order": 2, "type": "FEE", "sttOf": "T4", "amount": "0.51", "status": "new" },
+        { "date": "2026-11-17", "order": 3, "type": "BUY", "trade": "T3", "status": "new" },
+        { "date": "2026-11-17", "order": 4, "type": "FEE", "sttOf": "T3", "amount": "2.95", "status": "new" },
+        { "date": "2026-11-17", "order": 5, "type": "CREDIT", "subtype": "REFUND", "isExternal": false, "rounding": "0.0081", "amount": "0.0081", "status": "new" },
+        { "date": "2026-11-18", "order": 1, "type": "DEPOSIT", "amount": "2500", "record": ["deposit", "2026-11-18", "2500", 0], "status": "new" },
+        { "date": "2026-11-18", "order": 2, "type": "BUY", "trade": "T5", "status": "new" },
+        { "date": "2026-11-18", "order": 3, "type": "CREDIT", "subtype": "REFUND", "isExternal": false, "rounding": "0.001", "amount": "0.001", "status": "new" },
+        { "date": "2026-11-19", "order": 1, "type": "SELL", "trade": "S1", "status": "new" },
+        { "date": "2026-11-19", "order": 2, "type": "FEE", "sttOf": "S1", "amount": "0.99", "status": "new" },
+        { "date": "2026-11-19", "order": 3, "type": "BUY", "trade": "T6", "status": "new" },
+        { "date": "2026-11-19", "order": 4, "type": "FEE", "sttOf": "T6", "amount": "0.75", "status": "new" },
+        { "date": "2026-11-19", "order": 5, "type": "SELL", "trade": "S2", "status": "new" },
+        { "date": "2026-11-19", "order": 6, "type": "FEE", "sttOf": "S2", "amount": "1", "status": "new" },
+        { "date": "2026-11-19", "order": 7, "type": "FEE", "rounding": "-0.0003", "amount": "0.0003", "status": "new" }
+      ],
+      "pendingAtTo": ["S1", "S2"],
+      "replay": {
+        "cashAtTo": "8000.1165",
+        "settledCashAtTo": "6012.9",
+        "holdings": { "INE000X01014": "3", "INE000Y01012": "11", "INF000Z01018": "78" },
+        "lots": [
+          { "isin": "INE000X01014", "buyDate": "2026-11-17", "quantity": "3", "unitCost": "101.3941", "cost": "304.1823" },
+          { "isin": "INE000Y01012", "buyDate": "2026-11-17", "quantity": "8", "unitCost": "245.6973", "cost": "1965.5784" },
+          { "isin": "INE000Y01012", "buyDate": "2026-11-19", "quantity": "3", "unitCost": "249.9499", "cost": "749.8497" },
+          { "isin": "INF000Z01018", "buyDate": "2026-11-16", "quantity": "48", "unitCost": "20.1271", "cost": "966.1008" },
+          { "isin": "INF000Z01018", "buyDate": "2026-11-18", "quantity": "30", "unitCost": "20.3197", "cost": "609.591" }
+        ],
+        "disposals": [
+          { "sale": "S1", "buyDate": "2026-11-16", "quantity": "7", "proceeds": "769.5387", "cost": "701.3181", "gain": "68.2206" },
+          { "sale": "S1", "buyDate": "2026-11-17", "quantity": "2", "proceeds": "219.8682", "cost": "202.7882", "gain": "17.08" },
+          { "sale": "S2", "buyDate": "2026-11-17", "quantity": "4", "proceeds": "999.7996", "cost": "982.7892", "gain": "17.0104" }
+        ]
+      },
+      "checks": {
+        "C1": "pass",
+        "C2": "pass",
+        "C3": "pass",
+        "C4": "pass",
+        "C5": "pass",
+        "C6": "pass",
+        "C7": "pass",
+        "C8": "pass",
+        "C9": "pass",
+        "C10": "pass",
+        "C11": "not-applicable"
+      },
+      "outcome": "import",
+      "checkpoint": { "to": "2026-11-19", "interval": ["6012.895", "6012.905"] }
+    }
+  ]
+}

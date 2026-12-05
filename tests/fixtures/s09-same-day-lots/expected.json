@@ -1,0 +1,360 @@
+{
+  "scenario": 9,
+  "title": "A later partial sale that consumes the second of two same-day lots; two same-day sales of one security where one spans two lots",
+  "securities": {
+    "EXAMPLE INDUSTRIES LTD": {
+      "isin": "INE000X01014",
+      "nameHash": "90f368d7297a07f6910f3e4fb2b335946400aa2849c0d55cea088ed103a7163a"
+    }
+  },
+  "trades": {
+    "B1": {
+      "side": "BUY",
+      "name": "EXAMPLE INDUSTRIES LTD",
+      "exchange": "NSE",
+      "tradeDate": "2026-11-16",
+      "settlementDate": "2026-11-16",
+      "quantity": "10",
+      "printedUnitPrice": "100",
+      "brkg": "0.06",
+      "unitPrice": "100.06",
+      "amount": "1000.6",
+      "sttExact": "1",
+      "stt": "1",
+      "settlementAmount": "1001.6",
+      "bankAmount": "-1000.6"
+    },
+    "B2": {
+      "side": "BUY",
+      "name": "EXAMPLE INDUSTRIES LTD",
+      "exchange": "NSE",
+      "tradeDate": "2026-11-16",
+      "settlementDate": "2026-11-16",
+      "quantity": "10",
+      "printedUnitPrice": "102",
+      "brkg": "0.0612",
+      "unitPrice": "102.0612",
+      "amount": "1020.612",
+      "sttExact": "1.02",
+      "stt": "1.02",
+      "settlementAmount": "1021.63",
+      "bankAmount": "-1020.61"
+    },
+    "B3": {
+      "side": "BUY",
+      "name": "EXAMPLE INDUSTRIES LTD",
+      "exchange": "NSE",
+      "tradeDate": "2026-11-17",
+      "settlementDate": "2026-11-17",
+      "quantity": "5",
+      "printedUnitPrice": "103.5",
+      "brkg": "0.0621",
+      "unitPrice": "103.5621",
+      "amount": "517.8105",
+      "sttExact": "0.5175",
+      "stt": "0.52",
+      "settlementAmount": "518.33",
+      "bankAmount": "-517.81"
+    },
+    "X1": {
+      "side": "SELL",
+      "name": "EXAMPLE INDUSTRIES LTD",
+      "exchange": "NSE",
+      "tradeDate": "2026-11-17",
+      "settlementDate": "2026-11-18",
+      "quantity": "12",
+      "printedUnitPrice": "104",
+      "brkg": "0.0624",
+      "unitPrice": "103.9376",
+      "amount": "1247.2512",
+      "sttExact": "1.248",
+      "stt": "1.25",
+      "settlementAmount": "1246",
+      "bankAmount": "1247.25"
+    },
+    "X2": {
+      "side": "SELL",
+      "name": "EXAMPLE INDUSTRIES LTD",
+      "exchange": "NSE",
+      "tradeDate": "2026-11-18",
+      "settlementDate": "2026-11-19",
+      "quantity": "6",
+      "printedUnitPrice": "105",
+      "brkg": "0.063",
+      "unitPrice": "104.937",
+      "amount": "629.622",
+      "sttExact": "0.63",
+      "stt": "0.63",
+      "settlementAmount": "628.99",
+      "bankAmount": "629.62"
+    },
+    "X3": {
+      "side": "SELL",
+      "name": "EXAMPLE INDUSTRIES LTD",
+      "exchange": "BSE",
+      "tradeDate": "2026-11-18",
+      "settlementDate": "2026-11-19",
+      "quantity": "4",
+      "printedUnitPrice": "105.2",
+      "brkg": "0.0631",
+      "unitPrice": "105.1369",
+      "amount": "420.5476",
+      "sttExact": "0.4208",
+      "stt": "0.42",
+      "settlementAmount": "420.13",
+      "bankAmount": "420.55"
+    }
+  },
+  "steps": [
+    {
+      "drop": "s09",
+      "state": {
+        "account": "new empty INR SECURITIES account, FIFO defaults",
+        "record": null
+      },
+      "files": {
+        "transactionStatement": "s09-same-day-lots/transaction-statement.csv",
+        "bankBook": "s09-same-day-lots/bank-book.csv",
+        "openLots": "s09-same-day-lots/open-lots.csv",
+        "capitalGainLoss": "s09-same-day-lots/capital-gain-loss.csv",
+        "capitalRegister": "s09-same-day-lots/capital-register.csv"
+      },
+      "period": {
+        "from": "2026-11-16",
+        "to": "2026-11-19"
+      },
+      "clientCode": "ZZ0001",
+      "activities": [
+        {
+          "date": "2026-11-16",
+          "order": 1,
+          "type": "DEPOSIT",
+          "amount": "5000",
+          "record": [
+            "deposit",
+            "2026-11-16",
+            "5000",
+            0
+          ],
+          "status": "new"
+        },
+        {
+          "date": "2026-11-16",
+          "order": 2,
+          "type": "BUY",
+          "trade": "B1",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-16",
+          "order": 3,
+          "type": "FEE",
+          "sttOf": "B1",
+          "amount": "1",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-16",
+          "order": 4,
+          "type": "BUY",
+          "trade": "B2",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-16",
+          "order": 5,
+          "type": "FEE",
+          "sttOf": "B2",
+          "amount": "1.02",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-16",
+          "order": 6,
+          "type": "CREDIT",
+          "subtype": "REFUND",
+          "isExternal": false,
+          "rounding": "0.002",
+          "amount": "0.002",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-17",
+          "order": 1,
+          "type": "BUY",
+          "trade": "B3",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-17",
+          "order": 2,
+          "type": "FEE",
+          "sttOf": "B3",
+          "amount": "0.52",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-17",
+          "order": 3,
+          "type": "SELL",
+          "trade": "X1",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-17",
+          "order": 4,
+          "type": "FEE",
+          "sttOf": "X1",
+          "amount": "1.25",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-17",
+          "order": 5,
+          "type": "CREDIT",
+          "subtype": "REFUND",
+          "isExternal": false,
+          "rounding": "0.0005",
+          "amount": "0.0005",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-18",
+          "order": 1,
+          "type": "SELL",
+          "trade": "X2",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-18",
+          "order": 2,
+          "type": "FEE",
+          "sttOf": "X2",
+          "amount": "0.63",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-18",
+          "order": 3,
+          "type": "SELL",
+          "trade": "X3",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-18",
+          "order": 4,
+          "type": "FEE",
+          "sttOf": "X3",
+          "amount": "0.42",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-18",
+          "order": 5,
+          "type": "FEE",
+          "rounding": "-0.0012",
+          "amount": "0.0012",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-19",
+          "order": 1,
+          "type": "CREDIT",
+          "subtype": "REFUND",
+          "isExternal": false,
+          "rounding": "0.0004",
+          "amount": "0.0004",
+          "status": "new"
+        }
+      ],
+      "pendingAtTo": [],
+      "replay": {
+        "cashAtTo": "4753.56",
+        "holdings": {
+          "INE000X01014": "3"
+        },
+        "lots": [
+          {
+            "isin": "INE000X01014",
+            "buyDate": "2026-11-17",
+            "quantity": "3",
+            "unitCost": "103.5621",
+            "cost": "310.6863"
+          }
+        ],
+        "disposals": [
+          {
+            "sale": "X1",
+            "lot": "B1",
+            "buyDate": "2026-11-16",
+            "quantity": "10",
+            "proceeds": "1039.376",
+            "cost": "1000.6",
+            "gain": "38.776"
+          },
+          {
+            "sale": "X1",
+            "lot": "B2",
+            "buyDate": "2026-11-16",
+            "quantity": "2",
+            "proceeds": "207.8752",
+            "cost": "204.1224",
+            "gain": "3.7528"
+          },
+          {
+            "sale": "X2",
+            "lot": "B2",
+            "buyDate": "2026-11-16",
+            "quantity": "6",
+            "proceeds": "629.622",
+            "cost": "612.3672",
+            "gain": "17.2548"
+          },
+          {
+            "sale": "X3",
+            "lot": "B2",
+            "buyDate": "2026-11-16",
+            "quantity": "2",
+            "proceeds": "210.2738",
+            "cost": "204.1224",
+            "gain": "6.1514"
+          },
+          {
+            "sale": "X3",
+            "lot": "B3",
+            "buyDate": "2026-11-17",
+            "quantity": "2",
+            "proceeds": "210.2738",
+            "cost": "207.1242",
+            "gain": "3.1496"
+          }
+        ]
+      },
+      "checks": {
+        "C1": "pass",
+        "C2": "pass",
+        "C3": "pass",
+        "C4": "pass",
+        "C5": "pass",
+        "C6": "not-applicable",
+        "C7": "pass",
+        "C8": "pass",
+        "C9": {
+          "result": "pass",
+          "why": "SR0101 ↔ X1 (17/11, 12). SR0102 ↔ X2 and SR0103 ↔ X3: same ISIN and date, told apart by quantity (6 vs 4). Each row equals a replay disposal, which needs X2 before X3 (file position)."
+        },
+        "C10": "pass",
+        "C11": "not-applicable"
+      },
+      "outcome": "import",
+      "newCount": 17,
+      "checkpoint": {
+        "to": "2026-11-19",
+        "interval": [
+          "4753.555",
+          "4753.565"
+        ]
+      }
+    }
+  ]
+}

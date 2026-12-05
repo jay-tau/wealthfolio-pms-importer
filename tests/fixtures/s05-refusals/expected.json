@@ -1,0 +1,119 @@
+{
+  "scenario": 5,
+  "title": "Gap, different client code and changed timezone: each refused",
+  "trades": "base-trades.json",
+  "steps": [
+    {
+      "drop": "gap",
+      "state": {
+        "account": "after scenario 1",
+        "record": {
+          "to": "2026-11-19",
+          "interval": [
+            "6012.895",
+            "6012.905"
+          ],
+          "timezone": "Asia/Kolkata",
+          "batch": null
+        }
+      },
+      "files": {
+        "transactionStatement": "s12-pending-across/b/transaction-statement.csv",
+        "bankBook": "s12-pending-across/b/bank-book.csv",
+        "openLots": "s12-pending-across/b/open-lots.csv",
+        "portfolioAppraisal": "s12-pending-across/b/portfolio-appraisal.csv"
+      },
+      "period": {
+        "from": "2026-11-27",
+        "to": "2026-11-27"
+      },
+      "checks": {
+        "C2": {
+          "result": "fail",
+          "why": "The record ends 19/11, and these files start 27/11 > 19/11 + 1 day.",
+          "message": "Your last import ended 19/11. These files start 27/11. Download them from 20/11."
+        }
+      },
+      "otherChecks": "not asserted: with a gap, the opening balance and holdings belong to another history",
+      "outcome": "refused",
+      "newCount": 0
+    },
+    {
+      "drop": "different client code",
+      "state": {
+        "account": "after scenario 1",
+        "record": {
+          "to": "2026-11-19",
+          "interval": [
+            "6012.895",
+            "6012.905"
+          ],
+          "timezone": "Asia/Kolkata",
+          "batch": null
+        },
+        "fingerprint": "SHA-256(salt + \"ZZ0001\")"
+      },
+      "files": {
+        "transactionStatement": "s05-refusals/client-code/transaction-statement.csv",
+        "bankBook": "s05-refusals/client-code/bank-book.csv",
+        "openLots": "s05-refusals/client-code/open-lots.csv",
+        "capitalGainLoss": "s05-refusals/client-code/capital-gain-loss.csv"
+      },
+      "period": {
+        "from": "2026-11-20",
+        "to": "2026-11-25"
+      },
+      "clientCode": "ZZ0002",
+      "checks": {
+        "C1": "pass",
+        "C2": {
+          "result": "fail",
+          "why": "The client code ZZ0002 is the same in all four files, but SHA-256(salt + ZZ0002) isn't the stored fingerprint, which was made from ZZ0001."
+        },
+        "C3": "pass",
+        "C4": "pass",
+        "C5": "pass",
+        "C6": "not-applicable",
+        "C7": "pass",
+        "C8": "pass",
+        "C9": "pass",
+        "C10": "not-applicable",
+        "C11": "not-applicable"
+      },
+      "outcome": "refused",
+      "newCount": 0
+    },
+    {
+      "drop": "changed timezone",
+      "state": {
+        "account": "after scenario 1",
+        "record": {
+          "to": "2026-11-19",
+          "interval": [
+            "6012.895",
+            "6012.905"
+          ],
+          "timezone": "Asia/Kolkata",
+          "batch": null
+        },
+        "wealthfolioTimezoneNow": "UTC"
+      },
+      "files": {
+        "transactionStatement": "s03-next-day/transaction-statement.csv",
+        "bankBook": "s03-next-day/bank-book.csv",
+        "openLots": "s03-next-day/open-lots.csv",
+        "capitalGainLoss": "s03-next-day/capital-gain-loss.csv"
+      },
+      "period": {
+        "from": "2026-11-20",
+        "to": "2026-11-25"
+      },
+      "refusal": {
+        "reason": "timezone",
+        "why": "The record's pinned timezone is Asia/Kolkata, but Wealthfolio's timezone setting is now UTC (spec §3.7). Rebuilt times would differ from stored ones, so the drop is refused with an explanation. The spec doesn't say which check (C1-C11) this belongs to."
+      },
+      "outcome": "refused",
+      "newCount": 0
+    }
+  ]
+}
