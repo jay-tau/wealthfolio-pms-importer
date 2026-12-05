@@ -9,7 +9,7 @@ add-on it installs is [`spike/addon.tsx`](../spike/addon.tsx), and the checks ar
 [`spike/checks.mjs`](../spike/checks.mjs). Each required check is a set of assertions: PASS when all
 of them hold, FAIL or ERROR otherwise, and `pnpm spike` exits non-zero unless every required check
 is PASS. Observations are recorded as OBSERVED; nothing depends on them. The run recorded here
-passed all 15 required checks; three runs in a row on Node 26.14.0 gave the same results.
+passed all 15 required checks on Node 26.14.0, and left the checkout unchanged.
 [`tests/spike-checks.test.mjs`](../tests/spike-checks.test.mjs) replays a recorded run through the
 checks and tampers with it, so each check is shown to fail when Wealthfolio behaves otherwise.
 
@@ -30,20 +30,29 @@ It's Wealthfolio's server and its web frontend.
   and a server-sent event stream (`/api/v1/events/stream`). So item 6 shows the event reaching an
   add-on in the web app. The desktop app's event path wasn't run.
 - **Throwaway run.** Each run creates a new run folder, `/var/tmp/pms-spike-XXXXXX`. Everything the
-  run writes goes there: the spike add-on's Vite build, its package, the server's data (bind-mounted
-  with `--mount type=bind`, so a missing folder fails instead of being created), Chromium's profile
-  and every temporary file (`TMPDIR` points into it). The folder stays, for inspection.
+  run writes goes there: the spike add-on's Vite build (its config loaded in memory with
+  `--configLoader runner`, and Vite's cache), its package, the server's data (bind-mounted with
+  `--mount type=bind`, so a missing folder fails instead of being created), Chromium's profile and
+  every temporary file (`TMPDIR` points into it). The folder stays, for inspection. The run fails if
+  the checkout changed: it compares `git status`, `git diff` and Vite's default folders
+  (`node_modules/.vite-temp`, `node_modules/.vite`) before and after.
 - **Safety.** The script refuses a `DOCKER_HOST` or Docker context that isn't a local `unix://`
   socket, a port outside 1024–65535 or one of 1719, 1720 and 1723, and a port something already
-  listens on. It starts the container on `127.0.0.1` only, with auth off and a random secret key, and
-  tracks its ID. Before its first write it checks that `docker port` shows the container publishing
-  the chosen port, that `/api/v1/app/info` echoes a nonce the run passed in `WF_LOGS_DIR` (so the
-  listener is this container), and that the server wrote `profiles.json` into the run's data folder.
-  It reads the profile ID from `profiles.json` only as a single folder name, and opens the database
-  only if its real path (and its WAL files') is inside the run's data folder. It stops the container
-  when the run ends, fails, or gets SIGINT or SIGTERM, even if closing Chromium fails; if
-  `docker stop` fails it prints the command to run. `--keep` leaves the server running after a run
-  that passed.
+  listens on. It resolves the Docker endpoint once at startup and passes it to every docker command,
+  cleanup included, with `--host` and `DOCKER_HOST`. It creates the container (labelled with a
+  per-run nonce), records its ID, and only then starts it, on `127.0.0.1` only, with auth off, a
+  random secret key and every proxy variable (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `ALL_PROXY`,
+  `FTP_PROXY`, upper and lower case) set empty, which it checks with `docker inspect`. Its requests
+  to the server refuse redirects. Before its first write it checks that `docker port` shows the
+  container publishing the chosen port, that `/api/v1/app/info` echoes the nonce the run passed in
+  `WF_LOGS_DIR` (so the listener is this container), and that the server wrote `profiles.json` into
+  the run's data folder. It reads `profiles.json` and opens the database only as regular files, not
+  links, whose real paths are inside the run's data folder; the database's `-wal` and `-shm`, beside
+  the path actually opened, must be too. It reads the profile ID only as a single folder name. It
+  removes the container (`docker rm --force`) when the run ends, fails, or gets SIGINT or SIGTERM,
+  even if closing Chromium fails; interrupted while `docker create` runs, it finds the container by
+  its label. If removal fails it prints the command to run. `--keep` leaves the server running after
+  a run that passed (README).
 - **Setup.** The script sets the base currency to INR and the timezone to Asia/Kolkata, marks
   onboarding done, and installs the spike add-on through `POST /api/v1/addons/install-zip`.
 - **The add-on.** The spike's zip uses the real `manifest.json`: id `pms-importer`, with exactly the
@@ -56,7 +65,7 @@ It's Wealthfolio's server and its web frontend.
 - **Made-up data.** One SECURITIES account in INR and one made-up listing, `SPKA` on XNSE with manual
   pricing, so no quotes are fetched.
   - 16/11: a 10,000 deposit; BUY 7 × 100.0633 with amount 700.4458 (0.0027 over the product,
-    700.4431); two FEEs; a CREDIT with subtype REFUND.
+    700.4431); two FEEs; a CREDIT with subtype REFUND that also carries add-on metadata.
   - 17/11: BUY 5 @ 200, SELL 9 × 109.9341 with amount 989.4096 (0.0027 over the product, 989.4069)
     and BUY 5 @ 300, sent in that order but timed 09:00:02, 09:00:03 and 09:00:01; then a CREDIT with
     subtype FEE_REFUND.
@@ -79,14 +88,14 @@ its own timestamp (spec §3.7), so that doesn't matter here, and this spike test
 | 5 | Record IDs and metadata at `checkImport`, `import` and `getAll` | PASS |
 | 6 | `onUpdateComplete` fires after an import that inserts rows | PASS |
 | 6b | A duplicate-only import succeeds with nothing imported | PASS |
-| 7 | An empty import resolves with `success: false` and stores nothing | PASS (it doesn't throw) |
+| 7 | An empty import resolves with `success: false` and stores nothing | PASS (it doesn't throw; same activity IDs before and after) |
 | 8 | Default `meta.accounting` is FIFO, generic, account-scoped | PASS (written out in full, never absent, for new accounts) |
 | 9 | The `accounts.create` payload | PASS |
 | 10 | SDK names of every permission in spec §12, and the permission guard | PASS |
 | 11 | Holdings after the import: cash, quantity, cost basis | PASS |
 | 12 | What an add-on could read of lots and disposals | PASS (open lots only, through the undeclared `getHolding`) |
 | 13 | Ticker search returns the existing listing's canonical fields | PASS |
-| 14 | Dates and decimals: unset timezone, UTC dates, numbers from `checkImport` | PASS |
+| 14 | Dates and decimals: unset timezone, UTC dates, numbers from `checkImport`, exact strings imported | PASS |
 
 Observations: no event followed the duplicate-only import within 5 s; the host image as above.
 
@@ -108,7 +117,7 @@ Observations: no event followed the duplicate-only import within 5 s; the host i
 
    | Subtype | `isExternal` sent | Stored metadata (`getAll` and database) | Net contribution change |
    | --- | --- | --- | --- |
-   | REFUND | false | `{"flow":{"is_external":false}}` | 0 |
+   | REFUND (with add-on metadata) | false | `{"addons":{"pms-importer":{"roundingDate":"2026-11-16"}},"flow":{"is_external":false}}` | 0 |
    | FEE_REFUND | false | `{"flow":{"is_external":false}}` | 0 |
    | REFUND | absent | `null` | 0 |
    | FEE_REFUND | absent | `null` | 0 |
@@ -123,9 +132,11 @@ Observations: no event followed the duplicate-only import within 5 s; the host i
 5. `checkImport` and `import` return the 13 record IDs exactly as sent, in order (e.g.
    `ws1:spike-buy-1`), with the add-on's metadata as sent and rows sent without metadata having none.
    `getAll` returns exactly the 13 as `addon:pms-importer:<id as sent>`, matching the database's
-   `source_record_id`. The BUY's metadata is `{"addons":{"pms-importer":{…as sent…}}}`; a CREDIT's
-   `flow` sits beside, not inside, `addons`; rows with neither have `metadata: null`. `import`'s
-   `persistedRows` name exactly the 13 activities `getAll` returns.
+   `source_record_id`. The BUY's metadata is `{"addons":{"pms-importer":{…as sent…}}}`. The REFUND
+   CREDIT sent with both add-on metadata and `isExternal: false` is stored, in `getAll` and in the
+   database, as `{"addons":{"pms-importer":{"roundingDate":"2026-11-16"}},"flow":{"is_external":false}}`:
+   `flow` and `addons` are siblings, and both are kept. Rows with neither have `metadata: null`.
+   `import`'s `persistedRows` name exactly the 13 activities `getAll` returns.
 6. The add-on subscribed first, then created the account. Creating the account fired one
    `onUpdateComplete` on its own; the add-on waited for it, and a quiet second, before importing.
    `import` returned after about 10 ms with `success: true`, 13 imported and 13 persisted rows, and
@@ -138,8 +149,9 @@ Observations: no event followed the duplicate-only import within 5 s; the host i
      `{"total":13,"imported":0,"skipped":13,"duplicates":13,"assetsCreated":0,"success":true,"errorMessage":null}`
      and no persisted rows. Observed: no event followed within 5 s.
 7. `activities.import([])` **resolves** with `summary.success: false`, `imported: 0`, the message
-   "Account is required for all activities." and `persistedRows: []`. It doesn't throw. The account
-   still has its 13 activities.
+   "Account is required for all activities." and `persistedRows: []`. It doesn't throw. The account's sorted
+   activity IDs are the same before and after, and are the 13 imported. Other failures can still
+   reject the call (spec §4.1).
 8. `accounts.create` stores and returns `meta` as
    `{"accounting":{"costBasisMethod":"FIFO","costBasisProfile":"GENERIC","poolingScope":"ACCOUNT","lotSelectionStrategy":null,"settingsJson":{},"createdAt":"…","updatedAt":"…"}}`.
    All 3 lots and 2 disposals have `cost_basis_method` FIFO.
@@ -166,11 +178,16 @@ Observations: no event followed the duplicate-only import within 5 s; the host i
 13. `searchTicker("SPIKE EXAMPLE")` returned one existing result for the manual asset, with
     `canonicalSymbol` `SPKA`, `canonicalExchangeMic` `XNSE` (spec §5), `exchangeMic` `XNSE`,
     `currency` INR, `quoteMode` MANUAL and `existingAssetId` = the BUY's stored asset. Its `symbol` is
-    `SPKA.NS`. It wasn't tried against Yahoo.
+    `SPKA.NS`. The check validated only this local (existing) result's canonical fields. Wealthfolio
+    also attempts a provider (Yahoo) search for the query; whatever that returned, or failed to
+    return, wasn't asserted.
 14. On a fresh install, Wealthfolio's timezone setting is `""`, not missing. A row sent as
     `2026-11-16T09:00:01+05:30` comes back from `getAll`, and is stored, as
     `2026-11-16T03:30:01+00:00` (UTC, RFC 3339). `checkImport` returns decimals as JSON numbers
-    (`7`, `100.0633`, `700.4458`); `getAll` returns them as strings.
+    (`7`, `100.0633`, `700.4458`); `getAll` returns them as strings. The add-on imported
+    `checkImport`'s rows with its own decimal strings put back by record ID (spec §4.1); the recorded
+    import payload carries all 47 decimal fields as the exact strings sent, and Wealthfolio accepted
+    it.
 
 ## Changes the spike implies for the spec
 
@@ -179,11 +196,13 @@ None of these change the design; they pin down details. This PR makes them in `d
 1. **§3.4 and §4.1, the rounding CREDIT subtype.** Use `REFUND`, the subtype the engine recognises,
    with `isExternal: false`. Both `REFUND` and `FEE_REFUND` are accepted, and in a SECURITIES account
    both are internal unless flagged external. `FEE_REFUND` is just an SDK UI label.
-2. **§4.1 and §7.1, import results.** `import` reports failure by resolving, not throwing.
-   `import([])` resolves with `success: false`; a duplicate-only import resolves with
-   `success: true` and `imported: 0`. The host layer checks `summary.success`, `summary.imported`
-   and `persistedRows` after every `import`. The add-on never sends known rows, and calls nothing
-   when none are new.
+2. **§4.1 and §7.1, import results.** The spike shows two specific results, not a general rule:
+   `import([])` resolves with `success: false` ("Account is required for all activities."), and a
+   duplicate-only import resolves with `success: true` and `imported: 0`. It didn't show which other
+   failures resolve and which reject; a failed account lookup, for example, may reject the call. So
+   the host layer handles both a rejected `import` and a resolved summary that isn't a full success,
+   checking `summary.success`, `summary.imported` and `persistedRows` after every `import`. The
+   add-on never sends known rows, and calls nothing when none are new.
 3. **§6 C3, `meta.accounting`.** An account created by 3.13.1, through the add-on or the app, never
    has `meta.accounting` absent. It's written in full, with `settingsJson: {}` and its own
    `createdAt`/`updatedAt`. C3 compares only `costBasisMethod` = FIFO, `costBasisProfile` =
@@ -220,5 +239,6 @@ None of these change the design; they pin down details. This PR makes them in `d
 - The desktop (Tauri) app wasn't run. Its import and lot engine are the same Rust crates; only the
   event transport differs (see Host).
 - How Wealthfolio assigns activities to days when its timezone is `""` (change 6 above).
-- A real Yahoo `searchTicker` result for an ISIN. That needs the network, and it belongs to step 7's
-  listing cards.
+- An asserted provider (Yahoo) `searchTicker` result, e.g. for an ISIN. Wealthfolio attempts the
+  provider search, but the check looks only at the local result. Checking provider results needs the
+  network, and belongs to step 7's listing cards.

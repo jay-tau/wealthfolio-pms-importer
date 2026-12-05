@@ -45,7 +45,26 @@ passes. It needs:
 - Chromium for playwright-core: `pnpm exec playwright-core install chromium`;
 - a free local port: 18088, or set `PMS_SPIKE_PORT`.
 
-It writes only under a new `/var/tmp/pms-spike-XXXXXX` folder and stops its container when it ends.
+It writes only under a new `/var/tmp/pms-spike-XXXXXX` folder, fails if the checkout changed, and
+removes its container when it ends.
+
+`pnpm spike --keep` leaves the container running after a run that passed, so you can open
+Wealthfolio at the address it prints. It prints the command that stops it, which also removes the
+container:
+
+```sh
+docker --host unix:///var/run/docker.sock stop <container ID>
+```
+
+(with the Docker endpoint and container ID from the spike's output). A run that fails always
+removes its container.
+
+## Release setup
+
+Releases are published by `.github/workflows/release.yml` when a `v*` tag is pushed on `main`. The
+workflow checks the tag before and after publishing, but the tags themselves should also be
+protected by a repository ruleset on `refs/tags/v*`: no updates, no deletions, and creation
+restricted to maintainers. That's a repository setting, not something in this repository's files.
 
 ## License
 

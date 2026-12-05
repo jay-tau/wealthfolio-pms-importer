@@ -265,13 +265,19 @@ Every row: `isDraft: false`, `isValid: true`, decimals as strings. The rows sent
 ones `checkImport` returned (with Wealthfolio's resolved fields), provided every row is valid and
 none is flagged a duplicate; otherwise nothing is sent and the screen says why. `checkImport` returns
 amounts as JS numbers, which can lose digits for large values, so the add-on always puts its own
-exact decimal strings back into `quantity`, `unitPrice`, `amount`, `fee` and `tax` before importing
-and never relies on the returned numbers. After
-every `import`, the host layer checks the result, because `import` reports failure by resolving, not
-by throwing: it needs `summary.success: true` with `summary.imported` and `persistedRows` both equal
-to the number of rows sent. An empty `import([])` resolves with `success: false`. Rows that are all
-duplicates resolve with `success: true` and `imported: 0`; the add-on never sends known rows (§7.1),
-so a short count is a failure too.
+exact decimal strings back into `quantity`, `unitPrice`, `amount`, `fee` and `tax`, matching rows
+by `sourceRecordId`, before importing, and never relies on the returned numbers. If `checkImport`
+returns a record ID that wasn't sent, misses one, or returns one twice, nothing is imported.
+
+`import` can fail in two ways, and the host layer handles both after every call:
+
+- **It rejects** (throws), e.g. when an account lookup fails. The import failed; the screen says why.
+- **It resolves with a summary that isn't a full success.** The host layer needs
+  `summary.success: true` with `summary.imported` and `persistedRows` both equal to the number of
+  rows sent; anything else is a failure. Two cases are known from the spike: an empty `import([])`
+  resolves with `success: false` ("Account is required for all activities."), and rows that are all
+  duplicates resolve with `success: true` and `imported: 0`. The add-on never calls `import([])`
+  and never sends known rows (§7.1), so a short count is a failure too.
 
 ### 4.2 Reading back
 
@@ -366,10 +372,12 @@ which reads Wealthfolio's database directly to prove its stored lots and disposa
 ### 7.1 Matching existing activities
 
 After rounding is built, each built activity is looked up by record ID among the account's stored
-add-on activities. Found: "already imported", not sent. If none are new, `import` isn't called (an
-empty `import([])` resolves with `success: false`); the drop still runs every check and can advance
+add-on activities. Found: "already imported", not sent. If none are new, `import` isn't called:
+`import([])` specifically resolves with `success: false` ("Account is required for all
+activities."), which would read as a failed import. The drop still runs every check and can advance
 the checkpoint. Known rows are never sent: Wealthfolio would skip them as duplicates and resolve with
-`success: true` and `imported: 0`.
+`success: true` and `imported: 0`. Whenever `import` is called, a rejected call and an unsuccessful
+summary are both import failures (§4.1).
 
 ### 7.2 Stored state
 
