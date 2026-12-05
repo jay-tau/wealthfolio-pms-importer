@@ -216,9 +216,9 @@ Pairing is a complete one-to-one matching between the due legs and the Buy/Sell 
 rows: if any complete matching exists, the drop pairs (a first-come assignment that leaves a leg
 unpaired when another assignment would pair everything is wrong). Among complete matchings, the
 eligible ones are those under which C5, exactly as defined in §6, passes. If at least one complete
-matching is eligible, only eligible ones are considered; if none is, all complete matchings are
-considered, C4's pairing requirement is met, and C5 reports the failure of the matching chosen
-below. (C4's other conditions, such as Settlement Amount, are judged as usual.) The order
+matching is eligible, only eligible ones are considered; if complete matchings exist but none is
+eligible, all of them are considered, C4's pairing requirement is met, and C5 reports the failure
+of the matching chosen below. If no complete matching exists, C4 fails and C5 isn't evaluated. (C4's other conditions, such as Settlement Amount, are judged as usual.) The order
 below chooses among the considered matchings: taking legs in order (carry-ins first, by their stored trade activity's time
 and then record ID, then this drop's legs in Transaction Statement order), each leg gets the
 earliest row in Bank Book order that still leaves a considered matching for the rest. A leg and a
