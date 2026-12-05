@@ -69,7 +69,9 @@ protected by a repository ruleset on `refs/tags/v*`: no updates, no deletions, a
 restricted to maintainers. That's a repository setting, not something in this repository's files.
 
 If the release job fails after publishing, its error says which case it is. In each case, look at
-the release on GitHub and at the commit the tag names (`git ls-remote --tags origin <tag>`):
+the release on GitHub and at the commit the tag names
+(`gh api repos/<owner>/<repo>/commits/refs/tags/<tag> --jq .sha`, which resolves annotated tags to
+their commit, as the workflow does):
 
 - **"the release was deleted"** or **"the release couldn't be confirmed deleted"**: the published
   release didn't match the built commit. If the release still exists, delete it with
