@@ -395,7 +395,7 @@ In add-on storage (which replicates to paired devices):
 
 ```
 salt                      random, created once
-account:<accountId>       { fingerprint, timezone, to | null, digest, batch? }
+account:<accountId>       { fingerprint, timezone, to | null, digest, batch?, forgetting? }
 interval:<accountId>:<date>   [lo, hi] at the end of each committed ledger date
 ```
 
@@ -404,9 +404,15 @@ interval:<accountId>:<date>   [lo, hi] at the end of each committed ledger date
   drop writes the dates it covers; for committed dates the values must be equal (C5). Only keys
   dated ≤ the record's `to` count as committed: a key dated after `to` is left over from an
   unfinished batch and is ignored by C5 and the next drop's start. During recovery (an open batch),
-  keys after `to` may be rewritten before step 4 publishes the checkpoint. "Forget this account"
-  (§7.3) deletes the account's `interval:` keys, then its record; keys left without a record are
-  ignored.
+  keys after `to` may be rewritten before step 4 publishes the checkpoint. A key can also be left
+  with no record (an interrupted "Forget this account", §7.3) on a date no later drop writes (a day
+  without ledger rows); once a new record's `to` passed it, it would look committed. So **creating a
+  fresh `account:` record** (the first import, when there is no record) first deletes every
+  `interval:<accountId>:*` key, then writes the record: every key that can be committed was written
+  by a drop under that record.
+- `forgetting` = true while "Forget this account" (§7.3) runs. A drop for an account whose record
+  has `forgetting` is refused, saying to press "Forget this account" again, until Forget is pressed
+  again and finishes.
 - `digest` = SHA-256 over the normalised economic fields (as in C11) of every committed add-on
   activity, in record-ID order. Each drop recomputes it from stored add-on activities dated ≤ `to`
   and must match (C3). With `to` null it's the digest of nothing.
@@ -421,8 +427,9 @@ interval:<accountId>:<date>   [lo, hi] at the end of each committed ledger date
 - Without a batch, no add-on activity may be dated after `to` (or exist at all when `to` is null).
 - **Write protocol**, one import at a time per account:
   1. Re-read the account's activities and the record; rerun C2, C3 and C11 against them.
-  2. Write the record with `batch` (and, on the first import, `fingerprint`, `timezone`, `to: null`,
-     the empty digest) before calling `import`.
+  2. Write the record with `batch` before calling `import`. On the first import (no record), first
+     delete every `interval:<accountId>:*` key, then write the record with `fingerprint`,
+     `timezone`, `to: null`, the empty digest and `batch`.
   3. Import, wait (§6), re-read. Every planned row must be stored and POSTED with the planned fields,
      and no other add-on row may exist after the record's `to`.
   4. Write the drop's interval keys, then publish the checkpoint: one write of the record with
@@ -445,12 +452,16 @@ the screen lists the differences. v1 doesn't repair or delete anything itself: t
 account's activities in Wealthfolio (the screen says how), then presses "Forget this account" on the
 settings panel, and re-drops from inception.
 
-"Forget this account" first confirms the account has no add-on activities left. Then it deletes the
-account's `interval:` keys, and deletes the `account:` record last. A drop for an account with no
-record treats any `interval:` keys left for that account as absent: they're ignored (an inception
-drop starts at [0, 0] and C5 compares nothing with them) and overwritten by step 4. So an
-interrupted reset can simply be repeated, or followed by a fresh inception drop, and no interval
-from the forgotten import takes part in the next one.
+"Forget this account" first confirms the account has no add-on activities left. Then it writes the
+record with `forgetting: true`, deletes the account's `interval:` keys, and deletes the `account:`
+record last. If it's interrupted:
+
+- **The record still exists** (with `forgetting`): every drop for the account is refused until the
+  user presses "Forget this account" again and it finishes. Its remaining keys are never read.
+- **The record is gone** but some `interval:` keys remain: the next drop is a first import. Its C5
+  starts at [0, 0] and compares nothing with the leftover keys, and creating its fresh record (§7.2
+  step 2) first deletes every `interval:<accountId>:*` key, including ones on dates the drop doesn't
+  write. So no interval from the forgotten import is ever committed under the new record.
 
 ## 8. User flow and check screen
 
@@ -519,7 +530,9 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   9. A later partial sale that consumes the second of two same-day lots; two same-day sales of one
      security where one spans two lots.
   10. Interrupted import (crash after `import`, before step 4): the same drop recovers; a different
-      drop is refused.
+      drop is refused. Interrupted Forget: drops refused while its record remains; once the record
+      is gone, a fresh inception drop deletes the leftover interval keys (including one on a date it
+      doesn't write), so a later overlap starts from the right stored date.
   11. Printed prices that don't reproduce the ledger: refused. A fabricated closing balance:
       refused. Half-paisa ties printed half-even: accepted.
   12. A pending trade that settles in a period after the next one (pending across a whole drop).

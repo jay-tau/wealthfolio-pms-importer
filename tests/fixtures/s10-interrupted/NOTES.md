@@ -21,12 +21,33 @@ State: the first import of scenario 1 crashed after `import` and before step 4. 
 
 No CSVs of its own: it uses scenario 1's and scenario 3's.
 
-## Leftover interval keys without a record
+## An interrupted Forget
 
-The account is empty and has no record, but two `interval:` keys are left: 16/11 [1367.6645, 1367.665]
-(scenario 11c's value) and 18/11 [9999.995, 10000.005] (made up). "Forget this account" deletes keys
-before the record, so this shouldn't happen, but a drop must not be affected if it does (spec §7.3).
-Dropping `s01-inception` is a first import: C5 starts at [0, 0], ignores both keys and compares
-nothing with them, and passes with scenario 1's trace (16/11 ends at [8331.8761, 8331.885] and 18/11
-at [6763.495, 6763.5035], both different from the leftovers). Step 4 overwrites them, so the record
-then has exactly scenario 1's four keys.
+"Forget this account" sets `forgetting` on the record, deletes the account's `interval:` keys, then
+deletes the record (spec §7.3).
+
+**Record gone, keys left.** The account is empty and has no record, but three `interval:` keys are
+left: 16/11 [1367.6645, 1367.665] (scenario 11c's value), 18/11 [9999.995, 10000.005] and Sat 28/11
+[5000, 5000.005] (both made up). Dropping `s01-inception` is a first import: C5 starts at [0, 0],
+ignores the keys and compares nothing with them, and passes with scenario 1's trace (16/11 ends at
+[8331.8761, 8331.885] and 18/11 at [6763.495, 6763.5035], both different from the leftovers). Step 2
+creates a fresh record, so it first deletes every `interval:<accountId>:*` key (all three), then
+writes the record. Step 4 writes scenario 1's four keys, so storage then holds exactly 16/11 to
+19/11. No drop ever writes 28/11 (a Saturday, no ledger rows), so only the deletion removes it.
+
+Then `s03-next-day` and `s12-pending-across` a, b and c are imported as in scenarios 3 and 12; the
+record ends 30/11 with keys 16/11 to 19/11, 20/11, 23/11, 25/11, 26/11, 27/11 and 30/11 (each
+scenario's checkpoint values, unchanged).
+
+**The later overlap.** Re-dropping `s12-pending-across/c` (from 30/11, an overlap of the committed
+30/11) must start from the last committed key before 30/11. Keys dated < 30/11 and ≤ `to` 30/11:
+the latest is 27/11 [8055.3596, 8055.365]. Opening 8,055.36 ± 0.005 = [8055.355, 8055.365]; overlap
+= [max(8055.3596, 8055.355), min(8055.365, 8055.365)] = [8055.3596, 8055.365], scenario 12 c's start.
+The walk is then 12 c's and ends at [8137.415, 8137.425], equal to the stored 30/11 key. All three
+rows are already imported: `import` isn't called. Had 28/11 survived, it would be the latest key
+before 30/11 and ≤ `to`, the start would be [5000, 5000.005], and [8055.355, 8055.365] wouldn't
+overlap it: C5 would fail a correct drop.
+
+**Record still there.** If Forget is interrupted after deleting the 16/11 and 17/11 keys, the record
+(with `forgetting`) remains. Dropping `s01-inception` is refused: the screen says to press "Forget
+this account" again. The remaining keys (18/11, 19/11) are never read.

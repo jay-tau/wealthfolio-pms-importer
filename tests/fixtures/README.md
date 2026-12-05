@@ -29,6 +29,9 @@ Conventions in `expected.json`:
   `interval:` key's date to its `[lo, hi]`; `checkpoint.intervals` lists the keys the drop writes
   (the record afterwards holds those plus the earlier ones). Only keys dated ≤ the record's `to`
   are committed.
+- A `state` may be a string `"after x"`: the stored state after the step whose `drop` starts with
+  `x:` in the same file, that is, that step's state plus its `checkpoint` (its intervals added, its
+  `to` as the record's `to`).
 - A later drop's C5 may give a `start`: `storedDate` (the last committed ledger date before `from`),
   its `stored` interval, the `opening` balance, and the `overlap` of [opening − 0.005, opening +
   0.005] with the stored interval, where the walk starts (spec §3.4).
@@ -58,12 +61,13 @@ Conventions in `expected.json`:
 
 ## Interval keys without a record
 
-"Forget this account" deletes the account's `interval:` keys first and its `account:` record last
-(spec §7.3). If that's interrupted, keys can be left with no record. A drop for an account with no
-record treats them as absent: an inception drop's C5 starts at [0, 0] and compares nothing with
-them, and step 4 overwrites them. `s10-interrupted` has a step for this: leftover keys from an
-earlier, different import (scenario 11c's 16/11 value and a made-up 18/11 one) don't affect
-scenario 1's C5, and are overwritten by its checkpoint.
+"Forget this account" sets `forgetting` on the record, deletes the account's `interval:` keys and
+deletes its `account:` record last (spec §7.3). While the record exists, drops are refused. If keys
+are left with no record, the next drop is a first import: its C5 starts at [0, 0] and compares
+nothing with them, and creating its fresh record first deletes every `interval:<accountId>:*` key,
+including ones on dates no drop writes (a weekend). `s10-interrupted` has steps for both: leftover
+keys (scenario 11c's 16/11 value and made-up 18/11 and Sat 28/11 ones) are gone before any later C5
+runs, so a re-drop of 12 c after scenarios 1, 3 and 12 starts from 27/11, not 28/11.
 
 ## Assumptions the spec leaves open
 
@@ -80,4 +84,4 @@ These shape the expected values. Each is noted where it applies.
    because an Appraisal without a `Cash Rec/Payable` row hasn't been seen either.
 5. Scenario 12 needs a sale that settles two business days after its trade date (a settlement holiday
    on 27/11). With strict T+1 settlement, the drop in between would have no trades, and empty
-   reports are refused.
+   reports are refused. The holiday delays sale settlements only: buys settle on their trade date.
