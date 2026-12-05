@@ -82,6 +82,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           node scripts/release-notes.mjs "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+          . scripts/read-retry.sh
           # Publish only if the tag still names the commit that was checked and built, and that
           # commit is still on main.
           # main contains the commit when main is identical to it or ahead of it.
@@ -95,12 +96,21 @@ jobs:
             echo "::error::$GITHUB_REF_NAME now points at $tagged, not the built commit $GITHUB_SHA"
             exit 1
           fi
+          # Never publish a tag listed in .release-abandoned on main, read now so that a re-run of an
+          # older run sees it too. The file always exists, so a failed read fails the job.
+          abandoned=$(read_retry gh api -H "Accept: application/vnd.github.raw+json" "repos/$GITHUB_REPOSITORY/contents/.release-abandoned?ref=main") || {
+            echo "::error::Couldn't read .release-abandoned on main; nothing was published"
+            exit 1
+          }
+          if printf '%s\n' "$abandoned" | sed 's/#.*//' | tr -d ' \t\r' | grep -Fqx -- "$GITHUB_REF_NAME"; then
+            echo "::error::$GITHUB_REF_NAME is in .release-abandoned on main, so it isn't published"
+            exit 1
+          fi
           gh release create "$GITHUB_REF_NAME" "$ZIP" "$ZIP.sha256" --verify-tag \
             --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
           # --verify-tag only checks that the tag exists. Read the tag and the release back, with
           # retries. Delete the release only when a read confirms a mismatch; a read that keeps
           # failing leaves the release in place and fails the job.
-          . scripts/read-retry.sh
           unreadable() {
             echo "::error::Couldn't read back $1 after publishing; the release was left in place. Check that $GITHUB_REF_NAME names $GITHUB_SHA."
             exit 1

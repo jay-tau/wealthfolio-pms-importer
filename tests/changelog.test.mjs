@@ -157,23 +157,26 @@ test("pnpm changelog adds an [Unreleased] section above the newest release, or a
 test("pnpm changelog refuses a section whose markers are missing or broken, and changes nothing", async () => {
   const good = header + section("## [Unreleased]", handWritten);
   const cases = [
-    [good.replace(list("fixes"), ""), /needs the marker lines of the fixes list: ### Fixes, then <!-- begin generated: fixes --> and <!-- end generated: fixes -->/],
-    [good.replace(/<!-- (begin|end) generated: \w+ -->\n/g, ""), /needs the marker lines of the upgrading, improvements, fixes lists/],
-    [good.replace("<!-- end generated: fixes -->", ""), /the fixes list isn't closed/],
-    [good.replace("<!-- end generated: upgrading -->", ""), /the upgrading list isn't closed before the heading at line/],
-    [good.replace("<!-- end generated: upgrading -->", "<!-- begin generated: upgrading -->"), /the upgrading list isn't closed before line/],
-    [good.replace("<!-- begin generated: fixes -->", "<!-- end generated: fixes -->\n<!-- begin generated: fixes -->"), /ends the fixes list, which isn't open there/],
-    [good + list("fixes") + "\n", /has two fixes lists/],
-    [good.replace("generated: fixes", "generated: fix"), /unknown list "fix"/],
-    // Each list under its own heading.
-    [good.replace("### Improvements", "### Swap").replace("### Fixes", "### Improvements").replace("### Swap", "### Fixes"),
-      /the improvements list \(line \d+\) must be under "### Improvements", not under "### Fixes"/],
-    [good.replace("### Upgrading", "### Upgrade notes"), /the upgrading list \(line \d+\) must be under "### Upgrading", not under "### Upgrade notes"/],
+    [good.replace(list("fixes"), ""), /CHANGELOG\.md line 5 \(in \[Unreleased\]\): the section needs the marker lines of the fixes list: "### Fixes", then "<!-- begin generated: fixes -->" and "<!-- end generated: fixes -->"/],
+    [good.replace(/<!-- (begin|end) generated: \w+ -->\n/g, ""), /the section needs the marker lines of the upgrading, improvements, fixes lists/],
+    [good.replace("<!-- end generated: fixes -->", ""), /line \d+ \(in \[Unreleased\]\): the fixes list isn't closed/],
+    [good.replace("<!-- end generated: upgrading -->", ""), /the upgrading list isn't closed before this heading/],
+    [good.replace("<!-- end generated: upgrading -->", "<!-- begin generated: upgrading -->"), /the upgrading list isn't closed before this line/],
+    [good.replace("<!-- begin generated: fixes -->", "<!-- end generated: fixes -->\n<!-- begin generated: fixes -->"), /this line ends the fixes list, which isn't open here/],
+    [good + list("fixes") + "\n", /a second fixes list/],
+    [good.replace("generated: fixes", "generated: fix"), /"<!-- begin generated: fix -->": the only HTML comments allowed in a release section are the generated lists' marker lines/],
+    // Each list under its own heading, the headings in order.
+    [good.replace(list("improvements"), list("fixes") + "\n" + list("improvements")).replace("### Fixes\n\n" + list("fixes"), "### Fixes"),
+      /the fixes list must be under "### Fixes", not under "### Improvements"/],
     [good.replace("### Highlights\n", list("fixes") + "\n\n### Highlights\n").replace("### Fixes\n\n" + list("fixes"), "### Fixes"),
-      /the fixes list \(line \d+\) must be under "### Fixes", not above the section's first ### heading/],
-    [good.replace("<!-- end generated: fixes -->", "### Later\n<!-- end generated: fixes -->"), /the fixes list isn't closed before the heading at line/],
+      /the fixes list must be under "### Fixes", not above the section's first heading/],
+    [good.replace(`### Improvements\n\n${list("improvements")}`, "@@").replace(`### Fixes\n\n${list("fixes")}`, `### Improvements\n\n${list("improvements")}`)
+      .replace("@@", `### Fixes\n\n${list("fixes")}`),
+      /"### Improvements" comes after "### Fixes": the order is "### Highlights", "### Upgrading", "### Improvements", "### Fixes"/],
+    [good.replace("### Upgrading", "### Upgrade notes"), /"### Upgrade notes": headings inside a release section must be one of/],
+    [good.replace("<!-- end generated: fixes -->", "### Later\n<!-- end generated: fixes -->"), /"### Later": headings inside a release section must be one of/],
     // Sections are unique.
-    [good + "\n" + section("## [Unreleased]"), /CHANGELOG\.md has two \[Unreleased\] sections, at lines 5 and \d+/],
+    [good + "\n" + section("## [Unreleased]"), /CHANGELOG\.md line \d+: a second \[Unreleased\] section \(the first is at line 5\)/],
   ];
   for (const [text, problem] of cases) {
     const dir = await repo(text);
@@ -186,10 +189,11 @@ test("pnpm changelog refuses a section whose markers are missing or broken, and 
 });
 
 test("only the lines between the markers change", () => {
-  const text = header + section("## [Unreleased]", handWritten) + "<!-- begin generated: fixes --> in another section's text\n";
+  const free = header.replace("How the changelog works.", "How it works: <!-- begin generated: fixes --> in the free text before the sections.");
+  const text = free + section("## [Unreleased]", handWritten);
   const lists = { upgrading: ["- A (#1)"], improvements: [], fixes: ["- B (#2)", "- C (#3)"] };
   const updated = writeLists(text, "Unreleased", lists);
-  assert.equal(updated, header + section("## [Unreleased]", { ...handWritten, lists }) + "<!-- begin generated: fixes --> in another section's text\n");
+  assert.equal(updated, free + section("## [Unreleased]", { ...handWritten, lists }));
   assert.equal(writeLists(updated, "Unreleased", lists), updated);
 });
 
@@ -337,7 +341,7 @@ test("--check fails without the version's section or its markers", async () => {
   release(dir);
   result = changelog(dir, "--check", "v1.2.0");
   assert.equal(result.status, 1, result.stdout);
-  assert.match(result.stderr, /\[1\.2\.0\] section needs the marker lines of the upgrading list/);
+  assert.match(result.stderr, /CHANGELOG\.md line 5 \(in \[1\.2\.0\]\): the section needs the marker lines of the upgrading list/);
 });
 
 test("--check runs only at the tag, with the tag's CHANGELOG.md", async () => {
@@ -400,7 +404,7 @@ test("a version with two sections is refused, even when the first is right", asy
   release(dir);
   const result = changelog(dir, "--check", "v1.2.0");
   assert.equal(result.status, 1, result.stdout);
-  assert.match(result.stderr, /CHANGELOG\.md has two \[1\.2\.0\] sections, at lines 5 and \d+/);
+  assert.match(result.stderr, /CHANGELOG\.md line \d+: a second \[1\.2\.0\] section \(the first is at line 5\)/);
 });
 
 // main: feat (#2) tagged v1.0.0, then a branch with a feat and a fix tagged v1.5.0, merged with a
@@ -629,22 +633,34 @@ test("--check refuses a changed .release-abandoned", async () => {
   assert.match(result.stderr, /\?\? \.release-abandoned/);
 });
 
-test("list headings are ATX headings: extra spaces, indentation and closing #s", async () => {
+test("pnpm changelog and --check refuse a release section outside the format, and change nothing", async () => {
   const good = header + section("## [Unreleased]", handWritten);
-  let dir = await repo(good.replace("### Improvements", "###  Improvements").replace("### Fixes", "### Fixes ##").replace("### Upgrading", "   ### Upgrading"));
-  history(dir);
-  let result = refresh(dir);
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(readLists(await readChangelog(dir), "Unreleased"), expected);
+  for (const [from, to, line] of [
+    ["### Improvements", "###  Improvements", "###  Improvements"],
+    ["### Fixes", "### Fixes ##", "### Fixes ##"],
+    ["### Upgrading", "   ### Upgrading", "   ### Upgrading"],
+    // An indented heading right before the improvements list.
+    ["### Improvements\n\n<!-- begin", "### Improvements\n\n   ### Fixes\n<!-- begin", "   ### Fixes"],
+    ["Reads holdings reports.\n", "Reads holdings reports.\n<!--\nLater.\n-->\n", "<!--"],
+  ]) {
+    const text = good.replace(from, to);
+    const dir = await repo(text);
+    history(dir);
+    const result = refresh(dir);
+    assert.equal(result.status, 1, `${line}: ${result.stdout}`);
+    const expectedStart = `CHANGELOG.md line ${text.slice(0, text.indexOf(line)).split("\n").length} (in [Unreleased]): ${JSON.stringify(line)}: `;
+    assert.ok(result.stderr.startsWith(expectedStart), `${expectedStart}\n${result.stderr}`);
+    assert.equal(await readChangelog(dir), text);
+  }
 
-  // An indented heading is still a heading: here, the improvements list is under it.
-  const misplaced = good.replace("### Improvements\n\n<!-- begin generated: improvements -->", "### Improvements\n\n   ### Fixes\n<!-- begin generated: improvements -->");
-  dir = await repo(misplaced);
-  history(dir);
-  result = refresh(dir);
+  // At the release.
+  const dir = await preparing();
+  assert.equal(refresh(dir, "1.2.0").status, 0);
+  await writeFile(join(dir, "CHANGELOG.md"), (await readChangelog(dir)).replace("### Upgrading\n", "### Notes\n\n### Upgrading\n"));
+  release(dir);
+  const result = changelog(dir, "--check", "v1.2.0");
   assert.equal(result.status, 1, result.stdout);
-  assert.match(result.stderr, /the improvements list \(line \d+\) must be under "### Improvements", not under "### Fixes"/);
-  assert.equal(await readChangelog(dir), misplaced);
+  assert.match(result.stderr, /CHANGELOG\.md line \d+ \(in \[1\.2\.0\]\): "### Notes": headings inside a release section must be one of/);
 });
 
 test("a release tag on another tag object resolves to its commit", async () => {
@@ -672,4 +688,46 @@ test("the pull request's number comes only from a (#N) that ends the summary, an
     improvements: ["- Drop the field (#old)", "- Cite it in the footer (#8)"],
     fixes: ["- Replace (#5) with the new parser (WealthSpectrum)"],
   });
+});
+
+// Round 3: the restricted format's effect on generated lists, abandoned tags at the release, and
+// several release tags on one commit.
+
+test("generated items escape < and >, so a title can't put a comment or HTML into a release section", async () => {
+  const dir = await repo(header + section("## [Unreleased]"));
+  commit(dir, "fix: keep <!-- comments --> and <tr> rows out (#9)");
+  const result = refresh(dir);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readLists(await readChangelog(dir), "Unreleased").fixes, ["- Keep &lt;!-- comments --&gt; and &lt;tr&gt; rows out (#9)"]);
+});
+
+test("pnpm changelog won't write lists that break the format", () => {
+  const text = header + section("## [Unreleased]");
+  assert.throws(() => writeLists(text, "Unreleased", { upgrading: [], improvements: [], fixes: ["- Keep <!-- this --> (#9)"] }),
+    /CHANGELOG\.md line \d+ \(in \[Unreleased\]\): "- Keep <!-- this --> \(#9\)": the only HTML comments allowed/);
+});
+
+test("--check refuses a tag listed in .release-abandoned", async () => {
+  const dir = await preparing();
+  assert.equal(refresh(dir, "1.2.0").status, 0);
+  await writeFile(join(dir, ".release-abandoned"), "v1.2.0  # abandoned\n");
+  git(dir, "add", ".release-abandoned");
+  release(dir);
+  const result = changelog(dir, "--check", "v1.2.0");
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /v1\.2\.0 is in \.release-abandoned: an abandoned tag is never released/);
+});
+
+test("when the previous release's commit has several release tags with sections, the highest version is the base", async () => {
+  // [0.9.0] comes first, but v0.10.0, with a section too, is on the same commit.
+  const older = (version) => section(`## [${version}] - 2026-01-02`, { summary: `Release ${version}.` });
+  const dir = await repo(header + section("## [Unreleased]") + "\n" + older("0.9.0") + "\n" + older("0.10.0"));
+  commit(dir, "feat: both (#2)");
+  git(dir, "tag", "v0.9.0");
+  git(dir, "tag", "v0.10.0");
+  commit(dir, "fix: after both (#3)");
+  const result = refresh(dir);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /the commits after v0\.10\.0 up to/);
+  assert.deepEqual(readLists(await readChangelog(dir), "Unreleased"), { upgrading: [], improvements: [], fixes: ["- After both (#3)"] });
 });

@@ -1,7 +1,9 @@
-# git-cliff (https://git-cliff.org) renders the generated lists of CHANGELOG.md's sections:
-# `pnpm changelog` (scripts/changelog.mjs) runs it on the commits since the last v* tag and copies
-# each list into its marked block, and the release checks the blocks against the tag's commits.
-# `pnpm exec git-cliff --unreleased` prints the same lists.
+# git-cliff (https://git-cliff.org) renders the generated lists of CHANGELOG.md's sections. Run
+# it through `pnpm changelog` (scripts/changelog.mjs): that picks the range (from the previous
+# release, skipping .release-abandoned tags, up to where the branch leaves origin/main), renders it
+# as one list with --ignore-tags, and copies each list into its marked block; the release checks
+# the blocks against the tag's commits. git-cliff on its own doesn't know those rules, so
+# `git-cliff --unreleased` can print different lists.
 #
 # Commits on main are squash-merged pull requests, titled as Conventional Commits
 # (scripts/check-pr-title.mjs), that end with the pull request's number: " (#12)".
@@ -13,6 +15,8 @@
 # Other types (docs, test, refactor, perf, build, ci, chore, revert) and commits that aren't
 # Conventional Commits aren't listed. To leave a commit out (a feat reverted before the release,
 # say), add its full SHA to .cliffignore: that drops it everywhere, Upgrading included.
+# "<" and ">" are written as &lt; and &gt;: titles are text, and CHANGELOG.md's release sections
+# can't hold HTML comments (scripts/changelog-sections.mjs).
 
 [changelog]
 header = ""
@@ -60,6 +64,10 @@ body = """
 {% endfor -%}
 {%- endif -%}
 """
+postprocessors = [
+  { pattern = "<", replace = "&lt;" },
+  { pattern = ">", replace = "&gt;" },
+]
 
 [git]
 conventional_commits = true

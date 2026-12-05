@@ -55,12 +55,17 @@ test("the release publishes only a tag on main that still names the built commit
     return index;
   };
   const create = at("gh release create");
+  assert.ok(at(". scripts/read-retry.sh") < create, "read_retry is defined before publishing");
   assert.ok(at("compare/$GITHUB_SHA...main") < create, "the main check comes after publishing");
   assert.ok(at("commits/refs/tags/$GITHUB_REF_NAME") < create, "the tag check comes after publishing");
+  // The last check before publishing: the tag isn't in .release-abandoned on main.
+  const abandoned = at("contents/.release-abandoned?ref=main");
+  assert.ok(at("commits/refs/tags/$GITHUB_REF_NAME") < abandoned && abandoned < create, "the abandoned check comes right before publishing");
+  assert.doesNotMatch(publish.slice(abandoned, create), /gh api "repos\/\$GITHUB_REPOSITORY\/(compare|commits)/, "nothing else is checked between it and publishing");
   // After publishing: the tag is read back first and a confirmed mismatch deletes; then the
   // release. The retry behaviour itself is tested by running scripts/read-retry.sh below.
   const after = publish.slice(create);
-  for (const text of [". scripts/read-retry.sh", '|| unreadable "the tag"', '[ "$tagged" = "$GITHUB_SHA" ] || delete_release', '|| unreadable "the release"', '[ "$released" = "$GITHUB_REF_NAME" ] || delete_release'])
+  for (const text of ['|| unreadable "the tag"', '[ "$tagged" = "$GITHUB_SHA" ] || delete_release', '|| unreadable "the release"', '[ "$released" = "$GITHUB_REF_NAME" ] || delete_release'])
     assert.notEqual(after.indexOf(text), -1, `after gh release create, no ${text}`);
   assert.ok(after.indexOf('[ "$tagged" = "$GITHUB_SHA" ] || delete_release') < after.indexOf('|| unreadable "the release"'), "a confirmed tag mismatch is acted on before the release is read");
   assert.doesNotMatch(after, /--cleanup-tag/, "deleting the release must keep the tag");
@@ -174,7 +179,7 @@ function postPublishRun({ tag, release, del = "ok" }) {
       esac
     }
   `;
-  const run = spawnSync("bash", ["-e", "-c", fake + postPublish], {
+  const run = spawnSync("bash", ["-e", "-c", ". scripts/read-retry.sh\n" + fake + postPublish], {
     env: { ...process.env, READ_RETRY_DELAY: "0", GH_LOG: log, FAKE_TAG: tag, FAKE_RELEASE: release, FAKE_DELETE: del,
       GITHUB_SHA: "built", GITHUB_REF_NAME: "v1.0.0", GITHUB_REPOSITORY: "owner/repo" },
     encoding: "utf8",
@@ -218,4 +223,56 @@ test("after publishing: a failed delete says deletion couldn't be confirmed", ()
   assert.notEqual(r.status, 0);
   assert.match(r.stdout, /the release couldn't be confirmed deleted/);
   assert.doesNotMatch(r.stdout, /the release was deleted/);
+});
+
+// The Release step's check of .release-abandoned on main, from its comment up to `gh release
+// create`, run in bash with a fake `gh` that answers with `file` ("fail": every read fails).
+const abandonedAt = runLines.findIndex((l) => l.includes("Never publish a tag listed in .release-abandoned"));
+const abandonedCheck = runLines.slice(abandonedAt, createAt).map((l) => l.slice(indent.length)).join("\n");
+
+function abandonedRun(file) {
+  const log = join(scratch, `gh-abandoned-${abandonedRuns++}.log`);
+  const fake = `
+    gh() {
+      echo "$*" >> "$GH_LOG"
+      [ "$FAKE_FILE" = fail ] && { echo '{"message":"Service Unavailable"}'; return 1; }
+      printf '%s' "$FAKE_FILE"
+    }
+  `;
+  const run = spawnSync("bash", ["-e", "-c", ". scripts/read-retry.sh\n" + fake + abandonedCheck + "\necho checked"], {
+    env: { ...process.env, READ_RETRY_DELAY: "0", GH_LOG: log, FAKE_FILE: file, GITHUB_REF_NAME: "v1.0.0", GITHUB_REPOSITORY: "owner/repo" },
+    encoding: "utf8",
+  });
+  return { status: run.status, stdout: run.stdout, calls: readFileSync(log, "utf8") };
+}
+let abandonedRuns = 0;
+
+test("before publishing: a tag listed in .release-abandoned on main is refused", () => {
+  assert.notEqual(abandonedAt, -1, "no .release-abandoned check in the Release step");
+  for (const file of ["# Never released\nv1.0.0  # refused\n", "v1.0.0", "v0.9.0\r\n  v1.0.0\t# refused\r\n"]) {
+    const r = abandonedRun(file);
+    assert.notEqual(r.status, 0, JSON.stringify(file));
+    assert.match(r.stdout, /::error::v1\.0\.0 is in \.release-abandoned on main, so it isn't published/);
+    assert.doesNotMatch(r.stdout, /checked/);
+    assert.equal(r.calls, "api -H Accept: application/vnd.github.raw+json repos/owner/repo/contents/.release-abandoned?ref=main\n");
+  }
+});
+
+test("before publishing: other tags in .release-abandoned, or only comments, let the release go ahead", () => {
+  for (const file of ["# Never released\n#   v1.0.0  # an example\n", "v1.0.0-rc.1\nv1.0.00\nv0.9.0  # v1.0.0 next\n", ""]) {
+    const r = abandonedRun(file);
+    assert.equal(r.status, 0, `${JSON.stringify(file)}: ${r.stdout}`);
+    assert.match(r.stdout, /checked/);
+  }
+});
+
+test("before publishing: an unreadable .release-abandoned stops the release", () => {
+  const r = abandonedRun("fail");
+  assert.notEqual(r.status, 0);
+  assert.match(r.stdout, /::error::Couldn't read \.release-abandoned on main; nothing was published/);
+  assert.equal(r.calls.split("\n").filter(Boolean).length, 5, "read_retry tries 5 times");
+});
+
+test(".release-abandoned exists, so the release can tell a missing file from a failed read", async () => {
+  assert.match(await readFile(".release-abandoned", "utf8"), /^# /);
 });

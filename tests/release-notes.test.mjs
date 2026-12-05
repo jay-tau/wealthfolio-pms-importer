@@ -102,22 +102,6 @@ test("prints Upgrading's hand-written items and its generated breaking changes t
     "## Upgrading\n\n- **Accounts:** import into a new account. (#6)\n- **import:** read the new layout (#7)\n\n## Improvements"));
 });
 
-test("leaves out HTML comment lines and the blank lines they leave", async () => {
-  const changelog = released.replace("Reads statements and imports them.\n",
-    "<!-- One line: what this release is about. -->\n\nReads statements and imports them.\n\n<!-- end of summary -->\n");
-  const result = await run("v1.2.0", { changelog });
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, notes);
-});
-
-test("ends sections at every second-level heading", async () => {
-  const changelog = released.replace("## [1.2.0]", "## Development\n\nUnrelated text\n\n## [1.2.0]")
-    + "\n## Older releases\n\nOther text\n";
-  const result = await run("v1.2.0", { changelog });
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, notes);
-});
-
 test("keeps link definitions outside the lists", async () => {
   const references = "[Unreleased]: https://example.com/compare/v1.2.0...HEAD\n"
     + "[1.2.0]: https://example.com/releases/v1.2.0\n[guide]: https://example.com/guide";
@@ -168,7 +152,7 @@ test("needs a dated section with entries", async () => {
   assert.match(result.stderr, /no "## \[1\.2\.0\] - YYYY-MM-DD" section/);
   result = await run("v1.2.0", { changelog: released.replace("2026-10-27", "{{currentDate}}") });
   assert.equal(result.status, 1, result.stdout);
-  assert.match(result.stderr, /\[1\.2\.0\] heading needs a release date/);
+  assert.match(result.stderr, /line \d+: a section heading must be "## \[Unreleased\]" or "## \[X\.Y\.Z\] - YYYY-MM-DD", not "## \[1\.2\.0\] - \{\{currentDate\}\}"/);
   result = await run("v1.2.0", { changelog: emptyRelease });
   assert.equal(result.status, 1, result.stdout);
   assert.match(result.stderr, /\[1\.2\.0\] section has no entries/);
@@ -197,24 +181,33 @@ test("needs the unreleased entries, written or generated, moved into the version
 test("refuses two sections for the version, even when the first is right, or two [Unreleased] sections", async () => {
   let result = await run("v1.2.0", { changelog: released + "\n" + release.replace("Reads statements", "A stale copy") });
   assert.equal(result.status, 1, result.stdout);
-  assert.match(result.stderr, /v1\.2\.0: CHANGELOG\.md has two \[1\.2\.0\] sections, at lines \d+ and \d+/);
+  assert.match(result.stderr, /v1\.2\.0: CHANGELOG\.md line 50: a second \[1\.2\.0\] section \(the first is at line 24\)/);
   result = await run("v1.2.0", { changelog: changelogWith(release, emptyUnreleased + "\n" + emptyUnreleased) });
   assert.equal(result.status, 1, result.stdout);
-  assert.match(result.stderr, /v1\.2\.0: CHANGELOG\.md has two \[Unreleased\] sections/);
+  assert.match(result.stderr, /v1\.2\.0: CHANGELOG\.md line 24: a second \[Unreleased\] section \(the first is at line 5\)/);
 });
 
-test("prints fenced code blocks as they are: a ## line, a comment or blank lines inside don't end or change the notes", async () => {
+// The line number of the first line containing `needle` from [1.2.0]'s heading on.
+const lineOf = (text, needle) => text.slice(0, text.indexOf(needle, text.indexOf("## [1.2.0]"))).split("\n").length;
+
+test("prints fenced code blocks as they are, in a list item or not: headings, comments and markers inside are text", async () => {
   const block = [
     "- **Settings:** move this block into your settings file. (#6)",
     "",
     "  ```markdown",
     "  ## [1.0.0] - not a section",
     "  <!-- kept -->",
+    "<!-- begin generated: fixes -->",
     "",
     "",
-    "  ### Not a heading",
+    "### Not a heading",
     "  [ref]: https://example.com/not-a-definition",
     "  ```",
+    "",
+    "~~~",
+    "## [Unreleased]",
+    "--> still text",
+    "~~~",
   ].join("\n");
   const changelog = changelogWith(release.replace(`### Upgrading\n\n${list("upgrading")}`, `### Upgrading\n\n${block}\n${list("upgrading")}`));
   const result = await run("v1.2.0", { changelog });
@@ -222,43 +215,51 @@ test("prints fenced code blocks as they are: a ## line, a comment or blank lines
   assert.equal(result.stdout, notes.replace("## Improvements", `## Upgrading\n\n${block}\n\n## Improvements`));
 });
 
-test("leaves out only lines that are nothing but complete comments", async () => {
-  const changelog = changelogWith(release.replace("Reads statements and imports them.\n",
-    "Reads statements and imports them.\n<!-- a --> kept between comments <!-- b -->\n<!-- c --><!-- d -->\nText before <!-- not closed\n"));
+test("the text before the first release section is free", async () => {
+  const changelog = released.replace("Text about the format.", "## Format\n\n<!-- a comment -->\n\n### Anything\n\n- ```sh");
   const result = await run("v1.2.0", { changelog });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, notes.replace("Reads statements and imports them.\n",
-    "Reads statements and imports them.\n<!-- a --> kept between comments <!-- b -->\nText before <!-- not closed\n"));
-});
-
-const older = `## [1.1.0] - 2026-06-01
-
-The older release.
-
-### Fixes
-
-${list("fixes", "- An old fix (#1)")}
-`;
-
-test("a comment spanning lines hides its lines, even a fence or a heading, and the next section still starts", async () => {
-  const changelog = changelogWith(release + "\n<!--\nAn old note, with a fence:\n```\n## [9.9.9] - not a section\n-->\n\n" + older);
-  let result = await run("v1.2.0", { changelog });
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, notes);
-  result = await run("v1.1.0", { changelog, manifest: "1.1.0", pkg: "1.1.0" });
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, "The older release.\n\n## Fixes\n\n- An old fix (#1)\n");
-});
-
-test("a comment spanning lines in [Unreleased] isn't an entry", async () => {
-  const unreleased = emptyUnreleased.replace("### Highlights\n", "### Highlights\n\n<!--\n- **Later.** A highlight drafted for later. (#9)\n-->\n");
-  const result = await run("v1.2.0", { changelog: changelogWith(release, unreleased) });
-  assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, notes);
 });
 
-test("list headings are ATX headings: extra spaces and closing #s", async () => {
-  const result = await run("v1.2.0", { changelog: changelogWith(release.replace("### Improvements", "###  Improvements ###").replace("### Fixes", "  ### Fixes")) });
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, notes);
+// Changes to [1.2.0] outside the restricted format, the line each names, and the problem.
+const outside = [
+  ["an indented heading inside a list item", ["(#3)\n", "(#3)\n  ### Notes\n"], "  ### Notes", /"  ### Notes": headings inside a release section must be one of "### Highlights", "### Upgrading", "### Improvements", "### Fixes", exactly; put other text in a list item or code block/],
+  ["an extra heading", ["### Upgrading\n", "### Notes\n\n### Upgrading\n"], "### Notes", /"### Notes": headings inside a release section must be one of/],
+  ["closing #s", ["### Fixes", "### Fixes ##"], "### Fixes ##", /"### Fixes ##": headings inside a release section must be one of/],
+  ["two spaces after the #s", ["### Improvements", "###  Improvements"], "###  Improvements", /"###  Improvements": headings inside a release section must be one of/],
+  ["an indented list heading", ["### Fixes", "   ### Fixes"], "   ### Fixes", /"   ### Fixes": headings inside a release section must be one of/],
+  ["another second-level heading", ["### Highlights", "## Development\n\n### Highlights"], "## Development", /"## Development": headings inside a release section must be one of/],
+  ["headings out of order", ["### Upgrading\n", "### Fixes\n\n### Upgrading\n"], "### Upgrading\n\n<!--", /"### Upgrading" comes after "### Fixes": the order is/],
+  ["a heading twice", ["### Upgrading\n", "### Highlights\n\n### Upgrading\n"], "### Highlights\n\n### Upgrading", /"### Highlights" appears twice/],
+  ["a comment spanning lines", ["Reads statements and imports them.\n", "Reads statements and imports them.\n\n<!--\nA note\n-->\n"], "<!--\nA note", /"<!--": the only HTML comments allowed in a release section are the generated lists' marker lines, each alone on its line; remove the comment/],
+  ["text after a comment's end", ["Reads statements and imports them.\n", "Reads statements and imports them.\n--> text\n"], "--> text", /"--> text": the only HTML comments allowed/],
+  ["a comment inside a line", ["Reads statements and imports them.", "Reads statements <!-- for now --> and imports them."], "Reads statements <!--", /the only HTML comments allowed/],
+  ["an empty comment", ["Reads statements and imports them.\n", "Reads statements and imports them.\n<!--->\n"], "<!--->", /"<!--->": the only HTML comments allowed/],
+  ["an indented marker", ["<!-- begin generated: fixes -->", "  <!-- begin generated: fixes -->"], "  <!-- begin generated: fixes -->", /the only HTML comments allowed/],
+  ["a marker for another list", ["<!-- begin generated: fixes -->", "<!-- begin generated: fix -->"], "<!-- begin generated: fix -->", /the only HTML comments allowed/],
+  ["a fence after a list marker", ["(#3)\n", "(#3)\n- ```sh\n  pnpm changelog\n  ```\n"], "- ```sh", /"- ```sh"\): start the fence on the next line, indented under the item/],
+  ["a code block that isn't closed", ["- Start the parser (#5)\n<!-- end generated: fixes -->\n", "- Start the parser (#5)\n<!-- end generated: fixes -->\n\n```\ncode\n"], "```\ncode", /this code block isn't closed/],
+  ["a list under another heading", ["### Fixes\n\n<!-- begin generated: fixes -->", "### Fixes\n\n<!-- begin generated: improvements -->"], "<!-- begin generated: improvements -->\n- Start", /a second improvements list|the improvements list must be under "### Improvements", not under "### Fixes"/],
+];
+
+test("refuses anything outside the restricted format, naming the line", async () => {
+  for (const [name, [from, to], line, problem] of outside) {
+    const section = release.replace(from, to);
+    assert.notEqual(section, release, name);
+    const changelog = changelogWith(section);
+    const result = await run("v1.2.0", { changelog });
+    assert.equal(result.status, 1, `${name}: ${result.stdout}`);
+    assert.match(result.stderr, new RegExp(`^v1\\.2\\.0: CHANGELOG\\.md line ${lineOf(changelog, line)} \\(in \\[1\\.2\\.0\\]\\): `), name);
+    assert.match(result.stderr, problem, name);
+  }
+});
+
+test("refuses headings other than [Unreleased] and dated versions", async () => {
+  for (const heading of ["## [1.2.0]", "## [1.2.0] - 27 October 2026", "## [Unreleased] - soon", "## [v1.2.0] - 2026-10-27", "## [1.2] - 2026-10-27"]) {
+    const changelog = released.replace("## [1.2.0] - 2026-10-27", heading);
+    const result = await run("v1.2.0", { changelog });
+    assert.equal(result.status, 1, heading);
+    assert.match(result.stderr, new RegExp(`CHANGELOG\\.md line ${changelog.slice(0, changelog.indexOf(heading)).split("\n").length}: a section heading must be`), heading);
+  }
 });

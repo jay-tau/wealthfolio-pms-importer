@@ -37,13 +37,10 @@ import { createRequire } from "node:module";
 import { arch, platform } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { atxHeading, parseChangelog } from "./changelog-sections.mjs";
+import { LISTS, parseChangelog } from "./changelog-sections.mjs";
 
-// Each list's name in its markers, and its heading, in CHANGELOG.md and in git-cliff's output.
-export const LISTS = { upgrading: "Upgrading", improvements: "Improvements", fixes: "Fixes" };
 const RELEASE_TAG = /^v(\d+\.\d+\.\d+)$/;
 const VERSION = /^\d+\.\d+\.\d+$/;
-const MARKER = /^\s*<!-- (begin|end) generated: ([\w-]+) -->\s*$/;
 const MAIN = "origin/main";
 const ABANDONED = ".release-abandoned";
 
@@ -90,50 +87,6 @@ export function parseLists(rendered) {
   return lists;
 }
 
-// Where each list's markers are in the section: { name: { begin, end } }, as line indexes. Each
-// pair must be complete, once, and under its own "###" heading.
-function findLists(changelog, section) {
-  const { lines, code, comment } = changelog;
-  const label = `CHANGELOG.md's [${section.name}] section`;
-  const found = {};
-  let open;
-  let heading;
-  for (let i = section.start + 1; i < section.end; i++) {
-    if (code[i] || comment[i]) continue;
-    const subheading = atxHeading(lines[i]);
-    if (subheading?.level === 3) {
-      if (open) throw new Error(`${label}: the ${open} list isn't closed before the heading at line ${i + 1}`);
-      heading = subheading.text;
-      continue;
-    }
-    const marker = MARKER.exec(lines[i]);
-    if (!marker) continue;
-    const [, kind, name] = marker;
-    if (!(name in LISTS)) throw new Error(`${label} has a marker for an unknown list "${name}" (line ${i + 1})`);
-    if (kind === "begin") {
-      if (open) throw new Error(`${label}: the ${open} list isn't closed before line ${i + 1}`);
-      if (found[name]) throw new Error(`${label} has two ${name} lists (line ${i + 1})`);
-      if (heading !== LISTS[name]) {
-        const where = heading === undefined ? "above the section's first ### heading" : `under "### ${heading}"`;
-        throw new Error(`${label}: the ${name} list (line ${i + 1}) must be under "### ${LISTS[name]}", not ${where}`);
-      }
-      open = name;
-      found[name] = { begin: i };
-    } else {
-      if (open !== name) throw new Error(`${label}: line ${i + 1} ends the ${name} list, which isn't open there`);
-      found[name].end = i;
-      open = undefined;
-    }
-  }
-  if (open) throw new Error(`${label}: the ${open} list isn't closed`);
-  const missing = Object.keys(LISTS).filter((name) => !found[name]);
-  if (missing.length) {
-    throw new Error(`${label} needs the marker lines of the ${missing.join(", ")} list${missing.length > 1 ? "s" : ""}: `
-      + missing.map((name) => `### ${LISTS[name]}, then ${markers(name).join(" and ")}`).join("; "));
-  }
-  return found;
-}
-
 function getSection(changelog, name) {
   const section = changelog.sections.get(name);
   if (!section) throw new Error(`CHANGELOG.md has no [${name}] section`);
@@ -141,7 +94,7 @@ function getSection(changelog, name) {
 }
 
 // The changelog with [name]'s lists replaced. A missing [Unreleased] section is added before the
-// first section (or at the end); any other section must exist.
+// first section (or at the end); any other section must exist. The result must parse too.
 export function writeLists(text, name, lists) {
   let changelog = parseChangelog(text);
   if (!changelog.sections.has(name) && name === "Unreleased") {
@@ -155,20 +108,22 @@ export function writeLists(text, name, lists) {
     }
     changelog = parseChangelog(lines.join(changelog.eol));
   }
-  const found = findLists(changelog, getSection(changelog, name));
+  const found = getSection(changelog, name).lists;
   const lines = [...changelog.lines];
   // From the bottom up, so the earlier indexes stay right.
   for (const listName of Object.keys(found).sort((a, b) => found[b].begin - found[a].begin)) {
     const { begin, end } = found[listName];
     lines.splice(begin + 1, end - begin - 1, ...lists[listName]);
   }
-  return lines.join(changelog.eol);
+  const updated = lines.join(changelog.eol);
+  parseChangelog(updated);
+  return updated;
 }
 
 // [name]'s lists as { name: [lines] }, without blank lines.
 export function readLists(text, name) {
   const changelog = typeof text === "string" ? parseChangelog(text) : text;
-  const found = findLists(changelog, getSection(changelog, name));
+  const found = getSection(changelog, name).lists;
   return Object.fromEntries(Object.entries(found).map(([listName, { begin, end }]) =>
     [listName, changelog.lines.slice(begin + 1, end).map((line) => line.trimEnd()).filter(Boolean)]));
 }
@@ -233,7 +188,8 @@ function releaseTags(root, abandoned) {
 
 // The previous release for the commits up to `tip`: the nearest release tag on its first-parent
 // history (with `before`, leaving out `tip` itself), checked against CHANGELOG.md's previous
-// release. `where` names `tip` in errors.
+// release, which must be on that same commit. When the commit has several release tags with
+// sections, the highest version names it. `where` names `tip` in errors.
 function previousTag(root, changelog, target, { tip, before, where }) {
   const history = git(["rev-list", "--first-parent", tip], root).split("\n").slice(before ? 1 : 0);
   const abandoned = abandonedTags(root);
@@ -255,10 +211,10 @@ function previousTag(root, changelog, target, { tip, before, where }) {
   if (!history.includes(commit)) {
     throw new Error(`${tag}, CHANGELOG.md's previous release, isn't reachable on the first-parent history of ${where}`);
   }
-  if (base !== tag) {
+  if (tagCommit(root, base) !== commit) {
     throw new Error(`the nearest release tag on the first-parent history of ${where} is ${base}, but CHANGELOG.md's previous release is [${previous}]`);
   }
-  return base;
+  return tags.get(commit).find((candidate) => changelog.sections.has(RELEASE_TAG.exec(candidate)[1]));
 }
 
 // The git-cliff binary the npm package runs, called directly so its errors come through as they are.
@@ -331,6 +287,8 @@ async function check(root, tag) {
   if (changed) {
     throw new Error(`${tag}: CHANGELOG.md, cliff.toml, .cliffignore or ${ABANDONED} differs from the tag's commit:\n${changed}`);
   }
+  const abandoned = abandonedTags(root);
+  if (abandoned.has(tag)) throw new Error(`${tag} is in ${ABANDONED}: an abandoned tag is never released`);
   const changelog = parseChangelog(await readFile(join(root, "CHANGELOG.md"), "utf8"));
   getSection(changelog, version);
   const base = previousTag(root, changelog, version, { tip: commit, before: true, where: `${tag}'s commit` });

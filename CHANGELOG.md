@@ -17,6 +17,16 @@ pull requests' numbers, like (#12).
   lists `fix`, and Upgrading lists every breaking change (`!`). Don't edit them: the release checks
   that they match its commits. See "Releasing" in the README.
 
+Release sections have a restricted format, and `pnpm changelog` and the release refuse anything
+else, naming the line:
+
+- The only headings are `### Highlights`, `### Upgrading`, `### Improvements` and `### Fixes`,
+  exactly so, each at most once and in that order.
+- The only HTML comments are the marker lines, each alone on its line.
+- Code blocks are fenced with ```` ``` ```` or `~~~`, and can hold anything. In a list item, start
+  the fence on the line after the item's, indented under it.
+- Everything else (the summary, list items, blank lines, link definitions) is kept as it is.
+
 ## [Unreleased]
 
 ### Highlights

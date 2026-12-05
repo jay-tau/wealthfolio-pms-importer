@@ -104,6 +104,19 @@ Highlights, Upgrading, Improvements and Fixes, each item ending with its pull re
   [git-cliff](https://git-cliff.org) (configured in [cliff.toml](cliff.toml)) and touches nothing
   else. It's safe to run any number of times.
 
+Release sections (`## [Unreleased]` and `## [X.Y.Z] - YYYY-MM-DD`) have a restricted format, which
+`pnpm changelog`, its `--check` and the release notes all enforce, naming the line that breaks it:
+
+- The only headings are `### Highlights`, `### Upgrading`, `### Improvements` and `### Fixes`, written
+  exactly so, at the start of the line, each at most once and in that order. Put other text in a
+  list item or a code block.
+- The only HTML comments are the marker lines, each alone on its line.
+- Code blocks are fenced with ```` ``` ```` or `~~~` and can hold anything; inside a list item, start
+  the fence on its own line, indented under the item, not on the item's line (`- ```sh`).
+- Everything else (the summary, list items, blank lines, link definitions) is kept as it is.
+
+The text above the first release section is free.
+
 `pnpm changelog` lists `main`'s commits since the previous release: the nearest `v1.2.3` tag on
 `main`'s first-parent history (pre-release tags don't count), which must be the release that
 CHANGELOG.md's next version section names. It stops where your branch leaves `origin/main`
@@ -139,12 +152,18 @@ unless each generated list in `[1.2.0]` matches exactly, so a list that's out of
 hand stops the release. Pushed tags can't be moved, so a refused tag means releasing under a new
 version: check before pushing.
 
+Don't push the next release's tag until the previous tag's release workflow has finished: either
+it published the release, or it failed and the tag is listed in `.release-abandoned` on `main`.
+`pnpm changelog --check` treats an earlier release tag as shipped, so a tag whose release then
+fails would leave its changes out of the next release's lists.
+
 If a pushed tag is refused (or is otherwise never released), release its changes under the next
 version, in a pull request:
 
 1. Add the tag to `.release-abandoned`, one per line with a `#` comment saying why
    (`v1.2.0  # refused: the lists were out of date`). The changelog then skips it when it looks for
-   the previous release.
+   the previous release, `--check` refuses it, and the release workflow refuses to publish it, even
+   in a re-run: just before publishing, it reads `.release-abandoned` from `main` as it is then.
 2. Rename the section to the new version (`## [1.2.1] - YYYY-MM-DD`), set that version in
    `manifest.json` and `package.json`, and run `pnpm changelog 1.2.1`: its lists cover everything
    since the last real release, the abandoned tag's changes included.
@@ -175,7 +194,8 @@ their commit, as the workflow does):
 
 Then, with no release left for that version:
 
-- if the tag names the right commit, re-run the failed workflow run from the Actions tab;
+- if the tag names the right commit, re-run the failed workflow run from the Actions tab (a re-run
+  reads `.release-abandoned` on `main` just before publishing and stops if the tag is listed there);
 - if it names another commit, protected tags can't be moved, so abandon the tag and release under
   the next version (see "Releasing").
 
