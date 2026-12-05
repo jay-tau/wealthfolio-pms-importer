@@ -99,7 +99,7 @@ function capitalGainLoss(p: Period): string {
     const s = g.sale.security;
     out.push(["Listed Shares/Equity Mutual Funds (STT paid on Sale)", "ST", p.clientCode, CAPTION, "Shares", s.isin,
       s.symbolCode, `${s.name}-${s.isin}`, "XX00000000000000", dmy(g.sale.tradeDate), csvNum(g.quantity, 2),
-      n2(g.saleRate), n2(g.saleAmount), ref("SR", sales.indexOf(g.sale) + 1), dmy(g.buy.tradeDate), fmt(g.quantity, 0),
+      n2(g.saleRate), n2(g.saleAmount), ref("SR", sales.indexOf(g.sale) + 1), dmy(g.buy.tradeDate), csvNum(g.quantity, 0),
       csvNum(g.purchaseRate, 4), n2(g.purchaseAmount), ref("PR", g.buy.seq + 1), "N.A.", n2(g.purchaseAmount),
       String(g.daysHeld), n2(g.gain), "0.00", String(g.lotNumber), ""].join(","));
   }
@@ -125,7 +125,7 @@ function portfolioAppraisal(p: Period): string {
   out.push(pad("Equity", 9));
   for (const e of a.equity) {
     const gl = e.marketValue - e.cost;
-    out.push([e.security.name, fmt(e.quantity, 0), n2(e.unitCost), n2(e.cost), n2(e.price), n2(e.marketValue), whole(gl),
+    out.push([e.security.name, csvNum(e.quantity, 0), n2(e.unitCost), n2(e.cost), n2(e.price), n2(e.marketValue), whole(gl),
       pct(gl, e.cost), pct(e.marketValue, total)].join(","));
   }
   out.push(`,,,${n2(eqCost)},,${n2(eqValue)},${whole(eqValue - eqCost)},${pct(eqValue - eqCost, eqCost)},${pct(eqValue, total)}`);

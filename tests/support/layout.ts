@@ -116,9 +116,20 @@ export function validate(text: string): Validation {
   const header = (i: number) => {
     if (joined(i) !== HEADERS[kind]) p(i, "header row differs");
   };
+  /** Title records 0 … n−1: only their first cell is filled. */
+  const titles = (n: number) => {
+    for (let i = 0; i < n; i++) if (!label(i) || vals(i)[0] === "") p(i, "title record must fill only its first cell");
+  };
+  /** Record 2 (index 1) is the manager's address: one quoted field spanning several lines. */
+  const address = () => {
+    const f = records[1]?.[0];
+    if (!f || !f.quoted || !f.value.includes("\n")) p(1, "the address must be a quoted multi-line field");
+  };
 
   if (kind === "transactionStatement") {
     width(10);
+    titles(6);
+    address();
     if (!label(3, /^From \d\d\/\d\d\/\d{4} To \d\d\/\d\d\/\d{4}$/)) p(3, "period line");
     if (!label(4, /^Account : \S+ {5}\S/)) p(4, "account caption");
     header(6);
@@ -143,6 +154,8 @@ export function validate(text: string): Validation {
 
   if (kind === "bankBook") {
     width(19);
+    titles(5);
+    address();
     if (!label(3, /^From \d\d\/\d\d\/\d{4} To \d\d\/\d\d\/\d{4}$/)) p(3, "period line");
     header(5);
     const last = records.length - 1;
@@ -166,6 +179,8 @@ export function validate(text: string): Validation {
 
   if (kind === "openLots") {
     for (let i = 0; i < 8; i++) if (records[i]?.length !== 17) p(i, "title records have 17 fields");
+    titles(8);
+    address();
     if (!label(3, DATE)) p(3, "as-of date");
     if (!label(4, /^Account : \S+ {5}\S/)) p(4, "account caption");
     if (!label(6, "DETAILED REPORT") || !label(7, "Equity")) p(6, "DETAILED REPORT / Equity");
@@ -178,7 +193,8 @@ export function validate(text: string): Validation {
     for (; i < records.length; i++) {
       const v = vals(i);
       const n = records[i].length;
-      if (open === undefined && (v[0] === "Shares-Listed" || v[0] === "Shares-Equity ETF") && v.slice(1).every((x) => x === "")) {
+      if ((v[0] === "Shares-Listed" || v[0] === "Shares-Equity ETF") && v.slice(1).every((x) => x === "")) {
+        if (open !== undefined) p(i, `group ${open} has no total before the next group`);
         if (seenFirst) first = false;
         seenFirst = true;
         open = v[0];
@@ -194,6 +210,8 @@ export function validate(text: string): Validation {
         if (!/^\d+$/.test(v[9]) || !/^(ST|LT)$/.test(v[10]) || v[13] !== " " || !ISIN.test(v[15])) p(i, "lot row fields");
       } else break;
     }
+    if (open !== undefined) p(i, `group ${open} has no total before the overall totals`);
+    if (!seenFirst) p(9, "no Open Lots group");
     for (const t of totals) {
       if (vals(i)[0] !== t || records[i]?.length !== 16) p(i, `expected the ${t || "final"} total row`);
       else fmtCheck(i, [[3, num(3)], [5, num(2)], [7, num(2)], [8, num(2)]]);
@@ -214,6 +232,7 @@ export function validate(text: string): Validation {
 
   if (kind === "portfolioAppraisal") {
     width(9);
+    titles(5);
     if (!label(1, /^Account : \S+ \S/) || !label(3, /^As of \d\d\/\d\d\/\d{4}$/) || !label(4, "By Asset Class") || !label(5, "")) p(1, "preamble");
     header(6);
     if (joined(7) !== ",,,,,Accrued Income,,,") p(7, "Accrued Income row");
@@ -235,6 +254,7 @@ export function validate(text: string): Validation {
 
   if (kind === "capitalRegister") {
     width(10);
+    titles(4);
     if (!label(1, /^Account : \S+ \S/) || !label(3, /^From \d\d\/\d\d\/\d{4} to \d\d\/\d\d\/\d{4}$/)) p(1, "preamble");
     if (joined(4) !== ",,,,<---------- Capital at Cost ----------->,,,<---- Capital flow at market value ----->,,") p(4, "group heading");
     header(5);

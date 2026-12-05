@@ -187,3 +187,40 @@ test("record tuples are strings except an integer n", () => {
     assert.ok(t.slice(0, -1).every((x) => typeof x === "string"), JSON.stringify(t));
   }
 });
+
+// ---- the layout validator refuses what the layouts doc rules out
+
+test("the layout validator catches a missing group total, filled title cells and an unquoted address", () => {
+  const problems = (path: string, edit: (lines: string[]) => string[]) => {
+    const text = edit(read(path).split("\n")).join("\n");
+    return validate(text).problems;
+  };
+  // Open Lots: drop the Shares-Listed group's total, so the ETF group follows an open group.
+  assert.ok(
+    problems("s01-inception/open-lots.csv", (ls) => ls.filter((l) => !l.startsWith("Shares-Listed Total,"))).some((x) => /Shares-Listed has no total/.test(x)),
+  );
+  // Open Lots: drop the last group's total, so the overall totals follow an open group.
+  assert.ok(
+    problems("s01-inception/open-lots.csv", (ls) => ls.filter((l) => !l.startsWith("Shares-Equity ETF Total,"))).some((x) => /Shares-Equity ETF has no total before the overall totals/.test(x)),
+  );
+  // A title record with a second cell filled.
+  for (const [path, title] of [
+    ["s01-inception/transaction-statement.csv", "TRANSACTION STATEMENT,"],
+    ["s01-inception/bank-book.csv", "BANK BOOK,"],
+    ["s01-inception/open-lots.csv", "OPEN LOTS,"],
+    ["s01-inception/portfolio-appraisal.csv", "Portfolio Appraisal,"],
+    ["s01-inception/capital-register.csv", "Capital Register,"],
+  ]) {
+    const p = problems(path, (ls) => ls.map((l) => (l.startsWith(title) ? `${title}X${l.slice(title.length + 1)}` : l)));
+    assert.ok(p.some((x) => /title record must fill only its first cell/.test(x)), `${path}: ${p}`);
+  }
+  // The address as four plain records instead of one quoted multi-line field.
+  for (const path of ["s01-inception/transaction-statement.csv", "s01-inception/bank-book.csv", "s01-inception/open-lots.csv"]) {
+    const p = problems(path, (ls) => {
+      const start = ls.findIndex((l) => l.startsWith('"'));
+      const tail = ls[start + 3].slice(ls[start + 3].indexOf('"') + 1);
+      return [...ls.slice(0, start), "1 EXAMPLE ROAD EXAMPLE NAGAR EXAMPLE CITY 000000 INDIA" + tail, ...ls.slice(start + 4)];
+    });
+    assert.ok(p.some((x) => /address must be a quoted multi-line field/.test(x)), `${path}: ${p}`);
+  }
+});
