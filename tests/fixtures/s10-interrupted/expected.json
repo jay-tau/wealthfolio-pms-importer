@@ -1,6 +1,6 @@
 {
   "scenario": 10,
-  "title": "Interrupted import (crash after import, before step 4): the same drop recovers; a different drop is refused",
+  "title": "Interrupted import (crash after import, before step 4): the same drop recovers, whether some or all of its rows were stored; a different drop is refused. An interrupted reset leaves interval keys that don't count",
   "trades": "base-trades.json",
   "steps": [
     {
@@ -31,18 +31,97 @@
       "activities": "scenario 1's 20; the 10 dated 16/11 and 17/11 are already-imported, the 10 dated 18/11 and 19/11 are new",
       "newCount": 10,
       "alreadyImportedCount": 10,
-      "outcome": "import the 10 missing rows, then step 4: clear batch and write to 19/11, interval [6012.895, 6012.905] and the digest of the 20 rows",
+      "outcome": "import the 10 missing rows, then step 4: write the interval keys 16/11 to 19/11, then the record with to 19/11 and the digest of the 20 rows, and clear batch",
       "checkpoint": {
         "to": "2026-11-19",
-        "interval": [
-          "6012.895",
-          "6012.905"
-        ]
+        "intervals": {
+          "2026-11-16": [
+            "8331.8761",
+            "8331.885"
+          ],
+          "2026-11-17": [
+            "4873.085",
+            "4873.0945"
+          ],
+          "2026-11-18": [
+            "6763.495",
+            "6763.5035"
+          ],
+          "2026-11-19": [
+            "6012.895",
+            "6012.905"
+          ]
+        }
+      }
+    },
+    {
+      "drop": "s01 again (recovery, every row already stored)",
+      "state": {
+        "account": "all 20 of scenario 1's planned activities stored and POSTED (the crash came after import and the read-back, during step 4)",
+        "record": {
+          "to": null,
+          "fingerprint": "SHA-256(salt + \"ZZ0001\")",
+          "timezone": "Asia/Kolkata",
+          "digest": "of nothing",
+          "batch": {
+            "from": "2026-11-16",
+            "to": "2026-11-19",
+            "planHash": "SHA-256 of the 20 activities of s01-inception/expected.json"
+          }
+        },
+        "intervalKeys": {
+          "2026-11-16": [
+            "8331.8761",
+            "8331.885"
+          ],
+          "2026-11-17": [
+            "0",
+            "0"
+          ]
+        },
+        "intervalKeysNote": "Left by the interrupted step 4, after the record's to (null), so not committed. 17/11 holds a wrong value on purpose: C5 ignores uncommitted keys and recovery overwrites them."
+      },
+      "files": {
+        "transactionStatement": "s01-inception/transaction-statement.csv",
+        "bankBook": "s01-inception/bank-book.csv",
+        "openLots": "s01-inception/open-lots.csv",
+        "capitalGainLoss": "s01-inception/capital-gain-loss.csv",
+        "portfolioAppraisal": "s01-inception/portfolio-appraisal.csv",
+        "capitalRegister": "s01-inception/capital-register.csv"
+      },
+      "checks": "as scenario 1, all pass (C11 compares the 20 stored rows with the plan; they match; C5 starts at [0, 0] and compares nothing with the uncommitted keys)",
+      "activities": "scenario 1's 20, all already-imported",
+      "newCount": 0,
+      "alreadyImportedCount": 20,
+      "importCalls": 0,
+      "outcome": "nothing missing: import isn't called (an empty import returns success: false). Step 4 runs: the interval keys 16/11 to 19/11 are written (16/11 rewritten with the same value, 17/11 overwritten), then the record gets to 19/11 and the digest of the 20 rows, and batch is cleared",
+      "checkpoint": {
+        "to": "2026-11-19",
+        "intervals": {
+          "2026-11-16": [
+            "8331.8761",
+            "8331.885"
+          ],
+          "2026-11-17": [
+            "4873.085",
+            "4873.0945"
+          ],
+          "2026-11-18": [
+            "6763.495",
+            "6763.5035"
+          ],
+          "2026-11-19": [
+            "6012.895",
+            "6012.905"
+          ]
+        },
+        "digest": "of scenario 1's 20 activities",
+        "batch": null
       }
     },
     {
       "drop": "different drop while a batch is open",
-      "state": "the same interrupted state",
+      "state": "the interrupted state of the first step (10 of 20 rows stored, batch open)",
       "files": {
         "transactionStatement": "s03-next-day/transaction-statement.csv",
         "bankBook": "s03-next-day/bank-book.csv",
@@ -55,6 +134,73 @@
       },
       "outcome": "refused",
       "newCount": 0
+    },
+    {
+      "drop": "s01 after an interrupted reset (leftover interval keys, no record)",
+      "state": {
+        "account": "empty: the user deleted every add-on activity and pressed \"Forget this account\". The record is gone, but two of the account's interval keys remain. (The reset deletes the keys first and the record last, so this shouldn't happen; the step checks it would be harmless.)",
+        "record": null,
+        "intervalKeys": {
+          "2026-11-16": [
+            "1367.6645",
+            "1367.665"
+          ],
+          "2026-11-18": [
+            "9999.995",
+            "10000.005"
+          ]
+        },
+        "intervalKeysNote": "Left over from an earlier, different import. With no record they are absent: not committed, not a C5 start, and not compared."
+      },
+      "files": {
+        "transactionStatement": "s01-inception/transaction-statement.csv",
+        "bankBook": "s01-inception/bank-book.csv",
+        "openLots": "s01-inception/open-lots.csv",
+        "capitalGainLoss": "s01-inception/capital-gain-loss.csv",
+        "portfolioAppraisal": "s01-inception/portfolio-appraisal.csv",
+        "capitalRegister": "s01-inception/capital-register.csv"
+      },
+      "checks": {
+        "C1": "pass",
+        "C2": "pass",
+        "C3": "pass",
+        "C4": "pass",
+        "C5": {
+          "result": "pass",
+          "why": "No record, so this is a first import: the walk starts at [0, 0] and the leftover keys are ignored. Nothing is compared with them: 16/11 rebuilds to [8331.8761, 8331.885] and 18/11 to [6763.495, 6763.5035], which differ from the leftovers, and C5 still passes."
+        },
+        "C6": "pass",
+        "C7": "pass",
+        "C8": "pass",
+        "C9": "pass",
+        "C10": "pass",
+        "C11": "not-applicable"
+      },
+      "activities": "scenario 1's 20, all new",
+      "newCount": 20,
+      "alreadyImportedCount": 0,
+      "outcome": "import, as scenario 1. Step 4 overwrites the leftover keys: the record then has exactly scenario 1's four interval keys",
+      "checkpoint": {
+        "to": "2026-11-19",
+        "intervals": {
+          "2026-11-16": [
+            "8331.8761",
+            "8331.885"
+          ],
+          "2026-11-17": [
+            "4873.085",
+            "4873.0945"
+          ],
+          "2026-11-18": [
+            "6763.495",
+            "6763.5035"
+          ],
+          "2026-11-19": [
+            "6012.895",
+            "6012.905"
+          ]
+        }
+      }
     }
   ]
 }
