@@ -249,7 +249,8 @@ that zone, must be the activity's own date and wall time. A date or hour the zon
 Pacific/Apia skipped 30/12/2011) fails that, and the drop is refused with a fixed description and
 the row's position, naming no zone. An activity dated before 1 January 1990 is refused the same way:
 these statements don't go back that far, and before 1972 some zones had offsets with seconds, which
-RFC 3339 can't write.
+RFC 3339 can't write. k runs to 53,999 (23:59:59) and the last slot is kept for the day's rounding,
+so a day with more than 53,998 other activities is refused.
 
 Order matters for FIFO within a security, and for the times C11 compares across drops. Same-ISIN
 same-side trades on one day that settle on different days can sit in different report sections
