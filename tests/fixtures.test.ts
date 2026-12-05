@@ -275,3 +275,29 @@ test("the layout validator catches a missing group total, filled title cells and
     assert.ok(p.some((x) => /address must be a quoted multi-line field/.test(x)), `${path}: ${p}`);
   }
 });
+
+test("the layout validator compares header rows field by field, keeps total rows' reserved cells empty and needs detail rows", () => {
+  const problems = (path: string, edit: (lines: string[]) => string[]) => validate(edit(read(path).split("\n")).join("\n")).problems;
+  const sub = (from: string, to: string) => (ls: string[]) => ls.map((l) => (l.startsWith(from) ? to + l.slice(from.length) : l));
+  const has = (p: string[], re: RegExp, what: string) => assert.ok(p.some((x) => re.test(x)), `${what}: ${p.join("; ")}`);
+
+  // Headers: two fields merged into one quoted field read the same when joined, but not field by field.
+  has(problems("s01-inception/transaction-statement.csv", sub("Transaction Description,Tran Date,Settlement Date,Security,Exchg,Quantity,Unit Price,",
+    'Transaction Description,Tran Date,Settlement Date,Security,Exchg,"Quantity,Unit Price",')), /^record 7: header has 9 fields, expected 10$/, "merged header fields");
+  has(problems("s01-inception/bank-book.csv", sub("Code,Name,", "Code,Nome,")), /^record 6: header field 2 differs$/, "Bank Book header");
+  has(problems("s01-inception/open-lots.csv", sub(",Account,Buy Date,", ",Account,Sell Date,")), /header field 3 differs/, "Open Lots header");
+  has(problems("s01-inception/portfolio-appraisal.csv", sub("Security,Quantity,", "Security,Qty,")), /header field 2 differs/, "Appraisal header");
+  has(problems("s01-inception/portfolio-appraisal.csv", sub(",,,,,Accrued Income,,,", ",,,,Accrued Income,,,,")), /Accrued Income row field 5 differs/, "Accrued Income row");
+  has(problems("s01-inception/capital-register.csv", sub("Transaction Description,Tran Date,Set Date,", "Transaction Description,Set Date,Tran Date,")), /header field 2 differs/, "Register header");
+
+  // Reserved cells of total rows.
+  has(problems("s01-inception/open-lots.csv", sub("Shares-Listed Total,,,", "Shares-Listed Total,ZZ0001,,")), /total row field 2 must be empty/, "Open Lots group total");
+  has(problems("s01-inception/open-lots.csv", sub("Detailed Total,,,92.000,,", "Detailed Total,,,92.000,1,")), /total row field 5 must be empty/, "Open Lots overall total");
+  has(problems("s01-inception/portfolio-appraisal.csv", sub(',,,"4,595.30",,', ',,,"4,595.30",1.00,')), /^record 1[0-9]: total row field 5 must be empty$/, "Appraisal subtotal");
+  has(problems("s01-inception/capital-register.csv", sub("Total,,,", "Total,,16/11/2026,")), /total row field 3 must be empty/, "Register total");
+
+  // Detail rows: a group with no trades, a group with no lots, no gains rows.
+  has(problems("s01-inception/transaction-statement.csv", (ls) => ls.filter((l) => !/^Buy,1[68]\/11\/2026,.*NIFTY/.test(l))), /group has no trades/, "Transaction Statement group");
+  has(problems("s01-inception/open-lots.csv", (ls) => ls.filter((l) => !l.startsWith("EXAMPLE NIFTY 50 ETF,"))), /group Shares-Equity ETF has no lots/, "Open Lots group");
+  has(problems("s01-inception/capital-gain-loss.csv", (ls) => [ls[0], ""]), /no gains rows/, "Capital Gain/Loss");
+});

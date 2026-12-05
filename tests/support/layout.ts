@@ -70,6 +70,8 @@ export function parseCsv(text: string): { records: Field[][]; problems: string[]
 const DATE = /^\d\d\/\d\d\/\d{4}$/;
 const num = (dp: number) => new RegExp(`^-?\\d{1,3}(,\\d{3})*${dp ? `\\.\\d{${dp}}` : ""}$`);
 const ISIN = /^IN[EF][0-9A-Z]{9}$/;
+/** A percentage to 2 dp, grouped like other numbers: "8.98%", "1,994.21%". */
+const PCT = /^-?\d{1,3}(,\d{3})*\.\d{2}%$/;
 const HEADERS: Record<Kind, string> = {
   transactionStatement: "Transaction Description,Tran Date,Settlement Date,Security,Exchg,Quantity,Unit Price,Brkg.,STT,Settlement Amount",
   bankBook: "Code,Name,Bank Account,Bank Name,Transaction Description,Tran Date,Set Date,Tran Account,Symbol Code,Security,Buy/Sell Amount,Income,Expenses,Dep/With,Balance,Custodian Account,Tran Ref.,Desc/Notes,Account Code",
@@ -96,7 +98,15 @@ export function validate(text: string): Validation {
   if (!kind) return { records, problems: [...problems, "unrecognised report"] };
   const p = (i: number, what: string) => problems.push(`record ${i + 1}: ${what}`);
   const vals = (i: number) => records[i]?.map((f) => f.value) ?? [];
-  const joined = (i: number) => vals(i).join(",");
+  /** A fixed row (a header or heading), field by field. */
+  const fixedRow = (i: number, text: string, what: string) => {
+    const want = text.split(",");
+    const got = vals(i);
+    if (got.length !== want.length) p(i, `${what} has ${got.length} fields, expected ${want.length}`);
+    want.forEach((w, j) => {
+      if (got[j] !== w) p(i, `${what} field ${j + 1} differs`);
+    });
+  };
   /** Only the first cell is set (a label or title row). */
   const label = (i: number, text?: string | RegExp) => {
     const v = vals(i);
@@ -113,8 +123,10 @@ export function validate(text: string): Validation {
   const width = (n: number, from = 0, to = records.length) => {
     for (let i = from; i < to; i++) if (records[i].length !== n) p(i, `has ${records[i].length} fields, expected ${n}`);
   };
-  const header = (i: number) => {
-    if (joined(i) !== HEADERS[kind]) p(i, "header row differs");
+  const header = (i: number) => fixedRow(i, HEADERS[kind], "header");
+  /** Cells a total row leaves empty. */
+  const reserved = (i: number, cols: number[]) => {
+    for (const c of cols) if ((vals(i)[c] ?? "") !== "") p(i, `total row field ${c + 1} must be empty`);
   };
   /** Title records 0 … n−1: only their first cell is filled. */
   const titles = (n: number) => {
@@ -137,19 +149,41 @@ export function validate(text: string): Validation {
     const sections = ["Current Period Settled  Transactions", "Current Period Not Settled Transactions"];
     let section = -1;
     let group = false;
+    // The record of the open section or group label and how many trades follow it.
+    let sectionAt = -1, sectionGroups = 0, groupAt = -1, groupTrades = 0, trades = 0;
+    const closeGroup = () => {
+      if (groupAt >= 0 && groupTrades === 0) p(groupAt, "group has no trades");
+      groupAt = -1;
+    };
+    const closeSection = () => {
+      closeGroup();
+      if (sectionAt >= 0 && sectionGroups === 0) p(sectionAt, "section has no groups");
+      sectionAt = -1;
+    };
     for (let i = 8; i < records.length; i++) {
       const v = vals(i);
       if (label(i) && sections.indexOf(v[0]) > section) {
+        closeSection();
         section = sections.indexOf(v[0]);
         group = false;
+        sectionAt = i;
+        sectionGroups = 0;
       } else if (label(i) && section >= 0 && (v[0] === "Shares - Listed" || v[0] === "Shares - Equity ETF")) {
+        closeGroup();
         group = true;
+        groupAt = i;
+        groupTrades = 0;
+        sectionGroups++;
       } else if (group && (v[0] === "Buy" || v[0] === "Sell")) {
+        groupTrades++;
+        trades++;
         fmtCheck(i, [[1, DATE], [2, DATE], [5, num(3)], [6, num(4)], [7, /^\d+\.\d{1,4}$/], [8, num(2)], [9, num(2)]]);
         if (!/^(NSE|BSE)$/.test(v[4]) || v[3] === "") p(i, "security or exchange");
       } else p(i, "unknown row");
     }
+    closeSection();
     if (section < 0) p(8, "no Current Period Settled  Transactions");
+    if (trades === 0) p(8, "no trades");
   }
 
   if (kind === "bankBook") {
@@ -189,7 +223,9 @@ export function validate(text: string): Validation {
     let first = true;
     let seenFirst = false;
     let i = 9;
+    let lots = 0;
     const totals = ["Equity Total", "Detailed Total", ""];
+    const TOTAL_RESERVED = [1, 2, 4, 6, 9, 10, 11, 12, 13, 14, 15];
     for (; i < records.length; i++) {
       const v = vals(i);
       const n = records[i].length;
@@ -198,13 +234,17 @@ export function validate(text: string): Validation {
         if (seenFirst) first = false;
         seenFirst = true;
         open = v[0];
+        lots = 0;
         if (n !== (first ? 17 : 16)) p(i, `section label has ${n} fields`);
       } else if (open !== undefined && v[0] === `${open} Total`) {
         if (n !== 16) p(i, "total rows have 16 fields");
+        if (lots === 0) p(i, `group ${open} has no lots`);
         fmtCheck(i, [[3, num(3)], [5, num(2)], [7, num(2)], [8, num(2)]]);
+        reserved(i, TOTAL_RESERVED);
         open = undefined;
         first = false;
       } else if (open !== undefined && v[1] !== "" && DATE.test(v[2] ?? "")) {
+        lots++;
         if (n !== (first ? 17 : 16) || (n === 17 && v[16] !== "")) p(i, `lot row has ${n} fields`);
         fmtCheck(i, [[2, DATE], [3, num(3)], [4, num(4)], [5, num(2)], [6, num(4)], [7, num(2)], [8, num(2)], [14, num(2)]]);
         if (!/^\d+$/.test(v[9]) || !/^(ST|LT)$/.test(v[10]) || v[13] !== " " || !ISIN.test(v[15])) p(i, "lot row fields");
@@ -214,7 +254,10 @@ export function validate(text: string): Validation {
     if (!seenFirst) p(9, "no Open Lots group");
     for (const t of totals) {
       if (vals(i)[0] !== t || records[i]?.length !== 16) p(i, `expected the ${t || "final"} total row`);
-      else fmtCheck(i, [[3, num(3)], [5, num(2)], [7, num(2)], [8, num(2)]]);
+      else {
+        fmtCheck(i, [[3, num(3)], [5, num(2)], [7, num(2)], [8, num(2)]]);
+        reserved(i, TOTAL_RESERVED);
+      }
       i++;
     }
     if (i < records.length) p(i, "records after the final total");
@@ -222,6 +265,7 @@ export function validate(text: string): Validation {
 
   if (kind === "capitalGainLoss") {
     width(26);
+    if (records.length < 2) p(0, "no gains rows");
     for (let i = 1; i < records.length; i++) {
       const v = vals(i);
       if (v[0] !== "Listed Shares/Equity Mutual Funds (STT paid on Sale)" || v[4] !== "Shares") p(i, "unseen Remarks or Security Type");
@@ -235,28 +279,41 @@ export function validate(text: string): Validation {
     titles(5);
     if (!label(1, /^Account : \S+ \S/) || !label(3, /^As of \d\d\/\d\d\/\d{4}$/) || !label(4, "By Asset Class") || !label(5, "")) p(1, "preamble");
     header(6);
-    if (joined(7) !== ",,,,,Accrued Income,,,") p(7, "Accrued Income row");
+    fixedRow(7, ",,,,,Accrued Income,,,", "Accrued Income row");
     if (!label(8, "Equity")) p(8, "Equity label");
     let i = 9;
     const subtotal = (j: number) => vals(j)[0] === "" && vals(j)[1] === "" && vals(j)[2] === "" && num(2).test(vals(j)[3] ?? "");
-    for (; i < records.length && !subtotal(i); i++) fmtCheck(i, [[1, num(0)], [2, num(2)], [3, num(2)], [4, num(2)], [5, num(2)]]);
+    const percents: [number, RegExp][] = [[7, PCT], [8, PCT]];
+    const checkSubtotal = (j: number) => {
+      reserved(j, [0, 1, 2, 4]);
+      fmtCheck(j, [[3, num(2)], [5, num(2)], [6, num(0)], ...percents]);
+    };
+    for (; i < records.length && !subtotal(i); i++) {
+      fmtCheck(i, [[1, num(0)], [2, num(2)], [3, num(2)], [4, num(2)], [5, num(2)], [6, num(0)], ...percents]);
+    }
+    if (i === 9) p(9, "no Equity rows");
+    if (i < records.length) checkSubtotal(i);
     i++;
     if (!label(i, "Cash and Equivalent")) p(i, "Cash and Equivalent label");
     i++;
     if (vals(i)[0] !== "Cash") p(i, "Cash row");
-    else fmtCheck(i, [[1, num(3)], [3, num(2)], [5, num(2)]]);
+    else fmtCheck(i, [[1, num(3)], [3, num(2)], [5, num(2)], [6, num(0)], ...percents]);
     i++;
     if (vals(i)[0] !== "Cash Rec/Payable") p(i, "Cash Rec/Payable row (an Appraisal without it isn't seen)");
-    else fmtCheck(i, [[1, num(3)], [3, num(2)], [5, num(2)]]);
+    else fmtCheck(i, [[1, num(3)], [3, num(2)], [5, num(2)], [6, num(0)], ...percents]);
     i++;
     if (!subtotal(i) || !subtotal(i + 1) || i + 2 !== records.length) p(i, "cash subtotal and grand total, then the end");
+    else {
+      checkSubtotal(i);
+      checkSubtotal(i + 1);
+    }
   }
 
   if (kind === "capitalRegister") {
     width(10);
     titles(4);
     if (!label(1, /^Account : \S+ \S/) || !label(3, /^From \d\d\/\d\d\/\d{4} to \d\d\/\d\d\/\d{4}$/)) p(1, "preamble");
-    if (joined(4) !== ",,,,<---------- Capital at Cost ----------->,,,<---- Capital flow at market value ----->,,") p(4, "group heading");
+    fixedRow(4, ",,,,<---------- Capital at Cost ----------->,,,<---- Capital flow at market value ----->,,", "group heading");
     header(5);
     const last = records.length - 1;
     for (let i = 6; i < last; i++) {
@@ -264,6 +321,10 @@ export function validate(text: string): Validation {
       fmtCheck(i, [[1, DATE], [2, DATE], [4, num(2)], [5, num(2)], [6, num(2)], [7, num(2)], [8, num(2)], [9, num(2)]]);
     }
     if (vals(last)[0] !== "Total" || vals(last)[3] !== "Closing Balance") p(last, "Total row");
+    else {
+      reserved(last, [1, 2]);
+      fmtCheck(last, [[4, num(2)], [5, num(2)], [6, num(2)], [7, num(2)], [8, num(2)], [9, num(2)]]);
+    }
   }
 
   return { kind, records, problems };
