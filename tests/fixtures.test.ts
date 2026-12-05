@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { dec, mul, plain, round } from "./support/decimal.ts";
-import { validate } from "./support/layout.ts";
+import { KNOWN, validate } from "./support/layout.ts";
 import { type History, SECURITIES, type Side, type Trade, consecutive, slice } from "./support/period.ts";
 import { type ReportKind, render } from "./support/render.ts";
 
@@ -70,7 +70,33 @@ test("scenario 7's unknown rows get the intended diagnostic at the record and li
     const { record, line } = step.message.position;
     assert.equal(v.problems[0], `record ${record}: ${want[1]}`, step.drop);
     assert.equal(v.lines[record - 1], line, `${step.drop}: line of record ${record}`);
+    // The offending cell holds a label no layout knows, and the message mustn't echo it.
+    const cell = v.records[record - 1][key === "bankBook" ? 4 : 0].value;
+    const known = { bankBook: KNOWN.bankBookKinds, transactionStatement: KNOWN.transactionStatementLabels, openLots: KNOWN.openLotsTotals }[key as "bankBook"];
+    assert.ok(known && !known.includes(cell), `${step.drop}: "${cell}" is a known label`);
+    assert.ok(step.message.mustNotContain.some((x: string) => cell.includes(x)), `${step.drop}: mustNotContain names the label`);
   }
+  // One variant per report.
+  assert.deepEqual(exp.steps.map((st: { files: Record<string, string> }) => Object.keys(st.files).find((k) => st.files[k].startsWith("s07-"))).sort(),
+    ["bankBook", "openLots", "transactionStatement"]);
+});
+
+test("the layout validator tells a known label out of place from an unknown one", () => {
+  const problems = (path: string, edit: (lines: string[]) => string[]) => validate(edit(read(path).split("\n")).join("\n")).problems;
+  const first = (p: string[]) => p[0];
+  // Transaction Statement: the Settled section label again after Not Settled.
+  assert.equal(first(problems("s01-inception/transaction-statement.csv", (ls) => [...ls.slice(0, -1), "Current Period Settled  Transactions,,,,,,,,,", ""])),
+    "record 22: section out of place");
+  // Open Lots: the overall Equity Total inside the Shares-Listed group, and the ETF group's total under Shares-Listed.
+  for (const total of ["Equity Total", "Shares-Equity ETF Total"]) {
+    assert.equal(first(problems("s01-inception/open-lots.csv", (ls) => ls.map((l) => (l.startsWith("Shares-Listed Total,") ? total + l.slice("Shares-Listed Total".length) : l)))),
+      "record 14: total row out of place", total);
+  }
+  // Bank Book: an Opening Balance row after the first detail row.
+  assert.equal(first(problems("s02-overlap/bank-book.csv", (ls) => {
+    const i = ls.findIndex((l) => l.includes(",Opening Balance,"));
+    return [...ls.slice(0, i), ls[i + 1], ls[i], ...ls.slice(i + 2)];
+  })), "record 8: row out of place");
 });
 
 test("expected files parse and name files that exist", () => {

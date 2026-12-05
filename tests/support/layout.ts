@@ -77,6 +77,14 @@ export function parseCsv(text: string): { records: Field[][]; lines: number[]; p
 }
 
 const DATE = /^\d\d\/\d\d\/\d{4}$/;
+
+/** The labels the layouts know, by report: anything else in those cells is unknown (spec §9). */
+export const KNOWN = {
+  bankBookKinds: ["Opening Balance", "Cash Deposits", "Buy", "Sell", "Sec. Tran. Tax"],
+  transactionStatementLabels: ["Current Period Transactions", "Current Period Settled  Transactions", "Current Period Not Settled Transactions",
+    "Shares - Listed", "Shares - Equity ETF"],
+  openLotsTotals: ["Shares-Listed Total", "Shares-Equity ETF Total", "Equity Total", "Detailed Total"],
+};
 const num = (dp: number) => new RegExp(`^-?\\d{1,3}(,\\d{3})*${dp ? `\\.\\d{${dp}}` : ""}$`);
 const ISIN = /^IN[EF][0-9A-Z]{9}$/;
 /** A percentage to 2 dp, grouped like other numbers: "8.98%", "1,994.21%". */
@@ -188,7 +196,8 @@ export function validate(text: string): Validation {
         trades++;
         fmtCheck(i, [[1, DATE], [2, DATE], [5, num(3)], [6, num(4)], [7, /^\d+\.\d{1,4}$/], [8, num(2)], [9, num(2)]]);
         if (!/^(NSE|BSE)$/.test(v[4]) || v[3] === "") p(i, "security or exchange");
-      } else if (label(i)) p(i, "unknown section label");
+      } else if (label(i) && KNOWN.transactionStatementLabels.includes(v[0])) p(i, "section out of place");
+      else if (label(i)) p(i, "unknown section label");
       else p(i, "unknown row");
     }
     closeSection();
@@ -213,7 +222,7 @@ export function validate(text: string): Validation {
     }
     if (i >= last - 2) p(i, "no detail rows");
     for (; i < last - 2; i++) {
-      if (!kinds.includes(vals(i)[4])) p(i, "unknown row kind");
+      if (!kinds.includes(vals(i)[4])) p(i, KNOWN.bankBookKinds.includes(vals(i)[4]) ? "row out of place" : "unknown row kind");
       fmtCheck(i, [[5, DATE], [6, DATE], [10, num(2)], [11, num(2)], [12, num(2)], [13, num(2)], [14, num(2)]]);
     }
     const bt = vals(last - 2);
@@ -261,7 +270,11 @@ export function validate(text: string): Validation {
         fmtCheck(i, [[2, DATE], [3, num(3)], [4, num(4)], [5, num(2)], [6, num(4)], [7, num(2)], [8, num(2)], [14, num(2)]]);
         if (v[0].trim() === "") p(i, "lot row has no security");
         if (!/^\d+$/.test(v[9]) || !/^(ST|LT)$/.test(v[10]) || v[13] !== " " || !ISIN.test(v[15])) p(i, "lot row fields");
-      } else if (open !== undefined && / Total$/.test(v[0]) && !totals.includes(v[0])) {
+      } else if (/ Total$/.test(v[0]) && KNOWN.openLotsTotals.includes(v[0]) && (open !== undefined || !totals.includes(v[0]))) {
+        // A known total where it doesn't belong: another group's total, or an overall total inside a group.
+        p(i, "total row out of place");
+        break;
+      } else if (/ Total$/.test(v[0]) && !KNOWN.openLotsTotals.includes(v[0])) {
         p(i, "unknown total row");
         break;
       } else break;
