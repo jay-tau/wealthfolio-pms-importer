@@ -1,0 +1,70 @@
+# git-cliff (https://git-cliff.org) renders the generated lists of CHANGELOG.md's sections:
+# `pnpm changelog` (scripts/changelog.mjs) runs it on the commits since the last v* tag and copies
+# each list into its marked block, and the release checks the blocks against the tag's commits.
+# `pnpm exec git-cliff --unreleased` prints the same lists.
+#
+# Commits on main are squash-merged pull requests, titled as Conventional Commits
+# (scripts/check-pr-title.mjs), that end with the pull request's number: " (#12)".
+# - Upgrading: every breaking change ("!" or a BREAKING CHANGE footer), whatever its type, with the
+#   footer's text when there is one. It's listed under Improvements or Fixes too if it's a feat or fix.
+# - Improvements: feat. Fixes: fix.
+# Other types (docs, test, refactor, perf, build, ci, chore, revert) and commits that aren't
+# Conventional Commits aren't listed. To leave a commit out (a feat reverted before the release,
+# say), add its full SHA to .cliffignore.
+
+[changelog]
+header = ""
+footer = ""
+trim = true
+# "- **scope:** summary (#12)", or "- Summary (#12)" without a scope.
+body = """
+{%- set breaking = commits | filter(attribute="breaking", value=true) -%}
+{%- set improvements = commits | filter(attribute="group", value="Improvements") -%}
+{%- set fixes = commits | filter(attribute="group", value="Fixes") -%}
+{%- if breaking %}
+### Upgrading
+
+{% for commit in breaking -%}
+  {%- set text = commit.message -%}
+  {%- if commit.breaking_description != commit.message -%}
+    {%- set text = commit.breaking_description | split(pat="\n") | join(sep=" ") -%}
+    {%- if commit.message is ending_with(")") and "(#" in commit.message -%}
+      {%- set number = commit.message | split(pat="(#") | last -%}
+      {%- set text = text ~ " (#" ~ number -%}
+    {%- endif -%}
+  {%- endif -%}
+- {% if commit.scope %}**{{ commit.scope }}:** {{ text }}{% else %}{{ text | upper_first }}{% endif %}
+{% endfor -%}
+{%- endif -%}
+{%- if improvements %}
+### Improvements
+
+{% for commit in improvements -%}
+- {% if commit.scope %}**{{ commit.scope }}:** {{ commit.message }}{% else %}{{ commit.message | upper_first }}{% endif %}
+{% endfor -%}
+{%- endif -%}
+{%- if fixes %}
+### Fixes
+
+{% for commit in fixes -%}
+- {% if commit.scope %}**{{ commit.scope }}:** {{ commit.message }}{% else %}{{ commit.message | upper_first }}{% endif %}
+{% endfor -%}
+{%- endif -%}
+"""
+
+[git]
+conventional_commits = true
+filter_unconventional = true
+require_conventional = false
+split_commits = false
+# Keeps a breaking change of any type for Upgrading.
+protect_breaking_commits = true
+commit_parsers = [
+  { message = '^feat(\([^)]*\))?!?:', group = "Improvements" },
+  { message = '^fix(\([^)]*\))?!?:', group = "Fixes" },
+]
+filter_commits = false
+tag_pattern = '^v[0-9]+\.[0-9]+\.[0-9]+$'
+topo_order = false
+topo_order_commits = true
+sort_commits = "oldest"

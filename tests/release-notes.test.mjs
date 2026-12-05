@@ -9,24 +9,69 @@ const script = resolve("scripts/release-notes.mjs");
 const temporary = await mkdtemp(join(tmpdir(), "pms-release-"));
 after(() => rm(temporary, { recursive: true, force: true }));
 
-const released = `# Changelog
+const list = (name, ...items) => [`<!-- begin generated: ${name} -->`, ...items, `<!-- end generated: ${name} -->`].join("\n");
 
-## [Unreleased]
+const emptyUnreleased = `## [Unreleased]
 
-### Added
+### Highlights
 
-### Fixed
+### Upgrading
 
-## [1.2.0] - 2026-10-27
+${list("upgrading")}
 
-### Added
-- Read statements
-- Import them
+### Improvements
 
-### Changed
+${list("improvements")}
 
-### Fixed
-- Start the parser
+### Fixes
+
+${list("fixes")}
+`;
+
+const release = `## [1.2.0] - 2026-10-27
+
+Reads statements and imports them.
+
+### Highlights
+
+- **Statements.** Drop a statement on the page to import it. (#3)
+
+### Upgrading
+
+${list("upgrading")}
+
+### Improvements
+
+${list("improvements", "- **import:** read statements (#3)", "- Import them (#4)")}
+
+### Fixes
+
+${list("fixes", "- Start the parser (#5)")}
+`;
+
+// A changelog with an empty [Unreleased] section and the given section for 1.2.0.
+const changelogWith = (section, unreleased = emptyUnreleased) => `# Changelog
+
+Text about the format.
+
+${unreleased}
+${section}`;
+const released = changelogWith(release);
+
+const notes = `Reads statements and imports them.
+
+## Highlights
+
+- **Statements.** Drop a statement on the page to import it. (#3)
+
+## Improvements
+
+- **import:** read statements (#3)
+- Import them (#4)
+
+## Fixes
+
+- Start the parser (#5)
 `;
 
 async function run(tag, { manifest = "1.2.0", pkg = "1.2.0", changelog = released } = {}) {
@@ -36,18 +81,33 @@ async function run(tag, { manifest = "1.2.0", pkg = "1.2.0", changelog = release
   return spawnSync(process.execPath, [script, tag], { cwd: temporary, encoding: "utf8" });
 }
 
-for (const tag of ["v1.2.0"]) {
-  test(`prints the version's entries for ${tag}`, async () => {
-    const result = await run(tag);
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stdout, "### Added\n- Read statements\n- Import them\n\n### Fixed\n- Start the parser\n");
-  });
-}
+test("prints the version's summary and lists, without markers or empty headings, with ## headings", async () => {
+  const result = await run("v1.2.0");
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, notes);
+});
 
 test("accepts CRLF changelogs", async () => {
   const result = await run("v1.2.0", { changelog: released.replaceAll("\n", "\r\n") });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, "### Added\n- Read statements\n- Import them\n\n### Fixed\n- Start the parser\n");
+  assert.equal(result.stdout, notes);
+});
+
+test("prints Upgrading's hand-written items and its generated breaking changes together", async () => {
+  const changelog = changelogWith(release.replace(`### Upgrading\n\n${list("upgrading")}`,
+    `### Upgrading\n\n- **Accounts:** import into a new account. (#6)\n${list("upgrading", "- **import:** read the new layout (#7)")}`));
+  const result = await run("v1.2.0", { changelog });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, notes.replace("## Improvements",
+    "## Upgrading\n\n- **Accounts:** import into a new account. (#6)\n- **import:** read the new layout (#7)\n\n## Improvements"));
+});
+
+test("leaves out HTML comment lines and the blank lines they leave", async () => {
+  const changelog = released.replace("Reads statements and imports them.\n",
+    "<!-- One line: what this release is about. -->\n\nReads statements and imports them.\n\n<!-- end of summary -->\n");
+  const result = await run("v1.2.0", { changelog });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, notes);
 });
 
 test("ends sections at every second-level heading", async () => {
@@ -55,31 +115,33 @@ test("ends sections at every second-level heading", async () => {
     + "\n## Older releases\n\nOther text\n";
   const result = await run("v1.2.0", { changelog });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, "### Added\n- Read statements\n- Import them\n\n### Fixed\n- Start the parser\n");
+  assert.equal(result.stdout, notes);
 });
 
-test("keeps link definitions outside category entries", async () => {
+test("keeps link definitions outside the lists", async () => {
   const references = "[Unreleased]: https://example.com/compare/v1.2.0...HEAD\n"
     + "[1.2.0]: https://example.com/releases/v1.2.0\n[guide]: https://example.com/guide";
-  const changelog = released.replace("- Read statements", "- [Read statements][guide]")
-    + "\n### Security\n\n" + references + "\n";
+  const changelog = released.replace("Drop a statement", "Drop a [statement][guide]") + "\n" + references + "\n";
   const result = await run("v1.2.0", { changelog });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, "### Added\n- [Read statements][guide]\n- Import them\n\n### Fixed\n- Start the parser\n\n" + references + "\n");
+  assert.equal(result.stdout, notes.replace("Drop a statement", "Drop a [statement][guide]") + "\n" + references + "\n");
 });
 
-test("link definitions alone do not count as entries", async () => {
-  const changelog = released.replace(/- (Read|Import|Start).*\n/g, "")
-    + "\n[Unreleased]: https://example.com/compare/v1.2.0...HEAD\n[1.2.0]: https://example.com/releases/v1.2.0\n";
+// [1.2.0] with no summary, hand-written items or generated items.
+const emptySection = emptyUnreleased.replace("[Unreleased]", "[1.2.0] - 2026-10-27");
+const emptyRelease = changelogWith(emptySection);
+
+test("markers, empty headings and link definitions alone do not count as entries", async () => {
+  const changelog = emptyRelease + "\n[Unreleased]: https://example.com/compare/v1.2.0...HEAD\n[1.2.0]: https://example.com/releases/v1.2.0\n";
   const result = await run("v1.2.0", { changelog });
   assert.equal(result.status, 1, result.stdout);
   assert.match(result.stderr, /\[1\.2\.0\] section has no entries/);
 });
 
 test("accepts a changelog without an Unreleased section", async () => {
-  const result = await run("v1.2.0", { changelog: released.slice(released.indexOf("## [1.2.0]")) });
+  const result = await run("v1.2.0", { changelog: changelogWith(release, "") });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /- Read statements/);
+  assert.equal(result.stdout, notes);
 });
 
 for (const tag of ["", "1.2.0", "v1.2", "v1.2.0-rc", "v1.2.0-rc.1", "v1.2.0-rc.12", "v1.2.0-rc.1x", "v1.2.0-beta.1", "v1.2.0+build", "v01.2.0x"]) {
@@ -107,13 +169,27 @@ test("needs a dated section with entries", async () => {
   result = await run("v1.2.0", { changelog: released.replace("2026-10-27", "{{currentDate}}") });
   assert.equal(result.status, 1, result.stdout);
   assert.match(result.stderr, /\[1\.2\.0\] heading needs a release date/);
-  result = await run("v1.2.0", { changelog: released.replace(/- (Read|Import|Start).*\n/g, "") });
+  result = await run("v1.2.0", { changelog: emptyRelease });
   assert.equal(result.status, 1, result.stdout);
   assert.match(result.stderr, /\[1\.2\.0\] section has no entries/);
 });
 
-test("needs the unreleased entries moved into the version's section", async () => {
-  const result = await run("v1.2.0", { changelog: released.replace("### Fixed\n", "### Fixed\n- Not moved\n") });
-  assert.equal(result.status, 1, result.stdout);
-  assert.match(result.stderr, /\[Unreleased\] section still has entries; move them into \[1\.2\.0\]/);
+test("prints a section with only generated items", async () => {
+  const changelog = changelogWith(emptySection.replace(list("fixes"), list("fixes", "- Start the parser (#5)")));
+  const result = await run("v1.2.0", { changelog });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, "## Fixes\n\n- Start the parser (#5)\n");
+});
+
+test("needs the unreleased entries, written or generated, moved into the version's section", async () => {
+  const unmoved = [
+    emptyUnreleased.replace("## [Unreleased]\n", "## [Unreleased]\n\nA summary not moved.\n"),
+    emptyUnreleased.replace("### Highlights\n", "### Highlights\n\n- **Not moved.** (#8)\n"),
+    emptyUnreleased.replace(list("fixes"), list("fixes", "- Not moved (#8)")),
+  ];
+  for (const unreleased of unmoved) {
+    const result = await run("v1.2.0", { changelog: changelogWith(release, unreleased) });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /\[Unreleased\] section still has entries; move them into \[1\.2\.0\]/);
+  }
 });

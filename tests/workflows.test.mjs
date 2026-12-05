@@ -67,6 +67,48 @@ test("the release publishes only a tag on main that still names the built commit
   assert.match(release, /- if: github\.event\.repository\.visibility == 'public' \|\| vars\.ATTEST_BUILD_PROVENANCE == 'true'\n\s+uses: actions\/attest@/);
 });
 
+// Each step's script: a one-line `run: ...`, or the lines indented under `run: |`.
+function runScripts(text) {
+  const lines = text.split("\n");
+  const scripts = [];
+  lines.forEach((line, i) => {
+    const run = /^(\s*)(- )?run:\s*(.*)$/.exec(line);
+    if (!run) return;
+    if (!/^[|>]/.test(run[3])) return void scripts.push(run[3]);
+    const indent = run[1].length + (run[2] ? 2 : 0);
+    let end = i + 1;
+    while (end < lines.length && (!lines[end].trim() || lines[end].search(/\S/) > indent)) end++;
+    scripts.push(lines.slice(i + 1, end).join("\n"));
+  });
+  return scripts;
+}
+
+test("no run script contains a ${{ }} expression: values reach scripts through env", () => {
+  const all = workflows.flatMap(([file, text]) => runScripts(text).map((script) => [file, script]));
+  assert.ok(all.some(([, script]) => script.includes("gh release create") && script.includes("delete_release")), "multi-line scripts are read whole");
+  for (const [file, script] of all) assert.doesNotMatch(script, /\$\{\{/, `${file}: ${script}`);
+});
+
+test("the PR title check runs on every title change, reads the title from env, and can only read", () => {
+  const prTitle = workflows.find(([f]) => f === "pr-title.yml")?.[1];
+  assert.ok(prTitle, "no pr-title.yml");
+  assert.match(prTitle, /^on:\n {2}pull_request:\n {4}types: \[opened, edited, synchronize, reopened\]\n/m);
+  assert.doesNotMatch(prTitle, /pull_request_target/);
+  assert.match(prTitle, /^permissions:\n {2}contents: read\n\n/m);
+  assert.equal(prTitle.match(/permissions:/g).length, 1, "no job widens the permissions");
+  assert.match(prTitle, /env:\n\s+PR_TITLE: \$\{\{ github\.event\.pull_request\.title \}\}\n\s+run: node scripts\/check-pr-title\.mjs\n/);
+});
+
+test("the release checks the changelog's generated lists against the tag's commits before CI", () => {
+  const release = workflows.find(([f]) => f === "release.yml")[1];
+  const check = release.slice(release.indexOf("\n  check:\n"), release.indexOf("\n  ci:\n"));
+  assert.match(check, /fetch-depth: 0/);
+  const install = check.indexOf("run: pnpm install --frozen-lockfile");
+  const lists = check.indexOf('run: node scripts/changelog.mjs --check "$GITHUB_REF_NAME"');
+  assert.ok(install > 0 && lists > install, "the check job installs git-cliff, then checks the lists");
+  assert.match(release, /\n  ci:\n {4}needs: check\n/);
+});
+
 test("Node and pnpm versions are exact", async () => {
   assert.match(await readFile(".node-version", "utf8"), /^\d+\.\d+\.\d+\n$/);
   assert.match(JSON.parse(await readFile("package.json", "utf8")).packageManager, /^pnpm@\d+\.\d+\.\d+$/);

@@ -29,9 +29,10 @@ It refuses to import when cash, share counts or costs don't match the statements
 
 ```sh
 pnpm install
-pnpm lint     # type-check
-pnpm test     # node --test
-pnpm bundle   # build dist/wealthfolio-pms-importer-<version>.zip and check it
+pnpm lint       # type-check
+pnpm test       # node --test
+pnpm bundle     # build dist/wealthfolio-pms-importer-<version>.zip and check it
+pnpm changelog  # refresh CHANGELOG.md's generated lists (see Releasing)
 ```
 
 Node's version is in [`.node-version`](.node-version) and pnpm's in `package.json`'s `packageManager`.
@@ -61,6 +62,72 @@ docker --host unix:///var/run/docker.sock stop <container ID>
 (with the Docker endpoint and container ID from the spike's output). A run that fails always
 removes its container.
 
+## Contributing
+
+Pull requests are squash-merged, so a pull request's title becomes its commit on `main`. Titles must
+be [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), and the PR title check
+(`.github/workflows/pr-title.yml`) fails on any other title:
+
+```text
+type(scope): summary
+type(scope)!: summary      a breaking change: users must do something when they update
+```
+
+The type is one of `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore` and
+`revert`. The scope is optional and lowercase, such as `import` or `deps`. Commits on branches use
+the same format.
+
+`feat` and `fix` titles go into the release notes as written, under Improvements and Fixes, so write
+them for the add-on's users: `feat(import): read holdings reports`, not `feat: add HoldingsParser`.
+Breaking changes are listed under Upgrading as well; a `BREAKING CHANGE: <what to do>` footer in the
+squash commit's message takes the summary's place there. Other types aren't listed.
+
+## Releasing
+
+Each release's section in [CHANGELOG.md](CHANGELOG.md) is its release notes, in the style of
+[Wealthfolio's](https://github.com/wealthfolio/wealthfolio/releases): a one-line summary, then
+Highlights, Upgrading, Improvements and Fixes, each item ending with its pull requests' numbers.
+
+- **By hand:** the summary, **Highlights** (the changes most users will notice) and **Upgrading**
+  (what users must do or know when they update), each item like
+  `- **Short title.** What changed, for users. (#12)`. Write them under `## [Unreleased]`, above the
+  marker lines, in the pull request that makes the change or when preparing the release.
+- **Generated:** the lines between each `<!-- begin generated: … -->` and `<!-- end generated: … -->`
+  pair. `pnpm changelog` rewrites them with [git-cliff](https://git-cliff.org) (configured in
+  [cliff.toml](cliff.toml)) from the commits since the last `v*` tag, and touches nothing else. It's
+  safe to run any number of times.
+
+To release version 1.2.0:
+
+1. On a branch from an up-to-date `main`, with its tags (`git fetch --tags`), run `pnpm changelog`
+   and write the summary, Highlights and Upgrading from the generated lists.
+2. Rename `## [Unreleased]` to `## [1.2.0] - YYYY-MM-DD`, set the version in `manifest.json` and
+   `package.json`, and open a `chore(release): 1.2.0` pull request. If another `feat` or `fix` pull
+   request merges first, update the branch and run `pnpm changelog 1.2.0` to refresh the section's
+   lists.
+3. Once it's merged, check out its commit on `main`, tag it locally and check the tag before
+   pushing it:
+
+   ```sh
+   git switch --detach <the release commit>
+   git tag v1.2.0
+   node scripts/release-notes.mjs v1.2.0 > /dev/null && pnpm changelog --check v1.2.0
+   git push origin v1.2.0
+   ```
+
+   If a check fails, delete the local tag (`git tag -d v1.2.0`), fix the changelog in a pull request
+   and tag again.
+
+The release workflow runs the same checks and refuses the tag if either fails. `pnpm changelog --check
+v1.2.0` renders the lists for the commits after the previous `v*` tag up to `v1.2.0` and fails
+unless each generated list in `[1.2.0]` matches exactly, so a list that's out of date or edited by
+hand stops the release. Pushed tags can't be moved, so a refused tag means releasing under a new
+version: check before pushing.
+
+After the release, the next `pnpm changelog` adds a new `## [Unreleased]` section. To leave a
+commit out of the generated lists (a `feat` reverted before the release, say), add its full SHA to
+`.cliffignore`, with a `#` comment saying why.
+
 ## Release setup
 
 Releases are published by `.github/workflows/release.yml` when a `v*` tag is pushed on `main`. The
@@ -85,6 +152,16 @@ Then, with no release left for that version:
 - if the tag names the right commit, re-run the failed workflow run from the Actions tab;
 - if it names another commit, protected tags can't be moved, so bump the version and release it
   under a new tag.
+
+Two more repository settings keep `main`'s commits Conventional Commits:
+
+- Pull requests are squash-merged with **Default commit message** set to **Pull request title**
+  (Settings → General → Pull Requests). With the default, a pull request with one commit is
+  squash-merged under that commit's title, not the pull request's.
+- The **PR title** check is required on `main` (in its branch ruleset).
+
+Renovate titles its pull requests `chore(deps): …` (`semanticCommits` in `renovate.json`), so they
+pass the check and stay out of the release notes.
 
 ## License
 
