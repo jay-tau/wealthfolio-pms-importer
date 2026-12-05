@@ -7,9 +7,9 @@ import { test } from "node:test";
 import * as hegel from "@hegeldev/hegel";
 import type { TestCase } from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
-import { type BuildResult, type BuiltActivity, type Listings, type TradeTuple, activityTime, build, nameHash, sha256Hex } from "../src/core/index.ts";
+import { type BuildResult, type BuiltActivity, type Listings, type TradeTuple, activityTime, build, effectiveTimezone, nameHash, sha256Hex } from "../src/core/index.ts";
 import { Decimal, readDrop } from "../src/wealthspectrum/index.ts";
-import { plain, round } from "./support/decimal.ts";
+import { dec, plain, round } from "./support/decimal.ts";
 import { type History, type Period, SECURITIES, amount, consecutive, histories, netUnit, slice } from "./support/period.ts";
 import { render } from "./support/render.ts";
 
@@ -35,30 +35,63 @@ function drawRange(tc: TestCase, h: History, min = 0): [number, number] {
   return [a, b];
 }
 
+/** A generated period's trades in Transaction Statement file order, as render.ts prints them: the
+ * Settled section, then Not Settled; in each, Shares - Listed, then Shares - Equity ETF. */
+const fileOrder = (p: Period) =>
+  [true, false].flatMap((settled) => [false, true].flatMap((etf) => p.ts.filter((r) => r.settled === settled && r.trade.security.etf === etf)));
+
+/** Each built trade against the generated trade at its own file position, with the generator's exact
+ * values: not one found by the built row's values, which a row with another row's values would pass. */
+function assertTradesMatch(p: Period, r: BuildResult) {
+  const rows = fileOrder(p);
+  assert.equal(r.trades.length, rows.length);
+  for (const [i, bt] of r.trades.entries()) {
+    const g = rows[i];
+    const row = r.activities[bt.activity].row;
+    assert.equal(bt.trade.position, i, "built trades are in file order");
+    assert.equal(bt.isin, g.trade.security.isin);
+    assert.equal(bt.trade.tradeDate, g.trade.tradeDate);
+    assert.equal(row.activityType, g.trade.side === "Buy" ? "BUY" : "SELL");
+    assert.equal(row.quantity, plain(g.trade.quantity), `trade ${i}: quantity`);
+    assert.equal(row.unitPrice, plain(netUnit(g.trade)), `trade ${i}: net unit price`);
+    assert.ok(D(row.quantity!).mul(D(row.unitPrice!)).eq(D(row.amount)));
+    assert.equal(row.amount, plain(amount(g.trade)));
+    assert.equal(row.metadata!.stt, plain(g.stt));
+    assert.equal(row.metadata!.settlementAmount, plain(g.trade.side === "Buy" ? -g.settlementAmount : g.settlementAmount));
+    assert.equal(row.metadata!.nameHash, nameHash(g.trade.security.name));
+    assert.equal(bt.stt === undefined, g.stt === 0n);
+    if (bt.stt !== undefined) assert.equal(r.activities[bt.stt].row.amount, plain(g.stt));
+  }
+}
+
 test("each trade's amount is quantity × (Unit Price ± Brkg.) exactly; STT and deposits as printed", () =>
   hegel.test((tc) => {
     const h = tc.draw(histories());
     const [a, b] = drawRange(tc, h);
     const p = slice(h, h.days[a], h.days[b]);
     const r = built(p);
-    assert.equal(r.trades.length, p.ts.length);
-    for (const bt of r.trades) {
-      const row = r.activities[bt.activity].row;
-      assert.ok(D(row.quantity!).mul(D(row.unitPrice!)).eq(D(row.amount)));
-      // Against the generator's own exact values.
-      const g = p.ts.find((x) => x.trade.tradeDate === bt.trade.tradeDate && x.trade.security.isin === bt.isin &&
-        plain(x.trade.quantity) === row.quantity && plain(netUnit(x.trade)) === row.unitPrice)!;
-      assert.ok(g, "the trade is one the generator made");
-      assert.equal(row.amount, plain(amount(g.trade)));
-      assert.equal(row.metadata!.stt, plain(g.stt));
-      assert.equal(row.metadata!.settlementAmount, plain(g.trade.side === "Buy" ? -g.settlementAmount : g.settlementAmount));
-      assert.equal(row.metadata!.nameHash, nameHash(g.trade.security.name));
-      assert.equal(bt.stt === undefined, g.stt === 0n);
-      if (bt.stt !== undefined) assert.equal(r.activities[bt.stt].row.amount, plain(g.stt));
-    }
+    assertTradesMatch(p, r);
     const deposits = r.activities.filter((x) => x.role === "deposit").map((x) => `${x.localDate} ${x.row.amount}`);
     assert.deepEqual(deposits, p.bank.rows.filter((x) => x.kind === "Cash Deposits").map((x) => `${x.setDate} ${plain(x.depWith)}`));
   }));
+
+test("a trade keeps its own row's values when a same-day row has equal STT and Settlement Amount", () => {
+  // 1 × (20 + 0.0001) and 2 × (10 + 0.0001) of one security on 16/11: amounts 20.0001 and 20.0002,
+  // STT 0.02 each, Settlement Amounts 20.02 each.
+  const I = SECURITIES.find((x) => x.name === "EXAMPLE INDUSTRIES LTD")!;
+  const buy = (seq: number, quantity: string, unitPrice: string) => ({
+    seq, side: "Buy" as const, security: I, exchange: "NSE" as const, tradeDate: "2026-11-16", settlementDate: "2026-11-16",
+    quantity: dec(quantity), unitPrice: dec(unitPrice), brkg: dec("0.0001"), sttExact: dec("0.02"),
+  });
+  const h: History = {
+    clientCode: "ZZ0001", inception: "2026-11-16", days: ["2026-11-16"], rounding: "half-even",
+    deposits: [{ seq: 100, date: "2026-11-16", amount: dec("1000") }], trades: [buy(0, "1", "20"), buy(1, "2", "10")],
+    closes: { "2026-11-16": Object.fromEntries(SECURITIES.map((x) => [x.isin, dec("100")])) },
+  };
+  const p = slice(h, "2026-11-16", "2026-11-16");
+  assert.deepEqual(p.ts.map((r) => [plain(r.stt), plain(r.settlementAmount)]), [["0.02", "20.02"], ["0.02", "20.02"]]);
+  assertTradesMatch(p, built(p));
+});
 
 test("settled cash of the built activities + the printed-STT differences reproduces each day's exact balance (spec §3.4)", () =>
   hegel.test((tc) => {
@@ -84,6 +117,15 @@ test("settled cash of the built activities + the printed-STT differences reprodu
       assert.ok(D(plain(row.balance)).sub(settled).abs().lte(allowance), `printed balance on ${d} within the interval`);
     }
   }));
+
+/** An instant's local date and wall time in a zone, read with Intl: "2026-11-16 09:00:01". */
+function local(instant: string, zone: string): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+  }).formatToParts(new Date(instant));
+  const v = Object.fromEntries(parts.map((x) => [x.type, x.value]));
+  return `${v.year}-${v.month}-${v.day} ${v.hour}:${v.minute}:${v.second}`;
+}
 
 const comparable = (x: BuiltActivity) => ({
   role: x.role, localDate: x.localDate, order: x.order, instant: x.instant, tuple: x.tuple, cash: x.cash.toString(), cashDate: x.cashDate, row: x.row,
@@ -145,6 +187,13 @@ test("same-day times run 09:00:01, 09:00:02, … in spec §3.7 order, whatever t
       assert.equal(r.dayCounts[d], xs.length);
       for (let i = 1; i < xs.length; i++) assert.ok(Date.parse(xs[i - 1].instant) < Date.parse(xs[i].instant), "strictly increasing");
       for (const x of xs) assert.equal(Date.parse(x.row.date), Date.parse(x.instant));
+      // Each instant, read in the zone by Intl here, is the activity's date at 09:00:00 + order.
+      for (const x of xs) {
+        const s = 9 * 3600 + x.order;
+        const wall = `${d} ${[Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map((n) => String(n).padStart(2, "0")).join(":")}`;
+        assert.equal(local(x.instant, effectiveTimezone(tz)), wall, `${tz}: order ${x.order}`);
+        assert.equal(x.row.date.slice(0, 19), wall.replace(" ", "T"));
+      }
       // Deposits first; then trades by ISIN, BUY before SELL, settlement date, each followed by its STT.
       const kinds = xs.map((x) => x.role);
       const firstTrade = kinds.indexOf("trade");

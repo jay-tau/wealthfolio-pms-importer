@@ -49,16 +49,18 @@ test("a trade's amount is quantity × net unit price exactly: 200000.001 × 1000
 
 test("identical trades and equal deposits on one day get n = 0, 1 in file order, and deposits their Set Date", () => {
   // Two identical buys (with STT), and two deposits of 1,000 set 16/11, the first traded 15/11.
-  const day = () => [trade(), trade()];
-  const deposits = () => [deposit({ tranDate: "2026-11-15" }), deposit()];
-  const r = build(statement(day(), deposits()), LISTINGS, TZ);
+  const trades = [trade(), trade()];
+  const deposits = [deposit({ tranDate: "2026-11-15" }), deposit()];
+  const r = build(statement(trades, deposits), LISTINGS, TZ);
   assert.deepEqual(r.problems, []);
   const tradeTuple = (n: number) => ["trade", "INE000X01014", "2026-11-16", "2026-11-16", "BUY", "NSE", "7", "100.125", "0.0633", n];
+  // Each activity with its row: n counts in file order, so the first row of each pair gets 0.
   const want = [
-    ["deposit", ["deposit", "2026-11-16", "1000", 0]], ["deposit", ["deposit", "2026-11-16", "1000", 1]],
-    ["trade", tradeTuple(0)], ["stt", ["stt", ...tradeTuple(0)]], ["trade", tradeTuple(1)], ["stt", ["stt", ...tradeTuple(1)]],
+    ["deposit", ["deposit", "2026-11-16", "1000", 0], deposits[0].source], ["deposit", ["deposit", "2026-11-16", "1000", 1], deposits[1].source],
+    ["trade", tradeTuple(0), trades[0].source], ["stt", ["stt", ...tradeTuple(0)], trades[0].source],
+    ["trade", tradeTuple(1), trades[1].source], ["stt", ["stt", ...tradeTuple(1)], trades[1].source],
   ];
-  assert.deepEqual(r.activities.map((a) => [a.role, a.tuple]), want);
+  assert.deepEqual(r.activities.map((a) => [a.role, a.tuple, a.source]), want);
   // Six distinct record IDs, each the SHA-256 of its tuple.
   assert.deepEqual(r.activities.map((a) => a.row.sourceRecordId), want.map(([, t]) => ws1(t as unknown[])));
   assert.equal(new Set(r.activities.map((a) => a.row.sourceRecordId)).size, 6);
@@ -70,8 +72,8 @@ test("identical trades and equal deposits on one day get n = 0, 1 in file order,
   }
   // An overlapping drop that also covers 15/11 (a trade and a deposit before these rows) gives the
   // same IDs, dates and times.
-  const wider = build(statement([trade({ tradeDate: "2026-11-15", settlementDate: "2026-11-15" }), ...day()],
-    [deposit({ tranDate: "2026-11-15", setDate: "2026-11-15" }), ...deposits()]), LISTINGS, TZ);
+  const wider = build(statement([trade({ tradeDate: "2026-11-15", settlementDate: "2026-11-15" }), ...trades],
+    [deposit({ tranDate: "2026-11-15", setDate: "2026-11-15" }), ...deposits]), LISTINGS, TZ);
   assert.deepEqual(wider.problems, []);
   const on16 = (xs: typeof r.activities) => xs.filter((a) => a.localDate === "2026-11-16").map((a) => [a.row.sourceRecordId, a.order, a.instant]);
   assert.deepEqual(on16(wider.activities), on16(r.activities));
