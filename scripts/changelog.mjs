@@ -20,6 +20,9 @@
 //                                              exits with 3 if the .release-abandoned copy in <file>
 //                                              lists v1.2.0, and with 1 if it doesn't start with the
 //                                              tracked file's first line or has a malformed line
+//   node scripts/changelog.mjs --abandoned-released <file> <releases>
+//                                              fails if a tag the copy in <file> lists is among the
+//                                              release tags in <releases> (one per line)
 //
 // Which commits:
 // - The previous release is the nearest commit with a release tag (v1.2.3; not a pre-release such as
@@ -175,6 +178,20 @@ export function parseAbandoned(text, file = ABANDONED) {
   return tags;
 }
 
+// The tags a fetched copy of .release-abandoned lists. It must be a regular file (a device such as
+// /dev/full would never end) whose first line is the tracked file's, both without a byte order mark
+// or CR, so that an empty or cut-short copy fails.
+function abandonedCopy(file) {
+  if (!statSync(file).isFile()) throw new Error(`${file} isn't a regular file`);
+  const text = readFileSync(file, "utf8");
+  const firstLine = (contents) => contents.replace(/^\uFEFF/, "").split(/\r?\n/)[0];
+  const header = firstLine(readFileSync(new URL(`../${ABANDONED}`, import.meta.url), "utf8"));
+  if (firstLine(text) !== header) {
+    throw new Error(`${file} doesn't start with ${ABANDONED}'s first line, ${JSON.stringify(header)}: it's empty, cut short or another file`);
+  }
+  return parseAbandoned(text, `${ABANDONED} (${file})`);
+}
+
 // The tags in the repository's .release-abandoned: pushed, but never released.
 function abandonedTags(root) {
   let text;
@@ -325,20 +342,26 @@ async function main(args) {
   if (args[0] === "--abandoned-from") {
     if (args.length !== 3) throw new Error("usage: node scripts/changelog.mjs --abandoned-from <file> v1.2.0");
     const [, file, tag] = args;
-    // A regular file only: a device such as /dev/full or /dev/zero would never end.
-    if (!statSync(file).isFile()) throw new Error(`${file} isn't a regular file`);
-    const text = readFileSync(file, "utf8");
-    // The first line of the tracked file and of the copy, each without a byte order mark or CR.
-    const firstLine = (contents) => contents.replace(/^\uFEFF/, "").split(/\r?\n/)[0];
-    const header = firstLine(readFileSync(new URL(`../${ABANDONED}`, import.meta.url), "utf8"));
-    if (firstLine(text) !== header) {
-      throw new Error(`${file} doesn't start with ${ABANDONED}'s first line, ${JSON.stringify(header)}: it's empty, cut short or another file`);
-    }
-    if (parseAbandoned(text, `${ABANDONED} (${file})`).has(tag)) {
+    if (abandonedCopy(file).has(tag)) {
       // Exit status 3: listed (1: the copy can't be read, or is cut short or malformed).
       throw Object.assign(new Error(`${tag} is in ${ABANDONED} on main, so it isn't published`), { exitCode: 3 });
     }
     console.log(`${tag} isn't in ${ABANDONED} on main`);
+    return;
+  }
+  // The release job's other guard: no abandoned tag may still have a GitHub release (a draft
+  // included), so nothing it built stays downloadable. <releases> lists release tags, one per line.
+  if (args[0] === "--abandoned-released") {
+    if (args.length !== 3) throw new Error("usage: node scripts/changelog.mjs --abandoned-released <file> <releases>");
+    const [, file, releases] = args;
+    const abandoned = abandonedCopy(file);
+    if (!statSync(releases).isFile()) throw new Error(`${releases} isn't a regular file`);
+    const released = new Set(readFileSync(releases, "utf8").split(/\r?\n/).map((line) => line.trim()).filter(Boolean));
+    const both = [...abandoned].filter((tag) => released.has(tag));
+    if (both.length) {
+      throw new Error(both.map((tag) => `${tag} is in ${ABANDONED} on main but still has a GitHub release: delete it first (gh release delete ${tag} --yes)`).join("\n"));
+    }
+    console.log(`No tag in ${ABANDONED} on main has a GitHub release`);
     return;
   }
   const root = git(["rev-parse", "--show-toplevel"]);

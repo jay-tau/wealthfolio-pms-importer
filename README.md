@@ -182,14 +182,19 @@ fails would leave its changes out of the next release's lists.
 If a pushed tag is refused (or is otherwise never released), release its changes under the next
 version, in a pull request:
 
-1. Add the tag to `.release-abandoned`, one per line with a `#` comment saying why
+1. If the tag has a GitHub release (a draft included), delete it first:
+   `gh release delete v1.2.0 --yes` (this keeps the tag). Confirm it's gone with
+   `gh release view v1.2.0`, which should say the release isn't found.
+2. Add the tag to `.release-abandoned`, one per line with a `#` comment saying why
    (`v1.2.0  # refused: the lists were out of date`). The changelog then skips it when it looks for
    the previous release, `--check` refuses it, and the release workflow refuses to publish it, even
    in a re-run: just before publishing, it reads `.release-abandoned` from `main` as it is then.
-2. Rename the section to the new version (`## [1.2.1] - YYYY-MM-DD`), set that version in
+   That check also refuses to publish any new tag while a tag listed there still has a release.
+3. Rename the section to the new version (`## [1.2.1] - YYYY-MM-DD`), set that version in
    `manifest.json` and `package.json`, and run `pnpm changelog 1.2.1`: its lists cover everything
    since the last real release, the abandoned tag's changes included.
-3. Tag and check the merged commit as in step 3 above.
+4. Confirm again that the abandoned tag has no release (`gh release view v1.2.0`), then tag and
+   check the merged commit as in step 3 above.
 
 After the release, the next `pnpm changelog` adds a new `## [Unreleased]` section. To leave a
 commit out of the generated lists (a `feat` reverted before the release, say), add its full SHA to
@@ -222,8 +227,9 @@ their commit, as the workflow does):
 Then, with no release left for that version:
 
 - if the tag is listed in `.release-abandoned` on `main`, it's abandoned for good: never re-run its
-  workflow or push it again. Release its changes under a new version as in "Releasing": bump the
-  version, refresh its section with `pnpm changelog <new version>`, and tag the new version;
+  workflow or push it again. Confirm it has no release left (`gh release view <tag>` says it isn't
+  found), then release its changes under a new version as in "Releasing": bump the version, refresh
+  its section with `pnpm changelog <new version>`, and tag the new version;
 - if the tag names the right commit and isn't listed, re-run the failed workflow run from the
   Actions tab (a re-run reads `.release-abandoned` on `main` just before publishing, and again
   after, and stops if the tag is listed there);

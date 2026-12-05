@@ -280,18 +280,22 @@ test("after publishing: a failed delete says deletion couldn't be confirmed", ()
 const abandonedAt = runLines.findIndex((l) => l.includes("Never publish a tag listed in .release-abandoned"));
 const abandonedCheck = runLines.slice(abandonedAt, createAt).map((l) => l.slice(indent.length)).join("\n");
 
-// runnerTemp: the folder the block saves main's copy in.
-function abandonedRun(file, { runnerTemp = scratch } = {}) {
+// runnerTemp: the folder the block saves main's copy in; releases: the release tags the API lists
+// ("fail": every read fails).
+function abandonedRun(file, { runnerTemp = scratch, releases = "" } = {}) {
   const log = join(scratch, `gh-abandoned-${abandonedRuns++}.log`);
   const fake = `
     gh() {
       echo "$*" >> "$GH_LOG"
-      [ "$FAKE_FILE" = fail ] && { echo '{"message":"Service Unavailable"}'; return 1; }
-      printf '%s' "$FAKE_FILE"
+      case "$*" in
+        *contents/.release-abandoned*) [ "$FAKE_FILE" = fail ] && { echo '{"message":"Service Unavailable"}'; return 1; }; printf '%s' "$FAKE_FILE" ;;
+        *"/releases?per_page=100"*) [ "$FAKE_RELEASES" = fail ] && { echo '{"message":"Service Unavailable"}'; return 1; }; printf '%s' "$FAKE_RELEASES" ;;
+        *) echo "unexpected gh $*" >&2; return 2 ;;
+      esac
     }
   `;
   const run = spawnSync("bash", ["-eo", "pipefail", "-c", ". scripts/read-retry.sh\n" + fake + abandonedCheck + "\necho checked"], {
-    env: { ...process.env, READ_RETRY_DELAY: "0", GH_LOG: log, FAKE_FILE: file, RUNNER_TEMP: runnerTemp,
+    env: { ...process.env, READ_RETRY_DELAY: "0", GH_LOG: log, FAKE_FILE: file, FAKE_RELEASES: releases, RUNNER_TEMP: runnerTemp,
       GITHUB_REF_NAME: "v1.0.0", GITHUB_REPOSITORY: "owner/repo" },
     encoding: "utf8",
   });
@@ -322,6 +326,36 @@ test("before publishing: other tags in .release-abandoned, or only comments, let
     assert.equal(r.status, 0, `${JSON.stringify(file)}: ${r.stdout}${r.stderr}`);
     assert.match(r.stdout, /checked/);
   }
+});
+
+test("before publishing: an abandoned tag that still has a release stops the release, naming it", () => {
+  const ledger = `${ledgerHeader}\nv0.9.0  # refused\nv0.9.1  # refused too\n`;
+  for (const [releases, named] of [["v0.8.0\nv0.9.0\n", ["v0.9.0"]], ["v0.9.1\nv0.9.0", ["v0.9.0", "v0.9.1"]]]) {
+    const r = abandonedRun(ledger, { releases });
+    assert.notEqual(r.status, 0, releases);
+    for (const tag of named) {
+      assert.ok(r.stderr.includes(`${tag} is in .release-abandoned on main but still has a GitHub release: delete it first (gh release delete ${tag} --yes)`), r.stderr);
+    }
+    assert.match(r.stdout, /::error::A tag in \.release-abandoned on main still has a GitHub release \(see above\): delete it first; nothing was published/);
+    assert.doesNotMatch(r.stdout, /checked/);
+    assert.match(r.calls, /^api --paginate repos\/owner\/repo\/releases\?per_page=100 --jq \.\[\]\.tag_name$/m);
+  }
+});
+
+test("before publishing: abandoned tags without releases let the release go ahead", () => {
+  for (const releases of ["", "v0.8.0\n", "v0.8.0\nv0.9.0-rc.1\n"]) {
+    const r = abandonedRun(`${ledgerHeader}\nv0.9.0  # refused\n`, { releases });
+    assert.equal(r.status, 0, `${JSON.stringify(releases)}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stdout, /checked/);
+  }
+});
+
+test("before publishing: releases that can't be listed stop the release", () => {
+  const r = abandonedRun(`${ledgerHeader}\nv0.9.0  # refused\n`, { releases: "fail" });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stdout, /::error::Couldn't read or save the repository's releases; nothing was published/);
+  assert.doesNotMatch(r.stdout, /checked/);
+  assert.equal(r.calls.split("\n").filter((line) => line.includes("/releases?")).length, 5, "read_retry tries 5 times");
 });
 
 test("before publishing: a copy of .release-abandoned that's empty, cut short or another file stops the release", () => {
