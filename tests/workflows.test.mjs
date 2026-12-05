@@ -89,7 +89,7 @@ test("no run script contains a ${{ }} expression: values reach scripts through e
   for (const [file, script] of all) assert.doesNotMatch(script, /\$\{\{/, `${file}: ${script}`);
 });
 
-test("the PR title check runs on every title change, reads the title from env, and can only read", () => {
+test("the PR title check runs on every title change, reads the title from env, and can only read", async () => {
   const prTitle = workflows.find(([f]) => f === "pr-title.yml")?.[1];
   assert.ok(prTitle, "no pr-title.yml");
   assert.match(prTitle, /^on:\n {2}pull_request:\n {4}types: \[opened, edited, synchronize, reopened\]\n/m);
@@ -97,6 +97,9 @@ test("the PR title check runs on every title change, reads the title from env, a
   assert.match(prTitle, /^permissions:\n {2}contents: read\n\n/m);
   assert.equal(prTitle.match(/permissions:/g).length, 1, "no job widens the permissions");
   assert.match(prTitle, /env:\n\s+PR_TITLE: \$\{\{ github\.event\.pull_request\.title \}\}\n\s+run: node scripts\/check-pr-title\.mjs\n/);
+  // The check's name, which the README says to require on main.
+  assert.match(prTitle, /\n {2}conventional-commit:\n(?: {4}#.*\n)* {4}name: PR title\n/);
+  assert.match(await readFile("README.md", "utf8"), /The \*\*PR title\*\* check is required on `main`/);
 });
 
 test("the release checks the changelog's generated lists against the tag's commits before CI", () => {

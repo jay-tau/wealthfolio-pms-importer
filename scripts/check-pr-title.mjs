@@ -1,11 +1,18 @@
 // Checks that a pull request's title is a Conventional Commit: "type(scope): summary", or
-// "type(scope)!: summary" for a breaking change; the scope is optional. Pull requests are
-// squash-merged, so the title becomes the commit on main, and feat and fix titles become the
-// changelog's Improvements and Fixes (cliff.toml).
+// "type(scope)!: summary" for a breaking change. Pull requests are squash-merged, so the title
+// becomes the commit on main, and feat and fix titles become the changelog's Improvements and
+// Fixes (cliff.toml).
+// - type: one of TYPES, lowercase.
+// - scope (optional): one or more parts separated by "/", each of lowercase letters, digits, ".",
+//   "_" and "-", optionally starting with "@": import, deps, .github, test-support, parser/csv,
+//   @scope/pkg. No capitals or spaces: the scope is the item's bold label in the release notes.
+// - "!" right before the colon marks a breaking change; then one space and the summary, on one line.
+// To revert a pull request, title it "revert: <the reverted title>", not GitHub's default
+// 'Revert "<the reverted title>"'.
 // Usage: PR_TITLE="feat(import): read holdings reports" node scripts/check-pr-title.mjs
 // The title comes in through the environment, never through the workflow's script text.
 export const TYPES = ["feat", "fix", "docs", "test", "refactor", "perf", "build", "ci", "chore", "revert"];
-const SCOPE = /^[a-z0-9][a-z0-9._/-]*$/;
+const SCOPE = /^@?[a-z0-9._-]+(?:\/[a-z0-9._-]+)*$/;
 
 const FORMAT = `Use "type(scope): summary", or "type(scope)!: summary" for a breaking change; the scope is optional. `
   + `Types: ${TYPES.join(", ")}.`;
@@ -13,6 +20,9 @@ const FORMAT = `Use "type(scope): summary", or "type(scope)!: summary" for a bre
 // What's wrong with the title, or undefined when it's a Conventional Commit.
 export function titleProblem(title) {
   if (!title.trim()) return "the title is empty";
+  if (/[\r\n]/.test(title)) return "the title has a line break";
+  const revert = /^Revert "(.*)"$/.exec(title);
+  if (revert) return `that's GitHub's revert title: use "revert: ${revert[1]}"`;
   const match = /^([^\s():!]*)(?:\(([^()]*)\))?(!?):(.*)$/.exec(title);
   if (!match) return 'it doesn\'t start with "type:", "type(scope):" or "type!:"';
   const [, type, scope, , rest] = match;
@@ -20,7 +30,7 @@ export function titleProblem(title) {
     return TYPES.includes(type.toLowerCase()) ? `the type "${type}" must be lowercase` : `"${type}" isn't one of the types`;
   }
   if (scope !== undefined && !SCOPE.test(scope)) {
-    return `the scope "${scope}" must be lowercase letters, digits, ".", "_", "-" or "/", starting with a letter or digit`;
+    return `the scope "${scope}" must be "/"-separated parts of lowercase letters, digits, ".", "_" and "-", optionally starting with "@"`;
   }
   if (!rest.trim()) return "the summary after the colon is empty";
   if (!/^ \S/.test(rest)) return "the colon must be followed by one space, then the summary";
