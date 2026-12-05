@@ -16,8 +16,8 @@ export interface Rec {
 
 /** Test hooks, so tests can prove a refused file was never read: `onRead` is told the file position
  * each time readCsv reads a whole file, `onRecord` the file position and record number each time
- * csvRecords starts reading a record, and `onField` each time it adds a field to one. Not exported
- * from index.ts. */
+ * csvRecords starts reading a record, and `onField` each time it starts decoding a field. Not
+ * exported from index.ts. */
 export const csvReads: {
   onRead?: (file: number) => void;
   onRecord?: (file: number, record: number) => void;
@@ -55,12 +55,9 @@ export function* csvRecords(text: string, file: number): Generator<Rec, Problem 
   let start = 1;
   let i = 0;
   const broken = () => problem("not-csv", { file, record, line: start });
-  const push = (value: string) => {
-    cells.push(value);
-    csvReads.onField?.(file, record);
-  };
   while (i < text.length) {
     if (cells.length === 0) csvReads.onRecord?.(file, record);
+    csvReads.onField?.(file, record);
     let value = "";
     if (text[i] === '"') {
       i++;
@@ -90,13 +87,15 @@ export function* csvRecords(text: string, file: number): Generator<Rec, Problem 
         value += text[i++];
       }
     }
-    push(value);
+    cells.push(value);
     if (text[i] === ",") {
-      // Another field starts: refused before it's read if the record already has the most allowed.
+      // Another field starts: refused before any of it is decoded if the record already has the
+      // most allowed.
       if (cells.length >= LIMITS.fields) return problem("too-many-fields", { file, record, line: start });
       i++;
-      if (i >= text.length) push("");
-      else continue;
+      if (i < text.length) continue;
+      csvReads.onField?.(file, record);
+      cells.push(""); // a final comma: an empty last field
     }
     yield { cells, record: record++, line: start };
     cells = [];

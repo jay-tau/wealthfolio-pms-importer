@@ -220,8 +220,8 @@ test("a number with more than 15 digits before the decimal point is refused befo
   assert.ok(inFile.parsed.length > 0, "the file's other numbers were converted");
 });
 
-/** Runs `f`, counting the fields the record reader adds, by "file:record". */
-function fieldsAdded<T>(f: () => T): { result: T; fields: Record<string, number> } {
+/** Runs `f`, counting the fields the record reader starts decoding, by "file:record". */
+function fieldsDecoded<T>(f: () => T): { result: T; fields: Record<string, number> } {
   const fields: Record<string, number> = {};
   csvReads.onField = (file, record) => {
     fields[`${file}:${record}`] = (fields[`${file}:${record}`] ?? 0) + 1;
@@ -240,7 +240,14 @@ test("a record with more than 64 fields is refused as its 65th field starts, in 
   });
   // The reader: 64 fields pass, 65 don't, with or without a final line feed.
   assert.deepStrictEqual(readCsv(",".repeat(63) + "\n", 4), { records: [{ cells: Array<string>(64).fill(""), record: 1, line: 1 }], problems: [] });
-  for (const text of [",".repeat(64) + "\n", ",".repeat(64)]) assert.deepStrictEqual(readCsv(text, 4), { records: [], problems: [tooMany(4, 1, 1)] });
+  for (const text of [",".repeat(64) + "\n", ",".repeat(64)]) {
+    assert.deepStrictEqual(fieldsDecoded(() => readCsv(text, 4)), { result: { records: [], problems: [tooMany(4, 1, 1)] }, fields: { "4:1": 64 } });
+  }
+  // Field 65 isn't decoded at all: when it starts with an unterminated quote, the record is still
+  // refused for its width, not for its quoting.
+  const quoted = fieldsDecoded(() => readCsv(`${",".repeat(64)}"ZQX unterminated`, 4));
+  assert.deepStrictEqual(quoted, { result: { records: [], problems: [tooMany(4, 1, 1)] }, fields: { "4:1": 64 } });
+  assert.deepEqual(readCsv(`${",".repeat(63)}"ZQX unterminated`, 4).problems.map((p) => p.code), ["not-csv"], "field 64 is decoded");
   // A Bank Book detail row (record 7, line 10; 19 fields) widened: to 64 fields it's read, and its
   // layout refuses it; to 65 the reader refuses it.
   const lines = BANK_BOOK.split("\n");
@@ -255,11 +262,11 @@ test("a record with more than 64 fields is refused as its 65th field starts, in 
   assert.deepEqual(codes(readDrop([...S01, title65])), [["too-many-fields", 7]]);
   const body65 = readDrop([...S01, widened(65)]);
   assert.deepEqual(codes(body65), [["duplicate-kind", 7]]);
-  // One 1 MB record of commas: refused after 64 fields, in a full read and in the kind check.
+  // One 1 MB record of commas: refused after decoding 64 fields, in a full read and in the kind check.
   const commas = ",".repeat(1_048_576);
-  const full = fieldsAdded(() => readCsv(`${commas}\n`, 1));
+  const full = fieldsDecoded(() => readCsv(`${commas}\n`, 1));
   assert.deepStrictEqual(full, { result: { records: [], problems: [tooMany(1, 1, 1)] }, fields: { "1:1": 64 } });
-  const sniffed = fieldsAdded(() => sniffKind([...lines.slice(0, 5), `BANK BOOK${commas}`, ...lines.slice(6)].join("\n"), 7));
+  const sniffed = fieldsDecoded(() => sniffKind([...lines.slice(0, 5), `BANK BOOK${commas}`, ...lines.slice(6)].join("\n"), 7));
   assert.equal(sniffed.result, undefined);
-  assert.equal(sniffed.fields["7:3"], 64, "the title record stopped at 64 fields");
+  assert.equal(sniffed.fields["7:3"], 64, "the title record stopped after decoding 64 fields");
 });
