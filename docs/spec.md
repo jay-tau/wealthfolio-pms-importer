@@ -219,8 +219,8 @@ those under which C5's feasibility walk (§3.4) succeeds are eligible, if any is
 fails C5 is never chosen while one that passes exists. The order below only chooses among the
 eligible matchings: taking legs in order (carry-ins first, by their stored trade activity's time
 and then record ID, then this drop's legs in Transaction Statement order), each leg gets the
-earliest row in Bank Book order that still leaves a complete matching for the rest. A leg and a row are candidates
-for each other when:
+earliest row in Bank Book order that still leaves an eligible matching for the rest. A leg and a
+row are candidates for each other when:
 
 - Buy/Sell row ↔ trade: name (carry-ins by nameHash), side (sign of Buy/Sell Amount), Tran Date =
   trade date, Set Date = settlement date, |Buy/Sell Amount| within ₹0.005 of amount (either
