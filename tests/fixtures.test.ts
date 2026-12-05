@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { dec, mul, plain, round } from "./support/decimal.ts";
 import { validate } from "./support/layout.ts";
-import { type History, SECURITIES, type Side, type Trade, slice } from "./support/period.ts";
+import { type History, SECURITIES, type Side, type Trade, consecutive, slice } from "./support/period.ts";
 import { type ReportKind, render } from "./support/render.ts";
 
 const FIX = "tests/fixtures/";
@@ -161,6 +161,18 @@ test("the renderer reproduces scenario 13: 11c's day from an inception three day
     [["2026-11-16", "3000.01"]], ["2026-11-16"], { "2026-11-16": { [I]: "125.5", [E]: "20.15" } }, "2026-11-13");
   compare(h, "2026-11-13", "2026-11-16", "s13-start-before-ledger/a-inception");
   compare(h, "2026-11-14", "2026-11-16", "s13-start-before-ledger/b-redrop");
+  // consecutive() starts its first drop at the inception, not the first trading day: one drop
+  // covering the history is step a, with no Opening Balance row and the inception Capital Register.
+  const drops = consecutive(h, []);
+  assert.equal(drops.length, 1);
+  assert.equal(drops[0].from, "2026-11-13");
+  assert.equal(drops[0].bank.opening, undefined);
+  const files = render(drops[0]);
+  assert.ok(files.capitalRegister, "inception Capital Register");
+  assert.ok(!files.bankBook!.includes(",Opening Balance,"));
+  for (const f of manifest.files.filter((x) => x.path.startsWith(`${FIX}s13-start-before-ledger/a-inception/`))) {
+    assert.equal(files[f.report], readFileSync(f.path, "utf8"), f.path);
+  }
 });
 
 

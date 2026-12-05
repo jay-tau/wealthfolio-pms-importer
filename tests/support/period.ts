@@ -424,14 +424,15 @@ export function periods(opts: HistoryOptions = {}) {
 }
 
 /** Consecutive drops covering a history: cut before each of `starts` (indexes into days, ascending).
- * Each drop ends on a trading day and the next starts the calendar day after it (a Saturday after a
+ * The first drop starts at the history's inception (which can precede its first trading day); each
+ * drop ends on a trading day and the next starts the calendar day after it (a Saturday after a
  * Friday), so there's never a gap (startsWithoutGap). */
 export function consecutive(h: History, starts: number[]): Period[] {
   const cuts = [0, ...starts.filter((s) => s > 0 && s < h.days.length), h.days.length];
   const out: Period[] = [];
   for (let i = 0; i + 1 < cuts.length; i++) {
     if (cuts[i] >= cuts[i + 1]) continue;
-    const from = out.length === 0 ? h.days[cuts[i]] : addDays(out[out.length - 1].to, 1);
+    const from = out.length === 0 ? h.inception : addDays(out[out.length - 1].to, 1);
     out.push(slice(h, from, h.days[cuts[i + 1] - 1]));
   }
   return out;
