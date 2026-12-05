@@ -127,7 +127,8 @@ const NOISE = ["", ", Esq.", ' "Jr"', " A/C 0000 1111", "; 5,000.00 cr"];
 /** The files with a distinct synthetic value (`ZQ<n>X`, plus drawn noise) in every field the parser
  * discards: manager, address, captions' client text, scheme names, the Bank Book's name, bank,
  * account, broker, narration and reference fields, Open Lots' account and unread columns, Capital
- * Gain/Loss client name, codes, rates and references, the Appraisal's equity rows and unread cash
+ * Gain/Loss client name, codes, rates and references, Open Lots total rows' Market Value and Unrealized
+ * Gain/Loss, the Appraisal's equity rows and unread cash
  * columns, and the Capital Register's narration and market-value columns. Line counts are kept (the
  * address keeps four lines), so file positions don't move. */
 function injectDiscarded(files: Rendered, tc: TestCase): { files: Rendered; markers: string[] } {
@@ -171,6 +172,8 @@ function injectDiscarded(files: Rendered, tc: TestCase): { files: Rendered; mark
         caption(4);
         set(5, [0]);
         rows(9, (r) => DATE.test(r[2]), () => [1, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+        // Total rows: Market Value and Unrealized Gain/Loss (columns 8 and 9) aren't kept.
+        rows(9, (r) => r[1] === "" && r[2] === "" && r[3] !== "", () => [7, 8]);
         break;
       case "capitalGainLoss":
         rows(1, () => true, () => [1, 3, 6, 8, 11, 16, 18, 19, 20, 21, 23, 24]);
@@ -195,6 +198,33 @@ function injectDiscarded(files: Rendered, tc: TestCase): { files: Rendered; mark
   return { files: out, markers };
 }
 
+/** Each part of the statement has exactly the allowlisted keys of spec §2.1 (plus file positions):
+ * a parser that keeps another column fails here even if the value is equal in every drop. */
+function assertKeys(st: Statement) {
+  const keys = (x: object) => Object.keys(x).sort();
+  const want = (...k: string[]) => k.sort();
+  const top = ["period", "clientCode", "trades", "ledger", "footers", "openLots", "openLotTotals", "realised", "isinByName", "files"];
+  for (const k of ["openingBalance", "appraisal", "capitalFlows"]) if (k in st) top.push(k);
+  assert.deepEqual(keys(st), want(...top), "statement");
+  const amounts = want("buySell", "income", "expenses", "depWith", "balance");
+  for (const t of st.trades) {
+    assert.deepEqual(keys(t), want("side", "tradeDate", "settlementDate", "name", "exchange", "quantity", "unitPrice", "brkg", "stt", "settlementAmount", "settled", "position", "source"), "trade");
+  }
+  for (const r of st.ledger) {
+    assert.deepEqual(keys(r), want("kind", "tranDate", "setDate", ...(r.kind === "Cash Deposits" ? [] : ["name"]), ...amounts, "source"), `${r.kind} row`);
+  }
+  assert.deepEqual(keys(st.footers), want("bankTotal", "grandTotal"));
+  for (const a of Object.values(st.footers)) assert.deepEqual(keys(a), amounts, "footer");
+  for (const l of st.openLots) assert.deepEqual(keys(l), want("group", "name", "isin", "buyDate", "quantity", "unitCost", "totalCost", "source"), "lot");
+  for (const t of st.openLotTotals) assert.deepEqual(keys(t), want("label", "quantity", "totalCost"), "Open Lots total");
+  for (const g of st.realised) {
+    assert.deepEqual(keys(g), want("saleRef", "isin", "name", "saleDate", "saleQuantity", "saleAmount", "purchaseDate", "purchaseQuantity", "purchaseAmount", "gain", "position", "source"), "gains row");
+  }
+  if (st.appraisal) assert.deepEqual(keys(st.appraisal), want("cash", "recPayable"), "appraisal");
+  for (const c of st.capitalFlows ?? []) assert.deepEqual(keys(c), want("kind", "tranDate", "setDate", "credit", "debit", "source"), "capital flow");
+  for (const s of [...st.trades, ...st.ledger, ...st.openLots, ...st.realised, ...(st.capitalFlows ?? [])]) assert.deepEqual(keys(s.source), want("file", "record", "line"));
+}
+
 test("synthetic values in discarded fields change nothing in the result and appear nowhere in it", () =>
   hegel.test((tc) => {
     const p = tc.draw(periods());
@@ -209,6 +239,7 @@ test("synthetic values in discarded fields change nothing in the result and appe
     assert.deepEqual(plainJson(parsed(d.statement!)), plainJson(expected(p)));
     const json = JSON.stringify(d, (_, v) => (v instanceof Map ? [...v] : v));
     for (const m of markers) assert.ok(!json.includes(m), `${m} reached the result`);
+    assertKeys(d.statement!);
     tc.note(`${markers.length} synthetic values`);
   }));
 
