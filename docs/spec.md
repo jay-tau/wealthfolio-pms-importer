@@ -215,8 +215,9 @@ The legs a drop's Bank Book must contain are those of:
 Pairing is a complete one-to-one matching between the due legs and the Buy/Sell and Sec. Tran. Tax
 rows: if any complete matching exists, the drop pairs (a first-come assignment that leaves a leg
 unpaired when another assignment would pair everything is wrong). File order only chooses among
-complete matchings: taking legs in Transaction Statement order, each leg gets the earliest row in
-Bank Book order that still leaves a complete matching for the rest. A leg and a row are candidates
+complete matchings: taking legs in order (carry-ins first, by their stored trade activity's time
+and then record ID, then this drop's legs in Transaction Statement order), each leg gets the
+earliest row in Bank Book order that still leaves a complete matching for the rest. A leg and a row are candidates
 for each other when:
 
 - Buy/Sell row ↔ trade: name (carry-ins by nameHash), side (sign of Buy/Sell Amount), Tran Date =
@@ -447,8 +448,8 @@ relies on finding keys by prefix: every key the add-on reads or deletes is named
 - **Per-account lock.** Import and "Forget this account" (§7.3) for one account are serialised by
   the same per-account lock (in the add-on's process, a queue keyed by account ID; v1 supports one
   device, below). It is held from the first read of the record through the final write or delete,
-  so the two operations can't interleave while running. An interrupted Forget leaves its
-  `forgetting` flag, which later drops see and refuse (§7.3).
+  so the two operations can't interleave while running. If the record still has `forgetting` set
+  after an interrupted Forget, later drops are refused (§7.3).
 - **Write protocol**, one import at a time per account, under the lock:
   1. Re-read the account's activities and the record; rerun C2, C3 and C11 against them.
   2. Write the record with `batch`, and the drop's ledger dates added to `intervalDates`, before
