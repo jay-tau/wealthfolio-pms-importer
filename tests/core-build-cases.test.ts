@@ -36,6 +36,62 @@ const deposit = (over: Partial<LedgerRow> = {}): LedgerRow => ({
 const statement = (trades: Trade[], ledger: LedgerRow[] = []): Statement => ({ ...S01, trades: trades.map((t, position) => ({ ...t, position })), ledger });
 const ws1 = (tuple: unknown[]) => "ws1:" + createHash("sha256").update(JSON.stringify(tuple), "utf8").digest("hex");
 
+test("a trade's amount is quantity × net unit price exactly: 200000.001 × 10000.0001", () => {
+  // The spike's non-integral amount: binary64 can't hold it (2000000030.0000002 after toFixed(7)).
+  const r = build(statement([trade({ quantity: D("200000.001"), unitPrice: D("10000"), brkg: D("0.0001") })]), LISTINGS, TZ);
+  assert.deepEqual(r.problems, []);
+  const buy = r.activities.find((a) => a.role === "trade")!;
+  assert.equal(buy.row.unitPrice, "10000.0001");
+  assert.equal(buy.row.amount, "2000000030.0000001");
+  assert.equal(buy.cash.toString(), "-2000000030.0000001");
+  assert.equal(r.trades[0].amount.toString(), "2000000030.0000001");
+});
+
+test("identical trades and equal deposits on one day get n = 0, 1 in file order, and deposits their Set Date", () => {
+  // Two identical buys (with STT), and two deposits of 1,000 set 16/11, the first traded 15/11.
+  const day = () => [trade(), trade()];
+  const deposits = () => [deposit({ tranDate: "2026-11-15" }), deposit()];
+  const r = build(statement(day(), deposits()), LISTINGS, TZ);
+  assert.deepEqual(r.problems, []);
+  const tradeTuple = (n: number) => ["trade", "INE000X01014", "2026-11-16", "2026-11-16", "BUY", "NSE", "7", "100.125", "0.0633", n];
+  const want = [
+    ["deposit", ["deposit", "2026-11-16", "1000", 0]], ["deposit", ["deposit", "2026-11-16", "1000", 1]],
+    ["trade", tradeTuple(0)], ["stt", ["stt", ...tradeTuple(0)]], ["trade", tradeTuple(1)], ["stt", ["stt", ...tradeTuple(1)]],
+  ];
+  assert.deepEqual(r.activities.map((a) => [a.role, a.tuple]), want);
+  // Six distinct record IDs, each the SHA-256 of its tuple.
+  assert.deepEqual(r.activities.map((a) => a.row.sourceRecordId), want.map(([, t]) => ws1(t as unknown[])));
+  assert.equal(new Set(r.activities.map((a) => a.row.sourceRecordId)).size, 6);
+  // Deposits are dated, and reach the ledger, on their Set Date, not their Tran Date.
+  for (const a of r.activities.filter((x) => x.role === "deposit")) {
+    assert.equal(a.localDate, "2026-11-16");
+    assert.equal(a.cashDate, "2026-11-16");
+    assert.ok(a.row.date.startsWith("2026-11-16T09:00:0"), a.row.date);
+  }
+  // An overlapping drop that also covers 15/11 (a trade and a deposit before these rows) gives the
+  // same IDs, dates and times.
+  const wider = build(statement([trade({ tradeDate: "2026-11-15", settlementDate: "2026-11-15" }), ...day()],
+    [deposit({ tranDate: "2026-11-15", setDate: "2026-11-15" }), ...deposits()]), LISTINGS, TZ);
+  assert.deepEqual(wider.problems, []);
+  const on16 = (xs: typeof r.activities) => xs.filter((a) => a.localDate === "2026-11-16").map((a) => [a.row.sourceRecordId, a.order, a.instant]);
+  assert.deepEqual(on16(wider.activities), on16(r.activities));
+});
+
+test("each trade's STT is the activity right after it, even when two STT amounts are equal", () => {
+  // EXAMPLE INDUSTRIES and EXAMPLE POWER buys on 16/11, both with STT 0.70.
+  const power = trade({ name: "EXAMPLE POWER LTD", quantity: D("3"), unitPrice: D("233.33"), brkg: D("0.1") });
+  const r = build(statement([trade(), power]), LISTINGS, TZ);
+  assert.deepEqual(r.problems, []);
+  assert.equal(r.trades.length, 2);
+  for (const [i, t] of r.trades.entries()) {
+    assert.equal(t.trade.stt.toString(), "0.7");
+    assert.equal(t.stt, t.activity + 1, `trade ${i}: its STT follows it`);
+    assert.equal(r.activities[t.stt!].role, "stt");
+    assert.equal(r.activities[t.stt!].trade, i);
+    assert.equal(r.activities[t.activity].trade, i);
+  }
+});
+
 test("order ambiguity compares net unit prices and quantities (spec §3.7)", () => {
   // Two sales of 4 EXAMPLE INDUSTRIES on 19/11, settling 20/11 and 23/11 (the second is record r2).
   const pair = (second: Partial<Trade>) => {
@@ -72,6 +128,17 @@ test("order ambiguity is reported at the first trade completing a pair that diff
     const r = build(statement(trades), LISTINGS, TZ);
     assert.deepEqual(r.problems.map((p) => [p.code, p.record]), first < 0 ? [] : [["order-ambiguous", trades[first].source.record]]);
   }, { testCases: 300 }));
+
+test("a missing ISIN is a problem with positions and a fixed message only", () => {
+  const etf = trade({ name: "EXAMPLE NIFTY 50 ETF", quantity: D("48"), unitPrice: D("20.115"), brkg: D("0.0121"), stt: Decimal.ZERO });
+  const st = statement([trade(), etf]);
+  const r = build({ ...st, isinByName: new Map([...st.isinByName].filter(([name]) => name !== "EXAMPLE NIFTY 50 ETF")) }, LISTINGS, TZ);
+  const { record, line } = etf.source;
+  assert.deepStrictEqual(r.problems, [{
+    code: "no-isin", file: 1, report: "transactionStatement", record, line,
+    message: `File 1 (Transaction Statement), record ${record} (line ${line}) has a traded security whose ISIN isn't in the dropped files; add Open Lots or the Statement of Capital Gain/Loss that lists it.`,
+  }]);
+});
 
 test("times across DST changes are 09:00:01 local with that day's offset (worked out by hand)", () => {
   // [zone, date, offset at 09:00 local, the UTC instant], from each zone's rules:
