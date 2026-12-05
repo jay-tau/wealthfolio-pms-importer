@@ -39,6 +39,16 @@ test("Bank Book detail rows must be in Set Date order; same-day order is kept as
     return out;
   };
   assert.deepEqual(edited("s01-inception/bank-book.csv", sameDay), []);
+  // The day's rows keep the printed order in the statement: the deposit, the STT row, then the two Buys
+  // (records 7–10), not regrouped as Buy rows then STT rows.
+  const d = s01({ "bank-book": sameDay });
+  assert.deepEqual(d.problems, []);
+  assert.deepEqual(d.statement!.ledger.filter((r) => r.setDate === "2026-11-16").map((r) => [r.source.record, r.kind, r.name ?? null]), [
+    [7, "Cash Deposits", null],
+    [8, "Sec. Tran. Tax", "EXAMPLE INDUSTRIES LTD"],
+    [9, "Buy", "EXAMPLE NIFTY 50 ETF"],
+    [10, "Buy", "EXAMPLE INDUSTRIES LTD"],
+  ]);
 });
 
 test("a report is recognised by its title and header together: an Appraisal or Capital Register whose scheme line reads BANK BOOK", () => {
