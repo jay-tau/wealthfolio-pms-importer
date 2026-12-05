@@ -1,11 +1,11 @@
 // Writes the generated lists in CHANGELOG.md, or checks them at a release.
 //
 // Each section of CHANGELOG.md has text written by hand (a one-line summary, Highlights and
-// Upgrading) and three lists git-cliff renders (cliff.toml) from the commits since the last v* tag.
-// Each list sits between two marker lines, which must stay as they are:
-//   <!-- begin generated: upgrading -->     breaking changes, under "### Upgrading"
-//   <!-- begin generated: improvements -->  feat, under "### Improvements"
-//   <!-- begin generated: fixes -->         fix, under "### Fixes"
+// Upgrading) and three lists git-cliff renders (cliff.toml) from the commits since the last release.
+// Each list sits between two marker lines, under its heading, and the markers must stay as they are:
+//   ### Upgrading     <!-- begin generated: upgrading -->     breaking changes
+//   ### Improvements  <!-- begin generated: improvements -->  feat
+//   ### Fixes         <!-- begin generated: fixes -->         fix
 // each closed by "<!-- end generated: <name> -->". Only the lines between a pair are rewritten.
 //
 // Usage:
@@ -15,23 +15,33 @@
 //                                              prepared, not tagged yet
 //   node scripts/changelog.mjs --check v1.2.0  run at the tag: fails unless [1.2.0]'s lists are what
 //                                              git-cliff renders for the commits after the previous
-//                                              v* tag up to v1.2.0
-// "The last tag" is the highest v1.2.3-style tag reachable from the commit, so the repository needs
-// its tags and full history.
+//                                              release up to v1.2.0
+//
+// Which commits:
+// - The previous release is the nearest commit with a release tag (v1.2.3; not a pre-release such as
+//   v1.2.3-rc.1) on the first-parent history: the chain of main's own commits, not those a merge
+//   brought in. Its tag must be CHANGELOG.md's previous release, the version section after the one
+//   being written (for [Unreleased], the first), so the tags must be fetched (git fetch --tags).
+// - Rewriting lists stops at the commit where HEAD leaves origin/main (git merge-base HEAD
+//   origin/main): a branch's own commits reach main as one squash commit, titled by its pull
+//   request, so they aren't listed. On an up-to-date main, that's HEAD.
+// - --check stops at the tag's commit, which must be checked out, with CHANGELOG.md, cliff.toml
+//   and .cliffignore as the tag has them.
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { arch, platform } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseChangelog } from "./changelog-sections.mjs";
 
-// Each list's name in its markers, and its heading in git-cliff's output.
+// Each list's name in its markers, and its heading, in CHANGELOG.md and in git-cliff's output.
 export const LISTS = { upgrading: "Upgrading", improvements: "Improvements", fixes: "Fixes" };
 const RELEASE_TAG = /^v(\d+\.\d+\.\d+)$/;
 const VERSION = /^\d+\.\d+\.\d+$/;
 const MARKER = /^\s*<!-- (begin|end) generated: ([\w-]+) -->\s*$/;
-// Release-notes.mjs reads sections the same way: "## [name]" up to the next second-level heading.
-const SECTION_END = /^ {0,3}##(?:\s|$)/;
+const SUBHEADING = /^### (.*?)\s*$/;
+const MAIN = "origin/main";
 
 // A new [Unreleased] section: headings for the text written by hand, and the empty lists.
 export const SKELETON = [
@@ -66,7 +76,7 @@ export function parseLists(rendered) {
     if (heading) {
       current = Object.keys(LISTS).find((name) => LISTS[name] === heading[1]);
       if (!current) throw new Error(`git-cliff rendered an unexpected heading: ${line.trim()}`);
-      if (seen.has(current)) throw new Error(`git-cliff rendered ${heading[1]} twice: is there a v* tag inside the range?`);
+      if (seen.has(current)) throw new Error(`git-cliff rendered ${heading[1]} twice`);
       seen.add(current);
     } else if (line.trim()) {
       if (!current) throw new Error(`git-cliff rendered a line outside a list: ${line}`);
@@ -76,20 +86,22 @@ export function parseLists(rendered) {
   return lists;
 }
 
-// The [name] section's lines, as indexes into `lines`: the heading's, and the end (exclusive).
-function findSection(lines, name) {
-  const start = lines.findIndex((line) => line.startsWith(`## [${name}]`));
-  if (start < 0) return undefined;
-  let end = start + 1;
-  while (end < lines.length && !SECTION_END.test(lines[end])) end++;
-  return { start, end };
-}
-
-// Where each list's markers are in the section: { name: { begin, end } }, as line indexes.
-function findLists(lines, section, label) {
+// Where each list's markers are in the section: { name: { begin, end } }, as line indexes. Each
+// pair must be complete, once, and under its own "###" heading.
+function findLists(changelog, section) {
+  const { lines, code } = changelog;
+  const label = `CHANGELOG.md's [${section.name}] section`;
   const found = {};
   let open;
+  let heading;
   for (let i = section.start + 1; i < section.end; i++) {
+    if (code[i]) continue;
+    const subheading = SUBHEADING.exec(lines[i]);
+    if (subheading) {
+      if (open) throw new Error(`${label}: the ${open} list isn't closed before the heading at line ${i + 1}`);
+      heading = subheading[1];
+      continue;
+    }
     const marker = MARKER.exec(lines[i]);
     if (!marker) continue;
     const [, kind, name] = marker;
@@ -97,6 +109,10 @@ function findLists(lines, section, label) {
     if (kind === "begin") {
       if (open) throw new Error(`${label}: the ${open} list isn't closed before line ${i + 1}`);
       if (found[name]) throw new Error(`${label} has two ${name} lists (line ${i + 1})`);
+      if (heading !== LISTS[name]) {
+        const where = heading === undefined ? "above the section's first ### heading" : `under "### ${heading}"`;
+        throw new Error(`${label}: the ${name} list (line ${i + 1}) must be under "### ${LISTS[name]}", not ${where}`);
+      }
       open = name;
       found[name] = { begin: i };
     } else {
@@ -109,49 +125,48 @@ function findLists(lines, section, label) {
   const missing = Object.keys(LISTS).filter((name) => !found[name]);
   if (missing.length) {
     throw new Error(`${label} needs the marker lines of the ${missing.join(", ")} list${missing.length > 1 ? "s" : ""}: `
-      + missing.map((name) => markers(name).join(" and ")).join("; "));
+      + missing.map((name) => `### ${LISTS[name]}, then ${markers(name).join(" and ")}`).join("; "));
   }
   return found;
 }
 
-const sectionLabel = (name) => `CHANGELOG.md's [${name}] section`;
+function getSection(changelog, name) {
+  const section = changelog.sections.get(name);
+  if (!section) throw new Error(`CHANGELOG.md has no [${name}] section`);
+  return section;
+}
 
 // The changelog with [name]'s lists replaced. A missing [Unreleased] section is added before the
-// first release's section (or at the end); any other section must exist.
+// first section (or at the end); any other section must exist.
 export function writeLists(text, name, lists) {
-  const eol = text.includes("\r\n") ? "\r\n" : "\n";
-  const lines = text.split(/\r?\n/);
-  let section = findSection(lines, name);
-  if (!section) {
-    if (name !== "Unreleased") throw new Error(`CHANGELOG.md has no [${name}] section`);
-    let at = lines.findIndex((line) => line.startsWith("## ["));
-    if (at < 0) {
-      while (lines.length && lines.at(-1) === "") lines.pop();
-      lines.push("");
-      at = lines.length;
-      lines.push(...SKELETON, "");
+  let changelog = parseChangelog(text);
+  if (!changelog.sections.has(name) && name === "Unreleased") {
+    const lines = [...changelog.lines];
+    const first = changelog.sections.values().next().value;
+    if (first) {
+      lines.splice(first.start, 0, ...SKELETON, "");
     } else {
-      lines.splice(at, 0, ...SKELETON, "");
+      while (lines.length && lines.at(-1) === "") lines.pop();
+      lines.push("", ...SKELETON, "");
     }
-    section = findSection(lines, name);
+    changelog = parseChangelog(lines.join(changelog.eol));
   }
-  const found = findLists(lines, section, sectionLabel(name));
+  const found = findLists(changelog, getSection(changelog, name));
+  const lines = [...changelog.lines];
   // From the bottom up, so the earlier indexes stay right.
   for (const listName of Object.keys(found).sort((a, b) => found[b].begin - found[a].begin)) {
     const { begin, end } = found[listName];
     lines.splice(begin + 1, end - begin - 1, ...lists[listName]);
   }
-  return lines.join(eol);
+  return lines.join(changelog.eol);
 }
 
 // [name]'s lists as { name: [lines] }, without blank lines.
 export function readLists(text, name) {
-  const lines = text.split(/\r?\n/);
-  const section = findSection(lines, name);
-  if (!section) throw new Error(`CHANGELOG.md has no [${name}] section`);
-  const found = findLists(lines, section, sectionLabel(name));
+  const changelog = typeof text === "string" ? parseChangelog(text) : text;
+  const found = findLists(changelog, getSection(changelog, name));
   return Object.fromEntries(Object.entries(found).map(([listName, { begin, end }]) =>
-    [listName, lines.slice(begin + 1, end).map((line) => line.trimEnd()).filter(Boolean)]));
+    [listName, changelog.lines.slice(begin + 1, end).map((line) => line.trimEnd()).filter(Boolean)]));
 }
 
 function git(args, cwd) {
@@ -162,21 +177,62 @@ function git(args, cwd) {
   }
 }
 
-// The commit a tag names, or undefined.
-function tagCommit(root, tag) {
+// The commit `ref` names, or undefined.
+function commitOf(root, ref) {
   try {
-    return execFileSync("git", ["rev-parse", "--verify", "--quiet", `refs/tags/${tag}^{commit}`],
+    return execFileSync("git", ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`],
       { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   } catch {
     return undefined;
   }
 }
 
-// The highest release tag reachable from `commit`; with `before`, leaving out tags on `commit` itself.
-function lastTag(root, commit, { before = false } = {}) {
-  const args = ["tag", "--list", "v*", "--merged", commit, "--sort=-v:refname"];
-  if (before) args.push("--no-contains", commit);
-  return git(args, root).split("\n").find((tag) => RELEASE_TAG.test(tag));
+const tagCommit = (root, tag) => commitOf(root, `refs/tags/${tag}`);
+
+const versionParts = (tag) => RELEASE_TAG.exec(tag)[1].split(".").map(Number);
+// Newest first: v0.10.0 before v0.9.0.
+const byVersion = (a, b) => {
+  const [x, y] = [versionParts(a), versionParts(b)];
+  return y[0] - x[0] || y[1] - x[1] || y[2] - x[2];
+};
+
+// Release tags by the commit they name (annotated tags peeled), each list newest first.
+function releaseTags(root) {
+  const tags = new Map();
+  const refs = git(["for-each-ref", "--format=%(refname:strip=2)%09%(objectname)%09%(*objectname)", "refs/tags"], root);
+  for (const line of refs.split("\n").filter(Boolean)) {
+    const [tag, object, peeled] = line.split("\t");
+    if (!RELEASE_TAG.test(tag)) continue;
+    const commit = peeled || object;
+    tags.set(commit, [...(tags.get(commit) ?? []), tag].sort(byVersion));
+  }
+  return tags;
+}
+
+// The previous release for the commits up to `tip`: the nearest release tag on its first-parent
+// history (with `before`, leaving out `tip` itself), checked against CHANGELOG.md's previous
+// release. `where` names `tip` in errors.
+function previousTag(root, changelog, target, { tip, before, where }) {
+  const history = git(["rev-list", "--first-parent", tip], root).split("\n").slice(before ? 1 : 0);
+  const tags = releaseTags(root);
+  const base = history.map((commit) => tags.get(commit)?.[0]).find(Boolean);
+  const sections = [...changelog.sections.values()];
+  const after = target === "Unreleased" ? 0 : sections.findIndex((section) => section.name === target) + 1;
+  const previous = sections.slice(after).find((section) => VERSION.test(section.name))?.name;
+  if (!previous) return base;
+  const tag = `v${previous}`;
+  const commit = tagCommit(root, tag);
+  if (!commit) {
+    throw new Error(`there's no ${tag} tag for CHANGELOG.md's previous release, [${previous}]: run git fetch --tags`
+      + (target === "Unreleased" ? ` (if ${previous} is being prepared and isn't tagged yet, run pnpm changelog ${previous})` : ""));
+  }
+  if (!history.includes(commit)) {
+    throw new Error(`${tag}, CHANGELOG.md's previous release, isn't reachable on the first-parent history of ${where}`);
+  }
+  if (base !== tag) {
+    throw new Error(`the nearest release tag on the first-parent history of ${where} is ${base}, but CHANGELOG.md's previous release is [${previous}]`);
+  }
+  return base;
 }
 
 // The git-cliff binary the npm package runs, called directly so its errors come through as they are.
@@ -188,11 +244,13 @@ function gitCliffBinary() {
 
 // The lists for the commits after `base` (a release tag, or none: from the first commit) up to `tip`.
 function render(root, base, tip) {
-  const range = base ? `${git(["rev-parse", `refs/tags/${base}^{commit}`], root)}..${tip}` : tip;
+  const range = base ? `${tagCommit(root, base)}..${tip}` : tip;
   // GIT_CLIFF_* variables would override cliff.toml. --offline and --no-exec: no network or commands.
+  // --ignore-tags: one list for the whole range, even if a tag (on a merged branch, say) sits inside it.
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_CLIFF_")));
   // From the repository's root: in a subfolder, git-cliff would list only that folder's commits.
-  const run = spawnSync(gitCliffBinary(), ["--config", join(root, "cliff.toml"), "--offline", "--no-exec", range],
+  const run = spawnSync(gitCliffBinary(),
+    ["--config", join(root, "cliff.toml"), "--offline", "--no-exec", "--ignore-tags", ".*", range],
     { cwd: root, env, encoding: "utf8" });
   if (run.error) throw run.error;
   if (run.status !== 0) throw new Error(`git-cliff failed:\n${run.stderr.trim()}`);
@@ -206,23 +264,26 @@ function summary(lists) {
 async function refresh(root, version) {
   const file = join(root, "CHANGELOG.md");
   const text = await readFile(file, "utf8");
+  const changelog = parseChangelog(text);
   const name = version ?? "Unreleased";
-  if (version && tagCommit(root, `v${version}`)) {
-    throw new Error(`v${version} is already tagged: its lists are checked at the release (--check v${version}), not rewritten`);
-  }
-  const head = git(["rev-parse", "HEAD"], root);
-  const base = lastTag(root, head);
-  if (!version) {
-    // Until the newest release is tagged, the commits since the last tag belong to it, not to [Unreleased].
-    const newest = text.split(/\r?\n/).map((line) => /^## \[(\d+\.\d+\.\d+)\]/.exec(line)?.[1]).find(Boolean);
-    if (newest && !tagCommit(root, `v${newest}`)) {
-      throw new Error(`CHANGELOG.md's [${newest}] isn't tagged yet, so the commits since ${base ?? "the start"} belong to it: `
-        + `run pnpm changelog ${newest} to refresh its lists (or fetch the tags, if v${newest} exists)`);
+  if (version) {
+    getSection(changelog, version);
+    if (tagCommit(root, `v${version}`)) {
+      throw new Error(`v${version} is already tagged: its lists are checked at the release (--check v${version}), not rewritten`);
     }
   }
-  const lists = render(root, base, head);
+  if (!commitOf(root, `refs/remotes/${MAIN}`)) throw new Error(`there's no ${MAIN} to tell where this branch leaves main: run git fetch origin`);
+  let tip;
+  try {
+    tip = git(["merge-base", "HEAD", `refs/remotes/${MAIN}`], root);
+  } catch {
+    throw new Error(`HEAD has no commit in common with ${MAIN}`);
+  }
+  const where = `${tip.slice(0, 12)} (where HEAD leaves ${MAIN})`;
+  const base = previousTag(root, changelog, name, { tip, before: false, where });
+  const lists = render(root, base, tip);
   const updated = writeLists(text, name, lists);
-  const commits = base ? `the commits since ${base}` : "every commit (there's no release tag yet)";
+  const commits = `${base ? `the commits after ${base}` : "every commit"} up to ${where}`;
   if (updated === text) {
     console.log(`CHANGELOG.md's [${name}] lists are up to date with ${commits}: ${summary(lists)}`);
   } else {
@@ -238,11 +299,15 @@ async function check(root, tag) {
   if (!commit) throw new Error(`${tag}: no such tag`);
   const head = git(["rev-parse", "HEAD"], root);
   if (head !== commit) throw new Error(`${tag}: HEAD is ${head}, not the tag's commit ${commit}; check out ${tag} first`);
-  const changed = git(["status", "--porcelain", "--", "CHANGELOG.md", "cliff.toml", ".cliffignore"], root);
+  // Untracked and ignored copies too: git-cliff reads whatever is in the working tree.
+  const changed = git(["status", "--porcelain", "--untracked-files=all", "--ignored=matching", "--",
+    "CHANGELOG.md", "cliff.toml", ".cliffignore"], root);
   if (changed) throw new Error(`${tag}: CHANGELOG.md, cliff.toml or .cliffignore differs from the tag's commit:\n${changed}`);
-  const base = lastTag(root, commit, { before: true });
+  const changelog = parseChangelog(await readFile(join(root, "CHANGELOG.md"), "utf8"));
+  getSection(changelog, version);
+  const base = previousTag(root, changelog, version, { tip: commit, before: true, where: `${tag}'s commit` });
   const expected = render(root, base, commit);
-  const found = readLists(await readFile(join(root, "CHANGELOG.md"), "utf8"), version);
+  const found = readLists(changelog, version);
   const range = base ? `the commits after ${base} up to ${tag}` : `every commit up to ${tag}`;
   const stale = Object.keys(LISTS).filter((name) => expected[name].join("\n") !== found[name].join("\n"));
   if (stale.length) {

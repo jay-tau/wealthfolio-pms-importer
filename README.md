@@ -74,13 +74,20 @@ type(scope)!: summary      a breaking change: users must do something when they 
 ```
 
 The type is one of `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore` and
-`revert`. The scope is optional and lowercase, such as `import` or `deps`. Commits on branches use
-the same format.
+`revert`. The scope is optional: `/`-separated parts of lowercase letters, digits, `.`, `_` and `-`,
+optionally starting with `@`, such as `import`, `deps`, `.github`, `parser/csv` or `@scope/pkg`. To
+revert a pull request, rename GitHub's `Revert "…"` title to `revert: <the reverted title>`.
+Commits on branches use the same format.
 
 `feat` and `fix` titles go into the release notes as written, under Improvements and Fixes, so write
 them for the add-on's users: `feat(import): read holdings reports`, not `feat: add HoldingsParser`.
-Breaking changes are listed under Upgrading as well; a `BREAKING CHANGE: <what to do>` footer in the
-squash commit's message takes the summary's place there. Other types aren't listed.
+Breaking changes are listed under Upgrading as well, once per `BREAKING CHANGE: <what to do>` footer
+in the squash commit's message, or with the summary if there's no such footer. Other types aren't
+listed.
+
+The check runs the pull request's own copy of its workflow and script, so in a pull request from an
+outside contributor that touches `.github/`, `scripts/check-pr-title.mjs` or `.node-version`, read
+those changes before trusting the check.
 
 ## Releasing
 
@@ -93,33 +100,41 @@ Highlights, Upgrading, Improvements and Fixes, each item ending with its pull re
   `- **Short title.** What changed, for users. (#12)`. Write them under `## [Unreleased]`, above the
   marker lines, in the pull request that makes the change or when preparing the release.
 - **Generated:** the lines between each `<!-- begin generated: … -->` and `<!-- end generated: … -->`
-  pair. `pnpm changelog` rewrites them with [git-cliff](https://git-cliff.org) (configured in
-  [cliff.toml](cliff.toml)) from the commits since the last `v*` tag, and touches nothing else. It's
-  safe to run any number of times.
+  pair, each pair under its own heading. `pnpm changelog` rewrites them with
+  [git-cliff](https://git-cliff.org) (configured in [cliff.toml](cliff.toml)) and touches nothing
+  else. It's safe to run any number of times.
+
+`pnpm changelog` lists `main`'s commits since the previous release: the nearest `v1.2.3` tag on
+`main`'s first-parent history (pre-release tags don't count), which must be the release that
+CHANGELOG.md's next version section names. It stops where your branch leaves `origin/main`
+(`git merge-base HEAD origin/main`), because your branch's own commits reach `main` as a single
+squash commit titled by the pull request. So fetch first: `git fetch origin --tags`.
 
 To release version 1.2.0:
 
-1. On a branch from an up-to-date `main`, with its tags (`git fetch --tags`), run `pnpm changelog`
-   and write the summary, Highlights and Upgrading from the generated lists.
+1. `git fetch origin --tags`, then on a branch from `origin/main`, run `pnpm changelog` and write
+   the summary, Highlights and Upgrading from the generated lists.
 2. Rename `## [Unreleased]` to `## [1.2.0] - YYYY-MM-DD`, set the version in `manifest.json` and
    `package.json`, and open a `chore(release): 1.2.0` pull request. If another `feat` or `fix` pull
-   request merges first, update the branch and run `pnpm changelog 1.2.0` to refresh the section's
-   lists.
-3. Once it's merged, check out its commit on `main`, tag it locally and check the tag before
-   pushing it:
+   request merges first, update the branch with `main` and run `pnpm changelog 1.2.0` to refresh
+   the section's lists.
+3. Once it's merged, check out its commit on `main`, tag it locally, and push the tag only if both
+   checks pass:
 
    ```sh
-   git switch --detach <the release commit>
-   git tag v1.2.0
-   node scripts/release-notes.mjs v1.2.0 > /dev/null && pnpm changelog --check v1.2.0
-   git push origin v1.2.0
+   git fetch origin --tags &&
+     git switch --detach <the release commit> &&
+     git tag v1.2.0 &&
+     node scripts/release-notes.mjs v1.2.0 > /dev/null &&
+     pnpm changelog --check v1.2.0 &&
+     git push origin v1.2.0
    ```
 
    If a check fails, delete the local tag (`git tag -d v1.2.0`), fix the changelog in a pull request
    and tag again.
 
 The release workflow runs the same checks and refuses the tag if either fails. `pnpm changelog --check
-v1.2.0` renders the lists for the commits after the previous `v*` tag up to `v1.2.0` and fails
+v1.2.0` renders the lists for the commits after the previous release up to `v1.2.0` and fails
 unless each generated list in `[1.2.0]` matches exactly, so a list that's out of date or edited by
 hand stops the release. Pushed tags can't be moved, so a refused tag means releasing under a new
 version: check before pushing.

@@ -193,3 +193,40 @@ test("needs the unreleased entries, written or generated, moved into the version
     assert.match(result.stderr, /\[Unreleased\] section still has entries; move them into \[1\.2\.0\]/);
   }
 });
+
+test("refuses two sections for the version, even when the first is right, or two [Unreleased] sections", async () => {
+  let result = await run("v1.2.0", { changelog: released + "\n" + release.replace("Reads statements", "A stale copy") });
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /v1\.2\.0: CHANGELOG\.md has two \[1\.2\.0\] sections, at lines \d+ and \d+/);
+  result = await run("v1.2.0", { changelog: changelogWith(release, emptyUnreleased + "\n" + emptyUnreleased) });
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /v1\.2\.0: CHANGELOG\.md has two \[Unreleased\] sections/);
+});
+
+test("prints fenced code blocks as they are: a ## line, a comment or blank lines inside don't end or change the notes", async () => {
+  const block = [
+    "- **Settings:** move this block into your settings file. (#6)",
+    "",
+    "  ```markdown",
+    "  ## [1.0.0] - not a section",
+    "  <!-- kept -->",
+    "",
+    "",
+    "  ### Not a heading",
+    "  [ref]: https://example.com/not-a-definition",
+    "  ```",
+  ].join("\n");
+  const changelog = changelogWith(release.replace(`### Upgrading\n\n${list("upgrading")}`, `### Upgrading\n\n${block}\n${list("upgrading")}`));
+  const result = await run("v1.2.0", { changelog });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, notes.replace("## Improvements", `## Upgrading\n\n${block}\n\n## Improvements`));
+});
+
+test("leaves out only lines that are nothing but complete comments", async () => {
+  const changelog = changelogWith(release.replace("Reads statements and imports them.\n",
+    "Reads statements and imports them.\n<!-- a --> kept between comments <!-- b -->\n<!-- c --><!-- d -->\n<!-- not closed\n"));
+  const result = await run("v1.2.0", { changelog });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, notes.replace("Reads statements and imports them.\n",
+    "Reads statements and imports them.\n<!-- a --> kept between comments <!-- b -->\n<!-- not closed\n"));
+});

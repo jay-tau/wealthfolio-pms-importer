@@ -20,6 +20,10 @@ const env = {
 const git = (dir, ...args) => execFileSync("git", args, { cwd: dir, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const commit = (dir, message) => git(dir, "commit", "-q", "--allow-empty", "-m", message);
 const changelog = (dir, ...args) => spawnSync(process.execPath, [script, ...args], { cwd: dir, env, encoding: "utf8" });
+// origin/main at HEAD, as on an up-to-date main.
+const onMain = (dir) => git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
+// pnpm changelog on an up-to-date main.
+const refresh = (dir, ...args) => (onMain(dir), changelog(dir, ...args));
 const readChangelog = (dir) => readFile(join(dir, "CHANGELOG.md"), "utf8");
 
 const list = (name, ...items) => [`<!-- begin generated: ${name} -->`, ...items, `<!-- end generated: ${name} -->`].join("\n");
@@ -79,18 +83,18 @@ const expected = {
 test("pnpm changelog lists feat, fix and breaking changes since the last tag, keeping the hand-written text", async () => {
   const dir = await repo(header + section("## [Unreleased]", handWritten));
   history(dir);
-  const result = changelog(dir);
+  const result = refresh(dir);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /\[Unreleased\] lists now have the commits since v0\.1\.0: 2 upgrading, 2 improvements, 2 fixes/);
+  assert.match(result.stdout, /\[Unreleased\] lists now have the commits after v0\.1\.0 up to [0-9a-f]{12} \(where HEAD leaves origin\/main\): 2 upgrading, 2 improvements, 2 fixes/);
   assert.equal(await readChangelog(dir), header + section("## [Unreleased]", { ...handWritten, lists: expected }));
 });
 
 test("pnpm changelog is idempotent", async () => {
   const dir = await repo(header + section("## [Unreleased]", handWritten));
   history(dir);
-  assert.equal(changelog(dir).status, 0);
+  assert.equal(refresh(dir).status, 0);
   const once = await readChangelog(dir);
-  const again = changelog(dir);
+  const again = refresh(dir);
   assert.equal(again.status, 0, again.stderr);
   assert.match(again.stdout, /lists are up to date/);
   assert.equal(await readChangelog(dir), once);
@@ -107,7 +111,7 @@ test("pnpm changelog replaces stale lists and leaves everything outside the mark
     (_, name) => list(name, ...lists[name])) + "\n" + older + "\n" + links).replaceAll("\n", "\r\n");
   const dir = await repo(before(stale));
   history(dir);
-  const result = changelog(dir);
+  const result = refresh(dir);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(await readChangelog(dir), before(expected));
 });
@@ -117,9 +121,9 @@ test("pnpm changelog empties the lists when nothing user-facing changed since th
   history(dir);
   git(dir, "tag", "v0.2.0");
   commit(dir, "docs: explain more (#17)");
-  const result = changelog(dir);
+  const result = refresh(dir);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /since v0\.2\.0: 0 upgrading, 0 improvements, 0 fixes/);
+  assert.match(result.stdout, /after v0\.2\.0 up to [^:]*: 0 upgrading, 0 improvements, 0 fixes/);
   assert.equal(await readChangelog(dir), header + section("## [Unreleased]", handWritten));
 });
 
@@ -127,25 +131,25 @@ test("pnpm changelog lists every commit before the first tag", async () => {
   const dir = await repo(header + section("## [Unreleased]"));
   commit(dir, "feat: first (#2)");
   commit(dir, "fix: second (#3)");
-  const result = changelog(dir);
+  const result = refresh(dir);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /every commit \(there's no release tag yet\)/);
+  assert.match(result.stdout, /lists now have every commit up to [0-9a-f]{12} \(where HEAD leaves origin\/main\)/);
   assert.deepEqual(readLists(await readChangelog(dir), "Unreleased"), { upgrading: [], improvements: ["- First (#2)"], fixes: ["- Second (#3)"] });
 });
 
 test("pnpm changelog adds an [Unreleased] section above the newest release, or at the end", async () => {
-  const older = section("## [0.1.0] - 2026-01-02", { summary: "The first release.", lists: { improvements: ["- **import:** read the old layout (#2)"] } });
+  const older = section("## [0.2.0] - 2026-01-02", { summary: "The second release.", lists: { improvements: ["- **import:** read the new layout (#4)"] } });
   let dir = await repo(header + older);
   history(dir);
   git(dir, "tag", "v0.2.0");
   commit(dir, "fix: after the release (#17)");
-  let result = changelog(dir);
+  let result = refresh(dir);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(await readChangelog(dir), header + section("## [Unreleased]", { lists: { fixes: ["- After the release (#17)"] } }) + "\n" + older);
 
   dir = await repo("# Changelog\n\nNo releases yet.\n\n\n");
   commit(dir, "feat: first (#2)");
-  result = changelog(dir);
+  result = refresh(dir);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(await readChangelog(dir), "# Changelog\n\nNo releases yet.\n\n" + section("## [Unreleased]", { lists: { improvements: ["- First (#2)"] } }));
 });
@@ -153,18 +157,28 @@ test("pnpm changelog adds an [Unreleased] section above the newest release, or a
 test("pnpm changelog refuses a section whose markers are missing or broken, and changes nothing", async () => {
   const good = header + section("## [Unreleased]", handWritten);
   const cases = [
-    [good.replace(list("fixes"), ""), /needs the marker lines of the fixes list: <!-- begin generated: fixes --> and <!-- end generated: fixes -->/],
+    [good.replace(list("fixes"), ""), /needs the marker lines of the fixes list: ### Fixes, then <!-- begin generated: fixes --> and <!-- end generated: fixes -->/],
     [good.replace(/<!-- (begin|end) generated: \w+ -->\n/g, ""), /needs the marker lines of the upgrading, improvements, fixes lists/],
     [good.replace("<!-- end generated: fixes -->", ""), /the fixes list isn't closed/],
-    [good.replace("<!-- end generated: upgrading -->", ""), /the upgrading list isn't closed before line/],
+    [good.replace("<!-- end generated: upgrading -->", ""), /the upgrading list isn't closed before the heading at line/],
+    [good.replace("<!-- end generated: upgrading -->", "<!-- begin generated: upgrading -->"), /the upgrading list isn't closed before line/],
     [good.replace("<!-- begin generated: fixes -->", "<!-- end generated: fixes -->\n<!-- begin generated: fixes -->"), /ends the fixes list, which isn't open there/],
     [good + list("fixes") + "\n", /has two fixes lists/],
     [good.replace("generated: fixes", "generated: fix"), /unknown list "fix"/],
+    // Each list under its own heading.
+    [good.replace("### Improvements", "### Swap").replace("### Fixes", "### Improvements").replace("### Swap", "### Fixes"),
+      /the improvements list \(line \d+\) must be under "### Improvements", not under "### Fixes"/],
+    [good.replace("### Upgrading", "### Upgrade notes"), /the upgrading list \(line \d+\) must be under "### Upgrading", not under "### Upgrade notes"/],
+    [good.replace("### Highlights\n", list("fixes") + "\n\n### Highlights\n").replace("### Fixes\n\n" + list("fixes"), "### Fixes"),
+      /the fixes list \(line \d+\) must be under "### Fixes", not above the section's first ### heading/],
+    [good.replace("<!-- end generated: fixes -->", "### Later\n<!-- end generated: fixes -->"), /the fixes list isn't closed before the heading at line/],
+    // Sections are unique.
+    [good + "\n" + section("## [Unreleased]"), /CHANGELOG\.md has two \[Unreleased\] sections, at lines 5 and \d+/],
   ];
   for (const [text, problem] of cases) {
     const dir = await repo(text);
     commit(dir, "feat: something (#2)");
-    const result = changelog(dir);
+    const result = refresh(dir);
     assert.equal(result.status, 1, `${problem}: ${result.stdout}`);
     assert.match(result.stderr, problem);
     assert.equal(await readChangelog(dir), text);
@@ -183,6 +197,7 @@ test("pnpm changelog runs git-cliff from the repository's root and ignores GIT_C
   const dir = await repo(header + section("## [Unreleased]", handWritten));
   history(dir);
   await mkdir(join(dir, "scripts"));
+  onMain(dir);
   // In a subfolder, git-cliff would keep only the commits that touch it: none of these.
   const result = spawnSync(process.execPath, [script], {
     cwd: join(dir, "scripts"), env: { ...env, GIT_CLIFF_TEMPLATE: "nothing", GIT_CLIFF_SKIP_COMMIT: git(dir, "rev-parse", "HEAD") }, encoding: "utf8",
@@ -198,7 +213,7 @@ test(".cliffignore leaves a commit out, such as a feat reverted before the relea
   const dropped = git(dir, "rev-parse", "HEAD");
   commit(dir, "revert: feat: drop (#3) (#4)");
   await writeFile(join(dir, ".cliffignore"), `# Reverted in #4\n${dropped}\n`);
-  const result = changelog(dir);
+  const result = refresh(dir);
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(readLists(await readChangelog(dir), "Unreleased").improvements, ["- Keep (#2)"]);
 });
@@ -208,7 +223,7 @@ test("pnpm changelog refuses a shallow clone", async () => {
   commit(source, "feat: one (#2)");
   const dir = join(scratch, `shallow-${++repos}`);
   git(scratch, "clone", "-q", "--depth", "1", `file://${source}`, dir);
-  const result = changelog(dir);
+  const result = refresh(dir);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /shallow clone/);
 });
@@ -223,22 +238,22 @@ async function preparing() {
 test("pnpm changelog <version> refreshes a release being prepared; plain pnpm changelog refuses until it's tagged", async () => {
   const dir = await preparing();
   const before = await readChangelog(dir);
-  let result = changelog(dir);
+  let result = refresh(dir);
   assert.equal(result.status, 1, result.stdout);
-  assert.match(result.stderr, /\[1\.2\.0\] isn't tagged yet, so the commits since v0\.1\.0 belong to it: run pnpm changelog 1\.2\.0/);
+  assert.match(result.stderr, /there's no v1\.2\.0 tag for CHANGELOG\.md's previous release, \[1\.2\.0\]: run git fetch --tags \(if 1\.2\.0 is being prepared and isn't tagged yet, run pnpm changelog 1\.2\.0\)/);
   assert.equal(await readChangelog(dir), before);
 
-  result = changelog(dir, "1.2.0");
+  result = refresh(dir, "1.2.0");
   assert.equal(result.status, 0, result.stderr);
   assert.equal(await readChangelog(dir), header + section("## [1.2.0] - 2026-12-01", { ...handWritten, lists: expected }));
 
   git(dir, "commit", "-q", "-am", "chore(release): 1.2.0 (#17)");
   git(dir, "tag", "v1.2.0");
-  result = changelog(dir, "1.2.0");
+  result = refresh(dir, "1.2.0");
   assert.equal(result.status, 1);
   assert.match(result.stderr, /v1\.2\.0 is already tagged/);
   // After the release, [Unreleased] comes back, empty.
-  result = changelog(dir);
+  result = refresh(dir);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(await readChangelog(dir), header + section("## [Unreleased]") + "\n" + section("## [1.2.0] - 2026-12-01", { ...handWritten, lists: expected }));
 });
@@ -264,7 +279,7 @@ function release(dir, tag = "v1.2.0", { annotated = false } = {}) {
 
 test("--check passes when the release's lists match the commits after the previous tag", async () => {
   const dir = await preparing();
-  assert.equal(changelog(dir, "1.2.0").status, 0);
+  assert.equal(refresh(dir, "1.2.0").status, 0);
   release(dir, "v1.2.0", { annotated: true });
   const result = changelog(dir, "--check", "v1.2.0");
   assert.equal(result.status, 0, result.stderr);
@@ -274,7 +289,7 @@ test("--check passes when the release's lists match the commits after the previo
 test("--check passes for the first release, with every commit before it", async () => {
   const dir = await repo(header + section("## [1.0.0] - 2026-12-01", handWritten));
   commit(dir, "feat: first (#2)");
-  assert.equal(changelog(dir, "1.0.0").status, 0);
+  assert.equal(refresh(dir, "1.0.0").status, 0);
   release(dir, "v1.0.0");
   const result = changelog(dir, "--check", "v1.0.0");
   assert.equal(result.status, 0, result.stderr);
@@ -283,7 +298,7 @@ test("--check passes for the first release, with every commit before it", async 
 
 test("--check fails when a feat or fix merged after the lists were refreshed", async () => {
   const dir = await preparing();
-  assert.equal(changelog(dir, "1.2.0").status, 0);
+  assert.equal(refresh(dir, "1.2.0").status, 0);
   commit(dir, "fix: merged late (#18)");
   release(dir);
   const result = changelog(dir, "--check", "v1.2.0");
@@ -300,7 +315,7 @@ test("--check fails when the lists were never refreshed or were edited by hand",
   assert.match(result.stderr, /upgrading list:\n {2}v1\.2\.0 has\n {4}- \*\*import:\*\* read the new layout \(#4\)[^]*CHANGELOG\.md has\n {4}\(empty\)/);
 
   dir = await preparing();
-  assert.equal(changelog(dir, "1.2.0").status, 0);
+  assert.equal(refresh(dir, "1.2.0").status, 0);
   const text = await readChangelog(dir);
   await writeFile(join(dir, "CHANGELOG.md"), text.replace("- Squash a branch (#15)", "- **Branches:** squash them. (#15)"));
   release(dir);
@@ -327,7 +342,7 @@ test("--check fails without the version's section or its markers", async () => {
 
 test("--check runs only at the tag, with the tag's CHANGELOG.md", async () => {
   const dir = await preparing();
-  assert.equal(changelog(dir, "1.2.0").status, 0);
+  assert.equal(refresh(dir, "1.2.0").status, 0);
   release(dir);
   for (const tag of ["1.2.0", "v1.2", "v1.2.0-rc.1", ""]) {
     const result = changelog(dir, "--check", tag);
@@ -351,4 +366,219 @@ test("--check runs only at the tag, with the tag's CHANGELOG.md", async () => {
   git(dir, "checkout", "-q", "v1.2.0");
   result = changelog(dir, "--check", "v1.2.0");
   assert.equal(result.status, 0, result.stderr);
+});
+
+// Review regressions: section parsing, previous releases, branches, footers and the clean check.
+
+test("a ## line or a marker inside a fenced code block doesn't end the section or count", async () => {
+  const upgrading = [
+    "- **Settings:** move this block into your settings file. (#4)",
+    "",
+    "  ```markdown",
+    "  ## [1.0.0] - not a section",
+    "  ## Settings",
+    "  <!-- begin generated: fixes -->",
+    "  ```",
+    "",
+    "~~~",
+    "## Also not a heading",
+    "~~~",
+  ];
+  const before = (lists) => header + section("## [Unreleased]", { ...handWritten, upgrading, lists });
+  const dir = await repo(before({}));
+  history(dir);
+  const result = refresh(dir);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(await readChangelog(dir), before(expected));
+});
+
+test("a version with two sections is refused, even when the first is right", async () => {
+  const dir = await preparing();
+  assert.equal(refresh(dir, "1.2.0").status, 0);
+  const right = await readChangelog(dir);
+  await writeFile(join(dir, "CHANGELOG.md"), right + "\n" + section("## [1.2.0] - 2026-12-01", handWritten));
+  release(dir);
+  const result = changelog(dir, "--check", "v1.2.0");
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /CHANGELOG\.md has two \[1\.2\.0\] sections, at lines 5 and \d+/);
+});
+
+// main: feat (#2) tagged v1.0.0, then a branch with a feat and a fix tagged v1.5.0, merged with a
+// merge commit after a fix on main, then another fix.
+function mergedBranch(dir) {
+  commit(dir, "feat: before (#2)");
+  git(dir, "tag", "v1.0.0");
+  git(dir, "switch", "-q", "-c", "side");
+  commit(dir, "feat: on the side (#3)");
+  commit(dir, "fix: on the side (#4)");
+  git(dir, "tag", "v1.5.0");
+  git(dir, "switch", "-q", "main");
+  commit(dir, "fix: on main (#5)");
+  git(dir, "merge", "-q", "--no-ff", "side", "-m", "Merge branch 'side'");
+  commit(dir, "fix: after the merge (#6)");
+}
+
+test("the previous release is the nearest tag on the first-parent history, not a higher tag a merge brought in", async () => {
+  const dir = await repo(header + section("## [Unreleased]"));
+  mergedBranch(dir);
+  assert.equal(git(dir, "rev-list", "--parents", "-n", "1", "HEAD~1").split(" ").length, 3, "HEAD~1 is a two-parent merge");
+  const result = refresh(dir);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /the commits after v1\.0\.0 up to/);
+  const lists = readLists(await readChangelog(dir), "Unreleased");
+  assert.deepEqual(lists.improvements, ["- On the side (#3)"]);
+  assert.deepEqual([...lists.fixes].sort(), ["- After the merge (#6)", "- On main (#5)", "- On the side (#4)"]);
+});
+
+test("the previous release is the nearest tag, not the highest version: v1.9.1 after v2.0.0", async () => {
+  const dir = await repo(header + section("## [Unreleased]"));
+  commit(dir, "feat: two (#2)");
+  git(dir, "tag", "v2.0.0");
+  commit(dir, "feat: between (#3)");
+  git(dir, "tag", "v1.9.1");
+  git(dir, "tag", "v2.1.0-rc.1");
+  commit(dir, "fix: after (#4)");
+  const result = refresh(dir);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /the commits after v1\.9\.1 up to/);
+  assert.deepEqual(readLists(await readChangelog(dir), "Unreleased"), { upgrading: [], improvements: [], fixes: ["- After (#4)"] });
+});
+
+test("release tags compare as versions: v0.10.0 is newer than v0.9.0", async () => {
+  const older = (version) => section(`## [${version}] - 2026-01-02`, { summary: `Release ${version}.` });
+  let dir = await repo(header + section("## [Unreleased]") + "\n" + older("0.10.0") + "\n" + older("0.9.0"));
+  commit(dir, "feat: nine (#2)");
+  git(dir, "tag", "v0.9.0");
+  commit(dir, "feat: ten (#3)");
+  git(dir, "tag", "v0.10.0");
+  commit(dir, "fix: after ten (#4)");
+  let result = refresh(dir);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readLists(await readChangelog(dir), "Unreleased").fixes, ["- After ten (#4)"]);
+
+  // Two release tags on one commit: the newer version is the release.
+  dir = await repo(header + section("## [Unreleased]") + "\n" + older("0.10.0"));
+  commit(dir, "feat: both (#2)");
+  git(dir, "tag", "v0.9.0");
+  git(dir, "tag", "v0.10.0");
+  commit(dir, "fix: after both (#3)");
+  result = refresh(dir);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /the commits after v0\.10\.0 up to/);
+});
+
+test("CHANGELOG.md's previous release must be tagged here, on the first-parent history, and be the nearest tag", async () => {
+  const released = header + section("## [Unreleased]") + "\n" + section("## [1.0.0] - 2026-01-02", { summary: "The first release." });
+  // Not fetched.
+  let dir = await repo(released);
+  commit(dir, "feat: one (#2)");
+  let result = refresh(dir);
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /there's no v1\.0\.0 tag for CHANGELOG\.md's previous release, \[1\.0\.0\]: run git fetch --tags/);
+
+  // Tagged on a branch that a merge brought in, or on one that isn't merged.
+  for (const merged of [true, false]) {
+    dir = await repo(released);
+    git(dir, "switch", "-q", "-c", "side");
+    commit(dir, "feat: on the side (#2)");
+    git(dir, "tag", "v1.0.0");
+    git(dir, "switch", "-q", "main");
+    commit(dir, "fix: on main (#3)");
+    if (merged) git(dir, "merge", "-q", "--no-ff", "side", "-m", "Merge branch 'side'");
+    result = refresh(dir);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /v1\.0\.0, CHANGELOG\.md's previous release, isn't reachable on the first-parent history of [0-9a-f]{12} \(where HEAD leaves origin\/main\)/);
+  }
+
+  // A newer release tag without a section.
+  dir = await repo(released);
+  commit(dir, "feat: one (#2)");
+  git(dir, "tag", "v1.0.0");
+  commit(dir, "fix: two (#3)");
+  git(dir, "tag", "v1.1.0");
+  result = refresh(dir);
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /the nearest release tag on the first-parent history of .* is v1\.1\.0, but CHANGELOG\.md's previous release is \[1\.0\.0\]/);
+
+  // The same for a release being prepared and at the release.
+  dir = await repo(header + section("## [1.2.0] - 2026-12-01", handWritten) + "\n" + section("## [1.1.0] - 2026-06-01", { summary: "Older." }));
+  history(dir);
+  result = refresh(dir, "1.2.0");
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /there's no v1\.1\.0 tag for CHANGELOG\.md's previous release, \[1\.1\.0\]: run git fetch --tags$/m);
+  release(dir);
+  result = changelog(dir, "--check", "v1.2.0");
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /there's no v1\.1\.0 tag for CHANGELOG\.md's previous release, \[1\.1\.0\]/);
+});
+
+test("a release being prepared lists main's commits up to where its branch leaves origin/main, not the branch's own", async () => {
+  const dir = await preparing();
+  onMain(dir);
+  git(dir, "switch", "-q", "-c", "release-1.2.0");
+  commit(dir, "fix: only on the release branch (#99)");
+  let result = changelog(dir, "1.2.0");
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(await readChangelog(dir), header + section("## [1.2.0] - 2026-12-01", { ...handWritten, lists: expected }));
+
+  // A fix merged on main after the branch left it counts once the branch is updated with main.
+  git(dir, "switch", "-q", "main");
+  commit(dir, "fix: on main meanwhile (#18)");
+  onMain(dir);
+  git(dir, "switch", "-q", "release-1.2.0");
+  git(dir, "merge", "-q", "--no-ff", "main", "-m", "Merge branch 'main' into release-1.2.0");
+  result = changelog(dir, "1.2.0");
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readLists(await readChangelog(dir), "1.2.0").fixes, [...expected.fixes, "- On main meanwhile (#18)"]);
+
+  git(dir, "update-ref", "-d", "refs/remotes/origin/main");
+  result = changelog(dir, "1.2.0");
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /there's no origin\/main to tell where this branch leaves main: run git fetch origin/);
+});
+
+test("Upgrading has one item per breaking footer, or the summary, with the pull request's number from the end of the summary", async () => {
+  const dir = await repo(header + section("## [Unreleased]"));
+  commit(dir, "feat(api)!: two footers (#2)\n\nBody text.\n\nBREAKING CHANGE: first thing\nBREAKING-CHANGE: second thing (#2)");
+  commit(dir, "chore!: drop Node 24 (#3)");
+  commit(dir, "fix: unscoped (#4)\n\nBREAKING CHANGE: re-import\nyour reports");
+  commit(dir, "fix: handle (#5) in the middle\n\nBREAKING CHANGE: no number here");
+  commit(dir, "feat!: reverted later (#6)");
+  const reverted = git(dir, "rev-parse", "HEAD");
+  commit(dir, "revert: feat!: reverted later (#6) (#7)");
+  await writeFile(join(dir, ".cliffignore"), `# Reverted in #7\n${reverted}\n`);
+  const result = refresh(dir);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readLists(await readChangelog(dir), "Unreleased"), {
+    upgrading: ["- **api:** first thing (#2)", "- **api:** second thing (#2)", "- Drop Node 24 (#3)", "- Re-import your reports (#4)", "- No number here"],
+    improvements: ["- **api:** two footers (#2)"],
+    fixes: ["- Unscoped (#4)", "- Handle (#5) in the middle"],
+  });
+});
+
+test("--check refuses a changed, untracked or ignored cliff.toml or .cliffignore", async () => {
+  const cases = [
+    ["a changed cliff.toml", async (dir) => writeFile(join(dir, "cliff.toml"), (await readFile(join(dir, "cliff.toml"), "utf8")) + "\n# changed\n"), /M cliff\.toml/],
+    ["an untracked .cliffignore", (dir) => writeFile(join(dir, ".cliffignore"), "# new\n"), /\?\? \.cliffignore/],
+    ["an ignored .cliffignore", async (dir) => {
+      await writeFile(join(dir, ".git", "info", "exclude"), ".cliffignore\n");
+      await writeFile(join(dir, ".cliffignore"), "# ignored\n");
+    }, /!! \.cliffignore/],
+    ["a changed .cliffignore", async (dir) => writeFile(join(dir, ".cliffignore"), "# changed\n"), /M \.cliffignore/, true],
+  ];
+  for (const [name, change, status, tracked] of cases) {
+    const dir = await preparing();
+    if (tracked) {
+      await writeFile(join(dir, ".cliffignore"), "# tracked\n");
+      git(dir, "add", ".cliffignore");
+    }
+    assert.equal(refresh(dir, "1.2.0").status, 0, name);
+    release(dir);
+    assert.equal(changelog(dir, "--check", "v1.2.0").status, 0, name);
+    await change(dir);
+    const result = changelog(dir, "--check", "v1.2.0");
+    assert.equal(result.status, 1, name);
+    assert.match(result.stderr, /CHANGELOG\.md, cliff\.toml or \.cliffignore differs from the tag's commit/, name);
+    assert.match(result.stderr, status, name);
+  }
 });

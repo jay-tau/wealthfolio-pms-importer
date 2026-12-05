@@ -7,6 +7,7 @@
 // Only plain releases: a pre-release tag (v1.0.0-rc.1) is refused rather than published under the
 // version it would share with the final release.
 import { readFile } from "node:fs/promises";
+import { isCommentLine, parseChangelog } from "./changelog-sections.mjs";
 
 const tag = process.argv[2] ?? "";
 const version = /^v(\d+\.\d+\.\d+)$/.exec(tag)?.[1];
@@ -21,43 +22,51 @@ for (const file of ["manifest.json", "package.json"]) {
   if (found !== version) problems.push(`${file} has version ${found}, not ${version}`);
 }
 
-// "## [1.0.0] - 2026-10-27", then the summary and "### Highlights" and the like with their entries.
-// A line that's only an HTML comment, such as a generated list's marker, isn't part of the notes.
-const sections = new Map();
-const references = [];
-let current;
-for (const line of (await readFile("CHANGELOG.md", "utf8")).split(/\r?\n/)) {
-  const heading = /^## \[([^\]]+)\](.*)$/.exec(line);
-  if (/^ {0,3}\[[^\]]+\]:/.test(line)) references.push(line);
-  else if (heading) sections.set(heading[1], (current = { rest: heading[2], lines: [] }));
-  else if (/^ {0,3}##(?:\s|$)/.test(line)) current = undefined;
-  else if (!/^\s*<!--.*-->\s*$/.test(line)) current?.lines.push(line);
+// "## [1.0.0] - 2026-10-27", then the summary and "### Highlights" and the like with their entries,
+// read by scripts/changelog-sections.mjs. Outside code blocks, a line with only HTML comments (such as
+// a generated list's marker) isn't part of the notes, and link definitions go at the end.
+let changelog;
+try {
+  changelog = parseChangelog(await readFile("CHANGELOG.md", "utf8"));
+} catch (error) {
+  console.error(`${tag}: ${error.message}`);
+  process.exit(1);
 }
+const { lines, code, sections, references } = changelog;
+const isReference = new Set(references);
 
-// A section's text without its empty "### Fixes"-style headings, with "###" headings as "##".
-function entries(lines) {
+// A section's text without its empty "### Fixes"-style headings, with "###" headings as "##" and
+// runs of blank lines (outside code blocks) as one.
+function entries(section) {
+  if (!section) return "";
   const groups = [{ heading: null, body: [] }];
-  for (const line of lines) {
-    if (line.startsWith("### ")) groups.push({ heading: line, body: [] });
-    else groups.at(-1).body.push(line);
+  for (let i = section.start + 1; i < section.end; i++) {
+    const line = lines[i];
+    if (!code[i] && (isReference.has(i) || isCommentLine(line))) continue;
+    if (!code[i] && line.startsWith("### ")) groups.push({ heading: line, body: [] });
+    else if (code[i] || line.trim() || groups.at(-1).body.at(-1)?.trim()) groups.at(-1).body.push(line);
   }
   return groups
-    .map(({ heading, body }) => ({ heading, body: body.join("\n").trim().replace(/\n{3,}/g, "\n\n") }))
+    .map(({ heading, body }) => {
+      while (body.length && !body.at(-1).trim()) body.pop();
+      while (body.length && !body[0].trim()) body.shift();
+      return { heading, body: body.join("\n") };
+    })
     .filter(({ body }) => body)
     .map(({ heading, body }) => (heading ? `${heading.slice(1)}\n\n${body}` : body))
     .join("\n\n");
 }
 
 const section = sections.get(version);
-const notes = section ? entries(section.lines) : "";
+const notes = entries(section);
 if (!section) problems.push(`CHANGELOG.md has no "## [${version}] - YYYY-MM-DD" section`);
 else if (!/^ - \d{4}-\d{2}-\d{2}$/.test(section.rest)) {
   problems.push(`CHANGELOG.md's [${version}] heading needs a release date: "## [${version}] - YYYY-MM-DD"`);
 } else if (!notes) problems.push(`CHANGELOG.md's [${version}] section has no entries`);
-if (entries(sections.get("Unreleased")?.lines ?? [])) {
+if (entries(sections.get("Unreleased"))) {
   problems.push(`CHANGELOG.md's [Unreleased] section still has entries; move them into [${version}]`);
 }
 
 for (const problem of problems) console.error(`${tag}: ${problem}`);
 if (problems.length) process.exit(1);
-console.log(notes + (references.length ? "\n\n" + references.join("\n") : ""));
+console.log(notes + (references.length ? "\n\n" + references.map((i) => lines[i]).join("\n") : ""));

@@ -12,10 +12,10 @@ pull requests' numbers, like (#12).
   **Upgrading** (what users must do or know when they update). Write them above the
   `<!-- begin generated -->` lines.
 - **Generated:** the lines between each `<!-- begin generated: … -->` and
-  `<!-- end generated: … -->` pair. `pnpm changelog` rewrites them from the commits since the last
-  release: Improvements lists `feat` pull requests, Fixes lists `fix`, and Upgrading lists every
-  breaking change (`!`). Don't edit them: the release checks that they match its commits. See
-  "Releasing" in the README.
+  `<!-- end generated: … -->` pair, which stays under its own heading. `pnpm changelog` rewrites
+  them from the commits since the last release: Improvements lists `feat` pull requests, Fixes
+  lists `fix`, and Upgrading lists every breaking change (`!`). Don't edit them: the release checks
+  that they match its commits. See "Releasing" in the README.
 
 ## [Unreleased]
 
