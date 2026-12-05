@@ -202,7 +202,7 @@ matched (C4) before rounding is computed, so rounding can't stand in for a missi
 | Cash Deposits | DEPOSIT | set date |
 | Buy, Sell | cash leg of a trade, no activity | — |
 | Sec. Tran. Tax | cash leg of a trade's STT, no activity | — |
-| Opening Balance | none; checked (C5). Not a detail row: by itself it creates neither a rounding nor an interval key (a date that also has detail rows still gets both, from those rows) | — |
+| Opening Balance | none; checked (C5). Not a detail row: by itself it creates neither a rounding nor an interval key. A date that also has detail rows is a ledger date because of those rows, and §3.4 applies to it as to any other ledger date | — |
 | anything else | blocks the import (§9) | — |
 
 ### 3.6 Pending trades and settlement matching
@@ -212,7 +212,12 @@ The legs a drop's Bank Book must contain are those of:
 - this drop's trades with settlement date ≤ `to` (its "Current Period Settled" section), and
 - **carry-ins**: stored POSTED add-on trades with trade date < `from` ≤ settlement date ≤ `to`.
 
-Pairing, one-to-one, ties in file order:
+Pairing is a complete one-to-one matching between the due legs and the Buy/Sell and Sec. Tran. Tax
+rows: if any complete matching exists, the drop pairs (a first-come assignment that leaves a leg
+unpaired when another assignment would pair everything is wrong). File order only chooses among
+complete matchings: taking legs in Transaction Statement order, each leg gets the earliest row in
+Bank Book order that still leaves a complete matching for the rest. A leg and a row are candidates
+for each other when:
 
 - Buy/Sell row ↔ trade: name (carry-ins by nameHash), side (sign of Buy/Sell Amount), Tran Date =
   trade date, Set Date = settlement date, |Buy/Sell Amount| within ₹0.005 of amount (either
@@ -442,7 +447,8 @@ relies on finding keys by prefix: every key the add-on reads or deletes is named
 - **Per-account lock.** Import and "Forget this account" (§7.3) for one account are serialised by
   the same per-account lock (in the add-on's process, a queue keyed by account ID; v1 supports one
   device, below). It is held from the first read of the record through the final write or delete,
-  so neither ever sees the other half-done.
+  so the two operations can't interleave while running. An interrupted Forget leaves its
+  `forgetting` flag, which later drops see and refuse (§7.3).
 - **Write protocol**, one import at a time per account, under the lock:
   1. Re-read the account's activities and the record; rerun C2, C3 and C11 against them.
   2. Write the record with `batch`, and the drop's ledger dates added to `intervalDates`, before

@@ -602,9 +602,13 @@ test("scenario 10's s02 re-drop reads G1's 18/11, not G0's on the same date", ()
   // Where G0 still has a key on the start date, it's disjoint from the opening band: reading it would fail C5.
   const half = dec("0.005");
   const o = dec(start.opening!);
+  let older = 0;
   for (const [g, keys] of Object.entries(stored.keys)) {
-    if (g === stored.generation || !(start.storedDate! in keys)) continue;
+    if (g === stored.generation) continue;
+    assert.ok(start.storedDate! in keys, `${g} has a key on ${start.storedDate}, so this step tests a date both generations share`);
     const [lo, hi] = keys[start.storedDate!].map(dec);
     assert.ok(lo > o + half || hi < o - half, `${g}'s ${start.storedDate} would be disjoint from the opening band`);
+    older++;
   }
+  assert.ok(older > 0, "an older generation exists");
 });
