@@ -287,7 +287,16 @@ test("manual cleanup commands name the pinned Docker host", () => {
   cleanup.watch("pms-spike=run1");
   cleanup.run();
   assert.deepEqual(reports, [
-    `Couldn't remove the spike's container (Cannot connect). Remove it with: docker --host ${host} rm --force ${id}`,
-    `Couldn't look for the spike's container (down). Look for it with: docker --host ${host} ps -a --filter label=pms-spike=run1`,
+    `Couldn't remove the spike's container (Cannot connect). Remove it with: docker --host '${host}' rm --force ${id}`,
+    `Couldn't look for the spike's container (down). Look for it with: docker --host '${host}' ps -a --filter label=pms-spike=run1`,
   ]);
+});
+
+test("a socket path with an apostrophe is quoted for the shell", () => {
+  const reports = [];
+  const host = "unix:///var/tmp/o'brien/docker.sock";
+  const cleanup = containerCleanup({ host, remove: () => ({ ok: false, detail: "x" }) }, (m) => reports.push(m));
+  cleanup.track("0123456789ab");
+  cleanup.run();
+  assert.ok(reports[0].endsWith(`docker --host 'unix:///var/tmp/o'\\''brien/docker.sock' rm --force 0123456789ab`), reports[0]);
 });

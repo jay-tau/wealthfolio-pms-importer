@@ -89,19 +89,21 @@ jobs:
           fi
           gh release create "$GITHUB_REF_NAME" "$ZIP" "$ZIP.sha256" --verify-tag \
             --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
-          # --verify-tag only checks that the tag exists. If the tag moved while the release was
-          # being created (or can't be read back), delete the release and its assets and fail.
-          # Reads are retried; a read that still fails leaves the release in place and fails the job,
-          # because only a confirmed mismatch justifies deleting a release.
-          read_retry() { for i in 1 2 3 4 5; do "$@" && return 0; sleep $((i * 5)); done; return 1; }
-          if ! tagged=$(read_retry gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha) \
-            || ! released=$(read_retry gh release view "$GITHUB_REF_NAME" --json tagName --jq .tagName); then
-            echo "::error::Couldn't read back $GITHUB_REF_NAME after publishing; the release was left in place. Check that the tag names $GITHUB_SHA."
+          # --verify-tag only checks that the tag exists. Read the tag and the release back, with
+          # retries. Delete the release only when a read confirms a mismatch; a read that keeps
+          # failing leaves the release in place and fails the job.
+          . scripts/read-retry.sh
+          unreadable() {
+            echo "::error::Couldn't read back $1 after publishing; the release was left in place. Check that $GITHUB_REF_NAME names $GITHUB_SHA."
             exit 1
-          fi
-          if [ "$tagged" != "$GITHUB_SHA" ] || [ "$released" != "$GITHUB_REF_NAME" ]; then
+          }
+          delete_release() {
             gh release delete "$GITHUB_REF_NAME" --yes \
               || echo "::error::Couldn't delete the release $GITHUB_REF_NAME; delete it by hand"
-            echo "::error::After publishing, $GITHUB_REF_NAME names $tagged and the release's tag is $released, not the built commit $GITHUB_SHA; the release was deleted"
+            echo "::error::$1; the release was deleted"
             exit 1
-          fi
+          }
+          tagged=$(read_retry gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha) || unreadable "the tag"
+          [ "$tagged" = "$GITHUB_SHA" ] || delete_release "After publishing, $GITHUB_REF_NAME names $tagged, not the built commit $GITHUB_SHA"
+          released=$(read_retry gh release view "$GITHUB_REF_NAME" --json tagName --jq .tagName) || unreadable "the release"
+          [ "$released" = "$GITHUB_REF_NAME" ] || delete_release "The published release's tag is $released, not $GITHUB_REF_NAME"

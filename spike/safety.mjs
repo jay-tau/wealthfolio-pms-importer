@@ -110,7 +110,9 @@ export async function profileDatabase(dataDir, profileId) {
 // lists any container the create made, so an interrupt can't leave one untracked. A failure is
 // reported with the command to run by hand.
 export function containerCleanup({ remove, find = () => [], host }, report = console.error) {
-  const docker = host ? `docker --host ${host}` : "docker";
+  // Shell-quoted, so the printed command pastes correctly whatever the socket path holds.
+  const quote = (text) => `'${String(text).replaceAll("'", `'\\''`)}'`;
+  const docker = host ? `docker --host ${quote(host)}` : "docker";
   const checkId = (containerId) => {
     if (!/^[0-9a-f]{12,64}$/.test(containerId)) throw new Error(`not a container ID: ${containerId}`);
     return containerId;
