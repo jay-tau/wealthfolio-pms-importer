@@ -239,15 +239,20 @@ real export that contains one is checked before release (§9).
 
 Wealthfolio orders same-day activities by time, then creation time, then ID. The add-on gives each
 activity a time on its date, independent of report sections: deposits first; then trades ordered by
-ISIN, BUY before SELL, then Transaction Statement file position among same-ISIN same-side trades;
-each trade's STT straight after it; rounding last. Times are 09:00:00 plus k seconds, k = 1, 2, … in that order, in the timezone
+ISIN, BUY before SELL, then settlement date, then Transaction Statement file position among
+same-ISIN same-side trades with the same settlement date; each trade's STT straight after it;
+rounding last. Times are 09:00:00 plus k seconds, k = 1, 2, … in that order, in the timezone
 pinned at the first import (Wealthfolio's setting, or UTC if it's unset or `""`). If Wealthfolio's timezone later
 differs from the pinned one, drops are refused with an explanation, so re-drops always rebuild
 identical times.
 
-Order matters only for FIFO within a security. Same-ISIN same-side trades on one day keep their
-relative file position across drops only if they're in the same section; if they have different
-settlement dates and different unit prices, the import is refused as order-ambiguous. A same-day buy and sell of one security where the sale reaches into that day's buy is
+Order matters for FIFO within a security, and for the times C11 compares across drops. Same-ISIN
+same-side trades on one day that settle on different days can sit in different report sections
+(one settled, one not), so their file order can change between drops; ordering them by settlement
+date first keeps their order, and so their times, the same in every drop. Trades with the same
+settlement date are in the same section and keep their file order. If same-ISIN same-side trades on
+one day have different settlement dates and different net unit prices (Unit Price ± Brkg.), the
+PMS's FIFO order between them is unknown, so the import is refused as order-ambiguous. A same-day buy and sell of one security where the sale reaches into that day's buy is
 order-sensitive; if Open Lots or Capital Gain/Loss disagree with the BUY-before-SELL replay, C8/C9
 fail and say so.
 
