@@ -6,11 +6,15 @@ import { ImportPage } from './pages/import-page';
 // context, so the context is kept from enable time. Don't call createRoot here.
 let addonCtx: AddonContext | undefined;
 
-const AddonRoute = (_props: { location: AddonRouteLocation }) => (
-  <QueryClientProvider client={addonCtx!.api.query.getClient() as QueryClient}>
-    <ImportPage />
-  </QueryClientProvider>
-);
+// After the add-on is disabled the host may still render the route once; show nothing then.
+const AddonRoute = (_props: { location: AddonRouteLocation }) => {
+  if (!addonCtx) return null;
+  return (
+    <QueryClientProvider client={addonCtx.api.query.getClient() as QueryClient}>
+      <ImportPage />
+    </QueryClientProvider>
+  );
+};
 
 const enable: AddonEnableFunction = (ctx) => {
   addonCtx = ctx;
