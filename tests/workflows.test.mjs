@@ -320,6 +320,12 @@ test("before publishing: a copy of .release-abandoned that's empty, cut short or
   }
 });
 
+test("--abandoned-from reads only a regular file", () => {
+  const run = spawnSync(process.execPath, ["scripts/changelog.mjs", "--abandoned-from", "/dev/null", "v1.0.0"], { encoding: "utf8" });
+  assert.equal(run.status, 1, run.stdout);
+  assert.equal(run.stderr, "/dev/null isn't a regular file\n");
+});
+
 test("before publishing: a malformed .release-abandoned on main stops the release, quoting the line", () => {
   for (const [lines, line] of [[["v0.9.0", "v1.0.0-rc.1  # pre-release"], 3], [["1.0.0"], 2], [["v1.0.0 v1.0.1"], 2]]) {
     const r = abandonedRun([ledgerHeader, ...lines, ""].join("\n"));

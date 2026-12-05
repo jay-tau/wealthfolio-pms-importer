@@ -35,7 +35,7 @@
 // - --check stops at the tag's commit, which must be checked out, with CHANGELOG.md, cliff.toml
 //   .cliffignore and .release-abandoned as the tag has them.
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { arch, platform } from "node:os";
@@ -325,6 +325,8 @@ async function main(args) {
   if (args[0] === "--abandoned-from") {
     if (args.length !== 3) throw new Error("usage: node scripts/changelog.mjs --abandoned-from <file> v1.2.0");
     const [, file, tag] = args;
+    // A regular file only: a device such as /dev/full or /dev/zero would never end.
+    if (!statSync(file).isFile()) throw new Error(`${file} isn't a regular file`);
     const text = readFileSync(file, "utf8");
     const header = readFileSync(new URL(`../${ABANDONED}`, import.meta.url), "utf8").split(/\r?\n/)[0];
     if (text.replace(/^\uFEFF/, "").split(/\r?\n/)[0] !== header) {
