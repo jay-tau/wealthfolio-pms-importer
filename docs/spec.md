@@ -202,7 +202,7 @@ matched (C4) before rounding is computed, so rounding can't stand in for a missi
 | Cash Deposits | DEPOSIT | set date |
 | Buy, Sell | cash leg of a trade, no activity | — |
 | Sec. Tran. Tax | cash leg of a trade's STT, no activity | — |
-| Opening Balance | none; checked (C5). Not a detail row: no rounding and no interval key for its date | — |
+| Opening Balance | none; checked (C5). Not a detail row: by itself it creates neither a rounding nor an interval key (a date that also has detail rows still gets both, from those rows) | — |
 | anything else | blocks the import (§9) | — |
 
 ### 3.6 Pending trades and settlement matching
@@ -439,7 +439,11 @@ relies on finding keys by prefix: every key the add-on reads or deletes is named
   "Your last import ended 17/11. These files start 20/11. Download them from 18/11." With `to`
   null, C2's first-import rules apply.
 - Without a batch, no add-on activity may be dated after `to` (or exist at all when `to` is null).
-- **Write protocol**, one import at a time per account:
+- **Per-account lock.** Import and "Forget this account" (§7.3) for one account are serialised by
+  the same per-account lock (in the add-on's process, a queue keyed by account ID; v1 supports one
+  device, below). It is held from the first read of the record through the final write or delete,
+  so neither ever sees the other half-done.
+- **Write protocol**, one import at a time per account, under the lock:
   1. Re-read the account's activities and the record; rerun C2, C3 and C11 against them.
   2. Write the record with `batch`, and the drop's ledger dates added to `intervalDates`, before
      calling `import` (so every key step 4 writes is listed before it exists). On the first import
@@ -467,12 +471,15 @@ the screen lists the differences. v1 doesn't repair or delete anything itself: t
 account's activities in Wealthfolio (the screen says how), then presses "Forget this account" on the
 settings panel, and re-drops from inception.
 
-"Forget this account" first confirms the account has no add-on activities left. Then it writes the
+"Forget this account" takes the account's lock (§7.2) and holds it to the end. It reads the record
+and notes its generation, and confirms the account has no add-on activities left. Then it writes the
 record with `forgetting: true`, deletes `interval:<accountId>:<generation>:<date>` for each date in
 the record's `intervalDates` under the record's own generation (deleting a key that was never
 written is harmless), and deletes the `account:` record last. It never touches another generation's
 keys, so a repeated Forget, or one racing a new import's fresh record, can't delete the new
-history's keys. If it's interrupted:
+history's keys. Before each write or delete it re-reads the record; if the record has a different
+generation than the one it started with (or is gone), it stops without deleting anything more. If
+it's interrupted:
 
 - **The record still exists** (with `forgetting`): every drop for the account is refused until the
   user presses "Forget this account" again, which repeats the deletions from the same
