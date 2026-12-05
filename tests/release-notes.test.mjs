@@ -36,7 +36,7 @@ async function run(tag, { manifest = "1.2.0", pkg = "1.2.0", changelog = release
   return spawnSync(process.execPath, [script, tag], { cwd: temporary, encoding: "utf8" });
 }
 
-for (const tag of ["v1.2.0", "v1.2.0-rc.1", "v1.2.0-rc.12"]) {
+for (const tag of ["v1.2.0"]) {
   test(`prints the version's entries for ${tag}`, async () => {
     const result = await run(tag);
     assert.equal(result.status, 0, result.stderr);
@@ -82,11 +82,11 @@ test("accepts a changelog without an Unreleased section", async () => {
   assert.match(result.stdout, /- Read statements/);
 });
 
-for (const tag of ["", "1.2.0", "v1.2", "v1.2.0-rc", "v1.2.0-rc.1x", "v1.2.0-beta.1", "v1.2.0+build"]) {
+for (const tag of ["", "1.2.0", "v1.2", "v1.2.0-rc", "v1.2.0-rc.1", "v1.2.0-rc.12", "v1.2.0-rc.1x", "v1.2.0-beta.1", "v1.2.0+build", "v01.2.0x"]) {
   test(`rejects the tag "${tag}"`, async () => {
     const result = await run(tag);
     assert.equal(result.status, 1, result.stdout);
-    assert.match(result.stderr, /expected a tag like v1\.0\.0, or v1\.0\.0-rc\.1/);
+    assert.match(result.stderr, /expected a tag like v1\.0\.0 \(pre-release tags aren't supported\)/);
   });
 }
 
@@ -113,7 +113,7 @@ test("needs a dated section with entries", async () => {
 });
 
 test("needs the unreleased entries moved into the version's section", async () => {
-  const result = await run("v1.2.0-rc.1", { changelog: released.replace("### Fixed\n", "### Fixed\n- Not moved\n") });
+  const result = await run("v1.2.0", { changelog: released.replace("### Fixed\n", "### Fixed\n- Not moved\n") });
   assert.equal(result.status, 1, result.stdout);
   assert.match(result.stderr, /\[Unreleased\] section still has entries; move them into \[1\.2\.0\]/);
 });

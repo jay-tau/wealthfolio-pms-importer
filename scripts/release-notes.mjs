@@ -1,12 +1,14 @@
 // Checks a release tag against the add-on's version and CHANGELOG.md, then prints that version's
 // CHANGELOG section for the release notes.
-// Usage: node scripts/release-notes.mjs v1.0.0 (or v1.0.0-rc.1 for a pre-release)
+// Usage: node scripts/release-notes.mjs v1.0.0
+// Only plain releases: a pre-release tag (v1.0.0-rc.1) is refused rather than published under the
+// version it would share with the final release.
 import { readFile } from "node:fs/promises";
 
 const tag = process.argv[2] ?? "";
-const version = /^v(\d+\.\d+\.\d+)(?:-rc\.\d+)?$/.exec(tag)?.[1];
+const version = /^v(\d+\.\d+\.\d+)$/.exec(tag)?.[1];
 if (!version) {
-  console.error(`${tag || "(no tag)"}: expected a tag like v1.0.0, or v1.0.0-rc.1 for a pre-release`);
+  console.error(`${tag || "(no tag)"}: expected a tag like v1.0.0 (pre-release tags aren't supported)`);
   process.exit(1);
 }
 
