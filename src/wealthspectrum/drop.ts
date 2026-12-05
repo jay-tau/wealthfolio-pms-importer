@@ -28,6 +28,8 @@ export function readDrop(texts: readonly string[]): Drop {
   const problems: Problem[] = files.flatMap((f) => f.problems);
   const reports: Reports = {};
   const position: Partial<Record<ReportKind, number>> = {};
+  /** As-of dates, from refused files too (see ParsedFile.asOf). */
+  const asOfDates: Partial<Record<ReportKind, LocalDate>> = {};
   for (const f of parsed) {
     if (!f.kind) continue;
     if (position[f.kind] !== undefined) {
@@ -35,6 +37,7 @@ export function readDrop(texts: readonly string[]): Drop {
       continue;
     }
     position[f.kind] = f.file;
+    if (f.asOf !== undefined) asOfDates[f.kind] = f.asOf;
     if (f.report) (reports as Record<string, unknown>)[f.kind] = f.report.data;
   }
   const kinds = (k: ReportKind) => position[k] !== undefined;
@@ -61,13 +64,10 @@ export function readDrop(texts: readonly string[]): Drop {
     const asOf = (kind: ReportKind, d: LocalDate | undefined) => {
       if (d !== undefined && d !== period.to) problems.push(problem("as-of-differs", { file: position[kind], report: kind }));
     };
-    asOf("openLots", ol?.asOf);
-    asOf("portfolioAppraisal", pa?.asOf);
-    // A lot can't be bought after the report's as-of date. When that date isn't `to`, as-of-differs
-    // above is the cause, and is the problem reported.
-    if (ol && ol.asOf === period.to) {
-      for (const l of ol.lots) if (l.buyDate > ol.asOf) problems.push(problem("buy-date-after-as-of", { ...at("openLots", l.source), column: 3 }));
-    }
+    // Also for a file refused for its own rows: an Open Lots as of the wrong day refuses the lots
+    // bought after it (buy-date-after-as-of), and the wrong day is still named.
+    asOf("openLots", asOfDates.openLots);
+    asOf("portfolioAppraisal", asOfDates.portfolioAppraisal);
   }
 
   // C2: one client code in every file that prints one. Reported against the first file that has one.

@@ -103,7 +103,7 @@ export function parseOpenLots(recs: Rec[], r: FileReader): OpenLotsFile | undefi
       open = undefined;
     } else if (c[2] !== "" && !isLabel(rec)) {
       groupRows++;
-      const lot = lotRow(rec, r, open);
+      const lot = lotRow(rec, r, open, asOf);
       if (lot) {
         lots.push(lot);
         groupLots.push(lot);
@@ -143,7 +143,8 @@ function totalRow(rec: Rec, r: FileReader): OpenLotTotal | undefined {
   return { label: rec.cells[0], quantity: quantity!, totalCost: totalCost! };
 }
 
-function lotRow(rec: Rec, r: FileReader, group: string): OpenLot | undefined {
+/** `asOf`: the report's date, when readable; no lot is bought after it. */
+function lotRow(rec: Rec, r: FileReader, group: string, asOf: LocalDate | undefined): OpenLot | undefined {
   const before = r.problems.length;
   const name = normaliseName(rec.cells[0]);
   if (name === "") r.add("bad-cell", rec, 1);
@@ -155,6 +156,10 @@ function lotRow(rec: Rec, r: FileReader, group: string): OpenLot | undefined {
   if (r.problems.length > before) return undefined;
   if (quantity!.sign() <= 0 || unitCost!.sign() <= 0 || totalCost!.sign() <= 0) {
     r.add("row-shape", rec);
+    return undefined;
+  }
+  if (asOf !== undefined && buyDate! > asOf) {
+    r.add("buy-date-after-as-of", rec, 3);
     return undefined;
   }
   return {

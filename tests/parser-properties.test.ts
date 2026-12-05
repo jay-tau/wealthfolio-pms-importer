@@ -565,7 +565,12 @@ test("the generator's tampered variants: C1 and C2 ones are refused by the parse
       const d = readDrop(Object.values(render(v.period)));
       assertFixed(d.problems);
       if (v.check === "C1") assert.deepEqual(d.problems.map((x) => x.code), ["group-total"], v.description);
-      else if (v.check === "C2") assert.deepEqual(d.problems.map((x) => x.code), ["as-of-differs"], v.description);
+      else if (v.check === "C2") {
+        // Open Lots as of the day before `to`: the drop names the as-of date, and the file refuses each
+        // lot bought after it (on `to`).
+        const after = v.period.openLots.lots.filter((l) => l.buyDate > v.period.openLots.asOf).length;
+        assert.deepEqual(d.problems.map((x) => x.code), ["as-of-differs", ...Array<string>(after).fill("buy-date-after-as-of")], v.description);
+      }
       else assert.deepEqual(d.problems, [], `${v.check}: ${v.description} is for a later check, not the parser`);
     }
   }));

@@ -9,6 +9,7 @@ import { OL_HEADER, OL_TITLE, parseOpenLots, type OpenLotsFile } from "./open-lo
 import { PA_HEADER, PA_TITLE, parsePortfolioAppraisal, type PortfolioAppraisalFile } from "./portfolio-appraisal.ts";
 import { type Problem, type ReportKind, problem } from "./problems.ts";
 import { TS_HEADER, TS_TITLE, parseTransactionStatement, type TransactionStatementFile } from "./transaction-statement.ts";
+import type { LocalDate } from "./types.ts";
 
 export type ParsedReport =
   | { kind: "transactionStatement"; data: TransactionStatementFile }
@@ -33,6 +34,9 @@ export interface FileResult {
 export interface ParsedFile extends FileResult {
   /** Present only when the file has no problems. */
   report?: ParsedReport;
+  /** Open Lots' or the Appraisal's as-of date when its title line could be read, even if the file
+   * has problems: a wrong as-of date is often why its rows are refused (a lot bought after it). */
+  asOf?: LocalDate;
 }
 
 interface Layout {
@@ -126,5 +130,7 @@ export function parseReport(text: string, file: number): ParsedFile {
   }
   const problems = r.problems;
   if (!report && problems.length === 0) r.add("unexpected-row", recs[recs.length - 1]);
-  return problems.length ? { file, kind: d.kind, problems } : { file, kind: d.kind, report, problems };
+  const out: ParsedFile = problems.length ? { file, kind: d.kind, problems } : { file, kind: d.kind, report, problems };
+  if (report?.kind === "openLots" || report?.kind === "portfolioAppraisal") out.asOf = report.data.asOf;
+  return out;
 }

@@ -280,13 +280,14 @@ test("the statement-level rules above were each applied", () => {
 });
 
 /** Fixture files the parser must refuse on their own, by the problem code: scenario 7's unknown rows
- * (its expected file names the record) and scenario 6's C1 tampering (a group total that doesn't add
- * up). Scenario 6's C2 tampering is only refused as part of its drop (an as-of date ≠ `to`). */
+ * (its expected file names the record), scenario 6's C1 tampering (a group total that doesn't add up)
+ * and its C2 tampering (as of 18/11, with a lot bought 19/11; its drop also names the as-of date). */
 const REFUSED_FILES: Record<string, string> = {
   "tests/fixtures/s07-unknown-rows/bank-book.csv": "unknown-row-kind",
   "tests/fixtures/s07-unknown-rows/transaction-statement.csv": "unknown-section",
   "tests/fixtures/s07-unknown-rows/open-lots.csv": "unknown-total-row",
   "tests/fixtures/s06-each-check/c01-open-lots.csv": "group-total",
+  "tests/fixtures/s06-each-check/c02-open-lots.csv": "buy-date-after-as-of",
 };
 
 test("every fixture CSV is recognised as its report and parses, except the deliberately refused ones", () => {
