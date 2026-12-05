@@ -1,6 +1,9 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended", "helpers:pinGitHubActionDigestsToSemver"],
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigestsToSemver"
+  ],
   "packageRules": [
     {
       "description": "The host packages follow Wealthfolio's releases; only the build and test tools are updated",
@@ -16,10 +19,42 @@
       "enabled": false
     },
     {
+      "description": "The spike's image follows the Wealthfolio version the add-on targets; only its digest is refreshed",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "wealthfolio/wealthfolio"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch"
+      ],
+      "enabled": false
+    },
+    {
       "description": "One pull request a week for the build and test tools, the GitHub Actions digests, Node (.node-version), pnpm (packageManager) and the spike's Docker image digest",
-      "matchPackageNames": ["*"],
+      "matchPackageNames": [
+        "*"
+      ],
       "groupName": "build and test tools",
-      "schedule": ["before 6am on monday"]
+      "schedule": [
+        "before 6am on monday"
+      ]
+    }
+  ],
+  "customManagers": [
+    {
+      "description": "The spike's Wealthfolio image, pinned by digest in spike/safety.mjs",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^spike/safety\\.mjs$/"
+      ],
+      "matchStrings": [
+        "\"(?<depName>wealthfolio/wealthfolio):(?<currentValue>[^@\"]+)@(?<currentDigest>sha256:[0-9a-f]{64})\""
+      ],
+      "datasourceTemplate": "docker"
     }
   ]
 }
