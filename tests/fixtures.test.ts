@@ -69,7 +69,7 @@ test("scenario 7's unknown rows are found at the records its expected file names
 
 test("expected files parse and name files that exist", () => {
   const dirs = [...new Set(manifest.files.map((f) => f.path.split("/")[2]))];
-  for (const d of ["s04-redrop", "s10-interrupted", ...dirs]) {
+  for (const d of new Set(["s04-redrop", "s10-interrupted", ...dirs])) {
     const exp = JSON.parse(read(`${d}/expected.json`));
     assert.ok(existsSync(`${FIX}${d}/NOTES.md`), `${d}/NOTES.md`);
     for (const step of exp.steps) {
@@ -108,7 +108,7 @@ function compare(h: History, from: string, to: string, dir: string) {
   for (const f of expected) assert.equal(rendered[f.report], readFileSync(f.path, "utf8"), f.path);
 }
 
-test("the renderer reproduces the hand-written base chain (scenarios 1, 2, 3, 12)", () => {
+test("the renderer reproduces the hand-written base chain (scenarios 1, 2, 3, 12 and 10's re-drop)", () => {
   seq = 0;
   const ids = ["T1", "T2", "T3", "T4", "T5", "T6", "S1", "S2", "T7", "S3", "T8", "S4", "T9", "T10"];
   const trades = ids.map((id) => trade(base.trades[id]));
@@ -126,7 +126,10 @@ test("the renderer reproduces the hand-written base chain (scenarios 1, 2, 3, 12
   compare(h, "2026-11-20", "2026-11-25", "s03-next-day");
   compare(h, "2026-11-26", "2026-11-26", "s12-pending-across/a");
   compare(h, "2026-11-27", "2026-11-27", "s12-pending-across/b");
-  compare(h, "2026-11-30", "2026-11-30", "s12-pending-across/c");
+  // 12 c starts Sat 28/11, the calendar day after b's Fri 27/11 (spec §7.2); scenario 10 re-drops a
+  // 30/11-only copy of it.
+  compare(h, "2026-11-28", "2026-11-30", "s12-pending-across/c");
+  compare(h, "2026-11-30", "2026-11-30", "s10-interrupted/s12c-30");
 });
 
 test("the renderer reproduces scenario 11c's half-even ties and its continuation 11d", () => {
@@ -147,7 +150,7 @@ test("the renderer reproduces scenario 11c's half-even ties and its continuation
 // ---- expected-file conventions (README): per-date interval keys, C5 starts and record tuples
 
 const expectedFiles = () =>
-  [...new Set(manifest.files.map((f) => f.path.split("/")[2])), "s04-redrop", "s10-interrupted"].map((d) => ({ d, exp: JSON.parse(read(`${d}/expected.json`)) }));
+  [...new Set([...manifest.files.map((f) => f.path.split("/")[2]), "s04-redrop", "s10-interrupted"])].map((d) => ({ d, exp: JSON.parse(read(`${d}/expected.json`)) }));
 
 type Intervals = Record<string, [string, string]>;
 interface Step {

@@ -19,7 +19,7 @@ State: the first import of scenario 1 crashed after `import` and before step 4. 
 - Dropping `s03-next-day` (20/11 to 25/11) while the batch is open is refused. The screen says to
   drop 16/11 to 19/11 again.
 
-No CSVs of its own: it uses scenario 1's and scenario 3's.
+Its only CSVs are `s12c-30/` (below); the other steps use scenario 1's, 3's and 12's.
 
 ## An interrupted Forget
 
@@ -33,15 +33,18 @@ ignores the keys and compares nothing with them, and passes with scenario 1's tr
 [8331.8761, 8331.885] and 18/11 at [6763.495, 6763.5035], both different from the leftovers). Step 2
 creates a fresh record, so it first deletes every `interval:<accountId>:*` key (all three), then
 writes the record. Step 4 writes scenario 1's four keys, so storage then holds exactly 16/11 to
-19/11. No drop ever writes 28/11 (a Saturday, no ledger rows), so only the deletion removes it.
+19/11. No drop ever writes 28/11 (a Saturday without ledger rows: scenario 12 c covers it, from 28/11,
+but writes keys only for ledger dates), so only the deletion removes it.
 
 Then `s03-next-day` and `s12-pending-across` a, b and c are imported as in scenarios 3 and 12; the
 record ends 30/11 with keys 16/11 to 19/11, 20/11, 23/11, 25/11, 26/11, 27/11 and 30/11 (each
 scenario's checkpoint values, unchanged).
 
-**The later overlap.** Re-dropping `s12-pending-across/c` (from 30/11, an overlap of the committed
-30/11) must start from the last committed key before 30/11. Keys dated < 30/11 and ≤ `to` 30/11:
-the latest is 27/11 [8055.3596, 8055.365]. Opening 8,055.36 ± 0.005 = [8055.355, 8055.365]; overlap
+**The later overlap.** The user re-drops 30/11 alone: `s12c-30/` is scenario 12 c's three files
+exported for 30/11 only (period line From 30/11/2026 To 30/11/2026, Opening Balance dated 30/11;
+every row and figure as in 12 c). From 30/11 is an overlap of the committed 30/11, and C5 starts
+from the last committed key before 30/11. (Re-dropping 12 c itself, from 28/11, would start from
+27/11 whether or not 28/11 survived.) Keys dated < 30/11 and ≤ `to` 30/11: the latest is 27/11 [8055.3596, 8055.365]. Opening 8,055.36 ± 0.005 = [8055.355, 8055.365]; overlap
 = [max(8055.3596, 8055.355), min(8055.365, 8055.365)] = [8055.3596, 8055.365], scenario 12 c's start.
 The walk is then 12 c's and ends at [8137.415, 8137.425], equal to the stored 30/11 key. All three
 rows are already imported: `import` isn't called. Had 28/11 survived, it would be the latest key

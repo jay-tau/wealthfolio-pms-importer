@@ -230,6 +230,24 @@
       "report": "transactionStatement"
     },
     {
+      "path": "tests/fixtures/s10-interrupted/s12c-30/bank-book.csv",
+      "synthetic": true,
+      "scenario": 10,
+      "report": "bankBook"
+    },
+    {
+      "path": "tests/fixtures/s10-interrupted/s12c-30/open-lots.csv",
+      "synthetic": true,
+      "scenario": 10,
+      "report": "openLots"
+    },
+    {
+      "path": "tests/fixtures/s10-interrupted/s12c-30/transaction-statement.csv",
+      "synthetic": true,
+      "scenario": 10,
+      "report": "transactionStatement"
+    },
+    {
       "path": "tests/fixtures/s11-ledger-precision/a-prices/bank-book.csv",
       "synthetic": true,
       "scenario": 11,

@@ -91,11 +91,10 @@ export function settlementDay(day: Day, holidays: ReadonlySet<Day>): Day {
   return d;
 }
 
-/** Spec §7.2's gap rule: a drop must start no later than the first weekday after the record's `to`
- * (the next day after Monday to Thursday; Saturday, Sunday or Monday after a Friday). Monotonic: any
- * earlier start is accepted too. */
+/** Spec §7.2's gap rule: a drop must start on or before the record's `to` + 1 calendar day,
+ * weekends included. Monotonic: any earlier start is accepted too. */
 export function startsWithoutGap(previousTo: Day, from: Day): boolean {
-  return from <= nextWeekday(previousTo);
+  return from <= addDays(previousTo, 1);
 }
 
 const int = (min: number, max: number) => gs.integers({ minValue: min, maxValue: max });
@@ -282,7 +281,8 @@ function totals(rows: OpenLotRow[], mode: Rounding): Totals {
   };
 }
 
-/** The statement data of [from, to] cut from a history (both trading days of it). */
+/** The statement data of [from, to] cut from a history: `from` any day from inception on (a weekend
+ * start prints an Opening Balance dated that day), `to` a trading day (its closes are needed). */
 export function slice(h: History, from: Day, to: Day): Period {
   const mode = h.rounding;
   const ts = h.trades
@@ -424,13 +424,15 @@ export function periods(opts: HistoryOptions = {}) {
 }
 
 /** Consecutive drops covering a history: cut before each of `starts` (indexes into days, ascending).
- * The history's days are consecutive weekdays, so each drop starts the day after the previous one
- * ends, or on the Monday after a Friday: never a gap (startsWithoutGap). */
+ * Each drop ends on a trading day and the next starts the calendar day after it (a Saturday after a
+ * Friday), so there's never a gap (startsWithoutGap). */
 export function consecutive(h: History, starts: number[]): Period[] {
   const cuts = [0, ...starts.filter((s) => s > 0 && s < h.days.length), h.days.length];
   const out: Period[] = [];
   for (let i = 0; i + 1 < cuts.length; i++) {
-    if (cuts[i] < cuts[i + 1]) out.push(slice(h, h.days[cuts[i]], h.days[cuts[i + 1] - 1]));
+    if (cuts[i] >= cuts[i + 1]) continue;
+    const from = out.length === 0 ? h.days[cuts[i]] : addDays(out[out.length - 1].to, 1);
+    out.push(slice(h, from, h.days[cuts[i + 1] - 1]));
   }
   return out;
 }

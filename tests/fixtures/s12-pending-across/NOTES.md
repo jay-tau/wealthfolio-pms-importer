@@ -36,16 +36,24 @@ S4 is pending at `to` even though it isn't in this drop's Transaction Statement.
 Appraisal: Cash 8,055.36 = Grand Total Balance; Rec/Payable 335.46. Replay cash = 8055.36 + 335.4584 =
 8390.8184. 8390.8184 − 8055.36 = 335.4584, within 0.015 of 335.46.
 
-## c. 30/11
+## c. 28/11 to 30/11
 
 T10: Buy 1 POWER NSE @ 253.0000 + 0.1518 = 253.1518, STT 0.253 → 0.25, Settlement 253.4048 → 253.40.
+
+The drop runs Sat 28/11 to Mon 30/11: the Transaction Statement and Bank Book print "From 28/11/2026
+To 30/11/2026" and the Opening Balance row is dated 28/11. Nothing happens on 28/11 or 29/11, so
+every row and figure is the same as for a 30/11-only drop; Open Lots is as of 30/11.
 
 Bank Book: Opening 8,055.36; carry-in Sell S4 (Tran 26/11) +335.80 → 8391.161275 → 8,391.16; T10
 −253.15 → 8138.009475 → 8,138.01; STT S4 0.34 → 8137.673475 → 8,137.67; STT T10 0.25 → 8137.420475 →
 8,137.42. Footer: 335.80 − 253.15 = 82.65; Expenses 0.59.
 
-C2: the record ends Fri 27/11 and this drop starts Mon 30/11, the first weekday after 27/11, so it
-isn't a gap (spec §7.2: any start up to that Monday, including Sat 28/11 or Sun 29/11, is accepted).
+C2: the record ends Fri 27/11 and this drop starts Sat 28/11 = 27/11 + 1 calendar day, so it isn't a
+gap (spec §7.2). A drop starting Mon 30/11 would skip the weekend and be refused ("Download them from
+28/11").
+
+C5 start: the last committed key before 28/11 is 27/11 [8055.3596, 8055.365]; Opening 8,055.36 ±
+0.005 = [8055.355, 8055.365] overlaps all of it.
 
 Rounding: 8055.36 + 335.7984 − 0.34 − 253.1518 − 0.25 = 8137.4166, so +0.0034, a CREDIT. Interval from
 the 27/11 key [8055.3596, 8055.365]: +335.7984 → [8391.158, 8391.1634]; −253.1518 → [8138.0062,

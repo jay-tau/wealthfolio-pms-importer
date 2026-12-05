@@ -67,7 +67,7 @@ are left with no record, the next drop is a first import: its C5 starts at [0, 0
 nothing with them, and creating its fresh record first deletes every `interval:<accountId>:*` key,
 including ones on dates no drop writes (a weekend). `s10-interrupted` has steps for both: leftover
 keys (scenario 11c's 16/11 value and made-up 18/11 and Sat 28/11 ones) are gone before any later C5
-runs, so a re-drop of 12 c after scenarios 1, 3 and 12 starts from 27/11, not 28/11.
+runs, so a 30/11-only re-drop after scenarios 1, 3 and 12 starts from 27/11, not 28/11.
 
 ## Assumptions the spec leaves open
 

@@ -347,7 +347,7 @@ numbers, the difference and the rows involved, by report and row number.
 | # | Check | Pass when |
 | --- | --- | --- |
 | C1 | Files | Required files present, one per kind; every row, total row and field count understood. Row shapes: Buy has Buy/Sell Amount < 0, Sell > 0, Sec. Tran. Tax Expenses > 0, Cash Deposits Dep/With > 0, each with the other three movement columns 0; Opening Balance has all four 0. Trades have Quantity > 0 and unit price > 0. Gains rows have a seen Remarks and Security Type. Open Lots group totals equal their group's lots (quantity exact; Total Cost within ₹0.005 × lots + ₹0.005), and the overall totals equal all lots |
-| C2 | Period and identity | Equal `from`/`to` across range reports; as-of dates = `to`; client code equal across files and to the stored fingerprint (§7.2). Transaction Statement: from ≤ trade date ≤ to, settlement date ≥ trade date, settled section iff settlement date ≤ to. Bank Book detail rows: from ≤ Set Date ≤ to, Tran Date ≤ Set Date. Pinned timezone equals Wealthfolio's (§3.7). First import: no Opening Balance row, no Open Lots Buy Date or Capital Gain/Loss Purchase Date before `from`. Later imports: no gap (§7.2: `from` ≤ the first weekday after the record's `to`) |
+| C2 | Period and identity | Equal `from`/`to` across range reports; as-of dates = `to`; client code equal across files and to the stored fingerprint (§7.2). Transaction Statement: from ≤ trade date ≤ to, settlement date ≥ trade date, settled section iff settlement date ≤ to. Bank Book detail rows: from ≤ Set Date ≤ to, Tran Date ≤ Set Date. Pinned timezone equals Wealthfolio's (§3.7). First import: no Opening Balance row, no Open Lots Buy Date or Capital Gain/Loss Purchase Date before `from`. Later imports: no gap (§7.2: `from` ≤ the record's `to` + 1 calendar day; otherwise "Download them from <to + 1>") |
 | C3 | Account | No add-on activity that isn't POSTED; active, not archived, INR, SECURITIES, tracking TRANSACTIONS; `meta.accounting` cost-basis method FIFO, profile generic, scope account, and no lot-selection override (absent means Wealthfolio's defaults, which the spike confirmed are these; other `meta` fields such as `settingsJson` and timestamps are ignored); no activity without this add-on's record ID, at any date; the committed-history digest matches (§7.2) |
 | C4 | Ledger legs | §3.6 pairing complete both ways; each Cash Deposits row has its DEPOSIT; each trade's Settlement Amount is within ₹0.01 of amount + STT (buy) or amount − STT (sell), and within ₹0.005 when STT is 0 |
 | C5 | Ledger cash | The feasibility interval (§3.4) never empties. Bank Total and Grand Total column sums are within ₹0.005 × rows + ₹0.005 of the rows' sum, and their Balance equals the last row's. Opening Balance (if any) ± ₹0.005 overlaps the stored interval of the last committed ledger date before `from`, and the walk starts from the overlap (§3.4); on dates already committed, the rebuilt interval equals the stored one |
@@ -419,11 +419,12 @@ interval:<accountId>:<date>   [lo, hi] at the end of each committed ledger date
 - `batch` = `{ from, to, planHash }`, planHash = SHA-256 of the full normalised plan (every row to
   be stored for the drop, in record-ID order). Small and fixed-size, so it stays well under the
   storage value limit.
-- A drop must start no later than the first weekday after `to`: the next day when `to` is Monday
-  to Thursday, and any of Saturday, Sunday or Monday when `to` is a Friday (a week's export can end
-  on a Friday, and the next one start on Monday). The rule is monotonic: any earlier start (an
-  overlap) is also accepted. Anything later is a gap and is refused: "Your last import ended 17/11.
-  These files start 20/11. Download them from 18/11." With `to` null, C2's first-import rules apply.
+- A drop must start on or before `to` + 1 calendar day, weekends included: after a Friday, the
+  next drop starts on Saturday. Bank Book rows can carry weekend dates (a Saturday deposit), and a
+  skipped weekend could hide activity that leaves cash and holdings unchanged, so no day is
+  skipped. Any earlier start (an overlap) is accepted. Anything later is a gap and is refused:
+  "Your last import ended 17/11. These files start 20/11. Download them from 18/11." With `to`
+  null, C2's first-import rules apply.
 - Without a batch, no add-on activity may be dated after `to` (or exist at all when `to` is null).
 - **Write protocol**, one import at a time per account:
   1. Re-read the account's activities and the record; rerun C2, C3 and C11 against them.

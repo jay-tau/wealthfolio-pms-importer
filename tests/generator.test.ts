@@ -164,15 +164,19 @@ test("settlement holidays come from one calendar: same-day sales agree and none 
     for (const d of holidays) assert.ok(!holidays.has(nextWeekday(d)), "two holidays in a row");
   }));
 
-test("the gap rule: no later than the first weekday after `to`, and monotonic", () => {
+test("the gap rule: on or before `to` + 1 calendar day, weekends included, and monotonic", () => {
   // 2026-11-20 is a Friday.
   assert.equal(weekday("2026-11-20"), 5);
   assert.ok(startsWithoutGap("2026-11-19", "2026-11-20"), "Thu → Fri");
-  assert.ok(startsWithoutGap("2026-11-20", "2026-11-23"), "Fri → Mon");
   assert.ok(startsWithoutGap("2026-11-20", "2026-11-21"), "Fri → Sat");
-  assert.ok(startsWithoutGap("2026-11-20", "2026-11-22"), "Fri → Sun");
+  assert.ok(!startsWithoutGap("2026-11-20", "2026-11-22"), "Fri → Sun skips Sat");
+  assert.ok(!startsWithoutGap("2026-11-20", "2026-11-23"), "Fri → Mon skips the weekend");
   assert.ok(startsWithoutGap("2026-11-20", "2026-11-20"), "Fri → Fri (re-drop of the last day)");
+  assert.ok(startsWithoutGap("2026-11-25", "2026-11-19"), "an overlap");
   assert.ok(!startsWithoutGap("2026-11-16", "2026-11-18"), "Mon → Wed skips Tue");
+  assert.ok(!startsWithoutGap("2026-11-19", "2026-11-27"), "scenario 5's gap");
+  assert.ok(startsWithoutGap("2026-11-27", "2026-11-28"), "scenario 12's Fri 27/11 → Sat 28/11");
+  assert.ok(!startsWithoutGap("2026-11-27", "2026-11-30"), "Fri 27/11 → Mon 30/11 skips the weekend");
   // Monotonic: if a start is accepted, every earlier start is too.
   for (const to of ["2026-11-16", "2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22"]) {
     let accepted = true;
@@ -182,14 +186,9 @@ test("the gap rule: no later than the first weekday after `to`, and monotonic", 
       accepted = ok;
     }
   }
-  assert.ok(startsWithoutGap("2026-11-25", "2026-11-19"), "an overlap");
-  assert.ok(!startsWithoutGap("2026-11-20", "2026-11-24"), "Fri → Tue skips Mon");
-  assert.ok(!startsWithoutGap("2026-11-19", "2026-11-23"), "Thu → Mon skips Fri");
-  assert.ok(!startsWithoutGap("2026-11-19", "2026-11-27"), "scenario 5's gap");
-  assert.ok(startsWithoutGap("2026-11-27", "2026-11-30"), "scenario 12's Fri 27/11 → Mon 30/11");
 });
 
-test("consecutive drops never leave a gap (including Friday → Monday cuts) and carry C5's interval across every drop", () => {
+test("consecutive drops start the calendar day after the previous `to` (Saturday after a Friday) and carry C5's interval across every drop", () => {
   let fridayCuts = 0;
   hegel.test(
     (tc) => {
@@ -202,6 +201,7 @@ test("consecutive drops never leave a gap (including Friday → Monday cuts) and
       let carried = interval(drops[0]);
       assert.ok(carried, `${drops[0].from}–${drops[0].to}: interval emptied`);
       for (let i = 1; i < drops.length; i++) {
+        assert.equal(drops[i].from, addDays(drops[i - 1].to, 1));
         assert.ok(startsWithoutGap(drops[i - 1].to, drops[i].from), `${drops[i - 1].to} → ${drops[i].from}`);
         if (weekday(drops[i - 1].to) === 5) fridayCuts++;
         assert.ok(drops[i].bank.opening !== undefined);
@@ -213,7 +213,7 @@ test("consecutive drops never leave a gap (including Friday → Monday cuts) and
     },
     { testCases: 200 },
   );
-  assert.ok(fridayCuts > 0, "a Friday → Monday cut was generated");
+  assert.ok(fridayCuts > 0, "a Friday → Saturday cut was generated");
 });
 
 test("quantities of 1,000 or more are grouped in the Appraisal and Capital Gain/Loss", () => {

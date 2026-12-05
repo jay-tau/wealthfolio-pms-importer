@@ -253,7 +253,7 @@
       }
     },
     {
-      "drop": "c: 30/11",
+      "drop": "c: 28/11 to 30/11",
       "state": "after b",
       "files": {
         "transactionStatement": "s12-pending-across/c/transaction-statement.csv",
@@ -261,7 +261,7 @@
         "openLots": "s12-pending-across/c/open-lots.csv"
       },
       "period": {
-        "from": "2026-11-30",
+        "from": "2026-11-28",
         "to": "2026-11-30"
       },
       "openingBalance": "8055.36",
@@ -307,16 +307,16 @@
         "C1": "pass",
         "C2": {
           "result": "pass",
-          "why": "The record ends Fri 27/11 and these files start Mon 30/11. Mon 30/11 is the first weekday after 27/11, so it isn't a gap (spec §7.2)."
+          "why": "The record ends Fri 27/11 and these files start Sat 28/11 = 27/11 + 1 calendar day, so it isn't a gap (spec §7.2). Their only trading day is Mon 30/11."
         },
         "C3": "pass",
         "C4": {
           "result": "pass",
-          "why": "Carry-in S4 (trade 26/11 < from 30/11 ≤ settlement 30/11) pairs with the Sell row (Tran 26/11, Set 30/11, |335.80 − 335.7984| = 0.0016 ≤ 0.005) and its STT row (0.34), by nameHash."
+          "why": "Carry-in S4 (trade 26/11 < from 28/11, settlement 30/11 in [from, to]) pairs with the Sell row (Tran 26/11, Set 30/11, |335.80 − 335.7984| = 0.0016 ≤ 0.005) and its STT row (0.34), by nameHash."
         },
         "C5": {
           "result": "pass",
-          "why": "Last committed ledger date before 30/11 is 27/11, stored [8055.3596, 8055.365]. Opening 8,055.36 ± 0.005 overlaps it; the walk starts from [8055.3596, 8055.365] and ends at [8137.415, 8137.425].",
+          "why": "Last committed ledger date before 28/11 is 27/11, stored [8055.3596, 8055.365]. Opening 8,055.36 ± 0.005 overlaps it; the walk starts from [8055.3596, 8055.365] and ends at [8137.415, 8137.425].",
           "start": {
             "storedDate": "2026-11-27",
             "stored": [
