@@ -57,17 +57,18 @@ test("the release publishes only a tag on main that still names the built commit
   // release and fails the job.
   const after = publish.slice(create);
   const verify = [
-    'tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha) || tagged=unreadable',
-    'released=$(gh release view "$GITHUB_REF_NAME" --json tagName --jq .tagName) || released=unreadable',
+    'tagged=$(read_retry gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)',
+    'released=$(read_retry gh release view "$GITHUB_REF_NAME" --json tagName --jq .tagName)',
+    "the release was left in place",
     'if [ "$tagged" != "$GITHUB_SHA" ] || [ "$released" != "$GITHUB_REF_NAME" ]; then',
     'gh release delete "$GITHUB_REF_NAME" --yes',
-    "exit 1",
   ].map((text) => {
     const index = after.indexOf(text);
     assert.notEqual(index, -1, `after gh release create, no ${text}`);
     return index;
   });
   assert.deepEqual([...verify].sort((a, b) => a - b), verify, "the post-publish check is out of order");
+  assert.ok(after.indexOf("exit 1", verify.at(-1)) > verify.at(-1), "a deleted release doesn't fail the job");
   assert.doesNotMatch(after, /--cleanup-tag/, "deleting the release must keep the tag");
   assert.match(release, /- if: github\.event\.repository\.visibility == 'public' \|\| vars\.ATTEST_BUILD_PROVENANCE == 'true'\n\s+uses: actions\/attest@/);
 });
@@ -75,4 +76,14 @@ test("the release publishes only a tag on main that still names the built commit
 test("Node and pnpm versions are exact", async () => {
   assert.match(await readFile(".node-version", "utf8"), /^\d+\.\d+\.\d+\n$/);
   assert.match(JSON.parse(await readFile("package.json", "utf8")).packageManager, /^pnpm@\d+\.\d+\.\d+$/);
+});
+
+test("after publishing, an unreadable tag or release fails without deleting; only a confirmed mismatch deletes", () => {
+  const release = workflows.find(([f]) => f === "release.yml")[1];
+  const readBack = release.indexOf("read_retry gh api");
+  const unreadable = release.indexOf("the release was left in place");
+  const del = release.indexOf("gh release delete");
+  for (const [name, at] of Object.entries({ readBack, unreadable, del })) assert.notEqual(at, -1, `${name} is missing`);
+  assert.ok(readBack < unreadable && unreadable < del, "reads and the unreadable exit come before any delete");
+  assert.doesNotMatch(release, /\|\| tagged=unreadable|\|\| released=unreadable/);
 });

@@ -40,13 +40,15 @@ Node's version is in [`.node-version`](.node-version) and pnpm's in `package.jso
 against a throwaway Wealthfolio server in Docker, and exits non-zero unless every required check
 passes. It needs:
 
+- a Git checkout of this repo;
 - Docker, with the local daemon (it refuses a remote `DOCKER_HOST` or context);
 - Node, at the version in `.node-version`;
 - Chromium for playwright-core: `pnpm exec playwright-core install chromium`;
 - a free local port: 18088, or set `PMS_SPIKE_PORT`.
 
-It writes only under a new `/var/tmp/pms-spike-XXXXXX` folder, fails if the checkout changed, and
-removes its container when it ends.
+It writes only under a new `/var/tmp/pms-spike-XXXXXX` folder and removes its container when it
+ends. It must run in a Git checkout: it fails if `git status`, the tracked diff, or Vite's default
+output folders differ after the run (edits inside a file that was already untracked aren't seen).
 
 `pnpm spike --keep` leaves the container running after a run that passed, so you can open
 Wealthfolio at the address it prints. It prints the command that stops it, which also removes the

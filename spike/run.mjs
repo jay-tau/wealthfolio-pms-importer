@@ -42,7 +42,8 @@ const listening = (port) => new Promise((done) => {
 // Vite writes to by default, which git ignores. The run fails if this changes.
 const VITE_PATHS = ["node_modules/.vite-temp", "node_modules/.vite", "spike/node_modules", ".cache", "dist"];
 async function checkoutState() {
-  const git = (...args) => run("git", args, { maxBuffer: 256 * 1024 * 1024 });
+  // --no-optional-locks: git status would otherwise refresh .git/index, writing to the checkout.
+  const git = (...args) => run("git", ["--no-optional-locks", ...args], { maxBuffer: 256 * 1024 * 1024 });
   const status = git("status", "--porcelain=v1", "--untracked-files=all");
   const diff = createHash("sha256").update(git("diff", "HEAD", "--binary")).digest("hex");
   const paths = {};
@@ -98,6 +99,7 @@ const zip = await readFile(join(pkg, "spike.zip"));
 // 4. A throwaway Wealthfolio server, removed however this run ends: by ID once `docker create` has
 // returned one, by this run's label before that.
 const cleanup = containerCleanup({
+  host: DOCKER,
   remove: (id) => dockerQuiet(["rm", "--force", id]),
   find: (label) => {
     const found = dockerQuiet(["ps", "--all", "--quiet", "--no-trunc", "--filter", `label=${label}`]);
@@ -243,7 +245,13 @@ try {
   const checkoutAfter = await checkoutState();
   const unchanged = JSON.stringify(checkoutAfter) === JSON.stringify(checkoutBefore);
   if (!unchanged) {
-    console.error(`The run changed the checkout:\nbefore ${JSON.stringify(checkoutBefore, null, 2)}\nafter ${JSON.stringify(checkoutAfter, null, 2)}`);
+    // Name only what changed, never file names or contents (untracked files can be private).
+    const changed = [
+      checkoutAfter.status !== checkoutBefore.status && "git status",
+      checkoutAfter.diff !== checkoutBefore.diff && "the tracked diff",
+      ...Object.keys(checkoutAfter.paths).filter((p) => checkoutAfter.paths[p] !== checkoutBefore.paths[p]),
+    ].filter(Boolean);
+    console.error(`The run changed the checkout: ${changed.join(", ")}.`);
   } else {
     console.log("The checkout is unchanged (git status, diff and Vite's default folders).");
   }

@@ -109,7 +109,8 @@ export async function profileDatabase(dataDir, profileId) {
 // `docker create` the run calls `watch(label)`; if the run ends before `track(id)`, `find(label)`
 // lists any container the create made, so an interrupt can't leave one untracked. A failure is
 // reported with the command to run by hand.
-export function containerCleanup({ remove, find = () => [] }, report = console.error) {
+export function containerCleanup({ remove, find = () => [], host }, report = console.error) {
+  const docker = host ? `docker --host ${host}` : "docker";
   const checkId = (containerId) => {
     if (!/^[0-9a-f]{12,64}$/.test(containerId)) throw new Error(`not a container ID: ${containerId}`);
     return containerId;
@@ -135,7 +136,7 @@ export function containerCleanup({ remove, find = () => [] }, report = console.e
         ids = id ? [id] : label ? find(label).map(checkId) : [];
       } catch (error) {
         result = { ok: false, detail: error.message };
-        report(`Couldn't look for the spike's container (${result.detail}). Look for it with: docker ps -a --filter label=${label}`);
+        report(`Couldn't look for the spike's container (${result.detail}). Look for it with: ${docker} ps -a --filter label=${label}`);
         return result;
       }
       // Nothing to remove yet: don't remember that, so a later run() still removes what's tracked.
@@ -150,7 +151,7 @@ export function containerCleanup({ remove, find = () => [] }, report = console.e
         }
         if (!removed.ok) {
           result = removed;
-          report(`Couldn't remove the spike's container (${removed.detail}). Remove it with: docker rm --force ${each}`);
+          report(`Couldn't remove the spike's container (${removed.detail}). Remove it with: ${docker} rm --force ${each}`);
         }
       }
       return result;

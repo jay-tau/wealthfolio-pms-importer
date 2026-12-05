@@ -275,3 +275,19 @@ test("an interrupt before docker create returns still removes the container, fou
     assert.match(reports[0], /Look for it with: docker ps -a --filter label=pms-spike=00/);
   }
 });
+
+test("manual cleanup commands name the pinned Docker host", () => {
+  const id = "0123456789ab";
+  const reports = [];
+  const host = "unix:///var/run/docker.sock";
+  let cleanup = containerCleanup({ host, remove: () => ({ ok: false, detail: "Cannot connect" }) }, (m) => reports.push(m));
+  cleanup.track(id);
+  cleanup.run();
+  cleanup = containerCleanup({ host, remove: () => ({ ok: true }), find: () => { throw new Error("down"); } }, (m) => reports.push(m));
+  cleanup.watch("pms-spike=run1");
+  cleanup.run();
+  assert.deepEqual(reports, [
+    `Couldn't remove the spike's container (Cannot connect). Remove it with: docker --host ${host} rm --force ${id}`,
+    `Couldn't look for the spike's container (down). Look for it with: docker --host ${host} ps -a --filter label=pms-spike=run1`,
+  ]);
+});
