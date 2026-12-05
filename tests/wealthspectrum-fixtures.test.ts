@@ -1,0 +1,257 @@
+// The real parser (src/wealthspectrum/) against the hand-written fixtures: every drop in every
+// expected.json parses to what the expected file and NOTES.md imply at the statement level, and the
+// refusal fixtures (scenario 7, and scenario 6's C1 and C2 tamperings) give the right problem.
+// Activities and checks C3–C11 belong to later plan steps.
+
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { test } from "node:test";
+import { Decimal, type Drop, type Problem, type Statement, UNSUPPORTED, problem, readDrop } from "../src/wealthspectrum/index.ts";
+
+const FIX = "tests/fixtures/";
+const read = (p: string) => readFileSync(FIX + p, "utf8");
+const D = (s: string) => Decimal.parse(s);
+
+interface TradeRow {
+  side: "BUY" | "SELL"; name: string; exchange: string; tradeDate: string; settlementDate: string; quantity: string;
+  printedUnitPrice: string; brkg: string; stt: string; settlementAmount: string; bankAmount: string;
+}
+interface Step {
+  drop: string;
+  files?: Record<string, string>;
+  period?: { from: string; to: string };
+  clientCode?: string;
+  openingBalance?: string;
+  /** An array, or a sentence when the step reuses another scenario's activities. */
+  activities?: { type: string; trade?: string; amount?: string; record?: unknown[]; date: string }[] | string;
+  pendingAtTo?: string[];
+  replay?: {
+    lots?: { isin: string; buyDate: string; quantity: string; unitCost: string; cost: string }[];
+    disposals?: { sale: string; buyDate: string; quantity: string; proceeds: string; cost: string; gain: string }[];
+  };
+  checks?: Record<string, unknown>;
+  restatement?: unknown;
+  message?: { mustNotContain: string[]; position: { record: number; line: number } };
+}
+interface Expected {
+  scenario: number;
+  trades?: string | Record<string, unknown>;
+  securities?: Record<string, { isin: string }>;
+  steps: Step[];
+}
+
+const base = JSON.parse(read("base-trades.json"));
+const scenarios = readdirSync(FIX, { withFileTypes: true })
+  .filter((e) => e.isDirectory())
+  .map((e) => e.name)
+  .sort();
+
+function tradeTable(e: Expected): Record<string, TradeRow> {
+  const t = e.trades;
+  if (t === undefined || typeof t === "string") return base.trades;
+  if ("own" in t) return { ...base.trades, ...(t.own as Record<string, TradeRow>) };
+  return t as Record<string, TradeRow>;
+}
+
+function securities(e: Expected): Record<string, { isin: string }> {
+  return { ...base.securities, ...(e.securities ?? {}) };
+}
+
+function dropOf(step: Step): Drop {
+  return readDrop(Object.values(step.files!).map(read));
+}
+
+/** Refusals the parser must make, by scenario directory and drop name. */
+const REFUSALS: Record<string, Record<string, { code: Problem["code"]; report: string }>> = {
+  "s06-each-check": {
+    "C1 tampered": { code: "group-total", report: "openLots" },
+    "C2 tampered": { code: "as-of-differs", report: "openLots" },
+  },
+  "s07-unknown-rows": {
+    "unknown Bank Book row kind": { code: "unknown-row-kind", report: "bankBook" },
+    "unknown Transaction Statement section label": { code: "unknown-section", report: "transactionStatement" },
+    "unknown Open Lots total row": { code: "unknown-total-row", report: "openLots" },
+  },
+};
+
+const sameTrade = (p: Statement["trades"][number], t: TradeRow) =>
+  p.side === t.side && p.name === t.name && p.exchange === t.exchange && p.tradeDate === t.tradeDate &&
+  p.settlementDate === t.settlementDate && p.quantity.eq(D(t.quantity)) && p.unitPrice.eq(D(t.printedUnitPrice)) &&
+  p.brkg.eq(D(t.brkg)) && p.stt.eq(D(t.stt)) && p.settlementAmount.eq(D(t.settlementAmount));
+
+const within = (a: Decimal, b: Decimal, tol: string) => a.sub(b).abs().lte(D(tol));
+
+function checkStatement(dir: string, e: Expected, step: Step, s: Statement) {
+  const label = `${dir} / ${step.drop}`;
+  const table = tradeTable(e);
+  if (step.period) assert.deepEqual(s.period, step.period, `${label}: period`);
+  assert.equal(s.clientCode, step.clientCode ?? "ZZ0001", `${label}: client code`);
+  const { from, to } = s.period;
+
+  // Opening Balance: printed in a later period's Bank Book only.
+  if (step.openingBalance !== undefined) assert.equal(s.openingBalance?.toString(), step.openingBalance, `${label}: opening balance`);
+  if (from === "2026-11-16") assert.equal(s.openingBalance, undefined, `${label}: no opening balance at inception`);
+
+  // Trades: the activities' trades dated in the period, one parsed row each.
+  if (Array.isArray(step.activities)) {
+    const ids = step.activities.filter((a) => a.trade && table[a.trade].tradeDate >= from).map((a) => a.trade!);
+    assert.equal(s.trades.length, ids.length, `${label}: trade count`);
+    const left = [...ids];
+    for (const t of s.trades) {
+      const k = left.findIndex((id) => sameTrade(t, table[id]));
+      assert.ok(k >= 0, `${label}: trade at record ${t.source.record} matches an expected trade`);
+      const id = left.splice(k, 1)[0];
+      assert.equal(t.settled, table[id].settlementDate <= to, `${label}: ${id} section`);
+      if (step.pendingAtTo) assert.equal(!t.settled, step.pendingAtTo.includes(id), `${label}: ${id} pending at to`);
+    }
+    // Deposits: Cash Deposits rows are the DEPOSIT activities.
+    const deposits = step.activities.filter((a) => a.type === "DEPOSIT").map((a) => `${a.date} ${a.amount}`).sort();
+    const rows = s.ledger.filter((r) => r.kind === "Cash Deposits").map((r) => `${r.setDate} ${r.depWith}`).sort();
+    assert.deepEqual(rows, deposits, `${label}: deposits`);
+  }
+
+  // Ledger legs: each Buy/Sell row is a trade's bank amount, each STT row a trade's STT (unless the
+  // step is one where C4 fails on purpose, or a restated trade isn't in the table).
+  const legsKnown = (step.checks?.C4 ?? "pass") === "pass" && step.restatement === undefined;
+  for (const r of legsKnown ? s.ledger : []) {
+    if (r.kind === "Cash Deposits") continue;
+    const match = Object.values(table).some((t) => t.name === r.name && t.tradeDate === r.tranDate && t.settlementDate === r.setDate &&
+      (r.kind === "Sec. Tran. Tax" ? D(t.stt).eq(r.expenses) : D(t.bankAmount).eq(r.buySell) && (r.kind === "Buy") === (t.side === "BUY")));
+    assert.ok(match, `${label}: ledger record ${r.source.record} is a known trade leg`);
+    assert.ok(r.setDate >= from && r.setDate <= to);
+  }
+  const last = s.ledger[s.ledger.length - 1];
+  assert.ok(last.balance.eq(s.footers.grandTotal.balance) && s.footers.bankTotal.balance.eq(last.balance), `${label}: footers' balance`);
+  assert.deepEqual(s.footers.bankTotal, s.footers.grandTotal, `${label}: Bank Total = Grand Total`);
+
+  // Open Lots: the replay's lots at `to`, printed (unit cost to 4 dp, cost to the paisa).
+  if (step.replay?.lots) {
+    const want = step.replay.lots.map((l) => `${l.isin} ${l.buyDate} ${l.quantity} ${D(l.unitCost).round(4)}`).sort();
+    const got = s.openLots.map((l) => `${l.isin} ${l.buyDate} ${l.quantity} ${l.unitCost}`).sort();
+    assert.deepEqual(got, want, `${label}: open lots`);
+    for (const l of s.openLots) {
+      const r = step.replay.lots.find((x) => x.isin === l.isin && x.buyDate === l.buyDate && D(x.quantity).eq(l.quantity))!;
+      assert.ok(within(l.totalCost, D(r.cost), "0.005"), `${label}: lot cost`);
+    }
+  }
+  const labels = s.openLotTotals.map((t) => t.label);
+  assert.deepEqual(labels.slice(-3), ["Equity Total", "Detailed Total", ""], `${label}: final total rows`);
+
+  // Capital Gain/Loss: one row per disposal of a sale traded in the period.
+  if (step.replay?.disposals) {
+    const disposals = step.replay.disposals.filter((d) => table[d.sale].tradeDate >= from);
+    assert.equal(s.realised.length, disposals.length, `${label}: gains rows`);
+    for (const d of disposals) {
+      const sale = table[d.sale];
+      const row = s.realised.find((g) => g.saleDate === sale.tradeDate && g.name === sale.name && g.purchaseDate === d.buyDate &&
+        g.saleQuantity.eq(D(d.quantity)) && g.purchaseQuantity.eq(D(d.quantity)));
+      assert.ok(row, `${label}: a gains row for ${d.sale} from ${d.buyDate}`);
+      assert.ok(within(row.saleAmount, D(d.proceeds), "0.005") && within(row.purchaseAmount, D(d.cost), "0.005") &&
+        within(row.gain, D(d.gain), "0.005"), `${label}: ${d.sale} amounts`);
+    }
+    const refs = new Map<string, string>();
+    for (const g of s.realised) {
+      const key = `${g.name} ${g.saleDate}`;
+      assert.equal(refs.get(g.saleRef) ?? key, key, `${label}: one sale per Sale Ref`);
+      refs.set(g.saleRef, key);
+    }
+  }
+
+  // Appraisal: Cash is the closing balance (C6 relies on it).
+  if (s.appraisal && (step.checks?.C6 ?? "pass") === "pass") assert.ok(s.appraisal.cash.eq(s.footers.grandTotal.balance), `${label}: appraisal cash`);
+  if (s.capitalFlows) {
+    assert.ok(s.capitalFlows.every((f) => f.debit.isZero()), `${label}: no debits`);
+  }
+
+  // ISINs by name: from Open Lots and Capital Gain/Loss, as in the security table.
+  const secs = securities(e);
+  for (const [name, isin] of s.isinByName) assert.equal(isin, secs[name]?.isin, `${label}: ISIN of ${name}`);
+  for (const t of s.trades) assert.ok(s.isinByName.has(t.name), `${label}: ${t.name} has an ISIN`);
+}
+
+for (const dir of scenarios) {
+  const e: Expected = JSON.parse(read(`${dir}/expected.json`));
+  test(`${dir}: every drop parses as the expected file implies`, () => {
+    let drops = 0;
+    for (const step of e.steps) {
+      if (!step.files) continue;
+      drops++;
+      const d = dropOf(step);
+      const refusal = REFUSALS[dir]?.[step.drop];
+      if (!refusal) {
+        assert.deepEqual(d.problems.map((p) => p.message), [], `${dir} / ${step.drop}: no problems`);
+        assert.ok(d.statement);
+        checkStatement(dir, e, step, d.statement);
+        continue;
+      }
+      assert.equal(d.statement, undefined, `${dir} / ${step.drop}: no statement`);
+      const file = Object.keys(step.files).indexOf(refusal.report) + 1;
+      assert.ok(d.problems.length >= 1);
+      const p = d.problems.find((x) => x.code === refusal.code);
+      assert.ok(p, `${dir} / ${step.drop}: a ${refusal.code} problem (got ${d.problems.map((x) => x.code).join(", ")})`);
+      assert.equal(p.file, file, "names the file by its position");
+      assert.equal(p.report, refusal.report);
+      assert.equal(p.check, step.checks && "C2" in step.checks && typeof step.checks.C2 === "object" ? "C2" : "C1");
+      if (step.message) {
+        assert.deepEqual({ record: p.record, line: p.line }, step.message.position, "record and line");
+        assert.ok(p.message.includes(UNSUPPORTED.replace(/\.$/, "")));
+        for (const s of step.message.mustNotContain) assert.ok(!JSON.stringify(d).includes(s), `the label "${s}" isn't echoed`);
+        assert.equal(d.problems.length, 1, "exactly one problem");
+      }
+      // The message is built from the fixed description and the position only.
+      for (const q of d.problems) assert.equal(q.message, problem(q.code, q).message);
+    }
+    assert.ok(drops > 0 || dir === "s04-redrop" || dir === "s10-interrupted");
+  });
+}
+
+/** The statement without file positions. */
+function withoutFiles(s: Statement): unknown {
+  const strip = (x: unknown): unknown => {
+    if (Array.isArray(x)) return x.map(strip);
+    if (x instanceof Decimal || x instanceof Map || x === null || typeof x !== "object") return x;
+    return Object.fromEntries(Object.entries(x).filter(([k]) => k !== "files").map(([k, v]) => [k, k === "source" ? { ...(v as object), file: 0 } : strip(v)]));
+  };
+  return strip(s);
+}
+
+test("the dropped files' order doesn't matter, and file names are never needed", () => {
+  const step = (JSON.parse(read("s01-inception/expected.json")) as Expected).steps[0];
+  const texts = Object.values(step.files!).map(read);
+  const a = readDrop(texts).statement!;
+  const b = readDrop([...texts].reverse()).statement!;
+  assert.deepEqual(withoutFiles(a), withoutFiles(b));
+  assert.equal(a.files.transactionStatement, 1);
+  assert.equal(b.files.transactionStatement, 6);
+});
+
+test("a set of files: missing, duplicate and unrecognised files are problems of the set", () => {
+  const ts = read("s01-inception/transaction-statement.csv");
+  const bb = read("s01-inception/bank-book.csv");
+  const d = readDrop([ts, bb, bb, "hello,world\n"]);
+  const codes = d.problems.map((p) => p.code);
+  assert.deepEqual(codes.sort(), ["duplicate-kind", "missing-capital-gain-loss", "missing-open-lots", "unrecognised"]);
+  assert.equal(d.files[3].kind, undefined);
+  assert.equal(d.problems.find((p) => p.code === "duplicate-kind")!.file, 3);
+  assert.ok(!JSON.stringify(d.problems).includes("hello"));
+  // Capital Gain/Loss is only needed with a sale.
+  const c = readDrop([read("s12-pending-across/c/transaction-statement.csv"), read("s12-pending-across/c/bank-book.csv"),
+    read("s12-pending-across/c/open-lots.csv")]);
+  assert.deepEqual(c.problems, []);
+});
+
+test("client codes must agree across files (s05's ZZ0002 files mixed with ZZ0001 ones)", () => {
+  const d = readDrop([read("s03-next-day/transaction-statement.csv"), read("s05-refusals/client-code/bank-book.csv"),
+    read("s03-next-day/open-lots.csv"), read("s03-next-day/capital-gain-loss.csv")]);
+  assert.deepEqual(d.problems.map((p) => [p.code, p.file]), [["client-code-differs", 2]]);
+  assert.ok(!JSON.stringify(d.problems).includes("ZZ000"));
+});
+
+test("periods and as-of dates must agree (s01's Transaction Statement with s02's Bank Book)", () => {
+  const d = readDrop([read("s01-inception/transaction-statement.csv"), read("s02-overlap/bank-book.csv"),
+    read("s02-overlap/open-lots.csv"), read("s01-inception/capital-gain-loss.csv")]);
+  const codes = d.problems.map((p) => `${p.code}@${p.file}`);
+  assert.ok(codes.includes("period-differs@2"), codes.join());
+  assert.ok(codes.includes("as-of-differs@3"), codes.join());
+  assert.ok(d.problems.every((p) => p.check === "C2" || p.check === undefined || p.code === "group-total"), codes.join());
+});

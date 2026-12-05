@@ -1,0 +1,343 @@
+// Hegel properties of the real parser (spec §11): parse(render(period)) gives back the generated
+// period's statement fields, and layouts tampered in ways the layouts doc doesn't allow are refused
+// with a fixed problem that never echoes the file's text.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import * as hegel from "@hegeldev/hegel";
+import type { TestCase } from "@hegeldev/hegel";
+import * as gs from "@hegeldev/hegel/generators";
+import { type Decimal, type Problem, type ProblemCode, type Statement, problem, readDrop } from "../src/wealthspectrum/index.ts";
+import { addDays, dmy, plain } from "./support/decimal.ts";
+import { type Period, periods } from "./support/period.ts";
+import { type ReportKind, type Rendered, render } from "./support/render.ts";
+import { tamperings } from "./support/tamper.ts";
+
+const s = (d: Decimal) => d.toString();
+
+/** The statement fields a period's files print, in file order, as plain strings. */
+function expected(p: Period) {
+  const tsOrder = [true, false].flatMap((settled) =>
+    [false, true].flatMap((etf) => p.ts.filter((r) => r.settled === settled && r.trade.security.etf === etf)));
+  const lots = [false, true].flatMap((etf) => p.openLots.lots.filter((l) => l.security.etf === etf));
+  const totals = [];
+  if (p.openLots.listed) totals.push({ label: "Shares-Listed Total", ...p.openLots.listed });
+  if (p.openLots.etf) totals.push({ label: "Shares-Equity ETF Total", ...p.openLots.etf });
+  for (const label of ["Equity Total", "Detailed Total", ""]) totals.push({ label, ...p.openLots.overall });
+  const amounts = (a: { buySell: bigint; income: bigint; expenses: bigint; depWith: bigint; balance: bigint }) => ({
+    buySell: plain(a.buySell), income: plain(a.income), expenses: plain(a.expenses), depWith: plain(a.depWith), balance: plain(a.balance),
+  });
+  const names = new Map<string, string>();
+  for (const l of lots) names.set(l.security.name, l.security.isin);
+  for (const g of p.gains) names.set(g.sale.security.name, g.sale.security.isin);
+  return {
+    period: { from: p.from, to: p.to },
+    clientCode: p.clientCode,
+    trades: tsOrder.map((r, position) => ({
+      side: r.trade.side === "Buy" ? "BUY" : "SELL", tradeDate: r.trade.tradeDate, settlementDate: r.trade.settlementDate,
+      name: r.trade.security.name, exchange: r.trade.exchange, quantity: plain(r.trade.quantity), unitPrice: plain(r.trade.unitPrice),
+      brkg: plain(r.trade.brkg), stt: plain(r.stt), settlementAmount: plain(r.settlementAmount), settled: r.settled, position,
+    })),
+    ledger: p.bank.rows.map((r) => ({
+      kind: r.kind, tranDate: r.tranDate, setDate: r.setDate, name: r.security?.name, ...amounts(r),
+    })),
+    openingBalance: p.bank.opening === undefined ? undefined : plain(p.bank.opening),
+    footers: { bankTotal: amounts(p.bank.totals), grandTotal: amounts(p.bank.totals) },
+    openLots: lots.map((l) => ({
+      group: l.security.etf ? "Shares-Equity ETF" : "Shares-Listed", name: l.security.name, isin: l.security.isin, buyDate: l.buyDate,
+      quantity: plain(l.quantity), unitCost: plain(l.unitCost), totalCost: plain(l.totalCost),
+    })),
+    openLotTotals: totals.map((t) => ({ label: t.label, quantity: plain(t.quantity), totalCost: plain(t.totalCost) })),
+    realised: p.gains.map((g, position) => ({
+      isin: g.sale.security.isin, name: g.sale.security.name, saleDate: g.sale.tradeDate, saleQuantity: plain(g.quantity),
+      saleAmount: plain(g.saleAmount), purchaseDate: g.buy.tradeDate, purchaseQuantity: plain(g.quantity),
+      purchaseAmount: plain(g.purchaseAmount), gain: plain(g.gain), position,
+    })),
+    appraisal: p.appraisal ? { cash: plain(p.appraisal.cash), recPayable: plain(p.appraisal.recPayable) } : undefined,
+    capitalFlows: p.capital?.map((c) => ({ kind: "Cash Deposits", tranDate: c.date, setDate: c.date, credit: plain(c.credit), debit: "0" })),
+    isinByName: [...names].sort(),
+  };
+}
+
+/** The parsed statement in the same shape: decimals as strings, no source positions or Sale Refs. */
+function parsed(st: Statement) {
+  return {
+    period: st.period,
+    clientCode: st.clientCode,
+    trades: st.trades.map(({ source: _, ...t }) => ({ ...t, quantity: s(t.quantity), unitPrice: s(t.unitPrice), brkg: s(t.brkg), stt: s(t.stt), settlementAmount: s(t.settlementAmount) })),
+    ledger: st.ledger.map(({ source: _, ...r }) => ({
+      kind: r.kind, tranDate: r.tranDate, setDate: r.setDate, name: r.name,
+      buySell: s(r.buySell), income: s(r.income), expenses: s(r.expenses), depWith: s(r.depWith), balance: s(r.balance),
+    })),
+    openingBalance: st.openingBalance && s(st.openingBalance),
+    footers: Object.fromEntries(Object.entries(st.footers).map(([k, a]) => [k, {
+      buySell: s(a.buySell), income: s(a.income), expenses: s(a.expenses), depWith: s(a.depWith), balance: s(a.balance),
+    }])),
+    openLots: st.openLots.map(({ source: _, ...l }) => ({ ...l, quantity: s(l.quantity), unitCost: s(l.unitCost), totalCost: s(l.totalCost) })),
+    openLotTotals: st.openLotTotals.map((t) => ({ label: t.label, quantity: s(t.quantity), totalCost: s(t.totalCost) })),
+    realised: st.realised.map(({ source: _, saleRef: __, ...g }) => ({
+      ...g, saleQuantity: s(g.saleQuantity), saleAmount: s(g.saleAmount), purchaseQuantity: s(g.purchaseQuantity),
+      purchaseAmount: s(g.purchaseAmount), gain: s(g.gain),
+    })),
+    appraisal: st.appraisal && { cash: s(st.appraisal.cash), recPayable: s(st.appraisal.recPayable) },
+    capitalFlows: st.capitalFlows?.map(({ source: _, ...c }) => ({ ...c, credit: s(c.credit), debit: s(c.debit) })),
+    isinByName: [...st.isinByName].sort(),
+  };
+}
+
+test("parse(render(period)) gives back the period's statement fields", () =>
+  hegel.test((tc) => {
+    const p = tc.draw(periods());
+    const files = render(p);
+    const kinds = Object.keys(files) as ReportKind[];
+    const order = tc.draw(gs.permutations(kinds));
+    const d = readDrop(order.map((k) => files[k]!));
+    assert.deepEqual(d.problems, []);
+    const plainJson = (x: unknown) => JSON.parse(JSON.stringify(x));
+    assert.deepEqual(plainJson(parsed(d.statement!)), plainJson(expected(p)));
+    // Each report is recognised by its content, wherever it is in the drop.
+    for (const [i, k] of order.entries()) assert.equal(d.statement!.files[k], i + 1);
+    // Rows of one sale share a Sale Ref, and different sales have different ones.
+    const bySale = new Map<string, string>();
+    p.gains.forEach((g, i) => {
+      const key = `${g.sale.seq}`;
+      const ref = d.statement!.realised[i].saleRef;
+      assert.equal(bySale.get(key) ?? ref, ref);
+      bySale.set(key, ref);
+    });
+    assert.equal(new Set(bySale.values()).size, bySale.size);
+  }));
+
+// ---- tampered layouts
+
+/** Text injected by tamperings; it must never appear in a problem. */
+const MARK = "ZQXJ";
+
+interface Tampering {
+  name: string;
+  /** Any of these codes shows the tampering was caught. */
+  codes: ProblemCode[];
+  apply: (files: Rendered, tc: TestCase) => Rendered | undefined;
+}
+
+/** Lines of a file that are whole records after the four-line quoted address, if any. */
+function recordLines(text: string): { lines: string[]; first: number } {
+  const lines = text.slice(0, -1).split("\n");
+  const end = lines.findIndex((l) => l.startsWith('INDIA"'));
+  return { lines, first: end + 1 };
+}
+const join = (lines: string[]) => lines.join("\n") + "\n";
+
+function editLine(kind: ReportKind, pick: (lines: string[], first: number) => number[], edit: (line: string) => string | null) {
+  return (files: Rendered, tc: TestCase): Rendered | undefined => {
+    const text = files[kind];
+    if (!text) return undefined;
+    const { lines, first } = recordLines(text);
+    const candidates = pick(lines, first);
+    if (candidates.length === 0) return undefined;
+    const i = tc.draw(gs.sampledFrom(candidates));
+    const changed = edit(lines[i]);
+    if (changed === lines[i]) return undefined;
+    if (changed === null) lines.splice(i, 1);
+    else lines[i] = changed;
+    return { ...files, [kind]: join(lines) };
+  };
+}
+
+const allLines = (lines: string[], first: number) => lines.map((_, i) => i).filter((i) => i >= first);
+const KINDS: ReportKind[] = ["transactionStatement", "bankBook", "openLots", "capitalGainLoss", "portfolioAppraisal", "capitalRegister"];
+const HEADER_LINE: Record<ReportKind, RegExp> = {
+  transactionStatement: /^Transaction Description,Tran Date,Settlement/,
+  bankBook: /^Code,Name,/,
+  openLots: /^,Account,Buy Date/,
+  capitalGainLoss: /^Remarks,/,
+  portfolioAppraisal: /^Security,Quantity/,
+  capitalRegister: /^Transaction Description,Tran Date,Set Date/,
+};
+
+const TAMPERINGS: Tampering[] = [
+  ...KINDS.flatMap((kind): Tampering[] => [
+    {
+      name: `${kind}: a column heading renamed`,
+      codes: ["header-changed", "unrecognised"],
+      apply: editLine(kind, (ls) => ls.map((_, i) => i).filter((i) => HEADER_LINE[kind].test(ls[i])),
+        (l) => l.replace(/(Quantity|Balance|Tran Date|Sale Amount|Security|Code)/, `$1 ${MARK}`)),
+    },
+    {
+      name: `${kind}: a record with an extra field`,
+      codes: ["field-count", "unrecognised", "header-changed"],
+      apply: editLine(kind, allLines, (l) => `${l},${MARK}`),
+    },
+    {
+      name: `${kind}: a record with its first field removed`,
+      codes: ["field-count", "unrecognised", "header-changed", "title-changed", "unknown-section", "bad-date", "bad-number", "bad-cell",
+        "unexpected-row", "missing-row", "unknown-row-kind", "unknown-total-row", "period-line", "bad-isin", "unseen-gains-kind"],
+      apply: editLine(kind, allLines, (l) => l.slice(l.indexOf(",") + 1)),
+    },
+    {
+      name: `${kind}: a date printed in ISO form`,
+      codes: ["bad-date", "period-line"],
+      apply: editLine(kind, (ls, f) => allLines(ls, f).filter((i) => /\d\d\/\d\d\/\d{4}/.test(ls[i])),
+        (l) => l.replace(/(\d\d)\/(\d\d)\/(\d{4})/, "$3-$2-$1")),
+    },
+    {
+      name: `${kind}: Windows line endings`,
+      codes: ["encoding"],
+      apply: (files) => (files[kind] ? { ...files, [kind]: files[kind]!.replace(/\n/g, "\r\n") } : undefined),
+    },
+    {
+      name: `${kind}: dropped twice`,
+      codes: ["duplicate-kind"],
+      apply: (files) => (files[kind] ? { ...files, [`${kind}2`]: files[kind] } as Rendered : undefined),
+    },
+  ]),
+  {
+    name: "Bank Book: an unknown row kind",
+    codes: ["unknown-row-kind"],
+    apply: editLine("bankBook", (ls, f) => allLines(ls, f).filter((i) => /^ZZ0001,.*,(Buy|Sell|Cash Deposits|Sec\. Tran\. Tax),/.test(ls[i])),
+      (l) => l.replace(/,(Buy|Sell|Cash Deposits|Sec\. Tran\. Tax),/, `,${MARK} Dividend,`)),
+  },
+  {
+    name: "Bank Book: an unknown total row",
+    codes: ["unknown-total-row"],
+    apply: editLine("bankBook", (ls) => ls.map((_, i) => i).filter((i) => ls[i].startsWith("Bank Total ")),
+      (l) => `${MARK} Day Total,,,,,,,,,,0.00,0.00,0.00,0.00,0.00,,,,\n${l}`),
+  },
+  {
+    name: "Bank Book: the final empty record removed",
+    codes: ["missing-row"],
+    apply: (files) => ({ ...files, bankBook: files.bankBook!.replace(/,{18}\n$/, "") }),
+  },
+  {
+    name: "Transaction Statement: an unknown section label",
+    codes: ["unknown-section", "missing-row"],
+    apply: editLine("transactionStatement", (ls, f) => allLines(ls, f).filter((i) => i > f + 4), (l) => `${MARK} Cancelled Transactions,,,,,,,,,\n${l}`),
+  },
+  {
+    name: "Transaction Statement: an unknown row kind",
+    codes: ["unknown-row-kind"],
+    apply: editLine("transactionStatement", (ls, f) => allLines(ls, f).filter((i) => /^(Buy|Sell),/.test(ls[i])), (l) => l.replace(/^(Buy|Sell)/, `${MARK}`)),
+  },
+  {
+    name: "Transaction Statement: a Settlement Amount with three decimals",
+    codes: ["bad-number"],
+    apply: editLine("transactionStatement", (ls, f) => allLines(ls, f).filter((i) => /^(Buy|Sell),/.test(ls[i])), (l) => l.replace(/(\d)("?)$/, "$10$2")),
+  },
+  {
+    name: "Transaction Statement: a trade on another exchange",
+    codes: ["unknown-exchange"],
+    apply: editLine("transactionStatement", (ls, f) => allLines(ls, f).filter((i) => /^(Buy|Sell),/.test(ls[i])), (l) => l.replace(/,(NSE|BSE),/, ",MCX,")),
+  },
+  {
+    name: "Open Lots: an unknown total row",
+    codes: ["unknown-total-row"],
+    apply: editLine("openLots", (ls) => ls.map((_, i) => i).filter((i) => /^Shares-(Listed|Equity ETF) Total,/.test(ls[i])),
+      (l) => `Shares-Listed Sub ${MARK} Total,,,1.000,,1.00,,1.00,0.00,,,,,,,\n${l}`),
+  },
+  {
+    name: "Open Lots: an unknown asset class",
+    codes: ["unknown-section"],
+    apply: editLine("openLots", (ls) => ls.map((_, i) => i).filter((i) => ls[i].startsWith("Equity Total,")), (l) => `${MARK} Debt,,,,,,,,,,,,,,,\n${l}`),
+  },
+  {
+    name: "Open Lots: an ISIN that isn't one",
+    codes: ["bad-isin"],
+    apply: editLine("openLots", (ls, f) => allLines(ls, f).filter((i) => /,IN[EF]000/.test(ls[i])), (l) => l.replace(/,IN([EF])000/, ",I$1000")),
+  },
+  {
+    name: "Capital Gain/Loss: an unseen Remarks",
+    codes: ["unseen-gains-kind"],
+    apply: editLine("capitalGainLoss", (ls) => ls.map((_, i) => i).filter((i) => i > 0), (l) => l.replace(/^[^,]+/, `${MARK} Unlisted`)),
+  },
+  {
+    name: "Capital Gain/Loss: an unseen Security Type",
+    codes: ["unseen-gains-kind"],
+    apply: editLine("capitalGainLoss", (ls) => ls.map((_, i) => i).filter((i) => i > 0), (l) => l.replace(",Shares,", ",ETF,")),
+  },
+  {
+    name: "Capital Gain/Loss: a Security whose ISIN suffix differs",
+    codes: ["security-isin-mismatch"],
+    apply: editLine("capitalGainLoss", (ls) => ls.map((_, i) => i).filter((i) => i > 0), (l) => l.replace(/-IN([EF])000/, "-IN$1111")),
+  },
+  {
+    name: "Portfolio Appraisal: no Cash Rec/Payable row",
+    codes: ["missing-row"],
+    apply: editLine("portfolioAppraisal", (ls) => ls.map((_, i) => i).filter((i) => ls[i].startsWith("Cash Rec/Payable,")), () => null),
+  },
+  {
+    name: "Portfolio Appraisal: an unknown cash row",
+    codes: ["unknown-row-kind"],
+    apply: editLine("portfolioAppraisal", (ls) => ls.map((_, i) => i).filter((i) => ls[i].startsWith("Cash Rec/Payable,")), (l) => l.replace("Cash Rec/Payable", `${MARK} Margin`)),
+  },
+  {
+    name: "Capital Register: an unknown row kind",
+    codes: ["unknown-row-kind"],
+    apply: editLine("capitalRegister", (ls) => ls.map((_, i) => i).filter((i) => ls[i].startsWith("Cash Deposits,")), (l) => l.replace("Cash Deposits", `${MARK} Withdrawal`)),
+  },
+  {
+    name: "Bank Book: a different period",
+    codes: ["period-differs"],
+    apply: (files, tc) => {
+      const m = / To (\d\d)\/(\d\d)\/(\d{4}),/.exec(files.bankBook!)!;
+      const to = `${m[3]}-${m[2]}-${m[1]}`;
+      return { ...files, bankBook: files.bankBook!.replace(m[0], ` To ${dmy(addDays(to, tc.draw(gs.integers({ minValue: 1, maxValue: 9 }))))},`) };
+    },
+  },
+  {
+    name: "Open Lots: another client's caption",
+    codes: ["client-code-differs"],
+    apply: (files) => ({ ...files, openLots: files.openLots!.replace("Account : ZZ0001 ", "Account : ZZ0009 ") }),
+  },
+  {
+    name: "a required report left out",
+    codes: ["missing-transaction-statement", "missing-bank-book", "missing-open-lots", "missing-capital-gain-loss"],
+    apply: (files, tc) => {
+      const required = (["transactionStatement", "bankBook", "openLots", "capitalGainLoss"] as const).filter((k) => files[k]);
+      const k = tc.draw(gs.sampledFrom([...required]));
+      const { [k]: _, ...rest } = files;
+      return rest;
+    },
+  },
+];
+
+function assertFixed(problems: Problem[]) {
+  for (const p of problems) {
+    assert.equal(p.message, problem(p.code, p).message, "messages are built from fixed parts only");
+    assert.ok(!p.message.includes(MARK) && !p.message.includes("ZZ00") && !p.message.includes("EXAMPLE"));
+  }
+}
+
+test("tampered layouts are refused with a fixed problem that doesn't echo the file", () =>
+  hegel.test((tc) => {
+    const p = tc.draw(periods());
+    const files = render(p);
+    const t = tc.draw(gs.sampledFrom(TAMPERINGS));
+    const tampered = t.apply(files, tc);
+    tc.assume(tampered !== undefined);
+    tc.note(t.name);
+    const d = readDrop(Object.values(tampered!));
+    assert.equal(d.statement, undefined, `${t.name}: no statement`);
+    assert.ok(d.problems.some((x) => t.codes.includes(x.code)), `${t.name}: expected one of ${t.codes.join(", ")}; got ${d.problems.map((x) => x.code).join(", ")}`);
+    assertFixed(d.problems);
+  }, { testCases: 400 }));
+
+test("every tampering applies to some period", () => {
+  const applied = new Set<string>();
+  hegel.test((tc) => {
+    const files = render(tc.draw(periods()));
+    for (const t of TAMPERINGS) if (t.apply(files, tc)) applied.add(t.name);
+  }, { testCases: 60 });
+  assert.deepEqual(TAMPERINGS.map((t) => t.name).filter((n) => !applied.has(n)), []);
+});
+
+test("the generator's tampered variants: C1 and C2 ones are refused by the parser, the others parse", () =>
+  hegel.test((tc) => {
+    const p = tc.draw(periods());
+    for (const v of tamperings(p)) {
+      const d = readDrop(Object.values(render(v.period)));
+      assertFixed(d.problems);
+      if (v.check === "C1") assert.deepEqual(d.problems.map((x) => x.code), ["group-total"], v.description);
+      else if (v.check === "C2") assert.deepEqual(d.problems.map((x) => x.code), ["as-of-differs"], v.description);
+      else assert.deepEqual(d.problems, [], `${v.check}: ${v.description} is for a later check, not the parser`);
+    }
+  }));
