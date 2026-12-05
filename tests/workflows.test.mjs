@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
-import { test } from "node:test";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, rm as fsRm } from "node:fs/promises";
 import { readFileSync } from "node:fs";
+import { mkdtemp, readdir, readFile, rm as fsRm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after } from "node:test";
+import { after, test } from "node:test";
 
 const files = (await readdir(".github/workflows")).filter((f) => f.endsWith(".yml"));
 const workflows = await Promise.all(files.map(async (f) => [f, await readFile(`.github/workflows/${f}`, "utf8")]));
@@ -112,31 +110,34 @@ const createAt = runLines.findIndex((l) => l.includes("gh release create"));
 const indent = runLines[createAt].match(/^ */)[0];
 let endAt = createAt + 1;
 while (endAt < runLines.length && (runLines[endAt].startsWith(indent) || runLines[endAt].trim() === "")) endAt++;
-// Skip the create command's continuation line.
-const postPublish = runLines.slice(createAt + 2, endAt).map((l) => l.slice(indent.length)).join("\n");
+// Start after the create command's last line (the first from it that doesn't end with "\\").
+let afterCreate = createAt;
+while (runLines[afterCreate].trimEnd().endsWith("\\")) afterCreate++;
+const postPublish = runLines.slice(afterCreate + 1, endAt).map((l) => l.slice(indent.length)).join("\n");
 
 // tag/release: the answer the fake gh gives ("fail" = every call fails with an error body).
-function postPublishRun({ tag, release }) {
-  const log = join(scratch, `gh-${tag}-${release}.log`);
+function postPublishRun({ tag, release, del = "ok" }) {
+  const log = join(scratch, `gh-${tag}-${release}-${del}.log`);
   const fake = `
     gh() {
       echo "$*" >> "$GH_LOG"
       case "$1 $2" in
         "api repos/"*) [ "$FAKE_TAG" = fail ] && { echo '{"message":"Service Unavailable"}'; return 1; }; echo "$FAKE_TAG" ;;
         "release view") [ "$FAKE_RELEASE" = fail ] && { echo '{"message":"Service Unavailable"}'; return 1; }; echo "$FAKE_RELEASE" ;;
-        "release delete") return 0 ;;
+        "release delete") [ "$FAKE_DELETE" = fail ] && return 1; return 0 ;;
         *) echo "unexpected gh $*" >&2; return 2 ;;
       esac
     }
   `;
   const run = spawnSync("bash", ["-e", "-c", fake + postPublish], {
-    env: { ...process.env, READ_RETRY_DELAY: "0", GH_LOG: log, FAKE_TAG: tag, FAKE_RELEASE: release,
+    env: { ...process.env, READ_RETRY_DELAY: "0", GH_LOG: log, FAKE_TAG: tag, FAKE_RELEASE: release, FAKE_DELETE: del,
       GITHUB_SHA: "built", GITHUB_REF_NAME: "v1.0.0", GITHUB_REPOSITORY: "owner/repo" },
     encoding: "utf8",
   });
   let calls = "";
   try { calls = readFileSync(log, "utf8"); } catch {}
-  return { status: run.status, deleted: /^release delete /m.test(calls), viewed: /^release view /m.test(calls), stdout: run.stdout };
+  const deletes = calls.split("\n").filter((l) => l.startsWith("release delete "));
+  return { status: run.status, deleted: deletes.length > 0, deletes, viewed: /^release view /m.test(calls), stdout: run.stdout };
 }
 
 test("after publishing: a release that checks out is kept", () => {
@@ -148,14 +149,15 @@ test("after publishing: a release that checks out is kept", () => {
 test("after publishing: a tag on another commit deletes the release before reading it, and fails", () => {
   const r = postPublishRun({ tag: "moved", release: "v1.0.0" });
   assert.notEqual(r.status, 0);
-  assert.equal(r.deleted, true);
+  assert.deepEqual(r.deletes, ["release delete v1.0.0 --yes"]);
+  assert.match(r.stdout, /the release was deleted/);
   assert.equal(r.viewed, false);
 });
 
 test("after publishing: a release under another tag is deleted, and fails", () => {
   const r = postPublishRun({ tag: "built", release: "v9.9.9" });
   assert.notEqual(r.status, 0);
-  assert.equal(r.deleted, true);
+  assert.deepEqual(r.deletes, ["release delete v1.0.0 --yes"]);
 });
 
 test("after publishing: an unreadable tag or release fails without deleting", () => {
@@ -164,4 +166,11 @@ test("after publishing: an unreadable tag or release fails without deleting", ()
     assert.equal(r.deleted, false);
     assert.match(r.stdout, /the release was left in place/);
   }
+});
+
+test("after publishing: a failed delete says the release is still published", () => {
+  const r = postPublishRun({ tag: "moved", release: "v1.0.0", del: "fail" });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stdout, /deleting the release failed, so it is still published/);
+  assert.doesNotMatch(r.stdout, /the release was deleted/);
 });

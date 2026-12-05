@@ -68,6 +68,15 @@ workflow checks the tag before and after publishing, but the tags themselves sho
 protected by a repository ruleset on `refs/tags/v*`: no updates, no deletions, and creation
 restricted to maintainers. That's a repository setting, not something in this repository's files.
 
+If the release job fails after publishing, its error says which case it is:
+
+- **"the release was deleted"**: the tag didn't name the built commit. Nothing is published; fix the
+  tag and push it again.
+- **"deleting the release failed, so it is still published"** or **"Couldn't read back … the release
+  was left in place"**: check the release on GitHub. If its tag names the commit the job built,
+  keep it. Otherwise delete it with `gh release delete <tag> --yes` (this keeps the tag), fix the
+  tag, and push it again.
+
 ## License
 
 AGPL-3.0-or-later. See [LICENSE](LICENSE).

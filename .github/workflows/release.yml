@@ -98,9 +98,11 @@ jobs:
             exit 1
           }
           delete_release() {
-            gh release delete "$GITHUB_REF_NAME" --yes \
-              || echo "::error::Couldn't delete the release $GITHUB_REF_NAME; delete it by hand"
-            echo "::error::$1; the release was deleted"
+            if gh release delete "$GITHUB_REF_NAME" --yes; then
+              echo "::error::$1; the release was deleted (the tag was kept)"
+            else
+              echo "::error::$1; deleting the release failed, so it is still published: delete it by hand (see README, Release setup)"
+            fi
             exit 1
           }
           tagged=$(read_retry gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha) || unreadable "the tag"
