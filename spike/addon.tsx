@@ -42,22 +42,25 @@ function rows(accountId: string): ActivityImport[] {
   const base = { accountId, currency: 'INR', fee: '0', tax: '0', isDraft: false, isValid: true };
   const cash = { symbol: '' };
   return [
-    // Day 1: a deposit, a buy with an unrounded amount (7 × 100.0633), its STT as a FEE sent with
-    // the security's symbol (to see whether Wealthfolio keeps it), a FEE sent without one, and a
-    // rounding CREDIT with subtype REFUND.
+    // Day 1: a deposit; a buy whose amount, 700.4458, is 0.0027 over 7 × 100.0633 = 700.4431 (inside
+    // Wealthfolio's half-paisa tolerance), to see that the amount sent, not quantity × price, is
+    // stored and costs the lot; its STT as a FEE sent with the security's symbol (to see whether
+    // Wealthfolio keeps it), a FEE sent without one, and a rounding CREDIT with subtype REFUND.
     { ...base, ...cash, activityType: 'DEPOSIT', date: at('2026-11-16', 0), amount: '10000', comment: 'spike deposit', sourceRecordId: 'ws1:spike-deposit' },
     {
       ...base, ...LISTING, activityType: 'BUY', date: at('2026-11-16', 1), quantity: '7', unitPrice: '100.0633',
-      amount: '700.4431', comment: 'spike buy 1', sourceRecordId: 'ws1:spike-buy-1',
-      metadata: { settlementDate: '2026-11-17', stt: '0.7', settlementAmount: '-701.14', nameHash: 'made-up' },
+      amount: '700.4458', comment: 'spike buy 1', sourceRecordId: 'ws1:spike-buy-1',
+      metadata: { settlementDate: '2026-11-17', stt: '0.7', settlementAmount: '-701.1458', nameHash: 'made-up' },
     },
     { ...base, activityType: 'FEE', symbol: LISTING.symbol, date: at('2026-11-16', 2), amount: '0.7', comment: 'STT', sourceRecordId: 'ws1:spike-stt-with-symbol' },
     { ...base, ...cash, activityType: 'FEE', date: at('2026-11-16', 3), amount: '0.3', comment: 'STT', sourceRecordId: 'ws1:spike-stt-no-symbol' },
     { ...base, ...cash, activityType: 'CREDIT', subtype: 'REFUND', isExternal: false, date: at('2026-11-16', 4), amount: '0.01', comment: 'Rounding', sourceRecordId: 'ws1:spike-rounding-refund' },
     // Day 2: same-day order. Sent in the order 09:00:02, 09:00:03, 09:00:01; by time, the sale
-    // relieves the day-1 lot, then 2 shares of the 300 lot (09:00:01), not the 200 lot.
+    // relieves the day-1 lot, then 2 shares of the 300 lot (09:00:01), not the 200 lot. The sale's
+    // amount, 989.4096, is 0.0027 over 9 × 109.9341 = 989.4069, so cash ends where exact amounts
+    // would leave it.
     { ...base, ...LISTING, activityType: 'BUY', date: at('2026-11-17', 2), quantity: '5', unitPrice: '200', amount: '1000', comment: 'spike buy 200', sourceRecordId: 'ws1:spike-buy-200' },
-    { ...base, ...LISTING, activityType: 'SELL', date: at('2026-11-17', 3), quantity: '9', unitPrice: '109.9341', amount: '989.4069', comment: 'spike sell', sourceRecordId: 'ws1:spike-sell' },
+    { ...base, ...LISTING, activityType: 'SELL', date: at('2026-11-17', 3), quantity: '9', unitPrice: '109.9341', amount: '989.4096', comment: 'spike sell', sourceRecordId: 'ws1:spike-sell' },
     { ...base, ...LISTING, activityType: 'BUY', date: at('2026-11-17', 1), quantity: '5', unitPrice: '300', amount: '1500', comment: 'spike buy 300', sourceRecordId: 'ws1:spike-buy-300' },
     // Day 2: a rounding CREDIT with subtype FEE_REFUND.
     { ...base, ...cash, activityType: 'CREDIT', subtype: 'FEE_REFUND', isExternal: false, date: at('2026-11-17', 4), amount: '0.02', comment: 'Rounding', sourceRecordId: 'ws1:spike-rounding-fee-refund' },
@@ -96,8 +99,10 @@ async function probe(ctx: AddonContext): Promise<Log> {
   if (!created.ok) return log;
   const accountId = created.value.id;
   log.accountsAfterCreate = await attempt(() => api.accounts.getAll());
-  // Let any recalculation the new account started finish, so the events below are the import's.
-  await sleep(5000);
+  // Creating the account starts a recalculation. Wait for its event, then a quiet second, so the
+  // events after the import are the import's own.
+  for (let i = 0; i < 60 && events.length === 0; i++) await sleep(500);
+  await sleep(1000);
   log.eventsBeforeImport = [...events];
 
   const sent = rows(accountId);
@@ -123,22 +128,25 @@ async function probe(ctx: AddonContext): Promise<Log> {
     : [];
   log.profiles = await Promise.all(assetIds.map((id) => attempt(() => api.assets.getProfile(id as string))));
 
-  // The same rows again: duplicates, by record ID.
-  const recheckFrom = events.length;
+  // The same rows again: a duplicate-only import, by record ID.
+  const reimportFrom = events.length;
   log.reimportAt = Date.now() - started;
   log.recheck = await attempt(() => api.activities.checkImport(sent));
   log.reimport = await attempt(() => api.activities.import(sent));
   await sleep(5000);
-  log.eventsAfterReimport = events.slice(recheckFrom);
+  log.eventsAfterReimport = events.slice(reimportFrom);
 
   // An empty import.
   log.emptyImport = await attempt(() => api.activities.import([]));
+  log.getAllAfterEmpty = await attempt(() => api.activities.getAll(accountId));
 
   // A declared function that needs the network, and an undeclared one, to see the permission guard.
   log.searchTicker = await attempt(() => api.market.searchTicker('SPIKE EXAMPLE'));
   log.undeclared = await attempt(() =>
     api.activities.create({ accountId, activityType: 'DEPOSIT', activityDate: at('2026-11-18', 0), amount: 1, currency: 'INR' } as never),
   );
+  // The single-holding read, which carries open lots, isn't declared either.
+  log.undeclaredGetHolding = await attempt(() => api.portfolio.getHolding(accountId, assetIds[0] as string));
 
   for (const fn of unlisten) fn();
   return log;
