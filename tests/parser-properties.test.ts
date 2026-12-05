@@ -10,6 +10,7 @@ import type { TestCase } from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { type Decimal, type Problem, type ProblemCode, type Statement, problem, readDrop } from "../src/wealthspectrum/index.ts";
 import { addDays, dec, dmy, plain, weekday } from "./support/decimal.ts";
+import { parseCsv } from "./support/layout.ts";
 import { type History, type Period, SECURITIES, consecutive, histories, periods, slice } from "./support/period.ts";
 import { type ReportKind, type Rendered, render } from "./support/render.ts";
 import { tamperings } from "./support/tamper.ts";
@@ -116,6 +117,99 @@ test("parse(render(period)) gives back the period's statement fields", () =>
       bySale.set(key, ref);
     });
     assert.equal(new Set(bySale.values()).size, bySale.size);
+  }));
+
+// ---- discarded fields (spec §2.1, §10)
+
+/** Extra text a synthetic value may carry, so quoting, commas and number-like text are exercised. */
+const NOISE = ["", ", Esq.", ' "Jr"', " A/C 0000 1111", "; 5,000.00 cr"];
+
+/** The files with a distinct synthetic value (`ZQ<n>X`, plus drawn noise) in every field the parser
+ * discards: manager, address, captions' client text, scheme names, the Bank Book's name, bank,
+ * account, broker, narration and reference fields, Open Lots' account and unread columns, Capital
+ * Gain/Loss client name, codes, rates and references, the Appraisal's equity rows and unread cash
+ * columns, and the Capital Register's narration and market-value columns. Line counts are kept (the
+ * address keeps four lines), so file positions don't move. */
+function injectDiscarded(files: Rendered, tc: TestCase): { files: Rendered; markers: string[] } {
+  const markers: string[] = [];
+  const mark = () => {
+    const m = `ZQ${markers.length}X`;
+    markers.push(m);
+    return m + tc.draw(gs.sampledFrom(NOISE));
+  };
+  const out: Rendered = {};
+  for (const [kind, text] of Object.entries(files) as [ReportKind, string][]) {
+    const recs = parseCsv(text).records.map((r) => r.map((f) => f.value));
+    const set = (i: number, cols: number[]) => {
+      for (const c of cols) recs[i][c] = mark();
+    };
+    const address = () => (recs[1][0] = [mark(), mark(), mark(), mark()].join("\n"));
+    const caption = (i: number) => {
+      const m = /^(Account : \S+ +)\S/.exec(recs[i][0])!;
+      recs[i][0] = m[1] + mark();
+    };
+    const rows = (from: number, pick: (r: string[]) => boolean, cols: (r: string[]) => number[]) => {
+      for (let i = from; i < recs.length; i++) if (pick(recs[i])) set(i, cols(recs[i]));
+    };
+    const DATE = /^\d\d\/\d\d\/\d{4}$/;
+    switch (kind) {
+      case "transactionStatement":
+        set(0, [0]);
+        address();
+        caption(4);
+        set(5, [0]);
+        break;
+      case "bankBook":
+        set(0, [0]);
+        address();
+        set(4, [0]);
+        rows(6, (r) => DATE.test(r[5]), (r) => [1, 2, 3, 7, 8, 15, 16, 17, 18, ...(r[4] === "Buy" || r[4] === "Sell" || r[4] === "Sec. Tran. Tax" ? [] : [9])]);
+        break;
+      case "openLots":
+        set(0, [0]);
+        address();
+        caption(4);
+        set(5, [0]);
+        rows(9, (r) => DATE.test(r[2]), () => [1, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+        break;
+      case "capitalGainLoss":
+        rows(1, () => true, () => [1, 3, 6, 8, 11, 16, 18, 19, 20, 21, 23, 24]);
+        break;
+      case "portfolioAppraisal": {
+        caption(1);
+        set(2, [0]);
+        let i = 9;
+        for (; recs[i][0] !== ""; i++) set(i, [0, 1, 2, 4, 5, 6, 7, 8]);
+        rows(i, (r) => r[0] === "" || r[0] === "Cash" || r[0] === "Cash Rec/Payable", (r) => (r[0] === "" ? [5, 6, 7, 8] : [1, 5, 6, 7, 8]));
+        break;
+      }
+      case "capitalRegister":
+        caption(1);
+        set(2, [0]);
+        rows(6, (r) => r[0] === "Cash Deposits", () => [3, 6, 7, 8, 9]);
+        break;
+    }
+    const field = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+    out[kind] = recs.map((r) => r.map(field).join(",")).join("\n") + "\n";
+  }
+  return { files: out, markers };
+}
+
+test("synthetic values in discarded fields change nothing in the result and appear nowhere in it", () =>
+  hegel.test((tc) => {
+    const p = tc.draw(periods());
+    const files = render(p);
+    const clean = readDrop(Object.values(files));
+    const { files: noisy, markers } = injectDiscarded(files, tc);
+    for (const m of markers) assert.ok(Object.values(noisy).some((t) => t!.includes(m)), `${m} was injected`);
+    const d = readDrop(Object.values(noisy));
+    // The complete public result: per-file results, problems and the statement, sources included.
+    assert.deepEqual(d, clean);
+    assert.deepEqual(d.files, Object.keys(files).map((kind, i) => ({ file: i + 1, kind, problems: [] })));
+    assert.deepEqual(plainJson(parsed(d.statement!)), plainJson(expected(p)));
+    const json = JSON.stringify(d, (_, v) => (v instanceof Map ? [...v] : v));
+    for (const m of markers) assert.ok(!json.includes(m), `${m} reached the result`);
+    tc.note(`${markers.length} synthetic values`);
   }));
 
 test("every drop of a consecutive chain parses back, from the inception and from a Saturday after a Friday", () => {
