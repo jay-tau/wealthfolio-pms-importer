@@ -5,8 +5,9 @@
 // Model (the same one the hand-written fixtures in tests/fixtures/ use; see their README):
 // - amount = quantity × (Unit Price ± Brkg.), exact. STT = 0.1% of quantity × Unit Price, unrounded,
 //   except on ETF buys (0). Settlement Amount = amount ± exact STT, printed to the paisa.
-// - Buys settle on the trade date, sales on the next weekday (or the one after, on a settlement
-//   holiday). ETFs are only bought, never sold (an ETF sale isn't a seen Capital Gain/Loss shape).
+// - Buys settle on the trade date, sales on the first weekday after it that isn't a settlement
+//   holiday. The history draws its settlement calendar once (no two holidays in a row), so every
+//   sale on a day settles on the same date and no sale settles on a holiday. ETFs are only bought, never sold (an ETF sale isn't a seen Capital Gain/Loss shape).
 // - The Bank Book's printed Balance is the exact running balance (exact amounts and exact STT)
 //   rounded half-even or half-up, as the history draws. Within a day: deposits, then Buy/Sell rows by
 //   trade date and file order, then STT rows in the same order.
@@ -15,7 +16,7 @@
 
 import * as gs from "@hegeldev/hegel/generators";
 import type { TestCase } from "@hegeldev/hegel";
-import { type Day, type Dec, type Rounding, addDays, daysBetween, dec, div, mul, nextWeekday, round, units } from "./decimal.ts";
+import { type Day, type Dec, type Rounding, addDays, daysBetween, dec, div, mul, nextWeekday, round, units, weekday } from "./decimal.ts";
 
 export interface Security {
   name: string;
@@ -63,6 +64,8 @@ export interface History {
   trades: Trade[];
   /** Closing price per day and ISIN, 4 dp. */
   closes: Record<Day, Record<string, Dec>>;
+  /** Settlement holidays (weekdays with trading but no settlement), ascending. */
+  holidays?: Day[];
 }
 
 export const netUnit = (t: Trade): Dec => (t.side === "Buy" ? t.unitPrice + t.brkg : t.unitPrice - t.brkg);
@@ -75,8 +78,21 @@ export interface HistoryOptions {
   maxDays?: number;
   /** Draw some buys whose amount is an exact half paisa (default true). */
   ties?: boolean;
-  /** Let some days' sales settle two weekdays later (default true). */
+  /** Draw some settlement holidays, so sales before them settle two weekdays later (default true). */
   settlementHolidays?: boolean;
+}
+
+/** The first weekday after `day` that isn't a settlement holiday. */
+export function settlementDay(day: Day, holidays: ReadonlySet<Day>): Day {
+  let d = nextWeekday(day);
+  while (holidays.has(d)) d = nextWeekday(d);
+  return d;
+}
+
+/** Spec §7.2's gap rule: a drop may start on or before the record's `to` + 1 day, or on the first
+ * weekday after `to` (a week's export can end on a Friday and the next start on Monday). */
+export function startsWithoutGap(previousTo: Day, from: Day): boolean {
+  return from <= addDays(previousTo, 1) || from === nextWeekday(previousTo);
 }
 
 const int = (min: number, max: number) => gs.integers({ minValue: min, maxValue: max });
@@ -86,6 +102,16 @@ function drawHistory(tc: TestCase, o: HistoryOptions): History {
   const rounding = tc.draw(gs.sampledFrom(["half-even", "half-up"] as const));
   const days: Day[] = ["2026-11-16"];
   while (days.length < nDays) days.push(nextWeekday(days[days.length - 1]));
+
+  // The settlement calendar, drawn once: weekdays after the first day, up to the one after the last
+  // (a sale on the last day settles after it). Never two holidays in a row.
+  const holidays = new Set<Day>();
+  if (o.settlementHolidays !== false) {
+    const end = nextWeekday(days[days.length - 1]);
+    for (let d = nextWeekday(days[0]); d <= end; d = nextWeekday(d)) {
+      if (!holidays.has(previousWeekday(d)) && tc.draw(gs.weightedBooleans(0.2))) holidays.add(d);
+    }
+  }
 
   const trades: Trade[] = [];
   const deposits: Deposit[] = [];
@@ -120,8 +146,7 @@ function drawHistory(tc: TestCase, o: HistoryOptions): History {
       held.set(security.isin, (held.get(security.isin) ?? 0n) + quantity);
       committed -= amount(t) + t.sttExact;
     }
-    const holiday = o.settlementHolidays !== false && tc.draw(gs.weightedBooleans(0.2));
-    const settles = holiday ? nextWeekday(nextWeekday(day)) : nextWeekday(day);
+    const settles = settlementDay(day, holidays);
     const nSells = tc.draw(int(0, 2));
     for (let k = 0; k < nSells; k++) {
       const candidates = SECURITIES.filter((s) => !s.etf && (held.get(s.isin) ?? 0n) > 0n);
@@ -148,7 +173,14 @@ function drawHistory(tc: TestCase, o: HistoryOptions): History {
     trades.push(...dayTrades);
     closes[day] = Object.fromEntries(SECURITIES.map((s) => [s.isin, units(tc.draw(int(100_000, 3_000_000)), 4)]));
   }
-  return { clientCode: "ZZ0001", inception: days[0], days, rounding, deposits, trades, closes };
+  return { clientCode: "ZZ0001", inception: days[0], days, rounding, deposits, trades, closes, holidays: [...holidays].sort() };
+}
+
+/** The weekday before d. */
+function previousWeekday(d: Day): Day {
+  let p = addDays(d, -1);
+  while (weekday(p) === 0 || weekday(p) === 6) p = addDays(p, -1);
+  return p;
 }
 
 /** Hegel generator of made-up histories. */
@@ -388,7 +420,9 @@ export function periods(opts: HistoryOptions = {}) {
   });
 }
 
-/** Consecutive drops covering a history: cut before each of `starts` (indexes into days, ascending). */
+/** Consecutive drops covering a history: cut before each of `starts` (indexes into days, ascending).
+ * The history's days are consecutive weekdays, so each drop starts the day after the previous one
+ * ends, or on the Monday after a Friday: never a gap (startsWithoutGap). */
 export function consecutive(h: History, starts: number[]): Period[] {
   const cuts = [0, ...starts.filter((s) => s > 0 && s < h.days.length), h.days.length];
   const out: Period[] = [];

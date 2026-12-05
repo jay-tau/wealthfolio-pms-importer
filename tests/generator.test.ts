@@ -6,9 +6,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as hegel from "@hegeldev/hegel";
-import { type Dec, abs, isTie, round, units } from "./support/decimal.ts";
+import * as gs from "@hegeldev/hegel/generators";
+import { type Dec, abs, dec, isTie, nextWeekday, round, units, weekday } from "./support/decimal.ts";
 import { validate } from "./support/layout.ts";
-import { type Period, amount, periods, settlementExact } from "./support/period.ts";
+import {
+  type History, type Period, SECURITIES, type Trade, amount, consecutive, histories, periods, settlementDay, settlementExact, slice,
+  startsWithoutGap,
+} from "./support/period.ts";
 import { type ReportKind, render } from "./support/render.ts";
 import { tamperings } from "./support/tamper.ts";
 
@@ -88,11 +92,26 @@ test("generated periods are internally consistent within the checks' tolerances"
     tc.note(`ties: ${p.ts.filter((r) => isTie(amount(r.trade), 2)).length}`);
   }));
 
+/** What C11 compares on committed days, as the files print it: each committed trade's row and each
+ * committed day's closing Balance (which sets its rounding). */
+function committedView(p: Period, committedTo: string | undefined) {
+  if (committedTo === undefined) return { trades: [], closes: [] };
+  const rows = p.bank.rows;
+  return {
+    trades: p.ts.filter((r) => r.trade.tradeDate <= committedTo).map((r) => [r.trade.seq, r.stt, r.settlementAmount, r.settled]),
+    closes: rows.filter((r, i) => r.setDate <= committedTo && (i + 1 === rows.length || rows[i + 1].setDate !== r.setDate)).map((r) => [r.setDate, r.balance]),
+  };
+}
+
 test("every tampered variant keeps the layout, changes the files and names the checks it must fail", () =>
   hegel.test((tc) => {
     const p = tc.draw(periods());
+    // The stored state it's dropped onto: nothing in the period committed, or committed through one
+    // of its days (an overlapping drop or a re-drop).
+    const days = p.history.days.filter((d) => d >= p.from && d <= p.to);
+    const committedTo = tc.draw(gs.sampledFrom([undefined, ...days]));
     const original = render(p);
-    const variants = tamperings(p);
+    const variants = tamperings(p, committedTo);
     for (const c of ["C1", "C2", "C7", "C8"]) assert.ok(variants.some((v) => v.check === c), `${c} always applies`);
     for (const v of variants) {
       assert.ok(v.mustFail.includes(v.check));
@@ -106,8 +125,97 @@ test("every tampered variant keeps the layout, changes the files and names the c
         return abs(r.settlementAmount - (r.trade.side === "Buy" ? a + r.stt : a - r.stt)) > (r.stt === 0n ? HALF : PAISA);
       });
       assert.equal(c4, v.check === "C4", `${v.check}: settlement amounts`);
+      // Nothing C11 compares on committed days changes, so C11 can't fail alongside.
+      assert.deepEqual(committedView(v.period, committedTo), committedView(p, committedTo), `${v.check}: committed days changed`);
     }
   }));
+
+test("a C4 tampering never picks a committed trade", () =>
+  hegel.test((tc) => {
+    const p = tc.draw(periods());
+    const days = p.history.days.filter((d) => d >= p.from && d <= p.to);
+    const committedTo = tc.draw(gs.sampledFrom(days));
+    const v = tamperings(p, committedTo).find((x) => x.check === "C4");
+    const uncommitted = p.ts.some((r) => r.settled && r.trade.tradeDate > committedTo);
+    assert.equal(!!v, uncommitted);
+    if (v) {
+      const i = v.period.ts.findIndex((r, j) => r.settlementAmount !== p.ts[j].settlementAmount);
+      assert.ok(v.period.ts[i].trade.tradeDate > committedTo);
+    }
+  }));
+
+test("settlement holidays come from one calendar: same-day sales agree and none settles on a holiday", () =>
+  hegel.test((tc) => {
+    const h = tc.draw(histories());
+    const holidays = new Set(h.holidays ?? []);
+    const byDay = new Map<string, string>();
+    for (const t of h.trades.filter((x) => x.side === "Sell")) {
+      assert.equal(t.settlementDate, settlementDay(t.tradeDate, holidays));
+      assert.ok(!holidays.has(t.settlementDate));
+      assert.equal(byDay.get(t.tradeDate) ?? t.settlementDate, t.settlementDate, `sales on ${t.tradeDate} disagree`);
+      byDay.set(t.tradeDate, t.settlementDate);
+    }
+    for (const d of holidays) assert.ok(!holidays.has(nextWeekday(d)), "two holidays in a row");
+  }));
+
+test("the gap rule: the day after, or the first weekday after a Friday; nothing later", () => {
+  // 2026-11-20 is a Friday.
+  assert.equal(weekday("2026-11-20"), 5);
+  assert.ok(startsWithoutGap("2026-11-19", "2026-11-20"), "Thu → Fri");
+  assert.ok(startsWithoutGap("2026-11-20", "2026-11-23"), "Fri → Mon");
+  assert.ok(startsWithoutGap("2026-11-20", "2026-11-21"), "Fri → Sat (to + 1 day)");
+  assert.ok(startsWithoutGap("2026-11-25", "2026-11-19"), "an overlap");
+  assert.ok(!startsWithoutGap("2026-11-20", "2026-11-24"), "Fri → Tue skips Mon");
+  assert.ok(!startsWithoutGap("2026-11-19", "2026-11-23"), "Thu → Mon skips Fri");
+  assert.ok(!startsWithoutGap("2026-11-19", "2026-11-27"), "scenario 5's gap");
+  assert.ok(startsWithoutGap("2026-11-27", "2026-11-30"), "scenario 12's Fri 27/11 → Mon 30/11");
+});
+
+test("consecutive drops never leave a gap, including Friday → Monday cuts", () => {
+  let fridayCuts = 0;
+  hegel.test(
+    (tc) => {
+      const h = tc.draw(histories({ maxDays: 8 }));
+      const starts = tc.draw(gs.arrays(gs.integers({ minValue: 1, maxValue: 7 }), { maxSize: 4 })).sort((a, b) => a - b);
+      const drops = consecutive(h, starts);
+      assert.equal(drops[0].from, h.inception);
+      for (let i = 1; i < drops.length; i++) {
+        assert.ok(startsWithoutGap(drops[i - 1].to, drops[i].from), `${drops[i - 1].to} → ${drops[i].from}`);
+        if (weekday(drops[i - 1].to) === 5) fridayCuts++;
+      }
+    },
+    { testCases: 200 },
+  );
+  assert.ok(fridayCuts > 0, "a Friday → Monday cut was generated");
+});
+
+test("quantities of 1,000 or more are grouped in the Appraisal and Capital Gain/Loss", () => {
+  const sec = (n: string) => SECURITIES.find((x) => x.name === n)!;
+  const I = sec("EXAMPLE INDUSTRIES LTD");
+  const E = sec("EXAMPLE NIFTY 50 ETF");
+  const t = (seq: number, side: "Buy" | "Sell", s: typeof I, day: string, settle: string, q: string, p: string, stt: string): Trade => ({
+    seq, side, security: s, exchange: "NSE", tradeDate: day, settlementDate: settle, quantity: dec(q), unitPrice: dec(p),
+    brkg: dec("0.01"), sttExact: dec(stt),
+  });
+  const closes = { [I.isin]: dec("101"), [E.isin]: dec("20.5"), INE000Y01012: dec("100"), INE000W01016: dec("100") };
+  const h: History = {
+    clientCode: "ZZ0001", inception: "2026-11-16", days: ["2026-11-16", "2026-11-17"], rounding: "half-even",
+    deposits: [{ seq: 100, date: "2026-11-16", amount: dec("200000") }],
+    trades: [
+      t(0, "Buy", E, "2026-11-16", "2026-11-16", "1500", "20", "0"),
+      t(1, "Buy", I, "2026-11-16", "2026-11-16", "1200", "100", "120"),
+      t(2, "Sell", I, "2026-11-17", "2026-11-18", "1100", "102", "112.2"),
+    ],
+    closes: { "2026-11-16": closes, "2026-11-17": closes },
+  };
+  const files = render(slice(h, "2026-11-16", "2026-11-17"));
+  assertLayout(files);
+  const lines = (k: keyof typeof files) => files[k]!.split("\n");
+  assert.ok(lines("portfolioAppraisal").some((l) => l.startsWith('EXAMPLE NIFTY 50 ETF,"1,500",')), "Appraisal ETF quantity");
+  assert.ok(lines("portfolioAppraisal").some((l) => l.startsWith("EXAMPLE INDUSTRIES LTD,100,")), "Appraisal INDUSTRIES quantity");
+  const gain = lines("capitalGainLoss")[1];
+  assert.ok(gain.includes(',"1,100.00",') && gain.includes(',16/11/2026,"1,100",'), gain);
+});
 
 test("ties and pending trades are generated", () => {
   let ties = 0;

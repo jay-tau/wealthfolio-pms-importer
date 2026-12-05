@@ -2,8 +2,14 @@
 // fail. A tampering edits the printed statement data and is rendered like any period, so the files
 // keep the exact layout; only the numbers disagree. Checks that depend on stored state rather than
 // files (C3, C11, and C2's gap and fingerprint) are made by the stateful tests, not here.
+//
+// The stored state a period is dropped onto may already have committed some of its days (an
+// overlapping drop). A tampering must not change anything C11 compares on those days: a committed
+// trade's fields (its Settlement Amount is in its metadata) or a committed day's closing Balance
+// (which sets its rounding). Otherwise C11 would fail too, and "fails its check and no other" would
+// be false.
 
-import { type Dec, addDays, mul, round, units } from "./decimal.ts";
+import { type Day, type Dec, addDays, mul, round, units } from "./decimal.ts";
 import type { OpenLotRow, Period, Totals } from "./period.ts";
 
 export type CheckId = "C1" | "C2" | "C3" | "C4" | "C5" | "C6" | "C7" | "C8" | "C9" | "C10" | "C11";
@@ -17,7 +23,10 @@ export interface Tampered {
   period: Period;
 }
 
-type Tamper = (p: Period) => Omit<Tampered, "check" | "period"> | undefined;
+/** `committedTo`: the stored record's `to`; days ≤ it are committed. */
+type Tamper = (p: Period, committedTo: Day | undefined) => Omit<Tampered, "check" | "period"> | undefined;
+
+const committed = (d: Day, committedTo: Day | undefined) => committedTo !== undefined && d <= committedTo;
 
 const PAISA = units(1, 2);
 
@@ -52,16 +61,24 @@ const TAMPERS: Record<CheckId, Tamper | undefined> = {
     return { mustFail: ["C2"], description: "Open Lots is as of the day before `to`" };
   },
   C3: undefined,
-  C4: (p) => {
-    const row = p.ts.find((r) => r.settled);
+  C4: (p, committedTo) => {
+    // A settled trade that isn't committed: changing a committed one would fail C11 too.
+    const row = p.ts.find((r) => r.settled && !committed(r.trade.tradeDate, committedTo));
     if (!row) return undefined;
     row.settlementAmount += 3n * PAISA;
     return { mustFail: ["C4"], description: "a settled trade's Settlement Amount is 0.03 off" };
   },
-  C5: (p) => {
-    if (p.bank.rows.length < 2) return undefined;
-    p.bank.rows[0].balance += 10n * PAISA;
-    return { mustFail: ["C5"], description: "the first Bank Book detail row's Balance is 0.10 too high" };
+  C5: (p, committedTo) => {
+    // A row that isn't its day's last (so the day's closing Balance, its rounding and the footers
+    // stay), or else the last row of a day that isn't committed (its rounding changes, but nothing
+    // is stored to compare it with).
+    const rows = p.bank.rows;
+    const lastOfDay = (i: number) => i + 1 === rows.length || rows[i + 1].setDate !== rows[i].setDate;
+    let i = rows.findIndex((_, j) => !lastOfDay(j));
+    if (i < 0) i = rows.findIndex((r, j) => j + 1 < rows.length && !committed(r.setDate, committedTo));
+    if (i < 0) return undefined;
+    rows[i].balance += 10n * PAISA;
+    return { mustFail: ["C5"], description: `Bank Book detail row ${i + 1}'s Balance is 0.10 too high` };
   },
   C6: (p) => {
     if (!p.appraisal) return undefined;
@@ -93,13 +110,14 @@ const TAMPERS: Record<CheckId, Tamper | undefined> = {
   C11: undefined,
 };
 
-/** Every file tampering that applies to this period. */
-export function tamperings(p: Period): Tampered[] {
+/** Every file tampering that applies to this period, dropped onto a stored state whose record ends
+ * at `committedTo` (undefined: nothing in the period is committed). */
+export function tamperings(p: Period, committedTo?: Day): Tampered[] {
   const out: Tampered[] = [];
   for (const [check, tamper] of Object.entries(TAMPERS) as [CheckId, Tamper | undefined][]) {
     if (!tamper) continue;
     const copy = structuredClone(p);
-    const t = tamper(copy);
+    const t = tamper(copy, committedTo);
     if (t) out.push({ check, period: copy, ...t });
   }
   return out;
