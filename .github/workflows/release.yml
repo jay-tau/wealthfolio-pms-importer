@@ -101,7 +101,7 @@ jobs:
             if gh release delete "$GITHUB_REF_NAME" --yes; then
               echo "::error::$1; the release was deleted (the tag was kept)"
             else
-              echo "::error::$1; deleting the release failed, so it is still published: delete it by hand (see README, Release setup)"
+              echo "::error::$1; the release couldn't be confirmed deleted: if it still exists, delete it by hand (see README, Release setup)"
             fi
             exit 1
           }

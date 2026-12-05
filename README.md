@@ -68,14 +68,21 @@ workflow checks the tag before and after publishing, but the tags themselves sho
 protected by a repository ruleset on `refs/tags/v*`: no updates, no deletions, and creation
 restricted to maintainers. That's a repository setting, not something in this repository's files.
 
-If the release job fails after publishing, its error says which case it is:
+If the release job fails after publishing, its error says which case it is. In each case, look at
+the release on GitHub and at the commit the tag names (`git ls-remote --tags origin <tag>`):
 
-- **"the release was deleted"**: the tag didn't name the built commit. Nothing is published; fix the
-  tag and push it again.
-- **"deleting the release failed, so it is still published"** or **"Couldn't read back … the release
-  was left in place"**: check the release on GitHub. If its tag names the commit the job built,
-  keep it. Otherwise delete it with `gh release delete <tag> --yes` (this keeps the tag), fix the
-  tag, and push it again.
+- **"the release was deleted"** or **"the release couldn't be confirmed deleted"**: the published
+  release didn't match the built commit. If the release still exists, delete it with
+  `gh release delete <tag> --yes` (this keeps the tag).
+- **"Couldn't read back … the release was left in place"**: GitHub couldn't be read. If the release's
+  tag is the expected one and the tag names the commit the job built, keep the release. Otherwise
+  delete it as above.
+
+Then, with no release left for that version:
+
+- if the tag names the right commit, re-run the failed workflow run from the Actions tab;
+- if it names another commit, protected tags can't be moved, so bump the version and release it
+  under a new tag.
 
 ## License
 

@@ -171,6 +171,6 @@ test("after publishing: an unreadable tag or release fails without deleting", ()
 test("after publishing: a failed delete says the release is still published", () => {
   const r = postPublishRun({ tag: "moved", release: "v1.0.0", del: "fail" });
   assert.notEqual(r.status, 0);
-  assert.match(r.stdout, /deleting the release failed, so it is still published/);
+  assert.match(r.stdout, /the release couldn't be confirmed deleted/);
   assert.doesNotMatch(r.stdout, /the release was deleted/);
 });
