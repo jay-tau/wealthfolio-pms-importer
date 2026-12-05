@@ -353,3 +353,10 @@ test("refuses headings other than [Unreleased] and dated versions", async () => 
     assert.ok(result.stderr.startsWith(`v1.2.0: CHANGELOG.md line ${line}: ${JSON.stringify(heading)}: a release heading must be "## [Unreleased]" or "## [X.Y.Z] - YYYY-MM-DD", at the start of the line`), result.stderr);
   }
 });
+
+test("the comment check looks at each part of a line outside code spans on its own", async () => {
+  const changelog = changelogWith(release.replace("Reads statements and imports them.", "Reads statements and imports them: `a`<!`b`--`c` stays text."));
+  const result = await run("v1.2.0", { changelog });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, notes.replace("Reads statements and imports them.", "Reads statements and imports them: `a`<!`b`--`c` stays text."));
+});
