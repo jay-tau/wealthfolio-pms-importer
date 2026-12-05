@@ -142,9 +142,10 @@ export function timeOf(date: LocalDate, order: number, pinnedTimezone: string | 
  *
  * Linear per group: a group has a pair differing in both settlement date and (net price, quantity)
  * iff it has at least two settlement dates and at least two (net price, quantity) keys. (If a and b
- * have different dates they share a key k; a trade c with another key differs from both in key, so
- * it shares a's date and b's date, which differ.) So the first trade at which the group so far has
- * two of each completes the first such pair.
+ * have different dates they share a key k, or they're already such a pair; a trade c with another key
+ * can't share both a's and b's dates, so it differs in date from at least one of them and forms an
+ * ambiguous pair with it.) So the first trade at which the group so far has two of each completes the
+ * first such pair.
  */
 function orderAmbiguities(trades: readonly Trade[], isinOf: (t: Trade) => string | undefined): BuildProblem[] {
   const groups = new Map<string, { dates: Set<LocalDate>; keys: Set<string>; done: boolean }>();
