@@ -164,7 +164,9 @@ Definitions, for a day d:
 - **pending on d**: trades (and their STT) with trade date ≤ d < settlement date.
 - **settled(d)** = cash of the activities in force on d, minus the cash of those pending on d.
 
-For each date d in [from, to] that has Bank Book rows (by Set Date):
+A **ledger date** is a date with at least one Bank Book detail row (by Set Date). The Opening Balance
+row isn't a detail row: its date isn't a ledger date unless detail rows share it. For each ledger
+date d in [from, to]:
 
 > rounding(d) = Bank Book Balance after d's last row − settled(d)
 
@@ -200,7 +202,7 @@ matched (C4) before rounding is computed, so rounding can't stand in for a missi
 | Cash Deposits | DEPOSIT | set date |
 | Buy, Sell | cash leg of a trade, no activity | — |
 | Sec. Tran. Tax | cash leg of a trade's STT, no activity | — |
-| Opening Balance | none; checked (C5) | — |
+| Opening Balance | none; checked (C5). Not a detail row: no rounding and no interval key for its date | — |
 | anything else | blocks the import (§9) | — |
 
 ### 3.6 Pending trades and settlement matching
@@ -398,12 +400,13 @@ In add-on storage (which replicates to paired devices):
 ```
 salt                      random, created once
 account:<accountId>       { fingerprint, timezone, to | null, digest, batch?, forgetting? }
-interval:<accountId>:<date>   [lo, hi] at the end of each committed ledger date
+interval:<accountId>:<date>   [lo, hi] at the end of each committed ledger date (§3.4)
 ```
 
 - `fingerprint` = SHA-256(salt + client code). `timezone` is pinned at the first import (§3.7).
-- `interval:…` = the feasibility interval (§3.4) after each ledger date, one small key per date. A
-  drop writes the dates it covers; for committed dates the values must be equal (C5). Only keys
+- `interval:…` = the feasibility interval (§3.4) after each ledger date, one small key per date: only
+  dates with Bank Book detail rows get one, never a date with only the Opening Balance row. A drop
+  writes the ledger dates it covers; for committed dates the values must be equal (C5). Only keys
   dated ≤ the record's `to` count as committed: a key dated after `to` is left over from an
   unfinished batch and is ignored by C5 and the next drop's start. During recovery (an open batch),
   keys after `to` may be rewritten before step 4 publishes the checkpoint. A key can also be left
