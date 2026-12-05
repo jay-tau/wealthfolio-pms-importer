@@ -105,6 +105,13 @@ export function parseBankBook(recs: Rec[], r: FileReader): BankBookFile | undefi
       r.add("row-shape", rec);
       continue;
     }
+    // Detail rows are in settlement order (same-day order is the PMS's own); the Opening Balance
+    // isn't a detail row.
+    const previous = ledger[ledger.length - 1];
+    if (previous && setDate! < previous.setDate) {
+      r.add("set-date-order", rec, 7);
+      continue;
+    }
     const row: LedgerRow = { kind, tranDate: tranDate!, setDate: setDate!, ...a!, source: r.source(rec) };
     if (name !== undefined) row.name = name;
     ledger.push(row);

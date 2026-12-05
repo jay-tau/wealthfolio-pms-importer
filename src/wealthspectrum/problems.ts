@@ -62,6 +62,7 @@ const CODES = {
   "wrong-section": { check: "C2", unsupported: false, text: "has a trade in the wrong section for its settlement date" },
   "set-date-outside": { check: "C2", unsupported: false, text: "has a row whose Set Date is outside the period" },
   "tran-after-set": { check: "C2", unsupported: false, text: "has a row whose Tran Date is after its Set Date" },
+  "set-date-order": { check: "C1", unsupported: false, text: "has a row whose Set Date is earlier than the row before it; Bank Book rows are in settlement order" },
   // Securities (spec §5)
   "name-two-isins": { check: undefined, unsupported: false, text: "names one security with two different ISINs" },
   "name-without-isin": { check: undefined, unsupported: false, text: "has a traded security whose ISIN isn't in the dropped files; add Open Lots or the Statement of Capital Gain/Loss that lists it" },
