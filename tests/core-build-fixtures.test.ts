@@ -25,7 +25,9 @@ interface Act {
 }
 interface Step { drop: string; files?: Record<string, string>; activities?: Act[] | string }
 interface Expected {
-  trades?: string | { own?: Record<string, TradeRow> } | Record<string, TradeRow>;
+  /** The base chain's file, a table of trade IDs, or another expected file's table (`base`) plus the
+   * scenario's `own` trades (a table, or IDs taken from `base`: scenario 13 reuses 11c's). */
+  trades?: string | Record<string, TradeRow> | { base: string; own: Record<string, TradeRow> | string[] };
   securities?: Record<string, { isin: string; nameHash: string }>;
   steps: Step[];
 }
@@ -39,11 +41,26 @@ const LISTINGS: Listings = {
   INF000Z01018: { symbol: "EXETF", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "ETF" },
 };
 
+/** The expected file a `trades.base` names, or undefined for the base chain's base-trades.json. */
+function baseOf(e: Expected): Expected | undefined {
+  const t = e.trades;
+  if (t === undefined || typeof t === "string" || !("base" in t) || t.base === "base-trades.json") return undefined;
+  return json(t.base as string);
+}
+
 function tradeTable(e: Expected): Record<string, TradeRow> {
   const t = e.trades;
   if (t === undefined || typeof t === "string") return base.trades;
-  if ("own" in t) return { ...base.trades, ...(t.own as Record<string, TradeRow>) };
-  return t as Record<string, TradeRow>;
+  if (!("own" in t)) return t as Record<string, TradeRow>;
+  const from = baseOf(e) ? tradeTable(baseOf(e)!) : base.trades;
+  if (!Array.isArray(t.own)) return { ...from, ...(t.own as Record<string, TradeRow>) };
+  for (const id of t.own) assert.ok(from[id], `trade ${id} is in ${t.base}`);
+  return from;
+}
+
+function securitiesOf(e: Expected): Record<string, { isin: string; nameHash: string }> {
+  const b = baseOf(e);
+  return { ...(b ? securitiesOf(b) : base.securities), ...(e.securities ?? {}) };
 }
 
 const scenarios = readdirSync(FIX, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort();
@@ -63,19 +80,26 @@ function expectedActivities(dir: string, step: Step): { acts: Act[]; table: Reco
   const s02 = { acts: listOf("s02-overlap", "s02"), table: base.trades };
   const s03 = { acts: listOf("s03-next-day", "s03"), table: base.trades };
   const s12b = { acts: listOf("s12-pending-across", "b: 27/11"), table: base.trades };
+  const s12c = { acts: listOf("s12-pending-across", "c: 28/11 to 30/11"), table: base.trades };
   const ts = step.files?.transactionStatement;
   switch (`${dir} / ${step.drop}`) {
     case "s04-redrop / s01 (setup)":
     case "s04-redrop / s01 again":
-    case "s10-interrupted / s01 again (recovery)":
+    case "s10-interrupted / a: s01 again (recovery)":
+    case "s10-interrupted / b: s01 again (recovery, every row already stored)":
+    case "s10-interrupted / d: s01 after an interrupted Forget (an older generation's interval keys, no record)":
+    case "s10-interrupted / g: s01 while Forget is unfinished (record still there)":
     case "s11-ledger-precision / a: prices don't reproduce the ledger":
     case "s11-ledger-precision / b: fabricated closing balance":
       return s01;
     case "s04-redrop / s03 (setup)":
     case "s05-refusals / different client code":
     case "s05-refusals / changed timezone":
-    case "s10-interrupted / different drop while a batch is open":
+    case "s10-interrupted / c: different drop while a batch is open":
       return s03;
+    case "s10-interrupted / f: 30/11 again (an overlap after the reset)":
+      // Scenario 12 c's 30/11 copy: its activities are all on 30/11 (s10 NOTES.md).
+      return s12c;
     case "s04-redrop / s02 again":
     case "s08-restated / deleted earlier activity":
       return s02;
@@ -176,7 +200,7 @@ let compared = 0;
 for (const dir of scenarios) {
   test(`${dir}: build gives each drop's non-rounding activities exactly`, () => {
     const e = expectedOf[dir];
-    const securities = { ...base.securities, ...(e.securities ?? {}) };
+    const securities = securitiesOf(e);
     for (const step of e.steps) {
       const st = statementOf(step);
       const exp = expectedActivities(dir, step);
@@ -202,9 +226,10 @@ for (const dir of scenarios) {
 }
 
 test("every scenario with files was compared", () => {
-  // s01, s02, s03, s04 ×4, s05 ×3, s06 ×8 (C3–C10), s08 ×2, s09, s10 ×2, s11 ×3, s12 ×3 (a, b, c).
-  // Not built: s06's C1 and C2 and s07's three drops, which the parser refuses, and steps without files.
-  assert.equal(compared, 29);
+  // s01, s02, s03, s04 ×4, s05 ×3, s06 ×8 (C3–C10), s08 ×2, s09, s10 ×7 (a–d, f–h), s11 ×4 (a–d),
+  // s12 ×3 (a, b, c), s13 ×3 (a, b, c). Not built: s06's C1 and C2 and s07's three drops, which the
+  // parser refuses, and steps without files (s06 C11, s10 e, s12's setup).
+  assert.equal(compared, 38);
 });
 
 // ---------------------------------------------------------------------------------------------------
