@@ -458,9 +458,11 @@ relies on finding keys by prefix: every key the add-on reads or deletes is named
   1. Re-read the account's activities, the record, and the committed interval keys it needs
      (under the freshly read record's generation and `to`), never reusing values cached for the
      check screen. Rerun every check (C1–C11) against them, recomputing the plan, the rounding
-     activities and the intervals. If any check result, the normalised plan (rows to send and
-     rounding activities) or any interval's exact bounds differ from what was computed for the check
-     screen, nothing is written and the screen refreshes with the new results.
+     activities and the intervals. If anything differs from what was computed for the check screen
+     (every check result and every value the screen displayed, including the cash, cost and
+     realised-gain totals; the full normalised plan, rounding activities included; the record IDs
+     selected to send; and every interval's exact bounds), nothing is written and the screen
+     refreshes with the new results.
   2. Write the record with `batch`, and the drop's ledger dates added to `intervalDates`, before
      calling `import` (so every key step 4 writes is listed before it exists). On the first import
      (no record), the record is created with `fingerprint`, `timezone`, a new `generation`, `to:
