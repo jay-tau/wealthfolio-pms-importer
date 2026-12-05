@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { csvReads } from "../src/wealthspectrum/csv.ts";
-import { readDrop, readReport } from "../src/wealthspectrum/index.ts";
+import { Decimal, parseNumber, readDrop, readReport } from "../src/wealthspectrum/index.ts";
 import { LIMITS } from "../src/wealthspectrum/limits.ts";
 
 const read = (p: string) => readFileSync(`tests/fixtures/${p}`, "utf8");
@@ -57,8 +57,8 @@ function bankBookWithRecords(records: number): string {
   return [...lines.slice(0, i), ...Array<string>(extra).fill(lines[i - 1]), ...lines.slice(i)].join("\n") + "\n";
 }
 
-test("the limits are 12 files, 5 MiB and 20,000 records", () => {
-  assert.deepEqual(LIMITS, { files: 12, bytes: 5_242_880, records: 20_000 });
+test("the limits are 12 files, 5 MiB, 20,000 records and 15 integer digits", () => {
+  assert.deepEqual(LIMITS, { files: 12, bytes: 5_242_880, records: 20_000, integerDigits: 15 });
 });
 
 test("a drop of more than 12 files is refused before any file is read", () => {
@@ -150,4 +150,54 @@ test("a second file of a kind is recognised from its first records and refused w
   // A file whose first records aren't a report is read in full and named for what it is.
   const other = readDrop([...S01, "hello,world\n"]);
   assert.deepEqual(codes(other), [["unrecognised", 7]]);
+});
+
+/** Runs `f`, recording every text Decimal.parse converts and every string BigInt is given. */
+function conversions<T>(f: () => T): { result: T; parsed: string[]; bigints: string[] } {
+  const parse = Decimal.parse;
+  const big = globalThis.BigInt;
+  const parsed: string[] = [];
+  const bigints: string[] = [];
+  Decimal.parse = (t: string) => {
+    parsed.push(t);
+    return parse.call(Decimal, t);
+  };
+  globalThis.BigInt = Object.assign((v: string | number | bigint | boolean) => {
+    if (typeof v === "string") bigints.push(v);
+    return big(v);
+  }, { asIntN: big.asIntN, asUintN: big.asUintN }) as unknown as BigIntConstructor;
+  try {
+    return { result: f(), parsed, bigints };
+  } finally {
+    Decimal.parse = parse;
+    globalThis.BigInt = big;
+  }
+}
+
+test("a number with more than 15 digits before the decimal point is refused before it's converted", () => {
+  // 15 integer digits parse, 16 don't, signs and grouping commas aside.
+  assert.equal(parseNumber("999,999,999,999,999.99", 2)?.toString(), "999999999999999.99");
+  assert.equal(parseNumber("-999,999,999,999,999", 0)?.toString(), "-999999999999999");
+  assert.equal(parseNumber("1,000,000,000,000,000.00", 2), undefined);
+  assert.equal(parseNumber("-1,000,000,000,000,000", 0), undefined);
+  // In a file: the Bank Total's Balance (record 19, column 15).
+  const balance = (v: string) => BANK_BOOK.replace('Bank Total ,,,,,,,,,,"-6,482.20",0.00,4.90,"12,500.00","6,012.90",', `Bank Total ,,,,,,,,,,"-6,482.20",0.00,4.90,"12,500.00","${v}",`);
+  assert.deepStrictEqual(readReport(balance("999,999,999,999,999.99"), 2), { file: 2, kind: "bankBook", problems: [] });
+  const tooLarge = (file: number) => ({ file, kind: "bankBook", problems: [{
+    code: "number-too-large", check: "C1", file, report: "bankBook", record: 19, line: 22, column: 15,
+    message: `File ${file} (Bank Book), record 19 (line 22), column 15 has a number with more than 15 digits before the decimal point.`,
+  }] });
+  assert.deepStrictEqual(readReport(balance("1,000,000,000,000,000.00"), 2), tooLarge(2));
+  // A 1 MB number, grouped (so it has the shape of one) or not, is refused without converting it.
+  const grouped = "1" + ",000".repeat(262_144);
+  const ungrouped = "1".repeat(1_048_576);
+  for (const huge of [grouped, ungrouped]) {
+    const alone = conversions(() => parseNumber(huge, 0));
+    assert.deepStrictEqual(alone, { result: undefined, parsed: [], bigints: [] });
+  }
+  const inFile = conversions(() => readReport(balance(`${grouped}.00`), 2));
+  assert.deepStrictEqual(inFile.result, tooLarge(2));
+  assert.deepEqual(inFile.parsed.filter((t) => t.length > 32), [], "no long text converted");
+  assert.deepEqual(inFile.bigints.filter((t) => t.length > 32), []);
+  assert.ok(inFile.parsed.length > 0, "the file's other numbers were converted");
 });

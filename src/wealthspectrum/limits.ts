@@ -12,7 +12,22 @@ export const LIMITS = {
   bytes: 5 * 1024 * 1024,
   /** CSV records in one file (a quoted multi-line field is one record). */
   records: 20_000,
+  /** Digits before a number's decimal point (grouping commas and sign aside): up to
+   * 999,999,999,999,999.99, far beyond any amount in these reports. */
+  integerDigits: 15,
 } as const;
+
+/** True when the number text has more than `max` digits before its decimal point (or end). Stops
+ * once past it, and looks at nothing else: it runs before the text is matched or converted. */
+export function moreIntegerDigitsThan(text: string, max: number): boolean {
+  let n = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c === 0x2e) break; // "."
+    if (c >= 0x30 && c <= 0x39 && ++n > max) return true;
+  }
+  return false;
+}
 
 /** True when the text's UTF-8 encoding is longer than `max` bytes. Stops once past it. */
 export function moreBytesThan(text: string, max: number): boolean {

@@ -2,6 +2,7 @@
 // line numbers; cells are plain strings that the parsers read once and drop.
 
 import { Decimal } from "./decimal.ts";
+import { LIMITS, moreIntegerDigitsThan } from "./limits.ts";
 import { type Problem, type ProblemCode, type ReportKind, problem } from "./problems.ts";
 import type { LocalDate, Source } from "./types.ts";
 
@@ -109,8 +110,11 @@ export function parseDate(text: string): LocalDate | undefined {
   return `${m[3]}-${m[2]}-${m[1]}`;
 }
 
-/** A printed number: western comma groups, leading "-", `dp` decimals (exact or a [min, max] range). */
+/** A printed number: western comma groups, leading "-", `dp` decimals (exact or a [min, max] range),
+ * at most 15 digits before the decimal point (LIMITS.integerDigits). */
 export function parseNumber(text: string, dp: number | readonly [number, number]): Decimal | undefined {
+  // Bounded before anything else: a long digit string is never matched or converted to a BigInt.
+  if (moreIntegerDigitsThan(text, LIMITS.integerDigits)) return undefined;
   const m = NUMBER.exec(text);
   if (!m) return undefined;
   const n = (m[1] ?? "").length;
@@ -172,7 +176,12 @@ export class FileReader {
   }
 
   num(rec: Rec, index: number, dp: number | readonly [number, number]): Decimal | undefined {
-    const v = parseNumber(rec.cells[index] ?? "", dp);
+    const text = rec.cells[index] ?? "";
+    if (moreIntegerDigitsThan(text, LIMITS.integerDigits)) {
+      this.add("number-too-large", rec, index + 1);
+      return undefined;
+    }
+    const v = parseNumber(text, dp);
     if (v === undefined) this.add("bad-number", rec, index + 1);
     return v;
   }
