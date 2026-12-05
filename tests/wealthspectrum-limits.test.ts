@@ -122,21 +122,30 @@ test("a file of more than 20,000 records is refused before it's read; quoted lin
 });
 
 test("a second file of a kind is recognised from its first records and refused without reading the rest", () => {
-  // Second files whose bodies, after their headers, would be refused if read: a Bank Book with an
-  // unknown row kind and a broken quote at the end; a Capital Gain/Loss with an unterminated quote
-  // after its rows; a Bank Book with a CR in record 10.
-  const brokenBankBook = BANK_BOOK.replace(",Cash Deposits,18/11/2026,", ",ZQX Dividend,18/11/2026,").replace(/\n$/, '\nBank Total ,"broken\n');
-  const brokenGains = `${S01[3]}"ZQX unterminated,`;
+  // Second files malformed in their first body record, right after the records that identify them:
+  // a Capital Gain/Loss with an unterminated quote in record 2; Bank Books with a stray quote or a CR
+  // in record 7 (the first detail row, line 10 after the four-line address).
+  const gains = S01[3].split("\n");
+  const brokenGains = `${gains[0]}\n"ZQX unterminated,${gains[1]}\n`;
   const lines = BANK_BOOK.split("\n");
-  const crBankBook = [...lines.slice(0, 12), `${lines[12]}\r`, ...lines.slice(13)].join("\n");
-  assert.ok(lines[12].startsWith("ZZ0001,") && crBankBook.split("\n").length === lines.length, "the CR is in record 10 (line 13)");
-  const alone: [string, string][] = [[brokenBankBook, "not-csv"], [brokenGains, "not-csv"], [crBankBook, "encoding"]];
-  for (const [text, code] of alone) assert.deepEqual(readReport(text, 7).problems.map((p) => p.code), [code]);
-  for (const [second, kind] of [[brokenBankBook, "bankBook"], [brokenGains, "capitalGainLoss"], [crBankBook, "bankBook"]]) {
-    const { result: d, read } = spied(() => readDrop([...S01, second]));
-    assert.deepStrictEqual(d.files[6], { file: 7, kind, problems: [] }, kind);
-    assert.deepEqual(codes(d), [["duplicate-kind", 7]], kind);
-    assert.deepEqual(read, [1, 2, 3, 4, 5, 6], `${kind}: the second file isn't read in full`);
+  assert.ok(lines[9].startsWith("ZZ0001,") && !lines[8].startsWith("ZZ0001,"), "line 10 is record 7, the first detail row");
+  const record7 = (f: (l: string) => string) => [...lines.slice(0, 9), f(lines[9]), ...lines.slice(10)].join("\n");
+  const quoteBankBook = record7((l) => l.replace("EXAMPLE CLIENT", 'EXAMPLE "CLIENT'));
+  const crBankBook = record7((l) => `${l}\r`);
+  const cases: [string, string, string, number][] = [
+    ["Capital Gain/Loss, unterminated quote", brokenGains, "not-csv", 1],
+    ["Bank Book, stray quote", quoteBankBook, "not-csv", 6],
+    ["Bank Book, CR", crBankBook, "encoding", 6],
+  ];
+  for (const [name, second, alone, lastRecord] of cases) {
+    assert.deepEqual(readReport(second, 7).problems.map((p) => [p.code, p.record]), [[alone, alone === "encoding" ? undefined : lastRecord + 1]], `${name}, alone`);
+    const { result: d, read, records } = spied(() => readDrop([...S01, second]));
+    const kind = name.startsWith("Bank") ? "bankBook" : "capitalGainLoss";
+    assert.deepStrictEqual(d.files[6], { file: 7, kind, problems: [] }, name);
+    assert.deepEqual(codes(d), [["duplicate-kind", 7]], name);
+    assert.deepEqual(read, [1, 2, 3, 4, 5, 6], `${name}: the second file isn't read in full`);
+    // Reading stopped at the identifying header: the malformed record was never started.
+    assert.deepEqual(records[7], Array.from({ length: lastRecord }, (_, i) => i + 1), `${name}: records read`);
   }
   // A file whose first records aren't a report is read in full and named for what it is.
   const other = readDrop([...S01, "hello,world\n"]);
