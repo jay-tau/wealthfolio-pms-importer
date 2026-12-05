@@ -186,15 +186,23 @@ interface Step {
   drop: string;
   files?: Record<string, string>;
   openingBalance?: string;
-  state?: string | { record?: { to: string | null; intervals?: Intervals } | null; intervalKeys?: Intervals };
+  state?: string | {
+    record?: { to: string | null; generation?: string; intervals?: Intervals } | null;
+    /** Uncommitted keys under the record's generation. */
+    intervalKeys?: Intervals;
+    /** Keys under generations no record names (left by an interrupted Forget). */
+    otherGenerations?: Record<string, Intervals>;
+  };
   period?: { from: string; to: string };
   checks?: { C5?: { start?: { storedDate: string | null; stored: [string, string]; opening: string | null; overlap: [string, string] } } };
-  checkpoint?: { to: string; intervals?: Intervals };
+  checkpoint?: { to: string; generation?: string; intervals?: Intervals };
 }
 
-/** Stored state: the record's `to` ("" with no record or `to` null) and every stored `interval:` key
- * of the account, committed or not. */
-interface Stored { record: boolean; to: string; keys: Intervals }
+/** Stored state: the record's `to` ("" with no record or `to` null) and generation, and every stored
+ * interval key of the account by generation, committed or not. A record without a `generation` in
+ * its expected file has the generation "current" (only scenario 10 names generations). */
+interface Stored { record: boolean; generation?: string; to: string; keys: Record<string, Intervals> }
+const CURRENT = "current";
 
 /** The stored state before `step`. A state "after x" is the state after the step whose drop starts
  * with "x:" in the same file. */
@@ -208,25 +216,42 @@ function storedBefore(steps: Step[], step: Step, where: string): Stored {
     return storedAfter(steps, pred, `${where} ← ${pred.drop}`);
   }
   assert.ok(s, `${where}: no state`);
+  const keys: Record<string, Intervals> = {};
+  for (const [g, k] of Object.entries(s.otherGenerations ?? {})) keys[g] = { ...k };
   const r = s.record;
-  if (r === null || r === undefined) return { record: false, to: "", keys: { ...s.intervalKeys } };
-  return { record: true, to: r.to ?? "", keys: { ...r.intervals, ...s.intervalKeys } };
+  if (r === null || r === undefined) {
+    assert.equal(s.intervalKeys, undefined, `${where}: keys under no generation`);
+    return { record: false, to: "", keys };
+  }
+  const generation = r.generation ?? CURRENT;
+  assert.ok(!(generation in keys), `${where}: the record's generation is also listed as another`);
+  keys[generation] = { ...r.intervals, ...s.intervalKeys };
+  return { record: true, generation, to: r.to ?? "", keys };
 }
 
-/** The stored state after `step` (spec §7.2): creating a fresh record first deletes every interval
- * key; step 4 writes the checkpoint's keys and moves `to` forward. */
+/** The stored state after `step` (spec §7.2): a fresh record gets a new generation and nothing is
+ * deleted; step 4 writes the checkpoint's keys under the record's generation and moves `to` forward. */
 function storedAfter(steps: Step[], step: Step, where: string): Stored {
   const before = storedBefore(steps, step, where);
   const cp = step.checkpoint;
   assert.ok(cp, `${where}: step "${step.drop}" has no checkpoint`);
-  const keys = before.record ? before.keys : {};
-  return { record: true, to: cp.to > before.to ? cp.to : before.to, keys: { ...keys, ...cp.intervals } };
+  const keys = { ...before.keys };
+  let generation = before.generation;
+  if (!before.record) {
+    generation = cp.generation ?? CURRENT;
+    assert.ok(!(generation in keys), `${where}: a fresh record's generation ${generation} must be new`);
+    keys[generation] = {};
+  } else if (cp.generation !== undefined) {
+    assert.equal(cp.generation, generation, `${where}: the generation doesn't change`);
+  }
+  keys[generation!] = { ...keys[generation!], ...cp.intervals };
+  return { record: true, generation, to: cp.to > before.to ? cp.to : before.to, keys };
 }
 
-/** The committed record before `step`: its `to` and stored interval keys. */
+/** The record before `step`: its `to` and the interval keys under its generation (the only ones read). */
 function committedBefore(steps: Step[], step: Step, where: string): { to: string; intervals: Intervals } {
-  const { to, keys } = storedBefore(steps, step, where);
-  return { to, intervals: keys };
+  const { to, generation, keys } = storedBefore(steps, step, where);
+  return { to, intervals: generation === undefined ? {} : keys[generation] ?? {} };
 }
 
 /** A Bank Book's period and Opening Balance (plain decimal, or null without the row). */
@@ -246,12 +271,14 @@ function bankBookHead(path: string | undefined, where: string): { from: string; 
 test("each step's stored interval keys afterwards are the ones its expected file lists", () => {
   let n = 0;
   for (const { d, exp } of expectedFiles()) {
-    const steps: (Step & { storedKeysAfter?: string[] })[] = exp.steps;
+    const steps: (Step & { storedKeysAfter?: Record<string, string[]> })[] = exp.steps;
     for (const step of steps) {
       if (!step.storedKeysAfter) continue;
       n++;
       const where = `${d} ${step.drop}`;
-      assert.deepEqual(Object.keys(storedAfter(steps, step, where).keys).sort(), [...step.storedKeysAfter].sort(), where);
+      const got = Object.fromEntries(Object.entries(storedAfter(steps, step, where).keys).map(([g, k]) => [g, Object.keys(k).sort()]));
+      const want = Object.fromEntries(Object.entries(step.storedKeysAfter).map(([g, k]) => [g, [...k].sort()]));
+      assert.deepEqual(got, want, where);
     }
   }
   assert.ok(n >= 3, `steps with storedKeysAfter: ${n}`);
@@ -306,23 +333,29 @@ test("every later drop's C5 start is the latest committed key before `from` (or 
   assert.ok(none >= 2, `starts without a committed key: ${none}`);
 });
 
-test("scenario 10: a fresh record deletes leftover keys, including one no drop writes, before a later overlap's C5", () => {
+test("scenario 10: a fresh record's new generation leaves an older generation's keys unread, including one no drop writes", () => {
   const steps: Step[] = JSON.parse(read("s10-interrupted/expected.json")).steps;
   const i = steps.findIndex((s) => s.drop.startsWith("d: s01 after an interrupted Forget"));
-  const fresh = steps[i] as Step & { afterStep2: { intervalKeys: Intervals }; storedKeysAfter: string[] };
+  const fresh = steps[i];
   assert.ok(typeof fresh.state === "object" && fresh.state.record === null, "no record");
-  const leftovers = Object.keys(fresh.state.intervalKeys ?? {});
-  const unwritten = leftovers.filter((k) => !(k in fresh.checkpoint!.intervals!));
-  assert.ok(unwritten.length > 0, "a leftover key on a date the fresh drop doesn't write");
-  assert.deepEqual(fresh.afterStep2.intervalKeys, {}, "every key deleted when the fresh record is created");
-  assert.deepEqual(fresh.storedKeysAfter, Object.keys(fresh.checkpoint!.intervals!).sort());
+  const old = fresh.state.otherGenerations ?? {};
+  const oldGens = Object.keys(old);
+  assert.ok(oldGens.length > 0, "an older generation's keys");
+  assert.ok(fresh.checkpoint!.generation && !oldGens.includes(fresh.checkpoint!.generation), "the fresh record gets a new generation");
+  const unwritten = oldGens.flatMap((g) => Object.keys(old[g]).filter((k) => !(k in fresh.checkpoint!.intervals!)).map((k) => [g, k] as const));
+  assert.ok(unwritten.length > 0, "an old key on a date the fresh drop doesn't write");
+  // Nothing is deleted: the old keys are still stored after the fresh import.
+  const after = storedAfter(steps, fresh, "s10 d");
+  for (const g of oldGens) assert.deepEqual(after.keys[g], old[g], `${g} keys still stored`);
   const overlap = steps.slice(i + 1).find((s) => s.checks?.C5?.start)!;
   assert.equal(overlap.state, "after e", "the overlap reads the state the setup step leaves");
   assert.equal(steps.find((s) => s.drop.startsWith("e:"))!.state, "after d", "the setup step reads the state the fresh import leaves");
+  const stored = storedBefore(steps, overlap, "s10 overlap");
   const { to, intervals } = committedBefore(steps, overlap, "s10 overlap");
-  for (const k of unwritten) {
-    assert.ok(!(k in intervals), `${k} is gone`);
-    // Had it survived, it would be committed and later than the right start: the step guards that.
+  for (const [g, k] of unwritten) {
+    assert.ok(k in stored.keys[g], `${g}:${k} is still stored`);
+    assert.ok(!(k in intervals), `${k} isn't under the record's generation`);
+    // Had it been read, it would be committed and later than the right start: the step guards that.
     assert.ok(k < overlap.period!.from && k <= to && k > overlap.checks!.C5!.start!.storedDate!, `${k} would have been picked`);
   }
 });

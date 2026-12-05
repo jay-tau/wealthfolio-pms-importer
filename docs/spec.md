@@ -177,8 +177,8 @@ comment "Rounding". Amounts are sent as positive magnitudes.
 **Feasibility check (C5)** instead of a fixed allowance. The core tracks an interval [lo, hi] that
 must contain the PMS's exact settled balance:
 
-- If no committed `interval:` key is dated before `from` (an inception drop, or a re-drop that starts
-  after inception but before the first ledger row), it starts at [0, 0], and the drop must have no
+- If no committed `interval:` key (under the record's generation, §7.2) is dated before `from` (an
+  inception drop, or a re-drop that starts after inception but before the first ledger row), it starts at [0, 0], and the drop must have no
   Opening Balance row or one of 0.00: the cash before the first ledger row is zero. Otherwise
   [Opening Balance − ₹0.005, Opening Balance + ₹0.005] must overlap the stored interval of the last
   committed ledger date before `from` (§7.2), and the walk starts from that overlap, so overlapping drops and re-drops start from the right day. (The
@@ -399,22 +399,30 @@ In add-on storage (which replicates to paired devices):
 
 ```
 salt                      random, created once
-account:<accountId>       { fingerprint, timezone, to | null, digest, batch?, forgetting? }
-interval:<accountId>:<date>   [lo, hi] at the end of each committed ledger date (§3.4)
+account:<accountId>       { fingerprint, timezone, generation, to | null, digest, intervalDates,
+                            batch?, forgetting? }
+interval:<accountId>:<generation>:<date>   [lo, hi] at the end of each committed ledger date (§3.4)
 ```
 
+Add-on storage can only get, set and delete a key it names exactly; it can't list keys. So nothing
+relies on finding keys by prefix: every key the add-on reads or deletes is named by the record.
+
 - `fingerprint` = SHA-256(salt + client code). `timezone` is pinned at the first import (§3.7).
+- `generation` = a random value created with the record (a fresh one each time a record is created,
+  never reused). Interval keys carry it, and only keys under the record's current generation are
+  ever read. Keys from an older generation (left by an interrupted "Forget this account", §7.3)
+  are never read, so they can't be mistaken for this history's, whatever their dates.
+- `intervalDates` = every date the record has written, or is about to write, an interval key for
+  (sorted ISO dates: a few kilobytes even for years of daily imports, well under the storage value
+  limit). Forget deletes exactly these keys.
 - `interval:…` = the feasibility interval (§3.4) after each ledger date, one small key per date: only
   dates with Bank Book detail rows get one, never a date with only the Opening Balance row. A drop
   writes the ledger dates it covers; for committed dates the values must be equal (C5). Only keys
   dated ≤ the record's `to` count as committed: a key dated after `to` is left over from an
   unfinished batch and is ignored by C5 and the next drop's start. During recovery (an open batch),
-  keys after `to` may be rewritten before step 4 publishes the checkpoint. A key can also be left
-  with no record (an interrupted "Forget this account", §7.3) on a date no later drop writes (a day
-  without ledger rows); once a new record's `to` passed it, it would look committed. So **creating a
-  fresh `account:` record** (the first import, when there is no record) first deletes every
-  `interval:<accountId>:*` key, then writes the record: every key that can be committed was written
-  by a drop under that record.
+  keys after `to` may be rewritten before step 4 publishes the checkpoint. All of this is within the
+  record's generation: a key under another generation is never read, even on a date (a day without
+  ledger rows) that no drop under the current generation writes.
 - `forgetting` = true while "Forget this account" (§7.3) runs. A drop for an account whose record
   has `forgetting` is refused, saying to press "Forget this account" again, until Forget is pressed
   again and finishes.
@@ -433,12 +441,13 @@ interval:<accountId>:<date>   [lo, hi] at the end of each committed ledger date 
 - Without a batch, no add-on activity may be dated after `to` (or exist at all when `to` is null).
 - **Write protocol**, one import at a time per account:
   1. Re-read the account's activities and the record; rerun C2, C3 and C11 against them.
-  2. Write the record with `batch` before calling `import`. On the first import (no record), first
-     delete every `interval:<accountId>:*` key, then write the record with `fingerprint`,
-     `timezone`, `to: null`, the empty digest and `batch`.
+  2. Write the record with `batch`, and the drop's ledger dates added to `intervalDates`, before
+     calling `import` (so every key step 4 writes is listed before it exists). On the first import
+     (no record), the record is created with `fingerprint`, `timezone`, a new `generation`, `to:
+     null`, the empty digest, `intervalDates` and `batch`; nothing is deleted first.
   3. Import, wait (§6), re-read. Every planned row must be stored and POSTED with the planned fields,
      and no other add-on row may exist after the record's `to`.
-  4. Write the drop's interval keys, then publish the checkpoint: one write of the record with
+  4. Write the drop's interval keys under the record's generation, then publish the checkpoint: one write of the record with
      `to` = max(stored `to`, new `to`), the new `digest`, and `batch` cleared. Interval keys after the
      old `to` count only once that write lands.
 - **Recovery**: while a record has a `batch`, only a drop with the same `from`, `to` and planHash is
@@ -459,15 +468,19 @@ account's activities in Wealthfolio (the screen says how), then presses "Forget 
 settings panel, and re-drops from inception.
 
 "Forget this account" first confirms the account has no add-on activities left. Then it writes the
-record with `forgetting: true`, deletes the account's `interval:` keys, and deletes the `account:`
-record last. If it's interrupted:
+record with `forgetting: true`, deletes `interval:<accountId>:<generation>:<date>` for each date in
+the record's `intervalDates` under the record's own generation (deleting a key that was never
+written is harmless), and deletes the `account:` record last. It never touches another generation's
+keys, so a repeated Forget, or one racing a new import's fresh record, can't delete the new
+history's keys. If it's interrupted:
 
 - **The record still exists** (with `forgetting`): every drop for the account is refused until the
-  user presses "Forget this account" again and it finishes. Its remaining keys are never read.
-- **The record is gone** but some `interval:` keys remain: the next drop is a first import. Its C5
-  starts at [0, 0] and compares nothing with the leftover keys, and creating its fresh record (§7.2
-  step 2) first deletes every `interval:<accountId>:*` key, including ones on dates the drop doesn't
-  write. So no interval from the forgotten import is ever committed under the new record.
+  user presses "Forget this account" again, which repeats the deletions from the same
+  `intervalDates` and finishes. Its remaining keys are never read.
+- **The record is gone** but some of its keys remain: they're under the old generation, which no
+  record names any more, so they're never read. The next drop is a first import: its C5 starts at
+  [0, 0], and its fresh record gets a new generation. Nothing needs deleting first. The old keys
+  stay in storage, unread (a few small values).
 
 ## 8. User flow and check screen
 
@@ -538,8 +551,9 @@ Each is added only with a real export, a made-up fixture in the same layout, and
      security where one spans two lots.
   10. Interrupted import (crash after `import`, before step 4): the same drop recovers; a different
       drop is refused. Interrupted Forget: drops refused while its record remains; once the record
-      is gone, a fresh inception drop deletes the leftover interval keys (including one on a date it
-      doesn't write), so a later overlap starts from the right stored date.
+      is gone, a fresh inception drop gets a new generation, so the leftover interval keys
+      (including one on a date it doesn't write) are never read and a later overlap starts from the
+      right stored date.
   11. Printed prices that don't reproduce the ledger: refused. A fabricated closing balance:
       refused. Half-paisa ties printed half-even: accepted.
   12. A pending trade that settles in a period after the next one (pending across a whole drop).

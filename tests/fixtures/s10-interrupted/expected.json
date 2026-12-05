@@ -11,7 +11,14 @@
           "to": null,
           "fingerprint": "SHA-256(salt + \"ZZ0001\")",
           "timezone": "Asia/Kolkata",
+          "generation": "G1",
           "digest": "of nothing",
+          "intervalDates": [
+            "2026-11-16",
+            "2026-11-17",
+            "2026-11-18",
+            "2026-11-19"
+          ],
           "batch": {
             "from": "2026-11-16",
             "to": "2026-11-19",
@@ -62,7 +69,14 @@
           "to": null,
           "fingerprint": "SHA-256(salt + \"ZZ0001\")",
           "timezone": "Asia/Kolkata",
+          "generation": "G1",
           "digest": "of nothing",
+          "intervalDates": [
+            "2026-11-16",
+            "2026-11-17",
+            "2026-11-18",
+            "2026-11-19"
+          ],
           "batch": {
             "from": "2026-11-16",
             "to": "2026-11-19",
@@ -79,7 +93,7 @@
             "0"
           ]
         },
-        "intervalKeysNote": "Left by the interrupted step 4, after the record's to (null), so not committed. 17/11 holds a wrong value on purpose: C5 ignores uncommitted keys and recovery overwrites them."
+        "intervalKeysNote": "Under the record's generation G1, left by the interrupted step 4, after the record's to (null), so not committed. 17/11 holds a wrong value on purpose: C5 ignores uncommitted keys and recovery overwrites them."
       },
       "files": {
         "transactionStatement": "s01-inception/transaction-statement.csv",
@@ -136,25 +150,27 @@
       "newCount": 0
     },
     {
-      "drop": "d: s01 after an interrupted Forget (leftover interval keys, no record)",
+      "drop": "d: s01 after an interrupted Forget (an older generation's interval keys, no record)",
       "state": {
-        "account": "empty: the user deleted every add-on activity and pressed \"Forget this account\". The record is gone, but three of the account's interval keys remain. (Forget deletes the keys first and the record last, so this shouldn't happen; the step checks it would be harmless.)",
+        "account": "empty: the user deleted every add-on activity and pressed \"Forget this account\". The record is gone, but three of its interval keys remain, under the forgotten record's generation G0. (Forget deletes the keys first and the record last, so this shouldn't happen; the step checks it would be harmless.)",
         "record": null,
-        "intervalKeys": {
-          "2026-11-16": [
-            "1367.6645",
-            "1367.665"
-          ],
-          "2026-11-18": [
-            "9999.995",
-            "10000.005"
-          ],
-          "2026-11-28": [
-            "5000",
-            "5000.005"
-          ]
+        "otherGenerations": {
+          "G0": {
+            "2026-11-16": [
+              "1367.6645",
+              "1367.665"
+            ],
+            "2026-11-18": [
+              "9999.995",
+              "10000.005"
+            ],
+            "2026-11-28": [
+              "5000",
+              "5000.005"
+            ]
+          }
         },
-        "intervalKeysNote": "Left over from an earlier, different import. 28/11 is a Saturday without ledger rows: scenario 12 c covers it (28/11 to 30/11) but writes keys only for ledger dates, so no checkpoint overwrites it, and once the record's to passes 28/11 it would look committed. With no record they are absent from this drop's C5."
+        "otherGenerationsNote": "Keys interval:<accountId>:G0:<date>, left over from an earlier, different import whose record (generation G0) is gone. 28/11 is a Saturday without ledger rows: scenario 12 c covers it (28/11 to 30/11) but writes keys only for ledger dates. Storage can't list keys, so nothing finds or deletes them; no record names G0, so nothing reads them."
       },
       "files": {
         "transactionStatement": "s01-inception/transaction-statement.csv",
@@ -171,7 +187,7 @@
         "C4": "pass",
         "C5": {
           "result": "pass",
-          "why": "No record, so this is a first import: the walk starts at [0, 0] and the leftover keys are ignored. Nothing is compared with them: 16/11 rebuilds to [8331.8761, 8331.885] and 18/11 to [6763.495, 6763.5035], which differ from the leftovers, and C5 still passes."
+          "why": "No record, so this is a first import: the walk starts at [0, 0]. The G0 keys aren't read: 16/11 rebuilds to [8331.8761, 8331.885] and 18/11 to [6763.495, 6763.5035], which differ from them, and C5 still passes."
         },
         "C6": "pass",
         "C7": "pass",
@@ -183,9 +199,10 @@
       "activities": "scenario 1's 20, all new",
       "newCount": 20,
       "alreadyImportedCount": 0,
-      "outcome": "import, as scenario 1. Step 2 creates a fresh record, so it first deletes every interval:<accountId>:* key (16/11, 18/11 and 28/11), then writes the record with batch. Step 4 writes scenario 1's four keys. 28/11 isn't among them, so without the deletion it would still be stored",
+      "outcome": "import, as scenario 1. Step 2 creates a fresh record with a new generation, G1, and intervalDates 16/11 to 19/11; nothing is deleted. Step 4 writes scenario 1's four keys under G1. The G0 keys stay in storage, unread",
       "checkpoint": {
         "to": "2026-11-19",
+        "generation": "G1",
         "intervals": {
           "2026-11-16": [
             "8331.8761",
@@ -205,16 +222,19 @@
           ]
         }
       },
-      "afterStep2": {
-        "intervalKeys": {},
-        "note": "every leftover key deleted before the record exists; no later drop's C5 can see them"
-      },
-      "storedKeysAfter": [
-        "2026-11-16",
-        "2026-11-17",
-        "2026-11-18",
-        "2026-11-19"
-      ]
+      "storedKeysAfter": {
+        "G0": [
+          "2026-11-16",
+          "2026-11-18",
+          "2026-11-28"
+        ],
+        "G1": [
+          "2026-11-16",
+          "2026-11-17",
+          "2026-11-18",
+          "2026-11-19"
+        ]
+      }
     },
     {
       "drop": "e: s03, then s12 a, b and c (setup, as scenarios 3 and 12)",
@@ -249,19 +269,26 @@
           ]
         }
       },
-      "storedKeysAfter": [
-        "2026-11-16",
-        "2026-11-17",
-        "2026-11-18",
-        "2026-11-19",
-        "2026-11-20",
-        "2026-11-23",
-        "2026-11-25",
-        "2026-11-26",
-        "2026-11-27",
-        "2026-11-30"
-      ],
-      "stateNote": "scenario 1 imported after the reset: to 19/11, keys 16/11 to 19/11 only (the leftovers were deleted when the fresh record was created)"
+      "storedKeysAfter": {
+        "G0": [
+          "2026-11-16",
+          "2026-11-18",
+          "2026-11-28"
+        ],
+        "G1": [
+          "2026-11-16",
+          "2026-11-17",
+          "2026-11-18",
+          "2026-11-19",
+          "2026-11-20",
+          "2026-11-23",
+          "2026-11-25",
+          "2026-11-26",
+          "2026-11-27",
+          "2026-11-30"
+        ]
+      },
+      "stateNote": "scenario 1 imported after the reset under generation G1: to 19/11, G1 keys 16/11 to 19/11. The G0 keys are still stored but never read"
     },
     {
       "drop": "f: 30/11 again (an overlap after the reset)",
@@ -287,7 +314,7 @@
         "C4": "pass",
         "C5": {
           "result": "pass",
-          "why": "Last committed ledger date before 30/11 is 27/11 (no key for 28/11 or 29/11), stored [8055.3596, 8055.365]. Opening 8,055.36 ± 0.005 overlaps it; the walk is scenario 12 c's and ends at [8137.415, 8137.425], equal to the stored 30/11 key.",
+          "why": "Last committed ledger date before 30/11 under generation G1 is 27/11 (G1 has no key for 28/11 or 29/11), stored [8055.3596, 8055.365]. Opening 8,055.36 ± 0.005 overlaps it; the walk is scenario 12 c's and ends at [8137.415, 8137.425], equal to the stored 30/11 key.",
           "start": {
             "storedDate": "2026-11-27",
             "stored": [
@@ -325,29 +352,43 @@
         }
       },
       "filesNote": "scenario 12 c's files exported for 30/11 only: the same rows and figures, period line From 30/11/2026 To 30/11/2026 and the Opening Balance dated 30/11",
-      "stateNote": "scenarios 1, 3 and 12 imported after the reset: the record ends 30/11. No 28/11 key: the fresh record's creation deleted it. Had it survived, 28/11 would be the last key before 30/11 and ≤ to (30/11), the start would be [5000, 5000.005], and the opening 8,055.36 ± 0.005 wouldn't overlap it.",
-      "storedKeysAfter": [
-        "2026-11-16",
-        "2026-11-17",
-        "2026-11-18",
-        "2026-11-19",
-        "2026-11-20",
-        "2026-11-23",
-        "2026-11-25",
-        "2026-11-26",
-        "2026-11-27",
-        "2026-11-30"
-      ]
+      "stateNote": "scenarios 1, 3 and 12 imported after the reset: the record ends 30/11, generation G1. The G0 keys are still stored, including G0's 28/11 [5000, 5000.005]. Only G1 keys are read: had G0's 28/11 been read, it would be the last key before 30/11 and ≤ to (30/11), the start would be [5000, 5000.005], and the opening 8,055.36 ± 0.005 wouldn't overlap it.",
+      "storedKeysAfter": {
+        "G0": [
+          "2026-11-16",
+          "2026-11-18",
+          "2026-11-28"
+        ],
+        "G1": [
+          "2026-11-16",
+          "2026-11-17",
+          "2026-11-18",
+          "2026-11-19",
+          "2026-11-20",
+          "2026-11-23",
+          "2026-11-25",
+          "2026-11-26",
+          "2026-11-27",
+          "2026-11-30"
+        ]
+      }
     },
     {
       "drop": "g: s01 while Forget is unfinished (record still there)",
       "state": {
-        "account": "empty: the user deleted every add-on activity and pressed \"Forget this account\"; it set forgetting, deleted the 16/11 and 17/11 keys and was interrupted",
+        "account": "empty: the user deleted every add-on activity and pressed \"Forget this account\"; it set forgetting, deleted the G1 keys for 16/11 and 17/11 (from intervalDates) and was interrupted",
         "record": {
           "to": "2026-11-19",
           "fingerprint": "SHA-256(salt + \"ZZ0001\")",
           "timezone": "Asia/Kolkata",
+          "generation": "G1",
           "digest": "of scenario 1's 20 activities",
+          "intervalDates": [
+            "2026-11-16",
+            "2026-11-17",
+            "2026-11-18",
+            "2026-11-19"
+          ],
           "forgetting": true,
           "intervals": {
             "2026-11-18": [
@@ -371,7 +412,7 @@
       },
       "refusal": {
         "reason": "forget unfinished",
-        "why": "The record has forgetting set. Every drop is refused until \"Forget this account\" is pressed again and finishes (it deletes the remaining keys, then the record). Its remaining keys are never read."
+        "why": "The record has forgetting set. Every drop is refused until \"Forget this account\" is pressed again and finishes: it deletes the G1 keys for every date in intervalDates (16/11 and 17/11 again, harmlessly, then 18/11 and 19/11), then the record. It never touches another generation's keys. Its remaining keys are never read."
       },
       "outcome": "refused",
       "newCount": 0

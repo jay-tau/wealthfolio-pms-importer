@@ -29,10 +29,15 @@ Conventions in `expected.json`:
   `interval:` key's date to its `[lo, hi]`; `checkpoint.intervals` lists the keys the drop writes
   (the record afterwards holds those plus the earlier ones). Only keys dated ≤ the record's `to`
   are committed.
+- All keys in `state.record.intervals`, `state.intervalKeys` (uncommitted) and `checkpoint.intervals`
+  are under the record's generation. Expected files name generations (`generation`, `G0`, `G1`)
+  only in scenario 10; elsewhere there's one generation. `state.otherGenerations` maps an older
+  generation to keys it left behind, which are stored but never read. A step without a record that
+  has a `checkpoint` creates a fresh record with a new generation (`checkpoint.generation`).
 - A `state` may be a string `"after x"`: the stored state after the step whose `drop` starts with
   `x:` in the same file, that is, that step's state plus its `checkpoint` (its intervals added, its
-  `to` as the record's `to`). If that step had no record, its fresh record first deleted every
-  stored `interval:` key (spec §7.2). `storedKeysAfter` lists every stored key after a step.
+  `to` as the record's `to`). `storedKeysAfter` lists every stored key after a step, by
+  generation.
 - A later drop's C5 may give a `start`: `storedDate` (the last committed ledger date before `from`),
   its `stored` interval, the `opening` balance, and the `overlap` of [opening − 0.005, opening +
   0.005] with the stored interval, where the walk starts (spec §3.4). With no committed key before
@@ -62,15 +67,17 @@ Conventions in `expected.json`:
   (a refusal earlier in the order stops it, it needs every ledger row paired first, or it depends
   on rounding that isn't computed).
 
-## Interval keys without a record
+## Interval keys and generations
 
-"Forget this account" sets `forgetting` on the record, deletes the account's `interval:` keys and
-deletes its `account:` record last (spec §7.3). While the record exists, drops are refused. If keys
-are left with no record, the next drop is a first import: its C5 starts at [0, 0] and compares
-nothing with them, and creating its fresh record first deletes every `interval:<accountId>:*` key,
-including ones on dates no drop writes (a weekend). `s10-interrupted` has steps for both: leftover
-keys (scenario 11c's 16/11 value and made-up 18/11 and Sat 28/11 ones) are gone before any later C5
-runs, so a 30/11-only re-drop after scenarios 1, 3 and 12 starts from 27/11, not 28/11.
+Interval keys are `interval:<accountId>:<generation>:<date>` (spec §7.2). Each record has a random
+`generation`, made when the record is created, and lists its `intervalDates`; only keys under the
+record's generation are read. Storage can't list keys, so nothing deletes by prefix: "Forget this
+account" sets `forgetting`, deletes the keys for its `intervalDates` under its own generation and
+deletes the record last (spec §7.3). While that record exists, drops are refused. Keys left after
+an interrupted Forget are under a generation no record names: the next first import gets a new
+generation and never reads them. `s10-interrupted` has steps for both: leftover keys under `G0`
+(scenario 11c's 16/11 value and made-up 18/11 and Sat 28/11 ones) stay stored but unread, so a
+30/11-only re-drop after scenarios 1, 3 and 12 (under `G1`) starts from 27/11, not 28/11.
 
 ## Assumptions the spec leaves open
 

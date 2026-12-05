@@ -23,34 +23,40 @@ Its only CSVs are `s12c-30/` (below); the other steps use scenario 1's, 3's and 
 
 ## An interrupted Forget
 
-"Forget this account" sets `forgetting` on the record, deletes the account's `interval:` keys, then
-deletes the record (spec §7.3).
+Interval keys are `interval:<accountId>:<generation>:<date>`, and the record names its generation
+and the `intervalDates` it has written (spec §7.2). "Forget this account" sets `forgetting` on the
+record, deletes the keys for its `intervalDates` under its own generation, then deletes the record
+(spec §7.3). Storage can't list keys, so nothing else is ever deleted. In this file the forgotten
+import's generation is `G0` and the new one `G1` (placeholders for random values).
 
-**Record gone, keys left.** The account is empty and has no record, but three `interval:` keys are
-left: 16/11 [1367.6645, 1367.665] (scenario 11c's value), 18/11 [9999.995, 10000.005] and Sat 28/11
+**Record gone, G0 keys left.** The account is empty and has no record, but three G0 keys are left:
+16/11 [1367.6645, 1367.665] (scenario 11c's value), 18/11 [9999.995, 10000.005] and Sat 28/11
 [5000, 5000.005] (both made up). Dropping `s01-inception` is a first import: C5 starts at [0, 0],
-ignores the keys and compares nothing with them, and passes with scenario 1's trace (16/11 ends at
-[8331.8761, 8331.885] and 18/11 at [6763.495, 6763.5035], both different from the leftovers). Step 2
-creates a fresh record, so it first deletes every `interval:<accountId>:*` key (all three), then
-writes the record. Step 4 writes scenario 1's four keys, so storage then holds exactly 16/11 to
-19/11. No drop ever writes 28/11 (a Saturday without ledger rows: scenario 12 c covers it, from 28/11,
-but writes keys only for ledger dates), so only the deletion removes it.
+reads no G0 key, and passes with scenario 1's trace (16/11 ends at [8331.8761, 8331.885] and 18/11
+at [6763.495, 6763.5035], both different from the G0 values). Step 2 creates a fresh record with a
+new generation, G1, and `intervalDates` 16/11 to 19/11; nothing is deleted. Step 4 writes scenario
+1's four keys under G1. The three G0 keys stay in storage, and no record names G0, so they're never
+read. No G1 drop ever writes 28/11 (a Saturday without ledger rows: scenario 12 c covers it, from
+28/11, but writes keys only for ledger dates), so only the generation keeps G0's 28/11 out.
 
 Then `s03-next-day` and `s12-pending-across` a, b and c are imported as in scenarios 3 and 12; the
-record ends 30/11 with keys 16/11 to 19/11, 20/11, 23/11, 25/11, 26/11, 27/11 and 30/11 (each
-scenario's checkpoint values, unchanged).
+record ends 30/11 with G1 keys 16/11 to 19/11, 20/11, 23/11, 25/11, 26/11, 27/11 and 30/11 (each
+scenario's checkpoint values, unchanged). Storage still holds G0's three keys.
 
 **The later overlap.** The user re-drops 30/11 alone: `s12c-30/` is scenario 12 c's three files
 exported for 30/11 only (period line From 30/11/2026 To 30/11/2026, Opening Balance dated 30/11;
 every row and figure as in 12 c). From 30/11 is an overlap of the committed 30/11, and C5 starts
-from the last committed key before 30/11. (Re-dropping 12 c itself, from 28/11, would start from
-27/11 whether or not 28/11 survived.) Keys dated < 30/11 and ≤ `to` 30/11: the latest is 27/11 [8055.3596, 8055.365]. Opening 8,055.36 ± 0.005 = [8055.355, 8055.365]; overlap
+from the last committed G1 key before 30/11. (Re-dropping 12 c itself, from 28/11, would start from
+27/11 even if G0's 28/11 were read.) G1 keys dated < 30/11 and ≤ `to` 30/11: the latest is 27/11 [8055.3596, 8055.365]. Opening 8,055.36 ± 0.005 = [8055.355, 8055.365]; overlap
 = [max(8055.3596, 8055.355), min(8055.365, 8055.365)] = [8055.3596, 8055.365], scenario 12 c's start.
 The walk is then 12 c's and ends at [8137.415, 8137.425], equal to the stored 30/11 key. All three
-rows are already imported: `import` isn't called. Had 28/11 survived, it would be the latest key
-before 30/11 and ≤ `to`, the start would be [5000, 5000.005], and [8055.355, 8055.365] wouldn't
+rows are already imported: `import` isn't called. Had G0's 28/11 been read, it would be the latest
+key before 30/11 and ≤ `to`, the start would be [5000, 5000.005], and [8055.355, 8055.365] wouldn't
 overlap it: C5 would fail a correct drop.
 
-**Record still there.** If Forget is interrupted after deleting the 16/11 and 17/11 keys, the record
-(with `forgetting`) remains. Dropping `s01-inception` is refused: the screen says to press "Forget
-this account" again. The remaining keys (18/11, 19/11) are never read.
+**Record still there.** If Forget is interrupted after deleting the G1 keys for 16/11 and 17/11, the
+record (generation G1, `intervalDates` 16/11 to 19/11, `forgetting`) remains. Dropping
+`s01-inception` is refused: the screen says to press "Forget this account" again. That repeats the
+deletions for every date in `intervalDates` under G1 (16/11 and 17/11 again, harmlessly), then
+deletes the record. It never touches another generation's keys. The remaining keys (18/11, 19/11)
+are never read.
