@@ -4,7 +4,7 @@
 import { parseBankBook, BB_HEADER, BB_TITLE, type BankBookFile } from "./bank-book.ts";
 import { CGL_HEADER, parseCapitalGainLoss, type CapitalGainLossFile } from "./capital-gain-loss.ts";
 import { CR_HEADER, CR_TITLE, parseCapitalRegister, type CapitalRegisterFile } from "./capital-register.ts";
-import { FileReader, type Rec, isLabel, readCsv } from "./csv.ts";
+import { FileReader, type Rec, isLabel, isRow, readCsv } from "./csv.ts";
 import { OL_HEADER, OL_TITLE, parseOpenLots, type OpenLotsFile } from "./open-lots.ts";
 import { PA_HEADER, PA_TITLE, parsePortfolioAppraisal, type PortfolioAppraisalFile } from "./portfolio-appraisal.ts";
 import { type Problem, type ReportKind, problem } from "./problems.ts";
@@ -57,8 +57,7 @@ function isHeader(kind: ReportKind, rec: Rec | undefined, header: string): boole
   if (!rec) return false;
   // Open Lots prints its 16 headings with a 17th, empty field.
   const cells = kind === "openLots" && rec.cells.length === 17 && rec.cells[16] === "" ? rec.cells.slice(0, 16) : rec.cells;
-  const want = header.split(",");
-  return cells.length === want.length && cells.every((c, i) => c === want[i]);
+  return isRow({ ...rec, cells }, header);
 }
 
 /** The report kind, and whether its header row is the exact known one. A report whose title and

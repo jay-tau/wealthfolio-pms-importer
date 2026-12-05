@@ -180,6 +180,14 @@ export class FileReader {
   }
 }
 
+/** The record's cells are exactly `text` split at its commas, cell by cell (a fixed row: a header,
+ * a heading). A cell holding a comma doesn't match two cells, though the joined text would. */
+export function isRow(rec: Rec | undefined, text: string): boolean {
+  if (!rec) return false;
+  const want = text.split(",");
+  return rec.cells.length === want.length && rec.cells.every((c, i) => c === want[i]);
+}
+
 /** True when every cell after the first is empty (a label or title line). */
 export function isLabel(rec: Rec | undefined): boolean {
   return !!rec && rec.cells.slice(1).every((c) => c === "");

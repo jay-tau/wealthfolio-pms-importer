@@ -1,7 +1,7 @@
 // Capital Register, docs/wealthspectrum-layouts.md. 10 fields per record. Only the capital-at-cost
 // Credit and Debit (fields 5 and 6) of each row are kept; narration is dropped.
 
-import { FileReader, type Rec, captionCode, isLabel } from "./csv.ts";
+import { FileReader, type Rec, captionCode, isLabel, isRow } from "./csv.ts";
 import { periodLine } from "./transaction-statement.ts";
 import type { CapitalFlow, LocalDate } from "./types.ts";
 
@@ -23,7 +23,7 @@ export function parseCapitalRegister(recs: Rec[], r: FileReader): CapitalRegiste
   if (!isLabel(recs[2]) || recs[2].cells[0] === "") r.add("title-changed", recs[2]);
   const period = periodLine(recs[3], "to");
   if (!period) r.add("period-line", recs[3]);
-  if (recs[4]?.cells.join(",") !== GROUP_HEADING) r.add("header-changed", recs[4]);
+  if (!isRow(recs[4], GROUP_HEADING)) r.add("header-changed", recs[4]);
 
   const flows: CapitalFlow[] = [];
   let i = 6;

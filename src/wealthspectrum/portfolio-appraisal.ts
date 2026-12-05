@@ -2,7 +2,7 @@
 // Only the Cost of the Cash and Cash Rec/Payable rows is kept. % G/L and % Assets (grouped and quoted
 // from 1,000%) aren't read.
 
-import { FileReader, type Rec, captionCode, isLabel, parseDate } from "./csv.ts";
+import { FileReader, type Rec, captionCode, isLabel, isRow, parseDate } from "./csv.ts";
 import type { Decimal } from "./decimal.ts";
 import type { LocalDate } from "./types.ts";
 
@@ -31,7 +31,7 @@ export function parsePortfolioAppraisal(recs: Rec[], r: FileReader): PortfolioAp
   if (!asOf) r.add("period-line", recs[3]);
   if (!isLabel(recs[4]) || recs[4].cells[0] !== "By Asset Class") r.add("title-changed", recs[4]);
   if (!recs[5] || recs[5].cells.some((c) => c !== "")) r.add("title-changed", recs[5]);
-  if (recs[7]?.cells.join(",") !== ",,,,,Accrued Income,,,") r.add("title-changed", recs[7]);
+  if (!isRow(recs[7], ",,,,,Accrued Income,,,")) r.add("title-changed", recs[7]);
   if (!isLabel(recs[8]) || recs[8].cells[0] !== "Equity") r.add("unknown-section", recs[8]);
 
   // Equity rows: shape only, nothing kept. The cash rows' labels are reserved for the Cash and

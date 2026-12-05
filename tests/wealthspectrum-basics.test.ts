@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
-import { readCsv } from "../src/wealthspectrum/csv.ts";
+import { isRow, readCsv } from "../src/wealthspectrum/csv.ts";
 import { Decimal, normaliseName, parseDate, parseNumber, sum } from "../src/wealthspectrum/index.ts";
 import * as ref from "./support/decimal.ts";
 
@@ -90,6 +90,16 @@ test("printed numbers: western grouping, a leading minus and the column's decima
 test("name normalisation: trim, collapse whitespace, ASCII upper-case", () => {
   assert.equal(normaliseName("  Example   Industries\tLtd "), "EXAMPLE INDUSTRIES LTD");
   assert.equal(normaliseName("é ltd"), "é LTD");
+});
+
+test("fixed rows are compared cell by cell, not as joined text", () => {
+  const rec = (cells: string[]) => ({ cells, record: 1, line: 1 });
+  assert.ok(isRow(rec(["", "", "", "", "", "Accrued Income", "", "", ""]), ",,,,,Accrued Income,,,"));
+  // The same text once joined, but a comma inside a cell: two headings merged, or a heading split.
+  assert.ok(!isRow(rec(["", "", "", "", ",Accrued Income", "", "", ""]), ",,,,,Accrued Income,,,"));
+  assert.ok(!isRow(rec(["Quantity,Unit Price", "Brkg."]), "Quantity,Unit Price,Brkg."));
+  assert.ok(!isRow(rec(["a", "b"]), "a,b,"));
+  assert.ok(!isRow(undefined, "a"));
 });
 
 test("CSV records keep their record and first-line numbers across a quoted multi-line field", () => {
