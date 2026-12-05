@@ -9,10 +9,24 @@
         "account": "after scenario 1: the 20 activities of s01-inception/expected.json stored and POSTED",
         "record": {
           "to": "2026-11-19",
-          "interval": [
-            "6012.895",
-            "6012.905"
-          ],
+          "intervals": {
+            "2026-11-16": [
+              "8331.8761",
+              "8331.885"
+            ],
+            "2026-11-17": [
+              "4873.085",
+              "4873.0945"
+            ],
+            "2026-11-18": [
+              "6763.495",
+              "6763.5035"
+            ],
+            "2026-11-19": [
+              "6012.895",
+              "6012.905"
+            ]
+          },
           "timezone": "Asia/Kolkata",
           "batch": null
         }
@@ -226,7 +240,25 @@
         "C4": "pass",
         "C5": {
           "result": "pass",
-          "why": "Opening Balance 6,763.50 is the end-of-18/11 balance. The interval it must be checked against is the one at 18/11, [6763.495, 6763.5035], not the checkpoint's interval at 19/11 (see NOTES.md: the spec only stores the interval at `to`). Every row then keeps the interval non-empty, ending at [8972.415, 8972.4224]."
+          "why": "The last committed ledger date before `from` (19/11) is 18/11, stored [6763.495, 6763.5035]. Opening Balance 6,763.50 ± 0.005 = [6763.495, 6763.505] overlaps it; the walk starts from the overlap [6763.495, 6763.5035], not from the 19/11 key. 19/11 rebuilds to [6012.895, 6012.905], equal to the stored key (a committed date). Every row keeps the interval non-empty, ending at [8972.415, 8972.4224].",
+          "start": {
+            "storedDate": "2026-11-18",
+            "stored": [
+              "6763.495",
+              "6763.5035"
+            ],
+            "opening": "6763.5",
+            "overlap": [
+              "6763.495",
+              "6763.5035"
+            ]
+          },
+          "rebuiltCommitted": {
+            "2026-11-19": [
+              "6012.895",
+              "6012.905"
+            ]
+          }
         },
         "C6": "not-applicable",
         "C7": "pass",
@@ -243,10 +275,24 @@
       "alreadyImportedCount": 7,
       "checkpoint": {
         "to": "2026-11-25",
-        "interval": [
-          "8972.415",
-          "8972.4224"
-        ]
+        "intervals": {
+          "2026-11-19": [
+            "6012.895",
+            "6012.905"
+          ],
+          "2026-11-20": [
+            "8000.11",
+            "8000.115"
+          ],
+          "2026-11-23": [
+            "7444.865",
+            "7444.8654"
+          ],
+          "2026-11-25": [
+            "8972.415",
+            "8972.4224"
+          ]
+        }
       }
     }
   ]

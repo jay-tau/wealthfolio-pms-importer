@@ -9,10 +9,24 @@
         "account": "after scenario 1",
         "record": {
           "to": "2026-11-19",
-          "interval": [
-            "6012.895",
-            "6012.905"
-          ],
+          "intervals": {
+            "2026-11-16": [
+              "8331.8761",
+              "8331.885"
+            ],
+            "2026-11-17": [
+              "4873.085",
+              "4873.0945"
+            ],
+            "2026-11-18": [
+              "6763.495",
+              "6763.5035"
+            ],
+            "2026-11-19": [
+              "6012.895",
+              "6012.905"
+            ]
+          },
           "timezone": "Asia/Kolkata",
           "batch": null
         }
@@ -30,7 +44,7 @@
       "checks": {
         "C2": {
           "result": "fail",
-          "why": "The record ends 19/11, and these files start 27/11 > 19/11 + 1 day.",
+          "why": "The record ends Thu 19/11. These files start Fri 27/11: after 19/11 + 1 day, and after the first weekday after 19/11 (Fri 20/11).",
           "message": "Your last import ended 19/11. These files start 27/11. Download them from 20/11."
         }
       },
@@ -44,10 +58,24 @@
         "account": "after scenario 1",
         "record": {
           "to": "2026-11-19",
-          "interval": [
-            "6012.895",
-            "6012.905"
-          ],
+          "intervals": {
+            "2026-11-16": [
+              "8331.8761",
+              "8331.885"
+            ],
+            "2026-11-17": [
+              "4873.085",
+              "4873.0945"
+            ],
+            "2026-11-18": [
+              "6763.495",
+              "6763.5035"
+            ],
+            "2026-11-19": [
+              "6012.895",
+              "6012.905"
+            ]
+          },
           "timezone": "Asia/Kolkata",
           "batch": null
         },
@@ -89,10 +117,24 @@
         "account": "after scenario 1",
         "record": {
           "to": "2026-11-19",
-          "interval": [
-            "6012.895",
-            "6012.905"
-          ],
+          "intervals": {
+            "2026-11-16": [
+              "8331.8761",
+              "8331.885"
+            ],
+            "2026-11-17": [
+              "4873.085",
+              "4873.0945"
+            ],
+            "2026-11-18": [
+              "6763.495",
+              "6763.5035"
+            ],
+            "2026-11-19": [
+              "6012.895",
+              "6012.905"
+            ]
+          },
           "timezone": "Asia/Kolkata",
           "batch": null
         },
@@ -108,9 +150,21 @@
         "from": "2026-11-20",
         "to": "2026-11-25"
       },
-      "refusal": {
-        "reason": "timezone",
-        "why": "The record's pinned timezone is Asia/Kolkata, but Wealthfolio's timezone setting is now UTC (spec §3.7). Rebuilt times would differ from stored ones, so the drop is refused with an explanation. The spec doesn't say which check (C1-C11) this belongs to."
+      "checks": {
+        "C1": "pass",
+        "C2": {
+          "result": "fail",
+          "why": "The record's pinned timezone is Asia/Kolkata, but Wealthfolio's timezone setting is now UTC. C2 requires them to be equal (spec §3.7, §6), because rebuilt times would differ from stored ones. The screen explains this."
+        },
+        "C3": "pass",
+        "C4": "pass",
+        "C5": "pass",
+        "C6": "not-applicable",
+        "C7": "pass",
+        "C8": "pass",
+        "C9": "pass",
+        "C10": "not-applicable",
+        "C11": "not-applicable"
       },
       "outcome": "refused",
       "newCount": 0

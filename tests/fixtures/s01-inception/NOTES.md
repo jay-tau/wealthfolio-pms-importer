@@ -62,7 +62,7 @@ The drift moves both ways on consecutive days: −0.0011, +0.0081, +0.0010, −0
 
 Footers: the printed Buy/Sell rows add up to −701.32 − 966.10 − 2948.37 − 506.97 − 609.59 − 749.85 =
 −6,482.20, and the exact sum is −6482.1977 → −6,482.20. The printed Expenses rows add up to 0.70 + 2.95 +
-0.51 + 0.75 = 4.91, but the total prints the exact sum 4.903525 → 4.90 (README assumption 4). That's
+0.51 + 0.75 = 4.91, but the total prints the exact sum 4.903525 → 4.90 (README assumption 3). That's
 within ₹0.005 × 4 + ₹0.005 = 0.025. Dep/With = 12,500.00. Balance 6,012.90 = the last row's.
 12500 − 6482.20 − 4.90 = 6012.90.
 
@@ -105,4 +105,12 @@ Credits (16/11, 10,000.00) and (18/11, 2,500.00) are the same multiset as the tw
 
 ## Checkpoint
 
-`to` = 19/11 and interval = [6012.895, 6012.905].
+`to` = 19/11, and one interval key per ledger date (spec §7.2), the interval after that date's last
+row in the table above:
+
+| Date | Interval |
+| --- | --- |
+| 16/11 | [8331.8761, 8331.885] |
+| 17/11 | [4873.085, 4873.0945] |
+| 18/11 | [6763.495, 6763.5035] |
+| 19/11 | [6012.895, 6012.905] |

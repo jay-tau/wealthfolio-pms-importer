@@ -16,10 +16,36 @@
         "account": "after scenarios 1 and 3",
         "record": {
           "to": "2026-11-25",
-          "interval": [
-            "8972.415",
-            "8972.4224"
-          ]
+          "intervals": {
+            "2026-11-16": [
+              "8331.8761",
+              "8331.885"
+            ],
+            "2026-11-17": [
+              "4873.085",
+              "4873.0945"
+            ],
+            "2026-11-18": [
+              "6763.495",
+              "6763.5035"
+            ],
+            "2026-11-19": [
+              "6012.895",
+              "6012.905"
+            ],
+            "2026-11-20": [
+              "8000.11",
+              "8000.115"
+            ],
+            "2026-11-23": [
+              "7444.865",
+              "7444.8654"
+            ],
+            "2026-11-25": [
+              "8972.415",
+              "8972.4224"
+            ]
+          }
         }
       },
       "files": {
@@ -100,7 +126,22 @@
         "C2": "pass",
         "C3": "pass",
         "C4": "pass",
-        "C5": "pass",
+        "C5": {
+          "result": "pass",
+          "why": "Last committed ledger date before 26/11 is 25/11, stored [8972.415, 8972.4224]. Opening 8,972.42 ± 0.005 overlaps it; the walk starts from [8972.415, 8972.4224] and ends at [8467.6076, 8467.615].",
+          "start": {
+            "storedDate": "2026-11-25",
+            "stored": [
+              "8972.415",
+              "8972.4224"
+            ],
+            "opening": "8972.42",
+            "overlap": [
+              "8972.415",
+              "8972.4224"
+            ]
+          }
+        },
         "C6": {
           "result": "pass",
           "why": "S4 is pending. Appraisal Cash 8,467.61 = Grand Total Balance. Rec/Payable 335.46 = S4's Settlement Amount 335.46. Replay cash 8803.0684 − 8467.61 = 335.4584, within 0.015 of 335.46."
@@ -115,10 +156,12 @@
       "newCount": 5,
       "checkpoint": {
         "to": "2026-11-26",
-        "interval": [
-          "8467.6076",
-          "8467.615"
-        ]
+        "intervals": {
+          "2026-11-26": [
+            "8467.6076",
+            "8467.615"
+          ]
+        }
       }
     },
     {
@@ -171,7 +214,22 @@
           "result": "pass",
           "why": "T9's leg is the only one due. S4 isn't due (settles after `to`), so there's no carry-in."
         },
-        "C5": "pass",
+        "C5": {
+          "result": "pass",
+          "why": "Last committed ledger date before 27/11 is 26/11, stored [8467.6076, 8467.615]. Opening 8,467.61 ± 0.005 overlaps it; the walk starts from [8467.6076, 8467.615] and ends at [8055.3596, 8055.365].",
+          "start": {
+            "storedDate": "2026-11-26",
+            "stored": [
+              "8467.6076",
+              "8467.615"
+            ],
+            "opening": "8467.61",
+            "overlap": [
+              "8467.6076",
+              "8467.615"
+            ]
+          }
+        },
         "C6": {
           "result": "pass",
           "why": "The stored S4 settles 30/11 > 27/11, so it's pending and the Appraisal is required. Cash 8,055.36 = Grand Total Balance. Rec/Payable 335.46. Replay cash 8390.8184 − 8055.36 = 335.4584."
@@ -186,10 +244,12 @@
       "newCount": 2,
       "checkpoint": {
         "to": "2026-11-27",
-        "interval": [
-          "8055.3596",
-          "8055.365"
-        ]
+        "intervals": {
+          "2026-11-27": [
+            "8055.3596",
+            "8055.365"
+          ]
+        }
       }
     },
     {
@@ -245,13 +305,31 @@
       },
       "checks": {
         "C1": "pass",
-        "C2": "pass",
+        "C2": {
+          "result": "pass",
+          "why": "The record ends Fri 27/11 and these files start Mon 30/11. That's after 27/11 + 1 day, but it's the first weekday after 27/11, so it isn't a gap (spec §7.2)."
+        },
         "C3": "pass",
         "C4": {
           "result": "pass",
-          "why": "Carry-in S4 (trade 26/11 < from 30/11 ≤ settlement 30/11) pairs with the Sell row (Tran 26/11, Set 30/11, 335.80 = round(335.7984)) and its STT row (0.34), by nameHash."
+          "why": "Carry-in S4 (trade 26/11 < from 30/11 ≤ settlement 30/11) pairs with the Sell row (Tran 26/11, Set 30/11, |335.80 − 335.7984| = 0.0016 ≤ 0.005) and its STT row (0.34), by nameHash."
         },
-        "C5": "pass",
+        "C5": {
+          "result": "pass",
+          "why": "Last committed ledger date before 30/11 is 27/11, stored [8055.3596, 8055.365]. Opening 8,055.36 ± 0.005 overlaps it; the walk starts from [8055.3596, 8055.365] and ends at [8137.415, 8137.425].",
+          "start": {
+            "storedDate": "2026-11-27",
+            "stored": [
+              "8055.3596",
+              "8055.365"
+            ],
+            "opening": "8055.36",
+            "overlap": [
+              "8055.3596",
+              "8055.365"
+            ]
+          }
+        },
         "C6": "not-applicable",
         "C7": "pass",
         "C8": "pass",
@@ -263,10 +341,12 @@
       "newCount": 3,
       "checkpoint": {
         "to": "2026-11-30",
-        "interval": [
-          "8137.415",
-          "8137.425"
-        ]
+        "intervals": {
+          "2026-11-30": [
+            "8137.415",
+            "8137.425"
+          ]
+        }
       }
     }
   ]

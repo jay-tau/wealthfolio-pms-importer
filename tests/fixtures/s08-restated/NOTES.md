@@ -7,7 +7,7 @@ State: scenario 1 imported. Drop `a/` (Transaction Statement, Bank Book and Open
 
 - T6' amount = 3 × (249.8000 + 0.1500) = 749.85 (was 749.8497). Its STT is unchanged at 0.7494 →
   0.75, and its Settlement Amount is 749.85 + 0.7494 = 750.5994 → 750.60, also unchanged.
-- The PMS's exact balance is 0.0003 higher from 19/11 on. Printed Balances that change: 20/11 after
+- The PMS's exact balance is 0.0003 lower from 19/11 on. Printed Balances that change: 20/11 after
   S2, 8002.104975 → 8,002.10 (was 8,002.11); after STT S1, 8001.114975 → 8,001.11 (was 8,001.12); and
   23/11, 7444.864975 → 7,444.86 (was 7,444.87).
 - Open Lots: POWER 19/11 unit cost 249.9500.
@@ -15,7 +15,10 @@ State: scenario 1 imported. Drop `a/` (Transaction Statement, Bank Book and Open
 Rounding: 19/11 settled = 6763.50 − 749.85 − 0.75 = 6012.90, so there's no rounding. 20/11 = 8000.11 −
 8000.1165 = −0.0065. 23/11 = 7444.86 − 7444.8604 = −0.0004, a FEE. 25/11 = 8972.42 − (7444.86 + 1529.082 −
 1.53) = +0.008. The interval stays non-empty (19/11 [6012.895, 6012.905]; 20/11 [8000.105, 8000.115];
-25/11 [8972.415, 8972.422]).
+25/11 [8972.415, 8972.422]). The walk starts from the stored 18/11 key overlapped with the Opening
+Balance, [6763.495, 6763.5035], as in scenario 2. T6' −749.85 → [6013.645, 6013.6535] ∩ [6013.645,
+6013.655], then STT −(0.75 ± 0.005) → [6012.89, 6012.9085] ∩ [6012.895, 6012.905] = [6012.895,
+6012.905]: equal to the stored 19/11 key, so C5 passes on the committed date.
 
 C11 fails on 19/11, the record's only committed day in the drop. The stored BUY T6, its STT FEE and
 the rounding FEE 0.0003 have no rebuilt match (T6's tuple includes brkg, and the STT's tuple includes

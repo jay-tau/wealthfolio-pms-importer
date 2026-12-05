@@ -1,7 +1,8 @@
 # Scenario 2: 19/11/2026 to 25/11/2026, overlapping scenario 1 by one day
 
-State: scenario 1 imported (record `to` = 19/11). Files: Transaction Statement, Bank Book, Open Lots
-and Capital Gain/Loss. There's no Appraisal because nothing is pending at 25/11 (README assumption 6),
+State: scenario 1 imported (record `to` = 19/11, with interval keys for 16/11 to 19/11; see
+scenario 1's checkpoint). Files: Transaction Statement, Bank Book, Open Lots
+and Capital Gain/Loss. There's no Appraisal because nothing is pending at 25/11 (README assumption 4),
 and no Capital Register because there are no deposits.
 
 ## Trades
@@ -49,13 +50,15 @@ rebuilt roundings before d.
 
 ## C5 and the interval at the start of an overlapping drop
 
-The spec says a later drop starts from "the interval stored at the last checkpoint". That's the
-interval at 19/11 end, [6012.895, 6012.905]. This drop's Opening Balance is the 18/11 end, 6,763.50,
-which isn't in it. Read literally, every overlapping drop would fail C5. The expected result assumes
-the intended reading: the interval at the end of `from` − 1. Scenario 1's row trace gives that as
-[6763.495, 6763.5035]. A weaker start, [Opening − 0.005, Opening + 0.005] = [6763.495, 6763.505], gives
-the same result here. Rows: T6 [6013.6453, 6013.6538], STT [6012.895, 6012.905], then as in scenario 3,
-ending at [8972.415, 8972.4224].
+The last committed ledger date before `from` (19/11) is 18/11, whose stored interval is
+[6763.495, 6763.5035]. The Opening Balance 6,763.50 ± 0.005 = [6763.495, 6763.505] overlaps it, and the
+walk starts from the overlap, [6763.495, 6763.5035] (spec §3.4, C5). The 19/11 key, [6012.895,
+6012.905], is the end of the day this drop starts on, so it isn't the start.
+
+Rows: T6 −749.8497 → [6013.6453, 6013.6538] ∩ [6013.645, 6013.655] = [6013.6453, 6013.6538]. STT T6
+−(0.75 ± 0.005) → [6012.8903, 6012.9088] ∩ [6012.895, 6012.905] = [6012.895, 6012.905], equal to the
+stored 19/11 key, as C5 requires on a committed date. Then as in scenario 3: 20/11 ends at
+[8000.11, 8000.115], 23/11 at [7444.865, 7444.8654], 25/11 at [8972.415, 8972.4224].
 
 ## C11
 
@@ -77,4 +80,6 @@ Open Lots: INDUSTRIES 3; POWER 2 + 3 = 5; ETF 48 + 30 + 27 = 105. Shares-Listed 
 
 ## Checkpoint
 
-`to` = 25/11 and interval = [8972.415, 8972.4224].
+`to` = 25/11. Interval keys written: 19/11 [6012.895, 6012.905] (unchanged), 20/11 [8000.11,
+8000.115], 23/11 [7444.865, 7444.8654] and 25/11 [8972.415, 8972.4224]. 24/11 has no ledger rows, so
+no key.
