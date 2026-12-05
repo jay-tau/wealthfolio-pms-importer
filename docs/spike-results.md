@@ -9,7 +9,7 @@ add-on it installs is [`spike/addon.tsx`](../spike/addon.tsx), and the checks ar
 [`spike/checks.mjs`](../spike/checks.mjs). Each required check is a set of assertions: PASS when all
 of them hold, FAIL or ERROR otherwise, and `pnpm spike` exits non-zero unless every required check
 is PASS. Observations are recorded as OBSERVED; nothing depends on them. The run recorded here
-passed all 15 required checks, and so did two more runs.
+passed all 15 required checks; three runs in a row on Node 26.14.0 gave the same results.
 [`tests/spike-checks.test.mjs`](../tests/spike-checks.test.mjs) replays a recorded run through the
 checks and tampers with it, so each check is shown to fail when Wealthfolio behaves otherwise.
 
