@@ -149,26 +149,77 @@ test("the renderer reproduces scenario 11c's half-even ties and its continuation
 const expectedFiles = () =>
   [...new Set(manifest.files.map((f) => f.path.split("/")[2])), "s04-redrop", "s10-interrupted"].map((d) => ({ d, exp: JSON.parse(read(`${d}/expected.json`)) }));
 
-test("every later drop's C5 start is the overlap of the stored key and the Opening Balance ± 0.005", () => {
+type Intervals = Record<string, [string, string]>;
+interface Step {
+  drop: string;
+  state?: string | { record?: { to: string | null; intervals?: Intervals } | null; intervalKeys?: Intervals };
+  period?: { from: string; to: string };
+  checks?: { C5?: { start?: { storedDate: string; stored: [string, string]; opening: string; overlap: [string, string] } } };
+  checkpoint?: { to: string; intervals?: Intervals };
+}
+
+/** The committed record before `step`: its `to` and stored interval keys. A state "after x" is the
+ * state of the step whose drop starts with "x:" plus that step's checkpoint. */
+function committedBefore(steps: Step[], step: Step, where: string): { to: string; intervals: Intervals } {
+  const s = step.state;
+  if (typeof s === "string") {
+    const m = /^after (\S+)$/.exec(s);
+    assert.ok(m, `${where}: state "${s}" isn't "after x"`);
+    const pred = steps.find((x) => x.drop.startsWith(`${m[1]}:`));
+    assert.ok(pred, `${where}: no step "${m[1]}:"`);
+    assert.ok(pred.checkpoint, `${where}: step "${pred.drop}" has no checkpoint`);
+    const before = committedBefore(steps, pred, `${where} ← ${pred.drop}`);
+    return { to: pred.checkpoint.to, intervals: { ...before.intervals, ...pred.checkpoint.intervals } };
+  }
+  const r = s?.record;
+  assert.ok(r && r.to && r.intervals, `${where}: state has no committed record with intervals`);
+  return { to: r.to, intervals: r.intervals };
+}
+
+test("every later drop's C5 start is the latest committed key before `from`, overlapped with the Opening Balance ± 0.005", () => {
   const half = dec("0.005");
   let n = 0;
   for (const { d, exp } of expectedFiles()) {
-    for (const step of exp.steps) {
+    const steps: Step[] = exp.steps;
+    for (const step of steps) {
       const start = step.checks?.C5?.start;
       if (!start) continue;
       n++;
-      const stored = step.state?.record?.intervals?.[start.storedDate];
-      if (stored) assert.deepEqual(stored, start.stored, `${d} ${step.drop}: stored key`);
-      // The start date is the last stored key before `from`.
-      const before = Object.keys(step.state?.record?.intervals ?? { [start.storedDate]: 0 }).filter((k) => k < step.period.from).sort();
-      assert.equal(before[before.length - 1], start.storedDate, `${d} ${step.drop}: last key before from`);
-      const lo = dec(start.stored[0]) > dec(start.opening) - half ? dec(start.stored[0]) : dec(start.opening) - half;
-      const hi = dec(start.stored[1]) < dec(start.opening) + half ? dec(start.stored[1]) : dec(start.opening) + half;
-      assert.ok(lo <= hi, `${d} ${step.drop}: overlap is empty`);
-      assert.deepEqual([plain(lo), plain(hi)], start.overlap, `${d} ${step.drop}: overlap`);
+      const where = `${d} ${step.drop}`;
+      const { to, intervals } = committedBefore(steps, step, where);
+      const from = step.period!.from;
+      const candidates = Object.keys(intervals).filter((k) => k < from && k <= to).sort();
+      assert.ok(candidates.length > 0, `${where}: no committed key before ${from}`);
+      const latest = candidates[candidates.length - 1];
+      assert.equal(latest, start.storedDate, `${where}: the latest committed key before from`);
+      const stored = intervals[latest];
+      assert.deepEqual(stored, start.stored, `${where}: stored value`);
+      const lo = dec(stored[0]) > dec(start.opening) - half ? dec(stored[0]) : dec(start.opening) - half;
+      const hi = dec(stored[1]) < dec(start.opening) + half ? dec(stored[1]) : dec(start.opening) + half;
+      assert.ok(lo <= hi, `${where}: overlap is empty`);
+      assert.deepEqual([plain(lo), plain(hi)], start.overlap, `${where}: overlap`);
     }
   }
-  assert.ok(n >= 6, `C5 starts checked: ${n}`);
+  assert.ok(n >= 7, `C5 starts checked: ${n}`);
+});
+
+test("scenario 10: a fresh record deletes leftover keys, including one no drop writes, before a later overlap's C5", () => {
+  const steps: Step[] = JSON.parse(read("s10-interrupted/expected.json")).steps;
+  const i = steps.findIndex((s) => s.drop.startsWith("s01 after an interrupted Forget"));
+  const fresh = steps[i] as Step & { afterStep2: { intervalKeys: Intervals }; storedKeysAfter: string[] };
+  assert.ok(typeof fresh.state === "object" && fresh.state.record === null, "no record");
+  const leftovers = Object.keys(fresh.state.intervalKeys ?? {});
+  const unwritten = leftovers.filter((k) => !(k in fresh.checkpoint!.intervals!));
+  assert.ok(unwritten.length > 0, "a leftover key on a date the fresh drop doesn't write");
+  assert.deepEqual(fresh.afterStep2.intervalKeys, {}, "every key deleted when the fresh record is created");
+  assert.deepEqual(fresh.storedKeysAfter, Object.keys(fresh.checkpoint!.intervals!).sort());
+  const overlap = steps.slice(i + 1).find((s) => s.checks?.C5?.start)!;
+  const { to, intervals } = committedBefore(steps, overlap, "s10 overlap");
+  for (const k of unwritten) {
+    assert.ok(!(k in intervals), `${k} is gone`);
+    // Had it survived, it would be committed and later than the right start: the step guards that.
+    assert.ok(k < overlap.period!.from && k <= to && k > overlap.checks!.C5!.start!.storedDate, `${k} would have been picked`);
+  }
 });
 
 test("record tuples are strings except an integer n", () => {
