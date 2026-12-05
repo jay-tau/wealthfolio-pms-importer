@@ -706,6 +706,9 @@ test("generated items keep links as links, escape other < and > outside code spa
     "fix!: move the settings (#19)\n\nBREAKING CHANGE: follow [the migration guide](<https://example.com/migrate>)",
     "fix: mail <mailto:a@example.com?subject=x> for help (#20)",
     "fix: see [the spec](<docs/spec.md>) for the layouts (#21)",
+    "fix: follow [matching rules](https://example.com/search?q=<account:cash>) (#22)",
+    "fix: read [the guide](<docs/guide.md> \"The guide\") first (#23)",
+    "fix: see [my notes](<docs/my notes.md>) (#24)",
   ]) commit(dir, message);
   let result = refresh(dir, "1.2.0");
   assert.equal(result.status, 0, result.stderr);
@@ -714,13 +717,16 @@ test("generated items keep links as links, escape other < and > outside code spa
     improvements: ["- Accept `amount >= 0` (#12)", "- Rename the statuses (#15)"],
     fixes: [
       "- Show `<tag>` in errors (#13)",
-      "- Link https://example.com/help from errors (#16)",
+      "- Link [https://example.com/help](https://example.com/help) from errors (#16)",
       "- Keep &lt;!-- x --&gt; out (#17)",
       "- Compare a &lt; b and c &gt; d, or &lt;tr&gt; rows (#18)",
       "- ```csv``` should import (#14)",
       "- Move the settings (#19)",
-      "- Mail mailto:a@example.com?subject=x for help (#20)",
+      "- Mail [mailto:a@example.com?subject=x](mailto:a@example.com?subject=x) for help (#20)",
       "- See [the spec](docs/spec.md) for the layouts (#21)",
+      "- Follow [matching rules](https://example.com/search?q=&lt;account:cash&gt;) (#22)",
+      "- Read [the guide](docs/guide.md \"The guide\") first (#23)",
+      "- See [my notes](&lt;docs/my notes.md&gt;) (#24)",
     ],
   });
   release(dir);
@@ -783,13 +789,13 @@ test("a generated item's text can't start a block: its first character is escape
   ]);
 });
 
-test("generated text has tabs replaced by spaces", async () => {
+test("generated text has tabs as spaces, and as \\t inside code spans", async () => {
   const dir = await repo(header + section("## [Unreleased]"));
-  commit(dir, "fix: tabs\tin the title (#2)\n\nBREAKING CHANGE: use\t`a\tb`\ttabs");
+  commit(dir, "fix: tabs\tin the title (#2)\n\nBREAKING CHANGE: rename `Client\tCode` to `Client Code`");
   const result = refresh(dir);
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(readLists(await readChangelog(dir), "Unreleased"), {
-    upgrading: ["- Use `a b` tabs (#2)"], improvements: [], fixes: ["- Tabs in the title (#2)"],
+    upgrading: ["- Rename `Client\\tCode` to `Client Code` (#2)"], improvements: [], fixes: ["- Tabs in the title (#2)"],
   });
 });
 

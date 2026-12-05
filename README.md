@@ -129,10 +129,11 @@ And everywhere in CHANGELOG.md outside fenced code blocks, above the first relea
   line indented by one to three spaces and then a closing fence for the block, where GitHub may
   end it.
 
-Generated items have tabs replaced by spaces. Outside code spans, a link written
-`[text](<url>)` becomes `[text](url)` and an autolink `<https://...>` becomes the bare URL (GitHub
-links it; a `<mailto:...>` stays as text), and any other `<` and `>` is written as `&lt;` and
-`&gt;`, so a title can't open a comment or tag. An item whose text would start a block (a fence,
+In generated items, a tab is a space, or `\t` inside a code span. Outside code spans, a link
+destination in angle brackets, `[text](<url>)` or `[text](<url> "title")`, loses the brackets when
+the URL has no spaces; a stand-alone `<https://...>`, `<http://...>` or `<mailto:...>` becomes an
+explicit link, `[target](target)`; and every other `<` and `>`, in link destinations too, is
+written as `&lt;` and `&gt;`, so a title can't open a comment or tag. An item whose text would start a block (a fence,
 `#`, a list marker, or a line of `=` or `-`) gets its first character escaped. Generated text with
 a backslash before a backtick is refused.
 

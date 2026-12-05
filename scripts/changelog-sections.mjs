@@ -212,25 +212,91 @@ export function parseChangelog(text) {
   return { lines, eol, code, sections, references };
 }
 
-// The line with "<" and ">" written as &lt; and &gt; outside code spans, so that it can't open an
-// HTML comment or tag: for generated list items. First, outside code spans, a link destination in
-// angle brackets without spaces, [text](<url>), loses its brackets, and an autolink, <scheme:...>,
-// becomes its bare text (GitHub links a bare https:// URL; a mailto: target stays as text).
+const escapeAngles = (text) => text.replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+const balanced = (text) => {
+  let depth = 0;
+  for (const char of text) {
+    depth += char === "(" ? 1 : char === ")" ? -1 : 0;
+    if (depth < 0) return false;
+  }
+  return depth === 0;
+};
+const TITLE = /^(\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)/;
+
+// The link destination (and title) after a "](" at `start`, up to its closing ")": { end, text },
+// with `end` just past the ")"; or undefined when there's no well-formed destination there.
+function destination(text, start) {
+  let i = start;
+  if (text[i] === "<") {
+    const close = text.indexOf(">", i);
+    if (close < 0 || text.slice(i + 1, close).includes("<")) return undefined;
+    i = close + 1;
+  } else {
+    let depth = 0;
+    while (i < text.length && !/\s/.test(text[i]) && !(text[i] === ")" && depth === 0)) {
+      depth += text[i] === "(" ? 1 : text[i] === ")" ? -1 : 0;
+      i++;
+    }
+    if (depth !== 0) return undefined;
+  }
+  const title = TITLE.exec(text.slice(i));
+  if (!title) return undefined;
+  return { end: i + title[0].length, text: text.slice(start, i + title[0].length - 1) };
+}
+
+// A link destination's text, angle brackets removed when the destination has no spaces, angle
+// brackets or unbalanced parentheses, then with "<" and ">" escaped.
+function rewriteDestination(text) {
+  const angle = /^<([^<>]*)>(.*)$/s.exec(text);
+  if (angle && angle[1] && !/\s/.test(angle[1]) && balanced(angle[1])) return angle[1] + escapeAngles(angle[2]);
+  return escapeAngles(text);
+}
+
+// Text outside code spans, for a generated list item: tabs as spaces; a link destination,
+// [text](<dest>) or [text](<dest> "title"), without its angle brackets when it can do without
+// (rewriteDestination); a stand-alone autolink to an http, https or mailto target, <target>, as
+// an explicit link, [target](target), keeping the whole target (a mailto's ?subject= too); and
+// every other "<" and ">" as &lt; and &gt;, inside link destinations too, so that the line can't
+// open an HTML comment or tag.
+function escapeText(text) {
+  text = text.replaceAll("\t", " ");
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    if (text.startsWith("](", i)) {
+      const link = destination(text, i + 2);
+      if (link) {
+        out += `](${rewriteDestination(link.text)})`;
+        i = link.end;
+        continue;
+      }
+    }
+    const autolink = text[i] === "<" && /^<((?:https?|mailto):[^\s<>[\]]+)>/i.exec(text.slice(i));
+    if (autolink && balanced(autolink[1])) {
+      out += `[${autolink[1]}](${autolink[1]})`;
+      i += autolink[0].length;
+      continue;
+    }
+    out += escapeAngles(text[i]);
+    i++;
+  }
+  return out;
+}
+
+// A generated line with its text outside code spans escaped (escapeText); inside a code span, a
+// tab is written as the two characters \t.
 export function escapeProse(line) {
   return codeSpans(line)
-    .map(({ code: isCode, text }) => (isCode ? text : text
-      .replace(/\]\(<([^\s<>()]+)>\)/g, "]($1)")
-      .replace(/<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*)>/g, "$1")
-      .replaceAll("<", "&lt;").replaceAll(">", "&gt;")))
+    .map(({ code: isCode, text }) => (isCode ? text.replaceAll("\t", "\\t") : escapeText(text)))
     .join("");
 }
 
-// A generated list item ("- text"): tabs as single spaces, escaped (escapeProse), with the text's
-// first character escaped too when the text would otherwise start a block instead of the item's
-// text: a code fence, a heading, a list item, a Setext underline or a rule. A backtick becomes
-// &#96; (a backslash before it isn't allowed); anything else gets a backslash.
+// A generated list item ("- text"), escaped (escapeProse), with the text's first character escaped
+// too when the text would otherwise start a block instead of the item's text: a code fence, a
+// heading, a list item, a Setext underline or a rule. A backtick becomes &#96; (a backslash before
+// it isn't allowed); anything else gets a backslash.
 export function escapeItem(line) {
-  const escaped = escapeProse(line.replaceAll("\t", " "));
+  const escaped = escapeProse(line);
   if (!escaped.startsWith("- ")) return escaped;
   const text = escaped.slice(2);
   if (fence(text)?.char === "`") return `- &#96;${text.slice(1)}`;
