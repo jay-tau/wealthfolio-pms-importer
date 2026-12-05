@@ -10,6 +10,9 @@ on:
 permissions:
   contents: read
 
+# Every external action is pinned to a commit, with its tag in a comment; Renovate updates both.
+# Node's version is in .node-version and pnpm's in package.json's packageManager.
+
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -17,13 +20,13 @@ jobs:
     outputs:
       zip-sha256: ${{ steps.zip.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          version: 10
-      - uses: actions/setup-node@v7
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
@@ -35,7 +38,7 @@ jobs:
         run: echo "sha256=$(sha256sum dist/*.zip | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       # A release publishes this zip.
       - if: github.ref_type == 'tag'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package
           path: dist/*.zip
@@ -50,13 +53,13 @@ jobs:
     timeout-minutes: 30
     steps:
       - run: git config --global core.autocrlf true
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          version: 10
-      - uses: actions/setup-node@v7
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm bundle
