@@ -1,0 +1,269 @@
+{
+  "scenario": 4,
+  "title": "Re-drop of scenarios 1 and 2 after 1 and 3: nothing new, all checks pass",
+  "trades": "base-trades.json",
+  "steps": [
+    {
+      "drop": "s01 (setup)",
+      "state": {
+        "account": "new empty INR SECURITIES account, FIFO defaults",
+        "record": null
+      },
+      "files": {
+        "transactionStatement": "s01-inception/transaction-statement.csv",
+        "bankBook": "s01-inception/bank-book.csv",
+        "openLots": "s01-inception/open-lots.csv",
+        "capitalGainLoss": "s01-inception/capital-gain-loss.csv",
+        "portfolioAppraisal": "s01-inception/portfolio-appraisal.csv",
+        "capitalRegister": "s01-inception/capital-register.csv"
+      },
+      "expected": "s01-inception/expected.json"
+    },
+    {
+      "drop": "s03 (setup)",
+      "state": {
+        "account": "after scenario 1",
+        "record": {
+          "to": "2026-11-19",
+          "intervals": {
+            "2026-11-16": [
+              "8331.8761",
+              "8331.885"
+            ],
+            "2026-11-17": [
+              "4873.085",
+              "4873.0945"
+            ],
+            "2026-11-18": [
+              "6763.495",
+              "6763.5035"
+            ],
+            "2026-11-19": [
+              "6012.895",
+              "6012.905"
+            ]
+          },
+          "timezone": "Asia/Kolkata",
+          "batch": null
+        }
+      },
+      "files": {
+        "transactionStatement": "s03-next-day/transaction-statement.csv",
+        "bankBook": "s03-next-day/bank-book.csv",
+        "openLots": "s03-next-day/open-lots.csv",
+        "capitalGainLoss": "s03-next-day/capital-gain-loss.csv"
+      },
+      "expected": "s03-next-day/expected.json"
+    },
+    {
+      "drop": "s01 again",
+      "state": {
+        "account": "after scenarios 1 and 3 (26 activities)",
+        "record": {
+          "to": "2026-11-25",
+          "intervals": {
+            "2026-11-16": [
+              "8331.8761",
+              "8331.885"
+            ],
+            "2026-11-17": [
+              "4873.085",
+              "4873.0945"
+            ],
+            "2026-11-18": [
+              "6763.495",
+              "6763.5035"
+            ],
+            "2026-11-19": [
+              "6012.895",
+              "6012.905"
+            ],
+            "2026-11-20": [
+              "8000.11",
+              "8000.115"
+            ],
+            "2026-11-23": [
+              "7444.865",
+              "7444.8654"
+            ],
+            "2026-11-25": [
+              "8972.415",
+              "8972.4224"
+            ]
+          },
+          "batch": null
+        }
+      },
+      "files": {
+        "transactionStatement": "s01-inception/transaction-statement.csv",
+        "bankBook": "s01-inception/bank-book.csv",
+        "openLots": "s01-inception/open-lots.csv",
+        "capitalGainLoss": "s01-inception/capital-gain-loss.csv",
+        "portfolioAppraisal": "s01-inception/portfolio-appraisal.csv",
+        "capitalRegister": "s01-inception/capital-register.csv"
+      },
+      "period": {
+        "from": "2026-11-16",
+        "to": "2026-11-19"
+      },
+      "activities": "the 20 activities of s01-inception/expected.json, all with status already-imported",
+      "newCount": 0,
+      "alreadyImportedCount": 20,
+      "pendingAtTo": [
+        "S1",
+        "S2"
+      ],
+      "checks": {
+        "C1": "pass",
+        "C2": "pass",
+        "C3": "pass",
+        "C4": "pass",
+        "C5": {
+          "result": "pass",
+          "why": "`from` is the account's inception: there's no Opening Balance row and the walk starts at [0, 0]. It rebuilds the 16/11 to 19/11 intervals equal to the stored keys (all four dates are committed, ≤ 25/11), as in scenario 1."
+        },
+        "C6": {
+          "result": "pass",
+          "why": "At 19/11, S1 and S2 are pending (this drop's own trades, also stored). The Appraisal numbers are as in scenario 1."
+        },
+        "C7": "pass",
+        "C8": "pass",
+        "C9": "pass",
+        "C10": "pass",
+        "C11": {
+          "result": "pass",
+          "why": "Every day 16/11 to 19/11 is committed (≤ 25/11). The 20 stored activities match the 20 rebuilt ones one-to-one."
+        }
+      },
+      "outcome": "nothing-new: import isn't called; step 4 rewrites the 16/11 to 19/11 interval keys with equal values, and the checkpoint stays at to 25/11 = max(25/11, 19/11), with the 20/11 to 25/11 keys untouched",
+      "checkpoint": {
+        "to": "2026-11-25",
+        "intervals": {
+          "2026-11-16": [
+            "8331.8761",
+            "8331.885"
+          ],
+          "2026-11-17": [
+            "4873.085",
+            "4873.0945"
+          ],
+          "2026-11-18": [
+            "6763.495",
+            "6763.5035"
+          ],
+          "2026-11-19": [
+            "6012.895",
+            "6012.905"
+          ]
+        }
+      }
+    },
+    {
+      "drop": "s02 again",
+      "state": {
+        "account": "after scenarios 1, 3 and the s01 re-drop",
+        "record": {
+          "to": "2026-11-25",
+          "intervals": {
+            "2026-11-16": [
+              "8331.8761",
+              "8331.885"
+            ],
+            "2026-11-17": [
+              "4873.085",
+              "4873.0945"
+            ],
+            "2026-11-18": [
+              "6763.495",
+              "6763.5035"
+            ],
+            "2026-11-19": [
+              "6012.895",
+              "6012.905"
+            ],
+            "2026-11-20": [
+              "8000.11",
+              "8000.115"
+            ],
+            "2026-11-23": [
+              "7444.865",
+              "7444.8654"
+            ],
+            "2026-11-25": [
+              "8972.415",
+              "8972.4224"
+            ]
+          },
+          "batch": null
+        }
+      },
+      "files": {
+        "transactionStatement": "s02-overlap/transaction-statement.csv",
+        "bankBook": "s02-overlap/bank-book.csv",
+        "openLots": "s02-overlap/open-lots.csv",
+        "capitalGainLoss": "s02-overlap/capital-gain-loss.csv"
+      },
+      "period": {
+        "from": "2026-11-19",
+        "to": "2026-11-25"
+      },
+      "activities": "the 13 activities of s02-overlap/expected.json, all with status already-imported",
+      "newCount": 0,
+      "alreadyImportedCount": 13,
+      "pendingAtTo": [],
+      "checks": {
+        "C1": "pass",
+        "C2": "pass",
+        "C3": "pass",
+        "C4": "pass",
+        "C5": {
+          "result": "pass",
+          "why": "As in scenario 2: the walk starts from the stored 18/11 key overlapped with the Opening Balance, [6763.495, 6763.5035], and rebuilds 19/11, 20/11, 23/11 and 25/11 equal to the stored keys (all committed).",
+          "start": {
+            "storedDate": "2026-11-18",
+            "stored": [
+              "6763.495",
+              "6763.5035"
+            ],
+            "opening": "6763.5",
+            "overlap": [
+              "6763.495",
+              "6763.5035"
+            ]
+          }
+        },
+        "C6": "not-applicable",
+        "C7": "pass",
+        "C8": "pass",
+        "C9": "pass",
+        "C10": "not-applicable",
+        "C11": {
+          "result": "pass",
+          "why": "Every day 19/11 to 25/11 is committed. The 13 stored activities dated in it match the rebuild one-to-one."
+        }
+      },
+      "outcome": "nothing-new: import isn't called; the interval keys are rewritten with equal values and `to` stays 25/11",
+      "checkpoint": {
+        "to": "2026-11-25",
+        "intervals": {
+          "2026-11-19": [
+            "6012.895",
+            "6012.905"
+          ],
+          "2026-11-20": [
+            "8000.11",
+            "8000.115"
+          ],
+          "2026-11-23": [
+            "7444.865",
+            "7444.8654"
+          ],
+          "2026-11-25": [
+            "8972.415",
+            "8972.4224"
+          ]
+        }
+      }
+    }
+  ]
+}

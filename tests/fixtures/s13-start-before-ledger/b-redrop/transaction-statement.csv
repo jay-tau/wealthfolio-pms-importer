@@ -1,0 +1,16 @@
+EXAMPLE PORTFOLIO MANAGERS PVT LTD,,,,,,,,,
+"1 EXAMPLE ROAD
+EXAMPLE NAGAR
+EXAMPLE CITY 000000
+INDIA",,,,,,,,,
+TRANSACTION STATEMENT,,,,,,,,,
+From 14/11/2026 To 16/11/2026,,,,,,,,,
+Account : ZZ0001     EXAMPLE CLIENT,,,,,,,,,
+EXAMPLE EQUITY STRATEGY,,,,,,,,,
+Transaction Description,Tran Date,Settlement Date,Security,Exchg,Quantity,Unit Price,Brkg.,STT,Settlement Amount
+Current Period Transactions,,,,,,,,,
+Current Period Settled  Transactions,,,,,,,,,
+Shares - Listed,,,,,,,,,
+Buy,16/11/2026,16/11/2026,EXAMPLE INDUSTRIES LTD,NSE,5.000,125.0000,0.0751,0.62,626.00
+Shares - Equity ETF,,,,,,,,,
+Buy,16/11/2026,16/11/2026,EXAMPLE NIFTY 50 ETF,NSE,50.000,20.1150,0.0119,0.00,"1,006.34"

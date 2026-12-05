@@ -1,0 +1,353 @@
+{
+  "scenario": 12,
+  "title": "A pending trade that settles in a period after the next one (pending across a whole drop)",
+  "trades": "base-trades.json",
+  "steps": [
+    {
+      "drop": "s01 then s03 (setup)",
+      "expected": [
+        "s01-inception/expected.json",
+        "s03-next-day/expected.json"
+      ]
+    },
+    {
+      "drop": "a: 26/11",
+      "state": {
+        "account": "after scenarios 1 and 3",
+        "record": {
+          "to": "2026-11-25",
+          "intervals": {
+            "2026-11-16": [
+              "8331.8761",
+              "8331.885"
+            ],
+            "2026-11-17": [
+              "4873.085",
+              "4873.0945"
+            ],
+            "2026-11-18": [
+              "6763.495",
+              "6763.5035"
+            ],
+            "2026-11-19": [
+              "6012.895",
+              "6012.905"
+            ],
+            "2026-11-20": [
+              "8000.11",
+              "8000.115"
+            ],
+            "2026-11-23": [
+              "7444.865",
+              "7444.8654"
+            ],
+            "2026-11-25": [
+              "8972.415",
+              "8972.4224"
+            ]
+          }
+        }
+      },
+      "files": {
+        "transactionStatement": "s12-pending-across/a/transaction-statement.csv",
+        "bankBook": "s12-pending-across/a/bank-book.csv",
+        "openLots": "s12-pending-across/a/open-lots.csv",
+        "capitalGainLoss": "s12-pending-across/a/capital-gain-loss.csv",
+        "portfolioAppraisal": "s12-pending-across/a/portfolio-appraisal.csv"
+      },
+      "period": {
+        "from": "2026-11-26",
+        "to": "2026-11-26"
+      },
+      "openingBalance": "8972.42",
+      "activities": [
+        {
+          "date": "2026-11-26",
+          "order": 1,
+          "type": "SELL",
+          "trade": "S4",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-26",
+          "order": 2,
+          "type": "FEE",
+          "sttOf": "S4",
+          "amount": "0.34",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-26",
+          "order": 3,
+          "type": "BUY",
+          "trade": "T8",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-26",
+          "order": 4,
+          "type": "FEE",
+          "sttOf": "T8",
+          "amount": "0.5",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-26",
+          "order": 5,
+          "type": "FEE",
+          "rounding": "-0.0076",
+          "amount": "0.0076",
+          "status": "new"
+        }
+      ],
+      "pendingAtTo": [
+        "S4"
+      ],
+      "replay": {
+        "cashAtTo": "8803.0684",
+        "settledCashAtTo": "8467.61",
+        "holdings": {
+          "INE000Y01012": "7",
+          "INF000Z01018": "105"
+        },
+        "disposals": [
+          {
+            "sale": "S4",
+            "buyDate": "2026-11-17",
+            "quantity": "3",
+            "proceeds": "335.7984",
+            "cost": "304.1823",
+            "gain": "31.6161"
+          }
+        ]
+      },
+      "checks": {
+        "C1": "pass",
+        "C2": "pass",
+        "C3": "pass",
+        "C4": "pass",
+        "C5": {
+          "result": "pass",
+          "why": "Last committed ledger date before 26/11 is 25/11, stored [8972.415, 8972.4224]. Opening 8,972.42 ± 0.005 overlaps it; the walk starts from [8972.415, 8972.4224] and ends at [8467.6076, 8467.615].",
+          "start": {
+            "storedDate": "2026-11-25",
+            "stored": [
+              "8972.415",
+              "8972.4224"
+            ],
+            "opening": "8972.42",
+            "overlap": [
+              "8972.415",
+              "8972.4224"
+            ]
+          }
+        },
+        "C6": {
+          "result": "pass",
+          "why": "S4 is pending. Appraisal Cash 8,467.61 = Grand Total Balance. Rec/Payable 335.46 = S4's Settlement Amount 335.46. Replay cash 8803.0684 − 8467.61 = 335.4584, within 0.015 of 335.46."
+        },
+        "C7": "pass",
+        "C8": "pass",
+        "C9": "pass",
+        "C10": "not-applicable",
+        "C11": "not-applicable"
+      },
+      "outcome": "import",
+      "newCount": 5,
+      "checkpoint": {
+        "to": "2026-11-26",
+        "intervals": {
+          "2026-11-26": [
+            "8467.6076",
+            "8467.615"
+          ]
+        }
+      }
+    },
+    {
+      "drop": "b: 27/11",
+      "state": "after a",
+      "files": {
+        "transactionStatement": "s12-pending-across/b/transaction-statement.csv",
+        "bankBook": "s12-pending-across/b/bank-book.csv",
+        "openLots": "s12-pending-across/b/open-lots.csv",
+        "portfolioAppraisal": "s12-pending-across/b/portfolio-appraisal.csv"
+      },
+      "period": {
+        "from": "2026-11-27",
+        "to": "2026-11-27"
+      },
+      "openingBalance": "8467.61",
+      "activities": [
+        {
+          "date": "2026-11-27",
+          "order": 1,
+          "type": "BUY",
+          "trade": "T9",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-27",
+          "order": 2,
+          "type": "FEE",
+          "rounding": "-0.002",
+          "amount": "0.002",
+          "status": "new"
+        }
+      ],
+      "pendingAtTo": [
+        "S4 (stored, from drop a)"
+      ],
+      "replay": {
+        "cashAtTo": "8390.8184",
+        "settledCashAtTo": "8055.36",
+        "holdings": {
+          "INE000Y01012": "7",
+          "INF000Z01018": "125"
+        }
+      },
+      "checks": {
+        "C1": "pass",
+        "C2": "pass",
+        "C3": "pass",
+        "C4": {
+          "result": "pass",
+          "why": "T9's leg is the only one due. S4 isn't due (settles after `to`), so there's no carry-in."
+        },
+        "C5": {
+          "result": "pass",
+          "why": "Last committed ledger date before 27/11 is 26/11, stored [8467.6076, 8467.615]. Opening 8,467.61 ± 0.005 overlaps it; the walk starts from [8467.6076, 8467.615] and ends at [8055.3596, 8055.365].",
+          "start": {
+            "storedDate": "2026-11-26",
+            "stored": [
+              "8467.6076",
+              "8467.615"
+            ],
+            "opening": "8467.61",
+            "overlap": [
+              "8467.6076",
+              "8467.615"
+            ]
+          }
+        },
+        "C6": {
+          "result": "pass",
+          "why": "The stored S4 settles 30/11 > 27/11, so it's pending and the Appraisal is required. Cash 8,055.36 = Grand Total Balance. Rec/Payable 335.46. Replay cash 8390.8184 − 8055.36 = 335.4584."
+        },
+        "C7": "pass",
+        "C8": "pass",
+        "C9": "not-applicable",
+        "C10": "not-applicable",
+        "C11": "not-applicable"
+      },
+      "outcome": "import",
+      "newCount": 2,
+      "checkpoint": {
+        "to": "2026-11-27",
+        "intervals": {
+          "2026-11-27": [
+            "8055.3596",
+            "8055.365"
+          ]
+        }
+      }
+    },
+    {
+      "drop": "c: 28/11 to 30/11",
+      "state": "after b",
+      "files": {
+        "transactionStatement": "s12-pending-across/c/transaction-statement.csv",
+        "bankBook": "s12-pending-across/c/bank-book.csv",
+        "openLots": "s12-pending-across/c/open-lots.csv"
+      },
+      "period": {
+        "from": "2026-11-28",
+        "to": "2026-11-30"
+      },
+      "openingBalance": "8055.36",
+      "activities": [
+        {
+          "date": "2026-11-30",
+          "order": 1,
+          "type": "BUY",
+          "trade": "T10",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-30",
+          "order": 2,
+          "type": "FEE",
+          "sttOf": "T10",
+          "amount": "0.25",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-30",
+          "order": 3,
+          "type": "CREDIT",
+          "subtype": "REFUND",
+          "isExternal": false,
+          "rounding": "0.0034",
+          "amount": "0.0034",
+          "status": "new"
+        }
+      ],
+      "carryIns": [
+        "S4"
+      ],
+      "pendingAtTo": [],
+      "replay": {
+        "cashAtTo": "8137.42",
+        "holdings": {
+          "INE000Y01012": "8",
+          "INF000Z01018": "125"
+        }
+      },
+      "checks": {
+        "C1": "pass",
+        "C2": {
+          "result": "pass",
+          "why": "The record ends Fri 27/11 and these files start Sat 28/11 = 27/11 + 1 calendar day, so it isn't a gap (spec §7.2). Their only trading day is Mon 30/11."
+        },
+        "C3": "pass",
+        "C4": {
+          "result": "pass",
+          "why": "Carry-in S4 (trade 26/11 < from 28/11, settlement 30/11 in [from, to]) pairs with the Sell row (Tran 26/11, Set 30/11, |335.80 − 335.7984| = 0.0016 ≤ 0.005) and its STT row (0.34), by nameHash."
+        },
+        "C5": {
+          "result": "pass",
+          "why": "Last committed ledger date before 28/11 is 27/11, stored [8055.3596, 8055.365]. Opening 8,055.36 ± 0.005 overlaps it; the walk starts from [8055.3596, 8055.365] and ends at [8137.415, 8137.425].",
+          "start": {
+            "storedDate": "2026-11-27",
+            "stored": [
+              "8055.3596",
+              "8055.365"
+            ],
+            "opening": "8055.36",
+            "overlap": [
+              "8055.3596",
+              "8055.365"
+            ]
+          }
+        },
+        "C6": "not-applicable",
+        "C7": "pass",
+        "C8": "pass",
+        "C9": "not-applicable",
+        "C10": "not-applicable",
+        "C11": "not-applicable"
+      },
+      "outcome": "import",
+      "newCount": 3,
+      "checkpoint": {
+        "to": "2026-11-30",
+        "intervals": {
+          "2026-11-30": [
+            "8137.415",
+            "8137.425"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,419 @@
+{
+  "comment": "Every CSV in the repo. All are made up (synthetic). tests/fixture-manifest.test.mjs fails on any CSV not listed here.",
+  "files": [
+    {
+      "path": "tests/fixtures/s01-inception/bank-book.csv",
+      "synthetic": true,
+      "scenario": 1,
+      "report": "bankBook"
+    },
+    {
+      "path": "tests/fixtures/s01-inception/capital-gain-loss.csv",
+      "synthetic": true,
+      "scenario": 1,
+      "report": "capitalGainLoss"
+    },
+    {
+      "path": "tests/fixtures/s01-inception/capital-register.csv",
+      "synthetic": true,
+      "scenario": 1,
+      "report": "capitalRegister"
+    },
+    {
+      "path": "tests/fixtures/s01-inception/open-lots.csv",
+      "synthetic": true,
+      "scenario": 1,
+      "report": "openLots"
+    },
+    {
+      "path": "tests/fixtures/s01-inception/portfolio-appraisal.csv",
+      "synthetic": true,
+      "scenario": 1,
+      "report": "portfolioAppraisal"
+    },
+    {
+      "path": "tests/fixtures/s01-inception/transaction-statement.csv",
+      "synthetic": true,
+      "scenario": 1,
+      "report": "transactionStatement"
+    },
+    {
+      "path": "tests/fixtures/s02-overlap/bank-book.csv",
+      "synthetic": true,
+      "scenario": 2,
+      "report": "bankBook"
+    },
+    {
+      "path": "tests/fixtures/s02-overlap/capital-gain-loss.csv",
+      "synthetic": true,
+      "scenario": 2,
+      "report": "capitalGainLoss"
+    },
+    {
+      "path": "tests/fixtures/s02-overlap/open-lots.csv",
+      "synthetic": true,
+      "scenario": 2,
+      "report": "openLots"
+    },
+    {
+      "path": "tests/fixtures/s02-overlap/transaction-statement.csv",
+      "synthetic": true,
+      "scenario": 2,
+      "report": "transactionStatement"
+    },
+    {
+      "path": "tests/fixtures/s03-next-day/bank-book.csv",
+      "synthetic": true,
+      "scenario": 3,
+      "report": "bankBook"
+    },
+    {
+      "path": "tests/fixtures/s03-next-day/capital-gain-loss.csv",
+      "synthetic": true,
+      "scenario": 3,
+      "report": "capitalGainLoss"
+    },
+    {
+      "path": "tests/fixtures/s03-next-day/open-lots.csv",
+      "synthetic": true,
+      "scenario": 3,
+      "report": "openLots"
+    },
+    {
+      "path": "tests/fixtures/s03-next-day/transaction-statement.csv",
+      "synthetic": true,
+      "scenario": 3,
+      "report": "transactionStatement"
+    },
+    {
+      "path": "tests/fixtures/s05-refusals/client-code/bank-book.csv",
+      "synthetic": true,
+      "scenario": 5,
+      "report": "bankBook"
+    },
+    {
+      "path": "tests/fixtures/s05-refusals/client-code/capital-gain-loss.csv",
+      "synthetic": true,
+      "scenario": 5,
+      "report": "capitalGainLoss"
+    },
+    {
+      "path": "tests/fixtures/s05-refusals/client-code/open-lots.csv",
+      "synthetic": true,
+      "scenario": 5,
+      "report": "openLots"
+    },
+    {
+      "path": "tests/fixtures/s05-refusals/client-code/transaction-statement.csv",
+      "synthetic": true,
+      "scenario": 5,
+      "report": "transactionStatement"
+    },
+    {
+      "path": "tests/fixtures/s06-each-check/c01-open-lots.csv",
+      "synthetic": true,
+      "scenario": 6,
+      "report": "openLots"
+    },
+    {
+      "path": "tests/fixtures/s06-each-check/c02-open-lots.csv",
+      "synthetic": true,
+      "scenario": 6,
+      "report": "openLots"
+    },
+    {
+      "path": "tests/fixtures/s06-each-check/c04-transaction-statement.csv",
+      "synthetic": true,
+      "scenario": 6,
+      "report": "transactionStatement"
+    },
+    {
+      "path": "tests/fixtures/s06-each-check/c05-bank-book.csv",
+      "synthetic": true,
+      "scenario": 6,
+      "report": "bankBook"
+    },
+    {
+      "path": "tests/fixtures/s06-each-check/c06-portfolio-appraisal.csv",
+      "synthetic": true,
+      "scenario": 6,
+      "report": "portfolioAppraisal"
+    },
+    {
+      "path": "tests/fixtures/s06-each-check/c07-open-lots.csv",
+      "synthetic": true,
+      "scenario": 6,
+      "report": "openLots"
+    },
+    {
+      "path": "tests/fixtures/s06-each-check/c08-open-lots.csv",
+      "synthetic": true,
+      "scenario": 6,
+      "report": "openLots"
+    },
+    {
+      "path": "tests/fixtures/s06-each-check/c09-capital-gain-loss.csv",
+      "synthetic": true,
+      "scenario": 6,
+      "report": "capitalGainLoss"
+    },
+    {
+      "path": "tests/fixtures/s06-each-check/c10-capital-register.csv",
+      "synthetic": true,
+      "scenario": 6,
+      "report": "capitalRegister"
+    },
+    {
+      "path": "tests/fixtures/s07-unknown-rows/bank-book.csv",
+      "synthetic": true,
+      "scenario": 7,
+      "report": "bankBook"
+    },
+    {
+      "path": "tests/fixtures/s07-unknown-rows/open-lots.csv",
+      "synthetic": true,
+      "scenario": 7,
+      "report": "openLots"
+    },
+    {
+      "path": "tests/fixtures/s07-unknown-rows/transaction-statement.csv",
+      "synthetic": true,
+      "scenario": 7,
+      "report": "transactionStatement"
+    },
+    {
+      "path": "tests/fixtures/s08-restated/a/bank-book.csv",
+      "synthetic": true,
+      "scenario": 8,
+      "report": "bankBook"
+    },
+    {
+      "path": "tests/fixtures/s08-restated/a/open-lots.csv",
+      "synthetic": true,
+      "scenario": 8,
+      "report": "openLots"
+    },
+    {
+      "path": "tests/fixtures/s08-restated/a/transaction-statement.csv",
+      "synthetic": true,
+      "scenario": 8,
+      "report": "transactionStatement"
+    },
+    {
+      "path": "tests/fixtures/s09-same-day-lots/bank-book.csv",
+      "synthetic": true,
+      "scenario": 9,
+      "report": "bankBook"
+    },
+    {
+      "path": "tests/fixtures/s09-same-day-lots/capital-gain-loss.csv",
+      "synthetic": true,
+      "scenario": 9,
+      "report": "capitalGainLoss"
+    },
+    {
+      "path": "tests/fixtures/s09-same-day-lots/capital-register.csv",
+      "synthetic": true,
+      "scenario": 9,
+      "report": "capitalRegister"
+    },
+    {
+      "path": "tests/fixtures/s09-same-day-lots/open-lots.csv",
+      "synthetic": true,
+      "scenario": 9,
+      "report": "openLots"
+    },
+    {
+      "path": "tests/fixtures/s09-same-day-lots/transaction-statement.csv",
+      "synthetic": true,
+      "scenario": 9,
+      "report": "transactionStatement"
+    },
+    {
+      "path": "tests/fixtures/s10-interrupted/s12c-30/bank-book.csv",
+      "synthetic": true,
+      "scenario": 10,
+      "report": "bankBook"
+    },
+    {
+      "path": "tests/fixtures/s10-interrupted/s12c-30/open-lots.csv",
+      "synthetic": true,
+      "scenario": 10,
+      "report": "openLots"
+    },
+    {
+      "path": "tests/fixtures/s10-interrupted/s12c-30/transaction-statement.csv",
+      "synthetic": true,
+      "scenario": 10,
+      "report": "transactionStatement"
+    },
+    {
+      "path": "tests/fixtures/s11-ledger-precision/a-prices/bank-book.csv",
+      "synthetic": true,
+      "scenario": 11,
+      "report": "bankBook"
+    },
+    {
+      "path": "tests/fixtures/s11-ledger-precision/b-balance/bank-book.csv",
+      "synthetic": true,
+      "scenario": 11,
+      "report": "bankBook"
+    },
+    {
+      "path": "tests/fixtures/s11-ledger-precision/c-ties/bank-book.csv",
+      "synthetic": true,
+      "scenario": 11,
+      "report": "bankBook"
+    },
+    {
+      "path": "tests/fixtures/s11-ledger-precision/c-ties/capital-register.csv",
+      "synthetic": true,
+      "scenario": 11,
+      "report": "capitalRegister"
+    },
+    {
+      "path": "tests/fixtures/s11-ledger-precision/c-ties/open-lots.csv",
+      "synthetic": true,
+      "scenario": 11,
+      "report": "openLots"
+    },
+    {
+      "path": "tests/fixtures/s11-ledger-precision/c-ties/transaction-statement.csv",
+      "synthetic": true,
+      "scenario": 11,
+      "report": "transactionStatement"
+    },
+    {
+      "path": "tests/fixtures/s11-ledger-precision/d-next/bank-book.csv",
+      "synthetic": true,
+      "scenario": 11,
+      "report": "bankBook"
+    },
+    {
+      "path": "tests/fixtures/s11-ledger-precision/d-next/open-lots.csv",
+      "synthetic": true,
+      "scenario": 11,
+      "report": "openLots"
+    },
+    {
+      "path": "tests/fixtures/s11-ledger-precision/d-next/transaction-statement.csv",
+      "synthetic": true,
+      "scenario": 11,
+      "report": "transactionStatement"
+    },
+    {
+      "path": "tests/fixtures/s12-pending-across/a/bank-book.csv",
+      "synthetic": true,
+      "scenario": 12,
+      "report": "bankBook"
+    },
+    {
+      "path": "tests/fixtures/s12-pending-across/a/capital-gain-loss.csv",
+      "synthetic": true,
+      "scenario": 12,
+      "report": "capitalGainLoss"
+    },
+    {
+      "path": "tests/fixtures/s12-pending-across/a/open-lots.csv",
+      "synthetic": true,
+      "scenario": 12,
+      "report": "openLots"
+    },
+    {
+      "path": "tests/fixtures/s12-pending-across/a/portfolio-appraisal.csv",
+      "synthetic": true,
+      "scenario": 12,
+      "report": "portfolioAppraisal"
+    },
+    {
+      "path": "tests/fixtures/s12-pending-across/a/transaction-statement.csv",
+      "synthetic": true,
+      "scenario": 12,
+      "report": "transactionStatement"
+    },
+    {
+      "path": "tests/fixtures/s12-pending-across/b/bank-book.csv",
+      "synthetic": true,
+      "scenario": 12,
+      "report": "bankBook"
+    },
+    {
+      "path": "tests/fixtures/s12-pending-across/b/open-lots.csv",
+      "synthetic": true,
+      "scenario": 12,
+      "report": "openLots"
+    },
+    {
+      "path": "tests/fixtures/s12-pending-across/b/portfolio-appraisal.csv",
+      "synthetic": true,
+      "scenario": 12,
+      "report": "portfolioAppraisal"
+    },
+    {
+      "path": "tests/fixtures/s12-pending-across/b/transaction-statement.csv",
+      "synthetic": true,
+      "scenario": 12,
+      "report": "transactionStatement"
+    },
+    {
+      "path": "tests/fixtures/s12-pending-across/c/bank-book.csv",
+      "synthetic": true,
+      "scenario": 12,
+      "report": "bankBook"
+    },
+    {
+      "path": "tests/fixtures/s12-pending-across/c/open-lots.csv",
+      "synthetic": true,
+      "scenario": 12,
+      "report": "openLots"
+    },
+    {
+      "path": "tests/fixtures/s12-pending-across/c/transaction-statement.csv",
+      "synthetic": true,
+      "scenario": 12,
+      "report": "transactionStatement"
+    },
+    {
+      "path": "tests/fixtures/s13-start-before-ledger/a-inception/bank-book.csv",
+      "synthetic": true,
+      "scenario": 13,
+      "report": "bankBook"
+    },
+    {
+      "path": "tests/fixtures/s13-start-before-ledger/a-inception/capital-register.csv",
+      "synthetic": true,
+      "scenario": 13,
+      "report": "capitalRegister"
+    },
+    {
+      "path": "tests/fixtures/s13-start-before-ledger/a-inception/open-lots.csv",
+      "synthetic": true,
+      "scenario": 13,
+      "report": "openLots"
+    },
+    {
+      "path": "tests/fixtures/s13-start-before-ledger/a-inception/transaction-statement.csv",
+      "synthetic": true,
+      "scenario": 13,
+      "report": "transactionStatement"
+    },
+    {
+      "path": "tests/fixtures/s13-start-before-ledger/b-redrop/bank-book.csv",
+      "synthetic": true,
+      "scenario": 13,
+      "report": "bankBook"
+    },
+    {
+      "path": "tests/fixtures/s13-start-before-ledger/b-redrop/open-lots.csv",
+      "synthetic": true,
+      "scenario": 13,
+      "report": "openLots"
+    },
+    {
+      "path": "tests/fixtures/s13-start-before-ledger/b-redrop/transaction-statement.csv",
+      "synthetic": true,
+      "scenario": 13,
+      "report": "transactionStatement"
+    }
+  ]
+}

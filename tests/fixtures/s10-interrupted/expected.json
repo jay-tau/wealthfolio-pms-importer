@@ -1,0 +1,712 @@
+{
+  "scenario": 10,
+  "title": "Interrupted import (crash after import, before step 4): the same drop recovers, whether some or all of its rows were stored; a different drop is refused. An interrupted Forget: refused while its record remains; once the record is gone, the fresh record gets a new generation that leaves the older keys stored and unread, so later overlaps start from the right stored date",
+  "trades": "base-trades.json",
+  "steps": [
+    {
+      "drop": "a: s01 again (recovery)",
+      "state": {
+        "account": "10 of scenario 1's planned activities stored and POSTED: all of 16/11 and 17/11",
+        "record": {
+          "to": null,
+          "fingerprint": "SHA-256(salt + \"ZZ0001\")",
+          "timezone": "Asia/Kolkata",
+          "generation": "G1",
+          "digest": "of nothing",
+          "intervalDates": [
+            "2026-11-16",
+            "2026-11-17",
+            "2026-11-18",
+            "2026-11-19"
+          ],
+          "batch": {
+            "from": "2026-11-16",
+            "to": "2026-11-19",
+            "planHash": "SHA-256 of the 20 activities of s01-inception/expected.json"
+          }
+        }
+      },
+      "files": {
+        "transactionStatement": "s01-inception/transaction-statement.csv",
+        "bankBook": "s01-inception/bank-book.csv",
+        "openLots": "s01-inception/open-lots.csv",
+        "capitalGainLoss": "s01-inception/capital-gain-loss.csv",
+        "portfolioAppraisal": "s01-inception/portfolio-appraisal.csv",
+        "capitalRegister": "s01-inception/capital-register.csv"
+      },
+      "checks": "as scenario 1, all pass (C11 compares the 10 stored rows with the plan; they match)",
+      "activities": "scenario 1's 20; the 10 dated 16/11 and 17/11 are already-imported, the 10 dated 18/11 and 19/11 are new",
+      "newCount": 10,
+      "alreadyImportedCount": 10,
+      "outcome": "import the 10 missing rows, then step 4: write the interval keys 16/11 to 19/11, then the record with to 19/11 and the digest of the 20 rows, and clear batch",
+      "checkpoint": {
+        "to": "2026-11-19",
+        "intervals": {
+          "2026-11-16": [
+            "8331.8761",
+            "8331.885"
+          ],
+          "2026-11-17": [
+            "4873.085",
+            "4873.0945"
+          ],
+          "2026-11-18": [
+            "6763.495",
+            "6763.5035"
+          ],
+          "2026-11-19": [
+            "6012.895",
+            "6012.905"
+          ]
+        }
+      }
+    },
+    {
+      "drop": "b: s01 again (recovery, every row already stored)",
+      "state": {
+        "account": "all 20 of scenario 1's planned activities stored and POSTED (the crash came after import and the read-back, during step 4)",
+        "record": {
+          "to": null,
+          "fingerprint": "SHA-256(salt + \"ZZ0001\")",
+          "timezone": "Asia/Kolkata",
+          "generation": "G1",
+          "digest": "of nothing",
+          "intervalDates": [
+            "2026-11-16",
+            "2026-11-17",
+            "2026-11-18",
+            "2026-11-19"
+          ],
+          "batch": {
+            "from": "2026-11-16",
+            "to": "2026-11-19",
+            "planHash": "SHA-256 of the 20 activities of s01-inception/expected.json"
+          }
+        },
+        "intervalKeys": {
+          "2026-11-16": [
+            "8331.8761",
+            "8331.885"
+          ],
+          "2026-11-17": [
+            "0",
+            "0"
+          ]
+        },
+        "intervalKeysNote": "Under the record's generation G1, left by the interrupted step 4, after the record's to (null), so not committed. 17/11 holds a wrong value on purpose: C5 ignores uncommitted keys and recovery overwrites them."
+      },
+      "files": {
+        "transactionStatement": "s01-inception/transaction-statement.csv",
+        "bankBook": "s01-inception/bank-book.csv",
+        "openLots": "s01-inception/open-lots.csv",
+        "capitalGainLoss": "s01-inception/capital-gain-loss.csv",
+        "portfolioAppraisal": "s01-inception/portfolio-appraisal.csv",
+        "capitalRegister": "s01-inception/capital-register.csv"
+      },
+      "checks": "as scenario 1, all pass (C11 compares the 20 stored rows with the plan; they match; C5 starts at [0, 0] and compares nothing with the uncommitted keys)",
+      "activities": "scenario 1's 20, all already-imported",
+      "newCount": 0,
+      "alreadyImportedCount": 20,
+      "importCalls": 0,
+      "outcome": "nothing missing: import isn't called (an empty import returns success: false). Step 4 runs: the interval keys 16/11 to 19/11 are written (16/11 rewritten with the same value, 17/11 overwritten), then the record gets to 19/11 and the digest of the 20 rows, and batch is cleared",
+      "checkpoint": {
+        "to": "2026-11-19",
+        "intervals": {
+          "2026-11-16": [
+            "8331.8761",
+            "8331.885"
+          ],
+          "2026-11-17": [
+            "4873.085",
+            "4873.0945"
+          ],
+          "2026-11-18": [
+            "6763.495",
+            "6763.5035"
+          ],
+          "2026-11-19": [
+            "6012.895",
+            "6012.905"
+          ]
+        },
+        "digest": "of scenario 1's 20 activities",
+        "batch": null
+      }
+    },
+    {
+      "drop": "c: different drop while a batch is open",
+      "state": "the interrupted state before step a (10 of 20 rows stored, batch open)",
+      "files": {
+        "transactionStatement": "s03-next-day/transaction-statement.csv",
+        "bankBook": "s03-next-day/bank-book.csv",
+        "openLots": "s03-next-day/open-lots.csv",
+        "capitalGainLoss": "s03-next-day/capital-gain-loss.csv"
+      },
+      "refusal": {
+        "reason": "open batch",
+        "why": "The record has a batch for 16/11 to 19/11. Only a drop with the same from, to and planHash is accepted. The screen asks the user to drop the 16/11 to 19/11 files again."
+      },
+      "outcome": "refused",
+      "newCount": 0
+    },
+    {
+      "drop": "d: s01 after an interrupted Forget (an older generation's interval keys, no record)",
+      "state": {
+        "account": "empty: the user deleted every add-on activity and pressed \"Forget this account\". The record is gone, but three of its interval keys remain, under the forgotten record's generation G0. (Forget deletes the keys first and the record last, so this shouldn't happen; the step checks it would be harmless.)",
+        "record": null,
+        "otherGenerations": {
+          "G0": {
+            "2026-11-16": [
+              "1367.6645",
+              "1367.665"
+            ],
+            "2026-11-18": [
+              "9999.995",
+              "10000.005"
+            ],
+            "2026-11-28": [
+              "5000",
+              "5000.005"
+            ]
+          }
+        },
+        "otherGenerationsNote": "Keys interval:<accountId>:G0:<date>, left over from an earlier, different import whose record (generation G0) is gone. 28/11 is a Saturday without ledger rows: scenario 12 c covers it (28/11 to 30/11) but writes keys only for ledger dates. Storage can't list keys, so nothing finds or deletes them; no record names G0, so nothing reads them."
+      },
+      "files": {
+        "transactionStatement": "s01-inception/transaction-statement.csv",
+        "bankBook": "s01-inception/bank-book.csv",
+        "openLots": "s01-inception/open-lots.csv",
+        "capitalGainLoss": "s01-inception/capital-gain-loss.csv",
+        "portfolioAppraisal": "s01-inception/portfolio-appraisal.csv",
+        "capitalRegister": "s01-inception/capital-register.csv"
+      },
+      "checks": {
+        "C1": "pass",
+        "C2": "pass",
+        "C3": "pass",
+        "C4": "pass",
+        "C5": {
+          "result": "pass",
+          "why": "No record, so this is a first import: the walk starts at [0, 0]. The G0 keys aren't read: 16/11 rebuilds to [8331.8761, 8331.885] and 18/11 to [6763.495, 6763.5035], which differ from them, and C5 still passes."
+        },
+        "C6": "pass",
+        "C7": "pass",
+        "C8": "pass",
+        "C9": "pass",
+        "C10": "pass",
+        "C11": "not-applicable"
+      },
+      "activities": "scenario 1's 20, all new",
+      "newCount": 20,
+      "alreadyImportedCount": 0,
+      "outcome": "import, as scenario 1. Step 2 creates a fresh record with a new generation, G1, and intervalDates 16/11 to 19/11; nothing is deleted. Step 4 writes scenario 1's four keys under G1. The G0 keys stay in storage, unread",
+      "checkpoint": {
+        "to": "2026-11-19",
+        "generation": "G1",
+        "intervals": {
+          "2026-11-16": [
+            "8331.8761",
+            "8331.885"
+          ],
+          "2026-11-17": [
+            "4873.085",
+            "4873.0945"
+          ],
+          "2026-11-18": [
+            "6763.495",
+            "6763.5035"
+          ],
+          "2026-11-19": [
+            "6012.895",
+            "6012.905"
+          ]
+        }
+      },
+      "storedKeysAfter": {
+        "G0": [
+          "2026-11-16",
+          "2026-11-18",
+          "2026-11-28"
+        ],
+        "G1": [
+          "2026-11-16",
+          "2026-11-17",
+          "2026-11-18",
+          "2026-11-19"
+        ]
+      }
+    },
+    {
+      "drop": "e: s03, then s12 a, b and c (setup, as scenarios 3 and 12)",
+      "state": "after d",
+      "outcome": "each imported as in scenarios 3 and 12 (12 c runs 28/11 to 30/11 and writes only the 30/11 key); the record ends 30/11",
+      "checkpoint": {
+        "to": "2026-11-30",
+        "intervals": {
+          "2026-11-20": [
+            "8000.11",
+            "8000.115"
+          ],
+          "2026-11-23": [
+            "7444.865",
+            "7444.8654"
+          ],
+          "2026-11-25": [
+            "8972.415",
+            "8972.4224"
+          ],
+          "2026-11-26": [
+            "8467.6076",
+            "8467.615"
+          ],
+          "2026-11-27": [
+            "8055.3596",
+            "8055.365"
+          ],
+          "2026-11-30": [
+            "8137.415",
+            "8137.425"
+          ]
+        }
+      },
+      "storedKeysAfter": {
+        "G0": [
+          "2026-11-16",
+          "2026-11-18",
+          "2026-11-28"
+        ],
+        "G1": [
+          "2026-11-16",
+          "2026-11-17",
+          "2026-11-18",
+          "2026-11-19",
+          "2026-11-20",
+          "2026-11-23",
+          "2026-11-25",
+          "2026-11-26",
+          "2026-11-27",
+          "2026-11-30"
+        ]
+      },
+      "stateNote": "scenario 1 imported after the reset under generation G1: to 19/11, G1 keys 16/11 to 19/11. The G0 keys are still stored but never read",
+      "builtFrom": [
+        "s03-next-day/s03",
+        "s12-pending-across/a",
+        "s12-pending-across/b",
+        "s12-pending-across/c"
+      ],
+      "builtFromNote": "the checkpoint is the merge of these steps' checkpoints (scenario 3, then scenario 12 a, b and c), in order"
+    },
+    {
+      "drop": "f: 30/11 again (an overlap after the reset)",
+      "state": "after e",
+      "files": {
+        "transactionStatement": "s10-interrupted/s12c-30/transaction-statement.csv",
+        "bankBook": "s10-interrupted/s12c-30/bank-book.csv",
+        "openLots": "s10-interrupted/s12c-30/open-lots.csv"
+      },
+      "period": {
+        "from": "2026-11-30",
+        "to": "2026-11-30"
+      },
+      "openingBalance": "8055.36",
+      "activities": "scenario 12 c's 3 (T10, its STT and the +0.0034 rounding), all already-imported",
+      "checks": {
+        "C1": "pass",
+        "C2": {
+          "result": "pass",
+          "why": "from 30/11 ≤ the record's to 30/11: an overlap."
+        },
+        "C3": "pass",
+        "C4": "pass",
+        "C5": {
+          "result": "pass",
+          "why": "Last committed ledger date before 30/11 under generation G1 is 27/11 (G1 has no key for 28/11 or 29/11), stored [8055.3596, 8055.365]. Opening 8,055.36 ± 0.005 overlaps it; the walk is scenario 12 c's and ends at [8137.415, 8137.425], equal to the stored 30/11 key.",
+          "start": {
+            "storedDate": "2026-11-27",
+            "stored": [
+              "8055.3596",
+              "8055.365"
+            ],
+            "opening": "8055.36",
+            "overlap": [
+              "8055.3596",
+              "8055.365"
+            ]
+          }
+        },
+        "C6": "not-applicable",
+        "C7": "pass",
+        "C8": "pass",
+        "C9": "not-applicable",
+        "C10": "not-applicable",
+        "C11": {
+          "result": "pass",
+          "why": "30/11 is committed; the 3 stored rows match the rebuilt ones by record ID and fields."
+        }
+      },
+      "outcome": "nothing new: import isn't called; the record stays at to 30/11",
+      "newCount": 0,
+      "alreadyImportedCount": 3,
+      "importCalls": 0,
+      "checkpoint": {
+        "to": "2026-11-30",
+        "intervals": {
+          "2026-11-30": [
+            "8137.415",
+            "8137.425"
+          ]
+        }
+      },
+      "filesNote": "scenario 12 c's files exported for 30/11 only: the same rows and figures, period line From 30/11/2026 To 30/11/2026 and the Opening Balance dated 30/11",
+      "stateNote": "scenarios 1, 3 and 12 imported after the reset: the record ends 30/11, generation G1. The G0 keys are still stored, including G0's 28/11 [5000, 5000.005]. Only G1 keys are read: had G0's 28/11 been read, it would be the last key before 30/11 and ≤ to (30/11), the start would be [5000, 5000.005], and the opening 8,055.36 ± 0.005 wouldn't overlap it.",
+      "storedKeysAfter": {
+        "G0": [
+          "2026-11-16",
+          "2026-11-18",
+          "2026-11-28"
+        ],
+        "G1": [
+          "2026-11-16",
+          "2026-11-17",
+          "2026-11-18",
+          "2026-11-19",
+          "2026-11-20",
+          "2026-11-23",
+          "2026-11-25",
+          "2026-11-26",
+          "2026-11-27",
+          "2026-11-30"
+        ]
+      }
+    },
+    {
+      "drop": "g: s01 while Forget is unfinished (record still there)",
+      "state": {
+        "account": "empty: the user deleted every add-on activity and pressed \"Forget this account\"; it set forgetting, deleted the G1 keys for 16/11 and 17/11 (from intervalDates) and was interrupted",
+        "record": {
+          "to": "2026-11-19",
+          "fingerprint": "SHA-256(salt + \"ZZ0001\")",
+          "timezone": "Asia/Kolkata",
+          "generation": "G1",
+          "digest": "of scenario 1's 20 activities",
+          "intervalDates": [
+            "2026-11-16",
+            "2026-11-17",
+            "2026-11-18",
+            "2026-11-19"
+          ],
+          "forgetting": true,
+          "intervals": {
+            "2026-11-18": [
+              "6763.495",
+              "6763.5035"
+            ],
+            "2026-11-19": [
+              "6012.895",
+              "6012.905"
+            ]
+          }
+        }
+      },
+      "files": {
+        "transactionStatement": "s01-inception/transaction-statement.csv",
+        "bankBook": "s01-inception/bank-book.csv",
+        "openLots": "s01-inception/open-lots.csv",
+        "capitalGainLoss": "s01-inception/capital-gain-loss.csv",
+        "portfolioAppraisal": "s01-inception/portfolio-appraisal.csv",
+        "capitalRegister": "s01-inception/capital-register.csv"
+      },
+      "refusal": {
+        "reason": "forget unfinished",
+        "why": "The record has forgetting set. Every drop is refused until \"Forget this account\" is pressed again and finishes: it deletes the G1 keys for every date in intervalDates (16/11 and 17/11 again, harmlessly, then 18/11 and 19/11), then the record. It never touches another generation's keys. Its remaining keys are never read."
+      },
+      "outcome": "refused",
+      "newCount": 0
+    },
+    {
+      "drop": "h: s02 after the reset (an alternative to e: overlap on 19/11, a date both generations have a key before)",
+      "state": "after d",
+      "files": {
+        "transactionStatement": "s02-overlap/transaction-statement.csv",
+        "bankBook": "s02-overlap/bank-book.csv",
+        "openLots": "s02-overlap/open-lots.csv",
+        "capitalGainLoss": "s02-overlap/capital-gain-loss.csv"
+      },
+      "period": {
+        "from": "2026-11-19",
+        "to": "2026-11-25"
+      },
+      "clientCode": "ZZ0001",
+      "openingBalance": "6763.5",
+      "activities": [
+        {
+          "date": "2026-11-19",
+          "order": 1,
+          "type": "SELL",
+          "trade": "S1",
+          "status": "already-imported"
+        },
+        {
+          "date": "2026-11-19",
+          "order": 2,
+          "type": "FEE",
+          "sttOf": "S1",
+          "amount": "0.99",
+          "status": "already-imported"
+        },
+        {
+          "date": "2026-11-19",
+          "order": 3,
+          "type": "BUY",
+          "trade": "T6",
+          "status": "already-imported"
+        },
+        {
+          "date": "2026-11-19",
+          "order": 4,
+          "type": "FEE",
+          "sttOf": "T6",
+          "amount": "0.75",
+          "status": "already-imported"
+        },
+        {
+          "date": "2026-11-19",
+          "order": 5,
+          "type": "SELL",
+          "trade": "S2",
+          "status": "already-imported"
+        },
+        {
+          "date": "2026-11-19",
+          "order": 6,
+          "type": "FEE",
+          "sttOf": "S2",
+          "amount": "1",
+          "status": "already-imported"
+        },
+        {
+          "date": "2026-11-19",
+          "order": 7,
+          "type": "FEE",
+          "rounding": "-0.0003",
+          "amount": "0.0003",
+          "status": "already-imported"
+        },
+        {
+          "date": "2026-11-20",
+          "order": 1,
+          "type": "FEE",
+          "rounding": "-0.0065",
+          "amount": "0.0065",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-23",
+          "order": 1,
+          "type": "BUY",
+          "trade": "T7",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-23",
+          "order": 2,
+          "type": "CREDIT",
+          "subtype": "REFUND",
+          "isExternal": false,
+          "rounding": "0.0096",
+          "amount": "0.0096",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-24",
+          "order": 1,
+          "type": "SELL",
+          "trade": "S3",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-24",
+          "order": 2,
+          "type": "FEE",
+          "sttOf": "S3",
+          "amount": "1.53",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-25",
+          "order": 1,
+          "type": "FEE",
+          "rounding": "-0.002",
+          "amount": "0.002",
+          "status": "new"
+        }
+      ],
+      "pendingAtTo": [],
+      "replay": {
+        "cashAtTo": "8972.42",
+        "holdings": {
+          "INE000X01014": "3",
+          "INE000Y01012": "5",
+          "INF000Z01018": "105"
+        },
+        "lots": [
+          {
+            "isin": "INE000X01014",
+            "buyDate": "2026-11-17",
+            "quantity": "3",
+            "unitCost": "101.3941",
+            "cost": "304.1823"
+          },
+          {
+            "isin": "INE000Y01012",
+            "buyDate": "2026-11-17",
+            "quantity": "2",
+            "unitCost": "245.6973",
+            "cost": "491.3946"
+          },
+          {
+            "isin": "INE000Y01012",
+            "buyDate": "2026-11-19",
+            "quantity": "3",
+            "unitCost": "249.9499",
+            "cost": "749.8497"
+          },
+          {
+            "isin": "INF000Z01018",
+            "buyDate": "2026-11-16",
+            "quantity": "48",
+            "unitCost": "20.1271",
+            "cost": "966.1008"
+          },
+          {
+            "isin": "INF000Z01018",
+            "buyDate": "2026-11-18",
+            "quantity": "30",
+            "unitCost": "20.3197",
+            "cost": "609.591"
+          },
+          {
+            "isin": "INF000Z01018",
+            "buyDate": "2026-11-23",
+            "quantity": "27",
+            "unitCost": "20.5648",
+            "cost": "555.2496"
+          }
+        ],
+        "disposals": [
+          {
+            "sale": "S1",
+            "buyDate": "2026-11-16",
+            "quantity": "7",
+            "proceeds": "769.5387",
+            "cost": "701.3181",
+            "gain": "68.2206"
+          },
+          {
+            "sale": "S1",
+            "buyDate": "2026-11-17",
+            "quantity": "2",
+            "proceeds": "219.8682",
+            "cost": "202.7882",
+            "gain": "17.08"
+          },
+          {
+            "sale": "S2",
+            "buyDate": "2026-11-17",
+            "quantity": "4",
+            "proceeds": "999.7996",
+            "cost": "982.7892",
+            "gain": "17.0104"
+          },
+          {
+            "sale": "S3",
+            "buyDate": "2026-11-17",
+            "quantity": "6",
+            "proceeds": "1529.082",
+            "cost": "1474.1838",
+            "gain": "54.8982"
+          }
+        ]
+      },
+      "checks": {
+        "C1": "pass",
+        "C2": "pass",
+        "C3": "pass",
+        "C4": "pass",
+        "C5": {
+          "result": "pass",
+          "why": "The last committed ledger date before 19/11 under generation G1 is 18/11, stored [6763.495, 6763.5035]. Opening Balance 6,763.50 ± 0.005 = [6763.495, 6763.505] overlaps it; the walk is scenario 2's. G0's 18/11 [9999.995, 10000.005] isn't read: it would be disjoint from [6763.495, 6763.505] and fail C5.",
+          "start": {
+            "storedDate": "2026-11-18",
+            "stored": [
+              "6763.495",
+              "6763.5035"
+            ],
+            "opening": "6763.5",
+            "overlap": [
+              "6763.495",
+              "6763.5035"
+            ]
+          },
+          "rebuiltCommitted": {
+            "2026-11-19": [
+              "6012.895",
+              "6012.905"
+            ]
+          }
+        },
+        "C6": "not-applicable",
+        "C7": "pass",
+        "C8": "pass",
+        "C9": "pass",
+        "C10": "not-applicable",
+        "C11": {
+          "result": "pass",
+          "why": "Committed day 19/11: the 7 stored activities match the 7 rebuilt ones by record ID and on every field. 20/11 to 25/11 are after the record's `to`, and nothing is stored there."
+        }
+      },
+      "outcome": "import",
+      "newCount": 6,
+      "alreadyImportedCount": 7,
+      "checkpoint": {
+        "to": "2026-11-25",
+        "intervals": {
+          "2026-11-19": [
+            "6012.895",
+            "6012.905"
+          ],
+          "2026-11-20": [
+            "8000.11",
+            "8000.115"
+          ],
+          "2026-11-23": [
+            "7444.865",
+            "7444.8654"
+          ],
+          "2026-11-25": [
+            "8972.415",
+            "8972.4224"
+          ]
+        }
+      },
+      "stateNote": "scenario 1 imported under G1 (to 19/11, G1 keys 16/11 to 19/11). G0 still holds 16/11, 18/11 and 28/11. 18/11 is the start date here and has a key in both generations: G1's [6763.495, 6763.5035] overlaps the opening band, G0's [9999.995, 10000.005] doesn't. Only G1's is read.",
+      "storedKeysAfter": {
+        "G0": [
+          "2026-11-16",
+          "2026-11-18",
+          "2026-11-28"
+        ],
+        "G1": [
+          "2026-11-16",
+          "2026-11-17",
+          "2026-11-18",
+          "2026-11-19",
+          "2026-11-20",
+          "2026-11-23",
+          "2026-11-25"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,219 @@
+{
+  "scenario": 3,
+  "title": "Next period starting the day after scenario 1: the same settlements, matched as carry-ins",
+  "trades": "base-trades.json",
+  "steps": [
+    {
+      "drop": "s03",
+      "state": {
+        "account": "after scenario 1: the 20 activities of s01-inception/expected.json stored and POSTED",
+        "record": {
+          "to": "2026-11-19",
+          "intervals": {
+            "2026-11-16": [
+              "8331.8761",
+              "8331.885"
+            ],
+            "2026-11-17": [
+              "4873.085",
+              "4873.0945"
+            ],
+            "2026-11-18": [
+              "6763.495",
+              "6763.5035"
+            ],
+            "2026-11-19": [
+              "6012.895",
+              "6012.905"
+            ]
+          },
+          "timezone": "Asia/Kolkata",
+          "batch": null
+        }
+      },
+      "files": {
+        "transactionStatement": "s03-next-day/transaction-statement.csv",
+        "bankBook": "s03-next-day/bank-book.csv",
+        "openLots": "s03-next-day/open-lots.csv",
+        "capitalGainLoss": "s03-next-day/capital-gain-loss.csv"
+      },
+      "period": {
+        "from": "2026-11-20",
+        "to": "2026-11-25"
+      },
+      "clientCode": "ZZ0001",
+      "openingBalance": "6012.9",
+      "activities": [
+        {
+          "date": "2026-11-20",
+          "order": 1,
+          "type": "FEE",
+          "rounding": "-0.0065",
+          "amount": "0.0065",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-23",
+          "order": 1,
+          "type": "BUY",
+          "trade": "T7",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-23",
+          "order": 2,
+          "type": "CREDIT",
+          "subtype": "REFUND",
+          "isExternal": false,
+          "rounding": "0.0096",
+          "amount": "0.0096",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-24",
+          "order": 1,
+          "type": "SELL",
+          "trade": "S3",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-24",
+          "order": 2,
+          "type": "FEE",
+          "sttOf": "S3",
+          "amount": "1.53",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-25",
+          "order": 1,
+          "type": "FEE",
+          "rounding": "-0.002",
+          "amount": "0.002",
+          "status": "new"
+        }
+      ],
+      "carryIns": [
+        "S1",
+        "S2"
+      ],
+      "pendingAtTo": [],
+      "replay": {
+        "cashAtTo": "8972.42",
+        "holdings": {
+          "INE000X01014": "3",
+          "INE000Y01012": "5",
+          "INF000Z01018": "105"
+        },
+        "lots": [
+          {
+            "isin": "INE000X01014",
+            "buyDate": "2026-11-17",
+            "quantity": "3",
+            "unitCost": "101.3941",
+            "cost": "304.1823"
+          },
+          {
+            "isin": "INE000Y01012",
+            "buyDate": "2026-11-17",
+            "quantity": "2",
+            "unitCost": "245.6973",
+            "cost": "491.3946"
+          },
+          {
+            "isin": "INE000Y01012",
+            "buyDate": "2026-11-19",
+            "quantity": "3",
+            "unitCost": "249.9499",
+            "cost": "749.8497"
+          },
+          {
+            "isin": "INF000Z01018",
+            "buyDate": "2026-11-16",
+            "quantity": "48",
+            "unitCost": "20.1271",
+            "cost": "966.1008"
+          },
+          {
+            "isin": "INF000Z01018",
+            "buyDate": "2026-11-18",
+            "quantity": "30",
+            "unitCost": "20.3197",
+            "cost": "609.591"
+          },
+          {
+            "isin": "INF000Z01018",
+            "buyDate": "2026-11-23",
+            "quantity": "27",
+            "unitCost": "20.5648",
+            "cost": "555.2496"
+          }
+        ],
+        "disposals": [
+          {
+            "sale": "S3",
+            "buyDate": "2026-11-17",
+            "quantity": "6",
+            "proceeds": "1529.082",
+            "cost": "1474.1838",
+            "gain": "54.8982"
+          }
+        ]
+      },
+      "checks": {
+        "C1": "pass",
+        "C2": "pass",
+        "C3": "pass",
+        "C4": {
+          "result": "pass",
+          "why": "Carry-ins S1 and S2 (trade 19/11 < from 20/11 ≤ settlement 20/11 ≤ to) pair with the 20/11 Sell rows by nameHash, Tran Date 19/11, Set Date 20/11 and amount: |989.41 − 989.4069| = 0.0031 and |999.80 − 999.7996| = 0.0004, both ≤ 0.005. Their STT rows have Expenses 0.99 and 1.00. T7 and S3 pair with their own rows."
+        },
+        "C5": {
+          "result": "pass",
+          "why": "The last committed ledger date before `from` (20/11) is 19/11, stored [6012.895, 6012.905]. Opening Balance 6,012.90 ± 0.005 = [6012.895, 6012.905] overlaps it; the walk starts from the overlap [6012.895, 6012.905] and ends at [8972.415, 8972.4224].",
+          "start": {
+            "storedDate": "2026-11-19",
+            "stored": [
+              "6012.895",
+              "6012.905"
+            ],
+            "opening": "6012.9",
+            "overlap": [
+              "6012.895",
+              "6012.905"
+            ]
+          }
+        },
+        "C6": "not-applicable",
+        "C7": "pass",
+        "C8": "pass",
+        "C9": {
+          "result": "pass",
+          "why": "The only sale traded in the period is S3, Sale Ref SR0003. S1 and S2 were traded before `from`, so their gains aren't in this file."
+        },
+        "C10": "not-applicable",
+        "C11": "not-applicable"
+      },
+      "outcome": "import",
+      "newCount": 6,
+      "alreadyImportedCount": 0,
+      "checkpoint": {
+        "to": "2026-11-25",
+        "intervals": {
+          "2026-11-20": [
+            "8000.11",
+            "8000.115"
+          ],
+          "2026-11-23": [
+            "7444.865",
+            "7444.8654"
+          ],
+          "2026-11-25": [
+            "8972.415",
+            "8972.4224"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+EXAMPLE PORTFOLIO MANAGERS PVT LTD,,,,,,,,,,,,,,,,
+"1 EXAMPLE ROAD
+EXAMPLE NAGAR
+EXAMPLE CITY 000000
+INDIA",,,,,,,,,,,,,,,,
+OPEN LOTS,,,,,,,,,,,,,,,,
+16/11/2026,,,,,,,,,,,,,,,,
+Account : ZZ0001     EXAMPLE CLIENT,,,,,,,,,,,,,,,,
+EXAMPLE EQUITY STRATEGY,,,,,,,,,,,,,,,,
+DETAILED REPORT,,,,,,,,,,,,,,,,
+Equity,,,,,,,,,,,,,,,,
+,Account,Buy Date,Quantity,Unit Cost,Total Cost,Price,Market Value,Unrealized Gain/Loss,No.of Days Held,,FMV on 31.01.2018,Effective Cost,Price Indicator,Effective Gain,ISIN Code,
+Shares-Listed,,,,,,,,,,,,,,,,
+EXAMPLE INDUSTRIES LTD,ZZ0001,16/11/2026,5.000,125.0751,625.38,125.5000,627.50,2.12,0,ST,0.00,0.00, ,2.12,INE000X01014,
+Shares-Listed Total,,,5.000,,625.38,,627.50,2.12,,,,,,,
+Shares-Equity ETF,,,,,,,,,,,,,,,
+EXAMPLE NIFTY 50 ETF,ZZ0001,16/11/2026,50.000,20.1269,"1,006.34",20.1500,"1,007.50",1.16,0,ST,0.00,0.00, ,1.16,INF000Z01018
+Shares-Equity ETF Total,,,50.000,,"1,006.34",,"1,007.50",1.16,,,,,,,
+Equity Total,,,55.000,,"1,631.72",,"1,635.00",3.28,,,,,,,
+Detailed Total,,,55.000,,"1,631.72",,"1,635.00",3.28,,,,,,,
+,,,55.000,,"1,631.72",,"1,635.00",3.28,,,,,,,

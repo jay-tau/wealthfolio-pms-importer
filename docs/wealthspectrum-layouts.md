@@ -37,8 +37,9 @@ Sell,19/11/2026,20/11/2026,EXAMPLE INDUSTRIES LTD,BSE,4.000,110.0000,0.0660,0.44
 ```
 
 - "Settled  Transactions" has two spaces. Observed: a security-type group (e.g. `Shares - Equity
-  ETF`) is omitted when it has no rows. Expected but not yet observed: the Not Settled section is
-  omitted when every trade has settled. The parser accepts either section or group being absent; a
+  ETF`) is omitted when it has no rows. Expected but not yet observed: a settlement section is
+  omitted when it has no trades (Not Settled when every trade has settled, Settled when every trade
+  is pending). The parser accepts either section or group being absent; a
   file with no trades at all is refused until one is seen.
 - Quantity 3 decimals, Unit Price 4, Brkg. up to 4, STT and Settlement Amount 2. All positive;
   direction comes from Transaction Description (`Buy`, `Sell`).
@@ -69,7 +70,9 @@ Grand Total,,,,, , , ,,Closing Balance,"-1,000.60",0.00,1.00,0.00,"3,998.40",,,,
 - `Opening Balance` is present only when the period doesn't start at inception. It's the first row
   after the header; the first detail row's Balance continues from it.
 - Rows are in settlement order. Within a day the observed order is all Buy rows, then all Sec. Tran.
-  Tax rows. A trade appears only once settled (sales settle T+1).
+  Tax rows. Where deposits and Sell rows sit within a day hasn't been seen; pairing doesn't depend on it.
+- Whether Bank Total sums printed rows or rounds the exact sum hasn't been seen; C5's tolerance
+  accepts either. A trade appears only once settled (sales settle T+1).
 - Cash change of a row = Buy/Sell Amount (signed) + Income − Expenses + Dep/With (signed). The
   printed Balance is the rounded exact running balance, so it can differ by a paisa from the
   previous Balance plus the printed amounts.
@@ -86,7 +89,7 @@ Grand Total,,,,, , , ,,Closing Balance,"-1,000.60",0.00,1.00,0.00,"3,998.40",,,,
 
 ## Open Lots (Generate Upload File = With Gain / Load)
 
-Records have 16 or 17 fields (trailing empty fields vary). Records:
+Records have 17 fields up to the end of the first group's lot rows, then 16. Records:
 
 ```
 <Manager name>,...
@@ -110,8 +113,8 @@ Detailed Total,,,<qty>,,<cost>,,<value>,<gain>,,,,,,,
 
 - One row per open buy lot, in security then buy-date order. Unit Cost excludes STT (the form's
   "Exclude STT From Cost" box, ticked by default).
-- Field counts: the header, the first section label and that section's lot rows have 17 fields
-  (the last empty); every later record has 16. The parser accepts 16 or 17 when the 17th is empty.
+- Field counts: the title records, the header, the first section label and that section's lot rows
+  have 17 fields (the last empty); every later record, from the first group's total row on, has 16. The parser accepts 16 or 17 when the 17th is empty.
 - Total rows (`<group> Total`, `Equity Total`, `Detailed Total`, and a final row whose first cell is
   empty) fill Quantity, Total Cost, Market Value and Unrealized Gain/Loss only. They're checked
   against the sum of lots, not imported.
@@ -144,6 +147,8 @@ Cash Rec/Payable,439.296,1.00,439.30,1.00,439.30,0,0.00%,4.00%
 
 - Subtotal and grand-total rows have an empty first cell and fill Cost, Market Value, Gain / Loss,
   % G/L and % Assets: one after the equity rows, one after the cash rows, then the grand total.
+- % G/L and % Assets have 2 decimals and a `%` sign, grouped like the other amounts and quoted when
+  that adds a comma (`"1,994.21%"`).
 - `Cash` = Bank Book closing balance. `Cash Rec/Payable` = net cash of unsettled trades (sales net
   of STT, less purchases). Its quantity has 3 decimals, its Cost 2.
 

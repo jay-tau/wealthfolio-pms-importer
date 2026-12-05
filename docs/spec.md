@@ -164,7 +164,9 @@ Definitions, for a day d:
 - **pending on d**: trades (and their STT) with trade date ≤ d < settlement date.
 - **settled(d)** = cash of the activities in force on d, minus the cash of those pending on d.
 
-For each date d in [from, to] that has Bank Book rows (by Set Date):
+A **ledger date** is a date with at least one Bank Book detail row (by Set Date). The Opening Balance
+row isn't a detail row: its date isn't a ledger date unless detail rows share it. For each ledger
+date d in [from, to]:
 
 > rounding(d) = Bank Book Balance after d's last row − settled(d)
 
@@ -175,8 +177,13 @@ comment "Rounding". Amounts are sent as positive magnitudes.
 **Feasibility check (C5)** instead of a fixed allowance. The core tracks an interval [lo, hi] that
 must contain the PMS's exact settled balance:
 
-- At inception it is [0, 0]. At a later `from` it is the interval stored at the last checkpoint
-  (§7.2).
+- If no committed `interval:` key (under the record's generation, §7.2) is dated before `from` (an
+  inception drop, or a re-drop that starts after inception but before the first ledger row), it starts at [0, 0], and the drop must have no
+  Opening Balance row or one of 0.00: the cash before the first ledger row is zero. Otherwise
+  [Opening Balance − ₹0.005, Opening Balance + ₹0.005] must overlap the stored interval of the last
+  committed ledger date before `from` (§7.2), and the walk starts from that overlap, so overlapping drops and re-drops start from the right day. (The
+  stored interval is usually narrower than the printed opening ± ₹0.005 and needn't contain the
+  printed opening itself: an interval of [1367.6645, 1367.665] has a printed close of 1,367.66.)
 - Each ledger row moves it by the row's exact cash as Wealthfolio holds it: trade legs exactly
   (amount, which C4 tied to the printed figures), deposits exactly, and each STT leg by its printed
   value ± ₹0.005 (the PMS's STT has more decimals).
@@ -195,7 +202,7 @@ matched (C4) before rounding is computed, so rounding can't stand in for a missi
 | Cash Deposits | DEPOSIT | set date |
 | Buy, Sell | cash leg of a trade, no activity | — |
 | Sec. Tran. Tax | cash leg of a trade's STT, no activity | — |
-| Opening Balance | none; checked (C5) | — |
+| Opening Balance | none; checked (C5). Not a detail row: by itself it creates neither a rounding nor an interval key. A date that also has detail rows is a ledger date because of those rows, and §3.4 applies to it as to any other ledger date | — |
 | anything else | blocks the import (§9) | — |
 
 ### 3.6 Pending trades and settlement matching
@@ -205,10 +212,21 @@ The legs a drop's Bank Book must contain are those of:
 - this drop's trades with settlement date ≤ `to` (its "Current Period Settled" section), and
 - **carry-ins**: stored POSTED add-on trades with trade date < `from` ≤ settlement date ≤ `to`.
 
-Pairing, one-to-one, ties in file order:
+Pairing is a complete one-to-one matching between the due legs and the Buy/Sell and Sec. Tran. Tax
+rows: if any complete matching exists, the drop pairs (a first-come assignment that leaves a leg
+unpaired when another assignment would pair everything is wrong). Among complete matchings, the
+eligible ones are those under which C5, exactly as defined in §6, passes. If at least one complete
+matching is eligible, only eligible ones are considered; if complete matchings exist but none is
+eligible, all of them are considered, C4's pairing requirement is met, and C5 reports the failure
+of the matching chosen below. If no complete matching exists, C4 fails and C5 isn't evaluated. (C4's other conditions, such as Settlement Amount, are judged as usual.) The order
+below chooses among the considered matchings: taking legs in order (carry-ins first, by their stored trade activity's time
+and then record ID, then this drop's legs in Transaction Statement order), each leg gets the
+earliest row in Bank Book order that still leaves a considered matching for the rest. A leg and a
+row are candidates for each other when:
 
 - Buy/Sell row ↔ trade: name (carry-ins by nameHash), side (sign of Buy/Sell Amount), Tran Date =
-  trade date, Set Date = settlement date, Buy/Sell Amount = round(amount, 2).
+  trade date, Set Date = settlement date, |Buy/Sell Amount| within ₹0.005 of amount (either
+  rounding of a half-paisa tie).
 - Sec. Tran. Tax row ↔ STT: name, Tran Date = trade date, Set Date = settlement date, Expenses =
   STT. (STT rows have Buy/Sell Amount 0, so side isn't used.)
 
@@ -222,7 +240,7 @@ real export that contains one is checked before release (§9).
 Wealthfolio orders same-day activities by time, then creation time, then ID. The add-on gives each
 activity a time on its date, independent of report sections: deposits first; then trades ordered by
 ISIN, BUY before SELL, then Transaction Statement file position among same-ISIN same-side trades;
-each trade's STT straight after it; rounding last. Times are seconds after 09:00 in the timezone
+each trade's STT straight after it; rounding last. Times are 09:00:00 plus k seconds, k = 1, 2, … in that order, in the timezone
 pinned at the first import (Wealthfolio's setting, or UTC if it's unset or `""`). If Wealthfolio's timezone later
 differs from the pinned one, drops are refused with an explanation, so re-drops always rebuild
 identical times.
@@ -293,15 +311,21 @@ decimals. Only POSTED rows count.
 `sourceRecordId` = `ws1:` + hex SHA-256 of a canonical tuple; the add-on sends it bare and Wealthfolio
 stores it prefixed. Wealthfolio derives its own idempotency key.
 
-Canonical tuples (dates ISO, decimals without grouping or trailing zeros, ISINs upper-case):
+Canonical tuples are serialised as a JSON array (no whitespace) whose elements are strings, except
+`n`, which is a JSON integer (dates ISO, decimals without grouping or trailing zeros, ISINs
+upper-case), then hashed:
 
-- trade: `trade, ISIN, trade date, settlement date, side, exchange, quantity, unit price, brkg, n`
-- STT: `stt, <trade tuple>`
-- deposit: `deposit, set date, amount, n`
-- rounding: `rounding, date`
+- trade: `["trade", ISIN, trade date, settlement date, side, exchange, quantity, unit price, brkg, n]`.
+  `unit price` is the printed Unit Price, before Brkg.; `brkg` is the printed Brkg., a separate
+  element. Side is `BUY` or `SELL`, exchange `NSE` or `BSE`. Example:
+  `["trade","INE000X01014","2026-11-16","2026-11-16","BUY","NSE","7","100.125","0.0633",0]`.
+- STT: `"stt"` followed by the trade tuple's elements, flattened (not nested):
+  `["stt","trade","INE000X01014",…,"0.0633",0]`.
+- deposit: `["deposit", set date, amount, n]`
+- rounding: `["rounding", date]`
 
 Every traded security has an ISIN before anything is built (§5). `n` counts identical tuples in file
-order; a day is always complete in any export that covers it, so `n` is stable.
+order, starting at 0; a day is always complete in any export that covers it, so `n` is stable.
 
 ## 5. Securities and listings
 
@@ -337,10 +361,10 @@ numbers, the difference and the rows involved, by report and row number.
 | # | Check | Pass when |
 | --- | --- | --- |
 | C1 | Files | Required files present, one per kind; every row, total row and field count understood. Row shapes: Buy has Buy/Sell Amount < 0, Sell > 0, Sec. Tran. Tax Expenses > 0, Cash Deposits Dep/With > 0, each with the other three movement columns 0; Opening Balance has all four 0. Trades have Quantity > 0 and unit price > 0. Gains rows have a seen Remarks and Security Type. Open Lots group totals equal their group's lots (quantity exact; Total Cost within ₹0.005 × lots + ₹0.005), and the overall totals equal all lots |
-| C2 | Period and identity | Equal `from`/`to` across range reports; as-of dates = `to`; client code equal across files and to the stored fingerprint (§7.2). Transaction Statement: from ≤ trade date ≤ to, settlement date ≥ trade date, settled section iff settlement date ≤ to. Bank Book detail rows: from ≤ Set Date ≤ to, Tran Date ≤ Set Date. First import: no Opening Balance row, no Open Lots Buy Date or Capital Gain/Loss Purchase Date before `from`. Later imports: no gap (§7.2) |
+| C2 | Period and identity | Equal `from`/`to` across range reports; as-of dates = `to`; client code equal across files and to the stored fingerprint (§7.2). Transaction Statement: from ≤ trade date ≤ to, settlement date ≥ trade date, settled section iff settlement date ≤ to. Bank Book detail rows: from ≤ Set Date ≤ to, Tran Date ≤ Set Date. Pinned timezone equals Wealthfolio's (§3.7). First import: no Opening Balance row, no Open Lots Buy Date or Capital Gain/Loss Purchase Date before `from`. Later imports: no gap (§7.2: `from` ≤ the record's `to` + 1 calendar day; otherwise "Download them from <to + 1>") |
 | C3 | Account | No add-on activity that isn't POSTED; active, not archived, INR, SECURITIES, tracking TRANSACTIONS; `meta.accounting` cost-basis method FIFO, profile generic, scope account, and no lot-selection override (absent means Wealthfolio's defaults, which the spike confirmed are these; other `meta` fields such as `settingsJson` and timestamps are ignored); no activity without this add-on's record ID, at any date; the committed-history digest matches (§7.2) |
 | C4 | Ledger legs | §3.6 pairing complete both ways; each Cash Deposits row has its DEPOSIT; each trade's Settlement Amount is within ₹0.01 of amount + STT (buy) or amount − STT (sell), and within ₹0.005 when STT is 0 |
-| C5 | Ledger cash | The feasibility interval (§3.4) never empties. Bank Total and Grand Total column sums are within ₹0.005 × rows + ₹0.005 of the rows' sum, and their Balance equals the last row's. Opening Balance (if any) is inside the interval stored at the checkpoint |
+| C5 | Ledger cash | The feasibility interval (§3.4) never empties. Bank Total and Grand Total column sums are within ₹0.005 × rows + ₹0.005 of the rows' sum, and their Balance equals the last row's. With no committed ledger date before `from`, the walk starts at [0, 0] and the Opening Balance is absent or 0.00; otherwise the Opening Balance ± ₹0.005 overlaps the stored interval of the last committed ledger date before `from`, and the walk starts from the overlap (§3.4); on dates already committed, the rebuilt interval equals the stored one |
 | C6 | Pending at `to` | Pending trades at `to` include stored POSTED trades from earlier drops with settlement date > `to`. If any trade is pending, the Appraisal is required, and its Cash equals the Grand Total Balance and its Cash Rec/Payable is within ₹0.005 × n + ₹0.005 of Σ printed signed Settlement Amounts of the n pending trades. Replay cash at `to` − Grand Total Balance is within ₹0.01 × n + ₹0.005 of that same sum. Any other Rec/Payable content fails as unsupported (§9) |
 | C7 | Holdings | Per ISIN, replay quantity at `to` = Open Lots quantity; none missing or extra |
 | C8 | Lots | Replay FIFO lots at `to` = Open Lots one-to-one: buy date and quantity exact; unit cost rounds to the printed 4 dp; total cost within ₹0.01 |
@@ -385,30 +409,73 @@ In add-on storage (which replicates to paired devices):
 
 ```
 salt                      random, created once
-account:<accountId>       { fingerprint, timezone, to | null, interval, digest, batch? }
+account:<accountId>       { fingerprint, timezone, generation, to | null, digest, intervalDates,
+                            batch?, forgetting? }
+interval:<accountId>:<generation>:<date>   [lo, hi] at the end of each committed ledger date (§3.4)
 ```
 
+Add-on storage can only get, set and delete a key it names exactly; it can't list keys. So nothing
+relies on finding keys by prefix: every key the add-on reads or deletes is named by the record.
+
 - `fingerprint` = SHA-256(salt + client code). `timezone` is pinned at the first import (§3.7).
-- `interval` = the feasibility interval (§3.4) at `to`.
+- `generation` = a random value created with the record (a fresh one each time a record is created,
+  never reused). Interval keys carry it, and only keys under the record's current generation are
+  ever read. Keys from an older generation (left by an interrupted "Forget this account", §7.3)
+  are never read, so they can't be mistaken for this history's, whatever their dates.
+- `intervalDates` = every date the record has written, or is about to write, an interval key for
+  (sorted ISO dates: a few kilobytes even for years of daily imports, well under the storage value
+  limit). Forget deletes exactly these keys.
+- `interval:…` = the feasibility interval (§3.4) after each ledger date, one small key per date: only
+  dates with Bank Book detail rows get one, never a date with only the Opening Balance row. A drop
+  writes the ledger dates it covers; for committed dates the values must be equal (C5). Only keys
+  dated ≤ the record's `to` count as committed: a key dated after `to` is left over from an
+  unfinished batch and is ignored by C5 and the next drop's start. During recovery (an open batch),
+  keys after `to` may be rewritten before step 4 publishes the checkpoint. All of this is within the
+  record's generation: a key under another generation is never read, even on a date (a day without
+  ledger rows) that no drop under the current generation writes.
+- `forgetting` = true while "Forget this account" (§7.3) runs. A drop for an account whose record
+  has `forgetting` is refused, saying to press "Forget this account" again, until Forget is pressed
+  again and finishes.
 - `digest` = SHA-256 over the normalised economic fields (as in C11) of every committed add-on
   activity, in record-ID order. Each drop recomputes it from stored add-on activities dated ≤ `to`
   and must match (C3). With `to` null it's the digest of nothing.
 - `batch` = `{ from, to, planHash }`, planHash = SHA-256 of the full normalised plan (every row to
   be stored for the drop, in record-ID order). Small and fixed-size, so it stays well under the
   storage value limit.
-- A drop must start on or before `to` + 1 day; a gap is refused: "Your last import ended 17/11. These
-  files start 20/11. Download them from 18/11." With `to` null, C2's first-import rules apply.
+- A drop must start on or before `to` + 1 calendar day, weekends included: after a Friday, the
+  next drop starts on Saturday. Bank Book rows can carry weekend dates (a Saturday deposit), and a
+  skipped weekend could hide activity that leaves cash and holdings unchanged, so no day is
+  skipped. Any earlier start (an overlap) is accepted. Anything later is a gap and is refused:
+  "Your last import ended 17/11. These files start 20/11. Download them from 18/11." With `to`
+  null, C2's first-import rules apply.
 - Without a batch, no add-on activity may be dated after `to` (or exist at all when `to` is null).
-- **Write protocol**, one import at a time per account:
-  1. Re-read the account's activities and the record; rerun C2, C3 and C11 against them.
-  2. Write the record with `batch` (and, on the first import, `fingerprint`, `timezone`, `to: null`,
-     the empty digest) before calling `import`.
+- **Per-account lock.** Import and "Forget this account" (§7.3) for one account are serialised by
+  the same per-account lock (in the add-on's process, a queue keyed by account ID; v1 supports one
+  device, below). It is held from the first read of the record through the final write or delete,
+  so the two operations can't interleave while running. If the record still has `forgetting` set
+  after an interrupted Forget, later drops are refused (§7.3).
+- **Write protocol**, one import at a time per account, under the lock:
+  1. Re-read the account's activities, the record, and the committed interval keys it needs
+     (under the freshly read record's generation and `to`), never reusing values cached for the
+     check screen. Rerun every check (C1–C11) against them, recomputing the plan, the rounding
+     activities and the intervals. If anything differs from what was computed for the check screen
+     (every check result and every value the screen displays, compared exactly as computed
+     before any rounding for display, including the cash, cost and realised-gain totals; the full normalised plan, rounding activities included; the record IDs
+     selected to send; and every interval's exact bounds), nothing is written and the screen
+     refreshes with the new results.
+  2. Write the record with `batch`, and the drop's ledger dates added to `intervalDates`, before
+     calling `import` (so every key step 4 writes is listed before it exists). On the first import
+     (no record), the record is created with `fingerprint`, `timezone`, a new `generation`, `to:
+     null`, the empty digest, `intervalDates` and `batch`; nothing is deleted first.
   3. Import, wait (§6), re-read. Every planned row must be stored and POSTED with the planned fields,
      and no other add-on row may exist after the record's `to`.
-  4. Write `to` = max(stored `to`, new `to`), `interval`, the new `digest`, and clear `batch`.
+  4. Write the drop's interval keys under the record's generation, then publish the checkpoint: one write of the record with
+     `to` = max(stored `to`, new `to`), the new `digest`, and `batch` cleared. Interval keys after the
+     old `to` count only once that write lands.
 - **Recovery**: while a record has a `batch`, only a drop with the same `from`, `to` and planHash is
   accepted; the screen says which period to drop again. Rows already stored are checked against the
-  plan, extras refuse the drop, the missing rows are sent, then step 4. On the first-run screen, an
+  plan, extras refuse the drop, the missing rows are sent (if none are missing, `import` isn't
+  called, §7.1), then step 4. On the first-run screen, an
   account whose record matches the drop's fingerprint is offered even though it isn't empty.
 - **One device.** Two devices importing into one account offline can create the same rows twice
   under different IDs, which sync can't merge. v1 supports importing from one device only; the README
@@ -420,8 +487,25 @@ When a drop covers imported days, C11 requires the rebuild to equal what's store
 restated something, or the user edited or deleted an imported activity, the import is refused and
 the screen lists the differences. v1 doesn't repair or delete anything itself: the user deletes the
 account's activities in Wealthfolio (the screen says how), then presses "Forget this account" on the
-settings panel, which clears the record only after confirming the account has no add-on activities
-left, and re-drops from inception.
+settings panel, and re-drops from inception.
+
+"Forget this account" takes the account's lock (§7.2) and holds it to the end. It reads the record
+and notes its generation, and confirms the account has no add-on activities left. Then it writes the
+record with `forgetting: true`, deletes `interval:<accountId>:<generation>:<date>` for each date in
+the record's `intervalDates` under the record's own generation (deleting a key that was never
+written is harmless), and deletes the `account:` record last. It never touches another generation's
+keys, so a repeated Forget, or one racing a new import's fresh record, can't delete the new
+history's keys. Before each write or delete it re-reads the record; if the record has a different
+generation than the one it started with (or is gone), it stops without deleting anything more. If
+it's interrupted:
+
+- **The record still exists** (with `forgetting`): every drop for the account is refused until the
+  user presses "Forget this account" again, which repeats the deletions from the same
+  `intervalDates` and finishes. Its remaining keys are never read.
+- **The record is gone** but some of its keys remain: they're under the old generation, which no
+  record names any more, so they're never read. The next drop is a first import: its C5 starts at
+  [0, 0], and its fresh record gets a new generation. Nothing needs deleting first. The old keys
+  stay in storage, unread (a few small values).
 
 ## 8. User flow and check screen
 
@@ -484,23 +568,29 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   3. Next period starting the day after: the same settlements, matched as carry-ins.
   4. Re-drop of scenarios 1 and 2 after 3: nothing new, all checks pass.
   5. Gap: refused. Different client code: refused. Changed timezone: refused.
-  6. Each check failing alone (one tampered fixture per check): the right message.
+  6. Each check failing alone (one tampered fixture per check): the right message. The exception is
+     C7: a holdings change also fails C8, so its fixture fails C7 and C8 together.
   7. Unknown row kind, section and total row: refused, label not echoed.
   8. Restated overlap (one amount changed) and a deleted earlier activity: refused.
   9. A later partial sale that consumes the second of two same-day lots; two same-day sales of one
      security where one spans two lots.
   10. Interrupted import (crash after `import`, before step 4): the same drop recovers; a different
-      drop is refused.
+      drop is refused. Interrupted Forget: drops refused while its record remains; once the record
+      is gone, a fresh inception drop gets a new generation, so the leftover interval keys
+      (including one on a date it doesn't write) are never read and a later overlap starts from the
+      right stored date.
   11. Printed prices that don't reproduce the ledger: refused. A fabricated closing balance:
       refused. Half-paisa ties printed half-even: accepted.
   12. A pending trade that settles in a period after the next one (pending across a whole drop).
+  13. A re-drop that starts after inception but before the first ledger row: no committed ledger
+      date before `from`, so C5 starts at [0, 0]; its Opening Balance is 0.00.
 - **Unit tests** with `node --test`, as in the CAS importer.
 - **Property tests with [Hegel](https://hegel.dev/)** (TypeScript):
   - A generator of made-up, internally consistent periods (deposits, buys with and without STT,
     sales across lots, pending trades, sub-paisa precision, half-paisa ties) that renders them in the
     exact CSV layouts, plus tampered variants that must fail a named check.
   - Parser and core properties: parse(render(x)) = x; a consistent period passes every check; each
-    tampering fails its check and no other.
+    tampering fails its check and no other, except that a holdings change (C7) also fails C8.
   - Stateful tests over sequences of drops (overlap, re-drop, gap, a crash between import and
     checkpoint, recovery) against an in-memory fake of the host. After every step: settled cash equals
     the Bank Book, lots equal Open Lots, no record ID is stored twice, nothing is imported while a

@@ -1,0 +1,114 @@
+{
+  "scenario": 7,
+  "title": "Unknown row kind, section label and total row: refused, label not echoed",
+  "steps": [
+    {
+      "drop": "unknown Bank Book row kind",
+      "state": {
+        "account": "new empty INR SECURITIES account, FIFO defaults",
+        "record": null
+      },
+      "files": {
+        "transactionStatement": "s01-inception/transaction-statement.csv",
+        "bankBook": "s07-unknown-rows/bank-book.csv",
+        "openLots": "s01-inception/open-lots.csv",
+        "capitalGainLoss": "s01-inception/capital-gain-loss.csv",
+        "portfolioAppraisal": "s01-inception/portfolio-appraisal.csv",
+        "capitalRegister": "s01-inception/capital-register.csv"
+      },
+      "checks": {
+        "C1": {
+          "result": "fail",
+          "why": "An unsupported Bank Book row kind at record 17 (line 20). This blocks the import (spec §9)."
+        }
+      },
+      "otherChecks": "not-evaluated",
+      "message": {
+        "mustContain": [
+          "This add-on doesn't handle this yet"
+        ],
+        "mustNotContain": [
+          "Dividend"
+        ],
+        "position": {
+          "record": 17,
+          "line": 20
+        }
+      },
+      "outcome": "refused",
+      "newCount": 0
+    },
+    {
+      "drop": "unknown Transaction Statement section label",
+      "state": {
+        "account": "new empty INR SECURITIES account, FIFO defaults",
+        "record": null
+      },
+      "files": {
+        "transactionStatement": "s07-unknown-rows/transaction-statement.csv",
+        "bankBook": "s01-inception/bank-book.csv",
+        "openLots": "s01-inception/open-lots.csv",
+        "capitalGainLoss": "s01-inception/capital-gain-loss.csv",
+        "portfolioAppraisal": "s01-inception/portfolio-appraisal.csv",
+        "capitalRegister": "s01-inception/capital-register.csv"
+      },
+      "checks": {
+        "C1": {
+          "result": "fail",
+          "why": "An unsupported Transaction Statement section label at record 18 (line 21). This blocks the import (spec §9)."
+        }
+      },
+      "otherChecks": "not-evaluated",
+      "message": {
+        "mustContain": [
+          "This add-on doesn't handle this yet"
+        ],
+        "mustNotContain": [
+          "Cancelled"
+        ],
+        "position": {
+          "record": 18,
+          "line": 21
+        }
+      },
+      "outcome": "refused",
+      "newCount": 0
+    },
+    {
+      "drop": "unknown Open Lots total row",
+      "state": {
+        "account": "new empty INR SECURITIES account, FIFO defaults",
+        "record": null
+      },
+      "files": {
+        "transactionStatement": "s01-inception/transaction-statement.csv",
+        "bankBook": "s01-inception/bank-book.csv",
+        "openLots": "s07-unknown-rows/open-lots.csv",
+        "capitalGainLoss": "s01-inception/capital-gain-loss.csv",
+        "portfolioAppraisal": "s01-inception/portfolio-appraisal.csv",
+        "capitalRegister": "s01-inception/capital-register.csv"
+      },
+      "checks": {
+        "C1": {
+          "result": "fail",
+          "why": "An unsupported Open Lots total row at record 14 (line 17). This blocks the import (spec §9)."
+        }
+      },
+      "otherChecks": "not-evaluated",
+      "message": {
+        "mustContain": [
+          "This add-on doesn't handle this yet"
+        ],
+        "mustNotContain": [
+          "Sub Total"
+        ],
+        "position": {
+          "record": 14,
+          "line": 17
+        }
+      },
+      "outcome": "refused",
+      "newCount": 0
+    }
+  ]
+}

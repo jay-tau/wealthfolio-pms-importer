@@ -1,0 +1,8 @@
+Capital Register,,,,,,,,,
+Account : ZZ0001 EXAMPLE CLIENT,,,,,,,,,
+EXAMPLE EQUITY STRATEGY,,,,,,,,,
+From 16/11/2026 to 19/11/2026,,,,,,,,,
+,,,,<---------- Capital at Cost ----------->,,,<---- Capital flow at market value ----->,,
+Transaction Description,Tran Date,Set Date,Desc/Notes,Credit,Debit,Balance,Credit,Debit,Balance
+Cash Deposits,16/11/2026,16/11/2026,FUNDS FROM CLIENT,"5,000.00",0.00,"5,000.00","5,000.00",0.00,"5,000.00"
+Total,,,Closing Balance,"5,000.00",0.00,"5,000.00","5,000.00",0.00,"5,000.00"

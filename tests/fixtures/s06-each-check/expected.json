@@ -1,0 +1,346 @@
+{
+  "scenario": 6,
+  "title": "Each check failing alone, with one tampered file (or stored state) on top of scenario 1",
+  "trades": "base-trades.json",
+  "base": "s01-inception/expected.json",
+  "steps": [
+    {
+      "drop": "C1 tampered",
+      "state": {
+        "account": "new empty INR SECURITIES account, FIFO defaults",
+        "record": null
+      },
+      "files": {
+        "transactionStatement": "s01-inception/transaction-statement.csv",
+        "bankBook": "s01-inception/bank-book.csv",
+        "openLots": "s06-each-check/c01-open-lots.csv",
+        "capitalGainLoss": "s01-inception/capital-gain-loss.csv",
+        "portfolioAppraisal": "s01-inception/portfolio-appraisal.csv",
+        "capitalRegister": "s01-inception/capital-register.csv"
+      },
+      "checks": {
+        "C1": {
+          "result": "fail",
+          "why": "Open Lots `Shares-Listed Total` has quantity 15.000, but the group's lots add up to 3 + 8 + 3 = 14.000."
+        },
+        "C2": "pass",
+        "C3": "pass",
+        "C4": "pass",
+        "C5": "pass",
+        "C6": "pass",
+        "C7": "pass",
+        "C8": "pass",
+        "C9": "pass",
+        "C10": "pass",
+        "C11": "not-applicable"
+      },
+      "outcome": "refused",
+      "newCount": 0
+    },
+    {
+      "drop": "C2 tampered",
+      "state": {
+        "account": "new empty INR SECURITIES account, FIFO defaults",
+        "record": null
+      },
+      "files": {
+        "transactionStatement": "s01-inception/transaction-statement.csv",
+        "bankBook": "s01-inception/bank-book.csv",
+        "openLots": "s06-each-check/c02-open-lots.csv",
+        "capitalGainLoss": "s01-inception/capital-gain-loss.csv",
+        "portfolioAppraisal": "s01-inception/portfolio-appraisal.csv",
+        "capitalRegister": "s01-inception/capital-register.csv"
+      },
+      "checks": {
+        "C1": "pass",
+        "C2": {
+          "result": "fail",
+          "why": "Open Lots is as of 18/11/2026, but `to` is 19/11/2026."
+        },
+        "C3": "pass",
+        "C4": "pass",
+        "C5": "pass",
+        "C6": "pass",
+        "C7": "pass",
+        "C8": "pass",
+        "C9": "pass",
+        "C10": "pass",
+        "C11": "not-applicable"
+      },
+      "outcome": "refused",
+      "newCount": 0
+    },
+    {
+      "drop": "C3 tampered",
+      "state": {
+        "account": "empty except for one manual DEPOSIT of 100 on 2026-11-10 (no sourceRecordId)",
+        "record": null
+      },
+      "files": {
+        "transactionStatement": "s01-inception/transaction-statement.csv",
+        "bankBook": "s01-inception/bank-book.csv",
+        "openLots": "s01-inception/open-lots.csv",
+        "capitalGainLoss": "s01-inception/capital-gain-loss.csv",
+        "portfolioAppraisal": "s01-inception/portfolio-appraisal.csv",
+        "capitalRegister": "s01-inception/capital-register.csv"
+      },
+      "checks": {
+        "C1": "pass",
+        "C2": "pass",
+        "C3": {
+          "result": "fail",
+          "why": "The account has an activity without this add-on's record ID: a manual DEPOSIT of 100 dated 2026-11-10."
+        },
+        "C4": "pass",
+        "C5": "pass",
+        "C6": "pass",
+        "C7": "pass",
+        "C8": "pass",
+        "C9": "pass",
+        "C10": "pass",
+        "C11": "not-applicable"
+      },
+      "outcome": "refused",
+      "newCount": 0
+    },
+    {
+      "drop": "C4 tampered",
+      "state": {
+        "account": "new empty INR SECURITIES account, FIFO defaults",
+        "record": null
+      },
+      "files": {
+        "transactionStatement": "s06-each-check/c04-transaction-statement.csv",
+        "bankBook": "s01-inception/bank-book.csv",
+        "openLots": "s01-inception/open-lots.csv",
+        "capitalGainLoss": "s01-inception/capital-gain-loss.csv",
+        "portfolioAppraisal": "s01-inception/portfolio-appraisal.csv",
+        "capitalRegister": "s01-inception/capital-register.csv"
+      },
+      "checks": {
+        "C1": "pass",
+        "C2": "pass",
+        "C3": "pass",
+        "C4": {
+          "result": "fail",
+          "why": "T3's Settlement Amount 2,951.34 isn't within ₹0.01 of amount + STT = 2948.3676 + 2.95 = 2951.3176 (difference 0.0224)."
+        },
+        "C5": "pass",
+        "C6": "pass",
+        "C7": "pass",
+        "C8": "pass",
+        "C9": "pass",
+        "C10": "pass",
+        "C11": "not-applicable"
+      },
+      "outcome": "refused",
+      "newCount": 0
+    },
+    {
+      "drop": "C5 tampered",
+      "state": {
+        "account": "new empty INR SECURITIES account, FIFO defaults",
+        "record": null
+      },
+      "files": {
+        "transactionStatement": "s01-inception/transaction-statement.csv",
+        "bankBook": "s06-each-check/c05-bank-book.csv",
+        "openLots": "s01-inception/open-lots.csv",
+        "capitalGainLoss": "s01-inception/capital-gain-loss.csv",
+        "portfolioAppraisal": "s01-inception/portfolio-appraisal.csv",
+        "capitalRegister": "s01-inception/capital-register.csv"
+      },
+      "checks": {
+        "C1": "pass",
+        "C2": "pass",
+        "C3": "pass",
+        "C4": "pass",
+        "C5": {
+          "result": "fail",
+          "why": "At the Bank Book row 18/11 Cash Deposits (detail row 9; record 15, line 18), the interval [4873.085, 4873.0945] + 2500 = [7373.085, 7373.0945] doesn't meet [7373.185, 7373.195] around the printed 7,373.19. Empty."
+        },
+        "C6": "pass",
+        "C7": "pass",
+        "C8": "pass",
+        "C9": "pass",
+        "C10": "pass",
+        "C11": "not-applicable"
+      },
+      "outcome": "refused",
+      "newCount": 0
+    },
+    {
+      "drop": "C6 tampered",
+      "state": {
+        "account": "new empty INR SECURITIES account, FIFO defaults",
+        "record": null
+      },
+      "files": {
+        "transactionStatement": "s01-inception/transaction-statement.csv",
+        "bankBook": "s01-inception/bank-book.csv",
+        "openLots": "s01-inception/open-lots.csv",
+        "capitalGainLoss": "s01-inception/capital-gain-loss.csv",
+        "portfolioAppraisal": "s06-each-check/c06-portfolio-appraisal.csv",
+        "capitalRegister": "s01-inception/capital-register.csv"
+      },
+      "checks": {
+        "C1": "pass",
+        "C2": "pass",
+        "C3": "pass",
+        "C4": "pass",
+        "C5": "pass",
+        "C6": {
+          "result": "fail",
+          "why": "Cash Rec/Payable cost 1,987.42 isn't within ₹0.005 × 2 + ₹0.005 of the pending Settlement Amounts 988.42 + 998.80 = 1987.22 (difference 0.20)."
+        },
+        "C7": "pass",
+        "C8": "pass",
+        "C9": "pass",
+        "C10": "pass",
+        "C11": "not-applicable"
+      },
+      "outcome": "refused",
+      "newCount": 0
+    },
+    {
+      "drop": "C7 tampered",
+      "state": {
+        "account": "new empty INR SECURITIES account, FIFO defaults",
+        "record": null
+      },
+      "files": {
+        "transactionStatement": "s01-inception/transaction-statement.csv",
+        "bankBook": "s01-inception/bank-book.csv",
+        "openLots": "s06-each-check/c07-open-lots.csv",
+        "capitalGainLoss": "s01-inception/capital-gain-loss.csv",
+        "portfolioAppraisal": "s01-inception/portfolio-appraisal.csv",
+        "capitalRegister": "s01-inception/capital-register.csv"
+      },
+      "checks": {
+        "C1": "pass",
+        "C2": "pass",
+        "C3": "pass",
+        "C4": "pass",
+        "C5": "pass",
+        "C6": "pass",
+        "C7": {
+          "result": "fail",
+          "why": "Replay holds 78 INF000Z01018 at 19/11; Open Lots says 79."
+        },
+        "C8": {
+          "result": "fail",
+          "why": "C7 can't fail alone: C8 compares each lot's quantity, so the 18/11 ETF lot (replay 30, cost 609.591; Open Lots 31, cost 629.91) fails it too. The group and overall totals were adjusted, so C1 passes."
+        },
+        "C9": "pass",
+        "C10": "pass",
+        "C11": "not-applicable"
+      },
+      "outcome": "refused",
+      "newCount": 0
+    },
+    {
+      "drop": "C8 tampered",
+      "state": {
+        "account": "new empty INR SECURITIES account, FIFO defaults",
+        "record": null
+      },
+      "files": {
+        "transactionStatement": "s01-inception/transaction-statement.csv",
+        "bankBook": "s01-inception/bank-book.csv",
+        "openLots": "s06-each-check/c08-open-lots.csv",
+        "capitalGainLoss": "s01-inception/capital-gain-loss.csv",
+        "portfolioAppraisal": "s01-inception/portfolio-appraisal.csv",
+        "capitalRegister": "s01-inception/capital-register.csv"
+      },
+      "checks": {
+        "C1": "pass",
+        "C2": "pass",
+        "C3": "pass",
+        "C4": "pass",
+        "C5": "pass",
+        "C6": "pass",
+        "C7": "pass",
+        "C8": {
+          "result": "fail",
+          "why": "The POWER 17/11 lot: replay unit cost 245.6973, but Open Lots prints 245.6937. Total cost 1965.5784 vs 1,965.55 (difference 0.0284 > 0.01). Quantities agree, so C7 passes."
+        },
+        "C9": "pass",
+        "C10": "pass",
+        "C11": "not-applicable"
+      },
+      "outcome": "refused",
+      "newCount": 0
+    },
+    {
+      "drop": "C9 tampered",
+      "state": {
+        "account": "new empty INR SECURITIES account, FIFO defaults",
+        "record": null
+      },
+      "files": {
+        "transactionStatement": "s01-inception/transaction-statement.csv",
+        "bankBook": "s01-inception/bank-book.csv",
+        "openLots": "s01-inception/open-lots.csv",
+        "capitalGainLoss": "s06-each-check/c09-capital-gain-loss.csv",
+        "portfolioAppraisal": "s01-inception/portfolio-appraisal.csv",
+        "capitalRegister": "s01-inception/capital-register.csv"
+      },
+      "checks": {
+        "C1": "pass",
+        "C2": "pass",
+        "C3": "pass",
+        "C4": "pass",
+        "C5": "pass",
+        "C6": "pass",
+        "C7": "pass",
+        "C8": "pass",
+        "C9": {
+          "result": "fail",
+          "why": "SR0002 (S2): Realized Gain/Loss 17.21 vs the replay's 999.7996 − 982.7892 = 17.0104 (difference 0.1996 > 0.01). The per-sale sum also fails (> 0.01)."
+        },
+        "C10": "pass",
+        "C11": "not-applicable"
+      },
+      "outcome": "refused",
+      "newCount": 0
+    },
+    {
+      "drop": "C10 tampered",
+      "state": {
+        "account": "new empty INR SECURITIES account, FIFO defaults",
+        "record": null
+      },
+      "files": {
+        "transactionStatement": "s01-inception/transaction-statement.csv",
+        "bankBook": "s01-inception/bank-book.csv",
+        "openLots": "s01-inception/open-lots.csv",
+        "capitalGainLoss": "s01-inception/capital-gain-loss.csv",
+        "portfolioAppraisal": "s01-inception/portfolio-appraisal.csv",
+        "capitalRegister": "s06-each-check/c10-capital-register.csv"
+      },
+      "checks": {
+        "C1": "pass",
+        "C2": "pass",
+        "C3": "pass",
+        "C4": "pass",
+        "C5": "pass",
+        "C6": "pass",
+        "C7": "pass",
+        "C8": "pass",
+        "C9": "pass",
+        "C10": {
+          "result": "fail",
+          "why": "Capital Register credits {(16/11, 10000), (18/11, 2050)} ≠ the deposits {(16/11, 10000), (18/11, 2500)}."
+        },
+        "C11": "not-applicable"
+      },
+      "outcome": "refused",
+      "newCount": 0
+    },
+    {
+      "drop": "C11 tampered",
+      "see": "s08-restated/expected.json step 'restated overlap'",
+      "outcome": "refused"
+    }
+  ]
+}
