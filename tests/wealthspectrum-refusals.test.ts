@@ -100,3 +100,22 @@ test("ISINs need a valid check digit in Open Lots and Capital Gain/Loss", () => 
   }
   assert.deepEqual(edited("s01-inception/open-lots.csv", (ls) => ls), []);
 });
+
+test("a refused drop returns file positions, kinds and problems only: no caption text or client-code candidates", () => {
+  // Made-up names in malformed captions: the Appraisal's reads "Ramesh" as its code, the Transaction
+  // Statement's (five spaces) too, and a single-space one reads no code at all.
+  const cases: [string, Edit][] = [
+    ["portfolio-appraisal", on("Account : ZZ0001 ", "Account : ZZ0001 EXAMPLE CLIENT", "Account : Ramesh Quixotename")],
+    ["transaction-statement", on("Account : ZZ0001 ", /^Account : ZZ0001 {5}EXAMPLE CLIENT/, "Account : Ramesh     Quixotename")],
+    ["transaction-statement", on("Account : ZZ0001 ", /^Account : ZZ0001 {5}EXAMPLE CLIENT/, "Account : Ramesh Quixotename")],
+  ];
+  for (const [file, edit] of cases) {
+    const d = s01({ [file]: edit });
+    assert.equal(d.statement, undefined, file);
+    assert.ok(d.problems.some((p) => p.code === "client-code-differs" || p.code === "title-changed"), `${file}: ${codes(d.problems)}`);
+    const json = JSON.stringify(d);
+    for (const secret of ["Ramesh", "Quixotename", "ZZ0001", "EXAMPLE CLIENT"]) assert.ok(!json.includes(secret), `${file}: "${secret}" in ${json}`);
+    // Each file's entry has exactly these keys.
+    for (const f of d.files) assert.deepEqual(Object.keys(f).sort(), ["file", "kind", "problems"], `${file}: file ${f.file}`);
+  }
+});

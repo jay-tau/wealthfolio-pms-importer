@@ -3,12 +3,13 @@
 // equal to `to`, one client code across files, and the trade and ledger dates. Then assembles the
 // Statement, with each security's ISIN by normalised name (spec §5).
 
-import { readReport, type FileResult, type ParsedReport } from "./detect.ts";
+import { parseReport, type FileResult, type ParsedReport } from "./detect.ts";
 import { type Problem, type ReportKind, problem } from "./problems.ts";
 import type { LocalDate, Source, Statement } from "./types.ts";
 
 export interface Drop {
-  /** Each dropped file, in drop order: its position, recognised kind and own problems. */
+  /** Each dropped file, in drop order: its position, recognised kind and own problems. Never its
+   * parsed values: client codes and captions are compared inside readDrop and not returned. */
   files: FileResult[];
   /** Every problem: the files' own, then the set's. Sorted by file, record. */
   problems: Problem[];
@@ -22,11 +23,12 @@ const at = (kind: ReportKind, s: Source) => ({ file: s.file, report: kind, recor
 
 /** Reads a drop of file texts, in the order they were dropped. */
 export function readDrop(texts: readonly string[]): Drop {
-  const files = texts.map((t, i) => readReport(t, i + 1));
+  const parsed = texts.map((t, i) => parseReport(t, i + 1));
+  const files: FileResult[] = parsed.map(({ file, kind, problems }) => (kind === undefined ? { file, problems } : { file, kind, problems }));
   const problems: Problem[] = files.flatMap((f) => f.problems);
   const reports: Reports = {};
   const position: Partial<Record<ReportKind, number>> = {};
-  for (const f of files) {
+  for (const f of parsed) {
     if (!f.kind) continue;
     if (position[f.kind] !== undefined) {
       problems.push(problem("duplicate-kind", { file: f.file, report: f.kind }));

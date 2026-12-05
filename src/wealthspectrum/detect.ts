@@ -18,14 +18,21 @@ export type ParsedReport =
   | { kind: "portfolioAppraisal"; data: PortfolioAppraisalFile }
   | { kind: "capitalRegister"; data: CapitalRegisterFile };
 
+/** What a caller learns about one file: its position, recognised kind and problems, never the
+ * parsed values (spec §10: a caption's text or a client code read from a file stays inside the
+ * parser, which only compares the codes; a successful drop's Statement is the one way out). */
 export interface FileResult {
   /** 1-based position in the drop. */
   file: number;
   /** The recognised report, if any. */
   kind?: ReportKind;
+  problems: Problem[];
+}
+
+/** A file with its parsed data, for the drop's own checks. Internal: not exported from index.ts. */
+export interface ParsedFile extends FileResult {
   /** Present only when the file has no problems. */
   report?: ParsedReport;
-  problems: Problem[];
 }
 
 interface Layout {
@@ -68,6 +75,12 @@ export function detect(recs: Rec[]): { kind: ReportKind; headerOk: boolean; head
 
 /** Reads one dropped file. `file` is its 1-based position in the drop. */
 export function readReport(text: string, file: number): FileResult {
+  const { kind, problems } = parseReport(text, file);
+  return kind === undefined ? { file, problems } : { file, kind, problems };
+}
+
+/** Reads and parses one file, keeping its data for readDrop. */
+export function parseReport(text: string, file: number): ParsedFile {
   const csv = readCsv(text, file);
   if (csv.problems.length) return { file, problems: csv.problems };
   const recs = csv.records;
