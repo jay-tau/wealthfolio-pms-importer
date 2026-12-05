@@ -1,0 +1,57 @@
+// manifest.json against spec §12 and the SDK's permission catalogue. Wealthfolio refuses a call the
+// manifest doesn't declare (createPermissionGuard in the host's type-bridge.ts).
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { test } from "node:test";
+import { PERMISSION_CATEGORIES } from "@wealthfolio/addon-sdk/permissions";
+
+const manifest = JSON.parse(await readFile("manifest.json", "utf8"));
+const pkg = JSON.parse(await readFile("package.json", "utf8"));
+
+// Spec §12, with the SDK's category and function names.
+const SPEC = {
+  accounts: ["getAll", "create"],
+  activities: ["getAll", "checkImport", "import"],
+  portfolio: ["getHoldings"],
+  events: ["onUpdateComplete", "onUpdateError"],
+  "market-data": ["searchTicker"],
+  assets: ["getProfile"],
+  settings: ["get"],
+};
+
+test("declares exactly the permissions of spec §12", () => {
+  const declared = Object.fromEntries(manifest.permissions.map((p) => [p.category, p.functions]));
+  assert.deepEqual(declared, SPEC);
+  assert.equal(manifest.permissions.length, Object.keys(SPEC).length, "a category is declared twice");
+});
+
+test("every declared function is in the SDK's catalogue", () => {
+  const catalogue = new Map(PERMISSION_CATEGORIES.map((c) => [c.id, new Set(c.functions)]));
+  for (const { category, functions } of manifest.permissions) {
+    assert.ok(catalogue.has(category), `${category} isn't an SDK category`);
+    for (const fn of functions) assert.ok(catalogue.get(category).has(fn), `${category}: ${fn} isn't in the SDK`);
+  }
+});
+
+test("every permission says what it's for, and storage isn't declared", () => {
+  for (const { category, purpose } of manifest.permissions) {
+    assert.equal(typeof purpose, "string", category);
+    assert.ok(purpose.length > 20, `${category}'s purpose is too short`);
+    assert.notEqual(category, "storage");
+  }
+});
+
+test("the route and sidebar link use the add-on id", () => {
+  assert.equal(manifest.id, "pms-importer");
+  assert.deepEqual(manifest.contributes.routes, [{ id: "pms-importer" }]);
+  const [link] = manifest.contributes.links.sidebar;
+  assert.equal(link.route, "pms-importer");
+});
+
+test("package.json and manifest.json agree", () => {
+  assert.equal(manifest.version, pkg.version);
+  assert.equal(manifest.main, pkg.main);
+  for (const [name, range] of Object.entries(manifest.hostDependencies)) {
+    assert.equal(pkg.peerDependencies[name], range, name);
+  }
+});

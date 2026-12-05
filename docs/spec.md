@@ -1,8 +1,8 @@
 # PMS Importer for Wealthfolio: spec
 
-Status: draft 5, after four review rounds. All numbers in this document are made up. Wealthfolio
-behaviour cited here was read in Wealthfolio v3.13.1's source; the step-1 spike (plan.md) confirms
-it on a real host before any other build step, and any surprise is fixed here first.
+Status: draft 5, after four review rounds, updated with the step-1 spike (docs/spike-results.md),
+which confirmed the Wealthfolio behaviour this spec relies on against the real v3.13.1 server. All
+numbers in this document are made up.
 
 ## 1. Goal
 
@@ -168,10 +168,9 @@ For each date d in [from, to] that has Bank Book rows (by Set Date):
 
 > rounding(d) = Bank Book Balance after d's last row − settled(d)
 
-If non-zero, it's one activity on d: FEE for a negative value, CREDIT with the refund subtype for a
-positive one (internal, not an external flow), comment "Rounding". The subtype string is fixed by the
-spike (the engine recognises `REFUND`; the SDK lists `FEE_REFUND`). Amounts are sent as positive
-magnitudes.
+If non-zero, it's one activity on d: FEE for a negative value, CREDIT with subtype `REFUND` and
+`isExternal: false` for a positive one (internal, not an external flow; confirmed by the spike),
+comment "Rounding". Amounts are sent as positive magnitudes.
 
 **Feasibility check (C5)** instead of a fixed allowance. The core tracks an interval [lo, hi] that
 must contain the PMS's exact settled balance:
@@ -224,7 +223,7 @@ Wealthfolio orders same-day activities by time, then creation time, then ID. The
 activity a time on its date, independent of report sections: deposits first; then trades ordered by
 ISIN, BUY before SELL, then Transaction Statement file position among same-ISIN same-side trades;
 each trade's STT straight after it; rounding last. Times are seconds after 09:00 in the timezone
-pinned at the first import (Wealthfolio's setting, or UTC if unset). If Wealthfolio's timezone later
+pinned at the first import (Wealthfolio's setting, or UTC if it's unset or `""`). If Wealthfolio's timezone later
 differs from the pinned one, drops are refused with an explanation, so re-drops always rebuild
 identical times.
 
@@ -259,19 +258,35 @@ check screen says "Matches the statement up to <to>".
 | `currency` | INR | INR | INR | INR |
 | `date` | §3.7 | §3.7 | §3.7 | §3.7 |
 | `comment` | "WealthSpectrum import" | "STT" | "WealthSpectrum import" | "Rounding" |
-| add-on metadata | `{ settlementDate, stt, nameHash }` | — | — | — |
+| add-on metadata | `{ settlementDate, stt, settlementAmount, nameHash }` | — | — | — |
 | `sourceRecordId` | §4.3 | §4.3 | §4.3 | §4.3 |
 
 Every row: `isDraft: false`, `isValid: true`, decimals as strings. The rows sent to `import` are the
 ones `checkImport` returned (with Wealthfolio's resolved fields), provided every row is valid and
-none is flagged a duplicate; otherwise nothing is sent and the screen says why.
+none is flagged a duplicate; otherwise nothing is sent and the screen says why. `checkImport` returns
+amounts as JS numbers, which can lose digits for large values, so the add-on always puts its own
+exact decimal strings back into `quantity`, `unitPrice`, `amount`, `fee` and `tax`, matching rows
+by `sourceRecordId`, before importing, and never relies on the returned numbers. If `checkImport`
+returns a record ID that wasn't sent, misses one, or returns one twice, nothing is imported.
+
+`import` can fail in two ways, and the host layer handles both after every call:
+
+- **It rejects** (throws), e.g. when an account lookup fails. The import failed; the screen says why.
+- **It resolves with a summary that isn't a full success.** The host layer needs
+  `summary.success: true` with `summary.imported` and `persistedRows` both equal to the number of
+  rows sent; anything else is a failure. Two cases are known from the spike: an empty `import([])`
+  resolves with `success: false` ("Account is required for all activities."), and rows that are all
+  duplicates resolve with `success: true` and `imported: 0`. The add-on never calls `import([])`
+  and never sends known rows (§7.1), so a short count is a failure too.
 
 ### 4.2 Reading back
 
 `activities.getAll` returns raw stored rows. The host layer normalises them before the core sees
 them: strips the exact `addon:<add-on id>:` prefix from `sourceRecordId` (rows without it are
-foreign), unwraps the add-on's metadata, parses `date` to an instant, reads the external flag from
-`metadata.flow.is_external` (CREDIT only), and parses decimals. Only POSTED rows count.
+foreign), unwraps the add-on's metadata from `metadata.addons[<add-on id>]`, parses `date` (UTC)
+to an instant, reads the external flag from `metadata.flow.is_external` (CREDIT only; it sits beside
+the add-on's metadata), treats an empty-string `assetId` on cash rows as no asset, and parses
+decimals. Only POSTED rows count.
 
 ### 4.3 Record IDs
 
@@ -323,7 +338,7 @@ numbers, the difference and the rows involved, by report and row number.
 | --- | --- | --- |
 | C1 | Files | Required files present, one per kind; every row, total row and field count understood. Row shapes: Buy has Buy/Sell Amount < 0, Sell > 0, Sec. Tran. Tax Expenses > 0, Cash Deposits Dep/With > 0, each with the other three movement columns 0; Opening Balance has all four 0. Trades have Quantity > 0 and unit price > 0. Gains rows have a seen Remarks and Security Type. Open Lots group totals equal their group's lots (quantity exact; Total Cost within ₹0.005 × lots + ₹0.005), and the overall totals equal all lots |
 | C2 | Period and identity | Equal `from`/`to` across range reports; as-of dates = `to`; client code equal across files and to the stored fingerprint (§7.2). Transaction Statement: from ≤ trade date ≤ to, settlement date ≥ trade date, settled section iff settlement date ≤ to. Bank Book detail rows: from ≤ Set Date ≤ to, Tran Date ≤ Set Date. First import: no Opening Balance row, no Open Lots Buy Date or Capital Gain/Loss Purchase Date before `from`. Later imports: no gap (§7.2) |
-| C3 | Account | No add-on activity that isn't POSTED; active, not archived, INR, SECURITIES, tracking TRANSACTIONS; `meta.accounting` absent (Wealthfolio's defaults, confirmed by the spike as FIFO, generic, account-scoped) or set to exactly those; no lot-selection override; no activity without this add-on's record ID, at any date; the committed-history digest matches (§7.2) |
+| C3 | Account | No add-on activity that isn't POSTED; active, not archived, INR, SECURITIES, tracking TRANSACTIONS; `meta.accounting` cost-basis method FIFO, profile generic, scope account, and no lot-selection override (absent means Wealthfolio's defaults, which the spike confirmed are these; other `meta` fields such as `settingsJson` and timestamps are ignored); no activity without this add-on's record ID, at any date; the committed-history digest matches (§7.2) |
 | C4 | Ledger legs | §3.6 pairing complete both ways; each Cash Deposits row has its DEPOSIT; each trade's Settlement Amount is within ₹0.01 of amount + STT (buy) or amount − STT (sell), and within ₹0.005 when STT is 0 |
 | C5 | Ledger cash | The feasibility interval (§3.4) never empties. Bank Total and Grand Total column sums are within ₹0.005 × rows + ₹0.005 of the rows' sum, and their Balance equals the last row's. Opening Balance (if any) is inside the interval stored at the checkpoint |
 | C6 | Pending at `to` | Pending trades at `to` include stored POSTED trades from earlier drops with settlement date > `to`. If any trade is pending, the Appraisal is required, and its Cash equals the Grand Total Balance and its Cash Rec/Payable is within ₹0.005 × n + ₹0.005 of Σ printed signed Settlement Amounts of the n pending trades. Replay cash at `to` − Grand Total Balance is within ₹0.01 × n + ₹0.005 of that same sum. Any other Rec/Payable content fails as unsupported (§9) |
@@ -338,23 +353,31 @@ quantity; partial relief prorates cost by quantity; SELL proceeds = SELL amount 
 relieved lots.
 
 **After import**, the host layer has subscribed to `events.portfolio.onUpdateComplete` and
-`onUpdateError` before calling `import` (these events aren't scoped to an account). If any row was
+`onUpdateError` before calling `import` (these events aren't scoped to an account, and creating an account fires one too, so an event only
+triggers a read). If any row was
 inserted, it reads `portfolio.getHoldings(accountId)` after each completion event and on a short
 poll, retrying while holdings are pending or don't yet reflect the import, until cash, per-asset
 quantities and cost basis equal the **replay's** values at `to` (an absent cash row counts as 0;
 Wealthfolio returns floats, compared within ₹0.0001), or until two minutes pass or an error event
 arrives, which is shown as a failure. This runs only when `to` is the account's latest imported
 date. It proves Wealthfolio agrees with the replay; C5–C9 already proved the replay agrees with the
-statement. Release is gated on the real-host test (§11) proving Wealthfolio's stored lots and
-disposals equal the replay.
+statement. `getHoldings` returns `lots: null`. `portfolio.getHolding` (singular) returns an asset's
+open lots, but the manifest doesn't declare it (§12), and no SDK call returns disposals or closed
+lots, so this in-app
+check covers cash, quantities and cost totals only. Release is gated on the real-host test (§11),
+which reads Wealthfolio's database directly to prove its stored lots and disposals equal the replay.
 
 ## 7. Duplicates, periods and recovery
 
 ### 7.1 Matching existing activities
 
 After rounding is built, each built activity is looked up by record ID among the account's stored
-add-on activities. Found: "already imported", not sent. If none are new, `import` isn't called (an
-empty import returns failure); the drop still runs every check and can advance the checkpoint.
+add-on activities. Found: "already imported", not sent. If none are new, `import` isn't called:
+`import([])` specifically resolves with `success: false` ("Account is required for all
+activities."), which would read as a failed import. The drop still runs every check and can advance
+the checkpoint. Known rows are never sent: Wealthfolio would skip them as duplicates and resolve with
+`success: true` and `imported: 0`. Whenever `import` is called, a rejected call and an unsuccessful
+summary are both import failures (§4.1).
 
 ### 7.2 Stored state
 
@@ -489,9 +512,10 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   whenever a check fails; the verdict never says "Matches" while a cross is shown; first-run questions
   appear once per account and listing; no statement value reaches the console. Never run against a
   real Wealthfolio or real data; it uses none of ports 1719, 1720, 1723.
-- **Real-host test**: a script that imports the fixtures into a throwaway Wealthfolio profile and
-  compares Wealthfolio's stored lots, disposals (including fully sold positions), cash and holdings
-  with the expected values.
+- **Real-host test**: extends the step-1 spike (`pnpm spike`: the official `wealthfolio/wealthfolio`
+  Docker image, pinned by digest, on the local Docker daemon, with a throwaway run folder under /var/tmp, headless browser, then the profile's
+  database read directly). It imports the fixtures through the add-on and compares Wealthfolio's
+  stored lots, disposals (including fully sold positions), cash and holdings with the expected values.
 - **Private proof run** (manual): the user's real exports in a throwaway, unpaired Wealthfolio
   profile, never the live one. Real files, the profile and notes stay outside the repo;
   `.gitignore` covers `*.db`, `*.sqlite*` and `proof*/`.
