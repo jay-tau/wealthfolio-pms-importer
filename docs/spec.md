@@ -215,10 +215,10 @@ The legs a drop's Bank Book must contain are those of:
 Pairing is a complete one-to-one matching between the due legs and the Buy/Sell and Sec. Tran. Tax
 rows: if any complete matching exists, the drop pairs (a first-come assignment that leaves a leg
 unpaired when another assignment would pair everything is wrong). Among complete matchings, the
-eligible ones are those under which all of C5 passes: the feasibility walk (§3.4) never empties
-and every rebuilt interval equals the committed one for its date. If at least one complete
+eligible ones are those under which C5, exactly as defined in §6, passes. If at least one complete
 matching is eligible, only eligible ones are considered; if none is, all complete matchings are
-considered, C4 still passes, and C5 reports the failure of the matching chosen below. The order
+considered, C4's pairing requirement is met, and C5 reports the failure of the matching chosen
+below. (C4's other conditions, such as Settlement Amount, are judged as usual.) The order
 below chooses among the considered matchings: taking legs in order (carry-ins first, by their stored trade activity's time
 and then record ID, then this drop's legs in Transaction Statement order), each leg gets the
 earliest row in Bank Book order that still leaves a considered matching for the rest. A leg and a
