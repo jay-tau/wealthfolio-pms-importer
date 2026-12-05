@@ -1,30 +1,35 @@
-// CHANGELOG.md's format, shared by scripts/changelog.mjs and scripts/release-notes.mjs.
+// CHANGELOG.md's format, shared by scripts/changelog.mjs and scripts/release-notes.mjs. It's a
+// restricted format, and anything outside it is refused with the line's number.
 //
-// The text before the first release section is free. Release sections follow a restricted format,
-// and anything outside it is refused with the line's number:
-// - A release section starts with "## [Unreleased]" or "## [X.Y.Z] - YYYY-MM-DD" at the start of a
-//   line and runs to the next one (or the end of the file).
-// - Its only headings are "### Highlights", "### Upgrading", "### Improvements" and "### Fixes",
+// Everywhere in the file, outside fenced code blocks:
+// - A release heading is "## [Unreleased]" or "## [X.Y.Z] - YYYY-MM-DD", exactly, at the start of the
+//   line. Any other line that looks like one ("#"s, a "[", then "Unreleased" or a version) is refused.
+// - The only HTML comments are the generated lists' marker lines, each alone on its line inside a
+//   release section: "<!-- begin generated: <list> -->" and "<!-- end generated: <list> -->". Any
+//   other "<!--" or "-->" outside a code span (`...`) is refused.
+// - A fenced code block (``` or ~~~) starts at the start of the line, or, inside a list item,
+//   indented to the item's text. It can't start on a list item's own line ("- ```sh"; a backtick
+//   run closed on that line is a code span, not a fence). It ends at a fence of the same character,
+//   at least as long, with the same indentation, and must end. Inside, anything goes.
+// The text before the first release section is otherwise free. A release section runs to the next
+// one (or the end of the file), and in it:
+// - The only headings are "### Highlights", "### Upgrading", "### Improvements" and "### Fixes",
 //   exactly so, each at most once and in that order. Any other line that looks like a heading (up to
 //   three spaces, one to six "#", then a space or the line's end) is refused.
-// - Its only HTML comments are the generated lists' marker lines, each alone on its line:
-//   "<!-- begin generated: <list> -->" and "<!-- end generated: <list> -->", for the upgrading,
-//   improvements and fixes lists, each pair once and under its own heading. Any other "<!--" or
-//   "-->" is refused.
-// - Fenced code blocks (``` or ~~~, at any indentation, so inside list items too) can hold anything.
-//   A fence can't start on a list item's line ("- ```sh"), and every block must be closed.
+// - The upgrading, improvements and fixes lists each have one pair of marker lines, under their
+//   own heading.
 // - Everything else (the summary, list items, blank lines, link definitions) is kept as it is.
 
 // Each list's name in its markers, and its heading.
 export const LISTS = { upgrading: "Upgrading", improvements: "Improvements", fixes: "Fixes" };
 export const HEADINGS = ["Highlights", "Upgrading", "Improvements", "Fixes"];
 
-const RELEASE_HEADING = /^## \[([^\]]*)\](.*)$/;
-const VERSION = /^\d+\.\d+\.\d+$/;
+const RELEASE_HEADING = /^## \[(Unreleased|\d+\.\d+\.\d+)\](.*)$/;
+const LOOKS_LIKE_RELEASE = /^\s*#+\s*\[\s*(?:unreleased|v?\d+(?:\.\d+)*)/i;
 const LOOKS_LIKE_HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
-const FENCE_OPEN = /^\s*(`{3,}|~{3,})(.*)$/;
-const FENCE_CLOSE = /^\s*(`{3,}|~{3,})\s*$/;
-const FENCE_AFTER_LIST_MARKER = /^\s*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:`{3,}|~{3,})/;
+const FENCE_OPEN = /^( *)(`{3,}|~{3,})(.*)$/;
+const FENCE_CLOSE = /^( *)(`{3,}|~{3,})[ \t]*$/;
+const LIST_ITEM = /^( *)([-*+]|\d{1,9}[.)])( +|$)(.*)$/;
 const MARKER = /^<!-- (begin|end) generated: (upgrading|improvements|fixes) -->$/;
 const REFERENCE = /^ {0,3}\[[^\]]+\]:/;
 
@@ -42,6 +47,47 @@ export function marker(line) {
   return match ? { kind: match[1], name: match[2] } : undefined;
 }
 
+// The line in parts: code spans ({ code: true }, backticks included) and the text between them. A
+// backtick run opens a span that the next run of the same length on the line closes; a run that
+// isn't closed is text.
+export function codeSpans(line) {
+  const parts = [];
+  let text = "";
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] !== "`") {
+      text += line[i++];
+      continue;
+    }
+    const run = /^`+/.exec(line.slice(i))[0];
+    const rest = line.slice(i + run.length);
+    const close = [...rest.matchAll(/`+/g)].find((match) => match[0].length === run.length);
+    if (!close) {
+      text += run;
+      i += run.length;
+      continue;
+    }
+    if (text) parts.push({ code: false, text });
+    text = "";
+    const end = i + run.length + close.index + run.length;
+    parts.push({ code: true, text: line.slice(i, end) });
+    i = end;
+  }
+  if (text) parts.push({ code: false, text });
+  return parts;
+}
+
+// The line's text outside code spans.
+const prose = (line) => codeSpans(line).filter((part) => !part.code).map((part) => part.text).join("");
+
+// A fence opening the line: { char, length, indent }, or undefined. A backtick fence's info
+// string can't contain a backtick (the run is then a code span).
+function fenceOpen(text) {
+  const match = FENCE_OPEN.exec(text);
+  if (!match || (match[2][0] === "`" && match[3].includes("`"))) return undefined;
+  return { char: match[2][0], length: match[2].length, indent: match[1].length };
+}
+
 // { lines, eol, code, sections, references }: the lines; the line ending to write back; code[i] when
 // line i is in a fenced code block (fences included); release sections by name, in the file's order,
 // each { name, date, start, end, lists } with the heading's line index, the end (exclusive) and each
@@ -53,6 +99,8 @@ export function parseChangelog(text) {
   const code = lines.map(() => false);
   const sections = new Map();
   const references = [];
+  // The text indentation of the list items the current line can be inside, innermost last.
+  let items = [];
   let fence;
   let current;
 
@@ -76,57 +124,50 @@ export function parseChangelog(text) {
     if (fence) {
       code[i] = true;
       const close = FENCE_CLOSE.exec(line);
-      if (close && close[1][0] === fence.marker[0] && close[1].length >= fence.marker.length) fence = undefined;
+      if (close && close[1].length === fence.indent && close[2][0] === fence.char && close[2].length >= fence.length) fence = undefined;
       return;
     }
-    const open = FENCE_OPEN.exec(line);
-    // A backtick fence's info string can't contain a backtick (that's inline code instead).
-    if (open && !(open[1][0] === "`" && open[2].includes("`"))) {
-      fence = { marker: open[1], line: i, section: current ?? null };
+    const indent = /^ */.exec(line)[0].length;
+    if (line.trim()) items = items.filter((itemIndent) => itemIndent <= indent);
+
+    const opened = fenceOpen(line);
+    if (opened) {
+      if (opened.indent > 0 && !items.includes(opened.indent)) {
+        fail(i, `${quoted(line)}: a code fence starts at the start of the line, or inside a list item, indented to the item's text`);
+      }
+      fence = { ...opened, line: i, section: current ?? null };
       code[i] = true;
       return;
     }
 
-    const release = RELEASE_HEADING.exec(line);
-    if (release) {
-      if (current) finish(current, i);
-      const [, name, rest] = release;
-      const date = /^ - (\d{4}-\d{2}-\d{2})$/.exec(rest)?.[1];
-      if (!(name === "Unreleased" && rest === "") && !(VERSION.test(name) && date)) {
-        fail(i, `a section heading must be "## [Unreleased]" or "## [X.Y.Z] - YYYY-MM-DD", not ${quoted(line)}`, null);
+    if (RELEASE_HEADING.test(line) || LOOKS_LIKE_RELEASE.test(line)) {
+      const [, name, rest] = RELEASE_HEADING.exec(line) ?? [];
+      const date = /^ - (\d{4}-\d{2}-\d{2})$/.exec(rest ?? "")?.[1];
+      if (!(name === "Unreleased" && rest === "") && !(name && name !== "Unreleased" && date)) {
+        fail(i, `${quoted(line)}: a release heading must be "## [Unreleased]" or "## [X.Y.Z] - YYYY-MM-DD", at the start of the line`, null);
       }
+      if (current) finish(current, i);
       const earlier = sections.get(name);
       if (earlier) fail(i, `a second [${name}] section (the first is at line ${earlier.start + 1})`, null);
       current = { name, date, start: i, end: lines.length, lists: {} };
       sections.set(name, current);
       return;
     }
-    if (!current) {
-      if (REFERENCE.test(line)) references.push(i);
-      return;
+
+    const item = LIST_ITEM.exec(line);
+    if (item) {
+      const [, markerIndent, listMarker, spaces, content] = item;
+      if (fenceOpen(content)) {
+        fail(i, `a code block can't start on a list item's line (${quoted(line)}): start the fence on the next line, indented under the item`);
+      }
+      items.push(markerIndent.length + listMarker.length + Math.max(spaces.length, 1));
     }
 
-    // Inside a release section.
-    if (FENCE_AFTER_LIST_MARKER.test(line)) {
-      fail(i, `a code block can't start on a list item's line (${quoted(line)}): start the fence on the next line, indented under the item`);
-    }
-    if (LOOKS_LIKE_HEADING.test(line)) {
-      const name = heading(line);
-      if (!name) {
-        fail(i, `${quoted(line)}: headings inside a release section must be one of ${headingList}, exactly; put other text in a list item or code block`);
-      }
-      if (current.open) fail(i, `the ${current.open} list isn't closed before this heading`);
-      if (current.heading === name || HEADINGS.indexOf(name) < HEADINGS.indexOf(current.heading)) {
-        fail(i, current.heading === name ? `"### ${name}" appears twice`
-          : `"### ${name}" comes after "### ${current.heading}": the order is ${headingList}`);
-      }
-      current.heading = name;
-      return;
-    }
-    if (line.includes("<!--") || line.includes("-->")) {
-      const found = marker(line);
+    const visible = prose(line);
+    if (visible.includes("<!--") || visible.includes("-->")) {
+      const found = current && marker(line);
       if (!found) {
-        fail(i, `${quoted(line)}: the only HTML comments allowed in a release section are the generated lists' marker lines, each alone on its line; remove the comment`);
+        fail(i, `${quoted(line)}: the only HTML comments allowed are the generated lists' marker lines, each alone on its line in a release section; remove the comment`);
       }
       const { kind, name } = found;
       if (kind === "begin") {
@@ -144,9 +185,32 @@ export function parseChangelog(text) {
       }
       return;
     }
+
+    if (current && LOOKS_LIKE_HEADING.test(line)) {
+      const name = heading(line);
+      if (!name) {
+        fail(i, `${quoted(line)}: headings inside a release section must be one of ${headingList}, exactly; put other text in a list item or code block`);
+      }
+      if (current.open) fail(i, `the ${current.open} list isn't closed before this heading`);
+      if (current.heading === name || HEADINGS.indexOf(name) < HEADINGS.indexOf(current.heading)) {
+        fail(i, current.heading === name ? `"### ${name}" appears twice`
+          : `"### ${name}" comes after "### ${current.heading}": the order is ${headingList}`);
+      }
+      current.heading = name;
+      return;
+    }
     if (REFERENCE.test(line)) references.push(i);
   });
   if (fence) fail(fence.line, "this code block isn't closed", fence.section);
   if (current) finish(current, lines.length);
   return { lines, eol, code, sections, references };
+}
+
+// The line with "<" and ">" written as &lt; and &gt;, except in code spans and autolinks
+// (<https://...>), so that it can't open an HTML comment or tag: for generated list items.
+export function escapeProse(line) {
+  return codeSpans(line)
+    .map(({ code: isCode, text }) => (isCode ? text
+      : text.replace(/<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*>|[<>]/g, (match) => (match.length > 1 ? match : match === "<" ? "&lt;" : "&gt;"))))
+    .join("");
 }

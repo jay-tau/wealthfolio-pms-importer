@@ -22,10 +22,12 @@ else, naming the line:
 
 - The only headings are `### Highlights`, `### Upgrading`, `### Improvements` and `### Fixes`,
   exactly so, each at most once and in that order.
-- The only HTML comments are the marker lines, each alone on its line.
-- Code blocks are fenced with ```` ``` ```` or `~~~`, and can hold anything. In a list item, start
-  the fence on the line after the item's, indented under it.
 - Everything else (the summary, list items, blank lines, link definitions) is kept as it is.
+
+In the whole file, this header included: release-like headings must be exact; the only HTML
+comments are the marker lines (`<!--` in a code span is text); code blocks are fenced with
+```` ``` ```` or `~~~`, start at the start of the line or indented to a list item's text (on a line
+of their own), and end at a fence of the same character and indentation, at least as long.
 
 ## [Unreleased]
 

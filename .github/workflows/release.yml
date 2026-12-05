@@ -97,15 +97,16 @@ jobs:
             exit 1
           fi
           # Never publish a tag listed in .release-abandoned on main, read now so that a re-run of an
-          # older run sees it too. The file always exists, so a failed read fails the job.
-          abandoned=$(read_retry gh api -H "Accept: application/vnd.github.raw+json" "repos/$GITHUB_REPOSITORY/contents/.release-abandoned?ref=main") || {
+          # older run sees it too. The file always exists, so a failed read fails the job, and so
+          # does a malformed line: it's read by the same code as pnpm changelog --check.
+          read_retry gh api -H "Accept: application/vnd.github.raw+json" "repos/$GITHUB_REPOSITORY/contents/.release-abandoned?ref=main" > "$RUNNER_TEMP/release-abandoned" || {
             echo "::error::Couldn't read .release-abandoned on main; nothing was published"
             exit 1
           }
-          if printf '%s\n' "$abandoned" | sed 's/#.*//' | tr -d ' \t\r' | grep -Fqx -- "$GITHUB_REF_NAME"; then
-            echo "::error::$GITHUB_REF_NAME is in .release-abandoned on main, so it isn't published"
+          node scripts/changelog.mjs --abandoned-from "$RUNNER_TEMP/release-abandoned" "$GITHUB_REF_NAME" || {
+            echo "::error::$GITHUB_REF_NAME is in .release-abandoned on main, or the file has a malformed line (see above); nothing was published"
             exit 1
-          fi
+          }
           gh release create "$GITHUB_REF_NAME" "$ZIP" "$ZIP.sha256" --verify-tag \
             --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
           # --verify-tag only checks that the tag exists. Read the tag and the release back, with

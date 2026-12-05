@@ -239,30 +239,44 @@ function abandonedRun(file) {
       printf '%s' "$FAKE_FILE"
     }
   `;
-  const run = spawnSync("bash", ["-e", "-c", ". scripts/read-retry.sh\n" + fake + abandonedCheck + "\necho checked"], {
-    env: { ...process.env, READ_RETRY_DELAY: "0", GH_LOG: log, FAKE_FILE: file, GITHUB_REF_NAME: "v1.0.0", GITHUB_REPOSITORY: "owner/repo" },
+  const run = spawnSync("bash", ["-eo", "pipefail", "-c", ". scripts/read-retry.sh\n" + fake + abandonedCheck + "\necho checked"], {
+    env: { ...process.env, READ_RETRY_DELAY: "0", GH_LOG: log, FAKE_FILE: file, RUNNER_TEMP: scratch,
+      GITHUB_REF_NAME: "v1.0.0", GITHUB_REPOSITORY: "owner/repo" },
     encoding: "utf8",
   });
-  return { status: run.status, stdout: run.stdout, calls: readFileSync(log, "utf8") };
+  return { status: run.status, stdout: run.stdout, stderr: run.stderr, calls: readFileSync(log, "utf8") };
 }
 let abandonedRuns = 0;
 
-test("before publishing: a tag listed in .release-abandoned on main is refused", () => {
+test("before publishing: a tag listed in .release-abandoned on main is refused, read as --check reads it", () => {
   assert.notEqual(abandonedAt, -1, "no .release-abandoned check in the Release step");
-  for (const file of ["# Never released\nv1.0.0  # refused\n", "v1.0.0", "v0.9.0\r\n  v1.0.0\t# refused\r\n"]) {
+  assert.match(abandonedCheck, /node scripts\/changelog\.mjs --abandoned-from "\$RUNNER_TEMP\/release-abandoned" "\$GITHUB_REF_NAME"/);
+  assert.doesNotMatch(abandonedCheck, /\bgrep\b|\bsed\b|\btr\b|(?<!\|)\|(?!\|)/, "the ledger isn't parsed in the shell, and there's no pipe");
+  for (const file of ["# Never released\nv1.0.0  # refused\n", "v1.0.0", "v0.9.0\r\n\tv1.0.0\t# refused\r\n", "\uFEFFv1.0.0\n", "\uFEFF# Never released\r\nv1.0.0\r\n"]) {
     const r = abandonedRun(file);
     assert.notEqual(r.status, 0, JSON.stringify(file));
-    assert.match(r.stdout, /::error::v1\.0\.0 is in \.release-abandoned on main, so it isn't published/);
+    assert.match(r.stderr, /v1\.0\.0 is in \.release-abandoned on main, so it isn't published/, JSON.stringify(file));
+    assert.match(r.stdout, /::error::v1\.0\.0 is in \.release-abandoned on main, or the file has a malformed line \(see above\); nothing was published/);
     assert.doesNotMatch(r.stdout, /checked/);
     assert.equal(r.calls, "api -H Accept: application/vnd.github.raw+json repos/owner/repo/contents/.release-abandoned?ref=main\n");
   }
 });
 
 test("before publishing: other tags in .release-abandoned, or only comments, let the release go ahead", () => {
-  for (const file of ["# Never released\n#   v1.0.0  # an example\n", "v1.0.0-rc.1\nv1.0.00\nv0.9.0  # v1.0.0 next\n", ""]) {
+  for (const file of ["# Never released\n#   v1.0.0  # an example\n", "v0.9.0  # v1.0.0 next\n\nv1.0.1\n", "\uFEFF# Header\r\n", ""]) {
     const r = abandonedRun(file);
-    assert.equal(r.status, 0, `${JSON.stringify(file)}: ${r.stdout}`);
+    assert.equal(r.status, 0, `${JSON.stringify(file)}: ${r.stdout}${r.stderr}`);
     assert.match(r.stdout, /checked/);
+  }
+});
+
+test("before publishing: a malformed .release-abandoned on main stops the release, quoting the line", () => {
+  for (const [file, line] of [["v0.9.0\nv1.0.0-rc.1  # pre-release\n", 2], ["1.0.0\n", 1], ["v1.0.0 v1.0.1\n", 1]]) {
+    const r = abandonedRun(file);
+    assert.notEqual(r.status, 0, JSON.stringify(file));
+    const quoted = JSON.stringify(file.split("\n")[line - 1]);
+    assert.ok(r.stderr.includes(`.release-abandoned (${join(scratch, "release-abandoned")}), line ${line}: ${quoted}: expected a tag like v1.2.0`), r.stderr);
+    assert.match(r.stdout, /::error::.*nothing was published/);
   }
 });
 

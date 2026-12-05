@@ -164,7 +164,7 @@ test("pnpm changelog refuses a section whose markers are missing or broken, and 
     [good.replace("<!-- end generated: upgrading -->", "<!-- begin generated: upgrading -->"), /the upgrading list isn't closed before this line/],
     [good.replace("<!-- begin generated: fixes -->", "<!-- end generated: fixes -->\n<!-- begin generated: fixes -->"), /this line ends the fixes list, which isn't open here/],
     [good + list("fixes") + "\n", /a second fixes list/],
-    [good.replace("generated: fixes", "generated: fix"), /"<!-- begin generated: fix -->": the only HTML comments allowed in a release section are the generated lists' marker lines/],
+    [good.replace("generated: fixes", "generated: fix"), /"<!-- begin generated: fix -->": the only HTML comments allowed are the generated lists' marker lines/],
     // Each list under its own heading, the headings in order.
     [good.replace(list("improvements"), list("fixes") + "\n" + list("improvements")).replace("### Fixes\n\n" + list("fixes"), "### Fixes"),
       /the fixes list must be under "### Fixes", not under "### Improvements"/],
@@ -189,7 +189,7 @@ test("pnpm changelog refuses a section whose markers are missing or broken, and 
 });
 
 test("only the lines between the markers change", () => {
-  const free = header.replace("How the changelog works.", "How it works: <!-- begin generated: fixes --> in the free text before the sections.");
+  const free = header.replace("How the changelog works.", "How it works: `<!-- begin generated: fixes -->`, in a code span before the sections.");
   const text = free + section("## [Unreleased]", handWritten);
   const lists = { upgrading: ["- A (#1)"], improvements: [], fixes: ["- B (#2)", "- C (#3)"] };
   const updated = writeLists(text, "Unreleased", lists);
@@ -600,7 +600,7 @@ test("an abandoned tag isn't a previous release: after a refused v1.2.0, 1.2.1 l
   let result = changelog(dir, "--check", "v1.2.0");
   assert.equal(result.status, 1, result.stdout);
 
-  await writeFile(join(dir, ".release-abandoned"), "# Pushed, never released\nv1.2.0  # refused: the lists were out of date\n");
+  await writeFile(join(dir, ".release-abandoned"), "\uFEFF# Pushed, never released\r\nv1.2.0\t# refused: the lists were out of date\r\n");
   result = refresh(dir);
   assert.equal(result.status, 1, result.stdout);
   assert.match(result.stderr, /v1\.2\.0 is in \.release-abandoned, so CHANGELOG\.md's \[1\.2\.0\] was never released: rename the section/);
@@ -620,7 +620,7 @@ test("an abandoned tag isn't a previous release: after a refused v1.2.0, 1.2.1 l
   await writeFile(join(dir, ".release-abandoned"), "1.2.0\n");
   result = refresh(dir);
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /\.release-abandoned, line 1: expected a tag like v1\.2\.0/);
+  assert.match(result.stderr, /\.release-abandoned, line 1: "1\.2\.0": expected a tag like v1\.2\.0, then an optional # comment/);
 });
 
 test("--check refuses a changed .release-abandoned", async () => {
@@ -693,12 +693,33 @@ test("the pull request's number comes only from a (#N) that ends the summary, an
 // Round 3: the restricted format's effect on generated lists, abandoned tags at the release, and
 // several release tags on one commit.
 
-test("generated items escape < and >, so a title can't put a comment or HTML into a release section", async () => {
-  const dir = await repo(header + section("## [Unreleased]"));
-  commit(dir, "fix: keep <!-- comments --> and <tr> rows out (#9)");
-  const result = refresh(dir);
+test("generated items escape < and > in prose, not in code spans or autolinks, and pass --check", async () => {
+  const dir = await repo(header + section("## [1.2.0] - 2026-12-01", handWritten));
+  for (const message of [
+    "feat: accept `amount >= 0` (#12)",
+    "fix: show `<tag>` in errors (#13)",
+    "feat!: rename the statuses (#15)\n\nBREAKING CHANGE: replace `<old-status>` with the new one",
+    "fix: link <https://example.com/help> from errors (#16)",
+    "fix: keep <!-- x --> out (#17)",
+    "fix: compare a < b and c > d, or <tr> rows (#18)",
+    "fix: ```csv``` should import (#14)",
+  ]) commit(dir, message);
+  let result = refresh(dir, "1.2.0");
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(readLists(await readChangelog(dir), "Unreleased").fixes, ["- Keep &lt;!-- comments --&gt; and &lt;tr&gt; rows out (#9)"]);
+  assert.deepEqual(readLists(await readChangelog(dir), "1.2.0"), {
+    upgrading: ["- Replace `<old-status>` with the new one (#15)"],
+    improvements: ["- Accept `amount >= 0` (#12)", "- Rename the statuses (#15)"],
+    fixes: [
+      "- Show `<tag>` in errors (#13)",
+      "- Link <https://example.com/help> from errors (#16)",
+      "- Keep &lt;!-- x --&gt; out (#17)",
+      "- Compare a &lt; b and c &gt; d, or &lt;tr&gt; rows (#18)",
+      "- ```csv``` should import (#14)",
+    ],
+  });
+  release(dir);
+  result = changelog(dir, "--check", "v1.2.0");
+  assert.equal(result.status, 0, result.stderr);
 });
 
 test("pnpm changelog won't write lists that break the format", () => {

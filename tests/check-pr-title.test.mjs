@@ -27,6 +27,8 @@ test("accepts Conventional Commit titles of every type, with or without a scope 
     "fix(-x): an odd but valid scope",
     "docs: explain `pnpm changelog`",
     "feat!: drop the old layout: re-import your reports",
+    "fix: read ```csv``` blocks",
+    "fix: show `~~~` and `` ` `` in errors",
   ]) assert.equal(titleProblem(title), undefined, title);
 });
 
@@ -72,6 +74,10 @@ test("rejects titles that aren't Conventional Commits, saying why", () => {
     ["feat:  x", /one space/],
     ["feat:\tx", /one space/],
     ["feat: x ", /ends with a space/],
+    ["fix: ~~~example", /the summary starts with ``` or ~~~, which would start a code block in the release notes/],
+    ["fix: ```x", /the summary starts with ``` or ~~~/],
+    ["fix(import): ```csv``` should import", /the summary starts with ``` or ~~~/],
+    ["fix!: ~~~~ fences", /the summary starts with ``` or ~~~/],
   ];
   for (const [title, problem] of cases) assert.match(titleProblem(title) ?? "(accepted)", problem, JSON.stringify(title));
 });

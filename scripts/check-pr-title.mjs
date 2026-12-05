@@ -6,7 +6,8 @@
 // - scope (optional): one or more parts separated by "/", each of lowercase letters, digits, ".",
 //   "_" and "-", optionally starting with "@": import, deps, .github, test-support, parser/csv,
 //   @scope/pkg. No capitals or spaces: the scope is the item's bold label in the release notes.
-// - "!" right before the colon marks a breaking change; then one space and the summary, on one line.
+// - "!" right before the colon marks a breaking change; then one space and the summary, on one line,
+//   not starting with ``` or ~~~ (a release-notes item can't start with a code fence).
 // To revert a pull request, title it "revert: <the reverted title>", not GitHub's default
 // 'Revert "<the reverted title>"'.
 // Usage: PR_TITLE="feat(import): read holdings reports" node scripts/check-pr-title.mjs
@@ -35,6 +36,9 @@ export function titleProblem(title) {
   if (!rest.trim()) return "the summary after the colon is empty";
   if (!/^ \S/.test(rest)) return "the colon must be followed by one space, then the summary";
   if (rest !== rest.trimEnd()) return "the summary ends with a space";
+  if (/^ (`{3,}|~{3,})/.test(rest)) {
+    return "the summary starts with ``` or ~~~, which would start a code block in the release notes; start it with words, or use single backticks";
+  }
   return undefined;
 }
 

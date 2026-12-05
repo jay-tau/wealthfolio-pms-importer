@@ -110,16 +110,28 @@ Release sections (`## [Unreleased]` and `## [X.Y.Z] - YYYY-MM-DD`) have a restri
 - The only headings are `### Highlights`, `### Upgrading`, `### Improvements` and `### Fixes`, written
   exactly so, at the start of the line, each at most once and in that order. Put other text in a
   list item or a code block.
-- The only HTML comments are the marker lines, each alone on its line.
-- Code blocks are fenced with ```` ``` ```` or `~~~` and can hold anything; inside a list item, start
-  the fence on its own line, indented under the item, not on the item's line (`- ```sh`).
 - Everything else (the summary, list items, blank lines, link definitions) is kept as it is.
 
-The text above the first release section is free.
+And everywhere in CHANGELOG.md, above the first release section too:
 
-`pnpm changelog` lists `main`'s commits since the previous release: the nearest `v1.2.3` tag on
-`main`'s first-parent history (pre-release tags don't count), which must be the release that
-CHANGELOG.md's next version section names. It stops where your branch leaves `origin/main`
+- A heading that looks like a release heading (`#`s, `[`, then `Unreleased` or a version) must be
+  exactly `## [Unreleased]` or `## [X.Y.Z] - YYYY-MM-DD`, at the start of the line.
+- The only HTML comments are the marker lines, each alone on its line in a release section.
+  `<!--` and `-->` inside a code span (`` `...` ``) are text.
+- Code blocks are fenced with ```` ``` ```` or `~~~` and can hold anything. A fence starts at the
+  start of the line or, in a list item, on a line of its own indented to the item's text (not on
+  the item's line, as in `- ```sh`). It ends at a fence of the same character, at least as long,
+  at the same indentation.
+
+Generated items write `<` and `>` as `&lt;` and `&gt;`, except in code spans and autolinks
+(`<https://...>`), so a title can't open a comment. A PR title's summary can't start with
+```` ``` ```` or `~~~`.
+
+`pnpm changelog` lists `main`'s commits since the previous release. That's the nearest commit on
+`main`'s first-parent history with a `v1.2.3` tag (pre-release tags and tags in
+`.release-abandoned` don't count). The release that CHANGELOG.md's next version section names must
+be tagged on that same commit; if the commit has several release tags with sections, the highest
+version is the one the messages name. The list stops where your branch leaves `origin/main`
 (`git merge-base HEAD origin/main`), because your branch's own commits reach `main` as a single
 squash commit titled by the pull request. So fetch first: `git fetch origin --tags`.
 

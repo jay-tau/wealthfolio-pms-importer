@@ -152,7 +152,7 @@ test("needs a dated section with entries", async () => {
   assert.match(result.stderr, /no "## \[1\.2\.0\] - YYYY-MM-DD" section/);
   result = await run("v1.2.0", { changelog: released.replace("2026-10-27", "{{currentDate}}") });
   assert.equal(result.status, 1, result.stdout);
-  assert.match(result.stderr, /line \d+: a section heading must be "## \[Unreleased\]" or "## \[X\.Y\.Z\] - YYYY-MM-DD", not "## \[1\.2\.0\] - \{\{currentDate\}\}"/);
+  assert.match(result.stderr, /line \d+: "## \[1\.2\.0\] - \{\{currentDate\}\}": a release heading must be "## \[Unreleased\]" or "## \[X\.Y\.Z\] - YYYY-MM-DD", at the start of the line/);
   result = await run("v1.2.0", { changelog: emptyRelease });
   assert.equal(result.status, 1, result.stdout);
   assert.match(result.stderr, /\[1\.2\.0\] section has no entries/);
@@ -215,11 +215,87 @@ test("prints fenced code blocks as they are, in a list item or not: headings, co
   assert.equal(result.stdout, notes.replace("## Improvements", `## Upgrading\n\n${block}\n\n## Improvements`));
 });
 
-test("the text before the first release section is free", async () => {
-  const changelog = released.replace("Text about the format.", "## Format\n\n<!-- a comment -->\n\n### Anything\n\n- ```sh");
-  const result = await run("v1.2.0", { changelog });
+test("the text before the first release section can have headings, code spans and fenced blocks", async () => {
+  const preamble = [
+    "## Format",
+    "",
+    "### Anything",
+    "",
+    "Markers are lines like `<!-- begin generated: fixes -->`.",
+    "",
+    "```",
+    "## [1.0.0] - in a code block",
+    "<!-- also -->",
+    "```",
+    "",
+    "- A list item:",
+    "",
+    "  ~~~sh",
+    "  pnpm changelog",
+    "  ~~~",
+  ].join("\n");
+  const result = await run("v1.2.0", { changelog: released.replace("Text about the format.", preamble) });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, notes);
+});
+
+// The changelog with `text` in place of the preamble's text, and the line number of `line` in it.
+const inPreamble = (text) => released.replace("Text about the format.", text);
+const lineAt = (text, line) => text.slice(0, text.indexOf(line)).split("\n").length;
+
+test("refuses comments, misplaced fences and release-like headings everywhere, quoting the line", async () => {
+  const cases = [
+    ["<!-- a comment -->", "<!-- a comment -->", /the only HTML comments allowed are the generated lists' marker lines/],
+    ["<!--\n[1.2.0]: https://example.com/hidden\n-->", "<!--", /the only HTML comments allowed/],
+    ["<!-- begin generated: fixes -->", "<!-- begin generated: fixes -->", /the only HTML comments allowed are the generated lists' marker lines, each alone on its line in a release section/],
+    ["- ```sh\n  pnpm changelog\n  ```", "- ```sh", /a code block can't start on a list item's line/],
+    ["  ```\n  code\n  ```", "  ```", /a code fence starts at the start of the line, or inside a list item, indented to the item's text/],
+    [" ## [Unreleased]", " ## [Unreleased]", /a release heading must be "## \[Unreleased\]" or "## \[X\.Y\.Z\] - YYYY-MM-DD", at the start of the line/],
+    ["# [1.2.0] - 2026-10-27", "# [1.2.0] - 2026-10-27", /a release heading must be/],
+    ["### [Unreleased]", "### [Unreleased]", /a release heading must be/],
+    ["## [1.1.0]", "## [1.1.0]", /a release heading must be/],
+  ];
+  for (const [text, line, problem] of cases) {
+    const changelog = inPreamble(text);
+    const result = await run("v1.2.0", { changelog });
+    assert.equal(result.status, 1, `${text}: ${result.stdout}`);
+    assert.ok(result.stderr.startsWith(`v1.2.0: CHANGELOG.md line ${lineAt(changelog, line)}: ${JSON.stringify(line)}`)
+      || result.stderr.startsWith(`v1.2.0: CHANGELOG.md line ${lineAt(changelog, line)}: a code block can't start on a list item's line (${JSON.stringify(line)})`), `${text}: ${result.stderr}`);
+    assert.match(result.stderr, problem, text);
+  }
+  // In a release section too.
+  const changelog = changelogWith(release.replace("Reads statements and imports them.", "Reads statements and imports them.\n\n ## [Unreleased]"));
+  const result = await run("v1.2.0", { changelog });
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /line \d+: " ## \[Unreleased\]": a release heading must be/);
+});
+
+test("a code block ends only at a fence of the same character, at least as long, at the same indentation", async () => {
+  for (const block of ["~~~sh\ncode\n    ~~~", "```\ncode\n~~~", "````\ncode\n```", "- Item\n\n  ```\n  code\n```"]) {
+    const changelog = inPreamble(block);
+    const result = await run("v1.2.0", { changelog });
+    assert.equal(result.status, 1, block);
+    const opener = block.split("\n").find((line) => /^\s*(```|~~~)/.test(line));
+    assert.match(result.stderr, new RegExp(`^v1\\.2\\.0: CHANGELOG\\.md line ${lineAt(changelog, opener)}: this code block isn't closed`), block);
+  }
+  for (const block of ["~~~sh\ncode\n~~~~", "1. Item\n\n   ```\n   code\n   ```", "- Item\n  - Nested\n\n    ```\n    code\n    ```\n\n  ```\n  code\n  ```"]) {
+    const result = await run("v1.2.0", { changelog: inPreamble(block) });
+    assert.equal(result.status, 0, `${block}: ${result.stderr}`);
+  }
+  // A fence indented more than the item's text, or after the list ended.
+  for (const [block, line] of [["- Item\n\n    ```\n    code\n    ```", "    ```"], ["- Item\n\nText.\n\n  ```\n  code\n  ```", "  ```"]]) {
+    const changelog = inPreamble(block);
+    const result = await run("v1.2.0", { changelog });
+    assert.equal(result.status, 1, block);
+    assert.match(result.stderr, new RegExp(`line ${lineAt(changelog, line)}: .*a code fence starts at the start of the line, or inside a list item`), block);
+  }
+});
+
+test("a backtick run closed on a list item's line is a code span, not a fence", async () => {
+  const changelog = changelogWith(release.replace(list("fixes", "- Start the parser (#5)"), list("fixes", "- ```csv``` should import (#14)")));
+  const result = await run("v1.2.0", { changelog });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, notes.replace("- Start the parser (#5)", "- ```csv``` should import (#14)"));
 });
 
 // Changes to [1.2.0] outside the restricted format, the line each names, and the problem.
@@ -232,7 +308,7 @@ const outside = [
   ["another second-level heading", ["### Highlights", "## Development\n\n### Highlights"], "## Development", /"## Development": headings inside a release section must be one of/],
   ["headings out of order", ["### Upgrading\n", "### Fixes\n\n### Upgrading\n"], "### Upgrading\n\n<!--", /"### Upgrading" comes after "### Fixes": the order is/],
   ["a heading twice", ["### Upgrading\n", "### Highlights\n\n### Upgrading\n"], "### Highlights\n\n### Upgrading", /"### Highlights" appears twice/],
-  ["a comment spanning lines", ["Reads statements and imports them.\n", "Reads statements and imports them.\n\n<!--\nA note\n-->\n"], "<!--\nA note", /"<!--": the only HTML comments allowed in a release section are the generated lists' marker lines, each alone on its line; remove the comment/],
+  ["a comment spanning lines", ["Reads statements and imports them.\n", "Reads statements and imports them.\n\n<!--\nA note\n-->\n"], "<!--\nA note", /"<!--": the only HTML comments allowed are the generated lists' marker lines, each alone on its line in a release section; remove the comment/],
   ["text after a comment's end", ["Reads statements and imports them.\n", "Reads statements and imports them.\n--> text\n"], "--> text", /"--> text": the only HTML comments allowed/],
   ["a comment inside a line", ["Reads statements and imports them.", "Reads statements <!-- for now --> and imports them."], "Reads statements <!--", /the only HTML comments allowed/],
   ["an empty comment", ["Reads statements and imports them.\n", "Reads statements and imports them.\n<!--->\n"], "<!--->", /"<!--->": the only HTML comments allowed/],
@@ -260,6 +336,7 @@ test("refuses headings other than [Unreleased] and dated versions", async () => 
     const changelog = released.replace("## [1.2.0] - 2026-10-27", heading);
     const result = await run("v1.2.0", { changelog });
     assert.equal(result.status, 1, heading);
-    assert.match(result.stderr, new RegExp(`CHANGELOG\\.md line ${changelog.slice(0, changelog.indexOf(heading)).split("\n").length}: a section heading must be`), heading);
+    const line = changelog.slice(0, changelog.indexOf(heading)).split("\n").length;
+    assert.ok(result.stderr.startsWith(`v1.2.0: CHANGELOG.md line ${line}: ${JSON.stringify(heading)}: a release heading must be "## [Unreleased]" or "## [X.Y.Z] - YYYY-MM-DD", at the start of the line`), result.stderr);
   }
 });

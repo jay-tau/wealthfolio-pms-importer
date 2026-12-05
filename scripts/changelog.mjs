@@ -16,6 +16,9 @@
 //   node scripts/changelog.mjs --check v1.2.0  run at the tag: fails unless [1.2.0]'s lists are what
 //                                              git-cliff renders for the commits after the previous
 //                                              release up to v1.2.0
+//   node scripts/changelog.mjs --abandoned-from <file> v1.2.0
+//                                              fails if the .release-abandoned copy in <file> lists
+//                                              v1.2.0, or has a malformed line
 //
 // Which commits:
 // - The previous release is the nearest commit with a release tag (v1.2.3; not a pre-release such as
@@ -37,7 +40,7 @@ import { createRequire } from "node:module";
 import { arch, platform } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { LISTS, parseChangelog } from "./changelog-sections.mjs";
+import { LISTS, escapeProse, parseChangelog } from "./changelog-sections.mjs";
 
 const RELEASE_TAG = /^v(\d+\.\d+\.\d+)$/;
 const VERSION = /^\d+\.\d+\.\d+$/;
@@ -67,7 +70,8 @@ function markers(name, lines = []) {
   return [`<!-- begin generated: ${name} -->`, ...lines, `<!-- end generated: ${name} -->`];
 }
 
-// git-cliff's output ("### Upgrading" and so on, each followed by its items) as { name: [lines] }.
+// git-cliff's output ("### Upgrading" and so on, each followed by its items) as { name: [lines] },
+// with "<" and ">" escaped outside code spans and autolinks (escapeProse).
 export function parseLists(rendered) {
   const lists = Object.fromEntries(Object.keys(LISTS).map((name) => [name, []]));
   const seen = new Set();
@@ -81,7 +85,7 @@ export function parseLists(rendered) {
       seen.add(current);
     } else if (line.trim()) {
       if (!current) throw new Error(`git-cliff rendered a line outside a list: ${line}`);
-      lists[current].push(line.trimEnd());
+      lists[current].push(escapeProse(line.trimEnd()));
     }
   }
   return lists;
@@ -155,7 +159,21 @@ const byVersion = (a, b) => {
   return y[0] - x[0] || y[1] - x[1] || y[2] - x[2];
 };
 
-// The tags in .release-abandoned: pushed, but never released.
+// The tags a .release-abandoned file lists: one per line, each optionally followed by a "#"
+// comment; blank and comment lines, a byte order mark and CRLF line endings are fine. Any other
+// line is refused, quoted.
+export function parseAbandoned(text, file = ABANDONED) {
+  const tags = new Set();
+  text.replace(/^\uFEFF/, "").split(/\r?\n/).forEach((line, i) => {
+    const tag = line.replace(/#.*/, "").trim();
+    if (!tag) return;
+    if (!RELEASE_TAG.test(tag)) throw new Error(`${file}, line ${i + 1}: ${JSON.stringify(line)}: expected a tag like v1.2.0, then an optional # comment`);
+    tags.add(tag);
+  });
+  return tags;
+}
+
+// The tags in the repository's .release-abandoned: pushed, but never released.
 function abandonedTags(root) {
   let text;
   try {
@@ -164,14 +182,7 @@ function abandonedTags(root) {
     if (error.code === "ENOENT") return new Set();
     throw error;
   }
-  const tags = new Set();
-  text.split(/\r?\n/).forEach((line, i) => {
-    const tag = line.replace(/#.*/, "").trim();
-    if (!tag) return;
-    if (!RELEASE_TAG.test(tag)) throw new Error(`${ABANDONED}, line ${i + 1}: expected a tag like v1.2.0, then an optional # comment`);
-    tags.add(tag);
-  });
-  return tags;
+  return parseAbandoned(text);
 }
 
 // Release tags, except abandoned ones, by the commit they name (peeled through any tag objects),
@@ -306,6 +317,17 @@ async function check(root, tag) {
 }
 
 async function main(args) {
+  // The release job's guard: the tag mustn't be in a copy of .release-abandoned (main's, fetched
+  // just before publishing). Needs no repository.
+  if (args[0] === "--abandoned-from") {
+    if (args.length !== 3) throw new Error("usage: node scripts/changelog.mjs --abandoned-from <file> v1.2.0");
+    const [, file, tag] = args;
+    if (parseAbandoned(readFileSync(file, "utf8"), `${ABANDONED} (${file})`).has(tag)) {
+      throw new Error(`${tag} is in ${ABANDONED} on main, so it isn't published`);
+    }
+    console.log(`${tag} isn't in ${ABANDONED} on main`);
+    return;
+  }
   const root = git(["rev-parse", "--show-toplevel"]);
   if (git(["rev-parse", "--is-shallow-repository"], root) === "true") {
     throw new Error("the repository is a shallow clone: fetch its full history and tags (git fetch --unshallow --tags)");
