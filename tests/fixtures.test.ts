@@ -190,24 +190,56 @@ interface Step {
   checkpoint?: { to: string; intervals?: Intervals };
 }
 
-/** The committed record before `step`: its `to` and stored interval keys. A state "after x" is the
- * state of the step whose drop starts with "x:" plus that step's checkpoint. */
-function committedBefore(steps: Step[], step: Step, where: string): { to: string; intervals: Intervals } {
+/** Stored state: the record's `to` ("" with no record or `to` null) and every stored `interval:` key
+ * of the account, committed or not. */
+interface Stored { record: boolean; to: string; keys: Intervals }
+
+/** The stored state before `step`. A state "after x" is the state after the step whose drop starts
+ * with "x:" in the same file. */
+function storedBefore(steps: Step[], step: Step, where: string): Stored {
   const s = step.state;
   if (typeof s === "string") {
     const m = /^after (\S+)$/.exec(s);
     assert.ok(m, `${where}: state "${s}" isn't "after x"`);
     const pred = steps.find((x) => x.drop.startsWith(`${m[1]}:`));
     assert.ok(pred, `${where}: no step "${m[1]}:"`);
-    assert.ok(pred.checkpoint, `${where}: step "${pred.drop}" has no checkpoint`);
-    const before = committedBefore(steps, pred, `${where} ← ${pred.drop}`);
-    return { to: pred.checkpoint.to, intervals: { ...before.intervals, ...pred.checkpoint.intervals } };
+    return storedAfter(steps, pred, `${where} ← ${pred.drop}`);
   }
-  const r = s?.record;
-  if (r === null) return { to: "", intervals: {} }; // no record: nothing committed
-  assert.ok(r && r.to && r.intervals, `${where}: state has no committed record with intervals`);
-  return { to: r.to, intervals: r.intervals };
+  assert.ok(s, `${where}: no state`);
+  const r = s.record;
+  if (r === null || r === undefined) return { record: false, to: "", keys: { ...s.intervalKeys } };
+  return { record: true, to: r.to ?? "", keys: { ...r.intervals, ...s.intervalKeys } };
 }
+
+/** The stored state after `step` (spec §7.2): creating a fresh record first deletes every interval
+ * key; step 4 writes the checkpoint's keys and moves `to` forward. */
+function storedAfter(steps: Step[], step: Step, where: string): Stored {
+  const before = storedBefore(steps, step, where);
+  const cp = step.checkpoint;
+  assert.ok(cp, `${where}: step "${step.drop}" has no checkpoint`);
+  const keys = before.record ? before.keys : {};
+  return { record: true, to: cp.to > before.to ? cp.to : before.to, keys: { ...keys, ...cp.intervals } };
+}
+
+/** The committed record before `step`: its `to` and stored interval keys. */
+function committedBefore(steps: Step[], step: Step, where: string): { to: string; intervals: Intervals } {
+  const { to, keys } = storedBefore(steps, step, where);
+  return { to, intervals: keys };
+}
+
+test("each step's stored interval keys afterwards are the ones its expected file lists", () => {
+  let n = 0;
+  for (const { d, exp } of expectedFiles()) {
+    const steps: (Step & { storedKeysAfter?: string[] })[] = exp.steps;
+    for (const step of steps) {
+      if (!step.storedKeysAfter) continue;
+      n++;
+      const where = `${d} ${step.drop}`;
+      assert.deepEqual(Object.keys(storedAfter(steps, step, where).keys).sort(), [...step.storedKeysAfter].sort(), where);
+    }
+  }
+  assert.ok(n >= 3, `steps with storedKeysAfter: ${n}`);
+});
 
 test("every later drop's C5 start is the latest committed key before `from` (or [0, 0] if there is none), overlapped with the Opening Balance ± 0.005", () => {
   const half = dec("0.005");
@@ -255,7 +287,7 @@ test("every later drop's C5 start is the latest committed key before `from` (or 
 
 test("scenario 10: a fresh record deletes leftover keys, including one no drop writes, before a later overlap's C5", () => {
   const steps: Step[] = JSON.parse(read("s10-interrupted/expected.json")).steps;
-  const i = steps.findIndex((s) => s.drop.startsWith("s01 after an interrupted Forget"));
+  const i = steps.findIndex((s) => s.drop.startsWith("d: s01 after an interrupted Forget"));
   const fresh = steps[i] as Step & { afterStep2: { intervalKeys: Intervals }; storedKeysAfter: string[] };
   assert.ok(typeof fresh.state === "object" && fresh.state.record === null, "no record");
   const leftovers = Object.keys(fresh.state.intervalKeys ?? {});
@@ -264,6 +296,8 @@ test("scenario 10: a fresh record deletes leftover keys, including one no drop w
   assert.deepEqual(fresh.afterStep2.intervalKeys, {}, "every key deleted when the fresh record is created");
   assert.deepEqual(fresh.storedKeysAfter, Object.keys(fresh.checkpoint!.intervals!).sort());
   const overlap = steps.slice(i + 1).find((s) => s.checks?.C5?.start)!;
+  assert.equal(overlap.state, "after e", "the overlap reads the state the setup step leaves");
+  assert.equal(steps.find((s) => s.drop.startsWith("e:"))!.state, "after d", "the setup step reads the state the fresh import leaves");
   const { to, intervals } = committedBefore(steps, overlap, "s10 overlap");
   for (const k of unwritten) {
     assert.ok(!(k in intervals), `${k} is gone`);

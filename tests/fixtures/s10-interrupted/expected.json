@@ -4,7 +4,7 @@
   "trades": "base-trades.json",
   "steps": [
     {
-      "drop": "s01 again (recovery)",
+      "drop": "a: s01 again (recovery)",
       "state": {
         "account": "10 of scenario 1's planned activities stored and POSTED: all of 16/11 and 17/11",
         "record": {
@@ -55,7 +55,7 @@
       }
     },
     {
-      "drop": "s01 again (recovery, every row already stored)",
+      "drop": "b: s01 again (recovery, every row already stored)",
       "state": {
         "account": "all 20 of scenario 1's planned activities stored and POSTED (the crash came after import and the read-back, during step 4)",
         "record": {
@@ -120,8 +120,8 @@
       }
     },
     {
-      "drop": "different drop while a batch is open",
-      "state": "the interrupted state of the first step (10 of 20 rows stored, batch open)",
+      "drop": "c: different drop while a batch is open",
+      "state": "the interrupted state before step a (10 of 20 rows stored, batch open)",
       "files": {
         "transactionStatement": "s03-next-day/transaction-statement.csv",
         "bankBook": "s03-next-day/bank-book.csv",
@@ -136,7 +136,7 @@
       "newCount": 0
     },
     {
-      "drop": "s01 after an interrupted Forget (leftover interval keys, no record)",
+      "drop": "d: s01 after an interrupted Forget (leftover interval keys, no record)",
       "state": {
         "account": "empty: the user deleted every add-on activity and pressed \"Forget this account\". The record is gone, but three of the account's interval keys remain. (Forget deletes the keys first and the record last, so this shouldn't happen; the step checks it would be harmless.)",
         "record": null,
@@ -217,8 +217,8 @@
       ]
     },
     {
-      "drop": "s03, then s12 a, b and c (setup, as scenarios 3 and 12)",
-      "state": "after the previous step (scenario 1 imported, to 19/11, keys 16/11 to 19/11 only)",
+      "drop": "e: s03, then s12 a, b and c (setup, as scenarios 3 and 12)",
+      "state": "after d",
       "outcome": "each imported as in scenarios 3 and 12 (12 c runs 28/11 to 30/11 and writes only the 30/11 key); the record ends 30/11",
       "checkpoint": {
         "to": "2026-11-30",
@@ -260,59 +260,12 @@
         "2026-11-26",
         "2026-11-27",
         "2026-11-30"
-      ]
+      ],
+      "stateNote": "scenario 1 imported after the reset: to 19/11, keys 16/11 to 19/11 only (the leftovers were deleted when the fresh record was created)"
     },
     {
-      "drop": "30/11 again (an overlap after the reset)",
-      "state": {
-        "account": "scenarios 1, 3 and 12 imported after the reset",
-        "record": {
-          "to": "2026-11-30",
-          "intervals": {
-            "2026-11-16": [
-              "8331.8761",
-              "8331.885"
-            ],
-            "2026-11-17": [
-              "4873.085",
-              "4873.0945"
-            ],
-            "2026-11-18": [
-              "6763.495",
-              "6763.5035"
-            ],
-            "2026-11-19": [
-              "6012.895",
-              "6012.905"
-            ],
-            "2026-11-20": [
-              "8000.11",
-              "8000.115"
-            ],
-            "2026-11-23": [
-              "7444.865",
-              "7444.8654"
-            ],
-            "2026-11-25": [
-              "8972.415",
-              "8972.4224"
-            ],
-            "2026-11-26": [
-              "8467.6076",
-              "8467.615"
-            ],
-            "2026-11-27": [
-              "8055.3596",
-              "8055.365"
-            ],
-            "2026-11-30": [
-              "8137.415",
-              "8137.425"
-            ]
-          }
-        },
-        "intervalKeysNote": "No 28/11 key: the fresh record's creation deleted it. Had it survived, 28/11 would be the last key before 30/11 and ≤ to (30/11), the start would be [5000, 5000.005], and the opening 8,055.36 ± 0.005 wouldn't overlap it."
-      },
+      "drop": "f: 30/11 again (an overlap after the reset)",
+      "state": "after e",
       "files": {
         "transactionStatement": "s10-interrupted/s12c-30/transaction-statement.csv",
         "bankBook": "s10-interrupted/s12c-30/bank-book.csv",
@@ -371,10 +324,23 @@
           ]
         }
       },
-      "filesNote": "scenario 12 c's files exported for 30/11 only: the same rows and figures, period line From 30/11/2026 To 30/11/2026 and the Opening Balance dated 30/11"
+      "filesNote": "scenario 12 c's files exported for 30/11 only: the same rows and figures, period line From 30/11/2026 To 30/11/2026 and the Opening Balance dated 30/11",
+      "stateNote": "scenarios 1, 3 and 12 imported after the reset: the record ends 30/11. No 28/11 key: the fresh record's creation deleted it. Had it survived, 28/11 would be the last key before 30/11 and ≤ to (30/11), the start would be [5000, 5000.005], and the opening 8,055.36 ± 0.005 wouldn't overlap it.",
+      "storedKeysAfter": [
+        "2026-11-16",
+        "2026-11-17",
+        "2026-11-18",
+        "2026-11-19",
+        "2026-11-20",
+        "2026-11-23",
+        "2026-11-25",
+        "2026-11-26",
+        "2026-11-27",
+        "2026-11-30"
+      ]
     },
     {
-      "drop": "s01 while Forget is unfinished (record still there)",
+      "drop": "g: s01 while Forget is unfinished (record still there)",
       "state": {
         "account": "empty: the user deleted every add-on activity and pressed \"Forget this account\"; it set forgetting, deleted the 16/11 and 17/11 keys and was interrupted",
         "record": {

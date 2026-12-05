@@ -31,7 +31,8 @@ Conventions in `expected.json`:
   are committed.
 - A `state` may be a string `"after x"`: the stored state after the step whose `drop` starts with
   `x:` in the same file, that is, that step's state plus its `checkpoint` (its intervals added, its
-  `to` as the record's `to`).
+  `to` as the record's `to`). If that step had no record, its fresh record first deleted every
+  stored `interval:` key (spec §7.2). `storedKeysAfter` lists every stored key after a step.
 - A later drop's C5 may give a `start`: `storedDate` (the last committed ledger date before `from`),
   its `stored` interval, the `opening` balance, and the `overlap` of [opening − 0.005, opening +
   0.005] with the stored interval, where the walk starts (spec §3.4). With no committed key before
