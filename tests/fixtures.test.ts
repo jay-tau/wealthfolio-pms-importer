@@ -222,7 +222,28 @@ test("scenario 10: a fresh record deletes leftover keys, including one no drop w
   }
 });
 
-test("record tuples are strings except an integer n", () => {
+/** Problems with a record tuple (spec §4.3): deposit and trade tuples (and an STT tuple, which
+ * flattens a trade's) end with an integer n ≥ 0 after string elements; a rounding tuple is exactly
+ * ["rounding", date], strings only. */
+function tupleProblem(t: unknown[]): string | undefined {
+  const strings = (xs: unknown[]) => xs.every((x) => typeof x === "string");
+  const n = t[t.length - 1];
+  const endsWithN = Number.isInteger(n) && (n as number) >= 0 && strings(t.slice(0, -1));
+  switch (t[0]) {
+    case "deposit":
+      return t.length === 4 && endsWithN ? undefined : "deposit: [\"deposit\", setDate, amount, n]";
+    case "trade":
+      return t.length === 10 && endsWithN ? undefined : "trade: 9 strings then n";
+    case "stt":
+      return t.length === 11 && t[1] === "trade" && endsWithN ? undefined : "stt: \"stt\" then a trade tuple";
+    case "rounding":
+      return t.length === 2 && strings(t) && /^\d{4}-\d\d-\d\d$/.test(t[1] as string) ? undefined : "rounding: [\"rounding\", date]";
+    default:
+      return "unknown tuple kind";
+  }
+}
+
+test("record tuples have their kind's shape: integer n only on deposit, trade and STT tuples", () => {
   const tuples: unknown[][] = [];
   const walk = (x: unknown): void => {
     if (Array.isArray(x)) x.forEach(walk);
@@ -232,10 +253,15 @@ test("record tuples are strings except an integer n", () => {
   };
   for (const { exp } of expectedFiles()) walk(exp.steps);
   assert.ok(tuples.length > 0);
-  for (const t of tuples) {
-    const last = t[t.length - 1];
-    assert.ok(Number.isInteger(last) && (last as number) >= 0, JSON.stringify(t));
-    assert.ok(t.slice(0, -1).every((x) => typeof x === "string"), JSON.stringify(t));
+  for (const t of tuples) assert.equal(tupleProblem(t), undefined, JSON.stringify(t));
+  // The shapes the expected files don't list (spec §4.3's examples), and what each rule refuses.
+  const trade = ["trade", "INE000X01014", "2026-11-16", "2026-11-16", "BUY", "NSE", "7", "100.125", "0.0633", 0];
+  for (const ok of [trade, ["stt", ...trade], ["rounding", "2026-11-16"], ["deposit", "2026-11-16", "10000", 1]]) {
+    assert.equal(tupleProblem(ok), undefined, JSON.stringify(ok));
+  }
+  for (const bad of [["rounding", "2026-11-16", 0], ["rounding", 0], ["deposit", "2026-11-16", "10000", "0"],
+    ["deposit", "2026-11-16", "10000"], [...trade.slice(0, -1), 0.5], ["stt", ...trade.slice(1)]]) {
+    assert.notEqual(tupleProblem(bad), undefined, JSON.stringify(bad));
   }
 });
 

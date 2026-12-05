@@ -524,7 +524,8 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   3. Next period starting the day after: the same settlements, matched as carry-ins.
   4. Re-drop of scenarios 1 and 2 after 3: nothing new, all checks pass.
   5. Gap: refused. Different client code: refused. Changed timezone: refused.
-  6. Each check failing alone (one tampered fixture per check): the right message.
+  6. Each check failing alone (one tampered fixture per check): the right message. The exception is
+     C7: a holdings change also fails C8, so its fixture fails C7 and C8 together.
   7. Unknown row kind, section and total row: refused, label not echoed.
   8. Restated overlap (one amount changed) and a deleted earlier activity: refused.
   9. A later partial sale that consumes the second of two same-day lots; two same-day sales of one

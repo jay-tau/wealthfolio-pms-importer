@@ -5,9 +5,11 @@
 // Model (the same one the hand-written fixtures in tests/fixtures/ use; see their README):
 // - amount = quantity × (Unit Price ± Brkg.), exact. STT = 0.1% of quantity × Unit Price, unrounded,
 //   except on ETF buys (0). Settlement Amount = amount ± exact STT, printed to the paisa.
-// - Buys settle on the trade date, sales on the first weekday after it that isn't a settlement
-//   holiday. The history draws its settlement calendar once (no two holidays in a row), so every
-//   sale on a day settles on the same date and no sale settles on a holiday. ETFs are only bought, never sold (an ETF sale isn't a seen Capital Gain/Loss shape).
+// - Buys settle on the trade date. The synthetic settlement calendar delays sale settlements only:
+//   a sale settles on the first weekday after its trade date that isn't a settlement holiday. The
+//   history draws the calendar once (no two holidays in a row), so every sale on a day settles on
+//   the same date and no sale settles on a holiday. ETFs are only bought, never sold (an ETF sale
+//   isn't a seen Capital Gain/Loss shape).
 // - The Bank Book's printed Balance is the exact running balance (exact amounts and exact STT)
 //   rounded half-even or half-up, as the history draws. Within a day: deposits, then Buy/Sell rows by
 //   trade date and file order, then STT rows in the same order.

@@ -6,7 +6,8 @@ Opening Balance ± 0.005; in all three the overlap is the whole stored key. Hold
 3 (17/11 @ 101.3941); POWER 2 (17/11) + 3 (19/11); ETF 48 + 30 + 27.
 
 S4 is a sale on Thu 26/11 that settles Mon 30/11. That needs a settlement holiday on Fri 27/11 (see
-the README). With strict T+1, drop b (27/11) would have no trades, and empty reports are refused.
+the README). The synthetic settlement calendar delays sale settlements only: buys, such as T9 on
+27/11, settle on their trade date. With strict T+1, drop b (27/11) would have no trades, and empty reports are refused.
 
 ## a. 26/11
 
