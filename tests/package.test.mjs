@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
@@ -46,8 +46,9 @@ after(() => rm(temporary, { recursive: true, force: true }));
 
 // Every top-level await comes before the first test: node:test can run the root's after() once
 // the tests registered so far finish, deleting `temporary` under a test registered later.
-// A made-up add-on with every file pnpm package zips, and a source map it leaves out. Its README
-// and LICENSE are the real ones, which the zip must carry unchanged.
+// A made-up add-on with every file pnpm package zips, and files it leaves out: a source map, stray
+// files in dist/, and a stale zip of an older version. Its README and LICENSE are the real ones,
+// which the zip must carry unchanged.
 const ADDON = {
   "package.json": JSON.stringify({ name: "addon", version: "1.0.0" }),
   "manifest.json": JSON.stringify({ main: "dist/addon.js" }),
@@ -55,6 +56,7 @@ const ADDON = {
   "dist/addon.js.map": "{}",
   "dist/b.js": "b".repeat(1000),
   "dist/C.js": "C",
+  "dist/addon-0.9.0.zip": "stale",
   "README.md": await readFile("README.md"),
   LICENSE: await readFile("LICENSE"),
 };
@@ -145,6 +147,12 @@ test("rejects unsafe paths and a second manifest.json", async () => {
   });
 });
 
+test("reports a zip with no files instead of crashing", async () => {
+  assert.deepEqual(await check([["dist/", ""]]), {
+    status: 1, stderr: "  expected only the root manifest.json, found none\n",
+  });
+});
+
 test("passes paths Wealthfolio accepts", async () => {
   // Rust's Path::components drops a . that isn't at the start, and .. is unsafe only as a whole segment.
   const safe = ["dist/a..b.js", "a/./b.js", "dist/addon.js.map"];
@@ -221,11 +229,9 @@ test("packages the same bytes whatever the files' times, permissions and directo
   const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
   assert.equal(sha256(zips[1]), sha256(zips[0]));
 
-  // Keep the root order, sort each directory's children, and leave source maps out.
+  // Only the manifest, its main bundle, README.md and LICENSE: no source map, stray file or old zip.
   const entries = unpack(zips[0]);
-  const names = [
-    "manifest.json", "dist/", "dist/C.js", "dist/addon.js", "dist/b.js", "README.md", "LICENSE",
-  ];
+  const names = ["manifest.json", "dist/", "dist/addon.js", "README.md", "LICENSE"];
   assert.deepEqual(entries.map(({ name }) => name), names);
   for (const { name, version, method, time, date, mode, extra, contents } of entries) {
     assert.deepEqual({ name, time, date, extra }, { name, time: ZIP_TIME, date: ZIP_DATE, extra: 0 });
@@ -249,5 +255,43 @@ test("packages the same bytes whatever the files' times, permissions and directo
     });
     assert.equal(packaged.status, 1, seconds);
     assert.match(packaged.stderr, /not a time in seconds|outside the zip date range/);
+  }
+});
+
+test("refuses symbolic links and a missing or unsafe main", async () => {
+  const root = join(temporary, "links");
+  await cp(join(temporary, "second"), root, { recursive: true });
+  const pack = () => spawnSync(process.execPath, [resolve("scripts/package.mjs")], {
+    cwd: root, encoding: "utf8", env: { ...process.env, SOURCE_DATE_EPOCH: String(COMMIT_TIME) },
+  });
+  assert.equal(pack().status, 0);
+
+  // A link to the bundle, then a linked dist directory, then a linked LICENSE.
+  await rm(join(root, "dist/addon.js"));
+  await symlink(join(temporary, "second/dist/addon.js"), join(root, "dist/addon.js"));
+  let result = pack();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /dist\/addon\.js: a symbolic link/);
+  await rm(join(root, "dist"), { recursive: true });
+  await symlink(join(temporary, "second/dist"), join(root, "dist"));
+  result = pack();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /dist: a symbolic link/);
+  await rm(join(root, "dist"));
+  await cp(join(temporary, "second/dist"), join(root, "dist"), { recursive: true });
+  await rm(join(root, "LICENSE"));
+  await symlink(join(temporary, "second/LICENSE"), join(root, "LICENSE"));
+  result = pack();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /LICENSE: a symbolic link/);
+  await rm(join(root, "LICENSE"));
+  await cp(join(temporary, "second/LICENSE"), join(root, "LICENSE"));
+  assert.equal(pack().status, 0);
+
+  for (const main of ["dist/missing.js", "../addon.js", "/dist/addon.js", "dist/addon.css", 7]) {
+    await writeFile(join(root, "manifest.json"), JSON.stringify({ main }));
+    result = pack();
+    assert.equal(result.status, 1, String(main));
+    assert.match(result.stderr, /missing; run pnpm build first|isn't a relative path to a \.js file/, String(main));
   }
 });

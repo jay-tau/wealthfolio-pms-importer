@@ -2,14 +2,18 @@
 // dated at the commit's time (or SOURCE_DATE_EPOCH, in seconds) with fixed permissions, and no
 // per-file metadata such as extended timestamps or owners. fflate, pinned in pnpm-lock.yaml,
 // compresses the files: Node's zlib gives different bytes in different Node builds.
+// Packages only the expected files: manifest.json, the bundle manifest.json names as `main`, the
+// assets listed in ASSETS, README.md and LICENSE. Anything else in dist/ (an old zip, a source map,
+// a stray file) is left out, and a symbolic link is refused.
 // Usage: node scripts/package.mjs [dist/<name>-<version>.zip]
 import { execFileSync } from "node:child_process";
-import { readdir, readFile, stat, writeFile } from "node:fs/promises";
-import { posix, resolve } from "node:path";
+import { lstat, readFile, writeFile } from "node:fs/promises";
+import { posix } from "node:path";
 import { crc32 } from "node:zlib";
 import { deflateSync } from "fflate";
 
-const FILES = ["manifest.json", "dist", "README.md", "LICENSE"];
+// Files the bundle loads at run time, as paths relative to the package root. None yet.
+const ASSETS = [];
 // Read by unzip as Unix -rw-r--r-- and drwxr-xr-x; 0x10 marks a directory for MS-DOS.
 const FILE_ATTRIBUTES = 0o100644 * 0x10000;
 const DIRECTORY_ATTRIBUTES = 0o40755 * 0x10000 + 0x10;
@@ -38,19 +42,39 @@ function commitTime() {
   };
 }
 
-// Sort each directory's children: unlike on Unix, Node's readdir doesn't sort on Windows.
+// The entries in order: each file, preceded by its parent directories the first time they appear.
 // Zip paths always use /.
-async function list(name) {
-  if (!(await stat(name)).isDirectory()) return name.endsWith(".map") || resolve(name) === resolve(path) ? [] : [name];
-  const names = [`${name}/`];
-  for (const child of (await readdir(name)).sort()) names.push(...(await list(posix.join(name, child))));
+async function list() {
+  const manifest = JSON.parse(await readFile("manifest.json", "utf8"));
+  const main = manifest.main;
+  if (typeof main !== "string" || !/^(?:[\w.-]+\/)*[\w.-]+\.js$/.test(main) || main.split("/").some((s) => /^\.+$/.test(s))) {
+    throw new Error(`manifest.json's main, ${JSON.stringify(main)}, isn't a relative path to a .js file`);
+  }
+  const files = ["manifest.json", main, ...ASSETS, "README.md", "LICENSE"];
+  if (new Set(files).size !== files.length) throw new Error(`a file is listed twice: ${files.join(", ")}`);
+  const names = [];
+  for (const file of files) {
+    const segments = file.split("/");
+    for (let i = 1; i < segments.length; i++) {
+      const directory = `${segments.slice(0, i).join("/")}/`;
+      if (!names.includes(directory)) names.push(directory);
+    }
+    for (let i = 1; i <= segments.length; i++) {
+      const part = posix.join(...segments.slice(0, i));
+      const stats = await lstat(part).catch(() => undefined);
+      if (!stats) throw new Error(`${file}: missing; run pnpm build first`);
+      if (stats.isSymbolicLink()) throw new Error(`${part}: a symbolic link; the package takes only regular files`);
+      if (i === segments.length && !stats.isFile()) throw new Error(`${file}: not a regular file`);
+    }
+    names.push(file);
+  }
   return names;
 }
 
 const { time, date } = commitTime();
 const local = [], central = [];
 let offset = 0;
-for (const name of (await Promise.all(FILES.map(list))).flat()) {
+for (const name of await list()) {
   const directory = name.endsWith("/");
   const contents = directory ? Buffer.alloc(0) : await readFile(name);
   const deflated = deflateSync(contents, { level: 9 });

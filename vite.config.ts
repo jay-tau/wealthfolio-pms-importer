@@ -30,6 +30,8 @@ export default defineConfig({
   define: {
     "process.env.NODE_ENV": JSON.stringify("production"),
   },
+  // Nothing is copied from public/: the package takes only the files scripts/package.mjs lists.
+  publicDir: false,
   build: {
     target: ["chrome107", "edge107", "firefox104", "safari16"],
     lib: {

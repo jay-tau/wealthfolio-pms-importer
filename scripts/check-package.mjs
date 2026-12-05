@@ -45,7 +45,7 @@ const all = entries(zip);
 const nonDirectories = all.filter(({ name }) => !name.endsWith("/"));
 const files = nonDirectories.filter(({ name }) => !name.endsWith(".map"));
 const total = files.reduce((sum, { size }) => sum + size, 0);
-const largest = files.reduce((a, b) => (b.size > a.size ? b : a));
+const largest = files.reduce((a, b) => (b.size > a.size ? b : a), { name: "(no files)", size: 0 });
 const problems = [];
 if (zip.length > LIMITS.compressed) problems.push(`the zip is ${zip.length} bytes, over ${LIMITS.compressed}`);
 if (all.length > LIMITS.entries) problems.push(`${all.length} entries, over ${LIMITS.entries}`);
