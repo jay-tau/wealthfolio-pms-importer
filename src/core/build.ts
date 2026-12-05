@@ -1,0 +1,263 @@
+// Build (spec §3.2, §3.3, §3.5, §3.7, §4.1, §4.3): the non-rounding activities of a drop.
+//
+// Pure: no UI, no host calls. Input is the parsed Statement, the confirmed listing of each ISIN and
+// the pinned timezone. Output is every BUY, SELL, STT FEE and DEPOSIT with its fields as decimal
+// strings, its record ID and time, plus what the later steps need: each activity's exact signed cash
+// and the date it reaches the ledger, each trade's pending information, and how many activities each
+// day already has (rounding comes last on its day, spec §3.7).
+//
+// Rounding (§3.4), matching existing activities (§7.1), settlement pairing (§3.6), the checks (§6)
+// and storage (§7.2) are later steps.
+
+import type { Decimal } from "../wealthspectrum/decimal.ts";
+import type { LedgerRow, LocalDate, Source, Statement, Trade } from "../wealthspectrum/types.ts";
+import { type BuildProblem, buildProblem } from "./problems.ts";
+import { type DepositTuple, type RecordTuple, type SttTuple, type TradeTuple, nameHash, occurrenceCounter, recordId, tupleDecimal } from "./record-id.ts";
+import { MAX_ORDER, activityTime, effectiveTimezone, isKnownTimezone } from "./time.ts";
+
+/** A confirmed NSE listing (spec §5), as the caller resolved it. */
+export interface Listing {
+  symbol: string;
+  exchangeMic: string;
+  quoteCcy: string;
+  instrumentType: string;
+  assetId?: string;
+}
+
+/** ISIN → confirmed listing. */
+export type Listings = Readonly<Record<string, Listing>>;
+
+/** A trade's add-on metadata (spec §3.2, §4.1). */
+export interface TradeMetadata {
+  settlementDate: LocalDate;
+  /** Printed STT. */
+  stt: string;
+  /** Printed Settlement Amount, signed: + for a sale, − for a buy. */
+  settlementAmount: string;
+  nameHash: string;
+}
+
+/** The fields sent to Wealthfolio (spec §4.1), all decimals as strings. The host adds `accountId`. */
+export interface ActivityRow {
+  activityType: "BUY" | "SELL" | "FEE" | "DEPOSIT";
+  symbol: string;
+  exchangeMic?: string;
+  quoteCcy?: string;
+  instrumentType?: string;
+  assetId?: string;
+  quantity?: string;
+  unitPrice?: string;
+  amount: string;
+  fee: "0";
+  tax: "0";
+  currency: "INR";
+  /** RFC 3339 in the pinned timezone. */
+  date: string;
+  comment: "WealthSpectrum import" | "STT";
+  metadata?: TradeMetadata;
+  sourceRecordId: string;
+  isDraft: false;
+  isValid: true;
+}
+
+export type Role = "trade" | "stt" | "deposit";
+
+export interface BuiltActivity {
+  role: Role;
+  /** The activity's date: trade date for trades and STT, set date for deposits. */
+  localDate: LocalDate;
+  /** 1-based position among the date's activities (spec §3.7); the time is 09:00:00 + order s. */
+  order: number;
+  /** The time as a UTC instant, in the form Wealthfolio returns: "2026-11-16T03:30:01+00:00". */
+  instant: string;
+  tuple: RecordTuple;
+  /** The cash the activity moves in Wealthfolio, signed and exact. */
+  cash: Decimal;
+  /** The date that cash reaches the ledger: settlement date for trades and STT, set date for deposits. */
+  cashDate: LocalDate;
+  /** Index into BuildResult.trades for trades and STT. */
+  trade?: number;
+  /** Where it came from: the Transaction Statement row (trades, STT) or Bank Book row (deposits). */
+  source: Source;
+  row: ActivityRow;
+}
+
+/** A trade with what pairing, pending and checks need (spec §3.6, C4, C6). */
+export interface BuiltTrade {
+  trade: Trade;
+  isin: string;
+  nameHash: string;
+  /** Unit Price ± Brkg. */
+  unitPrice: Decimal;
+  /** quantity × unitPrice, exact. */
+  amount: Decimal;
+  /** Printed Settlement Amount, signed: + for a sale, − for a buy. */
+  settlementAmount: Decimal;
+  /** Index into BuildResult.activities of the BUY or SELL. */
+  activity: number;
+  /** Index of its STT FEE, when STT isn't zero. */
+  stt?: number;
+}
+
+export interface BuildResult {
+  /** Empty when there are problems. Sorted by date, then order. */
+  activities: BuiltActivity[];
+  trades: BuiltTrade[];
+  /** Number of non-rounding activities per date; a rounding on that date gets order count + 1. */
+  dayCounts: Record<LocalDate, number>;
+  /** The timezone used ("UTC" when the pinned one is "" or missing). */
+  timezone: string;
+  problems: BuildProblem[];
+}
+
+const COMMENT = "WealthSpectrum import";
+const at = (report: "transactionStatement" | "bankBook", s: Source) => ({ file: s.file, report, record: s.record, line: s.line });
+
+/** Unit Price + Brkg. for a buy, − for a sale (spec §3.2). */
+export function netUnitPrice(t: Trade): Decimal {
+  return t.side === "BUY" ? t.unitPrice.add(t.brkg) : t.unitPrice.sub(t.brkg);
+}
+
+/** Pending on d: trade date ≤ d < settlement date (spec §3.4). */
+export function isPendingOn(t: Trade, d: LocalDate): boolean {
+  return t.tradeDate <= d && d < t.settlementDate;
+}
+
+/** The time of the k-th activity of a date in the pinned timezone, for activities built later (rounding). */
+export function timeOf(date: LocalDate, order: number, pinnedTimezone: string | undefined) {
+  return activityTime(date, order, effectiveTimezone(pinnedTimezone));
+}
+
+/** Same-ISIN same-side same-day trades whose order can change across drops (spec §3.7). */
+function orderAmbiguities(trades: readonly Trade[], isinOf: (t: Trade) => string | undefined): BuildProblem[] {
+  const groups = new Map<string, Trade[]>();
+  for (const t of trades) {
+    const isin = isinOf(t);
+    if (isin === undefined) continue;
+    const k = JSON.stringify([t.tradeDate, isin, t.side]);
+    groups.set(k, [...(groups.get(k) ?? []), t]);
+  }
+  const out: BuildProblem[] = [];
+  for (const g of groups.values()) {
+    const later = g.find((b, j) => g.slice(0, j).some((a) => a.settlementDate !== b.settlementDate && !netUnitPrice(a).eq(netUnitPrice(b))));
+    if (later) out.push(buildProblem("order-ambiguous", at("transactionStatement", later.source)));
+  }
+  return out;
+}
+
+/** Builds a drop's BUY, SELL, STT FEE and DEPOSIT activities. */
+export function build(statement: Statement, listings: Listings, pinnedTimezone: string | undefined): BuildResult {
+  const timezone = effectiveTimezone(pinnedTimezone);
+  const problems: BuildProblem[] = [];
+  const empty = (): BuildResult => ({ activities: [], trades: [], dayCounts: {}, timezone, problems });
+  if (!isKnownTimezone(timezone)) problems.push(buildProblem("unknown-timezone"));
+
+  // Spec §5: every traded security has an ISIN and a confirmed listing before anything is built.
+  const trades = [...statement.trades].sort((a, b) => a.position - b.position);
+  const isinOf = (t: Trade) => statement.isinByName.get(t.name);
+  for (const t of trades) {
+    const isin = isinOf(t);
+    if (isin === undefined) problems.push(buildProblem("no-isin", at("transactionStatement", t.source)));
+    else if (!Object.prototype.hasOwnProperty.call(listings, isin)) problems.push(buildProblem("no-listing", at("transactionStatement", t.source)));
+  }
+  problems.push(...orderAmbiguities(trades, isinOf));
+  if (problems.length) return empty();
+
+  // Record tuples. `n` counts identical tuples in file order (spec §4.3).
+  const tradeN = occurrenceCounter();
+  const builtTrades: (BuiltTrade & { tuple: TradeTuple })[] = trades.map((t) => {
+    const isin = isinOf(t)!;
+    const key = ["trade", isin, t.tradeDate, t.settlementDate, t.side, t.exchange, tupleDecimal(t.quantity), tupleDecimal(t.unitPrice), tupleDecimal(t.brkg)] as const;
+    const tuple: TradeTuple = [...key, tradeN(key)];
+    const unitPrice = netUnitPrice(t);
+    return {
+      trade: t, isin, nameHash: nameHash(t.name), unitPrice, amount: t.quantity.mul(unitPrice),
+      settlementAmount: t.side === "SELL" ? t.settlementAmount : t.settlementAmount.neg(), activity: -1, tuple,
+    };
+  });
+  const depositN = occurrenceCounter();
+  const deposits = statement.ledger
+    .filter((r) => r.kind === "Cash Deposits")
+    .map((r): { row: LedgerRow; tuple: DepositTuple } => {
+      const key = ["deposit", r.setDate, tupleDecimal(r.depWith)] as const;
+      return { row: r, tuple: [...key, depositN(key)] };
+    });
+
+  // Same-day order (spec §3.7): deposits in Bank Book order; then trades by ISIN, BUY before SELL,
+  // then file position, each followed by its STT.
+  type Pending = Omit<BuiltActivity, "order" | "instant" | "row"> & { row: Omit<ActivityRow, "date" | "sourceRecordId"> };
+  const byDate = new Map<LocalDate, Pending[]>();
+  const push = (p: Pending) => byDate.set(p.localDate, [...(byDate.get(p.localDate) ?? []), p]);
+  for (const d of deposits) {
+    push({
+      role: "deposit", localDate: d.row.setDate, tuple: d.tuple, cash: d.row.depWith, cashDate: d.row.setDate, source: d.row.source,
+      row: { activityType: "DEPOSIT", symbol: "", amount: d.row.depWith.toString(), fee: "0", tax: "0", currency: "INR", comment: COMMENT, isDraft: false, isValid: true },
+    });
+  }
+  const tradeOrder = builtTrades
+    .map((b, i) => ({ b, i }))
+    .sort((x, y) => {
+      const a = x.b, b = y.b;
+      if (a.trade.tradeDate !== b.trade.tradeDate) return a.trade.tradeDate < b.trade.tradeDate ? -1 : 1;
+      if (a.isin !== b.isin) return a.isin < b.isin ? -1 : 1;
+      if (a.trade.side !== b.trade.side) return a.trade.side === "BUY" ? -1 : 1;
+      return a.trade.position - b.trade.position;
+    });
+  for (const { b, i } of tradeOrder) {
+    const t = b.trade;
+    const listing = listings[b.isin];
+    const instrument: Pick<ActivityRow, "symbol" | "exchangeMic" | "quoteCcy" | "instrumentType" | "assetId"> = {
+      symbol: listing.symbol, exchangeMic: listing.exchangeMic, quoteCcy: listing.quoteCcy, instrumentType: listing.instrumentType,
+    };
+    if (listing.assetId !== undefined) instrument.assetId = listing.assetId;
+    push({
+      role: "trade", localDate: t.tradeDate, tuple: b.tuple, cash: t.side === "BUY" ? b.amount.neg() : b.amount, cashDate: t.settlementDate,
+      trade: i, source: t.source,
+      row: {
+        activityType: t.side, ...instrument, quantity: t.quantity.toString(), unitPrice: b.unitPrice.toString(),
+        amount: b.amount.toString(), fee: "0", tax: "0", currency: "INR", comment: COMMENT,
+        metadata: { settlementDate: t.settlementDate, stt: t.stt.toString(), settlementAmount: b.settlementAmount.toString(), nameHash: b.nameHash },
+        isDraft: false, isValid: true,
+      },
+    });
+    if (!t.stt.isZero()) {
+      const tuple: SttTuple = ["stt", ...b.tuple];
+      push({
+        role: "stt", localDate: t.tradeDate, tuple, cash: t.stt.neg(), cashDate: t.settlementDate, trade: i, source: t.source,
+        row: { activityType: "FEE", symbol: "", amount: t.stt.toString(), fee: "0", tax: "0", currency: "INR", comment: "STT", isDraft: false, isValid: true },
+      });
+    }
+  }
+
+  const activities: BuiltActivity[] = [];
+  const dayCounts: Record<LocalDate, number> = {};
+  for (const date of [...byDate.keys()].sort()) {
+    const day = byDate.get(date)!;
+    // One slot is kept for the day's rounding.
+    if (day.length + 1 > MAX_ORDER) {
+      problems.push(buildProblem("too-many-activities"));
+      return empty();
+    }
+    dayCounts[date] = day.length;
+    for (const [j, p] of day.entries()) {
+      const order = j + 1;
+      const time = activityTime(date, order, timezone);
+      const { row, ...rest } = p;
+      const { metadata, ...fields } = row;
+      const full: ActivityRow = { ...fields, date: time.date, ...(metadata ? { metadata } : {}), sourceRecordId: recordId(p.tuple) };
+      const index = activities.push({ ...rest, order, instant: time.instant, row: full }) - 1;
+      if (p.trade !== undefined) {
+        if (p.role === "trade") builtTrades[p.trade].activity = index;
+        else builtTrades[p.trade].stt = index;
+      }
+    }
+  }
+
+  return {
+    activities,
+    trades: builtTrades.map(({ tuple: _, ...b }) => b),
+    dayCounts,
+    timezone,
+    problems,
+  };
+}
