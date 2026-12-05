@@ -86,5 +86,5 @@ These shape the expected values. Each is noted where it applies.
    with deposits include one. Periods with nothing pending at `to` have no Portfolio Appraisal,
    because an Appraisal without a `Cash Rec/Payable` row hasn't been seen either.
 5. Scenario 12 needs a sale that settles two business days after its trade date (a settlement holiday
-   on 27/11). With strict T+1 settlement, the drop in between would have no trades, and empty
-   reports are refused. The holiday delays sale settlements only: buys settle on their trade date.
+   on 27/11). With strict T+1 settlement, S4 (sold Thu 26/11) would settle Fri 27/11, during drop b,
+   and would no longer be pending at b's close. The holiday delays sale settlements only: buys settle on their trade date.

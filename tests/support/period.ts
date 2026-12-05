@@ -66,7 +66,8 @@ export interface History {
   trades: Trade[];
   /** Closing price per day and ISIN, 4 dp. */
   closes: Record<Day, Record<string, Dec>>;
-  /** Settlement holidays (weekdays with trading but no settlement), ascending. */
+  /** Settlement holidays (weekdays with trading but no sale settlement; buys still settle on their
+   * trade date), ascending. */
   holidays?: Day[];
 }
 

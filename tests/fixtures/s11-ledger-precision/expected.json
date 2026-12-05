@@ -342,7 +342,7 @@
         "C1": "pass",
         "C2": {
           "result": "pass",
-          "why": "from 17/11 = the first weekday after the record's to (Mon 16/11)."
+          "why": "from 17/11 = the record's to 16/11 + 1 calendar day."
         },
         "C3": "pass",
         "C4": {

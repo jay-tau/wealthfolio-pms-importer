@@ -7,7 +7,8 @@ Opening Balance ± 0.005; in all three the overlap is the whole stored key. Hold
 
 S4 is a sale on Thu 26/11 that settles Mon 30/11. That needs a settlement holiday on Fri 27/11 (see
 the README). The synthetic settlement calendar delays sale settlements only: buys, such as T9 on
-27/11, settle on their trade date. With strict T+1, drop b (27/11) would have no trades, and empty reports are refused.
+27/11, settle on their trade date. With strict T+1, S4 would settle Fri 27/11, during drop b, and
+would no longer be pending at b's close: nothing would be pending across a whole drop.
 
 ## a. 26/11
 
