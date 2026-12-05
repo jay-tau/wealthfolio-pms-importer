@@ -343,10 +343,12 @@ test("before publishing: an abandoned tag that still has a release stops the rel
 });
 
 test("before publishing: abandoned tags without releases let the release go ahead", () => {
-  for (const releases of ["", "v0.8.0\n", "v0.8.0\nv0.9.0-rc.1\n"]) {
+  // Release tag names are compared exactly: "v0.9.0 " is another tag.
+  for (const releases of ["", "v0.8.0\n", "v0.8.0\nv0.9.0-rc.1\n", "v0.9.0 \n", " v0.9.0\nv0.9.00\n"]) {
     const r = abandonedRun(`${ledgerHeader}\nv0.9.0  # refused\n`, { releases });
     assert.equal(r.status, 0, `${JSON.stringify(releases)}: ${r.stdout}${r.stderr}`);
     assert.match(r.stdout, /checked/);
+    assert.doesNotMatch(r.stderr, /still has a GitHub release/);
   }
 });
 

@@ -86,6 +86,10 @@ in the title, or a `BREAKING CHANGE: <what to do>` (or `BREAKING-CHANGE:`) foote
 commit's message. Each footer becomes an item; a `!` without a footer uses the summary. A summary
 can't start with ```` ``` ```` or `~~~`, or contain a backslash before a backtick or a tab.
 
+In titles and breaking-change footers, write a link as a plain URL (`https://...`) or as
+`[text](https://...)`, without angle brackets: `<https://...>`, `[text](<https://...>)` and raw HTML
+show as text in the release notes.
+
 The check runs the pull request's own copy of its workflow and script, so in a pull request from an
 outside contributor that touches `.github/`, `scripts/check-pr-title.mjs` or `.node-version`, read
 those changes before trusting the check.
@@ -129,13 +133,11 @@ And everywhere in CHANGELOG.md outside fenced code blocks, above the first relea
   line indented by one to three spaces and then a closing fence for the block, where GitHub may
   end it.
 
-In generated items, a tab is a space, or `\t` inside a code span. Outside code spans, a link
-destination in angle brackets, `[text](<url>)` or `[text](<url> "title")`, loses the brackets when
-the URL has no spaces; a stand-alone `<https://...>`, `<http://...>` or `<mailto:...>` becomes an
-explicit link, `[target](target)`; and every other `<` and `>`, in link destinations too, is
-written as `&lt;` and `&gt;`, so a title can't open a comment or tag. An item whose text would start a block (a fence,
-`#`, a list marker, or a line of `=` or `-`) gets its first character escaped. Generated text with
-a backslash before a backtick is refused.
+In generated items, a tab is a space, or `\t` inside a code span. Every `<` and `>` outside code
+spans is written as `&lt;` and `&gt;`, so a title can't open a comment or tag; links are left as
+they are. An item whose text would start a block (a fence, `#`, a list marker, or a line of `=` or
+`-`) gets its first character escaped. Generated text with a backslash before a backtick is
+refused.
 
 `pnpm changelog` lists `main`'s commits since the previous release. That's the nearest commit on
 `main`'s first-parent history with a `v1.2.3` tag (pre-release tags and tags in

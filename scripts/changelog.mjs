@@ -356,7 +356,8 @@ async function main(args) {
     const [, file, releases] = args;
     const abandoned = abandonedCopy(file);
     if (!statSync(releases).isFile()) throw new Error(`${releases} isn't a regular file`);
-    const released = new Set(readFileSync(releases, "utf8").split(/\r?\n/).map((line) => line.trim()).filter(Boolean));
+    // Tag names exactly as the API gives them, one per line: "v0.9.0 " isn't v0.9.0.
+    const released = new Set(readFileSync(releases, "utf8").split("\n").filter(Boolean));
     const both = [...abandoned].filter((tag) => released.has(tag));
     if (both.length) {
       throw new Error(both.map((tag) => `${tag} is in ${ABANDONED} on main but still has a GitHub release: delete it first (gh release delete ${tag} --yes)`).join("\n"));

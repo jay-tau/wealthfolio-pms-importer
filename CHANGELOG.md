@@ -16,7 +16,9 @@ pull requests' numbers, like (#12).
   them from the commits since the last release: Improvements lists `feat` pull requests, Fixes
   lists `fix`, and Upgrading lists every breaking change, whatever its type: a `!` in the title or
   a `BREAKING CHANGE:` (or `BREAKING-CHANGE:`) footer. Don't edit them: the release checks that
-  they match its commits. See "Releasing" in the README.
+  they match its commits. Links in commit messages and footers should be plain URLs or
+  `[text](https://...)`: angle-bracketed links and raw HTML show as text. See "Releasing" in the
+  README.
 
 Release sections have a restricted format, and `pnpm changelog` and the release refuse anything
 else, naming the line:

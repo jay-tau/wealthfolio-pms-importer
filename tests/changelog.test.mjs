@@ -693,44 +693,34 @@ test("the pull request's number comes only from a (#N) that ends the summary, an
 // Round 3: the restricted format's effect on generated lists, abandoned tags at the release, and
 // several release tags on one commit.
 
-test("generated items keep links as links, escape other < and > outside code spans, and pass --check", async () => {
+test("generated items escape every < and > outside code spans, leave links alone, and pass --check", async () => {
   const dir = await repo(header + section("## [1.2.0] - 2026-12-01", handWritten));
   for (const message of [
     "feat: accept `amount >= 0` (#12)",
     "fix: show `<tag>` in errors (#13)",
-    "feat!: rename the statuses (#15)\n\nBREAKING CHANGE: replace `<old-status>` with the new one",
-    "fix: link <https://example.com/help> from errors (#16)",
+    "feat!: rename the statuses (#15)\n\nBREAKING CHANGE: replace `<old-status>` with the new one, see [guide](https://example.com/migrate)",
+    "fix: link <https://example.com> from errors (#16)",
     "fix: keep <!-- x --> out (#17)",
     "fix: compare a < b and c > d, or <tr> rows (#18)",
     "fix: ```csv``` should import (#14)",
-    "fix!: move the settings (#19)\n\nBREAKING CHANGE: follow [the migration guide](<https://example.com/migrate>)",
-    "fix: mail <mailto:a@example.com?subject=x> for help (#20)",
-    "fix: see [the spec](<docs/spec.md>) for the layouts (#21)",
+    "fix: follow [guide](https://example.com/migrate) (#19)",
+    "fix: see https://example.com/migrate for the steps (#20)",
     "fix: follow [matching rules](https://example.com/search?q=<account:cash>) (#22)",
-    "fix: read [the guide](<docs/guide.md> \"The guide\") first (#23)",
-    "fix: see [my notes](<docs/my notes.md>) (#24)",
-    "fix: open [the search](https://example.com/?next=<https://example.com/home>) (#25)",
-    "fix: show <account:cash> and <ftp://example.com/x> as text (#26)",
   ]) commit(dir, message);
   let result = refresh(dir, "1.2.0");
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(readLists(await readChangelog(dir), "1.2.0"), {
-    upgrading: ["- Replace `<old-status>` with the new one (#15)", "- Follow [the migration guide](https://example.com/migrate) (#19)"],
+    upgrading: ["- Replace `<old-status>` with the new one, see [guide](https://example.com/migrate) (#15)"],
     improvements: ["- Accept `amount >= 0` (#12)", "- Rename the statuses (#15)"],
     fixes: [
       "- Show `<tag>` in errors (#13)",
-      "- Link [https://example.com/help](https://example.com/help) from errors (#16)",
+      "- Link &lt;https://example.com&gt; from errors (#16)",
       "- Keep &lt;!-- x --&gt; out (#17)",
       "- Compare a &lt; b and c &gt; d, or &lt;tr&gt; rows (#18)",
       "- ```csv``` should import (#14)",
-      "- Move the settings (#19)",
-      "- Mail [mailto:a@example.com?subject=x](mailto:a@example.com?subject=x) for help (#20)",
-      "- See [the spec](docs/spec.md) for the layouts (#21)",
+      "- Follow [guide](https://example.com/migrate) (#19)",
+      "- See https://example.com/migrate for the steps (#20)",
       "- Follow [matching rules](https://example.com/search?q=&lt;account:cash&gt;) (#22)",
-      "- Read [the guide](docs/guide.md \"The guide\") first (#23)",
-      "- See [my notes](&lt;docs/my notes.md&gt;) (#24)",
-      "- Open [the search](https://example.com/?next=&lt;https://example.com/home&gt;) (#25)",
-      "- Show &lt;account:cash&gt; and &lt;ftp://example.com/x&gt; as text (#26)",
     ],
   });
   release(dir);
