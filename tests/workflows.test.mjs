@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { spawnSync } from "node:child_process";
+import { mkdtemp, rm as fsRm } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after } from "node:test";
 
 const files = (await readdir(".github/workflows")).filter((f) => f.endsWith(".yml"));
 const workflows = await Promise.all(files.map(async (f) => [f, await readFile(`.github/workflows/${f}`, "utf8")]));
@@ -69,19 +74,23 @@ test("Node and pnpm versions are exact", async () => {
   assert.match(JSON.parse(await readFile("package.json", "utf8")).packageManager, /^pnpm@\d+\.\d+\.\d+$/);
 });
 
+// A scratch folder for the bash tests, created by Node (portable; no GNU-only mktemp flags).
+const scratch = await mkdtemp(join(tmpdir(), "pms-workflow-test-"));
+after(() => fsRm(scratch, { recursive: true, force: true }));
+
 // Runs read_retry from scripts/read-retry.sh in bash against a fake command that fails `failures`
 // times, printing an error body to stdout each time (as gh api does), then prints the real answer.
+// Each attempt runs in a subshell, so the count lives in a file.
 function readRetry(failures) {
+  const counter = join(scratch, `count-${failures}`);
   const script = `
+    set -e
     . scripts/read-retry.sh
-    counter=$(mktemp -p "\${TMPDIR:-/var/tmp}")
-    echo 0 > "$counter"
-    # Each attempt runs in a subshell, so the count lives in a file.
-    flaky() { local n=$(( $(cat "$counter") + 1 )); echo "$n" > "$counter"; if [ "$n" -le ${failures} ]; then echo '{"message":"Service Unavailable"}'; return 1; fi; echo abc123; }
-    out=$(read_retry flaky) && echo "ok:$out" || echo "failed:$out"
-    rm -f "$counter"
+    echo 0 > "$COUNTER"
+    flaky() { local n; n=$(( $(cat "$COUNTER") + 1 )); echo "$n" > "$COUNTER"; if [ "$n" -le ${failures} ]; then echo '{"message":"Service Unavailable"}'; return 1; fi; echo abc123; }
+    if out=$(read_retry flaky); then echo "ok:$out"; else echo "failed:$out"; fi
   `;
-  const run = spawnSync("bash", ["-c", script], { env: { ...process.env, READ_RETRY_DELAY: "0" }, encoding: "utf8" });
+  const run = spawnSync("bash", ["-c", script], { env: { ...process.env, READ_RETRY_DELAY: "0", COUNTER: counter }, encoding: "utf8" });
   assert.equal(run.status, 0, run.stderr);
   return run.stdout.trim();
 }
@@ -94,4 +103,65 @@ test("read_retry returns only the successful attempt's output", () => {
 
 test("read_retry fails with no output when every attempt fails", () => {
   assert.equal(readRetry(5), "failed:");
+});
+
+// The Release step's lines after `gh release create`, run in bash with a fake `gh`.
+const releaseYml = workflows.find(([f]) => f === "release.yml")[1];
+const runLines = releaseYml.slice(releaseYml.indexOf("- name: Release")).split("\n");
+const createAt = runLines.findIndex((l) => l.includes("gh release create"));
+const indent = runLines[createAt].match(/^ */)[0];
+let endAt = createAt + 1;
+while (endAt < runLines.length && (runLines[endAt].startsWith(indent) || runLines[endAt].trim() === "")) endAt++;
+// Skip the create command's continuation line.
+const postPublish = runLines.slice(createAt + 2, endAt).map((l) => l.slice(indent.length)).join("\n");
+
+// tag/release: the answer the fake gh gives ("fail" = every call fails with an error body).
+function postPublishRun({ tag, release }) {
+  const log = join(scratch, `gh-${tag}-${release}.log`);
+  const fake = `
+    gh() {
+      echo "$*" >> "$GH_LOG"
+      case "$1 $2" in
+        "api repos/"*) [ "$FAKE_TAG" = fail ] && { echo '{"message":"Service Unavailable"}'; return 1; }; echo "$FAKE_TAG" ;;
+        "release view") [ "$FAKE_RELEASE" = fail ] && { echo '{"message":"Service Unavailable"}'; return 1; }; echo "$FAKE_RELEASE" ;;
+        "release delete") return 0 ;;
+        *) echo "unexpected gh $*" >&2; return 2 ;;
+      esac
+    }
+  `;
+  const run = spawnSync("bash", ["-e", "-c", fake + postPublish], {
+    env: { ...process.env, READ_RETRY_DELAY: "0", GH_LOG: log, FAKE_TAG: tag, FAKE_RELEASE: release,
+      GITHUB_SHA: "built", GITHUB_REF_NAME: "v1.0.0", GITHUB_REPOSITORY: "owner/repo" },
+    encoding: "utf8",
+  });
+  let calls = "";
+  try { calls = readFileSync(log, "utf8"); } catch {}
+  return { status: run.status, deleted: /^release delete /m.test(calls), viewed: /^release view /m.test(calls), stdout: run.stdout };
+}
+
+test("after publishing: a release that checks out is kept", () => {
+  const r = postPublishRun({ tag: "built", release: "v1.0.0" });
+  assert.equal(r.status, 0, r.stdout);
+  assert.equal(r.deleted, false);
+});
+
+test("after publishing: a tag on another commit deletes the release before reading it, and fails", () => {
+  const r = postPublishRun({ tag: "moved", release: "v1.0.0" });
+  assert.notEqual(r.status, 0);
+  assert.equal(r.deleted, true);
+  assert.equal(r.viewed, false);
+});
+
+test("after publishing: a release under another tag is deleted, and fails", () => {
+  const r = postPublishRun({ tag: "built", release: "v9.9.9" });
+  assert.notEqual(r.status, 0);
+  assert.equal(r.deleted, true);
+});
+
+test("after publishing: an unreadable tag or release fails without deleting", () => {
+  for (const r of [postPublishRun({ tag: "fail", release: "v1.0.0" }), postPublishRun({ tag: "built", release: "fail" })]) {
+    assert.notEqual(r.status, 0, r.stdout);
+    assert.equal(r.deleted, false);
+    assert.match(r.stdout, /the release was left in place/);
+  }
 });
