@@ -99,6 +99,19 @@ export function normaliseName(name: string): string {
 
 export const ISIN = /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/;
 
+/** An ISIN (ISO 6166): the shape above and a valid check digit, the Luhn digit of the first 11
+ * characters with letters read as numbers (A = 10 … Z = 35). */
+export function isIsin(v: string): boolean {
+  if (!ISIN.test(v)) return false;
+  const digits = [...v.slice(0, 11)].map((c) => parseInt(c, 36).toString()).join("");
+  let total = 0;
+  [...digits].reverse().forEach((c, i) => {
+    const n = Number(c) * (i % 2 === 0 ? 2 : 1);
+    total += Math.floor(n / 10) + (n % 10);
+  });
+  return (10 - (total % 10)) % 10 === Number(v[11]);
+}
+
 /** Per-file reading context: collects problems at record positions. */
 export class FileReader {
   readonly file: number;
@@ -135,7 +148,7 @@ export class FileReader {
 
   isin(rec: Rec, index: number): string | undefined {
     const v = rec.cells[index] ?? "";
-    if (!ISIN.test(v)) {
+    if (!isIsin(v)) {
       this.add("bad-isin", rec, index + 1);
       return undefined;
     }

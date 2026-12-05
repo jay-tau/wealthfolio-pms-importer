@@ -38,7 +38,7 @@ const CODES = {
   "bad-date": { check: "C1", unsupported: false, text: "has a date that isn't a valid DD/MM/YYYY date" },
   "bad-number": { check: "C1", unsupported: false, text: "has a number that isn't in the expected format" },
   "bad-cell": { check: "C1", unsupported: true, text: "has a cell that should be empty or fixed, but isn't" },
-  "bad-isin": { check: "C1", unsupported: false, text: "has an ISIN that isn't in the ISIN format" },
+  "bad-isin": { check: "C1", unsupported: false, text: "has an ISIN that isn't a valid ISIN (its format or its check digit)" },
   "unknown-exchange": { check: "C1", unsupported: true, text: "has a trade on an exchange other than NSE or BSE" },
   "row-shape": { check: "C1", unsupported: true, text: "has a row whose amounts don't have the shape of its kind (signs or zero columns)" },
   "unseen-gains-kind": { check: "C1", unsupported: true, text: "has a Remarks or Security Type value that hasn't been seen in a real export" },

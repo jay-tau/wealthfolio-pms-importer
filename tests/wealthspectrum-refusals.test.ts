@@ -87,3 +87,16 @@ test("a gains row with a Short Position Remark is refused as unsupported, withou
   const [p] = readReport(apply("s01-inception/capital-gain-loss.csv", short), 4).problems;
   assert.equal(p.message, "File 4 (Statement of Capital Gain/Loss), record 3 (line 3), column 26 has a gains row marked as a short position. This add-on doesn't handle this yet.");
 });
+
+test("ISINs need a valid check digit in Open Lots and Capital Gain/Loss", () => {
+  // INE000X01014 is valid; every other last digit has the right shape but the wrong check digit.
+  for (const d of "0123456789".replace("4", "")) {
+    const bad = `INE000X0101${d}`;
+    const swap: Edit = (ls) => ls.map((l) => l.split("INE000X01014").join(bad));
+    // Open Lots: the first EXAMPLE INDUSTRIES lot (record 11), its ISIN Code (column 16).
+    assert.deepEqual(edited("s01-inception/open-lots.csv", swap).slice(0, 1), [["bad-isin", 11, 16]], bad);
+    // Capital Gain/Loss: the two EXAMPLE INDUSTRIES rows (records 2 and 3), their ISIN (column 6).
+    assert.deepEqual(edited("s01-inception/capital-gain-loss.csv", swap), [["bad-isin", 2, 6], ["bad-isin", 3, 6]], bad);
+  }
+  assert.deepEqual(edited("s01-inception/open-lots.csv", (ls) => ls), []);
+});
