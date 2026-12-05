@@ -109,6 +109,34 @@ const sameTrade = (p: Statement["trades"][number], t: TradeRow) =>
 
 const within = (a: Decimal, b: Decimal, tol: string) => a.sub(b).abs().lte(D(tol));
 
+type Disposal = NonNullable<NonNullable<Step["replay"]>["disposals"]>[number];
+
+/** Why the gains rows aren't the expected disposals grouped by sale, or undefined if they are. Each
+ * row is matched one-to-one to a disposal (sale's name and date, purchase date, quantities, and
+ * amounts within ₹0.005), which names its sale ID; then each Sale Ref's rows must all be one sale's,
+ * and each sale's rows must share one Sale Ref (C9 groups by Sale Ref). */
+function saleGroupsProblem(rows: Statement["realised"], disposals: Disposal[], table: Record<string, TradeRow>): string | undefined {
+  if (rows.length !== disposals.length) return `${rows.length} gains rows for ${disposals.length} disposals`;
+  const saleOf = new Map<Statement["realised"][number], string>();
+  for (const d of disposals) {
+    const sale = table[d.sale];
+    const row = rows.find((g) => !saleOf.has(g) && g.saleDate === sale.tradeDate && g.name === sale.name && g.purchaseDate === d.buyDate &&
+      g.saleQuantity.eq(D(d.quantity)) && g.purchaseQuantity.eq(D(d.quantity)) && within(g.saleAmount, D(d.proceeds), "0.005") &&
+      within(g.purchaseAmount, D(d.cost), "0.005") && within(g.gain, D(d.gain), "0.005"));
+    if (!row) return `no gains row for ${d.sale} from ${d.buyDate}`;
+    saleOf.set(row, d.sale);
+  }
+  const salesByRef = new Map<string, Set<string>>();
+  const refsBySale = new Map<string, Set<string>>();
+  for (const [row, sale] of saleOf) {
+    salesByRef.set(row.saleRef, (salesByRef.get(row.saleRef) ?? new Set()).add(sale));
+    refsBySale.set(sale, (refsBySale.get(sale) ?? new Set()).add(row.saleRef));
+  }
+  for (const [ref, sales] of salesByRef) if (sales.size !== 1) return `Sale Ref ${ref} groups rows of ${[...sales].sort().join(" and ")}`;
+  for (const [sale, refs] of refsBySale) if (refs.size !== 1) return `${sale}'s rows have ${refs.size} Sale Refs`;
+  return undefined;
+}
+
 /** How often each statement-level rule below was applied, so none passes vacuously. */
 const applied = { legs: 0, c5Openings: 0, firstImports: 0, ledgerDates: 0, weekendFrom: 0 };
 
@@ -188,24 +216,10 @@ function checkStatement(dir: string, e: Expected, step: Step, s: Statement) {
   const labels = s.openLotTotals.map((t) => t.label);
   assert.deepEqual(labels.slice(-3), ["Equity Total", "Detailed Total", ""], `${label}: final total rows`);
 
-  // Capital Gain/Loss: one row per disposal of a sale traded in the period.
+  // Capital Gain/Loss: one row per disposal of a sale traded in the period, grouped by Sale Ref.
   if (step.replay?.disposals) {
     const disposals = step.replay.disposals.filter((d) => table[d.sale].tradeDate >= from);
-    assert.equal(s.realised.length, disposals.length, `${label}: gains rows`);
-    for (const d of disposals) {
-      const sale = table[d.sale];
-      const row = s.realised.find((g) => g.saleDate === sale.tradeDate && g.name === sale.name && g.purchaseDate === d.buyDate &&
-        g.saleQuantity.eq(D(d.quantity)) && g.purchaseQuantity.eq(D(d.quantity)));
-      assert.ok(row, `${label}: a gains row for ${d.sale} from ${d.buyDate}`);
-      assert.ok(within(row.saleAmount, D(d.proceeds), "0.005") && within(row.purchaseAmount, D(d.cost), "0.005") &&
-        within(row.gain, D(d.gain), "0.005"), `${label}: ${d.sale} amounts`);
-    }
-    const refs = new Map<string, string>();
-    for (const g of s.realised) {
-      const key = `${g.name} ${g.saleDate}`;
-      assert.equal(refs.get(g.saleRef) ?? key, key, `${label}: one sale per Sale Ref`);
-      refs.set(g.saleRef, key);
-    }
+    assert.equal(saleGroupsProblem(s.realised, disposals, table), undefined, label);
   }
 
   // Appraisal: Cash is the closing balance (C6 relies on it).
@@ -346,6 +360,22 @@ test("a known label or total row out of place is told from an unknown one, with 
   for (const [name, path, edit, want] of cases) {
     assert.deepEqual(edited(path, edit).map(([code, record]) => [code, record]), want, name);
   }
+});
+
+test("Sale Refs group exactly one sale's rows: scenario 9's same-day sales X2 and X3 sharing one is caught", () => {
+  const e: Expected = JSON.parse(read("s09-same-day-lots/expected.json"));
+  const step = e.steps[0];
+  const texts = (cgl: (t: string) => string) => Object.entries(step.files!).map(([k, p]) => (k === "capitalGainLoss" ? cgl(read(p)) : read(p)));
+  const groups = (cgl: (t: string) => string) => {
+    const d = readDrop(texts(cgl));
+    assert.deepEqual(d.problems, []);
+    return saleGroupsProblem(d.statement!.realised, step.replay!.disposals!, tradeTable(e));
+  };
+  assert.equal(groups((t) => t), undefined);
+  // X2's row (Sale Ref SR0102) under X3's Sale Ref: two sales of one security on one day in one group.
+  assert.equal(groups((t) => t.replace(",629.62,SR0102,", ",629.62,SR0103,")), "Sale Ref SR0103 groups rows of X2 and X3");
+  // X3's second row under X2's Sale Ref: X3's rows split across two.
+  assert.equal(groups((t) => t.replace(",210.27,SR0103,17/11/2026,", ",210.27,SR0102,17/11/2026,")), "Sale Ref SR0102 groups rows of X2 and X3");
 });
 
 test("Bank Total and Grand Total are read independently, each from its own row", () => {
