@@ -710,6 +710,7 @@ test("generated items keep links as links, escape other < and > outside code spa
     "fix: read [the guide](<docs/guide.md> \"The guide\") first (#23)",
     "fix: see [my notes](<docs/my notes.md>) (#24)",
     "fix: open [the search](https://example.com/?next=<https://example.com/home>) (#25)",
+    "fix: show <account:cash> and <ftp://example.com/x> as text (#26)",
   ]) commit(dir, message);
   let result = refresh(dir, "1.2.0");
   assert.equal(result.status, 0, result.stderr);
@@ -729,6 +730,7 @@ test("generated items keep links as links, escape other < and > outside code spa
       "- Read [the guide](docs/guide.md \"The guide\") first (#23)",
       "- See [my notes](&lt;docs/my notes.md&gt;) (#24)",
       "- Open [the search](https://example.com/?next=&lt;https://example.com/home&gt;) (#25)",
+      "- Show &lt;account:cash&gt; and &lt;ftp://example.com/x&gt; as text (#26)",
     ],
   });
   release(dir);
