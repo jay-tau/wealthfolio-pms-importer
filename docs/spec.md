@@ -459,8 +459,8 @@ relies on finding keys by prefix: every key the add-on reads or deletes is named
      (under the freshly read record's generation and `to`), never reusing values cached for the
      check screen. Rerun every check (C1–C11) against them, recomputing the plan, the rounding
      activities and the intervals. If anything differs from what was computed for the check screen
-     (every check result and every value the screen displayed, including the cash, cost and
-     realised-gain totals; the full normalised plan, rounding activities included; the record IDs
+     (every check result and every value the screen displays, compared exactly as computed
+     before any rounding for display, including the cash, cost and realised-gain totals; the full normalised plan, rounding activities included; the record IDs
      selected to send; and every interval's exact bounds), nothing is written and the screen
      refreshes with the new results.
   2. Write the record with `batch`, and the drop's ledger dates added to `intervalDates`, before
