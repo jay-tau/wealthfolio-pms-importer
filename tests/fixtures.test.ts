@@ -479,6 +479,8 @@ test("the layout validator checks Opening Balance movements, lot securities and 
   // An Open Lots lot row without its security.
   has(problems("s01-inception/open-lots.csv", (ls) => ls.map((l) => (l.startsWith("EXAMPLE POWER LTD,ZZ0001,19/11") ? l.slice("EXAMPLE POWER LTD".length) : l))),
     /lot row has no security/, "lot security");
+  has(problems("s01-inception/open-lots.csv", (ls) => ls.map((l) => (l.startsWith("EXAMPLE POWER LTD,ZZ0001,19/11") ? "   " + l.slice("EXAMPLE POWER LTD".length) : l))),
+    /lot row has no security/, "blank lot security");
   // Cash rows with Unit Cost or Price other than 1.00.
   for (const [row, from, to] of [["Cash,", ',1.00,"6,012.90",1.00,', ',1.01,"6,012.90",1.00,'], ["Cash,", ',1.00,"6,012.90",1.00,', ',1.00,"6,012.90",2.00,'],
     ["Cash Rec/Payable,", ',1.00,"1,987.22",1.00,', ',0.00,"1,987.22",1.00,']]) {

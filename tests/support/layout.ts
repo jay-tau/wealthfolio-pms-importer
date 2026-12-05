@@ -259,7 +259,7 @@ export function validate(text: string): Validation {
         lots++;
         if (n !== (first ? 17 : 16) || (n === 17 && v[16] !== "")) p(i, `lot row has ${n} fields`);
         fmtCheck(i, [[2, DATE], [3, num(3)], [4, num(4)], [5, num(2)], [6, num(4)], [7, num(2)], [8, num(2)], [14, num(2)]]);
-        if (v[0] === "") p(i, "lot row has no security");
+        if (v[0].trim() === "") p(i, "lot row has no security");
         if (!/^\d+$/.test(v[9]) || !/^(ST|LT)$/.test(v[10]) || v[13] !== " " || !ISIN.test(v[15])) p(i, "lot row fields");
       } else if (open !== undefined && / Total$/.test(v[0]) && !totals.includes(v[0])) {
         p(i, "unknown total row");

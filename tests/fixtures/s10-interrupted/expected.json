@@ -1,6 +1,6 @@
 {
   "scenario": 10,
-  "title": "Interrupted import (crash after import, before step 4): the same drop recovers, whether some or all of its rows were stored; a different drop is refused. An interrupted Forget: refused while its record remains; once the record is gone, the fresh record deletes every leftover interval key, so a later overlap starts from the right stored date",
+  "title": "Interrupted import (crash after import, before step 4): the same drop recovers, whether some or all of its rows were stored; a different drop is refused. An interrupted Forget: refused while its record remains; once the record is gone, the fresh record gets a new generation that leaves the older keys stored and unread, so later overlaps start from the right stored date",
   "trades": "base-trades.json",
   "steps": [
     {
