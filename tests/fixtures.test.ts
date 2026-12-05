@@ -58,12 +58,18 @@ test("every fixture CSV has the exact layout, except the deliberately unknown ro
   }
 });
 
-test("scenario 7's unknown rows are found at the records its expected file names", () => {
+test("scenario 7's unknown rows get the intended diagnostic at the record and line its expected file names", () => {
   const exp = JSON.parse(read("s07-unknown-rows/expected.json"));
+  const diagnostic: [RegExp, string][] = [[/row kind/, "unknown row kind"], [/section label/, "unknown section label"], [/total row/, "unknown total row"]];
+  assert.equal(exp.steps.length, diagnostic.length);
   for (const step of exp.steps) {
+    const want = diagnostic.find(([re]) => re.test(step.drop));
+    assert.ok(want, `${step.drop}: which diagnostic?`);
     const key = Object.keys(step.files).find((k) => step.files[k].startsWith("s07-"))!;
     const v = validate(read(step.files[key]));
-    assert.match(v.problems[0], new RegExp(`^record ${step.message.position.record}: `));
+    const { record, line } = step.message.position;
+    assert.equal(v.problems[0], `record ${record}: ${want[1]}`, step.drop);
+    assert.equal(v.lines[record - 1], line, `${step.drop}: line of record ${record}`);
   }
 });
 

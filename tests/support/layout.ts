@@ -11,19 +11,25 @@ export type Kind = "transactionStatement" | "bankBook" | "openLots" | "capitalGa
 export interface Validation {
   kind?: Kind;
   records: Field[][];
+  /** The 1-based line each record starts on (a quoted multi-line field spans several). */
+  lines: number[];
   problems: string[];
 }
 
 /** RFC 4180-style parse that remembers which fields were quoted. */
-export function parseCsv(text: string): { records: Field[][]; problems: string[] } {
+export function parseCsv(text: string): { records: Field[][]; lines: number[]; problems: string[] } {
   const problems: string[] = [];
   if (text.startsWith("\uFEFF")) problems.push("starts with a BOM");
   if (text.includes("\r")) problems.push("has a CR; line endings must be LF");
   if (!text.endsWith("\n")) problems.push("doesn't end with a line feed");
   const records: Field[][] = [];
+  const lines: number[] = [];
+  let line = 1;
+  let start = 1;
   let rec: Field[] = [];
   let i = 0;
   while (i < text.length) {
+    if (rec.length === 0) start = line;
     let value = "";
     let quoted = false;
     if (text[i] === '"') {
@@ -43,6 +49,7 @@ export function parseCsv(text: string): { records: Field[][]; problems: string[]
           i++;
           break;
         }
+        if (text[i] === "\n") line++;
         value += text[i++];
       }
     } else {
@@ -57,14 +64,16 @@ export function parseCsv(text: string): { records: Field[][]; problems: string[]
     }
     if (text[i] === "\n" || i >= text.length) {
       records.push(rec);
+      lines.push(start);
       rec = [];
+      line++;
       i++;
     } else {
       problems.push(`record ${records.length + 1}: junk after a quoted field`);
       while (i < text.length && text[i] !== "\n") i++;
     }
   }
-  return { records, problems };
+  return { records, lines, problems };
 }
 
 const DATE = /^\d\d\/\d\d\/\d{4}$/;
@@ -93,9 +102,9 @@ function detect(r: Field[][]): Kind | undefined {
 }
 
 export function validate(text: string): Validation {
-  const { records, problems } = parseCsv(text);
+  const { records, lines, problems } = parseCsv(text);
   const kind = detect(records);
-  if (!kind) return { records, problems: [...problems, "unrecognised report"] };
+  if (!kind) return { records, lines, problems: [...problems, "unrecognised report"] };
   const p = (i: number, what: string) => problems.push(`record ${i + 1}: ${what}`);
   const vals = (i: number) => records[i]?.map((f) => f.value) ?? [];
   /** A fixed row (a header or heading), field by field. */
@@ -179,7 +188,8 @@ export function validate(text: string): Validation {
         trades++;
         fmtCheck(i, [[1, DATE], [2, DATE], [5, num(3)], [6, num(4)], [7, /^\d+\.\d{1,4}$/], [8, num(2)], [9, num(2)]]);
         if (!/^(NSE|BSE)$/.test(v[4]) || v[3] === "") p(i, "security or exchange");
-      } else p(i, "unknown row");
+      } else if (label(i)) p(i, "unknown section label");
+      else p(i, "unknown row");
     }
     closeSection();
     if (section < 0) p(8, "no settlement section");
@@ -251,6 +261,9 @@ export function validate(text: string): Validation {
         fmtCheck(i, [[2, DATE], [3, num(3)], [4, num(4)], [5, num(2)], [6, num(4)], [7, num(2)], [8, num(2)], [14, num(2)]]);
         if (v[0] === "") p(i, "lot row has no security");
         if (!/^\d+$/.test(v[9]) || !/^(ST|LT)$/.test(v[10]) || v[13] !== " " || !ISIN.test(v[15])) p(i, "lot row fields");
+      } else if (open !== undefined && / Total$/.test(v[0]) && !totals.includes(v[0])) {
+        p(i, "unknown total row");
+        break;
       } else break;
     }
     if (open !== undefined) p(i, `group ${open} has no total before the overall totals`);
@@ -341,5 +354,5 @@ export function validate(text: string): Validation {
     }
   }
 
-  return { kind, records, problems };
+  return { kind, records, lines, problems };
 }
