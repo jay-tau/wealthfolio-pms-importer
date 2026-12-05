@@ -10,7 +10,7 @@ import * as gs from "@hegeldev/hegel/generators";
 import { type BuildResult, type BuiltActivity, type Listings, type TradeTuple, activityTime, build, nameHash, sha256Hex } from "../src/core/index.ts";
 import { Decimal, readDrop } from "../src/wealthspectrum/index.ts";
 import { plain, round } from "./support/decimal.ts";
-import { type History, type Period, SECURITIES, amount, histories, netUnit, slice } from "./support/period.ts";
+import { type History, type Period, SECURITIES, amount, consecutive, histories, netUnit, slice } from "./support/period.ts";
 import { render } from "./support/render.ts";
 
 const LISTINGS: Listings = Object.fromEntries(SECURITIES.map((s) => [s.isin, {
@@ -112,6 +112,25 @@ test("record IDs are unique in a drop, and a day in two overlapping drops gets t
       if (d !== undefined) assert.equal(d, x.localDate);
     }
   }, { testCases: 200 }));
+
+test("a history cut into consecutive drops (from the inception, Saturday after a Friday) builds what one drop of it builds", () => {
+  let saturdays = 0;
+  hegel.test(
+    (tc) => {
+      const h = tc.draw(histories({ maxDays: 8 }));
+      const starts = tc.draw(gs.arrays(gs.integers({ minValue: 1, maxValue: 7 }), { maxSize: 4 })).sort((a, b) => a - b);
+      const drops = consecutive(h, starts);
+      saturdays += drops.filter((p) => new Date(`${p.from}T00:00:00Z`).getUTCDay() === 6).length;
+      // Each activity belongs to the one drop covering its date: the drops' activities, in order, are
+      // exactly the whole history's, with the same record IDs, orders and times.
+      const pieces = drops.flatMap((p) => built(p).activities.map(comparable));
+      const whole = built(slice(h, h.inception, h.days[h.days.length - 1])).activities.map(comparable);
+      assert.deepEqual(pieces, whole);
+    },
+    { testCases: 200 },
+  );
+  assert.ok(saturdays > 0, "a drop starting on a Saturday was generated");
+});
 
 test("same-day times run 09:00:01, 09:00:02, … in spec §3.7 order, whatever the report sections", () =>
   hegel.test((tc) => {
