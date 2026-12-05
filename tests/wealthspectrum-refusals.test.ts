@@ -53,3 +53,18 @@ test("a report is recognised by its title and header together: an Appraisal or C
   assert.deepEqual(edited("s01-inception/bank-book.csv", on("Code,Name,", "Code,Name,", "Code,Nome,")), [["header-changed", 6, undefined]]);
   assert.deepEqual(readReport(apply("s01-inception/bank-book.csv", on("Code,Name,", "Code,Name,", "Code,Nome,")), 1).kind, "bankBook");
 });
+
+test("the Appraisal's cash rows are refused inside the Equity group", () => {
+  const path = "s01-inception/portfolio-appraisal.csv";
+  // A misplaced cash row with a non-zero amount among the equity rows (records 10–12).
+  for (const row of ["Cash Rec/Payable,100.000,1.00,100.00,1.00,100.00,0,0.00%,0.79%", 'Cash,"1,000.000",1.00,"1,000.00",1.00,"1,000.00",0,0.00%,7.89%']) {
+    const insert: Edit = (ls) => {
+      const i = ls.findIndex((l) => l.startsWith("EXAMPLE NIFTY 50 ETF,"));
+      return [...ls.slice(0, i), row, ...ls.slice(i)];
+    };
+    assert.deepEqual(edited(path, insert), [["unexpected-row", 11, undefined]], row);
+  }
+  // The Equity label again, and the cash group starting before the equity subtotal.
+  assert.deepEqual(edited(path, (ls) => ls.map((l) => (l.startsWith("EXAMPLE NIFTY 50 ETF,") ? `Equity,,,,,,,,\n${l}` : l))), [["unexpected-row", 11, undefined]]);
+  assert.deepEqual(edited(path, (ls) => ls.filter((l) => !l.startsWith(',,,"4,595.30",'))), [["missing-row", 13, undefined]]);
+});

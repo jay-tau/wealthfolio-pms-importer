@@ -16,6 +16,8 @@ export interface PortfolioAppraisalFile {
   recPayable: Decimal;
 }
 
+const CASH_ROWS = ["Cash", "Cash Rec/Payable"];
+
 /** A subtotal or grand-total row: the first three cells empty, Cost filled. */
 const isSubtotal = (rec: Rec | undefined) => !!rec && rec.cells[0] === "" && rec.cells[1] === "" && rec.cells[2] === "" && rec.cells[3] !== "";
 
@@ -32,13 +34,19 @@ export function parsePortfolioAppraisal(recs: Rec[], r: FileReader): PortfolioAp
   if (recs[7]?.cells.join(",") !== ",,,,,Accrued Income,,,") r.add("title-changed", recs[7]);
   if (!isLabel(recs[8]) || recs[8].cells[0] !== "Equity") r.add("unknown-section", recs[8]);
 
-  // Equity rows: shape only, nothing kept.
+  // Equity rows: shape only, nothing kept. The cash rows' labels are reserved for the Cash and
+  // Equivalent group: a cash row here would be cash C6 never sees.
   let i = 9;
   let equityRows = 0;
   for (; i < recs.length && !isSubtotal(recs[i]); i++) {
     const rec = recs[i];
-    if (isLabel(rec)) r.add("unknown-section", rec);
+    if (isLabel(rec) && rec.cells[0] === "Cash and Equivalent") {
+      r.add("missing-row", rec); // the equity subtotal belongs here
+      return undefined;
+    }
+    if (isLabel(rec)) r.add(rec.cells[0] === "Equity" ? "unexpected-row" : "unknown-section", rec);
     else if (rec.cells[0] === "") r.add("unknown-total-row", rec);
+    else if (CASH_ROWS.includes(rec.cells[0])) r.add("unexpected-row", rec);
     else {
       r.num(rec, 3, 2);
       equityRows++;
@@ -79,7 +87,7 @@ export function parsePortfolioAppraisal(recs: Rec[], r: FileReader): PortfolioAp
     } else if (rec.cells[0] === "Cash Rec/Payable" && seen === "cash") {
       seen = "both";
       recPayable = cashCost(rec);
-    } else if (rec.cells[0] === "Cash" || rec.cells[0] === "Cash Rec/Payable") r.add("unexpected-row", rec); // known, out of order
+    } else if (CASH_ROWS.includes(rec.cells[0])) r.add("unexpected-row", rec); // known, out of order
     else if (isLabel(rec)) r.add("unknown-section", rec);
     else r.add("unknown-row-kind", rec);
   }
