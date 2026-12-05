@@ -13,7 +13,7 @@ import type { Decimal } from "../wealthspectrum/decimal.ts";
 import type { LedgerRow, LocalDate, Source, Statement, Trade } from "../wealthspectrum/types.ts";
 import { type BuildProblem, buildProblem } from "./problems.ts";
 import { type DepositTuple, type RecordTuple, type SttTuple, type TradeTuple, nameHash, occurrenceCounter, recordId, tupleDecimal } from "./record-id.ts";
-import { type ActivityTime, DATE_FLOOR, MAX_ORDER, effectiveTimezone, isKnownTimezone, wallTime } from "./time.ts";
+import { type ActivityTime, MAX_ORDER, effectiveTimezone, inDateRange, isKnownTimezone, wallTime } from "./time.ts";
 
 /** A confirmed NSE listing (spec §5), as the caller resolved it. */
 export interface Listing {
@@ -126,7 +126,7 @@ export function isPendingOn(t: Trade, d: LocalDate): boolean {
 
 /**
  * The time of the k-th activity of a date in the pinned timezone, for activities built later (a
- * rounding). Undefined when the date is before DATE_FLOOR or the zone skipped that date or time
+ * rounding). Undefined when the date is outside DATE_FLOOR … DATE_CEILING or the zone skipped that date or time
  * (spec §3.7), so the caller can report a typed problem: build checks only the dates it builds
  * activities on, not a ledger date that has only settlement legs. Throws RangeError for an unknown
  * timezone or an order outside 1 … MAX_ORDER, which the caller checks first.
@@ -272,9 +272,9 @@ export function build(statement: Statement, listings: Listings, pinnedTimezone: 
       const order = j + 1;
       const time = wallTime(date, order, timezone);
       if (!time) {
-        // Before the date floor, or a date (or time) the pinned timezone skipped (spec §3.7).
+        // Outside the date range, or a date (or time) the pinned timezone skipped (spec §3.7).
         const where = at(p.role === "deposit" ? "bankBook" : "transactionStatement", p.source);
-        problems.push(buildProblem(date < DATE_FLOOR ? "date-out-of-range" : "skipped-local-time", where));
+        problems.push(buildProblem(inDateRange(date) ? "skipped-local-time" : "date-out-of-range", where));
         return empty();
       }
       const { row, ...rest } = p;

@@ -57,10 +57,16 @@ export interface ActivityTime {
 /** The earliest activity date (spec §3.7). Before it, zones had offsets with seconds, which RFC 3339
  * can't write, and Date.UTC reads years 0–99 as 1900–1999; no statement goes back that far. */
 export const DATE_FLOOR: LocalDate = "1990-01-01";
+/** The latest activity date (spec §3.7). Past it, a time can cross into year 10000, which ISO
+ * strings write as "+010000-…" (9999-12-31 at 12:00 in Etc/GMT+12). */
+export const DATE_CEILING: LocalDate = "2099-12-31";
+
+/** Within DATE_FLOOR … DATE_CEILING. */
+export const inDateRange = (date: LocalDate): boolean => date >= DATE_FLOOR && date <= DATE_CEILING;
 
 /**
  * The time of the k-th activity (k from 1) on a date, in a timezone (spec §3.7), or undefined when
- * the date is before DATE_FLOOR or that local date and time don't exist there (a day or hour the zone
+ * the date is outside DATE_FLOOR … DATE_CEILING or that local date and time don't exist there (a day or hour the zone
  * skipped, as Pacific/Apia skipped 30/12/2011): the computed instant must read back, in the zone, as
  * the requested wall time. Throws RangeError for an unknown timezone or a k outside 1 … MAX_ORDER;
  * the builder checks both first.
@@ -69,7 +75,7 @@ export function wallTime(date: LocalDate, k: number, timezone: string): Activity
   const f = formatFor(timezone);
   if (!f) throw new RangeError("unknown timezone");
   if (!Number.isInteger(k) || k < 1 || k > MAX_ORDER) throw new RangeError("k must be 1 … MAX_ORDER");
-  if (date < DATE_FLOOR) return undefined;
+  if (!inDateRange(date)) return undefined;
   const seconds = 9 * 3600 + k;
   const [y, m, d] = date.split("-").map(Number);
   const wallMs = Date.UTC(y, m - 1, d, 0, 0, seconds);
@@ -85,8 +91,8 @@ export function wallTime(date: LocalDate, k: number, timezone: string): Activity
   return { date: wall + offsetText(offset), instant: new Date(utcMs).toISOString().slice(0, 19) + "+00:00" };
 }
 
-/** wallTime, throwing RangeError when the date is before DATE_FLOOR or the local time doesn't exist
- * in the zone. */
+/** wallTime, throwing RangeError when the date is outside DATE_FLOOR … DATE_CEILING or the local
+ * time doesn't exist in the zone. */
 export function activityTime(date: LocalDate, k: number, timezone: string): ActivityTime {
   const t = wallTime(date, k, timezone);
   if (!t) throw new RangeError("the local time doesn't exist in the timezone");

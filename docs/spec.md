@@ -247,9 +247,10 @@ differs from the pinned one, drops are refused with an explanation, so re-drops 
 identical times. Each time must exist in the pinned timezone: the computed instant, read back in
 that zone, must be the activity's own date and wall time. A date or hour the zone skipped (as
 Pacific/Apia skipped 30/12/2011) fails that, and the drop is refused with a fixed description and
-the row's position, naming no zone. An activity dated before 1 January 1990 is refused the same way:
-these statements don't go back that far, and before 1972 some zones had offsets with seconds, which
-RFC 3339 can't write. k runs to 53,999 (23:59:59) and the last slot is kept for the day's rounding,
+the row's position, naming no zone. An activity dated before 1 January 1990 or after 31 December
+2099 is refused the same way: these statements don't go back that far, before 1972 some zones had
+offsets with seconds, which RFC 3339 can't write, and far enough ahead a time crosses into year
+10000, which it can't write either. k runs to 53,999 (23:59:59) and the last slot is kept for the day's rounding,
 so a day with more than 53,998 other activities is refused.
 
 Order matters for FIFO within a security, and for the times C11 compares across drops. Same-ISIN

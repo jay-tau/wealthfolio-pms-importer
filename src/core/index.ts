@@ -10,4 +10,4 @@ export {
   type DepositTuple, type RecordTuple, type RoundingTuple, type SttTuple, type TradeTuple,
 } from "./record-id.ts";
 export { sha256Hex } from "./sha256.ts";
-export { DATE_FLOOR, MAX_ORDER, activityTime, effectiveTimezone, wallTime, type ActivityTime } from "./time.ts";
+export { DATE_CEILING, DATE_FLOOR, MAX_ORDER, activityTime, effectiveTimezone, inDateRange, wallTime, type ActivityTime } from "./time.ts";

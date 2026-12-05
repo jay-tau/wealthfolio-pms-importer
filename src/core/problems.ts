@@ -8,7 +8,7 @@ const CODES = {
   "no-listing": "has a traded security without a confirmed NSE listing; confirm its listing first",
   "order-ambiguous":
     "has two same-day trades of one security on the same side with different settlement dates and different prices or quantities, so their order can't be fixed across imports",
-  "date-out-of-range": "has an activity dated before 1 January 1990, earlier than this add-on handles",
+  "date-out-of-range": "has an activity dated before 1 January 1990 or after 31 December 2099, outside the dates this add-on handles",
   "skipped-local-time": "has an activity on a date or at a time the pinned timezone skips, so it can't be given its time",
   "unknown-timezone": "The pinned timezone isn't one this device knows",
   "too-many-activities": "has more activities on one day than fit in the day's times",
