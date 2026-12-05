@@ -224,9 +224,41 @@ test("prints fenced code blocks as they are: a ## line, a comment or blank lines
 
 test("leaves out only lines that are nothing but complete comments", async () => {
   const changelog = changelogWith(release.replace("Reads statements and imports them.\n",
-    "Reads statements and imports them.\n<!-- a --> kept between comments <!-- b -->\n<!-- c --><!-- d -->\n<!-- not closed\n"));
+    "Reads statements and imports them.\n<!-- a --> kept between comments <!-- b -->\n<!-- c --><!-- d -->\nText before <!-- not closed\n"));
   const result = await run("v1.2.0", { changelog });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, notes.replace("Reads statements and imports them.\n",
-    "Reads statements and imports them.\n<!-- a --> kept between comments <!-- b -->\n<!-- not closed\n"));
+    "Reads statements and imports them.\n<!-- a --> kept between comments <!-- b -->\nText before <!-- not closed\n"));
+});
+
+const older = `## [1.1.0] - 2026-06-01
+
+The older release.
+
+### Fixes
+
+${list("fixes", "- An old fix (#1)")}
+`;
+
+test("a comment spanning lines hides its lines, even a fence or a heading, and the next section still starts", async () => {
+  const changelog = changelogWith(release + "\n<!--\nAn old note, with a fence:\n```\n## [9.9.9] - not a section\n-->\n\n" + older);
+  let result = await run("v1.2.0", { changelog });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, notes);
+  result = await run("v1.1.0", { changelog, manifest: "1.1.0", pkg: "1.1.0" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, "The older release.\n\n## Fixes\n\n- An old fix (#1)\n");
+});
+
+test("a comment spanning lines in [Unreleased] isn't an entry", async () => {
+  const unreleased = emptyUnreleased.replace("### Highlights\n", "### Highlights\n\n<!--\n- **Later.** A highlight drafted for later. (#9)\n-->\n");
+  const result = await run("v1.2.0", { changelog: changelogWith(release, unreleased) });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, notes);
+});
+
+test("list headings are ATX headings: extra spaces and closing #s", async () => {
+  const result = await run("v1.2.0", { changelog: changelogWith(release.replace("### Improvements", "###  Improvements ###").replace("### Fixes", "  ### Fixes")) });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, notes);
 });

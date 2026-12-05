@@ -356,7 +356,7 @@ test("--check runs only at the tag, with the tag's CHANGELOG.md", async () => {
   await writeFile(join(dir, "CHANGELOG.md"), (await readChangelog(dir)) + "\nMore.\n");
   result = changelog(dir, "--check", "v1.2.0");
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /CHANGELOG\.md, cliff\.toml or \.cliffignore differs from the tag's commit/);
+  assert.match(result.stderr, /CHANGELOG\.md, cliff\.toml, \.cliffignore or \.release-abandoned differs from the tag's commit/);
 
   git(dir, "checkout", "-q", "--", "CHANGELOG.md");
   commit(dir, "docs: after the tag (#19)");
@@ -578,7 +578,98 @@ test("--check refuses a changed, untracked or ignored cliff.toml or .cliffignore
     await change(dir);
     const result = changelog(dir, "--check", "v1.2.0");
     assert.equal(result.status, 1, name);
-    assert.match(result.stderr, /CHANGELOG\.md, cliff\.toml or \.cliffignore differs from the tag's commit/, name);
+    assert.match(result.stderr, /CHANGELOG\.md, cliff\.toml, \.cliffignore or \.release-abandoned differs from the tag's commit/, name);
     assert.match(result.stderr, status, name);
   }
+});
+
+// Round 2: abandoned tags, ATX headings, nested tags and pull request numbers.
+
+test("an abandoned tag isn't a previous release: after a refused v1.2.0, 1.2.1 lists its feature", async () => {
+  const published = section("## [1.1.0] - 2026-06-01", { summary: "Published." });
+  const dir = await repo(header + section("## [1.2.0] - 2026-12-01", handWritten) + "\n" + published);
+  commit(dir, "fix: published (#2)");
+  git(dir, "tag", "v1.1.0");
+  commit(dir, "feat: the feature (#3)");
+  // v1.2.0 is pushed without refreshing its lists, and refused.
+  release(dir, "v1.2.0");
+  let result = changelog(dir, "--check", "v1.2.0");
+  assert.equal(result.status, 1, result.stdout);
+
+  await writeFile(join(dir, ".release-abandoned"), "# Pushed, never released\nv1.2.0  # refused: the lists were out of date\n");
+  result = refresh(dir);
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /v1\.2\.0 is in \.release-abandoned, so CHANGELOG\.md's \[1\.2\.0\] was never released: rename the section/);
+
+  await writeFile(join(dir, "CHANGELOG.md"), (await readChangelog(dir)).replace("## [1.2.0] - 2026-12-01", "## [1.2.1] - 2026-12-02"));
+  result = refresh(dir, "1.2.1");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /the commits after v1\.1\.0 up to/);
+  assert.deepEqual(readLists(await readChangelog(dir), "1.2.1"), { upgrading: [], improvements: ["- The feature (#3)"], fixes: [] });
+  git(dir, "add", ".release-abandoned");
+  git(dir, "commit", "-q", "-am", "chore(release): 1.2.1 (#18)");
+  git(dir, "tag", "v1.2.1");
+  result = changelog(dir, "--check", "v1.2.1");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /lists match the commits after v1\.1\.0 up to v1\.2\.1: 0 upgrading, 1 improvements, 0 fixes/);
+
+  await writeFile(join(dir, ".release-abandoned"), "1.2.0\n");
+  result = refresh(dir);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /\.release-abandoned, line 1: expected a tag like v1\.2\.0/);
+});
+
+test("--check refuses a changed .release-abandoned", async () => {
+  const dir = await preparing();
+  assert.equal(refresh(dir, "1.2.0").status, 0);
+  release(dir);
+  await writeFile(join(dir, ".release-abandoned"), "v0.1.0\n");
+  const result = changelog(dir, "--check", "v1.2.0");
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /\?\? \.release-abandoned/);
+});
+
+test("list headings are ATX headings: extra spaces, indentation and closing #s", async () => {
+  const good = header + section("## [Unreleased]", handWritten);
+  let dir = await repo(good.replace("### Improvements", "###  Improvements").replace("### Fixes", "### Fixes ##").replace("### Upgrading", "   ### Upgrading"));
+  history(dir);
+  let result = refresh(dir);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readLists(await readChangelog(dir), "Unreleased"), expected);
+
+  // An indented heading is still a heading: here, the improvements list is under it.
+  const misplaced = good.replace("### Improvements\n\n<!-- begin generated: improvements -->", "### Improvements\n\n   ### Fixes\n<!-- begin generated: improvements -->");
+  dir = await repo(misplaced);
+  history(dir);
+  result = refresh(dir);
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /the improvements list \(line \d+\) must be under "### Improvements", not under "### Fixes"/);
+  assert.equal(await readChangelog(dir), misplaced);
+});
+
+test("a release tag on another tag object resolves to its commit", async () => {
+  const dir = await repo(header + section("## [Unreleased]"));
+  commit(dir, "feat: before (#2)");
+  git(dir, "tag", "-a", "build-1", "-m", "Build 1");
+  git(dir, "tag", "-a", "v1.0.0", "-m", "v1.0.0", "build-1");
+  assert.match(git(dir, "cat-file", "-p", "refs/tags/v1.0.0"), /^type tag$/m, "v1.0.0 points to a tag object");
+  commit(dir, "fix: after (#3)");
+  const result = refresh(dir);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /the commits after v1\.0\.0 up to/);
+  assert.deepEqual(readLists(await readChangelog(dir), "Unreleased"), { upgrading: [], improvements: [], fixes: ["- After (#3)"] });
+});
+
+test("the pull request's number comes only from a (#N) that ends the summary, and isn't added to a footer that is it", async () => {
+  const dir = await repo(header + section("## [Unreleased]"));
+  commit(dir, "feat!: drop the field (#old)\n\nBREAKING CHANGE: re-import your reports");
+  commit(dir, "fix!: replace (#5) with the new parser (WealthSpectrum)\n\nBREAKING CHANGE: re-export your reports");
+  commit(dir, "feat!: cite it in the footer (#8)\n\nBREAKING CHANGE: (#8)");
+  const result = refresh(dir);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readLists(await readChangelog(dir), "Unreleased"), {
+    upgrading: ["- Re-import your reports", "- Re-export your reports", "- (#8)"],
+    improvements: ["- Drop the field (#old)", "- Cite it in the footer (#8)"],
+    fixes: ["- Replace (#5) with the new parser (WealthSpectrum)"],
+  });
 });

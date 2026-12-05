@@ -7,7 +7,7 @@
 // Only plain releases: a pre-release tag (v1.0.0-rc.1) is refused rather than published under the
 // version it would share with the final release.
 import { readFile } from "node:fs/promises";
-import { isCommentLine, parseChangelog } from "./changelog-sections.mjs";
+import { atxHeading, isCommentLine, parseChangelog } from "./changelog-sections.mjs";
 
 const tag = process.argv[2] ?? "";
 const version = /^v(\d+\.\d+\.\d+)$/.exec(tag)?.[1];
@@ -32,7 +32,7 @@ try {
   console.error(`${tag}: ${error.message}`);
   process.exit(1);
 }
-const { lines, code, sections, references } = changelog;
+const { lines, code, comment, sections, references } = changelog;
 const isReference = new Set(references);
 
 // A section's text without its empty "### Fixes"-style headings, with "###" headings as "##" and
@@ -42,8 +42,9 @@ function entries(section) {
   const groups = [{ heading: null, body: [] }];
   for (let i = section.start + 1; i < section.end; i++) {
     const line = lines[i];
-    if (!code[i] && (isReference.has(i) || isCommentLine(line))) continue;
-    if (!code[i] && line.startsWith("### ")) groups.push({ heading: line, body: [] });
+    if (comment[i] || (!code[i] && (isReference.has(i) || isCommentLine(line)))) continue;
+    const heading = code[i] ? undefined : atxHeading(line);
+    if (heading?.level === 3) groups.push({ heading: `## ${heading.text}`, body: [] });
     else if (code[i] || line.trim() || groups.at(-1).body.at(-1)?.trim()) groups.at(-1).body.push(line);
   }
   return groups
@@ -53,7 +54,7 @@ function entries(section) {
       return { heading, body: body.join("\n") };
     })
     .filter(({ body }) => body)
-    .map(({ heading, body }) => (heading ? `${heading.slice(1)}\n\n${body}` : body))
+    .map(({ heading, body }) => (heading ? `${heading}\n\n${body}` : body))
     .join("\n\n");
 }
 

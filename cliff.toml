@@ -7,8 +7,8 @@
 # (scripts/check-pr-title.mjs), that end with the pull request's number: " (#12)".
 # - Upgrading: every breaking change ("!" or a BREAKING CHANGE / BREAKING-CHANGE footer), whatever
 #   its type: one item per breaking footer, or the summary when there's none. The pull request's
-#   number comes from the end of the summary only, and isn't added twice. A feat or fix is listed
-#   under Improvements or Fixes too.
+#   number comes from a " (#12)" ending the summary only, and isn't added to a footer that already
+#   ends with it (or is only "(#12)"). A feat or fix is listed under Improvements or Fixes too.
 # - Improvements: feat. Fixes: fix.
 # Other types (docs, test, refactor, perf, build, ci, chore, revert) and commits that aren't
 # Conventional Commits aren't listed. To leave a commit out (a feat reverted before the release,
@@ -32,11 +32,12 @@ body = """
     {%- set number = commit.message | split(pat=" (#") | last -%}
     {%- set pr = " (#" ~ number -%}
   {%- endif -%}
+  {%- set cited = pr | trim -%}
   {%- set footers = commit.footers | filter(attribute="breaking", value=true) -%}
   {%- if footers -%}
     {%- for footer in footers -%}
       {%- set text = footer.value | split(pat="\n") | join(sep=" ") | trim -%}
-      {%- if pr and text is not ending_with(pr) -%}{%- set text = text ~ pr -%}{%- endif -%}
+      {%- if pr and text is not ending_with(pr) and text != cited -%}{%- set text = text ~ pr -%}{%- endif -%}
 - {% if commit.scope %}**{{ commit.scope }}:** {{ text }}{% else %}{{ text | upper_first }}{% endif %}
 {% endfor -%}
   {%- else -%}

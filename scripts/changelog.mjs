@@ -22,26 +22,30 @@
 //   v1.2.3-rc.1) on the first-parent history: the chain of main's own commits, not those a merge
 //   brought in. Its tag must be CHANGELOG.md's previous release, the version section after the one
 //   being written (for [Unreleased], the first), so the tags must be fetched (git fetch --tags).
+// - Tags listed in .release-abandoned (one per line, "#" starts a comment) were pushed but never
+//   released, so they aren't previous releases: after a refused v1.2.0, the 1.2.1 section lists
+//   everything since the release before it.
 // - Rewriting lists stops at the commit where HEAD leaves origin/main (git merge-base HEAD
 //   origin/main): a branch's own commits reach main as one squash commit, titled by its pull
 //   request, so they aren't listed. On an up-to-date main, that's HEAD.
 // - --check stops at the tag's commit, which must be checked out, with CHANGELOG.md, cliff.toml
-//   and .cliffignore as the tag has them.
+//   .cliffignore and .release-abandoned as the tag has them.
 import { execFileSync, spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { arch, platform } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseChangelog } from "./changelog-sections.mjs";
+import { atxHeading, parseChangelog } from "./changelog-sections.mjs";
 
 // Each list's name in its markers, and its heading, in CHANGELOG.md and in git-cliff's output.
 export const LISTS = { upgrading: "Upgrading", improvements: "Improvements", fixes: "Fixes" };
 const RELEASE_TAG = /^v(\d+\.\d+\.\d+)$/;
 const VERSION = /^\d+\.\d+\.\d+$/;
 const MARKER = /^\s*<!-- (begin|end) generated: ([\w-]+) -->\s*$/;
-const SUBHEADING = /^### (.*?)\s*$/;
 const MAIN = "origin/main";
+const ABANDONED = ".release-abandoned";
 
 // A new [Unreleased] section: headings for the text written by hand, and the empty lists.
 export const SKELETON = [
@@ -89,17 +93,17 @@ export function parseLists(rendered) {
 // Where each list's markers are in the section: { name: { begin, end } }, as line indexes. Each
 // pair must be complete, once, and under its own "###" heading.
 function findLists(changelog, section) {
-  const { lines, code } = changelog;
+  const { lines, code, comment } = changelog;
   const label = `CHANGELOG.md's [${section.name}] section`;
   const found = {};
   let open;
   let heading;
   for (let i = section.start + 1; i < section.end; i++) {
-    if (code[i]) continue;
-    const subheading = SUBHEADING.exec(lines[i]);
-    if (subheading) {
+    if (code[i] || comment[i]) continue;
+    const subheading = atxHeading(lines[i]);
+    if (subheading?.level === 3) {
       if (open) throw new Error(`${label}: the ${open} list isn't closed before the heading at line ${i + 1}`);
-      heading = subheading[1];
+      heading = subheading.text;
       continue;
     }
     const marker = MARKER.exec(lines[i]);
@@ -196,15 +200,33 @@ const byVersion = (a, b) => {
   return y[0] - x[0] || y[1] - x[1] || y[2] - x[2];
 };
 
-// Release tags by the commit they name (annotated tags peeled), each list newest first.
-function releaseTags(root) {
+// The tags in .release-abandoned: pushed, but never released.
+function abandonedTags(root) {
+  let text;
+  try {
+    text = readFileSync(join(root, ABANDONED), "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return new Set();
+    throw error;
+  }
+  const tags = new Set();
+  text.split(/\r?\n/).forEach((line, i) => {
+    const tag = line.replace(/#.*/, "").trim();
+    if (!tag) return;
+    if (!RELEASE_TAG.test(tag)) throw new Error(`${ABANDONED}, line ${i + 1}: expected a tag like v1.2.0, then an optional # comment`);
+    tags.add(tag);
+  });
+  return tags;
+}
+
+// Release tags, except abandoned ones, by the commit they name (peeled through any tag objects),
+// each list newest first.
+function releaseTags(root, abandoned) {
   const tags = new Map();
-  const refs = git(["for-each-ref", "--format=%(refname:strip=2)%09%(objectname)%09%(*objectname)", "refs/tags"], root);
-  for (const line of refs.split("\n").filter(Boolean)) {
-    const [tag, object, peeled] = line.split("\t");
-    if (!RELEASE_TAG.test(tag)) continue;
-    const commit = peeled || object;
-    tags.set(commit, [...(tags.get(commit) ?? []), tag].sort(byVersion));
+  for (const tag of git(["for-each-ref", "--format=%(refname:strip=2)", "refs/tags"], root).split("\n")) {
+    if (!RELEASE_TAG.test(tag) || abandoned.has(tag)) continue;
+    const commit = tagCommit(root, tag);
+    if (commit) tags.set(commit, [...(tags.get(commit) ?? []), tag].sort(byVersion));
   }
   return tags;
 }
@@ -214,13 +236,17 @@ function releaseTags(root) {
 // release. `where` names `tip` in errors.
 function previousTag(root, changelog, target, { tip, before, where }) {
   const history = git(["rev-list", "--first-parent", tip], root).split("\n").slice(before ? 1 : 0);
-  const tags = releaseTags(root);
+  const abandoned = abandonedTags(root);
+  const tags = releaseTags(root, abandoned);
   const base = history.map((commit) => tags.get(commit)?.[0]).find(Boolean);
   const sections = [...changelog.sections.values()];
   const after = target === "Unreleased" ? 0 : sections.findIndex((section) => section.name === target) + 1;
   const previous = sections.slice(after).find((section) => VERSION.test(section.name))?.name;
   if (!previous) return base;
   const tag = `v${previous}`;
+  if (abandoned.has(tag)) {
+    throw new Error(`${tag} is in ${ABANDONED}, so CHANGELOG.md's [${previous}] was never released: rename the section to the version you'll release`);
+  }
   const commit = tagCommit(root, tag);
   if (!commit) {
     throw new Error(`there's no ${tag} tag for CHANGELOG.md's previous release, [${previous}]: run git fetch --tags`
@@ -301,8 +327,10 @@ async function check(root, tag) {
   if (head !== commit) throw new Error(`${tag}: HEAD is ${head}, not the tag's commit ${commit}; check out ${tag} first`);
   // Untracked and ignored copies too: git-cliff reads whatever is in the working tree.
   const changed = git(["status", "--porcelain", "--untracked-files=all", "--ignored=matching", "--",
-    "CHANGELOG.md", "cliff.toml", ".cliffignore"], root);
-  if (changed) throw new Error(`${tag}: CHANGELOG.md, cliff.toml or .cliffignore differs from the tag's commit:\n${changed}`);
+    "CHANGELOG.md", "cliff.toml", ".cliffignore", ABANDONED], root);
+  if (changed) {
+    throw new Error(`${tag}: CHANGELOG.md, cliff.toml, .cliffignore or ${ABANDONED} differs from the tag's commit:\n${changed}`);
+  }
   const changelog = parseChangelog(await readFile(join(root, "CHANGELOG.md"), "utf8"));
   getSection(changelog, version);
   const base = previousTag(root, changelog, version, { tip: commit, before: true, where: `${tag}'s commit` });

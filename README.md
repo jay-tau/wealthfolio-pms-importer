@@ -139,6 +139,17 @@ unless each generated list in `[1.2.0]` matches exactly, so a list that's out of
 hand stops the release. Pushed tags can't be moved, so a refused tag means releasing under a new
 version: check before pushing.
 
+If a pushed tag is refused (or is otherwise never released), release its changes under the next
+version, in a pull request:
+
+1. Add the tag to `.release-abandoned`, one per line with a `#` comment saying why
+   (`v1.2.0  # refused: the lists were out of date`). The changelog then skips it when it looks for
+   the previous release.
+2. Rename the section to the new version (`## [1.2.1] - YYYY-MM-DD`), set that version in
+   `manifest.json` and `package.json`, and run `pnpm changelog 1.2.1`: its lists cover everything
+   since the last real release, the abandoned tag's changes included.
+3. Tag and check the merged commit as in step 3 above.
+
 After the release, the next `pnpm changelog` adds a new `## [Unreleased]` section. To leave a
 commit out of the generated lists (a `feat` reverted before the release, say), add its full SHA to
 `.cliffignore`, with a `#` comment saying why.
@@ -165,8 +176,8 @@ their commit, as the workflow does):
 Then, with no release left for that version:
 
 - if the tag names the right commit, re-run the failed workflow run from the Actions tab;
-- if it names another commit, protected tags can't be moved, so bump the version and release it
-  under a new tag.
+- if it names another commit, protected tags can't be moved, so abandon the tag and release under
+  the next version (see "Releasing").
 
 Two more repository settings keep `main`'s commits Conventional Commits:
 
