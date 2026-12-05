@@ -13,9 +13,10 @@ export interface Rec {
   line: number;
 }
 
-/** Test hook: told the file position each time readCsv reads a whole file, so tests can prove a
- * refused file was never read. Not exported from index.ts. */
-export const csvReads: { onRead?: (file: number) => void } = {};
+/** Test hooks, so tests can prove a refused file was never read: `onRead` is told the file position
+ * each time readCsv reads a whole file, `onRecord` the file position and record number each time
+ * csvRecords starts reading a record. Not exported from index.ts. */
+export const csvReads: { onRead?: (file: number) => void; onRecord?: (file: number, record: number) => void } = {};
 
 /**
  * RFC 4180 reading: `"` quoting, `""` for a quote inside a quoted field, LF record ends. A final
@@ -48,6 +49,7 @@ export function* csvRecords(text: string, file: number): Generator<Rec, Problem 
   let i = 0;
   const broken = () => problem("not-csv", { file, record, line: start });
   while (i < text.length) {
+    if (cells.length === 0) csvReads.onRecord?.(file, record);
     let value = "";
     if (text[i] === '"') {
       i++;
