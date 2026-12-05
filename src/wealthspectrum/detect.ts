@@ -1,0 +1,115 @@
+// Reading one file: recognise the report by its title and exact header row (never the file name),
+// then run that report's parser.
+
+import { parseBankBook, BB_HEADER, BB_TITLE, type BankBookFile } from "./bank-book.ts";
+import { CGL_HEADER, parseCapitalGainLoss, type CapitalGainLossFile } from "./capital-gain-loss.ts";
+import { CR_HEADER, CR_TITLE, parseCapitalRegister, type CapitalRegisterFile } from "./capital-register.ts";
+import { FileReader, type Rec, isLabel, readCsv } from "./csv.ts";
+import { OL_HEADER, OL_TITLE, parseOpenLots, type OpenLotsFile } from "./open-lots.ts";
+import { PA_HEADER, PA_TITLE, parsePortfolioAppraisal, type PortfolioAppraisalFile } from "./portfolio-appraisal.ts";
+import { type Problem, type ReportKind, problem } from "./problems.ts";
+import { TS_HEADER, TS_TITLE, parseTransactionStatement, type TransactionStatementFile } from "./transaction-statement.ts";
+
+export type ParsedReport =
+  | { kind: "transactionStatement"; data: TransactionStatementFile }
+  | { kind: "bankBook"; data: BankBookFile }
+  | { kind: "openLots"; data: OpenLotsFile }
+  | { kind: "capitalGainLoss"; data: CapitalGainLossFile }
+  | { kind: "portfolioAppraisal"; data: PortfolioAppraisalFile }
+  | { kind: "capitalRegister"; data: CapitalRegisterFile };
+
+export interface FileResult {
+  /** 1-based position in the drop. */
+  file: number;
+  /** The recognised report, if any. */
+  kind?: ReportKind;
+  /** Present only when the file has no problems. */
+  report?: ParsedReport;
+  problems: Problem[];
+}
+
+interface Layout {
+  kind: ReportKind;
+  titleRecord: number;
+  title: string;
+  headerRecord: number;
+  header: string;
+}
+
+const LAYOUTS: Layout[] = [
+  { kind: "transactionStatement", titleRecord: 2, title: TS_TITLE, headerRecord: 6, header: TS_HEADER },
+  { kind: "bankBook", titleRecord: 2, title: BB_TITLE, headerRecord: 5, header: BB_HEADER },
+  { kind: "openLots", titleRecord: 2, title: OL_TITLE, headerRecord: 8, header: OL_HEADER },
+  { kind: "portfolioAppraisal", titleRecord: 0, title: PA_TITLE, headerRecord: 6, header: PA_HEADER },
+  { kind: "capitalRegister", titleRecord: 0, title: CR_TITLE, headerRecord: 5, header: CR_HEADER },
+];
+
+function headerText(kind: ReportKind, rec: Rec | undefined): string | undefined {
+  if (!rec) return undefined;
+  // Open Lots prints its 16 headings with a 17th, empty field.
+  const cells = kind === "openLots" && rec.cells.length === 17 && rec.cells[16] === "" ? rec.cells.slice(0, 16) : rec.cells;
+  return cells.join(",");
+}
+
+/** The report kind, and whether its header row is the exact known one. */
+export function detect(recs: Rec[]): { kind: ReportKind; headerOk: boolean; headerRecord: number } | undefined {
+  if (recs[0]?.cells.join(",") === CGL_HEADER) return { kind: "capitalGainLoss", headerOk: true, headerRecord: 0 };
+  for (const l of LAYOUTS) {
+    const t = recs[l.titleRecord];
+    if (isLabel(t) && t.cells[0] === l.title) {
+      return { kind: l.kind, headerOk: headerText(l.kind, recs[l.headerRecord]) === l.header, headerRecord: l.headerRecord };
+    }
+  }
+  return undefined;
+}
+
+/** Reads one dropped file. `file` is its 1-based position in the drop. */
+export function readReport(text: string, file: number): FileResult {
+  const csv = readCsv(text, file);
+  if (csv.problems.length) return { file, problems: csv.problems };
+  const recs = csv.records;
+  const d = detect(recs);
+  if (!d) return { file, problems: [problem("unrecognised", { file })] };
+  const r = new FileReader(file, d.kind);
+  if (!d.headerOk) {
+    const at = recs[d.headerRecord];
+    r.add("header-changed", at ?? recs[recs.length - 1]);
+    return { file, kind: d.kind, problems: r.problems };
+  }
+  let report: ParsedReport | undefined;
+  switch (d.kind) {
+    case "transactionStatement": {
+      const data = parseTransactionStatement(recs, r);
+      if (data) report = { kind: d.kind, data };
+      break;
+    }
+    case "bankBook": {
+      const data = parseBankBook(recs, r);
+      if (data) report = { kind: d.kind, data };
+      break;
+    }
+    case "openLots": {
+      const data = parseOpenLots(recs, r);
+      if (data) report = { kind: d.kind, data };
+      break;
+    }
+    case "capitalGainLoss": {
+      const data = parseCapitalGainLoss(recs, r);
+      if (data) report = { kind: d.kind, data };
+      break;
+    }
+    case "portfolioAppraisal": {
+      const data = parsePortfolioAppraisal(recs, r);
+      if (data) report = { kind: d.kind, data };
+      break;
+    }
+    case "capitalRegister": {
+      const data = parseCapitalRegister(recs, r);
+      if (data) report = { kind: d.kind, data };
+      break;
+    }
+  }
+  const problems = r.problems;
+  if (!report && problems.length === 0) r.add("unexpected-row", recs[recs.length - 1]);
+  return problems.length ? { file, kind: d.kind, problems } : { file, kind: d.kind, report, problems };
+}

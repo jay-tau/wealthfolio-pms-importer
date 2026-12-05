@@ -1,0 +1,143 @@
+// Open Lots (Generate Upload File = With Gain / Load), docs/wealthspectrum-layouts.md. Records have
+// 17 fields up to the end of the first group's lots, then 16; any record may have 16, or 17 when the
+// 17th is empty.
+
+import { FileReader, type Rec, captionCode, isLabel, normaliseName, parseDate, range } from "./csv.ts";
+import { Decimal, sum } from "./decimal.ts";
+import type { LocalDate, OpenLot, OpenLotTotal } from "./types.ts";
+
+export const OL_TITLE = "OPEN LOTS";
+/** The header's 16 fields (it's printed with a 17th, empty one). */
+export const OL_HEADER =
+  ",Account,Buy Date,Quantity,Unit Cost,Total Cost,Price,Market Value,Unrealized Gain/Loss,No.of Days Held,,FMV on 31.01.2018,Effective Cost,Price Indicator,Effective Gain,ISIN Code";
+const GROUPS = ["Shares-Listed", "Shares-Equity ETF"];
+const FINALS = ["Equity Total", "Detailed Total", ""];
+const HALF_PAISA = Decimal.of(5, 3);
+
+export interface OpenLotsFile {
+  asOf: LocalDate;
+  clientCode: string;
+  lots: OpenLot[];
+  totals: OpenLotTotal[];
+}
+
+/** Drops the empty 17th field, so every record has 16. Returns false on any other count. */
+export function normaliseOpenLots(recs: Rec[], r?: FileReader): boolean {
+  let ok = true;
+  for (const rec of recs) {
+    if (rec.cells.length === 17 && rec.cells[16] === "") rec.cells = rec.cells.slice(0, 16);
+    else if (rec.cells.length !== 16) {
+      r?.add("field-count", rec);
+      ok = false;
+    }
+  }
+  return ok;
+}
+
+/** Total cost within ₹0.005 × lots + ₹0.005 of the printed lots (C1). */
+function totalOk(t: OpenLotTotal, lots: OpenLot[]): boolean {
+  if (!t.quantity.eq(sum(lots.map((l) => l.quantity)))) return false;
+  const tol = HALF_PAISA.mul(Decimal.of(lots.length)).add(HALF_PAISA);
+  return t.totalCost.sub(sum(lots.map((l) => l.totalCost))).abs().lte(tol);
+}
+
+/** Normalises the records to 16 fields first (see normaliseOpenLots). */
+export function parseOpenLots(recs: Rec[], r: FileReader): OpenLotsFile | undefined {
+  if (!normaliseOpenLots(recs, r)) return undefined;
+  for (const i of [0, 1, 5]) if (!isLabel(recs[i]) || recs[i].cells[0] === "") r.add("title-changed", recs[i]);
+  const asOf = isLabel(recs[3]) ? parseDate(recs[3].cells[0]) : undefined;
+  if (!asOf) r.add("period-line", recs[3]);
+  const clientCode = captionCode(recs[4], "five");
+  if (!clientCode) r.add("title-changed", recs[4]);
+  if (!isLabel(recs[6]) || recs[6].cells[0] !== "DETAILED REPORT") r.add("title-changed", recs[6]);
+  if (!isLabel(recs[7]) || recs[7].cells[0] !== "Equity") r.add("unknown-section", recs[7]);
+
+  const lots: OpenLot[] = [];
+  const totals: OpenLotTotal[] = [];
+  const seenGroups = new Set<string>();
+  let open: string | undefined;
+  let openRec: Rec | undefined;
+  let groupLots: OpenLot[] = [];
+  const looksTotal = (rec: Rec) => rec.cells[1] === "" && rec.cells[2] === "" && rec.cells[3] !== "";
+
+  let i = 9;
+  for (; i < recs.length; i++) {
+    const rec = recs[i];
+    const c = rec.cells;
+    if (open === undefined) {
+      if (GROUPS.includes(c[0]) && isLabel(rec) && !seenGroups.has(c[0])) {
+        open = c[0];
+        openRec = rec;
+        seenGroups.add(c[0]);
+        groupLots = [];
+      } else if (c[0] === FINALS[0] && looksTotal(rec)) {
+        break;
+      } else if (isLabel(rec)) r.add("unknown-section", rec);
+      else if (looksTotal(rec)) r.add("unknown-total-row", rec);
+      else r.add("unexpected-row", rec);
+      continue;
+    }
+    if (c[0] === `${open} Total` && looksTotal(rec)) {
+      const t = totalRow(rec, r);
+      if (groupLots.length === 0) r.add("empty-section", openRec);
+      else if (t && !totalOk(t, groupLots)) r.add("group-total", rec);
+      if (t) totals.push(t);
+      open = undefined;
+    } else if (c[2] !== "" && !isLabel(rec)) {
+      const lot = lotRow(rec, r, open);
+      if (lot) {
+        lots.push(lot);
+        groupLots.push(lot);
+      }
+    } else if (looksTotal(rec)) r.add("unknown-total-row", rec);
+    else if (isLabel(rec)) r.add("unknown-section", rec);
+    else r.add("unexpected-row", rec);
+  }
+  if (open !== undefined) r.add("missing-row", recs[i] ?? recs[recs.length - 1]);
+
+  for (const label of FINALS) {
+    const rec = recs[i];
+    if (!rec || rec.cells[0] !== label || !looksTotal(rec)) {
+      r.add("missing-row", rec ?? recs[recs.length - 1]);
+      break;
+    }
+    const t = totalRow(rec, r);
+    if (t && lots.length > 0 && !totalOk(t, lots)) r.add("group-total", rec);
+    if (t) totals.push(t);
+    i++;
+  }
+  if (i < recs.length && r.problems.length === 0) r.add("unexpected-row", recs[i]);
+  if (lots.length === 0 && r.problems.length === 0) r.add("empty-report", recs[9] ?? recs[recs.length - 1]);
+  if (!asOf || !clientCode) return undefined;
+  return { asOf, clientCode, lots, totals };
+}
+
+/** Total rows fill Quantity, Total Cost, Market Value and Unrealized Gain/Loss only. */
+function totalRow(rec: Rec, r: FileReader): OpenLotTotal | undefined {
+  const before = r.problems.length;
+  r.fixed(rec, [1, 2, 4, 6, ...range(9, 16)]);
+  const quantity = r.num(rec, 3, 3);
+  const totalCost = r.num(rec, 5, 2);
+  if (r.problems.length > before) return undefined;
+  return { label: rec.cells[0], quantity: quantity!, totalCost: totalCost! };
+}
+
+function lotRow(rec: Rec, r: FileReader, group: string): OpenLot | undefined {
+  const before = r.problems.length;
+  const name = normaliseName(rec.cells[0]);
+  if (name === "") r.add("bad-cell", rec, 1);
+  const buyDate = r.date(rec, 2);
+  const quantity = r.num(rec, 3, 3);
+  const unitCost = r.num(rec, 4, 4);
+  const totalCost = r.num(rec, 5, 2);
+  const isin = r.isin(rec, 15);
+  if (r.problems.length > before) return undefined;
+  if (quantity!.sign() <= 0 || unitCost!.sign() <= 0 || totalCost!.sign() <= 0) {
+    r.add("row-shape", rec);
+    return undefined;
+  }
+  return {
+    group, name, isin: isin!, buyDate: buyDate!, quantity: quantity!, unitCost: unitCost!, totalCost: totalCost!,
+    source: r.source(rec),
+  };
+}

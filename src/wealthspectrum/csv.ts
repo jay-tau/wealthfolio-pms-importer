@@ -1,0 +1,185 @@
+// CSV reading and cell helpers shared by the report parsers. Records keep their 1-based record and
+// line numbers; cells are plain strings that the parsers read once and drop.
+
+import { Decimal } from "./decimal.ts";
+import { type Problem, type ProblemCode, type ReportKind, problem } from "./problems.ts";
+import type { LocalDate, Source } from "./types.ts";
+
+export interface Rec {
+  cells: string[];
+  /** 1-based record number. */
+  record: number;
+  /** 1-based physical line the record starts on. */
+  line: number;
+}
+
+/**
+ * RFC 4180 reading: `"` quoting, `""` for a quote inside a quoted field, LF record ends. A final
+ * line feed doesn't start another record. A BOM or CR is refused (the portal writes neither), and so
+ * is broken quoting. Problems carry only the file position.
+ */
+export function readCsv(text: string, file: number): { records: Rec[]; problems: Problem[] } {
+  if (text.startsWith("\uFEFF") || text.includes("\r")) return { records: [], problems: [problem("encoding", { file })] };
+  const records: Rec[] = [];
+  let cells: string[] = [];
+  let line = 1;
+  let start = 1;
+  let i = 0;
+  const broken = () => ({ records: [], problems: [problem("not-csv", { file, record: records.length + 1, line: start })] });
+  while (i < text.length) {
+    let value = "";
+    if (text[i] === '"') {
+      i++;
+      for (;;) {
+        if (i >= text.length) return broken();
+        const c = text[i];
+        if (c === '"') {
+          if (text[i + 1] === '"') {
+            value += '"';
+            i += 2;
+            continue;
+          }
+          i++;
+          break;
+        }
+        if (c === "\n") line++;
+        value += c;
+        i++;
+      }
+      if (i < text.length && text[i] !== "," && text[i] !== "\n") return broken();
+    } else {
+      while (i < text.length && text[i] !== "," && text[i] !== "\n") {
+        if (text[i] === '"') return broken();
+        value += text[i++];
+      }
+    }
+    cells.push(value);
+    if (text[i] === ",") {
+      i++;
+      if (i >= text.length) cells.push("");
+      else continue;
+    }
+    records.push({ cells, record: records.length + 1, line: start });
+    cells = [];
+    i++; // past the LF (or the end)
+    line++;
+    start = line;
+  }
+  return { records, problems: [] };
+}
+
+const NUMBER = /^-?\d{1,3}(?:,\d{3})*(?:\.(\d+))?$/;
+const DATE = /^(\d\d)\/(\d\d)\/(\d{4})$/;
+
+/** "16/11/2026" → "2026-11-16", or undefined if it isn't a real calendar date. */
+export function parseDate(text: string): LocalDate | undefined {
+  const m = DATE.exec(text);
+  if (!m) return undefined;
+  const [d, mo, y] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (mo < 1 || mo > 12 || d < 1) return undefined;
+  const days = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+  if (d > days) return undefined;
+  return `${m[3]}-${m[2]}-${m[1]}`;
+}
+
+/** A printed number: western comma groups, leading "-", `dp` decimals (exact or a [min, max] range). */
+export function parseNumber(text: string, dp: number | readonly [number, number]): Decimal | undefined {
+  const m = NUMBER.exec(text);
+  if (!m) return undefined;
+  const n = (m[1] ?? "").length;
+  const [lo, hi] = typeof dp === "number" ? [dp, dp] : dp;
+  if (n < lo || n > hi) return undefined;
+  return Decimal.parse(text.replace(/,/g, ""));
+}
+
+/** Name normalisation (spec §2.1): trim, collapse whitespace runs to one space, ASCII upper-case. */
+export function normaliseName(name: string): string {
+  return name.trim().replace(/\s+/g, " ").replace(/[a-z]/g, (c) => c.toUpperCase());
+}
+
+export const ISIN = /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/;
+
+/** Per-file reading context: collects problems at record positions. */
+export class FileReader {
+  readonly file: number;
+  readonly report: ReportKind;
+  readonly problems: Problem[] = [];
+
+  constructor(file: number, report: ReportKind) {
+    this.file = file;
+    this.report = report;
+  }
+
+  add(code: ProblemCode, rec?: Rec, column?: number): void {
+    this.problems.push(
+      problem(code, { file: this.file, report: this.report, record: rec?.record, line: rec?.line, column }),
+    );
+  }
+
+  source(rec: Rec): Source {
+    return { file: this.file, record: rec.record, line: rec.line };
+  }
+
+  /** Cell at a 0-based index (reported 1-based). */
+  date(rec: Rec, index: number): LocalDate | undefined {
+    const v = parseDate(rec.cells[index] ?? "");
+    if (v === undefined) this.add("bad-date", rec, index + 1);
+    return v;
+  }
+
+  num(rec: Rec, index: number, dp: number | readonly [number, number]): Decimal | undefined {
+    const v = parseNumber(rec.cells[index] ?? "", dp);
+    if (v === undefined) this.add("bad-number", rec, index + 1);
+    return v;
+  }
+
+  isin(rec: Rec, index: number): string | undefined {
+    const v = rec.cells[index] ?? "";
+    if (!ISIN.test(v)) {
+      this.add("bad-isin", rec, index + 1);
+      return undefined;
+    }
+    return v;
+  }
+
+  /** The cells at these 0-based indexes must equal `value` (default empty). */
+  fixed(rec: Rec, indexes: Iterable<number>, value = ""): boolean {
+    for (const i of indexes) {
+      if ((rec.cells[i] ?? "") !== value) {
+        this.add("bad-cell", rec, i + 1);
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Every record must have `n` fields. Returns false if any doesn't. */
+  width(records: Rec[], n: number): boolean {
+    let ok = true;
+    for (const r of records) {
+      if (r.cells.length !== n) {
+        this.add("field-count", r);
+        ok = false;
+      }
+    }
+    return ok;
+  }
+}
+
+/** True when every cell after the first is empty (a label or title line). */
+export function isLabel(rec: Rec | undefined): boolean {
+  return !!rec && rec.cells.slice(1).every((c) => c === "");
+}
+
+export function range(from: number, to: number): number[] {
+  const out: number[] = [];
+  for (let i = from; i < to; i++) out.push(i);
+  return out;
+}
+
+/** "Account : <code>     <caption>": the code only. The caption is never kept. */
+export function captionCode(rec: Rec | undefined, spaces: "one-or-more" | "five"): string | undefined {
+  if (!isLabel(rec)) return undefined;
+  const re = spaces === "five" ? /^Account : (\S+) {5}\S/ : /^Account : (\S+) +\S/;
+  return re.exec(rec!.cells[0])?.[1];
+}
