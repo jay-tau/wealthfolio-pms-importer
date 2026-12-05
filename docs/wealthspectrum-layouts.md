@@ -146,6 +146,8 @@ Cash Rec/Payable,439.296,1.00,439.30,1.00,439.30,0,0.00%,4.00%
 
 - Subtotal and grand-total rows have an empty first cell and fill Cost, Market Value, Gain / Loss,
   % G/L and % Assets: one after the equity rows, one after the cash rows, then the grand total.
+- % G/L and % Assets have 2 decimals and a `%` sign, grouped like the other amounts and quoted when
+  that adds a comma (`"1,994.21%"`).
 - `Cash` = Bank Book closing balance. `Cash Rec/Payable` = net cash of unsettled trades (sales net
   of STT, less purchases). Its quantity has 3 decimals, its Cost 2.
 

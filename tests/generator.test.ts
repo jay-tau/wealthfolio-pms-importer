@@ -244,6 +244,36 @@ test("quantities of 1,000 or more are grouped in the Appraisal and Capital Gain/
   assert.ok(gain.includes(',"1,100.00",') && gain.includes(',16/11/2026,"1,100",'), gain);
 });
 
+test("percentages of 1,000% or more are grouped and quoted in the Appraisal", () => {
+  const sec = (n: string) => SECURITIES.find((x) => x.name === n)!;
+  const I = sec("EXAMPLE INDUSTRIES LTD");
+  const E = sec("EXAMPLE NIFTY 50 ETF");
+  const closes = { [I.isin]: dec("100"), [E.isin]: dec("210.03"), INE000Y01012: dec("100"), INE000W01016: dec("100") };
+  const h: History = {
+    clientCode: "ZZ0001", inception: "2026-11-16", days: ["2026-11-16", "2026-11-17"], rounding: "half-even",
+    deposits: [{ seq: 100, date: "2026-11-16", amount: dec("2000") }],
+    trades: [
+      { seq: 0, side: "Buy", security: E, exchange: "NSE", tradeDate: "2026-11-16", settlementDate: "2026-11-16", quantity: dec("1"),
+        unitPrice: dec("10"), brkg: dec("0.03"), sttExact: 0n },
+      { seq: 1, side: "Buy", security: I, exchange: "NSE", tradeDate: "2026-11-16", settlementDate: "2026-11-16", quantity: dec("10"),
+        unitPrice: dec("100"), brkg: dec("0.01"), sttExact: dec("1") },
+      { seq: 2, side: "Sell", security: I, exchange: "NSE", tradeDate: "2026-11-17", settlementDate: "2026-11-18", quantity: dec("5"),
+        unitPrice: dec("102"), brkg: dec("0.01"), sttExact: dec("0.51") },
+    ],
+    closes: { "2026-11-16": closes, "2026-11-17": closes },
+  };
+  const files = render(slice(h, "2026-11-16", "2026-11-17"));
+  assertLayout(files);
+  // ETF: 1 at 10.03, priced 210.03: Gain 200, % G/L = 200 / 10.03 × 100 = 1,994.0179… → 1,994.02%.
+  const etf = files.portfolioAppraisal!.split("\n").find((l) => l.startsWith("EXAMPLE NIFTY 50 ETF,"));
+  assert.ok(etf?.startsWith('EXAMPLE NIFTY 50 ETF,1,10.03,10.03,210.03,210.03,200,"1,994.02%",'), etf);
+  // The validator checks both percentage columns: an ungrouped or unquoted one is refused.
+  for (const bad of ['"1994.02%"', "1,994.02%"]) {
+    const v = validate(files.portfolioAppraisal!.replace('"1,994.02%"', bad));
+    assert.ok(v.problems.some((x) => /field 8 /.test(x)), `${bad}: ${v.problems}`);
+  }
+});
+
 test("ties and pending trades are generated", () => {
   let ties = 0;
   let pending = 0;

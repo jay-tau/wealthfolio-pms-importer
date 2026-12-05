@@ -106,9 +106,11 @@ function capitalGainLoss(p: Period): string {
   return lines(out);
 }
 
-/** a / b as a percentage to 2 dp, e.g. "4.94%". Display only. */
+/** a / b as a percentage to 2 dp, grouped like other numbers and quoted when it has a comma, e.g.
+ * "4.94%" or "\"1,994.02%\"". Display only. */
 function pct(a: Dec, b: Dec): string {
-  return b === 0n ? "0.00%" : `${fmt(div(a * 100n, b, 2), 2)}%`;
+  const v = b === 0n ? "0.00%" : `${fmt(div(a * 100n, b, 2), 2, true)}%`;
+  return v.includes(",") ? `"${v}"` : v;
 }
 const whole = (x: Dec) => csvNum(round(x, 0), 0);
 
