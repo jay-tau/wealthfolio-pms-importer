@@ -16,9 +16,10 @@ export interface Rec {
 /**
  * RFC 4180 reading: `"` quoting, `""` for a quote inside a quoted field, LF record ends. A final
  * line feed doesn't start another record. A BOM or CR is refused (the portal writes neither), and so
- * is broken quoting. Problems carry only the file position.
+ * is broken quoting. Problems carry only the file position. With `maxRecords`, reading stops after
+ * that many records (the rest of the text isn't read).
  */
-export function readCsv(text: string, file: number): { records: Rec[]; problems: Problem[] } {
+export function readCsv(text: string, file: number, maxRecords = Infinity): { records: Rec[]; problems: Problem[] } {
   if (text.startsWith("\uFEFF") || text.includes("\r")) return { records: [], problems: [problem("encoding", { file })] };
   const records: Rec[] = [];
   let cells: string[] = [];
@@ -60,6 +61,7 @@ export function readCsv(text: string, file: number): { records: Rec[]; problems:
       else continue;
     }
     records.push({ cells, record: records.length + 1, line: start });
+    if (records.length >= maxRecords) break; // a prefix is enough (sniffKind)
     cells = [];
     i++; // past the LF (or the end)
     line++;

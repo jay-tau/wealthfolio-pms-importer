@@ -188,3 +188,15 @@ Total,,,Closing Balance,"5,000.00",0.00,"5,000.00","5,000.00",0.00,"5,000.00"
 Empty reports (a period with no trades, no open lots, or no Cash Rec/Payable row), and any row kind
 not listed above. The parser refuses them
 until a real export shows their shape.
+
+## Limits
+
+The parser refuses, before reading them, input larger than any report it reads:
+
+- a drop of more than 12 files (none of them is read);
+- a file larger than 5 MiB (5,242,880 bytes in UTF-8) or with more than 20,000 records (a quoted
+  multi-line field is one record).
+
+A second file of a kind already dropped is recognised from its first records (titles and headers
+are within the first nine) and refused without reading the rest. These problems name only the
+file's position in the drop.

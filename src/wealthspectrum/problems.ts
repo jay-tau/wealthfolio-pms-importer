@@ -21,6 +21,10 @@ export const REPORT_NAMES: Record<ReportKind, string> = {
 
 /** Each code has one fixed description. `unsupported` ones end with spec §9's sentence. */
 const CODES = {
+  // The input budget (limits.ts), checked before a file is read
+  "too-many-files": { check: "C1", unsupported: false, text: "More than 12 files were dropped at once; drop one file per report" },
+  "file-too-large": { check: "C1", unsupported: false, text: "is larger than 5 MiB, more than any report this add-on reads" },
+  "too-many-records": { check: "C1", unsupported: false, text: "has more than 20,000 records, more than any report this add-on reads" },
   // Reading the file (C1)
   "not-csv": { check: "C1", unsupported: false, text: "isn't a readable CSV file (a quoted field is broken)" },
   encoding: { check: "C1", unsupported: true, text: "isn't encoded as the portal exports it (a byte-order mark or Windows line endings)" },

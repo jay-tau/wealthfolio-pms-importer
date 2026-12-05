@@ -3,13 +3,15 @@
 // equal to `to`, one client code across files, and the trade and ledger dates. Then assembles the
 // Statement, with each security's ISIN by normalised name (spec §5).
 
-import { parseReport, type FileResult, type ParsedReport } from "./detect.ts";
+import { parseReport, sniffKind, type FileResult, type ParsedFile, type ParsedReport } from "./detect.ts";
+import { LIMITS, limitProblem } from "./limits.ts";
 import { type Problem, type ReportKind, problem } from "./problems.ts";
 import type { LocalDate, Source, Statement } from "./types.ts";
 
 export interface Drop {
   /** Each dropped file, in drop order: its position, recognised kind and own problems. Never its
-   * parsed values: client codes and captions are compared inside readDrop and not returned. */
+   * parsed values: client codes and captions are compared inside readDrop and not returned. Empty
+   * when the drop has more files than the input budget allows (too-many-files). */
   files: FileResult[];
   /** Every problem: the files' own, then the set's. Sorted by file, record. */
   problems: Problem[];
@@ -21,25 +23,36 @@ type Reports = { [K in ParsedReport["kind"]]?: Extract<ParsedReport, { kind: K }
 
 const at = (kind: ReportKind, s: Source) => ({ file: s.file, report: kind, record: s.record, line: s.line });
 
-/** Reads a drop of file texts, in the order they were dropped. */
+/** Reads a drop of file texts, in the order they were dropped. Within the input budget (limits.ts):
+ * more than 12 files are refused before any is read; each file over the per-file limits is refused
+ * before it's read; and a second file of a kind, recognised from its first records, is refused
+ * without reading the rest of it. */
 export function readDrop(texts: readonly string[]): Drop {
-  const parsed = texts.map((t, i) => parseReport(t, i + 1));
-  const files: FileResult[] = parsed.map(({ file, kind, problems }) => (kind === undefined ? { file, problems } : { file, kind, problems }));
-  const problems: Problem[] = files.flatMap((f) => f.problems);
+  if (texts.length > LIMITS.files) return { files: [], problems: [problem("too-many-files")] };
+  const setProblems: Problem[] = [];
   const reports: Reports = {};
   const position: Partial<Record<ReportKind, number>> = {};
   /** As-of dates, from refused files too (see ParsedFile.asOf). */
   const asOfDates: Partial<Record<ReportKind, LocalDate>> = {};
-  for (const f of parsed) {
-    if (!f.kind) continue;
-    if (position[f.kind] !== undefined) {
-      problems.push(problem("duplicate-kind", { file: f.file, report: f.kind }));
-      continue;
+  const parsed = texts.map((text, i): ParsedFile => {
+    const file = i + 1;
+    const over = limitProblem(text, file);
+    if (over) return { file, problems: [over] };
+    const sniffed = sniffKind(text, file);
+    if (sniffed !== undefined && position[sniffed] !== undefined) {
+      setProblems.push(problem("duplicate-kind", { file, report: sniffed }));
+      return { file, kind: sniffed, problems: [] };
     }
-    position[f.kind] = f.file;
-    if (f.asOf !== undefined) asOfDates[f.kind] = f.asOf;
-    if (f.report) (reports as Record<string, unknown>)[f.kind] = f.report.data;
-  }
+    const f = parseReport(text, file);
+    if (f.kind) {
+      position[f.kind] = file;
+      if (f.asOf !== undefined) asOfDates[f.kind] = f.asOf;
+      if (f.report) (reports as Record<string, unknown>)[f.kind] = f.report.data;
+    }
+    return f;
+  });
+  const files: FileResult[] = parsed.map(({ file, kind, problems }) => (kind === undefined ? { file, problems } : { file, kind, problems }));
+  const problems: Problem[] = [...files.flatMap((f) => f.problems), ...setProblems];
   const kinds = (k: ReportKind) => position[k] !== undefined;
   if (!kinds("transactionStatement")) problems.push(problem("missing-transaction-statement"));
   if (!kinds("bankBook")) problems.push(problem("missing-bank-book"));

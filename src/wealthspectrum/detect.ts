@@ -7,6 +7,7 @@ import { CR_HEADER, CR_TITLE, parseCapitalRegister, type CapitalRegisterFile } f
 import { FileReader, type Rec, isLabel, isRow, readCsv } from "./csv.ts";
 import { OL_HEADER, OL_TITLE, parseOpenLots, type OpenLotsFile } from "./open-lots.ts";
 import { PA_HEADER, PA_TITLE, parsePortfolioAppraisal, type PortfolioAppraisalFile } from "./portfolio-appraisal.ts";
+import { limitProblem } from "./limits.ts";
 import { type Problem, type ReportKind, problem } from "./problems.ts";
 import { TS_HEADER, TS_TITLE, parseTransactionStatement, type TransactionStatementFile } from "./transaction-statement.ts";
 import type { LocalDate } from "./types.ts";
@@ -76,13 +77,27 @@ export function detect(recs: Rec[]): { kind: ReportKind; headerOk: boolean; head
   return l && { kind: l.kind, headerOk: l === exact, headerRecord: l.headerRecord };
 }
 
-/** Reads one dropped file. `file` is its 1-based position in the drop. */
+/** Reads one dropped file. `file` is its 1-based position in the drop. A file over the input budget
+ * (limits.ts) is refused before it's read. */
 export function readReport(text: string, file: number): FileResult {
+  const over = limitProblem(text, file);
+  if (over) return { file, problems: [over] };
   const { kind, problems } = parseReport(text, file);
   return kind === undefined ? { file, problems } : { file, kind, problems };
 }
 
-/** Reads and parses one file, keeping its data for readDrop. */
+/** Titles and headers are all within this many first records. */
+const SNIFF_RECORDS = Math.max(...LAYOUTS.map((l) => Math.max(l.titleRecord, l.headerRecord))) + 1;
+
+/** The report kind from the first records only (as detect sees them), so a second file of a kind
+ * can be refused without reading the rest of it. Undefined when those records aren't readable or
+ * recognised; the full read then says why. */
+export function sniffKind(text: string, file: number): ReportKind | undefined {
+  const csv = readCsv(text, file, SNIFF_RECORDS);
+  return csv.problems.length ? undefined : detect(csv.records)?.kind;
+}
+
+/** Reads and parses one file within the input budget, keeping its data for readDrop. */
 export function parseReport(text: string, file: number): ParsedFile {
   const csv = readCsv(text, file);
   if (csv.problems.length) return { file, problems: csv.problems };
