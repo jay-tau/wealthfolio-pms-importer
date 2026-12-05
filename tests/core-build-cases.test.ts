@@ -36,7 +36,7 @@ const deposit = (over: Partial<LedgerRow> = {}): LedgerRow => ({
 const statement = (trades: Trade[], ledger: LedgerRow[] = []): Statement => ({ ...S01, trades: trades.map((t, position) => ({ ...t, position })), ledger });
 const ws1 = (tuple: unknown[]) => "ws1:" + createHash("sha256").update(JSON.stringify(tuple), "utf8").digest("hex");
 
-test("the net unit price is exact too: 1.001 × (100000000000000 + 0.0001)", () => {
+test("the net unit price is exact too: 1.001 × (100000000000000 ± 0.0001)", () => {
   // As a binary64 number, 100000000000000.0001 is 100000000000000: the brokerage would vanish.
   const r = build(statement([trade({ quantity: D("1.001"), unitPrice: D("100000000000000.0000"), brkg: D("0.0001") })]), LISTINGS, TZ);
   assert.deepEqual(r.problems, []);
@@ -44,6 +44,13 @@ test("the net unit price is exact too: 1.001 × (100000000000000 + 0.0001)", () 
   assert.equal(buy.row.unitPrice, "100000000000000.0001");
   assert.equal(buy.row.amount, "100100000000000.0001001");
   assert.equal(buy.cash.toString(), "-100100000000000.0001001");
+  // And a sale: 1.001 × (100000000000000 − 0.0001), received in full.
+  const sold = build(statement([trade({ side: "SELL", quantity: D("1.001"), unitPrice: D("100000000000000.0000"), brkg: D("0.0001") })]), LISTINGS, TZ);
+  assert.deepEqual(sold.problems, []);
+  const sell = sold.activities.find((a) => a.role === "trade")!;
+  assert.equal(sell.row.unitPrice, "99999999999999.9999");
+  assert.equal(sell.row.amount, "100099999999999.9998999");
+  assert.equal(sell.cash.toString(), "100099999999999.9998999");
 });
 
 test("a day's BUY comes before its SELL of the same security, whatever the file order (spec §3.7)", () => {
@@ -65,9 +72,10 @@ test("a trade's amount is quantity × net unit price exactly: 200000.001 × 1000
   assert.equal(r.trades[0].amount.toString(), "2000000030.0000001");
 });
 
-test("identical trades and equal deposits on one day get n = 0, 1 in file order, and deposits their Set Date", () => {
-  // Two identical buys (with STT), and two deposits of 1,000 set 16/11, the first traded 15/11.
-  const trades = [trade(), trade()];
+test("trades with equal tuple fields and equal deposits on one day get n = 0, 1 in file order, and deposits their Set Date", () => {
+  // Two buys equal in every tuple field but with different STT (0.70 and 0.71; STT isn't in the
+  // tuple), and two deposits of 1,000 set 16/11, the first traded 15/11.
+  const trades = [trade(), trade({ stt: D("0.71"), settlementAmount: D("702.03") })];
   const deposits = [deposit({ tranDate: "2026-11-15" }), deposit()];
   const r = build(statement(trades, deposits), LISTINGS, TZ);
   assert.deepEqual(r.problems, []);
@@ -82,6 +90,8 @@ test("identical trades and equal deposits on one day get n = 0, 1 in file order,
   // Six distinct record IDs, each the SHA-256 of its tuple.
   assert.deepEqual(r.activities.map((a) => a.row.sourceRecordId), want.map(([, t]) => ws1(t as unknown[])));
   assert.equal(new Set(r.activities.map((a) => a.row.sourceRecordId)).size, 6);
+  // Each STT is its own trade's.
+  assert.deepEqual(r.activities.filter((a) => a.role === "stt").map((a) => a.row.amount), ["0.7", "0.71"]);
   // Deposits are dated, and reach the ledger, on their Set Date, not their Tran Date.
   for (const a of r.activities.filter((x) => x.role === "deposit")) {
     assert.equal(a.localDate, "2026-11-16");

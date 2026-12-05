@@ -404,6 +404,14 @@ test("same-day sales of one security at one net price get the same times whateve
   assert.deepEqual(pair.map((a) => a.role), ["trade", ...sttAfter, "trade", ...sttAfter]);
   assert.deepEqual([...new Set(pair.map((a) => r.trades[a.trade!].trade.settlementDate))], [s1.settlementDate, late.settlementDate]);
   assert.ok(pair.every((a, i) => i === 0 || a.order === pair[i - 1].order + 1), "the pair's rows are consecutive");
+  // Each fee belongs to the sale just before it: its tuple is that sale's with "stt" in front, and
+  // it points back at that sale.
+  assert.ok(!s1.stt.isZero(), "the sale has STT");
+  for (const [i, a] of pair.entries()) {
+    if (a.role !== "stt") continue;
+    assert.deepEqual(a.tuple, ["stt", ...pair[i - 1].tuple]);
+    assert.equal(a.trade, pair[i - 1].trade);
+  }
 });
 
 test("amounts are quantity × net unit price exactly, never rounded", () => {
