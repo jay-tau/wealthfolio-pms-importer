@@ -705,6 +705,7 @@ test("generated items keep links as links, escape other < and > outside code spa
     "fix: ```csv``` should import (#14)",
     "fix!: move the settings (#19)\n\nBREAKING CHANGE: follow [the migration guide](<https://example.com/migrate>)",
     "fix: mail <mailto:a@example.com?subject=x> for help (#20)",
+    "fix: see [the spec](<docs/spec.md>) for the layouts (#21)",
   ]) commit(dir, message);
   let result = refresh(dir, "1.2.0");
   assert.equal(result.status, 0, result.stderr);
@@ -719,6 +720,7 @@ test("generated items keep links as links, escape other < and > outside code spa
       "- ```csv``` should import (#14)",
       "- Move the settings (#19)",
       "- Mail mailto:a@example.com?subject=x for help (#20)",
+      "- See [the spec](docs/spec.md) for the layouts (#21)",
     ],
   });
   release(dir);
