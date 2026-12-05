@@ -191,13 +191,15 @@ until a real export shows their shape.
 
 ## Limits
 
-The parser refuses, before reading them, input larger than any report it reads:
+The parser refuses input larger than any report it reads before decoding it as CSV:
 
 - a drop of more than 12 files (none of them is read);
 - a file larger than 5 MiB (5,242,880 bytes in UTF-8) or with more than 20,000 records (a quoted
-  multi-line field is one record).
+  multi-line field is one record). These two checks scan the file's whole text, counting bytes and
+  record ends, and stop as soon as a limit is passed; they don't decode it.
 
-A second file of a kind already dropped is recognised from its first records, read only until its
-title and header (or the Capital Gain/Loss header) identify it, and refused without reading the
-rest: a problem further on in it (a CR, broken quoting) doesn't hide that it's a second file of a
-kind. These problems name only the file's position in the drop.
+Then each file is decoded. A second file of a kind already dropped is decoded only until its title
+and header (or the Capital Gain/Loss header) identify it, and refused without decoding the rest: a
+problem further on in it (a CR, broken quoting) doesn't hide that it's a second file of a kind.
+
+These problems name only the file's position in the drop.
