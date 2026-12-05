@@ -165,7 +165,7 @@ export function validate(text: string): Validation {
   }
 
   if (kind === "openLots") {
-    for (let i = 0; i < 8; i++) if (records[i]?.length !== 16) p(i, "title records have 16 fields");
+    for (let i = 0; i < 8; i++) if (records[i]?.length !== 17) p(i, "title records have 17 fields");
     if (!label(3, DATE)) p(3, "as-of date");
     if (!label(4, /^Account : \S+ {5}\S/)) p(4, "account caption");
     if (!label(6, "DETAILED REPORT") || !label(7, "Equity")) p(6, "DETAILED REPORT / Equity");

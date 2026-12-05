@@ -68,7 +68,7 @@ function bankBook(p: Period): string {
 function openLots(p: Period): string {
   const ol = p.openLots;
   const out = [MANAGER, ADDRESS, "OPEN LOTS", dmy(ol.asOf), `Account : ${p.clientCode}     ${CAPTION}`, SCHEME,
-    "DETAILED REPORT", "Equity"].map((x) => pad(x, 16));
+    "DETAILED REPORT", "Equity"].map((x) => pad(x, 17));
   out.push(",Account,Buy Date,Quantity,Unit Cost,Total Cost,Price,Market Value,Unrealized Gain/Loss,No.of Days Held,,FMV on 31.01.2018,Effective Cost,Price Indicator,Effective Gain,ISIN Code,");
   const total = (label: string, t: Totals) =>
     `${label},,,${csvNum(t.quantity, 3)},,${n2(t.totalCost)},,${n2(t.marketValue)},${n2(t.gain)},,,,,,,`;

@@ -69,7 +69,9 @@ Grand Total,,,,, , , ,,Closing Balance,"-1,000.60",0.00,1.00,0.00,"3,998.40",,,,
 - `Opening Balance` is present only when the period doesn't start at inception. It's the first row
   after the header; the first detail row's Balance continues from it.
 - Rows are in settlement order. Within a day the observed order is all Buy rows, then all Sec. Tran.
-  Tax rows. A trade appears only once settled (sales settle T+1).
+  Tax rows. Where deposits and Sell rows sit within a day hasn't been seen; pairing doesn't depend on it.
+- Whether Bank Total sums printed rows or rounds the exact sum hasn't been seen; C5's tolerance
+  accepts either. A trade appears only once settled (sales settle T+1).
 - Cash change of a row = Buy/Sell Amount (signed) + Income − Expenses + Dep/With (signed). The
   printed Balance is the rounded exact running balance, so it can differ by a paisa from the
   previous Balance plus the printed amounts.
@@ -86,7 +88,7 @@ Grand Total,,,,, , , ,,Closing Balance,"-1,000.60",0.00,1.00,0.00,"3,998.40",,,,
 
 ## Open Lots (Generate Upload File = With Gain / Load)
 
-Records have 16 or 17 fields (trailing empty fields vary). Records:
+Records have 17 fields up to the end of the first group's lot rows, then 16. Records:
 
 ```
 <Manager name>,...
@@ -110,8 +112,8 @@ Detailed Total,,,<qty>,,<cost>,,<value>,<gain>,,,,,,,
 
 - One row per open buy lot, in security then buy-date order. Unit Cost excludes STT (the form's
   "Exclude STT From Cost" box, ticked by default).
-- Field counts: the header, the first section label and that section's lot rows have 17 fields
-  (the last empty); every later record has 16. The parser accepts 16 or 17 when the 17th is empty.
+- Field counts: the title records, the header, the first section label and that section's lot rows
+  have 17 fields (the last empty); every later record, from the first group's total row on, has 16. The parser accepts 16 or 17 when the 17th is empty.
 - Total rows (`<group> Total`, `Equity Total`, `Detailed Total`, and a final row whose first cell is
   empty) fill Quantity, Total Cost, Market Value and Unrealized Gain/Loss only. They're checked
   against the sum of lots, not imported.
