@@ -38,6 +38,9 @@ Conventions in `expected.json`:
   `x:` in the same file, that is, that step's state plus its `checkpoint` (its intervals added, its
   `to` as the record's `to`). `storedKeysAfter` lists every stored key after a step, by
   generation.
+- A summary step may list `builtFrom`: `<scenario dir>/<drop label>` references to the steps it
+  stands for; its checkpoint is their checkpoints merged in order. A record's `intervalDates` lists
+  every date it has written, or is about to write, a key for (scenario 10).
 - A later drop's C5 may give a `start`: `storedDate` (the last committed ledger date before `from`),
   its `stored` interval, the `opening` balance, and the `overlap` of [opening − 0.005, opening +
   0.005] with the stored interval, where the walk starts (spec §3.4). With no committed key before

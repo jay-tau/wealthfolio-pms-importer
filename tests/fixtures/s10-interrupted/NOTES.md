@@ -60,3 +60,14 @@ record (generation G1, `intervalDates` 16/11 to 19/11, `forgetting`) remains. Dr
 deletions for every date in `intervalDates` under G1 (16/11 and 17/11 again, harmlessly), then
 deletes the record. It never touches another generation's keys. The remaining keys (18/11, 19/11)
 are never read.
+
+**The same date in both generations.** Step h branches from d (scenario 1 imported under G1) and
+drops `s02-overlap` (19/11 to 25/11). Its start date is 18/11, which has a key in both generations:
+G1's [6763.495, 6763.5035] and G0's [9999.995, 10000.005]. Opening 6,763.50 ± 0.005 =
+[6763.495, 6763.505]: G1's overlap is [max(6763.495, 6763.495), min(6763.5035, 6763.505)] =
+[6763.495, 6763.5035], scenario 2's start; G0's is empty (9999.995 > 6763.505), so reading it would
+fail a correct drop. Only G1's is read, and everything else is scenario 2's.
+
+**The setup's sources.** Step e lists the steps it stands for in `builtFrom` (scenario 3, then 12 a,
+b and c); its checkpoint is their checkpoints merged in order, and each date is a Bank Book ledger
+date of the drop that wrote it.

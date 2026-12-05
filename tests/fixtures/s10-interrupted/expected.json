@@ -288,7 +288,14 @@
           "2026-11-30"
         ]
       },
-      "stateNote": "scenario 1 imported after the reset under generation G1: to 19/11, G1 keys 16/11 to 19/11. The G0 keys are still stored but never read"
+      "stateNote": "scenario 1 imported after the reset under generation G1: to 19/11, G1 keys 16/11 to 19/11. The G0 keys are still stored but never read",
+      "builtFrom": [
+        "s03-next-day/s03",
+        "s12-pending-across/a",
+        "s12-pending-across/b",
+        "s12-pending-across/c"
+      ],
+      "builtFromNote": "the checkpoint is the merge of these steps' checkpoints (scenario 3, then scenario 12 a, b and c), in order"
     },
     {
       "drop": "f: 30/11 again (an overlap after the reset)",
@@ -416,6 +423,290 @@
       },
       "outcome": "refused",
       "newCount": 0
+    },
+    {
+      "drop": "h: s02 after the reset (an alternative to e: overlap on 19/11, a date both generations have a key before)",
+      "state": "after d",
+      "files": {
+        "transactionStatement": "s02-overlap/transaction-statement.csv",
+        "bankBook": "s02-overlap/bank-book.csv",
+        "openLots": "s02-overlap/open-lots.csv",
+        "capitalGainLoss": "s02-overlap/capital-gain-loss.csv"
+      },
+      "period": {
+        "from": "2026-11-19",
+        "to": "2026-11-25"
+      },
+      "clientCode": "ZZ0001",
+      "openingBalance": "6763.5",
+      "activities": [
+        {
+          "date": "2026-11-19",
+          "order": 1,
+          "type": "SELL",
+          "trade": "S1",
+          "status": "already-imported"
+        },
+        {
+          "date": "2026-11-19",
+          "order": 2,
+          "type": "FEE",
+          "sttOf": "S1",
+          "amount": "0.99",
+          "status": "already-imported"
+        },
+        {
+          "date": "2026-11-19",
+          "order": 3,
+          "type": "BUY",
+          "trade": "T6",
+          "status": "already-imported"
+        },
+        {
+          "date": "2026-11-19",
+          "order": 4,
+          "type": "FEE",
+          "sttOf": "T6",
+          "amount": "0.75",
+          "status": "already-imported"
+        },
+        {
+          "date": "2026-11-19",
+          "order": 5,
+          "type": "SELL",
+          "trade": "S2",
+          "status": "already-imported"
+        },
+        {
+          "date": "2026-11-19",
+          "order": 6,
+          "type": "FEE",
+          "sttOf": "S2",
+          "amount": "1",
+          "status": "already-imported"
+        },
+        {
+          "date": "2026-11-19",
+          "order": 7,
+          "type": "FEE",
+          "rounding": "-0.0003",
+          "amount": "0.0003",
+          "status": "already-imported"
+        },
+        {
+          "date": "2026-11-20",
+          "order": 1,
+          "type": "FEE",
+          "rounding": "-0.0065",
+          "amount": "0.0065",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-23",
+          "order": 1,
+          "type": "BUY",
+          "trade": "T7",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-23",
+          "order": 2,
+          "type": "CREDIT",
+          "subtype": "REFUND",
+          "isExternal": false,
+          "rounding": "0.0096",
+          "amount": "0.0096",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-24",
+          "order": 1,
+          "type": "SELL",
+          "trade": "S3",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-24",
+          "order": 2,
+          "type": "FEE",
+          "sttOf": "S3",
+          "amount": "1.53",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-25",
+          "order": 1,
+          "type": "FEE",
+          "rounding": "-0.002",
+          "amount": "0.002",
+          "status": "new"
+        }
+      ],
+      "pendingAtTo": [],
+      "replay": {
+        "cashAtTo": "8972.42",
+        "holdings": {
+          "INE000X01014": "3",
+          "INE000Y01012": "5",
+          "INF000Z01018": "105"
+        },
+        "lots": [
+          {
+            "isin": "INE000X01014",
+            "buyDate": "2026-11-17",
+            "quantity": "3",
+            "unitCost": "101.3941",
+            "cost": "304.1823"
+          },
+          {
+            "isin": "INE000Y01012",
+            "buyDate": "2026-11-17",
+            "quantity": "2",
+            "unitCost": "245.6973",
+            "cost": "491.3946"
+          },
+          {
+            "isin": "INE000Y01012",
+            "buyDate": "2026-11-19",
+            "quantity": "3",
+            "unitCost": "249.9499",
+            "cost": "749.8497"
+          },
+          {
+            "isin": "INF000Z01018",
+            "buyDate": "2026-11-16",
+            "quantity": "48",
+            "unitCost": "20.1271",
+            "cost": "966.1008"
+          },
+          {
+            "isin": "INF000Z01018",
+            "buyDate": "2026-11-18",
+            "quantity": "30",
+            "unitCost": "20.3197",
+            "cost": "609.591"
+          },
+          {
+            "isin": "INF000Z01018",
+            "buyDate": "2026-11-23",
+            "quantity": "27",
+            "unitCost": "20.5648",
+            "cost": "555.2496"
+          }
+        ],
+        "disposals": [
+          {
+            "sale": "S1",
+            "buyDate": "2026-11-16",
+            "quantity": "7",
+            "proceeds": "769.5387",
+            "cost": "701.3181",
+            "gain": "68.2206"
+          },
+          {
+            "sale": "S1",
+            "buyDate": "2026-11-17",
+            "quantity": "2",
+            "proceeds": "219.8682",
+            "cost": "202.7882",
+            "gain": "17.08"
+          },
+          {
+            "sale": "S2",
+            "buyDate": "2026-11-17",
+            "quantity": "4",
+            "proceeds": "999.7996",
+            "cost": "982.7892",
+            "gain": "17.0104"
+          },
+          {
+            "sale": "S3",
+            "buyDate": "2026-11-17",
+            "quantity": "6",
+            "proceeds": "1529.082",
+            "cost": "1474.1838",
+            "gain": "54.8982"
+          }
+        ]
+      },
+      "checks": {
+        "C1": "pass",
+        "C2": "pass",
+        "C3": "pass",
+        "C4": "pass",
+        "C5": {
+          "result": "pass",
+          "why": "The last committed ledger date before 19/11 under generation G1 is 18/11, stored [6763.495, 6763.5035]. Opening Balance 6,763.50 ± 0.005 = [6763.495, 6763.505] overlaps it; the walk is scenario 2's. G0's 18/11 [9999.995, 10000.005] isn't read: it would be disjoint from [6763.495, 6763.505] and fail C5.",
+          "start": {
+            "storedDate": "2026-11-18",
+            "stored": [
+              "6763.495",
+              "6763.5035"
+            ],
+            "opening": "6763.5",
+            "overlap": [
+              "6763.495",
+              "6763.5035"
+            ]
+          },
+          "rebuiltCommitted": {
+            "2026-11-19": [
+              "6012.895",
+              "6012.905"
+            ]
+          }
+        },
+        "C6": "not-applicable",
+        "C7": "pass",
+        "C8": "pass",
+        "C9": "pass",
+        "C10": "not-applicable",
+        "C11": {
+          "result": "pass",
+          "why": "Committed day 19/11: the 7 stored activities match the 7 rebuilt ones by record ID and on every field. 20/11 to 25/11 are after the record's `to`, and nothing is stored there."
+        }
+      },
+      "outcome": "import",
+      "newCount": 6,
+      "alreadyImportedCount": 7,
+      "checkpoint": {
+        "to": "2026-11-25",
+        "intervals": {
+          "2026-11-19": [
+            "6012.895",
+            "6012.905"
+          ],
+          "2026-11-20": [
+            "8000.11",
+            "8000.115"
+          ],
+          "2026-11-23": [
+            "7444.865",
+            "7444.8654"
+          ],
+          "2026-11-25": [
+            "8972.415",
+            "8972.4224"
+          ]
+        }
+      },
+      "stateNote": "scenario 1 imported under G1 (to 19/11, G1 keys 16/11 to 19/11). G0 still holds 16/11, 18/11 and 28/11. 18/11 is the start date here and has a key in both generations: G1's [6763.495, 6763.5035] overlaps the opening band, G0's [9999.995, 10000.005] doesn't. Only G1's is read.",
+      "storedKeysAfter": {
+        "G0": [
+          "2026-11-16",
+          "2026-11-18",
+          "2026-11-28"
+        ],
+        "G1": [
+          "2026-11-16",
+          "2026-11-17",
+          "2026-11-18",
+          "2026-11-19",
+          "2026-11-20",
+          "2026-11-23",
+          "2026-11-25"
+        ]
+      }
     }
   ]
 }
