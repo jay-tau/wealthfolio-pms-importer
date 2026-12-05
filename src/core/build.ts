@@ -201,7 +201,11 @@ export function build(statement: Statement, listings: Listings, pinnedTimezone: 
   // settlement date, then file position, each followed by its STT.
   type Pending = Omit<BuiltActivity, "order" | "instant" | "row"> & { row: Omit<ActivityRow, "date" | "sourceRecordId"> };
   const byDate = new Map<LocalDate, Pending[]>();
-  const push = (p: Pending) => byDate.set(p.localDate, [...(byDate.get(p.localDate) ?? []), p]);
+  const push = (p: Pending) => {
+    const day = byDate.get(p.localDate);
+    if (day) day.push(p);
+    else byDate.set(p.localDate, [p]);
+  };
   for (const d of deposits) {
     push({
       role: "deposit", localDate: d.row.setDate, tuple: d.tuple, cash: d.row.depWith, cashDate: d.row.setDate, source: d.row.source,
