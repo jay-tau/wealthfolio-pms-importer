@@ -80,23 +80,27 @@ test("identical trades and equal deposits on one day get n = 0, 1 in file order,
 });
 
 test("a day's deposits get the same times whatever order the Bank Book lists them in", () => {
-  // ₹1 and ₹9,999 set on 16/11, listed in either order by two exports (with a third, equal to the
-  // first, so occurrence numbers count too), and a trade.
-  const one = (tranDate: string) => deposit({ depWith: D("1"), tranDate });
-  const big = deposit({ depWith: D("9999") });
-  const exports = [[one("2026-11-16"), big, one("2026-11-15")], [big, one("2026-11-15"), one("2026-11-16")]];
+  // ₹9 (twice, so occurrence numbers count too) and two amounts that are one paisa apart, set on 16/11,
+  // listed in different orders by two exports, and a trade. ₹9 sorts after the large amounts as a
+  // string, and the large amounts are the same JavaScript number, so only an exact comparison passes.
+  const nine = (tranDate: string) => deposit({ depWith: D("9"), tranDate });
+  const lo = deposit({ depWith: D("100000000000000.01") });
+  const hi = deposit({ depWith: D("100000000000000.02") });
+  assert.equal(Number("100000000000000.01"), Number("100000000000000.02"));
+  const exports = [[nine("2026-11-16"), hi, nine("2026-11-15"), lo], [lo, nine("2026-11-15"), hi, nine("2026-11-16")]];
   const times = exports.map((ledger) => {
     const r = build(statement([trade()], ledger), LISTINGS, TZ);
     assert.deepEqual(r.problems, []);
     return r.activities.map((a) => [a.row.sourceRecordId, a.role, a.row.amount, a.order, a.instant, a.row.date]);
   });
   assert.deepStrictEqual(times[1], times[0]);
-  // Smallest first: the two ₹1 deposits (n 0, 1) at 09:00:01 and 09:00:02, ₹9,999 at 09:00:03.
+  // Smallest first: the two ₹9 deposits (n 0, 1) at 09:00:01 and 09:00:02, then …01 and …02.
   assert.deepEqual(times[0].map(([id, role, amount, order]) => [role, amount, order, id]), [
-    ["deposit", "1", 1, ws1(["deposit", "2026-11-16", "1", 0])], ["deposit", "1", 2, ws1(["deposit", "2026-11-16", "1", 1])],
-    ["deposit", "9999", 3, ws1(["deposit", "2026-11-16", "9999", 0])],
-    ["trade", "701.3181", 4, ws1(["trade", "INE000X01014", "2026-11-16", "2026-11-16", "BUY", "NSE", "7", "100.125", "0.0633", 0])],
-    ["stt", "0.7", 5, ws1(["stt", "trade", "INE000X01014", "2026-11-16", "2026-11-16", "BUY", "NSE", "7", "100.125", "0.0633", 0])],
+    ["deposit", "9", 1, ws1(["deposit", "2026-11-16", "9", 0])], ["deposit", "9", 2, ws1(["deposit", "2026-11-16", "9", 1])],
+    ["deposit", "100000000000000.01", 3, ws1(["deposit", "2026-11-16", "100000000000000.01", 0])],
+    ["deposit", "100000000000000.02", 4, ws1(["deposit", "2026-11-16", "100000000000000.02", 0])],
+    ["trade", "701.3181", 5, ws1(["trade", "INE000X01014", "2026-11-16", "2026-11-16", "BUY", "NSE", "7", "100.125", "0.0633", 0])],
+    ["stt", "0.7", 6, ws1(["stt", "trade", "INE000X01014", "2026-11-16", "2026-11-16", "BUY", "NSE", "7", "100.125", "0.0633", 0])],
   ]);
 });
 

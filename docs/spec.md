@@ -238,7 +238,8 @@ real export that contains one is checked before release (§9).
 ### 3.7 Same-day order and timezone
 
 Wealthfolio orders same-day activities by time, then creation time, then ID. The add-on gives each
-activity a time on its date, independent of report sections and of the order rows are listed in:
+activity a time on its date, independent of report sections and of the order the Bank Book lists
+deposits in; only trades that tie on ISIN, side and settlement date keep their Transaction Statement order:
 deposits first, smallest amount first (equal ones by occurrence number, §4.3); then trades ordered by
 ISIN, BUY before SELL, then settlement date, then Transaction Statement file position among
 same-ISIN same-side trades with the same settlement date; each trade's STT straight after it;
