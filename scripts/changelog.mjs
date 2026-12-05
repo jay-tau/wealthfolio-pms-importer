@@ -164,7 +164,8 @@ const byVersion = (a, b) => {
 // line is refused, quoted.
 export function parseAbandoned(text, file = ABANDONED) {
   const tags = new Set();
-  text.replace(/^\uFEFF/, "").split(/\r?\n/).forEach((line, i) => {
+  text.split(/\r?\n/).forEach((line, i) => {
+    // trim() drops tabs, a CR and a byte order mark too.
     const tag = line.replace(/#.*/, "").trim();
     if (!tag) return;
     if (!RELEASE_TAG.test(tag)) throw new Error(`${file}, line ${i + 1}: ${JSON.stringify(line)}: expected a tag like v1.2.0, then an optional # comment`);
