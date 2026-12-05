@@ -264,8 +264,9 @@ check screen says "Matches the statement up to <to>".
 Every row: `isDraft: false`, `isValid: true`, decimals as strings. The rows sent to `import` are the
 ones `checkImport` returned (with Wealthfolio's resolved fields), provided every row is valid and
 none is flagged a duplicate; otherwise nothing is sent and the screen says why. `checkImport` returns
-amounts as JS numbers, so the add-on puts its own decimal strings back into `quantity`, `unitPrice`,
-`amount`, `fee` and `tax` before importing, after checking the returned numbers equal them. After
+amounts as JS numbers, which can lose digits for large values, so the add-on always puts its own
+exact decimal strings back into `quantity`, `unitPrice`, `amount`, `fee` and `tax` before importing
+and never relies on the returned numbers. After
 every `import`, the host layer checks the result, because `import` reports failure by resolving, not
 by throwing: it needs `summary.success: true` with `summary.imported` and `persistedRows` both equal
 to the number of rows sent. An empty `import([])` resolves with `success: false`. Rows that are all

@@ -196,9 +196,11 @@ None of these change the design; they pin down details. This PR makes them in `d
    - A CREDIT's `metadata.flow` sits beside, not inside, `metadata.addons`.
 
    The normaliser should treat `""` as no asset.
-5. **§4.1, decimals sent to `import`.** `checkImport` returns decimals as JS numbers. The add-on
-   puts its own decimal strings back into the returned rows after checking each returned number
-   equals the planned decimal.
+5. **§4.1, decimals sent to `import`.** `checkImport` returns decimals as JS numbers, which can
+   lose digits for large values (e.g. 200000.001 × 10000.0001 = 2000000030.0000001 doesn't survive
+   a binary64 round trip). The add-on always puts its own exact decimal strings back into the
+   returned rows and never relies on the returned numbers; comparing through JS numbers can't detect
+   that loss.
 6. **§3.7, timezone unset.** Wealthfolio's setting is `""` when unset, so §3.7 says "UTC if it's
    unset or `""`". The spike didn't test how Wealthfolio assigns activities to days when the
    timezone is `""`; it set Asia/Kolkata first. The step that pins the timezone (step 7) should check
