@@ -332,6 +332,16 @@ test("order ambiguity (spec §3.7): same day, ISIN and side, different settlemen
   assert.deepEqual(build(later("105"), LISTINGS, TZ).problems.map((p) => [p.code, p.record]), [["order-ambiguous", x3.source.record]]);
   // The same net price and quantity: the order changes nothing, so it's accepted.
   assert.deepEqual(build(later("105", "6"), LISTINGS, TZ).problems, []);
+  // X3 printed under another name that the files map to the same ISIN: the same security, so the
+  // pair is still refused (grouping is by ISIN, not by printed name).
+  const aliased = later();
+  const alias = "EXAMPLE INDUSTRIES LIMITED";
+  const renamed = {
+    ...aliased,
+    isinByName: new Map([...aliased.isinByName, [alias, aliased.isinByName.get(x3.name)!]]),
+    trades: aliased.trades.map((t) => (t.source.record === x3.source.record ? { ...t, name: alias } : t)),
+  };
+  assert.deepEqual(build(renamed, LISTINGS, TZ).problems.map((p) => [p.code, p.record]), [["order-ambiguous", x3.source.record]]);
 });
 
 test("same-day buys of one security at one net price get the same times whatever their file order and section (spec §3.7)", () => {
@@ -368,21 +378,26 @@ test("same-day sales of one security at one net price get the same times whateve
   const laterDay = new Date(`${s1.settlementDate}T00:00:00Z`);
   laterDay.setUTCDate(laterDay.getUTCDate() + 2);
   const late = { ...s1, settlementDate: laterDay.toISOString().slice(0, 10) };
-  const variant = (lateFirst: boolean, lateSettled: boolean) => {
+  const variant = (lateFirst: boolean, lateSettled: boolean, firstSettled = s1.settled) => {
     const others = st.trades.filter((t) => t !== s1);
-    const pair = lateFirst ? [{ ...late, settled: lateSettled }, s1] : [s1, { ...late, settled: lateSettled }];
+    const first = { ...s1, settled: firstSettled };
+    const pair = lateFirst ? [{ ...late, settled: lateSettled }, first] : [first, { ...late, settled: lateSettled }];
     const r = build({ ...st, trades: [...pair, ...others].map((t, position) => ({ ...t, position })) }, LISTINGS, TZ);
-    assert.deepEqual(r.problems, [], `late first: ${lateFirst}, settled: ${lateSettled}`);
+    assert.deepEqual(r.problems, [], `late first: ${lateFirst}, settled: ${lateSettled}, first settled: ${firstSettled}`);
     return r;
   };
   const times = (r: ReturnType<typeof build>) => Object.fromEntries(r.activities.map((a) => [a.row.sourceRecordId, `${a.localDate} ${a.order} ${a.instant}`]));
   const reference = times(variant(false, false));
+  // Every file order and section for both: a drop ending before either settles, one ending between
+  // the two settlements, and one ending after both.
   for (const lateFirst of [false, true]) {
-    for (const lateSettled of [false, true]) assert.deepStrictEqual(times(variant(lateFirst, lateSettled)), reference, `late first: ${lateFirst}, settled: ${lateSettled}`);
+    for (const [firstSettled, lateSettled] of [[false, false], [true, false], [true, true]]) {
+      assert.deepStrictEqual(times(variant(lateFirst, lateSettled, firstSettled)), reference, `late first: ${lateFirst}, settled: ${firstSettled}, ${lateSettled}`);
+    }
   }
   // The earlier settlement comes first, each sale straight followed by its STT, even when the later
   // one is listed first.
-  const r = variant(true, true);
+  const r = variant(true, true, true);
   const isPair = (t: (typeof r.trades)[number]["trade"]) => t.side === "SELL" && t.name === s1.name && t.tradeDate === s1.tradeDate;
   const pair = r.activities.filter((a) => a.trade !== undefined && isPair(r.trades[a.trade].trade));
   const sttAfter = s1.stt.isZero() ? [] : ["stt"];

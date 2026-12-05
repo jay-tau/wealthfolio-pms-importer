@@ -36,6 +36,24 @@ const deposit = (over: Partial<LedgerRow> = {}): LedgerRow => ({
 const statement = (trades: Trade[], ledger: LedgerRow[] = []): Statement => ({ ...S01, trades: trades.map((t, position) => ({ ...t, position })), ledger });
 const ws1 = (tuple: unknown[]) => "ws1:" + createHash("sha256").update(JSON.stringify(tuple), "utf8").digest("hex");
 
+test("the net unit price is exact too: 1.001 × (100000000000000 + 0.0001)", () => {
+  // As a binary64 number, 100000000000000.0001 is 100000000000000: the brokerage would vanish.
+  const r = build(statement([trade({ quantity: D("1.001"), unitPrice: D("100000000000000.0000"), brkg: D("0.0001") })]), LISTINGS, TZ);
+  assert.deepEqual(r.problems, []);
+  const buy = r.activities.find((a) => a.role === "trade")!;
+  assert.equal(buy.row.unitPrice, "100000000000000.0001");
+  assert.equal(buy.row.amount, "100100000000000.0001001");
+  assert.equal(buy.cash.toString(), "-100100000000000.0001001");
+});
+
+test("a day's BUY comes before its SELL of the same security, whatever the file order (spec §3.7)", () => {
+  // T1 and a sale of the same 7 shares on the same day, settling the same day, the sale printed first.
+  const r = build(statement([trade({ side: "SELL" }), trade()]), LISTINGS, TZ);
+  assert.deepEqual(r.problems, []);
+  assert.deepEqual(r.activities.map((a) => [a.role, a.row.activityType, a.order]), [["trade", "BUY", 1], ["stt", "FEE", 2], ["trade", "SELL", 3], ["stt", "FEE", 4]]);
+  assert.equal(r.trades[r.activities[0].trade!].trade.position, 1, "the BUY is the second row in the file");
+});
+
 test("a trade's amount is quantity × net unit price exactly: 200000.001 × 10000.0001", () => {
   // The spike's non-integral amount: binary64 can't hold it (2000000030.0000002 after toFixed(7)).
   const r = build(statement([trade({ quantity: D("200000.001"), unitPrice: D("10000"), brkg: D("0.0001") })]), LISTINGS, TZ);
