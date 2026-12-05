@@ -79,6 +79,27 @@ test("identical trades and equal deposits on one day get n = 0, 1 in file order,
   assert.deepEqual(on16(wider.activities), on16(r.activities));
 });
 
+test("a day's deposits get the same times whatever order the Bank Book lists them in", () => {
+  // ₹1 and ₹9,999 set on 16/11, listed in either order by two exports (with a third, equal to the
+  // first, so occurrence numbers count too), and a trade.
+  const one = (tranDate: string) => deposit({ depWith: D("1"), tranDate });
+  const big = deposit({ depWith: D("9999") });
+  const exports = [[one("2026-11-16"), big, one("2026-11-15")], [big, one("2026-11-15"), one("2026-11-16")]];
+  const times = exports.map((ledger) => {
+    const r = build(statement([trade()], ledger), LISTINGS, TZ);
+    assert.deepEqual(r.problems, []);
+    return r.activities.map((a) => [a.row.sourceRecordId, a.role, a.row.amount, a.order, a.instant, a.row.date]);
+  });
+  assert.deepStrictEqual(times[1], times[0]);
+  // Smallest first: the two ₹1 deposits (n 0, 1) at 09:00:01 and 09:00:02, ₹9,999 at 09:00:03.
+  assert.deepEqual(times[0].map(([id, role, amount, order]) => [role, amount, order, id]), [
+    ["deposit", "1", 1, ws1(["deposit", "2026-11-16", "1", 0])], ["deposit", "1", 2, ws1(["deposit", "2026-11-16", "1", 1])],
+    ["deposit", "9999", 3, ws1(["deposit", "2026-11-16", "9999", 0])],
+    ["trade", "701.3181", 4, ws1(["trade", "INE000X01014", "2026-11-16", "2026-11-16", "BUY", "NSE", "7", "100.125", "0.0633", 0])],
+    ["stt", "0.7", 5, ws1(["stt", "trade", "INE000X01014", "2026-11-16", "2026-11-16", "BUY", "NSE", "7", "100.125", "0.0633", 0])],
+  ]);
+});
+
 test("each trade's STT is the activity right after it, even when two STT amounts are equal", () => {
   // EXAMPLE POWER (INE000Y01012) and EXAMPLE INDUSTRIES (INE000X01014) buys on 16/11, both with STT
   // 0.70, POWER first in the file: the day's order puts INDUSTRIES first (ISIN order), so linking the

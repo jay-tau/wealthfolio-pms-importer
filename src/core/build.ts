@@ -205,7 +205,9 @@ export function build(statement: Statement, listings: Listings, pinnedTimezone: 
       return { row: r, tuple: [...key, depositN(key)] };
     });
 
-  // Same-day order (spec §3.7): deposits in Bank Book order; then trades by ISIN, BUY before SELL,
+  // Same-day order (spec §3.7): deposits by exact amount, then occurrence number (n, counted in Bank
+  // Book order), so two exports listing a day's deposits in different orders give them the same
+  // times; then trades by ISIN, BUY before SELL,
   // settlement date, then file position, each followed by its STT.
   type Pending = Omit<BuiltActivity, "order" | "instant" | "row"> & { row: Omit<ActivityRow, "date" | "sourceRecordId"> };
   const byDate = new Map<LocalDate, Pending[]>();
@@ -214,7 +216,8 @@ export function build(statement: Statement, listings: Listings, pinnedTimezone: 
     if (day) day.push(p);
     else byDate.set(p.localDate, [p]);
   };
-  for (const d of deposits) {
+  const depositOrder = [...deposits].sort((a, b) => a.row.depWith.cmp(b.row.depWith) || a.tuple[3] - b.tuple[3]);
+  for (const d of depositOrder) {
     push({
       role: "deposit", localDate: d.row.setDate, tuple: d.tuple, cash: d.row.depWith, cashDate: d.row.setDate, source: d.row.source,
       row: { activityType: "DEPOSIT", symbol: "", amount: d.row.depWith.toString(), fee: "0", tax: "0", currency: "INR", comment: COMMENT, isDraft: false, isValid: true },
