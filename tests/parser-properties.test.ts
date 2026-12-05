@@ -106,8 +106,9 @@ test("parse(render(period)) gives back the period's statement fields", () =>
     const d = readDrop(order.map((k) => files[k]!));
     assert.deepEqual(d.problems, []);
     assert.deepEqual(plainJson(parsed(d.statement!)), plainJson(expected(p)));
-    // Each report is recognised by its content, wherever it is in the drop.
-    for (const [i, k] of order.entries()) assert.equal(d.statement!.files[k], i + 1);
+    // Each report is recognised by its content, wherever it is in the drop: statement.files is exactly
+    // the dropped kinds, each at its position in the drop, and nothing else.
+    assert.deepStrictEqual(d.statement!.files, Object.fromEntries(order.map((k, i) => [k, i + 1])));
     // Rows of one sale share a Sale Ref, and different sales have different ones.
     const bySale = new Map<string, string>();
     p.gains.forEach((g, i) => {
