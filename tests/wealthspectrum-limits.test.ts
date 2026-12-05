@@ -201,6 +201,11 @@ test("a number with more than 15 digits before the decimal point is refused befo
   assert.deepStrictEqual(sixteen.result, tooLarge(2));
   assert.ok(sixteen.parsed.length > 0, "the file's other numbers were converted");
   unconverted(sixteen, "1,000,000,000,000,000.00");
+  // Exactly the conversions of the same file with that cell not a number at all: no part of the
+  // 16-digit value (with or without its decimals) is converted.
+  const notNumber = conversions(() => readReport(balance("ZQX"), 2));
+  assert.deepEqual(notNumber.result.problems.map((p) => [p.code, p.record, p.column]), [["bad-number", 19, 15]]);
+  assert.deepStrictEqual({ parsed: sixteen.parsed, bigints: sixteen.bigints }, { parsed: notNumber.parsed, bigints: notNumber.bigints });
   // A 1 MB number, grouped (so it has the shape of one) or not, is refused without converting it.
   const grouped = "1" + ",000".repeat(262_144);
   const ungrouped = "1".repeat(1_048_576);
