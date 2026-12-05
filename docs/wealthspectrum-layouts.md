@@ -188,3 +188,29 @@ Total,,,Closing Balance,"5,000.00",0.00,"5,000.00","5,000.00",0.00,"5,000.00"
 Empty reports (a period with no trades, no open lots, or no Cash Rec/Payable row), and any row kind
 not listed above. The parser refuses them
 until a real export shows their shape.
+
+## Limits
+
+The parser refuses input larger than any report it reads before decoding it as CSV:
+
+- a drop of more than 12 files (none of them is read);
+- a file larger than 5 MiB (5,242,880 bytes in UTF-8) or with more than 20,000 records (a quoted
+  multi-line field is one record). These two checks scan the file's whole text, counting bytes and
+  record ends, and stop as soon as a limit is passed; they don't decode it.
+
+Then each file is decoded. A full read first checks the whole text for a byte-order mark or a CR
+(an encoding problem, whatever else the file holds). Once decoding begins, a record is refused as
+soon as its 65th field starts (more than 64 fields; the widest report, the Statement of Capital
+Gain/Loss, has 26), before any of that field is decoded, in a full read and in the kind check
+below. A second file of a kind already dropped is decoded
+only until its title and header (or the Capital Gain/Loss header) identify it, and refused without
+decoding the rest: a problem further on in it (a CR, broken quoting) doesn't hide that it's a second
+file of a kind.
+
+In the numeric fields the parser validates, a number with more than 15 digits before the decimal
+point (sign and grouping commas aside) is refused before it's converted to a number, so a long digit
+string costs only a scan. The largest a two-decimal field can hold is then 999,999,999,999,999.99,
+far beyond any amount in these reports. Cells the parser discards aren't read as numbers at all.
+
+These problems name only the file's position in the drop, and for a record or a number its record
+(and column).
