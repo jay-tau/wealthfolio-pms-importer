@@ -60,7 +60,10 @@ function assertTradesMatch(p: Period, r: BuildResult) {
     assert.equal(row.metadata!.settlementAmount, plain(g.trade.side === "Buy" ? -g.settlementAmount : g.settlementAmount));
     assert.equal(row.metadata!.nameHash, nameHash(g.trade.security.name));
     assert.equal(bt.stt === undefined, g.stt === 0n);
-    if (bt.stt !== undefined) assert.equal(r.activities[bt.stt].row.amount, plain(g.stt));
+    if (bt.stt !== undefined) {
+      assert.equal(r.activities[bt.stt].row.amount, plain(g.stt));
+      assert.equal(r.activities[bt.stt].trade, i, `trade ${i}: its STT points back at it`);
+    }
   }
 }
 

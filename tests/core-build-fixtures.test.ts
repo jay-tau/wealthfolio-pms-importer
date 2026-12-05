@@ -218,7 +218,11 @@ for (const dir of scenarios) {
         assert.equal(r.activities[t.activity].trade, i);
         assert.equal(r.activities[t.activity].role, "trade");
         if (t.trade.stt.isZero()) assert.equal(t.stt, undefined);
-        else assert.equal(r.activities[t.stt!].role, "stt");
+        else {
+          assert.equal(r.activities[t.stt!].role, "stt");
+          assert.equal(r.activities[t.stt!].trade, i, "the STT points back at its own trade");
+          assert.equal(t.stt, t.activity + 1, "the STT is the activity right after its trade");
+        }
       }
       compared++;
     }
