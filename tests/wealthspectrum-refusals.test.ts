@@ -40,3 +40,16 @@ test("Bank Book detail rows must be in Set Date order; same-day order is kept as
   };
   assert.deepEqual(edited("s01-inception/bank-book.csv", sameDay), []);
 });
+
+test("a report is recognised by its title and header together: an Appraisal or Capital Register whose scheme line reads BANK BOOK", () => {
+  // Record 3 of both is the scheme name, where the Bank Book prints its title.
+  for (const [path, kind] of [["s01-inception/portfolio-appraisal.csv", "portfolioAppraisal"], ["s01-inception/capital-register.csv", "capitalRegister"]]) {
+    const text = apply(path, on("EXAMPLE EQUITY STRATEGY,", "EXAMPLE EQUITY STRATEGY", "BANK BOOK"));
+    assert.match(text.split("\n")[2], /^BANK BOOK,/);
+    const r = readReport(text, 1);
+    assert.deepEqual([r.kind, r.problems], [kind, []], path);
+  }
+  // With no exact match, the title alone still names the report whose header changed.
+  assert.deepEqual(edited("s01-inception/bank-book.csv", on("Code,Name,", "Code,Name,", "Code,Nome,")), [["header-changed", 6, undefined]]);
+  assert.deepEqual(readReport(apply("s01-inception/bank-book.csv", on("Code,Name,", "Code,Name,", "Code,Nome,")), 1).kind, "bankBook");
+});

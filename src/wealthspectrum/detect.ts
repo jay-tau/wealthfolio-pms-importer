@@ -54,16 +54,16 @@ function isHeader(kind: ReportKind, rec: Rec | undefined, header: string): boole
   return cells.length === want.length && cells.every((c, i) => c === want[i]);
 }
 
-/** The report kind, and whether its header row is the exact known one. */
+/** The report kind, and whether its header row is the exact known one. A report whose title and
+ * header both match wins; only when none does is a title alone used, to report a changed header.
+ * (A title line can also be another report's free text: an Appraisal whose scheme name, on the Bank
+ * Book's title line, is "BANK BOOK" is still an Appraisal.) */
 export function detect(recs: Rec[]): { kind: ReportKind; headerOk: boolean; headerRecord: number } | undefined {
   if (isHeader("capitalGainLoss", recs[0], CGL_HEADER)) return { kind: "capitalGainLoss", headerOk: true, headerRecord: 0 };
-  for (const l of LAYOUTS) {
-    const t = recs[l.titleRecord];
-    if (isLabel(t) && t.cells[0] === l.title) {
-      return { kind: l.kind, headerOk: isHeader(l.kind, recs[l.headerRecord], l.header), headerRecord: l.headerRecord };
-    }
-  }
-  return undefined;
+  const titled = LAYOUTS.filter((l) => isLabel(recs[l.titleRecord]) && recs[l.titleRecord].cells[0] === l.title);
+  const exact = titled.find((l) => isHeader(l.kind, recs[l.headerRecord], l.header));
+  const l = exact ?? titled[0];
+  return l && { kind: l.kind, headerOk: l === exact, headerRecord: l.headerRecord };
 }
 
 /** Reads one dropped file. `file` is its 1-based position in the drop. */
