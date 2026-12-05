@@ -89,3 +89,13 @@ jobs:
           fi
           gh release create "$GITHUB_REF_NAME" "$ZIP" "$ZIP.sha256" --verify-tag \
             --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+          # --verify-tag only checks that the tag exists. If the tag moved while the release was
+          # being created (or can't be read back), delete the release and its assets and fail.
+          tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha) || tagged=unreadable
+          released=$(gh release view "$GITHUB_REF_NAME" --json tagName --jq .tagName) || released=unreadable
+          if [ "$tagged" != "$GITHUB_SHA" ] || [ "$released" != "$GITHUB_REF_NAME" ]; then
+            gh release delete "$GITHUB_REF_NAME" --yes \
+              || echo "::error::Couldn't delete the release $GITHUB_REF_NAME; delete it by hand"
+            echo "::error::After publishing, $GITHUB_REF_NAME names $tagged and the release's tag is $released, not the built commit $GITHUB_SHA; the release was deleted"
+            exit 1
+          fi

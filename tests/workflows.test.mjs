@@ -53,6 +53,22 @@ test("the release publishes only a tag on main that still names the built commit
   const create = at("gh release create");
   assert.ok(at("compare/$GITHUB_SHA...main") < create, "the main check comes after publishing");
   assert.ok(at("commits/refs/tags/$GITHUB_REF_NAME") < create, "the tag check comes after publishing");
+  // After publishing: the tag and the release's tag are read again, and a mismatch deletes the
+  // release and fails the job.
+  const after = publish.slice(create);
+  const verify = [
+    'tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha) || tagged=unreadable',
+    'released=$(gh release view "$GITHUB_REF_NAME" --json tagName --jq .tagName) || released=unreadable',
+    'if [ "$tagged" != "$GITHUB_SHA" ] || [ "$released" != "$GITHUB_REF_NAME" ]; then',
+    'gh release delete "$GITHUB_REF_NAME" --yes',
+    "exit 1",
+  ].map((text) => {
+    const index = after.indexOf(text);
+    assert.notEqual(index, -1, `after gh release create, no ${text}`);
+    return index;
+  });
+  assert.deepEqual([...verify].sort((a, b) => a - b), verify, "the post-publish check is out of order");
+  assert.doesNotMatch(after, /--cleanup-tag/, "deleting the release must keep the tag");
   assert.match(release, /- if: github\.event\.repository\.visibility == 'public' \|\| vars\.ATTEST_BUILD_PROVENANCE == 'true'\n\s+uses: actions\/attest@/);
 });
 
