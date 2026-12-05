@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
-import { type Listings, MAX_ORDER, activityTime, build, isPendingOn, timeOf, wallTime } from "../src/core/index.ts";
+import { DATE_FLOOR, type Listings, MAX_ORDER, activityTime, build, isPendingOn, timeOf, wallTime } from "../src/core/index.ts";
 import { Decimal, type LedgerRow, type Statement, type Trade, readDrop } from "../src/wealthspectrum/index.ts";
 
 const D = (s: string) => Decimal.parse(s);
@@ -184,6 +184,35 @@ test("a date the pinned timezone skipped is refused with a fixed message naming 
   assert.deepEqual(rd.problems.map((p) => [p.code, p.report, p.record, p.message]), [["skipped-local-time", "bankBook", dep.source.record, message("Bank Book", 2, dep.source.record, dep.source.line)]]);
   // The same drops elsewhere are fine.
   assert.deepEqual(build(statement([t]), LISTINGS, TZ).problems, []);
+  // timeOf, for a rounding built later, says so instead of throwing.
+  assert.equal(timeOf("2011-12-30", 1, "Pacific/Apia"), undefined);
+  assert.deepStrictEqual(timeOf("2011-12-31", 1, "Pacific/Apia"), { date: "2011-12-31T09:00:01+14:00", instant: "2011-12-30T19:00:01+00:00" });
+});
+
+test("activities dated before 1 January 1990 are refused with a fixed message (spec §3.7)", () => {
+  assert.equal(DATE_FLOOR, "1990-01-01");
+  // Asia/Kolkata had +05:21:10 until 1942 and Africa/Monrovia −00:44:30 until 1972, offsets RFC 3339
+  // can't write; from 1990 they're +05:30 and +00:00.
+  for (const zone of ["Asia/Kolkata", "Africa/Monrovia", "UTC"]) {
+    assert.equal(wallTime("1989-12-31", 1, zone), undefined, `${zone} 31/12/1989`);
+    assert.equal(timeOf("1989-12-31", 1, zone), undefined);
+    assert.throws(() => activityTime("1989-12-31", 1, zone), RangeError);
+  }
+  assert.deepStrictEqual(wallTime("1990-01-01", 1, "Asia/Kolkata"), { date: "1990-01-01T09:00:01+05:30", instant: "1990-01-01T03:30:01+00:00" });
+  assert.deepStrictEqual(wallTime("1990-01-01", 1, "Africa/Monrovia"), { date: "1990-01-01T09:00:01+00:00", instant: "1990-01-01T09:00:01+00:00" });
+  // Year 99, which Date.UTC would read as 1999.
+  assert.equal(wallTime("0099-06-15", 1, "UTC"), undefined);
+  const message = (kind: string, file: number, r: number, l: number) =>
+    `File ${file} (${kind}), record ${r} (line ${l}) has an activity dated before 1 January 1990, earlier than this add-on handles.`;
+  const old = trade({ tradeDate: "1989-12-31", settlementDate: "1989-12-31" });
+  assert.deepStrictEqual(build(statement([old]), LISTINGS, TZ).problems, [{
+    code: "date-out-of-range", file: 1, report: "transactionStatement", record: old.source.record, line: old.source.line,
+    message: message("Transaction Statement", 1, old.source.record, old.source.line),
+  }]);
+  const dep = deposit({ tranDate: "0099-06-15", setDate: "0099-06-15" });
+  assert.deepEqual(build(statement([], [dep]), LISTINGS, TZ).problems.map((p) => [p.code, p.report, p.record, p.message]),
+    [["date-out-of-range", "bankBook", dep.source.record, message("Bank Book", 2, dep.source.record, dep.source.line)]]);
+  assert.deepEqual(build(statement([trade({ tradeDate: "1990-01-01", settlementDate: "1990-01-01" })]), LISTINGS, "Africa/Monrovia").problems, []);
 });
 
 test("boundaries: pending dates, timeOf's timezone, k from 1 to MAX_ORDER, and a day's capacity", () => {

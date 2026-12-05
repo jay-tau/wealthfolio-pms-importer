@@ -13,7 +13,7 @@ import type { Decimal } from "../wealthspectrum/decimal.ts";
 import type { LedgerRow, LocalDate, Source, Statement, Trade } from "../wealthspectrum/types.ts";
 import { type BuildProblem, buildProblem } from "./problems.ts";
 import { type DepositTuple, type RecordTuple, type SttTuple, type TradeTuple, nameHash, occurrenceCounter, recordId, tupleDecimal } from "./record-id.ts";
-import { MAX_ORDER, activityTime, effectiveTimezone, isKnownTimezone, wallTime } from "./time.ts";
+import { type ActivityTime, DATE_FLOOR, MAX_ORDER, effectiveTimezone, isKnownTimezone, wallTime } from "./time.ts";
 
 /** A confirmed NSE listing (spec §5), as the caller resolved it. */
 export interface Listing {
@@ -124,9 +124,15 @@ export function isPendingOn(t: Trade, d: LocalDate): boolean {
   return t.tradeDate <= d && d < t.settlementDate;
 }
 
-/** The time of the k-th activity of a date in the pinned timezone, for activities built later (rounding). */
-export function timeOf(date: LocalDate, order: number, pinnedTimezone: string | undefined) {
-  return activityTime(date, order, effectiveTimezone(pinnedTimezone));
+/**
+ * The time of the k-th activity of a date in the pinned timezone, for activities built later (a
+ * rounding). Undefined when the date is before DATE_FLOOR or the zone skipped that date or time
+ * (spec §3.7), so the caller can report a typed problem: build checks only the dates it builds
+ * activities on, not a ledger date that has only settlement legs. Throws RangeError for an unknown
+ * timezone or an order outside 1 … MAX_ORDER, which the caller checks first.
+ */
+export function timeOf(date: LocalDate, order: number, pinnedTimezone: string | undefined): ActivityTime | undefined {
+  return wallTime(date, order, effectiveTimezone(pinnedTimezone));
 }
 
 /**
@@ -265,8 +271,9 @@ export function build(statement: Statement, listings: Listings, pinnedTimezone: 
       const order = j + 1;
       const time = wallTime(date, order, timezone);
       if (!time) {
-        // The date (or the time) is one the pinned timezone skipped (spec §3.7).
-        problems.push(buildProblem("skipped-local-time", at(p.role === "deposit" ? "bankBook" : "transactionStatement", p.source)));
+        // Before the date floor, or a date (or time) the pinned timezone skipped (spec §3.7).
+        const where = at(p.role === "deposit" ? "bankBook" : "transactionStatement", p.source);
+        problems.push(buildProblem(date < DATE_FLOOR ? "date-out-of-range" : "skipped-local-time", where));
         return empty();
       }
       const { row, ...rest } = p;
