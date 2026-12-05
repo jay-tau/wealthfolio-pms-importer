@@ -128,6 +128,17 @@ test("a refused drop returns file positions, kinds and problems only: no caption
     // Each file's entry has exactly these keys.
     for (const f of d.files) assert.deepEqual(Object.keys(f).sort(), ["file", "kind", "problems"], `${file}: file ${f.file}`);
   }
+  // readReport on its own: the complete result. The Appraisal's caption yields a code ("Ramesh"), which
+  // is only compared within a drop, so the file alone has no problem and nothing else is returned.
+  const pa = apply("s01-inception/portfolio-appraisal.csv", cases[0][1]);
+  assert.deepStrictEqual(readReport(pa, 5), { file: 5, kind: "portfolioAppraisal", problems: [] });
+  const ts = apply("s01-inception/transaction-statement.csv", cases[2][1]);
+  assert.deepStrictEqual(readReport(ts, 1), {
+    file: 1, kind: "transactionStatement", problems: [{
+      code: "title-changed", check: "C1", file: 1, report: "transactionStatement", record: 5, line: 8,
+      message: "File 1 (Transaction Statement), record 5 (line 8) has a title line that differs from the known layout. This add-on doesn't handle this yet.",
+    }],
+  });
 });
 
 test("an Open Lots lot bought after the report's as-of date is refused", () => {
