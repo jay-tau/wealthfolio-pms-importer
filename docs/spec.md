@@ -266,8 +266,11 @@ ones `checkImport` returned (with Wealthfolio's resolved fields), provided every
 none is flagged a duplicate; otherwise nothing is sent and the screen says why. `checkImport` returns
 amounts as JS numbers, so the add-on puts its own decimal strings back into `quantity`, `unitPrice`,
 `amount`, `fee` and `tax` before importing, after checking the returned numbers equal them. After
-every `import`, the host layer checks `summary.success` (an import that stores nothing returns
-`success: false` without throwing).
+every `import`, the host layer checks the result, because `import` reports failure by resolving, not
+by throwing: it needs `summary.success: true` with `summary.imported` and `persistedRows` both equal
+to the number of rows sent. An empty `import([])` resolves with `success: false`. Rows that are all
+duplicates resolve with `success: true` and `imported: 0`; the add-on never sends known rows (§7.1),
+so a short count is a failure too.
 
 ### 4.2 Reading back
 
@@ -351,7 +354,9 @@ quantities and cost basis equal the **replay's** values at `to` (an absent cash 
 Wealthfolio returns floats, compared within ₹0.0001), or until two minutes pass or an error event
 arrives, which is shown as a failure. This runs only when `to` is the account's latest imported
 date. It proves Wealthfolio agrees with the replay; C5–C9 already proved the replay agrees with the
-statement. The SDK can't read lots or disposals (`getHoldings` returns `lots: null`), so this in-app
+statement. `getHoldings` returns `lots: null`. `portfolio.getHolding` (singular) returns an asset's
+open lots, but the manifest doesn't declare it (§12), and no SDK call returns disposals or closed
+lots, so this in-app
 check covers cash, quantities and cost totals only. Release is gated on the real-host test (§11),
 which reads Wealthfolio's database directly to prove its stored lots and disposals equal the replay.
 
@@ -361,7 +366,9 @@ which reads Wealthfolio's database directly to prove its stored lots and disposa
 
 After rounding is built, each built activity is looked up by record ID among the account's stored
 add-on activities. Found: "already imported", not sent. If none are new, `import` isn't called (an
-empty import returns failure); the drop still runs every check and can advance the checkpoint.
+empty `import([])` resolves with `success: false`); the drop still runs every check and can advance
+the checkpoint. Known rows are never sent: Wealthfolio would skip them as duplicates and resolve with
+`success: true` and `imported: 0`.
 
 ### 7.2 Stored state
 
@@ -497,7 +504,7 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   appear once per account and listing; no statement value reaches the console. Never run against a
   real Wealthfolio or real data; it uses none of ports 1719, 1720, 1723.
 - **Real-host test**: extends the step-1 spike (`pnpm spike`: the official `wealthfolio/wealthfolio`
-  Docker image with a throwaway data folder under /var/tmp, headless browser, then the profile's
+  Docker image, pinned by digest, on the local Docker daemon, with a throwaway run folder under /var/tmp, headless browser, then the profile's
   database read directly). It imports the fixtures through the add-on and compares Wealthfolio's
   stored lots, disposals (including fully sold positions), cash and holdings with the expected values.
 - **Private proof run** (manual): the user's real exports in a throwaway, unpaired Wealthfolio

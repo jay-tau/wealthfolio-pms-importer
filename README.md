@@ -34,8 +34,18 @@ pnpm test     # node --test
 pnpm bundle   # build dist/wealthfolio-pms-importer-<version>.zip and check it
 ```
 
+Node's version is in [`.node-version`](.node-version) and pnpm's in `package.json`'s `packageManager`.
+
 `pnpm spike` runs the Wealthfolio behaviour checks of [docs/spike-results.md](docs/spike-results.md)
-against a throwaway Wealthfolio server in Docker.
+against a throwaway Wealthfolio server in Docker, and exits non-zero unless every required check
+passes. It needs:
+
+- Docker, with the local daemon (it refuses a remote `DOCKER_HOST` or context);
+- Node, at the version in `.node-version`;
+- Chromium for playwright-core: `pnpm exec playwright-core install chromium`;
+- a free local port: 18088, or set `PMS_SPIKE_PORT`.
+
+It writes only under a new `/var/tmp/pms-spike-XXXXXX` folder and stops its container when it ends.
 
 ## License
 
