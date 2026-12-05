@@ -12,6 +12,10 @@ export const OL_HEADER =
   ",Account,Buy Date,Quantity,Unit Cost,Total Cost,Price,Market Value,Unrealized Gain/Loss,No.of Days Held,,FMV on 31.01.2018,Effective Cost,Price Indicator,Effective Gain,ISIN Code";
 const GROUPS = ["Shares-Listed", "Shares-Equity ETF"];
 const FINALS = ["Equity Total", "Detailed Total", ""];
+/** Labels and total rows the layouts doc has in the body: in the wrong place they're out of place,
+ * not unknown (spec §9). */
+const KNOWN_LABELS = ["Equity", ...GROUPS];
+const KNOWN_TOTALS = [...GROUPS.map((g) => `${g} Total`), ...FINALS];
 const HALF_PAISA = Decimal.of(5, 3);
 
 export interface OpenLotsFile {
@@ -59,11 +63,19 @@ export function parseOpenLots(recs: Rec[], r: FileReader): OpenLotsFile | undefi
   let openRec: Rec | undefined;
   let groupLots: OpenLot[] = [];
   const looksTotal = (rec: Rec) => rec.cells[1] === "" && rec.cells[2] === "" && rec.cells[3] !== "";
+  // A known label or total row in the wrong place: the rows after it can't be placed, so reading stops
+  // there with one problem instead of one per following row.
+  let misplaced = false;
+  const outOfPlace = (rec: Rec, code: "missing-row" | "unexpected-row") => {
+    r.add(code, rec);
+    misplaced = true;
+  };
 
   let i = 9;
-  for (; i < recs.length; i++) {
+  for (; i < recs.length && !misplaced; i++) {
     const rec = recs[i];
     const c = rec.cells;
+    const known = isLabel(rec) ? KNOWN_LABELS.includes(c[0]) : looksTotal(rec) && KNOWN_TOTALS.includes(c[0]);
     if (open === undefined) {
       if (GROUPS.includes(c[0]) && isLabel(rec) && !seenGroups.has(c[0])) {
         open = c[0];
@@ -72,7 +84,8 @@ export function parseOpenLots(recs: Rec[], r: FileReader): OpenLotsFile | undefi
         groupLots = [];
       } else if (c[0] === FINALS[0] && looksTotal(rec)) {
         break;
-      } else if (isLabel(rec)) r.add("unknown-section", rec);
+      } else if (known) outOfPlace(rec, "unexpected-row");
+      else if (isLabel(rec)) r.add("unknown-section", rec);
       else if (looksTotal(rec)) r.add("unknown-total-row", rec);
       else r.add("unexpected-row", rec);
       continue;
@@ -89,10 +102,12 @@ export function parseOpenLots(recs: Rec[], r: FileReader): OpenLotsFile | undefi
         lots.push(lot);
         groupLots.push(lot);
       }
-    } else if (looksTotal(rec)) r.add("unknown-total-row", rec);
+    } else if (known) outOfPlace(rec, "missing-row"); // the open group's total belongs here
+    else if (looksTotal(rec)) r.add("unknown-total-row", rec);
     else if (isLabel(rec)) r.add("unknown-section", rec);
     else r.add("unexpected-row", rec);
   }
+  if (misplaced) return undefined;
   if (open !== undefined) r.add("missing-row", recs[i] ?? recs[recs.length - 1]);
 
   for (const label of FINALS) {

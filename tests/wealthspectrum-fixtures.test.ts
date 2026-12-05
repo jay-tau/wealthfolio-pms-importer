@@ -319,6 +319,35 @@ test("Appraisal subtotals leave Price empty, and its cash rows print Unit Cost a
   }
 });
 
+test("a known label or total row out of place is told from an unknown one, with one problem", () => {
+  const swap = (find: (l: string) => boolean) => (ls: string[]) => {
+    const i = ls.findIndex(find);
+    return [...ls.slice(0, i), ls[i + 1], ls[i], ...ls.slice(i + 2)];
+  };
+  const appendRow = (row: string) => (ls: string[]) => [...ls.slice(0, -1), row, ""];
+  const cases: [string, string, (ls: string[]) => string[], [string, number][]][] = [
+    // Transaction Statement: the Settled section, or the Current Period Transactions label, again at the end.
+    ["Settled section again", "s01-inception/transaction-statement.csv", appendRow("Current Period Settled  Transactions,,,,,,,,,"), [["unexpected-row", 22]]],
+    ["Current Period Transactions again", "s01-inception/transaction-statement.csv", appendRow("Current Period Transactions,,,,,,,,,"), [["unexpected-row", 22]]],
+    // Open Lots: another total where the Shares-Listed group's total belongs, or no total at all.
+    ...["Equity Total", "Shares-Equity ETF Total", "Detailed Total"].map((t): [string, string, (ls: string[]) => string[], [string, number][]] =>
+      [`${t} inside Shares-Listed`, "s01-inception/open-lots.csv", sub("Shares-Listed Total", t), [["missing-row", 14]]]),
+    ["no Shares-Listed Total", "s01-inception/open-lots.csv", (ls) => ls.filter((l) => !l.startsWith("Shares-Listed Total,")), [["missing-row", 14]]],
+    ["no Shares-Equity ETF Total", "s01-inception/open-lots.csv", (ls) => ls.filter((l) => !l.startsWith("Shares-Equity ETF Total,")), [["missing-row", 18]]],
+    ["Shares-Listed twice", "s01-inception/open-lots.csv", sub("Shares-Equity ETF,", "Shares-Listed,"), [["unexpected-row", 15]]],
+    ["Detailed Total before Equity Total", "s01-inception/open-lots.csv", swap((l) => l.startsWith("Equity Total,")), [["unexpected-row", 19]]],
+    // Bank Book: the Opening Balance after a detail row; Grand Total without Bank Total.
+    ["Opening Balance second", "s02-overlap/bank-book.csv", swap((l) => l.includes(",Opening Balance,")), [["unexpected-row", 8]]],
+    ["no Bank Total", "s01-inception/bank-book.csv", (ls) => ls.filter((l) => !l.startsWith("Bank Total ,")), [["missing-row", 19]]],
+    // Appraisal: Cash twice, or Cash Rec/Payable before Cash.
+    ["Cash twice", "s01-inception/portfolio-appraisal.csv", sub("Cash Rec/Payable,", "Cash,"), [["unexpected-row", 16]]],
+    ["Cash Rec/Payable first", "s01-inception/portfolio-appraisal.csv", swap((l) => l.startsWith("Cash,")), [["unexpected-row", 15]]],
+  ];
+  for (const [name, path, edit, want] of cases) {
+    assert.deepEqual(edited(path, edit).map(([code, record]) => [code, record]), want, name);
+  }
+});
+
 /** The statement without file positions. */
 function withoutFiles(s: Statement): unknown {
   const strip = (x: unknown): unknown => {

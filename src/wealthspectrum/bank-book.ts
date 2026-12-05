@@ -63,7 +63,7 @@ export function parseBankBook(recs: Rec[], r: FileReader): BankBookFile | undefi
   for (; i < recs.length; i++) {
     const rec = recs[i];
     const c = rec.cells;
-    if (c[0] === "Bank Total ") break;
+    if (c[0] === "Bank Total " || c[0] === "Grand Total") break; // the footers (a missing Bank Total is reported there)
     if (c.every((x) => x === "")) break;
     if (c[4] === "") {
       r.add(isLabel(rec) ? "unknown-section" : "unknown-total-row", rec);

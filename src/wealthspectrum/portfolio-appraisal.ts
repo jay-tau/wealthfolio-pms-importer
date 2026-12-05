@@ -79,7 +79,8 @@ export function parsePortfolioAppraisal(recs: Rec[], r: FileReader): PortfolioAp
     } else if (rec.cells[0] === "Cash Rec/Payable" && seen === "cash") {
       seen = "both";
       recPayable = cashCost(rec);
-    } else if (isLabel(rec)) r.add("unknown-section", rec);
+    } else if (rec.cells[0] === "Cash" || rec.cells[0] === "Cash Rec/Payable") r.add("unexpected-row", rec); // known, out of order
+    else if (isLabel(rec)) r.add("unknown-section", rec);
     else r.add("unknown-row-kind", rec);
   }
   // An Appraisal without both rows hasn't been seen.

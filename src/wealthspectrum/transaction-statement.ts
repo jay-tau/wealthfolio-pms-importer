@@ -73,7 +73,8 @@ export function parseTransactionStatement(recs: Rec[], r: FileReader): Transacti
         groupRows = 0;
         groupRec = rec;
       } else {
-        r.add("unknown-section", rec);
+        // A label the layout has, out of place, isn't an unknown one (spec §9).
+        r.add(c[0] === "Current Period Transactions" ? "unexpected-row" : "unknown-section", rec);
       }
       continue;
     }
