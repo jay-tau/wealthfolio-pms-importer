@@ -103,7 +103,8 @@ export interface BuildResult {
   /** Empty when there are problems. Sorted by date, then order. */
   activities: BuiltActivity[];
   trades: BuiltTrade[];
-  /** Number of non-rounding activities per date; a rounding on that date gets order count + 1. */
+  /** Number of non-rounding activities per date; a rounding on that date gets order count + 1. Dates
+   * with no activity (a ledger date with only settlement legs) are absent: read them as 0. */
   dayCounts: Record<LocalDate, number>;
   /** The timezone used ("UTC" when the pinned one is "" or missing). */
   timezone: string;
