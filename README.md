@@ -84,7 +84,7 @@ them for the add-on's users: `feat(import): read holdings reports`, not `feat: a
 Other types aren't listed there. Upgrading lists every breaking change, whatever its type: a `!`
 in the title, or a `BREAKING CHANGE: <what to do>` (or `BREAKING-CHANGE:`) footer in the squash
 commit's message. Each footer becomes an item; a `!` without a footer uses the summary. A summary
-can't start with ```` ``` ```` or `~~~`, or contain a backslash before a backtick.
+can't start with ```` ``` ```` or `~~~`, or contain a backslash before a backtick or a tab.
 
 The check runs the pull request's own copy of its workflow and script, so in a pull request from an
 outside contributor that touches `.github/`, `scripts/check-pr-title.mjs` or `.node-version`, read
@@ -121,17 +121,20 @@ And everywhere in CHANGELOG.md outside fenced code blocks, above the first relea
   exactly `## [Unreleased]` or `## [X.Y.Z] - YYYY-MM-DD`, at the start of the line.
 - The only HTML comments are the marker lines, each alone on its line in a release section.
   `<!--` and `-->` inside a code span (`` `...` ``) are text.
-- No line is only `=`, or only two or more `-`: it would turn the line above into a heading, or
+- No line is only `=`, or only `-`: it would turn the line above into a heading, or
   draw a rule.
 - Code blocks are fenced with ```` ``` ```` or `~~~`, and both fences start the line: never
   indented, and never inside a list item, so put a code example after the list. The closing fence
   is the same character, at least as long, with nothing after it. Inside, anything goes, except a
-  line indented by one to three spaces and then that fence, where GitHub may end the block.
+  line indented by one to three spaces and then a closing fence for the block, where GitHub may
+  end it.
 
-Generated items write `<` and `>` outside code spans as `&lt;` and `&gt;` (a URL in `<...>` too;
-GitHub links bare URLs), so a title can't open a comment or tag. An item whose text would start a
-block (a fence, `#`, a list marker, or a line of `=` or `-`) gets its first character escaped.
-Generated text with a tab, or a backslash before a backtick, is refused.
+Generated items have tabs replaced by spaces. Outside code spans, a link written
+`[text](<url>)` becomes `[text](url)` and an autolink `<https://...>` becomes the bare URL (GitHub
+links it; a `<mailto:...>` stays as text), and any other `<` and `>` is written as `&lt;` and
+`&gt;`, so a title can't open a comment or tag. An item whose text would start a block (a fence,
+`#`, a list marker, or a line of `=` or `-`) gets its first character escaped. Generated text with
+a backslash before a backtick is refused.
 
 `pnpm changelog` lists `main`'s commits since the previous release. That's the nearest commit on
 `main`'s first-parent history with a `v1.2.3` tag (pre-release tags and tags in
@@ -206,9 +209,10 @@ their commit, as the workflow does):
 - **"the release was deleted"** or **"the release couldn't be confirmed deleted"**: the published
   release didn't match the built commit. If the release still exists, delete it with
   `gh release delete <tag> --yes` (this keeps the tag).
-- **"Couldn't read back … the release was left in place"**: GitHub couldn't be read. If the release's
-  tag is the expected one and the tag names the commit the job built, keep the release. Otherwise
-  delete it as above.
+- **"Couldn't read back … the release was left in place"**: GitHub couldn't be read. First check
+  `.release-abandoned` on `main`: if the tag is listed there, delete the release as above. Otherwise,
+  if the release's tag is the expected one and the tag names the commit the job built, keep the
+  release, and delete it if not.
 - **"After publishing, … is in .release-abandoned on main"**: the tag was abandoned while the job
   ran, so the release was deleted, as above.
 - **"Couldn't read or check .release-abandoned on main after publishing"**: if the tag is listed in
@@ -216,8 +220,12 @@ their commit, as the workflow does):
 
 Then, with no release left for that version:
 
-- if the tag names the right commit, re-run the failed workflow run from the Actions tab (a re-run
-  reads `.release-abandoned` on `main` just before publishing and stops if the tag is listed there);
+- if the tag is listed in `.release-abandoned` on `main`, it's abandoned for good: never re-run its
+  workflow or push it again. Release its changes under a new version as in "Releasing": bump the
+  version, refresh its section with `pnpm changelog <new version>`, and tag the new version;
+- if the tag names the right commit and isn't listed, re-run the failed workflow run from the
+  Actions tab (a re-run reads `.release-abandoned` on `main` just before publishing, and again
+  after, and stops if the tag is listed there);
 - if it names another commit, protected tags can't be moved, so abandon the tag and release under
   the next version (see "Releasing").
 

@@ -328,8 +328,10 @@ async function main(args) {
     // A regular file only: a device such as /dev/full or /dev/zero would never end.
     if (!statSync(file).isFile()) throw new Error(`${file} isn't a regular file`);
     const text = readFileSync(file, "utf8");
-    const header = readFileSync(new URL(`../${ABANDONED}`, import.meta.url), "utf8").split(/\r?\n/)[0];
-    if (text.replace(/^\uFEFF/, "").split(/\r?\n/)[0] !== header) {
+    // The first line of the tracked file and of the copy, each without a byte order mark or CR.
+    const firstLine = (contents) => contents.replace(/^\uFEFF/, "").split(/\r?\n/)[0];
+    const header = firstLine(readFileSync(new URL(`../${ABANDONED}`, import.meta.url), "utf8"));
+    if (firstLine(text) !== header) {
       throw new Error(`${file} doesn't start with ${ABANDONED}'s first line, ${JSON.stringify(header)}: it's empty, cut short or another file`);
     }
     if (parseAbandoned(text, `${ABANDONED} (${file})`).has(tag)) {

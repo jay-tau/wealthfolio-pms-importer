@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, symlinkSync } from "node:fs";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { mkdtemp, readdir, readFile, rm as fsRm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -63,11 +63,13 @@ test("the release publishes only a tag on main that still names the built commit
   assert.ok(at("commits/refs/tags/$GITHUB_REF_NAME") < abandoned && abandoned < create, "the abandoned check comes right before publishing");
   assert.doesNotMatch(publish.slice(abandoned, create), /gh api "repos\/\$GITHUB_REPOSITORY\/(compare|commits)/, "nothing else is checked between it and publishing");
   // After publishing: the tag is read back first and a confirmed mismatch deletes; then the
-  // release. The retry behaviour itself is tested by running scripts/read-retry.sh below.
+  // release; then the ledger, whose listing deletes before a failed read-back stops the job. The
+  // behaviour itself is tested by running these lines below.
   const after = publish.slice(create);
-  for (const text of ['|| unreadable "the tag"', '[ "$tagged" = "$GITHUB_SHA" ] || delete_release', '|| unreadable "the release"', '[ "$released" = "$GITHUB_REF_NAME" ] || delete_release'])
-    assert.notEqual(after.indexOf(text), -1, `after gh release create, no ${text}`);
-  assert.ok(after.indexOf('[ "$tagged" = "$GITHUB_SHA" ] || delete_release') < after.indexOf('|| unreadable "the release"'), "a confirmed tag mismatch is acted on before the release is read");
+  const order = ['[ "$tagged" = "$GITHUB_SHA" ] || delete_release', 'released=$(read_retry gh release view', '[ "$released" = "$GITHUB_REF_NAME" ] || delete_release',
+    "contents/.release-abandoned?ref=main", '[ "$listed" != 3 ] || delete_release', '[ -z "$unread" ] || unreadable "$unread"'];
+  for (const text of order) assert.notEqual(after.indexOf(text), -1, `after gh release create, no ${text}`);
+  for (let i = 1; i < order.length; i++) assert.ok(after.indexOf(order[i - 1]) < after.indexOf(order[i]), `${order[i - 1]} comes before ${order[i]}`);
   assert.doesNotMatch(after, /--cleanup-tag/, "deleting the release must keep the tag");
   assert.match(release, /- if: github\.event\.repository\.visibility == 'public' \|\| vars\.ATTEST_BUILD_PROVENANCE == 'true'\n\s+uses: actions\/attest@/);
 });
@@ -178,8 +180,8 @@ let afterCreate = createAt;
 while (runLines[afterCreate].trimEnd().endsWith("\\")) afterCreate++;
 const postPublish = runLines.slice(afterCreate + 1, endAt).map((l) => l.slice(indent.length)).join("\n");
 
-// .release-abandoned's first line, which main's copy must start with.
-const ledgerHeader = readFileSync(".release-abandoned", "utf8").split("\n")[0];
+// .release-abandoned's first line, which main's copy must start with (without a byte order mark).
+const ledgerHeader = readFileSync(".release-abandoned", "utf8").replace(/^\uFEFF/, "").split("\n")[0];
 
 // tag/release/ledger: the answer the fake gh gives ("fail" = every call fails with an error body);
 // ledger is main's .release-abandoned.
@@ -217,6 +219,16 @@ test("after publishing: a tag listed in .release-abandoned on main by then delet
   assert.match(r.stdout, /::error::After publishing, v1\.0\.0 is in \.release-abandoned on main; the release was deleted \(the tag was kept\)/);
 });
 
+test("after publishing: a tag listed by then is deleted even when reading the tag or release back failed", () => {
+  for (const [tag, release] of [["fail", "v1.0.0"], ["built", "fail"]]) {
+    const r = postPublishRun({ tag, release, ledger: `${ledgerHeader}\nv1.0.0  # abandoned while publishing\n` });
+    assert.notEqual(r.status, 0, `${tag} ${release}`);
+    assert.deepEqual(r.deletes, ["release delete v1.0.0 --yes"], `${tag} ${release}`);
+    assert.match(r.stdout, /::error::After publishing, v1\.0\.0 is in \.release-abandoned on main; the release was deleted/);
+    assert.doesNotMatch(r.stdout, /the release was left in place/);
+  }
+});
+
 test("after publishing: a .release-abandoned that can't be read or checked leaves the release, and fails", () => {
   for (const ledger of ["fail", "", `${ledgerHeader}\nnot-a-tag\n`]) {
     const r = postPublishRun({ tag: "built", release: "v1.0.0", ledger });
@@ -251,7 +263,8 @@ test("after publishing: an unreadable tag or release fails without deleting", ()
   for (const r of [postPublishRun({ tag: "fail", release: "v1.0.0" }), postPublishRun({ tag: "built", release: "fail" })]) {
     assert.notEqual(r.status, 0, r.stdout);
     assert.equal(r.deleted, false);
-    assert.match(r.stdout, /the release was left in place/);
+    assert.match(r.stdout, /the release was left in place\. Check that v1\.0\.0 names built and isn't in \.release-abandoned on main/);
+    assert.equal(r.ledgerReads, 1, "the ledger is checked before stopping");
   }
 });
 
@@ -326,6 +339,22 @@ test("--abandoned-from reads only a regular file", () => {
   assert.equal(run.stderr, "/dev/null isn't a regular file\n");
 });
 
+test("--abandoned-from compares first lines without a byte order mark, in the tracked file and the copy", () => {
+  // A copy of the scripts whose tracked .release-abandoned is ../.release-abandoned.
+  const copy = join(scratch, "bom");
+  mkdirSync(join(copy, "scripts"), { recursive: true });
+  for (const file of ["changelog.mjs", "changelog-sections.mjs"]) writeFileSync(join(copy, "scripts", file), readFileSync(join("scripts", file)));
+  for (const [tracked, fetched] of [[true, false], [false, true], [true, true], [false, false]]) {
+    writeFileSync(join(copy, ".release-abandoned"), `${tracked ? "\uFEFF" : ""}${ledgerHeader}\n# Tracked\n`);
+    const file = join(copy, "fetched");
+    for (const [rest, status] of [["v0.9.0\n", 0], ["v1.0.0\n", 3]]) {
+      writeFileSync(file, `${fetched ? "\uFEFF" : ""}${ledgerHeader}\n${rest}`);
+      const run = spawnSync(process.execPath, [join(copy, "scripts", "changelog.mjs"), "--abandoned-from", file, "v1.0.0"], { encoding: "utf8" });
+      assert.equal(run.status, status, `tracked BOM ${tracked}, fetched BOM ${fetched}, ${rest}: ${run.stderr}`);
+    }
+  }
+});
+
 test("before publishing: a malformed .release-abandoned on main stops the release, quoting the line", () => {
   for (const [lines, line] of [[["v0.9.0", "v1.0.0-rc.1  # pre-release"], 3], [["1.0.0"], 2], [["v1.0.0 v1.0.1"], 2]]) {
     const r = abandonedRun([ledgerHeader, ...lines, ""].join("\n"));
@@ -353,5 +382,5 @@ test("before publishing: an unreadable .release-abandoned, or one that can't be 
 });
 
 test(".release-abandoned exists and starts with its header line, so the release can tell a missing or cut-short file", async () => {
-  assert.match(await readFile(".release-abandoned", "utf8"), /^# \.release-abandoned: release tags that were pushed but never released\.\n/);
+  assert.match((await readFile(".release-abandoned", "utf8")).replace(/^\uFEFF/, ""), /^# \.release-abandoned: release tags that were pushed but never released\.\n/);
 });

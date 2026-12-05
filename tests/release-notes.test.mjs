@@ -88,10 +88,12 @@ test("prints the version's summary and lists, without markers or empty headings,
 });
 
 test("refuses CR line endings anywhere, naming the first line with one", async () => {
-  for (const [changelog, line] of [[released.replaceAll("\n", "\r\n"), 1], [released.replace("Reads statements and imports them.\n", "Reads statements and imports them.\r\n"), 26], [released.replace("Text about the format.", "Text\rabout the format."), 3]]) {
+  for (const [changelog, line, text] of [[released.replaceAll("\n", "\r\n"), 1, "# Changelog\r"],
+    [released.replace("Reads statements and imports them.\n", "Reads statements and imports them.\r\n"), 26, "Reads statements and imports them.\r"],
+    [released.replace("Text about the format.", "Text\rabout the format."), 3, "Text\rabout the format."]]) {
     const result = await run("v1.2.0", { changelog });
     assert.equal(result.status, 1, result.stdout);
-    assert.equal(result.stderr, `v1.2.0: CHANGELOG.md line ${line}: it has a CR (CRLF or CR line endings); CHANGELOG.md uses LF only\n`);
+    assert.equal(result.stderr, `v1.2.0: CHANGELOG.md line ${line}: ${JSON.stringify(text)}: it has a CR (CRLF or CR line endings); CHANGELOG.md uses LF only\n`);
   }
 });
 
@@ -265,6 +267,7 @@ test("refuses comments, misplaced fences, tabs, \\` and release-like headings ev
     ["A heading?\n  --  ", "  --  ", /a line of only "=" or "-"/],
     ["Before a rule.\n\n---", "---", /a line of only "=" or "-"/],
     ["=", "=", /a line of only "=" or "-"/],
+    ["A heading?\n-", "-", /a line of only "=" or "-"/],
   ];
   for (const [text, line, problem] of cases) {
     const changelog = inPreamble(text);
@@ -291,12 +294,12 @@ test("a code block ends only at a fence at the start of the line, of the same ch
     assert.equal(result.status, 1, block);
     assert.match(result.stderr, new RegExp(`^v1\\.2\\.0: CHANGELOG\\.md line ${lineAt(changelog, block.split("\n")[0])}: this code block isn't closed`), block);
   }
-  for (const block of ["~~~sh\ncode\n~~~~", "```\n~~~\n```", "````\n```\n````"]) {
+  for (const block of ["~~~sh\ncode\n~~~~", "```\n~~~\n```", "````\n```\n````", "````md\n  ```csv\n  a,b\n  ```\n````", "```\n  ``` text after it\n```"]) {
     const result = await run("v1.2.0", { changelog: inPreamble(block) });
     assert.equal(result.status, 0, `${block}: ${result.stderr}`);
   }
   // A fence-like line indented by one to three spaces inside a block, where GitHub may close it.
-  for (const [block, line] of [["~~~sh\ncode\n   ~~~", "   ~~~"], ["```\n code\n ```\nmore\n```", " ```"]]) {
+  for (const [block, line] of [["~~~sh\ncode\n   ~~~", "   ~~~"], ["```\n code\n ```\nmore\n```", " ```"], ["````md\n  ```csv\n  ````\n````", "  ````"]]) {
     const changelog = inPreamble(block);
     const result = await run("v1.2.0", { changelog });
     assert.equal(result.status, 1, block);

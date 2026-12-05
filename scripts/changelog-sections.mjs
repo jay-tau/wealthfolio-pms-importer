@@ -8,12 +8,12 @@
 //   release section: "<!-- begin generated: <list> -->" and "<!-- end generated: <list> -->". Any
 //   other "<!--" or "-->" outside a code span (`...`) is refused.
 // - LF line endings only: a CR anywhere is refused.
-// - No tabs, no backslash-escaped backticks (\`), and no line made only of "=" or of two or more
-//   "-" (a Setext heading's underline, or a rule).
+// - No tabs, no backslash-escaped backticks (\`), and no line made only of "=" or only of "-" (a
+//   Setext heading's underline, or a rule).
 // - A fenced code block's opening and closing fences (``` or ~~~) are at the start of the line; the
 //   closing one is the same character, at least as long, with nothing after it, and must come.
-//   Inside, anything goes, except a line with one to three spaces and then three or more of the
-//   fence's character, where GitHub may close the block. Outside, a fence-like line that's
+//   Inside, anything goes, except a line with one to three spaces and then what would close the
+//   block (the fence's character, at least as many, and nothing else), where GitHub may close it. Outside, a fence-like line that's
 //   indented or follows a list marker ("- ```sh") is refused; a backtick run closed on its line is
 //   a code span, not a fence. Put code examples after a list, not inside an item.
 // The text before the first release section is otherwise free. A release section runs to the next
@@ -34,7 +34,7 @@ const LOOKS_LIKE_RELEASE = /^\s*#+\s*\[\s*(?:unreleased|v?\d+(?:\.\d+)*)/i;
 const LOOKS_LIKE_HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
 const FENCE = /^(`{3,}|~{3,})(.*)$/;
 const FENCE_CLOSE = /^(`{3,}|~{3,})[ \t]*$/;
-const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-{2,}) *$/;
+const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+) *$/;
 const INDENT_AND_LIST_MARKERS = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+)*/;
 const MARKER = /^<!-- (begin|end) generated: (upgrading|improvements|fixes) -->$/;
 const REFERENCE = /^ {0,3}\[[^\]]+\]:/;
@@ -125,14 +125,14 @@ export function parseChangelog(text) {
   };
 
   const cr = lines.findIndex((line) => line.includes("\r"));
-  if (cr >= 0) throw new Error(`CHANGELOG.md line ${cr + 1}: it has a CR (CRLF or CR line endings); CHANGELOG.md uses LF only`);
+  if (cr >= 0) throw new Error(`CHANGELOG.md line ${cr + 1}: ${quoted(lines[cr])}: it has a CR (CRLF or CR line endings); CHANGELOG.md uses LF only`);
 
   lines.forEach((line, i) => {
     if (block) {
       code[i] = true;
       const close = FENCE_CLOSE.exec(line);
       if (close && close[1][0] === block.char && close[1].length >= block.length) block = undefined;
-      else if (new RegExp(`^ {1,3}${block.char === "`" ? "`" : "~"}{3,}`).test(line)) {
+      else if (new RegExp(`^ {1,3}${block.char === "`" ? "`" : "~"}{${block.length},}[ \\t]*$`).test(line)) {
         fail(i, `${quoted(line)}: GitHub may close the code block here; a closing fence must start the line`, block.section);
       }
       return;
@@ -213,20 +213,24 @@ export function parseChangelog(text) {
 }
 
 // The line with "<" and ">" written as &lt; and &gt; outside code spans, so that it can't open an
-// HTML comment or tag: for generated list items. Autolinks (<https://...>) are escaped too; GitHub
-// links a bare URL anyway.
+// HTML comment or tag: for generated list items. First, outside code spans, a link destination in
+// angle brackets without spaces, [text](<url>), loses its brackets, and an autolink, <scheme:...>,
+// becomes its bare text (GitHub links a bare https:// URL; a mailto: target stays as text).
 export function escapeProse(line) {
   return codeSpans(line)
-    .map(({ code: isCode, text }) => (isCode ? text : text.replaceAll("<", "&lt;").replaceAll(">", "&gt;")))
+    .map(({ code: isCode, text }) => (isCode ? text : text
+      .replace(/\]\(<([^\s<>()]+)>\)/g, "]($1)")
+      .replace(/<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*)>/g, "$1")
+      .replaceAll("<", "&lt;").replaceAll(">", "&gt;")))
     .join("");
 }
 
-// A generated list item ("- text"), escaped (escapeProse), with the text's first character
-// escaped too when the text would otherwise start a block instead of the item's text: a code fence,
-// a heading, a list item, a Setext underline or a rule. A backtick becomes &#96; (a backslash
-// before it isn't allowed); anything else gets a backslash.
+// A generated list item ("- text"): tabs as single spaces, escaped (escapeProse), with the text's
+// first character escaped too when the text would otherwise start a block instead of the item's
+// text: a code fence, a heading, a list item, a Setext underline or a rule. A backtick becomes
+// &#96; (a backslash before it isn't allowed); anything else gets a backslash.
 export function escapeItem(line) {
-  const escaped = escapeProse(line);
+  const escaped = escapeProse(line.replaceAll("\t", " "));
   if (!escaped.startsWith("- ")) return escaped;
   const text = escaped.slice(2);
   if (fence(text)?.char === "`") return `- &#96;${text.slice(1)}`;

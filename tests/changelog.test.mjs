@@ -693,7 +693,7 @@ test("the pull request's number comes only from a (#N) that ends the summary, an
 // Round 3: the restricted format's effect on generated lists, abandoned tags at the release, and
 // several release tags on one commit.
 
-test("generated items escape < and > outside code spans, autolinks included, and pass --check", async () => {
+test("generated items keep links as links, escape other < and > outside code spans, and pass --check", async () => {
   const dir = await repo(header + section("## [1.2.0] - 2026-12-01", handWritten));
   for (const message of [
     "feat: accept `amount >= 0` (#12)",
@@ -703,18 +703,22 @@ test("generated items escape < and > outside code spans, autolinks included, and
     "fix: keep <!-- x --> out (#17)",
     "fix: compare a < b and c > d, or <tr> rows (#18)",
     "fix: ```csv``` should import (#14)",
+    "fix!: move the settings (#19)\n\nBREAKING CHANGE: follow [the migration guide](<https://example.com/migrate>)",
+    "fix: mail <mailto:a@example.com?subject=x> for help (#20)",
   ]) commit(dir, message);
   let result = refresh(dir, "1.2.0");
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(readLists(await readChangelog(dir), "1.2.0"), {
-    upgrading: ["- Replace `<old-status>` with the new one (#15)"],
+    upgrading: ["- Replace `<old-status>` with the new one (#15)", "- Follow [the migration guide](https://example.com/migrate) (#19)"],
     improvements: ["- Accept `amount >= 0` (#12)", "- Rename the statuses (#15)"],
     fixes: [
       "- Show `<tag>` in errors (#13)",
-      "- Link &lt;https://example.com/help&gt; from errors (#16)",
+      "- Link https://example.com/help from errors (#16)",
       "- Keep &lt;!-- x --&gt; out (#17)",
       "- Compare a &lt; b and c &gt; d, or &lt;tr&gt; rows (#18)",
       "- ```csv``` should import (#14)",
+      "- Move the settings (#19)",
+      "- Mail mailto:a@example.com?subject=x for help (#20)",
     ],
   });
   release(dir);
@@ -777,8 +781,18 @@ test("a generated item's text can't start a block: its first character is escape
   ]);
 });
 
-test("pnpm changelog refuses generated text with a tab or \\`, and changes nothing", async () => {
-  for (const [footer, problem] of [["use\ttabs", /tabs aren't allowed outside code blocks/], ["a \\` here", /backslash-escaped backticks/]]) {
+test("generated text has tabs replaced by spaces", async () => {
+  const dir = await repo(header + section("## [Unreleased]"));
+  commit(dir, "fix: tabs\tin the title (#2)\n\nBREAKING CHANGE: use\t`a\tb`\ttabs");
+  const result = refresh(dir);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readLists(await readChangelog(dir), "Unreleased"), {
+    upgrading: ["- Use `a b` tabs (#2)"], improvements: [], fixes: ["- Tabs in the title (#2)"],
+  });
+});
+
+test("pnpm changelog refuses generated text with \\`, and changes nothing", async () => {
+  for (const [footer, problem] of [["a \\` here", /backslash-escaped backticks/]]) {
     const text = header + section("## [Unreleased]");
     const dir = await repo(text);
     commit(dir, `fix: unscoped (#2)\n\nBREAKING CHANGE: ${footer}`);
@@ -796,6 +810,6 @@ test("pnpm changelog refuses a CHANGELOG.md with CR line endings, and changes no
   commit(dir, "fix: one (#2)");
   const result = refresh(dir);
   assert.equal(result.status, 1, result.stdout);
-  assert.equal(result.stderr, "CHANGELOG.md line 1: it has a CR (CRLF or CR line endings); CHANGELOG.md uses LF only\n");
+  assert.equal(result.stderr, 'CHANGELOG.md line 1: "# Changelog\\r": it has a CR (CRLF or CR line endings); CHANGELOG.md uses LF only\n');
   assert.equal(await readChangelog(dir), text);
 });

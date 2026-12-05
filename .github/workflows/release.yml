@@ -111,10 +111,12 @@ jobs:
           gh release create "$GITHUB_REF_NAME" "$ZIP" "$ZIP.sha256" --verify-tag \
             --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
           # --verify-tag only checks that the tag exists. Read the tag and the release back, with
-          # retries. Delete the release only when a read confirms a mismatch; a read that keeps
-          # failing leaves the release in place and fails the job.
+          # retries, then .release-abandoned on main again (the tag may have been listed there while
+          # publishing). Delete the release only when a read confirms a mismatch or the tag is
+          # listed; a read that keeps failing leaves the release in place and fails the job, after
+          # the ledger has been checked.
           unreadable() {
-            echo "::error::Couldn't read back $1 after publishing; the release was left in place. Check that $GITHUB_REF_NAME names $GITHUB_SHA."
+            echo "::error::Couldn't read back $1 after publishing; the release was left in place. Check that $GITHUB_REF_NAME names $GITHUB_SHA and isn't in .release-abandoned on main (see README, Release setup)."
             exit 1
           }
           delete_release() {
@@ -125,11 +127,17 @@ jobs:
             fi
             exit 1
           }
-          tagged=$(read_retry gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha) || unreadable "the tag"
-          [ "$tagged" = "$GITHUB_SHA" ] || delete_release "After publishing, $GITHUB_REF_NAME names $tagged, not the built commit $GITHUB_SHA"
-          released=$(read_retry gh release view "$GITHUB_REF_NAME" --json tagName --jq .tagName) || unreadable "the release"
-          [ "$released" = "$GITHUB_REF_NAME" ] || delete_release "The published release's tag is $released, not $GITHUB_REF_NAME"
-          # The tag may have been listed in .release-abandoned on main while publishing: read it again.
+          unread=""
+          if tagged=$(read_retry gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha); then
+            [ "$tagged" = "$GITHUB_SHA" ] || delete_release "After publishing, $GITHUB_REF_NAME names $tagged, not the built commit $GITHUB_SHA"
+            if released=$(read_retry gh release view "$GITHUB_REF_NAME" --json tagName --jq .tagName); then
+              [ "$released" = "$GITHUB_REF_NAME" ] || delete_release "The published release's tag is $released, not $GITHUB_REF_NAME"
+            else
+              unread="the release"
+            fi
+          else
+            unread="the tag"
+          fi
           # Listed (exit status 3) deletes the release; a copy that can't be read or checked leaves it.
           listed=0
           if read_retry gh api -H "Accept: application/vnd.github.raw+json" "repos/$GITHUB_REPOSITORY/contents/.release-abandoned?ref=main" > "$RUNNER_TEMP/release-abandoned-after"; then
@@ -138,6 +146,7 @@ jobs:
             listed=1
           fi
           [ "$listed" != 3 ] || delete_release "After publishing, $GITHUB_REF_NAME is in .release-abandoned on main"
+          [ -z "$unread" ] || unreadable "$unread"
           if [ "$listed" != 0 ]; then
             echo "::error::Couldn't read or check .release-abandoned on main after publishing; the release was left in place. Check that $GITHUB_REF_NAME isn't listed there, and delete the release if it is (see README, Release setup)."
             exit 1
