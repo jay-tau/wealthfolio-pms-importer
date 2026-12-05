@@ -13,6 +13,10 @@ export interface Rec {
   line: number;
 }
 
+/** Test hook: told the file position each time readCsv reads a whole file, so tests can prove a
+ * refused file was never read. Not exported from index.ts. */
+export const csvReads: { onRead?: (file: number) => void } = {};
+
 /**
  * RFC 4180 reading: `"` quoting, `""` for a quote inside a quoted field, LF record ends. A final
  * line feed doesn't start another record. A BOM or CR is refused (the portal writes neither), and so
@@ -20,6 +24,7 @@ export interface Rec {
  * that many records (the rest of the text isn't read).
  */
 export function readCsv(text: string, file: number, maxRecords = Infinity): { records: Rec[]; problems: Problem[] } {
+  if (maxRecords === Infinity) csvReads.onRead?.(file);
   if (text.startsWith("\uFEFF") || text.includes("\r")) return { records: [], problems: [problem("encoding", { file })] };
   const records: Rec[] = [];
   let cells: string[] = [];

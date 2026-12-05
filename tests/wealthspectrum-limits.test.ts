@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { csvReads } from "../src/wealthspectrum/csv.ts";
 import { readDrop, readReport } from "../src/wealthspectrum/index.ts";
 import { LIMITS } from "../src/wealthspectrum/limits.ts";
 
@@ -15,6 +16,17 @@ const BANK_BOOK = S01[1];
 const NARRATION = "FUNDS FROM CLIENT";
 const utf8 = (t: string) => new TextEncoder().encode(t).length;
 const codes = (d: ReturnType<typeof readDrop>) => d.problems.map((p) => [p.code, p.file]);
+
+/** Runs `f` and returns its result with the positions of the files the full CSV reader read. */
+function spied<T>(f: () => T): { result: T; read: number[] } {
+  const read: number[] = [];
+  csvReads.onRead = (file) => read.push(file);
+  try {
+    return { result: f(), read };
+  } finally {
+    csvReads.onRead = undefined;
+  }
+}
 
 /** Scenario 1's Bank Book with its first deposit's narration (a discarded cell) padded: `fill`
  * repeated, then ASCII "x" up to exactly `bytes` UTF-8 bytes. */
@@ -43,7 +55,14 @@ test("the limits are 12 files, 5 MiB and 20,000 records", () => {
 test("a drop of more than 12 files is refused before any file is read", () => {
   // Generated files that would each be refused for their content if they were read.
   const files = (n: number) => Array.from({ length: n }, (_, i) => `\uFEFFZQ${i}X,secret\r\n`);
-  const d = readDrop(files(13));
+  // Any access to a file's text fails the test: only the count may be read.
+  const untouchable = new Proxy(files(13), {
+    get(target, key, receiver) {
+      if (typeof key === "string" && /^\d+$/.test(key)) throw new Error(`file ${Number(key) + 1} was read`);
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const d = readDrop(untouchable);
   assert.deepStrictEqual(d, {
     files: [],
     problems: [{ code: "too-many-files", check: "C1", message: "More than 12 files were dropped at once; drop one file per report." }],
@@ -60,14 +79,15 @@ test("a file of more than 5 MiB (UTF-8) is refused before it's read, by readRepo
   // Exactly 5 MiB parses; one byte more is refused. Two- and three-byte characters and four-byte
   // ones (UTF-16 surrogate pairs) count by their UTF-8 length.
   for (const fill of ["x", "é", "€", "😀"]) {
-    const atLimit = bankBookOf(LIMITS.bytes, fill);
-    assert.deepStrictEqual(readReport(atLimit, 2), { file: 2, kind: "bankBook", problems: [] }, `${fill}: at the limit`);
+    const atLimit = spied(() => readReport(bankBookOf(LIMITS.bytes, fill), 2));
+    assert.deepStrictEqual(atLimit, { result: { file: 2, kind: "bankBook", problems: [] }, read: [2] }, `${fill}: at the limit`);
     const over = bankBookOf(LIMITS.bytes + 1, fill);
     if (fill !== "x") assert.ok(over.length <= LIMITS.bytes, `${fill}: fewer UTF-16 units than the limit`);
-    assert.deepStrictEqual(readReport(over, 2), refused, `${fill}: one byte over`);
+    assert.deepStrictEqual(spied(() => readReport(over, 2)), { result: refused, read: [] }, `${fill}: one byte over, never read`);
   }
   // In a drop: refused unread, so the drop also lacks its Bank Book.
-  const d = readDrop([S01[0], bankBookOf(LIMITS.bytes + 1, "é"), ...S01.slice(2)]);
+  const { result: d, read } = spied(() => readDrop([S01[0], bankBookOf(LIMITS.bytes + 1, "é"), ...S01.slice(2)]));
+  assert.deepEqual(read, [1, 3, 4, 5, 6]);
   assert.deepStrictEqual(d.files[1], refused);
   assert.deepEqual(codes(d), [["file-too-large", 2], ["missing-bank-book", undefined]]);
   assert.ok(!JSON.stringify(d).includes("FUNDS"));
@@ -76,28 +96,33 @@ test("a file of more than 5 MiB (UTF-8) is refused before it's read, by readRepo
 test("a file of more than 20,000 records is refused before it's read; quoted line breaks don't count", () => {
   const atLimit = bankBookWithRecords(LIMITS.records);
   assert.ok(utf8(atLimit) < LIMITS.bytes);
-  assert.deepStrictEqual(readReport(atLimit, 2), { file: 2, kind: "bankBook", problems: [] });
+  assert.deepStrictEqual(spied(() => readReport(atLimit, 2)), { result: { file: 2, kind: "bankBook", problems: [] }, read: [2] });
   const refused = { file: 2, problems: [{ code: "too-many-records", check: "C1", file: 2, message: "File 2 has more than 20,000 records, more than any report this add-on reads." }] };
-  assert.deepStrictEqual(readReport(bankBookWithRecords(LIMITS.records + 1), 2), refused);
+  assert.deepStrictEqual(spied(() => readReport(bankBookWithRecords(LIMITS.records + 1), 2)), { result: refused, read: [] });
   // A file with no final line feed counts its last record too.
   assert.deepStrictEqual(readReport(bankBookWithRecords(LIMITS.records + 1).slice(0, -1), 2), refused);
   // 25,000 line breaks inside the quoted address are one record: the file parses.
   const address = BANK_BOOK.replace(/^"[^"]*"/m, `"${Array.from({ length: 25_000 }, (_, i) => `LINE ${i}`).join("\n")}"`);
   assert.ok(address.split("\n").length > 25_000);
   assert.deepStrictEqual(readReport(address, 2), { file: 2, kind: "bankBook", problems: [] });
-  // In a drop.
-  const d = readDrop([S01[0], bankBookWithRecords(LIMITS.records + 1), ...S01.slice(2)]);
+  // In a drop, unread.
+  const { result: d, read } = spied(() => readDrop([S01[0], bankBookWithRecords(LIMITS.records + 1), ...S01.slice(2)]));
+  assert.deepEqual(read, [1, 3, 4, 5, 6]);
   assert.deepStrictEqual(d.files[1], refused);
   assert.deepEqual(codes(d), [["too-many-records", 2], ["missing-bank-book", undefined]]);
 });
 
 test("a second file of a kind is recognised from its first records and refused without reading the rest", () => {
-  // A second Bank Book whose body would give problems if read: an unknown row kind, then a broken quote.
-  const second = BANK_BOOK.replace(",Cash Deposits,18/11/2026,", ",ZQX Dividend,18/11/2026,").replace(/\n$/, '\nBank Total ,"broken\n');
-  assert.deepEqual(readReport(second, 7).problems.map((p) => p.code), ["not-csv"]);
-  const d = readDrop([...S01, second]);
-  assert.deepStrictEqual(d.files[6], { file: 7, kind: "bankBook", problems: [] });
-  assert.deepEqual(codes(d), [["duplicate-kind", 7]]);
+  // A second Bank Book whose body would be refused if read: an unknown row kind and a broken quote at the end.
+  const brokenBankBook = BANK_BOOK.replace(",Cash Deposits,18/11/2026,", ",ZQX Dividend,18/11/2026,").replace(/\n$/, '\nBank Total ,"broken\n');
+  const alone: [string, string][] = [[brokenBankBook, "not-csv"]];
+  for (const [text, code] of alone) assert.deepEqual(readReport(text, 7).problems.map((p) => p.code), [code]);
+  for (const [second, kind] of [[brokenBankBook, "bankBook"]]) {
+    const { result: d, read } = spied(() => readDrop([...S01, second]));
+    assert.deepStrictEqual(d.files[6], { file: 7, kind, problems: [] }, kind);
+    assert.deepEqual(codes(d), [["duplicate-kind", 7]], kind);
+    assert.deepEqual(read, [1, 2, 3, 4, 5, 6], `${kind}: the second file isn't read in full`);
+  }
   // A file whose first records aren't a report is read in full and named for what it is.
   const other = readDrop([...S01, "hello,world\n"]);
   assert.deepEqual(codes(other), [["unrecognised", 7]]);
