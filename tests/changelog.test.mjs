@@ -101,14 +101,14 @@ test("pnpm changelog is idempotent", async () => {
 });
 
 test("pnpm changelog replaces stale lists and leaves everything outside the markers as it is", async () => {
-  // Hand-written text in odd places, other sections and link definitions, and CRLF line endings.
+  // Hand-written text in odd places, other sections and link definitions.
   const stale = { upgrading: ["- Old (#1)"], improvements: ["- Old (#1)", "", "- Older (#1)"], fixes: ["- Edited by hand"] };
   const unreleased = section("## [Unreleased]", { ...handWritten, lists: stale })
     .replace("### Fixes\n", "### Fixes\n\nA note above the list.\n");
   const older = section("## [0.1.0] - 2026-01-02", { summary: "The first release.", lists: { fixes: ["- Keep this (#1)"] } });
   const links = "[Unreleased]: https://example.com/compare/v0.1.0...HEAD\n";
   const before = (lists) => (header + unreleased.replace(/<!-- begin generated: (\w+) -->[^]*?<!-- end generated: \1 -->/g,
-    (_, name) => list(name, ...lists[name])) + "\n" + older + "\n" + links).replaceAll("\n", "\r\n");
+    (_, name) => list(name, ...lists[name])) + "\n" + older + "\n" + links);
   const dir = await repo(before(stale));
   history(dir);
   const result = refresh(dir);
@@ -376,13 +376,13 @@ test("--check runs only at the tag, with the tag's CHANGELOG.md", async () => {
 
 test("a ## line or a marker inside a fenced code block doesn't end the section or count", async () => {
   const upgrading = [
-    "- **Settings:** move this block into your settings file. (#4)",
+    "- **Settings:** move the block below into your settings file. (#4)",
     "",
-    "  ```markdown",
-    "  ## [1.0.0] - not a section",
-    "  ## Settings",
-    "  <!-- begin generated: fixes -->",
-    "  ```",
+    "```markdown",
+    "## [1.0.0] - not a section",
+    "## Settings",
+    "<!-- begin generated: fixes -->",
+    "```",
     "",
     "~~~",
     "## Also not a heading",
@@ -693,7 +693,7 @@ test("the pull request's number comes only from a (#N) that ends the summary, an
 // Round 3: the restricted format's effect on generated lists, abandoned tags at the release, and
 // several release tags on one commit.
 
-test("generated items escape < and > in prose, not in code spans or autolinks, and pass --check", async () => {
+test("generated items escape < and > outside code spans, autolinks included, and pass --check", async () => {
   const dir = await repo(header + section("## [1.2.0] - 2026-12-01", handWritten));
   for (const message of [
     "feat: accept `amount >= 0` (#12)",
@@ -711,7 +711,7 @@ test("generated items escape < and > in prose, not in code spans or autolinks, a
     improvements: ["- Accept `amount >= 0` (#12)", "- Rename the statuses (#15)"],
     fixes: [
       "- Show `<tag>` in errors (#13)",
-      "- Link <https://example.com/help> from errors (#16)",
+      "- Link &lt;https://example.com/help&gt; from errors (#16)",
       "- Keep &lt;!-- x --&gt; out (#17)",
       "- Compare a &lt; b and c &gt; d, or &lt;tr&gt; rows (#18)",
       "- ```csv``` should import (#14)",
@@ -751,4 +751,51 @@ test("when the previous release's commit has several release tags with sections,
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /the commits after v0\.10\.0 up to/);
   assert.deepEqual(readLists(await readChangelog(dir), "Unreleased"), { upgrading: [], improvements: [], fixes: ["- After both (#3)"] });
+});
+
+// Round 5: generated items that would start a block, tabs and \` in generated text, and CRs.
+
+test("a generated item's text can't start a block: its first character is escaped", async () => {
+  const dir = await repo(header + section("## [Unreleased]"));
+  for (const [footer, number] of [["~~~ is no longer a valid delimiter", 2], ["```sh blocks need a language", 3], ["# of rows is counted per account", 4],
+    ["1. comes first now", 5], ["- is no longer a bullet", 6], ["===", 7], ["* * *", 8]]) {
+    commit(dir, `fix: unscoped (#${number})\n\nBREAKING CHANGE: ${footer}`);
+  }
+  // Without a pull request's number, the text is only the footer.
+  commit(dir, "fix: unnumbered\n\nBREAKING CHANGE: ===");
+  const result = refresh(dir);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readLists(await readChangelog(dir), "Unreleased").upgrading, [
+    "- \\~~~ is no longer a valid delimiter (#2)",
+    "- &#96;``sh blocks need a language (#3)",
+    "- \\# of rows is counted per account (#4)",
+    "- 1\\. comes first now (#5)",
+    "- \\- is no longer a bullet (#6)",
+    "- === (#7)",
+    "- \\* * * (#8)",
+    "- \\===",
+  ]);
+});
+
+test("pnpm changelog refuses generated text with a tab or \\`, and changes nothing", async () => {
+  for (const [footer, problem] of [["use\ttabs", /tabs aren't allowed outside code blocks/], ["a \\` here", /backslash-escaped backticks/]]) {
+    const text = header + section("## [Unreleased]");
+    const dir = await repo(text);
+    commit(dir, `fix: unscoped (#2)\n\nBREAKING CHANGE: ${footer}`);
+    const result = refresh(dir);
+    assert.equal(result.status, 1, footer);
+    assert.match(result.stderr, /^CHANGELOG\.md line \d+ \(in \[Unreleased\]\): "- /, footer);
+    assert.match(result.stderr, problem, footer);
+    assert.equal(await readChangelog(dir), text);
+  }
+});
+
+test("pnpm changelog refuses a CHANGELOG.md with CR line endings, and changes nothing", async () => {
+  const text = (header + section("## [Unreleased]")).replaceAll("\n", "\r\n");
+  const dir = await repo(text);
+  commit(dir, "fix: one (#2)");
+  const result = refresh(dir);
+  assert.equal(result.status, 1, result.stdout);
+  assert.equal(result.stderr, "CHANGELOG.md line 1: it has a CR (CRLF or CR line endings); CHANGELOG.md uses LF only\n");
+  assert.equal(await readChangelog(dir), text);
 });

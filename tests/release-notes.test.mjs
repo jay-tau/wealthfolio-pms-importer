@@ -87,10 +87,12 @@ test("prints the version's summary and lists, without markers or empty headings,
   assert.equal(result.stdout, notes);
 });
 
-test("accepts CRLF changelogs", async () => {
-  const result = await run("v1.2.0", { changelog: released.replaceAll("\n", "\r\n") });
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, notes);
+test("refuses CR line endings anywhere, naming the first line with one", async () => {
+  for (const [changelog, line] of [[released.replaceAll("\n", "\r\n"), 1], [released.replace("Reads statements and imports them.\n", "Reads statements and imports them.\r\n"), 26], [released.replace("Text about the format.", "Text\rabout the format."), 3]]) {
+    const result = await run("v1.2.0", { changelog });
+    assert.equal(result.status, 1, result.stdout);
+    assert.equal(result.stderr, `v1.2.0: CHANGELOG.md line ${line}: it has a CR (CRLF or CR line endings); CHANGELOG.md uses LF only\n`);
+  }
 });
 
 test("prints Upgrading's hand-written items and its generated breaking changes together", async () => {
@@ -190,24 +192,28 @@ test("refuses two sections for the version, even when the first is right, or two
 // The line number of the first line containing `needle` from [1.2.0]'s heading on.
 const lineOf = (text, needle) => text.slice(0, text.indexOf(needle, text.indexOf("## [1.2.0]"))).split("\n").length;
 
-test("prints fenced code blocks as they are, in a list item or not: headings, comments and markers inside are text", async () => {
+test("prints fenced code blocks as they are: headings, comments, markers and tabs inside are text", async () => {
   const block = [
-    "- **Settings:** move this block into your settings file. (#6)",
+    "- **Settings:** move the block below into your settings file. (#6)",
     "",
-    "  ```markdown",
-    "  ## [1.0.0] - not a section",
-    "  <!-- kept -->",
+    "```markdown",
+    "## [1.0.0] - not a section",
+    "<!-- kept -->",
     "<!-- begin generated: fixes -->",
     "",
     "",
     "### Not a heading",
-    "  [ref]: https://example.com/not-a-definition",
-    "  ```",
+    "\tindented with a tab, and \\` too",
+    "    ``` four spaces in: not a fence",
+    "[ref]: https://example.com/not-a-definition",
+    "``` not a closing fence",
+    "```",
     "",
-    "~~~",
+    "~~~~",
     "## [Unreleased]",
     "--> still text",
     "~~~",
+    "~~~~~",
   ].join("\n");
   const changelog = changelogWith(release.replace(`### Upgrading\n\n${list("upgrading")}`, `### Upgrading\n\n${block}\n${list("upgrading")}`));
   const result = await run("v1.2.0", { changelog });
@@ -227,12 +233,6 @@ test("the text before the first release section can have headings, code spans an
     "## [1.0.0] - in a code block",
     "<!-- also -->",
     "```",
-    "",
-    "- A list item:",
-    "",
-    "  ~~~sh",
-    "  pnpm changelog",
-    "  ~~~",
   ].join("\n");
   const result = await run("v1.2.0", { changelog: released.replace("Text about the format.", preamble) });
   assert.equal(result.status, 0, result.stderr);
@@ -243,51 +243,64 @@ test("the text before the first release section can have headings, code spans an
 const inPreamble = (text) => released.replace("Text about the format.", text);
 const lineAt = (text, line) => text.slice(0, text.indexOf(line)).split("\n").length;
 
-test("refuses comments, misplaced fences and release-like headings everywhere, quoting the line", async () => {
+test("refuses comments, misplaced fences, tabs, \\` and release-like headings everywhere, quoting the line", async () => {
+  const misplaced = /a code fence must start the line, outside any list item; put code examples after the list/;
   const cases = [
     ["<!-- a comment -->", "<!-- a comment -->", /the only HTML comments allowed are the generated lists' marker lines/],
     ["<!--\n[1.2.0]: https://example.com/hidden\n-->", "<!--", /the only HTML comments allowed/],
     ["<!-- begin generated: fixes -->", "<!-- begin generated: fixes -->", /the only HTML comments allowed are the generated lists' marker lines, each alone on its line in a release section/],
-    ["- ```sh\n  pnpm changelog\n  ```", "- ```sh", /a code block can't start on a list item's line/],
-    ["  ```\n  code\n  ```", "  ```", /a code fence starts at the start of the line, or inside a list item, indented to the item's text/],
+    ["`a` <!-- `b` --> `c`", "`a` <!-- `b` --> `c`", /the only HTML comments allowed/],
+    ["- ```sh\npnpm changelog\n```", "- ```sh", misplaced],
+    ["- Item:\n\n  ```sh\n  pnpm changelog\n  ```", "  ```sh", misplaced],
+    ["1. ~~~", "1. ~~~", misplaced],
+    ["   ```", "   ```", misplaced],
+    ["-\t```sh", "-\t```sh", /tabs aren't allowed outside code blocks; use spaces/],
+    ["A\ttab.", "A\ttab.", /tabs aren't allowed outside code blocks/],
+    ["Show \\` here.", "Show \\` here.", /backslash-escaped backticks \(\\`\) aren't allowed outside code blocks/],
     [" ## [Unreleased]", " ## [Unreleased]", /a release heading must be "## \[Unreleased\]" or "## \[X\.Y\.Z\] - YYYY-MM-DD", at the start of the line/],
     ["# [1.2.0] - 2026-10-27", "# [1.2.0] - 2026-10-27", /a release heading must be/],
     ["### [Unreleased]", "### [Unreleased]", /a release heading must be/],
     ["## [1.1.0]", "## [1.1.0]", /a release heading must be/],
+    ["A heading?\n===", "===", /a line of only "=" or "-" would make the line above a heading, or draw a rule/],
+    ["A heading?\n  --  ", "  --  ", /a line of only "=" or "-"/],
+    ["Before a rule.\n\n---", "---", /a line of only "=" or "-"/],
+    ["=", "=", /a line of only "=" or "-"/],
   ];
   for (const [text, line, problem] of cases) {
     const changelog = inPreamble(text);
     const result = await run("v1.2.0", { changelog });
     assert.equal(result.status, 1, `${text}: ${result.stdout}`);
-    assert.ok(result.stderr.startsWith(`v1.2.0: CHANGELOG.md line ${lineAt(changelog, line)}: ${JSON.stringify(line)}`)
-      || result.stderr.startsWith(`v1.2.0: CHANGELOG.md line ${lineAt(changelog, line)}: a code block can't start on a list item's line (${JSON.stringify(line)})`), `${text}: ${result.stderr}`);
+    assert.ok(result.stderr.startsWith(`v1.2.0: CHANGELOG.md line ${lineAt(changelog, line)}: ${JSON.stringify(line)}: `), `${text}: ${result.stderr}`);
     assert.match(result.stderr, problem, text);
   }
   // In a release section too.
-  const changelog = changelogWith(release.replace("Reads statements and imports them.", "Reads statements and imports them.\n\n ## [Unreleased]"));
-  const result = await run("v1.2.0", { changelog });
-  assert.equal(result.status, 1, result.stdout);
-  assert.match(result.stderr, /line \d+: " ## \[Unreleased\]": a release heading must be/);
+  for (const [text, problem] of [[" ## [Unreleased]", /a release heading must be/], ["A\ttab.", /tabs aren't allowed/], ["`a` \\` b", /backslash-escaped backticks/], ["  ```", misplaced],
+    ["---", /a line of only "=" or "-"/], ["==", /a line of only "=" or "-"/]]) {
+    const changelog = changelogWith(release.replace("Reads statements and imports them.", `Reads statements and imports them.\n\n${text}`));
+    const result = await run("v1.2.0", { changelog });
+    assert.equal(result.status, 1, `${text}: ${result.stdout}`);
+    assert.ok(result.stderr.startsWith(`v1.2.0: CHANGELOG.md line ${lineOf(changelog, text)} (in [1.2.0]): ${JSON.stringify(text)}: `), `${text}: ${result.stderr}`);
+    assert.match(result.stderr, problem, text);
+  }
 });
 
-test("a code block ends only at a fence of the same character, at least as long, at the same indentation", async () => {
-  for (const block of ["~~~sh\ncode\n    ~~~", "```\ncode\n~~~", "````\ncode\n```", "- Item\n\n  ```\n  code\n```"]) {
+test("a code block ends only at a fence at the start of the line, of the same character and at least as long", async () => {
+  for (const block of ["~~~sh\ncode\n    ~~~", "```\ncode\n~~~", "````\ncode\n```", "```\ncode\n``` sh"]) {
     const changelog = inPreamble(block);
     const result = await run("v1.2.0", { changelog });
     assert.equal(result.status, 1, block);
-    const opener = block.split("\n").find((line) => /^\s*(```|~~~)/.test(line));
-    assert.match(result.stderr, new RegExp(`^v1\\.2\\.0: CHANGELOG\\.md line ${lineAt(changelog, opener)}: this code block isn't closed`), block);
+    assert.match(result.stderr, new RegExp(`^v1\\.2\\.0: CHANGELOG\\.md line ${lineAt(changelog, block.split("\n")[0])}: this code block isn't closed`), block);
   }
-  for (const block of ["~~~sh\ncode\n~~~~", "1. Item\n\n   ```\n   code\n   ```", "- Item\n  - Nested\n\n    ```\n    code\n    ```\n\n  ```\n  code\n  ```"]) {
+  for (const block of ["~~~sh\ncode\n~~~~", "```\n~~~\n```", "````\n```\n````"]) {
     const result = await run("v1.2.0", { changelog: inPreamble(block) });
     assert.equal(result.status, 0, `${block}: ${result.stderr}`);
   }
-  // A fence indented more than the item's text, or after the list ended.
-  for (const [block, line] of [["- Item\n\n    ```\n    code\n    ```", "    ```"], ["- Item\n\nText.\n\n  ```\n  code\n  ```", "  ```"]]) {
+  // A fence-like line indented by one to three spaces inside a block, where GitHub may close it.
+  for (const [block, line] of [["~~~sh\ncode\n   ~~~", "   ~~~"], ["```\n code\n ```\nmore\n```", " ```"]]) {
     const changelog = inPreamble(block);
     const result = await run("v1.2.0", { changelog });
     assert.equal(result.status, 1, block);
-    assert.match(result.stderr, new RegExp(`line ${lineAt(changelog, line)}: .*a code fence starts at the start of the line, or inside a list item`), block);
+    assert.ok(result.stderr.startsWith(`v1.2.0: CHANGELOG.md line ${lineAt(changelog, `\n${line}\n`) + 1}: ${JSON.stringify(line)}: GitHub may close the code block here`), `${block}: ${result.stderr}`);
   }
 });
 
@@ -314,7 +327,7 @@ const outside = [
   ["an empty comment", ["Reads statements and imports them.\n", "Reads statements and imports them.\n<!--->\n"], "<!--->", /"<!--->": the only HTML comments allowed/],
   ["an indented marker", ["<!-- begin generated: fixes -->", "  <!-- begin generated: fixes -->"], "  <!-- begin generated: fixes -->", /the only HTML comments allowed/],
   ["a marker for another list", ["<!-- begin generated: fixes -->", "<!-- begin generated: fix -->"], "<!-- begin generated: fix -->", /the only HTML comments allowed/],
-  ["a fence after a list marker", ["(#3)\n", "(#3)\n- ```sh\n  pnpm changelog\n  ```\n"], "- ```sh", /"- ```sh"\): start the fence on the next line, indented under the item/],
+  ["a fence after a list marker", ["(#3)\n", "(#3)\n- ```sh\npnpm changelog\n```\n"], "- ```sh", /"- ```sh": a code fence must start the line, outside any list item/],
   ["a code block that isn't closed", ["- Start the parser (#5)\n<!-- end generated: fixes -->\n", "- Start the parser (#5)\n<!-- end generated: fixes -->\n\n```\ncode\n"], "```\ncode", /this code block isn't closed/],
   ["a list under another heading", ["### Fixes\n\n<!-- begin generated: fixes -->", "### Fixes\n\n<!-- begin generated: improvements -->"], "<!-- begin generated: improvements -->\n- Start", /a second improvements list|the improvements list must be under "### Improvements", not under "### Fixes"/],
 ];

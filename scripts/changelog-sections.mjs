@@ -7,10 +7,15 @@
 // - The only HTML comments are the generated lists' marker lines, each alone on its line inside a
 //   release section: "<!-- begin generated: <list> -->" and "<!-- end generated: <list> -->". Any
 //   other "<!--" or "-->" outside a code span (`...`) is refused.
-// - A fenced code block (``` or ~~~) starts at the start of the line, or, inside a list item,
-//   indented to the item's text. It can't start on a list item's own line ("- ```sh"; a backtick
-//   run closed on that line is a code span, not a fence). It ends at a fence of the same character,
-//   at least as long, with the same indentation, and must end. Inside, anything goes.
+// - LF line endings only: a CR anywhere is refused.
+// - No tabs, no backslash-escaped backticks (\`), and no line made only of "=" or of two or more
+//   "-" (a Setext heading's underline, or a rule).
+// - A fenced code block's opening and closing fences (``` or ~~~) are at the start of the line; the
+//   closing one is the same character, at least as long, with nothing after it, and must come.
+//   Inside, anything goes, except a line with one to three spaces and then three or more of the
+//   fence's character, where GitHub may close the block. Outside, a fence-like line that's
+//   indented or follows a list marker ("- ```sh") is refused; a backtick run closed on its line is
+//   a code span, not a fence. Put code examples after a list, not inside an item.
 // The text before the first release section is otherwise free. A release section runs to the next
 // one (or the end of the file), and in it:
 // - The only headings are "### Highlights", "### Upgrading", "### Improvements" and "### Fixes",
@@ -27,9 +32,10 @@ export const HEADINGS = ["Highlights", "Upgrading", "Improvements", "Fixes"];
 const RELEASE_HEADING = /^## \[(Unreleased|\d+\.\d+\.\d+)\](.*)$/;
 const LOOKS_LIKE_RELEASE = /^\s*#+\s*\[\s*(?:unreleased|v?\d+(?:\.\d+)*)/i;
 const LOOKS_LIKE_HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
-const FENCE_OPEN = /^( *)(`{3,}|~{3,})(.*)$/;
-const FENCE_CLOSE = /^( *)(`{3,}|~{3,})[ \t]*$/;
-const LIST_ITEM = /^( *)([-*+]|\d{1,9}[.)])( +|$)(.*)$/;
+const FENCE = /^(`{3,}|~{3,})(.*)$/;
+const FENCE_CLOSE = /^(`{3,}|~{3,})[ \t]*$/;
+const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-{2,}) *$/;
+const INDENT_AND_LIST_MARKERS = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+)*/;
 const MARKER = /^<!-- (begin|end) generated: (upgrading|improvements|fixes) -->$/;
 const REFERENCE = /^ {0,3}\[[^\]]+\]:/;
 
@@ -77,15 +83,15 @@ export function codeSpans(line) {
   return parts;
 }
 
-// The line's text outside code spans.
-const prose = (line) => codeSpans(line).filter((part) => !part.code).map((part) => part.text).join("");
+// Whether the line's text outside code spans contains `text`, each part looked at on its own.
+const inProse = (line, text) => codeSpans(line).some((part) => !part.code && part.text.includes(text));
 
-// A fence opening the line: { char, length, indent }, or undefined. A backtick fence's info
-// string can't contain a backtick (the run is then a code span).
-function fenceOpen(text) {
-  const match = FENCE_OPEN.exec(text);
-  if (!match || (match[2][0] === "`" && match[3].includes("`"))) return undefined;
-  return { char: match[2][0], length: match[2].length, indent: match[1].length };
+// A fence at the start of `text`: { char, length }, or undefined. A backtick fence's info string
+// can't contain a backtick (the run is then a code span).
+function fence(text) {
+  const match = FENCE.exec(text);
+  if (!match || (match[1][0] === "`" && match[2].includes("`"))) return undefined;
+  return { char: match[1][0], length: match[1].length };
 }
 
 // { lines, eol, code, sections, references }: the lines; the line ending to write back; code[i] when
@@ -94,14 +100,12 @@ function fenceOpen(text) {
 // list's { begin, end } marker lines; the indexes of link reference definitions outside code blocks.
 // Throws on anything outside the format.
 export function parseChangelog(text) {
-  const eol = text.includes("\r\n") ? "\r\n" : "\n";
-  const lines = text.split(/\r?\n/);
+  const eol = "\n";
+  const lines = text.split("\n");
   const code = lines.map(() => false);
   const sections = new Map();
   const references = [];
-  // The text indentation of the list items the current line can be inside, innermost last.
-  let items = [];
-  let fence;
+  let block;
   let current;
 
   const fail = (i, problem, section = current) => {
@@ -120,31 +124,43 @@ export function parseChangelog(text) {
     delete section.heading;
   };
 
+  const cr = lines.findIndex((line) => line.includes("\r"));
+  if (cr >= 0) throw new Error(`CHANGELOG.md line ${cr + 1}: it has a CR (CRLF or CR line endings); CHANGELOG.md uses LF only`);
+
   lines.forEach((line, i) => {
-    if (fence) {
+    if (block) {
       code[i] = true;
       const close = FENCE_CLOSE.exec(line);
-      if (close && close[1].length === fence.indent && close[2][0] === fence.char && close[2].length >= fence.length) fence = undefined;
+      if (close && close[1][0] === block.char && close[1].length >= block.length) block = undefined;
+      else if (new RegExp(`^ {1,3}${block.char === "`" ? "`" : "~"}{3,}`).test(line)) {
+        fail(i, `${quoted(line)}: GitHub may close the code block here; a closing fence must start the line`, block.section);
+      }
       return;
     }
-    const indent = /^ */.exec(line)[0].length;
-    if (line.trim()) items = items.filter((itemIndent) => itemIndent <= indent);
+    if (line.includes("\t")) fail(i, `${quoted(line)}: tabs aren't allowed outside code blocks; use spaces`);
+    if (line.includes("\\`")) fail(i, `${quoted(line)}: backslash-escaped backticks (\\\`) aren't allowed outside code blocks`);
+    if (SETEXT_UNDERLINE.test(line)) {
+      fail(i, `${quoted(line)}: a line of only "=" or "-" would make the line above a heading, or draw a rule`);
+    }
 
-    const opened = fenceOpen(line);
+    const opened = fence(line);
     if (opened) {
-      if (opened.indent > 0 && !items.includes(opened.indent)) {
-        fail(i, `${quoted(line)}: a code fence starts at the start of the line, or inside a list item, indented to the item's text`);
-      }
-      fence = { ...opened, line: i, section: current ?? null };
+      block = { ...opened, line: i, section: current ?? null };
       code[i] = true;
       return;
+    }
+    const nested = line.replace(INDENT_AND_LIST_MARKERS, "");
+    if (nested !== line && fence(nested)) {
+      fail(i, `${quoted(line)}: a code fence must start the line, outside any list item; put code examples after the list`);
     }
 
     if (RELEASE_HEADING.test(line) || LOOKS_LIKE_RELEASE.test(line)) {
       const [, name, rest] = RELEASE_HEADING.exec(line) ?? [];
       const date = /^ - (\d{4}-\d{2}-\d{2})$/.exec(rest ?? "")?.[1];
       if (!(name === "Unreleased" && rest === "") && !(name && name !== "Unreleased" && date)) {
-        fail(i, `${quoted(line)}: a release heading must be "## [Unreleased]" or "## [X.Y.Z] - YYYY-MM-DD", at the start of the line`, null);
+        // A "## [" line meant to start a section isn't part of the one before it.
+        fail(i, `${quoted(line)}: a release heading must be "## [Unreleased]" or "## [X.Y.Z] - YYYY-MM-DD", at the start of the line`,
+          line.startsWith("## [") ? null : current);
       }
       if (current) finish(current, i);
       const earlier = sections.get(name);
@@ -154,17 +170,7 @@ export function parseChangelog(text) {
       return;
     }
 
-    const item = LIST_ITEM.exec(line);
-    if (item) {
-      const [, markerIndent, listMarker, spaces, content] = item;
-      if (fenceOpen(content)) {
-        fail(i, `a code block can't start on a list item's line (${quoted(line)}): start the fence on the next line, indented under the item`);
-      }
-      items.push(markerIndent.length + listMarker.length + Math.max(spaces.length, 1));
-    }
-
-    const visible = prose(line);
-    if (visible.includes("<!--") || visible.includes("-->")) {
+    if (inProse(line, "<!--") || inProse(line, "-->")) {
       const found = current && marker(line);
       if (!found) {
         fail(i, `${quoted(line)}: the only HTML comments allowed are the generated lists' marker lines, each alone on its line in a release section; remove the comment`);
@@ -201,16 +207,31 @@ export function parseChangelog(text) {
     }
     if (REFERENCE.test(line)) references.push(i);
   });
-  if (fence) fail(fence.line, "this code block isn't closed", fence.section);
+  if (block) fail(block.line, "this code block isn't closed", block.section);
   if (current) finish(current, lines.length);
   return { lines, eol, code, sections, references };
 }
 
-// The line with "<" and ">" written as &lt; and &gt;, except in code spans and autolinks
-// (<https://...>), so that it can't open an HTML comment or tag: for generated list items.
+// The line with "<" and ">" written as &lt; and &gt; outside code spans, so that it can't open an
+// HTML comment or tag: for generated list items. Autolinks (<https://...>) are escaped too; GitHub
+// links a bare URL anyway.
 export function escapeProse(line) {
   return codeSpans(line)
-    .map(({ code: isCode, text }) => (isCode ? text
-      : text.replace(/<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*>|[<>]/g, (match) => (match.length > 1 ? match : match === "<" ? "&lt;" : "&gt;"))))
+    .map(({ code: isCode, text }) => (isCode ? text : text.replaceAll("<", "&lt;").replaceAll(">", "&gt;")))
     .join("");
+}
+
+// A generated list item ("- text"), escaped (escapeProse), with the text's first character
+// escaped too when the text would otherwise start a block instead of the item's text: a code fence,
+// a heading, a list item, a Setext underline or a rule. A backtick becomes &#96; (a backslash
+// before it isn't allowed); anything else gets a backslash.
+export function escapeItem(line) {
+  const escaped = escapeProse(line);
+  if (!escaped.startsWith("- ")) return escaped;
+  const text = escaped.slice(2);
+  if (fence(text)?.char === "`") return `- &#96;${text.slice(1)}`;
+  const ordered = /^(\d{1,9})([.)])(?: |$)/.exec(text);
+  if (ordered) return `- ${ordered[1]}\\${text.slice(ordered[1].length)}`;
+  if (/^(?:~{3,}|#|[-*+](?: |$)|[=-]+ *$|(?:[-*_] *){3,}$)/.test(text)) return `- \\${text}`;
+  return escaped;
 }

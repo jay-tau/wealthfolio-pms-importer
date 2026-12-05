@@ -1,5 +1,6 @@
-# Release tags that were pushed but never released, one per line, each with a "#" comment saying
-# why, such as:
+# .release-abandoned: release tags that were pushed but never released.
+# One tag per line, each with a "#" comment saying why, such as:
 #   v1.2.0  # refused: the changelog's lists were out of date
 # pnpm changelog skips these tags when it looks for the previous release, and the release workflow
-# refuses to publish a tag listed here on main. See "Releasing" in the README.
+# refuses to publish a tag listed here on main. The release workflow also checks that main's copy
+# starts with the first line above. See "Releasing" in the README.

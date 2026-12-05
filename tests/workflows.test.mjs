@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, symlinkSync } from "node:fs";
 import { mkdtemp, readdir, readFile, rm as fsRm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -153,6 +153,19 @@ test("read_retry fails with no output when every attempt fails", () => {
   assert.equal(readRetry(5), "failed:");
 });
 
+test("read_retry fails when it can't write the result, even when called before ||", () => {
+  const script = `
+    set -e
+    . scripts/read-retry.sh
+    answer() { echo abc123; }
+    read_retry answer > /dev/full || { echo "failed"; exit 0; }
+    echo "ok"
+  `;
+  const run = spawnSync("bash", ["-c", script], { env: { ...process.env, READ_RETRY_DELAY: "0" }, encoding: "utf8" });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout.trim(), "failed");
+});
+
 // The Release step's lines after `gh release create`, run in bash with a fake `gh`.
 const releaseYml = workflows.find(([f]) => f === "release.yml")[1];
 const runLines = releaseYml.slice(releaseYml.indexOf("- name: Release")).split("\n");
@@ -165,13 +178,19 @@ let afterCreate = createAt;
 while (runLines[afterCreate].trimEnd().endsWith("\\")) afterCreate++;
 const postPublish = runLines.slice(afterCreate + 1, endAt).map((l) => l.slice(indent.length)).join("\n");
 
-// tag/release: the answer the fake gh gives ("fail" = every call fails with an error body).
-function postPublishRun({ tag, release, del = "ok" }) {
-  const log = join(scratch, `gh-${tag}-${release}-${del}.log`);
+// .release-abandoned's first line, which main's copy must start with.
+const ledgerHeader = readFileSync(".release-abandoned", "utf8").split("\n")[0];
+
+// tag/release/ledger: the answer the fake gh gives ("fail" = every call fails with an error body);
+// ledger is main's .release-abandoned.
+let postPublishRuns = 0;
+function postPublishRun({ tag, release, del = "ok", ledger = `${ledgerHeader}\n` }) {
+  const log = join(scratch, `gh-post-${postPublishRuns++}.log`);
   const fake = `
     gh() {
       echo "$*" >> "$GH_LOG"
       case "$1 $2" in
+        "api -H") [ "$FAKE_LEDGER" = fail ] && { echo '{"message":"Service Unavailable"}'; return 1; }; printf '%s' "$FAKE_LEDGER" ;;
         "api repos/"*) [ "$FAKE_TAG" = fail ] && { echo '{"message":"Service Unavailable"}'; return 1; }; echo "$FAKE_TAG" ;;
         "release view") [ "$FAKE_RELEASE" = fail ] && { echo '{"message":"Service Unavailable"}'; return 1; }; echo "$FAKE_RELEASE" ;;
         "release delete") [ "$FAKE_DELETE" = fail ] && return 1; return 0 ;;
@@ -179,16 +198,34 @@ function postPublishRun({ tag, release, del = "ok" }) {
       esac
     }
   `;
-  const run = spawnSync("bash", ["-e", "-c", ". scripts/read-retry.sh\n" + fake + postPublish], {
-    env: { ...process.env, READ_RETRY_DELAY: "0", GH_LOG: log, FAKE_TAG: tag, FAKE_RELEASE: release, FAKE_DELETE: del,
-      GITHUB_SHA: "built", GITHUB_REF_NAME: "v1.0.0", GITHUB_REPOSITORY: "owner/repo" },
+  const run = spawnSync("bash", ["-eo", "pipefail", "-c", ". scripts/read-retry.sh\n" + fake + postPublish], {
+    env: { ...process.env, READ_RETRY_DELAY: "0", GH_LOG: log, FAKE_TAG: tag, FAKE_RELEASE: release, FAKE_DELETE: del, FAKE_LEDGER: ledger,
+      RUNNER_TEMP: scratch, GITHUB_SHA: "built", GITHUB_REF_NAME: "v1.0.0", GITHUB_REPOSITORY: "owner/repo" },
     encoding: "utf8",
   });
   let calls = "";
   try { calls = readFileSync(log, "utf8"); } catch {}
   const deletes = calls.split("\n").filter((l) => l.startsWith("release delete "));
-  return { status: run.status, deleted: deletes.length > 0, deletes, viewed: /^release view /m.test(calls), stdout: run.stdout };
+  return { status: run.status, deleted: deletes.length > 0, deletes, viewed: /^release view /m.test(calls), stdout: run.stdout,
+    ledgerReads: calls.split("\n").filter((l) => l.startsWith("api -H ")).length };
 }
+
+test("after publishing: a tag listed in .release-abandoned on main by then deletes the release, and fails", () => {
+  const r = postPublishRun({ tag: "built", release: "v1.0.0", ledger: `${ledgerHeader}\nv1.0.0  # abandoned while publishing\n` });
+  assert.notEqual(r.status, 0);
+  assert.deepEqual(r.deletes, ["release delete v1.0.0 --yes"]);
+  assert.match(r.stdout, /::error::After publishing, v1\.0\.0 is in \.release-abandoned on main; the release was deleted \(the tag was kept\)/);
+});
+
+test("after publishing: a .release-abandoned that can't be read or checked leaves the release, and fails", () => {
+  for (const ledger of ["fail", "", `${ledgerHeader}\nnot-a-tag\n`]) {
+    const r = postPublishRun({ tag: "built", release: "v1.0.0", ledger });
+    assert.notEqual(r.status, 0, JSON.stringify(ledger));
+    assert.equal(r.deleted, false, JSON.stringify(ledger));
+    assert.match(r.stdout, /::error::Couldn't read or check \.release-abandoned on main after publishing; the release was left in place\. Check that v1\.0\.0 isn't listed there/, JSON.stringify(ledger));
+    assert.equal(r.ledgerReads, ledger === "fail" ? 5 : 1, JSON.stringify(ledger));
+  }
+});
 
 test("after publishing: a release that checks out is kept", () => {
   const r = postPublishRun({ tag: "built", release: "v1.0.0" });
@@ -230,7 +267,8 @@ test("after publishing: a failed delete says deletion couldn't be confirmed", ()
 const abandonedAt = runLines.findIndex((l) => l.includes("Never publish a tag listed in .release-abandoned"));
 const abandonedCheck = runLines.slice(abandonedAt, createAt).map((l) => l.slice(indent.length)).join("\n");
 
-function abandonedRun(file) {
+// runnerTemp: the folder the block saves main's copy in.
+function abandonedRun(file, { runnerTemp = scratch } = {}) {
   const log = join(scratch, `gh-abandoned-${abandonedRuns++}.log`);
   const fake = `
     gh() {
@@ -240,11 +278,13 @@ function abandonedRun(file) {
     }
   `;
   const run = spawnSync("bash", ["-eo", "pipefail", "-c", ". scripts/read-retry.sh\n" + fake + abandonedCheck + "\necho checked"], {
-    env: { ...process.env, READ_RETRY_DELAY: "0", GH_LOG: log, FAKE_FILE: file, RUNNER_TEMP: scratch,
+    env: { ...process.env, READ_RETRY_DELAY: "0", GH_LOG: log, FAKE_FILE: file, RUNNER_TEMP: runnerTemp,
       GITHUB_REF_NAME: "v1.0.0", GITHUB_REPOSITORY: "owner/repo" },
     encoding: "utf8",
   });
-  return { status: run.status, stdout: run.stdout, stderr: run.stderr, calls: readFileSync(log, "utf8") };
+  let calls = "";
+  try { calls = readFileSync(log, "utf8"); } catch {}
+  return { status: run.status, stdout: run.stdout, stderr: run.stderr, calls };
 }
 let abandonedRuns = 0;
 
@@ -252,41 +292,60 @@ test("before publishing: a tag listed in .release-abandoned on main is refused, 
   assert.notEqual(abandonedAt, -1, "no .release-abandoned check in the Release step");
   assert.match(abandonedCheck, /node scripts\/changelog\.mjs --abandoned-from "\$RUNNER_TEMP\/release-abandoned" "\$GITHUB_REF_NAME"/);
   assert.doesNotMatch(abandonedCheck, /\bgrep\b|\bsed\b|\btr\b|(?<!\|)\|(?!\|)/, "the ledger isn't parsed in the shell, and there's no pipe");
-  for (const file of ["# Never released\nv1.0.0  # refused\n", "v1.0.0", "v0.9.0\r\n\tv1.0.0\t# refused\r\n", "\uFEFFv1.0.0\n", "\uFEFF# Never released\r\nv1.0.0\r\n"]) {
+  for (const file of [`${ledgerHeader}\nv1.0.0  # refused\n`, `${ledgerHeader}\nv1.0.0`, `${ledgerHeader}\r\nv0.9.0\r\n\tv1.0.0\t# refused\r\n`,
+    `\uFEFF${ledgerHeader}\nv1.0.0\n`]) {
     const r = abandonedRun(file);
     assert.notEqual(r.status, 0, JSON.stringify(file));
     assert.match(r.stderr, /v1\.0\.0 is in \.release-abandoned on main, so it isn't published/, JSON.stringify(file));
-    assert.match(r.stdout, /::error::v1\.0\.0 is in \.release-abandoned on main, or the file has a malformed line \(see above\); nothing was published/);
+    assert.match(r.stdout, /::error::v1\.0\.0 is in \.release-abandoned on main, or main's copy is cut short or has a malformed line \(see above\); nothing was published/);
     assert.doesNotMatch(r.stdout, /checked/);
     assert.equal(r.calls, "api -H Accept: application/vnd.github.raw+json repos/owner/repo/contents/.release-abandoned?ref=main\n");
   }
 });
 
 test("before publishing: other tags in .release-abandoned, or only comments, let the release go ahead", () => {
-  for (const file of ["# Never released\n#   v1.0.0  # an example\n", "v0.9.0  # v1.0.0 next\n\nv1.0.1\n", "\uFEFF# Header\r\n", ""]) {
+  for (const file of [`${ledgerHeader}\n#   v1.0.0  # an example\n`, `${ledgerHeader}\nv0.9.0  # v1.0.0 next\n\nv1.0.1\n`, `\uFEFF${ledgerHeader}\r\n`, ledgerHeader]) {
     const r = abandonedRun(file);
     assert.equal(r.status, 0, `${JSON.stringify(file)}: ${r.stdout}${r.stderr}`);
     assert.match(r.stdout, /checked/);
   }
 });
 
-test("before publishing: a malformed .release-abandoned on main stops the release, quoting the line", () => {
-  for (const [file, line] of [["v0.9.0\nv1.0.0-rc.1  # pre-release\n", 2], ["1.0.0\n", 1], ["v1.0.0 v1.0.1\n", 1]]) {
+test("before publishing: a copy of .release-abandoned that's empty, cut short or another file stops the release", () => {
+  for (const file of ["", "\n", ledgerHeader.slice(0, 20), "v0.9.0\n", `# Something else\n${ledgerHeader}\n`]) {
     const r = abandonedRun(file);
     assert.notEqual(r.status, 0, JSON.stringify(file));
-    const quoted = JSON.stringify(file.split("\n")[line - 1]);
-    assert.ok(r.stderr.includes(`.release-abandoned (${join(scratch, "release-abandoned")}), line ${line}: ${quoted}: expected a tag like v1.2.0`), r.stderr);
+    assert.ok(r.stderr.includes(`doesn't start with .release-abandoned's first line, ${JSON.stringify(ledgerHeader)}`), `${JSON.stringify(file)}: ${r.stderr}`);
     assert.match(r.stdout, /::error::.*nothing was published/);
   }
 });
 
-test("before publishing: an unreadable .release-abandoned stops the release", () => {
-  const r = abandonedRun("fail");
-  assert.notEqual(r.status, 0);
-  assert.match(r.stdout, /::error::Couldn't read \.release-abandoned on main; nothing was published/);
-  assert.equal(r.calls.split("\n").filter(Boolean).length, 5, "read_retry tries 5 times");
+test("before publishing: a malformed .release-abandoned on main stops the release, quoting the line", () => {
+  for (const [lines, line] of [[["v0.9.0", "v1.0.0-rc.1  # pre-release"], 3], [["1.0.0"], 2], [["v1.0.0 v1.0.1"], 2]]) {
+    const r = abandonedRun([ledgerHeader, ...lines, ""].join("\n"));
+    assert.notEqual(r.status, 0, lines.join(","));
+    assert.ok(r.stderr.includes(`.release-abandoned (${join(scratch, "release-abandoned")}), line ${line}: ${JSON.stringify(lines.at(-1))}: expected a tag like v1.2.0`), r.stderr);
+    assert.match(r.stdout, /::error::.*nothing was published/);
+  }
 });
 
-test(".release-abandoned exists, so the release can tell a missing file from a failed read", async () => {
-  assert.match(await readFile(".release-abandoned", "utf8"), /^# /);
+test("before publishing: an unreadable .release-abandoned, or one that can't be saved, stops the release", () => {
+  let r = abandonedRun("fail");
+  assert.notEqual(r.status, 0);
+  assert.match(r.stdout, /::error::Couldn't read or save \.release-abandoned from main; nothing was published/);
+  assert.equal(r.calls.split("\n").filter(Boolean).length, 5, "read_retry tries 5 times");
+  // A folder that doesn't exist, and a full disk.
+  const full = join(scratch, "full");
+  mkdirSync(full, { recursive: true });
+  try { symlinkSync("/dev/full", join(full, "release-abandoned")); } catch (error) { if (error.code !== "EEXIST") throw error; }
+  for (const runnerTemp of [join(scratch, "missing", "folder"), full]) {
+    r = abandonedRun(`${ledgerHeader}\n`, { runnerTemp });
+    assert.notEqual(r.status, 0, runnerTemp);
+    assert.match(r.stdout, /::error::Couldn't read or save \.release-abandoned from main; nothing was published/, runnerTemp);
+    assert.doesNotMatch(r.stdout, /checked/);
+  }
+});
+
+test(".release-abandoned exists and starts with its header line, so the release can tell a missing or cut-short file", async () => {
+  assert.match(await readFile(".release-abandoned", "utf8"), /^# \.release-abandoned: release tags that were pushed but never released\.\n/);
 });

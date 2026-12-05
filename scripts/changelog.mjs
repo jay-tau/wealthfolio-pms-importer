@@ -17,8 +17,9 @@
 //                                              git-cliff renders for the commits after the previous
 //                                              release up to v1.2.0
 //   node scripts/changelog.mjs --abandoned-from <file> v1.2.0
-//                                              fails if the .release-abandoned copy in <file> lists
-//                                              v1.2.0, or has a malformed line
+//                                              exits with 3 if the .release-abandoned copy in <file>
+//                                              lists v1.2.0, and with 1 if it doesn't start with the
+//                                              tracked file's first line or has a malformed line
 //
 // Which commits:
 // - The previous release is the nearest commit with a release tag (v1.2.3; not a pre-release such as
@@ -40,7 +41,7 @@ import { createRequire } from "node:module";
 import { arch, platform } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { LISTS, escapeProse, parseChangelog } from "./changelog-sections.mjs";
+import { LISTS, escapeItem, parseChangelog } from "./changelog-sections.mjs";
 
 const RELEASE_TAG = /^v(\d+\.\d+\.\d+)$/;
 const VERSION = /^\d+\.\d+\.\d+$/;
@@ -71,7 +72,7 @@ function markers(name, lines = []) {
 }
 
 // git-cliff's output ("### Upgrading" and so on, each followed by its items) as { name: [lines] },
-// with "<" and ">" escaped outside code spans and autolinks (escapeProse).
+// each item escaped so it can't open a comment, a tag or a block (escapeItem).
 export function parseLists(rendered) {
   const lists = Object.fromEntries(Object.keys(LISTS).map((name) => [name, []]));
   const seen = new Set();
@@ -85,7 +86,7 @@ export function parseLists(rendered) {
       seen.add(current);
     } else if (line.trim()) {
       if (!current) throw new Error(`git-cliff rendered a line outside a list: ${line}`);
-      lists[current].push(escapeProse(line.trimEnd()));
+      lists[current].push(escapeItem(line.trimEnd()));
     }
   }
   return lists;
@@ -319,12 +320,19 @@ async function check(root, tag) {
 
 async function main(args) {
   // The release job's guard: the tag mustn't be in a copy of .release-abandoned (main's, fetched
-  // just before publishing). Needs no repository.
+  // just before publishing), which must start with the tracked file's first line, so that an empty
+  // or cut-short copy fails. Needs no repository.
   if (args[0] === "--abandoned-from") {
     if (args.length !== 3) throw new Error("usage: node scripts/changelog.mjs --abandoned-from <file> v1.2.0");
     const [, file, tag] = args;
-    if (parseAbandoned(readFileSync(file, "utf8"), `${ABANDONED} (${file})`).has(tag)) {
-      throw new Error(`${tag} is in ${ABANDONED} on main, so it isn't published`);
+    const text = readFileSync(file, "utf8");
+    const header = readFileSync(new URL(`../${ABANDONED}`, import.meta.url), "utf8").split(/\r?\n/)[0];
+    if (text.replace(/^\uFEFF/, "").split(/\r?\n/)[0] !== header) {
+      throw new Error(`${file} doesn't start with ${ABANDONED}'s first line, ${JSON.stringify(header)}: it's empty, cut short or another file`);
+    }
+    if (parseAbandoned(text, `${ABANDONED} (${file})`).has(tag)) {
+      // Exit status 3: listed (1: the copy can't be read, or is cut short or malformed).
+      throw Object.assign(new Error(`${tag} is in ${ABANDONED} on main, so it isn't published`), { exitCode: 3 });
     }
     console.log(`${tag} isn't in ${ABANDONED} on main`);
     return;
@@ -348,6 +356,6 @@ if (import.meta.main) {
     await main(process.argv.slice(2));
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
-    process.exit(1);
+    process.exit(error?.exitCode ?? 1);
   }
 }

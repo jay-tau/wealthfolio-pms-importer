@@ -7,7 +7,8 @@
 //   "_" and "-", optionally starting with "@": import, deps, .github, test-support, parser/csv,
 //   @scope/pkg. No capitals or spaces: the scope is the item's bold label in the release notes.
 // - "!" right before the colon marks a breaking change; then one space and the summary, on one line,
-//   not starting with ``` or ~~~ (a release-notes item can't start with a code fence).
+//   not starting with ``` or ~~~ (a release-notes item can't start with a code fence), and with no
+//   backslash-escaped backtick (\`), which CHANGELOG.md doesn't allow.
 // To revert a pull request, title it "revert: <the reverted title>", not GitHub's default
 // 'Revert "<the reverted title>"'.
 // Usage: PR_TITLE="feat(import): read holdings reports" node scripts/check-pr-title.mjs
@@ -22,6 +23,7 @@ const FORMAT = `Use "type(scope): summary", or "type(scope)!: summary" for a bre
 export function titleProblem(title) {
   if (!title.trim()) return "the title is empty";
   if (/[\r\n]/.test(title)) return "the title has a line break";
+  if (title.includes("\\`")) return "the title has a backslash-escaped backtick (\\`), which CHANGELOG.md doesn't allow; use a code span with longer backtick runs instead";
   const revert = /^Revert "(.*)"$/.exec(title);
   if (revert) return `that's GitHub's revert title: use "revert: ${revert[1]}"`;
   const match = /^([^\s():!]*)(?:\(([^()]*)\))?(!?):(.*)$/.exec(title);

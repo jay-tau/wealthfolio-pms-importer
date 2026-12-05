@@ -78,6 +78,8 @@ test("rejects titles that aren't Conventional Commits, saying why", () => {
     ["fix: ```x", /the summary starts with ``` or ~~~/],
     ["fix(import): ```csv``` should import", /the summary starts with ``` or ~~~/],
     ["fix!: ~~~~ fences", /the summary starts with ``` or ~~~/],
+    ["fix: show \\` in errors", /backslash-escaped backtick/],
+    ["fix(import): read `a\\`` cells", /backslash-escaped backtick/],
   ];
   for (const [title, problem] of cases) assert.match(titleProblem(title) ?? "(accepted)", problem, JSON.stringify(title));
 });

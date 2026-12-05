@@ -97,14 +97,15 @@ jobs:
             exit 1
           fi
           # Never publish a tag listed in .release-abandoned on main, read now so that a re-run of an
-          # older run sees it too. The file always exists, so a failed read fails the job, and so
-          # does a malformed line: it's read by the same code as pnpm changelog --check.
+          # older run sees it too. The file always exists, so a failed read or save fails the job,
+          # and so does a copy that doesn't start with the file's first line or has a malformed
+          # line: it's read by the same code as pnpm changelog --check.
           read_retry gh api -H "Accept: application/vnd.github.raw+json" "repos/$GITHUB_REPOSITORY/contents/.release-abandoned?ref=main" > "$RUNNER_TEMP/release-abandoned" || {
-            echo "::error::Couldn't read .release-abandoned on main; nothing was published"
+            echo "::error::Couldn't read or save .release-abandoned from main; nothing was published"
             exit 1
           }
           node scripts/changelog.mjs --abandoned-from "$RUNNER_TEMP/release-abandoned" "$GITHUB_REF_NAME" || {
-            echo "::error::$GITHUB_REF_NAME is in .release-abandoned on main, or the file has a malformed line (see above); nothing was published"
+            echo "::error::$GITHUB_REF_NAME is in .release-abandoned on main, or main's copy is cut short or has a malformed line (see above); nothing was published"
             exit 1
           }
           gh release create "$GITHUB_REF_NAME" "$ZIP" "$ZIP.sha256" --verify-tag \
@@ -128,3 +129,16 @@ jobs:
           [ "$tagged" = "$GITHUB_SHA" ] || delete_release "After publishing, $GITHUB_REF_NAME names $tagged, not the built commit $GITHUB_SHA"
           released=$(read_retry gh release view "$GITHUB_REF_NAME" --json tagName --jq .tagName) || unreadable "the release"
           [ "$released" = "$GITHUB_REF_NAME" ] || delete_release "The published release's tag is $released, not $GITHUB_REF_NAME"
+          # The tag may have been listed in .release-abandoned on main while publishing: read it again.
+          # Listed (exit status 3) deletes the release; a copy that can't be read or checked leaves it.
+          listed=0
+          if read_retry gh api -H "Accept: application/vnd.github.raw+json" "repos/$GITHUB_REPOSITORY/contents/.release-abandoned?ref=main" > "$RUNNER_TEMP/release-abandoned-after"; then
+            node scripts/changelog.mjs --abandoned-from "$RUNNER_TEMP/release-abandoned-after" "$GITHUB_REF_NAME" || listed=$?
+          else
+            listed=1
+          fi
+          [ "$listed" != 3 ] || delete_release "After publishing, $GITHUB_REF_NAME is in .release-abandoned on main"
+          if [ "$listed" != 0 ]; then
+            echo "::error::Couldn't read or check .release-abandoned on main after publishing; the release was left in place. Check that $GITHUB_REF_NAME isn't listed there, and delete the release if it is (see README, Release setup)."
+            exit 1
+          fi

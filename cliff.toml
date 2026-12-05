@@ -15,9 +15,9 @@
 # Other types (docs, test, refactor, perf, build, ci, chore, revert) and commits that aren't
 # Conventional Commits aren't listed. To leave a commit out (a feat reverted before the release,
 # say), add its full SHA to .cliffignore: that drops it everywhere, Upgrading included.
-# pnpm changelog writes "<" and ">" as &lt; and &gt; outside code spans and autolinks
-# (escapeProse in scripts/changelog-sections.mjs): titles are text, and CHANGELOG.md can't hold
-# HTML comments.
+# pnpm changelog writes "<" and ">" as &lt; and &gt; outside code spans, and escapes the first
+# character of an item's text that would start a block (escapeItem in
+# scripts/changelog-sections.mjs): titles are text, and CHANGELOG.md can't hold HTML comments.
 
 [changelog]
 header = ""

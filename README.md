@@ -81,9 +81,10 @@ Commits on branches use the same format.
 
 `feat` and `fix` titles go into the release notes as written, under Improvements and Fixes, so write
 them for the add-on's users: `feat(import): read holdings reports`, not `feat: add HoldingsParser`.
-Breaking changes are listed under Upgrading as well, once per `BREAKING CHANGE: <what to do>` footer
-in the squash commit's message, or with the summary if there's no such footer. Other types aren't
-listed.
+Other types aren't listed there. Upgrading lists every breaking change, whatever its type: a `!`
+in the title, or a `BREAKING CHANGE: <what to do>` (or `BREAKING-CHANGE:`) footer in the squash
+commit's message. Each footer becomes an item; a `!` without a footer uses the summary. A summary
+can't start with ```` ``` ```` or `~~~`, or contain a backslash before a backtick.
 
 The check runs the pull request's own copy of its workflow and script, so in a pull request from an
 outside contributor that touches `.github/`, `scripts/check-pr-title.mjs` or `.node-version`, read
@@ -112,20 +113,25 @@ Release sections (`## [Unreleased]` and `## [X.Y.Z] - YYYY-MM-DD`) have a restri
   list item or a code block.
 - Everything else (the summary, list items, blank lines, link definitions) is kept as it is.
 
-And everywhere in CHANGELOG.md, above the first release section too:
+And everywhere in CHANGELOG.md outside fenced code blocks, above the first release section too:
 
+- Line endings are LF; a CR anywhere is refused. There are no tabs, and no backslash before a
+  backtick.
 - A heading that looks like a release heading (`#`s, `[`, then `Unreleased` or a version) must be
   exactly `## [Unreleased]` or `## [X.Y.Z] - YYYY-MM-DD`, at the start of the line.
 - The only HTML comments are the marker lines, each alone on its line in a release section.
   `<!--` and `-->` inside a code span (`` `...` ``) are text.
-- Code blocks are fenced with ```` ``` ```` or `~~~` and can hold anything. A fence starts at the
-  start of the line or, in a list item, on a line of its own indented to the item's text (not on
-  the item's line, as in `- ```sh`). It ends at a fence of the same character, at least as long,
-  at the same indentation.
+- No line is only `=`, or only two or more `-`: it would turn the line above into a heading, or
+  draw a rule.
+- Code blocks are fenced with ```` ``` ```` or `~~~`, and both fences start the line: never
+  indented, and never inside a list item, so put a code example after the list. The closing fence
+  is the same character, at least as long, with nothing after it. Inside, anything goes, except a
+  line indented by one to three spaces and then that fence, where GitHub may end the block.
 
-Generated items write `<` and `>` as `&lt;` and `&gt;`, except in code spans and autolinks
-(`<https://...>`), so a title can't open a comment. A PR title's summary can't start with
-```` ``` ```` or `~~~`.
+Generated items write `<` and `>` outside code spans as `&lt;` and `&gt;` (a URL in `<...>` too;
+GitHub links bare URLs), so a title can't open a comment or tag. An item whose text would start a
+block (a fence, `#`, a list marker, or a line of `=` or `-`) gets its first character escaped.
+Generated text with a tab, or a backslash before a backtick, is refused.
 
 `pnpm changelog` lists `main`'s commits since the previous release. That's the nearest commit on
 `main`'s first-parent history with a `v1.2.3` tag (pre-release tags and tags in
@@ -203,6 +209,10 @@ their commit, as the workflow does):
 - **"Couldn't read back … the release was left in place"**: GitHub couldn't be read. If the release's
   tag is the expected one and the tag names the commit the job built, keep the release. Otherwise
   delete it as above.
+- **"After publishing, … is in .release-abandoned on main"**: the tag was abandoned while the job
+  ran, so the release was deleted, as above.
+- **"Couldn't read or check .release-abandoned on main after publishing"**: if the tag is listed in
+  `.release-abandoned` on `main`, delete the release as above; otherwise keep it.
 
 Then, with no release left for that version:
 
