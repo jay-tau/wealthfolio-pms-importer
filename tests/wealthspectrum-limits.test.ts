@@ -178,8 +178,17 @@ test("a number with more than 15 digits before the decimal point is refused befo
   // 15 integer digits parse, 16 don't, signs and grouping commas aside.
   assert.equal(parseNumber("999,999,999,999,999.99", 2)?.toString(), "999999999999999.99");
   assert.equal(parseNumber("-999,999,999,999,999", 0)?.toString(), "-999999999999999");
-  assert.equal(parseNumber("1,000,000,000,000,000.00", 2), undefined);
-  assert.equal(parseNumber("-1,000,000,000,000,000", 0), undefined);
+  // The 16-digit values are refused before conversion: neither Decimal.parse nor BigInt sees them.
+  const unconverted = (c: { parsed: string[]; bigints: string[] }, text: string) => {
+    const plain = text.replace(/,/g, "");
+    assert.ok(!c.parsed.includes(plain), `${text} reached Decimal.parse`);
+    assert.ok(!c.bigints.includes(plain.replace(/^-/, "").replace(".", "")), `${text} reached BigInt`);
+  };
+  for (const [text, dp] of [["1,000,000,000,000,000.00", 2], ["-1,000,000,000,000,000", 0]] as const) {
+    const c = conversions(() => parseNumber(text, dp));
+    assert.deepStrictEqual(c, { result: undefined, parsed: [], bigints: [] }, text);
+    unconverted(c, text);
+  }
   // In a file: the Bank Total's Balance (record 19, column 15).
   const balance = (v: string) => BANK_BOOK.replace('Bank Total ,,,,,,,,,,"-6,482.20",0.00,4.90,"12,500.00","6,012.90",', `Bank Total ,,,,,,,,,,"-6,482.20",0.00,4.90,"12,500.00","${v}",`);
   assert.deepStrictEqual(readReport(balance("999,999,999,999,999.99"), 2), { file: 2, kind: "bankBook", problems: [] });
@@ -187,7 +196,10 @@ test("a number with more than 15 digits before the decimal point is refused befo
     code: "number-too-large", check: "C1", file, report: "bankBook", record: 19, line: 22, column: 15,
     message: `File ${file} (Bank Book), record 19 (line 22), column 15 has a number with more than 15 digits before the decimal point.`,
   }] });
-  assert.deepStrictEqual(readReport(balance("1,000,000,000,000,000.00"), 2), tooLarge(2));
+  const sixteen = conversions(() => readReport(balance("1,000,000,000,000,000.00"), 2));
+  assert.deepStrictEqual(sixteen.result, tooLarge(2));
+  assert.ok(sixteen.parsed.length > 0, "the file's other numbers were converted");
+  unconverted(sixteen, "1,000,000,000,000,000.00");
   // A 1 MB number, grouped (so it has the shape of one) or not, is refused without converting it.
   const grouped = "1" + ",000".repeat(262_144);
   const ungrouped = "1".repeat(1_048_576);
