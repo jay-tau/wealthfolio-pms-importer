@@ -150,10 +150,21 @@ test("an Open Lots lot bought after the report's as-of date is refused, by the f
   assert.deepEqual(edited(path, on(lot, "17/11/2026", "19/11/2026")), []);
   const d = s01({ "open-lots": later });
   assert.deepEqual(d.problems.map((p) => [p.code, p.file, p.record, p.column, p.check]), [["buy-date-after-as-of", 3, 11, 3, "C2"]]);
+  // The complete per-file result, alone and in the drop: position, kind and the problem, nothing else
+  // (the as-of date the drop compares stays internal).
+  const result = {
+    file: 3, kind: "openLots", problems: [{
+      code: "buy-date-after-as-of", check: "C2", file: 3, report: "openLots", record: 11, line: 14, column: 3,
+      message: "File 3 (Open Lots), record 11 (line 14), column 3 has a lot whose Buy Date is after the report's as-of date.",
+    }],
+  };
+  assert.deepStrictEqual(readReport(apply(path, later), 3), result);
+  assert.deepStrictEqual(d.files[2], result);
   // As of 18/11 instead: the lots bought after it (records 11 and 13) are refused, and the drop still
   // names the wrong as-of date (scenario 6's C2 tampering).
   const asOf18 = s01({ "open-lots": (ls) => later(ls).map((l) => (l.startsWith("19/11/2026,") ? l.replace("19/11/2026", "18/11/2026") : l)) });
   assert.deepEqual(codes(asOf18.problems), [["as-of-differs", 3, undefined], ["buy-date-after-as-of", 3, 11], ["buy-date-after-as-of", 3, 13]]);
+  assert.deepStrictEqual(Object.keys(asOf18.files[2]), ["file", "kind", "problems"]);
 });
 
 test("a Transaction Statement group appears once per section", () => {
