@@ -307,7 +307,7 @@
         "C1": "pass",
         "C2": {
           "result": "pass",
-          "why": "The record ends Fri 27/11 and these files start Mon 30/11. That's after 27/11 + 1 day, but it's the first weekday after 27/11, so it isn't a gap (spec §7.2)."
+          "why": "The record ends Fri 27/11 and these files start Mon 30/11. Mon 30/11 is the first weekday after 27/11, so it isn't a gap (spec §7.2)."
         },
         "C3": "pass",
         "C4": {

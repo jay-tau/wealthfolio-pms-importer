@@ -43,8 +43,8 @@ Bank Book: Opening 8,055.36; carry-in Sell S4 (Tran 26/11) +335.80 → 8391.1612
 −253.15 → 8138.009475 → 8,138.01; STT S4 0.34 → 8137.673475 → 8,137.67; STT T10 0.25 → 8137.420475 →
 8,137.42. Footer: 335.80 − 253.15 = 82.65; Expenses 0.59.
 
-C2: the record ends Fri 27/11 and this drop starts Mon 30/11. That's later than 27/11 + 1 day
-(Sat 28/11), but it's the first weekday after 27/11, so it isn't a gap (spec §7.2).
+C2: the record ends Fri 27/11 and this drop starts Mon 30/11, the first weekday after 27/11, so it
+isn't a gap (spec §7.2: any start up to that Monday, including Sat 28/11 or Sun 29/11, is accepted).
 
 Rounding: 8055.36 + 335.7984 − 0.34 − 253.1518 − 0.25 = 8137.4166, so +0.0034, a CREDIT. Interval from
 the 27/11 key [8055.3596, 8055.365]: +335.7984 → [8391.158, 8391.1634]; −253.1518 → [8138.0062,

@@ -89,10 +89,11 @@ export function settlementDay(day: Day, holidays: ReadonlySet<Day>): Day {
   return d;
 }
 
-/** Spec §7.2's gap rule: a drop may start on or before the record's `to` + 1 day, or on the first
- * weekday after `to` (a week's export can end on a Friday and the next start on Monday). */
+/** Spec §7.2's gap rule: a drop must start no later than the first weekday after the record's `to`
+ * (the next day after Monday to Thursday; Saturday, Sunday or Monday after a Friday). Monotonic: any
+ * earlier start is accepted too. */
 export function startsWithoutGap(previousTo: Day, from: Day): boolean {
-  return from <= addDays(previousTo, 1) || from === nextWeekday(previousTo);
+  return from <= nextWeekday(previousTo);
 }
 
 const int = (min: number, max: number) => gs.integers({ minValue: min, maxValue: max });

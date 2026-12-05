@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
-import { type Dec, abs, dec, isTie, nextWeekday, round, units, weekday } from "./support/decimal.ts";
+import { type Dec, abs, addDays, dec, isTie, nextWeekday, round, units, weekday } from "./support/decimal.ts";
 import { validate } from "./support/layout.ts";
 import {
   type History, type Period, SECURITIES, type Trade, amount, consecutive, histories, periods, settlementDay, settlementExact, slice,
@@ -158,12 +158,24 @@ test("settlement holidays come from one calendar: same-day sales agree and none 
     for (const d of holidays) assert.ok(!holidays.has(nextWeekday(d)), "two holidays in a row");
   }));
 
-test("the gap rule: the day after, or the first weekday after a Friday; nothing later", () => {
+test("the gap rule: no later than the first weekday after `to`, and monotonic", () => {
   // 2026-11-20 is a Friday.
   assert.equal(weekday("2026-11-20"), 5);
   assert.ok(startsWithoutGap("2026-11-19", "2026-11-20"), "Thu → Fri");
   assert.ok(startsWithoutGap("2026-11-20", "2026-11-23"), "Fri → Mon");
-  assert.ok(startsWithoutGap("2026-11-20", "2026-11-21"), "Fri → Sat (to + 1 day)");
+  assert.ok(startsWithoutGap("2026-11-20", "2026-11-21"), "Fri → Sat");
+  assert.ok(startsWithoutGap("2026-11-20", "2026-11-22"), "Fri → Sun");
+  assert.ok(startsWithoutGap("2026-11-20", "2026-11-20"), "Fri → Fri (re-drop of the last day)");
+  assert.ok(!startsWithoutGap("2026-11-16", "2026-11-18"), "Mon → Wed skips Tue");
+  // Monotonic: if a start is accepted, every earlier start is too.
+  for (const to of ["2026-11-16", "2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22"]) {
+    let accepted = true;
+    for (let d = "2026-11-10"; d <= "2026-12-01"; d = addDays(d, 1)) {
+      const ok = startsWithoutGap(to, d);
+      assert.ok(accepted || !ok, `${to}: ${d} accepted after an earlier start was refused`);
+      accepted = ok;
+    }
+  }
   assert.ok(startsWithoutGap("2026-11-25", "2026-11-19"), "an overlap");
   assert.ok(!startsWithoutGap("2026-11-20", "2026-11-24"), "Fri → Tue skips Mon");
   assert.ok(!startsWithoutGap("2026-11-19", "2026-11-23"), "Thu → Mon skips Fri");

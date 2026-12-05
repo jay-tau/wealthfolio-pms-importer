@@ -2,8 +2,8 @@
 
 All three start from scenario 1 imported (`to` = 19/11).
 
-- **Gap**: drop `s12-pending-across/b` (27/11 only). A drop may start on or before `to` + 1 day
-  (20/11) or on the first weekday after `to` (also Fri 20/11). 27/11 is later than both, so C2 refuses
+- **Gap**: drop `s12-pending-across/b` (27/11 only). A drop must start no later than the first weekday
+  after `to` (Fri 20/11). 27/11 is later, so C2 refuses
   with "Your last import ended 19/11. These files start 27/11. Download them from 20/11." The other
   checks aren't asserted.
 - **Different client code**: `client-code/` is `s03-next-day` with `ZZ0001` replaced by `ZZ0002`

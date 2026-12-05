@@ -44,7 +44,7 @@
       "checks": {
         "C2": {
           "result": "fail",
-          "why": "The record ends Thu 19/11. These files start Fri 27/11: after 19/11 + 1 day, and after the first weekday after 19/11 (Fri 20/11).",
+          "why": "The record ends Thu 19/11. These files start Fri 27/11, later than the first weekday after 19/11 (Fri 20/11).",
           "message": "Your last import ended 19/11. These files start 27/11. Download them from 20/11."
         }
       },

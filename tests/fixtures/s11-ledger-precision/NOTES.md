@@ -71,7 +71,7 @@ nothing pending, no deposits).
 Bank Book: Opening Balance 1,367.66 (the exact 16/11 close 1367.6645, printed). H3 −80.85, exact
 1367.6645 − 80.8484 = 1286.8161 → 1,286.82. Footer: Buy/Sell −80.85, Expenses 0.00, Balance 1,286.82.
 
-- C2: `from` 17/11 = the record's `to` 16/11 + 1 day.
+- C2: `from` 17/11 = the first weekday after the record's `to` (Mon 16/11).
 - C4: |80.85 − 80.8484| = 0.0016 ≤ 0.005, for both the Bank Book row and the Settlement Amount.
 - C5: the printed opening 1,367.66 is **not** inside the stored 16/11 interval [1367.6645, 1367.665];
   the stored interval is narrower than a paisa and sits above the printed value. But [1367.66 − 0.005,
