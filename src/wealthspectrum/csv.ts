@@ -16,8 +16,13 @@ export interface Rec {
 
 /** Test hooks, so tests can prove a refused file was never read: `onRead` is told the file position
  * each time readCsv reads a whole file, `onRecord` the file position and record number each time
- * csvRecords starts reading a record. Not exported from index.ts. */
-export const csvReads: { onRead?: (file: number) => void; onRecord?: (file: number, record: number) => void } = {};
+ * csvRecords starts reading a record, and `onField` each time it adds a field to one. Not exported
+ * from index.ts. */
+export const csvReads: {
+  onRead?: (file: number) => void;
+  onRecord?: (file: number, record: number) => void;
+  onField?: (file: number, record: number) => void;
+} = {};
 
 /**
  * RFC 4180 reading: `"` quoting, `""` for a quote inside a quoted field, LF record ends. A final
@@ -39,7 +44,8 @@ export function readCsv(text: string, file: number): { records: Rec[]; problems:
 /**
  * The records of a CSV text one at a time, as readCsv reads them, consuming only as much text as the
  * records taken so far: a caller can stop after a prefix (sniffKind). A BOM, or a CR within the text
- * consumed, ends it with an encoding problem; broken quoting with not-csv.
+ * consumed, ends it with an encoding problem; broken quoting with not-csv; a record's 65th field
+ * (LIMITS.fields), as soon as the comma before it is read, with too-many-fields.
  */
 export function* csvRecords(text: string, file: number): Generator<Rec, Problem | undefined> {
   if (text.startsWith("\uFEFF")) return problem("encoding", { file });
@@ -49,6 +55,10 @@ export function* csvRecords(text: string, file: number): Generator<Rec, Problem 
   let start = 1;
   let i = 0;
   const broken = () => problem("not-csv", { file, record, line: start });
+  const push = (value: string) => {
+    cells.push(value);
+    csvReads.onField?.(file, record);
+  };
   while (i < text.length) {
     if (cells.length === 0) csvReads.onRecord?.(file, record);
     let value = "";
@@ -80,10 +90,12 @@ export function* csvRecords(text: string, file: number): Generator<Rec, Problem 
         value += text[i++];
       }
     }
-    cells.push(value);
+    push(value);
     if (text[i] === ",") {
+      // Another field starts: refused before it's read if the record already has the most allowed.
+      if (cells.length >= LIMITS.fields) return problem("too-many-fields", { file, record, line: start });
       i++;
-      if (i >= text.length) cells.push("");
+      if (i >= text.length) push("");
       else continue;
     }
     yield { cells, record: record++, line: start };

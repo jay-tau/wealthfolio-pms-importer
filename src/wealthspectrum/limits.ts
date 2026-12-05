@@ -12,6 +12,8 @@ export const LIMITS = {
   bytes: 5 * 1024 * 1024,
   /** CSV records in one file (a quoted multi-line field is one record). */
   records: 20_000,
+  /** Fields in one record: the widest report, Capital Gain/Loss, has 26. */
+  fields: 64,
   /** Digits before a number's decimal point (grouping commas and sign aside): up to
    * 999,999,999,999,999.99, far beyond any amount in these reports. */
   integerDigits: 15,

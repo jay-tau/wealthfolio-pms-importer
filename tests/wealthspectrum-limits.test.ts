@@ -6,7 +6,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { csvReads } from "../src/wealthspectrum/csv.ts";
+import { csvReads, readCsv } from "../src/wealthspectrum/csv.ts";
+import { sniffKind } from "../src/wealthspectrum/detect.ts";
 import { Decimal, parseNumber, readDrop, readReport } from "../src/wealthspectrum/index.ts";
 import { LIMITS } from "../src/wealthspectrum/limits.ts";
 
@@ -57,8 +58,8 @@ function bankBookWithRecords(records: number): string {
   return [...lines.slice(0, i), ...Array<string>(extra).fill(lines[i - 1]), ...lines.slice(i)].join("\n") + "\n";
 }
 
-test("the limits are 12 files, 5 MiB, 20,000 records and 15 integer digits", () => {
-  assert.deepEqual(LIMITS, { files: 12, bytes: 5_242_880, records: 20_000, integerDigits: 15 });
+test("the limits are 12 files, 5 MiB, 20,000 records, 64 fields and 15 integer digits", () => {
+  assert.deepEqual(LIMITS, { files: 12, bytes: 5_242_880, records: 20_000, fields: 64, integerDigits: 15 });
 });
 
 test("a drop of more than 12 files is refused before any file is read", () => {
@@ -212,4 +213,48 @@ test("a number with more than 15 digits before the decimal point is refused befo
   assert.deepEqual(inFile.parsed.filter((t) => t.length > 32), [], "no long text converted");
   assert.deepEqual(inFile.bigints.filter((t) => t.length > 32), []);
   assert.ok(inFile.parsed.length > 0, "the file's other numbers were converted");
+});
+
+/** Runs `f`, counting the fields the record reader adds, by "file:record". */
+function fieldsAdded<T>(f: () => T): { result: T; fields: Record<string, number> } {
+  const fields: Record<string, number> = {};
+  csvReads.onField = (file, record) => {
+    fields[`${file}:${record}`] = (fields[`${file}:${record}`] ?? 0) + 1;
+  };
+  try {
+    return { result: f(), fields };
+  } finally {
+    csvReads.onField = undefined;
+  }
+}
+
+test("a record with more than 64 fields is refused as its 65th field starts, in full reads and the kind check", () => {
+  const tooMany = (file: number, record: number, line: number) => ({
+    code: "too-many-fields", check: "C1", file, record, line,
+    message: `File ${file}, record ${record} (line ${line}) has more than 64 fields, more than any report this add-on reads.`,
+  });
+  // The reader: 64 fields pass, 65 don't, with or without a final line feed.
+  assert.deepStrictEqual(readCsv(",".repeat(63) + "\n", 4), { records: [{ cells: Array<string>(64).fill(""), record: 1, line: 1 }], problems: [] });
+  for (const text of [",".repeat(64) + "\n", ",".repeat(64)]) assert.deepStrictEqual(readCsv(text, 4), { records: [], problems: [tooMany(4, 1, 1)] });
+  // A Bank Book detail row (record 7, line 10; 19 fields) widened: to 64 fields it's read, and its
+  // layout refuses it; to 65 the reader refuses it.
+  const lines = BANK_BOOK.split("\n");
+  const widened = (n: number, at = 9) => [...lines.slice(0, at), lines[at] + ",".repeat(n - 19), ...lines.slice(at + 1)].join("\n");
+  assert.deepEqual(readReport(widened(64), 2).problems.map((p) => [p.code, p.record]), [["field-count", 7]]);
+  assert.deepStrictEqual(readReport(widened(65), 2), { file: 2, problems: [tooMany(2, 7, 10)] });
+  // The kind check reads with the same reader: a second Bank Book with 65 fields in record 3 (its
+  // title, line 6) isn't recognised from its first records, so it's read in full and refused for
+  // that; one with 65 fields in record 7, after its header, is a duplicate, unread.
+  const title65 = [...lines.slice(0, 5), "BANK BOOK" + ",".repeat(64), ...lines.slice(6)].join("\n");
+  assert.equal(sniffKind(title65, 7), undefined);
+  assert.deepEqual(codes(readDrop([...S01, title65])), [["too-many-fields", 7]]);
+  const body65 = readDrop([...S01, widened(65)]);
+  assert.deepEqual(codes(body65), [["duplicate-kind", 7]]);
+  // One 1 MB record of commas: refused after 64 fields, in a full read and in the kind check.
+  const commas = ",".repeat(1_048_576);
+  const full = fieldsAdded(() => readCsv(`${commas}\n`, 1));
+  assert.deepStrictEqual(full, { result: { records: [], problems: [tooMany(1, 1, 1)] }, fields: { "1:1": 64 } });
+  const sniffed = fieldsAdded(() => sniffKind([...lines.slice(0, 5), `BANK BOOK${commas}`, ...lines.slice(6)].join("\n"), 7));
+  assert.equal(sniffed.result, undefined);
+  assert.equal(sniffed.fields["7:3"], 64, "the title record stopped at 64 fields");
 });

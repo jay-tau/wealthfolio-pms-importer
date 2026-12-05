@@ -25,6 +25,7 @@ const CODES = {
   "too-many-files": { check: "C1", unsupported: false, text: "More than 12 files were dropped at once; drop one file per report" },
   "file-too-large": { check: "C1", unsupported: false, text: "is larger than 5 MiB, more than any report this add-on reads" },
   "too-many-records": { check: "C1", unsupported: false, text: "has more than 20,000 records, more than any report this add-on reads" },
+  "too-many-fields": { check: "C1", unsupported: false, text: "has more than 64 fields, more than any report this add-on reads" },
   "number-too-large": { check: "C1", unsupported: false, text: "has a number with more than 15 digits before the decimal point" },
   // Reading the file (C1)
   "not-csv": { check: "C1", unsupported: false, text: "isn't a readable CSV file (a quoted field is broken)" },
