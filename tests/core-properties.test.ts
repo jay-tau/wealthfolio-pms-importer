@@ -145,14 +145,14 @@ test("same-day times run 09:00:01, 09:00:02, … in spec §3.7 order, whatever t
       assert.equal(r.dayCounts[d], xs.length);
       for (let i = 1; i < xs.length; i++) assert.ok(Date.parse(xs[i - 1].instant) < Date.parse(xs[i].instant), "strictly increasing");
       for (const x of xs) assert.equal(Date.parse(x.row.date), Date.parse(x.instant));
-      // Deposits first; then trades by ISIN, BUY before SELL, each followed by its STT.
+      // Deposits first; then trades by ISIN, BUY before SELL, settlement date, each followed by its STT.
       const kinds = xs.map((x) => x.role);
       const firstTrade = kinds.indexOf("trade");
       if (firstTrade >= 0) assert.ok(kinds.slice(firstTrade).every((k) => k !== "deposit"));
       const trades = xs.filter((x) => x.role === "trade");
       for (let i = 1; i < trades.length; i++) {
         const [p0, p1] = [trades[i - 1].tuple as TradeTuple, trades[i].tuple as TradeTuple];
-        assert.ok(p0[1] < p1[1] || (p0[1] === p1[1] && (p0[4] <= p1[4])), "ISIN, then BUY before SELL");
+        assert.ok(p0[1] < p1[1] || (p0[1] === p1[1] && (p0[4] < p1[4] || (p0[4] === p1[4] && p0[3] <= p1[3]))), "ISIN, then BUY before SELL, then settlement date");
       }
       for (const [i, x] of xs.entries()) {
         if (x.role === "stt") {

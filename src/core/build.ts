@@ -184,7 +184,7 @@ export function build(statement: Statement, listings: Listings, pinnedTimezone: 
     });
 
   // Same-day order (spec §3.7): deposits in Bank Book order; then trades by ISIN, BUY before SELL,
-  // then file position, each followed by its STT.
+  // settlement date, then file position, each followed by its STT.
   type Pending = Omit<BuiltActivity, "order" | "instant" | "row"> & { row: Omit<ActivityRow, "date" | "sourceRecordId"> };
   const byDate = new Map<LocalDate, Pending[]>();
   const push = (p: Pending) => byDate.set(p.localDate, [...(byDate.get(p.localDate) ?? []), p]);
@@ -201,6 +201,9 @@ export function build(statement: Statement, listings: Listings, pinnedTimezone: 
       if (a.trade.tradeDate !== b.trade.tradeDate) return a.trade.tradeDate < b.trade.tradeDate ? -1 : 1;
       if (a.isin !== b.isin) return a.isin < b.isin ? -1 : 1;
       if (a.trade.side !== b.trade.side) return a.trade.side === "BUY" ? -1 : 1;
+      // Settlement date first: same-day trades settling on different days can sit in different
+      // report sections, so their file order can change between drops; their settlement dates can't.
+      if (a.trade.settlementDate !== b.trade.settlementDate) return a.trade.settlementDate < b.trade.settlementDate ? -1 : 1;
       return a.trade.position - b.trade.position;
     });
   for (const { b, i } of tradeOrder) {

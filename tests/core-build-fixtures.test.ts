@@ -310,6 +310,32 @@ test("order ambiguity (spec §3.7): same day, ISIN and side, different settlemen
   assert.deepEqual(build(later("105"), LISTINGS, TZ).problems, []);
 });
 
+test("same-day buys of one security at one net price get the same times whatever their file order and section (spec §3.7)", () => {
+  // Scenario 1's T1 (EXAMPLE INDUSTRIES, 16/11, settling 16/11) and a second buy of 3 at the same
+  // prices settling 18/11: not order-ambiguous (same net price), but the later one can be printed
+  // before or after T1, settled or not, depending on the drop.
+  const st = drop("s01-inception", "s01");
+  const t1 = st.trades.find((t) => t.tradeDate === "2026-11-16" && t.name === "EXAMPLE INDUSTRIES LTD")!;
+  const late = { ...t1, settlementDate: "2026-11-18", quantity: Decimal.parse("3"), settlementAmount: Decimal.parse("300.49") };
+  const variant = (lateFirst: boolean, lateSettled: boolean) => {
+    const others = st.trades.filter((t) => t !== t1);
+    const pair = lateFirst ? [{ ...late, settled: lateSettled }, t1] : [t1, { ...late, settled: lateSettled }];
+    const trades = [...pair, ...others].map((t, position) => ({ ...t, position }));
+    const r = build({ ...st, trades }, LISTINGS, TZ);
+    assert.deepEqual(r.problems, [], `late first: ${lateFirst}, settled: ${lateSettled}`);
+    return Object.fromEntries(r.activities.map((a) => [a.row.sourceRecordId, `${a.localDate} ${a.order} ${a.instant}`]));
+  };
+  const reference = variant(false, false);
+  for (const lateFirst of [false, true]) {
+    for (const lateSettled of [false, true]) assert.deepStrictEqual(variant(lateFirst, lateSettled), reference, `late first: ${lateFirst}, settled: ${lateSettled}`);
+  }
+  // The earlier settlement comes first: T1 (16/11) at order 2 after the deposit, its STT at 3, then
+  // the 18/11 buy at 4 and its STT at 5, before the ETF buy.
+  const r = build({ ...st, trades: [{ ...late, position: 0 }, ...st.trades.map((t) => ({ ...t, position: t.position + 1 }))] }, LISTINGS, TZ);
+  const day = r.activities.filter((a) => a.localDate === "2026-11-16").map((a) => [a.role, a.row.quantity ?? null, a.role === "deposit" ? null : r.trades[a.trade!].trade.settlementDate]);
+  assert.deepEqual(day.slice(0, 5), [["deposit", null, null], ["trade", "7", "2026-11-16"], ["stt", null, "2026-11-16"], ["trade", "3", "2026-11-18"], ["stt", null, "2026-11-18"]]);
+});
+
 test("amounts are quantity × net unit price exactly, never rounded", () => {
   const r = build(drop("s11-ledger-precision", "c: half-paisa ties printed half-even"), LISTINGS, TZ);
   // H1: 50 × 20.1269 = 1006.345, an exact half paisa.
