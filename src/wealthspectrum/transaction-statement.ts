@@ -41,6 +41,8 @@ export function parseTransactionStatement(recs: Rec[], r: FileReader): Transacti
   let groupRows = 0;
   let groupRec: Rec | undefined;
   let sectionRec: Rec | undefined;
+  /** The groups the open section has had: each appears once per section. */
+  let sectionGroups = new Set<string>();
   const closeGroup = () => {
     if (group !== undefined && groupRows === 0) r.add("empty-section", groupRec);
     group = undefined;
@@ -63,11 +65,16 @@ export function parseTransactionStatement(recs: Rec[], r: FileReader): Transacti
         section = s;
         sectionRows = 0;
         sectionRec = rec;
+        sectionGroups = new Set();
       } else if (GROUPS.includes(c[0])) {
         if (section < 0) {
           r.add("unexpected-row", rec);
           continue;
         }
+        // A group twice in one section is out of place; its trades are still read as that group's,
+        // so they aren't each reported too.
+        if (sectionGroups.has(c[0])) r.add("unexpected-row", rec);
+        sectionGroups.add(c[0]);
         closeGroup();
         group = c[0];
         groupRows = 0;

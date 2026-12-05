@@ -130,3 +130,15 @@ test("an Open Lots lot bought after the report's as-of date is refused", () => {
   const asOf = s01({ "open-lots": (ls) => on(lot, "17/11/2026", "20/11/2026")(ls).map((l) => (l.startsWith("19/11/2026,") ? l.replace("19/11/2026", "18/11/2026") : l)) });
   assert.deepEqual(codes(asOf.problems), [["as-of-differs", 3, undefined]]);
 });
+
+test("a Transaction Statement group appears once per section", () => {
+  const path = "s01-inception/transaction-statement.csv";
+  // Shares - Listed again at the end of the Settled section (record 18), with a trade.
+  const again: Edit = (ls) => {
+    const i = ls.findIndex((l) => l.startsWith("Current Period Not Settled Transactions,"));
+    return [...ls.slice(0, i), "Shares - Listed,,,,,,,,,", "Buy,19/11/2026,19/11/2026,EXAMPLE POWER LTD,NSE,1.000,249.8000,0.1499,0.25,250.20", ...ls.slice(i)];
+  };
+  assert.deepEqual(edited(path, again), [["unexpected-row", 18, undefined]]);
+  // The same group in each section is the layout (scenario 1 has Shares - Listed in both).
+  assert.deepEqual(edited(path, (ls) => ls), []);
+});
