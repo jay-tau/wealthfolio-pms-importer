@@ -197,6 +197,7 @@ The parser refuses, before reading them, input larger than any report it reads:
 - a file larger than 5 MiB (5,242,880 bytes in UTF-8) or with more than 20,000 records (a quoted
   multi-line field is one record).
 
-A second file of a kind already dropped is recognised from its first records (titles and headers
-are within the first nine) and refused without reading the rest. These problems name only the
-file's position in the drop.
+A second file of a kind already dropped is recognised from its first records, read only until its
+title and header (or the Capital Gain/Loss header) identify it, and refused without reading the
+rest: a problem further on in it (a CR, broken quoting) doesn't hide that it's a second file of a
+kind. These problems name only the file's position in the drop.

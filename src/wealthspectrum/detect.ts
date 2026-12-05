@@ -4,7 +4,7 @@
 import { parseBankBook, BB_HEADER, BB_TITLE, type BankBookFile } from "./bank-book.ts";
 import { CGL_HEADER, parseCapitalGainLoss, type CapitalGainLossFile } from "./capital-gain-loss.ts";
 import { CR_HEADER, CR_TITLE, parseCapitalRegister, type CapitalRegisterFile } from "./capital-register.ts";
-import { FileReader, type Rec, isLabel, isRow, readCsv } from "./csv.ts";
+import { FileReader, type Rec, csvRecords, isLabel, isRow, readCsv } from "./csv.ts";
 import { OL_HEADER, OL_TITLE, parseOpenLots, type OpenLotsFile } from "./open-lots.ts";
 import { PA_HEADER, PA_TITLE, parsePortfolioAppraisal, type PortfolioAppraisalFile } from "./portfolio-appraisal.ts";
 import { limitProblem } from "./limits.ts";
@@ -86,16 +86,37 @@ export function readReport(text: string, file: number): FileResult {
   return kind === undefined ? { file, problems } : { file, kind, problems };
 }
 
+/** The report kind from as few first records as identify it, so a second file of a kind can be
+ * refused without reading the rest. Reading stops at the first exact match: the Capital Gain/Loss
+ * header (record 1), or a report's title and header once both are read (by record 9). Only the
+ * records consumed are checked for CR or broken quoting, so a malformed body after the header can't
+ * hide the kind. Without an exact match in the first nine records, a title alone names the report
+ * (as detect does); if those records can't be read or recognised, undefined, and the full read says
+ * why. */
+export function sniffKind(text: string, file: number): ReportKind | undefined {
+  const recs: Rec[] = [];
+  const it = csvRecords(text, file);
+  while (recs.length < SNIFF_RECORDS) {
+    const r = it.next();
+    if (r.done) {
+      if (r.value) return undefined; // unreadable before the report is known
+      break;
+    }
+    const rec = r.value;
+    recs.push(rec);
+    if (recs.length === 1 && isHeader("capitalGainLoss", rec, CGL_HEADER)) return "capitalGainLoss";
+    const last = recs.length - 1;
+    for (const l of LAYOUTS) {
+      if (Math.max(l.titleRecord, l.headerRecord) !== last) continue;
+      const t = recs[l.titleRecord];
+      if (isLabel(t) && t.cells[0] === l.title && isHeader(l.kind, recs[l.headerRecord], l.header)) return l.kind;
+    }
+  }
+  return detect(recs)?.kind;
+}
+
 /** Titles and headers are all within this many first records. */
 const SNIFF_RECORDS = Math.max(...LAYOUTS.map((l) => Math.max(l.titleRecord, l.headerRecord))) + 1;
-
-/** The report kind from the first records only (as detect sees them), so a second file of a kind
- * can be refused without reading the rest of it. Undefined when those records aren't readable or
- * recognised; the full read then says why. */
-export function sniffKind(text: string, file: number): ReportKind | undefined {
-  const csv = readCsv(text, file, SNIFF_RECORDS);
-  return csv.problems.length ? undefined : detect(csv.records)?.kind;
-}
 
 /** Reads and parses one file within the input budget, keeping its data for readDrop. */
 export function parseReport(text: string, file: number): ParsedFile {

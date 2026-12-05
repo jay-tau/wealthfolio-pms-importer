@@ -20,18 +20,33 @@ export const csvReads: { onRead?: (file: number) => void } = {};
 /**
  * RFC 4180 reading: `"` quoting, `""` for a quote inside a quoted field, LF record ends. A final
  * line feed doesn't start another record. A BOM or CR is refused (the portal writes neither), and so
- * is broken quoting. Problems carry only the file position. With `maxRecords`, reading stops after
- * that many records (the rest of the text isn't read).
+ * is broken quoting. Problems carry only the file position.
  */
-export function readCsv(text: string, file: number, maxRecords = Infinity): { records: Rec[]; problems: Problem[] } {
-  if (maxRecords === Infinity) csvReads.onRead?.(file);
+export function readCsv(text: string, file: number): { records: Rec[]; problems: Problem[] } {
+  csvReads.onRead?.(file);
+  // A CR anywhere is an encoding problem, whatever else the file has.
   if (text.startsWith("\uFEFF") || text.includes("\r")) return { records: [], problems: [problem("encoding", { file })] };
   const records: Rec[] = [];
+  const it = csvRecords(text, file);
+  for (let r = it.next(); ; r = it.next()) {
+    if (r.done) return r.value ? { records: [], problems: [r.value] } : { records, problems: [] };
+    records.push(r.value);
+  }
+}
+
+/**
+ * The records of a CSV text one at a time, as readCsv reads them, consuming only as much text as the
+ * records taken so far: a caller can stop after a prefix (sniffKind). A BOM, or a CR within the text
+ * consumed, ends it with an encoding problem; broken quoting with not-csv.
+ */
+export function* csvRecords(text: string, file: number): Generator<Rec, Problem | undefined> {
+  if (text.startsWith("\uFEFF")) return problem("encoding", { file });
   let cells: string[] = [];
+  let record = 1;
   let line = 1;
   let start = 1;
   let i = 0;
-  const broken = () => ({ records: [], problems: [problem("not-csv", { file, record: records.length + 1, line: start })] });
+  const broken = () => problem("not-csv", { file, record, line: start });
   while (i < text.length) {
     let value = "";
     if (text[i] === '"') {
@@ -39,6 +54,7 @@ export function readCsv(text: string, file: number, maxRecords = Infinity): { re
       for (;;) {
         if (i >= text.length) return broken();
         const c = text[i];
+        if (c === "\r") return problem("encoding", { file });
         if (c === '"') {
           if (text[i + 1] === '"') {
             value += '"';
@@ -52,9 +68,11 @@ export function readCsv(text: string, file: number, maxRecords = Infinity): { re
         value += c;
         i++;
       }
+      if (text[i] === "\r") return problem("encoding", { file });
       if (i < text.length && text[i] !== "," && text[i] !== "\n") return broken();
     } else {
       while (i < text.length && text[i] !== "," && text[i] !== "\n") {
+        if (text[i] === "\r") return problem("encoding", { file });
         if (text[i] === '"') return broken();
         value += text[i++];
       }
@@ -65,14 +83,13 @@ export function readCsv(text: string, file: number, maxRecords = Infinity): { re
       if (i >= text.length) cells.push("");
       else continue;
     }
-    records.push({ cells, record: records.length + 1, line: start });
-    if (records.length >= maxRecords) break; // a prefix is enough (sniffKind)
+    yield { cells, record: record++, line: start };
     cells = [];
     i++; // past the LF (or the end)
     line++;
     start = line;
   }
-  return { records, problems: [] };
+  return undefined;
 }
 
 /** Western grouping with no leading zeros: "0.00", "12.50", "1,234.00"; never "00.00" or "0,123.00". */

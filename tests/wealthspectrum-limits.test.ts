@@ -113,11 +113,17 @@ test("a file of more than 20,000 records is refused before it's read; quoted lin
 });
 
 test("a second file of a kind is recognised from its first records and refused without reading the rest", () => {
-  // A second Bank Book whose body would be refused if read: an unknown row kind and a broken quote at the end.
+  // Second files whose bodies, after their headers, would be refused if read: a Bank Book with an
+  // unknown row kind and a broken quote at the end; a Capital Gain/Loss with an unterminated quote
+  // after its rows; a Bank Book with a CR in record 10.
   const brokenBankBook = BANK_BOOK.replace(",Cash Deposits,18/11/2026,", ",ZQX Dividend,18/11/2026,").replace(/\n$/, '\nBank Total ,"broken\n');
-  const alone: [string, string][] = [[brokenBankBook, "not-csv"]];
+  const brokenGains = `${S01[3]}"ZQX unterminated,`;
+  const lines = BANK_BOOK.split("\n");
+  const crBankBook = [...lines.slice(0, 12), `${lines[12]}\r`, ...lines.slice(13)].join("\n");
+  assert.ok(lines[12].startsWith("ZZ0001,") && crBankBook.split("\n").length === lines.length, "the CR is in record 10 (line 13)");
+  const alone: [string, string][] = [[brokenBankBook, "not-csv"], [brokenGains, "not-csv"], [crBankBook, "encoding"]];
   for (const [text, code] of alone) assert.deepEqual(readReport(text, 7).problems.map((p) => p.code), [code]);
-  for (const [second, kind] of [[brokenBankBook, "bankBook"]]) {
+  for (const [second, kind] of [[brokenBankBook, "bankBook"], [brokenGains, "capitalGainLoss"], [crBankBook, "bankBook"]]) {
     const { result: d, read } = spied(() => readDrop([...S01, second]));
     assert.deepStrictEqual(d.files[6], { file: 7, kind, problems: [] }, kind);
     assert.deepEqual(codes(d), [["duplicate-kind", 7]], kind);
