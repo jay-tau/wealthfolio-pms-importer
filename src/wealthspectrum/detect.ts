@@ -34,8 +34,8 @@ export interface FileResult {
 export interface ParsedFile extends FileResult {
   /** Present only when the file has no problems. */
   report?: ParsedReport;
-  /** Open Lots' or the Appraisal's as-of date when its title line could be read, even if the file
-   * has problems: a wrong as-of date is often why its rows are refused (a lot bought after it). */
+  /** Open Lots' or the Appraisal's as-of date when its title line could be read, even if the rest of
+   * the file is refused (FileReader.asOf): a wrong as-of date is often why its rows are refused. */
   asOf?: LocalDate;
 }
 
@@ -131,6 +131,6 @@ export function parseReport(text: string, file: number): ParsedFile {
   const problems = r.problems;
   if (!report && problems.length === 0) r.add("unexpected-row", recs[recs.length - 1]);
   const out: ParsedFile = problems.length ? { file, kind: d.kind, problems } : { file, kind: d.kind, report, problems };
-  if (report?.kind === "openLots" || report?.kind === "portfolioAppraisal") out.asOf = report.data.asOf;
+  if (r.asOf !== undefined) out.asOf = r.asOf;
   return out;
 }

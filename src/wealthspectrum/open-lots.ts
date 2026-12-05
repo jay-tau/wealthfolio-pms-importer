@@ -47,9 +47,11 @@ function totalOk(t: OpenLotTotal, lots: OpenLot[]): boolean {
 
 /** Normalises the records to 16 fields first (see normaliseOpenLots). */
 export function parseOpenLots(recs: Rec[], r: FileReader): OpenLotsFile | undefined {
+  // The as-of line first, kept on the reader whatever the rest of the file holds.
+  const asOf = isLabel(recs[3]) ? parseDate(recs[3].cells[0]) : undefined;
+  r.asOf = asOf;
   if (!normaliseOpenLots(recs, r)) return undefined;
   for (const i of [0, 1, 5]) if (!isLabel(recs[i]) || recs[i].cells[0] === "") r.add("title-changed", recs[i]);
-  const asOf = isLabel(recs[3]) ? parseDate(recs[3].cells[0]) : undefined;
   if (!asOf) r.add("period-line", recs[3]);
   const clientCode = captionCode(recs[4], "five");
   if (!clientCode) r.add("title-changed", recs[4]);

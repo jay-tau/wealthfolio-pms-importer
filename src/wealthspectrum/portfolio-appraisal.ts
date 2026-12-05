@@ -22,12 +22,14 @@ const CASH_ROWS = ["Cash", "Cash Rec/Payable"];
 const isSubtotal = (rec: Rec | undefined) => !!rec && rec.cells[0] === "" && rec.cells[1] === "" && rec.cells[2] === "" && rec.cells[3] !== "";
 
 export function parsePortfolioAppraisal(recs: Rec[], r: FileReader): PortfolioAppraisalFile | undefined {
+  // The as-of line first, kept on the reader whatever the rest of the file holds.
+  const m = isLabel(recs[3]) ? /^As of (\S+)$/.exec(recs[3].cells[0]) : null;
+  const asOf = m ? parseDate(m[1]) : undefined;
+  r.asOf = asOf;
   if (!r.width(recs, 9)) return undefined;
   const clientCode = captionCode(recs[1], "one-or-more");
   if (!clientCode) r.add("title-changed", recs[1]);
   if (!isLabel(recs[2]) || recs[2].cells[0] === "") r.add("title-changed", recs[2]);
-  const m = isLabel(recs[3]) ? /^As of (\S+)$/.exec(recs[3].cells[0]) : null;
-  const asOf = m ? parseDate(m[1]) : undefined;
   if (!asOf) r.add("period-line", recs[3]);
   if (!isLabel(recs[4]) || recs[4].cells[0] !== "By Asset Class") r.add("title-changed", recs[4]);
   if (!recs[5] || recs[5].cells.some((c) => c !== "")) r.add("title-changed", recs[5]);

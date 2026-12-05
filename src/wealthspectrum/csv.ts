@@ -118,6 +118,10 @@ export class FileReader {
   readonly file: number;
   readonly report: ReportKind;
   readonly problems: Problem[] = [];
+  /** The report's as-of date (Open Lots, Appraisal), set as soon as its title line is read and valid,
+   * whatever happens to the rest of the file: the drop compares it with `to` even when the body is
+   * refused, since a wrong as-of date is often the cause. */
+  asOf?: LocalDate;
 
   constructor(file: number, report: ReportKind) {
     this.file = file;

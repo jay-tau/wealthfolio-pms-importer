@@ -265,3 +265,15 @@ test("empty reports and empty sections are refused until a real export shows the
   assert.deepEqual(edited("s01-inception/transaction-statement.csv", (ls) => [...ls.slice(0, 21), ""]), [["empty-section", 18, undefined]]);
   assert.deepEqual(edited("s01-inception/portfolio-appraisal.csv", (ls) => [...ls.slice(0, 9), ...ls.slice(12)]), [["empty-section", 9, undefined]]);
 });
+
+test("a wrong as-of date is named even when the file's body stops early", () => {
+  // Scenario 1's Open Lots as of 18/11, with the Shares-Listed group's total renamed Equity Total: the
+  // body stops at that row (record 14), after refusing the 19/11 lot (record 13).
+  const d = s01({
+    "open-lots": (ls) => ls.map((l) => (l.startsWith("19/11/2026,") ? l.replace("19/11/2026", "18/11/2026") : l.startsWith("Shares-Listed Total,") ? l.replace("Shares-Listed Total", "Equity Total") : l)),
+  });
+  assert.deepEqual(codes(d.problems), [["as-of-differs", 3, undefined], ["buy-date-after-as-of", 3, 13], ["missing-row", 3, 14]]);
+  // An Appraisal as of 18/11 whose records aren't all 9 fields wide is still named too.
+  const pa = s01({ "portfolio-appraisal": (ls) => ls.map((l) => (l.startsWith("As of 19/11/2026,") ? "As of 18/11/2026,,,,,,,," : l.startsWith("Cash,") ? `${l},` : l)) });
+  assert.deepEqual(codes(pa.problems), [["as-of-differs", 5, undefined], ["field-count", 5, 15]]);
+});
