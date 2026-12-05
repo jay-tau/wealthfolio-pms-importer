@@ -358,4 +358,25 @@ test("the layout validator compares header rows field by field, keeps total rows
   has(problems("s01-inception/transaction-statement.csv", (ls) => ls.filter((l) => !/^Buy,1[68]\/11\/2026,.*NIFTY/.test(l))), /group has no trades/, "Transaction Statement group");
   has(problems("s01-inception/open-lots.csv", (ls) => ls.filter((l) => !l.startsWith("EXAMPLE NIFTY 50 ETF,"))), /group Shares-Equity ETF has no lots/, "Open Lots group");
   has(problems("s01-inception/capital-gain-loss.csv", (ls) => [ls[0], ""]), /no gains rows/, "Capital Gain/Loss");
+  has(problems("s01-inception/bank-book.csv", (ls) => ls.filter((l) => !l.startsWith("ZZ0001,"))), /no detail rows/, "Bank Book");
+  has(problems("s01-inception/capital-register.csv", (ls) => ls.filter((l) => !l.startsWith("Cash Deposits,"))), /no deposit rows/, "Capital Register");
+});
+
+test("the layout validator checks Opening Balance movements, lot securities and the Appraisal's cash unit prices", () => {
+  const problems = (path: string, edit: (lines: string[]) => string[]) => validate(edit(read(path).split("\n")).join("\n")).problems;
+  const has = (p: string[], re: RegExp, what: string) => assert.ok(p.some((x) => re.test(x)), `${what}: ${p.join("; ")}`);
+  // Opening Balance with a movement: every one of the four cells must be 0.00.
+  for (const [k, cells] of [[0, "1.00,0.00,0.00,0.00"], [1, "0.00,1.00,0.00,0.00"], [2, "0.00,0.00,1.00,0.00"], [3, "0.00,0.00,0.00,1.00"]] as const) {
+    has(problems("s02-overlap/bank-book.csv", (ls) => ls.map((l) => l.replace(/(Opening Balance,[^,]*,[^,]*,,,,)0\.00,0\.00,0\.00,0\.00,/, `$1${cells},`))),
+      /^record 7: Opening Balance movement cells must be 0\.00$/, `movement cell ${k + 1}`);
+  }
+  // An Open Lots lot row without its security.
+  has(problems("s01-inception/open-lots.csv", (ls) => ls.map((l) => (l.startsWith("EXAMPLE POWER LTD,ZZ0001,19/11") ? l.slice("EXAMPLE POWER LTD".length) : l))),
+    /lot row has no security/, "lot security");
+  // Cash rows with Unit Cost or Price other than 1.00.
+  for (const [row, from, to] of [["Cash,", ',1.00,"6,012.90",1.00,', ',1.01,"6,012.90",1.00,'], ["Cash,", ',1.00,"6,012.90",1.00,', ',1.00,"6,012.90",2.00,'],
+    ["Cash Rec/Payable,", ',1.00,"1,987.22",1.00,', ',0.00,"1,987.22",1.00,']]) {
+    has(problems("s01-inception/portfolio-appraisal.csv", (ls) => ls.map((l) => (l.startsWith(row) ? l.replace(from, to) : l))),
+      /cash row Unit Cost and Price must be 1\.00/, `${row} ${to}`);
+  }
 });
