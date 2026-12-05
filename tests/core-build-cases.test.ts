@@ -36,6 +36,43 @@ const deposit = (over: Partial<LedgerRow> = {}): LedgerRow => ({
 const statement = (trades: Trade[], ledger: LedgerRow[] = []): Statement => ({ ...S01, trades: trades.map((t, position) => ({ ...t, position })), ledger });
 const ws1 = (tuple: unknown[]) => "ws1:" + createHash("sha256").update(JSON.stringify(tuple), "utf8").digest("hex");
 
+test("order ambiguity compares net unit prices and quantities (spec §3.7)", () => {
+  // Two sales of 4 EXAMPLE INDUSTRIES on 19/11, settling 20/11 and 23/11 (the second is record r2).
+  const pair = (second: Partial<Trade>) => {
+    const a = trade({ side: "SELL", tradeDate: "2026-11-19", settlementDate: "2026-11-20", quantity: D("4"), unitPrice: D("105"), brkg: D("0.063") });
+    const b = trade({ side: "SELL", tradeDate: "2026-11-19", settlementDate: "2026-11-23", quantity: D("4"), unitPrice: D("105"), brkg: D("0.063"), ...second });
+    const r = build(statement([a, b]), LISTINGS, TZ);
+    return r.problems.map((p) => [p.code, p.record === b.source.record]);
+  };
+  // 105 − 0.063 and 105.001 − 0.064 are the same net price, 104.937: accepted.
+  assert.deepEqual(pair({ unitPrice: D("105.001"), brkg: D("0.064") }), []);
+  // 105 − 0.063 and 105 − 0.064: the same gross price, but not the same net: refused at the second.
+  assert.deepEqual(pair({ brkg: D("0.064") }), [["order-ambiguous", true]]);
+  // The same net price, 4 and 5 shares: refused.
+  assert.deepEqual(pair({ quantity: D("5") }), [["order-ambiguous", true]]);
+  // Buys too: 7 and 3 at T1's prices, settling 16/11 and 18/11.
+  const buys = build(statement([trade(), trade({ quantity: D("3"), settlementDate: "2026-11-18" })]), LISTINGS, TZ);
+  assert.deepEqual(buys.problems.map((p) => p.code), ["order-ambiguous"]);
+  // Different prices or quantities on one settlement date aren't ambiguous: they're in one section.
+  assert.deepEqual(build(statement([trade(), trade({ quantity: D("3"), brkg: D("0.07") })]), LISTINGS, TZ).problems, []);
+});
+
+test("order ambiguity is reported at the first trade completing a pair that differs in settlement date and (net price, quantity)", () =>
+  hegel.test((tc) => {
+    // Same-day buys of one security, each drawing one of two settlement dates, prices and quantities.
+    const n = tc.draw(gs.integers({ minValue: 1, maxValue: 6 }));
+    const trades = Array.from({ length: n }, () => trade({
+      settlementDate: tc.draw(gs.sampledFrom(["2026-11-16", "2026-11-18"])),
+      brkg: D(tc.draw(gs.sampledFrom(["0.0633", "0.0634"]))),
+      quantity: D(tc.draw(gs.sampledFrom(["7", "3"]))),
+    }));
+    // The definition, pair by pair.
+    const key = (t: Trade) => `${t.unitPrice.add(t.brkg)} ${t.quantity}`;
+    const first = trades.findIndex((b, j) => trades.slice(0, j).some((a) => a.settlementDate !== b.settlementDate && key(a) !== key(b)));
+    const r = build(statement(trades), LISTINGS, TZ);
+    assert.deepEqual(r.problems.map((p) => [p.code, p.record]), first < 0 ? [] : [["order-ambiguous", trades[first].source.record]]);
+  }, { testCases: 300 }));
+
 test("times across DST changes are 09:00:01 local with that day's offset (worked out by hand)", () => {
   // [zone, date, offset at 09:00 local, the UTC instant], from each zone's rules:
   // Los Angeles: PDT (−07:00) from 2am on Sun 8/3/2026, PST (−08:00) from 2am on Sun 1/11/2026.

@@ -291,14 +291,17 @@ test("an unknown timezone, a missing listing and a missing ISIN are typed proble
   }
 });
 
-test("order ambiguity (spec §3.7): same day, ISIN and side, different settlement dates and prices", () => {
+test("order ambiguity (spec §3.7): same day, ISIN and side, different settlement dates and prices or quantities", () => {
   const st = drop("s09-same-day-lots", "s09");
   // X2 and X3 are both 18/11 sales of INDUSTRIES, settling 19/11, at different prices: not ambiguous.
   assert.deepEqual(build(st, LISTINGS, TZ).problems, []);
-  const later = (price?: string) => ({
+  const later = (price?: string, quantity?: string) => ({
     ...st,
     trades: st.trades.map((t) => (t.side === "SELL" && t.tradeDate === "2026-11-18" && t.exchange === "BSE"
-      ? { ...t, settlementDate: "2026-11-20", ...(price ? { unitPrice: Decimal.parse(price), brkg: Decimal.parse("0.063") } : {}) }
+      ? {
+        ...t, settlementDate: "2026-11-20", ...(price ? { unitPrice: Decimal.parse(price), brkg: Decimal.parse("0.063") } : {}),
+        ...(quantity ? { quantity: Decimal.parse(quantity) } : {}),
+      }
       : t)),
   });
   // X3 settling a day later at its own price: refused, naming X3's record.
@@ -306,17 +309,20 @@ test("order ambiguity (spec §3.7): same day, ISIN and side, different settlemen
   assert.deepEqual(r.problems.map((p) => p.code), ["order-ambiguous"]);
   const x3 = st.trades.find((t) => t.exchange === "BSE" && t.tradeDate === "2026-11-18")!;
   assert.equal(r.problems[0].record, x3.source.record);
-  // The same net price (105 − 0.063, as X2's): order doesn't change any cost, so it's accepted.
-  assert.deepEqual(build(later("105"), LISTINGS, TZ).problems, []);
+  // The same net price (105 − 0.063, as X2's) but X3's 4 shares against X2's 6: the order decides how
+  // a later sale splits the lots, so it's refused too.
+  assert.deepEqual(build(later("105"), LISTINGS, TZ).problems.map((p) => [p.code, p.record]), [["order-ambiguous", x3.source.record]]);
+  // The same net price and quantity: the order changes nothing, so it's accepted.
+  assert.deepEqual(build(later("105", "6"), LISTINGS, TZ).problems, []);
 });
 
 test("same-day buys of one security at one net price get the same times whatever their file order and section (spec §3.7)", () => {
-  // Scenario 1's T1 (EXAMPLE INDUSTRIES, 16/11, settling 16/11) and a second buy of 3 at the same
-  // prices settling 18/11: not order-ambiguous (same net price), but the later one can be printed
-  // before or after T1, settled or not, depending on the drop.
+  // Scenario 1's T1 (EXAMPLE INDUSTRIES, 16/11, settling 16/11, 7 shares) and a second buy of 7 at the
+  // same prices settling 18/11: not order-ambiguous (same net price and quantity), but the later one
+  // can be printed before or after T1, settled or not, depending on the drop.
   const st = drop("s01-inception", "s01");
   const t1 = st.trades.find((t) => t.tradeDate === "2026-11-16" && t.name === "EXAMPLE INDUSTRIES LTD")!;
-  const late = { ...t1, settlementDate: "2026-11-18", quantity: Decimal.parse("3"), settlementAmount: Decimal.parse("300.49") };
+  const late = { ...t1, settlementDate: "2026-11-18" };
   const variant = (lateFirst: boolean, lateSettled: boolean) => {
     const others = st.trades.filter((t) => t !== t1);
     const pair = lateFirst ? [{ ...late, settled: lateSettled }, t1] : [t1, { ...late, settled: lateSettled }];
@@ -333,7 +339,7 @@ test("same-day buys of one security at one net price get the same times whatever
   // the 18/11 buy at 4 and its STT at 5, before the ETF buy.
   const r = build({ ...st, trades: [{ ...late, position: 0 }, ...st.trades.map((t) => ({ ...t, position: t.position + 1 }))] }, LISTINGS, TZ);
   const day = r.activities.filter((a) => a.localDate === "2026-11-16").map((a) => [a.role, a.row.quantity ?? null, a.role === "deposit" ? null : r.trades[a.trade!].trade.settlementDate]);
-  assert.deepEqual(day.slice(0, 5), [["deposit", null, null], ["trade", "7", "2026-11-16"], ["stt", null, "2026-11-16"], ["trade", "3", "2026-11-18"], ["stt", null, "2026-11-18"]]);
+  assert.deepEqual(day.slice(0, 5), [["deposit", null, null], ["trade", "7", "2026-11-16"], ["stt", null, "2026-11-16"], ["trade", "7", "2026-11-18"], ["stt", null, "2026-11-18"]]);
 });
 
 test("amounts are quantity × net unit price exactly, never rounded", () => {

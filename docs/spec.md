@@ -254,8 +254,11 @@ same-side trades on one day that settle on different days can sit in different r
 (one settled, one not), so their file order can change between drops; ordering them by settlement
 date first keeps their order, and so their times, the same in every drop. Trades with the same
 settlement date are in the same section and keep their file order. If same-ISIN same-side trades on
-one day have different settlement dates and different net unit prices (Unit Price ± Brkg.), the
-PMS's FIFO order between them is unknown, so the import is refused as order-ambiguous. A same-day buy and sell of one security where the sale reaches into that day's buy is
+one day have different settlement dates and differ in net unit price (Unit Price ± Brkg.) or
+quantity, the PMS's FIFO order between them is unknown, so the import is refused as
+order-ambiguous: with different prices the order changes costs and proceeds, and with different
+quantities it changes how a later sale splits the lots (which C8 and C9 could only catch on a later
+drop). A same-day buy and sell of one security where the sale reaches into that day's buy is
 order-sensitive; if Open Lots or Capital Gain/Loss disagree with the BUY-before-SELL replay, C8/C9
 fail and say so.
 

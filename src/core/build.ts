@@ -128,19 +128,33 @@ export function timeOf(date: LocalDate, order: number, pinnedTimezone: string | 
   return activityTime(date, order, effectiveTimezone(pinnedTimezone));
 }
 
-/** Same-ISIN same-side same-day trades whose order can change across drops (spec §3.7). */
+/**
+ * Same-ISIN same-side same-day trades whose FIFO order the drop can't fix (spec §3.7): two that settle
+ * on different days and differ in net unit price or quantity. Reported at the first trade, in file
+ * order, that completes such a pair.
+ *
+ * Linear per group: a group has a pair differing in both settlement date and (net price, quantity)
+ * iff it has at least two settlement dates and at least two (net price, quantity) keys. (If a and b
+ * have different dates they share a key k; a trade c with another key differs from both in key, so
+ * it shares a's date and b's date, which differ.) So the first trade at which the group so far has
+ * two of each completes the first such pair.
+ */
 function orderAmbiguities(trades: readonly Trade[], isinOf: (t: Trade) => string | undefined): BuildProblem[] {
-  const groups = new Map<string, Trade[]>();
+  const groups = new Map<string, { dates: Set<LocalDate>; keys: Set<string>; done: boolean }>();
+  const out: BuildProblem[] = [];
   for (const t of trades) {
     const isin = isinOf(t);
     if (isin === undefined) continue;
     const k = JSON.stringify([t.tradeDate, isin, t.side]);
-    groups.set(k, [...(groups.get(k) ?? []), t]);
-  }
-  const out: BuildProblem[] = [];
-  for (const g of groups.values()) {
-    const later = g.find((b, j) => g.slice(0, j).some((a) => a.settlementDate !== b.settlementDate && !netUnitPrice(a).eq(netUnitPrice(b))));
-    if (later) out.push(buildProblem("order-ambiguous", at("transactionStatement", later.source)));
+    let g = groups.get(k);
+    if (!g) groups.set(k, (g = { dates: new Set(), keys: new Set(), done: false }));
+    if (g.done) continue;
+    g.dates.add(t.settlementDate);
+    g.keys.add(`${netUnitPrice(t).toString()} ${t.quantity.toString()}`);
+    if (g.dates.size > 1 && g.keys.size > 1) {
+      g.done = true;
+      out.push(buildProblem("order-ambiguous", at("transactionStatement", t.source)));
+    }
   }
   return out;
 }
