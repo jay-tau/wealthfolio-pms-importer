@@ -309,13 +309,17 @@ test("order ambiguity (spec §3.7): same day, ISIN and side, different settlemen
     ...st,
     trades: st.trades.map((t) => (t.side === "SELL" && t.tradeDate === "2026-11-18" && t.exchange === "BSE"
       ? {
-        ...t, settlementDate: "2026-11-20", ...(price ? { unitPrice: Decimal.parse(price), brkg: Decimal.parse("0.063") } : {}),
+        // Settling after the period's 19/11, so printed in the Not Settled section: X2 and X3 sit in
+        // different sections, which mustn't hide the ambiguity.
+        ...t, settlementDate: "2026-11-20", settled: false,
+        ...(price ? { unitPrice: Decimal.parse(price), brkg: Decimal.parse("0.063") } : {}),
         ...(quantity ? { quantity: Decimal.parse(quantity) } : {}),
       }
       : t)),
   });
   // X3 settling a day later at its own price: refused, naming X3's record.
   const r = build(later(), LISTINGS, TZ);
+  assert.deepEqual(later().trades.filter((t) => t.tradeDate === "2026-11-18" && t.side === "SELL").map((t) => t.settled), [true, false]);
   assert.deepEqual(r.problems.map((p) => p.code), ["order-ambiguous"]);
   const x3 = st.trades.find((t) => t.exchange === "BSE" && t.tradeDate === "2026-11-18")!;
   assert.equal(r.problems[0].record, x3.source.record);
