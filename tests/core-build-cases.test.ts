@@ -80,11 +80,16 @@ test("identical trades and equal deposits on one day get n = 0, 1 in file order,
 });
 
 test("each trade's STT is the activity right after it, even when two STT amounts are equal", () => {
-  // EXAMPLE INDUSTRIES and EXAMPLE POWER buys on 16/11, both with STT 0.70.
+  // EXAMPLE POWER (INE000Y01012) and EXAMPLE INDUSTRIES (INE000X01014) buys on 16/11, both with STT
+  // 0.70, POWER first in the file: the day's order puts INDUSTRIES first (ISIN order), so linking the
+  // equal fees in file order would give each trade the other's.
   const power = trade({ name: "EXAMPLE POWER LTD", quantity: D("3"), unitPrice: D("233.33"), brkg: D("0.1") });
-  const r = build(statement([trade(), power]), LISTINGS, TZ);
+  const r = build(statement([power, trade()]), LISTINGS, TZ);
   assert.deepEqual(r.problems, []);
   assert.equal(r.trades.length, 2);
+  assert.deepEqual(r.activities.map((a) => [a.role, r.trades[a.trade!].isin]),
+    [["trade", "INE000X01014"], ["stt", "INE000X01014"], ["trade", "INE000Y01012"], ["stt", "INE000Y01012"]]);
+  assert.deepEqual(r.trades.map((t) => [t.isin, t.activity, t.stt]), [["INE000Y01012", 2, 3], ["INE000X01014", 0, 1]]);
   for (const [i, t] of r.trades.entries()) {
     assert.equal(t.trade.stt.toString(), "0.7");
     assert.equal(t.stt, t.activity + 1, `trade ${i}: its STT follows it`);

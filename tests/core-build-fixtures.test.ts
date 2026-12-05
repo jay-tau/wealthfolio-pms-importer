@@ -275,19 +275,29 @@ test("an unknown timezone, a missing listing and a missing ISIN are typed proble
   assert.deepEqual(tz.problems.map((p) => p.code), ["unknown-timezone"]);
   assert.deepEqual(tz.activities, []);
 
+  /** The complete problem at each of these trades' Transaction Statement rows. */
+  const at = (code: string, text: string, name: string) => st.trades.filter((t) => t.name === name).map(({ source: { record, line } }) => ({
+    code, file: 1, report: "transactionStatement", record, line, message: `File 1 (Transaction Statement), record ${record} (line ${line}) ${text}.`,
+  }));
+
   const { INE000Y01012: _, ...noPower } = LISTINGS;
   const missing = build(st, noPower, TZ);
-  // T3, T6 and S2 are POWER trades, each named by its Transaction Statement record.
-  assert.deepEqual(missing.problems.map((p) => [p.code, p.report]), Array(3).fill(["no-listing", "transactionStatement"]));
+  // T3, T6 and S2 are POWER trades, each named by its Transaction Statement record, and nothing else.
+  assert.equal(st.trades.filter((t) => t.name === "EXAMPLE POWER LTD").length, 3);
+  assert.deepStrictEqual(missing.problems, at("no-listing", "has a traded security without a confirmed NSE listing; confirm its listing first", "EXAMPLE POWER LTD"));
   assert.deepEqual(missing.activities, []);
 
-  const noIsin = { ...st, isinByName: new Map([...st.isinByName].filter(([name]) => name !== "EXAMPLE NIFTY 50 ETF")) };
-  assert.deepEqual(build(noIsin, LISTINGS, TZ).problems.map((p) => p.code), ["no-isin", "no-isin"]);
+  const noIsin = build({ ...st, isinByName: new Map([...st.isinByName].filter(([name]) => name !== "EXAMPLE NIFTY 50 ETF")) }, LISTINGS, TZ);
+  assert.deepStrictEqual(noIsin.problems, at("no-isin",
+    "has a traded security whose ISIN isn't in the dropped files; add Open Lots or the Statement of Capital Gain/Loss that lists it", "EXAMPLE NIFTY 50 ETF"));
+  assert.equal(noIsin.problems.length, 2);
 
   const known = buildProblemDescriptions();
-  for (const p of [...tz.problems, ...missing.problems]) {
+  for (const p of [...tz.problems, ...missing.problems, ...noIsin.problems]) {
     assert.ok(known.some((d) => p.message.includes(d)));
-    for (const leak of ["INE000Y01012", "EXAMPLE", "Not/AZone", "ZZ0001"]) assert.ok(!p.message.includes(leak));
+    // Nothing from the files in any field: no ISIN, name, timezone or client code.
+    const json = JSON.stringify(p);
+    for (const leak of ["INE000Y01012", "INF000Z01018", "EXAMPLE", "Not/AZone", "ZZ0001"]) assert.ok(!json.includes(leak), `${p.code}: ${leak}`);
   }
 });
 

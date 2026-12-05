@@ -174,7 +174,8 @@ test("a history cut into consecutive drops (from the inception, Saturday after a
   assert.ok(saturdays > 0, "a drop starting on a Saturday was generated");
 });
 
-test("same-day times run 09:00:01, 09:00:02, … in spec §3.7 order, whatever the report sections", () =>
+test("same-day times run 09:00:01, 09:00:02, … in spec §3.7 order, whatever the report sections", () => {
+  let ties = 0;
   hegel.test((tc) => {
     const h = tc.draw(histories());
     const [a, b] = drawRange(tc, h);
@@ -202,6 +203,11 @@ test("same-day times run 09:00:01, 09:00:02, … in spec §3.7 order, whatever t
       for (let i = 1; i < trades.length; i++) {
         const [p0, p1] = [trades[i - 1].tuple as TradeTuple, trades[i].tuple as TradeTuple];
         assert.ok(p0[1] < p1[1] || (p0[1] === p1[1] && (p0[4] < p1[4] || (p0[4] === p1[4] && p0[3] <= p1[3]))), "ISIN, then BUY before SELL, then settlement date");
+        // The same ISIN, side and settlement date: file order.
+        if (p0[1] === p1[1] && p0[4] === p1[4] && p0[3] === p1[3]) {
+          assert.ok(r.trades[trades[i - 1].trade!].trade.position < r.trades[trades[i].trade!].trade.position, "then file position");
+          ties++;
+        }
       }
       for (const [i, x] of xs.entries()) {
         if (x.role === "stt") {
@@ -210,7 +216,9 @@ test("same-day times run 09:00:01, 09:00:02, … in spec §3.7 order, whatever t
         }
       }
     }
-  }));
+  }, { testCases: 200 });
+  assert.ok(ties > 0, "same-ISIN, same-side trades settling together on one day were generated");
+});
 
 test("sha256Hex equals node:crypto's SHA-256 on any text", () =>
   hegel.test((tc) => {
