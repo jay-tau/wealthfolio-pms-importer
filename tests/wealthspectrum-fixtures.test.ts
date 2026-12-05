@@ -348,6 +348,18 @@ test("a known label or total row out of place is told from an unknown one, with 
   }
 });
 
+test("Bank Total and Grand Total are read independently, each from its own row", () => {
+  const files = ["transaction-statement", "bank-book", "open-lots", "capital-gain-loss", "portfolio-appraisal", "capital-register"]
+    .map((n) => read(`s01-inception/${n}.csv`));
+  // Every amount of the Grand Total differs from the Bank Total's.
+  files[1] = files[1].replace('Closing Balance,"-6,482.20",0.00,4.90,"12,500.00","6,012.90",', 'Closing Balance,"-6,482.21",0.01,4.91,"12,500.01","6,012.91",');
+  const d = readDrop(files);
+  assert.deepEqual(d.problems, []);
+  const plainAmounts = (a: Statement["footers"]["bankTotal"]) => Object.fromEntries(Object.entries(a).map(([k, v]) => [k, v.toString()]));
+  assert.deepEqual(plainAmounts(d.statement!.footers.bankTotal), { buySell: "-6482.2", income: "0", expenses: "4.9", depWith: "12500", balance: "6012.9" });
+  assert.deepEqual(plainAmounts(d.statement!.footers.grandTotal), { buySell: "-6482.21", income: "0.01", expenses: "4.91", depWith: "12500.01", balance: "6012.91" });
+});
+
 /** The statement without file positions. */
 function withoutFiles(s: Statement): unknown {
   const strip = (x: unknown): unknown => {
