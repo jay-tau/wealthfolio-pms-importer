@@ -2,9 +2,9 @@
 //
 // A canonical tuple is serialised with JSON.stringify and hashed: `ws1:` + hex SHA-256. Every field
 // is a string (dates ISO, decimals in their shortest form, ISINs upper-case) except the trailing
-// occurrence count `n`, which is a JSON integer. The spec says "a JSON array of strings"; the
-// fixtures (tests/fixtures/README.md, assumption 1) write `n` as an integer, and this follows them.
-// An STT's tuple is "stt" followed by its trade's tuple, flattened, as the fixtures write it.
+// occurrence count `n`, which is a JSON integer (spec §4.3). An STT's tuple is "stt" followed by its
+// trade's tuple's elements, flattened; a trade's tuple has the printed Unit Price and Brkg. as
+// separate elements.
 
 import { normaliseName } from "../wealthspectrum/csv.ts";
 import type { Decimal } from "../wealthspectrum/decimal.ts";
