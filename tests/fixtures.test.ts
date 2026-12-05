@@ -599,7 +599,6 @@ test("scenario 10's s02 re-drop reads G1's 18/11, not G0's on the same date", ()
   const stored = storedBefore(steps, h, "s10 h");
   const { intervals } = committedBefore(steps, h, "s10 h");
   assert.deepEqual(intervals[start.storedDate!], start.stored, "the start is the record's generation's key");
-  // Where G0 still has a key on the start date, it's disjoint from the opening band: reading it would fail C5.
   const half = dec("0.005");
   const o = dec(start.opening!);
   // G0 also has a key on the start date, and reading it would fail C5.
