@@ -44,20 +44,23 @@ const LAYOUTS: Layout[] = [
   { kind: "capitalRegister", titleRecord: 0, title: CR_TITLE, headerRecord: 5, header: CR_HEADER },
 ];
 
-function headerText(kind: ReportKind, rec: Rec | undefined): string | undefined {
-  if (!rec) return undefined;
+/** The record is the header, field by field: two headings merged into one quoted field don't match,
+ * even though they read the same once joined. */
+function isHeader(kind: ReportKind, rec: Rec | undefined, header: string): boolean {
+  if (!rec) return false;
   // Open Lots prints its 16 headings with a 17th, empty field.
   const cells = kind === "openLots" && rec.cells.length === 17 && rec.cells[16] === "" ? rec.cells.slice(0, 16) : rec.cells;
-  return cells.join(",");
+  const want = header.split(",");
+  return cells.length === want.length && cells.every((c, i) => c === want[i]);
 }
 
 /** The report kind, and whether its header row is the exact known one. */
 export function detect(recs: Rec[]): { kind: ReportKind; headerOk: boolean; headerRecord: number } | undefined {
-  if (recs[0]?.cells.join(",") === CGL_HEADER) return { kind: "capitalGainLoss", headerOk: true, headerRecord: 0 };
+  if (isHeader("capitalGainLoss", recs[0], CGL_HEADER)) return { kind: "capitalGainLoss", headerOk: true, headerRecord: 0 };
   for (const l of LAYOUTS) {
     const t = recs[l.titleRecord];
     if (isLabel(t) && t.cells[0] === l.title) {
-      return { kind: l.kind, headerOk: headerText(l.kind, recs[l.headerRecord]) === l.header, headerRecord: l.headerRecord };
+      return { kind: l.kind, headerOk: isHeader(l.kind, recs[l.headerRecord], l.header), headerRecord: l.headerRecord };
     }
   }
   return undefined;

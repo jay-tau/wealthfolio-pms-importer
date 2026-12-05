@@ -284,6 +284,26 @@ test("every fixture CSV is recognised as its report and parses, except the delib
   }
 });
 
+// ---- what the layouts doc fixes and the parser checks (edits of scenario 1's files)
+
+/** The problems of one edited fixture file: code, record and column. */
+function edited(path: string, edit: (lines: string[]) => string[]): [string, number | undefined, number | undefined][] {
+  return readReport(edit(read(path).split("\n")).join("\n"), 1).problems.map((p) => [p.code, p.record, p.column]);
+}
+const sub = (from: string, to: string) => (ls: string[]) => ls.map((l) => (l.startsWith(from) ? to + l.slice(from.length) : l));
+
+test("header rows are compared field by field: two headings merged into one quoted field are a changed header", () => {
+  assert.deepEqual(edited("s01-inception/transaction-statement.csv", sub("Transaction Description,Tran Date,Settlement Date,Security,Exchg,Quantity,Unit Price,",
+    'Transaction Description,Tran Date,Settlement Date,Security,Exchg,"Quantity,Unit Price",')), [["header-changed", 7, undefined]]);
+  assert.deepEqual(edited("s01-inception/bank-book.csv", sub("Code,Name,Bank Account,", '"Code,Name",Bank Account,')), [["header-changed", 6, undefined]]);
+  assert.deepEqual(edited("s01-inception/open-lots.csv", sub(",Account,Buy Date,Quantity,", ',Account,"Buy Date,Quantity",')), [["header-changed", 9, undefined]]);
+  assert.deepEqual(edited("s01-inception/portfolio-appraisal.csv", sub("Security,Quantity,", '"Security,Quantity",')), [["header-changed", 7, undefined]]);
+  assert.deepEqual(edited("s01-inception/capital-register.csv", sub("Transaction Description,Tran Date,Set Date,", '"Transaction Description,Tran Date",Set Date,')),
+    [["header-changed", 6, undefined]]);
+  // The Capital Gain/Loss file is recognised by its header alone.
+  assert.deepEqual(edited("s01-inception/capital-gain-loss.csv", sub("Remarks,Gain Loss Flag,", '"Remarks,Gain Loss Flag",')), [["unrecognised", undefined, undefined]]);
+});
+
 /** The statement without file positions. */
 function withoutFiles(s: Statement): unknown {
   const strip = (x: unknown): unknown => {
