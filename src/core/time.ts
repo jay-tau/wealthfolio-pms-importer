@@ -55,14 +55,16 @@ export interface ActivityTime {
 }
 
 /**
- * The time of the k-th activity (k from 1) on a date, in a timezone (spec §3.7). Throws RangeError
- * for an unknown timezone or a k that would leave the day; the builder checks both first.
+ * The time of the k-th activity (k from 1) on a date, in a timezone (spec §3.7), or undefined when
+ * that local date and time don't exist there (a day or hour the zone skipped, as Pacific/Apia skipped
+ * 30/12/2011): the computed instant must read back, in the zone, as the requested wall time. Throws
+ * RangeError for an unknown timezone or a k outside 1 … MAX_ORDER; the builder checks both first.
  */
-export function activityTime(date: LocalDate, k: number, timezone: string): ActivityTime {
+export function wallTime(date: LocalDate, k: number, timezone: string): ActivityTime | undefined {
   const f = formatFor(timezone);
   if (!f) throw new RangeError("unknown timezone");
+  if (!Number.isInteger(k) || k < 1 || k > MAX_ORDER) throw new RangeError("k must be 1 … MAX_ORDER");
   const seconds = 9 * 3600 + k;
-  if (!Number.isInteger(k) || k < 0 || seconds >= 24 * 3600) throw new RangeError("k leaves the day");
   const [y, m, d] = date.split("-").map(Number);
   const wallMs = Date.UTC(y, m - 1, d, 0, 0, seconds);
   // The offset at the wall time: guess with the offset at the wall time read as UTC, then correct
@@ -71,8 +73,17 @@ export function activityTime(date: LocalDate, k: number, timezone: string): Acti
   const second = offsetAt(f, wallMs - offset * 1000);
   if (second !== offset) offset = second;
   const utcMs = wallMs - offset * 1000;
+  // The round trip: the instant, read in the zone, must be the requested date and wall time.
+  if (offsetAt(f, utcMs) !== offset) return undefined;
   const wall = `${date}T${pad(Math.floor(seconds / 3600))}:${pad(Math.floor((seconds % 3600) / 60))}:${pad(seconds % 60)}`;
   return { date: wall + offsetText(offset), instant: new Date(utcMs).toISOString().slice(0, 19) + "+00:00" };
+}
+
+/** wallTime, throwing RangeError when the local time doesn't exist in the zone. */
+export function activityTime(date: LocalDate, k: number, timezone: string): ActivityTime {
+  const t = wallTime(date, k, timezone);
+  if (!t) throw new RangeError("the local time doesn't exist in the timezone");
+  return t;
 }
 
 /** The largest k a day can have: 09:00:00 + k must stay before midnight. */

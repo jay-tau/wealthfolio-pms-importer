@@ -244,7 +244,10 @@ same-ISIN same-side trades with the same settlement date; each trade's STT strai
 rounding last. Times are 09:00:00 plus k seconds, k = 1, 2, … in that order, in the timezone
 pinned at the first import (Wealthfolio's setting, or UTC if it's unset or `""`). If Wealthfolio's timezone later
 differs from the pinned one, drops are refused with an explanation, so re-drops always rebuild
-identical times.
+identical times. Each time must exist in the pinned timezone: the computed instant, read back in
+that zone, must be the activity's own date and wall time. A date or hour the zone skipped (as
+Pacific/Apia skipped 30/12/2011) fails that, and the drop is refused with a fixed description and
+the row's position, naming no zone.
 
 Order matters for FIFO within a security, and for the times C11 compares across drops. Same-ISIN
 same-side trades on one day that settle on different days can sit in different report sections

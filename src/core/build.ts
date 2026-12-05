@@ -13,7 +13,7 @@ import type { Decimal } from "../wealthspectrum/decimal.ts";
 import type { LedgerRow, LocalDate, Source, Statement, Trade } from "../wealthspectrum/types.ts";
 import { type BuildProblem, buildProblem } from "./problems.ts";
 import { type DepositTuple, type RecordTuple, type SttTuple, type TradeTuple, nameHash, occurrenceCounter, recordId, tupleDecimal } from "./record-id.ts";
-import { MAX_ORDER, activityTime, effectiveTimezone, isKnownTimezone } from "./time.ts";
+import { MAX_ORDER, activityTime, effectiveTimezone, isKnownTimezone, wallTime } from "./time.ts";
 
 /** A confirmed NSE listing (spec §5), as the caller resolved it. */
 export interface Listing {
@@ -244,7 +244,12 @@ export function build(statement: Statement, listings: Listings, pinnedTimezone: 
     dayCounts[date] = day.length;
     for (const [j, p] of day.entries()) {
       const order = j + 1;
-      const time = activityTime(date, order, timezone);
+      const time = wallTime(date, order, timezone);
+      if (!time) {
+        // The date (or the time) is one the pinned timezone skipped (spec §3.7).
+        problems.push(buildProblem("skipped-local-time", at(p.role === "deposit" ? "bankBook" : "transactionStatement", p.source)));
+        return empty();
+      }
       const { row, ...rest } = p;
       const { metadata, ...fields } = row;
       const full: ActivityRow = { ...fields, date: time.date, ...(metadata ? { metadata } : {}), sourceRecordId: recordId(p.tuple) };
