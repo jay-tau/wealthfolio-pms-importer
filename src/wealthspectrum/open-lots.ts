@@ -62,6 +62,10 @@ export function parseOpenLots(recs: Rec[], r: FileReader): OpenLotsFile | undefi
   let open: string | undefined;
   let openRec: Rec | undefined;
   let groupLots: OpenLot[] = [];
+  /** Lot rows the open group has, read or not, and whether any of the file's lot rows failed: a
+   * total can only be checked against lots that were all read. */
+  let groupRows = 0;
+  let lotFailed = false;
   const looksTotal = (rec: Rec) => rec.cells[1] === "" && rec.cells[2] === "" && rec.cells[3] !== "";
   // A known label or total row in the wrong place: the rows after it can't be placed, so reading stops
   // there with one problem instead of one per following row.
@@ -82,6 +86,7 @@ export function parseOpenLots(recs: Rec[], r: FileReader): OpenLotsFile | undefi
         openRec = rec;
         seenGroups.add(c[0]);
         groupLots = [];
+        groupRows = 0;
       } else if (c[0] === FINALS[0] && looksTotal(rec)) {
         break;
       } else if (known) outOfPlace(rec, "unexpected-row");
@@ -92,16 +97,17 @@ export function parseOpenLots(recs: Rec[], r: FileReader): OpenLotsFile | undefi
     }
     if (c[0] === `${open} Total` && looksTotal(rec)) {
       const t = totalRow(rec, r);
-      if (groupLots.length === 0) r.add("empty-section", openRec);
-      else if (t && !totalOk(t, groupLots)) r.add("group-total", rec);
+      if (groupRows === 0) r.add("empty-section", openRec);
+      else if (t && groupLots.length === groupRows && !totalOk(t, groupLots)) r.add("group-total", rec);
       if (t) totals.push(t);
       open = undefined;
     } else if (c[2] !== "" && !isLabel(rec)) {
+      groupRows++;
       const lot = lotRow(rec, r, open);
       if (lot) {
         lots.push(lot);
         groupLots.push(lot);
-      }
+      } else lotFailed = true;
     } else if (known) outOfPlace(rec, "missing-row"); // the open group's total belongs here
     else if (looksTotal(rec)) r.add("unknown-total-row", rec);
     else if (isLabel(rec)) r.add("unknown-section", rec);
@@ -117,7 +123,7 @@ export function parseOpenLots(recs: Rec[], r: FileReader): OpenLotsFile | undefi
       break;
     }
     const t = totalRow(rec, r);
-    if (t && lots.length > 0 && !totalOk(t, lots)) r.add("group-total", rec);
+    if (t && lots.length > 0 && !lotFailed && !totalOk(t, lots)) r.add("group-total", rec);
     if (t) totals.push(t);
     i++;
   }

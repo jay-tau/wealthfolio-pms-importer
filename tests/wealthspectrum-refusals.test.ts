@@ -142,3 +142,14 @@ test("a Transaction Statement group appears once per section", () => {
   // The same group in each section is the layout (scenario 1 has Shares - Listed in both).
   assert.deepEqual(edited(path, (ls) => ls), []);
 });
+
+test("an Open Lots lot row that can't be read is its one problem: its group isn't also empty or off its total", () => {
+  const path = "s01-inception/open-lots.csv";
+  // Both ETF lots (records 16 and 17) with a 13th month: the group has lot rows, just unreadable ones.
+  const etf: Edit = (ls) => ls.map((l) => l.replace(/^(EXAMPLE NIFTY 50 ETF,ZZ0001,\d\d)\/11\//, "$1/13/"));
+  assert.deepEqual(edited(path, etf), [["bad-date", 16, 3], ["bad-date", 17, 3]]);
+  // One of three Shares-Listed lots (record 11): the group and overall totals aren't checked against the other two.
+  assert.deepEqual(edited(path, on("EXAMPLE INDUSTRIES LTD,ZZ0001,", "17/11/2026", "17/13/2026")), [["bad-date", 11, 3]]);
+  // A group with no lot rows at all is still empty.
+  assert.deepEqual(edited(path, (ls) => ls.filter((l) => !l.startsWith("EXAMPLE NIFTY 50 ETF,"))).slice(0, 1), [["empty-section", 15, undefined]]);
+});
