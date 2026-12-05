@@ -1,0 +1,250 @@
+// TEST HELPER ONLY: a minimal layout validator written from docs/wealthspectrum-layouts.md, used to
+// check that hand-written fixtures and the generator's renderer produce the exact layouts. It checks
+// shape (encoding, quoting, field counts, fixed labels and headers, number and date formats), not
+// arithmetic. The add-on's real parser is plan step 3 and must not import this.
+
+export interface Field {
+  value: string;
+  quoted: boolean;
+}
+export type Kind = "transactionStatement" | "bankBook" | "openLots" | "capitalGainLoss" | "portfolioAppraisal" | "capitalRegister";
+export interface Validation {
+  kind?: Kind;
+  records: Field[][];
+  problems: string[];
+}
+
+/** RFC 4180-style parse that remembers which fields were quoted. */
+export function parseCsv(text: string): { records: Field[][]; problems: string[] } {
+  const problems: string[] = [];
+  if (text.startsWith("\uFEFF")) problems.push("starts with a BOM");
+  if (text.includes("\r")) problems.push("has a CR; line endings must be LF");
+  if (!text.endsWith("\n")) problems.push("doesn't end with a line feed");
+  const records: Field[][] = [];
+  let rec: Field[] = [];
+  let i = 0;
+  while (i < text.length) {
+    let value = "";
+    let quoted = false;
+    if (text[i] === '"') {
+      quoted = true;
+      i++;
+      for (;;) {
+        if (i >= text.length) {
+          problems.push(`record ${records.length + 1}: unterminated quote`);
+          break;
+        }
+        if (text[i] === '"') {
+          if (text[i + 1] === '"') {
+            value += '"';
+            i += 2;
+            continue;
+          }
+          i++;
+          break;
+        }
+        value += text[i++];
+      }
+    } else {
+      while (i < text.length && text[i] !== "," && text[i] !== "\n") value += text[i++];
+      if (value.includes('"')) problems.push(`record ${records.length + 1}: stray quote`);
+    }
+    if (quoted && !/[,\n"]/.test(value)) problems.push(`record ${records.length + 1}: needless quotes`);
+    rec.push({ value, quoted });
+    if (text[i] === ",") {
+      i++;
+      continue;
+    }
+    if (text[i] === "\n" || i >= text.length) {
+      records.push(rec);
+      rec = [];
+      i++;
+    } else {
+      problems.push(`record ${records.length + 1}: junk after a quoted field`);
+      while (i < text.length && text[i] !== "\n") i++;
+    }
+  }
+  return { records, problems };
+}
+
+const DATE = /^\d\d\/\d\d\/\d{4}$/;
+const num = (dp: number) => new RegExp(`^-?\\d{1,3}(,\\d{3})*${dp ? `\\.\\d{${dp}}` : ""}$`);
+const ISIN = /^IN[EF][0-9A-Z]{9}$/;
+const HEADERS: Record<Kind, string> = {
+  transactionStatement: "Transaction Description,Tran Date,Settlement Date,Security,Exchg,Quantity,Unit Price,Brkg.,STT,Settlement Amount",
+  bankBook: "Code,Name,Bank Account,Bank Name,Transaction Description,Tran Date,Set Date,Tran Account,Symbol Code,Security,Buy/Sell Amount,Income,Expenses,Dep/With,Balance,Custodian Account,Tran Ref.,Desc/Notes,Account Code",
+  openLots: ",Account,Buy Date,Quantity,Unit Cost,Total Cost,Price,Market Value,Unrealized Gain/Loss,No.of Days Held,,FMV on 31.01.2018,Effective Cost,Price Indicator,Effective Gain,ISIN Code,",
+  capitalGainLoss: "Remarks,Gain Loss Flag,Client ID,Client Name,Security Type,ISIN,Security Code,Security,Demat,Sale Date,Sale Quantity,Sale Rate (S),Sale Amount,Sale Ref,Purchase Date,Purchase Quantity,Purchase Rate (P),Purchase Amount,Purchase Ref,Price on 31-jan-18 (M),Effective Cost/Indexed Cost,Days Held,Realized Gain/Loss,Effective Gain-LT,Lot Number,Short Position Remark",
+  portfolioAppraisal: "Security,Quantity,Unit Cost,Cost,Price,Market Value,Gain / Loss (+/-),% G/L,% Assets",
+  capitalRegister: "Transaction Description,Tran Date,Set Date,Desc/Notes,Credit,Debit,Balance,Credit,Debit,Balance",
+};
+
+function detect(r: Field[][]): Kind | undefined {
+  const cell = (i: number, j = 0) => r[i]?.[j]?.value;
+  if (cell(2) === "TRANSACTION STATEMENT") return "transactionStatement";
+  if (cell(2) === "BANK BOOK") return "bankBook";
+  if (cell(2) === "OPEN LOTS") return "openLots";
+  if (cell(0) === "Portfolio Appraisal") return "portfolioAppraisal";
+  if (cell(0) === "Capital Register") return "capitalRegister";
+  if (r[0]?.map((f) => f.value).join(",") === HEADERS.capitalGainLoss) return "capitalGainLoss";
+  return undefined;
+}
+
+export function validate(text: string): Validation {
+  const { records, problems } = parseCsv(text);
+  const kind = detect(records);
+  if (!kind) return { records, problems: [...problems, "unrecognised report"] };
+  const p = (i: number, what: string) => problems.push(`record ${i + 1}: ${what}`);
+  const vals = (i: number) => records[i]?.map((f) => f.value) ?? [];
+  const joined = (i: number) => vals(i).join(",");
+  /** Only the first cell is set (a label or title row). */
+  const label = (i: number, text?: string | RegExp) => {
+    const v = vals(i);
+    if (v.slice(1).some((x) => x !== "")) return false;
+    return text === undefined ? true : typeof text === "string" ? v[0] === text : text.test(v[0] ?? "");
+  };
+  const fmtCheck = (i: number, cols: [number, RegExp][]) => {
+    for (const [c, re] of cols) {
+      const f = records[i][c];
+      if (!f || !re.test(f.value)) p(i, `field ${c + 1} isn't in the expected format`);
+      else if (f.value.includes(",") !== f.quoted) p(i, `field ${c + 1} quoting`);
+    }
+  };
+  const width = (n: number, from = 0, to = records.length) => {
+    for (let i = from; i < to; i++) if (records[i].length !== n) p(i, `has ${records[i].length} fields, expected ${n}`);
+  };
+  const header = (i: number) => {
+    if (joined(i) !== HEADERS[kind]) p(i, "header row differs");
+  };
+
+  if (kind === "transactionStatement") {
+    width(10);
+    if (!label(3, /^From \d\d\/\d\d\/\d{4} To \d\d\/\d\d\/\d{4}$/)) p(3, "period line");
+    if (!label(4, /^Account : \S+ {5}\S/)) p(4, "account caption");
+    header(6);
+    if (!label(7, "Current Period Transactions")) p(7, "expected Current Period Transactions");
+    const sections = ["Current Period Settled  Transactions", "Current Period Not Settled Transactions"];
+    let section = -1;
+    let group = false;
+    for (let i = 8; i < records.length; i++) {
+      const v = vals(i);
+      if (label(i) && sections.indexOf(v[0]) > section) {
+        section = sections.indexOf(v[0]);
+        group = false;
+      } else if (label(i) && section >= 0 && (v[0] === "Shares - Listed" || v[0] === "Shares - Equity ETF")) {
+        group = true;
+      } else if (group && (v[0] === "Buy" || v[0] === "Sell")) {
+        fmtCheck(i, [[1, DATE], [2, DATE], [5, num(3)], [6, num(4)], [7, /^\d+\.\d{1,4}$/], [8, num(2)], [9, num(2)]]);
+        if (!/^(NSE|BSE)$/.test(v[4]) || v[3] === "") p(i, "security or exchange");
+      } else p(i, "unknown row");
+    }
+    if (section < 0) p(8, "no Current Period Settled  Transactions");
+  }
+
+  if (kind === "bankBook") {
+    width(19);
+    if (!label(3, /^From \d\d\/\d\d\/\d{4} To \d\d\/\d\d\/\d{4}$/)) p(3, "period line");
+    header(5);
+    const last = records.length - 1;
+    if (vals(last).some((x) => x !== "")) p(last, "the last record must be empty");
+    const kinds = ["Cash Deposits", "Buy", "Sell", "Sec. Tran. Tax"];
+    let i = 6;
+    if (vals(i)[4] === "Opening Balance") {
+      fmtCheck(i, [[5, DATE], [6, DATE], [14, num(2)]]);
+      i++;
+    }
+    for (; i < last - 2; i++) {
+      if (!kinds.includes(vals(i)[4])) p(i, "unknown row kind");
+      fmtCheck(i, [[5, DATE], [6, DATE], [10, num(2)], [11, num(2)], [12, num(2)], [13, num(2)], [14, num(2)]]);
+    }
+    const bt = vals(last - 2);
+    const gt = vals(last - 1);
+    if (bt[0] !== "Bank Total " || bt.slice(1, 10).some((x) => x !== "") || bt.slice(15).some((x) => x !== "")) p(last - 2, "Bank Total row");
+    if (gt[0] !== "Grand Total" || gt.slice(1, 5).join("|") !== "|||" || gt.slice(5, 8).join("|") !== " | | " || gt[8] !== "" || gt[9] !== "Closing Balance" || gt.slice(15).some((x) => x !== "")) p(last - 1, "Grand Total row");
+    for (const j of [last - 2, last - 1]) fmtCheck(j, [[10, num(2)], [11, num(2)], [12, num(2)], [13, num(2)], [14, num(2)]]);
+  }
+
+  if (kind === "openLots") {
+    for (let i = 0; i < 8; i++) if (records[i]?.length !== 16) p(i, "title records have 16 fields");
+    if (!label(3, DATE)) p(3, "as-of date");
+    if (!label(4, /^Account : \S+ {5}\S/)) p(4, "account caption");
+    if (!label(6, "DETAILED REPORT") || !label(7, "Equity")) p(6, "DETAILED REPORT / Equity");
+    header(8);
+    let open: string | undefined;
+    let first = true;
+    let seenFirst = false;
+    let i = 9;
+    const totals = ["Equity Total", "Detailed Total", ""];
+    for (; i < records.length; i++) {
+      const v = vals(i);
+      const n = records[i].length;
+      if (open === undefined && (v[0] === "Shares-Listed" || v[0] === "Shares-Equity ETF") && v.slice(1).every((x) => x === "")) {
+        if (seenFirst) first = false;
+        seenFirst = true;
+        open = v[0];
+        if (n !== (first ? 17 : 16)) p(i, `section label has ${n} fields`);
+      } else if (open !== undefined && v[0] === `${open} Total`) {
+        if (n !== 16) p(i, "total rows have 16 fields");
+        fmtCheck(i, [[3, num(3)], [5, num(2)], [7, num(2)], [8, num(2)]]);
+        open = undefined;
+        first = false;
+      } else if (open !== undefined && v[1] !== "" && DATE.test(v[2] ?? "")) {
+        if (n !== (first ? 17 : 16) || (n === 17 && v[16] !== "")) p(i, `lot row has ${n} fields`);
+        fmtCheck(i, [[2, DATE], [3, num(3)], [4, num(4)], [5, num(2)], [6, num(4)], [7, num(2)], [8, num(2)], [14, num(2)]]);
+        if (!/^\d+$/.test(v[9]) || !/^(ST|LT)$/.test(v[10]) || v[13] !== " " || !ISIN.test(v[15])) p(i, "lot row fields");
+      } else break;
+    }
+    for (const t of totals) {
+      if (vals(i)[0] !== t || records[i]?.length !== 16) p(i, `expected the ${t || "final"} total row`);
+      else fmtCheck(i, [[3, num(3)], [5, num(2)], [7, num(2)], [8, num(2)]]);
+      i++;
+    }
+    if (i < records.length) p(i, "records after the final total");
+  }
+
+  if (kind === "capitalGainLoss") {
+    width(26);
+    for (let i = 1; i < records.length; i++) {
+      const v = vals(i);
+      if (v[0] !== "Listed Shares/Equity Mutual Funds (STT paid on Sale)" || v[4] !== "Shares") p(i, "unseen Remarks or Security Type");
+      if (!ISIN.test(v[5]) || v[7] !== `${v[7].slice(0, -13)}-${v[5]}`) p(i, "ISIN / Security");
+      fmtCheck(i, [[9, DATE], [10, num(2)], [11, num(2)], [12, num(2)], [14, DATE], [15, num(0)], [16, num(4)], [17, num(2)], [22, num(2)]]);
+    }
+  }
+
+  if (kind === "portfolioAppraisal") {
+    width(9);
+    if (!label(1, /^Account : \S+ \S/) || !label(3, /^As of \d\d\/\d\d\/\d{4}$/) || !label(4, "By Asset Class") || !label(5, "")) p(1, "preamble");
+    header(6);
+    if (joined(7) !== ",,,,,Accrued Income,,,") p(7, "Accrued Income row");
+    if (!label(8, "Equity")) p(8, "Equity label");
+    let i = 9;
+    const subtotal = (j: number) => vals(j)[0] === "" && vals(j)[1] === "" && vals(j)[2] === "" && num(2).test(vals(j)[3] ?? "");
+    for (; i < records.length && !subtotal(i); i++) fmtCheck(i, [[1, num(0)], [2, num(2)], [3, num(2)], [4, num(2)], [5, num(2)]]);
+    i++;
+    if (!label(i, "Cash and Equivalent")) p(i, "Cash and Equivalent label");
+    i++;
+    if (vals(i)[0] !== "Cash") p(i, "Cash row");
+    else fmtCheck(i, [[1, num(3)], [3, num(2)], [5, num(2)]]);
+    i++;
+    if (vals(i)[0] !== "Cash Rec/Payable") p(i, "Cash Rec/Payable row (an Appraisal without it isn't seen)");
+    else fmtCheck(i, [[1, num(3)], [3, num(2)], [5, num(2)]]);
+    i++;
+    if (!subtotal(i) || !subtotal(i + 1) || i + 2 !== records.length) p(i, "cash subtotal and grand total, then the end");
+  }
+
+  if (kind === "capitalRegister") {
+    width(10);
+    if (!label(1, /^Account : \S+ \S/) || !label(3, /^From \d\d\/\d\d\/\d{4} to \d\d\/\d\d\/\d{4}$/)) p(1, "preamble");
+    if (joined(4) !== ",,,,<---------- Capital at Cost ----------->,,,<---- Capital flow at market value ----->,,") p(4, "group heading");
+    header(5);
+    const last = records.length - 1;
+    for (let i = 6; i < last; i++) {
+      if (vals(i)[0] !== "Cash Deposits") p(i, "unknown row kind");
+      fmtCheck(i, [[1, DATE], [2, DATE], [4, num(2)], [5, num(2)], [6, num(2)], [7, num(2)], [8, num(2)], [9, num(2)]]);
+    }
+    if (vals(last)[0] !== "Total" || vals(last)[3] !== "Closing Balance") p(last, "Total row");
+  }
+
+  return { kind, records, problems };
+}
