@@ -198,9 +198,11 @@ The parser refuses input larger than any report it reads before decoding it as C
   multi-line field is one record). These two checks scan the file's whole text, counting bytes and
   record ends, and stop as soon as a limit is passed; they don't decode it.
 
-Then each file is decoded. A record is refused as soon as its 65th field starts (more than 64
-fields; the widest report, the Statement of Capital Gain/Loss, has 26), before the rest of it is
-read, in a full read and in the kind check below. A second file of a kind already dropped is decoded
+Then each file is decoded. A full read first checks the whole text for a byte-order mark or a CR
+(an encoding problem, whatever else the file holds). Once decoding begins, a record is refused as
+soon as its 65th field starts (more than 64 fields; the widest report, the Statement of Capital
+Gain/Loss, has 26), before any of that field is decoded, in a full read and in the kind check
+below. A second file of a kind already dropped is decoded
 only until its title and header (or the Capital Gain/Loss header) identify it, and refused without
 decoding the rest: a problem further on in it (a CR, broken quoting) doesn't hide that it's a second
 file of a kind.
