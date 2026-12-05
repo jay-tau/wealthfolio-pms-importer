@@ -36,11 +36,13 @@ test("rounding: half-even and half-up, both signs", () => {
   assert.equal(D("1.2").round(4).toString(), "1.2");
 });
 
-test("rounding and fixed formatting take a whole number of decimal places ≥ 0", () => {
-  for (const dp of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
-    assert.throws(() => D("1234.5678").round(dp), RangeError, `round(${dp})`);
-    assert.throws(() => D("12").toFixed(dp), RangeError, `toFixed(${dp})`);
+test("rounding and fixed formatting take a safe whole number of decimal places ≥ 0", () => {
+  const refused = /^RangeError: decimal places must be a safe integer ≥ 0$/;
+  for (const dp of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53, Number.MAX_VALUE]) {
+    assert.throws(() => D("1234.5678").round(dp), refused, `round(${dp})`);
+    assert.throws(() => D("12").toFixed(dp), refused, `toFixed(${dp})`);
   }
+  assert.equal(D("1.5").round(Number.MAX_SAFE_INTEGER).toString(), "1.5");
   assert.equal(D("1234.5678").round(0).toString(), "1235");
   assert.equal(D("12").toFixed(0), "12");
 });
