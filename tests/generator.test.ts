@@ -38,10 +38,16 @@ test("every generated period renders in the exact layouts", () =>
   }));
 
 /** Feasibility interval (spec §3.4) over the period's rows. A later period starts from the printed
- * opening balance ± 0.005, which always holds the exact one. */
-function interval(p: Period): [Dec, Dec] | undefined {
+ * opening balance ± 0.005 (which always holds the exact one), intersected with the interval `stored`
+ * at the end of the last committed ledger date before `from`, when given. Undefined once empty. */
+function interval(p: Period, stored?: [Dec, Dec]): [Dec, Dec] | undefined {
   let lo = p.bank.opening === undefined ? 0n : p.bank.opening - HALF;
   let hi = p.bank.opening === undefined ? 0n : p.bank.opening + HALF;
+  if (stored && p.bank.opening !== undefined) {
+    lo = lo > stored[0] ? lo : stored[0];
+    hi = hi < stored[1] ? hi : stored[1];
+  }
+  if (lo > hi) return undefined;
   for (const r of p.bank.rows) {
     if (r.kind === "Sec. Tran. Tax") {
       lo -= r.expenses + HALF;
@@ -183,7 +189,7 @@ test("the gap rule: no later than the first weekday after `to`, and monotonic", 
   assert.ok(startsWithoutGap("2026-11-27", "2026-11-30"), "scenario 12's Fri 27/11 → Mon 30/11");
 });
 
-test("consecutive drops never leave a gap, including Friday → Monday cuts", () => {
+test("consecutive drops never leave a gap (including Friday → Monday cuts) and carry C5's interval across every drop", () => {
   let fridayCuts = 0;
   hegel.test(
     (tc) => {
@@ -191,10 +197,19 @@ test("consecutive drops never leave a gap, including Friday → Monday cuts", ()
       const starts = tc.draw(gs.arrays(gs.integers({ minValue: 1, maxValue: 7 }), { maxSize: 4 })).sort((a, b) => a - b);
       const drops = consecutive(h, starts);
       assert.equal(drops[0].from, h.inception);
+      // C5 carried over: each drop starts from the previous drop's last interval (the stored key of
+      // the last ledger date before its `from`) intersected with its opening ± 0.005.
+      let carried = interval(drops[0]);
+      assert.ok(carried, `${drops[0].from}–${drops[0].to}: interval emptied`);
       for (let i = 1; i < drops.length; i++) {
         assert.ok(startsWithoutGap(drops[i - 1].to, drops[i].from), `${drops[i - 1].to} → ${drops[i].from}`);
         if (weekday(drops[i - 1].to) === 5) fridayCuts++;
+        assert.ok(drops[i].bank.opening !== undefined);
+        carried = interval(drops[i], carried);
+        assert.ok(carried, `${drops[i].from}–${drops[i].to}: carried interval emptied`);
       }
+      // The whole history as one drop ends at the same interval.
+      assert.deepEqual(carried, interval(slice(h, h.inception, h.days[h.days.length - 1])));
     },
     { testCases: 200 },
   );
