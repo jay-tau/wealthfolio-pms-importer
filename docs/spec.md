@@ -455,9 +455,12 @@ relies on finding keys by prefix: every key the add-on reads or deletes is named
   so the two operations can't interleave while running. If the record still has `forgetting` set
   after an interrupted Forget, later drops are refused (§7.3).
 - **Write protocol**, one import at a time per account, under the lock:
-  1. Re-read the account's activities and the record and rerun every check (C1–C11) against them,
-     recomputing the plan, the rounding activities and the intervals. If anything differs from what the
-     check screen showed, nothing is written and the screen refreshes with the new results.
+  1. Re-read the account's activities, the record, and the committed interval keys it needs
+     (under the freshly read record's generation and `to`), never reusing values cached for the
+     check screen. Rerun every check (C1–C11) against them, recomputing the plan, the rounding
+     activities and the intervals. If any check result, the normalised plan (rows to send and
+     rounding activities) or any interval's exact bounds differ from what was computed for the check
+     screen, nothing is written and the screen refreshes with the new results.
   2. Write the record with `batch`, and the drop's ledger dates added to `intervalDates`, before
      calling `import` (so every key step 4 writes is listed before it exists). On the first import
      (no record), the record is created with `fingerprint`, `timezone`, a new `generation`, `to:
