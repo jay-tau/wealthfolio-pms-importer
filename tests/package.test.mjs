@@ -294,4 +294,27 @@ test("refuses symbolic links and a missing or unsafe main", async () => {
     assert.equal(result.status, 1, String(main));
     assert.match(result.stderr, /missing; run pnpm build first|isn't a relative path to a \.js file/, String(main));
   }
+  // manifest.json itself: a link, a directory, or not JSON, with nothing of its contents quoted.
+  await rm(join(root, "manifest.json"));
+  await writeFile(join(temporary, "linked-manifest.json"), JSON.stringify({ main: "dist/addon.js" }));
+  await symlink(join(temporary, "linked-manifest.json"), join(root, "manifest.json"));
+  result = pack();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /manifest\.json: a symbolic link/);
+  await rm(join(root, "manifest.json"));
+  await mkdir(join(root, "manifest.json"));
+  result = pack();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /manifest\.json: not a regular file/);
+  await rm(join(root, "manifest.json"), { recursive: true });
+  const secret = "MADE-UP-SECRET-1234";
+  for (const text of [`{"main": "${secret}`, `${secret} not json`, JSON.stringify({ main: `../${secret}.js` })]) {
+    await writeFile(join(root, "manifest.json"), text);
+    result = pack();
+    assert.equal(result.status, 1, text);
+    assert.match(result.stderr, /manifest\.json isn't valid JSON|manifest\.json's main isn't a relative path/, text);
+    assert.doesNotMatch(result.stderr, new RegExp(secret), text);
+  }
+  await writeFile(join(root, "manifest.json"), JSON.stringify({ main: "dist/addon.js" }));
+  assert.equal(pack().status, 0);
 });

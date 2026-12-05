@@ -42,9 +42,17 @@ test("every job that runs steps has a timeout and sets up Node", () => {
 test("the release publishes only a tag on main that still names the built commit", () => {
   const release = workflows.find(([f]) => f === "release.yml")[1];
   assert.match(release, /git merge-base --is-ancestor "\$GITHUB_SHA" origin\/main/);
-  const publish = release.slice(release.indexOf("- name: Release"));
-  assert.ok(publish.indexOf("compare/$GITHUB_SHA...main") < publish.indexOf("gh release create"));
-  assert.ok(publish.indexOf('commits/refs/tags/$GITHUB_REF_NAME') < publish.indexOf("gh release create"));
+  const start = release.indexOf("- name: Release");
+  assert.notEqual(start, -1, "no Release step");
+  const publish = release.slice(start);
+  const at = (text) => {
+    const index = publish.indexOf(text);
+    assert.notEqual(index, -1, `the Release step has no ${text}`);
+    return index;
+  };
+  const create = at("gh release create");
+  assert.ok(at("compare/$GITHUB_SHA...main") < create, "the main check comes after publishing");
+  assert.ok(at("commits/refs/tags/$GITHUB_REF_NAME") < create, "the tag check comes after publishing");
   assert.match(release, /- if: github\.event\.repository\.visibility == 'public' \|\| vars\.ATTEST_BUILD_PROVENANCE == 'true'\n\s+uses: actions\/attest@/);
 });
 

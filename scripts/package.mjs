@@ -4,7 +4,7 @@
 // compresses the files: Node's zlib gives different bytes in different Node builds.
 // Packages only the expected files: manifest.json, the bundle manifest.json names as `main`, the
 // assets listed in ASSETS, README.md and LICENSE. Anything else in dist/ (an old zip, a source map,
-// a stray file) is left out, and a symbolic link is refused.
+// a stray file) is left out, and a symbolic link is refused. Errors name files, never quote them.
 // Usage: node scripts/package.mjs [dist/<name>-<version>.zip]
 import { execFileSync } from "node:child_process";
 import { lstat, readFile, writeFile } from "node:fs/promises";
@@ -18,7 +18,22 @@ const ASSETS = [];
 const FILE_ATTRIBUTES = 0o100644 * 0x10000;
 const DIRECTORY_ATTRIBUTES = 0o40755 * 0x10000 + 0x10;
 
-const pkg = JSON.parse(await readFile("package.json", "utf8"));
+// A JSON file that must be a regular file here, not a link. A parse error doesn't quote the file:
+// JSON.parse's own message carries a piece of it.
+async function readJson(file) {
+  const stats = await lstat(file).catch(() => undefined);
+  if (!stats) throw new Error(`${file}: missing`);
+  if (stats.isSymbolicLink()) throw new Error(`${file}: a symbolic link; the package takes only regular files`);
+  if (!stats.isFile()) throw new Error(`${file}: not a regular file`);
+  const text = await readFile(file, "utf8");
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`${file} isn't valid JSON`);
+  }
+}
+
+const pkg = await readJson("package.json");
 const path = process.argv[2] ?? `dist/${pkg.name}-${pkg.version}.zip`;
 
 function commitTime() {
@@ -45,10 +60,10 @@ function commitTime() {
 // The entries in order: each file, preceded by its parent directories the first time they appear.
 // Zip paths always use /.
 async function list() {
-  const manifest = JSON.parse(await readFile("manifest.json", "utf8"));
-  const main = manifest.main;
+  const manifest = await readJson("manifest.json");
+  const main = manifest?.main;
   if (typeof main !== "string" || !/^(?:[\w.-]+\/)*[\w.-]+\.js$/.test(main) || main.split("/").some((s) => /^\.+$/.test(s))) {
-    throw new Error(`manifest.json's main, ${JSON.stringify(main)}, isn't a relative path to a .js file`);
+    throw new Error("manifest.json's main isn't a relative path to a .js file");
   }
   const files = ["manifest.json", main, ...ASSETS, "README.md", "LICENSE"];
   if (new Set(files).size !== files.length) throw new Error(`a file is listed twice: ${files.join(", ")}`);
