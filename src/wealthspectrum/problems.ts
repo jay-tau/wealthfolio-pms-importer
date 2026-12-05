@@ -42,6 +42,7 @@ const CODES = {
   "unknown-exchange": { check: "C1", unsupported: true, text: "has a trade on an exchange other than NSE or BSE" },
   "row-shape": { check: "C1", unsupported: true, text: "has a row whose amounts don't have the shape of its kind (signs or zero columns)" },
   "unseen-gains-kind": { check: "C1", unsupported: true, text: "has a Remarks or Security Type value that hasn't been seen in a real export" },
+  "short-position": { check: "C1", unsupported: true, text: "has a gains row marked as a short position" },
   "security-isin-mismatch": { check: "C1", unsupported: false, text: "has a Security whose ISIN suffix differs from its ISIN column" },
   "group-total": { check: "C1", unsupported: false, text: "has a total row that doesn't equal the sum of its lots" },
   "client-code-in-file": { check: "C2", unsupported: false, text: "has rows with different client codes" },

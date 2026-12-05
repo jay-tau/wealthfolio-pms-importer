@@ -25,6 +25,11 @@ export function parseCapitalGainLoss(recs: Rec[], r: FileReader): CapitalGainLos
       r.add("unseen-gains-kind", rec);
       continue;
     }
+    // Short positions aren't supported (spec §9); the remark itself is never read into a problem.
+    if (c[25] !== "") {
+      r.add("short-position", rec, 26);
+      continue;
+    }
     if (c[2] === "") r.add("no-client-code", rec, 3);
     else if (clientCode === undefined) clientCode = c[2];
     else if (c[2] !== clientCode) r.add("client-code-in-file", rec, 3);

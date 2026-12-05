@@ -79,3 +79,11 @@ test("a sale's Brkg. must be below its Unit Price (its net unit price > 0); a bu
   assert.deepEqual(edited(path, on(sell, "110.0000,0.0659,", "110.0000,109.9999,")), []);
   assert.deepEqual(edited(path, on("Buy,16/11/2026,16/11/2026,EXAMPLE INDUSTRIES LTD,", "100.1250,0.0633,", "100.1250,100.1250,")), []);
 });
+
+test("a gains row with a Short Position Remark is refused as unsupported, without echoing the remark", () => {
+  // The last field of each gains row is the (empty) Short Position Remark.
+  const short: Edit = (ls) => ls.map((l, i) => (i === 2 ? `${l}ZQXJ SHORT SALE` : l));
+  assert.deepEqual(edited("s01-inception/capital-gain-loss.csv", short), [["short-position", 3, 26]]);
+  const [p] = readReport(apply("s01-inception/capital-gain-loss.csv", short), 4).problems;
+  assert.equal(p.message, "File 4 (Statement of Capital Gain/Loss), record 3 (line 3), column 26 has a gains row marked as a short position. This add-on doesn't handle this yet.");
+});
