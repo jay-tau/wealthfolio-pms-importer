@@ -129,13 +129,61 @@ test("the renderer reproduces the hand-written base chain (scenarios 1, 2, 3, 12
   compare(h, "2026-11-30", "2026-11-30", "s12-pending-across/c");
 });
 
-test("the renderer reproduces scenario 11c's half-even ties", () => {
+test("the renderer reproduces scenario 11c's half-even ties and its continuation 11d", () => {
   seq = 0;
-  const t = (side: "BUY", name: string, q: string, p: string, b: string, stt: string): Record<string, string> => ({
-    side, name, exchange: "NSE", tradeDate: "2026-11-16", settlementDate: "2026-11-16", quantity: q, printedUnitPrice: p, brkg: b, sttExact: stt,
+  const t = (day: string, name: string, q: string, p: string, b: string, stt: string): Record<string, string> => ({
+    side: "BUY", name, exchange: "NSE", tradeDate: day, settlementDate: day, quantity: q, printedUnitPrice: p, brkg: b, sttExact: stt,
   });
-  const h = history([trade(t("BUY", E, "50", "20.115", "0.0119", "0")), trade(t("BUY", I, "5", "125", "0.0751", "0.625"))],
-    [["2026-11-16", "3000.01"]], ["2026-11-16"], { "2026-11-16": { [I]: "125.5", [E]: "20.15" } });
+  const h = history(
+    [trade(t("2026-11-16", E, "50", "20.115", "0.0119", "0")), trade(t("2026-11-16", I, "5", "125", "0.0751", "0.625")),
+      trade(t("2026-11-17", E, "4", "20.2", "0.0121", "0"))],
+    [["2026-11-16", "3000.01"]], ["2026-11-16", "2026-11-17"],
+    { "2026-11-16": { [I]: "125.5", [E]: "20.15" }, "2026-11-17": { [I]: "126", [E]: "20.25" } });
   compare(h, "2026-11-16", "2026-11-16", "s11-ledger-precision/c-ties");
+  compare(h, "2026-11-17", "2026-11-17", "s11-ledger-precision/d-next");
 });
 
+
+// ---- expected-file conventions (README): per-date interval keys, C5 starts and record tuples
+
+const expectedFiles = () =>
+  [...new Set(manifest.files.map((f) => f.path.split("/")[2])), "s04-redrop", "s10-interrupted"].map((d) => ({ d, exp: JSON.parse(read(`${d}/expected.json`)) }));
+
+test("every later drop's C5 start is the overlap of the stored key and the Opening Balance ± 0.005", () => {
+  const half = dec("0.005");
+  let n = 0;
+  for (const { d, exp } of expectedFiles()) {
+    for (const step of exp.steps) {
+      const start = step.checks?.C5?.start;
+      if (!start) continue;
+      n++;
+      const stored = step.state?.record?.intervals?.[start.storedDate];
+      if (stored) assert.deepEqual(stored, start.stored, `${d} ${step.drop}: stored key`);
+      // The start date is the last stored key before `from`.
+      const before = Object.keys(step.state?.record?.intervals ?? { [start.storedDate]: 0 }).filter((k) => k < step.period.from).sort();
+      assert.equal(before[before.length - 1], start.storedDate, `${d} ${step.drop}: last key before from`);
+      const lo = dec(start.stored[0]) > dec(start.opening) - half ? dec(start.stored[0]) : dec(start.opening) - half;
+      const hi = dec(start.stored[1]) < dec(start.opening) + half ? dec(start.stored[1]) : dec(start.opening) + half;
+      assert.ok(lo <= hi, `${d} ${step.drop}: overlap is empty`);
+      assert.deepEqual([plain(lo), plain(hi)], start.overlap, `${d} ${step.drop}: overlap`);
+    }
+  }
+  assert.ok(n >= 6, `C5 starts checked: ${n}`);
+});
+
+test("record tuples are strings except an integer n", () => {
+  const tuples: unknown[][] = [];
+  const walk = (x: unknown): void => {
+    if (Array.isArray(x)) x.forEach(walk);
+    else if (x && typeof x === "object") {
+      for (const [k, v] of Object.entries(x)) if (k === "record" && Array.isArray(v)) tuples.push(v); else walk(v);
+    }
+  };
+  for (const { exp } of expectedFiles()) walk(exp.steps);
+  assert.ok(tuples.length > 0);
+  for (const t of tuples) {
+    const last = t[t.length - 1];
+    assert.ok(Number.isInteger(last) && (last as number) >= 0, JSON.stringify(t));
+    assert.ok(t.slice(0, -1).every((x) => typeof x === "string"), JSON.stringify(t));
+  }
+});
