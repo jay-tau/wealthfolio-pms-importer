@@ -36,6 +36,15 @@ test("rounding: half-even and half-up, both signs", () => {
   assert.equal(D("1.2").round(4).toString(), "1.2");
 });
 
+test("rounding and fixed formatting take a whole number of decimal places ≥ 0", () => {
+  for (const dp of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.throws(() => D("1234.5678").round(dp), RangeError, `round(${dp})`);
+    assert.throws(() => D("12").toFixed(dp), RangeError, `toFixed(${dp})`);
+  }
+  assert.equal(D("1234.5678").round(0).toString(), "1235");
+  assert.equal(D("12").toFixed(0), "12");
+});
+
 test("decimal arithmetic agrees with the test suite's independent reference", () =>
   hegel.test((tc) => {
     const draw = () => {

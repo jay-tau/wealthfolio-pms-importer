@@ -102,8 +102,9 @@ export class Decimal {
     return this.cmp(o) >= 0;
   }
 
-  /** Rounded to dp decimals. */
+  /** Rounded to dp decimals (an integer ≥ 0). */
   round(dp: number, mode: RoundingMode = "half-even"): Decimal {
+    checkDp(dp);
     if (this.scale <= dp) return this;
     const step = 10n ** BigInt(this.scale - dp);
     const neg = this.coefficient < 0n;
@@ -119,8 +120,9 @@ export class Decimal {
     return this.toFixed(this.scale);
   }
 
-  /** Exactly dp decimals; dp must be at least the value's own scale. */
+  /** Exactly dp decimals (an integer ≥ 0); dp must be at least the value's own scale. */
   toFixed(dp: number): string {
+    checkDp(dp);
     if (dp < this.scale) throw new RangeError("toFixed would round; use round() first");
     const neg = this.coefficient < 0n;
     const digits = (neg ? -this.coefficient : this.coefficient) * 10n ** BigInt(dp - this.scale);
@@ -132,6 +134,12 @@ export class Decimal {
   toJSON(): string {
     return this.toString();
   }
+}
+
+/** A number of decimal places: an integer ≥ 0 (a negative or fractional one would build a
+ * malformed decimal). */
+function checkDp(dp: number): void {
+  if (!Number.isInteger(dp) || dp < 0) throw new RangeError("decimal places must be an integer ≥ 0");
 }
 
 /** Sum of a list. */
