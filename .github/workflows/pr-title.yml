@@ -1,0 +1,35 @@
+name: PR title
+
+# Pull requests are squash-merged, so a pull request's title becomes its commit on main, and feat
+# and fix titles become the changelog's Improvements and Fixes. The title must be a Conventional
+# Commit; scripts/check-pr-title.mjs says what's wrong with one that isn't.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+# A newer title replaces the run for an older one.
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  conventional-commit:
+    # The check's name: the one to require on main.
+    name: PR title
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      # The title reaches the script only through the environment: never put it in the script text.
+      - name: The title is a Conventional Commit
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: node scripts/check-pr-title.mjs

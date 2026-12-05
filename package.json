@@ -21,7 +21,8 @@
     "lint": "tsc --noEmit",
     "type-check": "tsc --noEmit",
     "test": "node --test tests/*.test.mjs tests/*.test.ts",
-    "spike": "node spike/run.mjs"
+    "spike": "node spike/run.mjs",
+    "changelog": "node scripts/changelog.mjs"
   },
   "peerDependencies": {
     "@tanstack/react-query": "^5.90.0",
@@ -46,6 +47,7 @@
     "@wealthfolio/ui": "^3.13.0",
     "date-fns": "^4.1.0",
     "fflate": "0.8.3",
+    "git-cliff": "2.14.2",
     "lucide-react": "^1.70.0",
     "playwright-core": "1.64.1",
     "react": "^19.2.4",

@@ -4,6 +4,7 @@
     "config:recommended",
     "helpers:pinGitHubActionDigestsToSemver"
   ],
+  "semanticCommits": "enabled",
   "packageRules": [
     {
       "description": "The host packages follow Wealthfolio's releases; only the build and test tools are updated",

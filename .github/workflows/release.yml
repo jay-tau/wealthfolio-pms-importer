@@ -11,18 +11,22 @@ permissions:
 
 jobs:
   # The tag must be on main and name the version in manifest.json and package.json, and
-  # CHANGELOG.md must have that version's dated section. Checked before the slower CI jobs.
+  # CHANGELOG.md must have that version's dated section, with generated lists that match the
+  # commits since the previous tag. Checked before the slower CI jobs.
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      # The full history and tags, for the previous tag and the commits since it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
+          cache: pnpm
       - name: The tag's commit is on main
         run: |
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
@@ -30,6 +34,10 @@ jobs:
             exit 1
           fi
       - run: node scripts/release-notes.mjs "$GITHUB_REF_NAME" > /dev/null
+      # git-cliff, pinned in pnpm-lock.yaml.
+      - run: pnpm install --frozen-lockfile
+      - name: The changelog's generated lists match the tag's commits
+        run: node scripts/changelog.mjs --check "$GITHUB_REF_NAME"
 
   ci:
     needs: check
@@ -74,6 +82,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           node scripts/release-notes.mjs "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+          . scripts/read-retry.sh
           # Publish only if the tag still names the commit that was checked and built, and that
           # commit is still on main.
           # main contains the commit when main is identical to it or ahead of it.
@@ -87,14 +96,36 @@ jobs:
             echo "::error::$GITHUB_REF_NAME now points at $tagged, not the built commit $GITHUB_SHA"
             exit 1
           fi
+          # Never publish a tag listed in .release-abandoned on main, read now so that a re-run of an
+          # older run sees it too. The file always exists, so a failed read or save fails the job,
+          # and so does a copy that doesn't start with the file's first line or has a malformed
+          # line: it's read by the same code as pnpm changelog --check.
+          read_retry gh api -H "Accept: application/vnd.github.raw+json" "repos/$GITHUB_REPOSITORY/contents/.release-abandoned?ref=main" > "$RUNNER_TEMP/release-abandoned" || {
+            echo "::error::Couldn't read or save .release-abandoned from main; nothing was published"
+            exit 1
+          }
+          node scripts/changelog.mjs --abandoned-from "$RUNNER_TEMP/release-abandoned" "$GITHUB_REF_NAME" || {
+            echo "::error::$GITHUB_REF_NAME is in .release-abandoned on main, or main's copy is cut short or has a malformed line (see above); nothing was published"
+            exit 1
+          }
+          # No abandoned tag may still have a release (drafts included): delete those first.
+          read_retry gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' > "$RUNNER_TEMP/release-tags" || {
+            echo "::error::Couldn't read or save the repository's releases; nothing was published"
+            exit 1
+          }
+          node scripts/changelog.mjs --abandoned-released "$RUNNER_TEMP/release-abandoned" "$RUNNER_TEMP/release-tags" || {
+            echo "::error::A tag in .release-abandoned on main still has a GitHub release (see above): delete it first; nothing was published"
+            exit 1
+          }
           gh release create "$GITHUB_REF_NAME" "$ZIP" "$ZIP.sha256" --verify-tag \
             --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
           # --verify-tag only checks that the tag exists. Read the tag and the release back, with
-          # retries. Delete the release only when a read confirms a mismatch; a read that keeps
-          # failing leaves the release in place and fails the job.
-          . scripts/read-retry.sh
+          # retries, then .release-abandoned on main again (the tag may have been listed there while
+          # publishing). Delete the release only when a read confirms a mismatch or the tag is
+          # listed; a read that keeps failing leaves the release in place and fails the job, after
+          # the ledger has been checked.
           unreadable() {
-            echo "::error::Couldn't read back $1 after publishing; the release was left in place. Check that $GITHUB_REF_NAME names $GITHUB_SHA."
+            echo "::error::Couldn't read back $1 after publishing; the release was left in place. Check that $GITHUB_REF_NAME names $GITHUB_SHA and isn't in .release-abandoned on main (see README, Release setup)."
             exit 1
           }
           delete_release() {
@@ -105,7 +136,27 @@ jobs:
             fi
             exit 1
           }
-          tagged=$(read_retry gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha) || unreadable "the tag"
-          [ "$tagged" = "$GITHUB_SHA" ] || delete_release "After publishing, $GITHUB_REF_NAME names $tagged, not the built commit $GITHUB_SHA"
-          released=$(read_retry gh release view "$GITHUB_REF_NAME" --json tagName --jq .tagName) || unreadable "the release"
-          [ "$released" = "$GITHUB_REF_NAME" ] || delete_release "The published release's tag is $released, not $GITHUB_REF_NAME"
+          unread=""
+          if tagged=$(read_retry gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha); then
+            [ "$tagged" = "$GITHUB_SHA" ] || delete_release "After publishing, $GITHUB_REF_NAME names $tagged, not the built commit $GITHUB_SHA"
+            if released=$(read_retry gh release view "$GITHUB_REF_NAME" --json tagName --jq .tagName); then
+              [ "$released" = "$GITHUB_REF_NAME" ] || delete_release "The published release's tag is $released, not $GITHUB_REF_NAME"
+            else
+              unread="the release"
+            fi
+          else
+            unread="the tag"
+          fi
+          # Listed (exit status 3) deletes the release; a copy that can't be read or checked leaves it.
+          listed=0
+          if read_retry gh api -H "Accept: application/vnd.github.raw+json" "repos/$GITHUB_REPOSITORY/contents/.release-abandoned?ref=main" > "$RUNNER_TEMP/release-abandoned-after"; then
+            node scripts/changelog.mjs --abandoned-from "$RUNNER_TEMP/release-abandoned-after" "$GITHUB_REF_NAME" || listed=$?
+          else
+            listed=1
+          fi
+          [ "$listed" != 3 ] || delete_release "After publishing, $GITHUB_REF_NAME is in .release-abandoned on main"
+          [ -z "$unread" ] || unreadable "$unread"
+          if [ "$listed" != 0 ]; then
+            echo "::error::Couldn't read or check .release-abandoned on main after publishing; the release was left in place. Check that $GITHUB_REF_NAME isn't listed there, and delete the release if it is (see README, Release setup)."
+            exit 1
+          fi

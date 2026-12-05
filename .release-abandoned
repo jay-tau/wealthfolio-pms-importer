@@ -1,0 +1,7 @@
+# .release-abandoned: release tags that were pushed but never released.
+# List a tag only after deleting its GitHub release, if it has one (gh release delete <tag> --yes).
+# One tag per line, each with a "#" comment saying why, such as:
+#   v1.2.0  # refused: the changelog's lists were out of date
+# pnpm changelog skips these tags when it looks for the previous release, and the release workflow
+# refuses to publish a tag listed here on main. The release workflow also checks that main's copy
+# starts with the first line above. See "Releasing" in the README.

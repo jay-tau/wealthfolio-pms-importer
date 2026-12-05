@@ -29,9 +29,10 @@ It refuses to import when cash, share counts or costs don't match the statements
 
 ```sh
 pnpm install
-pnpm lint     # type-check
-pnpm test     # node --test
-pnpm bundle   # build dist/wealthfolio-pms-importer-<version>.zip and check it
+pnpm lint       # type-check
+pnpm test       # node --test
+pnpm bundle     # build dist/wealthfolio-pms-importer-<version>.zip and check it
+pnpm changelog  # refresh CHANGELOG.md's generated lists (see Releasing)
 ```
 
 Node's version is in [`.node-version`](.node-version) and pnpm's in `package.json`'s `packageManager`.
@@ -61,6 +62,146 @@ docker --host unix:///var/run/docker.sock stop <container ID>
 (with the Docker endpoint and container ID from the spike's output). A run that fails always
 removes its container.
 
+## Contributing
+
+Pull requests are squash-merged, so a pull request's title becomes its commit on `main`. Titles must
+be [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), and the PR title check
+(`.github/workflows/pr-title.yml`) fails on any other title:
+
+```text
+type(scope): summary
+type(scope)!: summary      a breaking change: users must do something when they update
+```
+
+The type is one of `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore` and
+`revert`. The scope is optional: `/`-separated parts of lowercase letters, digits, `.`, `_` and `-`,
+optionally starting with `@`, such as `import`, `deps`, `.github`, `parser/csv` or `@scope/pkg`. To
+revert a pull request, rename GitHub's `Revert "…"` title to `revert: <the reverted title>`.
+Commits on branches use the same format.
+
+`feat` and `fix` titles go into the release notes as written, under Improvements and Fixes, so write
+them for the add-on's users: `feat(import): read holdings reports`, not `feat: add HoldingsParser`.
+Other types aren't listed there. Upgrading lists every breaking change, whatever its type: a `!`
+in the title, or a `BREAKING CHANGE: <what to do>` (or `BREAKING-CHANGE:`) footer in the squash
+commit's message. Each footer becomes an item; a `!` without a footer uses the summary. A summary
+can't start with ```` ``` ```` or `~~~`, or contain a backslash before a backtick or a tab.
+
+In titles and breaking-change footers, write a link as a plain URL (`https://...`) or as
+`[text](https://...)`, without angle brackets: `<https://...>`, `[text](<https://...>)` and raw HTML
+show as text in the release notes.
+
+The check runs the pull request's own copy of its workflow and script, so in a pull request from an
+outside contributor that touches `.github/`, `scripts/check-pr-title.mjs` or `.node-version`, read
+those changes before trusting the check.
+
+## Releasing
+
+Each release's section in [CHANGELOG.md](CHANGELOG.md) is its release notes, in the style of
+[Wealthfolio's](https://github.com/wealthfolio/wealthfolio/releases): a one-line summary, then
+Highlights, Upgrading, Improvements and Fixes, each item ending with its pull requests' numbers.
+
+- **By hand:** the summary, **Highlights** (the changes most users will notice) and **Upgrading**
+  (what users must do or know when they update), each item like
+  `- **Short title.** What changed, for users. (#12)`. Write them under `## [Unreleased]`, above the
+  marker lines, in the pull request that makes the change or when preparing the release.
+- **Generated:** the lines between each `<!-- begin generated: … -->` and `<!-- end generated: … -->`
+  pair, each pair under its own heading. `pnpm changelog` rewrites them with
+  [git-cliff](https://git-cliff.org) (configured in [cliff.toml](cliff.toml)) and touches nothing
+  else. It's safe to run any number of times.
+
+Release sections (`## [Unreleased]` and `## [X.Y.Z] - YYYY-MM-DD`) have a restricted format, which
+`pnpm changelog`, its `--check` and the release notes all enforce, naming the line that breaks it:
+
+- The only headings are `### Highlights`, `### Upgrading`, `### Improvements` and `### Fixes`, written
+  exactly so, at the start of the line, each at most once and in that order. Put other text in a
+  list item or a code block.
+- Everything else (the summary, list items, blank lines, link definitions) is kept as it is.
+
+And everywhere in CHANGELOG.md outside fenced code blocks, above the first release section too:
+
+- Line endings are LF; a CR anywhere is refused. There are no tabs, and no backslash before a
+  backtick.
+- A heading that looks like a release heading (`#`s, `[`, then `Unreleased` or a version) must be
+  exactly `## [Unreleased]` or `## [X.Y.Z] - YYYY-MM-DD`, at the start of the line.
+- The only HTML comments are the marker lines, each alone on its line in a release section.
+  `<!--` and `-->` inside a code span (`` `...` ``) are text.
+- No line is only `=`, or only `-`: it would turn the line above into a heading, or
+  draw a rule.
+- Code blocks are fenced with ```` ``` ```` or `~~~`, and both fences start the line: never
+  indented, and never inside a list item, so put a code example after the list. The closing fence
+  is the same character, at least as long, with nothing after it. Inside, anything goes, except a
+  line indented by one to three spaces and then a closing fence for the block, where GitHub may
+  end it.
+
+In generated items, a tab is a space, or `\t` inside a code span. Every `<` and `>` outside code
+spans is written as `&lt;` and `&gt;`, so a title can't open a comment or tag; links are left as
+they are. An item whose text would start a block (a fence, `#`, a list marker, or a line of `=` or
+`-`) gets its first character escaped. Generated text with a backslash before a backtick is
+refused.
+
+`pnpm changelog` lists `main`'s commits since the previous release. That's the nearest commit on
+`main`'s first-parent history with a `v1.2.3` tag (pre-release tags and tags in
+`.release-abandoned` don't count). The release that CHANGELOG.md's next version section names must
+be tagged on that same commit; if the commit has several release tags with sections, the highest
+version is the one the messages name. The list stops where your branch leaves `origin/main`
+(`git merge-base HEAD origin/main`), because your branch's own commits reach `main` as a single
+squash commit titled by the pull request. So fetch first: `git fetch origin --tags`.
+
+To release version 1.2.0:
+
+1. `git fetch origin --tags`, then on a branch from `origin/main`, run `pnpm changelog` and write
+   the summary, Highlights and Upgrading from the generated lists.
+2. Rename `## [Unreleased]` to `## [1.2.0] - YYYY-MM-DD`, set the version in `manifest.json` and
+   `package.json`, and open a `chore(release): 1.2.0` pull request. If another `feat` or `fix` pull
+   request merges first, update the branch with `main` and run `pnpm changelog 1.2.0` to refresh
+   the section's lists.
+3. Once it's merged, check out its commit on `main`, tag it locally, and push the tag only if both
+   checks pass:
+
+   ```sh
+   git fetch origin --tags &&
+     git switch --detach <the release commit> &&
+     git tag v1.2.0 &&
+     node scripts/release-notes.mjs v1.2.0 > /dev/null &&
+     pnpm changelog --check v1.2.0 &&
+     git push origin v1.2.0
+   ```
+
+   If a check fails, delete the local tag (`git tag -d v1.2.0`), fix the changelog in a pull request
+   and tag again.
+
+The release workflow runs the same checks and refuses the tag if either fails. `pnpm changelog --check
+v1.2.0` renders the lists for the commits after the previous release up to `v1.2.0` and fails
+unless each generated list in `[1.2.0]` matches exactly, so a list that's out of date or edited by
+hand stops the release. Pushed tags can't be moved, so a refused tag means releasing under a new
+version: check before pushing.
+
+Don't push the next release's tag until the previous tag's release workflow has finished: either
+it published the release, or it failed and the tag is listed in `.release-abandoned` on `main`.
+`pnpm changelog --check` treats an earlier release tag as shipped, so a tag whose release then
+fails would leave its changes out of the next release's lists.
+
+If a pushed tag is refused (or is otherwise never released), release its changes under the next
+version, in a pull request:
+
+1. If the tag has a GitHub release (a draft included), delete it first:
+   `gh release delete v1.2.0 --yes` (this keeps the tag). Confirm it's gone with
+   `gh release view v1.2.0`, which should say the release isn't found.
+2. Add the tag to `.release-abandoned`, one per line with a `#` comment saying why
+   (`v1.2.0  # refused: the lists were out of date`). The changelog then skips it when it looks for
+   the previous release, `--check` refuses it, and the release workflow refuses to publish it, even
+   in a re-run: just before publishing, it reads `.release-abandoned` from `main` as it is then.
+   That check also refuses to publish any new tag while a tag listed there still has a release.
+3. Rename the section to the new version (`## [1.2.1] - YYYY-MM-DD`), set that version in
+   `manifest.json` and `package.json`, and run `pnpm changelog 1.2.1`: its lists cover everything
+   since the last real release, the abandoned tag's changes included.
+4. Confirm again that the abandoned tag has no release (`gh release view v1.2.0`), then tag and
+   check the merged commit as in step 3 above.
+
+After the release, the next `pnpm changelog` adds a new `## [Unreleased]` section. To leave a
+commit out of the generated lists (a `feat` reverted before the release, say), add its full SHA to
+`.cliffignore`, with a `#` comment saying why.
+
 ## Release setup
 
 Releases are published by `.github/workflows/release.yml` when a `v*` tag is pushed on `main`. The
@@ -76,15 +217,36 @@ their commit, as the workflow does):
 - **"the release was deleted"** or **"the release couldn't be confirmed deleted"**: the published
   release didn't match the built commit. If the release still exists, delete it with
   `gh release delete <tag> --yes` (this keeps the tag).
-- **"Couldn't read back … the release was left in place"**: GitHub couldn't be read. If the release's
-  tag is the expected one and the tag names the commit the job built, keep the release. Otherwise
-  delete it as above.
+- **"Couldn't read back … the release was left in place"**: GitHub couldn't be read. First check
+  `.release-abandoned` on `main`: if the tag is listed there, delete the release as above. Otherwise,
+  if the release's tag is the expected one and the tag names the commit the job built, keep the
+  release, and delete it if not.
+- **"After publishing, … is in .release-abandoned on main"**: the tag was abandoned while the job
+  ran, so the release was deleted, as above.
+- **"Couldn't read or check .release-abandoned on main after publishing"**: if the tag is listed in
+  `.release-abandoned` on `main`, delete the release as above; otherwise keep it.
 
 Then, with no release left for that version:
 
-- if the tag names the right commit, re-run the failed workflow run from the Actions tab;
-- if it names another commit, protected tags can't be moved, so bump the version and release it
-  under a new tag.
+- if the tag is listed in `.release-abandoned` on `main`, it's abandoned for good: never re-run its
+  workflow or push it again. Confirm it has no release left (`gh release view <tag>` says it isn't
+  found), then release its changes under a new version as in "Releasing": bump the version, refresh
+  its section with `pnpm changelog <new version>`, and tag the new version;
+- if the tag names the right commit and isn't listed, re-run the failed workflow run from the
+  Actions tab (a re-run reads `.release-abandoned` on `main` just before publishing, and again
+  after, and stops if the tag is listed there);
+- if it names another commit, protected tags can't be moved, so abandon the tag and release under
+  the next version (see "Releasing").
+
+Two more repository settings keep `main`'s commits Conventional Commits:
+
+- Pull requests are squash-merged with **Default commit message** set to **Pull request title**
+  (Settings → General → Pull Requests). With the default, a pull request with one commit is
+  squash-merged under that commit's title, not the pull request's.
+- The **PR title** check is required on `main` (in its branch ruleset).
+
+Renovate titles its pull requests `chore(deps): …` (`semanticCommits` in `renovate.json`), so they
+pass the check and stay out of the release notes.
 
 ## License
 
