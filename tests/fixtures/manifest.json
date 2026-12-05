@@ -266,6 +266,24 @@
       "report": "transactionStatement"
     },
     {
+      "path": "tests/fixtures/s11-ledger-precision/d-next/bank-book.csv",
+      "synthetic": true,
+      "scenario": 11,
+      "report": "bankBook"
+    },
+    {
+      "path": "tests/fixtures/s11-ledger-precision/d-next/open-lots.csv",
+      "synthetic": true,
+      "scenario": 11,
+      "report": "openLots"
+    },
+    {
+      "path": "tests/fixtures/s11-ledger-precision/d-next/transaction-statement.csv",
+      "synthetic": true,
+      "scenario": 11,
+      "report": "transactionStatement"
+    },
+    {
       "path": "tests/fixtures/s12-pending-across/a/bank-book.csv",
       "synthetic": true,
       "scenario": 12,

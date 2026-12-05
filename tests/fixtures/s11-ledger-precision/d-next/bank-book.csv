@@ -1,0 +1,14 @@
+EXAMPLE PORTFOLIO MANAGERS PVT LTD,,,,,,,,,,,,,,,,,,
+"1 EXAMPLE ROAD
+EXAMPLE NAGAR
+EXAMPLE CITY 000000
+INDIA",,,,,,,,,,,,,,,,,,
+BANK BOOK,,,,,,,,,,,,,,,,,,
+From 17/11/2026 To 17/11/2026,,,,,,,,,,,,,,,,,,
+EXAMPLE EQUITY STRATEGY,,,,,,,,,,,,,,,,,,
+Code,Name,Bank Account,Bank Name,Transaction Description,Tran Date,Set Date,Tran Account,Symbol Code,Security,Buy/Sell Amount,Income,Expenses,Dep/With,Balance,Custodian Account,Tran Ref.,Desc/Notes,Account Code
+ZZ0001,EXAMPLE CLIENT,000000000000,EXAMPLE BANK,Opening Balance,17/11/2026,17/11/2026,,,,0.00,0.00,0.00,0.00,"1,367.66",,,,ZZ0001
+ZZ0001,EXAMPLE CLIENT,000000000000,EXAMPLE BANK,Buy,17/11/2026,17/11/2026,EXAMPLE BROKING,EXETF,EXAMPLE NIFTY 50 ETF,-80.85,0.00,0.00,0.00,"1,286.82",EXAMPLE CUSTODIAN,,,ZZ0001
+Bank Total ,,,,,,,,,,-80.85,0.00,0.00,0.00,"1,286.82",,,,
+Grand Total,,,,, , , ,,Closing Balance,-80.85,0.00,0.00,0.00,"1,286.82",,,,
+,,,,,,,,,,,,,,,,,,

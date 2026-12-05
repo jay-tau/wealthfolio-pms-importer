@@ -1,6 +1,6 @@
 {
   "scenario": 11,
-  "title": "Printed prices that don't reproduce the ledger: refused. A fabricated closing balance: refused. Half-paisa ties printed half-even: accepted.",
+  "title": "Printed prices that don't reproduce the ledger: refused. A fabricated closing balance: refused. Half-paisa ties printed half-even: accepted, and the next drop opening at the printed close: accepted.",
   "securities": {
     "EXAMPLE INDUSTRIES LTD": {
       "isin": "INE000X01014",
@@ -45,6 +45,22 @@
         "stt": "0.62",
         "settlementAmount": "626",
         "bankAmount": "-625.38"
+      },
+      "H3": {
+        "side": "BUY",
+        "name": "EXAMPLE NIFTY 50 ETF",
+        "exchange": "NSE",
+        "tradeDate": "2026-11-17",
+        "settlementDate": "2026-11-17",
+        "quantity": "4",
+        "printedUnitPrice": "20.2",
+        "brkg": "0.0121",
+        "unitPrice": "20.2121",
+        "amount": "80.8484",
+        "sttExact": "0",
+        "stt": "0",
+        "settlementAmount": "80.85",
+        "bankAmount": "-80.85"
       }
     }
   },
@@ -69,12 +85,12 @@
         "C3": "pass",
         "C4": {
           "result": "fail",
-          "why": "Bank Book record 11 (Buy 17/11 EXAMPLE POWER LTD) has -2,948.36, but T3's amount is 2948.3676: |2948.36 − 2948.3676| = 0.0076 > 0.005, and 2948.36 ≠ round(2948.3676, 2) = 2948.37. Neither the leg nor the row pairs.",
+          "why": "Bank Book record 11 (Buy 17/11 EXAMPLE POWER LTD) has -2,948.36, but T3's amount is 2948.3676: |2948.36 − 2948.3676| = 0.0076 > 0.005. Neither the leg nor the row pairs.",
           "message": "This PMS's printed prices don't reproduce its cash; this add-on can't match it exactly."
         },
         "C5": {
-          "result": "pass",
-          "why": "The interval stays non-empty (see NOTES.md). Only C4 catches this."
+          "result": "not-evaluated",
+          "why": "C4 left T3's leg and the -2,948.36 row unpaired, and the walk needs every row matched to a leg (spec §3.4). Hypothetically, moving that row by T3's amount, the interval wouldn't empty (see NOTES.md: it ends at [6012.895, 6012.905]), which is why C4 must catch this."
         },
         "C6": "not-evaluated",
         "C7": "pass",
@@ -236,10 +252,137 @@
       "newCount": 5,
       "checkpoint": {
         "to": "2026-11-16",
-        "interval": [
-          "1367.6645",
-          "1367.665"
-        ]
+        "intervals": {
+          "2026-11-16": [
+            "1367.6645",
+            "1367.665"
+          ]
+        }
+      }
+    },
+    {
+      "drop": "d: the next day after c, opening at the printed close",
+      "state": {
+        "account": "after step c: its 5 activities stored and POSTED",
+        "record": {
+          "to": "2026-11-16",
+          "intervals": {
+            "2026-11-16": [
+              "1367.6645",
+              "1367.665"
+            ]
+          },
+          "timezone": "Asia/Kolkata",
+          "batch": null
+        }
+      },
+      "files": {
+        "transactionStatement": "s11-ledger-precision/d-next/transaction-statement.csv",
+        "bankBook": "s11-ledger-precision/d-next/bank-book.csv",
+        "openLots": "s11-ledger-precision/d-next/open-lots.csv"
+      },
+      "period": {
+        "from": "2026-11-17",
+        "to": "2026-11-17"
+      },
+      "clientCode": "ZZ0001",
+      "openingBalance": "1367.66",
+      "activities": [
+        {
+          "date": "2026-11-17",
+          "order": 1,
+          "type": "BUY",
+          "trade": "H3",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-17",
+          "order": 2,
+          "type": "CREDIT",
+          "subtype": "REFUND",
+          "isExternal": false,
+          "rounding": "0.0084",
+          "amount": "0.0084",
+          "status": "new"
+        }
+      ],
+      "pendingAtTo": [],
+      "replay": {
+        "cashAtTo": "1286.82",
+        "holdings": {
+          "INE000X01014": "5",
+          "INF000Z01018": "54"
+        },
+        "lots": [
+          {
+            "isin": "INE000X01014",
+            "buyDate": "2026-11-16",
+            "quantity": "5",
+            "unitCost": "125.0751",
+            "cost": "625.3755"
+          },
+          {
+            "isin": "INF000Z01018",
+            "buyDate": "2026-11-16",
+            "quantity": "50",
+            "unitCost": "20.1269",
+            "cost": "1006.345"
+          },
+          {
+            "isin": "INF000Z01018",
+            "buyDate": "2026-11-17",
+            "quantity": "4",
+            "unitCost": "20.2121",
+            "cost": "80.8484"
+          }
+        ],
+        "disposals": []
+      },
+      "checks": {
+        "C1": "pass",
+        "C2": {
+          "result": "pass",
+          "why": "from 17/11 = the record's to 16/11 + 1 day."
+        },
+        "C3": "pass",
+        "C4": {
+          "result": "pass",
+          "why": "H3: Bank Book -80.85 vs amount 80.8484, 0.0016 ≤ 0.005. Settlement Amount 80.85 (no STT): 0.0016 ≤ 0.005."
+        },
+        "C5": {
+          "result": "pass",
+          "why": "The Opening Balance 1,367.66 isn't inside the stored 16/11 interval [1367.6645, 1367.665] (the exact balance 1367.6645 prints as 1,367.66), but 1367.66 ± 0.005 = [1367.655, 1367.665] overlaps it. The walk starts from the overlap [1367.6645, 1367.665]; -80.8484 → [1286.8161, 1286.8166] ∩ [1286.815, 1286.825] = [1286.8161, 1286.8166].",
+          "start": {
+            "storedDate": "2026-11-16",
+            "stored": [
+              "1367.6645",
+              "1367.665"
+            ],
+            "opening": "1367.66",
+            "overlap": [
+              "1367.6645",
+              "1367.665"
+            ]
+          }
+        },
+        "C6": "not-applicable",
+        "C7": "pass",
+        "C8": "pass",
+        "C9": "not-applicable",
+        "C10": "not-applicable",
+        "C11": "not-applicable"
+      },
+      "outcome": "import",
+      "newCount": 2,
+      "alreadyImportedCount": 0,
+      "checkpoint": {
+        "to": "2026-11-17",
+        "intervals": {
+          "2026-11-17": [
+            "1286.8161",
+            "1286.8166"
+          ]
+        }
       }
     }
   ]
