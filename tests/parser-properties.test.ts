@@ -1,6 +1,7 @@
 // Hegel properties of the real parser (spec §11): parse(render(period)) gives back the generated
-// period's statement fields, and layouts tampered in ways the layouts doc doesn't allow are refused
-// with a fixed problem that never echoes the file's text.
+// period's statement fields, for any period and for every drop of a consecutive chain, and layouts
+// tampered in ways the layouts doc doesn't allow are refused with a fixed problem that never echoes
+// the file's text.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -8,8 +9,8 @@ import * as hegel from "@hegeldev/hegel";
 import type { TestCase } from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { type Decimal, type Problem, type ProblemCode, type Statement, problem, readDrop } from "../src/wealthspectrum/index.ts";
-import { addDays, dmy, plain } from "./support/decimal.ts";
-import { type Period, periods } from "./support/period.ts";
+import { addDays, dec, dmy, plain, weekday } from "./support/decimal.ts";
+import { type History, type Period, SECURITIES, consecutive, histories, periods, slice } from "./support/period.ts";
 import { type ReportKind, type Rendered, render } from "./support/render.ts";
 import { tamperings } from "./support/tamper.ts";
 
@@ -85,6 +86,16 @@ function parsed(st: Statement) {
   };
 }
 
+const plainJson = (x: unknown) => JSON.parse(JSON.stringify(x));
+
+/** Parses a period's rendered files in file order and checks the statement against the period. */
+function roundTrip(p: Period): Statement {
+  const d = readDrop(Object.values(render(p)));
+  assert.deepEqual(d.problems, [], `${p.from}–${p.to}`);
+  assert.deepEqual(plainJson(parsed(d.statement!)), plainJson(expected(p)), `${p.from}–${p.to}`);
+  return d.statement!;
+}
+
 test("parse(render(period)) gives back the period's statement fields", () =>
   hegel.test((tc) => {
     const p = tc.draw(periods());
@@ -93,7 +104,6 @@ test("parse(render(period)) gives back the period's statement fields", () =>
     const order = tc.draw(gs.permutations(kinds));
     const d = readDrop(order.map((k) => files[k]!));
     assert.deepEqual(d.problems, []);
-    const plainJson = (x: unknown) => JSON.parse(JSON.stringify(x));
     assert.deepEqual(plainJson(parsed(d.statement!)), plainJson(expected(p)));
     // Each report is recognised by its content, wherever it is in the drop.
     for (const [i, k] of order.entries()) assert.equal(d.statement!.files[k], i + 1);
@@ -107,6 +117,95 @@ test("parse(render(period)) gives back the period's statement fields", () =>
     });
     assert.equal(new Set(bySale.values()).size, bySale.size);
   }));
+
+test("every drop of a consecutive chain parses back, from the inception and from a Saturday after a Friday", () => {
+  let saturdays = 0;
+  hegel.test(
+    (tc) => {
+      const h = tc.draw(histories({ maxDays: 8 }));
+      const starts = tc.draw(gs.arrays(gs.integers({ minValue: 1, maxValue: 7 }), { maxSize: 4 })).sort((a, b) => a - b);
+      const drops = consecutive(h, starts);
+      for (const [i, p] of drops.entries()) {
+        const st = roundTrip(p);
+        // Only the first drop starts at the inception, without an Opening Balance row; every later one
+        // has one, dated its `from` (the parser refuses any other date).
+        assert.equal(st.openingBalance === undefined, i === 0, `${p.from}: Opening Balance row`);
+        if (weekday(p.from) === 6) saturdays++;
+      }
+    },
+    { testCases: 200 },
+  );
+  assert.ok(saturdays > 0, "a drop starting on a Saturday was generated");
+});
+
+// ---- the layouts doc's optional and grouped forms
+
+const sec = (n: string) => SECURITIES.find((x) => x.name === n)!;
+
+test("a Transaction Statement without the Settled section parses (every trade in the period pending)", () => {
+  const I = sec("EXAMPLE INDUSTRIES LTD");
+  const closes = Object.fromEntries(SECURITIES.map((x) => [x.isin, dec("100")]));
+  const h: History = {
+    clientCode: "ZZ0001", inception: "2026-11-16", days: ["2026-11-16", "2026-11-17"], rounding: "half-even",
+    deposits: [{ seq: 100, date: "2026-11-16", amount: dec("1000") }, { seq: 101, date: "2026-11-17", amount: dec("50") }],
+    trades: [
+      { seq: 0, side: "Buy", security: I, exchange: "NSE", tradeDate: "2026-11-16", settlementDate: "2026-11-16", quantity: dec("5"),
+        unitPrice: dec("100"), brkg: dec("0.01"), sttExact: dec("0.5") },
+      { seq: 1, side: "Sell", security: I, exchange: "NSE", tradeDate: "2026-11-17", settlementDate: "2026-11-18", quantity: dec("2"),
+        unitPrice: dec("101"), brkg: dec("0.01"), sttExact: dec("0.202") },
+    ],
+    closes: { "2026-11-16": closes, "2026-11-17": closes },
+  };
+  const p = slice(h, "2026-11-17", "2026-11-17");
+  assert.ok(!render(p).transactionStatement!.includes("Current Period Settled  Transactions"));
+  const st = roundTrip(p);
+  assert.deepEqual(st.trades.map((t) => [t.side, t.settled]), [["SELL", false]]);
+  assert.ok(st.appraisal);
+});
+
+test("grouped, quoted percentages and quantities in the Appraisal and Capital Gain/Loss parse", () => {
+  const I = sec("EXAMPLE INDUSTRIES LTD");
+  const E = sec("EXAMPLE NIFTY 50 ETF");
+  const closes = { [I.isin]: dec("100"), [E.isin]: dec("210.03"), INE000Y01012: dec("100"), INE000W01016: dec("100") };
+  const h: History = {
+    clientCode: "ZZ0001", inception: "2026-11-16", days: ["2026-11-16", "2026-11-17"], rounding: "half-even",
+    deposits: [{ seq: 100, date: "2026-11-16", amount: dec("200000") }],
+    trades: [
+      { seq: 0, side: "Buy", security: E, exchange: "NSE", tradeDate: "2026-11-16", settlementDate: "2026-11-16", quantity: dec("1"),
+        unitPrice: dec("10"), brkg: dec("0.03"), sttExact: 0n },
+      { seq: 1, side: "Buy", security: I, exchange: "NSE", tradeDate: "2026-11-16", settlementDate: "2026-11-16", quantity: dec("1200"),
+        unitPrice: dec("100"), brkg: dec("0.01"), sttExact: dec("120") },
+      { seq: 2, side: "Sell", security: I, exchange: "NSE", tradeDate: "2026-11-17", settlementDate: "2026-11-18", quantity: dec("1100"),
+        unitPrice: dec("102"), brkg: dec("0.01"), sttExact: dec("112.2") },
+    ],
+    closes: { "2026-11-16": closes, "2026-11-17": closes },
+  };
+  const p = slice(h, "2026-11-16", "2026-11-17");
+  const files = render(p);
+  // ETF: 1 at 10.03, priced 210.03: % G/L 1,994.02%.
+  assert.ok(files.portfolioAppraisal!.includes('"1,994.02%"'), files.portfolioAppraisal);
+  assert.ok(files.capitalGainLoss!.includes(',"1,100",'), files.capitalGainLoss);
+  const st = roundTrip(p);
+  assert.equal(st.realised[0].purchaseQuantity.toString(), "1100");
+});
+
+test("an Opening Balance not dated `from` is refused", () => {
+  const h: History = {
+    clientCode: "ZZ0001", inception: "2026-11-16", days: ["2026-11-16", "2026-11-17", "2026-11-18"], rounding: "half-even",
+    deposits: [{ seq: 100, date: "2026-11-16", amount: dec("1000") }],
+    trades: ["2026-11-16", "2026-11-17", "2026-11-18"].map((day, seq) => ({
+      seq, side: "Buy" as const, security: sec("EXAMPLE NIFTY 50 ETF"), exchange: "NSE" as const, tradeDate: day, settlementDate: day,
+      quantity: dec("1"), unitPrice: dec("20"), brkg: dec("0.01"), sttExact: 0n,
+    })),
+    closes: Object.fromEntries(["2026-11-16", "2026-11-17", "2026-11-18"].map((d) => [d, Object.fromEntries(SECURITIES.map((x) => [x.isin, dec("20")]))])),
+  };
+  const files = render(slice(h, "2026-11-17", "2026-11-18"));
+  assert.match(files.bankBook!, /,Opening Balance,17\/11\/2026,17\/11\/2026,/);
+  for (const date of ["16/11/2026,17/11/2026", "17/11/2026,16/11/2026", "18/11/2026,18/11/2026"]) {
+    const d = readDrop(Object.values({ ...files, bankBook: files.bankBook!.replace(",Opening Balance,17/11/2026,17/11/2026,", `,Opening Balance,${date},`) }));
+    assert.deepEqual(d.problems.map((x) => [x.code, x.report, x.record]), [["opening-date", "bankBook", 7]], date);
+  }
+});
 
 // ---- tampered layouts
 
@@ -333,7 +432,11 @@ test("every tampering applies to some period", () => {
 test("the generator's tampered variants: C1 and C2 ones are refused by the parser, the others parse", () =>
   hegel.test((tc) => {
     const p = tc.draw(periods());
-    for (const v of tamperings(p)) {
+    // The stored state it's dropped onto (which only steers the C4 and C5 tamperings away from
+    // committed days): nothing in the period committed, or committed through one of its days.
+    const days = p.history.days.filter((d) => d >= p.from && d <= p.to);
+    const committedTo = tc.draw(gs.sampledFrom([undefined, ...days]));
+    for (const v of tamperings(p, committedTo)) {
       const d = readDrop(Object.values(render(v.period)));
       assertFixed(d.problems);
       if (v.check === "C1") assert.deepEqual(d.problems.map((x) => x.code), ["group-total"], v.description);

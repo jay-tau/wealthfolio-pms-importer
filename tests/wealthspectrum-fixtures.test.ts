@@ -6,18 +6,23 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
-import { Decimal, type Drop, type Problem, type Statement, UNSUPPORTED, problem, readDrop } from "../src/wealthspectrum/index.ts";
+import { Decimal, type Drop, type Problem, type Statement, UNSUPPORTED, problem, readDrop, readReport } from "../src/wealthspectrum/index.ts";
 
 const FIX = "tests/fixtures/";
 const read = (p: string) => readFileSync(FIX + p, "utf8");
 const D = (s: string) => Decimal.parse(s);
+const manifest: { files: { path: string; report: string }[] } = JSON.parse(read("manifest.json"));
 
 interface TradeRow {
   side: "BUY" | "SELL"; name: string; exchange: string; tradeDate: string; settlementDate: string; quantity: string;
   printedUnitPrice: string; brkg: string; stt: string; settlementAmount: string; bankAmount: string;
 }
+/** A check's result: `pass`, `fail`, `not-applicable` or `not-evaluated`, alone or with a `why`. */
+type CheckResult = string | { result: string; why?: string; start?: { opening: string | null } };
 interface Step {
   drop: string;
+  /** The stored state before the drop; `record: null` is a first import. */
+  state?: string | { record?: unknown };
   files?: Record<string, string>;
   period?: { from: string; to: string };
   clientCode?: string;
@@ -29,13 +34,17 @@ interface Step {
     lots?: { isin: string; buyDate: string; quantity: string; unitCost: string; cost: string }[];
     disposals?: { sale: string; buyDate: string; quantity: string; proceeds: string; cost: string; gain: string }[];
   };
-  checks?: Record<string, unknown>;
+  /** Per check, or one sentence for every check ("as scenario 1, all pass"). */
+  checks?: Record<string, CheckResult> | string;
   restatement?: unknown;
+  checkpoint?: { intervals?: Record<string, [string, string]> };
   message?: { mustNotContain: string[]; position: { record: number; line: number } };
 }
 interface Expected {
   scenario: number;
-  trades?: string | Record<string, unknown>;
+  /** The base chain's file, a table of trade IDs, or another expected file's table (`base`) plus the
+   * scenario's `own` trades (a table, or IDs taken from `base`). */
+  trades?: string | Record<string, TradeRow> | { base: string; own: Record<string, TradeRow> | string[] };
   securities?: Record<string, { isin: string }>;
   steps: Step[];
 }
@@ -46,15 +55,34 @@ const scenarios = readdirSync(FIX, { withFileTypes: true })
   .map((e) => e.name)
   .sort();
 
+/** The expected file a `trades.base` names, or undefined for the base chain's base-trades.json. */
+function baseOf(e: Expected): Expected | undefined {
+  const t = e.trades;
+  if (t === undefined || typeof t === "string" || !("base" in t) || t.base === "base-trades.json") return undefined;
+  return JSON.parse(read(t.base as string));
+}
+
 function tradeTable(e: Expected): Record<string, TradeRow> {
   const t = e.trades;
   if (t === undefined || typeof t === "string") return base.trades;
-  if ("own" in t) return { ...base.trades, ...(t.own as Record<string, TradeRow>) };
-  return t as Record<string, TradeRow>;
+  if (!("own" in t)) return t as Record<string, TradeRow>;
+  const from: Record<string, TradeRow> = baseOf(e) ? tradeTable(baseOf(e)!) : base.trades;
+  if (!Array.isArray(t.own)) return { ...from, ...(t.own as Record<string, TradeRow>) };
+  for (const id of t.own) assert.ok(from[id], `trade ${id} is in ${t.base}`);
+  return from;
 }
 
 function securities(e: Expected): Record<string, { isin: string }> {
-  return { ...base.securities, ...(e.securities ?? {}) };
+  const b = baseOf(e);
+  return { ...(b ? securities(b) : base.securities), ...(e.securities ?? {}) };
+}
+
+/** A check's result. A sentence for every check counts as `pass` only when it says so. */
+function result(step: Step, check: string): string | undefined {
+  const c = step.checks;
+  if (typeof c === "string") return /\ball pass\b/.test(c) ? "pass" : undefined;
+  const r = c?.[check];
+  return typeof r === "string" ? r : r?.result;
 }
 
 function dropOf(step: Step): Drop {
@@ -81,6 +109,9 @@ const sameTrade = (p: Statement["trades"][number], t: TradeRow) =>
 
 const within = (a: Decimal, b: Decimal, tol: string) => a.sub(b).abs().lte(D(tol));
 
+/** How often each statement-level rule below was applied, so none passes vacuously. */
+const applied = { legs: 0, c5Openings: 0, firstImports: 0, ledgerDates: 0, weekendFrom: 0 };
+
 function checkStatement(dir: string, e: Expected, step: Step, s: Statement) {
   const label = `${dir} / ${step.drop}`;
   const table = tradeTable(e);
@@ -88,9 +119,28 @@ function checkStatement(dir: string, e: Expected, step: Step, s: Statement) {
   assert.equal(s.clientCode, step.clientCode ?? "ZZ0001", `${label}: client code`);
   const { from, to } = s.period;
 
-  // Opening Balance: printed in a later period's Bank Book only.
+  // Opening Balance: printed in a later period's Bank Book only, as the expected file gives it.
   if (step.openingBalance !== undefined) assert.equal(s.openingBalance?.toString(), step.openingBalance, `${label}: opening balance`);
-  if (from === "2026-11-16") assert.equal(s.openingBalance, undefined, `${label}: no opening balance at inception`);
+  const c5 = typeof step.checks === "object" ? step.checks.C5 : undefined;
+  const start = typeof c5 === "object" ? c5.start : undefined;
+  if (start) {
+    applied.c5Openings++;
+    assert.equal(s.openingBalance?.toString() ?? null, start.opening === null ? null : D(start.opening).toString(), `${label}: C5 start's opening`);
+  }
+  // A first import that passes C2 has no Opening Balance row (spec §6).
+  if (typeof step.state === "object" && step.state.record === null && result(step, "C2") === "pass") {
+    applied.firstImports++;
+    assert.equal(s.openingBalance, undefined, `${label}: no opening balance on a first import`);
+  }
+  // A period may start on a weekend (spec §7.2: the day after a Friday `to`); its Opening Balance
+  // is dated that day, which the parser checks.
+  if ([0, 6].includes(new Date(`${from}T00:00:00Z`).getUTCDay()) && s.openingBalance !== undefined) applied.weekendFrom++;
+  // The interval keys a drop writes are its ledger dates: the Set Dates of its detail rows, never the
+  // Opening Balance's date on its own (spec §3.4, §7.2).
+  if (step.checkpoint?.intervals) {
+    applied.ledgerDates++;
+    assert.deepEqual(Object.keys(step.checkpoint.intervals).sort(), [...new Set(s.ledger.map((r) => r.setDate))].sort(), `${label}: ledger dates`);
+  }
 
   // Trades: the activities' trades dated in the period, one parsed row each.
   if (Array.isArray(step.activities)) {
@@ -112,9 +162,10 @@ function checkStatement(dir: string, e: Expected, step: Step, s: Statement) {
 
   // Ledger legs: each Buy/Sell row is a trade's bank amount, each STT row a trade's STT (unless the
   // step is one where C4 fails on purpose, or a restated trade isn't in the table).
-  const legsKnown = (step.checks?.C4 ?? "pass") === "pass" && step.restatement === undefined;
+  const legsKnown = (result(step, "C4") ?? "pass") === "pass" && step.restatement === undefined;
   for (const r of legsKnown ? s.ledger : []) {
     if (r.kind === "Cash Deposits") continue;
+    applied.legs++;
     const match = Object.values(table).some((t) => t.name === r.name && t.tradeDate === r.tranDate && t.settlementDate === r.setDate &&
       (r.kind === "Sec. Tran. Tax" ? D(t.stt).eq(r.expenses) : D(t.bankAmount).eq(r.buySell) && (r.kind === "Buy") === (t.side === "BUY")));
     assert.ok(match, `${label}: ledger record ${r.source.record} is a known trade leg`);
@@ -158,7 +209,7 @@ function checkStatement(dir: string, e: Expected, step: Step, s: Statement) {
   }
 
   // Appraisal: Cash is the closing balance (C6 relies on it).
-  if (s.appraisal && (step.checks?.C6 ?? "pass") === "pass") assert.ok(s.appraisal.cash.eq(s.footers.grandTotal.balance), `${label}: appraisal cash`);
+  if (s.appraisal && (result(step, "C6") ?? "pass") === "pass") assert.ok(s.appraisal.cash.eq(s.footers.grandTotal.balance), `${label}: appraisal cash`);
   if (s.capitalFlows) {
     assert.ok(s.capitalFlows.every((f) => f.debit.isZero()), `${label}: no debits`);
   }
@@ -191,7 +242,8 @@ for (const dir of scenarios) {
       assert.ok(p, `${dir} / ${step.drop}: a ${refusal.code} problem (got ${d.problems.map((x) => x.code).join(", ")})`);
       assert.equal(p.file, file, "names the file by its position");
       assert.equal(p.report, refusal.report);
-      assert.equal(p.check, step.checks && "C2" in step.checks && typeof step.checks.C2 === "object" ? "C2" : "C1");
+      assert.equal(p.check, result(step, "C2") === "fail" ? "C2" : "C1", "the check the expected file fails");
+      assert.equal(result(step, p.check!), "fail");
       if (step.message) {
         assert.deepEqual({ record: p.record, line: p.line }, step.message.position, "record and line");
         assert.ok(p.message.includes(UNSUPPORTED.replace(/\.$/, "")));
@@ -201,9 +253,36 @@ for (const dir of scenarios) {
       // The message is built from the fixed description and the position only.
       for (const q of d.problems) assert.equal(q.message, problem(q.code, q).message);
     }
-    assert.ok(drops > 0 || dir === "s04-redrop" || dir === "s10-interrupted");
+    assert.ok(drops > 0, `${dir}: a drop with files`);
   });
 }
+
+test("the statement-level rules above were each applied", () => {
+  assert.ok(applied.legs >= 200, `ledger legs: ${applied.legs}`);
+  assert.ok(applied.c5Openings >= 10, `C5 starts: ${applied.c5Openings}`);
+  assert.ok(applied.firstImports >= 10, `first imports: ${applied.firstImports}`);
+  assert.ok(applied.ledgerDates >= 15, `checkpoints: ${applied.ledgerDates}`);
+  assert.ok(applied.weekendFrom >= 2, `weekend starts: ${applied.weekendFrom}`);
+});
+
+/** Fixture files the parser must refuse on their own, by the problem code: scenario 7's unknown rows
+ * (its expected file names the record) and scenario 6's C1 tampering (a group total that doesn't add
+ * up). Scenario 6's C2 tampering is only refused as part of its drop (an as-of date ≠ `to`). */
+const REFUSED_FILES: Record<string, string> = {
+  "tests/fixtures/s07-unknown-rows/bank-book.csv": "unknown-row-kind",
+  "tests/fixtures/s07-unknown-rows/transaction-statement.csv": "unknown-section",
+  "tests/fixtures/s07-unknown-rows/open-lots.csv": "unknown-total-row",
+  "tests/fixtures/s06-each-check/c01-open-lots.csv": "group-total",
+};
+
+test("every fixture CSV is recognised as its report and parses, except the deliberately refused ones", () => {
+  assert.ok(manifest.files.length > 50);
+  for (const { path, report } of manifest.files) {
+    const r = readReport(readFileSync(path, "utf8"), 1);
+    assert.equal(r.kind, report, `${path} is recognised as ${report}`);
+    assert.deepEqual(r.problems.map((p) => p.code), REFUSED_FILES[path] ? [REFUSED_FILES[path]] : [], path);
+  }
+});
 
 /** The statement without file positions. */
 function withoutFiles(s: Statement): unknown {
