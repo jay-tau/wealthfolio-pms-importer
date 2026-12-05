@@ -17,7 +17,7 @@ line feed after its last record.
 
 Each scenario directory has an `expected.json` and a `NOTES.md` with the arithmetic. They were
 calculated by hand (with a desk calculator), independently of any code in this repo. The base chain's
-trades are in `base-trades.json`. Scenarios 9, 11c and 11d list their own trades.
+trades are in `base-trades.json`. Scenarios 9, 11c and 11d list their own trades; scenario 13 reuses 11c's.
 
 Conventions in `expected.json`:
 
@@ -34,7 +34,9 @@ Conventions in `expected.json`:
   `to` as the record's `to`).
 - A later drop's C5 may give a `start`: `storedDate` (the last committed ledger date before `from`),
   its `stored` interval, the `opening` balance, and the `overlap` of [opening − 0.005, opening +
-  0.005] with the stored interval, where the walk starts (spec §3.4).
+  0.005] with the stored interval, where the walk starts (spec §3.4). With no committed key before
+  `from`, `storedDate` is `null`, `stored` is [0, 0], and `opening` is `null` (no Opening Balance
+  row) or 0 (scenario 13).
 - An activity has a `date` and an `order`: its 1-based position among that date's activities under
   spec §3.7 (deposits; then trades by ISIN, BUY before SELL, then file position, each followed by its
   STT; rounding last). The time it gets is 09:00 plus that many seconds (see "Assumptions").

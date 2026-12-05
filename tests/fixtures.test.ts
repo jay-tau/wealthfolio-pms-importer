@@ -89,13 +89,13 @@ function trade(t: Record<string, string>): Trade {
     brkg: dec(t.brkg), sttExact: dec(t.sttExact),
   };
 }
-function history(trades: Trade[], deposits: [string, string][], days: string[], closes: Record<string, Record<string, string>>): History {
+function history(trades: Trade[], deposits: [string, string][], days: string[], closes: Record<string, Record<string, string>>, inception = days[0]): History {
   const all: History["closes"] = {};
   for (const d of days) {
     all[d] = Object.fromEntries(SECURITIES.map((s) => [s.isin, dec(closes[d]?.[s.name] ?? "100")]));
   }
   return {
-    clientCode: "ZZ0001", inception: days[0], days, rounding: "half-even", trades,
+    clientCode: "ZZ0001", inception, days, rounding: "half-even", trades,
     deposits: deposits.map(([date, amount], i) => ({ seq: 1000 + i, date, amount: dec(amount) })), closes: all,
   };
 }
@@ -146,6 +146,17 @@ test("the renderer reproduces scenario 11c's half-even ties and its continuation
   compare(h, "2026-11-17", "2026-11-17", "s11-ledger-precision/d-next");
 });
 
+test("the renderer reproduces scenario 13: 11c's day from an inception three days earlier, and a re-drop opening at 0.00", () => {
+  seq = 0;
+  const t = (name: string, q: string, p: string, b: string, stt: string): Record<string, string> => ({
+    side: "BUY", name, exchange: "NSE", tradeDate: "2026-11-16", settlementDate: "2026-11-16", quantity: q, printedUnitPrice: p, brkg: b, sttExact: stt,
+  });
+  const h = history([trade(t(E, "50", "20.115", "0.0119", "0")), trade(t(I, "5", "125", "0.0751", "0.625"))],
+    [["2026-11-16", "3000.01"]], ["2026-11-16"], { "2026-11-16": { [I]: "125.5", [E]: "20.15" } }, "2026-11-13");
+  compare(h, "2026-11-13", "2026-11-16", "s13-start-before-ledger/a-inception");
+  compare(h, "2026-11-14", "2026-11-16", "s13-start-before-ledger/b-redrop");
+});
+
 
 // ---- expected-file conventions (README): per-date interval keys, C5 starts and record tuples
 
@@ -157,7 +168,7 @@ interface Step {
   drop: string;
   state?: string | { record?: { to: string | null; intervals?: Intervals } | null; intervalKeys?: Intervals };
   period?: { from: string; to: string };
-  checks?: { C5?: { start?: { storedDate: string; stored: [string, string]; opening: string; overlap: [string, string] } } };
+  checks?: { C5?: { start?: { storedDate: string | null; stored: [string, string]; opening: string | null; overlap: [string, string] } } };
   checkpoint?: { to: string; intervals?: Intervals };
 }
 
@@ -175,13 +186,15 @@ function committedBefore(steps: Step[], step: Step, where: string): { to: string
     return { to: pred.checkpoint.to, intervals: { ...before.intervals, ...pred.checkpoint.intervals } };
   }
   const r = s?.record;
+  if (r === null) return { to: "", intervals: {} }; // no record: nothing committed
   assert.ok(r && r.to && r.intervals, `${where}: state has no committed record with intervals`);
   return { to: r.to, intervals: r.intervals };
 }
 
-test("every later drop's C5 start is the latest committed key before `from`, overlapped with the Opening Balance ± 0.005", () => {
+test("every later drop's C5 start is the latest committed key before `from` (or [0, 0] if there is none), overlapped with the Opening Balance ± 0.005", () => {
   const half = dec("0.005");
   let n = 0;
+  let none = 0;
   for (const { d, exp } of expectedFiles()) {
     const steps: Step[] = exp.steps;
     for (const step of steps) {
@@ -192,18 +205,34 @@ test("every later drop's C5 start is the latest committed key before `from`, ove
       const { to, intervals } = committedBefore(steps, step, where);
       const from = step.period!.from;
       const candidates = Object.keys(intervals).filter((k) => k < from && k <= to).sort();
-      assert.ok(candidates.length > 0, `${where}: no committed key before ${from}`);
-      const latest = candidates[candidates.length - 1];
-      assert.equal(latest, start.storedDate, `${where}: the latest committed key before from`);
-      const stored = intervals[latest];
-      assert.deepEqual(stored, start.stored, `${where}: stored value`);
-      const lo = dec(stored[0]) > dec(start.opening) - half ? dec(stored[0]) : dec(start.opening) - half;
-      const hi = dec(stored[1]) < dec(start.opening) + half ? dec(stored[1]) : dec(start.opening) + half;
+      let stored: [string, string];
+      if (candidates.length === 0) {
+        // No committed ledger date before `from` (spec §3.4): start at [0, 0]; the Opening Balance is
+        // absent or 0.00.
+        none++;
+        assert.equal(start.storedDate, null, `${where}: no committed key before ${from}`);
+        stored = ["0", "0"];
+        assert.ok(start.opening === null || dec(start.opening) === 0n, `${where}: Opening Balance must be absent or 0.00`);
+      } else {
+        const latest = candidates[candidates.length - 1];
+        assert.equal(start.storedDate, latest, `${where}: the latest committed key before from`);
+        stored = intervals[latest];
+        assert.ok(start.opening !== null, `${where}: an Opening Balance`);
+      }
+      assert.deepEqual(start.stored, stored, `${where}: stored value`);
+      let lo = dec(stored[0]);
+      let hi = dec(stored[1]);
+      if (start.opening !== null) {
+        const o = dec(start.opening);
+        lo = lo > o - half ? lo : o - half;
+        hi = hi < o + half ? hi : o + half;
+      }
       assert.ok(lo <= hi, `${where}: overlap is empty`);
       assert.deepEqual([plain(lo), plain(hi)], start.overlap, `${where}: overlap`);
     }
   }
-  assert.ok(n >= 7, `C5 starts checked: ${n}`);
+  assert.ok(n >= 10, `C5 starts checked: ${n}`);
+  assert.ok(none >= 2, `starts without a committed key: ${none}`);
 });
 
 test("scenario 10: a fresh record deletes leftover keys, including one no drop writes, before a later overlap's C5", () => {
@@ -221,7 +250,7 @@ test("scenario 10: a fresh record deletes leftover keys, including one no drop w
   for (const k of unwritten) {
     assert.ok(!(k in intervals), `${k} is gone`);
     // Had it survived, it would be committed and later than the right start: the step guards that.
-    assert.ok(k < overlap.period!.from && k <= to && k > overlap.checks!.C5!.start!.storedDate, `${k} would have been picked`);
+    assert.ok(k < overlap.period!.from && k <= to && k > overlap.checks!.C5!.start!.storedDate!, `${k} would have been picked`);
   }
 });
 

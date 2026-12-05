@@ -175,9 +175,11 @@ comment "Rounding". Amounts are sent as positive magnitudes.
 **Feasibility check (C5)** instead of a fixed allowance. The core tracks an interval [lo, hi] that
 must contain the PMS's exact settled balance:
 
-- At inception it is [0, 0]. Otherwise [Opening Balance − ₹0.005, Opening Balance + ₹0.005] must
-  overlap the stored interval of the last committed ledger date before `from` (§7.2), and the walk
-  starts from that overlap, so overlapping drops and re-drops start from the right day. (The
+- If no committed `interval:` key is dated before `from` (an inception drop, or a re-drop that starts
+  after inception but before the first ledger row), it starts at [0, 0], and the drop must have no
+  Opening Balance row or one of 0.00: the cash before the first ledger row is zero. Otherwise
+  [Opening Balance − ₹0.005, Opening Balance + ₹0.005] must overlap the stored interval of the last
+  committed ledger date before `from` (§7.2), and the walk starts from that overlap, so overlapping drops and re-drops start from the right day. (The
   stored interval is usually narrower than the printed opening ± ₹0.005 and needn't contain the
   printed opening itself: an interval of [1367.6645, 1367.665] has a printed close of 1,367.66.)
 - Each ledger row moves it by the row's exact cash as Wealthfolio holds it: trade legs exactly
@@ -350,7 +352,7 @@ numbers, the difference and the rows involved, by report and row number.
 | C2 | Period and identity | Equal `from`/`to` across range reports; as-of dates = `to`; client code equal across files and to the stored fingerprint (§7.2). Transaction Statement: from ≤ trade date ≤ to, settlement date ≥ trade date, settled section iff settlement date ≤ to. Bank Book detail rows: from ≤ Set Date ≤ to, Tran Date ≤ Set Date. Pinned timezone equals Wealthfolio's (§3.7). First import: no Opening Balance row, no Open Lots Buy Date or Capital Gain/Loss Purchase Date before `from`. Later imports: no gap (§7.2: `from` ≤ the record's `to` + 1 calendar day; otherwise "Download them from <to + 1>") |
 | C3 | Account | No add-on activity that isn't POSTED; active, not archived, INR, SECURITIES, tracking TRANSACTIONS; `meta.accounting` cost-basis method FIFO, profile generic, scope account, and no lot-selection override (absent means Wealthfolio's defaults, which the spike confirmed are these; other `meta` fields such as `settingsJson` and timestamps are ignored); no activity without this add-on's record ID, at any date; the committed-history digest matches (§7.2) |
 | C4 | Ledger legs | §3.6 pairing complete both ways; each Cash Deposits row has its DEPOSIT; each trade's Settlement Amount is within ₹0.01 of amount + STT (buy) or amount − STT (sell), and within ₹0.005 when STT is 0 |
-| C5 | Ledger cash | The feasibility interval (§3.4) never empties. Bank Total and Grand Total column sums are within ₹0.005 × rows + ₹0.005 of the rows' sum, and their Balance equals the last row's. Opening Balance (if any) ± ₹0.005 overlaps the stored interval of the last committed ledger date before `from`, and the walk starts from the overlap (§3.4); on dates already committed, the rebuilt interval equals the stored one |
+| C5 | Ledger cash | The feasibility interval (§3.4) never empties. Bank Total and Grand Total column sums are within ₹0.005 × rows + ₹0.005 of the rows' sum, and their Balance equals the last row's. With no committed ledger date before `from`, the walk starts at [0, 0] and the Opening Balance is absent or 0.00; otherwise the Opening Balance ± ₹0.005 overlaps the stored interval of the last committed ledger date before `from`, and the walk starts from the overlap (§3.4); on dates already committed, the rebuilt interval equals the stored one |
 | C6 | Pending at `to` | Pending trades at `to` include stored POSTED trades from earlier drops with settlement date > `to`. If any trade is pending, the Appraisal is required, and its Cash equals the Grand Total Balance and its Cash Rec/Payable is within ₹0.005 × n + ₹0.005 of Σ printed signed Settlement Amounts of the n pending trades. Replay cash at `to` − Grand Total Balance is within ₹0.01 × n + ₹0.005 of that same sum. Any other Rec/Payable content fails as unsupported (§9) |
 | C7 | Holdings | Per ISIN, replay quantity at `to` = Open Lots quantity; none missing or extra |
 | C8 | Lots | Replay FIFO lots at `to` = Open Lots one-to-one: buy date and quantity exact; unit cost rounds to the printed 4 dp; total cost within ₹0.01 |
@@ -538,6 +540,8 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   11. Printed prices that don't reproduce the ledger: refused. A fabricated closing balance:
       refused. Half-paisa ties printed half-even: accepted.
   12. A pending trade that settles in a period after the next one (pending across a whole drop).
+  13. A re-drop that starts after inception but before the first ledger row: no committed ledger
+      date before `from`, so C5 starts at [0, 0]; its Opening Balance is 0.00.
 - **Unit tests** with `node --test`, as in the CAS importer.
 - **Property tests with [Hegel](https://hegel.dev/)** (TypeScript):
   - A generator of made-up, internally consistent periods (deposits, buys with and without STT,

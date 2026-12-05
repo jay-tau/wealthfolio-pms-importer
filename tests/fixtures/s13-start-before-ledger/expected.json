@@ -1,0 +1,341 @@
+{
+  "scenario": 13,
+  "title": "A re-drop that starts after inception but before the first ledger row: no committed interval key is dated before from, so C5 starts at [0, 0], and the Opening Balance must be absent or 0.00",
+  "trades": {
+    "base": "s11-ledger-precision/expected.json",
+    "own": [
+      "H1",
+      "H2"
+    ],
+    "note": "scenario 11c's trades H1 and H2, defined in s11-ledger-precision/expected.json"
+  },
+  "steps": [
+    {
+      "drop": "a: inception 13/11 to 16/11",
+      "state": {
+        "account": "new empty INR SECURITIES account, FIFO defaults",
+        "record": null
+      },
+      "files": {
+        "transactionStatement": "s13-start-before-ledger/a-inception/transaction-statement.csv",
+        "bankBook": "s13-start-before-ledger/a-inception/bank-book.csv",
+        "openLots": "s13-start-before-ledger/a-inception/open-lots.csv",
+        "capitalRegister": "s13-start-before-ledger/a-inception/capital-register.csv"
+      },
+      "filesNote": "scenario 11c's files with the period From 13/11/2026 To 16/11/2026 (Fri to Mon; the account opened 13/11 and its first ledger row is the 16/11 deposit). No Opening Balance row: this is the account's inception.",
+      "period": {
+        "from": "2026-11-13",
+        "to": "2026-11-16"
+      },
+      "clientCode": "ZZ0001",
+      "activities": [
+        {
+          "date": "2026-11-16",
+          "order": 1,
+          "type": "DEPOSIT",
+          "amount": "3000.01",
+          "record": [
+            "deposit",
+            "2026-11-16",
+            "3000.01",
+            0
+          ],
+          "status": "new"
+        },
+        {
+          "date": "2026-11-16",
+          "order": 2,
+          "type": "BUY",
+          "trade": "H2",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-16",
+          "order": 3,
+          "type": "FEE",
+          "sttOf": "H2",
+          "amount": "0.62",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-16",
+          "order": 4,
+          "type": "BUY",
+          "trade": "H1",
+          "status": "new"
+        },
+        {
+          "date": "2026-11-16",
+          "order": 5,
+          "type": "FEE",
+          "rounding": "-0.0095",
+          "amount": "0.0095",
+          "status": "new"
+        }
+      ],
+      "checks": {
+        "C1": "pass",
+        "C2": {
+          "result": "pass",
+          "why": "First import: no Opening Balance row; Open Lots buy dates 16/11 ≥ from 13/11."
+        },
+        "C3": "pass",
+        "C4": {
+          "result": "pass",
+          "why": "H1: Bank Book -1,006.34 vs amount 1006.345, exactly 0.005 (the bound is inclusive); half-even 1006.34, where half-up would print 1006.35. Pairing must accept either rounding of a tie. Settlement Amount 1,006.34 vs 1006.345 (no STT): 0.005. H2: 626.00 vs 625.3755 + 0.62 = 625.9955: 0.0045."
+        },
+        "C5": {
+          "result": "pass",
+          "why": "First import: starts at [0, 0]; the walk is scenario 11c's and ends at [1367.6645, 1367.665]."
+        },
+        "C6": "not-applicable",
+        "C7": "pass",
+        "C8": {
+          "result": "pass",
+          "why": "The ETF lot's total cost 1006.345 is printed 1,006.34 (half-even), within ₹0.01."
+        },
+        "C9": "not-applicable",
+        "C10": "pass",
+        "C11": "not-applicable"
+      },
+      "outcome": "import",
+      "newCount": 5,
+      "checkpoint": {
+        "to": "2026-11-16",
+        "intervals": {
+          "2026-11-16": [
+            "1367.6645",
+            "1367.665"
+          ]
+        }
+      }
+    },
+    {
+      "drop": "b: re-drop 14/11 to 16/11 (Opening Balance 0.00)",
+      "state": "after a",
+      "files": {
+        "transactionStatement": "s13-start-before-ledger/b-redrop/transaction-statement.csv",
+        "bankBook": "s13-start-before-ledger/b-redrop/bank-book.csv",
+        "openLots": "s13-start-before-ledger/b-redrop/open-lots.csv"
+      },
+      "filesNote": "the same rows, period From 14/11/2026 To 16/11/2026; the Bank Book has an Opening Balance row dated 14/11 of 0.00. No Capital Register (a later period's isn't seen).",
+      "period": {
+        "from": "2026-11-14",
+        "to": "2026-11-16"
+      },
+      "openingBalance": "0",
+      "activities": [
+        {
+          "date": "2026-11-16",
+          "order": 1,
+          "type": "DEPOSIT",
+          "amount": "3000.01",
+          "record": [
+            "deposit",
+            "2026-11-16",
+            "3000.01",
+            0
+          ],
+          "status": "already-imported"
+        },
+        {
+          "date": "2026-11-16",
+          "order": 2,
+          "type": "BUY",
+          "trade": "H2",
+          "status": "already-imported"
+        },
+        {
+          "date": "2026-11-16",
+          "order": 3,
+          "type": "FEE",
+          "sttOf": "H2",
+          "amount": "0.62",
+          "status": "already-imported"
+        },
+        {
+          "date": "2026-11-16",
+          "order": 4,
+          "type": "BUY",
+          "trade": "H1",
+          "status": "already-imported"
+        },
+        {
+          "date": "2026-11-16",
+          "order": 5,
+          "type": "FEE",
+          "rounding": "-0.0095",
+          "amount": "0.0095",
+          "status": "already-imported"
+        }
+      ],
+      "checks": {
+        "C1": "pass",
+        "C2": {
+          "result": "pass",
+          "why": "Not a first import (the record ends 16/11); from ≤ to 16/11 + 1 day: an overlap."
+        },
+        "C3": "pass",
+        "C4": "pass",
+        "C5": {
+          "result": "pass",
+          "why": "No committed key is dated before 14/11 (the only key is 16/11), so the start is [0, 0]: the cash before the first ledger row is zero. The Opening Balance is 0.00, as it must be; [0, 0] ∩ [−0.005, 0.005] = [0, 0]. The walk is scenario 11c's and ends at [1367.6645, 1367.665], equal to the stored 16/11 key.",
+          "start": {
+            "storedDate": null,
+            "stored": [
+              "0",
+              "0"
+            ],
+            "opening": "0",
+            "overlap": [
+              "0",
+              "0"
+            ]
+          }
+        },
+        "C6": "not-applicable",
+        "C7": "pass",
+        "C8": "pass",
+        "C9": "not-applicable",
+        "C10": "not-applicable",
+        "C11": {
+          "result": "pass",
+          "why": "16/11 is committed; the 5 stored rows match the rebuilt ones by record ID and fields."
+        }
+      },
+      "outcome": "nothing new: import isn't called; the record stays at to 16/11",
+      "newCount": 0,
+      "alreadyImportedCount": 5,
+      "importCalls": 0,
+      "checkpoint": {
+        "to": "2026-11-16",
+        "intervals": {
+          "2026-11-16": [
+            "1367.6645",
+            "1367.665"
+          ]
+        }
+      }
+    },
+    {
+      "drop": "c: re-drop of a (13/11 to 16/11, no Opening Balance row)",
+      "state": {
+        "account": "step a's 5 activities stored and POSTED",
+        "record": {
+          "to": "2026-11-16",
+          "fingerprint": "SHA-256(salt + \"ZZ0001\")",
+          "timezone": "Asia/Kolkata",
+          "digest": "of the 5 activities of step a",
+          "intervals": {
+            "2026-11-16": [
+              "1367.6645",
+              "1367.665"
+            ]
+          }
+        }
+      },
+      "files": {
+        "transactionStatement": "s13-start-before-ledger/a-inception/transaction-statement.csv",
+        "bankBook": "s13-start-before-ledger/a-inception/bank-book.csv",
+        "openLots": "s13-start-before-ledger/a-inception/open-lots.csv",
+        "capitalRegister": "s13-start-before-ledger/a-inception/capital-register.csv"
+      },
+      "period": {
+        "from": "2026-11-13",
+        "to": "2026-11-16"
+      },
+      "activities": [
+        {
+          "date": "2026-11-16",
+          "order": 1,
+          "type": "DEPOSIT",
+          "amount": "3000.01",
+          "record": [
+            "deposit",
+            "2026-11-16",
+            "3000.01",
+            0
+          ],
+          "status": "already-imported"
+        },
+        {
+          "date": "2026-11-16",
+          "order": 2,
+          "type": "BUY",
+          "trade": "H2",
+          "status": "already-imported"
+        },
+        {
+          "date": "2026-11-16",
+          "order": 3,
+          "type": "FEE",
+          "sttOf": "H2",
+          "amount": "0.62",
+          "status": "already-imported"
+        },
+        {
+          "date": "2026-11-16",
+          "order": 4,
+          "type": "BUY",
+          "trade": "H1",
+          "status": "already-imported"
+        },
+        {
+          "date": "2026-11-16",
+          "order": 5,
+          "type": "FEE",
+          "rounding": "-0.0095",
+          "amount": "0.0095",
+          "status": "already-imported"
+        }
+      ],
+      "checks": {
+        "C1": "pass",
+        "C2": {
+          "result": "pass",
+          "why": "Not a first import (the record ends 16/11); from ≤ to 16/11 + 1 day: an overlap."
+        },
+        "C3": "pass",
+        "C4": "pass",
+        "C5": {
+          "result": "pass",
+          "why": "No committed key is dated before 13/11, so the start is [0, 0]; there's no Opening Balance row, as at inception. The walk ends at [1367.6645, 1367.665], equal to the stored 16/11 key.",
+          "start": {
+            "storedDate": null,
+            "stored": [
+              "0",
+              "0"
+            ],
+            "opening": null,
+            "overlap": [
+              "0",
+              "0"
+            ]
+          }
+        },
+        "C6": "not-applicable",
+        "C7": "pass",
+        "C8": "pass",
+        "C9": "not-applicable",
+        "C10": "pass",
+        "C11": {
+          "result": "pass",
+          "why": "16/11 is committed; the 5 stored rows match the rebuilt ones by record ID and fields."
+        }
+      },
+      "outcome": "nothing new: import isn't called; the record stays at to 16/11",
+      "newCount": 0,
+      "alreadyImportedCount": 5,
+      "importCalls": 0,
+      "checkpoint": {
+        "to": "2026-11-16",
+        "intervals": {
+          "2026-11-16": [
+            "1367.6645",
+            "1367.665"
+          ]
+        }
+      }
+    }
+  ]
+}
