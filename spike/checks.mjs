@@ -174,7 +174,7 @@ export function checks(seen, stored) {
         assert.deepEqual([back.isValid, back.errors, back.warnings, back.subtype, back.isExternal], [true, null, null, subtype, external], `${id} from checkImport`);
         const got = byRecord(id);
         assert.deepEqual([got.activityType, got.subtype, got.status, got.amount], ["CREDIT", subtype, "POSTED", amount], `${id} from getAll`);
-        const metadata = external === undefined ? null : { flow: { is_external: external } };
+        const metadata = expectedMetadata(row);
         assert.deepEqual(got.metadata, metadata, `${id} getAll metadata`);
         assert.deepEqual(JSON.parse(dbRow(got).metadata ?? "null"), metadata, `${id} stored metadata`);
         assert.equal(dbRow(got).subtype, subtype, `${id} stored subtype`);
@@ -216,12 +216,25 @@ export function checks(seen, stored) {
         assert.deepEqual(row.metadata, expectedMetadata(original), `getAll metadata of ${row.sourceRecordId}`);
         assert.equal(dbRow(row).source_record_id, row.sourceRecordId);
       }
+      // A CREDIT sent with add-on metadata and isExternal: both kept, "flow" beside "addons", in
+      // getAll and in the database.
+      const both = sent.filter((r) => r.activityType === "CREDIT" && r.metadata && r.isExternal !== undefined);
+      assert.ok(both.length > 0, "no CREDIT sent with both add-on metadata and isExternal");
+      for (const row of both) {
+        const got = byRecord(row.sourceRecordId);
+        for (const [label, metadata] of [["getAll", got.metadata], ["database", JSON.parse(dbRow(got).metadata ?? "null")]]) {
+          assert.deepEqual(Object.keys(metadata ?? {}).sort(), ["addons", "flow"], `${label} metadata keys of ${row.sourceRecordId}`);
+          assert.deepEqual(metadata.flow, { is_external: row.isExternal }, `${label} flow of ${row.sourceRecordId}`);
+          assert.deepEqual(metadata.addons, { [ID]: row.metadata }, `${label} addons of ${row.sourceRecordId}`);
+        }
+      }
       const persisted = imported.persistedRows.map((p) => p.activityId).sort();
       assert.deepEqual(persisted, rows.map((r) => r.id).sort(), "import's persistedRows are getAll's activities");
       const buy = byRecord("ws1:spike-buy-1");
       return `checkImport and import return the ${sentIds.length} record IDs as sent (e.g. ws1:spike-buy-1) with the add-on's `
         + `metadata unwrapped; getAll returns each as ${PREFIX}<id>, e.g. ${buy.sourceRecordId}, with metadata `
-        + `${JSON.stringify(buy.metadata)}; a CREDIT's flow flag sits beside "addons"; rows with neither have metadata null. `
+        + `${JSON.stringify(buy.metadata)}; the CREDIT sent with both is stored as ${JSON.stringify(byRecord(both[0].sourceRecordId).metadata)}, `
+        + `"flow" beside "addons"; rows with neither have metadata null. `
         + `import's persistedRows name exactly getAll's ${rows.length} activities.`;
     }),
 
@@ -267,10 +280,16 @@ export function checks(seen, stored) {
       assert.equal(result.summary.success, false);
       assert.equal(result.summary.imported, 0);
       assert.deepEqual(result.persistedRows, []);
-      assert.equal(value(seen.getAllAfterEmpty, "getAll after the empty import").length, sent.length);
-      assert.equal(stored.activities.length, sent.length);
+      // The same activities, by ID, before and after; and they're the imported ones.
+      const sorted = (ids) => [...ids].sort();
+      const before = value(seen.idsBeforeEmpty, "getAll before the empty import");
+      const after = value(seen.idsAfterEmpty, "getAll after the empty import");
+      assert.deepEqual(sorted(after), sorted(before), "activity IDs before and after the empty import");
+      assert.deepEqual(sorted(before), sorted(getAll().map((r) => r.id)), "activity IDs before the empty import");
+      assert.deepEqual(sorted(stored.activities.map((a) => a.id)), sorted(after), "stored activity IDs");
+      assert.equal(after.length, sent.length);
       return `import([]) resolved (didn't throw) with summary ${JSON.stringify(result.summary)} and no persisted rows; `
-        + `the account still has ${sent.length} activities.`;
+        + `the account has the same ${after.length} activity IDs before and after it.`;
     }),
 
     required("8. Default meta.accounting is FIFO, generic, account-scoped", () => {
@@ -350,7 +369,7 @@ export function checks(seen, stored) {
         + `currency INR and existingAssetId = the BUY's asset (symbol "${local[0].symbol}").`;
     }),
 
-    required("14. Dates and decimals: the unset timezone, UTC dates, numbers from checkImport", () => {
+    required("14. Dates and decimals: the unset timezone, UTC dates, numbers from checkImport, exact strings imported", () => {
       assert.equal(stored.freshSettings.timezone, "");
       const buy = byRecord("ws1:spike-buy-1");
       assert.equal(buy.date, "2026-11-16T03:30:01+00:00");
@@ -358,8 +377,24 @@ export function checks(seen, stored) {
       const back = value(seen.checked, "activities.checkImport").find((r) => r.sourceRecordId === "ws1:spike-buy-1");
       assert.deepEqual([back.quantity, back.unitPrice, back.amount], [7, 100.0633, 700.4458]);
       assert.equal(typeof buy.amount, "string");
+      // What the add-on passed to import: checkImport's rows with its own decimal strings restored by
+      // record ID.
+      const payload = value(seen.importPayload, "the import payload");
+      assert.deepEqual(payload.map((r) => r.sourceRecordId), sentIds, "import payload record IDs");
+      let fields = 0;
+      for (const row of payload) {
+        const original = sentRow(row.sourceRecordId);
+        for (const field of ["quantity", "unitPrice", "amount", "fee", "tax"]) {
+          if (original[field] === undefined) continue;
+          assert.equal(typeof row[field], "string", `${row.sourceRecordId} ${field} imported as ${typeof row[field]}`);
+          assert.equal(row[field], original[field], `${row.sourceRecordId} ${field}`);
+          fields++;
+        }
+      }
+      const payloadBuy = payload.find((r) => r.sourceRecordId === "ws1:spike-buy-1");
       return `A fresh install's timezone setting is "". Sent 2026-11-16T09:00:01+05:30; getAll and the database give `
-        + `2026-11-16T03:30:01+00:00. checkImport returns decimals as JSON numbers (700.4458); getAll as strings.`;
+        + `2026-11-16T03:30:01+00:00. checkImport returns decimals as JSON numbers (700.4458); getAll as strings. `
+        + `The import payload carried all ${fields} decimal fields as the exact strings sent (e.g. amount ${JSON.stringify(payloadBuy.amount)}).`;
     }),
 
     observation("Events after the duplicate-only import", () =>

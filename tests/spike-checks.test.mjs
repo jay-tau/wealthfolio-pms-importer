@@ -4,8 +4,7 @@ import { test } from "node:test";
 import { checks, summarize } from "../spike/checks.mjs";
 
 // A recorded `pnpm spike` run against wealthfolio/wealthfolio:3.13.1 (made-up data only), trimmed:
-// asset classifications dropped, valuations after the last activity day dropped, and the getAll
-// after the empty import reduced to IDs.
+// the holdings' asset classifications dropped and valuations after the last activity day dropped.
 const recorded = JSON.parse(await readFile("tests/fixtures/spike-run.json", "utf8"));
 const fresh = () => structuredClone(recorded);
 const verdicts = (run) => Object.fromEntries(checks(run.seen, run.stored).map((r) => [r.item.split(" ")[0], r.verdict]));
@@ -32,6 +31,17 @@ const tamperings = {
     for (const v of run.stored.valuations) if (v.valuation_date >= "2026-11-18") v.net_contribution = String(Number(v.net_contribution) + 0.03);
   }, ["3."]],
   "an internal CREDIT's flag is lost": [(run) => (findSent(run, "ws1:spike-rounding-fee-refund").metadata = null), ["3.", "5."]],
+  "a CREDIT's flow sits inside its add-on metadata": [(run) => {
+    const row = findSent(run, "ws1:spike-rounding-refund");
+    row.metadata = { addons: { "pms-importer": { ...row.metadata.addons["pms-importer"], flow: row.metadata.flow } } };
+  }, ["3.", "5."]],
+  "the database loses a CREDIT's add-on metadata": [(run) => {
+    const row = dbRow(run, "ws1:spike-rounding-refund");
+    row.metadata = JSON.stringify({ flow: JSON.parse(row.metadata).flow });
+  }, ["3.", "5."]],
+  "no CREDIT carries both add-on metadata and the flag": [(run) => {
+    for (const row of run.seen.sent) if (row.activityType === "CREDIT") delete row.metadata;
+  }, ["3.", "5."]],
   "the FEE keeps its symbol": [(run) => (dbRow(run, "ws1:spike-stt-with-symbol").asset_id = "x"), ["4."]],
   "getAll's record IDs aren't prefixed": [(run) => {
     for (const r of run.seen.getAll.value) r.sourceRecordId = r.sourceRecordId.replace("addon:pms-importer:", "");
@@ -46,6 +56,20 @@ const tamperings = {
   "the duplicate-only import stores a row": [(run) => (run.seen.reimport.value.summary.imported = 1), ["6b."]],
   "the empty import succeeds": [(run) => (run.seen.emptyImport.value.summary.success = true), ["7."]],
   "the empty import throws": [(run) => (run.seen.emptyImport = { ok: false, error: "Error: boom" }), ["7."]],
+  "an activity ID changes across the empty import": [(run) => {
+    run.seen.idsAfterEmpty.value[3] = "00000000-0000-4000-8000-000000000000";
+  }, ["7."]],
+  "an activity is swapped before the empty import": [(run) => {
+    run.seen.idsBeforeEmpty.value[0] = "00000000-0000-4000-8000-000000000000";
+    run.seen.idsAfterEmpty.value = [...run.seen.idsBeforeEmpty.value];
+  }, ["7."]],
+  "the import payload carries checkImport's numbers": [(run) => {
+    run.seen.importPayload.value.find((r) => r.sourceRecordId === "ws1:spike-buy-1").amount = 700.4458;
+  }, ["14."]],
+  "the import payload rounds a string": [(run) => {
+    run.seen.importPayload.value.find((r) => r.sourceRecordId === "ws1:spike-sell").unitPrice = "109.934";
+  }, ["14."]],
+  "the import payload misses a row": [(run) => run.seen.importPayload.value.pop(), ["14."]],
   "accounting isn't FIFO": [(run) => (run.stored.lots[0].cost_basis_method = "LIFO"), ["8."]],
   "the undeclared getHolding is allowed": [(run) => (run.seen.undeclaredGetHolding = { ok: true, value: null }), ["10."]],
   "cash is the earlier read": [(run) => (run.seen.holdings.value.find((h) => h.holdingType === "cash").quantity = 7787.9938), ["11."]],

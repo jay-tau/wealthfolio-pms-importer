@@ -45,7 +45,8 @@ function rows(accountId: string): ActivityImport[] {
     // Day 1: a deposit; a buy whose amount, 700.4458, is 0.0027 over 7 × 100.0633 = 700.4431 (inside
     // Wealthfolio's half-paisa tolerance), to see that the amount sent, not quantity × price, is
     // stored and costs the lot; its STT as a FEE sent with the security's symbol (to see whether
-    // Wealthfolio keeps it), a FEE sent without one, and a rounding CREDIT with subtype REFUND.
+    // Wealthfolio keeps it), a FEE sent without one, and a rounding CREDIT with subtype REFUND and
+    // add-on metadata.
     { ...base, ...cash, activityType: 'DEPOSIT', date: at('2026-11-16', 0), amount: '10000', comment: 'spike deposit', sourceRecordId: 'ws1:spike-deposit' },
     {
       ...base, ...LISTING, activityType: 'BUY', date: at('2026-11-16', 1), quantity: '7', unitPrice: '100.0633',
@@ -54,7 +55,11 @@ function rows(accountId: string): ActivityImport[] {
     },
     { ...base, activityType: 'FEE', symbol: LISTING.symbol, date: at('2026-11-16', 2), amount: '0.7', comment: 'STT', sourceRecordId: 'ws1:spike-stt-with-symbol' },
     { ...base, ...cash, activityType: 'FEE', date: at('2026-11-16', 3), amount: '0.3', comment: 'STT', sourceRecordId: 'ws1:spike-stt-no-symbol' },
-    { ...base, ...cash, activityType: 'CREDIT', subtype: 'REFUND', isExternal: false, date: at('2026-11-16', 4), amount: '0.01', comment: 'Rounding', sourceRecordId: 'ws1:spike-rounding-refund' },
+    // This CREDIT also carries add-on metadata, to see where its flow flag goes beside it.
+    {
+      ...base, ...cash, activityType: 'CREDIT', subtype: 'REFUND', isExternal: false, date: at('2026-11-16', 4), amount: '0.01',
+      comment: 'Rounding', sourceRecordId: 'ws1:spike-rounding-refund', metadata: { roundingDate: '2026-11-16' },
+    },
     // Day 2: same-day order. Sent in the order 09:00:02, 09:00:03, 09:00:01; by time, the sale
     // relieves the day-1 lot, then 2 shares of the 300 lot (09:00:01), not the 200 lot. The sale's
     // amount, 989.4096, is 0.0027 over 9 × 109.9341 = 989.4069, so cash ends where exact amounts
@@ -73,6 +78,28 @@ function rows(accountId: string): ActivityImport[] {
     { ...base, ...cash, activityType: 'CREDIT', subtype: 'FEE_REFUND', isExternal: true, date: at('2026-11-21', 0), amount: '0.06', comment: 'Control', sourceRecordId: 'ws1:spike-fee-refund-external' },
   ] as ActivityImport[];
 }
+
+// The decimal fields spec §4.1 sends as strings.
+const DECIMALS = ['quantity', 'unitPrice', 'amount', 'fee', 'tax'] as const;
+
+// What the add-on imports (spec §4.1): the rows checkImport returned, with the add-on's own exact
+// decimal strings put back by record ID, since checkImport returns them as JS numbers.
+function restoreDecimals(checked: ActivityImport[], sent: ActivityImport[]): ActivityImport[] {
+  const byId = new Map(sent.map((row) => [row.sourceRecordId, row]));
+  if (byId.size !== sent.length) throw new Error('record IDs sent twice');
+  if (checked.length !== sent.length) throw new Error(`checkImport returned ${checked.length} rows for ${sent.length}`);
+  const seen = new Set<string>();
+  return checked.map((row) => {
+    const original = row.sourceRecordId === undefined ? undefined : byId.get(row.sourceRecordId);
+    if (!original || seen.has(row.sourceRecordId!)) throw new Error(`checkImport returned an unexpected record ID ${row.sourceRecordId}`);
+    seen.add(row.sourceRecordId!);
+    const restored: Record<string, unknown> = { ...row };
+    for (const field of DECIMALS) if (original[field] !== undefined) restored[field] = original[field];
+    return restored as unknown as ActivityImport;
+  });
+}
+
+const activityIds = (rows: { id: string }[]) => rows.map((row) => row.id).sort();
 
 async function probe(ctx: AddonContext): Promise<Log> {
   const api = ctx.api;
@@ -109,10 +136,17 @@ async function probe(ctx: AddonContext): Promise<Log> {
   log.sent = sent;
   const checked = await attempt(() => api.activities.checkImport(sent));
   log.checked = checked;
-  const toImport = checked.ok ? checked.value : sent;
+  const importPayload = await attempt(async () => {
+    if (!checked.ok) throw new Error(`checkImport failed: ${checked.error}`);
+    return restoreDecimals(checked.value, sent);
+  });
+  // A copy of exactly what's passed to import.
+  log.importPayload = importPayload.ok ? { ok: true, value: JSON.parse(JSON.stringify(importPayload.value)) } : importPayload;
   const importedAt = Date.now() - started;
   log.importedAt = importedAt;
-  log.imported = await attempt(() => api.activities.import(toImport));
+  log.imported = importPayload.ok
+    ? await attempt(() => api.activities.import(importPayload.value))
+    : { ok: false, error: 'not imported: no payload' };
   log.importReturnedAt = Date.now() - started;
 
   // Wait for the recalculation to finish.
@@ -136,9 +170,10 @@ async function probe(ctx: AddonContext): Promise<Log> {
   await sleep(5000);
   log.eventsAfterReimport = events.slice(reimportFrom);
 
-  // An empty import.
+  // An empty import, with the account's activity IDs before and after it.
+  log.idsBeforeEmpty = await attempt(async () => activityIds(await api.activities.getAll(accountId)));
   log.emptyImport = await attempt(() => api.activities.import([]));
-  log.getAllAfterEmpty = await attempt(() => api.activities.getAll(accountId));
+  log.idsAfterEmpty = await attempt(async () => activityIds(await api.activities.getAll(accountId)));
 
   // A declared function that needs the network, and an undeclared one, to see the permission guard.
   log.searchTicker = await attempt(() => api.market.searchTicker('SPIKE EXAMPLE'));
