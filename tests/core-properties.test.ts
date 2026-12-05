@@ -1,0 +1,179 @@
+// Hegel properties of the builder (spec §11) over generated periods (tests/support/period.ts), plus
+// the SHA-256 and same-day time helpers it relies on.
+
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { test } from "node:test";
+import * as hegel from "@hegeldev/hegel";
+import type { TestCase } from "@hegeldev/hegel";
+import * as gs from "@hegeldev/hegel/generators";
+import { type BuildResult, type BuiltActivity, type Listings, type TradeTuple, activityTime, build, nameHash, sha256Hex } from "../src/core/index.ts";
+import { Decimal, readDrop } from "../src/wealthspectrum/index.ts";
+import { plain, round } from "./support/decimal.ts";
+import { type History, type Period, SECURITIES, amount, histories, netUnit, slice } from "./support/period.ts";
+import { render } from "./support/render.ts";
+
+const LISTINGS: Listings = Object.fromEntries(SECURITIES.map((s) => [s.isin, {
+  symbol: s.symbolCode, exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: s.etf ? "ETF" : "EQUITY",
+}]));
+const D = (s: string) => Decimal.parse(s);
+const TZ = "Asia/Kolkata";
+
+function built(p: Period, tz: string | undefined = TZ): BuildResult {
+  const files = render(p);
+  const d = readDrop(Object.values(files));
+  assert.deepEqual(d.problems, []);
+  const r = build(d.statement!, LISTINGS, tz);
+  assert.deepEqual(r.problems, []);
+  return r;
+}
+
+/** Two indexes a ≤ b into the history's days. */
+function drawRange(tc: TestCase, h: History, min = 0): [number, number] {
+  const a = tc.draw(gs.integers({ minValue: min, maxValue: h.days.length - 1 }));
+  const b = tc.draw(gs.integers({ minValue: a, maxValue: h.days.length - 1 }));
+  return [a, b];
+}
+
+test("each trade's amount is quantity × (Unit Price ± Brkg.) exactly; STT and deposits as printed", () =>
+  hegel.test((tc) => {
+    const h = tc.draw(histories());
+    const [a, b] = drawRange(tc, h);
+    const p = slice(h, h.days[a], h.days[b]);
+    const r = built(p);
+    assert.equal(r.trades.length, p.ts.length);
+    for (const bt of r.trades) {
+      const row = r.activities[bt.activity].row;
+      assert.ok(D(row.quantity!).mul(D(row.unitPrice!)).eq(D(row.amount)));
+      // Against the generator's own exact values.
+      const g = p.ts.find((x) => x.trade.tradeDate === bt.trade.tradeDate && x.trade.security.isin === bt.isin &&
+        plain(x.trade.quantity) === row.quantity && plain(netUnit(x.trade)) === row.unitPrice)!;
+      assert.ok(g, "the trade is one the generator made");
+      assert.equal(row.amount, plain(amount(g.trade)));
+      assert.equal(row.metadata!.stt, plain(g.stt));
+      assert.equal(row.metadata!.settlementAmount, plain(g.trade.side === "Buy" ? -g.settlementAmount : g.settlementAmount));
+      assert.equal(row.metadata!.nameHash, nameHash(g.trade.security.name));
+      assert.equal(bt.stt === undefined, g.stt === 0n);
+      if (bt.stt !== undefined) assert.equal(r.activities[bt.stt].row.amount, plain(g.stt));
+    }
+    const deposits = r.activities.filter((x) => x.role === "deposit").map((x) => `${x.localDate} ${x.row.amount}`);
+    assert.deepEqual(deposits, p.bank.rows.filter((x) => x.kind === "Cash Deposits").map((x) => `${x.setDate} ${plain(x.depWith)}`));
+  }));
+
+test("settled cash of the built activities + the printed-STT differences reproduces each day's exact balance (spec §3.4)", () =>
+  hegel.test((tc) => {
+    // From inception, so every leg in the Bank Book is an activity of this drop.
+    const h = tc.draw(histories());
+    const to = tc.draw(gs.integers({ minValue: 0, maxValue: h.days.length - 1 }));
+    const p = slice(h, h.inception, h.days[to]);
+    const r = built(p);
+    const lastRowOf = new Map(p.bank.rows.map((row) => [row.setDate, row]));
+    for (const [d, row] of lastRowOf) {
+      // settled(d): activities in force on d minus those pending on d = those whose cash reaches the ledger by d.
+      const settled = r.activities.filter((x) => x.cashDate <= d).reduce((s, x) => s.add(x.cash), Decimal.ZERO);
+      const stts = r.activities.filter((x) => x.role === "stt" && x.cashDate <= d);
+      // Wealthfolio holds printed STT, the PMS exact STT; nothing else differs.
+      const drift = h.trades
+        .filter((t) => t.settlementDate <= d && t.sttExact !== 0n)
+        .reduce((s, t) => s + round(t.sttExact, 2, h.rounding) - t.sttExact, 0n);
+      assert.equal(settled.add(D(plain(drift))).toString(), plain(row.balanceExact), `exact balance on ${d}`);
+      // The interval idea without the generator's exact values: the printed Balance is within ₹0.005
+      // of the exact one, and each STT leg within ₹0.005 of its exact value.
+      const allowance = D("0.005").mul(Decimal.of(1 + stts.length));
+      assert.ok(row.balance === round(row.balanceExact, 2, h.rounding));
+      assert.ok(D(plain(row.balance)).sub(settled).abs().lte(allowance), `printed balance on ${d} within the interval`);
+    }
+  }));
+
+const comparable = (x: BuiltActivity) => ({
+  role: x.role, localDate: x.localDate, order: x.order, instant: x.instant, tuple: x.tuple, cash: x.cash.toString(), cashDate: x.cashDate, row: x.row,
+});
+
+test("record IDs are unique in a drop, and a day in two overlapping drops gets the same activities and times", () =>
+  hegel.test((tc) => {
+    const h = tc.draw(histories());
+    const [a, b] = drawRange(tc, h);
+    const c = tc.draw(gs.integers({ minValue: a, maxValue: b }));
+    const e = tc.draw(gs.integers({ minValue: b, maxValue: h.days.length - 1 }));
+    // The second drop overlaps [c, b]; a sale pending at b in the first drop may be settled in it, so
+    // the same trade sits in different Transaction Statement sections.
+    const first = built(slice(h, h.days[a], h.days[b])).activities;
+    const second = built(slice(h, h.days[c], h.days[e])).activities;
+    for (const xs of [first, second]) {
+      const ids = xs.map((x) => x.row.sourceRecordId);
+      assert.equal(new Set(ids).size, ids.length, "unique record IDs");
+    }
+    const shared = (xs: BuiltActivity[]) => xs.filter((x) => x.localDate >= h.days[c] && x.localDate <= h.days[b]).map(comparable);
+    assert.deepEqual(shared(second), shared(first));
+    // A record ID in both drops is always on a shared day, with one date.
+    const dateOf = new Map(first.map((x) => [x.row.sourceRecordId, x.localDate]));
+    for (const x of second) {
+      const d = dateOf.get(x.row.sourceRecordId);
+      if (d !== undefined) assert.equal(d, x.localDate);
+    }
+  }, { testCases: 200 }));
+
+test("same-day times run 09:00:01, 09:00:02, … in spec §3.7 order, whatever the report sections", () =>
+  hegel.test((tc) => {
+    const h = tc.draw(histories());
+    const [a, b] = drawRange(tc, h);
+    const tz = tc.draw(gs.sampledFrom([TZ, "UTC", "", "Europe/London", "America/New_York"]));
+    const r = built(slice(h, h.days[a], h.days[b]), tz);
+    const byDay = new Map<string, BuiltActivity[]>();
+    for (const x of r.activities) byDay.set(x.localDate, [...(byDay.get(x.localDate) ?? []), x]);
+    for (const [d, xs] of byDay) {
+      assert.deepEqual(xs.map((x) => x.order), xs.map((_, i) => i + 1));
+      assert.equal(r.dayCounts[d], xs.length);
+      for (let i = 1; i < xs.length; i++) assert.ok(Date.parse(xs[i - 1].instant) < Date.parse(xs[i].instant), "strictly increasing");
+      for (const x of xs) assert.equal(Date.parse(x.row.date), Date.parse(x.instant));
+      // Deposits first; then trades by ISIN, BUY before SELL, each followed by its STT.
+      const kinds = xs.map((x) => x.role);
+      const firstTrade = kinds.indexOf("trade");
+      if (firstTrade >= 0) assert.ok(kinds.slice(firstTrade).every((k) => k !== "deposit"));
+      const trades = xs.filter((x) => x.role === "trade");
+      for (let i = 1; i < trades.length; i++) {
+        const [p0, p1] = [trades[i - 1].tuple as TradeTuple, trades[i].tuple as TradeTuple];
+        assert.ok(p0[1] < p1[1] || (p0[1] === p1[1] && (p0[4] <= p1[4])), "ISIN, then BUY before SELL");
+      }
+      for (const [i, x] of xs.entries()) {
+        if (x.role === "stt") {
+          assert.equal(xs[i - 1].role, "trade");
+          assert.equal(xs[i - 1].trade, x.trade);
+        }
+      }
+    }
+  }));
+
+test("sha256Hex equals node:crypto's SHA-256 on any text", () =>
+  hegel.test((tc) => {
+    const s = tc.draw(gs.text({ maxSize: 300 }));
+    assert.equal(sha256Hex(s), createHash("sha256").update(s, "utf8").digest("hex"));
+  }, { testCases: 300 }));
+
+test("sha256Hex on known vectors and on lengths around the 64-byte block", () => {
+  assert.equal(sha256Hex(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+  assert.equal(sha256Hex("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  for (let n = 50; n <= 140; n++) {
+    const s = "x".repeat(n);
+    assert.equal(sha256Hex(s), createHash("sha256").update(s).digest("hex"), `length ${n}`);
+  }
+});
+
+test("activityTime gives 09:00:00 + k seconds of wall time in any timezone the runtime knows", () => {
+  const zones = (Intl as unknown as { supportedValuesOf(k: string): string[] }).supportedValuesOf("timeZone");
+  return hegel.test((tc) => {
+    const zone = tc.draw(gs.sampledFrom(zones));
+    const day = tc.draw(gs.integers({ minValue: 0, maxValue: 3 * 365 }));
+    const date = new Date(Date.UTC(2026, 0, 1) + day * 86_400_000).toISOString().slice(0, 10);
+    const k = tc.draw(gs.integers({ minValue: 1, maxValue: 4000 }));
+    const t = activityTime(date, k, zone);
+    assert.equal(Date.parse(t.date), Date.parse(t.instant));
+    const wall = new Intl.DateTimeFormat("en-CA", {
+      timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+    }).format(new Date(t.instant));
+    const s = 9 * 3600 + k;
+    const hms = [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60].map((n) => String(n).padStart(2, "0")).join(":");
+    assert.equal(wall, `${date}, ${hms}`);
+    assert.ok(t.date.startsWith(`${date}T${hms}`));
+  }, { testCases: 300 });
+});
