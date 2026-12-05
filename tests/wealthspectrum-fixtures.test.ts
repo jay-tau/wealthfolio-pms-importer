@@ -304,6 +304,21 @@ test("header rows are compared field by field: two headings merged into one quot
   assert.deepEqual(edited("s01-inception/capital-gain-loss.csv", sub("Remarks,Gain Loss Flag,", '"Remarks,Gain Loss Flag",')), [["unrecognised", undefined, undefined]]);
 });
 
+test("Appraisal subtotals leave Price empty, and its cash rows print Unit Cost and Price 1.00", () => {
+  assert.deepEqual(edited("s01-inception/portfolio-appraisal.csv", sub(',,,"4,595.30",,', ',,,"4,595.30",1.00,')), [["bad-cell", 13, 5]]);
+  assert.deepEqual(edited("s01-inception/portfolio-appraisal.csv", sub(',,,"12,595.42",,', ',,,"12,595.42",1.00,')), [["bad-cell", 18, 5]]);
+  for (const [row, from, to, record, column] of [
+    ["Cash,", ',1.00,"6,012.90",1.00,', ',1.01,"6,012.90",1.00,', 15, 3],
+    ["Cash,", ',1.00,"6,012.90",1.00,', ',1.00,"6,012.90",2.00,', 15, 5],
+    ["Cash Rec/Payable,", ',1.00,"1,987.22",1.00,', ',0.00,"1,987.22",1.00,', 16, 3],
+    ["Cash Rec/Payable,", ',1.00,"1,987.22",1.00,', ',1.00,"1,987.22",,', 16, 5],
+  ] as const) {
+    // One problem: the cash row that follows isn't reported as unknown as well.
+    assert.deepEqual(edited("s01-inception/portfolio-appraisal.csv", (ls) => ls.map((l) => (l.startsWith(row) ? l.replace(from, to) : l))),
+      [["bad-cell", record, column]], `${row} ${to}`);
+  }
+});
+
 /** The statement without file positions. */
 function withoutFiles(s: Statement): unknown {
   const strip = (x: unknown): unknown => {

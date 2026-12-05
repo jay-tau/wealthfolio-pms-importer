@@ -1,5 +1,6 @@
 // Portfolio Appraisal (Detail, By Asset Class), docs/wealthspectrum-layouts.md. 9 fields per record.
-// Only the Cost of the Cash and Cash Rec/Payable rows is kept.
+// Only the Cost of the Cash and Cash Rec/Payable rows is kept. % G/L and % Assets (grouped and quoted
+// from 1,000%) aren't read.
 
 import { FileReader, type Rec, captionCode, isLabel, parseDate } from "./csv.ts";
 import type { Decimal } from "./decimal.ts";
@@ -44,13 +45,20 @@ export function parsePortfolioAppraisal(recs: Rec[], r: FileReader): PortfolioAp
     }
   }
   if (equityRows === 0 && r.problems.length === 0) r.add("empty-section", recs[8]);
+  /** Subtotal and grand-total rows fill Cost, Market Value, Gain / Loss and the percentages only. */
   const subtotal = (rec: Rec | undefined) => {
     if (!isSubtotal(rec)) {
       r.add("missing-row", rec ?? recs[recs.length - 1]);
       return false;
     }
+    r.fixed(rec!, [4]);
     r.num(rec!, 3, 2);
     return true;
+  };
+  /** A cash row's Cost, which is its amount: Unit Cost and Price are 1.00. */
+  const cashCost = (rec: Rec) => {
+    if (!r.fixed(rec, [2, 4], "1.00")) return undefined;
+    return r.num(rec, 3, 2);
   };
   if (!subtotal(recs[i++])) return undefined;
   if (!isLabel(recs[i]) || recs[i].cells[0] !== "Cash and Equivalent") {
@@ -58,17 +66,24 @@ export function parsePortfolioAppraisal(recs: Rec[], r: FileReader): PortfolioAp
     return undefined;
   }
   i++;
+  // Cash, then Cash Rec/Payable. A row that's there but unreadable still counts as seen, so the next
+  // one isn't reported as unknown too.
   let cash: Decimal | undefined;
   let recPayable: Decimal | undefined;
+  let seen: "none" | "cash" | "both" = "none";
   for (; i < recs.length && !isSubtotal(recs[i]); i++) {
     const rec = recs[i];
-    if (rec.cells[0] === "Cash" && cash === undefined && recPayable === undefined) cash = r.num(rec, 3, 2);
-    else if (rec.cells[0] === "Cash Rec/Payable" && cash !== undefined && recPayable === undefined) recPayable = r.num(rec, 3, 2);
-    else if (isLabel(rec)) r.add("unknown-section", rec);
+    if (rec.cells[0] === "Cash" && seen === "none") {
+      seen = "cash";
+      cash = cashCost(rec);
+    } else if (rec.cells[0] === "Cash Rec/Payable" && seen === "cash") {
+      seen = "both";
+      recPayable = cashCost(rec);
+    } else if (isLabel(rec)) r.add("unknown-section", rec);
     else r.add("unknown-row-kind", rec);
   }
   // An Appraisal without both rows hasn't been seen.
-  if ((cash === undefined || recPayable === undefined) && r.problems.length === 0) r.add("missing-row", recs[i] ?? recs[recs.length - 1]);
+  if (seen !== "both" && r.problems.length === 0) r.add("missing-row", recs[i] ?? recs[recs.length - 1]);
   if (!subtotal(recs[i]) || !subtotal(recs[i + 1])) return undefined;
   if (recs.length > i + 2) r.add("unexpected-row", recs[i + 2]);
   if (!asOf || !clientCode || cash === undefined || recPayable === undefined) return undefined;
