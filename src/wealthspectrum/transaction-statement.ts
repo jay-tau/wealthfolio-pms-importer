@@ -112,12 +112,16 @@ function parseTrade(rec: Rec, r: FileReader, settled: boolean, position: number)
   const stt = r.num(rec, 8, 2);
   const settlementAmount = r.num(rec, 9, 2);
   if (r.problems.length > before) return undefined;
-  if (quantity!.sign() <= 0 || unitPrice!.sign() <= 0 || brkg!.sign() < 0 || stt!.sign() < 0 || settlementAmount!.sign() < 0) {
+  // C1: quantity and unit price > 0, where a sale's unit price is net of Brkg. (spec §3.2), so its
+  // Brkg. must be below its Unit Price.
+  const sale = c[0] === "Sell";
+  if (quantity!.sign() <= 0 || unitPrice!.sign() <= 0 || brkg!.sign() < 0 || stt!.sign() < 0 || settlementAmount!.sign() < 0 ||
+    (sale && !brkg!.lt(unitPrice!))) {
     r.add("row-shape", rec);
     return undefined;
   }
   return {
-    side: c[0] === "Buy" ? "BUY" : "SELL",
+    side: sale ? "SELL" : "BUY",
     tradeDate: tradeDate!,
     settlementDate: settlementDate!,
     name,

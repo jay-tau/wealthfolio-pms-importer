@@ -68,3 +68,14 @@ test("the Appraisal's cash rows are refused inside the Equity group", () => {
   assert.deepEqual(edited(path, (ls) => ls.map((l) => (l.startsWith("EXAMPLE NIFTY 50 ETF,") ? `Equity,,,,,,,,\n${l}` : l))), [["unexpected-row", 11, undefined]]);
   assert.deepEqual(edited(path, (ls) => ls.filter((l) => !l.startsWith(',,,"4,595.30",'))), [["missing-row", 13, undefined]]);
 });
+
+test("a sale's Brkg. must be below its Unit Price (its net unit price > 0); a buy's needn't be", () => {
+  const path = "s01-inception/transaction-statement.csv";
+  const sell = "Sell,19/11/2026,20/11/2026,EXAMPLE INDUSTRIES LTD,NSE,9.000,";
+  // Record 20 is the first Sell row (line 23; the address takes four lines).
+  for (const brkg of ["110.0000", "110.0001", "120.5000"]) {
+    assert.deepEqual(edited(path, on(sell, "110.0000,0.0659,", `110.0000,${brkg},`)), [["row-shape", 20, undefined]], brkg);
+  }
+  assert.deepEqual(edited(path, on(sell, "110.0000,0.0659,", "110.0000,109.9999,")), []);
+  assert.deepEqual(edited(path, on("Buy,16/11/2026,16/11/2026,EXAMPLE INDUSTRIES LTD,", "100.1250,0.0633,", "100.1250,100.1250,")), []);
+});
