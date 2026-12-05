@@ -63,6 +63,11 @@ export function readDrop(texts: readonly string[]): Drop {
     };
     asOf("openLots", ol?.asOf);
     asOf("portfolioAppraisal", pa?.asOf);
+    // A lot can't be bought after the report's as-of date. When that date isn't `to`, as-of-differs
+    // above is the cause, and is the problem reported.
+    if (ol && ol.asOf === period.to) {
+      for (const l of ol.lots) if (l.buyDate > ol.asOf) problems.push(problem("buy-date-after-as-of", { ...at("openLots", l.source), column: 3 }));
+    }
   }
 
   // C2: one client code in every file that prints one. Reported against the first file that has one.

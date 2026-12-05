@@ -119,3 +119,14 @@ test("a refused drop returns file positions, kinds and problems only: no caption
     for (const f of d.files) assert.deepEqual(Object.keys(f).sort(), ["file", "kind", "problems"], `${file}: file ${f.file}`);
   }
 });
+
+test("an Open Lots lot bought after the report's as-of date is refused", () => {
+  // As of 19/11 (`to`); the EXAMPLE INDUSTRIES lot (file 3, record 11) bought 20/11, then on 19/11 itself.
+  const lot = "EXAMPLE INDUSTRIES LTD,ZZ0001,17/11/2026,";
+  const d = s01({ "open-lots": on(lot, "17/11/2026", "20/11/2026") });
+  assert.deepEqual(d.problems.map((p) => [p.code, p.file, p.record, p.column, p.check]), [["buy-date-after-as-of", 3, 11, 3, "C2"]]);
+  assert.deepEqual(codes(s01({ "open-lots": on(lot, "17/11/2026", "19/11/2026") }).problems), []);
+  // As of another day, the as-of date is the problem reported (scenario 6's C2 tampering).
+  const asOf = s01({ "open-lots": (ls) => on(lot, "17/11/2026", "20/11/2026")(ls).map((l) => (l.startsWith("19/11/2026,") ? l.replace("19/11/2026", "18/11/2026") : l)) });
+  assert.deepEqual(codes(asOf.problems), [["as-of-differs", 3, undefined]]);
+});

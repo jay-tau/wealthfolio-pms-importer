@@ -59,6 +59,7 @@ const CODES = {
   "as-of-differs": { check: "C2", unsupported: false, text: "isn't as of the period's last day" },
   "client-code-differs": { check: "C2", unsupported: false, text: "is for a different client code from the other files" },
   "trade-date-outside": { check: "C2", unsupported: false, text: "has a trade dated outside the period" },
+  "buy-date-after-as-of": { check: "C2", unsupported: false, text: "has a lot whose Buy Date is after the report's as-of date" },
   "settlement-before-trade": { check: "C2", unsupported: false, text: "has a trade that settles before its trade date" },
   "wrong-section": { check: "C2", unsupported: false, text: "has a trade in the wrong section for its settlement date" },
   "set-date-outside": { check: "C2", unsupported: false, text: "has a row whose Set Date is outside the period" },
