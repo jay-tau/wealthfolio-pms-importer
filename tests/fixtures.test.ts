@@ -294,6 +294,26 @@ function bankBookHead(path: string | undefined, where: string): { from: string; 
   return { from: iso(m[1]), to: iso(m[2]), opening: plain(dec(row[14].replace(/,/g, ""))) };
 }
 
+/** A Bank Book's ledger dates: the Set Dates of its detail rows (not the Opening Balance), ISO, sorted. */
+function ledgerDates(path: string): string[] {
+  const v = validate(read(path));
+  const rows = v.records.slice(6, v.records.length - 3).map((r) => r.map((f) => f.value)).filter((r) => r[4] !== "Opening Balance");
+  return [...new Set(rows.map((r) => r[6].split("/").reverse().join("-")))].sort();
+}
+
+test("every checkpoint's interval dates are the Bank Book ledger dates of the drop that wrote them", () => {
+  let n = 0;
+  for (const { d, exp } of expectedFiles()) {
+    for (const step of exp.steps as Step[]) {
+      const bank = step.files?.bankBook;
+      if (!step.checkpoint?.intervals || !bank) continue;
+      n++;
+      assert.deepEqual(Object.keys(step.checkpoint.intervals).sort(), ledgerDates(bank), `${d} ${step.drop}`);
+    }
+  }
+  assert.ok(n >= 15, `checkpoints checked: ${n}`);
+});
+
 test("each step's stored interval keys afterwards are the ones its expected file lists", () => {
   let n = 0;
   for (const { d, exp } of expectedFiles()) {
@@ -512,5 +532,79 @@ test("the layout validator checks Opening Balance movements, lot securities and 
     ["Cash Rec/Payable,", ',1.00,"1,987.22",1.00,', ',0.00,"1,987.22",1.00,']]) {
     has(problems("s01-inception/portfolio-appraisal.csv", (ls) => ls.map((l) => (l.startsWith(row) ? l.replace(from, to) : l))),
       /cash row Unit Cost and Price must be 1\.00/, `${row} ${to}`);
+  }
+});
+
+const s10 = () => JSON.parse(read("s10-interrupted/expected.json")).steps as (Step & Record<string, unknown>)[];
+const s10step = (steps: Step[], label: string) => steps.find((x) => x.drop.startsWith(`${label}:`))!;
+
+test("scenario 10's setup step is the merge of the scenarios it names, and the overlap reproduces the stored 30/11 interval", () => {
+  const steps = s10();
+  const e = s10step(steps, "e") as Step & { builtFrom: string[] };
+  // Build the setup's checkpoint from the referenced steps' checkpoints, checking each one's dates
+  // against its own Bank Book's ledger dates.
+  let to = "";
+  const intervals: Intervals = {};
+  const written: string[] = [];
+  for (const ref of e.builtFrom) {
+    const [dir, label] = ref.split("/");
+    const src = (JSON.parse(read(`${dir}/expected.json`)).steps as Step[]).find((x) => x.drop === label || x.drop.startsWith(`${label}:`));
+    assert.ok(src?.checkpoint?.intervals && src.files?.bankBook, ref);
+    assert.deepEqual(Object.keys(src.checkpoint.intervals).sort(), ledgerDates(src.files.bankBook), `${ref}: dates`);
+    Object.assign(intervals, src.checkpoint.intervals);
+    written.push(...ledgerDates(src.files.bankBook));
+    to = src.checkpoint.to > to ? src.checkpoint.to : to;
+  }
+  assert.equal(e.checkpoint!.to, to, "e's to");
+  assert.deepEqual(e.checkpoint!.intervals, intervals, "e's intervals");
+  assert.deepEqual(Object.keys(e.checkpoint!.intervals!).sort(), [...new Set(written)].sort(), "e's dates are the referenced drops' ledger dates");
+  // The overlap f: it starts within the committed period, and its rebuild of each committed date it
+  // covers equals the stored value before its own writes merge (C5).
+  const f = s10step(steps, "f");
+  const before = committedBefore(steps, f, "s10 f");
+  assert.ok(f.period!.from <= before.to, "f overlaps the committed period");
+  for (const [date, iv] of Object.entries(f.checkpoint!.intervals!)) {
+    if (date <= before.to) assert.deepEqual(iv, before.intervals[date], `f rebuilds the stored ${date}`);
+  }
+  assert.deepEqual(before.intervals["2026-11-30"], ["8137.415", "8137.425"], "the stored 30/11 interval");
+  assert.deepEqual(f.checkpoint!.intervals!["2026-11-30"], ["8137.415", "8137.425"]);
+});
+
+test("scenario 10's records list every interval date: planned ones in an open batch, remaining ones while forgetting", () => {
+  const steps = s10();
+  type Rec = { intervals?: Intervals; intervalDates?: string[]; forgetting?: boolean; batch?: unknown; generation?: string };
+  const rec = (label: string) => (s10step(steps, label).state as { record: Rec; intervalKeys?: Intervals }).record;
+  for (const label of ["a", "b"]) {
+    const step = s10step(steps, label);
+    const st = step.state as { record: Rec; intervalKeys?: Intervals };
+    assert.ok(st.record.batch, `${label}: an open batch`);
+    // Every ledger date the batch's drop will write is listed before its key exists.
+    for (const date of ledgerDates(step.files!.bankBook)) assert.ok(st.record.intervalDates?.includes(date), `${label}: ${date} listed`);
+    for (const date of Object.keys({ ...st.record.intervals, ...st.intervalKeys })) assert.ok(st.record.intervalDates?.includes(date), `${label}: written ${date} listed`);
+  }
+  // b has planned dates whose keys aren't written yet: they're listed all the same.
+  const b = s10step(steps, "b").state as { record: Rec; intervalKeys?: Intervals };
+  assert.ok(b.record.intervalDates!.some((x) => !(x in (b.intervalKeys ?? {}))), "b lists a date with no key yet");
+  // g: an interrupted Forget. The record is marked, and lists every key that remains.
+  const g = rec("g");
+  assert.equal(g.forgetting, true, "g's record has forgetting");
+  for (const date of Object.keys(g.intervals ?? {})) assert.ok(g.intervalDates?.includes(date), `g: remaining ${date} listed`);
+  assert.equal(g.generation, (s10step(steps, "d").checkpoint as { generation: string }).generation, "g forgets the current generation");
+});
+
+test("scenario 10's s02 re-drop reads G1's 18/11, not G0's on the same date", () => {
+  const steps = s10();
+  const h = s10step(steps, "h");
+  const start = h.checks!.C5!.start!;
+  const stored = storedBefore(steps, h, "s10 h");
+  const { intervals } = committedBefore(steps, h, "s10 h");
+  assert.deepEqual(intervals[start.storedDate!], start.stored, "the start is the record's generation's key");
+  // Where G0 still has a key on the start date, it's disjoint from the opening band: reading it would fail C5.
+  const half = dec("0.005");
+  const o = dec(start.opening!);
+  for (const [g, keys] of Object.entries(stored.keys)) {
+    if (g === stored.generation || !(start.storedDate! in keys)) continue;
+    const [lo, hi] = keys[start.storedDate!].map(dec);
+    assert.ok(lo > o + half || hi < o - half, `${g}'s ${start.storedDate} would be disjoint from the opening band`);
   }
 });
