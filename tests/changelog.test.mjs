@@ -709,6 +709,7 @@ test("generated items keep links as links, escape other < and > outside code spa
     "fix: follow [matching rules](https://example.com/search?q=<account:cash>) (#22)",
     "fix: read [the guide](<docs/guide.md> \"The guide\") first (#23)",
     "fix: see [my notes](<docs/my notes.md>) (#24)",
+    "fix: open [the search](https://example.com/?next=<https://example.com/home>) (#25)",
   ]) commit(dir, message);
   let result = refresh(dir, "1.2.0");
   assert.equal(result.status, 0, result.stderr);
@@ -727,6 +728,7 @@ test("generated items keep links as links, escape other < and > outside code spa
       "- Follow [matching rules](https://example.com/search?q=&lt;account:cash&gt;) (#22)",
       "- Read [the guide](docs/guide.md \"The guide\") first (#23)",
       "- See [my notes](&lt;docs/my notes.md&gt;) (#24)",
+      "- Open [the search](https://example.com/?next=&lt;https://example.com/home&gt;) (#25)",
     ],
   });
   release(dir);
