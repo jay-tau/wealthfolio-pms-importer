@@ -127,3 +127,13 @@ test("Codex 2 (round 13): rescanning rows held by fixed legs is charged: 19,000 
   assert.ok(out.rowsExamined > 90_000_000, `${out.rowsExamined} rows examined`);
   assert.ok(out.wallMs < 20_000, `${out.wallMs} ms`);
 });
+
+test("Codex 1 (round 14): the start search's probes are charged: the 3,535-row pin variant is refused at the default budget", () => {
+  // Before round 14 it was accepted, reporting 99,701,140 units with ~7 · 10⁵ probes uncharged.
+  // Initial edges as in the 3,500 case: 1 + (1 + 2 · 3,534) = 2n.
+  const n = 3535;
+  const out = dense(n, "pin");
+  assert.deepEqual([out.complete, out.eligible, out.workExhausted, out.searchWork], [true, false, true, 100_000_000]);
+  assert.deepEqual(out.refusals, ["pairing-budget", "interval-empty"]);
+  assertWork(out, 2 * n);
+});
