@@ -64,6 +64,8 @@ function draw(tc: TestCase) {
   return { h, f: stored(h, k), p: slice(h, from, to), committedTo: h.days[k] };
 }
 
+const statusOf = (r: CheckReport) => Object.fromEntries(r.checks.map((c) => [c.check, c.status]));
+
 test("a valid drop fails no check, at the first import and later", () =>
   hegel.test((tc) => {
     const { f, p } = draw(tc);
@@ -73,24 +75,40 @@ test("a valid drop fails no check, at the first import and later", () =>
     assert.ok(r.checks.every((c) => c.status === "pass" || c.status === "not-applicable"));
   }));
 
-test("each file tampering fails its own check and no other (C7 with C8)", () =>
+/** Each conditional tampering seen on an empty account and on a committed prefix (round 1, Codex 21). */
+const seen = new Set<string>();
+
+test("each file tampering fails its own check and no other (C7 with C8): the rest of the report is the untampered drop's", () =>
   hegel.test((tc) => {
     const { f, p, committedTo } = draw(tc);
+    // The untampered drop, on the same draw: what every check not tampered with must still give.
+    const baseline = reportOf(f, p);
+    assert.deepEqual([failing(baseline), baseline.other], [[], []], describe(baseline));
     const variants = tamperings(p, committedTo);
-    assert.ok(variants.length >= 4);
     for (const v of variants) {
+      seen.add(`${v.check} ${committedTo === undefined ? "empty" : "committed"}`);
       const r = reportOf(f, v.period);
-      assert.deepEqual(failing(r), [...v.mustFail].sort(byCheck), `${v.description}: ${describe(r)}`);
+      // The parser refuses C1's and C2's tamperings: nothing after them is evaluated (spec §6).
+      const parser = v.check === "C1" || v.check === "C2";
+      const want = Object.fromEntries(ORDER.map((c) => [c,
+        v.mustFail.includes(c) ? "fail" : !parser ? statusOf(baseline)[c] : c === "C1" ? "pass" : "not-evaluated"]));
+      assert.deepEqual(statusOf(r), want, `${v.description}: ${describe(r)}`);
+      assert.deepEqual(r.other, [], v.description);
       assert.equal(r.importable, false);
     }
   }));
+
+test("every conditional tampering ran on an empty account and on a committed prefix", () => {
+  for (const c of ["C4", "C5", "C6", "C9", "C10"]) for (const where of ["empty", "committed"]) assert.ok(seen.has(`${c} ${where}`), `${c} on a ${where} account`);
+});
 
 test("an activity the add-on didn't write fails C3 alone", () =>
   hegel.test((tc) => {
     const { f, p } = draw(tc);
     const n = tc.draw(gs.integers({ minValue: 1, maxValue: 5 }));
+    const baseline = statusOf(reportOf(f, p));
     const r = reportOf(f, p, { ...ACCOUNT, foreignActivities: n });
-    assert.deepEqual(failing(r), ["C3"], describe(r));
+    assert.deepEqual([statusOf(r), r.other], [{ ...baseline, C3: "fail" }, []], describe(r));
   }));
 
 test("a committed row edited on a day the drop overlaps (its digest recomputed) fails C11 alone", () =>
@@ -100,11 +118,12 @@ test("a committed row edited on a day the drop overlaps (its digest recomputed) 
     const overlapped = f.activities.map((a, i) => [a, i] as const).filter(([a]) => a.localDate >= p.from && a.localDate <= committedTo!);
     tc.assume(overlapped.length > 0);
     const [row, i] = tc.draw(gs.sampledFrom(overlapped));
+    const baseline = statusOf(reportOf(f, p));
     const field = tc.draw(gs.sampledFrom(["amount", "fee"] as const));
     f.activities = f.activities.map((a, j) => (j === i ? { ...a, [field]: a[field].add(Decimal.parse("0.01")) } : a));
     f.record = { ...f.record!, digest: digestOf(f.activities, f.record!.to) };
     const r = reportOf(f, p);
-    assert.deepEqual(failing(r), ["C11"], `${row.activityType} ${field}: ${describe(r)}`);
+    assert.deepEqual([statusOf(r), r.other], [{ ...baseline, C11: "fail" }, []], `${row.activityType} ${field}: ${describe(r)}`);
   }));
 
 const ORDER: CheckId[] = ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10", "C11"];

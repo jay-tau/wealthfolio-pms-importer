@@ -19,7 +19,7 @@ import { test } from "node:test";
 import * as hegel from "@hegeldev/hegel";
 import type { TestCase } from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
-import { type DropAnalysis, type Listings, addDays, digestOf, isPosted, storedCash, tradeMetadata } from "../src/core/index.ts";
+import { type AccountFacts, type DropAnalysis, type Listings, addDays, checkDrop, digestOf, isPosted, storedCash, tradeMetadata } from "../src/core/index.ts";
 import { Decimal, type Statement, readDrop } from "../src/wealthspectrum/index.ts";
 import { plain } from "./support/decimal.ts";
 import { type History, type Period, SECURITIES, consecutive, histories, slice, startsWithoutGap } from "./support/period.ts";
@@ -31,6 +31,10 @@ const LISTINGS: Listings = Object.fromEntries(SECURITIES.map((s) => [s.isin, {
   symbol: s.symbolCode, exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: s.etf ? "ETF" : "EQUITY", assetId: `asset-${s.symbolCode}`,
 }]));
 const D = (s: string) => Decimal.parse(s);
+const ACCOUNT: AccountFacts = {
+  isActive: true, isArchived: false, currency: "INR", accountType: "SECURITIES", trackingMode: "TRANSACTIONS",
+  accounting: { costBasisMethod: "FIFO", costBasisProfile: "GENERIC", poolingScope: "ACCOUNT", lotSelectionStrategy: null }, foreignActivities: 0,
+};
 
 interface Model {
   h: History;
@@ -95,16 +99,24 @@ function accepts(m: Model, from: string, to: string): boolean {
  * ("split-date": a k that splits one date, its last saved row and first missing row on the same
  * local date); `crashInStep4` stores every row, then writes only that many interval keys and stops.
  */
-function drop(tc: TestCase, m: Model, from: string, to: string, opts: { crash?: number | "split-date"; crashInStep4?: number } = {}): DropAnalysis {
+function drop(tc: TestCase, m: Model, from: string, to: string, opts: { crash?: number | "split-date"; crashInStep4?: number; checkOnly?: boolean } = {}): DropAnalysis {
   // A retry after a crash starts as the host would after a restart, from the record in storage (round 27).
   if (m.batch) m.fake = reloadFake(m.fake);
-  const st = statementOf(m, from, to);
+  let st = statementOf(m, from, to);
+  // A refusal from the checks alone (round 1, Codex 22): an Open Lots total ₹1 off fails C8, which
+  // analyseDrop doesn't read, so its analysis admits the drop and only the report refuses it.
+  if (opts.checkOnly) {
+    tc.assume(st.openLots.length > 0);
+    st = { ...st, openLots: st.openLots.map((l, i) => (i === 0 ? { ...l, totalCost: l.totalCost.add(D("1")) } : l)) };
+  }
   // Every value, nested ones included: cloneFake shares the stored row objects, so it couldn't see
   // a row changed in place (round 18, CodeRabbit).
   const before = JSON.stringify(m.fake);
-  const { analysis } = analyse(m.fake, st, LISTINGS, TZ);
-  const expected = accepts(m, from, to);
-  m.log.push(`[${from},${to}] ${JSON.stringify(opts)}: ${analysis.refusals.map((r) => r.code).join(",") || "ok"}`);
+  const { built, analysis } = analyse(m.fake, st, LISTINGS, TZ);
+  // The host writes only what the check report admits (spec §6: any failed check disables Import).
+  const report = checkDrop({ statement: st, built, analysis, account: ACCOUNT });
+  const expected = accepts(m, from, to) && !opts.checkOnly;
+  m.log.push(`[${from},${to}] ${JSON.stringify(opts)}: ${analysis.refusals.map((r) => r.code).join(",") || "ok"}${report.importable ? "" : " (checks refuse)"}`);
   tc.note(m.log[m.log.length - 1]);
   // Every leg pairs and the interval never empties on untampered data, unless the drop leaves a gap
   // (its start interval then belongs to another day).
@@ -114,6 +126,13 @@ function drop(tc: TestCase, m: Model, from: string, to: string, opts: { crash?: 
     assert.equal(analysis.interval!.empty, undefined, "the interval stays non-empty");
   }
   if (!expected) {
+    assert.ok(!report.importable, "the checks refuse");
+    if (opts.checkOnly && accepts(m, from, to)) {
+      assert.deepEqual(analysis.refusals, [], "analyseDrop admits it");
+      assert.deepEqual(report.checks.filter((c) => c.status === "fail").map((c) => c.check), ["C8"]);
+      assert.equal(JSON.stringify(m.fake), before, "nothing is stored, or changed, while the checks refuse");
+      return analysis;
+    }
     assert.ok(analysis.refusals.length > 0, "refused");
     if (m.batch) assert.ok(analysis.refusals.some((r) => r.code === "open-batch"));
     // A later gap is C2's; a first import that doesn't start at inception fails C5's opening rule, or
@@ -124,6 +143,7 @@ function drop(tc: TestCase, m: Model, from: string, to: string, opts: { crash?: 
     return analysis;
   }
   assert.deepEqual(analysis.refusals, [], "accepted");
+  assert.ok(report.importable, JSON.stringify(report.checks.filter((c) => c.status === "fail")));
   const rows = analysis.toSend.map((i) => storedFromPlan(analysis.plan[i]));
   if (opts.crash !== undefined) {
     let k: number;
@@ -187,6 +207,13 @@ const machine: hegel.stateful.StateMachine<Model> = {
       tc.assume(p !== undefined);
       drop(tc, m, p!.from, p!.to);
     } },
+    // The next drop with a C8-only tampering: refused by the checks alone, nothing written.
+    checkOnly: (tc: TestCase, m: Model) => {
+      const to = recordTo(m);
+      const p = m.batch ? { from: m.batch[0], to: m.batch[1] } : m.pieces.find((x) => x.from === (to === null ? m.h.inception : addDays(to, 1)));
+      tc.assume(p !== undefined);
+      drop(tc, m, p!.from, p!.to, { checkOnly: true });
+    },
     // A drop starting on or before the day after the checkpoint and ending after it.
     overlap: (tc: TestCase, m: Model) => {
       const t = toIndex(m);

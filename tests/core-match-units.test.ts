@@ -7,15 +7,15 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   type AccountRecord, type Listings, type StoredActivity, type StoredState, batchStatus, build, commit, computeRounding, digestOf, economicOfPlanned, legCash, pairSettlements,
-  planHash, recordWithBatch, replaySet, tradeMetadata, timezoneMatches, walkPasses,
+  checkDrop, planHash, recordWithBatch, replaySet, tradeMetadata, timezoneMatches, walkPasses,
 } from "../src/core/index.ts";
 
+/** Hand-built statements get footers rebuilt from their rows (refoot), so C5's footers pass (step 6). */
+const analyse = (f: Fake, st: Statement, l: Listings, tz: string | undefined) => analyseFake(f, refoot(st), l, tz);
 /**
  * `commit` with Wealthfolio's timezone unchanged since the drop was pinned (the record's own zone):
  * the case nearly every read-back test means. The timezone check itself is tested on `commit`.
  */
-/** Hand-built statements get footers rebuilt from their rows (refoot), so C5's footers pass (step 6). */
-const analyse = (f: Fake, st: Statement, l: Listings, tz: string | undefined) => analyseFake(f, refoot(st), l, tz);
 const commitPinned = (a: Parameters<typeof commit>[0], record: AccountRecord, rows: readonly StoredActivity[], resolved?: Listings) =>
   commit(a, record, rows, { timezoneNow: record.timezone, ...(resolved ? { resolved } : {}) });
 
@@ -308,7 +308,7 @@ test("a rounding on a date the pinned zone skipped is the builder's typed proble
   assert.deepEqual(first.refusals, []);
   importInto(f, first, first.toSend.map((i) => storedFromPlan(first.plan[i], tz)));
   const st = remap(S03(), map);
-  const a = analyse(f, st, LISTINGS, tz).analysis;
+  const { built, analysis: a } = analyse(f, st, LISTINGS, tz);
   const t = a.refusals.find((r) => r.code === "time");
   assert.ok(t && t.code === "time");
   assert.equal(t.problem.code, "skipped-local-time");
@@ -322,6 +322,12 @@ test("a rounding on a date the pinned zone skipped is the builder's typed proble
   assert.ok(!/Apia|2011|EXAMPLE|ZZ0001/.test(t.problem.message));
   assert.deepEqual(a.plan, []);
   assert.deepEqual(a.toSend, []);
+  // The replay still holds the built trades (round 1, item 3): C7–C9 pass; C6 and C11 aren't evaluated.
+  const account = { isActive: true, isArchived: false, currency: "INR", accountType: "SECURITIES", trackingMode: "TRANSACTIONS", foreignActivities: 0 };
+  const rep = checkDrop({ statement: refoot(st), built, analysis: a, account });
+  const status = Object.fromEntries(rep.checks.map((c) => [c.check, c.status]));
+  assert.deepEqual([status.C7, status.C8, status.C9, status.C6, status.C11], ["pass", "pass", "pass", "not-applicable", "not-applicable"]);
+  assert.deepEqual(rep.other.map((x) => x.code), ["skipped-local-time"]);
 });
 
 test("a period outside 1990 … 2099 is refused first; a rounding there would be the builder's date-out-of-range", () => {
