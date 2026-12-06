@@ -30,3 +30,23 @@ for (const mode of ["identical", "mixed"] as const) {
     assert.ok(out.sampledHeapMiB < 400, `${out.sampledHeapMiB} MiB sampled`);
   });
 }
+
+for (const n of [1000, 4000]) {
+  test(`G3: ${n} ₹1.00 and ₹1.0049 buys with a deep eligible matching stop on the work budget within seconds`, () => {
+    const t0 = performance.now();
+    const r = spawnSync(process.execPath, ["--max-old-space-size=512", "tests/support/dense-pairing.ts", String(n), "deep"], {
+      encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL",
+    });
+    const ms = performance.now() - t0;
+    assert.equal(r.error, undefined, `spawn failed: ${r.error}`);
+    assert.equal(r.status, 0, `child failed: ${r.signal ?? ""} ${r.stderr.slice(-500)}`);
+    const out = JSON.parse(r.stdout.trim().split("\n").at(-1)!);
+    assert.ok(out.complete);
+    if (!out.eligible) {
+      assert.equal(out.workExhausted, true);
+      assert.ok(out.refusals.includes("pairing-budget"));
+      assert.ok(out.edgeVisits + out.searchSteps <= 100_000_000 + 2 * n * n, `${out.edgeVisits} edge visits`);
+    }
+    assert.ok(ms < 20_000, `${ms} ms`);
+  });
+}
