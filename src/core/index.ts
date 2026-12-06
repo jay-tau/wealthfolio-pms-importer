@@ -20,7 +20,7 @@ export {
   type IntervalEmpty, type IntervalStart, type IntervalWalk,
 } from "./interval.ts";
 export {
-  HALF_PAISA, PAIRING_BUDGET, PAIRING_WORK_BUDGET, carryIns, dueLegs, legCash, pairSettlements,
+  HALF_PAISA, PAIRING_BUDGET, PAIRING_WORK_BUDGET, carryIns, rowClassKey, dueLegs, legCash, pairSettlements,
   type DueTrade, type Leg, type Pair, type Pairing,
 } from "./pairing.ts";
 export {
@@ -31,7 +31,7 @@ export { canonicalSeconds, compareInstants, instantSeconds } from "./instant.ts"
 export { MAX_OFFSET, localDateOf, offsetText, recoveryTimes, wallMs, type RecoveryTimes } from "./recovery.ts";
 export {
   ADDON_ID, MAX_GENERATION_LENGTH, MAX_STORAGE_KEY_LENGTH, RANGE_DAYS, STORAGE_PAYLOAD_LIMIT,
-  decodeDays, encodeDays, parseRecord, recordPayloadBytes, serializeRecord, storagePayloadBytes,
+  decodeDays, encodeDays, isValidGeneration, parseRecord, recordPayloadBytes, serializeRecord, storagePayloadBytes,
 } from "./record.ts";
 export { replaySet, type ReplayItem } from "./replay.ts";
 export { computeRounding, roundingActivity, type RoundingDay, type RoundingResult } from "./rounding.ts";

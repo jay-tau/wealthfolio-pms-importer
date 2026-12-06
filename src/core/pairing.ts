@@ -230,6 +230,9 @@ function candidates(statement: Statement, due: readonly DueTrade[], legs: readon
  * charges one unit of the search's work budget and says whether it was available: the check charges
  * its own work (each row it walks) before doing it, and returns "budget" once it's refused.
  */
+/** A row's class: the lists it's in, as one key ("1,23" and "1,2,3" differ). */
+export const rowClassKey = (listIds: readonly number[]): string => listIds.join(",");
+
 export type Eligible = (due: DueTrade[], pairs: Pair[], changed: readonly number[] | undefined, charge: () => boolean) => boolean | "never" | "budget";
 
 /**
@@ -365,7 +368,7 @@ export function pairSettlements(
   const classIds = new Map<string, number>();
   const rowClass = new Int32Array(R).fill(-1);
   for (const [r, ids] of classKey) {
-    const k = ids.join();
+    const k = rowClassKey(ids);
     let c = classIds.get(k);
     if (c === undefined) classIds.set(k, (c = classIds.size));
     rowClass[r] = c;
@@ -407,8 +410,11 @@ export function pairSettlements(
       for (const r of cand[u]) {
         if (!charge()) return false;
         edges++;
-        // Rows at or before the signature's last fixed row are held by fixed legs (its members take
-        // rows in order); the bound only saves visiting them.
+        // Rows at or before the signature's last fixed row are never this leg's in a matching the
+        // search counts: its signature's members take increasing rows, and that row is the last
+        // fixed member's. Such a row may be held by a fixed leg, or free, or held by an unfixed leg
+        // of another signature; the bound keeps the path off all of them, and saves visiting them
+        // (the round 9 test pins its work at 77 units, refused at 76).
         if (r <= min || visitedRow[r] === stamp) continue;
         const owner = rowOwner[r];
         if (owner >= 0 && fixed[owner]) continue;
@@ -452,7 +458,14 @@ export function pairSettlements(
       setRow(list[k], l);
     }
   }
-  for (let l = 0; l < L; l++) if (legRow[l] < 0) augment(l);
+  // A leg with no augmenting path never gets one after other paths are augmented (Kuhn's algorithm),
+  // and legs sharing a candidate list have the same neighbours, so once one leg of a list fails the
+  // rest of that list are skipped: 19,000 legs for 9,500 rows fail once, not 9,500 times.
+  const noPath = new Set<number>();
+  for (let l = 0; l < L; l++) {
+    if (legRow[l] >= 0 || noPath.has(listId[l])) continue;
+    if (!augment(l)) noPath.add(listId[l]);
+  }
   undo.length = 0;
   const matched = legRow.reduce((n, r) => n + (r >= 0 ? 1 : 0), 0);
 
@@ -501,6 +514,9 @@ export function pairSettlements(
       const j = rowOwner[list[p]];
       if (j < 0 || fixed[j] || sig[j] !== sig[l]) continue;
       setRow(list[p], -1);
+      // Clearing rowOwner alone already frees the row, and augment, started at j, never reads j's
+      // old row before it gives j a new one; resetting legRow keeps the two arrays consistent
+      // for everything else that reads them.
       setLeg(j, -1);
       loose.push(j);
     }
