@@ -1,9 +1,9 @@
 // Test helper: a small drop written as the three required WealthSpectrum CSVs (Transaction
 // Statement, Bank Book, Open Lots) in the fixtures' layouts, then read back with the real parser, so
 // a test's figures go through the parser's own limits (15 integer digits, decimals, sections).
-// Made-up names, codes and figures only. It writes one-share buys with no brokerage only: a sale
-// would need the Capital Gain/Loss report, and several shares or brokerage per share would need
-// unit costs this helper doesn't compute (round 15).
+// Made-up names, codes and figures only. It writes buys with no brokerage only (a sale would need
+// the Capital Gain/Loss report, and brokerage per share unit costs this helper doesn't compute):
+// Settlement Amount = quantity × price + STT, unit cost = price, total cost = quantity × price.
 
 import { Decimal, type Statement, readDrop } from "../../src/wealthspectrum/index.ts";
 
@@ -13,12 +13,13 @@ export const SECURITIES = {
 } as const;
 export type Sec = keyof typeof SECURITIES;
 
-/** A buy of one share at `price`, with no brokerage; its Settlement Amount is price + STT. */
+/** A buy of `qty` shares (default 1, at most 3 decimals) at `price`, with no brokerage. */
 export interface CsvTrade {
   sec?: Sec;
   date: string;
   /** Settlement date (default `date`). */
   settle?: string;
+  qty?: string;
   price: string;
   stt?: string;
 }
@@ -44,7 +45,9 @@ const lines = (rs: string[]) => rs.join("\n") + "\n";
 const HEAD = ["EXAMPLE PORTFOLIO MANAGERS PVT LTD", '"1 EXAMPLE ROAD\nEXAMPLE NAGAR\nEXAMPLE CITY 000000\nINDIA"'];
 const ACCOUNT = (code: string) => `Account : ${code}     EXAMPLE CLIENT`;
 
-const amountOf = (t: CsvTrade) => D(t.price).add(D(t.stt ?? "0")).toString();
+const qtyOf = (t: CsvTrade) => t.qty ?? "1";
+const costOf = (t: CsvTrade) => D(qtyOf(t)).mul(D(t.price));
+const amountOf = (t: CsvTrade) => costOf(t).add(D(t.stt ?? "0")).toString();
 
 /** The three CSV texts of a drop over [from, to]. */
 export function csvTexts(spec: { from: string; to: string; trades: CsvTrade[]; rows: CsvRow[]; opening?: string; code?: string }): string[] {
@@ -63,7 +66,7 @@ export function csvTexts(spec: { from: string; to: string; trades: CsvTrade[]; r
       if (group.length === 0) continue;
       ts.push(pad(etf ? "Shares - Equity ETF" : "Shares - Listed", 10));
       for (const t of group) {
-        ts.push(["Buy", dmy(t.date), dmy(t.settle ?? t.date), SECURITIES[t.sec ?? "ETF"].name, "NSE", num("1", 3), num(t.price, 4),
+        ts.push(["Buy", dmy(t.date), dmy(t.settle ?? t.date), SECURITIES[t.sec ?? "ETF"].name, "NSE", num(qtyOf(t), 3), num(t.price, 4),
           num("0", 4), num(t.stt ?? "0", 2), num(amountOf(t), 2)].join(","));
       }
     }
@@ -112,13 +115,13 @@ export function csvTexts(spec: { from: string; to: string; trades: CsvTrade[]; r
     let cost = D("0");
     for (const t of lots) {
       const s = SECURITIES[t.sec ?? "ETF"];
-      const total = D(amountOf(t)).sub(D(t.stt ?? "0"));
-      qty = qty.add(D("1"));
+      const total = costOf(t);
+      qty = qty.add(D(qtyOf(t)));
       cost = cost.add(total.round(2));
       const days = Math.round((Date.parse(spec.to) - Date.parse(t.date)) / 86_400_000);
       const cost2 = total.round(2).toString();
-      const unit4 = total.round(4).toString();
-      ol.push([s.name, code, dmy(t.date), num("1", 3), num(unit4, 4), num(cost2, 2), num(unit4, 4), num(cost2, 2), "0.00", String(days), "ST", "0.00", "0.00", " ", "0.00", s.isin, ""].join(","));
+      const unit4 = D(t.price).round(4).toString();
+      ol.push([s.name, code, dmy(t.date), num(qtyOf(t), 3), num(unit4, 4), num(cost2, 2), num(unit4, 4), num(cost2, 2), "0.00", String(days), "ST", "0.00", "0.00", " ", "0.00", s.isin, ""].join(","));
     }
     ol.push(`${label} Total,,,${num(qty.toString(), 3)},,${num(cost.toString(), 2)},,${num(cost.toString(), 2)},0.00,,,,,,,`);
     allQty = allQty.add(qty);

@@ -1,7 +1,8 @@
-// A static guard (round 14, Codex 2–8): money, quantities, cash and instants in the core are exact
+// A static guard (rounds 14–16): money, quantities, cash and instants in the core are exact
 // (Decimal, bigint); a conversion to a JS float loses digits at ₹ trillions and below a paisa at
-// fractions. Every float construct in src/core must be one listed here, with the reason it's safe.
-// A new one fails this test until it's reviewed and listed.
+// fractions, and rounding a Decimal to a few places loses them on purpose. Every such construct in
+// src/core must be one listed here, with the reason it's safe. A new one fails this test until it's
+// reviewed and listed.
 
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
@@ -24,6 +25,11 @@ const PATTERNS: [string, RegExp][] = [
   // Arithmetic that only coerces: x * 1, x - 0 (round 15).
   ["* 1", /\*\s*1(?![\d.])/],
   ["- 0", /[^-]-\s*0(?![\d.])/],
+  // Rounding an exact value to fewer places (round 16): money, quantities and cash keep every
+  // digit in the core; Decimal's own round() is for display and tests only.
+  ["Decimal rounding", /(?<!\bMath)\.round\(/],
+  ["toDecimalPlaces", /\btoDecimalPlaces\b/],
+  ["toSignificantDigits", /\btoSignificantDigits\b/],
 ];
 
 /** Each allowed use: the file, a snippet of the line, and why it's not money, quantity or an exact instant. */
@@ -79,6 +85,7 @@ test("float guard: the patterns catch what they're for", () => {
     "const x = Number(a.amount.toString());", "const y = parseFloat(s);", "const n = parseInt(s, 10);", "a.toFixed(2)", "x.toPrecision(3)",
     "const z = +a.amount;", "return +s;", "f(+x)", "Math.round(a)", "Math.trunc(b)", "Decimal.of(x)", "Number.parseFloat(s)", "s.map(Number)",
     "Decimal.parse(String(-a.amount.toString()))", "return -s;", "const n = -x;", "const c = s * 1;", "const d = s - 0;", "f(x-0)",
+    "amount: b.amount.round(4),", "d.round(2, \"half-up\")", "x.toDecimalPlaces(2)",
   ]) assert.ok(caught(bad), bad);
   for (const ok of ["a + b", "i++", "x += 1", "a.add(b)", "`${a}+${b}`", "const s = a.toString();", "a - b", "i--", "x -= 1", "const k = -1;", "n * 10", "x - 0.5", "a.sub(b)", "y * 1000", "z - 01"]) {
     assert.ok(!caught(ok), ok);

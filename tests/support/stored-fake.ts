@@ -116,12 +116,13 @@ export function analyse(f: Fake, statement: Statement, listings: Listings, timez
  * storing the rows; `crashInStep4` after writing that many of the interval keys.
  */
 export function importInto(f: Fake, analysis: DropAnalysis, rows: StoredActivity[], opts: { crash?: boolean; crashInStep4?: number } = {}): void {
-  f.record = recordWithBatch(analysis, f.record, `G${f.generations + 1}`);
+  // The write helpers get frozen copies too: they must return new records, never change their input.
+  f.record = recordWithBatch(analysis, f.record ? frozenRecord(f.record) : undefined, `G${f.generations + 1}`);
   if (f.record.generation === `G${f.generations + 1}`) f.generations++;
   writeRecord(f, f.record);
   f.activities.push(...rows);
   if (opts.crash) return;
-  const c = commit(analysis, f.record, f.activities);
+  const c = commit(analysis, frozenRecord(f.record), f.activities);
   if (!c.ok) throw new Error(`commit refused: ${JSON.stringify(c)}`);
   const entries = Object.entries(c.intervals);
   for (const [d, i] of entries.slice(0, opts.crashInStep4 ?? entries.length)) setKey(f, f.record.generation, d, i);
