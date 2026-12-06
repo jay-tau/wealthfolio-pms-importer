@@ -310,8 +310,15 @@ Pacific/Apia skipped 30/12/2011) fails that, and the drop is refused with a fixe
 the row's position, naming no zone. An activity dated before 1 January 1990 or after 31 December
 2099 is refused the same way: these statements don't go back that far, before 1972 some zones had
 offsets with seconds, which RFC 3339 can't write, and far enough ahead a time crosses into year
-10000, which it can't write either. k runs to 53,999 (23:59:59) and the last slot is kept for the day's rounding,
-so a day with more than 53,998 other activities is refused.
+10000, which it can't write either. k runs to 43,200 (21:00:00) and the last slot is kept for the day's rounding,
+so a day with more than 43,199 other activities is refused. The window 09:00:01 … 21:00:00 keeps
+every time at least 3 hours from midnight (9 from the one before): the add-on computes times with
+the browser's timezone rules, which can be older or newer than Wealthfolio's (America/Asuncion
+moved from −04:00 to −03:00 in 2024, and a browser with the older rules would send 23:00 −04:00,
+which Wealthfolio books on the next day). A disagreement of up to 3 hours can't move an activity
+to another date. The recovery of an open batch (below) sends the same wall times, 09:00:00 + k, so
+its rows stay inside the window too. Not covered: rules that disagree by more than 3 hours at an
+activity's time. The add-on can't read Wealthfolio's rules, so it can't detect that.
 
 Order matters for FIFO within a security, and for the dates and same-day order C11 compares across
 drops. Same-ISIN
@@ -494,8 +501,13 @@ Add-on storage can only get, set and delete a key it names exactly; it can't lis
 relies on finding keys by prefix: every key the add-on reads or deletes is named by the record.
 
 - `fingerprint` = SHA-256(salt + client code). `timezone` is pinned at the first import (§3.7).
-- `generation` = a random value of at most 64 characters (a UUID is 36) created with the record (a fresh one each time a record is created,
-  never reused). Interval keys carry it, and only keys under the record's current generation are
+- `generation` = a random value created with the record (a fresh one each time a record is created,
+  never reused): 1 to 64 ASCII letters, digits, `_`, `.` or `-` (a UUID is 36). It goes into every
+  interval key, and Wealthfolio allows only letters, digits and `_ . : -` in a storage key (v3.13.1,
+  `validate_storage_key`); `:` separates the key's parts, so it's left out. A new record is made
+  only with such a generation (anything else is a host error), and a stored record with any other
+  generation isn't one this add-on wrote: it doesn't parse, and a drop against it is refused
+  (`generation`) before anything else but the period gate. Interval keys carry it, and only keys under the record's current generation are
   ever read. Keys from an older generation (left by an interrupted "Forget this account", §7.3)
   are never read, so they can't be mistaken for this history's, whatever their dates.
 - `intervalDates` = every date the record has written, or is about to write, an interval key for,
