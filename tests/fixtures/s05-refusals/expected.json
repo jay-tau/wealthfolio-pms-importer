@@ -99,8 +99,8 @@
           "why": "The client code ZZ0002 is the same in all four files, but SHA-256(salt + ZZ0002) isn't the stored fingerprint, which was made from ZZ0001."
         },
         "C3": "pass",
-        "C4": "pass",
-        "C5": "pass",
+        "C4": "not-evaluated",
+        "C5": "not-evaluated",
         "C6": "not-applicable",
         "C7": "pass",
         "C8": "pass",
@@ -157,8 +157,8 @@
           "why": "The record's pinned timezone is Asia/Kolkata, but Wealthfolio's timezone setting is now UTC. C2 requires them to be equal (spec §3.7, §6), because rebuilt times would differ from stored ones. The screen explains this."
         },
         "C3": "pass",
-        "C4": "pass",
-        "C5": "pass",
+        "C4": "not-evaluated",
+        "C5": "not-evaluated",
         "C6": "not-applicable",
         "C7": "pass",
         "C8": "pass",

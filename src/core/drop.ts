@@ -14,6 +14,7 @@ import { type DueTrade, type Pairing, legCash, pairSettlements } from "./pairing
 import {
   type BatchStatus, type Gap, type Overlap, batchStatus, compareOverlap, compareRows, duplicateIds, findGap, fingerprintOf, historyOrderViolations, timezoneMatches,
 } from "./periods.ts";
+import { footersPass as footersPassOf } from "./footers.ts";
 import { type BuildProblem, buildProblem } from "./problems.ts";
 import { inMargin, recoveryTimes } from "./recovery.ts";
 import { MAX_GENERATION_LENGTH, MAX_STORAGE_KEY_LENGTH, STORAGE_PAYLOAD_LIMIT, isValidGeneration, recordPayloadBytes } from "./record.ts";
@@ -36,8 +37,9 @@ export interface DropInput {
   /** Wealthfolio's timezone setting now. */
   timezoneNow: string | undefined;
   /**
-   * C5's matching-independent part: the Bank Total and Grand Total footers (spec §6 C5). Step 6
-   * computes it; pairing treats every matching as ineligible when it's false (spec §3.6). Default true.
+   * C5's matching-independent part: the Bank Total and Grand Total footers (spec §6 C5); pairing
+   * treats every matching as ineligible when it's false (spec §3.6). Computed from the statement
+   * (footers.ts) unless given; tests give it to probe pairing alone.
    */
   footersPass?: boolean;
   /**
@@ -222,14 +224,17 @@ export function analyseDrop(input: DropInput): DropAnalysis {
   // still gives C7–C9.
   if (refusals.some((r) => r.code === "timezone" || r.code === "client-code" || r.code === "digest")) {
     const early = refusedEarly(input, pinned, refusals[0]);
+    // Whether C11 would have had anything to compare (compareOverlap's `applicable`), without the plan.
+    const recordTo = record?.to ?? null;
+    const applicable = (recordTo !== null && from <= recordTo) || stored.activities.some((a) => recordTo === null || a.localDate > recordTo);
     return {
-      ...early, scope: "identity", fingerprint, digest, refusals, pendingAtTo, isinOf,
+      ...early, scope: "identity", fingerprint, digest, refusals, pendingAtTo, isinOf, overlap: { ...early.overlap, applicable },
       replay: replaySet(built.activities, built, stored.activities, from, to, listings),
     };
   }
 
   // Pairing prefers a matching under which C5 passes (spec §3.6); C5 is evaluated only with one.
-  const footersPass = input.footersPass ?? true;
+  const footersPass = input.footersPass ?? footersPassOf(statement);
   // The stored walk (§3.4) is what storage keeps and what committed keys are compared with; each
   // matching's own exact walk decides whether it's eligible. Both are built only once a complete
   // matching is being checked (C5 isn't evaluated otherwise). When the footers fail, the search

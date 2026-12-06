@@ -18,6 +18,8 @@ export interface ReplayItem {
   dayOrder: number;
   /** BUY and SELL: the ISIN, from the build or, for stored rows, from the listing with that assetId. */
   isin?: string;
+  /** A stored row's Wealthfolio asset, when it has one (its holding when no listing names its ISIN). */
+  assetId?: string;
   quantity?: Decimal;
   /** BUY and SELL: the exact amount (lot cost or proceeds). */
   amount: Decimal;
@@ -45,6 +47,7 @@ function fromStored(a: StoredActivity, dayOrder: number, isinOfAsset: Map<string
   // with an asset always has a quantity, so gating quantity or ISIN on the metadata as well would
   // leave every valid committed row unchanged (rounds 12 and 14: equivalent mutants).
   if (a.quantity !== undefined) item.quantity = a.quantity;
+  if (a.assetId !== undefined) item.assetId = a.assetId;
   if (a.assetId !== undefined && isinOfAsset.has(a.assetId)) item.isin = isinOfAsset.get(a.assetId);
   if (m) {
     item.settlementDate = m.settlementDate;

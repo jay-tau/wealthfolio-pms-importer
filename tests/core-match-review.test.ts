@@ -10,7 +10,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  type AccountRecord, type BuildResult, type Interval, type Listings, type StoredActivity, type StoredState, MAX_OFFSET, PAIRING_BUDGET, accountKey, analyseDrop, build,
+  type AccountRecord, type BuildResult, type DropInput, type Interval, type Listings, type StoredActivity, type StoredState, MAX_OFFSET, PAIRING_BUDGET, accountKey, analyseDrop as analyseDropRaw, build,
   canonicalInstant, canonicalSeconds, commit, digestOf, fingerprintOf, instantSeconds, intervalKey, localDateOf, offsetText, pairSettlements, planHash,
   intervalStart, recordWithBatch, recoveryTimes, replaySet, timeOf, timezoneMatches, tradeMetadata, walkChecker, walkInterval, walkPasses,
   type DueTrade, type Pair, addDays, batchStatus, byInstant, carryIns, compareInstants, compareOverlap, compareRows, dayRanks, duplicateIds, historyOrderViolations, parseRecord,
@@ -26,9 +26,10 @@ const commitPinned = (a: Parameters<typeof commit>[0], record: AccountRecord, ro
 
 import { Decimal, type LedgerRow, type Statement, type Trade, readDrop } from "../src/wealthspectrum/index.ts";
 import {
-  type Fake, SALT, analyse, cloneFake, currentKeys, reloadFake, deleteKey, emptyFake, getKey, importInto, keysOf, reads, setKey, storedFromPlan, view,
+  type Fake, SALT, analyse as analyseFake, cloneFake, currentKeys, reloadFake, deleteKey, emptyFake, getKey, importInto, keysOf, reads, setKey, storedFromPlan, view,
 } from "./support/stored-fake.ts";
 import { type CsvRow, type CsvTrade, csvDrop } from "./support/csv-drop.ts";
+import { refoot } from "./support/refoot.ts";
 
 const read = (p: string) => readFileSync("tests/fixtures/" + p, "utf8");
 const files = (dir: string, names: string[]) => readDrop(names.map((n) => read(`${dir}/${n}.csv`))).statement!;
@@ -42,6 +43,13 @@ const LISTINGS: Listings = {
   INE000Y01012: { symbol: "EXPOW", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY", assetId: "asset-expow" },
   INF000Z01018: { symbol: "EXETF", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "ETF", assetId: "asset-exetf" },
 };
+/**
+ * The statements here are often built or changed by hand, Bank Book rows included. Their footers
+ * are rebuilt from the rows (refoot), so C5's footers, which analyseDrop reads since step 6, pass
+ * and each test probes what it means to. Tests of the footers themselves pass `footersPass`.
+ */
+const analyse = (f: Fake, st: Statement, l: Listings, tz: string | undefined) => analyseFake(f, refoot(st), l, tz);
+const analyseDrop = (input: DropInput) => analyseDropRaw({ ...input, statement: refoot(input.statement) });
 const sha = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
 const iv = (i: Interval | undefined) => (i ? [i.lo.toString(), i.hi.toString()] : undefined);
 const codes = (f: Fake, st: Statement) => analyse(f, st, LISTINGS, TZ).analysis.refusals.map((r) => r.code);

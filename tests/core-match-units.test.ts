@@ -14,11 +14,14 @@ import {
  * `commit` with Wealthfolio's timezone unchanged since the drop was pinned (the record's own zone):
  * the case nearly every read-back test means. The timezone check itself is tested on `commit`.
  */
+/** Hand-built statements get footers rebuilt from their rows (refoot), so C5's footers pass (step 6). */
+const analyse = (f: Fake, st: Statement, l: Listings, tz: string | undefined) => analyseFake(f, refoot(st), l, tz);
 const commitPinned = (a: Parameters<typeof commit>[0], record: AccountRecord, rows: readonly StoredActivity[], resolved?: Listings) =>
   commit(a, record, rows, { timezoneNow: record.timezone, ...(resolved ? { resolved } : {}) });
 
 import { Decimal, type LedgerRow, type Statement, type Trade, readDrop } from "../src/wealthspectrum/index.ts";
-import { type Fake, analyse, emptyFake, getKey, importInto, setKey, storedFromPlan, view } from "./support/stored-fake.ts";
+import { type Fake, analyse as analyseFake, emptyFake, getKey, importInto, setKey, storedFromPlan, view } from "./support/stored-fake.ts";
+import { refoot } from "./support/refoot.ts";
 
 const read = (p: string) => readFileSync("tests/fixtures/" + p, "utf8");
 const files = (dir: string, names: string[]) => readDrop(names.map((n) => read(`${dir}/${n}.csv`))).statement!;

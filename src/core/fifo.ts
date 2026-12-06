@@ -1,0 +1,96 @@
+// The FIFO replay (spec §6) over the replay set, by Wealthfolio's rules: a BUY opens a lot whose
+// cost is the BUY's amount; a SELL relieves the oldest lots of its holding first, prorating a
+// partly relieved lot's cost by quantity, and its proceeds (the SELL's amount) across the lots it
+// relieves by quantity. Exact: costs and proceeds are fractions (fraction.ts), never floats.
+//
+// A holding is an ISIN; a stored trade whose asset no listing names is held under its asset ID (it
+// can't match an Open Lots row, so C7 reports it).
+
+import { Decimal } from "../wealthspectrum/decimal.ts";
+import type { LocalDate } from "../wealthspectrum/types.ts";
+import { Fraction } from "./fraction.ts";
+import type { ReplayItem } from "./replay.ts";
+
+export interface ReplayLot {
+  /** The holding: the ISIN, or "asset:<assetId>" for a stored trade no listing names. */
+  holding: string;
+  /** The BUY's record ID. */
+  recordId: string;
+  origin: ReplayItem["origin"];
+  buyDate: LocalDate;
+  /** What's left of the lot. */
+  quantity: Decimal;
+  /** Its cost: the BUY's amount, less what earlier sales relieved. */
+  cost: Fraction;
+}
+
+export interface Disposal {
+  /** The SELL's record ID. */
+  saleRecordId: string;
+  holding: string;
+  saleDate: LocalDate;
+  /** The relieved lot's BUY. */
+  lotRecordId: string;
+  purchaseDate: LocalDate;
+  quantity: Decimal;
+  /** The sale's amount × quantity ÷ the sale's quantity. */
+  proceeds: Fraction;
+  /** The lot's cost × quantity ÷ the lot's quantity before this relief. */
+  cost: Fraction;
+}
+
+export interface FifoResult {
+  /** Open lots after the last item, by holding in the order first bought, then FIFO order. */
+  lots: ReplayLot[];
+  /** Every relief, in replay order. */
+  disposals: Disposal[];
+  /** SELLs of more than the holding had: their record IDs. */
+  oversold: string[];
+  /** BUYs and SELLs without a quantity > 0: they can't open or relieve a lot. */
+  malformed: string[];
+  /** The replay's cash: the sum of every item's signed cash. */
+  cash: Decimal;
+}
+
+export const holdingOf = (i: ReplayItem): string => i.isin ?? `asset:${i.assetId ?? ""}`;
+
+export function fifoReplay(replay: readonly ReplayItem[]): FifoResult {
+  const open = new Map<string, ReplayLot[]>();
+  const disposals: Disposal[] = [];
+  const oversold: string[] = [];
+  const malformed: string[] = [];
+  let cash = Decimal.ZERO;
+  for (const item of replay) {
+    cash = cash.add(item.cash);
+    if (item.type !== "BUY" && item.type !== "SELL") continue;
+    const quantity = item.quantity;
+    if (quantity === undefined || quantity.sign() <= 0) {
+      malformed.push(item.recordId);
+      continue;
+    }
+    const holding = holdingOf(item);
+    let queue = open.get(holding);
+    if (!queue) open.set(holding, (queue = []));
+    if (item.type === "BUY") {
+      queue.push({ holding, recordId: item.recordId, origin: item.origin, buyDate: item.localDate, quantity, cost: Fraction.from(item.amount) });
+      continue;
+    }
+    const sold = Fraction.from(quantity);
+    const amount = Fraction.from(item.amount);
+    let left = quantity;
+    while (left.sign() > 0 && queue.length > 0) {
+      const lot = queue[0];
+      const take = lot.quantity.lte(left) ? lot.quantity : left;
+      const cost = lot.cost.mul(Fraction.from(take)).div(Fraction.from(lot.quantity));
+      disposals.push({
+        saleRecordId: item.recordId, holding, saleDate: item.localDate, lotRecordId: lot.recordId, purchaseDate: lot.buyDate,
+        quantity: take, proceeds: amount.mul(Fraction.from(take)).div(sold), cost,
+      });
+      if (take.eq(lot.quantity)) queue.shift();
+      else queue[0] = { ...lot, quantity: lot.quantity.sub(take), cost: lot.cost.sub(cost) };
+      left = left.sub(take);
+    }
+    if (left.sign() > 0) oversold.push(item.recordId);
+  }
+  return { lots: [...open.values()].flat(), disposals, oversold, malformed, cash };
+}

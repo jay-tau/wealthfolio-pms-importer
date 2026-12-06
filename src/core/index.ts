@@ -34,6 +34,13 @@ export {
   decodeDays, encodeDays, isValidGeneration, parseRecord, recordPayloadBytes, serializeRecord, storagePayloadBytes,
 } from "./record.ts";
 export { replaySet, type ReplayItem } from "./replay.ts";
+export { Fraction } from "./fraction.ts";
+export { fifoReplay, holdingOf, type Disposal, type FifoResult, type ReplayLot } from "./fifo.ts";
+export { footerMismatches, footersPass, type FooterColumn, type FooterMismatch } from "./footers.ts";
+export {
+  CHECK_IDS, CHECK_TITLES, checkDrop, finding, findingDescriptions, problemReport,
+  type AccountFacts, type CheckId, type CheckInput, type CheckReport, type CheckResult, type CheckStatus, type Finding, type FindingCode,
+} from "./checks.ts";
 export { computeRounding, roundingActivity, type RoundingDay, type RoundingResult } from "./rounding.ts";
 export {
   ECONOMIC_FIELDS, accountKey, byInstant, canonicalInstant, committedIntervals, dayRanks, digestOf, economicDifferences,
