@@ -4403,3 +4403,72 @@ test("agy 2 (round 27): history order counts only POSTED committed rows", () => 
   assert.deepEqual(historyOrderViolations(fresh, [later], NOV16), ["ws1:fresh"]);
   assert.deepEqual(historyOrderViolations(fresh, [{ ...later, status: "DRAFT" }], NOV16), []);
 });
+
+// ---------------------------------------------------------------------------------------------------
+// Round 28
+
+const ETF_ISIN = "INF000Z01018";
+const IND_ISIN = "INE000X01014";
+/** LISTINGS with the ETF's asset not yet known (to be resolved by the host after `import`). */
+const ETF_UNRESOLVED: Listings = { ...LISTINGS, [ETF_ISIN]: { ...LISTINGS[ETF_ISIN], assetId: undefined } };
+/** At commit, the ETF "resolved" to the INDUSTRIES asset. */
+const ETF_AS_IND: Listings = { ...LISTINGS, [ETF_ISIN]: { ...LISTINGS[ETF_ISIN], assetId: LISTINGS[IND_ISIN].assetId } };
+
+test("Codex 1 (round 28): a saved sale gone from an all-saved recovery's read-back is missing; history is unchanged", () => {
+  const { f, r } = allSavedS03();
+  const sale = f.activities.find((a) => a.activityType === "SELL" && a.localDate === "2026-11-24")!;
+  const back = commitPinned(r, f.record!, f.activities.filter((a) => a !== sale));
+  assert.ok(!back.ok);
+  assert.deepEqual([back.missing, back.digestChanged], [[sale.recordId], false]);
+});
+
+test("Codex 2 (round 28): each unresolved trade is checked against the host-resolved asset, not just the first per ISIN", () => {
+  const a = analyse(emptyFake(), S01(), ETF_UNRESOLVED, TZ).analysis;
+  assert.deepEqual(a.refusals, []);
+  const rows = a.toSend.map((i) => storedFromPlan(a.plan[i]));
+  const etf = rows.filter((x) => x.activityType === "BUY" && a.isinOf[x.recordId] === ETF_ISIN);
+  assert.equal(etf.length, 2);
+  assert.ok(etf.every((x) => x.assetId === undefined));
+  const record = recordWithBatch(a, undefined, "G1");
+  const as = (ids: Record<string, string>) => rows.map((x) => (x.recordId in ids ? { ...x, assetId: ids[x.recordId] } : x));
+  assert.ok(commitPinned(a, record, as({ [etf[0].recordId]: "asset-exetf", [etf[1].recordId]: "asset-exetf" }), LISTINGS).ok);
+  const back = commitPinned(a, record, as({ [etf[0].recordId]: "asset-exetf", [etf[1].recordId]: "asset-exind" }), LISTINGS);
+  assert.ok(!back.ok);
+  assert.deepEqual(back.unresolvedAssets, [etf[1].recordId]);
+});
+
+test("Codex 3 (round 28): a re-drop's committed trades are checked against the host-resolved asset too", () => {
+  const f = afterS01();
+  const a = analyse(f, S01(), ETF_UNRESOLVED, TZ).analysis;
+  assert.deepEqual([a.refusals, a.toSend], [[], []]);
+  const staged = recordWithBatch(a, f.record, "unused");
+  assert.ok(commitPinned(a, staged, f.activities, LISTINGS).ok);
+  const etf = f.activities.filter((x) => x.activityType === "BUY" && x.assetId === "asset-exetf").map((x) => x.recordId).sort();
+  assert.equal(etf.length, 2);
+  const back = commitPinned(a, staged, f.activities, ETF_AS_IND);
+  assert.ok(!back.ok);
+  assert.deepEqual([[...back.unresolvedAssets].sort(), back.digestChanged], [etf, false]);
+});
+
+test("Codex 4 (round 28): replay keeps a historical trade whose asset the drop's listings don't name", () => {
+  const f = afterS01();
+  // s03 trades the ETF and POWER only; the listings name nothing else.
+  const { [IND_ISIN]: _, ...noIndustries } = LISTINGS;
+  const a = analyse(f, S03(), noIndustries, TZ).analysis;
+  assert.deepEqual(a.refusals, []);
+  const t1 = f.activities.find((x) => x.activityType === "BUY" && x.assetId === "asset-exind" && x.localDate === NOV16)!;
+  const item = a.replay.find((x) => x.recordId === t1.recordId);
+  assert.ok(item);
+  assert.deepEqual([item.origin, item.type, item.localDate, item.cash.toString()], ["stored", "BUY", NOV16, "-701.3181"]);
+});
+
+test("Codex 5 (round 28): an append after history with an unparseable committed instant refuses every fresh row's order", () => {
+  const f = afterS01();
+  edit(f, (x) => x.localDate === "2026-11-18", { instant: "not an instant" });
+  rehash(f);
+  const a = analyse(f, S03(), LISTINGS, TZ).analysis;
+  assert.equal(a.batch.kind, "none");
+  const late = a.refusals.find((x) => x.code === "history-order");
+  assert.ok(late && late.code === "history-order");
+  assert.deepEqual([...late.recordIds].sort(), a.plan.map((p) => p.row.sourceRecordId).sort());
+});

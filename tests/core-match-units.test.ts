@@ -177,6 +177,8 @@ test("commit verifies the stored rows: a missing, changed or extra row stops the
 test("rounding activities: FEE for negative, CREDIT REFUND with isExternal false for positive, last on their day", () => {
   const { analysis } = analyse(emptyFake(), S01(), LISTINGS, TZ);
   assert.ok(analysis.rounding.computed);
+  // Both kinds occur in s01, so the loop checks each.
+  assert.deepEqual([...new Set(analysis.rounding.activities.map((r) => r.row.activityType))].sort(), ["CREDIT", "FEE"]);
   for (const r of analysis.rounding.activities) {
     const credit = r.cash.sign() > 0;
     assert.equal(r.row.activityType, credit ? "CREDIT" : "FEE");
@@ -185,6 +187,8 @@ test("rounding activities: FEE for negative, CREDIT REFUND with isExternal false
     assert.equal(r.row.comment, "Rounding");
     assert.equal(r.row.symbol, "");
     assert.equal(r.row.amount, r.cash.abs().toString());
+    // Sent as a valid, non-draft activity (round 28, Codex 6), so Wealthfolio stores it POSTED.
+    assert.deepEqual([r.row.isDraft, r.row.isValid], [false, true]);
     const day = analysis.plan.filter((p) => p.localDate === r.localDate);
     assert.equal(day[day.length - 1], r);
   }
