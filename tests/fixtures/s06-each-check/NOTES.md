@@ -17,6 +17,9 @@ with a changed stored state. `diff s01-inception/<file> s06-each-check/cNN-<file
 | C10 | 18/11 credit 2,500.00 → 2,050.00 (balances and total) | {(16/11, 10000), (18/11, 2050)} ≠ the deposits | — |
 | C11 | see scenario 8a | — | — |
 
+C1's and C2's tamperings are refused by the parser, so no later check is evaluated for them (spec §6);
+the table's "others still pass" says what those checks would give.
+
 C7 can't fail without C8. C8 matches lots one-to-one with exact quantities, so any per-ISIN quantity
 difference also leaves a lot unmatched. A test of "each tampering fails its check and no other" needs
 C7 to be allowed to fail together with C8.
