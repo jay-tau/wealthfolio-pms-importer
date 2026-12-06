@@ -14,8 +14,9 @@ State: the first import of scenario 1 crashed after `import` and before step 4. 
   dated after the record's `to` (null), so they aren't committed: C5 starts at [0, 0] (inception)
   and compares nothing with them. Dropping `s01-inception` again matches all 20 rows, so nothing is
   new and `import` is called **zero** times. The drop still completes an open batch, so the host
-  checks Wealthfolio's holdings against the replay first (spec §6, After import; `holdingsCheck`):
-  the crashed attempt may have stopped before its own check. Step 4 then writes all four interval keys (overwriting
+  checks Wealthfolio's holdings against the replay first (spec §6, After import; `holdingsCheck`).
+  Here the staged keys put the crash in step 4, after the crashed attempt's own check; but the batch
+  record carries no durable confirmation that a check ran or passed, so recovery repeats it. Step 4 then writes all four interval keys (overwriting
   17/11 with [4873.085, 4873.095]), then the record with `to` = 19/11 and the 20-row digest, and
   clears `batch`.
 - Dropping `s03-next-day` (20/11 to 25/11) while the batch is open is refused. The screen says to

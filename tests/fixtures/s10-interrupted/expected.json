@@ -110,7 +110,7 @@
       "alreadyImportedCount": 20,
       "importCalls": 0,
       "holdingsCheck": true,
-      "outcome": "nothing missing: import isn't called (an empty import returns success: false). The drop completes an open batch, so Wealthfolio's holdings are still checked against the replay before step 4 (the crashed attempt may have stopped before its own check). Then step 4 runs: the interval keys 16/11 to 19/11 are written (16/11 rewritten with the same value, 17/11 overwritten), then the record gets to 19/11 and the digest of the 20 rows, and batch is cleared",
+      "outcome": "nothing missing: import isn't called (an empty import returns success: false). The drop completes an open batch, so Wealthfolio's holdings are still checked against the replay before step 4: the staged keys put the crash in step 4, after the crashed attempt's own check, but the batch record carries no durable confirmation of that check, so recovery repeats it. Then step 4 runs: the interval keys 16/11 to 19/11 are written (16/11 rewritten with the same value, 17/11 overwritten), then the record gets to 19/11 and the digest of the 20 rows, and batch is cleared",
       "checkpoint": {
         "to": "2026-11-19",
         "intervals": {
