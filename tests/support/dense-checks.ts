@@ -4,12 +4,38 @@
 // its own Sale Ref group, against n identical one-share lots (C9's matching), the replay given
 // directly. Prints one JSON line: { n, ms, statuses, findings }.
 
-import { type AccountFacts, type ReplayItem, checkDrop } from "../../src/core/index.ts";
+import { type AccountFacts, type ReplayItem, checkDrop, fifoReplay } from "../../src/core/index.ts";
 import { Decimal } from "../../src/wealthspectrum/index.ts";
 import { csvDrop } from "./csv-drop.ts";
 import { analyse, emptyFake } from "./stored-fake.ts";
 
 const n = Number(process.argv[2]);
+
+/** Money with two decimals from paise. */
+const rupees = (paise: number) => `${Math.floor(paise / 100)}.${String(paise % 100).padStart(2, "0")}`;
+interface Shape { lots: string[]; sales: { quantity: string; amount: string }[]; nudge?: (k: number) => string; nudgeCost?: (k: number) => string; scramble?: boolean }
+const SHAPES: Record<string, (n: number) => Shape> = {
+  // Codex's: n one-share sales at ₹15, relieving lots at distinct costs (₹10.00, ₹10.02, …).
+  "equal-proceeds": (n) => ({ lots: Array.from({ length: n }, (_, k) => rupees(1000 + 2 * k)), sales: Array.from({ length: n }, () => ({ quantity: "1", amount: "15" })) }),
+  // Equal costs (₹10), distinct proceeds (₹15.00, ₹15.02, …).
+  "equal-costs": (n) => ({ lots: Array.from({ length: n }, () => "10"), sales: Array.from({ length: n }, (_, k) => ({ quantity: "1", amount: rupees(1500 + 2 * k) })) }),
+  // Both distinct, on a diagonal.
+  diagonal: (n) => ({ lots: Array.from({ length: n }, (_, k) => rupees(1000 + 2 * k)), sales: Array.from({ length: n }, (_, k) => ({ quantity: "1", amount: rupees(1500 + 2 * k) })) }),
+  // Proceeds a paisa apart (each group's window holds three sales), every other group printed a
+  // paisa low: overlapping windows that a careless greedy pass would chain through.
+  chain: (n) => ({ lots: Array.from({ length: n }, () => "10"), sales: Array.from({ length: n }, (_, k) => ({ quantity: "1", amount: rupees(1500 + k) })), nudge: (k) => (k % 2 ? "-0.01" : "0") }),
+  // One sale of n shares relieving n lots at distinct costs: the row assignment inside one group.
+  "one-sale-distinct": (n) => ({ lots: Array.from({ length: n }, (_, k) => rupees(1000 + 2 * k)), sales: [{ quantity: String(n), amount: rupees(1500 * n) }] }),
+  // One sale of n shares relieving n identical lots.
+  "one-sale-identical": (n) => ({ lots: Array.from({ length: n }, () => "10"), sales: [{ quantity: String(n), amount: rupees(1500 * n) }] }),
+  // The chain on cost: proceeds equal (₹15), costs a paisa apart, every other group printed a paisa
+  // high on Purchase Amount: the greedy order (by proceeds) gives no help.
+  "cost-chain": (n) => ({ lots: Array.from({ length: n }, (_, k) => rupees(1000 + k)), sales: Array.from({ length: n }, () => ({ quantity: "1", amount: "15" })), nudgeCost: (k) => (k % 2 ? "0.01" : "0") }),
+  // Both chains at once, the groups in a scrambled order.
+  shuffled: (n) => ({ lots: Array.from({ length: n }, (_, k) => rupees(1000 + k)), sales: Array.from({ length: n }, (_, k) => ({ quantity: "1", amount: rupees(1500 + k) })), nudge: (k) => (k % 3 === 1 ? "-0.01" : "0"), nudgeCost: (k) => (k % 3 === 2 ? "0.01" : "0"), scramble: true }),
+  // Every group fits every sale: proceeds within a paisa of each other (₹15.00 and ₹15.01), costs ₹10.
+  "all-compatible": (n) => ({ lots: Array.from({ length: n }, () => "10"), sales: Array.from({ length: n }, (_, k) => ({ quantity: "1", amount: k % 2 ? "15.01" : "15" })) }),
+};
 const mode = process.argv[3];
 const D = Decimal.parse;
 const ISIN = "INF000Z01018";
@@ -51,6 +77,44 @@ if (mode === "lots") {
     ...row, saleRef: `SR${k}`, position: k, purchaseDate: dateOf(dated ? n - 1 - k : 0),
     saleAmount: dated ? D("2") : D("2").add(step(n - 1 - k)), gain: dated ? D("1") : D("1").add(step(n - 1 - k)),
   })) };
+} else if (mode === "lots-overlap") {
+  // C8 (round 4): n one-share lots bought on 13/11 at ₹10.0000, ₹10.0001, …, so each Open Lots row's
+  // ±₹0.01 total-cost window holds about 200 of them; the rows listed in reverse.
+  const st0 = csvDrop({ from: day, to: day, trades: [{ date: day, price: "1" }], rows: [{ kind: "dep", date: day, amount: "100000", balance: "100000" }, { kind: "buy", date: day, amount: "1", balance: "99999" }] });
+  const a = analyse(emptyFake(), st0, listings, "Asia/Kolkata");
+  built = a.built;
+  const cost = (k: number) => D("10").add(D("0.0001").mul(D(String(k))));
+  analysis = { ...a.analysis, replay: Array.from({ length: n }, (_, k): ReplayItem => ({ origin: "stored", recordId: `BUY-${k}`, type: "BUY", localDate: "2026-11-13", instant: "2026-11-13T03:30:01+00:00", dayOrder: k, isin: ISIN, quantity: D("1"), amount: cost(k), cash: D("0") })) };
+  const lot = { ...st0.openLots[0], isin: ISIN, buyDate: "2026-11-13", quantity: D("1") };
+  st = { ...st0, realised: [], openLots: Array.from({ length: n }, (_, k) => ({ ...lot, unitCost: cost(n - 1 - k), totalCost: cost(n - 1 - k).round(2) })) };
+} else if (mode.startsWith("shape:")) {
+  // Adversarial but valid C9 shapes (round 4): one-share lots bought on 13/11 in order, sales on 16/11
+  // relieving them FIFO; each sale's gains rows printed from its replayed disposals (exact, two
+  // decimals), the groups listed in reverse. See SHAPES below for each.
+  const shape = SHAPES[mode.slice(6)];
+  if (!shape) throw new Error(`unknown shape ${mode}`);
+  const { lots, sales, nudge, nudgeCost, scramble } = shape(n);
+  const st0 = csvDrop({ from: day, to: day, trades: [{ date: day, price: "1" }], rows: [{ kind: "dep", date: day, amount: "100000", balance: "100000" }, { kind: "buy", date: day, amount: "1", balance: "99999" }] });
+  const a = analyse(emptyFake(), st0, listings, "Asia/Kolkata");
+  built = a.built;
+  const item = (type: string, k: number, date: string, quantity: string, amount: string): ReplayItem => ({ origin: type === "SELL" ? "rebuilt" : "stored", recordId: `${type}-${k}`, type, localDate: date, instant: `${date}T03:30:01+00:00`, dayOrder: k, isin: ISIN, quantity: D(quantity), amount: D(amount), cash: D("0") });
+  const replay = [...lots.map((c, k) => item("BUY", k, "2026-11-13", "1", c)), ...sales.map((x, k) => item("SELL", lots.length + k, day, x.quantity, x.amount))];
+  analysis = { ...a.analysis, replay };
+  const disposals = fifoReplay(replay).disposals;
+  // The disposals' exact two-decimal amounts, as decimals.
+  const plain = (f: { num: bigint; den: bigint }) => D(String(f.num * (1_000_000n / f.den))).mul(D("0.000001"));
+  const row = { ...st0.realised[0], isin: ISIN, name: "EXAMPLE NIFTY 50 ETF", saleDate: day, saleQuantity: D("1"), purchaseQuantity: D("1"), purchaseDate: "2026-11-13", position: 0, source: { file: 4, record: 2, line: 2 } };
+  const groups = sales.map((_, k) => disposals.filter((d) => d.saleRecordId === `SELL-${lots.length + k}`).map((d) => {
+    const sa = plain(d.proceeds).add(D(nudge?.(k) ?? "0"));
+    const pa = plain(d.cost).add(D(nudgeCost?.(k) ?? "0"));
+    return { ...row, saleRef: `SR${k}`, saleQuantity: d.quantity, purchaseQuantity: d.quantity, saleAmount: sa, purchaseAmount: pa, gain: sa.sub(pa) };
+  }).reverse()).reverse();
+  // A fixed scramble (a multiplicative step through the indexes) instead of the reverse.
+  if (scramble) {
+    const order = Array.from({ length: groups.length }, (_, k) => (k * 7919) % groups.length);
+    if (new Set(order).size === groups.length) groups.splice(0, groups.length, ...order.map((k) => groups[k]));
+  }
+  st = { ...st0, openLots: [], openLotTotals: [], realised: groups.flat() };
 } else throw new Error(`unknown mode ${mode}`);
 
 const t0 = performance.now();

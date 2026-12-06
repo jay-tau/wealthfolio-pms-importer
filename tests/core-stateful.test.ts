@@ -20,7 +20,7 @@ import * as hegel from "@hegeldev/hegel";
 import type { TestCase } from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import {
-  type AccountFacts, type BuildResult, type DropAnalysis, type Listings, addDays, checkDrop, digestOf, fifoReplay, isPosted, replaySet, storedCash, tradeMetadata,
+  type AccountFacts, type BuildResult, type DropAnalysis, type Listings, Fraction, addDays, checkDrop, digestOf, fifoReplay, isPosted, replaySet, storedCash, tradeMetadata,
 } from "../src/core/index.ts";
 import { Decimal, type Statement, readDrop } from "../src/wealthspectrum/index.ts";
 import { plain } from "./support/decimal.ts";
@@ -318,18 +318,9 @@ const machine: hegel.stateful.StateMachine<Model> = {
       if (!to) return;
       const none: BuildResult = { activities: [], trades: [], dayCounts: {}, timezone: TZ, problems: [] };
       const replay = replaySet([], none, m.fake.activities, addDays(to, 1), addDays(to, 1), LISTINGS);
-      const lots = fifoReplay(replay).lots.map((l) => ({ isin: l.holding, buyDate: l.buyDate, quantity: l.quantity.toString(), cost: l.cost }));
       const day = [...m.h.days].reverse().find((d) => d <= to)!;
-      const want = slice(m.h, m.h.inception, day).openLots.lots.map((l) => ({
-        isin: l.security.isin, buyDate: l.buyDate, quantity: plain(l.quantity), unit: D(plain(l.unitCost)), total: D(plain(l.totalCost)),
-      }));
-      const key = (x: { isin: string; buyDate: string; quantity: string }) => `${x.isin} ${x.buyDate} ${x.quantity}`;
-      assert.deepEqual(lots.map(key).sort(), want.map(key).sort(), `open lots at ${to}`);
-      for (const w of want) {
-        const fits = lots.some((l) => key(l) === key(w)
-          && l.cost.within(w.unit.mul(D(w.quantity)), D("0.00005").mul(D(w.quantity))) && l.cost.within(w.total, D("0.01")));
-        assert.ok(fits, `the cost of the lot ${key(w)} at ${to}`);
-      }
+      const want = slice(m.h, m.h.inception, day).openLots.lots.map((l) => ({ isin: l.security.isin, buyDate: l.buyDate, quantity: D(plain(l.quantity)), unitCost: D(plain(l.unitCost)) }));
+      assert.deepEqual(lotKeys(fifoReplay(replay).lots), wantKeys(want), `open lots at ${to}`);
     } },
     settledCashIsTheBankBook: { alwaysCheck: true, check: (_tc, m) => {
       const to = recordTo(m);
@@ -357,6 +348,23 @@ const machine: hegel.stateful.StateMachine<Model> = {
     } },
   },
 };
+
+/**
+ * The lots as a sorted multiset of (security, buy date, quantity, exact cost): one-to-one, so two
+ * lots of one key are each matched by their own (round 4, Codex 4). A FIFO lot's cost is exactly its
+ * quantity × its unit cost, partial reliefs included (they prorate by quantity).
+ */
+const lotKeys = (lots: readonly { holding: string; buyDate: string; quantity: Decimal; cost: { toString(): string } }[]) =>
+  lots.map((l) => `${l.holding} ${l.buyDate} ${l.quantity.toString()} ${l.cost.toString()}`).sort();
+const wantKeys = (lots: readonly { isin: string; buyDate: string; quantity: Decimal; unitCost: Decimal }[]) =>
+  lots.map((l) => `${l.isin} ${l.buyDate} ${l.quantity.toString()} ${Fraction.from(l.quantity.mul(l.unitCost)).toString()}`).sort();
+
+test("stateful: the lot comparison is one-to-one: two ₹10 lots of one key don't pass against lots of ₹10 and ₹12", () => {
+  const lot = (cost: string) => ({ holding: "INE000Q01010", buyDate: "2026-11-16", quantity: D("1"), cost: Fraction.from(D(cost)) });
+  const want = [0, 1].map(() => ({ isin: "INE000Q01010", buyDate: "2026-11-16", quantity: D("1"), unitCost: D("10") }));
+  assert.deepEqual(lotKeys([lot("10"), lot("10")]), wantKeys(want));
+  assert.notDeepEqual(lotKeys([lot("10"), lot("12")]), wantKeys(want));
+});
 
 function newModel(h: History, starts: number[]): Model {
   const full = slice(h, h.inception, h.days[h.days.length - 1]);

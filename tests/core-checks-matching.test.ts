@@ -45,8 +45,14 @@ function bruteMax(nL: number, nR: number, edge: (l: number, r: number) => boolea
 function sameAsBrute<L, R>(a: { pairs: { left: L; right: R; ok: boolean }[]; left: L[]; right: R[] }, lefts: L[], rights: R[], edge: (l: L, r: R) => boolean, what: string) {
   const okPairs = a.pairs.filter((p) => p.ok);
   for (const p of okPairs) assert.ok(edge(p.left, p.right), `${what}: a passing pair that doesn't pass`);
-  assert.equal(new Set(a.pairs.map((p) => p.left)).size + a.left.length, lefts.length, `${what}: each left once`);
-  assert.equal(new Set(a.pairs.map((p) => p.right)).size + a.right.length, rights.length, `${what}: each right once`);
+  // Each input item exactly once, paired or left over: the identity multisets are the inputs'.
+  const counts = <T>(xs: readonly T[]) => {
+    const m = new Map<T, number>();
+    for (const x of xs) m.set(x, (m.get(x) ?? 0) + 1);
+    return m;
+  };
+  assert.deepEqual(counts([...a.pairs.map((p) => p.left), ...a.left]), counts(lefts), `${what}: each left once`);
+  assert.deepEqual(counts([...a.pairs.map((p) => p.right), ...a.right]), counts(rights), `${what}: each right once`);
   assert.equal(okPairs.length, bruteMax(lefts.length, rights.length, (l, r) => edge(lefts[l], rights[r])), `${what}: maximum`);
 }
 
