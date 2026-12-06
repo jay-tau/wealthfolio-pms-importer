@@ -24,6 +24,14 @@ export const MAX_STORAGE_KEY_LENGTH = 128;
 /** The longest generation the host makes (spec §7.2; a UUID is 36). */
 export const MAX_GENERATION_LENGTH = 64;
 
+/**
+ * A generation goes into every interval key, so it may use only what Wealthfolio allows in a
+ * storage key (letters, digits and `_ . : -`; `validate_storage_key` in v3.13.1's
+ * crates/core/src/addons/service.rs), less `:`, which separates the key's parts: 1 to 64 ASCII
+ * letters, digits, `_`, `.` or `-`. A UUID qualifies; padded base64 (`=`, `+`, `/`) doesn't.
+ */
+export const isValidGeneration = (g: string): boolean => /^[A-Za-z0-9_.-]{1,64}$/.test(g);
+
 const DAY_MS = 86_400_000;
 const FLOOR_MS = Date.parse(`${DATE_FLOOR}T00:00:00Z`);
 /** Days in DATE_FLOOR … DATE_CEILING. */
@@ -104,6 +112,7 @@ export function parseRecord(text: string): AccountRecord | undefined {
   if (Object.keys(o).some((k) => !allowed.has(k))) return undefined;
   const { fingerprint, timezone, generation, to, digest, intervalDays, batch, forgetting } = o;
   if (typeof fingerprint !== "string" || typeof timezone !== "string" || typeof generation !== "string" || typeof digest !== "string") return undefined;
+  if (!isValidGeneration(generation)) return undefined;
   if (to !== null && !isDate(to)) return undefined;
   if (typeof intervalDays !== "string") return undefined;
   const intervalDates = decodeDays(intervalDays);

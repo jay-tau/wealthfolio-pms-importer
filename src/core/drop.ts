@@ -16,7 +16,7 @@ import {
 } from "./periods.ts";
 import { type BuildProblem, buildProblem } from "./problems.ts";
 import { recoveryTimes } from "./recovery.ts";
-import { MAX_GENERATION_LENGTH, MAX_STORAGE_KEY_LENGTH, STORAGE_PAYLOAD_LIMIT, recordPayloadBytes } from "./record.ts";
+import { MAX_GENERATION_LENGTH, MAX_STORAGE_KEY_LENGTH, STORAGE_PAYLOAD_LIMIT, isValidGeneration, recordPayloadBytes } from "./record.ts";
 import { type ReplayItem, replaySet } from "./replay.ts";
 import { type RoundingResult, computeRounding } from "./rounding.ts";
 import {
@@ -50,6 +50,8 @@ export interface DropInput {
 /** Why this part of the core refuses a drop, tagged with the check (or rule) it belongs to. */
 export type Refusal =
   | { code: "forgetting"; check: "forget" }
+  /** The stored record's generation isn't one a storage key can carry (spec §7.2). */
+  | { code: "generation"; check: "C3" }
   | { code: "period-out-of-range"; check: "C2"; problem: BuildProblem }
   | { code: "timezone"; check: "timezone"; pinned: string; now: string }
   | { code: "gap"; check: "C2"; gap: Gap }
@@ -121,6 +123,11 @@ export interface DropAnalysis {
   /** Each planned trade's ISIN, by record ID (for checking host-resolved assets after `import`). */
   isinOf: Record<string, string>;
   refusals: Refusal[];
+  /**
+   * The bytes of the storage write step 2 would make at its largest, as Wealthfolio counts them
+   * (spec §7.2); 0 for a drop refused before anything else is read.
+   */
+  recordBytes: number;
 }
 
 /**
@@ -137,7 +144,7 @@ function refusedEarly(input: DropInput, pinned: string, refusal: Refusal): DropA
     pairing: { due: [], carryIns: [], pairs: [], deposits: [], unpairedLegs: [], unpairedRows: [], complete: false, eligible: false, searchSteps: 0, matchingsChecked: 0, edgeVisits: 0, rowCash: [], workExhausted: false, searchWork: 0, walkSteps: 0 },
     interval: undefined, rounding: { computed: false, reason: "refused" }, plan: [], planHash: planHash([]), alreadyImported: [], toSend: [],
     overlap: { applicable: false, storedUnmatched: [], rebuiltUnmatched: [], differing: [], afterTo: [], afterToUnexplained: [], needsReview: [], duplicates: [], ok: false },
-    pendingAtTo: [], replay: [], intervals: {}, isinOf: {}, refusals: [refusal],
+    pendingAtTo: [], replay: [], intervals: {}, isinOf: {}, refusals: [refusal], recordBytes: 0,
   };
 }
 
@@ -163,6 +170,9 @@ export function analyseDrop(input: DropInput): DropAnalysis {
   // §7.3): both refused before any interval key is read.
   const outOfRange = periodRefusal(statement);
   if (outOfRange) return refusedEarly(input, pinned, outOfRange);
+  // A stored generation no key may carry (parseRecord already refuses such a record): before Forget,
+  // since even Forget couldn't name the keys.
+  if (record && !isValidGeneration(record.generation)) return refusedEarly(input, pinned, { code: "generation", check: "C3" });
   if (record?.forgetting) return refusedEarly(input, pinned, { code: "forgetting", check: "forget" });
   if (built.problems.length) throw new Error("analyseDrop needs a build without problems");
   // A contract on the host, not a check on the drop: it builds with the pinned timezone (the record's,
@@ -281,12 +291,14 @@ export function analyseDrop(input: DropInput): DropAnalysis {
   const intervals = interval && !interval.empty && relaxed && !relaxed.empty ? relaxed.byDate : {};
   // The record step 2 writes, at its largest (a first import's generation at the longest the host
   // makes, and `forgetting` set as Forget would write it), must fit the host's storage limit.
+  let recordBytes: number;
   {
     const largest: AccountRecord = {
       ...recordBody(fingerprint, pinned, record, intervals, from, to, hash, "g".repeat(MAX_GENERATION_LENGTH)), forgetting: true,
     };
     const bytes = recordPayloadBytes(input.accountId ?? "a".repeat(MAX_STORAGE_KEY_LENGTH - accountKey("").length), largest);
     if (bytes > STORAGE_PAYLOAD_LIMIT) refusals.push({ code: "record-size", check: "storage", bytes, limit: STORAGE_PAYLOAD_LIMIT });
+    recordBytes = bytes;
   }
   return {
     from, to, firstImport: !record || record.to === null, timezone: pinned, fingerprint, digest, batch,
@@ -294,7 +306,7 @@ export function analyseDrop(input: DropInput): DropAnalysis {
     replay: replaySet(plan, built, stored.activities, from, to, listings),
     intervals,
     relaxed,
-    isinOf, refusals,
+    isinOf, refusals, recordBytes,
   };
 }
 
@@ -308,6 +320,8 @@ export function analyseDrop(input: DropInput): DropAnalysis {
  */
 export function recordWithBatch(analysis: DropAnalysis, record: AccountRecord | undefined, generation: string): AccountRecord {
   if (analysis.refusals.length) throw new Error("a refused drop writes nothing");
+  // A new record's generation is the host's to make; one no storage key can carry is a host bug.
+  if (!record && !isValidGeneration(generation)) throw new RangeError("a generation is 1 to 64 of A–Z a–z 0–9 _ . -");
   return recordBody(analysis.fingerprint, analysis.timezone, record, analysis.intervals, analysis.from, analysis.to, analysis.planHash, generation);
 }
 
