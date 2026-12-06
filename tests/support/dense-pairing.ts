@@ -19,7 +19,8 @@ import { Decimal, type LedgerRow, type Statement, type Trade, readDrop } from ".
 //   −500.00) on four −500.00 rows before n unique buys and four after; the second −500.00 row's
 //   balance needs two ₹499.996 legs, which only the relaxed walk allows, so no matching is
 //   eligible, the relaxed walk passes, and each check re-walks the unique block;
-// - "short": n ₹1 buys on n/2 −1.00 rows: no complete matching (C4).
+// - "short": n ₹1 buys on n/2 −1.00 rows: no complete matching (C4);
+// - "scan": n ₹1 buys, a group of ₹2 buys and a ₹1.005 buy whose −1.01 row is first (see below).
 const n = Number(process.argv[2] ?? 19_000);
 const mode = process.argv[3] ?? "identical";
 const read = (p: string) => readFileSync("tests/fixtures/" + p, "utf8");
@@ -39,6 +40,19 @@ if (mode === "pin") {
   deposit0 = D("7010");
   prices = ["2.0049", ...Array.from({ length: n - 1 }, () => "1"), "1.0049"];
   rows = [{ printed: "-2", cash: D("2.0049") }, ...Array.from({ length: n }, (_, i) => ({ printed: "-1", cash: D(i === 3299 ? "1.0049" : "1") }))];
+} else if (mode === "scan") {
+  // Codex 2 (round 13): n ₹1 buys, then ₹1.9993 … ₹1.9999, ₹2.004 and ₹1.005. The ₹1.005 buy's
+  // −1.01 row comes first, so its list holds every −1.00 row too, and each backtrack among the
+  // ₹2 group made it scan the n rows the ₹1 legs hold.
+  const twos = ["1.9993", "1.9994", "1.9995", "1.9996", "1.9997", "1.9998", "1.9999", "2.004"];
+  deposit0 = Decimal.of(n * 2);
+  prices = [...Array.from({ length: n }, () => "1"), ...twos, "1.005"];
+  rows = [
+    { printed: "-1.01", cash: D("1.005") },
+    ...Array.from({ length: n }, () => ({ printed: "-1", cash: D("1") })),
+    // The PMS took the ₹2 group in reverse.
+    ...[...twos].reverse().map((p) => ({ printed: "-2", cash: D(p) })),
+  ];
 } else if (mode === "short") {
   // Codex 7 (round 9): n ₹1 buys but only n/2 −1.00 rows, so no complete matching.
   deposit0 = Decimal.of(n * 2);
@@ -101,5 +115,5 @@ console.log(JSON.stringify({
   n, mode, ms: Math.round(performance.now() - t0), sampledHeapMiB: Math.round(peak / 2 ** 20), refusals: a.refusals.map((r) => r.code),
   complete: a.pairing.complete, eligible: a.pairing.eligible, matchingsChecked: a.pairing.matchingsChecked, pairs: a.pairing.pairs.length,
   searchSteps: a.pairing.searchSteps, edgeVisits: a.pairing.edgeVisits, workExhausted: a.pairing.workExhausted, searchWork: a.pairing.searchWork,
-  walkSteps: a.pairing.walkSteps,
+  walkSteps: a.pairing.walkSteps, rowsExamined: a.pairing.rowsExamined,
 }));

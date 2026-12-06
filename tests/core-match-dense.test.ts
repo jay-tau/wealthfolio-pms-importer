@@ -9,7 +9,7 @@ import { test } from "node:test";
 
 interface Out {
   n: number; ms: number; sampledHeapMiB: number; refusals: string[]; complete: boolean; eligible: boolean; matchingsChecked: number; pairs: number;
-  searchSteps: number; edgeVisits: number; workExhausted: boolean; searchWork: number; walkSteps: number;
+  searchSteps: number; edgeVisits: number; workExhausted: boolean; searchWork: number; walkSteps: number; rowsExamined: number;
 }
 
 function dense(n: number, mode: string): Out & { wallMs: number } {
@@ -24,12 +24,13 @@ function dense(n: number, mode: string): Out & { wallMs: number } {
 }
 
 /**
- * The work identity (spec §3.6): every row tried, every edge visited after the initial matching and
- * every row the check walks costs one unit. `initial` is the initial matching's edge visits, which
- * aren't charged, counted by hand for each mode (see the callers).
+ * The work identity (spec §3.6): every candidate row examined (tried or skipped), every edge visited
+ * after the initial matching and every row the check walks costs one unit. `initial` is the initial
+ * matching's edge visits, which aren't charged, counted by hand for each mode (see the callers).
  */
 function assertWork(out: Out, initial: number) {
-  assert.equal(out.searchWork, out.searchSteps + (out.edgeVisits - initial) + out.walkSteps, JSON.stringify(out));
+  assert.ok(out.rowsExamined >= out.searchSteps);
+  assert.equal(out.searchWork, out.rowsExamined + (out.edgeVisits - initial) + out.walkSteps, JSON.stringify(out));
   assert.ok(out.searchWork <= 100_000_000, `${out.searchWork} units of search work`);
 }
 
@@ -110,4 +111,19 @@ test("Codex 7 (round 9): 19,000 ₹1 buys on 9,500 rows reach the C4 refusal fas
   // and fails; the 9,498 legs left share that list, so none is searched again. 28,500 in all.
   assert.equal(out.edgeVisits, 28_500);
   assert.ok(out.wallMs < 10_000, `${out.wallMs} ms`);
+});
+
+test("Codex 2 (round 13): rescanning rows held by fixed legs is charged: 19,000 ₹1 buys behind a ₹1.005 buy's −1.01 row", () => {
+  // Before round 13 the search examined ~10⁸ such rows while charging ~2 · 10⁵ units; now every row
+  // examined costs one, and the drop is refused on the budget (in about two seconds).
+  // Initial edges, by hand: the ₹2 group's eight legs on its eight −2.00 rows, 1 + 2 · 7 = 15; the
+  // ₹1 legs on the −1.00 rows, 1 + 2 · 18,999 = 37,999; the ₹1.005 leg's own list starts at its
+  // free −1.01 row, 1. In all 38,015.
+  const out = dense(19_000, "scan");
+  assert.equal(out.complete, true);
+  assert.deepEqual([out.eligible, out.workExhausted, out.searchWork], [false, true, 100_000_000]);
+  assert.deepEqual(out.refusals, ["pairing-budget", "interval-empty"]);
+  assertWork(out, 38_015);
+  assert.ok(out.rowsExamined > 90_000_000, `${out.rowsExamined} rows examined`);
+  assert.ok(out.wallMs < 20_000, `${out.wallMs} ms`);
 });

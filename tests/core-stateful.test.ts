@@ -41,8 +41,15 @@ interface Model {
   batch?: [string, string];
   /** The last checkpoint seen, to check it never moves back. */
   lastTo: string | null;
-  /** Total shift applied to stored instants by `tzRulesChange`, in hours (kept within ±6). */
+  /**
+   * Total shift applied to stored instants by `tzRulesChange`, in hours, and the lowest and highest
+   * it has been. A row saved when the shift was s has since moved by shift − s, so keeping the whole
+   * span within 6 hours keeps every stored row inside the day's margin (09:00 + k moved by at most
+   * 6 hours stays within 03:00:00 … 20:59:59; spec §3.7, §7.2).
+   */
   shift: number;
+  shiftLo: number;
+  shiftHi: number;
   /** Printed and exact Bank Book balance at the end of each ledger date of the whole history. */
   ledger: Map<string, { balance: Decimal; exact: Decimal }>;
   statements: Map<string, Statement>;
@@ -139,8 +146,11 @@ function drawStart(tc: TestCase, m: Model, maxIndex: number): string {
 
 /** The device's tz rules change by `hours`, modelled by moving the stored instants (see tzRulesChange). */
 function shiftRules(tc: TestCase, m: Model, hours: number) {
-  tc.assume(Math.abs(m.shift + hours) <= 6);
-  m.shift += hours;
+  const next = m.shift + hours;
+  tc.assume(Math.max(m.shiftHi, next) - Math.min(m.shiftLo, next) <= 6);
+  m.shift = next;
+  m.shiftLo = Math.min(m.shiftLo, next);
+  m.shiftHi = Math.max(m.shiftHi, next);
   m.fake.activities = m.fake.activities.map((a) => ({ ...a, instant: new Date(Date.parse(a.instant) + hours * 3_600_000).toISOString().slice(0, 19) + "+00:00" }));
   m.fake.record = { ...m.fake.record!, digest: digestOf(m.fake.activities, m.fake.record!.to) };
   m.log.push(`tz rules change ${hours}h`);
@@ -270,7 +280,7 @@ function newModel(h: History, starts: number[]): Model {
   const full = slice(h, h.inception, h.days[h.days.length - 1]);
   const ledger = new Map<string, { balance: Decimal; exact: Decimal }>();
   for (const r of full.bank.rows) ledger.set(r.setDate, { balance: D(plain(r.balance)), exact: D(plain(r.balanceExact)) });
-  return { h, pieces: consecutive(h, starts), fake: emptyFake(), lastTo: null, shift: 0, ledger, statements: new Map(), log: [] };
+  return { h, pieces: consecutive(h, starts), fake: emptyFake(), lastTo: null, shift: 0, shiftLo: 0, shiftHi: 0, ledger, statements: new Map(), log: [] };
 }
 
 test("stateful: drops, overlaps, re-drops, gaps, crashes and recovery keep cash, record IDs and the checkpoint right", () =>
