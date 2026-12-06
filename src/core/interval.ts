@@ -12,8 +12,8 @@
 // Each row then moves it by the row's exact cash as Wealthfolio holds it: a trade leg by its exact
 // amount (so the walk needs every row paired, §3.6), a deposit exactly, an STT leg by its printed
 // value ± ₹0.005. After each row it's intersected with [Balance − ₹0.005, Balance + ₹0.005]; the
-// first row where it empties is reported. The interval at the end of each ledger date (by Set Date)
-// is what storage keeps.
+// first row where it empties is reported. Storage keeps, per ledger date, the stored walk's key
+// (relaxedWalk): the previous key moved by the date's total and cut to its closing band.
 
 import { Decimal } from "../wealthspectrum/decimal.ts";
 import type { LocalDate, Statement } from "../wealthspectrum/types.ts";
@@ -87,40 +87,28 @@ export function walkInterval(statement: Statement, due: readonly DueTrade[], pai
 }
 
 /**
- * The relaxed walk (spec §3.4): each Buy/Sell row moves by [min, max] of the exact cash of every leg
- * that is a candidate for it (`rowCash`, from pairing), so the walk doesn't depend on which matching
- * was chosen and contains every complete matching's exact walk, the PMS's own among them. It is what
- * storage keeps and what re-drops compare. After a stored start it starts from the whole stored
- * interval, not its overlap with the Opening Balance band: the band depends on how the PMS printed a
- * balance that sits exactly on a half paisa (₹89.905 as 89.90 or 89.91), and a drop that starts on
- * a later day must rebuild the very keys the drop that walked through that day stored.
+ * The stored walk (spec §3.4): what storage keeps per ledger date, and what re-drops compare. Each
+ * date's key is the previous date's key, moved by the date's total, intersected with the band of
+ * the date's closing balance: [prev.lo + total.lo, prev.hi + total.hi] ∩ [close − ₹0.005,
+ * close + ₹0.005]. The total is the date's deposits and trade legs exactly (`tradeCashByDate`, by
+ * Set Date: every complete matching gives a date's rows the same legs, since a candidate's Set Date
+ * is its settlement date) and each STT row's printed value ± ₹0.005. So the key depends neither on
+ * the matching nor on the order of the date's rows in the Bank Book, only on the previous key, the
+ * date's rows and its close; and it contains the PMS's balance, as each part does.
+ *
+ * It starts at [0, 0], or after a stored start from the whole stored interval, not its overlap
+ * with the Opening Balance band: the band depends on how the PMS printed a balance that sits
+ * exactly on a half paisa (₹89.905 as 89.90 or 89.91), and a drop that starts on a later day must
+ * rebuild the keys the drop that went through that day stored.
+ *
+ * The parser keeps each date's rows together (a Bank Book whose Set Dates go backwards is refused).
+ * Without that, each run of one date's rows is a step, and the date's key is its last run's.
+ * `rows` is left empty; `empty` names a run's last row.
  */
-export function relaxedWalk(
-  statement: Statement, stored: StoredState, rowCash: readonly (Interval | undefined)[], tradeCashByDate: ReadonlyMap<LocalDate, Decimal>,
-): IntervalWalk {
-  const tradeMove = (r: number) => {
-    const c = rowCash[r];
-    if (!c) throw new Error("relaxedWalk needs a candidate for every Buy and Sell row");
-    return c;
-  };
-  // Every matching gives each date's rows the same legs (a candidate's Set Date is its settlement
-  // date), so a date's total move is the same under all of them: its deposits and trade legs
-  // exactly, its STT rows printed ± ₹0.005 each. Each date's close is also cut to its start plus
-  // that total; only the path within a day stays relaxed.
-  const total = new Map<LocalDate, Interval>();
-  // Only when each date's rows are together (the Bank Book lists them by Set Date).
-  const seenDates = new Set<LocalDate>();
-  for (const [r, row] of statement.ledger.entries()) {
-    if (r > 0 && statement.ledger[r - 1].setDate === row.setDate) continue;
-    if (seenDates.has(row.setDate)) return walkWith(statement, stored, tradeMove, false, undefined, false);
-    seenDates.add(row.setDate);
-  }
-  for (const row of statement.ledger) {
-    const t = total.get(row.setDate) ?? { lo: tradeCashByDate.get(row.setDate) ?? Decimal.ZERO, hi: tradeCashByDate.get(row.setDate) ?? Decimal.ZERO };
-    const m = rowMove(row);
-    total.set(row.setDate, m ? { lo: t.lo.add(m.lo), hi: t.hi.add(m.hi) } : t);
-  }
-  return walkWith(statement, stored, tradeMove, false, total, false);
+export function relaxedWalk(statement: Statement, stored: StoredState, tradeCashByDate: ReadonlyMap<LocalDate, Decimal>): IntervalWalk {
+  return walkWith(statement, stored, () => {
+    throw new Error("the stored walk moves by dates, not rows");
+  }, false, false, tradeCashByDate);
 }
 
 const rowMove = (row: Statement["ledger"][number]): Interval | undefined =>
@@ -131,12 +119,12 @@ const rowMove = (row: Statement["ledger"][number]): Interval | undefined =>
 /**
  * `narrow`: after a stored start, the walk starts from the stored interval ∩ the Opening Balance
  * band (the exact walks: C5's eligibility and emptiness), or from the whole stored interval (the
- * relaxed walk, which storage keeps and re-drops compare with: spec §3.4). The opening's
- * consistency is checked either way.
+ * stored walk, spec §3.4). The opening's consistency is checked either way. `byDate`: step a date
+ * at a time with each date's trade cash (the stored walk) instead of a row at a time.
  */
 function walkWith(
-  statement: Statement, stored: StoredState, tradeMove: (row: number) => Interval, startOnly = false, dayTotal?: ReadonlyMap<LocalDate, Interval>,
-  narrow = true,
+  statement: Statement, stored: StoredState, tradeMove: (row: number) => Interval, startOnly = false,
+  narrow = true, byDate?: ReadonlyMap<LocalDate, Decimal>,
 ): IntervalWalk {
   const start = intervalStart(stored, statement.period.from);
   let cur = start.interval;
@@ -160,29 +148,45 @@ function walkWith(
   if (opening) walk.opening = opening;
   if (startOnly) return walk;
   const ledger = statement.ledger;
-  let dayStart = cur;
-  for (const [r, row] of ledger.entries()) {
-    if (r === 0 || ledger[r - 1].setDate !== row.setDate) dayStart = cur;
-    const move = rowMove(row) ?? tradeMove(r);
-    const moved = { lo: cur.lo.add(move.lo), hi: cur.hi.add(move.hi) };
-    const band = { lo: row.balance.sub(HALF_PAISA), hi: row.balance.add(HALF_PAISA) };
-    let next = intersect(moved, band);
-    const t = dayTotal?.get(row.setDate);
-    // On a date with one row the cut changes nothing (round 8, Codex 16): that row is the date's
-    // only Buy/Sell row, so a complete matching gives it the date's only leg, and its relaxed move is
-    // already that leg's exact cash.
-    if (next && t && (r === ledger.length - 1 || ledger[r + 1].setDate !== row.setDate)) {
-      next = intersect(next, { lo: dayStart.lo.add(t.lo), hi: dayStart.hi.add(t.hi) });
+  if (byDate) {
+    for (let r = 0; r < ledger.length;) {
+      const date = ledger[r].setDate;
+      const trade = byDate.get(date) ?? Decimal.ZERO;
+      let total: Interval = { lo: trade, hi: trade };
+      let end = r;
+      for (; end < ledger.length && ledger[end].setDate === date; end++) {
+        const m = rowMove(ledger[end]);
+        if (m) total = { lo: total.lo.add(m.lo), hi: total.hi.add(m.hi) };
+      }
+      const close = ledger[end - 1];
+      const moved = { lo: cur.lo.add(total.lo), hi: cur.hi.add(total.hi) };
+      const band = { lo: close.balance.sub(HALF_PAISA), hi: close.balance.add(HALF_PAISA) };
+      const next = intersect(moved, band);
+      if (!next) {
+        walk.empty = { row: end - 1, moved, band };
+        delete walk.byDate[date];
+        break;
+      }
+      cur = next;
+      walk.byDate[date] = cur;
+      r = end;
     }
-    if (!next) {
-      walk.empty = { row: r, moved, band };
-      // The date the interval emptied on has no end-of-day interval.
-      delete walk.byDate[row.setDate];
-      break;
+  } else {
+    for (const [r, row] of ledger.entries()) {
+      const move = rowMove(row) ?? tradeMove(r);
+      const moved = { lo: cur.lo.add(move.lo), hi: cur.hi.add(move.hi) };
+      const band = { lo: row.balance.sub(HALF_PAISA), hi: row.balance.add(HALF_PAISA) };
+      const next = intersect(moved, band);
+      if (!next) {
+        walk.empty = { row: r, moved, band };
+        // The date the interval emptied on has no end-of-day interval.
+        delete walk.byDate[row.setDate];
+        break;
+      }
+      cur = next;
+      walk.rows.push(cur);
+      walk.byDate[row.setDate] = cur;
     }
-    cur = next;
-    walk.rows.push(cur);
-    walk.byDate[row.setDate] = cur;
   }
   if (walk.empty || recordTo === null) return walk;
   const { from, to } = statement.period;
@@ -204,7 +208,7 @@ export const walkPasses = (w: IntervalWalk) =>
 /**
  * Eligibility (spec §3.6) for many matchings of one drop: C5 with this matching's exact walk. The
  * matching-independent parts are given once: `fixedPasses` is the opening, the missing keys and the
- * relaxed walk's agreement with the committed keys (§3.4). The exact walk is the set of balances
+ * stored walk's agreement with the committed keys (§3.4). The exact walk is the set of balances
  * reachable after each row, so it stays non-empty exactly when, at any row k, the forward interval
  * after k meets the set of balances from which the rest of the Bank Book stays feasible (computed
  * backwards: after the last row, everything; before row r, (band_r ∩ that set) − r's move). Both are

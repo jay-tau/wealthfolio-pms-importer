@@ -114,11 +114,11 @@ export interface DropAnalysis {
   pendingAtTo: PendingTrade[];
   replay: ReplayItem[];
   /**
-   * The relaxed walk (spec §3.4), when pairing was complete: its per-date intervals are what this
-   * drop writes, and its comparison with committed keys is C5's.
+   * The stored walk (spec §3.4; `relaxedWalk`), when pairing was complete: its per-date keys are what
+   * this drop writes, and its comparison with committed keys is C5's.
    */
   relaxed?: IntervalWalk;
-  /** The interval keys this drop writes: one per ledger date it covers (the relaxed walk's). */
+  /** The interval keys this drop writes: one per ledger date it covers (the stored walk's). */
   intervals: Record<LocalDate, Interval>;
   /** Each planned trade's ISIN, by record ID (for checking host-resolved assets after `import`). */
   isinOf: Record<string, string>;
@@ -141,7 +141,7 @@ function refusedEarly(input: DropInput, pinned: string, refusal: Refusal): DropA
   return {
     from, to, firstImport: !record || record.to === null, timezone: pinned, fingerprint: fingerprintOf(input.salt, input.statement.clientCode),
     digest: undefined, batch: { kind: "none" },
-    pairing: { due: [], carryIns: [], pairs: [], deposits: [], unpairedLegs: [], unpairedRows: [], complete: false, eligible: false, searchSteps: 0, matchingsChecked: 0, edgeVisits: 0, rowCash: [], workExhausted: false, searchWork: 0, walkSteps: 0 },
+    pairing: { due: [], carryIns: [], pairs: [], deposits: [], unpairedLegs: [], unpairedRows: [], complete: false, eligible: false, searchSteps: 0, matchingsChecked: 0, edgeVisits: 0, workExhausted: false, searchWork: 0, walkSteps: 0 },
     interval: undefined, rounding: { computed: false, reason: "refused" }, plan: [], planHash: planHash([]), alreadyImported: [], toSend: [],
     overlap: { applicable: false, storedUnmatched: [], rebuiltUnmatched: [], differing: [], afterTo: [], afterToUnexplained: [], needsReview: [], duplicates: [], ok: false },
     pendingAtTo: [], replay: [], intervals: {}, isinOf: {}, refusals: [refusal], recordBytes: 0,
@@ -193,17 +193,16 @@ export function analyseDrop(input: DropInput): DropAnalysis {
 
   // Pairing prefers a matching under which C5 passes (spec §3.6); C5 is evaluated only with one.
   const footersPass = input.footersPass ?? true;
-  // The relaxed walk (§3.4) is what storage keeps and what committed keys are compared with; each
+  // The stored walk (§3.4) is what storage keeps and what committed keys are compared with; each
   // matching's own exact walk decides whether it's eligible. Both are built only once a complete
   // matching is being checked (C5 isn't evaluated otherwise), and not at all when the footers fail.
-  let rowCash: (Interval | undefined)[] = [];
   let relaxed: IntervalWalk | undefined;
   const relaxedOf = (due: readonly DueTrade[]) => {
     if (!relaxed) {
       // Each date's exact trade cash: every due leg settles on its own Set Date in this Bank Book.
       const byDate = new Map<LocalDate, Decimal>();
       for (const d of due) byDate.set(d.settlementDate, (byDate.get(d.settlementDate) ?? Decimal.ZERO).add(legCash(d, "trade")));
-      relaxed = relaxedWalk(statement, stored, rowCash, byDate);
+      relaxed = relaxedWalk(statement, stored, byDate);
     }
     return relaxed;
   };
@@ -220,13 +219,13 @@ export function analyseDrop(input: DropInput): DropAnalysis {
       checker = walkChecker(statement, stored, true);
     }
     return checker(due, pairs, changed, charge);
-  }, (cash) => (rowCash = cash));
+  });
   let interval: IntervalWalk | undefined;
   if (!pairing.complete) refusals.push({ code: "unpaired-ledger", check: "C4" });
   else {
     if (!footersPass) refusals.push({ code: "footers", check: "C5" });
     if (pairing.workExhausted) refusals.push({ code: "pairing-budget", check: "C5" });
-    // The chosen matching's walk, with the relaxed walk's comparison with committed keys.
+    // The chosen matching's walk, with the stored walk's comparison with committed keys.
     interval = { ...walkInterval(statement, pairing.due, pairing.pairs, stored), storedDiffers: relaxedOf(pairing.due).storedDiffers };
     if (interval.opening && !interval.opening.consistent) refusals.push({ code: "opening-balance", check: "C5" });
     if (interval.empty) refusals.push({ code: "interval-empty", check: "C5", row: interval.empty.row });

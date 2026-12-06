@@ -82,11 +82,6 @@ export interface Pairing {
   matchingsChecked: number;
   /** Candidate edges examined by the matching and its augmenting paths (a measure of its work). */
   edgeVisits: number;
-  /**
-   * For each Buy/Sell row, [min, max] of the exact cash of every leg that is a candidate for it
-   * (undefined for other rows and rows with no candidate): the relaxed walk's moves (spec §3.4).
-   */
-  rowCash: (Interval | undefined)[];
 }
 
 /** Stored POSTED trades with trade date < from ≤ settlement date ≤ to (spec §3.6), in stored order. */
@@ -249,8 +244,6 @@ export type Eligible = (due: DueTrade[], pairs: Pair[], changed: readonly number
  */
 export function pairSettlements(
   statement: Statement, built: BuildResult, stored: StoredState, eligible: Eligible = () => true,
-  /** Called with `rowCash` once the candidates are known, before any matching is checked. */
-  prepare?: (rowCash: (Interval | undefined)[]) => void,
   /** The search's work budget (default PAIRING_WORK_BUDGET); tests use small ones. */
   workBudget: number = PAIRING_WORK_BUDGET,
 ): Pairing {
@@ -272,25 +265,6 @@ export function pairSettlements(
 
   // Rows are numbered by ledger index; `cand` lists ledger indexes in Bank Book order.
   const { cand, listId } = candidates(statement, due, legs, legRows);
-  // The relaxed cash of each Buy/Sell row: per shared list, the range of its trade legs' cash.
-  const listCash = new Map<number, Interval>();
-  for (const [l, leg] of legs.entries()) {
-    if (leg.kind !== "trade") continue;
-    const c = legCash(due[leg.due], "trade");
-    const range = listCash.get(listId[l]);
-    if (!range) listCash.set(listId[l], { lo: c, hi: c });
-    else listCash.set(listId[l], { lo: c.lt(range.lo) ? c : range.lo, hi: c.gt(range.hi) ? c : range.hi });
-  }
-  const rowCash: (Interval | undefined)[] = new Array(statement.ledger.length);
-  const listOf = new Map<number, number[]>();
-  for (const [l] of legs.entries()) listOf.set(listId[l], cand[l]);
-  for (const [id, range] of listCash) {
-    for (const r of listOf.get(id)!) {
-      const c = rowCash[r];
-      rowCash[r] = c ? { lo: range.lo.lt(c.lo) ? range.lo : c.lo, hi: range.hi.gt(c.hi) ? range.hi : c.hi } : range;
-    }
-  }
-  prepare?.(rowCash);
   const L = legs.length;
   const R = statement.ledger.length;
   const legRow = new Int32Array(L).fill(-1);
@@ -478,7 +452,7 @@ export function pairSettlements(
       due, carryIns: carry, pairs: toPairs(rows), deposits,
       unpairedLegs: legs.filter((_, l) => rows[l] < 0),
       unpairedRows: [...legRows.filter((r) => !used.has(r)), ...unpairedDeposits].sort((a, b) => a - b),
-      complete: isComplete, eligible: isComplete && isEligible, searchSteps: steps, matchingsChecked: checked, edgeVisits: edges, rowCash, workExhausted, searchWork, walkSteps,
+      complete: isComplete, eligible: isComplete && isEligible, searchSteps: steps, matchingsChecked: checked, edgeVisits: edges, workExhausted, searchWork, walkSteps,
     };
   };
   if (L !== legRows.length || matched !== L) return result(legRow, false, false);
@@ -528,6 +502,10 @@ export function pairSettlements(
   // A leg with one candidate row has that row in every complete matching: it's fixed before the
   // search, which then goes over the other legs only, in leg order. This leaves the matchings and
   // their order as they are, and saves re-fixing such legs after every change to an earlier one.
+  // (Equivalent mutants, round 11, Codex 14: this runs before work is charged, so charging it
+  // changes nothing; and a forced leg's signature has no later member in a complete matching, since
+  // a member sharing its one-row list would need the same row, so leaving lastRow alone changes
+  // nothing either.)
   for (let l = 0; l < L; l++) {
     if (cand[l].length !== 1) continue;
     fixed[l] = 1;
@@ -611,6 +589,8 @@ export function pairSettlements(
     while (next[depth] < list.length) {
       const k = next[depth]++;
       const r = list[k];
+      // startAt already began past the fixed bound, so this only guards (an equivalent mutant,
+      // round 11, Codex 14).
       if (r <= lastRow[sig[leg]]) continue;
       // The interchangeable legs after this one need rows after r from the same list: when fewer
       // are left than they are, no later row can do either.
