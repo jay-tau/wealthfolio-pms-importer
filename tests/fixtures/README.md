@@ -47,8 +47,8 @@ Conventions in `expected.json`:
   `from`, `storedDate` is `null`, `stored` is [0, 0], and `opening` is `null` (no Opening Balance
   row) or 0 (scenario 13).
 - An activity has a `date` and an `order`: its 1-based position among that date's activities under
-  spec §3.7 (deposits; then trades by ISIN, BUY before SELL, then file position, each followed by its
-  STT; rounding last). The time it gets is 09:00 plus that many seconds (see "Assumptions").
+  spec §3.7 (deposits, smallest amount first; then trades by ISIN, BUY before SELL, then settlement
+  date, then file position, each followed by its STT; rounding last). The time it gets is 09:00 plus that many seconds (see "Assumptions").
 - `"trade": "T1"` means a BUY or SELL with that trade's `quantity`, `unitPrice` (net of Brkg.) and
   `amount`. Its metadata is `{ settlementDate, stt, settlementAmount, nameHash }`, with
   settlementAmount negative for a buy and positive for a sale.

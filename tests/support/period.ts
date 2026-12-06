@@ -246,7 +246,8 @@ const sumOf = <T>(xs: T[], f: (x: T) => Dec) => xs.reduce((s, x) => s + f(x), 0n
 
 interface Disposal { sale: Trade; buy: Trade; quantity: Dec }
 
-/** FIFO by trade date, BUY before SELL within a day, then file order (spec §3.7). */
+/** FIFO by trade date, BUY before SELL within a day, then file order (spec §3.7, whose settlement
+ * date key never applies here: a day's buys all settle that day, and its sales on one date). */
 function fifo(trades: Trade[], upTo: Day) {
   const ordered = trades
     .filter((t) => t.tradeDate <= upTo)

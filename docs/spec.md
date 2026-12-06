@@ -238,16 +238,33 @@ real export that contains one is checked before release (§9).
 ### 3.7 Same-day order and timezone
 
 Wealthfolio orders same-day activities by time, then creation time, then ID. The add-on gives each
-activity a time on its date, independent of report sections: deposits first; then trades ordered by
-ISIN, BUY before SELL, then Transaction Statement file position among same-ISIN same-side trades;
-each trade's STT straight after it; rounding last. Times are 09:00:00 plus k seconds, k = 1, 2, … in that order, in the timezone
+activity a time on its date, independent of report sections and of the order the Bank Book lists
+deposits in; only trades that tie on ISIN, side and settlement date keep their Transaction Statement order:
+deposits first, smallest amount first (equal ones by occurrence number, §4.3); then trades ordered by
+ISIN, BUY before SELL, then settlement date, then Transaction Statement file position among
+same-ISIN same-side trades with the same settlement date; each trade's STT straight after it;
+rounding last. Times are 09:00:00 plus k seconds, k = 1, 2, … in that order, in the timezone
 pinned at the first import (Wealthfolio's setting, or UTC if it's unset or `""`). If Wealthfolio's timezone later
 differs from the pinned one, drops are refused with an explanation, so re-drops always rebuild
-identical times.
+identical times. Each time must exist in the pinned timezone: the computed instant, read back in
+that zone, must be the activity's own date and wall time. A date or hour the zone skipped (as
+Pacific/Apia skipped 30/12/2011) fails that, and the drop is refused with a fixed description and
+the row's position, naming no zone. An activity dated before 1 January 1990 or after 31 December
+2099 is refused the same way: these statements don't go back that far, before 1972 some zones had
+offsets with seconds, which RFC 3339 can't write, and far enough ahead a time crosses into year
+10000, which it can't write either. k runs to 53,999 (23:59:59) and the last slot is kept for the day's rounding,
+so a day with more than 53,998 other activities is refused.
 
-Order matters only for FIFO within a security. Same-ISIN same-side trades on one day keep their
-relative file position across drops only if they're in the same section; if they have different
-settlement dates and different unit prices, the import is refused as order-ambiguous. A same-day buy and sell of one security where the sale reaches into that day's buy is
+Order matters for FIFO within a security, and for the times C11 compares across drops. Same-ISIN
+same-side trades on one day that settle on different days can sit in different report sections
+(one settled, one not), so their file order can change between drops; ordering them by settlement
+date first keeps their order, and so their times, the same in every drop. Trades with the same
+settlement date are in the same section and keep their file order. If same-ISIN same-side trades on
+one day have different settlement dates and differ in net unit price (Unit Price ± Brkg.) or
+quantity, the PMS's FIFO order between them is unknown, so the import is refused as
+order-ambiguous: with different prices the order changes costs and proceeds, and with different
+quantities it changes how a later sale splits the lots (which C8 and C9 could only catch on a later
+drop). A same-day buy and sell of one security where the sale reaches into that day's buy is
 order-sensitive; if Open Lots or Capital Gain/Loss disagree with the BUY-before-SELL replay, C8/C9
 fail and say so.
 
