@@ -128,6 +128,13 @@ export interface DropAnalysis {
    * (spec §7.2); 0 for a drop refused before anything else is read.
    */
   recordBytes: number;
+  /**
+   * Whether the host must check Wealthfolio's holdings against the replay after `import` (spec §6,
+   * After import): rows are sent now, or the drop completes an open batch (a recovery, which may
+   * send nothing if a crashed attempt saved every row before its check ran), and `to` is the
+   * account's latest imported date. False for a refused drop, which imports nothing.
+   */
+  holdingsCheck: boolean;
 }
 
 /**
@@ -144,7 +151,7 @@ function refusedEarly(input: DropInput, pinned: string, refusal: Refusal): DropA
     pairing: { due: [], carryIns: [], pairs: [], deposits: [], unpairedLegs: [], unpairedRows: [], complete: false, eligible: false, searchSteps: 0, rowsExamined: 0, matchingsChecked: 0, edgeVisits: 0, workExhausted: false, searchWork: 0, walkSteps: 0 },
     interval: undefined, rounding: { computed: false, reason: "refused" }, plan: [], planHash: planHash([]), alreadyImported: [], toSend: [],
     overlap: { applicable: false, storedUnmatched: [], rebuiltUnmatched: [], differing: [], afterTo: [], afterToUnexplained: [], needsReview: [], duplicates: [], ok: false },
-    pendingAtTo: [], replay: [], intervals: {}, isinOf: {}, refusals: [refusal], recordBytes: 0,
+    pendingAtTo: [], replay: [], intervals: {}, isinOf: {}, refusals: [refusal], recordBytes: 0, holdingsCheck: false,
   };
 }
 
@@ -308,6 +315,7 @@ export function analyseDrop(input: DropInput): DropAnalysis {
     intervals,
     relaxed,
     isinOf, refusals, recordBytes,
+    holdingsCheck: refusals.length === 0 && (toSend.length > 0 || batch.kind === "recovery") && (record?.to == null || to >= record.to),
   };
 }
 
