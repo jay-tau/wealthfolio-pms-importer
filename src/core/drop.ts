@@ -330,6 +330,8 @@ function recordBody(
   fingerprint: string, timezone: string, record: AccountRecord | undefined, intervals: Record<LocalDate, Interval>,
   from: LocalDate, to: LocalDate, planHash: string, generation: string,
 ): AccountRecord {
+  // A new record, never the caller's changed in place: the size check builds one for every drop,
+  // refused ones included (round 15).
   const base: AccountRecord = record ?? { fingerprint, timezone, generation, to: null, digest: digestOf([], null), intervalDates: [] };
   // Sorted for the in-memory record; the stored bitmap is sorted whatever the order, so on the
   // storage path dropping the sort changes nothing (round 12: an equivalent mutant).

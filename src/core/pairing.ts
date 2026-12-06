@@ -485,6 +485,10 @@ export function pairSettlements(
     // would free the same legs but charge every row before `from` too (a cost, not a different
     // matching: the two-identical-buy case's exact cutoff would no longer hold).
     const from = startAt(l);
+    // The start lookup can spend the last of the budget: stop here, before changing anything.
+    // (The caller would stop on workExhausted anyway before using the result, so this is for
+    // clarity; removing it is an equivalent mutant, round 15.)
+    if (workExhausted) return false;
     const owner = rowOwner[r];
     if (owner >= 0 && fixed[owner]) return false;
     setFixed(l, 1);
