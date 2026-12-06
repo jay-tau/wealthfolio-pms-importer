@@ -4075,6 +4075,12 @@ test("Codex 3: a re-drop extended over a quiet day sends nothing, has no batch, 
   const a = analyse(f, { ...S03(), period: { from: "2026-11-20", to: "2026-11-26" } }, LISTINGS, TZ).analysis;
   assert.deepEqual([a.refusals, a.toSend, a.batch.kind, a.to > f.record!.to!], [[], [], "none", true]);
   assert.equal(a.holdingsCheck, false);
+  // Committed with nothing sent, it still moves the checkpoint to 26/11 (round 24) …
+  importInto(f, a, []);
+  assert.deepEqual([f.record!.to, f.record!.batch], ["2026-11-26", undefined]);
+  // … so a drop starting Fri 27/11 isn't a gap.
+  const next = parsedDay("2026-11-27", [{ date: "2026-11-27", price: "1" }], [{ kind: "buy", date: "2026-11-27", amount: "1", balance: "8971.42" }], "8972.42");
+  assert.ok(!codes(f, next).includes("gap"), codes(f, next).join(","));
 });
 
 // ---------------------------------------------------------------------------------------------------

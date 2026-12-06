@@ -1,5 +1,5 @@
-// Codex 4 (rounds 22, 23): the work budget's worst measured case, a long feasible prefix that every
-// check walks. It takes about a minute, so `pnpm test` and CI skip it unless PMS_WORST=1 is set.
+// Codex 4 (rounds 22–24): the work budget's worst measured case: a long feasible block between
+// ambiguous buys, which the search recomputes over and over as it moves those buys. It takes about a minute, so `pnpm test` and CI skip it unless PMS_WORST=1 is set.
 // Run it alone, under the memory-cap wrapper (spec §3.6):
 //
 //   PMS_WORST=1 systemd-run --user --scope --quiet -p MemoryMax=3G -p MemorySwapMax=0 \
@@ -14,10 +14,11 @@ import { test } from "node:test";
 
 const skip = process.env.PMS_WORST === "1" ? false : "about a minute: run alone with PMS_WORST=1, under the memory-cap wrapper (see the top of this file)";
 
-test("Codex 4 (rounds 22, 23): a long feasible prefix, every check walking it, still stops at exactly 100,000,000 units", { skip }, () => {
+test("Codex 4 (rounds 22–24): a long feasible block the search recomputes over and over still stops at exactly 100,000,000 units", { skip }, () => {
   // The bracketing buys, ₹499.9993 to ₹500.0000, with balances from the PMS's own order except the
-  // penultimate, ₹1 off: the stored walk passes, and each check's exact walk carries a non-empty
-  // interval through 16,000 rows before emptying at that row. Initial edges as in the bracketing
+  // penultimate, ₹1 off: the stored walk passes, and as the search moves the ambiguous buys it
+  // recomputes the 16,000-row block's (non-empty) intervals over and over; every matching's walk
+  // empties only at that row. Initial edges as in the bracketing
   // case without its ₹50.003 buy: n for the unique buys, 1 + 2 · 7 for the ambiguous eight.
   const n = 16_000;
   const t0 = performance.now();

@@ -75,8 +75,10 @@ export const currentKeys = (f: Fake): Record<string, Interval> => {
 /** Interval keys read through `view`, to check that a refusal reads none. */
 export const reads = { intervals: 0, getKey: 0, builds: 0 };
 /**
- * The stored state as the host hands it over. Interval keys are read lazily, one per access, so a
- * test can count them: the core reads none for a record with `forgetting`.
+ * The stored state as the host hands it over. The fake fetches the record's interval keys eagerly,
+ * when the view is built (each fetch counted in `reads.getKey`), and none for a record being
+ * forgotten or with an invalid generation; the proxy then counts the core's own accesses to them
+ * (`reads.intervals`), so a test can check that a refusal reads none.
  */
 export const view = (f: Fake): StoredState => {
   // The host reads no interval key for a record being forgotten, or whose generation no key can
@@ -123,9 +125,12 @@ export function importInto(
   opts: { crash?: boolean; crashInStep4?: number; timezoneNow?: string; timezoneBeforeRecord?: string } = {},
 ): void {
   // The write helpers get frozen copies too: they must return new records, never change their input.
-  f.record = recordWithBatch(analysis, f.record ? frozenRecord(f.record) : undefined, `G${f.generations + 1}`);
-  if (f.record.generation === `G${f.generations + 1}`) f.generations++;
-  writeRecord(f, f.record);
+  // Step 2: the staged record is installed only by writing it, and what the fake holds from then on
+  // is read back from that serialized write: a batch never written can't be found later.
+  const staged = recordWithBatch(analysis, f.record ? frozenRecord(f.record) : undefined, `G${f.generations + 1}`);
+  if (staged.generation === `G${f.generations + 1}`) f.generations++;
+  writeRecord(f, staged);
+  if (!f.record) throw new Error("the staged record wasn't installed");
   f.activities.push(...rows);
   if (opts.crash) return;
   const now = "timezoneNow" in opts ? opts.timezoneNow : f.record.timezone;
