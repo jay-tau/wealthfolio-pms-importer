@@ -156,6 +156,9 @@ function walkWith(
     const band = { lo: row.balance.sub(HALF_PAISA), hi: row.balance.add(HALF_PAISA) };
     let next = intersect(moved, band);
     const t = dayTotal?.get(row.setDate);
+    // On a date with one row the cut changes nothing (round 8, Codex 16): that row is the date's
+    // only Buy/Sell row, so a complete matching gives it the date's only leg, and its relaxed move is
+    // already that leg's exact cash.
     if (next && t && (r === ledger.length - 1 || ledger[r + 1].setDate !== row.setDate)) {
       next = intersect(next, { lo: dayStart.lo.add(t.lo), hi: dayStart.hi.add(t.hi) });
     }

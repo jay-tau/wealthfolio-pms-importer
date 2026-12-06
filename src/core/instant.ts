@@ -1,6 +1,6 @@
 // Exact instants (spec §4.2, §7.2): Wealthfolio can return timestamps finer than a millisecond, and
 // `Date.parse` truncates to milliseconds. Everything that compares or hashes a stored instant (the
-// digest, same-day ranks and ties, carry-in order, recovery offsets) uses these exact values.
+// digest, ranks and ties, carry-in order, recovery offsets) uses these exact values.
 
 import { Decimal } from "../wealthspectrum/decimal.ts";
 

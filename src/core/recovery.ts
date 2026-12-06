@@ -125,6 +125,9 @@ export function recoveryTimes(plan: readonly BuiltActivity[], stored: readonly S
     const s = storedById.get(a.row.sourceRecordId);
     return instantSeconds(s ? s.instant : a.instant);
   });
+  // This also covers each date's own rows (the plan is in (date, order) order), so the within-date
+  // check above is a second line that only names the date; and two rows on different local dates
+  // can't share an instant, so equality here can only be within a date, where both checks are strict.
   for (let k = 1; k < out.length; k++) {
     const [prev, cur] = [times[k - 1], times[k]];
     if (!prev || !cur || !prev.lt(cur)) bad.push(out[k].localDate);

@@ -137,6 +137,9 @@ export function compareRows(plan: readonly BuiltActivity[], compared: readonly {
   for (const t of at.values()) if (t) count.set(t.toString(), (count.get(t.toString()) ?? 0) + 1);
   // Only rows with a parseable instant of their own are ranked, on both sides; the others get 0 on
   // the stored side and −1 on the planned side, so they (and only they) differ.
+  // An instant of exactly 0 (1970-01-01T00:00:00Z) is a valid Decimal here, ranked like any other;
+  // treating it as absent would change only rows dated 1970, outside the activity range (1990–2099),
+  // which C11 refuses on their local date anyway.
   const rankable = compared.filter((c) => at.get(c.s) !== undefined && count.get(at.get(c.s)!.toString()) === 1);
   for (const c of compared) {
     storedRank.set(c.s, 0);
@@ -169,6 +172,12 @@ export function historyOrderViolations(
   fresh: readonly { recordId: string; localDate: LocalDate; instant: string }[], stored: readonly StoredActivity[], recordTo: LocalDate | null,
 ): string[] {
   if (fresh.length === 0 || recordTo === null) return [];
+  // Masked mutations (round 8, Codex 16): `fresh` comes in plan order, (date, order), so its first
+  // date is already the earliest. Checking only the earliest date's rows would pass the same drops:
+  // recovery's cross-date check (before `import`) and C11's global rank (on read-back) keep later
+  // fresh rows after it. Choosing `latest` by a float rather than exactly could only pick a row less
+  // than a microsecond early, between two committed instants that close, which the add-on never
+  // writes (whole seconds) and the digest keeps from changing.
   const earliest = fresh.reduce((m, f) => (f.localDate < m ? f.localDate : m), fresh[0].localDate);
   let latest: ReturnType<typeof instantSeconds>;
   for (const a of stored) {
