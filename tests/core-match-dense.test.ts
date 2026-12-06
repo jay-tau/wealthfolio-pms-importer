@@ -148,3 +148,11 @@ test("Codex 9 (round 15): the initial matching on a chain of overlapping bands (
   assert.ok(out.edgeVisits < 25_000_000, `${out.edgeVisits} edge visits`);
   assert.ok(out.wallMs < 20_000, `${out.wallMs} ms`);
 });
+
+test("CodeRabbit 1 (rejected): the 20,000-matching budget ends in C5's refusal, not pairing-budget (spec §3.6)", () => {
+  // Eight ambiguous buys with no eligible matching (the bracket case without its unique block):
+  // all 20,000 matchings checked within the work budget, then the first is taken as not eligible.
+  const out = dense(0, "bracket");
+  assert.deepEqual([out.matchingsChecked, out.workExhausted, out.eligible], [20_000, false, false]);
+  assert.deepEqual(out.refusals, ["interval-empty"]);
+});

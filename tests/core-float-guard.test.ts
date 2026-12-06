@@ -6,6 +6,7 @@
 
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
+import ts from "typescript";
 import { test } from "node:test";
 
 /** Constructs that turn a value into a float, or a float into a Decimal. */
@@ -59,23 +60,81 @@ const ALLOWED: { file: string; snippet: string; why: string }[] = [
   { file: "recovery.ts", snippet: "Decimal.of(MAX_OFFSET)", why: "a constant" },
 ];
 
-/** The source without comments (block and line); string and regex contents are left as they are. */
-function code(text: string): string[] {
-  return text.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " ")).split("\n").map((l) => l.replace(/(^|[^:"'\\])\/\/.*$/, "$1"));
+/**
+ * The source with its comments blanked (each comment character a space, newlines kept), found with
+ * TypeScript's own scanner: string, template and regular-expression contents stay as they are, so
+ * "/*" inside a string or "//" inside a template can't hide code (round 18, CodeRabbit).
+ */
+export function code(text: string): string[] {
+  const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.Standard, text);
+  const out = text.split("");
+  // Open braces inside template substitutions, to tell a substitution's closing brace from a block's.
+  const braces: ("block" | "template")[] = [];
+  let prev: ts.SyntaxKind = ts.SyntaxKind.Unknown;
+  for (let t = scanner.scan(); t !== ts.SyntaxKind.EndOfFileToken; t = scanner.scan()) {
+    if (t === ts.SyntaxKind.SingleLineCommentTrivia || t === ts.SyntaxKind.MultiLineCommentTrivia) {
+      for (let i = scanner.getTokenStart(); i < scanner.getTokenEnd(); i++) if (out[i] !== "\n") out[i] = " ";
+      continue;
+    }
+    if (t === ts.SyntaxKind.WhitespaceTrivia || t === ts.SyntaxKind.NewLineTrivia) continue;
+    if (t === ts.SyntaxKind.TemplateHead) braces.push("template");
+    else if (t === ts.SyntaxKind.OpenBraceToken) braces.push("block");
+    else if (t === ts.SyntaxKind.CloseBraceToken) {
+      if (braces.pop() === "template") {
+        t = scanner.reScanTemplateToken(false);
+        if (t === ts.SyntaxKind.TemplateMiddle) braces.push("template");
+      }
+    } else if ((t === ts.SyntaxKind.SlashToken || t === ts.SyntaxKind.SlashEqualsToken) && !endsExpression(prev)) {
+      t = scanner.reScanSlashToken();
+    }
+    prev = t;
+  }
+  return out.join("").split("\n");
+}
+
+/** Tokens after which a "/" divides (so it isn't a regular expression). */
+function endsExpression(k: ts.SyntaxKind): boolean {
+  return k === ts.SyntaxKind.Identifier || k === ts.SyntaxKind.NumericLiteral || k === ts.SyntaxKind.StringLiteral
+    || k === ts.SyntaxKind.CloseParenToken || k === ts.SyntaxKind.CloseBracketToken || k === ts.SyntaxKind.CloseBraceToken
+    || k === ts.SyntaxKind.NoSubstitutionTemplateLiteral || k === ts.SyntaxKind.TemplateTail || k === ts.SyntaxKind.RegularExpressionLiteral
+    || k === ts.SyntaxKind.ThisKeyword || k === ts.SyntaxKind.PlusPlusToken || k === ts.SyntaxKind.MinusMinusToken;
+}
+
+interface Hit { file: string; line: number; text: string; pattern: string; start: number; end: number }
+
+/** Every match of every pattern on the line, with its span. */
+export function matches(file: string, line: number, text: string): Hit[] {
+  const hits: Hit[] = [];
+  for (const [name, re] of PATTERNS) {
+    for (const m of text.matchAll(new RegExp(re.source, re.flags.includes("g") ? re.flags : re.flags + "g"))) {
+      hits.push({ file, line, text, pattern: name, start: m.index!, end: m.index! + m[0].length });
+    }
+  }
+  return hits;
+}
+
+/** The allowed entry whose snippet, at some place on the line, covers the match's whole span. */
+export function allowedBy(h: Hit, allowed = ALLOWED) {
+  return allowed.find((a) => {
+    if (a.file !== h.file) return false;
+    for (let at = h.text.indexOf(a.snippet); at >= 0; at = h.text.indexOf(a.snippet, at + 1)) {
+      if (at <= h.start && h.end <= at + a.snippet.length) return true;
+    }
+    return false;
+  });
 }
 
 test("float guard: every float conversion in src/core is a listed, reviewed one", () => {
   const dir = "src/core";
-  const hits: { file: string; line: number; text: string; pattern: string }[] = [];
+  const hits: Hit[] = [];
   for (const file of readdirSync(dir).filter((f) => f.endsWith(".ts")).sort()) {
-    code(readFileSync(`${dir}/${file}`, "utf8")).forEach((text, i) => {
-      for (const [name, re] of PATTERNS) if (re.test(text)) hits.push({ file, line: i + 1, text: text.trim(), pattern: name });
-    });
+    code(readFileSync(`${dir}/${file}`, "utf8")).forEach((text, i) => hits.push(...matches(file, i + 1, text)));
   }
-  const unlisted = hits.filter((h) => !ALLOWED.some((a) => a.file === h.file && h.text.includes(a.snippet)));
-  assert.deepEqual(unlisted.map((h) => `${h.file}:${h.line} (${h.pattern}) ${h.text}`), [], "a float conversion not in ALLOWED");
-  // And every listed use still exists: the list doesn't keep stale entries.
-  const stale = ALLOWED.filter((a) => !hits.some((h) => h.file === a.file && h.text.includes(a.snippet)));
+  const unlisted = hits.filter((h) => !allowedBy(h));
+  assert.deepEqual(unlisted.map((h) => `${h.file}:${h.line} (${h.pattern}) ${h.text.trim()}`), [], "a float conversion not in ALLOWED");
+  // And every listed use still covers a match: the list doesn't keep stale entries.
+  const used = new Set(hits.map((h) => allowedBy(h)));
+  const stale = ALLOWED.filter((a) => !used.has(a));
   assert.deepEqual(stale.map((a) => `${a.file}: ${a.snippet}`), []);
 });
 
@@ -90,5 +149,31 @@ test("float guard: the patterns catch what they're for", () => {
   for (const ok of ["a + b", "i++", "x += 1", "a.add(b)", "`${a}+${b}`", "const s = a.toString();", "a - b", "i--", "x -= 1", "const k = -1;", "n * 10", "x - 0.5", "a.sub(b)", "y * 1000", "z - 01"]) {
     assert.ok(!caught(ok), ok);
   }
-  assert.deepEqual(code("const a = 1; // Number(x)\n/* parseFloat */ const b = 2;"), ["const a = 1; ", " ".repeat(16) + " const b = 2;"]);
+  assert.deepEqual(code("const a = 1; // Number(x)\n/* parseFloat */ const b = 2;"), ["const a = 1; " + " ".repeat(12), " ".repeat(16) + " const b = 2;"]);
+});
+
+test("float guard: comments are found by the scanner, never inside strings, templates or regular expressions", () => {
+  // "/*" and "*/" inside strings don't make a comment: the Number between them is code.
+  const strings = code('const a = "/*"; const n = Number(x); const b = "*/";');
+  assert.ok(strings[0].includes("Number(x)"), strings[0]);
+  // "//" inside a template's text doesn't start a comment: the substitution after it is code.
+  const template = code("const s = `http://${Number(x)}`; // Number(y)");
+  assert.ok(template[0].includes("${Number(x)}"), template[0]);
+  assert.ok(!template[0].includes("Number(y)"), template[0]);
+  // Nested templates and blocks in substitutions, then a real comment.
+  const nested = code("const t = `a${f({ k: `b${Number(z)}` })}c`; /* Number(w) */");
+  assert.ok(nested[0].includes("Number(z)") && !nested[0].includes("Number(w)"), nested[0]);
+  // A regular expression with "//" in it isn't a comment either; division is still division.
+  const regex = code("const r = /a\\/\\/b/; const q = a / b; const m = Number(v); // c");
+  assert.ok(regex[0].includes("Number(v)") && !regex[0].includes("// c"), regex[0]);
+});
+
+test("float guard: an allowed snippet exempts only the matches inside it, not the rest of its line", () => {
+  const allowed = [{ file: "x.ts", snippet: "Number(part.value)", why: "a test" }];
+  const line = "p[k] = Number(part.value) + Number(amount);";
+  const hits = matches("x.ts", 1, line).filter((h) => h.pattern === "Number");
+  assert.equal(hits.length, 2);
+  assert.deepEqual(hits.map((h) => allowedBy(h, allowed) !== undefined), [true, false]);
+  // In another file, the snippet allows nothing.
+  assert.equal(allowedBy({ ...hits[0], file: "y.ts" }, allowed), undefined);
 });

@@ -12,7 +12,7 @@ import { test } from "node:test";
 import {
   type AccountRecord, type BuildResult, type Interval, type Listings, type StoredActivity, type StoredState, MAX_OFFSET, PAIRING_BUDGET, accountKey, analyseDrop, build,
   canonicalInstant, canonicalSeconds, commit, digestOf, fingerprintOf, instantSeconds, intervalKey, localDateOf, offsetText, pairSettlements, planHash,
-  recordWithBatch, recoveryTimes, replaySet, timeOf, timezoneMatches, tradeMetadata, walkChecker, walkInterval, walkPasses,
+  intervalStart, recordWithBatch, recoveryTimes, replaySet, timeOf, timezoneMatches, tradeMetadata, walkChecker, walkInterval, walkPasses,
   type DueTrade, type Pair, addDays, batchStatus, byInstant, carryIns, compareInstants, compareOverlap, compareRows, dayRanks, duplicateIds, historyOrderViolations, parseRecord,
   MAX_GENERATION_LENGTH, MAX_ORDER, MAX_STORAGE_KEY_LENGTH, RETIMED_WINDOW, floorMs, inMargin, localSecondsOf, RANGE_DAYS, isValidGeneration, rowClassKey, STORAGE_PAYLOAD_LIMIT, decodeDays, encodeDays, recordPayloadBytes, serializeRecord, storagePayloadBytes,
 } from "../src/core/index.ts";
@@ -3827,4 +3827,49 @@ test("agy 3: an unparseable instant sorts after every parseable one", () => {
   assert.ok(compareInstants("bad", "2026-11-16T00:00:00Z") > 0);
   assert.ok(compareInstants("2026-11-16T00:00:00Z", "bad") < 0);
   assert.equal(compareInstants("bad", "worse"), 0);
+});
+
+// ---------------------------------------------------------------------------------------------------
+// PR #6, CodeRabbit (round 18)
+
+test("CodeRabbit 2: intervalStart returns a new interval each time; changing it changes nothing stored", () => {
+  const empty: StoredState = { activities: [], intervals: {} };
+  const s1 = intervalStart(empty, NOV16);
+  (s1.interval as { lo: Decimal }).lo = D("5");
+  assert.deepEqual(iv(intervalStart(empty, NOV16).interval), ["0", "0"]);
+  const f = afterS01();
+  const stored = view(f);
+  const s2 = intervalStart(stored, "2026-11-20");
+  assert.ok(s2.kind === "stored" && s2.date === "2026-11-19");
+  const before = iv(stored.intervals["2026-11-19"]);
+  (s2.interval as { hi: Decimal }).hi = D("99");
+  assert.deepEqual(iv(stored.intervals["2026-11-19"]), before);
+  assert.deepEqual(iv(intervalStart(stored, "2026-11-20").interval), before);
+});
+
+test("CodeRabbit 3: walkChecker reads each pair's cash from the due trade it names, however `due` is indexed", () => {
+  // ₹1 and ₹2 buys on −1.00 and −2.00 rows: one matching.
+  const st = oneDay(NOV16, [buy(ETF, NOV16, "1"), buy(ETF, NOV16, "2")], [deposit(NOV16, "10", "10"), buyRow(ETF, NOV16, "-1", "9"), buyRow(ETF, NOV16, "-2", "7")]);
+  const empty: StoredState = { activities: [], intervals: {} };
+  const p = pairSettlements(st, build(st, LISTINGS, TZ), empty);
+  assert.ok(p.eligible);
+  const check = walkChecker(st, empty, true);
+  assert.equal(check(p.due, p.pairs), true);
+  // The same trades, `due` reversed and the pairs renumbered to match.
+  const n = p.due.length;
+  const due = [...p.due].reverse();
+  const pairs = p.pairs.map((x) => ({ ...x, due: n - 1 - x.due }));
+  assert.equal(walkInterval(st, due, pairs, empty).empty, undefined);
+  assert.equal(check(due, pairs, pairs.map((_, j) => j)), true);
+});
+
+test("CodeRabbit 4: a deposit row without its deposit makes the drop incomplete before any eligibility check", () => {
+  const st = oneDay(NOV16, [buy(ETF, NOV16, "1")], [deposit(NOV16, "10", "10"), buyRow(ETF, NOV16, "-1", "9")]);
+  // Built from the statement without its deposit row: the ledger's deposit has no activity.
+  const built = build({ ...st, ledger: st.ledger.filter((r) => r.kind !== "Cash Deposits") }, LISTINGS, TZ);
+  let calls = 0;
+  const p = pairSettlements(st, built, { activities: [], intervals: {} }, () => (calls++, true));
+  assert.deepEqual([p.complete, p.eligible, calls], [false, false, 0]);
+  assert.deepEqual(p.unpairedRows, [0]);
+  assert.equal(p.pairs.length, 1);
 });
