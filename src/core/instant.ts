@@ -4,6 +4,8 @@
 
 import { Decimal } from "../wealthspectrum/decimal.ts";
 
+// Anchored, with no space allowed anywhere, so trimming the text first changes nothing (an
+// equivalent mutant, round 11, Codex 14).
 const RFC3339 = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:([Zz])|([+-])(\d{2}):(\d{2}))$/;
 
 /**

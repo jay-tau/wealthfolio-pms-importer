@@ -77,6 +77,8 @@ export function replaySet(
   const ranks = dayRanks(before);
   return [
     ...before.map((a) => fromStored(a, ranks.get(a)!, isinOfAsset)),
+    // The parser keeps every rebuilt row in [from, to], so the lower bound here only guards; dropping
+    // it is an equivalent mutant (round 11, Codex 14).
     ...plan.filter((a) => from <= a.localDate && a.localDate <= to).map((a) => fromPlan(a, built)),
   ].sort(byDay);
 }
