@@ -120,7 +120,17 @@
         "C4": "pass",
         "C5": {
           "result": "pass",
-          "why": "`from` is the account's inception: there's no Opening Balance row and the walk starts at [0, 0]. It rebuilds the 16/11 to 19/11 intervals equal to the stored keys (all four dates are committed, ≤ 25/11), as in scenario 1."
+          "why": "`from` is the account's inception: there's no Opening Balance row and the walk starts at [0, 0]. It rebuilds the 16/11 to 19/11 intervals equal to the stored keys (all four dates are committed, ≤ 25/11), as in scenario 1. These are the stored walk's keys (§3.4); the chosen matching's exact walk ends 17/11 and 18/11 narrower.",
+          "rebuiltCommitted": {
+            "2026-11-16": ["8331.8761", "8331.885"],
+            "2026-11-17": ["4873.085", "4873.095"],
+            "2026-11-18": ["6763.495", "6763.504"],
+            "2026-11-19": ["6012.895", "6012.905"]
+          },
+          "exactDiffers": {
+            "2026-11-17": ["4873.085", "4873.0945"],
+            "2026-11-18": ["6763.495", "6763.5035"]
+          }
         },
         "C6": {
           "result": "pass",

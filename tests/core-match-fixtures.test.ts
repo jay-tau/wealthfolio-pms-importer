@@ -29,7 +29,7 @@ const LISTINGS: Listings = {
 };
 
 type Pair = [string, string];
-interface C5 { start?: { storedDate: string | null; stored: Pair; opening: string | null; overlap: Pair }; rebuiltCommitted?: Record<string, Pair> }
+interface C5 { start?: { storedDate: string | null; stored: Pair; opening: string | null; overlap: Pair }; rebuiltCommitted?: Record<string, Pair>; exactDiffers?: Record<string, Pair> }
 interface Step {
   drop: string; files?: Record<string, string>; activities?: Act[] | string; pendingAtTo?: string[]; carryIns?: string[];
   newCount?: number; alreadyImportedCount?: number; checkpoint?: { to: string; intervals: Record<string, Pair> };
@@ -150,7 +150,10 @@ function checkStep(f: Fake, a: DropAnalysis, name: string, step: Step) {
     assert.equal(a.interval!.opening?.balance?.toString() ?? null, c5.start.opening, `${name}: opening`);
     assert.deepEqual(iv(a.interval!.from), c5.start.overlap, `${name}: C5 overlap`);
   }
-  if (c5?.rebuiltCommitted) for (const [d, v] of Object.entries(c5.rebuiltCommitted)) assert.deepEqual(iv(a.interval!.byDate[d]), v);
+  // The stored walk's keys (spec §3.4), which C5 compares with the stored ones; the chosen matching's
+  // exact walk can end a date narrower (s04's 17/11 and 18/11, `exactDiffers`).
+  if (c5?.rebuiltCommitted) for (const [d, v] of Object.entries(c5.rebuiltCommitted)) assert.deepEqual(iv(a.relaxed!.byDate[d]), v, `${name}: rebuilt committed ${d}`);
+  if (c5?.exactDiffers) for (const [d, v] of Object.entries(c5.exactDiffers)) assert.deepEqual(iv(a.interval!.byDate[d]), v, `${name}: exact walk ${d}`);
   if (step.checkpoint) {
     assert.equal(f.record?.to, step.checkpoint.to, `${name}: checkpoint to`);
     assert.deepEqual(ivs(a.intervals), step.checkpoint.intervals, `${name}: interval keys written`);
