@@ -186,6 +186,8 @@ test("S8: a record being forgotten is refused before any interval key is read", 
   assert.equal(reads.intervals, 0);
   assert.deepEqual(a.plan, []);
   assert.equal(a.interval, undefined);
+  // An early refusal imports nothing: no holdings check (round 21).
+  assert.equal(a.holdingsCheck, false);
 });
 
 test("key strings: the fake stores through the core's helpers", () => {
@@ -3950,6 +3952,9 @@ test("Codex 2: a refused re-drop whose batch matches still can't be staged or co
   assert.deepEqual(r.refusals.map((x) => x.code), ["client-code"]);
   assert.deepEqual([r.planHash, r.from, r.to, r.toSend], [b.planHash, b.from, b.to, []]);
   assert.throws(() => recordWithBatch(r, staged, "G9"), /refused drop/);
+  // A refused recovery-shaped drop (its batch matches) isn't checked either (round 21).
+  assert.equal(r.batch.kind, "recovery");
+  assert.equal(r.holdingsCheck, false);
   assert.throws(() => commit(r, staged, g.activities), /refused drop/);
 });
 
@@ -4010,4 +4015,16 @@ test("holdingsCheck: rows sent, or an open batch completed, with `to` the accoun
   const refused = analyse(afterS01(), { ...S03(), period: { from: "2026-11-23", to: "2026-11-25" } }, LISTINGS, TZ).analysis;
   assert.ok(refused.refusals.length > 0);
   assert.equal(refused.holdingsCheck, false);
+});
+
+test("holdingsCheck: an all-saved recovery that moves an existing checkpoint on still checks (s03 after s01)", () => {
+  // s03 staged after s01, all six of its rows saved, then a crash before the checkpoint.
+  const f = afterS01();
+  const a = analyse(f, S03(), LISTINGS, TZ).analysis;
+  assert.equal(a.toSend.length, 6);
+  importInto(f, a, a.toSend.map((i) => storedFromPlan(a.plan[i])), { crash: true });
+  assert.equal(f.record!.to, "2026-11-19");
+  const r = analyse(f, S03(), LISTINGS, TZ).analysis;
+  assert.deepEqual([r.refusals, r.toSend, r.batch.kind, r.to], [[], [], "recovery", "2026-11-25"]);
+  assert.equal(r.holdingsCheck, true);
 });

@@ -32,7 +32,7 @@ type Pair = [string, string];
 interface C5 { start?: { storedDate: string | null; stored: Pair; opening: string | null; overlap: Pair }; rebuiltCommitted?: Record<string, Pair>; exactDiffers?: Record<string, Pair> }
 interface Step {
   drop: string; files?: Record<string, string>; activities?: Act[] | string; pendingAtTo?: string[]; carryIns?: string[];
-  newCount?: number; alreadyImportedCount?: number; checkpoint?: { to: string; intervals: Record<string, Pair> };
+  newCount?: number; alreadyImportedCount?: number; holdingsCheck?: boolean; checkpoint?: { to: string; intervals: Record<string, Pair> };
   state?: { record?: { to: string | null; intervals?: Record<string, Pair> } | null } | string;
   checks?: { C5?: C5 | string; C2?: { message?: string } | string };
 }
@@ -136,6 +136,7 @@ function cleanDrop(f: Fake, d: Drop, timezoneNow = TZ): DropAnalysis {
 /** What expected.json says about a step: counts, pending trades, C5's start and the checkpoint. */
 function checkStep(f: Fake, a: DropAnalysis, name: string, step: Step) {
   if (step.newCount !== undefined) assert.equal(a.toSend.length, step.newCount, `${name}: new`);
+  if (step.holdingsCheck !== undefined) assert.equal(a.holdingsCheck, step.holdingsCheck, `${name}: holdings check`);
   if (step.alreadyImportedCount !== undefined) assert.equal(a.alreadyImported.length, step.alreadyImportedCount, `${name}: already imported`);
   if (step.pendingAtTo) {
     const want = step.pendingAtTo.map((x) => `${x.includes("stored") ? "stored" : "drop"} ${tradeIdAnywhere(x.split(" ")[0])}`);

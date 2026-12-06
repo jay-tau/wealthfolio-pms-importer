@@ -38,7 +38,8 @@
       "activities": "scenario 1's 20; the 10 dated 16/11 and 17/11 are already-imported, the 10 dated 18/11 and 19/11 are new",
       "newCount": 10,
       "alreadyImportedCount": 10,
-      "outcome": "import the 10 missing rows, then step 4: write the interval keys 16/11 to 19/11, then the record with to 19/11 and the digest of the 20 rows, and clear batch",
+      "holdingsCheck": true,
+      "outcome": "import the 10 missing rows, check Wealthfolio's holdings against the replay (rows were inserted), then step 4: write the interval keys 16/11 to 19/11, then the record with to 19/11 and the digest of the 20 rows, and clear batch",
       "checkpoint": {
         "to": "2026-11-19",
         "intervals": {
@@ -108,7 +109,8 @@
       "newCount": 0,
       "alreadyImportedCount": 20,
       "importCalls": 0,
-      "outcome": "nothing missing: import isn't called (an empty import returns success: false). Step 4 runs: the interval keys 16/11 to 19/11 are written (16/11 rewritten with the same value, 17/11 overwritten), then the record gets to 19/11 and the digest of the 20 rows, and batch is cleared",
+      "holdingsCheck": true,
+      "outcome": "nothing missing: import isn't called (an empty import returns success: false). The drop completes an open batch, so Wealthfolio's holdings are still checked against the replay before step 4 (the crashed attempt may have stopped before its own check). Then step 4 runs: the interval keys 16/11 to 19/11 are written (16/11 rewritten with the same value, 17/11 overwritten), then the record gets to 19/11 and the digest of the 20 rows, and batch is cleared",
       "checkpoint": {
         "to": "2026-11-19",
         "intervals": {
