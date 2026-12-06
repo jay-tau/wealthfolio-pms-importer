@@ -27,9 +27,8 @@ export const shortDate = (d: LocalDate) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
 export interface Gap {
   lastTo: LocalDate;
   from: LocalDate;
-  /** The day after the last import. */
+  /** The day after the last import. The screen words it from these dates (spec §6, §10). */
   downloadFrom: LocalDate;
-  message: string;
 }
 
 /**
@@ -41,10 +40,7 @@ export function findGap(record: AccountRecord | undefined, from: LocalDate): Gap
   if (to === null || to === undefined) return undefined;
   const downloadFrom = addDays(to, 1);
   if (from <= downloadFrom) return undefined;
-  return {
-    lastTo: to, from, downloadFrom,
-    message: `Your last import ended ${shortDate(to)}. These files start ${shortDate(from)}. Download them from ${shortDate(downloadFrom)}.`,
-  };
+  return { lastTo: to, from, downloadFrom };
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -67,17 +63,14 @@ export type BatchStatus =
   | { kind: "none" }
   /** The record's batch is this drop: recovery. */
   | { kind: "recovery"; batch: Batch }
-  /** Another drop's batch is open: refused. */
-  | { kind: "other"; batch: Batch; message: string };
+  /** Another drop's batch is open: refused. The screen words it from the batch's dates. */
+  | { kind: "other"; batch: Batch };
 
 export function batchStatus(record: AccountRecord | undefined, from: LocalDate, to: LocalDate, hash: string): BatchStatus {
   const batch = record?.batch;
   if (!batch) return { kind: "none" };
   if (batch.from === from && batch.to === to && batch.planHash === hash) return { kind: "recovery", batch };
-  return {
-    kind: "other", batch,
-    message: `An import of ${shortDate(batch.from)} to ${shortDate(batch.to)} didn't finish. Drop the files for ${shortDate(batch.from)} to ${shortDate(batch.to)} again to complete it.`,
-  };
+  return { kind: "other", batch };
 }
 
 // ---------------------------------------------------------------------------------------------------

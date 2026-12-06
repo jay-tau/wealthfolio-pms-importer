@@ -11,9 +11,32 @@
 //   pairs of a bucket. A greedy pass takes, for each class, the first compatible classes with room
 //   (skipping full ones); augmenting paths, searched breadth-first with the predicate evaluated as
 //   they go, complete it to a maximum matching. Memory is linear in the items.
+// - A work budget (Work) bounds the rest: each item read and each candidate examined costs one unit,
+//   charged before it's spent, nested matchings included. When it runs out, every matching sharing
+//   it stops at once, and the check reports that instead of a result (spec §6).
 
 import { Decimal } from "../wealthspectrum/decimal.ts";
 import { Fraction } from "./fraction.ts";
+
+/** A matching's work budget: each item read and each candidate examined costs one unit. */
+export class Work {
+  used = 0;
+  /** Set once a charge was refused: whatever was being matched wasn't finished. */
+  out = false;
+  readonly limit: number;
+  constructor(limit: number) {
+    this.limit = limit;
+  }
+  /** Charges n units; false (and `out`) when that would go over the limit. */
+  charge(n = 1): boolean {
+    if (this.out || this.used + n > this.limit) {
+      this.out = true;
+      return false;
+    }
+    this.used += n;
+    return true;
+  }
+}
 
 export interface Assignment<L, R> {
   /** Pairs with equal keys: `ok` when they pass, false for the ones left over and paired in order. */
@@ -39,6 +62,8 @@ export interface Matching<L, R, VL, VR> {
    * only the narrowest of its windows; the first orders the greedy pass (by the window's upper end).
    */
   near?: Near<VL, VR>[];
+  /** The budget the matching charges (none: unbounded). */
+  work?: Work;
 }
 
 export interface Near<VL, VR> {
@@ -119,6 +144,9 @@ interface Order { ids: number[]; values: Fraction[]; pos: Map<number, number>; n
 export function assign<L, R, VL, VR>(lefts: readonly L[], rights: readonly R[], m: Matching<L, R, VL, VR>): Assignment<L, R> {
   const out: Assignment<L, R> = { pairs: [], left: [], right: [] };
   const near = m.near ?? [];
+  // Reading the items; then each candidate examined, below. Out of budget: stop with what there is.
+  const charge = (n = 1) => !m.work || m.work.charge(n);
+  if (!charge(lefts.length + rights.length)) return out;
   for (const b of buckets(lefts, rights, m.keyL, m.keyR)) {
     const cl = classesOf(b.l, m.viewL);
     const cr = classesOf(b.r, m.viewR);
@@ -192,12 +220,14 @@ export function assign<L, R, VL, VR>(lefts: readonly L[], rights: readonly R[], 
     const byHi = [...cl.keys()].sort((x, y) => {
       const a = firstHi[x];
       const c = firstHi[y];
-      return a && c ? a.cmp(c) || x - y : x - y;
+      // Classes with a window first, by its upper end; any without one after, in order.
+      return a && c ? a.cmp(c) || x - y : a ? -1 : c ? 1 : x - y;
     });
     for (const i of byHi) {
       const w = windowOf(i);
       if (!w) continue;
       for (let k = free(w.o, w.from); k < w.to && left[i] > 0; k = free(w.o, k + 1)) {
+        if (!charge()) return out;
         const j = w.o.ids[k];
         if (m.ok(cl[i].view, cr[j].view)) give(i, j, Math.min(left[i], room[j]));
       }
@@ -216,6 +246,7 @@ export function assign<L, R, VL, VR>(lefts: readonly L[], rights: readonly R[], 
           const w = windowOf(i);
           if (!w) continue;
           for (let k = w.from; k < w.to && end < 0; k++) {
+            if (!charge()) return out;
             const j = w.o.ids[k];
             if (viaR.has(j) || !m.ok(cl[i].view, cr[j].view)) continue;
             viaR.set(j, i);
@@ -268,9 +299,11 @@ export function assign<L, R, VL, VR>(lefts: readonly L[], rights: readonly R[], 
  */
 export function assignToIntervals<L, R>(
   lefts: readonly L[], rights: readonly R[], keyL: (l: L) => string, keyR: (r: R) => string,
-  range: (l: L) => [Fraction, Fraction] | undefined, value: (r: R) => Fraction,
+  range: (l: L) => [Fraction, Fraction] | undefined, value: (r: R) => Fraction, work?: Work,
 ): Assignment<L, R> {
   const out: Assignment<L, R> = { pairs: [], left: [], right: [] };
+  // Each item read once, each row's search once (a binary search and a path-compressed step).
+  if (work && !work.charge(2 * lefts.length + rights.length)) return out;
   for (const b of buckets(lefts, rights, keyL, keyR)) {
     const rs = b.r.map((x) => ({ ...x, v: value(x.item) })).sort((x, y) => x.v.cmp(y.v) || x.at - y.at);
     const sorted = rs.map((x) => x.v);

@@ -26,7 +26,7 @@ import type { DropAnalysis, Refusal } from "./drop.ts";
 import { type Disposal, type ReplayLot, fifoReplay } from "./fifo.ts";
 import type { FooterMismatch } from "./footers.ts";
 import { Fraction } from "./fraction.ts";
-import { around, assign, assignToIntervals } from "./assign.ts";
+import { Work, around, assign, assignToIntervals } from "./assign.ts";
 import { nameHash } from "./record-id.ts";
 import type { BuildProblem } from "./problems.ts";
 import type { ReplayItem } from "./replay.ts";
@@ -75,7 +75,17 @@ export interface CheckReport {
   other: Finding[];
   /** Every check passes or doesn't apply, and nothing else refuses the drop. */
   importable: boolean;
+  /** The work units C8's and C9's matchings used (of the budget each has, MATCHING_BUDGET). */
+  matchingWork: { C8: number; C9: number };
 }
+
+/**
+ * The work budget of each of C8's and C9's matchings (spec §6), like pairing's (§3.6): every item
+ * read and every candidate examined costs one unit. Every valid shape the dense tests build uses a
+ * small fraction of it; running it out takes about 2 seconds on a laptop, and the check fails
+ * (`matching-budget`).
+ */
+export const MATCHING_BUDGET = 1_000_000;
 
 /** The Wealthfolio account, as the host reads it (C3). */
 export interface AccountFacts {
@@ -121,7 +131,7 @@ const CODES = {
   "unpaired-leg": { check: "C4", text: "has a trade or STT whose settlement isn't in the Bank Book" },
   "unpaired-carry-in": { check: "C4", text: "An earlier import's pending trade settles in this period, but its settlement isn't in the Bank Book" },
   "unpaired-row": { check: "C4", text: "has a row that no trade, STT or deposit in the files accounts for" },
-  "settlement-amount": { check: "C4", text: "has a trade whose Settlement Amount isn't within ₹0.01 of its amount and STT (₹0.005 without STT)" },
+  "settlement-amount": { check: "C4", text: "has a trade whose Settlement Amount doesn't match its amount and STT within the tolerance" },
   // C5
   footers: { check: "C5", text: "has a Bank Total or Grand Total column that doesn't match its rows" },
   "interval-empty": { check: "C5", text: "has a Balance no exact amount of the rows before it can reach" },
@@ -138,7 +148,7 @@ const CODES = {
   "holding-differs": { check: "C7", text: "has a security whose quantity differs from the replay's" },
   "holding-missing": { check: "C7", text: "The replay holds a security that Open Lots doesn't list" },
   oversold: { check: "C7", text: "A sale sells more of a security than the replay holds" },
-  malformed: { check: "C7", text: "A trade has no quantity above 0, so it can't open or relieve a lot" },
+  malformed: { check: "C7", text: "A trade has no positive quantity, so it can't open or relieve a lot" },
   // C8
   "lot-unmatched": { check: "C8", text: "has a lot that no remaining replayed lot of that security, buy date and quantity matches" },
   "replay-lot-unmatched": { check: "C8", text: "The replay has a lot that no remaining Open Lots row matches" },
@@ -148,8 +158,10 @@ const CODES = {
   "sale-without-gains": { check: "C9", text: "A sale in the period has no remaining group of rows in the Statement of Capital Gain/Loss" },
   "gains-row-quantity": { check: "C9", text: "has a row whose Purchase Quantity isn't its Sale Quantity" },
   "gains-row-unmatched": { check: "C9", text: "has a row that no remaining relief of that sale matches by purchase date and quantity" },
-  "gains-row-amounts": { check: "C9", text: "has a row whose Sale Amount, Purchase Amount or Realized Gain/Loss differs from the replay's by more than ₹0.01" },
+  "gains-row-amounts": { check: "C9", text: "has a row whose Sale Amount, Purchase Amount or Realized Gain/Loss differs from the replay's beyond the tolerance" },
+  "matching-budget": { check: undefined, text: "has too many interchangeable sales or lots to check within the work budget" },
   "gains-disposal-unmatched": { check: "C9", text: "The replay relieves a lot for a sale that no remaining row of the Statement of Capital Gain/Loss matches" },
+  "period-out-of-range": { check: "C2", text: "has a period outside the dates this add-on handles" },
   "gains-sale-totals": { check: "C9", text: "has a sale whose summed Sale Amount, Purchase Amount or Realized Gain/Loss differs from the replay's" },
   // C10
   "capital-debit": { check: "C10", text: "has a Debit row; withdrawals aren't supported" },
@@ -232,9 +244,9 @@ function trades(built: BuildResult) {
 
 type Results = Record<CheckId, { status: CheckStatus; findings: Finding[] }>;
 
-function report(results: Results, other: Finding[]): CheckReport {
+function report(results: Results, other: Finding[], matchingWork = { C8: 0, C9: 0 }): CheckReport {
   const checks = CHECK_IDS.map((check) => ({ check, title: CHECK_TITLES[check], ...results[check] }));
-  return { checks, other, importable: other.length === 0 && checks.every((c) => c.status === "pass" || c.status === "not-applicable") };
+  return { checks, other, importable: other.length === 0 && checks.every((c) => c.status === "pass" || c.status === "not-applicable"), matchingWork };
 }
 
 const evaluated = (findings: Finding[]) => ({ status: (findings.length ? "fail" : "pass") as CheckStatus, findings });
@@ -263,6 +275,8 @@ export interface CheckInput {
   built: BuildResult;
   analysis: DropAnalysis;
   account: AccountFacts;
+  /** The C8 and C9 matchings' work budget (default MATCHING_BUDGET); tests use small ones. */
+  matchingBudget?: number;
 }
 
 /** C1–C11 for an analysed drop. */
@@ -300,13 +314,14 @@ export function checkDrop(input: CheckInput): CheckReport {
   const sensitiveSale = new Set(sameDay.map((d) => d.saleRecordId));
   results.C6 = full ? pendingCheck(statement, analysis, fifo.cash, where) : notEvaluated();
   results.C7 = evaluated(holdingFindings(statement, fifo, where));
-  results.C8 = evaluated(lotFindings(statement, fifo.lots, where, sensitiveHolding));
-  results.C9 = realisedCheck(statement, analysis, fifo.disposals, where, sensitiveSale);
+  const work = { C8: new Work(input.matchingBudget ?? MATCHING_BUDGET), C9: new Work(input.matchingBudget ?? MATCHING_BUDGET) };
+  results.C8 = evaluated(lotFindings(statement, fifo.lots, where, sensitiveHolding, work.C8));
+  results.C9 = realisedCheck(statement, analysis, fifo.disposals, where, sensitiveSale, work.C9);
   results.C10 = capitalCheck(statement);
   // C11 compares the whole plan: it's evaluated only when the analysis built it, roundings included.
   const compared = full && analysis.rounding.computed;
   results.C11 = by.C11.length ? evaluated(by.C11) : !analysis.overlap.applicable ? notApplicable() : compared ? evaluated([]) : notEvaluated();
-  return report(results, other);
+  return report(results, other, { C8: work.C8.used, C9: work.C9.used });
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -339,9 +354,12 @@ const closingRows = (statement: Statement, dates: readonly LocalDate[]): Positio
 
 function refusalFindings(r: Refusal, statement: Statement, built: BuildResult, analysis: DropAnalysis): Finding[] {
   switch (r.code) {
+    // Fixed text without the calendar's bounds (the screen gives them): the period, or a rounding on
+    // a date out of range; a rounding on a time the zone skips is the build's own problem.
     case "period-out-of-range":
+      return [finding("period-out-of-range", r.problem.file !== undefined ? [{ file: r.problem.file, report: "transactionStatement" }] : [])];
     case "time":
-      return [fromProblem(r.problem)];
+      return r.problem.code === "date-out-of-range" ? [finding("period-out-of-range", fromProblem(r.problem).at)] : [fromProblem(r.problem)];
     case "timezone":
     case "client-code":
     case "digest":
@@ -567,16 +585,17 @@ function lotCostRange(row: Statement["openLots"][number]): [Fraction, Fraction] 
 }
 
 /** C8's assignment: printed lots to replayed lots of one security, buy date and quantity, by cost (assign.ts). */
-function matchLots(rows: readonly Statement["openLots"][number][], lots: readonly ReplayLot[]) {
-  return assignToIntervals(rows, lots, (r) => `${r.isin}|${r.buyDate}|${r.quantity.toString()}`, (l) => `${l.holding}|${l.buyDate}|${l.quantity.toString()}`, lotCostRange, (l) => l.cost);
+function matchLots(rows: readonly Statement["openLots"][number][], lots: readonly ReplayLot[], work?: Work) {
+  return assignToIntervals(rows, lots, (r) => `${r.isin}|${r.buyDate}|${r.quantity.toString()}`, (l) => `${l.holding}|${l.buyDate}|${l.quantity.toString()}`, lotCostRange, (l) => l.cost, work);
 }
 
 /**
  * Each Open Lots row to one replayed lot of its security, buy date and quantity, costs matching
  * where they can (an interval assignment, assign.ts). A cost finding names the row and the lot.
  */
-function lotFindings(statement: Statement, lots: readonly ReplayLot[], where: Where, sensitive: ReadonlySet<string>): Finding[] {
-  const a = matchLots(statement.openLots, lots);
+function lotFindings(statement: Statement, lots: readonly ReplayLot[], where: Where, sensitive: ReadonlySet<string>, work: Work): Finding[] {
+  const a = matchLots(statement.openLots, lots, work);
+  if (work.out) return [finding("matching-budget", [reportPos(statement, "openLots")])];
   const note = (f: Finding, holding: string) => (sensitive.has(holding) ? orderSensitive(f) : f);
   const out: Finding[] = [];
   for (const p of a.pairs) {
@@ -607,16 +626,17 @@ const rowKey = (v: { purchaseDate: LocalDate; quantity: Decimal }) => `${v.purch
 
 /**
  * A row and a disposal agree: Sale Amount, Purchase Amount and Realized Gain/Loss each within ₹0.01.
- * (The candidate window, `near`, already holds the Sale Amount's bounds, so dropping its lower bound
- * here alone is an equivalent mutant, round 3.)
+ * (The candidate windows, `near`, hold both the Sale Amount's and the Purchase Amount's bounds, so
+ * dropping the Sale Amount's lower bound, or the Purchase Amount's test, here alone is an
+ * equivalent mutant: rounds 3 and 5.)
  */
 const rowMatches = (r: RowView, d: DisposalView) =>
   d.proceeds.within(r.saleAmount, PAISA) && d.cost.within(r.purchaseAmount, PAISA) && d.proceeds.sub(d.cost).within(r.gain, PAISA);
 
 /** Rows to disposals, one-to-one by purchase date and quantity, amounts matching where they can. */
-function matchRows<R, D>(rows: readonly R[], disposals: readonly D[], rv: (r: R) => RowView, dv: (d: D) => DisposalView) {
+function matchRows<R, D>(rows: readonly R[], disposals: readonly D[], rv: (r: R) => RowView, dv: (d: D) => DisposalView, work?: Work) {
   return assign(rows, disposals, {
-    keyL: (r) => rowKey(rv(r)), keyR: (d) => rowKey(dv(d)), viewL: rv, viewR: dv, ok: rowMatches,
+    keyL: (r) => rowKey(rv(r)), keyR: (d) => rowKey(dv(d)), viewL: rv, viewR: dv, ok: rowMatches, work,
     // Windows on proceeds and on cost: a sale's equal-proceeds reliefs of different lots are told
     // apart by cost, equal-cost ones by proceeds.
     near: [{ range: (v) => around(v.saleAmount, PAISA), value: (v) => v.proceeds }, { range: (v) => around(v.purchaseAmount, PAISA), value: (v) => v.cost }],
@@ -640,9 +660,9 @@ function totalsMatch(rows: readonly RowView[], disposals: readonly DisposalView[
  * dropping that condition here is an equivalent mutant there, round 3; it's kept so the predicate
  * stands on its own.)
  */
-function groupMatches(rows: readonly RowView[], disposals: readonly DisposalView[]): boolean {
+function groupMatches(rows: readonly RowView[], disposals: readonly DisposalView[], work?: Work): boolean {
   if (rows.some((r) => !r.purchaseQuantity.eq(r.quantity))) return false;
-  const a = matchRows(rows, disposals, (r) => r, (d) => d);
+  const a = matchRows(rows, disposals, (r) => r, (d) => d, work);
   return a.left.length === 0 && a.right.length === 0 && a.pairs.every((p) => p.ok) && totalsMatch(rows, disposals);
 }
 
@@ -659,23 +679,41 @@ const reliefs = (xs: readonly { purchaseDate: LocalDate; quantity: Decimal }[]) 
  * match the sale's disposals. Candidates: the same reliefs (purchase dates and quantities), and
  * proceeds within the summed Sale Amount's tolerance.
  */
-function matchSales<S extends ReplayItem>(groups: readonly GainsRow[][], sales: readonly S[], disposalsOf: ReadonlyMap<string, readonly Disposal[]>) {
+function matchSales<S extends ReplayItem>(groups: readonly GainsRow[][], sales: readonly S[], disposalsOf: ReadonlyMap<string, readonly Disposal[]>, work?: Work) {
   const quantity = (g: readonly GainsRow[]) => g.reduce((t, r) => t.add(r.saleQuantity), Decimal.ZERO);
-  return assign<GainsRow[], S, { rows: RowView[]; saleAmount: Decimal; purchaseAmount: Decimal }, { disposals: DisposalView[]; proceeds: Fraction; cost: Fraction }>(groups, sales, {
+  type GroupView = { rows: RowView[]; saleAmount: Decimal; purchaseAmount: Decimal; cheapest: Decimal; dearest: Decimal };
+  type SaleView = { disposals: DisposalView[]; proceeds: Fraction; cost: Fraction; cheapest: Fraction; dearest: Fraction };
+  const least = <T>(xs: T[], cmp: (a: T, b: T) => number) => xs.reduce((m, x) => (cmp(x, m) < 0 ? x : m), xs[0]);
+  return assign<GainsRow[], S, GroupView, SaleView>(groups, sales, {
+    work,
     keyL: (g) => `${g[0].isin}|${g[0].saleDate}|${quantity(g).toString()}`,
     keyR: (s) => `${s.isin ?? ""}|${s.localDate}|${s.quantity?.toString() ?? ""}`,
-    viewL: (g) => ({
-      rows: byJson(g.map(rowView)), saleAmount: g.reduce((t, r) => t.add(r.saleAmount), Decimal.ZERO), purchaseAmount: g.reduce((t, r) => t.add(r.purchaseAmount), Decimal.ZERO),
-    }),
+    viewL: (g) => {
+      const pa = g.map((r) => r.purchaseAmount);
+      return {
+        rows: byJson(g.map(rowView)), saleAmount: g.reduce((t, r) => t.add(r.saleAmount), Decimal.ZERO), purchaseAmount: pa.reduce((t, x) => t.add(x), Decimal.ZERO),
+        cheapest: least(pa, (a, b) => a.cmp(b)), dearest: least(pa, (a, b) => b.cmp(a)),
+      };
+    },
     viewR: (s) => {
       const ds = byJson((disposalsOf.get(s.recordId) ?? []).map(disposalView));
-      return { disposals: ds, proceeds: ds.reduce((t, d) => t.add(d.proceeds), Fraction.ZERO), cost: ds.reduce((t, d) => t.add(d.cost), Fraction.ZERO) };
+      const costs = ds.map((d) => d.cost);
+      return {
+        disposals: ds, proceeds: ds.reduce((t, d) => t.add(d.proceeds), Fraction.ZERO), cost: costs.reduce((t, x) => t.add(x), Fraction.ZERO),
+        cheapest: costs.length ? least(costs, (a, b) => a.cmp(b)) : Fraction.ZERO, dearest: costs.length ? least(costs, (a, b) => b.cmp(a)) : Fraction.ZERO,
+      };
     },
-    ok: (g, s) => groupMatches(g.rows, s.disposals),
+    ok: (g, s) => groupMatches(g.rows, s.disposals, work),
     index: { l: (g) => reliefs(g.rows), r: (s) => reliefs(s.disposals) },
+    // Windows on the totals, and on the cheapest and dearest relief: when each row is within ₹0.01 of
+    // its own disposal, the two sorted lists of costs are within ₹0.01 place by place, so their
+    // extremes are too. (Sales of equal totals that differ only in their reliefs' costs are told
+    // apart by these: round 5.)
     near: [
       { range: (g) => around(g.saleAmount, totalsTolerance(g.rows.length)), value: (s) => s.proceeds },
       { range: (g) => around(g.purchaseAmount, totalsTolerance(g.rows.length)), value: (s) => s.cost },
+      { range: (g) => around(g.cheapest, PAISA), value: (s) => s.cheapest },
+      { range: (g) => around(g.dearest, PAISA), value: (s) => s.dearest },
     ],
   });
 }
@@ -687,7 +725,7 @@ export const matchingsForTests = {
   sales: matchSales,
 };
 
-function realisedCheck(statement: Statement, analysis: DropAnalysis, disposals: readonly Disposal[], where: Where, sensitive: ReadonlySet<string>): { status: CheckStatus; findings: Finding[] } {
+function realisedCheck(statement: Statement, analysis: DropAnalysis, disposals: readonly Disposal[], where: Where, sensitive: ReadonlySet<string>, work: Work): { status: CheckStatus; findings: Finding[] } {
   const { from, to } = statement.period;
   const sales = analysis.replay.filter((x) => x.origin === "rebuilt" && x.type === "SELL" && from <= x.localDate && x.localDate <= to);
   const rows = statement.realised;
@@ -715,7 +753,8 @@ function realisedCheck(statement: Statement, analysis: DropAnalysis, disposals: 
   }
   // Each group to one sale with its security, sale date and quantity whose disposals its rows match,
   // wherever such a one-to-one assignment exists (matchSales).
-  const a = matchSales(consistent, sales, disposalsOf);
+  const a = matchSales(consistent, sales, disposalsOf, work);
+  if (work.out) return evaluated([finding("matching-budget", [reportPos(statement, "capitalGainLoss")])]);
   const note = (f: Finding, saleId: string) => (sensitive.has(saleId) ? orderSensitive(f) : f);
   // Diagnostics only for what's left over.
   for (const p of a.pairs) {

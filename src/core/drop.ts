@@ -52,7 +52,8 @@ export type Refusal =
   | { code: "timezone"; check: "timezone"; pinned: string; now: string }
   | { code: "gap"; check: "C2"; gap: Gap }
   | { code: "client-code"; check: "C2" }
-  | { code: "open-batch"; check: "C3"; message: string }
+  /** Another drop's batch is open: its period, which the screen words (spec §6). */
+  | { code: "open-batch"; check: "C3"; batch: { from: LocalDate; to: LocalDate } }
   | { code: "not-posted"; check: "C3"; recordIds: string[] }
   | { code: "digest"; check: "C3" }
   | { code: "unpaired-ledger"; check: "C4" }
@@ -229,7 +230,7 @@ export function analyseDrop(input: DropInput): DropAnalysis {
     // too. (One of this period needs the plan hash, which the identity stop doesn't build.)
     const staged = record?.batch;
     const batch = staged && (staged.from !== from || staged.to !== to) ? batchStatus(record, from, to, "") : { kind: "none" as const };
-    if (batch.kind === "other") refusals.push({ code: "open-batch", check: "C3", message: batch.message });
+    if (batch.kind === "other") refusals.push({ code: "open-batch", check: "C3", batch: { from: batch.batch.from, to: batch.batch.to } });
     const early = refusedEarly(input, pinned, refusals[0]);
     return {
       ...early, scope: "identity", batch, fingerprint, digest, refusals, pendingAtTo, isinOf, overlap: notCompared(record, stored.activities, from),
@@ -293,7 +294,7 @@ export function analyseDrop(input: DropInput): DropAnalysis {
   // batch is this drop's: only another period's batch is known to be another drop's.
   const staged = record?.batch;
   const batch = rounding.computed || !staged || staged.from !== from || staged.to !== to ? batchStatus(record, from, to, hash) : { kind: "none" as const };
-  if (batch.kind === "other") refusals.push({ code: "open-batch", check: "C3", message: batch.message });
+  if (batch.kind === "other") refusals.push({ code: "open-batch", check: "C3", batch: { from: batch.batch.from, to: batch.batch.to } });
 
   const storedIds = new Set(stored.activities.map((a) => a.recordId));
   const alreadyImported: number[] = [];
