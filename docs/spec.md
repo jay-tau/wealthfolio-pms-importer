@@ -194,7 +194,7 @@ must contain the PMS's exact settled balance:
 
 That walk uses the chosen matching's legs (§3.6), and it decides C5 for that matching. What is
 **stored** per ledger date, and what committed dates are compared with, is the **relaxed walk**
-instead: the same start and the same bands, but each Buy or Sell row moves by [min, max] of the
+instead: the same bands, but each Buy or Sell row moves by [min, max] of the
 exact cash of every leg that is a candidate for that row (STT rows by their printed value ±
 ₹0.005, deposits exactly, as before). Why: when two matchings are eligible, their walks can close a
 date at different intervals (say [599.996, 600] and [600, 600.005]), and the PMS's real balance
@@ -204,7 +204,16 @@ the same bands; it contains every complete matching's walk, the PMS's own among 
 pass over the rows. It doesn't depend on which matching was chosen, so a re-drop of the same dates
 rebuilds the same relaxed intervals (a row's candidates are the same trades, whether they are the
 drop's own or carry-ins), and the next drop's opening overlap (§3.4 above) starts from a set that
-contains the real balance. Each date's relaxed close is also cut to the date's start (the previous
+contains the real balance. Its start differs from the exact walk's in one way: after a stored
+start it begins from the whole stored interval of the last committed ledger date before `from`,
+not its overlap with the Opening Balance band. The band depends on how the PMS printed a balance
+that sits exactly on a half paisa: a day closing at exactly ₹89.905 can print as 89.90 or 89.91,
+and the two bands meet the stored [89.895, 89.905] in different sets. A drop that walked through
+that day carried the whole stored interval into the next, so a drop that starts on the next day
+must too, or it rebuilds a narrower key and fails C5 against its own history. This can't let a
+wrong opening through: the overlap is still required (C5, above), and the exact walk, which
+decides C5, still starts from it. The relaxed walk only gets wider, so it still contains the
+PMS's balance. Each date's relaxed close is also cut to the date's start (the previous
 date's close, or the walk's start) plus the date's total move: every complete matching gives a
 date's rows the same legs (a candidate's Set Date is its settlement date), so the date's deposits
 and trade legs move it exactly and its STT rows by their printed values ± ₹0.005 each. Only the path
@@ -310,9 +319,10 @@ Pacific/Apia skipped 30/12/2011) fails that, and the drop is refused with a fixe
 the row's position, naming no zone. An activity dated before 1 January 1990 or after 31 December
 2099 is refused the same way: these statements don't go back that far, before 1972 some zones had
 offsets with seconds, which RFC 3339 can't write, and far enough ahead a time crosses into year
-10000, which it can't write either. k runs to 43,200 (21:00:00) and the last slot is kept for the day's rounding,
-so a day with more than 43,199 other activities is refused. The window 09:00:01 … 21:00:00 keeps
-every time at least 3 hours from midnight (9 from the one before): the add-on computes times with
+10000, which it can't write either. k runs to 43,199 (20:59:59) and the last slot is kept for the day's rounding,
+so a day with more than 43,198 other activities is refused. The window 09:00:01 … 20:59:59 keeps
+every time more than 3 hours before the next midnight (and 9 after the last; 21:00:00 + 3 hours
+would be midnight, already the next date): the add-on computes times with
 the browser's timezone rules, which can be older or newer than Wealthfolio's (America/Asuncion
 moved from −04:00 to −03:00 in 2024, and a browser with the older rules would send 23:00 −04:00,
 which Wealthfolio books on the next day). A disagreement of up to 3 hours can't move an activity
