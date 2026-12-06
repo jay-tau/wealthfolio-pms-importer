@@ -167,6 +167,10 @@ export function recoveryTimes(
     const rows = [...idx].sort((x, y) => plan[x].order - plan[y].order).map((i) => {
       const s = storedById.get(plan[i].row.sourceRecordId);
       if (s) return { at: instantSeconds(s.instant), date: s.localDate };
+      // The emitted payload (`row.date`) is what Wealthfolio will read, so that's what's checked. With
+      // a whole-minute offset within ±23:59 and this formatter, it encodes the same instant as
+      // `instant`; parsing `instant` instead is an equivalent mutant on current inputs (round 22),
+      // and `same` below keeps the two tied.
       const at = instantSeconds(out[i].row.date);
       const same = at !== undefined && at.eq(instantSeconds(out[i].instant)!);
       // An emitted payload always parses (it's built here); `at` undefined already fails the order
