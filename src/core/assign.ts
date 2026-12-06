@@ -3,10 +3,14 @@
 // each bucket of equal keys, as many passing pairs as there can be (a maximum matching), then the
 // bucket's leftovers paired in order (failing), then what's left of either side.
 //
-// Bounded for the parser's limits (about 20,000 rows): items that can't be told apart are one class
-// (a class's items are interchangeable, so a matching between classes, with their counts as
-// capacities, is one between items), candidates come from a binary search on one sorted value, and
-// the matching is a maximum flow found without recursion. Nothing builds all pairs of a bucket.
+// Bounded for the parser's limits (about 20,000 rows), in time for valid drops and in memory always:
+// - The predicate reads only each item's view, and items with equal views are one class (their
+//   counts are the classes' capacities), so the class key covers every field the predicate reads by
+//   construction; 19,000 identical rows are one class.
+// - Candidates come from an exact index key and a window of one sorted value; nothing lists all
+//   pairs of a bucket. A greedy pass takes, for each class, the first compatible classes with room
+//   (skipping full ones); augmenting paths, searched breadth-first with the predicate evaluated as
+//   they go, complete it to a maximum matching. Memory is linear in the items.
 
 import { Decimal } from "../wealthspectrum/decimal.ts";
 import { Fraction } from "./fraction.ts";
@@ -19,15 +23,19 @@ export interface Assignment<L, R> {
   right: R[];
 }
 
-export interface AssignOptions<L, R> {
-  /** Items with one class are interchangeable: `ok` gives the same for each (default: none are). */
-  classL?: (l: L) => string;
-  classR?: (r: R) => string;
-  /**
-   * A necessary condition for `ok`, as an interval: a left item can only pass with right items whose
-   * value lies in [lo, hi]. Undefined: with none.
-   */
-  near?: { range: (l: L) => [Fraction, Fraction] | undefined; value: (r: R) => Fraction };
+/** How a bucket's items are matched; the predicate and the candidate search see only views. */
+export interface Matching<L, R, VL, VR> {
+  /** The bucket: items are only ever paired with items of the same key. */
+  keyL: (l: L) => string;
+  keyR: (r: R) => string;
+  /** Everything the predicate may read about an item. Items with equal views are interchangeable. */
+  viewL: (l: L) => VL;
+  viewR: (r: R) => VR;
+  ok: (l: VL, r: VR) => boolean;
+  /** An exact necessary condition for `ok`: equal index keys. */
+  index?: { l: (v: VL) => string; r: (v: VR) => string };
+  /** Another: the right view's value lies in the left view's [lo, hi]. */
+  near?: { range: (v: VL) => [Fraction, Fraction] | undefined; value: (v: VR) => Fraction };
 }
 
 interface Bucket<L, R> { l: { item: L; at: number }[]; r: { item: R; at: number }[] }
@@ -54,15 +62,17 @@ function finish<L, R>(out: Assignment<L, R>, restL: { item: L; at: number }[], r
   out.right.push(...restR.slice(n).map((x) => x.item));
 }
 
-/** Groups a bucket's items by class, keeping their order. */
-function classes<T>(items: { item: T; at: number }[], key?: (t: T) => string): { item: T; at: number }[][] {
-  if (!key) return items.map((x) => [x]);
-  const by = new Map<string, { item: T; at: number }[]>();
+interface Class<T, V> { view: V; items: { item: T; at: number }[] }
+
+/** A bucket's items by view, in order of first appearance. */
+function classesOf<T, V>(items: { item: T; at: number }[], view: (t: T) => V): Class<T, V>[] {
+  const by = new Map<string, Class<T, V>>();
   for (const x of items) {
-    const k = key(x.item);
+    const v = view(x.item);
+    const k = JSON.stringify(v);
     const c = by.get(k);
-    if (c) c.push(x);
-    else by.set(k, [x]);
+    if (c) c.items.push(x);
+    else by.set(k, { view: v, items: [x] });
   }
   return [...by.values()];
 }
@@ -80,120 +90,117 @@ function lowerBound(sorted: readonly Fraction[], lo: Fraction): number {
 }
 
 /**
- * A maximum flow from left classes (capacity: their sizes) to right classes (likewise) over `edges`
- * (Dinic's algorithm, its search iterative): the flow on each edge.
- */
-export function classFlow(capL: readonly number[], capR: readonly number[], edges: readonly [number, number][]): number[] {
-  const a = capL.length;
-  const nodes = a + capR.length + 2;
-  const S = nodes - 2;
-  const T = nodes - 1;
-  const to: number[] = [];
-  const cap: number[] = [];
-  const next: number[] = [];
-  const head = new Array<number>(nodes).fill(-1);
-  // Edge k and its reverse k ^ 1, each in its node's list.
-  const half = (u: number, v: number, c: number) => {
-    to.push(v);
-    cap.push(c);
-    next.push(head[u]);
-    head[u] = to.length - 1;
-  };
-  const link = (u: number, v: number, c: number) => {
-    half(u, v, c);
-    half(v, u, 0);
-  };
-  for (const [i, c] of capL.entries()) link(S, i, c);
-  for (const [j, c] of capR.entries()) link(a + j, T, c);
-  const first = to.length;
-  for (const [i, j] of edges) link(i, a + j, capL[i]);
-  const level = new Array<number>(nodes);
-  const it = new Array<number>(nodes);
-  for (;;) {
-    level.fill(-1);
-    level[S] = 0;
-    const queue = [S];
-    for (let q = 0; q < queue.length; q++) {
-      for (let e = head[queue[q]]; e !== -1; e = next[e]) {
-        if (cap[e] > 0 && level[to[e]] < 0) {
-          level[to[e]] = level[queue[q]] + 1;
-          queue.push(to[e]);
-        }
-      }
-    }
-    if (level[T] < 0) break;
-    for (let v = 0; v < nodes; v++) it[v] = head[v];
-    // Augmenting paths in the level graph, one at a time, without recursion.
-    for (;;) {
-      const path: number[] = [];
-      let v = S;
-      while (v !== T) {
-        let e = it[v];
-        while (e !== -1 && !(cap[e] > 0 && level[to[e]] === level[v] + 1)) e = next[e];
-        it[v] = e;
-        if (e !== -1) {
-          path.push(e);
-          v = to[e];
-          continue;
-        }
-        if (v === S) break;
-        // A dead end: never enter it again this phase, and move past the edge that led here. (The
-        // current-arc pointers alone already keep the result; the mark only saves work: leaving it
-        // out is an equivalent mutant, round 2.)
-        level[v] = -1;
-        const back = path.pop()!;
-        v = to[back ^ 1];
-        it[v] = next[it[v]];
-      }
-      if (v !== T) break;
-      let f = cap[path[0]];
-      for (const e of path) if (cap[e] < f) f = cap[e];
-      for (const e of path) {
-        cap[e] -= f;
-        cap[e ^ 1] += f;
-      }
-    }
-  }
-  return edges.map((_, k) => cap[first + 2 * k + 1]);
-}
-
-/**
  * Within each bucket of equal keys, as many passing pairs as there can be, then the bucket's
  * leftovers paired in order (failing), then what's left of either side (see the file's comment).
  */
-export function assign<L, R>(
-  lefts: readonly L[], rights: readonly R[], keyL: (l: L) => string, keyR: (r: R) => string, ok: (l: L, r: R) => boolean, opts: AssignOptions<L, R> = {},
-): Assignment<L, R> {
+export function assign<L, R, VL, VR>(lefts: readonly L[], rights: readonly R[], m: Matching<L, R, VL, VR>): Assignment<L, R> {
   const out: Assignment<L, R> = { pairs: [], left: [], right: [] };
-  for (const b of buckets(lefts, rights, keyL, keyR)) {
-    const cl = classes(b.l, opts.classL);
-    const cr = classes(b.r, opts.classR);
-    // Right classes in order of their value, for the binary search.
-    const near = opts.near;
-    const order = cr.map((_, j) => j);
-    const values = near ? cr.map((c) => near.value(c[0].item)) : [];
-    if (near) order.sort((x, y) => values[x].cmp(values[y]));
-    const sortedValues = order.map((j) => values[j]);
-    const edges: [number, number][] = [];
-    for (const [i, c] of cl.entries()) {
-      let from = 0;
-      let to = order.length;
-      if (near) {
-        const range = near.range(c[0].item);
-        if (!range) continue;
-        from = lowerBound(sortedValues, range[0]);
-        to = from;
-        while (to < order.length && sortedValues[to].cmp(range[1]) <= 0) to++;
-      }
-      for (let k = from; k < to; k++) if (ok(c[0].item, cr[order[k]][0].item)) edges.push([i, order[k]]);
+  for (const b of buckets(lefts, rights, m.keyL, m.keyR)) {
+    const cl = classesOf(b.l, m.viewL);
+    const cr = classesOf(b.r, m.viewR);
+    // Right classes by index key, each list in order of its value.
+    const groups = new Map<string, { ids: number[]; values: Fraction[]; next: number[] }>();
+    for (const [j, c] of cr.entries()) {
+      const k = m.index ? m.index.r(c.view) : "";
+      let g = groups.get(k);
+      if (!g) groups.set(k, (g = { ids: [], values: [], next: [] }));
+      g.ids.push(j);
     }
-    const flow = classFlow(cl.map((c) => c.length), cr.map((c) => c.length), edges);
+    for (const g of groups.values()) {
+      if (m.near) {
+        const v = new Map(g.ids.map((j) => [j, m.near!.value(cr[j].view)]));
+        g.ids.sort((x, y) => v.get(x)!.cmp(v.get(y)!) || x - y);
+        g.values = g.ids.map((j) => v.get(j)!);
+      }
+      g.next = Array.from({ length: g.ids.length + 1 }, (_, k) => k);
+    }
+    const room = cr.map((c) => c.items.length);
+    const left = cl.map((c) => c.items.length);
+    // flow[j]: the left classes holding right class j, and how many of its items each holds.
+    const flow = cr.map(() => new Map<number, number>());
+    const windowOf = (i: number) => {
+      const g = groups.get(m.index ? m.index.l(cl[i].view) : "");
+      if (!g) return undefined;
+      if (!m.near) return { g, from: 0, to: g.ids.length };
+      const range = m.near.range(cl[i].view);
+      if (!range) return undefined;
+      const from = lowerBound(g.values, range[0]);
+      let to = from;
+      while (to < g.ids.length && g.values[to].cmp(range[1]) <= 0) to++;
+      return { g, from, to };
+    };
+    // Full right classes are skipped by a path-compressed pointer to the next one with room.
+    const free = (g: { next: number[] }, k: number) => {
+      let root = k;
+      while (g.next[root] !== root) root = g.next[root];
+      while (g.next[k] !== root) [g.next[k], k] = [root, g.next[k]];
+      return root;
+    };
+    const give = (i: number, j: number, n: number) => {
+      flow[j].set(i, (flow[j].get(i) ?? 0) + n);
+      room[j] -= n;
+      left[i] -= n;
+    };
+    // Greedy: each left class takes compatible right classes with room, in order of value.
+    for (const i of cl.keys()) {
+      const w = windowOf(i);
+      if (!w) continue;
+      for (let k = free(w.g, w.from); k < w.to && left[i] > 0; k = free(w.g, k + 1)) {
+        const j = w.g.ids[k];
+        if (!m.ok(cl[i].view, cr[j].view)) continue;
+        give(i, j, Math.min(left[i], room[j]));
+        if (room[j] === 0) w.g.next[k] = k + 1;
+      }
+    }
+    // Augmenting paths, one item at a time: from a left class with items left, breadth-first through
+    // compatible right classes (evaluated as reached) and the left classes holding them.
+    for (const i0 of cl.keys()) {
+      while (left[i0] > 0) {
+        const viaR = new Map<number, number>(); // right class → the left class it was reached from
+        const viaL = new Map<number, number>([[i0, -1]]); // left class → the right class it was reached through
+        const queue = [i0];
+        let end = -1;
+        for (let q = 0; q < queue.length && end < 0; q++) {
+          const i = queue[q];
+          const w = windowOf(i);
+          if (!w) continue;
+          for (let k = w.from; k < w.to && end < 0; k++) {
+            const j = w.g.ids[k];
+            if (viaR.has(j) || !m.ok(cl[i].view, cr[j].view)) continue;
+            viaR.set(j, i);
+            if (room[j] > 0) end = j;
+            else for (const [h, n] of flow[j]) if (n > 0 && !viaL.has(h)) viaL.set(h, j), queue.push(h);
+          }
+        }
+        if (end < 0) break;
+        // Shift one item along the path: the last left class takes `end`, each earlier one takes
+        // the right class it reached the next through, releasing one of it.
+        room[end] -= 1;
+        let j = end;
+        for (let i = viaR.get(j)!; ; ) {
+          flow[j].set(i, (flow[j].get(i) ?? 0) + 1);
+          const back = viaL.get(i)!;
+          if (back < 0) {
+            left[i] -= 1;
+            break;
+          }
+          const n = flow[back].get(i)! - 1;
+          if (n === 0) flow[back].delete(i);
+          else flow[back].set(i, n);
+          j = back;
+          i = viaR.get(j)!;
+        }
+      }
+    }
+    // Expand: each class's items in order.
     const usedL = cl.map(() => 0);
     const usedR = cr.map(() => 0);
-    for (const [k, [i, j]] of edges.entries()) {
-      for (let n = 0; n < flow[k]; n++) out.pairs.push({ left: cl[i][usedL[i]++].item, right: cr[j][usedR[j]++].item, ok: true });
+    for (const [j, holders] of flow.entries()) {
+      for (const [i, n] of holders) {
+        for (let k = 0; k < n; k++) out.pairs.push({ left: cl[i].items[usedL[i]++].item, right: cr[j].items[usedR[j]++].item, ok: true });
+      }
     }
-    finish(out, cl.flatMap((c, i) => c.slice(usedL[i])), cr.flatMap((c, j) => c.slice(usedR[j])));
+    finish(out, cl.flatMap((c, i) => c.items.slice(usedL[i])), cr.flatMap((c, j) => c.items.slice(usedR[j])));
   }
   return out;
 }

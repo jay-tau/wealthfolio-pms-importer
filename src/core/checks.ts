@@ -29,6 +29,7 @@ import { Fraction } from "./fraction.ts";
 import { around, assign, assignToIntervals } from "./assign.ts";
 import { nameHash } from "./record-id.ts";
 import type { BuildProblem } from "./problems.ts";
+import type { ReplayItem } from "./replay.ts";
 
 export const CHECK_IDS = ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10", "C11"] as const;
 export type CheckId = (typeof CHECK_IDS)[number];
@@ -139,16 +140,16 @@ const CODES = {
   oversold: { check: "C7", text: "A sale sells more of a security than the replay holds" },
   malformed: { check: "C7", text: "A trade has no quantity above 0, so it can't open or relieve a lot" },
   // C8
-  "lot-unmatched": { check: "C8", text: "has a lot the replay doesn't have (no replayed lot with that buy date and quantity)" },
-  "replay-lot-unmatched": { check: "C8", text: "The replay has a lot that Open Lots doesn't list" },
+  "lot-unmatched": { check: "C8", text: "has a lot that no remaining replayed lot of that security, buy date and quantity matches" },
+  "replay-lot-unmatched": { check: "C8", text: "The replay has a lot that no remaining Open Lots row matches" },
   "lot-cost": { check: "C8", text: "has a lot whose unit cost or total cost differs from the replay's" },
   // C9
-  "gains-group-unmatched": { check: "C9", text: "has a sale (its rows with one Sale Ref) that matches none of the period's sales by security, sale date and quantity" },
-  "sale-without-gains": { check: "C9", text: "A sale in the period has no rows in the Statement of Capital Gain/Loss" },
+  "gains-group-unmatched": { check: "C9", text: "has a sale (its rows with one Sale Ref) that no remaining sale of the period matches by security, sale date and quantity" },
+  "sale-without-gains": { check: "C9", text: "A sale in the period has no remaining group of rows in the Statement of Capital Gain/Loss" },
   "gains-row-quantity": { check: "C9", text: "has a row whose Purchase Quantity isn't its Sale Quantity" },
-  "gains-row-unmatched": { check: "C9", text: "has a row that matches none of the replay's lots for that sale" },
+  "gains-row-unmatched": { check: "C9", text: "has a row that no remaining relief of that sale matches by purchase date and quantity" },
   "gains-row-amounts": { check: "C9", text: "has a row whose Sale Amount, Purchase Amount or Realized Gain/Loss differs from the replay's by more than ₹0.01" },
-  "gains-disposal-unmatched": { check: "C9", text: "The replay relieves a lot for a sale that the Statement of Capital Gain/Loss doesn't list" },
+  "gains-disposal-unmatched": { check: "C9", text: "The replay relieves a lot for a sale that no remaining row of the Statement of Capital Gain/Loss matches" },
   "gains-sale-totals": { check: "C9", text: "has a sale whose summed Sale Amount, Purchase Amount or Realized Gain/Loss differs from the replay's" },
   // C10
   "capital-debit": { check: "C10", text: "has a Debit row; withdrawals aren't supported" },
@@ -297,7 +298,7 @@ export function checkDrop(input: CheckInput): CheckReport {
   const sameDay = fifo.disposals.filter((d) => d.purchaseDate === d.saleDate);
   const sensitiveHolding = new Set(sameDay.map((d) => d.holding));
   const sensitiveSale = new Set(sameDay.map((d) => d.saleRecordId));
-  results.C6 = full ? pendingCheck(statement, analysis, fifo.cash) : notEvaluated();
+  results.C6 = full ? pendingCheck(statement, analysis, fifo.cash, where) : notEvaluated();
   results.C7 = evaluated(holdingFindings(statement, fifo, where));
   results.C8 = evaluated(lotFindings(statement, fifo.lots, where, sensitiveHolding));
   results.C9 = realisedCheck(statement, analysis, fifo.disposals, where, sensitiveSale);
@@ -405,25 +406,31 @@ function refusalFindings(r: Refusal, statement: Statement, built: BuildResult, a
 function unpairedFindings(statement: Statement, built: BuildResult, analysis: DropAnalysis): Finding[] {
   const { pairing } = analysis;
   const out: Finding[] = [];
-  const rows = new Set(pairing.unpairedRows);
+  // The unpaired Buy and Sell rows, indexed once by side, name hash and both dates, in Bank Book order.
+  const key = (side: "BUY" | "SELL", hash: string, tran: LocalDate, set: LocalDate) => `${side}|${hash}|${tran}|${set}`;
+  const near = new Map<string, number[]>();
+  for (const r of pairing.unpairedRows) {
+    const row = statement.ledger[r];
+    if ((row.kind !== "Buy" && row.kind !== "Sell") || row.name === undefined) continue;
+    const k = key(row.kind === "Buy" ? "BUY" : "SELL", nameHash(row.name), row.tranDate, row.setDate);
+    const list = near.get(k);
+    if (list) list.push(r);
+    else near.set(k, [r]);
+  }
+  for (const list of near.values()) list.reverse();
+  const taken = new Set<number>();
   for (const leg of pairing.unpairedLegs) {
     const due = pairing.due[leg.due];
     const where = due.origin === "drop" ? { at: [pos("transactionStatement", built.trades[due.trade!].trade.source)], recordIds: [] as string[] } : { at: [] as Position[], recordIds: [due.recordId] };
-    const near = leg.kind === "trade"
-      ? [...rows].find((r) => {
-        const row = statement.ledger[r];
-        return row.kind === (due.side === "BUY" ? "Buy" : "Sell") && row.name !== undefined && nameHash(row.name) === due.nameHash
-          && row.tranDate === due.tradeDate && row.setDate === due.settlementDate;
-      })
-      : undefined;
-    if (near === undefined) {
+    const r = leg.kind === "trade" ? near.get(key(due.side, due.nameHash, due.tradeDate, due.settlementDate))?.pop() : undefined;
+    if (r === undefined) {
       out.push(due.origin === "drop" ? finding("unpaired-leg", where.at) : finding("unpaired-carry-in", [], where.recordIds));
       continue;
     }
-    rows.delete(near);
-    out.push(finding("printed-prices", [...where.at, pos("bankBook", statement.ledger[near].source)], where.recordIds));
+    taken.add(r);
+    out.push(finding("printed-prices", [...where.at, pos("bankBook", statement.ledger[r].source)], where.recordIds));
   }
-  for (const row of pairing.unpairedRows) if (rows.has(row)) out.push(finding("unpaired-row", [pos("bankBook", statement.ledger[row].source)]));
+  for (const row of pairing.unpairedRows) if (!taken.has(row)) out.push(finding("unpaired-row", [pos("bankBook", statement.ledger[row].source)]));
   return out;
 }
 
@@ -477,7 +484,7 @@ function settlementAmountFindings(built: BuildResult): Finding[] {
 // ---------------------------------------------------------------------------------------------------
 // C6: pending at `to`
 
-function pendingCheck(statement: Statement, analysis: DropAnalysis, replayCash: Decimal): { status: CheckStatus; findings: Finding[] } {
+function pendingCheck(statement: Statement, analysis: DropAnalysis, replayCash: Decimal, where: Where): { status: CheckStatus; findings: Finding[] } {
   const pending = analysis.pendingAtTo;
   const appraisal = statement.appraisal;
   if (pending.length === 0 && !appraisal) return notApplicable();
@@ -490,9 +497,13 @@ function pendingCheck(statement: Statement, analysis: DropAnalysis, replayCash: 
   const out: Finding[] = [];
   if (pending.length > 0 && !appraisal) out.push(finding("appraisal-missing"));
   if (appraisal) {
-    if (!appraisal.cash.eq(close)) out.push(finding("appraisal-cash", [rowPos(statement, "portfolioAppraisal", statement.sources.appraisalCash)]));
+    // Both sides: the Appraisal row, and the Grand Total or the pending trades it's compared with.
+    if (!appraisal.cash.eq(close)) {
+      out.push(finding("appraisal-cash", [rowPos(statement, "portfolioAppraisal", statement.sources.appraisalCash), rowPos(statement, "bankBook", statement.sources.grandTotal)]));
+    }
     if (appraisal.recPayable.sub(printed).abs().gt(HALF_PAISA.mul(n).add(HALF_PAISA))) {
-      out.push(finding("appraisal-rec-payable", [rowPos(statement, "portfolioAppraisal", statement.sources.appraisalRecPayable)]));
+      const trades = where(pending.map((p) => p.recordId));
+      out.push(finding("appraisal-rec-payable", [rowPos(statement, "portfolioAppraisal", statement.sources.appraisalRecPayable), ...trades.at], trades.recordIds));
     }
   }
   // With no detail row, the Opening Balance (the close) may print the last committed day's
@@ -516,7 +527,9 @@ function holdingFindings(statement: Statement, fifo: ReturnType<typeof fifoRepla
   const out: Finding[] = [];
   for (const [isin, q] of listed) {
     if (!(replay.get(isin) ?? Decimal.ZERO).eq(q)) {
-      out.push(finding("holding-differs", statement.openLots.filter((l) => l.isin === isin).map((l) => pos("openLots", l.source))));
+      // The Open Lots rows, and the replay's BUYs still holding the security.
+      const buys = where(fifo.lots.filter((l) => l.holding === isin).map((l) => l.recordId));
+      out.push(finding("holding-differs", [...statement.openLots.filter((l) => l.isin === isin).map((l) => pos("openLots", l.source)), ...buys.at], buys.recordIds));
     }
   }
   const of = (ids: readonly string[], code: FindingCode) => {
@@ -547,13 +560,17 @@ function lotCostRange(row: Statement["openLots"][number]): [Fraction, Fraction] 
   return lo.cmp(hi) <= 0 ? [lo, hi] : undefined;
 }
 
+/** C8's assignment: printed lots to replayed lots of one security, buy date and quantity, by cost (assign.ts). */
+function matchLots(rows: readonly Statement["openLots"][number][], lots: readonly ReplayLot[]) {
+  return assignToIntervals(rows, lots, (r) => `${r.isin}|${r.buyDate}|${r.quantity.toString()}`, (l) => `${l.holding}|${l.buyDate}|${l.quantity.toString()}`, lotCostRange, (l) => l.cost);
+}
+
 /**
  * Each Open Lots row to one replayed lot of its security, buy date and quantity, costs matching
  * where they can (an interval assignment, assign.ts). A cost finding names the row and the lot.
  */
 function lotFindings(statement: Statement, lots: readonly ReplayLot[], where: Where, sensitive: ReadonlySet<string>): Finding[] {
-  const a = assignToIntervals(statement.openLots, lots, (r) => `${r.isin}|${r.buyDate}|${r.quantity.toString()}`, (l) => `${l.holding}|${l.buyDate}|${l.quantity.toString()}`,
-    lotCostRange, (l) => l.cost);
+  const a = matchLots(statement.openLots, lots);
   const note = (f: Finding, holding: string) => (sensitive.has(holding) ? orderSensitive(f) : f);
   const out: Finding[] = [];
   for (const p of a.pairs) {
@@ -573,6 +590,84 @@ function lotFindings(statement: Statement, lots: readonly ReplayLot[], where: Wh
 // C9: realised gains
 
 type GainsRow = Statement["realised"][number];
+
+/** Everything C9 reads of a gains row when matching it. */
+interface RowView { purchaseDate: LocalDate; quantity: Decimal; purchaseQuantity: Decimal; saleAmount: Decimal; purchaseAmount: Decimal; gain: Decimal }
+/** Everything C9 reads of a replayed disposal when matching it. */
+interface DisposalView { purchaseDate: LocalDate; quantity: Decimal; proceeds: Fraction; cost: Fraction }
+const rowView = (r: GainsRow): RowView => ({ purchaseDate: r.purchaseDate, quantity: r.saleQuantity, purchaseQuantity: r.purchaseQuantity, saleAmount: r.saleAmount, purchaseAmount: r.purchaseAmount, gain: r.gain });
+const disposalView = (d: Disposal): DisposalView => ({ purchaseDate: d.purchaseDate, quantity: d.quantity, proceeds: d.proceeds, cost: d.cost });
+const rowKey = (v: { purchaseDate: LocalDate; quantity: Decimal }) => `${v.purchaseDate}|${v.quantity.toString()}`;
+
+/**
+ * A row and a disposal agree: Sale Amount, Purchase Amount and Realized Gain/Loss each within ₹0.01.
+ * (The candidate window, `near`, already holds the Sale Amount's bounds, so dropping its lower bound
+ * here alone is an equivalent mutant, round 3.)
+ */
+const rowMatches = (r: RowView, d: DisposalView) =>
+  d.proceeds.within(r.saleAmount, PAISA) && d.cost.within(r.purchaseAmount, PAISA) && d.proceeds.sub(d.cost).within(r.gain, PAISA);
+
+/** Rows to disposals, one-to-one by purchase date and quantity, amounts matching where they can. */
+function matchRows<R, D>(rows: readonly R[], disposals: readonly D[], rv: (r: R) => RowView, dv: (d: D) => DisposalView) {
+  return assign(rows, disposals, {
+    keyL: (r) => rowKey(rv(r)), keyR: (d) => rowKey(dv(d)), viewL: rv, viewR: dv, ok: rowMatches,
+    near: { range: (v) => around(v.saleAmount, PAISA), value: (v) => v.proceeds },
+  });
+}
+
+const totalsTolerance = (rows: number) => HALF_PAISA.mul(count(rows)).add(HALF_PAISA);
+
+/** Per sale, the printed sums against the replay's unrounded totals, each within ₹0.005 × rows + ₹0.005. */
+function totalsMatch(rows: readonly RowView[], disposals: readonly DisposalView[]): boolean {
+  const tolerance = totalsTolerance(rows.length);
+  const proceeds = disposals.reduce((t, d) => t.add(d.proceeds), Fraction.ZERO);
+  const cost = disposals.reduce((t, d) => t.add(d.cost), Fraction.ZERO);
+  const sum = (f: (r: RowView) => Decimal) => rows.reduce((t, r) => t.add(f(r)), Decimal.ZERO);
+  return proceeds.within(sum((r) => r.saleAmount), tolerance) && cost.within(sum((r) => r.purchaseAmount), tolerance) && proceeds.sub(cost).within(sum((r) => r.gain), tolerance);
+}
+
+/** A group passes against a sale: groupFindings would give nothing (the same conditions, no diagnostics). */
+function groupMatches(rows: readonly RowView[], disposals: readonly DisposalView[]): boolean {
+  if (rows.some((r) => !r.purchaseQuantity.eq(r.quantity))) return false;
+  const a = matchRows(rows, disposals, (r) => r, (d) => d);
+  return a.left.length === 0 && a.right.length === 0 && a.pairs.every((p) => p.ok) && totalsMatch(rows, disposals);
+}
+
+const byJson = <T>(xs: readonly T[]) => [...xs].sort((a, b) => {
+  const x = JSON.stringify(a);
+  const y = JSON.stringify(b);
+  return x < y ? -1 : x > y ? 1 : 0;
+});
+/** The multiset of (purchase date, quantity) of a group's rows or a sale's disposals: equal for any pair that passes. */
+const reliefs = (xs: readonly { purchaseDate: LocalDate; quantity: Decimal }[]) => JSON.stringify(xs.map(rowKey).sort());
+
+/**
+ * C9's assignment of gains groups to sales of one security, sale date and quantity, where the rows
+ * match the sale's disposals. Candidates: the same reliefs (purchase dates and quantities), and
+ * proceeds within the summed Sale Amount's tolerance.
+ */
+function matchSales<S extends ReplayItem>(groups: readonly GainsRow[][], sales: readonly S[], disposalsOf: ReadonlyMap<string, readonly Disposal[]>) {
+  const quantity = (g: readonly GainsRow[]) => g.reduce((t, r) => t.add(r.saleQuantity), Decimal.ZERO);
+  return assign<GainsRow[], S, { rows: RowView[]; saleAmount: Decimal }, { disposals: DisposalView[]; proceeds: Fraction }>(groups, sales, {
+    keyL: (g) => `${g[0].isin}|${g[0].saleDate}|${quantity(g).toString()}`,
+    keyR: (s) => `${s.isin ?? ""}|${s.localDate}|${s.quantity?.toString() ?? ""}`,
+    viewL: (g) => ({ rows: byJson(g.map(rowView)), saleAmount: g.reduce((t, r) => t.add(r.saleAmount), Decimal.ZERO) }),
+    viewR: (s) => {
+      const ds = byJson((disposalsOf.get(s.recordId) ?? []).map(disposalView));
+      return { disposals: ds, proceeds: ds.reduce((t, d) => t.add(d.proceeds), Fraction.ZERO) };
+    },
+    ok: (g, s) => groupMatches(g.rows, s.disposals),
+    index: { l: (g) => reliefs(g.rows), r: (s) => reliefs(s.disposals) },
+    near: { range: (g) => around(g.saleAmount, totalsTolerance(g.rows.length)), value: (s) => s.proceeds },
+  });
+}
+
+/** For tests: C8's and C9's assignments, exactly as checkDrop makes them. */
+export const matchingsForTests = {
+  lots: matchLots,
+  gainsRows: (rows: readonly GainsRow[], disposals: readonly Disposal[]) => matchRows(rows, disposals, rowView, disposalView),
+  sales: matchSales,
+};
 
 function realisedCheck(statement: Statement, analysis: DropAnalysis, disposals: readonly Disposal[], where: Where, sensitive: ReadonlySet<string>): { status: CheckStatus; findings: Finding[] } {
   const { from, to } = statement.period;
@@ -597,22 +692,15 @@ function realisedCheck(statement: Statement, analysis: DropAnalysis, disposals: 
   const all = [...groups.values()];
   const consistent = all.filter((g) => g.every((r) => r.isin === g[0].isin && r.saleDate === g[0].saleDate));
   for (const g of all) if (!consistent.includes(g)) out.push(finding("gains-group-unmatched", at(g)));
-  const quantity = (g: readonly GainsRow[]) => g.reduce((t, r) => t.add(r.saleQuantity), Decimal.ZERO);
-  // Each group to one sale with its security, sale date and quantity: one whose disposals its rows
-  // match, wherever such a one-to-one assignment exists.
-  const findingsOf = (g: readonly GainsRow[], saleId: string) => groupFindings(g, saleId, disposalsOf.get(saleId) ?? [], where);
-  const proceedsOf = (id: string) => (disposalsOf.get(id) ?? []).reduce((t, d) => t.add(d.proceeds), Fraction.ZERO);
-  // Groups with the same rows, and sales with the same disposals, are interchangeable; a group can
-  // only pass with a sale whose proceeds are within its summed Sale Amount's tolerance.
-  const groupClass = (g: readonly GainsRow[]) => JSON.stringify(g.map((r) => [r.purchaseDate, r.saleQuantity, r.purchaseQuantity, r.saleAmount, r.purchaseAmount, r.gain].map(String)).sort());
-  const saleClass = (s: (typeof sales)[number]) => JSON.stringify((disposalsOf.get(s.recordId) ?? []).map((d) => [d.purchaseDate, d.quantity.toString(), d.proceeds.toString(), d.cost.toString()]).sort());
-  const a = assign(consistent, sales, (g) => `${g[0].isin}|${g[0].saleDate}|${quantity(g).toString()}`, (s) => `${s.isin ?? ""}|${s.localDate}|${s.quantity?.toString() ?? ""}`,
-    (g, s) => findingsOf(g, s.recordId).length === 0, {
-      classL: groupClass, classR: saleClass,
-      near: { range: (g) => around(g.reduce((t, r) => t.add(r.saleAmount), Decimal.ZERO), HALF_PAISA.mul(count(g.length)).add(HALF_PAISA)), value: (s) => proceedsOf(s.recordId) },
-    });
+  // Each group to one sale with its security, sale date and quantity whose disposals its rows match,
+  // wherever such a one-to-one assignment exists (matchSales).
+  const a = matchSales(consistent, sales, disposalsOf);
   const note = (f: Finding, saleId: string) => (sensitive.has(saleId) ? orderSensitive(f) : f);
-  for (const p of a.pairs) if (!p.ok) out.push(...findingsOf(p.left, p.right.recordId).map((f) => note(f, p.right.recordId)));
+  // Diagnostics only for what's left over.
+  for (const p of a.pairs) {
+    if (p.ok) continue;
+    out.push(...groupFindings(p.left, p.right.recordId, disposalsOf.get(p.right.recordId) ?? [], where).map((f) => note(f, p.right.recordId)));
+  }
   for (const g of a.left) out.push(finding("gains-group-unmatched", at(g)));
   for (const s of a.right) {
     const w = where([s.recordId]);
@@ -631,13 +719,7 @@ function groupFindings(group: readonly GainsRow[], saleId: string, disposals: re
   const at = (r: GainsRow) => [pos("capitalGainLoss", r.source)];
   const sale = where([saleId]);
   for (const r of group) if (!r.purchaseQuantity.eq(r.saleQuantity)) out.push(finding("gains-row-quantity", at(r)));
-  const amountsMatch = (r: GainsRow, d: Disposal) =>
-    d.proceeds.within(r.saleAmount, PAISA) && d.cost.within(r.purchaseAmount, PAISA) && d.proceeds.sub(d.cost).within(r.gain, PAISA);
-  const a = assign(group, disposals, (r) => `${r.purchaseDate}|${r.saleQuantity.toString()}`, (d) => `${d.purchaseDate}|${d.quantity.toString()}`, amountsMatch, {
-    classL: (r) => [r.saleAmount, r.purchaseAmount, r.gain].map(String).join("|"),
-    classR: (d) => `${d.proceeds.toString()}|${d.cost.toString()}`,
-    near: { range: (r) => around(r.saleAmount, PAISA), value: (d) => d.proceeds },
-  });
+  const a = matchRows(group, disposals, rowView, disposalView);
   for (const p of a.pairs) {
     if (p.ok) continue;
     const lot = where([p.right.lotRecordId]);
@@ -648,12 +730,7 @@ function groupFindings(group: readonly GainsRow[], saleId: string, disposals: re
     const lots = where([...new Set(a.right.map((d) => d.lotRecordId))]);
     out.push(finding("gains-disposal-unmatched", [...sale.at, ...lots.at], [...sale.recordIds, ...lots.recordIds]));
   }
-  // Per sale: the printed sums against the replay's unrounded totals.
-  const tolerance = HALF_PAISA.mul(count(group.length)).add(HALF_PAISA);
-  const proceeds = disposals.reduce((t, d) => t.add(d.proceeds), Fraction.ZERO);
-  const cost = disposals.reduce((t, d) => t.add(d.cost), Fraction.ZERO);
-  const sum = (f: (r: GainsRow) => Decimal) => group.reduce((t, r) => t.add(f(r)), Decimal.ZERO);
-  if (!proceeds.within(sum((r) => r.saleAmount), tolerance) || !cost.within(sum((r) => r.purchaseAmount), tolerance) || !proceeds.sub(cost).within(sum((r) => r.gain), tolerance)) {
+  if (!totalsMatch(group.map(rowView), disposals.map(disposalView))) {
     out.push(finding("gains-sale-totals", [...group.map((r) => pos("capitalGainLoss", r.source)), ...sale.at], sale.recordIds));
   }
   return out;

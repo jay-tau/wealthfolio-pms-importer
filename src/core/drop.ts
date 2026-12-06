@@ -88,8 +88,9 @@ export interface DropAnalysis {
    * How far the analysis went: "full"; "identity", stopped before settlement pairing because the
    * client fingerprint, the timezone or the committed digest doesn't match (pairing, C5, rounding,
    * the plan and C11 aren't evaluated; the replay holds the built activities without rounding, so
-   * the holdings checks C7–C9 still run; `batch` is "none" there, since without the plan its hash
-   * isn't known); or "early", refused before anything else was read (the
+   * the holdings checks C7–C9 still run; `batch` is "other" for another period's open batch, known
+   * from its dates, and "none" otherwise, since without the plan its hash isn't known); or "early",
+   * refused before anything else was read (the
    * period, the generation or an unfinished Forget).
    */
   scope: "full" | "identity" | "early";
@@ -362,7 +363,7 @@ export function analyseDrop(input: DropInput): DropAnalysis {
  */
 function notCompared(record: AccountRecord | undefined, stored: readonly StoredActivity[], from: LocalDate): Overlap {
   const recordTo = record?.to ?? null;
-  const applicable = (recordTo !== null && from <= recordTo) || stored.some((a) => recordTo === null || a.localDate > recordTo);
+  const applicable = (recordTo !== null && from <= recordTo) || stored.some((a) => recordTo === null || a.localDate > recordTo) || duplicateIds(stored).length > 0;
   return { ...UNCOMPARED, applicable };
 }
 

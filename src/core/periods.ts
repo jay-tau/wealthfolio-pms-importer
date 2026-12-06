@@ -94,7 +94,10 @@ export interface Differing {
 }
 
 export interface Overlap {
-  /** False when the drop has no committed day and nothing is stored after the record's `to`. */
+  /**
+   * False when the drop has no committed day, nothing is stored after the record's `to` and no add-on
+   * record ID is stored twice (a duplicate anywhere in the account fails C11, spec §6).
+   */
   applicable: boolean;
   /** [from, min(to, record's to)], when not empty. */
   committed?: { from: LocalDate; to: LocalDate };
@@ -251,7 +254,7 @@ export function compareOverlap(
   const needsReview = differing.filter((d) => d.fields.includes("needsReview")).map((d) => d.recordId);
 
   const out: Overlap = {
-    applicable: committed !== undefined || after.length > 0,
+    applicable: committed !== undefined || after.length > 0 || duplicates.length > 0,
     storedUnmatched, rebuiltUnmatched, differing,
     afterTo: after.map((a) => a.recordId), afterToUnexplained, needsReview, duplicates,
     ok: false,

@@ -74,6 +74,11 @@ export class Fraction {
     return new Fraction(absBig(diff.num), diff.den).cmp(Fraction.from(tolerance)) <= 0;
   }
 
+  /** In a JSON key: the value as num/den (exact, and equal for equal values: it's kept reduced). */
+  toJSON(): string {
+    return this.toString();
+  }
+
   /** For tests and diagnostics: the value as num/den. */
   toString(): string {
     return this.den === 1n ? `${this.num}` : `${this.num}/${this.den}`;
