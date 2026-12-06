@@ -16,11 +16,12 @@ import {
 } from "./periods.ts";
 import { type BuildProblem, buildProblem } from "./problems.ts";
 import { recoveryTimes } from "./recovery.ts";
+import { MAX_GENERATION_LENGTH, MAX_STORAGE_KEY_LENGTH, STORAGE_PAYLOAD_LIMIT, recordPayloadBytes } from "./record.ts";
 import { type ReplayItem, replaySet } from "./replay.ts";
 import { type RoundingResult, computeRounding } from "./rounding.ts";
 import {
   type AccountRecord, type Interval, type StoredActivity, type StoredState,
-  digestOf, isPosted, planHash, tradeMetadata,
+  accountKey, digestOf, isPosted, planHash, tradeMetadata,
 } from "./stored.ts";
 import { effectiveTimezone, inDateRange } from "./time.ts";
 
@@ -39,6 +40,11 @@ export interface DropInput {
    * computes it; pairing treats every matching as ineligible when it's false (spec §3.6). Default true.
    */
   footersPass?: boolean;
+  /**
+   * The Wealthfolio account ID, for the record's storage key in the size check (spec §7.2). Without
+   * it the check assumes the longest key the host allows.
+   */
+  accountId?: string;
 }
 
 /** Why this part of the core refuses a drop, tagged with the check (or rule) it belongs to. */
@@ -64,7 +70,12 @@ export type Refusal =
   /** A row this drop adds would come before committed history in instant order (spec §3.7). */
   | { code: "history-order"; check: "C11"; recordIds: string[] }
   | { code: "time"; check: "build"; problem: BuildProblem }
-  | { code: "overlap"; check: "C11" };
+  | { code: "overlap"; check: "C11" }
+  /**
+   * The record step 2 would write (or Forget would, with `forgetting`) is over Wealthfolio's storage
+   * limit (spec §7.2): `bytes` of its serialized {addon_id, key, value}, against `limit`.
+   */
+  | { code: "record-size"; check: "storage"; bytes: number; limit: number };
 
 export interface PendingTrade {
   origin: "drop" | "stored";
@@ -112,7 +123,11 @@ export interface DropAnalysis {
   refusals: Refusal[];
 }
 
-/** A drop refused before anything else is read (no interval key, no pairing). */
+/**
+ * A drop refused before anything else is read (no interval key, no pairing). Its fields other than
+ * the refusal are placeholders: a refused drop writes nothing, so nothing reads `firstImport` or the
+ * rest from it.
+ */
 function refusedEarly(input: DropInput, pinned: string, refusal: Refusal): DropAnalysis {
   const { from, to } = input.statement.period;
   const record = input.stored.record;
@@ -150,6 +165,8 @@ export function analyseDrop(input: DropInput): DropAnalysis {
   if (outOfRange) return refusedEarly(input, pinned, outOfRange);
   if (record?.forgetting) return refusedEarly(input, pinned, { code: "forgetting", check: "forget" });
   if (built.problems.length) throw new Error("analyseDrop needs a build without problems");
+  // A contract on the host, not a check on the drop: it builds with the pinned timezone (the record's,
+  // or Wealthfolio's at the first import), so no accepted or refused drop depends on this line.
   if (built.timezone !== pinned) throw new Error("the build must use the pinned timezone");
   const refusals: Refusal[] = [];
 
@@ -232,6 +249,14 @@ export function analyseDrop(input: DropInput): DropAnalysis {
   }
   // The rows this drop adds or completes (to send, or saved by an unfinished batch), at the times
   // they'll have, must all come after the committed history before them (spec §3.7).
+  //
+  // Guards that mask mutations here (round 8, Codex 16): a non-POSTED stored row already refuses the
+  // drop (not-posted, C3), so indexing only POSTED rows changes nothing. A row dated on the record's
+  // `to` is committed, and C11 already orders committed rows in [from, to] against the plan by
+  // global rank, so also counting it as fresh changes nothing. Without an open batch, every fresh
+  // row is sent at 09:00:00 + k on its date with today's rules, and every committed row before that
+  // date reads (with today's rules, as the host gives `localDate`) on an earlier date, so it's
+  // earlier: the check can only fail in recovery, where saved rows keep their instants.
   {
     const storedById = new Map(stored.activities.map((a) => [a.recordId, a]));
     const recordTo = record?.to ?? null;
@@ -253,11 +278,21 @@ export function analyseDrop(input: DropInput): DropAnalysis {
       .map((a) => ({ origin: "stored" as const, recordId: a.recordId })),
   ];
 
+  const intervals = interval && !interval.empty && relaxed && !relaxed.empty ? relaxed.byDate : {};
+  // The record step 2 writes, at its largest (a first import's generation at the longest the host
+  // makes, and `forgetting` set as Forget would write it), must fit the host's storage limit.
+  {
+    const largest: AccountRecord = {
+      ...recordBody(fingerprint, pinned, record, intervals, from, to, hash, "g".repeat(MAX_GENERATION_LENGTH)), forgetting: true,
+    };
+    const bytes = recordPayloadBytes(input.accountId ?? "a".repeat(MAX_STORAGE_KEY_LENGTH - accountKey("").length), largest);
+    if (bytes > STORAGE_PAYLOAD_LIMIT) refusals.push({ code: "record-size", check: "storage", bytes, limit: STORAGE_PAYLOAD_LIMIT });
+  }
   return {
     from, to, firstImport: !record || record.to === null, timezone: pinned, fingerprint, digest, batch,
     pairing, interval, rounding, plan, planHash: hash, alreadyImported, toSend, overlap, pendingAtTo,
     replay: replaySet(plan, built, stored.activities, from, to, listings),
-    intervals: interval && !interval.empty && relaxed && !relaxed.empty ? relaxed.byDate : {},
+    intervals,
     relaxed,
     isinOf, refusals,
   };
@@ -273,9 +308,16 @@ export function analyseDrop(input: DropInput): DropAnalysis {
  */
 export function recordWithBatch(analysis: DropAnalysis, record: AccountRecord | undefined, generation: string): AccountRecord {
   if (analysis.refusals.length) throw new Error("a refused drop writes nothing");
-  const base: AccountRecord = record ?? { fingerprint: analysis.fingerprint, timezone: analysis.timezone, generation, to: null, digest: digestOf([], null), intervalDates: [] };
-  const intervalDates = [...new Set([...base.intervalDates, ...Object.keys(analysis.intervals)])].sort();
-  return { ...base, intervalDates, batch: { from: analysis.from, to: analysis.to, planHash: analysis.planHash } };
+  return recordBody(analysis.fingerprint, analysis.timezone, record, analysis.intervals, analysis.from, analysis.to, analysis.planHash, generation);
+}
+
+function recordBody(
+  fingerprint: string, timezone: string, record: AccountRecord | undefined, intervals: Record<LocalDate, Interval>,
+  from: LocalDate, to: LocalDate, planHash: string, generation: string,
+): AccountRecord {
+  const base: AccountRecord = record ?? { fingerprint, timezone, generation, to: null, digest: digestOf([], null), intervalDates: [] };
+  const intervalDates = [...new Set([...base.intervalDates, ...Object.keys(intervals)])].sort();
+  return { ...base, intervalDates, batch: { from, to, planHash } };
 }
 
 export type CommitResult =
