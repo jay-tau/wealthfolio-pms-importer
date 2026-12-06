@@ -61,7 +61,7 @@ export const currentKeys = (f: Fake): Record<string, Interval> => {
   return out;
 };
 /** Interval keys read through `view`, to check that a refusal reads none. */
-export const reads = { intervals: 0, getKey: 0 };
+export const reads = { intervals: 0, getKey: 0, builds: 0 };
 /**
  * The stored state as the host hands it over. Interval keys are read lazily, one per access, so a
  * test can count them: the core reads none for a record with `forgetting`.
@@ -84,9 +84,16 @@ export const view = (f: Fake): StoredState => {
 
 /** Analyse a drop against the fake, built with the pinned timezone. */
 export function analyse(f: Fake, statement: Statement, listings: Listings, timezoneNow: string): { built: BuildResult; analysis: DropAnalysis } {
-  const built = build(statement, listings, f.record ? f.record.timezone : timezoneNow);
-  // The period gate comes before the build's problems (an out-of-range period can't build).
-  if (built.problems.length && !periodRefusal(statement)) throw new Error(`build problems: ${built.problems.map((p) => p.code).join(", ")}`);
+  const timezone = f.record ? f.record.timezone : timezoneNow;
+  // As the host does: the period gate first, before the build and before any interval key is read.
+  if (periodRefusal(statement)) {
+    const none: BuildResult = { activities: [], trades: [], dayCounts: {}, timezone, problems: [] };
+    const stored = { activities: f.activities, ...(f.record ? { record: f.record } : {}), intervals: {} };
+    return { built: none, analysis: analyseDrop({ statement, built: none, stored, listings, salt: SALT, timezoneNow }) };
+  }
+  reads.builds++;
+  const built = build(statement, listings, timezone);
+  if (built.problems.length) throw new Error(`build problems: ${built.problems.map((p) => p.code).join(", ")}`);
   return { built, analysis: analyseDrop({ statement, built, stored: view(f), listings, salt: SALT, timezoneNow }) };
 }
 
