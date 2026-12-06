@@ -273,7 +273,10 @@ the budget is never exceeded and bounds the whole search's work, checks included
 100,000,000 such operations. The time that takes depends on the operations: on a laptop the
 bracketing benchmark (tests/core-match-dense.test.ts) takes about 2 seconds, and the long-prefix
 one (tests/core-match-worst.test.ts: 16,000 rows that every check walks with a non-empty interval,
-emptying only at the penultimate balance) about a minute, as a 16,011-row case did in a review. Moving
+emptying only at the penultimate balance) about a minute, as a 16,011-row case did in a review.
+That benchmark is skipped by `pnpm test` and CI; run it alone with `PMS_WORST=1`, under the
+memory-cap wrapper (`systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax=0`, with
+`timeout 120`), as the file's header shows. Moving
 the analysis off the UI thread is step 8's; the budget isn't retuned here. If it runs out first, the first complete
 matching found (or, before any, the complete matching the initial maximum matching gave) is taken
 as not eligible, and the drop is refused (`pairing-budget`). When C5's matching-independent parts

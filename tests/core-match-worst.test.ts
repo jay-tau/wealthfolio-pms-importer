@@ -1,12 +1,20 @@
 // Codex 4 (rounds 22, 23): the work budget's worst measured case, a long feasible prefix that every
-// check walks. It takes about a minute, so it has its own file: run it alone, under the memory cap
-// and the timeout (a child process with a 512 MiB heap, killed at 100 s).
+// check walks. It takes about a minute, so `pnpm test` and CI skip it unless PMS_WORST=1 is set.
+// Run it alone, under the memory-cap wrapper (spec §3.6):
+//
+//   PMS_WORST=1 systemd-run --user --scope --quiet -p MemoryMax=3G -p MemorySwapMax=0 \
+//     -p OOMPolicy=continue timeout 120 node --max-old-space-size=1536 --test \
+//     --test-concurrency=1 tests/core-match-worst.test.ts
+//
+// The analysis itself runs in a child process with a 512 MiB heap, killed at 100 s.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 
-test("Codex 4 (rounds 22, 23): a long feasible prefix, every check walking it, still stops at exactly 100,000,000 units", () => {
+const skip = process.env.PMS_WORST === "1" ? false : "about a minute: run alone with PMS_WORST=1, under the memory-cap wrapper (see the top of this file)";
+
+test("Codex 4 (rounds 22, 23): a long feasible prefix, every check walking it, still stops at exactly 100,000,000 units", { skip }, () => {
   // The bracketing buys, ₹499.9993 to ₹500.0000, with balances from the PMS's own order except the
   // penultimate, ₹1 off: the stored walk passes, and each check's exact walk carries a non-empty
   // interval through 16,000 rows before emptying at that row. Initial edges as in the bracketing
