@@ -239,7 +239,8 @@ const machine: hegel.stateful.StateMachine<Model> = {
       const to = m.h.days[pick(tc, t + 1, lastDay(m))];
       const first = analyse(m.fake, statementOf(m, from, to), LISTINGS, TZ).analysis;
       tc.assume(first.refusals.length === 0 && first.toSend.length >= 2);
-      drop(tc, m, from, to, { crash: pick(tc, 1, first.toSend.length - 1) });
+      // A crash that splits a date, so recovery has to infer that date's offset from its saved rows.
+      drop(tc, m, from, to, { crash: "split-date" });
       shiftRules(tc, m, tc.draw(gs.sampledFrom([-1, 1])));
       drop(tc, m, from, to);
       assert.equal(m.batch, undefined, "recovered");

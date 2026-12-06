@@ -3912,3 +3912,63 @@ test("CodeRabbit 8: replay gives each row its instant in Wealthfolio: saved rows
   assert.equal(payloadUtc(one.row.date), "2026-11-16T10:00:01Z");
   assert.equal(r.plan.find((p) => p.row.sourceRecordId === at(2))!.instant, first.plan.find((p) => p.row.sourceRecordId === at(2))!.instant);
 });
+
+// ---------------------------------------------------------------------------------------------------
+// Round 19: Codex 1–3, agy 1–3
+
+const S13 = "s13-start-before-ledger";
+const s13a = (map: (t: string) => string = (t) => t) =>
+  readDrop(["transaction-statement", "bank-book", "open-lots", "capital-register"].map((n) => map(read(`${S13}/a-inception/${n}.csv`)))).statement!;
+const s13b = (map: (t: string) => string = (t) => t) =>
+  readDrop(["transaction-statement", "bank-book", "open-lots"].map((n) => map(read(`${S13}/b-redrop/${n}.csv`)))).statement!;
+
+test("Codex 1, agy 1: commit's batch check covers `from`, and holds when nothing is sent", () => {
+  const f = afterDrops(s13a());
+  // The two re-drops: 14/11–16/11 and 13/11–16/11, the same plan, nothing to send.
+  const b = analyse(f, s13b(), LISTINGS, TZ).analysis;
+  const c = analyse(f, s13a(), LISTINGS, TZ).analysis;
+  assert.deepEqual([b.refusals, c.refusals, b.toSend, c.toSend], [[], [], [], []]);
+  assert.deepEqual([b.from, c.from, b.to === c.to, b.planHash === c.planHash], ["2026-11-14", "2026-11-13", true, true]);
+  const stagedB = recordWithBatch(b, f.record, "G9");
+  assert.throws(() => commit(c, stagedB, f.activities), /batch is this drop's/);
+  assert.ok(commit(b, stagedB, f.activities).ok);
+  // Without a batch, neither commits.
+  for (const x of [b, c]) assert.throws(() => commit(x, f.record!, f.activities), /batch is this drop's/);
+  // And directly: the same batch with another `from`.
+  assert.throws(() => commit(b, { ...stagedB, batch: { ...stagedB.batch!, from: "2026-11-13" } }, f.activities), /batch is this drop's/);
+});
+
+test("Codex 2: a refused re-drop whose batch matches still can't be staged or committed", () => {
+  const f = afterDrops(s13a());
+  const b = analyse(f, s13b(), LISTINGS, TZ).analysis;
+  const staged = recordWithBatch(b, f.record, "G9");
+  // The same files with another client code throughout: the same plan, nothing to send.
+  const other = s13b((t) => t.split("ZZ0001").join("ZZ0002"));
+  const g = cloneFake(f);
+  g.record = staged;
+  const r = analyse(g, other, LISTINGS, TZ).analysis;
+  assert.deepEqual(r.refusals.map((x) => x.code), ["client-code"]);
+  assert.deepEqual([r.planHash, r.from, r.to, r.toSend], [b.planHash, b.from, b.to, []]);
+  assert.throws(() => recordWithBatch(r, staged, "G9"), /refused drop/);
+  assert.throws(() => commit(r, staged, g.activities), /refused drop/);
+});
+
+test("agy 2: a stored batch with an impossible date doesn't parse", () => {
+  const ok = { fingerprint: "f", timezone: TZ, generation: "G1", to: null, digest: "d", intervalDays: "" };
+  for (const batch of [{ from: "2026-02-30", to: "2026-11-16", planHash: "h" }, { from: "2026-11-16", to: "2026-13-01", planHash: "h" }]) {
+    assert.equal(parseRecord(JSON.stringify({ ...ok, batch })), undefined, JSON.stringify(batch));
+  }
+  assert.ok(parseRecord(JSON.stringify({ ...ok, batch: { from: "2026-11-16", to: "2026-11-16", planHash: "h" } })));
+});
+
+test("agy 3: when the exact walk empties but the stored walk doesn't, the drop writes no keys", () => {
+  // ₹10 deposited, a ₹1 buy printed at a wrong 99 mid-day, ₹90 deposited closing at 99: the day's
+  // total and close agree (the stored walk passes), the row after the buy doesn't (the exact walk empties).
+  const st = oneDay(NOV16, [buy(ETF, NOV16, "1")], [deposit(NOV16, "10", "10"), buyRow(ETF, NOV16, "-1", "99"), deposit(NOV16, "90", "99")]);
+  const a = analyse(emptyFake(), st, LISTINGS, TZ).analysis;
+  assert.ok(a.refusals.some((r) => r.code === "interval-empty"));
+  assert.equal(a.interval!.empty!.row, 1);
+  assert.equal(a.relaxed!.empty, undefined);
+  assert.deepEqual(iv(a.relaxed!.byDate[NOV16]), ["99", "99"]);
+  assert.deepEqual(a.intervals, {});
+});

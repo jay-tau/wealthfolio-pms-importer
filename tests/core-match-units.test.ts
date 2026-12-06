@@ -55,7 +55,14 @@ test("C11 after a tz rules change: stored instants all an hour off still pass (s
     const f = shifted(afterS01S03(), ms);
     // s02 compares the committed 19/11 to 25/11; s01 again compares 16/11 to 19/11.
     assert.deepEqual(codes(f), []);
-    assert.deepEqual(analyse(f, S01(), LISTINGS, TZ).analysis.refusals, []);
+    const a = analyse(f, S01(), LISTINGS, TZ).analysis;
+    assert.deepEqual(a.refusals, []);
+    // Replay gives each committed row its stored instant; the plan keeps the rebuilt one (round 19).
+    for (const s of f.activities.filter((x) => x.localDate >= a.from && x.localDate <= a.to)) {
+      const p = a.plan.find((x) => x.row.sourceRecordId === s.recordId)!;
+      assert.equal(a.replay.find((x) => x.recordId === s.recordId)!.instant, s.instant);
+      assert.notEqual(Date.parse(p.instant), Date.parse(s.instant));
+    }
   }
 });
 
