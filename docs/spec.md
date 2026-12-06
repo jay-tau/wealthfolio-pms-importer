@@ -179,7 +179,8 @@ must contain the PMS's exact settled balance:
 
 - If no committed `interval:` key (under the record's generation, §7.2) is dated before `from` (an
   inception drop, or a re-drop that starts after inception but before the first ledger row), it starts at [0, 0], and the drop must have no
-  Opening Balance row or one of 0.00: the cash before the first ledger row is zero. Otherwise
+  Opening Balance row or one of 0.00: the cash before the first ledger row is zero. Otherwise the
+  Bank Book must have an Opening Balance row (a drop without one fails C5), and
   [Opening Balance − ₹0.005, Opening Balance + ₹0.005] must overlap the stored interval of the last
   committed ledger date before `from` (§7.2), and the walk starts from that overlap, so overlapping drops and re-drops start from the right day. (The
   stored interval is usually narrower than the printed opening ± ₹0.005 and needn't contain the
@@ -218,7 +219,9 @@ unpaired when another assignment would pair everything is wrong). Among complete
 eligible ones are those under which C5, exactly as defined in §6, passes. If at least one complete
 matching is eligible, only eligible ones are considered; if complete matchings exist but none is
 eligible, all of them are considered, C4's pairing requirement is met, and C5 reports the failure
-of the matching chosen below. If no complete matching exists, C4 fails and C5 isn't evaluated. (C4's other conditions, such as Settlement Amount, are judged as usual.) The order
+of the matching chosen below. C5's footer conditions (Bank Total and Grand Total) don't depend on
+the matching: when they fail, no matching is eligible. (Step 5 takes their result as an input;
+step 6 computes it.) If no complete matching exists, C4 fails and C5 isn't evaluated. (C4's other conditions, such as Settlement Amount, are judged as usual.) The order
 below chooses among the considered matchings: taking legs in order (carry-ins first, by their stored trade activity's time
 and then record ID, then this drop's legs in Transaction Statement order), each leg gets the
 earliest row in Bank Book order that still leaves a considered matching for the rest. The search
@@ -252,7 +255,10 @@ local times. They can still rebuild different instants: when the device's tz dat
 zone's offsets for dates already imported, every rebuilt instant on those dates moves, though the
 stored rows are still right (09:00 + k on their date, in their order). Browsers can't pin a tz
 database version, so nothing compares exact instants across drops: C11, the check after `import`
-(§7.2) and the plan hash compare each activity's local date and same-day order instead. Each time must exist in the pinned timezone: the computed instant, read back in
+(§7.2) and the plan hash compare each activity's local date and same-day order instead. The one
+exception to "09:00:00 + k in the current rules" is the recovery of an open batch (§7.2): on a
+date with some rows already stored, the missing rows are sent at 09:00:00 + k with the UTC offset
+the stored rows imply, so the date's order stays right. Each time must exist in the pinned timezone: the computed instant, read back in
 that zone, must be the activity's own date and wall time. A date or hour the zone skipped (as
 Pacific/Apia skipped 30/12/2011) fails that, and the drop is refused with a fixed description and
 the row's position, naming no zone. An activity dated before 1 January 1990 or after 31 December
@@ -385,16 +391,16 @@ numbers, the difference and the rows involved, by report and row number.
 | # | Check | Pass when |
 | --- | --- | --- |
 | C1 | Files | Required files present, one per kind; every row, total row and field count understood. Row shapes: Buy has Buy/Sell Amount < 0, Sell > 0, Sec. Tran. Tax Expenses > 0, Cash Deposits Dep/With > 0, each with the other three movement columns 0; Opening Balance has all four 0. Trades have Quantity > 0 and unit price > 0. Gains rows have a seen Remarks and Security Type. Open Lots group totals equal their group's lots (quantity exact; Total Cost within ₹0.005 × lots + ₹0.005), and the overall totals equal all lots |
-| C2 | Period and identity | Equal `from`/`to` across range reports; as-of dates = `to`; client code equal across files and to the stored fingerprint (§7.2). Transaction Statement: from ≤ trade date ≤ to, settlement date ≥ trade date, settled section iff settlement date ≤ to. Bank Book detail rows: from ≤ Set Date ≤ to, Tran Date ≤ Set Date. Pinned timezone equals Wealthfolio's (§3.7). First import: no Opening Balance row, no Open Lots Buy Date or Capital Gain/Loss Purchase Date before `from`. Later imports: no gap (§7.2: `from` ≤ the record's `to` + 1 calendar day; otherwise "Download them from <to + 1>") |
+| C2 | Period and identity | `from` and `to` within 1 January 1990 … 31 December 2099 (§3.7; otherwise refused with the date-out-of-range description before anything else is read); equal `from`/`to` across range reports; as-of dates = `to`; client code equal across files and to the stored fingerprint (§7.2). Transaction Statement: from ≤ trade date ≤ to, settlement date ≥ trade date, settled section iff settlement date ≤ to. Bank Book detail rows: from ≤ Set Date ≤ to, Tran Date ≤ Set Date. Pinned timezone equals Wealthfolio's (§3.7). First import: no Opening Balance row, no Open Lots Buy Date or Capital Gain/Loss Purchase Date before `from`. Later imports: no gap (§7.2: `from` ≤ the record's `to` + 1 calendar day; otherwise "Download them from <to + 1>") |
 | C3 | Account | No add-on activity that isn't POSTED; active, not archived, INR, SECURITIES, tracking TRANSACTIONS; `meta.accounting` cost-basis method FIFO, profile generic, scope account, and no lot-selection override (absent means Wealthfolio's defaults, which the spike confirmed are these; other `meta` fields such as `settingsJson` and timestamps are ignored); no activity without this add-on's record ID, at any date; the committed-history digest matches (§7.2) |
 | C4 | Ledger legs | §3.6 pairing complete both ways; each Cash Deposits row has its DEPOSIT; each trade's Settlement Amount is within ₹0.01 of amount + STT (buy) or amount − STT (sell), and within ₹0.005 when STT is 0 |
-| C5 | Ledger cash | The feasibility interval (§3.4) never empties. Bank Total and Grand Total column sums are within ₹0.005 × rows + ₹0.005 of the rows' sum, and their Balance equals the last row's. With no committed ledger date before `from`, the walk starts at [0, 0] and the Opening Balance is absent or 0.00; otherwise the Opening Balance ± ₹0.005 overlaps the stored interval of the last committed ledger date before `from`, and the walk starts from the overlap (§3.4); on dates already committed, the rebuilt interval equals the stored one |
+| C5 | Ledger cash | The feasibility interval (§3.4) never empties. Bank Total and Grand Total column sums are within ₹0.005 × rows + ₹0.005 of the rows' sum, and their Balance equals the last row's. With no committed ledger date before `from`, the walk starts at [0, 0] and the Opening Balance is absent or 0.00; otherwise the Opening Balance ± ₹0.005 overlaps the stored interval of the last committed ledger date before `from`, and the walk starts from the overlap (§3.4); a drop without an Opening Balance row then fails. On committed ledger dates in [from, to] (≤ the record's `to`), the rebuilt intervals and the stored keys cover the same dates and are equal (both bounds); every committed date the record lists in `intervalDates` has its key. Keys after the record's `to` aren't committed and are ignored |
 | C6 | Pending at `to` | Pending trades at `to` include stored POSTED trades from earlier drops with settlement date > `to`. If any trade is pending, the Appraisal is required, and its Cash equals the Grand Total Balance and its Cash Rec/Payable is within ₹0.005 × n + ₹0.005 of Σ printed signed Settlement Amounts of the n pending trades. Replay cash at `to` − Grand Total Balance is within ₹0.01 × n + ₹0.005 of that same sum. Any other Rec/Payable content fails as unsupported (§9) |
 | C7 | Holdings | Per ISIN, replay quantity at `to` = Open Lots quantity; none missing or extra |
 | C8 | Lots | Replay FIFO lots at `to` = Open Lots one-to-one: buy date and quantity exact; unit cost rounds to the printed 4 dp; total cost within ₹0.01 |
 | C9 | Realised | Gains rows are grouped by Sale Ref (in memory) and each group matched to one of this period's sales by ISIN, sale date and quantity; no group or sale left over. Within a group, each row has Purchase Quantity = Sale Quantity and equals a replay disposal: purchase date, quantity, and Sale Amount, Purchase Amount and Realized Gain/Loss within ₹0.01. Per sale, Σ Sale Amount, Σ Purchase Amount and Σ Realized Gain/Loss are each within ₹0.005 × rows + ₹0.005 of the replay's unrounded totals |
 | C10 | Deposits | With Capital Register: its capital-at-cost Credit rows and the period's deposits are equal as multisets of (set date, amount); Debit rows refused (§9) |
-| C11 | Overlap | On committed days (≤ the record's `to`) in [from, to], stored add-on activities and rebuilt ones match one-to-one by record ID; after the record's `to`, stored ones are allowed only as part of an unfinished batch (§7.2). Matching rows agree and on: type, subtype, asset, local date, same-day order, quantity, unit price, amount, fee, tax, currency, external flag (CREDIT), add-on metadata; none needs review. Local date is the stored instant read in the pinned timezone with the device's current rules; same-day order is a stored row's rank by instant among that date's compared stored add-on activities, against the rebuilt row's rank among the same activities. Exact instants aren't compared: a tz database update can move every rebuilt instant (§3.7). An instant that crosses midnight under new rules changes its local date and fails |
+| C11 | Overlap | On committed days (≤ the record's `to`) in [from, to], stored add-on activities and rebuilt ones match one-to-one by record ID; after the record's `to`, stored ones are allowed only as part of an unfinished batch (§7.2). Matching rows agree and on: type, subtype, asset, local date, same-day order, quantity, unit price, amount, fee, tax, currency, external flag (CREDIT), add-on metadata; none needs review. Local date is the stored instant read in the pinned timezone with the device's current rules; same-day order is a stored row's rank by instant among that date's compared stored add-on activities, against the rebuilt row's rank among the same activities. Two compared stored rows of one date with the same instant, or an instant that doesn't parse, fail: Wealthfolio breaks such ties its own way, so their order isn't known. Exact instants aren't compared: a tz database update can move every rebuilt instant (§3.7). An instant that crosses midnight under new rules changes its local date and fails. Cash rows (DEPOSIT, FEE, CREDIT) have no asset; a trade planned before its listing's asset ID is known isn't compared on asset here, and is checked against the host-resolved asset after `import` (§7.2) |
 
 The core's FIFO replay follows Wealthfolio's rules: lot cost = BUY amount; unit cost = amount ÷
 quantity; partial relief prorates cost by quantity; SELL proceeds = SELL amount prorated across
@@ -459,9 +465,13 @@ relies on finding keys by prefix: every key the add-on reads or deletes is named
   ledger rows) that no drop under the current generation writes.
 - `forgetting` = true while "Forget this account" (§7.3) runs. A drop for an account whose record
   has `forgetting` is refused, saying to press "Forget this account" again, until Forget is pressed
-  again and finishes.
-- `digest` = SHA-256 over the normalised economic fields (as in C11) of every committed add-on
-  activity, in record-ID order. Each drop recomputes it from stored add-on activities dated ≤ `to`
+  again and finishes. The refusal comes first: no interval key is read for it.
+- `digest` = SHA-256 of every committed (POSTED, dated ≤ `to`) add-on activity's stored fields, in
+  record-ID order: record ID, type, subtype, asset, the **exact stored instant**, local date,
+  quantity, unit price, amount, fee, tax, currency, external flag (CREDIT) and add-on metadata. It
+  protects what is stored, exact instants included: stored data doesn't change when tz rules do, so
+  unlike C11 it needs no allowance for them, and any edit to a committed row (even one that keeps
+  its date and order) fails C3. Each drop recomputes it from stored add-on activities dated ≤ `to`
   and must match (C3). With `to` null it's the digest of nothing.
 - `batch` = `{ from, to, planHash }`, planHash = SHA-256 of the full normalised plan (every row the
   drop stores or finds already stored, in record-ID order, with each row's local date and same-day
@@ -493,15 +503,26 @@ relies on finding keys by prefix: every key the add-on reads or deletes is named
      calling `import` (so every key step 4 writes is listed before it exists). On the first import
      (no record), the record is created with `fingerprint`, `timezone`, a new `generation`, `to:
      null`, the empty digest, `intervalDates` and `batch`; nothing is deleted first.
-  3. Import, wait (§6), re-read. Every planned row must be stored and POSTED with the planned fields
-     (compared as C11 compares them), and no other add-on row may exist after the record's `to`.
+  3. Import, wait (§6), re-read. Every planned row must be stored once and POSTED, not flagged for
+     review, with the planned fields (compared as C11 compares them); a trade sent without an asset
+     ID must be stored with the asset the host resolved for its ISIN. No other add-on row may exist
+     after the record's `to`, no add-on row may be other than POSTED, and the committed rows (dated
+     ≤ the record's `to`) must still give the record's digest, so an edit made during the wait can't
+     become part of the new checkpoint. Otherwise nothing is written and the batch stays open.
   4. Write the drop's interval keys under the record's generation, then publish the checkpoint: one write of the record with
      `to` = max(stored `to`, new `to`), the new `digest`, and `batch` cleared. Interval keys after the
      old `to` count only once that write lands.
 - **Recovery**: while a record has a `batch`, only a drop with the same `from`, `to` and planHash is
   accepted; the screen says which period to drop again. Rows already stored are checked against the
   plan, extras refuse the drop, the missing rows are sent (if none are missing, `import` isn't
-  called, §7.1), then step 4. On the first-run screen, an
+  called, §7.1), then step 4. On a date that has both stored and missing planned rows, the missing
+  rows are sent at 09:00:00 + k with the UTC offset the date's stored rows imply (stored instant =
+  09:00:00 + k − offset), not the current rules' offset, so a tz database update between the crash
+  and the recovery can't interleave them wrongly. All of a date's stored rows must imply one offset,
+  in whole minutes; then the date's rows (stored ones at their instants, missing ones at the
+  computed instants) must be strictly increasing in planned order and each on the planned local
+  date. Otherwise the drop is refused before `import`. Dates without stored rows use the current
+  rules. On the first-run screen, an
   account whose record matches the drop's fingerprint is offered even though it isn't empty.
 - **One device.** Two devices importing into one account offline can create the same rows twice
   under different IDs, which sync can't merge. v1 supports importing from one device only; the README
