@@ -949,3 +949,58 @@ test("round 1, Codex 20: C10 matches by Set Date and exact credit, as multisets"
   const twice = { ...r.st, ledger: [...r.st.ledger, { ...r.st.ledger[dep], source: { ...r.st.ledger[dep].source, record: 99 } }] };
   assert.deepEqual(codes(check(r, { st: twice }), "C10"), ["deposit-unmatched"]);
 });
+
+test("round 1, mutation pass: the printed-prices case needs the row's kind, name, Tran Date and Set Date, and a trade leg", () => {
+  const a = readDrop([read("s01-inception/transaction-statement.csv"), read("s11-ledger-precision/a-prices/bank-book.csv"), read("s01-inception/open-lots.csv"), read("s01-inception/capital-gain-loss.csv"), read("s01-inception/portfolio-appraisal.csv"), read("s01-inception/capital-register.csv")]).statement!;
+  const r = run(emptyFake(), a);
+  const t3 = r.built.trades.find((t) => t.amount.eq(D("2948.3676")))!;
+  const due = r.analysis.pairing.due.findIndex((d) => d.trade === r.built.trades.indexOf(t3));
+  const row = a.ledger.findIndex((x) => x.source.record === 11);
+  const apart = (leg: "trade" | "stt", change: Partial<Statement["ledger"][number]>) => {
+    const st = { ...a, ledger: a.ledger.map((x, i) => (i === row ? { ...x, ...change } : x)) };
+    const analysis = { ...r.analysis, pairing: { ...r.analysis.pairing, unpairedLegs: [{ due, kind: leg }], unpairedRows: [row] } };
+    return codes(check(r, { st, analysis }), "C4");
+  };
+  assert.deepEqual(apart("trade", {}), ["printed-prices"]);
+  for (const change of [{ kind: "Sell" as const }, { name: "EXAMPLE OTHER LTD" }, { tranDate: "2026-11-16" }, { setDate: "2026-11-18" }]) {
+    assert.deepEqual(apart("trade", change), ["unpaired-leg", "unpaired-row"], JSON.stringify(change));
+  }
+  // An STT leg is never the printed-prices case, even beside a Buy row that fits.
+  assert.deepEqual(apart("stt", {}), ["unpaired-leg", "unpaired-row"]);
+});
+
+test("round 1, mutation pass: positions of the single-row figures, from the parser to the findings", () => {
+  const st = S01();
+  // s01's Bank Book: Bank Total on line 22, Grand Total on 23; its Appraisal: Cash on line 15, Cash Rec/Payable on 16.
+  assert.deepEqual([st.sources.bankTotal.line, st.sources.grandTotal.line, st.sources.appraisalCash!.line, st.sources.appraisalRecPayable!.line], [22, 23, 15, 16]);
+  assert.equal(st.sources.grandTotal.record, st.sources.bankTotal.record + 1);
+  const r = s01();
+  // The first-import opening at its own row (a made-up position for it).
+  const opening = { file: 2, record: 7, line: 10 };
+  const fi = check(r, { st: { ...st, openingBalance: D("0"), sources: { ...st.sources, opening } } });
+  assert.deepEqual(result(fi, "C2").findings[0].at, [{ ...opening, report: "bankBook" }]);
+  // Cash Rec/Payable and the replayed cash at their rows.
+  const rp = check(r, { st: { ...st, appraisal: { ...st.appraisal!, recPayable: D("0") } } });
+  assert.deepEqual(result(rp, "C6").findings.map((x) => [x.code, x.at]), [["appraisal-rec-payable", [{ file: 5, report: "portfolioAppraisal", ...pick(st.sources.appraisalRecPayable!) }]]]);
+  const moved = D("6000");
+  const rc = check(r, { st: { ...st, appraisal: { ...st.appraisal!, cash: moved }, footers: { ...st.footers, grandTotal: { ...st.footers.grandTotal, balance: moved } } } });
+  assert.deepEqual(result(rc, "C6").findings.map((x) => [x.code, x.at]), [["replay-cash", [{ file: 2, report: "bankBook", ...pick(st.sources.grandTotal) }]]]);
+  // A footer finding's message names its column.
+  const bad: Statement = { ...st, footers: { ...st.footers, grandTotal: { ...st.footers.grandTotal, balance: D("1") } } };
+  assert.match(result(check(run(emptyFake(), bad)), "C5").findings[0].message, /^File 2 \(Bank Book\), record 20 \(line 23\), column 15 has a Bank Total or Grand Total column/);
+});
+
+test("round 1, mutation pass: without the roundings, history order isn't checked either", () => {
+  // s01 committed, one 19/11 row read back late, on 25/11 (UTC 05:00; its stored date stays 19/11),
+  // its digest recomputed: later than every s03 row, built or rounding. s03 with
+  // a Bank Book row missing, so C4 fails and rounding isn't computed.
+  const f = afterS01();
+  const late = f.activities.find((x) => x.localDate === "2026-11-19")!;
+  f.activities = f.activities.map((x) => (x === late ? { ...x, instant: "2026-11-25T05:00:00+00:00" } : x));
+  f.record = { ...f.record!, digest: digestOf(f.activities, f.record!.to) };
+  const whole = S03();
+  assert.ok(run(f, whole).analysis.refusals.some((x) => x.code === "history-order"));
+  const short = { ...whole, ledger: whole.ledger.filter((_, i) => i !== whole.ledger.length - 1) };
+  const r = run(f, short);
+  assert.deepEqual([r.analysis.rounding.computed, r.analysis.refusals.map((x) => x.code)], [false, ["unpaired-ledger"]]);
+});
