@@ -32,11 +32,11 @@
             ],
             "2026-11-17": [
               "4873.085",
-              "4873.0945"
+              "4873.095"
             ],
             "2026-11-18": [
               "6763.495",
-              "6763.5035"
+              "6763.504"
             ],
             "2026-11-19": [
               "6012.895",
@@ -68,18 +68,18 @@
             ],
             "2026-11-17": [
               "4873.085",
-              "4873.0945"
+              "4873.095"
             ],
             "2026-11-18": [
               "6763.495",
-              "6763.5035"
+              "6763.504"
             ],
             "2026-11-19": [
               "6012.895",
               "6012.905"
             ],
             "2026-11-20": [
-              "8000.11",
+              "8000.105",
               "8000.115"
             ],
             "2026-11-23": [
@@ -120,7 +120,17 @@
         "C4": "pass",
         "C5": {
           "result": "pass",
-          "why": "`from` is the account's inception: there's no Opening Balance row and the walk starts at [0, 0]. It rebuilds the 16/11 to 19/11 intervals equal to the stored keys (all four dates are committed, ≤ 25/11), as in scenario 1."
+          "why": "`from` is the account's inception: there's no Opening Balance row and the walk starts at [0, 0]. It rebuilds the 16/11 to 19/11 intervals equal to the stored keys (all four dates are committed, ≤ 25/11), as in scenario 1. These are the stored walk's keys (§3.4); the chosen matching's exact walk ends 17/11 and 18/11 narrower.",
+          "rebuiltCommitted": {
+            "2026-11-16": ["8331.8761", "8331.885"],
+            "2026-11-17": ["4873.085", "4873.095"],
+            "2026-11-18": ["6763.495", "6763.504"],
+            "2026-11-19": ["6012.895", "6012.905"]
+          },
+          "exactDiffers": {
+            "2026-11-17": ["4873.085", "4873.0945"],
+            "2026-11-18": ["6763.495", "6763.5035"]
+          }
         },
         "C6": {
           "result": "pass",
@@ -145,11 +155,11 @@
           ],
           "2026-11-17": [
             "4873.085",
-            "4873.0945"
+            "4873.095"
           ],
           "2026-11-18": [
             "6763.495",
-            "6763.5035"
+            "6763.504"
           ],
           "2026-11-19": [
             "6012.895",
@@ -171,18 +181,18 @@
             ],
             "2026-11-17": [
               "4873.085",
-              "4873.0945"
+              "4873.095"
             ],
             "2026-11-18": [
               "6763.495",
-              "6763.5035"
+              "6763.504"
             ],
             "2026-11-19": [
               "6012.895",
               "6012.905"
             ],
             "2026-11-20": [
-              "8000.11",
+              "8000.105",
               "8000.115"
             ],
             "2026-11-23": [
@@ -218,17 +228,17 @@
         "C4": "pass",
         "C5": {
           "result": "pass",
-          "why": "As in scenario 2: the walk starts from the stored 18/11 key overlapped with the Opening Balance, [6763.495, 6763.5035], and rebuilds 19/11, 20/11, 23/11 and 25/11 equal to the stored keys (all committed).",
+          "why": "As in scenario 2: the walk starts from the stored 18/11 key overlapped with the Opening Balance, [6763.495, 6763.504], and rebuilds 19/11, 20/11, 23/11 and 25/11 equal to the stored keys (all committed).",
           "start": {
             "storedDate": "2026-11-18",
             "stored": [
               "6763.495",
-              "6763.5035"
+              "6763.504"
             ],
             "opening": "6763.5",
             "overlap": [
               "6763.495",
-              "6763.5035"
+              "6763.504"
             ]
           }
         },
@@ -251,7 +261,7 @@
             "6012.905"
           ],
           "2026-11-20": [
-            "8000.11",
+            "8000.105",
             "8000.115"
           ],
           "2026-11-23": [

@@ -105,12 +105,19 @@ Credits (16/11, 10,000.00) and (18/11, 2,500.00) are the same multiset as the tw
 
 ## Checkpoint
 
-`to` = 19/11, and one interval key per ledger date (spec §7.2), the interval after that date's last
-row in the table above:
+`to` = 19/11, and one interval key per ledger date (spec §7.2, §3.4): the previous date's key (or
+[0, 0]) plus the date's total move (deposits and trade legs exactly, each STT row ± 0.005), cut to
+the band of the date's closing balance. It doesn't depend on the path within the day, so it can be
+wider than the trace above at the same row:
 
-| Date | Interval |
+| Date | Key |
 | --- | --- |
 | 16/11 | [8331.8761, 8331.885] |
-| 17/11 | [4873.085, 4873.0945] |
-| 18/11 | [6763.495, 6763.5035] |
+| 17/11 | [4873.085, 4873.095] |
+| 18/11 | [6763.495, 6763.504] |
 | 19/11 | [6012.895, 6012.905] |
+
+- 17/11: [8331.8761, 8331.885] − 2948.3676 − 506.9705 − (2.95 + 0.51 ± 0.01) = [4873.068, 4873.0969]
+  ∩ [4873.085, 4873.095] = [4873.085, 4873.095] (the trace's 4873.0945 comes from the bands of the
+  day's earlier rows, which the key doesn't use).
+- 18/11: + 2500 − 609.591 = [6763.494, 6763.504] ∩ [6763.495, 6763.505] = [6763.495, 6763.504].

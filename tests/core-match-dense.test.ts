@@ -1,0 +1,158 @@
+// D1, K2, G3, Codex 4 and 8: dense cases in a bounded heap. Each case runs in a child process
+// (512 MiB heap, hard timeout) that analyses a parser-shaped drop (tests/support/dense-pairing.ts
+// describes the modes). Run them alone, not alongside another heavy test. The heap figure is
+// sampled between steps, not a true peak; the work counters are exact.
+
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { test } from "node:test";
+
+interface Out {
+  n: number; ms: number; sampledHeapMiB: number; refusals: string[]; complete: boolean; eligible: boolean; matchingsChecked: number; pairs: number;
+  searchSteps: number; edgeVisits: number; workExhausted: boolean; searchWork: number; walkSteps: number; rowsExamined: number;
+}
+
+function dense(n: number, mode: string): Out & { wallMs: number } {
+  const t0 = performance.now();
+  const r = spawnSync(process.execPath, ["--max-old-space-size=512", "tests/support/dense-pairing.ts", String(n), mode], {
+    encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL",
+  });
+  const wallMs = performance.now() - t0;
+  assert.equal(r.error, undefined, `spawn failed: ${r.error}`);
+  assert.equal(r.status, 0, `child failed: ${r.signal ?? ""} ${r.stderr.slice(-500)}`);
+  return { ...JSON.parse(r.stdout.trim().split("\n").at(-1)!), wallMs };
+}
+
+/**
+ * The work identity (spec §3.6): every candidate row examined (tried or skipped), every edge visited
+ * after the initial matching and every row the check walks costs one unit. `initial` is the initial
+ * matching's edge visits, which aren't charged, counted by hand for each mode (see the callers).
+ */
+function assertWork(out: Out, initial: number) {
+  assert.ok(out.rowsExamined >= out.searchSteps);
+  assert.equal(out.searchWork, out.rowsExamined + (out.edgeVisits - initial) + out.walkSteps, JSON.stringify(out));
+  assert.ok(out.searchWork <= 100_000_000, `${out.searchWork} units of search work`);
+}
+
+// The initial matching takes legs by fewest candidates (ties in leg order), each scanning its
+// candidate list from a cursor shared by every leg with that list, one edge per row looked at:
+// the first leg on a list of free rows looks at one row, each later one at the row the leg before
+// took and then the next.
+// - identical: one list of n rows: 1 + 2(n − 1) = 2n − 1.
+// - mixed: the ₹1.00 legs first (the −1.00 rows only): 2(n/2) − 1; then the ₹1.005 legs' list (the
+//   n/2 taken −1.00 rows, then the −1.01 rows): the first skips n/2 rows and takes the next,
+//   n/2 + 1, the rest 2 each, 2(n/2 − 1). In all 2.5n − 2.
+for (const [mode, initial] of [["identical", (n: number) => 2 * n - 1], ["mixed", (n: number) => 2.5 * n - 2]] as const) {
+  test(`D1, K2: 19,000 ${mode} buys pair in a 512 MiB heap with linear work`, () => {
+    const out = dense(19_000, mode);
+    assert.deepEqual(out.refusals, []);
+    assert.equal(out.complete && out.eligible, true);
+    assert.equal(out.matchingsChecked, 1);
+    assert.equal(out.pairs, 19_000);
+    // One try per leg (one more where the first ₹1.005 buy tries a −1.00 row), and a few edge
+    // visits per leg, the interchangeable-leg scans counted.
+    assert.ok(out.searchSteps <= 19_001, `${out.searchSteps} steps`);
+    assert.ok(out.edgeVisits <= 4 * 19_000, `${out.edgeVisits} edge visits`);
+    assertWork(out, initial(19_000));
+    assert.ok(out.sampledHeapMiB < 400, `${out.sampledHeapMiB} MiB sampled`);
+  });
+}
+
+// deep: every leg has the one list of n −1.00 rows: 2n − 1, as identical.
+for (const n of [1000, 4000]) {
+  test(`G3: ${n} ₹1.00 and ₹1.0049 buys with a deep eligible matching stop on the work budget within seconds`, () => {
+    const out = dense(n, "deep");
+    assert.ok(out.complete);
+    if (!out.eligible) {
+      assert.equal(out.workExhausted, true);
+      assert.ok(out.refusals.includes("pairing-budget"));
+    }
+    assertWork(out, 2 * n - 1);
+    assert.ok(out.wallMs < 20_000, `${out.wallMs} ms`);
+  });
+}
+
+test("Codex 4: a feasible drop that needs over 50,000,000 units of work is accepted under the 100,000,000 default", () => {
+  // ₹2.0049 has one candidate (−2.00): 1 edge. The 3,499 ₹1 legs then the ₹1.0049 leg share the
+  // 3,500 −1.00 rows: 1 + 2 · 3,499 = 6,999. In all 7,000.
+  const out = dense(3500, "pin");
+  assert.deepEqual(out.refusals, []);
+  assert.equal(out.complete && out.eligible, true);
+  assert.equal(out.workExhausted, false);
+  assertWork(out, 7000);
+  // Pinned between half the default and the default.
+  assert.ok(out.searchWork > 50_000_000 && out.searchWork <= 100_000_000, `${out.searchWork} units`);
+});
+
+test("Codex 8: eight ambiguous buys bracketing 16,000 unique ones are refused on the work budget, the checks' walks charged", () => {
+  // ₹50.003 and the 16,000 unique buys have one candidate each: n + 1 edges; then the eight
+  // ambiguous legs share eight rows: 1 + 2 · 7 = 15. In all n + 16.
+  const n = 16_000;
+  const out = dense(n, "bracket");
+  assert.equal(out.complete, true);
+  assert.equal(out.eligible, false);
+  assert.equal(out.workExhausted, true);
+  assert.deepEqual(out.refusals, ["pairing-budget", "interval-empty"]);
+  // More than one matching checked (the relaxed walk passes), and the walks are what ran out.
+  assert.ok(out.matchingsChecked > 1 && out.matchingsChecked < 20_000, `${out.matchingsChecked} matchings`);
+  assert.equal(out.searchWork, 100_000_000);
+  assertWork(out, n + 16);
+  assert.ok(out.walkSteps > 90_000_000, `${out.walkSteps} walk steps`);
+  assert.ok(out.wallMs < 20_000, `${out.wallMs} ms`);
+});
+
+test("Codex 7 (round 9): 19,000 ₹1 buys on 9,500 rows reach the C4 refusal fast: one failed augment per shared list", () => {
+  const out = dense(19_000, "short");
+  assert.deepEqual(out.refusals, ["unpaired-ledger"]);
+  assert.deepEqual([out.complete, out.pairs, out.matchingsChecked, out.searchWork], [false, 9_500, 0, 0]);
+  // By hand: greedy gives the first leg row 1 (1 edge), each of the next 9,499 the row after the
+  // one the leg before took (2 edges each), and the 9,501st finds the cursor's last row taken (1):
+  // 19,000. Then one augmenting search from the 9,501st leg expands the shared list once (9,500)
+  // and fails; the 9,498 legs left share that list, so none is searched again. 28,500 in all.
+  assert.equal(out.edgeVisits, 28_500);
+  assert.ok(out.wallMs < 10_000, `${out.wallMs} ms`);
+});
+
+test("Codex 2 (round 13): rescanning rows held by fixed legs is charged: 19,000 ₹1 buys behind a ₹1.005 buy's −1.01 row", () => {
+  // Before round 13 the search examined ~10⁸ such rows while charging ~2 · 10⁵ units; now every row
+  // examined costs one, and the drop is refused on the budget (in about two seconds).
+  // Initial edges, by hand: the ₹2 group's eight legs on its eight −2.00 rows, 1 + 2 · 7 = 15; the
+  // ₹1 legs on the −1.00 rows, 1 + 2 · 18,999 = 37,999; the ₹1.005 leg's own list starts at its
+  // free −1.01 row, 1. In all 38,015.
+  const out = dense(19_000, "scan");
+  assert.equal(out.complete, true);
+  assert.deepEqual([out.eligible, out.workExhausted, out.searchWork], [false, true, 100_000_000]);
+  assert.deepEqual(out.refusals, ["pairing-budget", "interval-empty"]);
+  assertWork(out, 38_015);
+  assert.ok(out.rowsExamined > 90_000_000, `${out.rowsExamined} rows examined`);
+  assert.ok(out.wallMs < 20_000, `${out.wallMs} ms`);
+});
+
+test("Codex 1 (round 14): the start search's probes are charged: the 3,535-row pin variant is refused at the default budget", () => {
+  // Before round 14 it was accepted, reporting 99,701,140 units with ~7 · 10⁵ probes uncharged.
+  // Initial edges as in the 3,500 case: 1 + (1 + 2 · 3,534) = 2n.
+  const n = 3535;
+  const out = dense(n, "pin");
+  assert.deepEqual([out.complete, out.eligible, out.workExhausted, out.searchWork], [true, false, true, 100_000_000]);
+  assert.deepEqual(out.refusals, ["pairing-budget", "interval-empty"]);
+  assertWork(out, 2 * n);
+});
+
+test("Codex 9 (round 15): the initial matching on a chain of overlapping bands (8,998 legs, 4,500 rows) stays within seconds", () => {
+  // The initial maximum matching isn't charged to the budget (spec §3.6); on a chain of adjacent
+  // bands its augmenting paths walk the chain, ~2 · 10⁷ edge visits here (~10⁸ and ~7 s at the
+  // parser's limit, 9,999 rows). Bounded, not reworked (round 15).
+  const out = dense(4500, "chain");
+  assert.deepEqual(out.refusals, ["unpaired-ledger"]);
+  assert.deepEqual([out.complete, out.pairs, out.searchWork], [false, 4500, 0]);
+  assert.ok(out.edgeVisits < 25_000_000, `${out.edgeVisits} edge visits`);
+  assert.ok(out.wallMs < 20_000, `${out.wallMs} ms`);
+});
+
+test("CodeRabbit 1 (rejected): the 20,000-matching budget ends in C5's refusal, not pairing-budget (spec §3.6)", () => {
+  // Eight ambiguous buys with no eligible matching (the bracket case without its unique block):
+  // all 20,000 matchings checked within the work budget, then the first is taken as not eligible.
+  const out = dense(0, "bracket");
+  assert.deepEqual([out.matchingsChecked, out.workExhausted, out.eligible], [20_000, false, false]);
+  assert.deepEqual(out.refusals, ["interval-empty"]);
+});

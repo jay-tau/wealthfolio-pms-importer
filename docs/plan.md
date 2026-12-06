@@ -20,6 +20,8 @@ Each step is one issue and one build session, in order. Each ends with tests pas
 5. **Core: match existing, settlement pairing, rounding, periods and overlaps** (spec §3.4, §3.6, §7).
    Hegel stateful tests over sequences of drops.
 6. **Core: checks C1–C11** with FIFO replay. Hegel tampering properties (each fails its own check).
+   Pass C5's footer result (Bank Total and Grand Total) into `analyseDrop`'s `footersPass`, so
+   pairing eligibility is C5 exactly as §6 defines it (spec §3.6).
 7. **Host layer and first-run questions.** Read normalisation, account choice and checks, listing
    confirmation, storage, write protocol and recovery, "Forget this account".
 8. **Check screen and import**, read-back and checkpoint write. Browser test with the CAS importer's

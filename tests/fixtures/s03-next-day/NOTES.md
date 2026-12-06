@@ -30,7 +30,8 @@ The differences:
 - Capital Gain/Loss has only SR0003 (S3).
 - C11 is not applicable: no stored activity is dated on or after `from`.
 
-Checkpoint: `to` = 25/11, interval keys 20/11 [8000.11, 8000.115] (after STT S2), 23/11
+Checkpoint: `to` = 25/11, interval keys 20/11 [8000.105, 8000.115] (19/11's key plus the day's total, cut
+to the close's band: wider than the trace's [8000.11, 8000.115] after STT S2), 23/11
 [7444.865, 7444.8654] and 25/11 [8972.415, 8972.4224].
 
 The six new activities have the same record IDs as scenario 2's six new ones, so either path leads to
