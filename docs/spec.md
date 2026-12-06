@@ -269,8 +269,11 @@ same C5 walk whichever of them takes which row, so they take increasing rows in 
 such set of matchings counts once. The search also has a work budget of 100,000,000 units: each candidate row it examines (whether it then tries the row or skips it, say because a fixed leg holds it, or reads it as a probe of the binary search for where a leg's tries start), each candidate edge
 it visits after the initial maximum matching (which isn't charged), and each Bank Book row the C5
 check walks (forward or backward, in its incremental walk) costs one, charged before it's spent, so
-the budget is never exceeded and bounds the whole search's time, checks included (a few seconds on a
-laptop); if it runs out first, the first complete
+the budget is never exceeded and bounds the whole search's work, checks included: at most
+100,000,000 such operations. The time that takes depends on the operations: on a laptop the
+bracketing and long-prefix benchmarks (tests/core-match-dense.test.ts) take about 2 seconds, and a
+16,011-row drop with an impossible penultimate balance took about 60 seconds in a review. Moving
+the analysis off the UI thread is step 8's; the budget isn't retuned here. If it runs out first, the first complete
 matching found (or, before any, the complete matching the initial maximum matching gave) is taken
 as not eligible, and the drop is refused (`pairing-budget`). When C5's matching-independent parts
 already fail (the footers, a missing key, the opening, or the stored walk of §3.4), no matching can
@@ -594,13 +597,18 @@ relies on finding keys by prefix: every key the add-on reads or deletes is named
      calling `import` (so every key step 4 writes is listed before it exists). On the first import
      (no record), the record is created with `fingerprint`, `timezone`, a new `generation`, `to:
      null`, the empty digest, `intervalDates` and `batch`; nothing is deleted first.
-  3. Import, wait (§6), re-read. Every planned row must be stored once and POSTED, not flagged for
+  3. Re-read Wealthfolio's effective timezone just before `import`: if it isn't the pinned one
+     (the user changed it during the import), stop, sending nothing, and leave the batch open.
+     Import, wait (§6), re-read. Every planned row must be stored once and POSTED, not flagged for
      review, with the planned fields (compared as C11 compares them); a trade sent without an asset
      ID must be stored with the asset the host resolved for its ISIN. No other add-on row may exist
      after the record's `to`, no add-on row may be other than POSTED, and the committed rows (dated
      ≤ the record's `to`) must still give the record's digest, so an edit made during the wait can't
      become part of the new checkpoint. Otherwise nothing is written and the batch stays open.
-  4. Write the drop's interval keys under the record's generation, then publish the checkpoint: one write of the record with
+  4. Re-read Wealthfolio's effective timezone again: if it isn't the pinned one, Wealthfolio now
+     books the rows on other dates (16/11 at 09:00 in Kolkata is 15/11 in Los Angeles), so nothing
+     is written and the batch stays open (`commit` takes the current zone and refuses). Otherwise
+     write the drop's interval keys under the record's generation, then publish the checkpoint: one write of the record with
      `to` = max(stored `to`, new `to`), the new `digest`, and `batch` cleared. Interval keys after the
      old `to` count only once that write lands.
 - **Recovery**: while a record has a `batch`, only a drop with the same `from`, `to` and planHash is
