@@ -4,8 +4,10 @@
 // Normally every row's time is 09:00:00 + k on its date in the pinned timezone with the device's
 // current rules. If those rules changed between the crash and the recovery, rows sent now would get
 // a different UTC offset from the rows of the same date already stored, and could interleave with
-// them in the wrong same-day order. So on such a date the missing rows are sent at 09:00:00 + k with
-// the UTC offset that date's stored rows imply. All of them must imply one offset, a whole number of
+// them in the wrong same-day order. So on a date whose stored rows aren't at the times the current
+// rules give, the missing rows are sent at 09:00:00 + k with the UTC offset those stored rows imply.
+// (When they are, nothing changed: the missing rows keep their rebuilt times, even on a day with two
+// offsets.) All of them must imply one offset, a whole number of
 // minutes (RFC 3339 offsets have no seconds); otherwise the drop is refused before `import`. Then the
 // date's rows, stored ones at their instants and missing ones at the computed instants, must be
 // strictly increasing in planned order and each must read back on the planned date. Dates without
@@ -73,6 +75,13 @@ export function recoveryTimes(plan: readonly BuiltActivity[], stored: readonly S
     const have = idx.filter((i) => storedById.has(plan[i].row.sourceRecordId));
     const missing = idx.filter((i) => !storedById.has(plan[i].row.sourceRecordId));
     if (have.length === 0 || missing.length === 0) continue;
+    // The stored rows are at the times the current rules give: the missing ones go at theirs too
+    // (a day can legitimately have two offsets, as on a daylight-saving change).
+    const same = have.every((i) => {
+      const at = instantSeconds(storedById.get(plan[i].row.sourceRecordId)!.instant);
+      return at !== undefined && at.eq(instantSeconds(plan[i].instant)!);
+    });
+    if (same) continue;
     // Each stored row's implied offset, exactly (instants may have sub-millisecond digits).
     const implied = have.map((i) => {
       const at = instantSeconds(storedById.get(plan[i].row.sourceRecordId)!.instant);

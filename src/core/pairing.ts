@@ -19,7 +19,7 @@ import { Decimal } from "../wealthspectrum/decimal.ts";
 import type { LocalDate, Statement } from "../wealthspectrum/types.ts";
 import type { BuildResult } from "./build.ts";
 import { nameHash } from "./record-id.ts";
-import { type StoredActivity, type StoredState, byInstant, isPosted, tradeMetadata } from "./stored.ts";
+import { type Interval, type StoredActivity, type StoredState, byInstant, isPosted, tradeMetadata } from "./stored.ts";
 
 export const HALF_PAISA = Decimal.parse("0.005");
 
@@ -73,6 +73,11 @@ export interface Pairing {
   matchingsChecked: number;
   /** Candidate edges examined by the matching and its augmenting paths (a measure of its work). */
   edgeVisits: number;
+  /**
+   * For each Buy/Sell row, [min, max] of the exact cash of every leg that is a candidate for it
+   * (undefined for other rows and rows with no candidate): the relaxed walk's moves (spec §3.4).
+   */
+  rowCash: (Interval | undefined)[];
 }
 
 /** Stored POSTED trades with trade date < from ≤ settlement date ≤ to (spec §3.6), in stored order. */
@@ -202,10 +207,10 @@ function candidates(statement: Statement, due: readonly DueTrade[], legs: readon
 
 /**
  * Says whether C5 passes under a complete matching. `pairs` lists every leg's pair in leg order; it
- * is reused between calls (read it, don't keep it), and only legs from `since` on changed since the
- * previous call.
+ * is reused between calls (read it, don't keep it). `changed` lists the legs (indexes into `pairs`)
+ * that may differ from the previous call; undefined means all of them (the first call).
  */
-export type Eligible = (due: DueTrade[], pairs: Pair[], since: number) => boolean;
+export type Eligible = (due: DueTrade[], pairs: Pair[], changed?: readonly number[]) => boolean;
 
 /**
  * Pairs the due legs with the ledger rows. `eligible` says whether C5 passes under a complete
@@ -221,6 +226,8 @@ export type Eligible = (due: DueTrade[], pairs: Pair[], since: number) => boolea
  */
 export function pairSettlements(
   statement: Statement, built: BuildResult, stored: StoredState, eligible: Eligible = () => true,
+  /** Called with `rowCash` once the candidates are known, before any matching is checked. */
+  prepare?: (rowCash: (Interval | undefined)[]) => void,
 ): Pairing {
   const { due, carryIns: carry, legs } = dueLegs(statement, built, stored);
   const deposits: { row: number; activity: number }[] = [];
@@ -240,6 +247,25 @@ export function pairSettlements(
 
   // Rows are numbered by ledger index; `cand` lists ledger indexes in Bank Book order.
   const { cand, listId } = candidates(statement, due, legs, legRows);
+  // The relaxed cash of each Buy/Sell row: per shared list, the range of its trade legs' cash.
+  const listCash = new Map<number, Interval>();
+  for (const [l, leg] of legs.entries()) {
+    if (leg.kind !== "trade") continue;
+    const c = legCash(due[leg.due], "trade");
+    const range = listCash.get(listId[l]);
+    if (!range) listCash.set(listId[l], { lo: c, hi: c });
+    else listCash.set(listId[l], { lo: c.lt(range.lo) ? c : range.lo, hi: c.gt(range.hi) ? c : range.hi });
+  }
+  const rowCash: (Interval | undefined)[] = new Array(statement.ledger.length);
+  const listOf = new Map<number, number[]>();
+  for (const [l] of legs.entries()) listOf.set(listId[l], cand[l]);
+  for (const [id, range] of listCash) {
+    for (const r of listOf.get(id)!) {
+      const c = rowCash[r];
+      rowCash[r] = c ? { lo: range.lo.lt(c.lo) ? range.lo : c.lo, hi: range.hi.gt(c.hi) ? range.hi : c.hi } : range;
+    }
+  }
+  prepare?.(rowCash);
   const L = legs.length;
   const R = statement.ledger.length;
   const legRow = new Int32Array(L).fill(-1);
@@ -249,7 +275,13 @@ export function pairSettlements(
   let checked = 0;
 
   // Changes to the matching are logged so a rejected try, or a backtrack, can be undone.
-  const undo: number[] = []; // triples: 0 = legRow, 1 = rowOwner, 2 = lastRow; index; old value
+  const undo: number[] = []; // triples: 0 = legRow, 1 = rowOwner, 2 = lastRow, 3 = fixed; index; old value
+  // Legs whose row is settled for the rest of the search (fixed by it, or forced).
+  const fixed = new Uint8Array(L);
+  const setFixed = (l: number, v: number) => {
+    undo.push(3, l, fixed[l]);
+    fixed[l] = v;
+  };
   const setLeg = (l: number, r: number) => {
     undo.push(0, l, legRow[l]);
     legRow[l] = r;
@@ -273,6 +305,28 @@ export function pairSettlements(
   const after = new Int32Array(L);
   for (const m of members) m.forEach((l, k) => (after[l] = m.length - k - 1));
   const lastRow = new Int32Array(sigOf.size).fill(-1);
+  // Rows in the same lists are interchangeable for feasibility: if a leg can't take one, it can't
+  // take a later one of the same class either (a matching with the later row gives one with the
+  // earlier by swapping them), so after a failed try the search skips the rest of that class.
+  const classKey = new Map<number, number[]>();
+  const seenList = new Set<number>();
+  for (const [l, list] of cand.entries()) {
+    if (seenList.has(listId[l])) continue;
+    seenList.add(listId[l]);
+    for (const r of list) {
+      const k = classKey.get(r);
+      if (k) k.push(listId[l]);
+      else classKey.set(r, [listId[l]]);
+    }
+  }
+  const classIds = new Map<string, number>();
+  const rowClass = new Int32Array(R).fill(-1);
+  for (const [r, ids] of classKey) {
+    const k = ids.join();
+    let c = classIds.get(k);
+    if (c === undefined) classIds.set(k, (c = classIds.size));
+    rowClass[r] = c;
+  }
   const setLast = (g: number, r: number) => {
     undo.push(2, g, lastRow[g]);
     lastRow[g] = r;
@@ -284,28 +338,34 @@ export function pairSettlements(
       const kind = undo.pop()!;
       if (kind === 0) legRow[i] = old;
       else if (kind === 1) rowOwner[i] = old;
-      else lastRow[i] = old;
+      else if (kind === 2) lastRow[i] = old;
+      else fixed[i] = old;
     }
   };
 
   /**
-   * An augmenting path from the unmatched leg `start` through legs ≥ `free` (legs before it are
-   * fixed), each taking only rows after its signature's last fixed row. Breadth-first, iterative.
+   * An augmenting path from the unmatched leg `start` through legs that aren't fixed, each taking
+   * only rows after its signature's last fixed row. Breadth-first, iterative.
    */
   const visitedRow = new Int32Array(R).fill(-1);
   const parentLeg = new Int32Array(R);
   let stamp = 0;
-  const augment = (start: number, free: number): boolean => {
+  // Within one search, legs sharing a list and a lower bound reach the same rows: expand it once.
+  const expanded = new Map<string, number>();
+  const augment = (start: number): boolean => {
     stamp++;
     const queue = [start];
     for (let q = 0; q < queue.length; q++) {
       const u = queue[q];
       const min = lastRow[sig[u]];
+      const key = `${listId[u]}:${min}`;
+      if (expanded.get(key) === stamp) continue;
+      expanded.set(key, stamp);
       for (const r of cand[u]) {
         edges++;
         if (r <= min || visitedRow[r] === stamp) continue;
         const owner = rowOwner[r];
-        if (owner >= 0 && owner < free) continue;
+        if (owner >= 0 && fixed[owner]) continue;
         visitedRow[r] = stamp;
         parentLeg[r] = u;
         if (owner < 0) {
@@ -326,10 +386,13 @@ export function pairSettlements(
     return false;
   };
 
-  // A maximum matching: greedy, then augmenting paths for the rest. Greedy keeps one cursor per
+  // A maximum matching: greedy, then augmenting paths for the rest. Greedy takes the legs with the
+  // fewest candidates first (any order gives a maximum matching after the augmenting paths; this one
+  // leaves few to augment when some legs fit a subset of another's rows) and keeps one cursor per
   // shared list (rows before it are taken), so identical legs don't rescan the same rows.
+  const byFewest = Array.from({ length: L }, (_, l) => l).sort((a, b) => cand[a].length - cand[b].length || a - b);
   const cursor = new Map<number, number>();
-  for (let l = 0; l < L; l++) {
+  for (const l of byFewest) {
     const list = cand[l];
     let k = cursor.get(listId[l]) ?? 0;
     while (k < list.length && rowOwner[list[k]] >= 0) {
@@ -343,7 +406,7 @@ export function pairSettlements(
       setRow(list[k], l);
     }
   }
-  for (let l = 0; l < L; l++) if (legRow[l] < 0) augment(l, 0);
+  for (let l = 0; l < L; l++) if (legRow[l] < 0) augment(l);
   undo.length = 0;
   const matched = legRow.reduce((n, r) => n + (r >= 0 ? 1 : 0), 0);
 
@@ -356,7 +419,7 @@ export function pairSettlements(
       due, carryIns: carry, pairs: toPairs(rows), deposits,
       unpairedLegs: legs.filter((_, l) => rows[l] < 0),
       unpairedRows: [...legRows.filter((r) => !used.has(r)), ...unpairedDeposits].sort((a, b) => a - b),
-      complete: isComplete, eligible: isComplete && isEligible, searchSteps: steps, matchingsChecked: checked, edgeVisits: edges,
+      complete: isComplete, eligible: isComplete && isEligible, searchSteps: steps, matchingsChecked: checked, edgeVisits: edges, rowCash,
     };
   };
   if (L !== legRows.length || matched !== L) return result(legRow, false, false);
@@ -367,9 +430,13 @@ export function pairSettlements(
    * successors, and re-match whatever that unmatched by augmenting paths. False (and the matching
    * is left to be rolled back) when no complete matching remains.
    */
-  const tryFix = (l: number, r: number): boolean => {
+  const tryFix = (l: number, r: number, k: number): boolean => {
+    // Later interchangeable legs hold rows after this signature's last fixed row, and from now on
+    // they must hold rows after r: any that don't sit at list positions before k, from here on.
+    const from = startAt(l);
     const owner = rowOwner[r];
-    if (owner >= 0 && owner < l) return false;
+    if (owner >= 0 && fixed[owner]) return false;
+    setFixed(l, 1);
     const loose: number[] = [];
     if (owner !== l) {
       const old = legRow[l];
@@ -381,26 +448,40 @@ export function pairSettlements(
       setLeg(l, r);
       setRow(r, l);
     }
-    setLast(sig[l], r);
-    const group = members[sig[l]];
-    for (let m = memberPos[l] + 1; m < group.length; m++) {
-      const j = group[m];
-      if (legRow[j] < 0 || legRow[j] > r) continue;
-      setRow(legRow[j], -1);
+    const list = cand[l];
+    for (let p = from; p < k; p++) {
+      edges++;
+      const j = rowOwner[list[p]];
+      if (j < 0 || fixed[j] || sig[j] !== sig[l]) continue;
+      setRow(list[p], -1);
       setLeg(j, -1);
       loose.push(j);
     }
-    for (const j of loose) if (!augment(j, l + 1)) return false;
+    setLast(sig[l], r);
+    for (const j of loose) if (!augment(j)) return false;
     return true;
   };
 
-  // Depth-first over the legs, iteratively: frame l holds the next candidate index to try for leg l
-  // and the undo mark from before that try.
-  const next = new Int32Array(L + 1);
-  const marks = new Int32Array(L + 1);
+  // A leg with one candidate row has that row in every complete matching: it's fixed before the
+  // search, which then goes over the other legs only, in leg order. This leaves the matchings and
+  // their order as they are, and saves re-fixing such legs after every change to an earlier one.
+  for (let l = 0; l < L; l++) {
+    if (cand[l].length !== 1) continue;
+    fixed[l] = 1;
+    lastRow[sig[l]] = cand[l][0];
+  }
+  undo.length = 0;
+  const order: number[] = [];
+  for (let l = 0; l < L; l++) if (!fixed[l]) order.push(l);
+  const D = order.length;
+
+  // Depth-first over the remaining legs, iteratively: frame d holds the next candidate index to try
+  // for leg order[d] and the undo mark from before that try.
+  const next = new Int32Array(D + 1);
+  const marks = new Int32Array(D + 1);
   let first: Int32Array | undefined;
   let best: Int32Array | undefined;
-  // The pairs handed to `eligible`, updated in place from the shallowest leg that changed.
+  // The pairs handed to `eligible`, updated in place from the lowest-numbered leg that changed.
   const shown: Pair[] = [];
   let since = 0;
   // Where leg l's tries start: after its signature's last fixed row (a binary search in its list).
@@ -416,14 +497,29 @@ export function pairSettlements(
     }
     return a;
   };
+  const failed: Set<number>[] = Array.from({ length: D + 1 }, () => new Set());
   let depth = 0;
-  next[0] = L > 0 ? startAt(0) : 0;
+  if (D > 0) next[0] = startAt(order[0]);
   while (depth >= 0) {
-    if (depth === L) {
+    if (depth === D) {
       checked++;
-      if (!first) first = legRow.slice();
-      for (let l = since; l < L; l++) shown[l] = { ...legs[l], row: legRow[l] };
-      const ok = eligible(due, shown, since);
+      let changed: number[] | undefined;
+      if (!first) {
+        first = legRow.slice();
+        for (let l = 0; l < L; l++) shown[l] = { ...legs[l], row: legRow[l] };
+      } else {
+        // Only searched legs change; those from `since` on in leg order.
+        let a = 0;
+        let b = D;
+        while (a < b) {
+          const mid = (a + b) >> 1;
+          if (order[mid] < since) a = mid + 1;
+          else b = mid;
+        }
+        changed = order.slice(a);
+        for (const l of changed) shown[l] = { ...legs[l], row: legRow[l] };
+      }
+      const ok = eligible(due, shown, changed);
       since = L;
       if (ok) {
         best = legRow.slice();
@@ -433,41 +529,47 @@ export function pairSettlements(
       depth--;
       if (depth >= 0) {
         rollback(marks[depth]);
-        since = Math.min(since, depth);
+        since = Math.min(since, order[depth]);
       }
       continue;
     }
-    const list = cand[depth];
+    const leg = order[depth];
+    const list = cand[leg];
     let advanced = false;
     while (next[depth] < list.length) {
       const k = next[depth]++;
       const r = list[k];
-      if (r <= lastRow[sig[depth]]) continue;
+      if (r <= lastRow[sig[leg]]) continue;
       // The interchangeable legs after this one need rows after r from the same list: when fewer
       // are left than they are, no later row can do either.
-      if (list.length - k - 1 < after[depth]) {
+      if (list.length - k - 1 < after[leg]) {
         next[depth] = list.length;
         break;
       }
       const owner = rowOwner[r];
-      if (owner >= 0 && owner < depth) continue;
+      if (owner >= 0 && fixed[owner]) continue;
+      if (failed[depth].has(rowClass[r])) continue;
       steps++;
       marks[depth] = undo.length;
-      if (tryFix(depth, r)) {
+      if (tryFix(leg, r, k)) {
         depth++;
-        if (depth < L) next[depth] = startAt(depth);
+        if (depth < D) {
+          next[depth] = startAt(order[depth]);
+          failed[depth].clear();
+        }
         advanced = true;
         break;
       }
       // A rejected try rolls back to the state before it; `since` was lowered on the way here.
       rollback(marks[depth]);
+      failed[depth].add(rowClass[r]);
     }
     if (advanced) continue;
-    // Leg `depth` has no row left: back to the leg before, undoing its try.
+    // Leg order[depth] has no row left: back to the leg before, undoing its try.
     depth--;
     if (depth >= 0) {
       rollback(marks[depth]);
-      since = Math.min(since, depth);
+      since = Math.min(since, order[depth]);
     }
   }
   return best ? result(best, true, true) : result(first!, true, false);

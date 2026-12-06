@@ -77,6 +77,35 @@ export function intervalStart(stored: StoredState, from: LocalDate): IntervalSta
 
 /** The walk with each Buy/Sell row moved by its paired leg's exact amount. Every Buy/Sell row must be paired. */
 export function walkInterval(statement: Statement, due: readonly DueTrade[], pairs: readonly Pair[], stored: StoredState, startOnly = false): IntervalWalk {
+  const pairOf = new Map(pairs.map((p) => [p.row, p]));
+  return walkWith(statement, stored, (r) => {
+    const pair = pairOf.get(r);
+    if (!pair) throw new Error("walkInterval needs every Buy and Sell row paired");
+    const c = legCash(due[pair.due], pair.kind);
+    return { lo: c, hi: c };
+  }, startOnly);
+}
+
+/**
+ * The relaxed walk (spec §3.4): each Buy/Sell row moves by [min, max] of the exact cash of every leg
+ * that is a candidate for it (`rowCash`, from pairing), so the walk doesn't depend on which matching
+ * was chosen and contains every complete matching's exact walk, the PMS's own among them. It is what
+ * storage keeps and what re-drops compare.
+ */
+export function relaxedWalk(statement: Statement, stored: StoredState, rowCash: readonly (Interval | undefined)[]): IntervalWalk {
+  return walkWith(statement, stored, (r) => {
+    const c = rowCash[r];
+    if (!c) throw new Error("relaxedWalk needs a candidate for every Buy and Sell row");
+    return c;
+  });
+}
+
+const rowMove = (row: Statement["ledger"][number]): Interval | undefined =>
+  row.kind === "Cash Deposits" ? { lo: row.depWith, hi: row.depWith }
+    : row.kind === "Sec. Tran. Tax" ? { lo: row.expenses.neg().sub(HALF_PAISA), hi: row.expenses.neg().add(HALF_PAISA) }
+      : undefined;
+
+function walkWith(statement: Statement, stored: StoredState, tradeMove: (row: number) => Interval, startOnly = false): IntervalWalk {
   const start = intervalStart(stored, statement.period.from);
   let cur = start.interval;
   let opening: IntervalWalk["opening"];
@@ -95,19 +124,9 @@ export function walkInterval(statement: Statement, due: readonly DueTrade[], pai
   const missingKeys = recordTo === null ? [] : stored.record!.intervalDates.filter((d) => d <= recordTo && committed[d] === undefined);
   const walk: IntervalWalk = { start, from: cur, rows: [], byDate: {}, storedDiffers: [], missingKeys };
   if (opening) walk.opening = opening;
-
   if (startOnly) return walk;
-  const pairOf = new Map(pairs.map((p) => [p.row, p]));
   for (const [r, row] of statement.ledger.entries()) {
-    let move: Interval;
-    if (row.kind === "Cash Deposits") move = { lo: row.depWith, hi: row.depWith };
-    else if (row.kind === "Sec. Tran. Tax") move = { lo: row.expenses.neg().sub(HALF_PAISA), hi: row.expenses.neg().add(HALF_PAISA) };
-    else {
-      const pair = pairOf.get(r);
-      if (!pair) throw new Error("walkInterval needs every Buy and Sell row paired");
-      const c = legCash(due[pair.due], pair.kind);
-      move = { lo: c, hi: c };
-    }
+    const move = rowMove(row) ?? tradeMove(r);
     const moved = { lo: cur.lo.add(move.lo), hi: cur.hi.add(move.hi) };
     const band = { lo: row.balance.sub(HALF_PAISA), hi: row.balance.add(HALF_PAISA) };
     const next = intersect(moved, band);
@@ -139,66 +158,85 @@ export const walkPasses = (w: IntervalWalk) =>
   (w.opening?.consistent ?? true) && !w.empty && w.storedDiffers.length === 0 && w.missingKeys.length === 0;
 
 /**
- * `walkPasses(walkInterval(…))` for many matchings of one drop, as the pairing search asks it
- * (spec §3.6). Successive matchings differ in few rows, so each walk restarts from the interval just
- * before the first Buy/Sell row whose cash changed, not from the start of the Bank Book. Every
+ * Eligibility (spec §3.6) for many matchings of one drop: C5 with this matching's exact walk. The
+ * matching-independent parts are given once: `fixedPasses` is the opening, the missing keys and the
+ * relaxed walk's agreement with the committed keys (§3.4). The exact walk is the set of balances
+ * reachable after each row, so it stays non-empty exactly when, at any row k, the forward interval
+ * after k meets the set of balances from which the rest of the Bank Book stays feasible (computed
+ * backwards: after the last row, everything; before row r, (band_r ∩ that set) − r's move). Both are
+ * cached and only the stale part is recomputed: successive matchings differ in a few rows, so each
+ * check walks forward over the changed rows and meets the cached backward set just after them. Every
  * Buy/Sell row must be paired.
  */
-export function walkChecker(statement: Statement, stored: StoredState): (due: readonly DueTrade[], pairs: readonly Pair[], since?: number) => boolean {
+export function walkChecker(statement: Statement, stored: StoredState, fixedPasses: boolean): (due: readonly DueTrade[], pairs: readonly Pair[], changed?: readonly number[]) => boolean {
   const ledger = statement.ledger;
   const n = ledger.length;
-  // The matching-independent parts, once: the start and the opening, the missing keys, and the
-  // committed dates to compare (with the index of each date's last row).
-  const base = walkInterval(statement, [], [], stored, true);
-  const fixedFail = (base.opening && !base.opening.consistent) || base.missingKeys.length > 0;
-  const recordTo = stored.record?.to ?? null;
-  const committed = committedIntervals(stored);
-  const lastRowOf = new Map<LocalDate, number>();
-  ledger.forEach((row, i) => lastRowOf.set(row.setDate, i));
-  const compare: { date: LocalDate; stored: Interval | undefined; row: number | undefined }[] = [];
-  if (recordTo !== null) {
-    const { from, to } = statement.period;
-    const last = recordTo < to ? recordTo : to;
-    const dates = [...new Set([...Object.keys(committed), ...lastRowOf.keys()])].filter((d) => from <= d && d <= last).sort();
-    for (const date of dates) compare.push({ date, stored: committed[date], row: lastRowOf.get(date) });
-  }
-  const datesFail = compare.some((c) => c.stored === undefined || c.row === undefined);
-  // The last walk: the interval after each row (up to where it emptied) and the cash of each Buy/Sell row.
-  const after: (Interval | undefined)[] = new Array(n);
+  const start = walkInterval(statement, [], [], stored, true).from;
+  const moves = ledger.map(rowMove);
+  const bands = ledger.map((row) => ({ lo: row.balance.sub(HALF_PAISA), hi: row.balance.add(HALF_PAISA) }));
   const cashOf: (Decimal | undefined)[] = new Array(n);
-  let emptyAt = -1; // no walk yet
-  return (due, pairs, since = 0) => {
-    if (fixedFail || datesFail) return false;
-    let first = emptyAt < 0 ? 0 : n;
-    // Pairs before `since` are the last call's (the pairing search says so); a first call reads all.
-    for (let i = emptyAt < 0 ? 0 : since; i < pairs.length; i++) {
-      const p = pairs[i];
+  const moveOf = (r: number): Interval => moves[r] ?? { lo: cashOf[r]!, hi: cashOf[r]! };
+  // Forward: after[r] is the interval after row r (undefined once empty); valid for r < fwd.
+  const after: (Interval | undefined)[] = new Array(n);
+  let fwd = 0;
+  // Backward: feasible[r] is the set of balances after row r from which rows r+1… stay non-empty
+  // (null: empty; bounds undefined: unbounded); valid for r ≥ back.
+  const feasible: ({ lo?: Decimal; hi?: Decimal } | null)[] = new Array(n);
+  let back = n; // feasible[n - 1] is everything
+  let seen = false;
+  // Each due trade's cash, computed once; a pair whose row already holds that very cash is unchanged.
+  const dueCash = new Map<number, Decimal>();
+  return (due, pairs, changed) => {
+    if (!fixedPasses) return false;
+    let last = -1;
+    // Only the pairs the search says may have changed; a first call reads all.
+    const count = seen && changed ? changed.length : pairs.length;
+    for (let j = 0; j < count; j++) {
+      const p = pairs[seen && changed ? changed[j] : j];
       if (p.kind !== "trade") continue;
-      const c = legCash(due[p.due], "trade");
+      let c = dueCash.get(p.due);
+      if (c === undefined) dueCash.set(p.due, (c = legCash(due[p.due], "trade")));
+      if (cashOf[p.row] === c) continue;
       const old = cashOf[p.row];
       if (old === undefined || !old.eq(c)) {
         cashOf[p.row] = c;
-        if (p.row < first) first = p.row;
+        if (p.row < fwd) fwd = p.row;
+        if (p.row > last) last = p.row;
+        // Backward sets at rows before a changed row are stale.
+        if (p.row > back - 1) back = p.row + 1;
       }
     }
-    // Unchanged up to a row where the last walk had already emptied: this one does too.
-    if (emptyAt >= 0 && emptyAt < n && emptyAt < first) return false;
-    let cur = first === 0 ? base.from : after[first - 1]!;
-    emptyAt = n;
-    for (let r = first; r < n; r++) {
-      const row = ledger[r];
-      let move: Interval;
-      if (row.kind === "Cash Deposits") move = { lo: row.depWith, hi: row.depWith };
-      else if (row.kind === "Sec. Tran. Tax") move = { lo: row.expenses.neg().sub(HALF_PAISA), hi: row.expenses.neg().add(HALF_PAISA) };
-      else move = { lo: cashOf[r]!, hi: cashOf[r]! };
-      const next = intersect({ lo: cur.lo.add(move.lo), hi: cur.hi.add(move.hi) }, { lo: row.balance.sub(HALF_PAISA), hi: row.balance.add(HALF_PAISA) });
-      after[r] = next;
-      if (!next) {
-        emptyAt = r;
-        return false;
-      }
-      cur = next;
+    seen = true;
+    const k = Math.max(last, 0);
+    // Forward to k.
+    for (let r = fwd; r <= k && r < n; r++) {
+      const prev = r === 0 ? start : after[r - 1];
+      after[r] = prev && intersect({ lo: prev.lo.add(moveOf(r).lo), hi: prev.hi.add(moveOf(r).hi) }, bands[r]);
+      fwd = r + 1;
     }
-    return compare.every((c) => intervalEquals(c.stored!, after[c.row!]!));
+    if (n === 0) return true;
+    const here = after[k];
+    if (!here) return false;
+    // Backward down to k.
+    if (back > n - 1) {
+      feasible[n - 1] = {};
+      back = n - 1;
+    }
+    for (let r = back - 1; r >= k; r--) {
+      const nextSet = feasible[r + 1];
+      const target = nextSet && intersectSet(bands[r + 1], nextSet);
+      const m = moveOf(r + 1);
+      feasible[r] = target ? { lo: target.lo.sub(m.hi), hi: target.hi.sub(m.lo) } : null;
+      back = r;
+    }
+    const f = feasible[k];
+    return !!f && (f.lo === undefined || f.lo.lte(here.hi)) && (f.hi === undefined || here.lo.lte(f.hi));
   };
+}
+
+/** A band intersected with a possibly unbounded set; undefined when empty. */
+function intersectSet(band: Interval, set: { lo?: Decimal; hi?: Decimal }): Interval | undefined {
+  const lo = set.lo !== undefined && set.lo.gt(band.lo) ? set.lo : band.lo;
+  const hi = set.hi !== undefined && set.hi.lt(band.hi) ? set.hi : band.hi;
+  return lo.gt(hi) ? undefined : { lo, hi };
 }
