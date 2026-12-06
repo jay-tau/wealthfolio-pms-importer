@@ -410,7 +410,9 @@ function withoutFiles(s: Statement): unknown {
   const strip = (x: unknown): unknown => {
     if (Array.isArray(x)) return x.map(strip);
     if (x instanceof Decimal || x instanceof Map || x === null || typeof x !== "object") return x;
-    return Object.fromEntries(Object.entries(x).filter(([k]) => k !== "files").map(([k, v]) => [k, k === "source" ? { ...(v as object), file: 0 } : strip(v)]));
+    const noFile = (v: unknown) => ({ ...(v as object), file: 0 });
+    return Object.fromEntries(Object.entries(x).filter(([k]) => k !== "files").map(([k, v]) => [k,
+      k === "source" ? noFile(v) : k === "sources" ? Object.fromEntries(Object.entries(v as object).map(([n, s]) => [n, noFile(s)])) : strip(v)]));
   };
   return strip(s);
 }

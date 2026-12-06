@@ -204,7 +204,7 @@ function injectDiscarded(files: Rendered, tc: TestCase): { files: Rendered; mark
 function assertKeys(st: Statement) {
   const keys = (x: object) => Object.keys(x).sort();
   const want = (...k: string[]) => k.sort();
-  const top = ["period", "clientCode", "trades", "ledger", "footers", "openLots", "openLotTotals", "realised", "isinByName", "files"];
+  const top = ["period", "clientCode", "trades", "ledger", "footers", "sources", "openLots", "openLotTotals", "realised", "isinByName", "files"];
   for (const k of ["openingBalance", "appraisal", "capitalFlows"]) if (k in st) top.push(k);
   assert.deepEqual(keys(st), want(...top), "statement");
   const amounts = want("buySell", "income", "expenses", "depWith", "balance");
@@ -222,6 +222,11 @@ function assertKeys(st: Statement) {
     assert.deepEqual(keys(g), want("saleRef", "isin", "name", "saleDate", "saleQuantity", "saleAmount", "purchaseDate", "purchaseQuantity", "purchaseAmount", "gain", "position", "source"), "gains row");
   }
   if (st.appraisal) assert.deepEqual(keys(st.appraisal), want("cash", "recPayable"), "appraisal");
+  // Positions of the single-row figures only: the footers always, the Opening Balance and the
+  // Appraisal's cash rows when there are.
+  const sourceKeys = ["bankTotal", "grandTotal", ...("openingBalance" in st ? ["opening"] : []), ...(st.appraisal ? ["appraisalCash", "appraisalRecPayable"] : [])];
+  assert.deepEqual(keys(st.sources), want(...sourceKeys), "sources");
+  for (const src of Object.values(st.sources)) assert.deepEqual(keys(src), want("file", "record", "line"), "source");
   for (const c of st.capitalFlows ?? []) assert.deepEqual(keys(c), want("kind", "tranDate", "setDate", "credit", "debit", "source"), "capital flow");
   for (const s of [...st.trades, ...st.ledger, ...st.openLots, ...st.realised, ...(st.capitalFlows ?? [])]) assert.deepEqual(keys(s.source), want("file", "record", "line"));
 }
