@@ -193,38 +193,42 @@ must contain the PMS's exact settled balance:
 - An empty interval fails C5 at that row, naming it.
 
 That walk uses the chosen matching's legs (§3.6), and it decides C5 for that matching. What is
-**stored** per ledger date, and what committed dates are compared with, is the **relaxed walk**
-instead: the same bands, but each Buy or Sell row moves by [min, max] of the
-exact cash of every leg that is a candidate for that row (STT rows by their printed value ±
-₹0.005, deposits exactly, as before). Why: when two matchings are eligible, their walks can close a
-date at different intervals (say [599.996, 600] and [600, 600.005]), and the PMS's real balance
-(600.001) may lie only in the one not chosen; storing the chosen one would refuse the next correct
-drop. Every candidate is within ₹0.005 of its row's printed amount, so the relaxed walk stays in
-the same bands; it contains every complete matching's walk, the PMS's own among them, and needs one
-pass over the rows. It doesn't depend on which matching was chosen, so a re-drop of the same dates
-rebuilds the same relaxed intervals (a row's candidates are the same trades, whether they are the
-drop's own or carry-ins), and the next drop's opening overlap (§3.4 above) starts from a set that
-contains the real balance. Its start differs from the exact walk's in one way: after a stored
-start it begins from the whole stored interval of the last committed ledger date before `from`,
-not its overlap with the Opening Balance band. The band depends on how the PMS printed a balance
-that sits exactly on a half paisa: a day closing at exactly ₹89.905 can print as 89.90 or 89.91,
-and the two bands meet the stored [89.895, 89.905] in different sets. A drop that walked through
-that day carried the whole stored interval into the next, so a drop that starts on the next day
-must too, or it rebuilds a narrower key and fails C5 against its own history. This can't let a
-wrong opening through: the overlap is still required (C5, above), and the exact walk, which
-decides C5, still starts from it. The relaxed walk only gets wider, so it still contains the
-PMS's balance. Each date's relaxed close is also cut to the date's start (the previous
-date's close, or the walk's start) plus the date's total move: every complete matching gives a
-date's rows the same legs (a candidate's Set Date is its settlement date), so the date's deposits
-and trade legs move it exactly and its STT rows by their printed values ± ₹0.005 each. Only the path
-within a day stays relaxed; that is the remaining approximation (a date whose rows are not together
-in the Bank Book isn't cut). Its limit: for a genuine statement the relaxed key always contains the
-true balance, so genuine drops are never refused. Within a day it can also contain closes no single
-matching reaches, so an internally inconsistent statement (a fabricated close) can get through
-when its close is within the closing row's ±₹0.005 band of a value the relaxed path reaches; the
-rounding activity it then produces is off by at most one paisa. Carrying the union of every
-matching's close instead would need every matching enumerated, which the search budget doesn't
-allow.
+**stored** per ledger date, and what committed dates are compared with, is the **stored walk**
+instead, a date at a time:
+
+  key(d) = [prev.lo + total(d).lo, prev.hi + total(d).hi] ∩ [close(d) − ₹0.005, close(d) + ₹0.005]
+
+where prev is the previous ledger date's key (or the start, below), close(d) is the Balance of
+the date's last row, and total(d) is the date's move: its deposits and trade legs exactly, and
+each STT row by its printed value ± ₹0.005. Every complete matching gives a date's rows the same
+legs (a candidate's Set Date is its settlement date), so total(d) doesn't depend on the matching;
+and it is a sum, so it doesn't depend on the order of the date's rows either. Why not a matching's
+own walk: when two matchings are eligible, their walks can close a date at different intervals
+(say [599.996, 600] and [600, 600.005]), and the PMS's real balance (600.001) may lie only in the
+one not chosen; storing the chosen one would refuse the next correct drop. Why not a walk through
+the rows: two genuine exports can list one day's rows in a different order (two deposits either
+side of a buy), and a walk through the rows meets different bands on the way, so it would store
+different keys for the same day and refuse the other export (`interval-differs`). The key
+contains the PMS's real balance at each date's end: prev does by induction, the real move is in
+total(d), and the real balance is within ₹0.005 of the printed close. A re-drop of the same dates
+rebuilds the same keys (a row's candidates are the same trades, whether they are the drop's own
+or carry-ins). The parser keeps each date's rows together; if they weren't, each run of a date's
+rows would be a step, and the date's key its last run's.
+
+Its start differs from the exact walk's in one way: after a stored start it begins from the whole
+stored interval of the last committed ledger date before `from`, not its overlap with the Opening
+Balance band. The band depends on how the PMS printed a balance that sits exactly on a half paisa:
+a day closing at exactly ₹89.905 can print as 89.90 or 89.91, and the two bands meet the stored
+[89.895, 89.905] in different sets. A drop that went through that day carried the whole key into
+the next, so a drop that starts on the next day must too, or it rebuilds a narrower key and fails
+C5 against its own history. This can't let a wrong opening through: the overlap is still required
+(C5, above), and the exact walk, which decides C5, still starts from it.
+
+Its limit: for a genuine statement the key always contains the true balance, so genuine drops are
+never refused. It doesn't follow the path within a day, so it can contain closes no single matching
+reaches, and an internally inconsistent statement (a fabricated close) can get a key; but the drop
+is still refused unless some matching's exact walk passes every row's band. Carrying the union of every matching's
+close instead would need every matching enumerated, which the search budget doesn't allow.
 
 A fabricated or wrong balance makes the interval empty; legitimate print rounding never does. The
 rounding activity only snaps Wealthfolio's cash to the printed balance. Every ledger row must be
@@ -269,7 +273,7 @@ the budget is never exceeded and bounds the whole search's time, checks included
 laptop); if it runs out first, the first complete
 matching found (or, before any, the complete matching the initial maximum matching gave) is taken
 as not eligible, and the drop is refused (`pairing-budget`). When C5's matching-independent parts
-already fail (the footers, a missing key, the opening, or the relaxed walk of §3.4), no matching can
+already fail (the footers, a missing key, the opening, or the stored walk of §3.4), no matching can
 be eligible, and the search stops at the first. If none of those is eligible, the
 first complete matching is taken as if none were, so C5 fails and the drop is refused rather than
 searched for longer. A leg and a row are candidates for each other when:
@@ -457,7 +461,7 @@ numbers, the difference and the rows involved, by report and row number.
 | C2 | Period and identity | `from` and `to` within 1 January 1990 … 31 December 2099 (§3.7; otherwise refused with the date-out-of-range description before anything else, the build and any interval read included); equal `from`/`to` across range reports; as-of dates = `to`; client code equal across files and to the stored fingerprint (§7.2). Transaction Statement: from ≤ trade date ≤ to, settlement date ≥ trade date, settled section iff settlement date ≤ to. Bank Book detail rows: from ≤ Set Date ≤ to, Tran Date ≤ Set Date. Pinned timezone equals Wealthfolio's (§3.7). First import: no Opening Balance row, no Open Lots Buy Date or Capital Gain/Loss Purchase Date before `from`. Later imports: no gap (§7.2: `from` ≤ the record's `to` + 1 calendar day; otherwise "Download them from <to + 1>") |
 | C3 | Account | No add-on activity that isn't POSTED; active, not archived, INR, SECURITIES, tracking TRANSACTIONS; `meta.accounting` cost-basis method FIFO, profile generic, scope account, and no lot-selection override (absent means Wealthfolio's defaults, which the spike confirmed are these; other `meta` fields such as `settingsJson` and timestamps are ignored); no activity without this add-on's record ID, at any date; the committed-history digest matches (§7.2) |
 | C4 | Ledger legs | §3.6 pairing complete both ways; each Cash Deposits row has its DEPOSIT; each trade's Settlement Amount is within ₹0.01 of amount + STT (buy) or amount − STT (sell), and within ₹0.005 when STT is 0 |
-| C5 | Ledger cash | The feasibility interval (§3.4) never empties. Bank Total and Grand Total column sums are within ₹0.005 × rows + ₹0.005 of the rows' sum, and their Balance equals the last row's. With no committed ledger date before `from`, the walk starts at [0, 0] and the Opening Balance is absent or 0.00; otherwise the Opening Balance ± ₹0.005 overlaps the stored interval of the last committed ledger date before `from`, and the walk starts from the overlap (§3.4); a drop without an Opening Balance row then fails. On committed ledger dates in [from, to] (≤ the record's `to`), the rebuilt relaxed intervals (§3.4) and the stored keys cover the same dates and are equal (both bounds); the chosen matching's own walk must not empty; every committed date the record lists in `intervalDates` has its key. Keys after the record's `to` aren't committed and are ignored |
+| C5 | Ledger cash | The feasibility interval (§3.4) never empties. Bank Total and Grand Total column sums are within ₹0.005 × rows + ₹0.005 of the rows' sum, and their Balance equals the last row's. With no committed ledger date before `from`, the walk starts at [0, 0] and the Opening Balance is absent or 0.00; otherwise the Opening Balance ± ₹0.005 overlaps the stored interval of the last committed ledger date before `from`, and the walk starts from the overlap (§3.4); a drop without an Opening Balance row then fails. On committed ledger dates in [from, to] (≤ the record's `to`), the rebuilt stored-walk keys (§3.4: each date's key from the previous key, the date's total move and its closing band, so neither the matching nor the order of a date's rows changes it) and the stored keys cover the same dates and are equal (both bounds); the chosen matching's own walk must not empty; every committed date the record lists in `intervalDates` has its key. Keys after the record's `to` aren't committed and are ignored |
 | C6 | Pending at `to` | Pending trades at `to` include stored POSTED trades from earlier drops with settlement date > `to`. If any trade is pending, the Appraisal is required, and its Cash equals the Grand Total Balance and its Cash Rec/Payable is within ₹0.005 × n + ₹0.005 of Σ printed signed Settlement Amounts of the n pending trades. Replay cash at `to` − Grand Total Balance is within ₹0.01 × n + ₹0.005 of that same sum. Any other Rec/Payable content fails as unsupported (§9) |
 | C7 | Holdings | Per ISIN, replay quantity at `to` = Open Lots quantity; none missing or extra |
 | C8 | Lots | Replay FIFO lots at `to` = Open Lots one-to-one: buy date and quantity exact; unit cost rounds to the printed 4 dp; total cost within ₹0.01 |
@@ -537,7 +541,7 @@ relies on finding keys by prefix: every key the add-on reads or deletes is named
   64 characters; the record's key for the account, or the longest key the host allows, 128
   characters, when the account ID isn't given), and refuses the drop (`record-size`) if it's over
   the limit. An interval key is a few hundred bytes.
-- `interval:…` = the relaxed feasibility interval (§3.4) after each ledger date, one small key per date: only
+- `interval:…` = the stored walk's key (§3.4) for each ledger date, one small key per date: only
   dates with Bank Book detail rows get one, never a date with only the Opening Balance row. A drop
   writes the ledger dates it covers; for committed dates the values must be equal (C5). Only keys
   dated ≤ the record's `to` count as committed: a key dated after `to` is left over from an
@@ -608,7 +612,11 @@ relies on finding keys by prefix: every key the add-on reads or deletes is named
   and the recovery can't interleave them wrongly. All of a date's stored rows must imply one offset,
   in whole minutes, within ±23:59 (what RFC 3339 can write); then the date's rows (stored ones at
   their instants, missing ones at the instants their payloads' `date` parses to) must be strictly
-  increasing in planned order and each on the planned local date; and across all the batch's
+  increasing in planned order and each on the planned local date, a missing row read in the pinned
+  zone with the current rules between 03:00:00 and 20:59:59 there (the day's 3-hour margin, §3.7:
+  a stored row moved towards midnight would otherwise carry the inferred offset, and the missing
+  rows with it, to where a 3-hour difference between the browser's rules and Wealthfolio's puts
+  them on another date; saved at 20:59:01 UTC, a day's 60th row would go out at 21:00:00); and across all the batch's
   dates, every planned row (stored ones at their instants, the rest at the instants they'll be sent
   with) must be strictly increasing in planned (date, order) order (§3.7). Instants are compared
   exactly, sub-millisecond digits included. Otherwise the drop is refused before `import`. Dates without
