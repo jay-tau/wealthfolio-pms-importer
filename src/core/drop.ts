@@ -119,7 +119,7 @@ function refusedEarly(input: DropInput, pinned: string, refusal: Refusal): DropA
   return {
     from, to, firstImport: !record || record.to === null, timezone: pinned, fingerprint: fingerprintOf(input.salt, input.statement.clientCode),
     digest: undefined, batch: { kind: "none" },
-    pairing: { due: [], carryIns: [], pairs: [], deposits: [], unpairedLegs: [], unpairedRows: [], complete: false, eligible: false, searchSteps: 0, matchingsChecked: 0, edgeVisits: 0, rowCash: [], workExhausted: false, searchWork: 0 },
+    pairing: { due: [], carryIns: [], pairs: [], deposits: [], unpairedLegs: [], unpairedRows: [], complete: false, eligible: false, searchSteps: 0, matchingsChecked: 0, edgeVisits: 0, rowCash: [], workExhausted: false, searchWork: 0, walkSteps: 0 },
     interval: undefined, rounding: { computed: false, reason: "refused" }, plan: [], planHash: planHash([]), alreadyImported: [], toSend: [],
     overlap: { applicable: false, storedUnmatched: [], rebuiltUnmatched: [], differing: [], afterTo: [], afterToUnexplained: [], needsReview: [], duplicates: [], ok: false },
     pendingAtTo: [], replay: [], intervals: {}, isinOf: {}, refusals: [refusal],
@@ -182,7 +182,7 @@ export function analyseDrop(input: DropInput): DropAnalysis {
   };
   let checker: ReturnType<typeof walkChecker> | undefined;
   let fixedPasses = true;
-  const pairing = pairSettlements(statement, built, stored, (due, pairs, changed) => {
+  const pairing = pairSettlements(statement, built, stored, (due, pairs, changed, charge) => {
     // Failed footers or fixed C5 parts: no matching can be eligible, so the search stops at the
     // first (the incremental checker isn't even built; the chosen matching still gets its walk).
     if (!footersPass) return "never";
@@ -192,7 +192,7 @@ export function analyseDrop(input: DropInput): DropAnalysis {
       if (!fixedPasses) return "never";
       checker = walkChecker(statement, stored, true);
     }
-    return checker(due, pairs, changed);
+    return checker(due, pairs, changed, charge);
   }, (cash) => (rowCash = cash));
   let interval: IntervalWalk | undefined;
   if (!pairing.complete) refusals.push({ code: "unpaired-ledger", check: "C4" });

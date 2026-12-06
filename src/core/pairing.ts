@@ -71,8 +71,13 @@ export interface Pairing {
   searchSteps: number;
   /** The search stopped on its work budget before finding an eligible matching. */
   workExhausted: boolean;
-  /** Work charged to the search (rows tried and edges visited after the initial matching); never over the budget. */
+  /**
+   * Work charged to the search: rows tried, edges visited after the initial matching, and rows the
+   * eligibility check walked (walkSteps); never over the budget.
+   */
   searchWork: number;
+  /** Rows walked by the eligibility check, as charged to it. */
+  walkSteps: number;
   /** Complete matchings checked for eligibility (at most PAIRING_BUDGET). */
   matchingsChecked: number;
   /** Candidate edges examined by the matching and its augmenting paths (a measure of its work). */
@@ -132,8 +137,9 @@ export function dueLegs(statement: Statement, built: BuildResult, stored: Stored
 export const PAIRING_BUDGET = 20_000;
 
 /**
- * Work budget for the search after a complete matching is known: rows tried plus candidate edges
- * visited. About 2 seconds on a laptop. When it runs out the search stops as when the matching budget
+ * Work budget for the search after a complete matching is known: rows tried, candidate edges
+ * visited, and rows the eligibility check walks, so it bounds the whole search, checks included (a
+ * few seconds on a laptop at most; 100,000,000 walk steps took about 1.4 s). When it runs out the search stops as when the matching budget
  * does: the first complete matching found (or, before any, the one the maximum matching gave) is
  * taken as not eligible, and the drop is refused (spec §3.6).
  */
@@ -220,9 +226,11 @@ function candidates(statement: Statement, due: readonly DueTrade[], legs: readon
 /**
  * Says whether C5 passes under a complete matching. `pairs` lists every leg's pair in leg order; it
  * is reused between calls (read it, don't keep it). `changed` lists the legs (indexes into `pairs`)
- * that may differ from the previous call; undefined means all of them (the first call).
+ * that may differ from the previous call; undefined means all of them (the first call). `charge`
+ * charges one unit of the search's work budget and says whether it was available: the check charges
+ * its own work (each row it walks) before doing it, and returns "budget" once it's refused.
  */
-export type Eligible = (due: DueTrade[], pairs: Pair[], changed?: readonly number[]) => boolean | "never";
+export type Eligible = (due: DueTrade[], pairs: Pair[], changed: readonly number[] | undefined, charge: () => boolean) => boolean | "never" | "budget";
 
 /**
  * Pairs the due legs with the ledger rows. `eligible` says whether C5 passes under a complete
@@ -286,8 +294,9 @@ export function pairSettlements(
   const rowOwner = new Int32Array(R).fill(-1);
   let steps = 0;
   let workExhausted = false;
-  // Work is charged before it's spent: each row the search tries and each candidate edge visited,
-  // once the search starts (the initial matching isn't charged). `charge` says no when it's spent.
+  // Work is charged before it's spent: each row the search tries, each candidate edge visited and
+  // each row the eligibility check walks (`walkCharge`), once the search starts (the initial matching
+  // isn't charged). `charge` says no when it's spent.
   let workLeft = Infinity;
   let searchWork = 0;
   const charge = (): boolean => {
@@ -301,6 +310,12 @@ export function pairSettlements(
   };
   let edges = 0;
   let checked = 0;
+  let walkSteps = 0;
+  const walkCharge = (): boolean => {
+    if (!charge()) return false;
+    walkSteps++;
+    return true;
+  };
 
   // Changes to the matching are logged so a rejected try, or a backtrack, can be undone.
   const undo: number[] = []; // triples: 0 = legRow, 1 = rowOwner, 2 = lastRow, 3 = fixed; index; old value
@@ -450,7 +465,7 @@ export function pairSettlements(
       due, carryIns: carry, pairs: toPairs(rows), deposits,
       unpairedLegs: legs.filter((_, l) => rows[l] < 0),
       unpairedRows: [...legRows.filter((r) => !used.has(r)), ...unpairedDeposits].sort((a, b) => a - b),
-      complete: isComplete, eligible: isComplete && isEligible, searchSteps: steps, matchingsChecked: checked, edgeVisits: edges, rowCash, workExhausted, searchWork,
+      complete: isComplete, eligible: isComplete && isEligible, searchSteps: steps, matchingsChecked: checked, edgeVisits: edges, rowCash, workExhausted, searchWork, walkSteps,
     };
   };
   if (L !== legRows.length || matched !== L) return result(legRow, false, false);
@@ -554,9 +569,10 @@ export function pairSettlements(
         changed = order.slice(a);
         for (const l of changed) shown[l] = { ...legs[l], row: legRow[l] };
       }
-      const verdict = eligible(due, shown, changed);
+      const verdict = eligible(due, shown, changed, walkCharge);
       // "never": nothing can be eligible (C5's fixed parts fail), so stop at the first matching.
-      if (verdict === "never") break;
+      // "budget": the check ran out of the work budget (workExhausted is set).
+      if (verdict === "never" || verdict === "budget") break;
       const ok = verdict;
       since = L;
       if (ok) {

@@ -195,9 +195,12 @@ export const walkPasses = (w: IntervalWalk) =>
  * backwards: after the last row, everything; before row r, (band_r ∩ that set) − r's move). Both are
  * cached and only the stale part is recomputed: successive matchings differ in a few rows, so each
  * check walks forward over the changed rows and meets the cached backward set just after them. Every
- * Buy/Sell row must be paired.
+ * Buy/Sell row must be paired. Each row walked, forward or backward, is charged first to `charge`
+ * (the pairing's work budget, §3.6); when it says no, the check stops and returns "budget".
  */
-export function walkChecker(statement: Statement, stored: StoredState, fixedPasses: boolean): (due: readonly DueTrade[], pairs: readonly Pair[], changed?: readonly number[]) => boolean {
+export function walkChecker(
+  statement: Statement, stored: StoredState, fixedPasses: boolean,
+): (due: readonly DueTrade[], pairs: readonly Pair[], changed?: readonly number[], charge?: () => boolean) => boolean | "budget" {
   const ledger = statement.ledger;
   const n = ledger.length;
   const start = walkInterval(statement, [], [], stored, true).from;
@@ -215,7 +218,8 @@ export function walkChecker(statement: Statement, stored: StoredState, fixedPass
   let seen = false;
   // Each due trade's cash, computed once; a pair whose row already holds that very cash is unchanged.
   const dueCash = new Map<number, Decimal>();
-  return (due, pairs, changed) => {
+  const free = () => true;
+  return (due, pairs, changed, charge = free) => {
     if (!fixedPasses) return false;
     let last = -1;
     // Only the pairs the search says may have changed; a first call reads all.
@@ -239,6 +243,7 @@ export function walkChecker(statement: Statement, stored: StoredState, fixedPass
     const k = Math.max(last, 0);
     // Forward to k.
     for (let r = fwd; r <= k && r < n; r++) {
+      if (!charge()) return "budget";
       const prev = r === 0 ? start : after[r - 1];
       after[r] = prev && intersect({ lo: prev.lo.add(moveOf(r).lo), hi: prev.hi.add(moveOf(r).hi) }, bands[r]);
       fwd = r + 1;
@@ -252,6 +257,7 @@ export function walkChecker(statement: Statement, stored: StoredState, fixedPass
       back = n - 1;
     }
     for (let r = back - 1; r >= k; r--) {
+      if (!charge()) return "budget";
       const nextSet = feasible[r + 1];
       const target = nextSet && intersectSet(bands[r + 1], nextSet);
       const m = moveOf(r + 1);
