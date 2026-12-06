@@ -15,7 +15,7 @@ import {
   type BatchStatus, type Gap, type Overlap, batchStatus, compareOverlap, compareRows, duplicateIds, findGap, fingerprintOf, historyOrderViolations, timezoneMatches,
 } from "./periods.ts";
 import { type BuildProblem, buildProblem } from "./problems.ts";
-import { recoveryTimes } from "./recovery.ts";
+import { inMargin, recoveryTimes } from "./recovery.ts";
 import { MAX_GENERATION_LENGTH, MAX_STORAGE_KEY_LENGTH, STORAGE_PAYLOAD_LIMIT, isValidGeneration, recordPayloadBytes } from "./record.ts";
 import { type ReplayItem, replaySet } from "./replay.ts";
 import { type RoundingResult, computeRounding } from "./rounding.ts";
@@ -252,7 +252,7 @@ export function analyseDrop(input: DropInput): DropAnalysis {
   const overlap = compareOverlap(plan, stored.activities, record, from, to, batch.kind === "recovery");
   if (!overlap.ok) refusals.push({ code: "overlap", check: "C11" });
   if (batch.kind === "recovery") {
-    const times = recoveryTimes(plan, stored.activities, pinned);
+    const times = recoveryTimes(plan, stored.activities, pinned, record?.to ?? null);
     if (times.ok) plan = times.plan;
     else refusals.push({ code: "recovery-times", check: "C11", dates: times.dates });
   }
@@ -329,6 +329,8 @@ function recordBody(
   from: LocalDate, to: LocalDate, planHash: string, generation: string,
 ): AccountRecord {
   const base: AccountRecord = record ?? { fingerprint, timezone, generation, to: null, digest: digestOf([], null), intervalDates: [] };
+  // Sorted for the in-memory record; the stored bitmap is sorted whatever the order, so on the
+  // storage path dropping the sort changes nothing (round 12: an equivalent mutant).
   const intervalDates = [...new Set([...base.intervalDates, ...Object.keys(intervals)])].sort();
   // On recovery the record already holds this very batch (same from, to and plan hash: that's what
   // made it a recovery), so writing it again leaves it as it was.
@@ -348,6 +350,8 @@ export type CommitResult =
     unresolvedAssets: string[];
     /** Rows this drop added that come before committed history in instant order (spec §3.7). */
     historyOrder: string[];
+    /** Rows this drop added or completed that don't read on their planned date between 03:00:00 and 20:59:59 (spec §7.2). */
+    outsideMargin: string[];
   };
 
 /**
@@ -391,8 +395,13 @@ export function commit(analysis: DropAnalysis, record: AccountRecord, storedAfte
   // The rows this drop added or completed, as stored, after the committed history before them.
   const fresh = compared.filter(({ s }) => record.to === null || s.localDate > record.to).map(({ s }) => ({ recordId: s.recordId, localDate: s.localDate, instant: s.instant }));
   const historyOrder = historyOrderViolations(fresh, storedAfter, record.to);
-  if (missing.length || differing.length || extras.length || duplicates.length || notPosted.length || digestChanged || unresolvedAssets.length || historyOrder.length) {
-    return { ok: false, missing, differing, extras, duplicates, notPosted, digestChanged, unresolvedAssets, historyOrder };
+  // Every fresh row keeps the day's 3-hour margin on its planned date (spec §7.2), as recovery checked.
+  const outsideMargin = compared
+    .filter(({ s }) => record.to === null || s.localDate > record.to)
+    .filter(({ s, i }) => !inMargin(s.instant, analysis.plan[i].localDate, analysis.timezone))
+    .map(({ s }) => s.recordId);
+  if (missing.length || differing.length || extras.length || duplicates.length || notPosted.length || digestChanged || unresolvedAssets.length || historyOrder.length || outsideMargin.length) {
+    return { ok: false, missing, differing, extras, duplicates, notPosted, digestChanged, unresolvedAssets, historyOrder, outsideMargin };
   }
   const to = record.to !== null && record.to > analysis.to ? record.to : analysis.to;
   const { batch: _, ...rest } = record;

@@ -10,8 +10,9 @@
 // offsets.) All of them must imply one offset, a whole number of
 // minutes (RFC 3339 offsets have no seconds); otherwise the drop is refused before `import`. Then the
 // date's rows, stored ones at their instants and missing ones at the computed instants, must be
-// strictly increasing in planned order and each must read back on the planned date (a missing one
-// between 03:00:00 and 20:59:59 there, the day's 3-hour margin, spec §3.7), and across all
+// strictly increasing in planned order and each must read back on the planned date (between
+// 03:00:00 and 20:59:59 there, the day's 3-hour margin, spec §3.7: saved rows of the batch as
+// well as missing ones), and across all
 // dates the planned rows' instants must increase in planned (date, order) order. Dates without
 // stored rows use the current rules.
 
@@ -19,21 +20,17 @@ import { Decimal } from "../wealthspectrum/decimal.ts";
 import type { LocalDate } from "../wealthspectrum/types.ts";
 import type { BuiltActivity } from "./build.ts";
 import { instantSeconds } from "./instant.ts";
+import { offsetText } from "./time.ts";
+
+export { offsetText };
 import type { StoredActivity } from "./stored.ts";
 
-const pad = (n: number) => String(n).padStart(2, "0");
 
 /** 09:00:00 + k on `date`, as if it were UTC (ms). */
 export const wallMs = (date: LocalDate, order: number) => {
   const [y, m, d] = date.split("-").map(Number);
   return Date.UTC(y, m - 1, d, 9, 0, order);
 };
-
-/** "+05:30" for 19800 seconds, "-05:00" for −18000. Offsets are whole minutes within ±23:59. */
-export function offsetText(seconds: number): string {
-  const a = Math.abs(seconds);
-  return `${seconds < 0 ? "-" : "+"}${pad(Math.floor(a / 3600))}:${pad(Math.floor((a % 3600) / 60))}`;
-}
 
 /** The largest offset RFC 3339 can write: 23:59. */
 export const MAX_OFFSET = 23 * 3600 + 59 * 60;
@@ -76,12 +73,31 @@ export function localSecondsOf(ms: number, timezone: string): number {
  */
 export const RETIMED_WINDOW = { from: 3 * 3600, to: 21 * 3600 - 1 };
 
+/**
+ * Whether an instant reads, in `timezone` with the device's current rules, on `date` between
+ * 03:00:00 and 20:59:59: the day's 3-hour margin (spec §3.7), which every row of an unfinished batch
+ * must keep, saved or about to be sent (§7.2).
+ */
+export function inMargin(instant: string, date: LocalDate, timezone: string): boolean {
+  const at = instantSeconds(instant);
+  if (at === undefined) return false;
+  const ms = Number(at.toString()) * 1000;
+  const secs = localSecondsOf(ms, timezone);
+  return localDateOf(ms, timezone) === date && secs >= RETIMED_WINDOW.from && secs <= RETIMED_WINDOW.to;
+}
+
 export type RecoveryTimes =
   | { ok: true; plan: BuiltActivity[] }
   | { ok: false; dates: LocalDate[] };
 
-/** The plan with missing rows on partly stored dates re-timed, or the dates that can't be. */
-export function recoveryTimes(plan: readonly BuiltActivity[], stored: readonly StoredActivity[], timezone: string): RecoveryTimes {
+/**
+ * The plan with missing rows on partly stored dates re-timed, or the dates that can't be. Dates
+ * after `committedTo` (all of them when it's null) are the batch's: there every saved row must also
+ * keep the day's margin (inMargin), whether or not anything is missing.
+ */
+export function recoveryTimes(
+  plan: readonly BuiltActivity[], stored: readonly StoredActivity[], timezone: string, committedTo: LocalDate | null = null,
+): RecoveryTimes {
   const storedById = new Map(stored.map((a) => [a.recordId, a]));
   const byDate = new Map<LocalDate, number[]>();
   for (const [i, a] of plan.entries()) {
@@ -94,6 +110,12 @@ export function recoveryTimes(plan: readonly BuiltActivity[], stored: readonly S
   for (const [date, idx] of [...byDate].sort(([a], [b]) => (a < b ? -1 : 1))) {
     const have = idx.filter((i) => storedById.has(plan[i].row.sourceRecordId));
     const missing = idx.filter((i) => !storedById.has(plan[i].row.sourceRecordId));
+    // A saved row of the batch outside the day's margin: under rules 3 hours from the browser's,
+    // Wealthfolio could book it on another date. Refused before anything is sent.
+    if ((committedTo === null || date > committedTo) && have.some((i) => !inMargin(storedById.get(plan[i].row.sourceRecordId)!.instant, date, timezone))) {
+      bad.push(date);
+      continue;
+    }
     if (have.length === 0 || missing.length === 0) continue;
     // The stored rows are at the times the current rules give: the missing ones go at theirs too
     // (a day can legitimately have two offsets, as on a daylight-saving change).
@@ -135,6 +157,8 @@ export function recoveryTimes(plan: readonly BuiltActivity[], stored: readonly S
       if (s) return { at: instantSeconds(s.instant), date: s.localDate };
       const at = instantSeconds(out[i].row.date);
       const same = at !== undefined && at.eq(instantSeconds(out[i].instant)!);
+      // An emitted payload always parses (it's built here); `at` undefined already fails the order
+      // check, so the empty date only names the failure (round 12: an equivalent mutant).
       if (at === undefined) return { at: undefined, date: "" };
       // A retimed row keeps the day's 3-hour margin: a saved row moved late (or early) makes the
       // inferred offset carry the missing rows towards midnight, where a 3-hour difference between

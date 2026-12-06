@@ -41,7 +41,8 @@ function offsetAt(f: Intl.DateTimeFormat, utcMs: number): number {
 
 const pad = (n: number, w = 2) => String(n).padStart(w, "0");
 
-function offsetText(seconds: number): string {
+/** "+05:30" for 19800 seconds, "-00:30" for −1800. Offsets are whole minutes within ±23:59 (the builder's and recovery's). */
+export function offsetText(seconds: number): string {
   const sign = seconds < 0 ? "-" : "+";
   const a = Math.abs(seconds);
   return `${sign}${pad(Math.floor(a / 3600))}:${pad(Math.floor((a % 3600) / 60))}`;
