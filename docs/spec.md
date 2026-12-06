@@ -225,7 +225,10 @@ step 6 computes it.) If no complete matching exists, C4 fails and C5 isn't evalu
 below chooses among the considered matchings: taking legs in order (carry-ins first, by their stored trade activity's time
 and then record ID, then this drop's legs in Transaction Statement order), each leg gets the
 earliest row in Bank Book order that still leaves a considered matching for the rest. The search
-for an eligible matching checks at most 20,000 complete matchings; if none of those is eligible, the
+for an eligible matching checks at most 20,000 complete matchings, counted up to swapping
+interchangeable legs: legs of one kind with the same candidate rows and the same exact cash give the
+same C5 walk whichever of them takes which row, so they take increasing rows in leg order and each
+such set of matchings counts once. If none of those is eligible, the
 first complete matching is taken as if none were, so C5 fails and the drop is refused rather than
 searched for longer. A leg and a row are candidates for each other when:
 
@@ -391,7 +394,7 @@ numbers, the difference and the rows involved, by report and row number.
 | # | Check | Pass when |
 | --- | --- | --- |
 | C1 | Files | Required files present, one per kind; every row, total row and field count understood. Row shapes: Buy has Buy/Sell Amount < 0, Sell > 0, Sec. Tran. Tax Expenses > 0, Cash Deposits Dep/With > 0, each with the other three movement columns 0; Opening Balance has all four 0. Trades have Quantity > 0 and unit price > 0. Gains rows have a seen Remarks and Security Type. Open Lots group totals equal their group's lots (quantity exact; Total Cost within ₹0.005 × lots + ₹0.005), and the overall totals equal all lots |
-| C2 | Period and identity | `from` and `to` within 1 January 1990 … 31 December 2099 (§3.7; otherwise refused with the date-out-of-range description before anything else is read); equal `from`/`to` across range reports; as-of dates = `to`; client code equal across files and to the stored fingerprint (§7.2). Transaction Statement: from ≤ trade date ≤ to, settlement date ≥ trade date, settled section iff settlement date ≤ to. Bank Book detail rows: from ≤ Set Date ≤ to, Tran Date ≤ Set Date. Pinned timezone equals Wealthfolio's (§3.7). First import: no Opening Balance row, no Open Lots Buy Date or Capital Gain/Loss Purchase Date before `from`. Later imports: no gap (§7.2: `from` ≤ the record's `to` + 1 calendar day; otherwise "Download them from <to + 1>") |
+| C2 | Period and identity | `from` and `to` within 1 January 1990 … 31 December 2099 (§3.7; otherwise refused with the date-out-of-range description before anything else, the build and any interval read included); equal `from`/`to` across range reports; as-of dates = `to`; client code equal across files and to the stored fingerprint (§7.2). Transaction Statement: from ≤ trade date ≤ to, settlement date ≥ trade date, settled section iff settlement date ≤ to. Bank Book detail rows: from ≤ Set Date ≤ to, Tran Date ≤ Set Date. Pinned timezone equals Wealthfolio's (§3.7). First import: no Opening Balance row, no Open Lots Buy Date or Capital Gain/Loss Purchase Date before `from`. Later imports: no gap (§7.2: `from` ≤ the record's `to` + 1 calendar day; otherwise "Download them from <to + 1>") |
 | C3 | Account | No add-on activity that isn't POSTED; active, not archived, INR, SECURITIES, tracking TRANSACTIONS; `meta.accounting` cost-basis method FIFO, profile generic, scope account, and no lot-selection override (absent means Wealthfolio's defaults, which the spike confirmed are these; other `meta` fields such as `settingsJson` and timestamps are ignored); no activity without this add-on's record ID, at any date; the committed-history digest matches (§7.2) |
 | C4 | Ledger legs | §3.6 pairing complete both ways; each Cash Deposits row has its DEPOSIT; each trade's Settlement Amount is within ₹0.01 of amount + STT (buy) or amount − STT (sell), and within ₹0.005 when STT is 0 |
 | C5 | Ledger cash | The feasibility interval (§3.4) never empties. Bank Total and Grand Total column sums are within ₹0.005 × rows + ₹0.005 of the rows' sum, and their Balance equals the last row's. With no committed ledger date before `from`, the walk starts at [0, 0] and the Opening Balance is absent or 0.00; otherwise the Opening Balance ± ₹0.005 overlaps the stored interval of the last committed ledger date before `from`, and the walk starts from the overlap (§3.4); a drop without an Opening Balance row then fails. On committed ledger dates in [from, to] (≤ the record's `to`), the rebuilt intervals and the stored keys cover the same dates and are equal (both bounds); every committed date the record lists in `intervalDates` has its key. Keys after the record's `to` aren't committed and are ignored |
@@ -400,7 +403,7 @@ numbers, the difference and the rows involved, by report and row number.
 | C8 | Lots | Replay FIFO lots at `to` = Open Lots one-to-one: buy date and quantity exact; unit cost rounds to the printed 4 dp; total cost within ₹0.01 |
 | C9 | Realised | Gains rows are grouped by Sale Ref (in memory) and each group matched to one of this period's sales by ISIN, sale date and quantity; no group or sale left over. Within a group, each row has Purchase Quantity = Sale Quantity and equals a replay disposal: purchase date, quantity, and Sale Amount, Purchase Amount and Realized Gain/Loss within ₹0.01. Per sale, Σ Sale Amount, Σ Purchase Amount and Σ Realized Gain/Loss are each within ₹0.005 × rows + ₹0.005 of the replay's unrounded totals |
 | C10 | Deposits | With Capital Register: its capital-at-cost Credit rows and the period's deposits are equal as multisets of (set date, amount); Debit rows refused (§9) |
-| C11 | Overlap | On committed days (≤ the record's `to`) in [from, to], stored add-on activities and rebuilt ones match one-to-one by record ID; after the record's `to`, stored ones are allowed only as part of an unfinished batch (§7.2). Matching rows agree and on: type, subtype, asset, local date, same-day order, quantity, unit price, amount, fee, tax, currency, external flag (CREDIT), add-on metadata; none needs review. Local date is the stored instant read in the pinned timezone with the device's current rules; same-day order is a stored row's rank by instant among that date's compared stored add-on activities, against the rebuilt row's rank among the same activities. Two compared stored rows of one date with the same instant, or an instant that doesn't parse, fail: Wealthfolio breaks such ties its own way, so their order isn't known. Exact instants aren't compared: a tz database update can move every rebuilt instant (§3.7). An instant that crosses midnight under new rules changes its local date and fails. Cash rows (DEPOSIT, FEE, CREDIT) have no asset; a trade planned before its listing's asset ID is known isn't compared on asset here, and is checked against the host-resolved asset after `import` (§7.2) |
+| C11 | Overlap | On committed days (≤ the record's `to`) in [from, to], stored add-on activities and rebuilt ones match one-to-one by record ID; after the record's `to`, stored ones are allowed only as part of an unfinished batch (§7.2). Matching rows agree and on: type, subtype, asset, local date, same-day order, quantity, unit price, amount, fee, tax, currency, external flag (CREDIT), add-on metadata; none needs review. Local date is the stored instant read in the pinned timezone with the device's current rules; same-day order is a stored row's rank by instant among that date's compared stored add-on activities, against the rebuilt row's rank among the same activities. Two compared stored rows of one date with the same exact instant (sub-millisecond digits count), or an instant that doesn't parse, fail: Wealthfolio breaks such ties its own way, so their order isn't known. Exact instants aren't compared: a tz database update can move every rebuilt instant (§3.7). An instant that crosses midnight under new rules changes its local date and fails. Cash rows (DEPOSIT, FEE, CREDIT) have no asset; a trade planned before its listing's asset ID is known isn't compared on asset here, and is checked against the host-resolved asset after `import` (§7.2) |
 
 The core's FIFO replay follows Wealthfolio's rules: lot cost = BUY amount; unit cost = amount ÷
 quantity; partial relief prorates cost by quantity; SELL proceeds = SELL amount prorated across
@@ -467,7 +470,9 @@ relies on finding keys by prefix: every key the add-on reads or deletes is named
   has `forgetting` is refused, saying to press "Forget this account" again, until Forget is pressed
   again and finishes. The refusal comes first: no interval key is read for it.
 - `digest` = SHA-256 of every committed (POSTED, dated ≤ `to`) add-on activity's stored fields, in
-  record-ID order: record ID, type, subtype, asset, the **exact stored instant**, local date,
+  record-ID order: record ID, type, subtype, asset, the **exact stored instant** (in UTC with every
+  fractional digit Wealthfolio stores, sub-millisecond ones included, e.g.
+  `2026-11-16T03:30:01.0000015Z`, and none for whole seconds), local date,
   quantity, unit price, amount, fee, tax, currency, external flag (CREDIT) and add-on metadata. It
   protects what is stored, exact instants included: stored data doesn't change when tz rules do, so
   unlike C11 it needs no allowance for them, and any edit to a committed row (even one that keeps
@@ -475,8 +480,9 @@ relies on finding keys by prefix: every key the add-on reads or deletes is named
   and must match (C3). With `to` null it's the digest of nothing.
 - `batch` = `{ from, to, planHash }`, planHash = SHA-256 of the full normalised plan (every row the
   drop stores or finds already stored, in record-ID order, with each row's local date and same-day
-  order rather than its instant, §3.7; a trade's asset hashed as its listing's symbol and exchange,
-  so it doesn't change when the host learns the asset ID). Small and fixed-size, so it stays well under the
+  order rather than its instant, §3.7; a trade's asset hashed as its listing's symbol, exchange and
+  instrument type, so it doesn't change when the host learns the asset ID but does when the
+  listing sent with the rows changes). Small and fixed-size, so it stays well under the
   storage value limit.
 - A drop must start on or before `to` + 1 calendar day, weekends included: after a Friday, the
   next drop starts on Saturday. Bank Book rows can carry weekend dates (a Saturday deposit), and a
@@ -519,10 +525,14 @@ relies on finding keys by prefix: every key the add-on reads or deletes is named
   rows are sent at 09:00:00 + k with the UTC offset the date's stored rows imply (stored instant =
   09:00:00 + k − offset), not the current rules' offset, so a tz database update between the crash
   and the recovery can't interleave them wrongly. All of a date's stored rows must imply one offset,
-  in whole minutes; then the date's rows (stored ones at their instants, missing ones at the
-  computed instants) must be strictly increasing in planned order and each on the planned local
-  date. Otherwise the drop is refused before `import`. Dates without stored rows use the current
-  rules. On the first-run screen, an
+  in whole minutes, within ±23:59 (what RFC 3339 can write); then the date's rows (stored ones at
+  their instants, missing ones at the instants their payloads' `date` parses to) must be strictly
+  increasing in planned order and each on the planned local date. Instants are compared exactly,
+  sub-millisecond digits included. Otherwise the drop is refused before `import`. Dates without
+  stored rows use the current rules. Known limitation: if new rules skip one of the batch's wall
+  times (09:00 + k on a date of the batch), the build refuses the drop before recovery can apply the
+  stored offset; such a batch can't be recovered, and the account is cleared with "Forget this
+  account" (§7.3) and re-dropped from inception. On the first-run screen, an
   account whose record matches the drop's fingerprint is offered even though it isn't empty.
 - **One device.** Two devices importing into one account offline can create the same rows twice
   under different IDs, which sync can't merge. v1 supports importing from one device only; the README
