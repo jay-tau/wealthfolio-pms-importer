@@ -322,7 +322,7 @@ test("a rounding on a date the pinned zone skipped is the builder's typed proble
   assert.ok(!/Apia|2011|EXAMPLE|ZZ0001/.test(t.problem.message));
   assert.deepEqual(a.plan, []);
   assert.deepEqual(a.toSend, []);
-  // The replay still holds the built trades (round 1, item 3): C7–C9 pass; C6 and C11 aren't evaluated.
+  // The replay still holds the built trades (round 1, item 3): C7–C9 pass; C6 and C11 aren't evaluated where they would apply (here neither does).
   const account = { isActive: true, isArchived: false, currency: "INR", accountType: "SECURITIES", trackingMode: "TRANSACTIONS", foreignActivities: 0 };
   const rep = checkDrop({ statement: refoot(st), built, analysis: a, account });
   const status = Object.fromEntries(rep.checks.map((c) => [c.check, c.status]));

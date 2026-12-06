@@ -244,6 +244,8 @@ test("C2: a first import may have no Opening Balance row, no lot bought and no g
   assert.deepEqual(codes(check(later), "C2"), []);
 });
 const pick = (s: { record: number; line: number }) => ({ record: s.record, line: s.line });
+/** The Transaction Statement row of the trade of `quantity` on `date`. */
+const tsRow = (r: Run, quantity: number, date: string) => r.st.trades.find((t) => t.quantity.eq(D(String(quantity))) && t.tradeDate === date)!.source;
 
 test("C2: the timezone, the client code and a gap are C2's findings, without their values", () => {
   const f = afterS01();
@@ -442,7 +444,8 @@ test("C8: lots one-to-one by buy date and quantity; unit cost within half a unit
   ] as const) {
     const rep = set(x);
     assert.deepEqual(codes(rep, "C8"), ok ? [] : ["lot-cost"], JSON.stringify(x));
-    if (!ok) assert.deepEqual(result(rep, "C8").findings[0].at, [{ file: 3, report: "openLots", ...pick(st.openLots[i].source) }]);
+    // The row, and the replayed lot it was matched with: T4's BUY (round 2, Codex 6).
+    if (!ok) assert.deepEqual(result(rep, "C8").findings[0].at, [{ file: 3, report: "openLots", ...pick(st.openLots[i].source) }, { file: 1, report: "transactionStatement", ...pick(tsRow(r, 5, "2026-11-17")) }]);
   }
   // Another buy date: the row matches nothing, and the replayed lot is left over.
   const date = set({ buyDate: "2026-11-16" });
@@ -483,13 +486,14 @@ test("C9: each gains group matched to a sale by ISIN, sale date and quantity; ro
   ] as const) {
     const rep = check(r, { st: set(0, x) });
     assert.deepEqual(codes(rep, "C9"), ok ? [] : ["gains-row-amounts"], JSON.stringify(x));
-    if (!ok) assert.deepEqual(result(rep, "C9").findings[0].at, at(0));
+    // The row, its sale (S1) and the relieved buy (T1) (round 2, Codex 6).
+    if (!ok) assert.deepEqual(result(rep, "C9").findings[0].at, [...at(0), { file: 1, report: "transactionStatement", ...pick(tsRow(r, 9, "2026-11-19")) }, { file: 1, report: "transactionStatement", ...pick(tsRow(r, 7, "2026-11-16")) }]);
   }
   // Purchase Quantity ≠ Sale Quantity on a row.
   assert.deepEqual(codes(check(r, { st: set(0, { purchaseQuantity: D("6") }) }), "C9"), ["gains-row-quantity"]);
   // A purchase date no disposal has: the row is unmatched, and its disposal is left over.
   const moved = check(r, { st: set(0, { purchaseDate: "2026-11-18" }) });
-  assert.deepEqual(result(moved, "C9").findings.map((x) => [x.code, x.at.length, x.recordIds.length]), [["gains-row-unmatched", 1, 0], ["gains-disposal-unmatched", 1, 0]]);
+  assert.deepEqual(result(moved, "C9").findings.map((x) => [x.code, x.at.length, x.recordIds.length]), [["gains-row-unmatched", 1, 0], ["gains-disposal-unmatched", 2, 0]]);
   // Every row of SR0001 on another sale date: no sale that day.
   const moved19 = st.realised.map((g) => (g.saleRef === "SR0001" ? { ...g, saleDate: "2026-11-18" } : g));
   assert.deepEqual(result(check(r, { st: { ...st, realised: moved19 } }), "C9").findings.map((f) => f.code), ["gains-group-unmatched", "sale-without-gains"]);
@@ -510,7 +514,8 @@ test("C9: per sale, the summed amounts within ₹0.005 × rows + ₹0.005 of the
     const realised = st.realised.map((g, k) => (k === a ? { ...g, saleAmount: D("769.5387").add(D(shift)) } : k === b ? { ...g, saleAmount: D("219.8682").add(D(shift)) } : g));
     const rep = check(r, { st: { ...st, realised } });
     assert.deepEqual(codes(rep, "C9"), ok ? [] : ["gains-sale-totals"], shift);
-    if (!ok) assert.equal(result(rep, "C9").findings[0].at.length, 2);
+    // Both rows and the sale (S1).
+    if (!ok) assert.deepEqual(result(rep, "C9").findings[0].at.slice(2), [{ file: 1, report: "transactionStatement", ...pick(tsRow(r, 9, "2026-11-19")) }]);
   }
   // Purchase and gain sums alike.
   const exactCost = [D("701.3181"), D("202.7882")];
@@ -584,15 +589,23 @@ test("C11: the overlap's findings, recovery times and history order; not applica
     ...o, ok: false, storedUnmatched: ["ws1:s"], rebuiltUnmatched: [tradeIdx, depIdx, sttIdx],
     differing: [{ recordId: p[tradeIdx].row.sourceRecordId, plan: tradeIdx, fields: ["amount" as const] }], afterToUnexplained: ["ws1:after"], duplicates: ["ws1:dup"],
   };
-  const refusals = [{ code: "overlap" as const, check: "C11" as const }, { code: "recovery-times" as const, check: "C11" as const, dates: ["2026-11-17"] }, { code: "history-order" as const, check: "C11" as const, recordIds: ["ws1:late"] }];
-  const rep = check(r, { analysis: { ...r.analysis, overlap, refusals } });
+  // Recovery rows and history order name an unsent row by its row in the files (here the trade,
+  // as if not yet stored) and a saved one by its record ID (round 2, Codex 7).
+  const tradeId = p[tradeIdx].row.sourceRecordId;
+  const depId = p[depIdx].row.sourceRecordId;
+  const refusals = [
+    { code: "overlap" as const, check: "C11" as const }, { code: "recovery-times" as const, check: "C11" as const, dates: ["2026-11-17"], rows: [tradeIdx, depIdx] },
+    { code: "history-order" as const, check: "C11" as const, recordIds: [tradeId, "ws1:late"] },
+  ];
+  const alreadyImported = r.analysis.alreadyImported.filter((i) => i !== tradeIdx);
+  const rep = check(r, { analysis: { ...r.analysis, overlap, refusals, alreadyImported } });
   const tradeAt = { file: 1, report: "transactionStatement", ...pick(p[tradeIdx].source) };
   const depAt = { file: 2, report: "bankBook", ...pick(p[depIdx].source) };
   const sttAt = { file: 1, report: "transactionStatement", ...pick(p[sttIdx].source) };
   assert.deepEqual(result(rep, "C11").findings.map((x) => [x.code, x.at, x.recordIds, x.dates]), [
     ["overlap-stored-unmatched", [], ["ws1:s"], []], ["overlap-rebuilt-unmatched", [tradeAt, depAt, sttAt], [], []],
     ["overlap-differs", [tradeAt], [p[tradeIdx].row.sourceRecordId], []], ["overlap-after-to", [], ["ws1:after"], []], ["overlap-duplicate", [], ["ws1:dup"], []],
-    ["recovery-times", [], [], ["2026-11-17"]], ["history-order", [], ["ws1:late"], []],
+    ["recovery-times", [tradeAt], [depId], []], ["history-order", [tradeAt], ["ws1:late"], []],
   ]);
   // An overlap with nothing wrong of a kind lists nothing for it.
   const one = check(r, { analysis: { ...r.analysis, overlap: { ...o, ok: false, duplicates: ["ws1:dup"] }, refusals: [refusals[0]] } });
@@ -600,7 +613,7 @@ test("C11: the overlap's findings, recovery times and history order; not applica
   assert.equal(result(check(s01()), "C11").status, "not-applicable");
   // History order fails even when the overlap doesn't apply.
   const s = s01();
-  const late = check(s, { analysis: { ...s.analysis, refusals: [refusals[2]] } });
+  const late = check(s, { analysis: { ...s.analysis, refusals: [{ code: "history-order", check: "C11", recordIds: ["ws1:late"] }] } });
   assert.deepEqual([result(late, "C11").status, codes(late, "C11")], ["fail", ["history-order"]]);
 });
 
@@ -1003,4 +1016,159 @@ test("round 1, mutation pass: without the roundings, history order isn't checked
   const short = { ...whole, ledger: whole.ledger.filter((_, i) => i !== whole.ledger.length - 1) };
   const r = run(f, short);
   assert.deepEqual([r.analysis.rounding.computed, r.analysis.refusals.map((x) => x.code)], [false, ["unpaired-ledger"]]);
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Step 6, review round 2
+
+test("round 2, item 2: an opening-only drop printing the last close's half paisa the other way: C6 compares the replay with the close it books", () => {
+  // 16/11: ₹100 in, a ₹10.095 buy: exactly ₹89.905, printed 89.90.
+  const f = emptyFake();
+  commitDrop(f, csvDrop({ from: "2026-11-16", to: "2026-11-16", trades: [{ date: "2026-11-16", price: "10.095" }], rows: [
+    { kind: "dep", date: "2026-11-16", amount: "100", balance: "100" }, { kind: "buy", date: "2026-11-16", amount: "10.10", balance: "89.90" },
+  ] }));
+  // 17/11: nothing moves the Bank Book, which opens at 89.91 (the other print of ₹89.905); a buy of
+  // ₹15.5165 with ₹0.01 STT (cash −₹15.5265) is pending, its Settlement Amount printed 15.52.
+  const st0 = csvDrop({ from: "2026-11-17", to: "2026-11-17", trades: [{ date: "2026-11-17", settle: "2026-11-18", price: "15.5165", stt: "0.01" }], rows: [], opening: "89.91" });
+  const st = { ...st0, trades: st0.trades.map((t) => ({ ...t, settlementAmount: D("15.52") })), appraisal: { cash: D("89.91"), recPayable: D("-15.52") } };
+  const r = run(f, st);
+  assert.deepEqual(r.analysis.refusals, []);
+  assert.ok(r.analysis.rounding.computed && r.analysis.rounding.settledAtTo.eq(D("89.9")));
+  // The replay books 89.90: 74.3735 − 89.90 + 15.52 = −0.0065, within ₹0.015; against the printed
+  // 89.91 it would be −0.0165.
+  assert.deepEqual([result(check(r), "C6").status, codes(check(r), "C6")], ["pass", []]);
+  // The Appraisal's Cash is still compared with the Grand Total.
+  assert.deepEqual(codes(check(r, { st: { ...st, appraisal: { ...st.appraisal, cash: D("89.90") } } }), "C6"), ["appraisal-cash"]);
+  // With a detail row, the close is the Grand Total's (rounding snaps the books to it).
+  assert.ok(s01().analysis.rounding.computed);
+});
+
+test("round 2, item 4: a carry-in sale whose row is a paisa off is C4's printed-prices case, at the row and the stored trade", () => {
+  const f = afterS01();
+  const lines = read("s03-next-day/bank-book.csv").split("\n");
+  const i = lines.findIndex((l) => l.includes(",989.41,"));
+  assert.ok(i > 0);
+  lines[i] = lines[i].replace(",989.41,", ",989.42,");
+  const st = readDrop([read("s03-next-day/transaction-statement.csv"), lines.join("\n"), ...["open-lots", "capital-gain-loss"].map((n) => read(`s03-next-day/${n}.csv`))]).statement!;
+  const r = run(f, st);
+  const s1 = f.activities.find((a) => a.activityType === "SELL" && a.amount.eq(D("989.4069")))!;
+  const row = st.ledger.find((x) => x.buySell.eq(D("989.42")))!;
+  assert.deepEqual(result(check(r), "C4").findings.map((x) => [x.code, x.at, x.recordIds]), [["printed-prices", [{ file: 2, report: "bankBook", ...pick(row.source) }], [s1.recordId]]]);
+});
+
+test("round 2, item 5: the identity stop still reports another period's open batch", () => {
+  // s01 committed, s03 staged (two rows saved), then s01 re-dropped with Wealthfolio on UTC.
+  const f = afterS01();
+  const a = analyse(f, S03(), LISTINGS, TZ).analysis;
+  importInto(f, a, a.toSend.slice(0, 2).map((i) => storedFromPlan(a.plan[i])), { crash: true });
+  const r = run(f, S01(), "UTC");
+  assert.equal(r.analysis.scope, "identity");
+  assert.deepEqual([r.analysis.refusals.map((x) => x.code), r.analysis.batch.kind], [["timezone", "open-batch"], "other"]);
+  assert.deepEqual(codes(check(r), "C3"), ["open-batch"]);
+  // This period's batch: the hash isn't known, so nothing is claimed.
+  const g = afterS01();
+  const b = analyse(g, S03(), LISTINGS, TZ).analysis;
+  importInto(g, b, b.toSend.slice(0, 2).map((i) => storedFromPlan(b.plan[i])), { crash: true });
+  const same = run(g, S03(), "UTC");
+  assert.deepEqual([same.analysis.refusals.map((x) => x.code), same.analysis.batch.kind], [["timezone"], "none"]);
+});
+
+test("round 2, item 7: a saved row outside the day's margin is named by its record ID; history order names unsent rows by position", () => {
+  // s03 staged after s01; its first 20/11 row saved at 02:59:59 local (21:29:59Z on 19/11).
+  const f = afterS01();
+  const a = analyse(f, S03(), LISTINGS, TZ).analysis;
+  const first = a.toSend[0];
+  importInto(f, a, [{ ...storedFromPlan(a.plan[first]), instant: "2026-11-19T21:29:59+00:00" }], { crash: true });
+  const r = run(f, S03());
+  const rt = r.analysis.refusals.find((x) => x.code === "recovery-times");
+  assert.ok(rt && rt.code === "recovery-times");
+  assert.deepEqual(rt.rows, [first]);
+  const finding = result(check(r), "C11").findings.find((x) => x.code === "recovery-times")!;
+  assert.deepEqual([finding.at, finding.recordIds, finding.dates], [[], [a.plan[first].row.sourceRecordId], []]);
+});
+
+test("round 2, Codex 8: an opening-only Bank Book's footers have ₹0.005 of tolerance: an Income total ₹0.01 off fails C5", () => {
+  const f = emptyFake();
+  commitDrop(f, S01());
+  commitDrop(f, S03());
+  const st = csvDrop({ from: "2026-11-26", to: "2026-11-26", trades: [{ date: "2026-11-26", settle: "2026-11-27", price: "5" }], rows: [], opening: "8972.42" });
+  const off = { ...st, footers: { ...st.footers, bankTotal: { ...st.footers.bankTotal, income: D("0.01") } } };
+  const r = run(f, off);
+  assert.deepEqual(r.analysis.footers, [{ footer: "bankTotal", column: "income" }]);
+  assert.equal(r.analysis.pairing.eligible, false);
+  assert.equal(result(check(r), "C5").status, "fail");
+  // ₹0.005 is within it.
+  assert.deepEqual(run(f, { ...st, footers: { ...st.footers, bankTotal: { ...st.footers.bankTotal, income: D("0.005") } } }).analysis.footers, []);
+});
+
+test("round 2, Codex 9 and 15: the Appraisal is required when trades are pending, whatever they net to; the replay is still compared", () => {
+  // A ₹10 buy and a ₹10 sale, both pending: they net to 0, and the Appraisal is still required.
+  // (A settled ₹10 buy first, so there's a holding to sell.)
+  const pending = { date: "2026-11-16", settle: "2026-11-18", price: "10" };
+  const day1 = csvDrop({ from: "2026-11-16", to: "2026-11-16", trades: [{ date: "2026-11-16", price: "10" }, pending, pending],
+    rows: [{ kind: "dep", date: "2026-11-16", amount: "100", balance: "100" }, { kind: "buy", date: "2026-11-16", amount: "10", balance: "90" }] });
+  const st = { ...day1, trades: day1.trades.map((t, i) => (i === 2 ? { ...t, side: "SELL" as const } : t)) };
+  const r = run(emptyFake(), st);
+  assert.equal(r.analysis.pendingAtTo.length, 2);
+  assert.ok(codes(check(r), "C6").includes("appraisal-missing"));
+  // s01 without its Appraisal and its Grand Total Balance ₹0.05 up: both findings.
+  const s = s01();
+  const { appraisal: _, ...noAp } = s.st;
+  const up = { ...noAp, footers: { ...noAp.footers, grandTotal: { ...noAp.footers.grandTotal, balance: noAp.footers.grandTotal.balance.add(D("0.05")) } } };
+  assert.deepEqual(codes(check(s, { st: up }), "C6"), ["appraisal-missing", "replay-cash"]);
+});
+
+test("round 2, Codex 10: the tolerances count pending trades, not securities: three pending buys of one ISIN, ₹0.0195 apart in all", () => {
+  // Each: ₹1.0065 with ₹0.01 STT (cash −₹1.0165), Settlement Amount printed 1.01 (₹0.0065 off).
+  const st0 = csvDrop({ from: "2026-11-16", to: "2026-11-16", trades: [1, 2, 3].map(() => ({ date: "2026-11-16", settle: "2026-11-18", price: "1.0065", stt: "0.01" })),
+    rows: [{ kind: "dep", date: "2026-11-16", amount: "100", balance: "100" }] });
+  const st = { ...st0, trades: st0.trades.map((t) => ({ ...t, settlementAmount: D("1.01") })), appraisal: { cash: D("100"), recPayable: D("-3.03") } };
+  const r = run(emptyFake(), st);
+  assert.equal(r.analysis.pendingAtTo.length, 3);
+  // Replay: 100 − 3 × 1.0165 = 96.9505; against 100 − 3.03, −0.0195: within ₹0.01 × 3 + ₹0.005.
+  assert.deepEqual(codes(check(r), "C6"), []);
+});
+
+test("round 2, Codex 11: two securities' same-day lots of one quantity at ₹10 and ₹12, printed the other way round: C7 passes, C8 fails both", () => {
+  const r = s01();
+  const replay = sorted([...r.analysis.replay,
+    item({ type: "BUY", localDate: "2026-11-19", isin: Q, quantity: D("1"), amount: D("10"), recordId: "q", dayOrder: 90 }),
+    item({ type: "BUY", localDate: "2026-11-19", isin: Q2, quantity: D("1"), amount: D("12"), recordId: "r", dayOrder: 91 }),
+  ]);
+  const lot = (isin: string, cost: string) => ({ ...r.st.openLots[0], isin, buyDate: "2026-11-19", quantity: D("1"), unitCost: D(cost), totalCost: D(cost) });
+  const rep = check(r, { st: { ...r.st, openLots: [...r.st.openLots, lot(Q, "12"), lot(Q2, "10")] }, analysis: { ...r.analysis, replay } });
+  assert.deepEqual([codes(rep, "C7"), codes(rep, "C8")], [[], ["lot-cost", "lot-cost"]]);
+});
+
+test("round 2, Codex 12: s01's gains rows interleaved (SR0001, SR0002, SR0001) still group and pass", () => {
+  const r = s01();
+  const [a, b, c] = r.st.realised;
+  assert.deepEqual([a.saleRef, b.saleRef, c.saleRef], ["SR0001", "SR0001", "SR0002"]);
+  assert.deepEqual(codes(check(r, { st: { ...r.st, realised: [a, c, b] } }), "C9"), []);
+});
+
+test("round 2, Codex 13: sales at ₹15.00 and ₹15.01 against groups at ₹15.00 and ₹14.99 pass in both orders", () => {
+  const r = s01();
+  const replay = sorted([...r.analysis.replay,
+    item({ type: "BUY", localDate: "2026-11-18", isin: Q, quantity: D("2"), amount: D("20"), recordId: "qb", dayOrder: 90 }),
+    item({ type: "SELL", localDate: "2026-11-19", isin: Q, quantity: D("1"), amount: D("15"), recordId: "q1500", dayOrder: 90 }),
+    item({ type: "SELL", localDate: "2026-11-19", isin: Q, quantity: D("1"), amount: D("15.01"), recordId: "q1501", dayOrder: 91 }),
+  ]);
+  const g = (ref: string, sale: string) => gainsRow(r.st.realised[0], { saleRef: ref, isin: Q, saleDate: "2026-11-19", purchaseDate: "2026-11-18", saleAmount: D(sale), purchaseAmount: D("10"), gain: D(sale).sub(D("10")) });
+  for (const order of [["15", "14.99"], ["14.99", "15"]]) {
+    const st = { ...r.st, realised: [...r.st.realised, g("SRQ1", order[0]), g("SRQ2", order[1])] };
+    assert.deepEqual(codes(check(r, { st, analysis: { ...r.analysis, replay } }), "C9"), [], order.join());
+  }
+});
+
+test("round 2, Codex 14: lots of 0.999 and 1.001 sold together don't match two printed one-share rows", () => {
+  const r = s01();
+  const replay = sorted([...r.analysis.replay,
+    item({ type: "BUY", localDate: "2026-11-18", isin: Q, quantity: D("0.999"), amount: D("9.99"), recordId: "qa", dayOrder: 90 }),
+    item({ type: "BUY", localDate: "2026-11-18", isin: Q, quantity: D("1.001"), amount: D("10.01"), recordId: "qb", dayOrder: 91 }),
+    item({ type: "SELL", localDate: "2026-11-19", isin: Q, quantity: D("2"), amount: D("30"), recordId: "qs", dayOrder: 90 }),
+  ]);
+  const row = gainsRow(r.st.realised[0], { saleRef: "SRQ", isin: Q, saleDate: "2026-11-19", purchaseDate: "2026-11-18", saleAmount: D("15"), purchaseAmount: D("10"), gain: D("5") });
+  const rep = check(r, { st: { ...r.st, realised: [...r.st.realised, row, row] }, analysis: { ...r.analysis, replay } });
+  assert.deepEqual(codes(rep, "C9"), ["gains-row-unmatched", "gains-row-unmatched", "gains-disposal-unmatched"]);
 });

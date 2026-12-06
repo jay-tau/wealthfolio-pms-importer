@@ -25,6 +25,7 @@ import { plain } from "./support/decimal.ts";
 import { type History, type Period, SECURITIES, consecutive, histories, slice, startsWithoutGap } from "./support/period.ts";
 import { render } from "./support/render.ts";
 import { type Fake, analyse, currentKeys, emptyFake, importInto, reloadFake, storedFromPlan, writeRecord } from "./support/stored-fake.ts";
+import { tamperings } from "./support/tamper.ts";
 
 const TZ = "Asia/Kolkata";
 const LISTINGS: Listings = Object.fromEntries(SECURITIES.map((s) => [s.isin, {
@@ -103,11 +104,16 @@ function drop(tc: TestCase, m: Model, from: string, to: string, opts: { crash?: 
   // A retry after a crash starts as the host would after a restart, from the record in storage (round 27).
   if (m.batch) m.fake = reloadFake(m.fake);
   let st = statementOf(m, from, to);
-  // A refusal from the checks alone (round 1, Codex 22): an Open Lots total ₹1 off fails C8, which
-  // analyseDrop doesn't read, so its analysis admits the drop and only the report refuses it.
+  // A refusal from the checks alone (round 1, Codex 22): the period's C8 tampering (an open lot's
+  // unit cost 0.0010 higher, its totals adjusted, tests/support/tamper.ts), rendered and parsed like
+  // any drop. analyseDrop doesn't read Open Lots costs, so only the report refuses it.
   if (opts.checkOnly) {
-    tc.assume(st.openLots.length > 0);
-    st = { ...st, openLots: st.openLots.map((l, i) => (i === 0 ? { ...l, totalCost: l.totalCost.add(D("1")) } : l)) };
+    const p = m.pieces.find((x) => x.from === from && x.to === to) ?? slice(m.h, from, to);
+    const c8 = tamperings(p, recordTo(m) ?? undefined).find((v) => v.check === "C8");
+    tc.assume(c8 !== undefined);
+    const d = readDrop(Object.values(render(c8!.period)));
+    assert.deepEqual(d.problems, []);
+    st = d.statement!;
   }
   // Every value, nested ones included: cloneFake shares the stored row objects, so it couldn't see
   // a row changed in place (round 18, CodeRabbit).
@@ -115,7 +121,9 @@ function drop(tc: TestCase, m: Model, from: string, to: string, opts: { crash?: 
   const { built, analysis } = analyse(m.fake, st, LISTINGS, TZ);
   // The host writes only what the check report admits (spec §6: any failed check disables Import).
   const report = checkDrop({ statement: st, built, analysis, account: ACCOUNT });
+  // The model's verdict, asserted against the report's; the report alone decides what's written.
   const expected = accepts(m, from, to) && !opts.checkOnly;
+  assert.equal(report.importable, expected, "the report admits exactly what the model does");
   m.log.push(`[${from},${to}] ${JSON.stringify(opts)}: ${analysis.refusals.map((r) => r.code).join(",") || "ok"}${report.importable ? "" : " (checks refuse)"}`);
   tc.note(m.log[m.log.length - 1]);
   // Every leg pairs and the interval never empties on untampered data, unless the drop leaves a gap
@@ -125,8 +133,7 @@ function drop(tc: TestCase, m: Model, from: string, to: string, opts: { crash?: 
     assert.ok(analysis.pairing.eligible, "under a matching where C5 passes");
     assert.equal(analysis.interval!.empty, undefined, "the interval stays non-empty");
   }
-  if (!expected) {
-    assert.ok(!report.importable, "the checks refuse");
+  if (!report.importable) {
     if (opts.checkOnly && accepts(m, from, to)) {
       assert.deepEqual(analysis.refusals, [], "analyseDrop admits it");
       assert.deepEqual(report.checks.filter((c) => c.status === "fail").map((c) => c.check), ["C8"]);
@@ -143,7 +150,6 @@ function drop(tc: TestCase, m: Model, from: string, to: string, opts: { crash?: 
     return analysis;
   }
   assert.deepEqual(analysis.refusals, [], "accepted");
-  assert.ok(report.importable, JSON.stringify(report.checks.filter((c) => c.status === "fail")));
   const rows = analysis.toSend.map((i) => storedFromPlan(analysis.plan[i]));
   if (opts.crash !== undefined) {
     let k: number;

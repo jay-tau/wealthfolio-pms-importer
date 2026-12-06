@@ -155,3 +155,28 @@ test("CodeRabbit 1 (rejected): the 20,000-matching budget ends in C5's refusal, 
   assert.deepEqual([out.matchingsChecked, out.workExhausted, out.eligible], [20_000, false, false]);
   assert.deepEqual(out.refusals, ["interval-empty"]);
 });
+
+// ---------------------------------------------------------------------------------------------------
+// Step 6, round 2 (Codex 1): the check report's matching on dense drops. Before, 4,000 identical
+// lots took 27.7 s in checkDrop and 19,000 ran out of heap; 9,500 one-share sales took over 2 minutes.
+
+function denseChecks(n: number, mode: "lots" | "sales") {
+  const r = spawnSync(process.execPath, ["--max-old-space-size=512", "tests/support/dense-checks.ts", String(n), mode], {
+    encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL",
+  });
+  assert.equal(r.error, undefined, `spawn failed: ${r.error}`);
+  assert.equal(r.status, 0, `child failed: ${r.signal ?? ""} ${r.stderr.slice(-500)}`);
+  return JSON.parse(r.stdout.trim().split("\n").at(-1)!) as { n: number; ms: number; statuses: Record<string, string>; findings: number };
+}
+
+test("checks: 19,000 identical pending buys and their Open Lots match in C8 within seconds, in a 512 MiB heap", () => {
+  const out = denseChecks(19_000, "lots");
+  assert.deepEqual([out.statuses.C7, out.statuses.C8], ["pass", "pass"]);
+  assert.ok(out.ms < 5_000, `${out.ms} ms`);
+});
+
+test("checks: 9,500 identical one-share sales and their gains groups match in C9 within seconds, in a 512 MiB heap", () => {
+  const out = denseChecks(9_500, "sales");
+  assert.equal(out.statuses.C9, "pass");
+  assert.ok(out.ms < 5_000, `${out.ms} ms`);
+});

@@ -717,3 +717,13 @@ test("checks: s10's recoveries pass as s01 does, with C11 comparing the stored r
   for (const x of [S03(), S12("a"), S12("b"), S12("c")]) cleanDrop(f, x);
   expectChecks("s10 f", checksOf("s10-interrupted", "f"), reportOf(f, stepOf("s10-interrupted", "f").files!));
 });
+
+test("checks round 2, Codex 9: s12 b without its Appraisal, while a stored sale is pending, fails C6 (appraisal-missing)", () => {
+  const f = after(S01(), S03(), S12("a"));
+  const { portfolioAppraisal: _, ...files } = S12("b").files;
+  const r = reportOf(f, files);
+  const c6 = r.checks.find((c) => c.check === "C6")!;
+  assert.deepEqual([c6.status, c6.findings.map((x) => x.code)], ["fail", ["appraisal-missing"]]);
+  // With it, C6 passes (the pending trade is a stored one, carried from a).
+  assert.equal(reportOf(f, S12("b").files).checks.find((c) => c.check === "C6")!.status, "pass");
+});
