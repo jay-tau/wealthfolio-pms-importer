@@ -266,7 +266,7 @@ earliest row in Bank Book order that still leaves a considered matching for the 
 for an eligible matching checks at most 20,000 complete matchings, counted up to swapping
 interchangeable legs: legs of one kind with the same candidate rows and the same exact cash give the
 same C5 walk whichever of them takes which row, so they take increasing rows in leg order and each
-such set of matchings counts once. The search also has a work budget of 100,000,000 units: each candidate row it examines (whether it then tries the row or skips it, say because a fixed leg holds it), each candidate edge
+such set of matchings counts once. The search also has a work budget of 100,000,000 units: each candidate row it examines (whether it then tries the row or skips it, say because a fixed leg holds it, or reads it as a probe of the binary search for where a leg's tries start), each candidate edge
 it visits after the initial maximum matching (which isn't charged), and each Bank Book row the C5
 check walks (forward or backward, in its incremental walk) costs one, charged before it's spent, so
 the budget is never exceeded and bounds the whole search's time, checks included (a few seconds on a
