@@ -18,7 +18,8 @@ import { Decimal, type LedgerRow, type Statement, type Trade, readDrop } from ".
 // - "bracket" (Codex 8; n = 16,000): eight ambiguous buys (₹500.003 down to ₹499.996, all fitting
 //   −500.00) on four −500.00 rows before n unique buys and four after; the second −500.00 row's
 //   balance needs two ₹499.996 legs, which only the relaxed walk allows, so no matching is
-//   eligible, the relaxed walk passes, and each check re-walks the unique block.
+//   eligible, the relaxed walk passes, and each check re-walks the unique block;
+// - "short": n ₹1 buys on n/2 −1.00 rows: no complete matching (C4).
 const n = Number(process.argv[2] ?? 19_000);
 const mode = process.argv[3] ?? "identical";
 const read = (p: string) => readFileSync("tests/fixtures/" + p, "utf8");
@@ -38,6 +39,11 @@ if (mode === "pin") {
   deposit0 = D("7010");
   prices = ["2.0049", ...Array.from({ length: n - 1 }, () => "1"), "1.0049"];
   rows = [{ printed: "-2", cash: D("2.0049") }, ...Array.from({ length: n }, (_, i) => ({ printed: "-1", cash: D(i === 3299 ? "1.0049" : "1") }))];
+} else if (mode === "short") {
+  // Codex 7 (round 9): n ₹1 buys but only n/2 −1.00 rows, so no complete matching.
+  deposit0 = Decimal.of(n * 2);
+  prices = Array.from({ length: n }, () => "1");
+  rows = Array.from({ length: half }, () => ({ printed: "-1", cash: D("1") }));
 } else if (mode === "bracket") {
   // ₹50.003 first puts the balance at …x.997, so the second −500.00 row's band can end exactly at
   // the ₹999.992 two ₹499.996 legs would take.

@@ -1,4 +1,4 @@
-// D1, K2, G3, Codex 4 and 8, and round 8's Codex 5: dense cases in a bounded heap. Each case runs in a child process
+// D1, K2, G3, Codex 4 and 8: dense cases in a bounded heap. Each case runs in a child process
 // (512 MiB heap, hard timeout) that analyses a parser-shaped drop (tests/support/dense-pairing.ts
 // describes the modes). Run them alone, not alongside another heavy test. The heap figure is
 // sampled between steps, not a true peak; the work counters are exact.
@@ -100,18 +100,14 @@ test("Codex 8: eight ambiguous buys bracketing 16,000 unique ones are refused on
   assert.ok(out.wallMs < 20_000, `${out.wallMs} ms`);
 });
 
-test("Codex 5 (round 8): recovery order between a saved row and an unsent one across local dates (Antarctica/Casey, 2010)", () => {
-  const t0 = performance.now();
-  const r = spawnSync(process.execPath, ["--max-old-space-size=512", "tests/support/casey-recovery.ts", "50400"], {
-    encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL",
-  });
-  const wallMs = performance.now() - t0;
-  assert.equal(r.error, undefined, `spawn failed: ${r.error}`);
-  assert.equal(r.status, 0, `child failed: ${r.signal ?? ""} ${r.stderr.slice(-500)}`);
-  const out = JSON.parse(r.stdout.trim().split("\n").at(-1)!);
-  assert.deepEqual(out.firstRefusals, []);
-  // 4 March's last row, at 23:00:00 +08:00, after the saved 5 March deposit (13:00:01Z, +11:00).
-  assert.deepEqual([out.lastOrder, out.lastInstant, out.savedLocalDate], [50_400, "2010-03-04T15:00:00+00:00", "2010-03-05"]);
-  assert.deepEqual(out.refusals, [{ code: "recovery-times", check: "C11", dates: ["2010-03-05"] }]);
-  assert.ok(wallMs < 30_000, `${wallMs} ms`);
+test("Codex 7 (round 9): 19,000 ₹1 buys on 9,500 rows reach the C4 refusal fast: one failed augment per shared list", () => {
+  const out = dense(19_000, "short");
+  assert.deepEqual(out.refusals, ["unpaired-ledger"]);
+  assert.deepEqual([out.complete, out.pairs, out.matchingsChecked, out.searchWork], [false, 9_500, 0, 0]);
+  // By hand: greedy gives the first leg row 1 (1 edge), each of the next 9,499 the row after the
+  // one the leg before took (2 edges each), and the 9,501st finds the cursor's last row taken (1):
+  // 19,000. Then one augmenting search from the 9,501st leg expands the shared list once (9,500)
+  // and fails; the 9,498 legs left share that list, so none is searched again. 28,500 in all.
+  assert.equal(out.edgeVisits, 28_500);
+  assert.ok(out.wallMs < 10_000, `${out.wallMs} ms`);
 });

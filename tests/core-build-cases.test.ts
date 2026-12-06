@@ -274,7 +274,7 @@ test("activities dated before 1 January 1990 or after 31 December 2099 are refus
   // already year 10000 in UTC). Etc/GMT+12 is −12:00 and Pacific/Kiritimati +14:00, the extremes.
   assert.deepStrictEqual(wallTime("2099-12-31", 1, "Etc/GMT+12"), { date: "2099-12-31T09:00:01-12:00", instant: "2099-12-31T21:00:01+00:00" });
   assert.deepStrictEqual(wallTime("2099-12-31", 1, "Pacific/Kiritimati"), { date: "2099-12-31T09:00:01+14:00", instant: "2099-12-30T19:00:01+00:00" });
-  assert.deepStrictEqual(wallTime("2099-12-31", MAX_ORDER, "Etc/GMT+12"), { date: "2099-12-31T23:59:59-12:00", instant: "2100-01-01T11:59:59+00:00" });
+  assert.deepStrictEqual(wallTime("2099-12-31", MAX_ORDER, "Etc/GMT+12"), { date: "2099-12-31T21:00:00-12:00", instant: "2100-01-01T09:00:00+00:00" });
   for (const date of ["2100-01-01", "9999-12-31"]) {
     for (const zone of ["Etc/GMT+12", "Pacific/Kiritimati", "UTC"]) {
       assert.equal(wallTime(date, 1, zone), undefined, `${zone} ${date}`);
@@ -313,21 +313,22 @@ test("boundaries: pending dates, timeOf's timezone, k from 1 to MAX_ORDER, and a
   // timeOf: UTC when the pinned timezone is "" or missing, else that zone.
   for (const tz of ["", undefined]) assert.deepStrictEqual(timeOf("2026-11-16", 1, tz), { date: "2026-11-16T09:00:01+00:00", instant: "2026-11-16T09:00:01+00:00" });
   assert.deepStrictEqual(timeOf("2026-11-16", 1, TZ), { date: "2026-11-16T09:00:01+05:30", instant: "2026-11-16T03:30:01+00:00" });
-  // k runs from 1 (09:00:01) to MAX_ORDER (23:59:59).
-  assert.equal(MAX_ORDER, 15 * 3600 - 1);
+  // k runs from 1 (09:00:01) to MAX_ORDER (21:00:00): every time at least 3 hours from midnight,
+  // so a 3-hour disagreement between the browser's and Wealthfolio's tz rules keeps the date.
+  assert.equal(MAX_ORDER, 43_200);
   for (const k of [0, -1, MAX_ORDER + 1, 1.5]) assert.throws(() => activityTime("2026-11-16", k, "UTC"), RangeError, `k = ${k}`);
   assert.equal(activityTime("2026-11-16", 1, "UTC").date, "2026-11-16T09:00:01+00:00");
-  assert.equal(activityTime("2026-11-16", MAX_ORDER, "UTC").date, "2026-11-16T23:59:59+00:00");
+  assert.equal(activityTime("2026-11-16", MAX_ORDER, "UTC").date, "2026-11-16T21:00:00+00:00");
   // A day holds MAX_ORDER − 1 activities, leaving the last slot for its rounding; one more is refused.
   const day = (n: number) => build(statement([], Array.from({ length: n }, () => deposit())), LISTINGS, "UTC");
   const full = day(MAX_ORDER - 1);
   assert.deepEqual(full.problems, []);
   assert.deepEqual(full.dayCounts, { "2026-11-16": MAX_ORDER - 1 });
-  assert.equal(full.activities[full.activities.length - 1].row.date, "2026-11-16T23:59:58+00:00");
+  assert.equal(full.activities[full.activities.length - 1].row.date, "2026-11-16T20:59:59+00:00");
   // The slot kept for the day's rounding is still a time.
-  assert.deepStrictEqual(timeOf("2026-11-16", full.dayCounts["2026-11-16"] + 1, "UTC"), { date: "2026-11-16T23:59:59+00:00", instant: "2026-11-16T23:59:59+00:00" });
+  assert.deepStrictEqual(timeOf("2026-11-16", full.dayCounts["2026-11-16"] + 1, "UTC"), { date: "2026-11-16T21:00:00+00:00", instant: "2026-11-16T21:00:00+00:00" });
   const over = day(MAX_ORDER);
   assert.deepEqual(over.problems.map((p) => p.code), ["too-many-activities"]);
-  // A count, not deepEqual: a failure listing 53,999 activities would take minutes to print.
+  // A count, not deepEqual: a failure listing 43,200 activities would take minutes to print.
   assert.equal(over.activities.length, 0);
 });
