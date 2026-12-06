@@ -99,5 +99,10 @@ export function activityTime(date: LocalDate, k: number, timezone: string): Acti
   return t;
 }
 
-/** The largest k a day can have: 09:00:00 + k must stay before midnight. */
-export const MAX_ORDER = 15 * 3600 - 1;
+/**
+ * The largest k a day can have: 09:00:00 + k ≤ 21:00:00 (spec §3.7). Every time is then at least
+ * 3 hours from either midnight (9 hours from the earlier one), so if Wealthfolio's timezone rules
+ * and the browser's disagree by up to 3 hours, an activity still lands on its date. The last slot
+ * is the day's rounding, so a day holds MAX_ORDER − 1 other activities.
+ */
+export const MAX_ORDER = 12 * 3600;
