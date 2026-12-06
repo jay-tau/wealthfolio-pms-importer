@@ -304,11 +304,24 @@ export function analyseDrop(input: DropInput): DropAnalysis {
   return {
     from, to, firstImport: !record || record.to === null, timezone: pinned, fingerprint, digest, batch,
     pairing, interval, rounding, plan, planHash: hash, alreadyImported, toSend, overlap, pendingAtTo,
-    replay: replaySet(plan, built, stored.activities, from, to, listings),
+    replay: replaySet(effectiveInstants(plan, stored.activities), built, stored.activities, from, to, listings),
     intervals,
     relaxed,
     isinOf, refusals, recordBytes,
   };
+}
+
+/**
+ * The plan with each row at the instant it has in Wealthfolio: a stored row's own stored instant (a
+ * saved batch row, or a committed one), a missing row's as it will be sent (recovery has already
+ * retimed it). Only replay reads this; the plan, `toSend` and the payloads are unchanged.
+ */
+function effectiveInstants(plan: readonly BuiltActivity[], stored: readonly StoredActivity[]): BuiltActivity[] {
+  const instantOf = new Map(stored.map((a) => [a.recordId, a.instant]));
+  return plan.map((p) => {
+    const at = instantOf.get(p.row.sourceRecordId);
+    return at === undefined || at === p.instant ? p : { ...p, instant: at };
+  });
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -371,6 +384,14 @@ export type CommitResult =
  * the drop's interval keys, and no batch.
  */
 export function commit(analysis: DropAnalysis, record: AccountRecord, storedAfter: readonly StoredActivity[], resolved: Listings = {}): CommitResult {
+  // Only an admitted drop, against the record step 2 wrote for it (its batch: this drop's period and
+  // plan hash), whether or not anything was sent: a refused analysis has an empty plan and no keys,
+  // and its read-back could otherwise pass and advance `to` with nothing imported or checked.
+  if (analysis.refusals.length) throw new Error("a refused drop can't be committed");
+  const staged = record.batch;
+  if (!staged || staged.from !== analysis.from || staged.to !== analysis.to || staged.planHash !== analysis.planHash) {
+    throw new Error("commit needs the record whose batch is this drop's (step 2)");
+  }
   const byId = new Map(storedAfter.map((a) => [a.recordId, a]));
   const duplicates = duplicateIds(storedAfter);
   const planned = new Set(analysis.plan.map((a) => a.row.sourceRecordId));
