@@ -125,6 +125,8 @@ export function dueLegs(statement: Statement, built: BuildResult, stored: Stored
   const legs: Leg[] = [];
   for (const [i, d] of due.entries()) {
     legs.push({ due: i, kind: "trade" });
+    // (The parser takes STT as a non-negative amount, so `isZero` and "positive" agree: round 16, an
+    // equivalent mutant.)
     if (!d.stt.isZero()) legs.push({ due: i, kind: "stt" });
   }
   return { due, carryIns: carry, legs };
@@ -490,6 +492,8 @@ export function pairSettlements(
     // clarity; removing it is an equivalent mutant, round 15.)
     if (workExhausted) return false;
     const owner = rowOwner[r];
+    // (Leg 0 is either the leg being fixed or fixed already, so `owner > 0` would give the same
+    // result here: round 16, an equivalent mutant.)
     if (owner >= 0 && fixed[owner]) return false;
     setFixed(l, 1);
     const loose: number[] = [];
