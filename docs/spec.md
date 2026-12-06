@@ -272,8 +272,9 @@ check walks (forward or backward, in its incremental walk) costs one, charged be
 the budget is never exceeded and bounds the whole search's work, checks included: at most
 100,000,000 such operations. The time that takes depends on the operations: on a laptop the
 bracketing benchmark (tests/core-match-dense.test.ts) takes about 2 seconds, and the long-prefix
-one (tests/core-match-worst.test.ts: 16,000 rows that every check walks with a non-empty interval,
-emptying only at the penultimate balance) about a minute, as a 16,011-row case did in a review.
+one (tests/core-match-worst.test.ts: a feasible 16,000-row block between ambiguous buys, which the
+search recomputes over and over as it moves those buys, the interval emptying only at the
+penultimate balance) about a minute, as a 16,011-row case did in a review.
 That benchmark is skipped by `pnpm test` and CI; run it alone with `PMS_WORST=1`, under the
 memory-cap wrapper (`systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax=0`, with
 `timeout 120`), as the file's header shows. Moving
@@ -614,8 +615,9 @@ relies on finding keys by prefix: every key the add-on reads or deletes is named
      Angeles), so nothing is written and the batch stays open (`commit` takes the current zone and
      refuses). Otherwise write the drop's interval keys under the record's generation. Then, at the
      last moment, re-read the timezone once more, immediately before writing the account record: on
-     a mismatch the record isn't written and the batch stays open (the keys just written are dated
-     after the record's `to`, so they aren't committed and are ignored). Otherwise publish the
+     a mismatch the record isn't written and the batch stays open (keys on committed dates were
+     rewritten unchanged, since C5 proved them equal to the stored ones; new keys after the old `to`
+     stay uncommitted and are ignored). Otherwise publish the
      checkpoint: one write of the record with
      `to` = max(stored `to`, new `to`), the new `digest`, and `batch` cleared. Interval keys after the
      old `to` count only once that write lands. An unset setting (undefined or "") means UTC
