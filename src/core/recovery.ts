@@ -74,6 +74,18 @@ export function localSecondsOf(ms: number, timezone: string): number {
 export const RETIMED_WINDOW = { from: 3 * 3600, to: 21 * 3600 - 1 };
 
 /**
+ * The whole second an exact instant falls in, as epoch milliseconds: floored exactly, before any
+ * conversion to a float (02:59:59.9999999 as a float is 03:00:00), so a wall clock read from it
+ * is the second the instant is in.
+ */
+export function floorMs(at: Decimal): number {
+  const unit = 10n ** BigInt(at.scale);
+  let whole = at.coefficient / unit;
+  if (at.coefficient % unit < 0n) whole -= 1n;
+  return Number(whole) * 1000;
+}
+
+/**
  * Whether an instant reads, in `timezone` with the device's current rules, on `date` between
  * 03:00:00 and 20:59:59: the day's 3-hour margin (spec §3.7), which every row of an unfinished batch
  * must keep, saved or about to be sent (§7.2).
@@ -81,7 +93,7 @@ export const RETIMED_WINDOW = { from: 3 * 3600, to: 21 * 3600 - 1 };
 export function inMargin(instant: string, date: LocalDate, timezone: string): boolean {
   const at = instantSeconds(instant);
   if (at === undefined) return false;
-  const ms = Number(at.toString()) * 1000;
+  const ms = floorMs(at);
   const secs = localSecondsOf(ms, timezone);
   return localDateOf(ms, timezone) === date && secs >= RETIMED_WINDOW.from && secs <= RETIMED_WINDOW.to;
 }
@@ -163,7 +175,7 @@ export function recoveryTimes(
       // A retimed row keeps the day's 3-hour margin: a saved row moved late (or early) makes the
       // inferred offset carry the missing rows towards midnight, where a 3-hour difference between
       // the browser's rules and Wealthfolio's would put them on another date.
-      const ms = Number(at.toString()) * 1000;
+      const ms = floorMs(at);
       const secs = localSecondsOf(ms, timezone);
       const inWindow = secs >= RETIMED_WINDOW.from && secs <= RETIMED_WINDOW.to;
       return { at: same && inWindow ? at : undefined, date: localDateOf(ms, timezone) };
