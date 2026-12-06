@@ -4076,3 +4076,69 @@ test("Codex 3: a re-drop extended over a quiet day sends nothing, has no batch, 
   assert.deepEqual([a.refusals, a.toSend, a.batch.kind, a.to > f.record!.to!], [[], [], "none", true]);
   assert.equal(a.holdingsCheck, false);
 });
+
+// ---------------------------------------------------------------------------------------------------
+// Round 23: Codex 1–4, agy 1–2
+
+test("Codex 4: the eligibility check is told exactly which legs changed: every leg from the first that moved", () => {
+  // Four buys within half a paisa of ₹1 on four −1.00 rows: 24 matchings, none eligible here.
+  const st = tenRupees(["0.997", "0.998", "0.999", "1"], [["1", "9"], ["1", "8"], ["1", "7"], ["1", "6"]]);
+  const seen: { rows: number[]; changed: number[] | undefined }[] = [];
+  const p = pairSettlements(st, build(st, LISTINGS, TZ), { activities: [], intervals: {} }, (_due, pairs, changed) => {
+    seen.push({ rows: pairs.map((x) => x.row), changed: changed && [...changed] });
+    return false;
+  });
+  assert.equal(p.matchingsChecked, 24);
+  assert.equal(seen[0].changed, undefined);
+  // Independently of the search: from the previous matching's rows, the legs from the first that differs.
+  for (let i = 1; i < seen.length; i++) {
+    const first = seen[i].rows.findIndex((r, l) => r !== seen[i - 1].rows[l]);
+    assert.ok(first >= 0);
+    assert.deepEqual(seen[i].changed, Array.from({ length: 4 - first }, (_, k) => first + k), `matching ${i + 1}`);
+  }
+  // Successive matchings that share a prefix: the second changes only the last two legs.
+  assert.deepEqual(seen[1].changed, [2, 3]);
+});
+
+test("Codex 1: the timezone is read again right before the record write: a change after the keys leaves the batch open", () => {
+  const st = parsedDay(NOV16, [{ date: NOV16, price: "1" }], [{ kind: "dep", date: NOV16, amount: "10", balance: "10" }, { kind: "buy", date: NOV16, amount: "1", balance: "9" }]);
+  const f = emptyFake();
+  const a = analyse(f, st, LISTINGS, TZ).analysis;
+  const rows = a.toSend.map((i) => storedFromPlan(a.plan[i]));
+  // The read-back passes in Kolkata; the setting changes to Los Angeles before the record write.
+  assert.throws(() => importInto(f, a, rows, { timezoneNow: TZ, timezoneBeforeRecord: "America/Los_Angeles" }), /timezone/);
+  // The keys were written, the record wasn't: `to` stays null, the batch open, the keys uncommitted.
+  assert.ok(getKey(f, f.record!.generation, NOV16));
+  assert.equal(f.record!.to, null);
+  assert.deepEqual(f.record!.batch, { from: a.from, to: a.to, planHash: a.planHash });
+  // Back in Kolkata, the recovery completes.
+  const r = analyse(f, st, LISTINGS, TZ).analysis;
+  assert.deepEqual([r.refusals, r.toSend, r.batch.kind], [[], [], "recovery"]);
+  importInto(f, r, []);
+  assert.deepEqual([f.record!.to, f.record!.batch], [NOV16, undefined]);
+});
+
+test("Codex 2, agy 1: an unset timezone means UTC at analysis and at commit: s01 from CSV to checkpoint", () => {
+  for (const raw of ["", undefined]) {
+    const f = emptyFake();
+    const a = analyse(f, S01(), LISTINGS, raw).analysis;
+    assert.deepEqual([a.refusals, a.timezone], [[], "UTC"], String(raw));
+    importInto(f, a, a.toSend.map((i) => storedFromPlan(a.plan[i], "UTC")), { timezoneNow: raw });
+    assert.deepEqual([f.record!.timezone, f.record!.to, f.record!.batch], ["UTC", "2026-11-19", undefined], String(raw));
+  }
+  // On a UTC-pinned record: undefined, "" and "UTC" all commit; Asia/Kolkata doesn't.
+  const g = emptyFake();
+  const a = analyse(g, S01(), LISTINGS, "UTC").analysis;
+  const staged = recordWithBatch(a, undefined, "G1");
+  const rows = a.toSend.map((i) => storedFromPlan(a.plan[i], "UTC"));
+  for (const now of [undefined, "", "UTC"]) assert.ok(commit(a, staged, rows, { timezoneNow: now }).ok, String(now));
+  assert.throws(() => commit(a, staged, rows, { timezoneNow: TZ }), /timezone/);
+});
+
+test("agy 2: with an existing record, recordWithBatch keeps its generation (an empty one passed is ignored)", () => {
+  const f = afterS01();
+  const a = analyse(f, S03(), LISTINGS, TZ).analysis;
+  const staged = recordWithBatch(a, f.record, "");
+  assert.equal(staged.generation, f.record!.generation);
+  assert.deepEqual(staged.batch, { from: a.from, to: a.to, planHash: a.planHash });
+});

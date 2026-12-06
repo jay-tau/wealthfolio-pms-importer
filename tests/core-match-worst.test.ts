@@ -1,0 +1,31 @@
+// Codex 4 (rounds 22, 23): the work budget's worst measured case, a long feasible prefix that every
+// check walks. It takes about a minute, so it has its own file: run it alone, under the memory cap
+// and the timeout (a child process with a 512 MiB heap, killed at 100 s).
+
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { test } from "node:test";
+
+test("Codex 4 (rounds 22, 23): a long feasible prefix, every check walking it, still stops at exactly 100,000,000 units", () => {
+  // The bracketing buys, ₹499.9993 to ₹500.0000, with balances from the PMS's own order except the
+  // penultimate, ₹1 off: the stored walk passes, and each check's exact walk carries a non-empty
+  // interval through 16,000 rows before emptying at that row. Initial edges as in the bracketing
+  // case without its ₹50.003 buy: n for the unique buys, 1 + 2 · 7 for the ambiguous eight.
+  const n = 16_000;
+  const t0 = performance.now();
+  const r = spawnSync(process.execPath, ["--max-old-space-size=512", "tests/support/dense-pairing.ts", String(n), "late"], {
+    encoding: "utf8", timeout: 100_000, killSignal: "SIGKILL",
+  });
+  const wallMs = performance.now() - t0;
+  assert.equal(r.error, undefined, `spawn failed: ${r.error}`);
+  assert.equal(r.status, 0, `child failed: ${r.signal ?? ""} ${r.stderr.slice(-500)}`);
+  const out = JSON.parse(r.stdout.trim().split("\n").at(-1)!);
+  assert.deepEqual([out.complete, out.eligible, out.workExhausted, out.searchWork], [true, false, true, 100_000_000]);
+  assert.deepEqual(out.refusals, ["pairing-budget", "interval-empty"]);
+  assert.equal(out.searchWork, out.rowsExamined + (out.edgeVisits - (n + 15)) + out.walkSteps);
+  assert.ok(out.walkSteps > 90_000_000, `${out.walkSteps} walk steps`);
+  // The chosen matching's walk first empties at the penultimate row, past the whole block.
+  assert.equal(out.emptyRow, out.ledgerRows - 2);
+  console.log(`late-penultimate benchmark: ${Math.round(wallMs)} ms for ${out.searchWork} units`);
+  assert.ok(wallMs < 100_000, `${wallMs} ms`);
+});

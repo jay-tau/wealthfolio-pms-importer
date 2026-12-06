@@ -10,6 +10,7 @@ import { test } from "node:test";
 interface Out {
   n: number; ms: number; sampledHeapMiB: number; refusals: string[]; complete: boolean; eligible: boolean; matchingsChecked: number; pairs: number;
   searchSteps: number; edgeVisits: number; workExhausted: boolean; searchWork: number; walkSteps: number; rowsExamined: number;
+  ledgerRows: number; emptyRow: number | null;
 }
 
 function dense(n: number, mode: string): Out & { wallMs: number } {
@@ -155,19 +156,4 @@ test("CodeRabbit 1 (rejected): the 20,000-matching budget ends in C5's refusal, 
   const out = dense(0, "bracket");
   assert.deepEqual([out.matchingsChecked, out.workExhausted, out.eligible], [20_000, false, false]);
   assert.deepEqual(out.refusals, ["interval-empty"]);
-});
-
-test("Codex 4 (round 22): a long feasible prefix, every check walking it, still stops at exactly 100,000,000 units", () => {
-  // The bracketing buys with balances from the PMS's own order except the penultimate, ₹1 off: the
-  // stored walk passes, and each check's exact walk carries a non-empty interval through 16,000
-  // rows before emptying near the end. Initial edges as in the bracketing case without its ₹50.003
-  // buy: n for the unique buys, 1 + 2 · 7 for the ambiguous eight.
-  const n = 16_000;
-  const out = dense(n, "late");
-  assert.deepEqual([out.complete, out.eligible, out.workExhausted, out.searchWork], [true, false, true, 100_000_000]);
-  assert.deepEqual(out.refusals, ["pairing-budget", "interval-empty"]);
-  assertWork(out, n + 15);
-  assert.ok(out.walkSteps > 90_000_000, `${out.walkSteps} walk steps`);
-  console.log(`late-penultimate benchmark: ${Math.round(out.wallMs)} ms for ${out.searchWork} units`);
-  assert.ok(out.wallMs < 60_000, `${out.wallMs} ms`);
 });

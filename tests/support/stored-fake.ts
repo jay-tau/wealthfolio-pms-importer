@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import {
   type AccountRecord, type BuildResult, type DropAnalysis, type Interval, type Listings, type StoredActivity, type StoredState,
-  STORAGE_PAYLOAD_LIMIT, accountKey, analyseDrop, build, commit, intervalKey, isValidGeneration, localDateOf, parseRecord, periodRefusal, recordPayloadBytes, recordWithBatch,
+  STORAGE_PAYLOAD_LIMIT, accountKey, analyseDrop, effectiveTimezone, timezoneMatches, build, commit, intervalKey, isValidGeneration, localDateOf, parseRecord, periodRefusal, recordPayloadBytes, recordWithBatch,
   serializeRecord,
 } from "../../src/core/index.ts";
 import { Decimal, type Statement } from "../../src/wealthspectrum/index.ts";
@@ -96,8 +96,9 @@ export const view = (f: Fake): StoredState => {
 };
 
 /** Analyse a drop against the fake, built with the pinned timezone. */
-export function analyse(f: Fake, statement: Statement, listings: Listings, timezoneNow: string): { built: BuildResult; analysis: DropAnalysis } {
-  const timezone = f.record ? f.record.timezone : timezoneNow;
+export function analyse(f: Fake, statement: Statement, listings: Listings, timezoneNow: string | undefined): { built: BuildResult; analysis: DropAnalysis } {
+  // The pinned zone, or Wealthfolio's effective one at the first import (unset means UTC).
+  const timezone = f.record ? f.record.timezone : effectiveTimezone(timezoneNow);
   // As the host does: the period gate first, before the build and before any interval key is read.
   if (periodRefusal(statement)) {
     const none: BuildResult = { activities: [], trades: [], dayCounts: {}, timezone, problems: [] };
@@ -113,20 +114,29 @@ export function analyse(f: Fake, statement: Statement, listings: Listings, timez
 /**
  * The host's write protocol against the fake: write the record with the batch, store `rows`, then
  * step 4 (the interval keys under the record's generation, then the record). `crash` stops after
- * storing the rows; `crashInStep4` after writing that many of the interval keys.
+ * storing the rows; `crashInStep4` after writing that many of the interval keys. Wealthfolio's
+ * timezone setting is re-read for the read-back (`timezoneNow`) and again just before the record
+ * write (`timezoneBeforeRecord`, default the same); either may be the raw unset value, undefined.
  */
-export function importInto(f: Fake, analysis: DropAnalysis, rows: StoredActivity[], opts: { crash?: boolean; crashInStep4?: number; timezoneNow?: string } = {}): void {
+export function importInto(
+  f: Fake, analysis: DropAnalysis, rows: StoredActivity[],
+  opts: { crash?: boolean; crashInStep4?: number; timezoneNow?: string; timezoneBeforeRecord?: string } = {},
+): void {
   // The write helpers get frozen copies too: they must return new records, never change their input.
   f.record = recordWithBatch(analysis, f.record ? frozenRecord(f.record) : undefined, `G${f.generations + 1}`);
   if (f.record.generation === `G${f.generations + 1}`) f.generations++;
   writeRecord(f, f.record);
   f.activities.push(...rows);
   if (opts.crash) return;
-  const c = commit(analysis, frozenRecord(f.record), f.activities, { timezoneNow: opts.timezoneNow ?? f.record.timezone });
+  const now = "timezoneNow" in opts ? opts.timezoneNow : f.record.timezone;
+  const c = commit(analysis, frozenRecord(f.record), f.activities, { timezoneNow: now });
   if (!c.ok) throw new Error(`commit refused: ${JSON.stringify(c)}`);
   const entries = Object.entries(c.intervals);
   for (const [d, i] of entries.slice(0, opts.crashInStep4 ?? entries.length)) setKey(f, f.record.generation, d, i);
   if (opts.crashInStep4 !== undefined) return;
+  // The last moment: the timezone again, right before the record write publishes the checkpoint.
+  const beforeRecord = "timezoneBeforeRecord" in opts ? opts.timezoneBeforeRecord : now;
+  if (!timezoneMatches(f.record.timezone, beforeRecord)) throw new Error("Wealthfolio's timezone changed before the checkpoint: the batch stays open");
   writeRecord(f, c.record);
 }
 

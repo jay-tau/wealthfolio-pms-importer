@@ -56,13 +56,14 @@ if (mode === "pin") {
     ...[...twos].reverse().map((p) => ({ printed: "-2", cash: D(p) })),
   ];
 } else if (mode === "late") {
-  // Codex 4 (round 22): the bracketing case with a long feasible prefix. Eight ambiguous buys
-  // (₹500.003 down to ₹499.996) on four −500.00 rows before n unique buys and four after, balances
+  // Codex 4 (rounds 22, 23): the bracketing case with a long feasible prefix. Eight ambiguous buys
+  // (₹500.0000 down to ₹499.9993, within ₹0.0007 of each other, so every order of them stays
+  // feasible through the block) on four −500.00 rows before n unique buys and four after, balances
   // from the PMS taking them in order, except the penultimate row's, ₹1 off: the stored walk (each
   // day's total and close) passes, and every matching's exact walk carries a real interval through
-  // the unique block before emptying at that row.
+  // the unique block and first empties at that row.
   deposit0 = D(String(1_000_000 + 8 * 500));
-  const ambiguous = ["500.003", "500.002", "500.001", "500", "499.999", "499.998", "499.997", "499.996"];
+  const ambiguous = ["500", "499.9999", "499.9998", "499.9997", "499.9996", "499.9995", "499.9994", "499.9993"];
   const unique = Array.from({ length: n }, (_, i) => (100 + i / 100).toFixed(2));
   prices = [...ambiguous, ...unique];
   const amb = (k: number) => ({ printed: "-500", cash: D(ambiguous[k]) });
@@ -137,5 +138,5 @@ console.log(JSON.stringify({
   n, mode, ms: Math.round(performance.now() - t0), sampledHeapMiB: Math.round(peak / 2 ** 20), refusals: a.refusals.map((r) => r.code),
   complete: a.pairing.complete, eligible: a.pairing.eligible, matchingsChecked: a.pairing.matchingsChecked, pairs: a.pairing.pairs.length,
   searchSteps: a.pairing.searchSteps, edgeVisits: a.pairing.edgeVisits, workExhausted: a.pairing.workExhausted, searchWork: a.pairing.searchWork,
-  walkSteps: a.pairing.walkSteps, rowsExamined: a.pairing.rowsExamined,
+  walkSteps: a.pairing.walkSteps, rowsExamined: a.pairing.rowsExamined, ledgerRows: statement.ledger.length, emptyRow: a.interval?.empty?.row ?? null,
 }));
