@@ -485,7 +485,7 @@ In add-on storage (which replicates to paired devices):
 
 ```
 salt                      random, created once
-account:<accountId>       { fingerprint, timezone, generation, to | null, digest, intervalDates,
+account:<accountId>       { fingerprint, timezone, generation, to | null, digest, intervalDays,
                             batch?, forgetting? }
 interval:<accountId>:<generation>:<date>   [lo, hi] at the end of each committed ledger date (§3.4)
 ```
@@ -494,13 +494,27 @@ Add-on storage can only get, set and delete a key it names exactly; it can't lis
 relies on finding keys by prefix: every key the add-on reads or deletes is named by the record.
 
 - `fingerprint` = SHA-256(salt + client code). `timezone` is pinned at the first import (§3.7).
-- `generation` = a random value created with the record (a fresh one each time a record is created,
+- `generation` = a random value of at most 64 characters (a UUID is 36) created with the record (a fresh one each time a record is created,
   never reused). Interval keys carry it, and only keys under the record's current generation are
   ever read. Keys from an older generation (left by an interrupted "Forget this account", §7.3)
   are never read, so they can't be mistaken for this history's, whatever their dates.
-- `intervalDates` = every date the record has written, or is about to write, an interval key for
-  (sorted ISO dates: a few kilobytes even for years of daily imports, well under the storage value
-  limit). Forget deletes exactly these keys.
+- `intervalDates` = every date the record has written, or is about to write, an interval key for,
+  each once. Forget deletes exactly these keys. They're stored as `intervalDays`: a bitmap of the
+  days 1 January 1990 … 31 December 2099 (the add-on's date range, §3.7), bit k for 1 January 1990
+  + k days, least significant bit first in each byte, trailing zero bytes dropped, in base64 (padded,
+  as `btoa` writes it). Every day of the range set is 40,177 bits: 5,023 bytes, 6,700 characters.
+  Only that exact form is read back: a stored record whose bitmap has a trailing zero byte, a bit
+  past 31 December 2099 or any other text is not a record this add-on wrote. (A list of ISO dates
+  takes 13 bytes a date, over the limit below at about 19,000 ledger dates.)
+- Size: Wealthfolio refuses a storage write whose serialized sync payload, the JSON text of
+  `{addon_id, key, value}` in UTF-8, is over 250,000 bytes (v3.13.1, `set_addon_storage_item`).
+  With the bitmap a record is at most about 7 KB whatever its history (the worst case, every day of
+  the range with the longest key, generation and zone name, a batch and `forgetting`, is under
+  7,500 bytes). Still, before step 2 the drop computes that payload for the record step 2 would
+  write, at its largest (`forgetting` set, as Forget would write it; a first import's generation at
+  64 characters; the record's key for the account, or the longest key the host allows, 128
+  characters, when the account ID isn't given), and refuses the drop (`record-size`) if it's over
+  the limit. An interval key is a few hundred bytes.
 - `interval:…` = the relaxed feasibility interval (§3.4) after each ledger date, one small key per date: only
   dates with Bank Book detail rows get one, never a date with only the Opening Balance row. A drop
   writes the ledger dates it covers; for committed dates the values must be equal (C5). Only keys
