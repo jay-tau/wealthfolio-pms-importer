@@ -137,3 +137,14 @@ test("Codex 1 (round 14): the start search's probes are charged: the 3,535-row p
   assert.deepEqual(out.refusals, ["pairing-budget", "interval-empty"]);
   assertWork(out, 2 * n);
 });
+
+test("Codex 9 (round 15): the initial matching on a chain of overlapping bands (8,998 legs, 4,500 rows) stays within seconds", () => {
+  // The initial maximum matching isn't charged to the budget (spec §3.6); on a chain of adjacent
+  // bands its augmenting paths walk the chain, ~2 · 10⁷ edge visits here (~10⁸ and ~7 s at the
+  // parser's limit, 9,999 rows). Bounded, not reworked (round 15).
+  const out = dense(4500, "chain");
+  assert.deepEqual(out.refusals, ["unpaired-ledger"]);
+  assert.deepEqual([out.complete, out.pairs, out.searchWork], [false, 4500, 0]);
+  assert.ok(out.edgeVisits < 25_000_000, `${out.edgeVisits} edge visits`);
+  assert.ok(out.wallMs < 20_000, `${out.wallMs} ms`);
+});

@@ -19,6 +19,11 @@ const PATTERNS: [string, RegExp][] = [
   ["Decimal.of(", /\bDecimal\.of\(/],
   // A unary plus on a value: after an operator, bracket, comma or `return`, not `++` or `+=`.
   ["unary +", /(?:^|[=(,:?!&|[{;]|\breturn)\s*\+(?![+=])\s*[A-Za-z_($]/],
+  // A unary minus on a value (it coerces a string to a float: -a.amount.toString()), likewise (round 15).
+  ["unary -", /(?:^|[=(,:?!&|[{;]|\breturn)\s*-(?![-=])\s*[A-Za-z_($]/],
+  // Arithmetic that only coerces: x * 1, x - 0 (round 15).
+  ["* 1", /\*\s*1(?![\d.])/],
+  ["- 0", /[^-]-\s*0(?![\d.])/],
 ];
 
 /** Each allowed use: the file, a snippet of the line, and why it's not money, quantity or an exact instant. */
@@ -73,7 +78,10 @@ test("float guard: the patterns catch what they're for", () => {
   for (const bad of [
     "const x = Number(a.amount.toString());", "const y = parseFloat(s);", "const n = parseInt(s, 10);", "a.toFixed(2)", "x.toPrecision(3)",
     "const z = +a.amount;", "return +s;", "f(+x)", "Math.round(a)", "Math.trunc(b)", "Decimal.of(x)", "Number.parseFloat(s)", "s.map(Number)",
+    "Decimal.parse(String(-a.amount.toString()))", "return -s;", "const n = -x;", "const c = s * 1;", "const d = s - 0;", "f(x-0)",
   ]) assert.ok(caught(bad), bad);
-  for (const ok of ["a + b", "i++", "x += 1", "a.add(b)", "`${a}+${b}`", "const s = a.toString();"]) assert.ok(!caught(ok), ok);
+  for (const ok of ["a + b", "i++", "x += 1", "a.add(b)", "`${a}+${b}`", "const s = a.toString();", "a - b", "i--", "x -= 1", "const k = -1;", "n * 10", "x - 0.5", "a.sub(b)", "y * 1000", "z - 01"]) {
+    assert.ok(!caught(ok), ok);
+  }
   assert.deepEqual(code("const a = 1; // Number(x)\n/* parseFloat */ const b = 2;"), ["const a = 1; ", " ".repeat(16) + " const b = 2;"]);
 });

@@ -3543,3 +3543,114 @@ test("S3: replay orders a day's rows by number: a deposit and ten buys, at incep
   assert.deepEqual(stored.map((x) => x.recordId), planned);
   assert.deepEqual(stored.map((x) => x.dayOrder), Array.from({ length: 11 }, (_, k) => k + 1));
 });
+
+// ---------------------------------------------------------------------------------------------------
+// Round 15: T1 (the caller's record), T2 (unary minus: tests/core-float-guard.test.ts), T3
+// (tests/core-device-tz.test.ts), Codex 1, 2, 6, 7, agy 1
+
+test("T1: a refused preview leaves the caller's record as it was; a later append and its re-drop have no phantom key", () => {
+  const f = afterDrops(parsedDay(NOV16, [{ date: NOV16, price: "1" }], [{ kind: "dep", date: NOV16, amount: "10", balance: "10" }, { kind: "buy", date: NOV16, amount: "1", balance: "9" }]));
+  const record = f.record!;
+  const snapshot = JSON.stringify(record);
+  const dates = [...record.intervalDates];
+  // Another client's drop with a 17/11 ledger row, analysed against the record itself (not a copy).
+  const other = csvDrop({ from: NOV17, to: NOV17, code: "ZZ0002", trades: [{ date: NOV17, price: "1" }], rows: [{ kind: "buy", date: NOV17, amount: "1", balance: "8" }], opening: "9" });
+  const preview = analyseDrop({ statement: other, built: build(other, LISTINGS, TZ), stored: { activities: f.activities, record, intervals: {} }, listings: LISTINGS, salt: SALT, timezoneNow: TZ });
+  assert.ok(preview.refusals.some((r) => r.code === "client-code"));
+  assert.equal(JSON.stringify(record), snapshot);
+  assert.deepEqual(record.intervalDates, dates);
+  // A valid append through 18/11 with no 17/11 ledger rows commits, and re-drops cleanly.
+  const append = csvDrop({ from: NOV17, to: "2026-11-18", trades: [{ date: "2026-11-18", price: "1" }], rows: [{ kind: "buy", date: "2026-11-18", amount: "1", balance: "8" }], opening: "9" });
+  const a = analyse(f, append, LISTINGS, TZ).analysis;
+  assert.deepEqual(a.refusals, []);
+  importInto(f, a, a.toSend.map((i) => storedFromPlan(a.plan[i])));
+  assert.deepEqual(f.record!.intervalDates, [NOV16, "2026-11-18"]);
+  assert.deepEqual(codes(f, append), []);
+});
+
+test("T2: a parsed ₹500-trillion append: the historical buy's replay cash keeps the paisa, and the rounding is a ₹0.0016 CREDIT", () => {
+  // 16/11: ₹500,000,000,003,000.01 deposited, a ₹500,000,000,000,000.01 buy: ₹3,000 left.
+  const dep = big("3000.01");
+  const f = afterDrops(parsedDay(NOV16, [{ date: NOV16, price: big("0.01") }], [{ kind: "dep", date: NOV16, amount: dep, balance: dep }, { kind: "buy", date: NOV16, amount: big("0.01"), balance: "3000" }]));
+  // 17/11: a ₹1.0016 buy printed −1.00: settled 2,998.9984, printed 2,999.00.
+  const next = parsedDay(NOV17, [{ date: NOV17, price: "1.0016" }], [{ kind: "buy", date: NOV17, amount: "1", balance: "2999" }], "3000");
+  const a = analyse(f, next, LISTINGS, TZ).analysis;
+  assert.deepEqual(a.refusals, []);
+  const hist = a.replay.find((x) => x.origin === "stored" && x.type === "BUY")!;
+  assert.deepEqual([hist.amount.toString(), hist.cash.toString()], [big("0.01"), "-" + big("0.01")]);
+  const rounding = a.plan.find((p) => p.role === "rounding")!;
+  assert.deepEqual([rounding.row.activityType, rounding.row.amount], ["CREDIT", "0.0016"]);
+});
+
+test("Codex 1: STT legs of buys and sales with one security, dates and amount are interchangeable: the second matching", () => {
+  // ₹200 deposited; buys of ₹1.004, ₹2.004 and ₹0.996 on debits −2, −1, −1 (balances 198, 197,
+  // 196: ₹0.996 must come first), six more buys and nine sales, each with ₹0.01 STT (made up).
+  const d = NOV16;
+  const buys = ["1.004", "2.004", "0.996", "3", "4", "5", "6", "7", "8"];
+  const sells = ["11", "12", "13", "14", "15", "16", "17", "18", "19"];
+  const trades = [
+    ...buys.map((p) => buy(ETF, d, p, { stt: D("0.01"), settlementAmount: D(p).add(D("0.01")) })),
+    ...sells.map((p) => buy(ETF, d, p, { side: "SELL", stt: D("0.01"), settlementAmount: D(p).sub(D("0.01")) })),
+  ];
+  let exact = D("200");
+  const rows: Partial<LedgerRow>[] = [deposit(d, "200", "200")];
+  const step = (r: Partial<LedgerRow>, cash: Decimal) => {
+    exact = exact.add(cash);
+    rows.push({ ...r, balance: exact.round(2) });
+  };
+  step(buyRow(ETF, d, "-2", "0"), D("-2.004"));
+  step(buyRow(ETF, d, "-1", "0"), D("-0.996"));
+  step(buyRow(ETF, d, "-1", "0"), D("-1.004"));
+  assert.deepEqual(rows.slice(1).map((r) => r.balance!.toString()), ["198", "197", "196"]);
+  for (const p of buys.slice(3)) step(buyRow(ETF, d, "-" + p, "0"), D(p).neg());
+  for (const p of sells) step({ ...buyRow(ETF, d, p, "0"), kind: "Sell" }, D(p));
+  for (let k = 0; k < 18; k++) step(stt(ETF, d, "0.01", "0"), D("-0.01"));
+  const st = oneDay(d, trades, rows);
+  const a = analyse(emptyFake(), st, LISTINGS, TZ).analysis;
+  assert.deepEqual(a.refusals, []);
+  assert.equal(a.pairing.matchingsChecked, 2);
+});
+
+test("Codex 2: a stored buy with no STT is pending with origin `stored`, and leaves no rounding", () => {
+  // 16/11: ₹10 deposited, a ₹5 buy settling 18/11. 17/11: a ₹1 buy settled that day: 10 → 9.
+  const f = afterDrops(csvDrop({ from: NOV16, to: NOV16, trades: [{ date: NOV16, settle: "2026-11-18", price: "5" }], rows: [{ kind: "dep", date: NOV16, amount: "10", balance: "10" }] }));
+  const pendingId = f.activities.find((x) => x.activityType === "BUY")!.recordId;
+  const next = parsedDay(NOV17, [{ date: NOV17, price: "1" }], [{ kind: "buy", date: NOV17, amount: "1", balance: "9" }], "10");
+  const a = analyse(f, next, LISTINGS, TZ).analysis;
+  assert.deepEqual(a.refusals, []);
+  assert.deepEqual(a.pendingAtTo.filter((p) => p.origin === "stored").map((p) => p.recordId), [pendingId]);
+  assert.ok(a.rounding.computed && a.rounding.days.every((x) => x.rounding.isZero()));
+  assert.equal(a.plan.filter((p) => p.role === "rounding").length, 0);
+});
+
+test("Codex 6: row classes key every list a row is in: [1, 4, 3, 2]", () => {
+  // ₹5 deposited; debits −1, −1, −1.01, −1.01 (balances 4, 3, 2, 0.98); buys ₹1, ₹1.01, ₹1.005, ₹1.
+  const d = NOV16;
+  const st = oneDay(d, ["1", "1.01", "1.005", "1"].map((p) => buy(ETF, d, p)), [
+    deposit(d, "5", "5"), buyRow(ETF, d, "-1", "4"), buyRow(ETF, d, "-1", "3"), buyRow(ETF, d, "-1.01", "2"), buyRow(ETF, d, "-1.01", "0.98"),
+  ]);
+  const a = analyse(emptyFake(), st, LISTINGS, TZ).analysis;
+  assert.deepEqual(a.refusals, []);
+  assert.deepEqual(assignment(a, st), [1, 4, 3, 2]);
+});
+
+test("Codex 7: 29 February 2000 is a valid calendar date (a century leap year)", () => {
+  assert.ok(instantSeconds("2000-02-29T09:00:01Z"));
+  assert.ok(instantSeconds("2000-02-29T21:00:01+05:30"));
+  assert.equal(instantSeconds("2100-02-29T09:00:01Z"), undefined);
+});
+
+test("agy 1: a committed row on `from` whose stored date moved before `from` fails C11 (rebuilt unmatched)", () => {
+  // s02 over s01 starts 19/11; one committed 19/11 row now reads 18/11 (its digest recomputed).
+  const f = afterS01();
+  const a0 = analyse(f, S02(), LISTINGS, TZ).analysis;
+  assert.deepEqual(a0.refusals, []);
+  const moved = f.activities.find((x) => x.localDate === "2026-11-19")!;
+  edit(f, (x) => x.recordId === moved.recordId, { localDate: "2026-11-18" });
+  rehash(f);
+  const a = analyse(f, S02(), LISTINGS, TZ).analysis;
+  const i = a.plan.findIndex((p) => p.row.sourceRecordId === moved.recordId);
+  assert.equal(a.overlap.ok, false);
+  assert.deepEqual(a.overlap.rebuiltUnmatched, [i]);
+  assert.ok(a.refusals.some((r) => r.code === "overlap"));
+});

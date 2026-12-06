@@ -20,6 +20,7 @@ import { Decimal, type LedgerRow, type Statement, type Trade, readDrop } from ".
 //   balance needs two ₹499.996 legs, which only the relaxed walk allows, so no matching is
 //   eligible, the relaxed walk passes, and each check re-walks the unique block;
 // - "short": n ₹1 buys on n/2 −1.00 rows: no complete matching (C4);
+// - "chain": 2(n − 1) buys on n rows in overlapping bands: no complete matching (C4);
 // - "scan": n ₹1 buys, a group of ₹2 buys and a ₹1.005 buy whose −1.01 row is first (see below).
 const n = Number(process.argv[2] ?? 19_000);
 const mode = process.argv[3] ?? "identical";
@@ -53,6 +54,14 @@ if (mode === "pin") {
     // The PMS took the ₹2 group in reverse.
     ...[...twos].reverse().map((p) => ({ printed: "-2", cash: D(p) })),
   ];
+} else if (mode === "chain") {
+  // Codex 9 (round 15): n rows printed −1.00, −1.01, … and two legs per adjacent pair of rows,
+  // priced half a paisa between them (₹1.005 fits −1.00 and −1.01): 2(n − 1) legs on n rows, a
+  // chain of overlapping bands with no complete matching (C4).
+  deposit0 = Decimal.of(n * 100);
+  const band = (k: number) => D("1").add(D(String(k)).mul(D("0.01")));
+  prices = Array.from({ length: n - 1 }, (_, k) => band(k).add(D("0.005")).toString()).flatMap((p) => [p, p]);
+  rows = Array.from({ length: n }, (_, j) => ({ printed: "-" + D("1").add(D(String(j)).mul(D("0.01"))).toString(), cash: D("1").add(D(String(j)).mul(D("0.01"))) }));
 } else if (mode === "short") {
   // Codex 7 (round 9): n ₹1 buys but only n/2 −1.00 rows, so no complete matching.
   deposit0 = Decimal.of(n * 2);

@@ -25,11 +25,22 @@ export interface Fake {
 }
 
 export const emptyFake = (accountId = "acct-1"): Fake => ({ accountId, activities: [], storage: {}, generations: 0 });
-/** Stored rows are never mutated in place, so a shallow copy is a snapshot. */
+/** Stored rows are never mutated in place, so a shallow copy is a snapshot; the record's arrays are copied too. */
 export const cloneFake = (f: Fake): Fake => ({
-  accountId: f.accountId, activities: [...f.activities], ...(f.record ? { record: { ...f.record } } : {}),
+  accountId: f.accountId, activities: [...f.activities], ...(f.record ? { record: copyRecord(f.record) } : {}),
   storage: { ...f.storage }, generations: f.generations,
 });
+const copyRecord = (r: AccountRecord): AccountRecord => ({ ...r, intervalDates: [...r.intervalDates], ...(r.batch ? { batch: { ...r.batch } } : {}) });
+/**
+ * The record as the host hands it to the core: a deep-frozen copy, so a core function that changed
+ * the caller's record in place (say, merging `intervalDates` into it) throws in every test.
+ */
+export function frozenRecord(r: AccountRecord): AccountRecord {
+  const c = copyRecord(r);
+  Object.freeze(c.intervalDates);
+  if (c.batch) Object.freeze(c.batch);
+  return Object.freeze(c);
+}
 export const setKey = (f: Fake, generation: string, date: string, i: Interval) => {
   f.storage[intervalKey(f.accountId, generation, date)] = i;
 };
@@ -81,7 +92,7 @@ export const view = (f: Fake): StoredState => {
       return Reflect.ownKeys(t);
     },
   });
-  return { activities: f.activities, ...(f.record ? { record: f.record } : {}), intervals };
+  return { activities: f.activities, ...(f.record ? { record: frozenRecord(f.record) } : {}), intervals };
 };
 
 /** Analyse a drop against the fake, built with the pinned timezone. */
@@ -90,7 +101,7 @@ export function analyse(f: Fake, statement: Statement, listings: Listings, timez
   // As the host does: the period gate first, before the build and before any interval key is read.
   if (periodRefusal(statement)) {
     const none: BuildResult = { activities: [], trades: [], dayCounts: {}, timezone, problems: [] };
-    const stored = { activities: f.activities, ...(f.record ? { record: f.record } : {}), intervals: {} };
+    const stored = { activities: f.activities, ...(f.record ? { record: frozenRecord(f.record) } : {}), intervals: {} };
     return { built: none, analysis: analyseDrop({ statement, built: none, stored, listings, salt: SALT, timezoneNow }) };
   }
   reads.builds++;
