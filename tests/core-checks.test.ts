@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   type AccountFacts, type BuildResult, type CheckId, type CheckReport, type DropAnalysis, type Listings, type ReplayItem,
-  Fraction, MATCHING_BUDGET, ORDER_SENSITIVE_NOTE, assign, assignToIntervals, checkDrop, digestOf, recordWithBatch, fifoReplay, findingDescriptions, footerMismatches, footersPass, problemReport,
+  Fraction, MATCHING_BUDGET, ORDER_SENSITIVE_NOTE, Work, assign, assignToIntervals, matchingsForTests, checkDrop, digestOf, recordWithBatch, fifoReplay, findingDescriptions, footerMismatches, footersPass, problemReport,
 } from "../src/core/index.ts";
 import { Decimal, type Statement, problem, readDrop } from "../src/wealthspectrum/index.ts";
 import { buildProblem } from "../src/core/problems.ts";
@@ -1606,4 +1606,31 @@ test("round 5, agy 1: the bottleneck when the end has more room than the start h
   const y = run_(["a", "a", "b", "b"], [1, 1, 2]);
   assert.deepEqual([y.pairs.filter((p) => p.ok).length, y.left.length + y.pairs.filter((p) => !p.ok).length, y.right.length], [3, 1, 0]);
   for (const p of y.pairs.filter((q) => q.ok)) assert.ok(fits(p.left, p.right));
+});
+
+test("round 5, mutation pass: the work accounting: each item read and each candidate examined, greedy and augmenting, nested matchings too", () => {
+  const fits = (l: string, r: number) => l === "a" || r === 1;
+  const run_ = (lefts: string[], rights: number[], work: Work) => assign(lefts, rights, { keyL: () => "", keyR: () => "", viewL: (l) => l, viewR: (r) => r, ok: fits, work });
+  // One of each: 2 items read, 1 candidate examined.
+  const one = new Work(100);
+  run_(["a"], [1], one);
+  assert.equal(one.used, 3);
+  // agy's first case: 7 items; the greedy pass examines one candidate for "a" and one for "b"; the
+  // augmenting path from "b" examines both right classes from "b", then both from "a": 13 units.
+  const w = new Work(100);
+  const a = run_(["a", "a", "b"], [1, 1, 2, 2], w);
+  assert.deepEqual([w.used, w.out, a.pairs.filter((p) => p.ok).length], [13, false, 3]);
+  const short = new Work(12);
+  run_(["a", "a", "b"], [1, 1, 2, 2], short);
+  assert.equal(short.out, true);
+  // A group of two rows against a sale of two reliefs: the outer matching's 3 units, and the rows'
+  // own matching inside the predicate (4 items and its candidates).
+  const r = s01();
+  const q = (k: number) => ({ ...r.st.realised[0], saleRef: "SRQ", isin: Q, saleDate: "2026-11-19", saleQuantity: D("1"), purchaseQuantity: D("1"), purchaseDate: "2026-11-18", saleAmount: D("15"), purchaseAmount: D(String(10 + k)), gain: D(String(5 - k)), position: k });
+  const sale = item({ type: "SELL", localDate: "2026-11-19", isin: Q, quantity: D("2"), amount: D("30"), recordId: "qs", dayOrder: 90 });
+  const disposals = [0, 1].map((k) => ({ saleRecordId: "qs", holding: Q, saleDate: "2026-11-19", lotRecordId: `l${k}`, purchaseDate: "2026-11-18", quantity: D("1"), proceeds: F("15"), cost: F(String(10 + k)) }));
+  const nested = new Work(1000);
+  const m = matchingsForTests.sales([[q(0), q(1)]], [sale], new Map([["qs", disposals]]), nested);
+  assert.equal(m.pairs.filter((p) => p.ok).length, 1);
+  assert.ok(nested.used >= 3 + 4 + 2, `${nested.used}`);
 });
