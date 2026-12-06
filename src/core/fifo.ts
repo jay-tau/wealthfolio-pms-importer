@@ -80,6 +80,8 @@ export function fifoReplay(replay: readonly ReplayItem[]): FifoResult {
     let left = quantity;
     while (left.sign() > 0 && queue.length > 0) {
       const lot = queue[0];
+      // (When the lot holds exactly what's left, either branch takes the same quantity: `lt` here is
+      // an equivalent mutant.)
       const take = lot.quantity.lte(left) ? lot.quantity : left;
       const cost = lot.cost.mul(Fraction.from(take)).div(Fraction.from(lot.quantity));
       disposals.push({
