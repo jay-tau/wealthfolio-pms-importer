@@ -137,7 +137,9 @@ export function classFlow(capL: readonly number[], capR: readonly number[], edge
           continue;
         }
         if (v === S) break;
-        // A dead end: never enter it again this phase, and move past the edge that led here.
+        // A dead end: never enter it again this phase, and move past the edge that led here. (The
+        // current-arc pointers alone already keep the result; the mark only saves work: leaving it
+        // out is an equivalent mutant, round 2.)
         level[v] = -1;
         const back = path.pop()!;
         v = to[back ^ 1];

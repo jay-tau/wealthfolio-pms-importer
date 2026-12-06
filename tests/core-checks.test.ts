@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   type AccountFacts, type BuildResult, type CheckId, type CheckReport, type DropAnalysis, type Listings, type ReplayItem,
-  Fraction, ORDER_SENSITIVE_NOTE, checkDrop, digestOf, recordWithBatch, fifoReplay, findingDescriptions, footerMismatches, footersPass, problemReport,
+  Fraction, ORDER_SENSITIVE_NOTE, assignToIntervals, classFlow, checkDrop, digestOf, recordWithBatch, fifoReplay, findingDescriptions, footerMismatches, footersPass, problemReport,
 } from "../src/core/index.ts";
 import { Decimal, type Statement, problem, readDrop } from "../src/wealthspectrum/index.ts";
 import { buildProblem } from "../src/core/problems.ts";
@@ -1171,4 +1171,56 @@ test("round 2, Codex 14: lots of 0.999 and 1.001 sold together don't match two p
   const row = gainsRow(r.st.realised[0], { saleRef: "SRQ", isin: Q, saleDate: "2026-11-19", purchaseDate: "2026-11-18", saleAmount: D("15"), purchaseAmount: D("10"), gain: D("5") });
   const rep = check(r, { st: { ...r.st, realised: [...r.st.realised, row, row] }, analysis: { ...r.analysis, replay } });
   assert.deepEqual(codes(rep, "C9"), ["gains-row-unmatched", "gains-row-unmatched", "gains-disposal-unmatched"]);
+});
+
+test("round 2, mutation pass: the class flow is a maximum one, whichever way the first phase goes", () => {
+  // One left class fits R0 and R1, the other only R0: two pairs, though giving the flexible one R0
+  // first leaves the other nothing until a second phase reroutes it to R1. Each of the two as the
+  // flexible one, its edges in either order.
+  for (const flexible of [0, 1]) {
+    const other = 1 - flexible;
+    for (const mine of [[[flexible, 0], [flexible, 1]], [[flexible, 1], [flexible, 0]]] as [number, number][][]) {
+      for (const edges of [[...mine, [other, 0]], [[other, 0], ...mine]] as [number, number][][]) {
+        const flow = classFlow([1, 1], [1, 1], edges);
+        assert.equal(flow.reduce((t, f) => t + f, 0), 2, JSON.stringify(edges));
+        assert.equal(flow[edges.findIndex(([i]) => i === other)], 1, JSON.stringify(edges));
+      }
+    }
+  }
+  // Capacities: three of a class to two classes of one and two.
+  assert.deepEqual(classFlow([3], [1, 2], [[0, 0], [0, 1]]), [1, 2]);
+});
+
+test("round 2, mutation pass: the interval assignment takes intervals by their upper end", () => {
+  // Rows [1, 3] then [2, 2], lots at 2 and 3: taking rows in order would give [1, 3] the 2 and
+  // leave [2, 2] nothing; by upper end, both fit.
+  const rows = [{ lo: "1", hi: "3" }, { lo: "2", hi: "2" }];
+  const a = assignToIntervals(rows, ["2", "3"], () => "", () => "", (r) => [F(r.lo), F(r.hi)], (v) => F(v));
+  assert.deepEqual([a.pairs.map((p) => [p.left.lo, p.right, p.ok]), a.left, a.right], [[["2", "2", true], ["1", "3", true]], [], []]);
+  // An empty interval takes nothing, and a lot above every interval is left over.
+  const b = assignToIntervals([{ lo: "1", hi: "1" }], ["2"], () => "", () => "", (r) => [F(r.lo), F(r.hi)], (v) => F(v));
+  assert.deepEqual(b.pairs.map((p) => p.ok), [false]);
+});
+
+test("round 2, mutation pass: recovery names only the saved rows outside the margin, not the rest of their day", () => {
+  // s03 staged after s01; the 24/11 sale saved at 02:59:59 local (21:29:59Z on 23/11), its STT unsent.
+  const f = afterS01();
+  const a = analyse(f, S03(), LISTINGS, TZ).analysis;
+  const sale = a.plan.findIndex((p) => p.localDate === "2026-11-24" && p.role === "trade");
+  assert.ok(a.plan.some((p, i) => i !== sale && p.localDate === "2026-11-24"));
+  importInto(f, a, [{ ...storedFromPlan(a.plan[sale]), instant: "2026-11-23T21:29:59+00:00" }], { crash: true });
+  const rt = run(f, S03()).analysis.refusals.find((x) => x.code === "recovery-times");
+  assert.ok(rt && rt.code === "recovery-times");
+  assert.deepEqual([rt.dates, rt.rows], [["2026-11-24"], [sale]]);
+});
+
+test("round 2, mutation pass: the cash booked at `to` of an opening-only drop leaves out a stored trade still pending", () => {
+  // 16/11: ₹100 in, a ₹10 buy pending until 19/11. 17/11: no Bank Book row; a ₹5 buy, pending too.
+  const f = emptyFake();
+  commitDrop(f, csvDrop({ from: "2026-11-16", to: "2026-11-16", trades: [{ date: "2026-11-16", settle: "2026-11-19", price: "10" }], rows: [{ kind: "dep", date: "2026-11-16", amount: "100", balance: "100" }] }));
+  const st0 = csvDrop({ from: "2026-11-17", to: "2026-11-17", trades: [{ date: "2026-11-17", settle: "2026-11-19", price: "5" }], rows: [], opening: "100" });
+  const st = { ...st0, appraisal: { cash: D("100"), recPayable: D("-15") } };
+  const r = run(f, st);
+  assert.ok(r.analysis.rounding.computed && r.analysis.rounding.settledAtTo.eq(D("100")));
+  assert.deepEqual(codes(check(r), "C6"), []);
 });

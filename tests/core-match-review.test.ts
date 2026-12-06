@@ -2719,7 +2719,10 @@ test("Codex 5 (round 8): recovery order between a saved row and an unsent one ac
   // dates are passed as committed (committedTo 5 March), so the saved rows' margin isn't checked
   // and only the cross-date order decides.
   const plan = [{ ...first.plan[1], instant: "2010-03-04T15:00:00+00:00" }, first.plan[2]];
-  assert.deepEqual(noRows([recoveryTimes(plan, [f.activities[1]], tz, "2010-03-05")]), [{ ok: false, dates: ["2010-03-05"] }]);
+  const cross = recoveryTimes(plan, [f.activities[1]], tz, "2010-03-05");
+  assert.deepEqual(noRows([cross]), [{ ok: false, dates: ["2010-03-05"] }]);
+  // It names the row out of order across dates: the saved 5 March deposit (step 6, round 2).
+  assert.deepEqual(cross.ok ? [] : cross.rows, [1]);
   assert.ok(recoveryTimes(plan, [{ ...f.activities[1], instant: "2010-03-04T16:00:01Z" }], tz, "2010-03-05").ok);
   // As the batch's (nothing committed), the saved 5 March row at 00:00:01 is outside the margin itself.
   assert.deepEqual(noRows([recoveryTimes(plan, [{ ...f.activities[1], instant: "2010-03-04T16:00:01Z" }], tz)]), [{ ok: false, dates: ["2010-03-05"] }]);
