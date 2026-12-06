@@ -1906,9 +1906,10 @@ test("H1: a row sent before committed history in instant order is refused, befor
   const late = r.refusals.find((x) => x.code === "history-order");
   assert.ok(late && late.code === "history-order");
   assert.deepEqual(late.recordIds, [rounding.row.sourceRecordId]);
-  // On read-back, had the buy been sent at 03:00:01Z, both.
+  // On read-back, had the buy been sent at 03:00:01Z, both. (The read-back belongs to the admitted
+  // analysis whose batch the record holds, `d`: a refused one can't be committed.)
   const after = [...f.activities, { ...storedFromPlan(buyRow, GOOSE), instant: "2009-11-01T03:00:01Z" }];
-  const back = commit(r, f.record!, after);
+  const back = commit(d, f.record!, after);
   assert.ok(!back.ok);
   assert.deepEqual([...back.historyOrder].sort(), [buyRow.row.sourceRecordId, rounding.row.sourceRecordId].sort());
 });
@@ -3257,7 +3258,7 @@ test("Codex 7: the committed side of the history check covers every row: a commi
   const late = r.refusals.find((x) => x.code === "history-order");
   assert.ok(late && late.code === "history-order");
   assert.deepEqual([...late.recordIds].sort(), ids);
-  const back = commit(r, g.record!, g.activities);
+  const back = commit(d, g.record!, g.activities);
   assert.ok(!back.ok);
   assert.deepEqual([...back.historyOrder].sort(), ids);
 });
@@ -3872,4 +3873,42 @@ test("CodeRabbit 4: a deposit row without its deposit makes the drop incomplete 
   assert.deepEqual([p.complete, p.eligible, calls], [false, false, 0]);
   assert.deepEqual(p.unpairedRows, [0]);
   assert.equal(p.pairs.length, 1);
+});
+
+test("CodeRabbit 7: commit takes only an admitted drop, against the record whose batch is that drop's", () => {
+  const f = afterS01();
+  // A refused drop (a gap): its plan is empty and its `to` is later than the record's.
+  const later = { ...S03(), period: { from: "2026-11-23", to: "2026-11-25" } };
+  const refused = analyse(f, later, LISTINGS, TZ).analysis;
+  assert.ok(refused.refusals.length > 0);
+  assert.throws(() => commit(refused, f.record!, f.activities), /refused drop/);
+  // An admitted drop needs step 2's record: none, another drop's, or another plan's is refused.
+  const a = analyse(f, S03(), LISTINGS, TZ).analysis;
+  assert.deepEqual(a.refusals, []);
+  const rows = [...f.activities, ...a.toSend.map((i) => storedFromPlan(a.plan[i]))];
+  assert.throws(() => commit(a, f.record!, rows), /batch is this drop's/);
+  const staged = recordWithBatch(a, f.record, "G9");
+  assert.throws(() => commit(a, { ...staged, batch: { ...staged.batch!, to: "2026-11-26" } }, rows), /batch is this drop's/);
+  assert.throws(() => commit(a, { ...staged, batch: { ...staged.batch!, planHash: "0".repeat(64) } }, rows), /batch is this drop's/);
+  assert.ok(commit(a, staged, rows).ok);
+  // A drop with nothing to send commits the same way (a re-drop of committed days).
+  const again = analyse(f, S01(), LISTINGS, TZ).analysis;
+  assert.deepEqual([again.refusals, again.toSend], [[], []]);
+  assert.ok(commit(again, recordWithBatch(again, f.record, "G9"), f.activities).ok);
+});
+
+test("CodeRabbit 8: replay gives each row its instant in Wealthfolio: saved rows their stored one, retimed rows theirs", () => {
+  // UTC, s01: only 16/11's order 2 saved, at 10:00:02 (an hour late): order 1 is retimed to 10:00:01.
+  const { f, first } = crashedIn("UTC", (d, k) => d === "2026-11-16" && k === 2, () => "2026-11-16T10:00:02Z");
+  const r = recoverIn(f, "UTC");
+  assert.deepEqual(r.refusals, []);
+  const at = (k: number) => first.plan.find((p) => p.localDate === "2026-11-16" && p.order === k)!.row.sourceRecordId;
+  const replayed = (k: number) => r.replay.find((x) => x.recordId === at(k))!.instant;
+  assert.equal(canonicalInstant(replayed(1)), "2026-11-16T10:00:01Z");
+  assert.equal(replayed(2), "2026-11-16T10:00:02Z");
+  // The plan and what's sent are as before: order 2 isn't sent; order 1 goes out at 10:00:01.
+  assert.ok(!r.toSend.some((i) => r.plan[i].row.sourceRecordId === at(2)));
+  const one = r.plan.find((p) => p.row.sourceRecordId === at(1))!;
+  assert.equal(payloadUtc(one.row.date), "2026-11-16T10:00:01Z");
+  assert.equal(r.plan.find((p) => p.row.sourceRecordId === at(2))!.instant, first.plan.find((p) => p.row.sourceRecordId === at(2))!.instant);
 });

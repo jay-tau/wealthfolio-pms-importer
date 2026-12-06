@@ -24,7 +24,7 @@ import { Decimal, type Statement, readDrop } from "../src/wealthspectrum/index.t
 import { plain } from "./support/decimal.ts";
 import { type History, type Period, SECURITIES, consecutive, histories, slice, startsWithoutGap } from "./support/period.ts";
 import { render } from "./support/render.ts";
-import { type Fake, analyse, cloneFake, currentKeys, emptyFake, importInto, storedFromPlan } from "./support/stored-fake.ts";
+import { type Fake, analyse, currentKeys, emptyFake, importInto, storedFromPlan } from "./support/stored-fake.ts";
 
 const TZ = "Asia/Kolkata";
 const LISTINGS: Listings = Object.fromEntries(SECURITIES.map((s) => [s.isin, {
@@ -41,6 +41,8 @@ interface Model {
   batch?: [string, string];
   /** The last checkpoint seen, to check it never moves back. */
   lastTo: string | null;
+  /** The checkpoint the model expects: advanced only when a drop commits (round 18, CodeRabbit). */
+  expectedTo: string | null;
   /**
    * Total shift applied to stored instants by `tzRulesChange`, in hours, and the lowest and highest
    * it has been. A row saved when the shift was s has since moved by shift − s, so keeping the whole
@@ -88,12 +90,15 @@ function accepts(m: Model, from: string, to: string): boolean {
 }
 
 /**
- * Drop [from, to] through the write protocol. `crash` stores only the first k new rows and stops;
- * `crashInStep4` stores every row, then writes only that many interval keys and stops.
+ * Drop [from, to] through the write protocol. `crash` stores only the first k new rows and stops
+ * ("split-date": a k that splits one date, its last saved row and first missing row on the same
+ * local date); `crashInStep4` stores every row, then writes only that many interval keys and stops.
  */
-function drop(tc: TestCase, m: Model, from: string, to: string, opts: { crash?: number; crashInStep4?: number } = {}): DropAnalysis {
+function drop(tc: TestCase, m: Model, from: string, to: string, opts: { crash?: number | "split-date"; crashInStep4?: number } = {}): DropAnalysis {
   const st = statementOf(m, from, to);
-  const before = cloneFake(m.fake);
+  // Every value, nested ones included: cloneFake shares the stored row objects, so it couldn't see
+  // a row changed in place (round 18, CodeRabbit).
+  const before = JSON.stringify(m.fake);
   const { analysis } = analyse(m.fake, st, LISTINGS, TZ);
   const expected = accepts(m, from, to);
   m.log.push(`[${from},${to}] ${JSON.stringify(opts)}: ${analysis.refusals.map((r) => r.code).join(",") || "ok"}`);
@@ -112,13 +117,20 @@ function drop(tc: TestCase, m: Model, from: string, to: string, opts: { crash?: 
     // pairing when a settlement in it belongs to a trade before it (C2's first-import rules are step 6's).
     else if (recordTo(m) !== null) assert.ok(analysis.refusals.some((r) => r.code === "gap"));
     else assert.ok(analysis.refusals.some((r) => r.code === "opening-balance" || r.code === "unpaired-ledger"));
-    assert.deepEqual(m.fake, before, "nothing is stored while a refusal is returned");
+    assert.equal(JSON.stringify(m.fake), before, "nothing is stored, or changed, while a refusal is returned");
     return analysis;
   }
   assert.deepEqual(analysis.refusals, [], "accepted");
   const rows = analysis.toSend.map((i) => storedFromPlan(analysis.plan[i]));
   if (opts.crash !== undefined) {
-    importInto(m.fake, analysis, rows.slice(0, Math.min(opts.crash, rows.length)), { crash: true });
+    let k: number;
+    if (opts.crash === "split-date") {
+      const dateOf = (j: number) => analysis.plan[analysis.toSend[j]].localDate;
+      const splits = rows.map((_, j) => j).filter((j) => j > 0 && dateOf(j - 1) === dateOf(j));
+      tc.assume(splits.length > 0);
+      k = tc.draw(gs.sampledFrom(splits));
+    } else k = Math.min(opts.crash, rows.length);
+    importInto(m.fake, analysis, rows.slice(0, k), { crash: true });
     m.batch = [from, to];
   } else if (opts.crashInStep4 !== undefined) {
     importInto(m.fake, analysis, rows, { crashInStep4: opts.crashInStep4 });
@@ -126,6 +138,7 @@ function drop(tc: TestCase, m: Model, from: string, to: string, opts: { crash?: 
   } else {
     importInto(m.fake, analysis, rows);
     m.batch = undefined;
+    m.expectedTo = m.expectedTo !== null && m.expectedTo > to ? m.expectedTo : to;
     // Every planned row is stored exactly once.
     const ids = new Set(m.fake.activities.map((x) => x.recordId));
     for (const p of analysis.plan) assert.ok(ids.has(p.row.sourceRecordId));
@@ -202,7 +215,9 @@ const machine: hegel.stateful.StateMachine<Model> = {
       tc.assume(t + 1 <= lastDay(m));
       const from = t < 0 ? m.h.inception : drawStart(tc, m, t);
       const to = m.h.days[pick(tc, t + 1, lastDay(m))];
-      if (tc.draw(gs.booleans())) drop(tc, m, from, to, { crash: pick(tc, 0, 40) });
+      const kind = tc.draw(gs.sampledFrom(["prefix", "split-date", "step4"]));
+      if (kind === "prefix") drop(tc, m, from, to, { crash: pick(tc, 0, 40) });
+      else if (kind === "split-date") drop(tc, m, from, to, { crash: "split-date" });
       else drop(tc, m, from, to, { crashInStep4: pick(tc, 0, 8) });
     },
     // The device's tz rules change: every rebuilt instant moves by an hour against the stored ones
@@ -244,6 +259,11 @@ const machine: hegel.stateful.StateMachine<Model> = {
       const ids = m.fake.activities.map((x) => x.recordId);
       assert.equal(new Set(ids).size, ids.length, "no record ID is stored twice");
     } },
+    checkpointAndBatchAsModelled: { alwaysCheck: true, check: (_tc, m) => {
+      assert.equal(recordTo(m), m.expectedTo, "the checkpoint moves only when a drop commits");
+      const b = m.fake.record?.batch;
+      assert.deepEqual(b ? [b.from, b.to] : undefined, m.batch, "the open batch is the crashed drop's");
+    } },
     checkpointNeverMovesBack: { alwaysCheck: true, check: (_tc, m) => {
       const to = recordTo(m);
       if (m.lastTo !== null) assert.ok(to !== null && to >= m.lastTo, "the checkpoint never moves back");
@@ -280,7 +300,7 @@ function newModel(h: History, starts: number[]): Model {
   const full = slice(h, h.inception, h.days[h.days.length - 1]);
   const ledger = new Map<string, { balance: Decimal; exact: Decimal }>();
   for (const r of full.bank.rows) ledger.set(r.setDate, { balance: D(plain(r.balance)), exact: D(plain(r.balanceExact)) });
-  return { h, pieces: consecutive(h, starts), fake: emptyFake(), lastTo: null, shift: 0, shiftLo: 0, shiftHi: 0, ledger, statements: new Map(), log: [] };
+  return { h, pieces: consecutive(h, starts), fake: emptyFake(), lastTo: null, expectedTo: null, shift: 0, shiftLo: 0, shiftHi: 0, ledger, statements: new Map(), log: [] };
 }
 
 test("stateful: drops, overlaps, re-drops, gaps, crashes and recovery keep cash, record IDs and the checkpoint right", () =>
