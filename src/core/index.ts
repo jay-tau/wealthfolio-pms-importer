@@ -16,7 +16,7 @@ export {
   type CommitResult, type DropAnalysis, type DropInput, type PendingTrade, type Refusal,
 } from "./drop.ts";
 export {
-  contains, intersect, intervalEquals, intervalStart, walkInterval, walkPasses,
+  intersect, intervalEquals, intervalStart, walkInterval, walkPasses,
   type IntervalEmpty, type IntervalStart, type IntervalWalk,
 } from "./interval.ts";
 export {
@@ -24,9 +24,10 @@ export {
   type DueTrade, type Leg, type Pair, type Pairing,
 } from "./pairing.ts";
 export {
-  addDays, batchStatus, compareOverlap, compareRows, findGap, fingerprintOf, shortDate, timezoneMatches,
+  addDays, batchStatus, compareOverlap, compareRows, duplicateIds, findGap, fingerprintOf, shortDate, timezoneMatches,
   type BatchStatus, type Differing, type Gap, type Overlap, type OverlapField,
 } from "./periods.ts";
+export { localDateOf, offsetText, recoveryTimes, wallMs, type RecoveryTimes } from "./recovery.ts";
 export { replaySet, type ReplayItem } from "./replay.ts";
 export { computeRounding, roundingActivity, type RoundingDay, type RoundingResult } from "./rounding.ts";
 export {

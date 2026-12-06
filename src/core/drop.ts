@@ -11,16 +11,17 @@ import type { BuildResult, BuiltActivity, Listings } from "./build.ts";
 import { type IntervalWalk, walkInterval, walkPasses } from "./interval.ts";
 import { type Pairing, pairSettlements } from "./pairing.ts";
 import {
-  type BatchStatus, type Gap, type Overlap, batchStatus, compareOverlap, compareRows, findGap, fingerprintOf, timezoneMatches,
+  type BatchStatus, type Gap, type Overlap, batchStatus, compareOverlap, compareRows, duplicateIds, findGap, fingerprintOf, timezoneMatches,
 } from "./periods.ts";
-import type { BuildProblem } from "./problems.ts";
+import { type BuildProblem, buildProblem } from "./problems.ts";
+import { recoveryTimes } from "./recovery.ts";
 import { type ReplayItem, replaySet } from "./replay.ts";
 import { type RoundingResult, computeRounding } from "./rounding.ts";
 import {
   type AccountRecord, type Interval, type StoredActivity, type StoredState,
   digestOf, isPosted, planHash, tradeMetadata,
 } from "./stored.ts";
-import { effectiveTimezone } from "./time.ts";
+import { effectiveTimezone, inDateRange } from "./time.ts";
 
 export interface DropInput {
   statement: Statement;
@@ -32,11 +33,17 @@ export interface DropInput {
   salt: string;
   /** Wealthfolio's timezone setting now. */
   timezoneNow: string | undefined;
+  /**
+   * C5's matching-independent part: the Bank Total and Grand Total footers (spec §6 C5). Step 6
+   * computes it; pairing treats every matching as ineligible when it's false (spec §3.6). Default true.
+   */
+  footersPass?: boolean;
 }
 
 /** Why this part of the core refuses a drop, tagged with the check (or rule) it belongs to. */
 export type Refusal =
   | { code: "forgetting"; check: "forget" }
+  | { code: "period-out-of-range"; check: "C2"; problem: BuildProblem }
   | { code: "timezone"; check: "timezone"; pinned: string; now: string }
   | { code: "gap"; check: "C2"; gap: Gap }
   | { code: "client-code"; check: "C2" }
@@ -47,6 +54,8 @@ export type Refusal =
   | { code: "interval-empty"; check: "C5"; row: number }
   | { code: "opening-balance"; check: "C5" }
   | { code: "interval-differs"; check: "C5"; dates: LocalDate[] }
+  | { code: "interval-missing"; check: "C5"; dates: LocalDate[] }
+  | { code: "recovery-times"; check: "C11"; dates: LocalDate[] }
   | { code: "time"; check: "build"; problem: BuildProblem }
   | { code: "overlap"; check: "C11" };
 
@@ -86,7 +95,23 @@ export interface DropAnalysis {
   replay: ReplayItem[];
   /** The interval keys this drop writes: one per ledger date it covers. */
   intervals: Record<LocalDate, Interval>;
+  /** Each planned trade's ISIN, by record ID (for checking host-resolved assets after `import`). */
+  isinOf: Record<string, string>;
   refusals: Refusal[];
+}
+
+/** A drop refused before anything else is read (no interval key, no pairing). */
+function refusedEarly(input: DropInput, pinned: string, refusal: Refusal): DropAnalysis {
+  const { from, to } = input.statement.period;
+  const record = input.stored.record;
+  return {
+    from, to, firstImport: !record || record.to === null, timezone: pinned, fingerprint: fingerprintOf(input.salt, input.statement.clientCode),
+    digest: undefined, batch: { kind: "none" },
+    pairing: { due: [], carryIns: [], pairs: [], deposits: [], unpairedLegs: [], unpairedRows: [], complete: false, eligible: false, searchSteps: 0, matchingsChecked: 0 },
+    interval: undefined, rounding: { computed: false, reason: "refused" }, plan: [], planHash: planHash([]), alreadyImported: [], toSend: [],
+    overlap: { applicable: false, storedUnmatched: [], rebuiltUnmatched: [], differing: [], afterTo: [], afterToUnexplained: [], needsReview: [], duplicates: [], ok: false },
+    pendingAtTo: [], replay: [], intervals: {}, isinOf: {}, refusals: [refusal],
+  };
 }
 
 export function analyseDrop(input: DropInput): DropAnalysis {
@@ -98,7 +123,13 @@ export function analyseDrop(input: DropInput): DropAnalysis {
   if (built.timezone !== pinned) throw new Error("the build must use the pinned timezone");
   const refusals: Refusal[] = [];
 
-  if (record?.forgetting) refusals.push({ code: "forgetting", check: "forget" });
+  // Refused before any interval key is read: an unfinished Forget (spec §7.3), or a period outside
+  // the dates handled (spec §3.7), where the next-day arithmetic of the gap rule doesn't hold.
+  if (record?.forgetting) return refusedEarly(input, pinned, { code: "forgetting", check: "forget" });
+  if (!inDateRange(from) || !inDateRange(to)) {
+    const problem = buildProblem("date-out-of-range", { report: "transactionStatement" });
+    return refusedEarly(input, pinned, { code: "period-out-of-range", check: "C2", problem });
+  }
   if (!timezoneMatches(pinned, input.timezoneNow)) refusals.push({ code: "timezone", check: "timezone", pinned, now: effectiveTimezone(input.timezoneNow) });
   const gap = findGap(record, from);
   if (gap) refusals.push({ code: "gap", check: "C2", gap });
@@ -111,7 +142,8 @@ export function analyseDrop(input: DropInput): DropAnalysis {
   if (digest && digest.recorded !== digest.recomputed) refusals.push({ code: "digest", check: "C3" });
 
   // Pairing prefers a matching under which C5 passes (spec §3.6); C5 is evaluated only with one.
-  const pairing = pairSettlements(statement, built, stored, (due, pairs) => walkPasses(walkInterval(statement, due, pairs, stored)));
+  const footersPass = input.footersPass ?? true;
+  const pairing = pairSettlements(statement, built, stored, (due, pairs) => footersPass && walkPasses(walkInterval(statement, due, pairs, stored)));
   let interval: IntervalWalk | undefined;
   if (!pairing.complete) refusals.push({ code: "unpaired-ledger", check: "C4" });
   else {
@@ -119,12 +151,13 @@ export function analyseDrop(input: DropInput): DropAnalysis {
     if (interval.opening && !interval.opening.consistent) refusals.push({ code: "opening-balance", check: "C5" });
     if (interval.empty) refusals.push({ code: "interval-empty", check: "C5", row: interval.empty.row });
     if (interval.storedDiffers.length) refusals.push({ code: "interval-differs", check: "C5", dates: interval.storedDiffers.map((x) => x.date) });
+    if (interval.missingKeys.length) refusals.push({ code: "interval-missing", check: "C5", dates: interval.missingKeys });
   }
 
   const rounding = computeRounding(statement, built, stored, pairing);
   if (!rounding.computed && rounding.reason === "time") refusals.push({ code: "time", check: "build", problem: rounding.problem });
   // A rounding whose time can't be given leaves the drop with nothing built (as the builder does).
-  const plan = !rounding.computed && rounding.reason === "time"
+  let plan = !rounding.computed && rounding.reason === "time"
     ? []
     : [...built.activities, ...(rounding.computed ? rounding.activities : [])]
       .sort((a, b) => (a.localDate < b.localDate ? -1 : a.localDate > b.localDate ? 1 : a.order - b.order));
@@ -139,6 +172,13 @@ export function analyseDrop(input: DropInput): DropAnalysis {
 
   const overlap = compareOverlap(plan, stored.activities, record, from, to, batch.kind === "recovery");
   if (!overlap.ok) refusals.push({ code: "overlap", check: "C11" });
+  if (batch.kind === "recovery") {
+    const times = recoveryTimes(plan, stored.activities, pinned);
+    if (times.ok) plan = times.plan;
+    else refusals.push({ code: "recovery-times", check: "C11", dates: times.dates });
+  }
+  const isinOf: Record<string, string> = {};
+  for (const t of built.trades) isinOf[built.activities[t.activity].row.sourceRecordId] = t.isin;
 
   const pendingAtTo: PendingTrade[] = [
     ...built.trades.flatMap((t, i) => (to < t.trade.settlementDate ? [{ origin: "drop" as const, recordId: built.activities[t.activity].row.sourceRecordId, trade: i }] : [])),
@@ -152,7 +192,7 @@ export function analyseDrop(input: DropInput): DropAnalysis {
     pairing, interval, rounding, plan, planHash: hash, alreadyImported, toSend, overlap, pendingAtTo,
     replay: replaySet(plan, built, stored.activities, from, to, listings),
     intervals: interval && !interval.empty ? interval.byDate : {},
-    refusals,
+    isinOf, refusals,
   };
 }
 
@@ -174,31 +214,57 @@ export function recordWithBatch(analysis: DropAnalysis, record: AccountRecord | 
 export type CommitResult =
   /** Write `intervals` under the record's generation, then the record (one write). */
   | { ok: true; record: AccountRecord; intervals: Record<LocalDate, Interval> }
-  | { ok: false; missing: string[]; differing: string[]; extras: string[]; duplicates: string[] };
+  | {
+    ok: false; missing: string[]; differing: string[]; extras: string[]; duplicates: string[];
+    /** Add-on rows anywhere in the account that aren't POSTED. */
+    notPosted: string[];
+    /** The committed rows (dated ≤ the record's `to`) no longer give the record's digest. */
+    digestChanged: boolean;
+    /** Planned trades sent without an `assetId` whose stored asset isn't the host-resolved one. */
+    unresolvedAssets: string[];
+  };
 
 /**
- * Steps 3–4: after `import` (or with nothing to send), every planned row must be stored and POSTED
- * with the planned fields (compared as C11 compares them, so a recovery that spans a tz database
- * update still completes), and no other add-on
- * row may exist after the record's `to`. Then the checkpoint: `to` = max(stored `to`, the drop's
- * `to`), the digest of the rows dated ≤ it, the drop's interval keys, and no batch.
+ * Steps 3–4: after `import` (or with nothing to send), the read-back must show:
+ * - every planned row stored once, POSTED, not flagged for review, with the planned fields (compared
+ *   as C11 compares them, so a recovery that spans a tz database update still completes);
+ * - a trade planned without an `assetId` stored with the asset the host resolved for its ISIN after
+ *   `import` (`resolved`, the confirmed listings with their recorded `assetId`s);
+ * - no other add-on row after the record's `to`, no add-on row that isn't POSTED, and the committed
+ *   history unchanged (its digest still the record's), so an edit made during the wait can't
+ *   become part of history.
+ * Then the checkpoint: `to` = max(stored `to`, the drop's `to`), the digest of the rows dated ≤ it,
+ * the drop's interval keys, and no batch.
  */
-export function commit(analysis: DropAnalysis, record: AccountRecord, storedAfter: readonly StoredActivity[]): CommitResult {
+export function commit(analysis: DropAnalysis, record: AccountRecord, storedAfter: readonly StoredActivity[], resolved: Listings = {}): CommitResult {
   const byId = new Map(storedAfter.map((a) => [a.recordId, a]));
-  const duplicates = [...new Set(storedAfter.map((a) => a.recordId).filter((id, i, ids) => ids.indexOf(id) !== i))];
+  const duplicates = duplicateIds(storedAfter);
   const planned = new Set(analysis.plan.map((a) => a.row.sourceRecordId));
   const missing: string[] = [];
   const compared: { s: StoredActivity; i: number }[] = [];
+  const unresolvedAssets: string[] = [];
   for (const [i, p] of analysis.plan.entries()) {
     const s = byId.get(p.row.sourceRecordId);
-    if (s) compared.push({ s, i });
-    else missing.push(p.row.sourceRecordId);
+    if (!s) {
+      missing.push(p.row.sourceRecordId);
+      continue;
+    }
+    compared.push({ s, i });
+    if (p.role === "trade" && p.row.assetId === undefined) {
+      const isin = analysis.isinOf[p.row.sourceRecordId];
+      const want = isin === undefined ? undefined : resolved[isin]?.assetId;
+      if (want === undefined || s.assetId !== want) unresolvedAssets.push(s.recordId);
+    }
   }
   const differing = compareRows(analysis.plan, compared).map((d) => d.recordId);
   const extras = storedAfter
     .filter((a) => (record.to === null || a.localDate > record.to) && !planned.has(a.recordId))
     .map((a) => a.recordId);
-  if (missing.length || differing.length || extras.length || duplicates.length) return { ok: false, missing, differing, extras, duplicates };
+  const notPosted = storedAfter.filter((a) => !isPosted(a)).map((a) => a.recordId);
+  const digestChanged = digestOf(storedAfter, record.to) !== record.digest;
+  if (missing.length || differing.length || extras.length || duplicates.length || notPosted.length || digestChanged || unresolvedAssets.length) {
+    return { ok: false, missing, differing, extras, duplicates, notPosted, digestChanged, unresolvedAssets };
+  }
   const to = record.to !== null && record.to > analysis.to ? record.to : analysis.to;
   const { batch: _, ...rest } = record;
   return { ok: true, record: { ...rest, to, digest: digestOf(storedAfter, to) }, intervals: analysis.intervals };

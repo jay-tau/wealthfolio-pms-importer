@@ -67,6 +67,10 @@ export interface Pairing {
   complete: boolean;
   /** The chosen matching is eligible (C5 passes under it); false when none is, or it isn't complete. */
   eligible: boolean;
+  /** Rows tried by the search, rejected prefixes included (a measure of its work). */
+  searchSteps: number;
+  /** Complete matchings checked for eligibility (at most PAIRING_BUDGET). */
+  matchingsChecked: number;
 }
 
 /** Stored POSTED trades with trade date < from ≤ settlement date ≤ to (spec §3.6), in stored order. */
@@ -113,13 +117,19 @@ export function dueLegs(statement: Statement, built: BuildResult, stored: Stored
   return { due, carryIns: carry, legs };
 }
 
-/** Kuhn's augmenting paths: a maximum matching of legs to rows, trying rows in the given order. */
-function maximumMatching(cand: readonly number[][], fixedRows: ReadonlySet<number>, legsFrom: number): Map<number, number> {
+/**
+ * Kuhn's augmenting paths: a maximum matching of legs `legsFrom…` to rows not in `fixedRows`,
+ * trying rows in the given order. A leg only takes rows after `minRow(leg)`.
+ */
+function maximumMatching(
+  cand: readonly number[][], fixedRows: ReadonlySet<number>, legsFrom: number, minRow: (leg: number) => number = () => -1,
+): Map<number, number> {
   const rowOwner = new Map<number, number>();
   const legRow = new Map<number, number>();
   const tryLeg = (l: number, seen: Set<number>): boolean => {
+    const min = minRow(l);
     for (const r of cand[l]) {
-      if (fixedRows.has(r) || seen.has(r)) continue;
+      if (r <= min || fixedRows.has(r) || seen.has(r)) continue;
       seen.add(r);
       const owner = rowOwner.get(r);
       if (owner === undefined || tryLeg(owner, seen)) {
@@ -173,30 +183,31 @@ export function pairSettlements(
   const toPairs = (rowOf: ReadonlyMap<number, number>): Pair[] =>
     [...rowOf].sort((a, b) => a[0] - b[0]).map(([l, r]) => ({ ...legs[l], row: r }));
 
+  let steps = 0;
+  let checked = 0;
   const result = (rowOf: Map<number, number>, complete: boolean, isEligible: boolean): Pairing => {
     const used = new Set(rowOf.values());
     return {
       due, carryIns: carry, pairs: toPairs(rowOf), deposits,
       unpairedLegs: legs.filter((_, l) => !rowOf.has(l)),
       unpairedRows: [...legRows.filter((r) => !used.has(r)), ...unpairedDeposits].sort((a, b) => a - b),
-      complete: complete && unpairedDeposits.length === 0, eligible: isEligible,
+      complete: complete && unpairedDeposits.length === 0, eligible: isEligible, searchSteps: steps, matchingsChecked: checked,
     };
   };
 
   const max = maximumMatching(cand, new Set(), 0);
   if (legs.length !== legRows.length || max.size !== legs.length) return result(max, false, false);
 
-  // Legs that are interchangeable with the one before (same candidates and cash) take later rows:
-  // that skips orderings that give the same matching up to swapping identical legs.
-  const sameAsPrevious = legs.map((leg, l) => {
-    if (l === 0) return false;
-    const p = legs[l - 1];
-    return p.kind === leg.kind && cand[l - 1].join() === cand[l].join() && legCash(due[p.due], p.kind).eq(legCash(due[leg.due], leg.kind));
-  });
+  // Interchangeable legs (same kind, candidates and cash) give the same matching up to swapping, so
+  // each takes a later row than the one before it of its kind; the earliest-row choice for the
+  // first of them is the one that order yields. The lookahead applies the same rule, so no prefix it
+  // accepts is later forbidden.
+  const signature = legs.map((leg, l) => `${leg.kind}|${cand[l].join()}|${legCash(due[leg.due], leg.kind).toString()}`);
+  const lastRow = new Map<string, number>();
+  const minRow = (l: number) => lastRow.get(signature[l]) ?? -1;
   const chosen = new Map<number, number>();
   const used = new Set<number>();
   let first: Map<number, number> | undefined;
-  let checked = 0;
   const search = (l: number): Map<number, number> | undefined => {
     if (l === legs.length) {
       const m = new Map(chosen);
@@ -204,16 +215,21 @@ export function pairSettlements(
       checked++;
       return eligible(due, toPairs(m)) ? m : undefined;
     }
-    const after = sameAsPrevious[l] ? chosen.get(l - 1)! : -1;
+    const sig = signature[l];
+    const before = lastRow.get(sig);
     for (const r of cand[l]) {
-      if (used.has(r) || r <= after) continue;
+      if (used.has(r) || r <= (before ?? -1)) continue;
+      steps++;
       chosen.set(l, r);
       used.add(r);
-      // Only rows that leave a complete matching for the remaining legs.
-      const ok = maximumMatching(cand, used, l + 1).size === legs.length - l - 1;
+      lastRow.set(sig, r);
+      // Only rows that leave a complete matching for the remaining legs, under the same rule.
+      const ok = maximumMatching(cand, used, l + 1, minRow).size === legs.length - l - 1;
       const found = ok ? search(l + 1) : undefined;
       used.delete(r);
       chosen.delete(l);
+      if (before === undefined) lastRow.delete(sig);
+      else lastRow.set(sig, before);
       if (found) return found;
       if (checked >= PAIRING_BUDGET) return undefined;
     }

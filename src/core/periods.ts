@@ -6,7 +6,7 @@ import type { BuiltActivity } from "./build.ts";
 import { sha256Hex } from "./sha256.ts";
 import {
   type AccountRecord, type Batch, type EconomicField, type StoredActivity,
-  byInstant, economicDifferences, economicOfPlanned, economicOfStored, isPosted,
+  economicDifferences, economicOfPlanned, economicOfStored, isPosted,
 } from "./stored.ts";
 import { effectiveTimezone } from "./time.ts";
 
@@ -82,8 +82,8 @@ export function batchStatus(record: AccountRecord | undefined, from: LocalDate, 
 // ---------------------------------------------------------------------------------------------------
 // Overlap (C11)
 
-/** A field C11 compares; "status" when the stored row isn't POSTED. */
-export type OverlapField = EconomicField | "status";
+/** A field C11 compares; "status" when the stored row isn't POSTED, "needsReview" when it's flagged. */
+export type OverlapField = EconomicField | "status" | "needsReview";
 
 export interface Differing {
   recordId: string;
@@ -107,7 +107,7 @@ export interface Overlap {
   afterTo: string[];
   /** Of those, the ones the open batch for this drop doesn't explain (all of them without that batch). */
   afterToUnexplained: string[];
-  /** Stored activities in [from, to] or after `to` that need review. */
+  /** Compared stored activities flagged for review (also in `differing`). */
   needsReview: string[];
   /** Stored record IDs that occur more than once. */
   duplicates: string[];
@@ -115,10 +115,13 @@ export interface Overlap {
 }
 
 /**
- * Compares stored rows with their planned rows (spec §6 C11's fields). Times are compared as local
- * date and same-day order: each stored row's rank by instant among the compared stored rows of its
- * date, against its planned row's rank among the same rows' planned orders. Asset is compared only
- * when the planned row has an `assetId`; a stored row that isn't POSTED differs in "status".
+ * Compares stored rows with their planned rows (spec §6 C11's fields; also the check after
+ * `import`). Times are compared as local date and same-day order: each stored row's rank by instant
+ * among the compared stored rows of its date, against its planned row's rank among the same rows'
+ * planned orders. Two stored rows of one date with the same instant, or an instant that doesn't
+ * parse, have no rank (Wealthfolio breaks such ties its own way), so they differ in "dayOrder".
+ * Asset is skipped only for a trade whose listing has no `assetId` yet; cash rows must have none. A
+ * stored row that isn't POSTED differs in "status", one flagged for review in "needsReview".
  */
 export function compareRows(plan: readonly BuiltActivity[], compared: readonly { s: StoredActivity; i: number }[]): Differing[] {
   const storedRank = new Map<StoredActivity, number>();
@@ -132,19 +135,36 @@ export function compareRows(plan: readonly BuiltActivity[], compared: readonly {
   const planned = (a: { i: number }, b: { i: number }) =>
     plan[a.i].localDate < plan[b.i].localDate ? -1 : plan[a.i].localDate > plan[b.i].localDate ? 1 : plan[a.i].order - plan[b.i].order;
   for (const day of byDate.values()) {
-    [...day].sort((a, b) => byInstant(a.s, b.s)).forEach((c, k) => storedRank.set(c.s, k + 1));
-    [...day].sort(planned).forEach((c, k) => plannedRank.set(c.s, k + 1));
+    const ms = new Map(day.map((c) => [c.s, Date.parse(c.s.instant)]));
+    const count = new Map<number, number>();
+    for (const t of ms.values()) count.set(t, (count.get(t) ?? 0) + 1);
+    // Only rows with a parseable instant of their own are ranked, on both sides; the others get 0,
+    // which is never a planned rank, so they (and only they) differ.
+    const rankable = day.filter((c) => !Number.isNaN(ms.get(c.s)!) && count.get(ms.get(c.s)!) === 1);
+    for (const c of day) storedRank.set(c.s, 0);
+    [...rankable].sort((a, b) => ms.get(a.s)! - ms.get(b.s)!).forEach((c, k) => storedRank.set(c.s, k + 1));
+    [...rankable].sort(planned).forEach((c, k) => plannedRank.set(c.s, k + 1));
+    for (const c of day) if (!plannedRank.has(c.s)) plannedRank.set(c.s, plan[c.i].order);
   }
   const differing: Differing[] = [];
   for (const { s, i } of compared) {
     const p = economicOfPlanned(plan[i], plannedRank.get(s)!);
     const e = economicOfStored(s, storedRank.get(s)!);
-    if (p.asset === null) e.asset = null;
+    if (p.asset === null && plan[i].role === "trade") e.asset = null;
     const fields: OverlapField[] = economicDifferences(p, e);
     if (!isPosted(s)) fields.push("status");
+    if (s.needsReview) fields.push("needsReview");
     if (fields.length) differing.push({ recordId: s.recordId, plan: i, fields });
   }
   return differing;
+}
+
+/** Record IDs stored more than once, in one pass. */
+export function duplicateIds(stored: readonly StoredActivity[]): string[] {
+  const seen = new Set<string>();
+  const twice = new Set<string>();
+  for (const a of stored) (seen.has(a.recordId) ? twice : seen).add(a.recordId);
+  return [...twice].sort();
 }
 
 /**
@@ -167,9 +187,7 @@ export function compareOverlap(
   const committed = committedTo !== undefined && from <= committedTo ? { from, to: committedTo } : undefined;
   const inCommitted = (d: LocalDate) => committed !== undefined && committed.from <= d && d <= committed.to;
 
-  const counts = new Map<string, number>();
-  for (const a of stored) counts.set(a.recordId, (counts.get(a.recordId) ?? 0) + 1);
-  const duplicates = [...counts].filter(([, n]) => n > 1).map(([id]) => id).sort();
+  const duplicates = duplicateIds(stored);
   const planById = new Map(plan.map((a, i) => [a.row.sourceRecordId, i]));
   const storedById = new Map(stored.map((a) => [a.recordId, a]));
 
@@ -196,7 +214,7 @@ export function compareOverlap(
   }
 
   const differing = compareRows(plan, compared);
-  const needsReview = stored.filter((a) => a.needsReview && (inCommitted(a.localDate) || after.includes(a))).map((a) => a.recordId);
+  const needsReview = differing.filter((d) => d.fields.includes("needsReview")).map((d) => d.recordId);
 
   const out: Overlap = {
     applicable: committed !== undefined || after.length > 0,

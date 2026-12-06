@@ -2,9 +2,12 @@
 // settled balance after every Bank Book row.
 //
 // Start: if no committed interval key (dated ≤ the record's `to`) is dated before `from`, [0, 0],
-// and the drop must have no Opening Balance row or one of 0.00. Otherwise [Opening − ₹0.005,
-// Opening + ₹0.005] must overlap the stored interval of the last committed ledger date before
-// `from`, and the walk starts from that overlap.
+// and the drop must have no Opening Balance row or one of 0.00. Otherwise the drop must have an
+// Opening Balance row, [Opening − ₹0.005, Opening + ₹0.005] must overlap the stored interval of the
+// last committed ledger date before `from`, and the walk starts from that overlap.
+//
+// On committed dates in [from, to] the rebuilt intervals must equal the stored keys: the same dates
+// both ways, and both bounds. Every committed date the record lists must have its key.
 //
 // Each row then moves it by the row's exact cash as Wealthfolio holds it: a trade leg by its exact
 // amount (so the walk needs every row paired, §3.6), a deposit exactly, an STT leg by its printed
@@ -33,10 +36,11 @@ export interface IntervalEmpty {
 export interface IntervalWalk {
   start: IntervalStart;
   /**
-   * The Opening Balance row, when the Bank Book has one, and whether it's consistent with the start:
-   * 0.00 after an inception start, or within ₹0.005 of some value in the stored interval.
+   * The Opening Balance row and whether it's consistent with the start: absent or 0.00 after an
+   * inception start; present, and within ₹0.005 of some value in the stored interval, after a
+   * stored start. Undefined when there's no row and none is needed.
    */
-  opening?: { balance: Decimal; consistent: boolean };
+  opening?: { balance: Decimal | undefined; consistent: boolean };
   /** Where the walk starts: the start interval, overlapped with the Opening Balance ± ₹0.005. */
   from: Interval;
   /** The interval after each row, in Bank Book order, up to (not including) the row where it empties. */
@@ -44,14 +48,18 @@ export interface IntervalWalk {
   empty?: IntervalEmpty;
   /** The interval at the end of each ledger date, up to the last date before it empties. */
   byDate: Record<LocalDate, Interval>;
-  /** Committed dates whose stored interval differs from the rebuilt one (C5). */
-  storedDiffers: { date: LocalDate; stored: Interval; rebuilt: Interval }[];
+  /**
+   * Committed dates in [from, to] whose stored interval differs from the rebuilt one, or that have
+   * only one of the two (C5). Not checked once the walk empties.
+   */
+  storedDiffers: { date: LocalDate; stored: Interval | undefined; rebuilt: Interval | undefined }[];
+  /** Committed dates the record lists in `intervalDates` whose key wasn't read (C5). */
+  missingKeys: LocalDate[];
 }
 
 const ZERO: Interval = { lo: Decimal.ZERO, hi: Decimal.ZERO };
 
 export const intervalEquals = (a: Interval, b: Interval) => a.lo.eq(b.lo) && a.hi.eq(b.hi);
-export const contains = (i: Interval, x: Decimal) => i.lo.lte(x) && x.lte(i.hi);
 
 /** The intersection, or undefined when it's empty. */
 export function intersect(a: Interval, b: Interval): Interval | undefined {
@@ -73,7 +81,8 @@ export function walkInterval(statement: Statement, due: readonly DueTrade[], pai
   let cur = start.interval;
   let opening: IntervalWalk["opening"];
   const ob = statement.openingBalance;
-  if (ob !== undefined) {
+  if (start.kind === "stored" && ob === undefined) opening = { balance: undefined, consistent: false };
+  else if (ob !== undefined) {
     if (start.kind === "inception") opening = { balance: ob, consistent: ob.isZero() };
     else {
       const met = intersect(cur, { lo: ob.sub(HALF_PAISA), hi: ob.add(HALF_PAISA) });
@@ -81,7 +90,10 @@ export function walkInterval(statement: Statement, due: readonly DueTrade[], pai
       if (met) cur = met;
     }
   }
-  const walk: IntervalWalk = { start, from: cur, rows: [], byDate: {}, storedDiffers: [] };
+  const committed = committedIntervals(stored);
+  const recordTo = stored.record?.to ?? null;
+  const missingKeys = recordTo === null ? [] : stored.record!.intervalDates.filter((d) => d <= recordTo && committed[d] === undefined);
+  const walk: IntervalWalk = { start, from: cur, rows: [], byDate: {}, storedDiffers: [], missingKeys };
   if (opening) walk.opening = opening;
 
   const pairOf = new Map(pairs.map((p) => [p.row, p]));
@@ -108,13 +120,19 @@ export function walkInterval(statement: Statement, due: readonly DueTrade[], pai
     walk.rows.push(cur);
     walk.byDate[row.setDate] = cur;
   }
-  const committed = committedIntervals(stored);
-  for (const [date, rebuilt] of Object.entries(walk.byDate)) {
+  if (walk.empty || recordTo === null) return walk;
+  const { from, to } = statement.period;
+  const last = recordTo < to ? recordTo : to;
+  const inRange = (d: LocalDate) => from <= d && d <= last;
+  const dates = [...new Set([...Object.keys(committed), ...Object.keys(walk.byDate)])].filter(inRange).sort();
+  for (const date of dates) {
     const s = committed[date];
-    if (s !== undefined && !intervalEquals(s, rebuilt)) walk.storedDiffers.push({ date, stored: s, rebuilt });
+    const rebuilt = walk.byDate[date];
+    if (s === undefined || rebuilt === undefined || !intervalEquals(s, rebuilt)) walk.storedDiffers.push({ date, stored: s, rebuilt });
   }
   return walk;
 }
 
-/** C5's walk-dependent parts pass: a consistent opening, a non-empty walk, committed dates equal. */
-export const walkPasses = (w: IntervalWalk) => (w.opening?.consistent ?? true) && !w.empty && w.storedDiffers.length === 0;
+/** C5's walk-dependent parts pass: a consistent opening, a non-empty walk, committed dates equal, no key missing. */
+export const walkPasses = (w: IntervalWalk) =>
+  (w.opening?.consistent ?? true) && !w.empty && w.storedDiffers.length === 0 && w.missingKeys.length === 0;

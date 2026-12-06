@@ -33,6 +33,8 @@ export interface RoundingDay {
 
 export type RoundingResult =
   | { computed: false; reason: "unpaired-ledger" }
+  /** The drop was refused before rounding (an unfinished Forget, a period out of range). */
+  | { computed: false; reason: "refused" }
   /** A rounding falls on a date the pinned zone skipped, or outside the dates handled (spec §3.7). */
   | { computed: false; reason: "time"; problem: BuildProblem }
   | { computed: true; days: RoundingDay[]; activities: BuiltActivity[] };
