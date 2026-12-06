@@ -504,11 +504,14 @@ test("s13: no committed key before `from`: the walk starts at [0, 0], and the Op
     assert.equal(a.interval!.start.kind, "inception");
     assert.deepEqual(f.activities, before.activities);
   }
-  // A non-zero Opening Balance with no committed key before `from` is refused.
+  // A non-zero Opening Balance with no committed key before `from` is refused, either sign
+  // (round 10, Codex 6: "0.00" exactly, not "≤ 0").
   const st = statementOf(stepOf(dir, "b").files!);
-  const bad = analyse(f, { ...st, openingBalance: D("0.01") }, LISTINGS, TZ).analysis;
-  assert.ok(bad.refusals.some((r) => r.code === "opening-balance"));
-  assert.equal(bad.pairing.eligible, false);
+  for (const ob of ["0.01", "-0.01"]) {
+    const bad = analyse(f, { ...st, openingBalance: D(ob) }, LISTINGS, TZ).analysis;
+    assert.ok(bad.refusals.some((r) => r.code === "opening-balance"), ob);
+    assert.equal(bad.pairing.eligible, false, ob);
+  }
 });
 
 test("the gap rule: `to` + 1 calendar day, weekends included", () => {

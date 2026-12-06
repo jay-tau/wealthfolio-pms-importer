@@ -312,8 +312,8 @@ test("a day's capacity counts every activity, STT included, per day", () => {
     [...deposits("2026-11-16", 9_000), ...deposits("2026-11-17", 9_000)]), LISTINGS, "UTC");
   assert.deepEqual(split.problems, []);
   assert.deepEqual(split.dayCounts, { "2026-11-16": 27_000, "2026-11-17": 27_000 });
-  // On one day, 54,000 > MAX_ORDER − 1 = 43,199: refused, with nothing built.
-  assert.equal(MAX_ORDER - 1, 43_199);
+  // On one day, 54,000 > MAX_ORDER − 1 = 43,198: refused, with nothing built.
+  assert.equal(MAX_ORDER - 1, 43_198);
   // A valid day before it (15/11) is dropped too: a refusal builds nothing.
   const oneDay = build(statement(trades("2026-11-16", 18_000), [deposit({ tranDate: "2026-11-15", setDate: "2026-11-15" }), ...deposits("2026-11-16", 18_000)]), LISTINGS, "UTC");
   assert.deepStrictEqual(oneDay.problems, [{ code: "too-many-activities", message: "The drop has more activities on one day than fit in the day's times." }]);
@@ -461,24 +461,18 @@ test("Australia/Lord_Howe: a half-hour DST change is corrected too (4/4/2026, th
   assert.deepStrictEqual(wallTime("2026-04-04", 25_200, "Australia/Lord_Howe"), { date: "2026-04-04T16:00:00+11:00", instant: "2026-04-04T05:00:00+00:00" });
 });
 
-test("Pacific/Easter repeated 21:00–21:59 on 4/4/2026: the window's last time, 21:00:00, exists (either instant), and times stay in order", () => {
+test("Pacific/Easter repeated 21:00–21:59 on 4/4/2026: outside the window, which ends at 20:59:59 (−05:00) and stays in order", () => {
   // At 22:00 local (−05:00) clocks went back to 21:00 (−06:00). Order k is 09:00:00 + k seconds, up
-  // to MAX_ORDER = 43,200 (21:00:00, round 9's M1): only the first repeated second is in the window.
+  // to MAX_ORDER = 43,199 (20:59:59, rounds 9 and 10): the repeated hour is past the window.
   const at = (k: number) => wallTime("2026-04-04", k, "Pacific/Easter");
-  assert.deepStrictEqual(at(43_199), { date: "2026-04-04T20:59:59-05:00", instant: "2026-04-05T01:59:59+00:00" });
-  // A repeated wall time is either its first instant (−05:00) or its second (−06:00).
-  const t = at(MAX_ORDER);
-  assert.ok(t, "order 43,200 exists");
-  assert.ok((t.date === "2026-04-04T21:00:00-05:00" && t.instant === "2026-04-05T02:00:00+00:00")
-    || (t.date === "2026-04-04T21:00:00-06:00" && t.instant === "2026-04-05T03:00:00+00:00"), JSON.stringify(t));
-  assert.ok(at(43_199)!.instant < t.instant);
-  // Past the window, no time: k is out of range.
+  assert.deepStrictEqual(at(MAX_ORDER), { date: "2026-04-04T20:59:59-05:00", instant: "2026-04-05T01:59:59+00:00" });
+  assert.deepStrictEqual(at(MAX_ORDER - 1), { date: "2026-04-04T20:59:58-05:00", instant: "2026-04-05T01:59:58+00:00" });
   assert.throws(() => at(MAX_ORDER + 1), RangeError);
-  // A full day of deposits (43,199, the last slot kept for the rounding) builds.
+  // A full day of deposits (43,198, the last slot kept for the rounding) builds.
   const deps = Array.from({ length: MAX_ORDER - 1 }, () => deposit({ tranDate: "2026-04-04", setDate: "2026-04-04", depWith: D("1") }));
   const r = build(statement([], deps), LISTINGS, "Pacific/Easter");
   assert.deepEqual(r.problems, []);
-  assert.equal(r.activities.length, 43_199);
+  assert.equal(r.activities.length, 43_198);
 });
 
 test("timezones: a blank one is refused whole, the build reports its own, and an unknown one throws", () => {
