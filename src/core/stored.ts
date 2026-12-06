@@ -109,6 +109,8 @@ export function tradeMetadata(a: StoredActivity): TradeMetadata | undefined {
   if (typeof settlementDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(settlementDate)) return undefined;
   if (typeof stt !== "string" || Decimal.tryParse(stt) === undefined) return undefined;
   if (typeof settlementAmount !== "string" || Decimal.tryParse(settlementAmount) === undefined) return undefined;
+  // Taken as stored, not trimmed: a committed row's metadata is in the digest, so a malformed
+  // nameHash on it already refuses the drop (C3); trimming it is masked by that (round 12: an equivalent mutant).
   if (typeof nameHash !== "string") return undefined;
   return { settlementDate, stt, settlementAmount, nameHash };
 }

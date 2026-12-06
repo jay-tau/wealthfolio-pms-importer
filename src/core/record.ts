@@ -71,6 +71,8 @@ export function decodeDays(text: string): LocalDate[] | undefined {
     return undefined;
   }
   // Canonical only: no trailing zero byte, nothing past DATE_CEILING, base64 as btoa writes it.
+  // The length check rejects an over-long text early; the bit check below would reject it anyway
+  // (round 12: an equivalent mutant).
   if (bin.length > Math.ceil(RANGE_DAYS / 8) || btoa(bin) !== text) return undefined;
   if (bin.length && bin.charCodeAt(bin.length - 1) === 0) return undefined;
   const out: LocalDate[] = [];

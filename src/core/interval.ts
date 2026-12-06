@@ -101,9 +101,9 @@ export function walkInterval(statement: Statement, due: readonly DueTrade[], pai
  * exactly on a half paisa (₹89.905 as 89.90 or 89.91), and a drop that starts on a later day must
  * rebuild the keys the drop that went through that day stored.
  *
- * The parser keeps each date's rows together (a Bank Book whose Set Dates go backwards is refused).
- * Without that, each run of one date's rows is a step, and the date's key is its last run's.
- * `rows` is left empty; `empty` names a run's last row.
+ * It assumes the parser's order: Set Dates never go backwards (a Bank Book where they do is
+ * refused), so each date's rows are one run, and the date's trade cash is added once. `rows` is
+ * left empty; `empty` names the date's last row.
  */
 export function relaxedWalk(statement: Statement, stored: StoredState, tradeCashByDate: ReadonlyMap<LocalDate, Decimal>): IntervalWalk {
   return walkWith(statement, stored, () => {
@@ -248,6 +248,8 @@ export function walkChecker(
       if (p.kind !== "trade") continue;
       let c = dueCash.get(p.due);
       if (c === undefined) dueCash.set(p.due, (c = legCash(due[p.due], "trade")));
+      // The same Decimal object means the same cash; comparing by value below gives the same result,
+      // so dropping this shortcut changes only the work (round 12: an equivalent mutant).
       if (cashOf[p.row] === c) continue;
       const old = cashOf[p.row];
       if (old === undefined || !old.eq(c)) {
@@ -272,6 +274,8 @@ export function walkChecker(
     const here = after[k];
     if (!here) return false;
     // Backward down to k.
+    // feasible[n − 1] is always everything, so setting it again when it's already valid is the same
+    // (round 12: an equivalent mutant).
     if (back > n - 1) {
       feasible[n - 1] = {};
       back = n - 1;

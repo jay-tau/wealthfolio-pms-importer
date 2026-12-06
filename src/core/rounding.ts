@@ -112,7 +112,8 @@ export function computeRounding(statement: Statement, built: BuildResult, stored
         return { computed: false, reason: "time", problem: buildProblem(inDateRange(d) ? "skipped-local-time" : "date-out-of-range", at) };
       }
       activities.push(a);
-      // Rounding counts from the next date on (in force: roundings before d).
+      // Rounding counts from the next date on (in force: roundings before d). settled + rounding is
+      // the printed close, so assigning the close directly is the same (round 12: an equivalent mutant).
       settled = settled.add(rounding);
     }
   }

@@ -41,6 +41,8 @@ function fromStored(a: StoredActivity, dayOrder: number, isinOfAsset: Map<string
   const item: ReplayItem = {
     origin: "stored", recordId: a.recordId, type: a.activityType, localDate: a.localDate, instant: a.instant, dayOrder, amount: a.amount, cash: storedCash(a),
   };
+  // A committed trade always has its metadata (the digest pins it), so gating quantity or ISIN on
+  // the metadata as well would leave every valid committed row unchanged (round 12: an equivalent mutant).
   if (a.quantity !== undefined) item.quantity = a.quantity;
   if (a.assetId !== undefined && isinOfAsset.has(a.assetId)) item.isin = isinOfAsset.get(a.assetId);
   if (m) {

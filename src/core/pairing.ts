@@ -160,6 +160,8 @@ function candidates(statement: Statement, due: readonly DueTrade[], legs: readon
     const row = statement.ledger[r];
     if (row.name === undefined) continue;
     const h = hash(row.name);
+    // The parser gives an STT row a zero Buy/Sell Amount and a Buy/Sell row a non-zero one, so
+    // telling them apart by that amount instead of the kind is the same (round 12: an equivalent mutant).
     if (row.kind === "Sec. Tran. Tax") {
       const k = JSON.stringify([h, row.tranDate, row.setDate, row.expenses.toString()]);
       const list = stts.get(k);
@@ -455,6 +457,8 @@ export function pairSettlements(
       complete: isComplete, eligible: isComplete && isEligible, searchSteps: steps, matchingsChecked: checked, edgeVisits: edges, workExhausted, searchWork, walkSteps,
     };
   };
+  // Only more rows than legs needs the row count: with more legs than rows, `matched !== L` already
+  // holds, so weakening the count to `L < legRows.length` is the same (round 12: an equivalent mutant).
   if (L !== legRows.length || matched !== L) return result(legRow, false, false);
 
   /**
