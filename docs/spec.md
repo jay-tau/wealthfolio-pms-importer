@@ -476,12 +476,14 @@ relieved lots.
 **After import**, the host layer has subscribed to `events.portfolio.onUpdateComplete` and
 `onUpdateError` before calling `import` (these events aren't scoped to an account, and creating an account fires one too, so an event only
 triggers a read). If any row was
-inserted, it reads `portfolio.getHoldings(accountId)` after each completion event and on a short
+inserted now, or the drop completes an open batch (a recovery: a crashed attempt may have saved
+every row before its check ran, so the retry sends nothing and must still check), it reads
+`portfolio.getHoldings(accountId)` after each completion event and on a short
 poll, retrying while holdings are pending or don't yet reflect the import, until cash, per-asset
 quantities and cost basis equal the **replay's** values at `to` (an absent cash row counts as 0;
 Wealthfolio returns floats, compared within ₹0.0001), or until two minutes pass or an error event
 arrives, which is shown as a failure. This runs only when `to` is the account's latest imported
-date. It proves Wealthfolio agrees with the replay; C5–C9 already proved the replay agrees with the
+date. The core's analysis says whether it runs (`holdingsCheck`), so the host can't skip it. It proves Wealthfolio agrees with the replay; C5–C9 already proved the replay agrees with the
 statement. `getHoldings` returns `lots: null`. `portfolio.getHolding` (singular) returns an asset's
 open lots, but the manifest doesn't declare it (§12), and no SDK call returns disposals or closed
 lots, so this in-app
