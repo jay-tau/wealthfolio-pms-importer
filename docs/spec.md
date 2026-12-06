@@ -221,8 +221,10 @@ eligible, all of them are considered, C4's pairing requirement is met, and C5 re
 of the matching chosen below. If no complete matching exists, C4 fails and C5 isn't evaluated. (C4's other conditions, such as Settlement Amount, are judged as usual.) The order
 below chooses among the considered matchings: taking legs in order (carry-ins first, by their stored trade activity's time
 and then record ID, then this drop's legs in Transaction Statement order), each leg gets the
-earliest row in Bank Book order that still leaves a considered matching for the rest. A leg and a
-row are candidates for each other when:
+earliest row in Bank Book order that still leaves a considered matching for the rest. The search
+for an eligible matching checks at most 20,000 complete matchings; if none of those is eligible, the
+first complete matching is taken as if none were, so C5 fails and the drop is refused rather than
+searched for longer. A leg and a row are candidates for each other when:
 
 - Buy/Sell row ↔ trade: name (carry-ins by nameHash), side (sign of Buy/Sell Amount), Tran Date =
   trade date, Set Date = settlement date, |Buy/Sell Amount| within ₹0.005 of amount (either
