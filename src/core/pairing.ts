@@ -599,6 +599,8 @@ export function pairSettlements(
       depth--;
       if (depth >= 0) {
         rollback(marks[depth]);
+        // `since` is L here (just reset above), so this is order[depth]; the min only matters on
+        // the backtrack below (round 10, Codex 14: assigning directly is an equivalent mutant).
         since = Math.min(since, order[depth]);
       }
       continue;

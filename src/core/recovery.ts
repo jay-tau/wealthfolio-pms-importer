@@ -57,7 +57,7 @@ export function localDateOf(ms: number, timezone: string, locale = "en-US"): Loc
 }
 
 export type RecoveryTimes =
-  | { ok: true; plan: BuiltActivity[]; adjusted: LocalDate[] }
+  | { ok: true; plan: BuiltActivity[] }
   | { ok: false; dates: LocalDate[] };
 
 /** The plan with missing rows on partly stored dates re-timed, or the dates that can't be. */
@@ -70,7 +70,6 @@ export function recoveryTimes(plan: readonly BuiltActivity[], stored: readonly S
     else byDate.set(a.localDate, [i]);
   }
   const out = [...plan];
-  const adjusted: LocalDate[] = [];
   const bad: LocalDate[] = [];
   for (const [date, idx] of [...byDate].sort(([a], [b]) => (a < b ? -1 : 1))) {
     const have = idx.filter((i) => storedById.has(plan[i].row.sourceRecordId));
@@ -98,6 +97,9 @@ export function recoveryTimes(plan: readonly BuiltActivity[], stored: readonly S
       bad.push(date);
       continue;
     }
+    // Only the missing rows are retimed. Retiming the stored ones too would change nothing that's
+    // read: the offset is inferred from them, so it gives back their own stored instants, and
+    // stored rows aren't sent (round 10, Codex 14: an equivalent mutant).
     for (const i of missing) {
       const a = plan[i];
       const ms = wallMs(date, a.order) - offset * 1000;
@@ -115,7 +117,6 @@ export function recoveryTimes(plan: readonly BuiltActivity[], stored: readonly S
     });
     const ordered = rows.every((r, k) => r.at !== undefined && r.date === date && (k === 0 || rows[k - 1].at!.lt(r.at)));
     if (!ordered) bad.push(date);
-    else adjusted.push(date);
   }
   if (bad.length) return { ok: false, dates: bad };
   // Across dates too: every planned row, stored ones at their instants and the rest at the instants
@@ -132,5 +133,5 @@ export function recoveryTimes(plan: readonly BuiltActivity[], stored: readonly S
     const [prev, cur] = [times[k - 1], times[k]];
     if (!prev || !cur || !prev.lt(cur)) bad.push(out[k].localDate);
   }
-  return bad.length ? { ok: false, dates: [...new Set(bad)] } : { ok: true, plan: out, adjusted };
+  return bad.length ? { ok: false, dates: [...new Set(bad)] } : { ok: true, plan: out };
 }

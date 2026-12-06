@@ -331,6 +331,8 @@ function recordBody(
 ): AccountRecord {
   const base: AccountRecord = record ?? { fingerprint, timezone, generation, to: null, digest: digestOf([], null), intervalDates: [] };
   const intervalDates = [...new Set([...base.intervalDates, ...Object.keys(intervals)])].sort();
+  // On recovery the record already holds this very batch (same from, to and plan hash: that's what
+  // made it a recovery), so writing it again leaves it as it was.
   return { ...base, intervalDates, batch: { from, to, planHash } };
 }
 

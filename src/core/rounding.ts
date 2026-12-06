@@ -84,7 +84,9 @@ export function computeRounding(statement: Statement, built: BuildResult, stored
     // A pending stored trade takes its STT FEE with it.
     const cash = storedCash(a).sub(Decimal.parse(m.stt));
     // Its pending span starts at its trade date, before `from`; every ledger date inspected is ≥
-    // `from`, so starting it at `from` instead would give the same sums.
+    // `from`, so starting it at `from` instead would give the same sums. A trade that settled
+    // before `from` adds both events before the first date inspected, where they cancel, so
+    // skipping it would give the same sums too (round 10, Codex 14: an equivalent mutant).
     add(a.localDate, cash.neg());
     add(m.settlementDate, cash);
   }
