@@ -10,7 +10,8 @@
 // offsets.) All of them must imply one offset, a whole number of
 // minutes (RFC 3339 offsets have no seconds); otherwise the drop is refused before `import`. Then the
 // date's rows, stored ones at their instants and missing ones at the computed instants, must be
-// strictly increasing in planned order and each must read back on the planned date, and across all
+// strictly increasing in planned order and each must read back on the planned date (a missing one
+// between 03:00:00 and 20:59:59 there, the day's 3-hour margin, spec §3.7), and across all
 // dates the planned rows' instants must increase in planned (date, order) order. Dates without
 // stored rows use the current rules.
 
@@ -56,6 +57,25 @@ export function localDateOf(ms: number, timezone: string, locale = "en-US"): Loc
   return `${p.year.padStart(4, "0")}-${p.month.padStart(2, "0")}-${p.day.padStart(2, "0")}`;
 }
 
+const timeFormats = new Map<string, Intl.DateTimeFormat>();
+/** The wall-clock time of a UTC instant in `timezone`, with the device's current rules, as seconds after midnight. */
+export function localSecondsOf(ms: number, timezone: string): number {
+  let f = timeFormats.get(timezone);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-US", { timeZone: timezone, hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit", numberingSystem: "latn" });
+    timeFormats.set(timezone, f);
+  }
+  const p: Record<string, string> = {};
+  for (const part of f.formatToParts(new Date(ms))) p[part.type] = part.value;
+  return Number(p.hour) * 3600 + Number(p.minute) * 60 + Number(p.second);
+}
+
+/**
+ * The window a retimed row must read back in, in the pinned zone with today's rules (spec §7.2):
+ * 03:00:00 … 20:59:59, at least 3 hours from either midnight, as the day's own times are (§3.7).
+ */
+export const RETIMED_WINDOW = { from: 3 * 3600, to: 21 * 3600 - 1 };
+
 export type RecoveryTimes =
   | { ok: true; plan: BuiltActivity[] }
   | { ok: false; dates: LocalDate[] };
@@ -91,6 +111,8 @@ export function recoveryTimes(plan: readonly BuiltActivity[], stored: readonly S
     const one = first !== undefined && implied.every((o) => o !== undefined && o.eq(first));
     // One offset, whole minutes, within what RFC 3339 can write (±23:59): checked on the exact
     // decimal, before any conversion to a float could round a fraction away.
+    // (Widening the bound to ±24:00 would change nothing: the payload re-parse below rejects a
+    // "24:00" offset; an equivalent mutant, round 11, Codex 14.)
     const whole = one && first.scale === 0 && first.coefficient % 60n === 0n && first.abs().lte(Decimal.of(MAX_OFFSET));
     const offset = whole ? Number(first.coefficient) : NaN;
     if (!whole) {
@@ -113,7 +135,14 @@ export function recoveryTimes(plan: readonly BuiltActivity[], stored: readonly S
       if (s) return { at: instantSeconds(s.instant), date: s.localDate };
       const at = instantSeconds(out[i].row.date);
       const same = at !== undefined && at.eq(instantSeconds(out[i].instant)!);
-      return { at: same ? at : undefined, date: at === undefined ? "" : localDateOf(Number(at.toString()) * 1000, timezone) };
+      if (at === undefined) return { at: undefined, date: "" };
+      // A retimed row keeps the day's 3-hour margin: a saved row moved late (or early) makes the
+      // inferred offset carry the missing rows towards midnight, where a 3-hour difference between
+      // the browser's rules and Wealthfolio's would put them on another date.
+      const ms = Number(at.toString()) * 1000;
+      const secs = localSecondsOf(ms, timezone);
+      const inWindow = secs >= RETIMED_WINDOW.from && secs <= RETIMED_WINDOW.to;
+      return { at: same && inWindow ? at : undefined, date: localDateOf(ms, timezone) };
     });
     const ordered = rows.every((r, k) => r.at !== undefined && r.date === date && (k === 0 || rows[k - 1].at!.lt(r.at)));
     if (!ordered) bad.push(date);
