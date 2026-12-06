@@ -162,7 +162,7 @@ test("CodeRabbit 1 (rejected): the 20,000-matching budget ends in C5's refusal, 
 
 function denseChecks(n: number, mode: string) {
   const r = spawnSync(process.execPath, ["--max-old-space-size=512", "tests/support/dense-checks.ts", String(n), mode], {
-    encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL",
+    encoding: "utf8", timeout: 20_000, killSignal: "SIGKILL",
   });
   assert.equal(r.error, undefined, `spawn failed: ${r.error}`);
   assert.equal(r.status, 0, `child failed: ${r.signal ?? ""} ${r.stderr.slice(-500)}`);

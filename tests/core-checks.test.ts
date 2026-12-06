@@ -962,6 +962,8 @@ test("round 1, Codex 20: C10 matches by Set Date and exact credit, as multisets"
   // Two equal deposits on one day against one credit.
   const twice = { ...r.st, ledger: [...r.st.ledger, { ...r.st.ledger[dep], source: { ...r.st.ledger[dep].source, record: 99 } }] };
   assert.deepEqual(codes(check(r, { st: twice }), "C10"), ["deposit-unmatched"]);
+  // The credit takes the first in Bank Book order: the later one (record 99) is left over (round 4).
+  assert.deepEqual(result(check(r, { st: twice }), "C10").findings[0].at.map((x) => x.record), [99]);
 });
 
 test("round 1, mutation pass: the printed-prices case needs the row's kind, name, Tran Date and Set Date, and a trade leg", () => {
@@ -1479,4 +1481,20 @@ test("round 4, Codex 9 and agy 1: a historical duplicate makes C11 'not evaluate
 test("round 4, Codex 10: the spike's accounting object, settingsJson and timestamps included, passes C3", () => {
   const accounting = { costBasisMethod: "FIFO", costBasisProfile: "GENERIC", poolingScope: "ACCOUNT", lotSelectionStrategy: null, settingsJson: {}, createdAt: "2026-12-05T15:44:03.4", updatedAt: "2026-12-05T15:44:03.4" };
   assert.deepEqual(codes(check(s01(), {}, { ...ACCOUNT, accounting }), "C3"), []);
+});
+
+test("round 4, mutation pass: an augmenting path moves no more than each of its steps holds", () => {
+  // Views: "a" (one item) fits classes 1 and 2; "b" (four items) fits class 1 only. Class 1 has three
+  // items, class 2 three. In order, "a" takes one of class 1 and "b" two; the path from "b" moves
+  // "a" to class 2, freeing one item of class 1: one more for "b", not two.
+  const lefts = ["a", "b", "b", "b", "b"];
+  const rights = [1, 1, 1, 2, 2, 2];
+  const fits = (l: string, r: number) => l === "a" || r === 1;
+  const a = assign(lefts, rights, { keyL: () => "", keyR: () => "", viewL: (l) => l, viewR: (r) => r, ok: fits });
+  const ok = a.pairs.filter((p) => p.ok);
+  assert.equal(ok.length, 4);
+  for (const p of ok) assert.ok(fits(p.left, p.right));
+  assert.equal(ok.filter((p) => p.right === 1).length, 3);
+  // One "b" is left over, paired (failing) with one of the two class 2 items left.
+  assert.deepEqual([a.pairs.filter((p) => !p.ok).length, a.left.length, a.right.length], [1, 0, 1]);
 });
