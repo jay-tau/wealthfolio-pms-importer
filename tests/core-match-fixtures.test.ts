@@ -263,7 +263,7 @@ test("s04: re-dropping s01 and s02 after s01 and s03: nothing new, keys rewritte
   assert.equal(again.interval!.start.kind, "inception");
 });
 
-test("s05: a gap, another client code and a changed timezone are each refused, and nothing else here fails", () => {
+test("s05: a gap, another client code and a changed timezone are each refused; the client-code and timezone drops fail nothing else", () => {
   const f = after(S01());
   const gapStep = stepOf("s05-refusals", "gap");
   const gap = analyse(f, statementOf(gapStep.files!), LISTINGS, TZ).analysis;

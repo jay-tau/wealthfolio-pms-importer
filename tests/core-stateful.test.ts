@@ -24,7 +24,7 @@ import { Decimal, type Statement, readDrop } from "../src/wealthspectrum/index.t
 import { plain } from "./support/decimal.ts";
 import { type History, type Period, SECURITIES, consecutive, histories, slice, startsWithoutGap } from "./support/period.ts";
 import { render } from "./support/render.ts";
-import { type Fake, analyse, currentKeys, emptyFake, importInto, storedFromPlan } from "./support/stored-fake.ts";
+import { type Fake, analyse, currentKeys, emptyFake, importInto, reloadFake, storedFromPlan, writeRecord } from "./support/stored-fake.ts";
 
 const TZ = "Asia/Kolkata";
 const LISTINGS: Listings = Object.fromEntries(SECURITIES.map((s) => [s.isin, {
@@ -97,6 +97,8 @@ function accepts(m: Model, from: string, to: string): boolean {
  * local date); `crashInStep4` stores every row, then writes only that many interval keys and stops.
  */
 function drop(tc: TestCase, m: Model, from: string, to: string, opts: { crash?: number | "split-date"; crashInStep4?: number } = {}): DropAnalysis {
+  // A retry after a crash starts as the host would after a restart, from the record in storage (round 27).
+  if (m.batch) m.fake = reloadFake(m.fake);
   const st = statementOf(m, from, to);
   // Every value, nested ones included: cloneFake shares the stored row objects, so it couldn't see
   // a row changed in place (round 18, CodeRabbit).
@@ -167,7 +169,8 @@ function shiftRules(tc: TestCase, m: Model, hours: number) {
   m.shiftLo = Math.min(m.shiftLo, next);
   m.shiftHi = Math.max(m.shiftHi, next);
   m.fake.activities = m.fake.activities.map((a) => ({ ...a, instant: new Date(Date.parse(a.instant) + hours * 3_600_000).toISOString().slice(0, 19) + "+00:00" }));
-  m.fake.record = { ...m.fake.record!, digest: digestOf(m.fake.activities, m.fake.record!.to) };
+  // Installed as the host would, by writing it (round 27, Codex 7): what storage holds is what a restart reads.
+  writeRecord(m.fake, { ...m.fake.record!, digest: digestOf(m.fake.activities, m.fake.record!.to) });
   m.log.push(`tz rules change ${hours}h`);
   tc.note(m.log[m.log.length - 1]);
 }

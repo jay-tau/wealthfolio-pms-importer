@@ -4185,14 +4185,17 @@ test("Codex 1: a committed row edited during recovery: refused at preview while 
   assert.equal(back.digestChanged, true);
 });
 
-test("Codex 2: a historical DRAFT added during an all-saved recovery is listed by the read-back and refused", () => {
-  const { f } = crashedS03(6);
-  const r = analyse(f, S03(), LISTINGS, TZ).analysis;
-  assert.deepEqual([r.refusals, r.toSend], [[], []]);
-  const draft: StoredActivity = { recordId: "ws1:historical-draft", activityType: "DEPOSIT", instant: "2026-11-18T03:30:09Z", localDate: "2026-11-18", amount: D("1"), fee: D("0"), tax: D("0"), currency: "INR", status: "DRAFT" };
-  const back = commitPinned(r, f.record!, [...f.activities, draft]);
-  assert.ok(!back.ok);
-  assert.deepEqual(back.notPosted, [draft.recordId]);
+test("Codex 2: a historical row not POSTED (DRAFT, PENDING, VOID) added during an all-saved recovery is listed by the read-back and refused", () => {
+  // Round 27 (Codex 4): every status but POSTED, not just DRAFT.
+  for (const status of ["DRAFT", "PENDING", "VOID"]) {
+    const { f } = crashedS03(6);
+    const r = analyse(f, S03(), LISTINGS, TZ).analysis;
+    assert.deepEqual([r.refusals, r.toSend], [[], []]);
+    const row: StoredActivity = { recordId: `ws1:historical-${status}`, activityType: "DEPOSIT", instant: "2026-11-18T03:30:09Z", localDate: "2026-11-18", amount: D("1"), fee: D("0"), tax: D("0"), currency: "INR", status };
+    const back = commitPinned(r, f.record!, [...f.activities, row]);
+    assert.ok(!back.ok, status);
+    assert.deepEqual(back.notPosted, [row.recordId], status);
+  }
 });
 
 test("Codex 5: a timezone change before import sends nothing and writes no keys; the batch is durable and open", () => {
@@ -4247,20 +4250,31 @@ test("Codex 1 (round 26): an overlapping drop that sends nothing still stages, w
   assert.deepEqual(codes(f, fiveB()), []);
 });
 
-test("agy 1 (round 26): history order on an overlapping drop takes only the rows after `to` as fresh", () => {
-  // B adds a ₹1 deposit on 17/11; it's read back dated 17/11 but at an instant before 16/11's committed rows.
-  const f = afterDrops(fiveA());
-  const b = analyse(f, fiveB([{ kind: "dep", date: NOV17, amount: "1", balance: "6" }]), LISTINGS, TZ).analysis;
+test("agy 1 (round 26): history order on an overlapping drop takes only the rows after `to` as fresh (Goose_Bay, 31 Oct–1 Nov)", () => {
+  // Round 27 (Codex 6): s11 c committed in America/Goose_Bay with its last 31 October rows at
+  // 03:20:04Z and 03:20:05Z; then s11 c and d in one drop, overlapping the committed 31 October.
+  const f = gooseCommitted();
+  assert.equal(f.record!.to, "2009-10-31");
+  const c = s11c();
+  const d = s11d();
+  const both: Statement = { ...c, period: { from: "2009-10-31", to: "2009-11-01" }, trades: [...c.trades, ...d.trades.map((t) => ({ ...t, position: t.position + 100 }))], ledger: [...c.ledger, ...d.ledger], openLots: d.openLots, openLotTotals: d.openLotTotals };
+  const b = analyse(f, both, LISTINGS, GOOSE).analysis;
   assert.deepEqual(b.refusals, []);
-  assert.equal(b.toSend.length, 1);
-  const sent = storedFromPlan(b.plan[b.toSend[0]]);
-  assert.equal(sent.localDate, NOV17);
-  const early = { ...sent, instant: "2026-11-16T03:29:59+00:00" };
-  const back = commitPinned(b, recordWithBatch(b, f.record, "unused"), [...f.activities, early]);
+  const buy = b.plan.find((p) => p.localDate === "2009-11-01" && p.role === "trade")!;
+  assert.ok(b.toSend.includes(b.plan.indexOf(buy)));
+  // 1 November's buy read back at 03:00:01Z: 00:00:01 on 1 November (−03:00, before the clocks went
+  // back), earlier than the committed 31 October rows at 03:20:04Z, 23:20:04 on 31 October (−04:00).
+  const early = "2009-11-01T03:00:01Z";
+  const committed = f.activities.find((x) => x.instant === "2009-11-01T03:20:04Z")!;
+  assert.deepEqual([localDateOf(Date.parse(early), GOOSE), localDateOf(Date.parse(committed.instant), GOOSE), committed.localDate], ["2009-11-01", "2009-10-31", "2009-10-31"]);
+  const sent = b.toSend.map((i) => storedFromPlan(b.plan[i], GOOSE)).map((x) => (x.recordId === buy.row.sourceRecordId ? { ...x, instant: early } : x));
+  const moved = sent.find((x) => x.recordId === buy.row.sourceRecordId)!;
+  assert.equal(moved.localDate, "2009-11-01");
+  const back = commitPinned(b, recordWithBatch(b, f.record, "unused"), [...f.activities, ...sent]);
   assert.ok(!back.ok);
-  // Fresh rows only (dated after `to`): with the committed 16/11 rows counted as fresh too, nothing
-  // would be dated before the earliest, and this row would go unreported here.
-  assert.deepEqual(back.historyOrder, [early.recordId]);
+  // Fresh rows only (dated after `to`): with the committed 31 October rows counted as fresh too,
+  // nothing would be dated before the earliest, and the buy would go unreported here.
+  assert.deepEqual(back.historyOrder, [moved.recordId]);
 });
 
 /** An all-saved s03 recovery after s01, past its preview: the analysis, the record and the stored rows. */
@@ -4323,4 +4337,69 @@ test("Codex 7 (round 26): an unset timezone (UTC) at each gate of the write prot
     assert.deepEqual(Object.keys(keys).sort(), keysWritten ? Object.keys(a.intervals).sort() : [], gate);
     assert.deepEqual([durable(f).to, durable(f).batch], [null, { from: a.from, to: a.to, planHash: a.planHash }], gate);
   }
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Round 27
+
+test("Codex 1 (round 27): a saved sale's settlement date changed during an all-saved recovery differs", () => {
+  const { f, r } = allSavedS03();
+  const sale = f.activities.find((a) => a.activityType === "SELL" && a.localDate === "2026-11-24")!;
+  assert.equal(sale.metadata!.settlementDate, "2026-11-25");
+  const back = commitPinned(r, f.record!, f.activities.map((a) => (a === sale ? { ...a, metadata: { ...a.metadata!, settlementDate: "2026-11-26" } } : a)));
+  assert.ok(!back.ok);
+  assert.deepEqual(back.differing, [sale.recordId]);
+});
+
+test("Codex 2 (round 27): a saved sale and its STT fee swapped in time during an all-saved recovery both differ", () => {
+  const { f, r } = allSavedS03();
+  const sale = f.activities.find((a) => a.activityType === "SELL" && a.localDate === "2026-11-24")!;
+  const fee = f.activities.find((a) => a.activityType === "FEE" && a.localDate === "2026-11-24")!;
+  assert.ok(Date.parse(sale.instant) < Date.parse(fee.instant));
+  const swapped = f.activities.map((a) => (a === sale ? { ...a, instant: fee.instant } : a === fee ? { ...a, instant: sale.instant } : a));
+  const back = commitPinned(r, f.record!, swapped);
+  assert.ok(!back.ok);
+  assert.deepEqual([...back.differing].sort(), [sale.recordId, fee.recordId].sort());
+});
+
+test("Codex 3 (round 27): a listed committed key missing during an all-saved recovery fails C5", () => {
+  const { f } = allSavedS03();
+  assert.ok(getKey(f, f.record!.generation, "2026-11-19"));
+  deleteKey(f, f.record!.generation, "2026-11-16");
+  const r = analyse(f, S03(), LISTINGS, TZ).analysis;
+  assert.equal(r.batch.kind, "recovery");
+  assert.deepEqual(r.refusals, [{ code: "interval-missing", check: "C5", dates: ["2026-11-16"] }]);
+});
+
+test("Codex 5 (round 27): a BUY read back VOID on a first import blocks the checkpoint", () => {
+  const a = analyse(emptyFake(), S01(), LISTINGS, TZ).analysis;
+  const rows = a.toSend.map((i) => storedFromPlan(a.plan[i]));
+  const record = recordWithBatch(a, undefined, "G1");
+  assert.ok(commitPinned(a, record, rows).ok);
+  const buy = rows.find((x) => x.activityType === "BUY")!;
+  const back = commitPinned(a, record, rows.map((x) => (x === buy ? { ...x, status: "VOID" } : x)));
+  assert.ok(!back.ok);
+  assert.deepEqual(back.notPosted, [buy.recordId]);
+});
+
+test("agy 1 (round 27): a stored trade that isn't POSTED is left out of pendingAtTo", () => {
+  // A ₹5 buy on 16/11 settling on 18/11, committed; then a drop of 17/11 alone with a settled ₹1 buy (made up).
+  const trade: CsvTrade = { date: NOV16, settle: "2026-11-18", price: "5" };
+  const f = afterDrops(parsedDay(NOV16, [trade], [{ kind: "dep", date: NOV16, amount: "10", balance: "10" }]));
+  const next = () => parsedDay(NOV17, [{ date: NOV17, price: "1" }], [{ kind: "buy", date: NOV17, amount: "1", balance: "9" }], "10");
+  const buy = f.activities.find((x) => x.activityType === "BUY")!;
+  const posted = analyse(f, next(), LISTINGS, TZ).analysis;
+  assert.deepEqual(posted.refusals, []);
+  assert.deepEqual(posted.pendingAtTo, [{ origin: "stored", recordId: buy.recordId }]);
+  edit(f, (x) => x === buy, { status: "DRAFT" });
+  const draft = analyse(f, next(), LISTINGS, TZ).analysis;
+  assert.ok(draft.refusals.some((x) => x.code === "not-posted"));
+  assert.deepEqual(draft.pendingAtTo, []);
+});
+
+test("agy 2 (round 27): history order counts only POSTED committed rows", () => {
+  const fresh = [{ recordId: "ws1:fresh", localDate: NOV17, instant: "2026-11-17T03:30:01+00:00" }];
+  const later: StoredActivity = { recordId: "ws1:committed", activityType: "DEPOSIT", instant: "2026-11-17T04:00:00+00:00", localDate: NOV16, amount: D("1"), fee: D("0"), tax: D("0"), currency: "INR", status: "POSTED" };
+  assert.deepEqual(historyOrderViolations(fresh, [later], NOV16), ["ws1:fresh"]);
+  assert.deepEqual(historyOrderViolations(fresh, [{ ...later, status: "DRAFT" }], NOV16), []);
 });
