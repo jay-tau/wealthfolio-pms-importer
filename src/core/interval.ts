@@ -76,7 +76,7 @@ export function intervalStart(stored: StoredState, from: LocalDate): IntervalSta
 }
 
 /** The walk with each Buy/Sell row moved by its paired leg's exact amount. Every Buy/Sell row must be paired. */
-export function walkInterval(statement: Statement, due: readonly DueTrade[], pairs: readonly Pair[], stored: StoredState): IntervalWalk {
+export function walkInterval(statement: Statement, due: readonly DueTrade[], pairs: readonly Pair[], stored: StoredState, startOnly = false): IntervalWalk {
   const start = intervalStart(stored, statement.period.from);
   let cur = start.interval;
   let opening: IntervalWalk["opening"];
@@ -96,6 +96,7 @@ export function walkInterval(statement: Statement, due: readonly DueTrade[], pai
   const walk: IntervalWalk = { start, from: cur, rows: [], byDate: {}, storedDiffers: [], missingKeys };
   if (opening) walk.opening = opening;
 
+  if (startOnly) return walk;
   const pairOf = new Map(pairs.map((p) => [p.row, p]));
   for (const [r, row] of statement.ledger.entries()) {
     let move: Interval;
@@ -136,3 +137,68 @@ export function walkInterval(statement: Statement, due: readonly DueTrade[], pai
 /** C5's walk-dependent parts pass: a consistent opening, a non-empty walk, committed dates equal, no key missing. */
 export const walkPasses = (w: IntervalWalk) =>
   (w.opening?.consistent ?? true) && !w.empty && w.storedDiffers.length === 0 && w.missingKeys.length === 0;
+
+/**
+ * `walkPasses(walkInterval(…))` for many matchings of one drop, as the pairing search asks it
+ * (spec §3.6). Successive matchings differ in few rows, so each walk restarts from the interval just
+ * before the first Buy/Sell row whose cash changed, not from the start of the Bank Book. Every
+ * Buy/Sell row must be paired.
+ */
+export function walkChecker(statement: Statement, stored: StoredState): (due: readonly DueTrade[], pairs: readonly Pair[], since?: number) => boolean {
+  const ledger = statement.ledger;
+  const n = ledger.length;
+  // The matching-independent parts, once: the start and the opening, the missing keys, and the
+  // committed dates to compare (with the index of each date's last row).
+  const base = walkInterval(statement, [], [], stored, true);
+  const fixedFail = (base.opening && !base.opening.consistent) || base.missingKeys.length > 0;
+  const recordTo = stored.record?.to ?? null;
+  const committed = committedIntervals(stored);
+  const lastRowOf = new Map<LocalDate, number>();
+  ledger.forEach((row, i) => lastRowOf.set(row.setDate, i));
+  const compare: { date: LocalDate; stored: Interval | undefined; row: number | undefined }[] = [];
+  if (recordTo !== null) {
+    const { from, to } = statement.period;
+    const last = recordTo < to ? recordTo : to;
+    const dates = [...new Set([...Object.keys(committed), ...lastRowOf.keys()])].filter((d) => from <= d && d <= last).sort();
+    for (const date of dates) compare.push({ date, stored: committed[date], row: lastRowOf.get(date) });
+  }
+  const datesFail = compare.some((c) => c.stored === undefined || c.row === undefined);
+  // The last walk: the interval after each row (up to where it emptied) and the cash of each Buy/Sell row.
+  const after: (Interval | undefined)[] = new Array(n);
+  const cashOf: (Decimal | undefined)[] = new Array(n);
+  let emptyAt = -1; // no walk yet
+  return (due, pairs, since = 0) => {
+    if (fixedFail || datesFail) return false;
+    let first = emptyAt < 0 ? 0 : n;
+    // Pairs before `since` are the last call's (the pairing search says so); a first call reads all.
+    for (let i = emptyAt < 0 ? 0 : since; i < pairs.length; i++) {
+      const p = pairs[i];
+      if (p.kind !== "trade") continue;
+      const c = legCash(due[p.due], "trade");
+      const old = cashOf[p.row];
+      if (old === undefined || !old.eq(c)) {
+        cashOf[p.row] = c;
+        if (p.row < first) first = p.row;
+      }
+    }
+    // Unchanged up to a row where the last walk had already emptied: this one does too.
+    if (emptyAt >= 0 && emptyAt < n && emptyAt < first) return false;
+    let cur = first === 0 ? base.from : after[first - 1]!;
+    emptyAt = n;
+    for (let r = first; r < n; r++) {
+      const row = ledger[r];
+      let move: Interval;
+      if (row.kind === "Cash Deposits") move = { lo: row.depWith, hi: row.depWith };
+      else if (row.kind === "Sec. Tran. Tax") move = { lo: row.expenses.neg().sub(HALF_PAISA), hi: row.expenses.neg().add(HALF_PAISA) };
+      else move = { lo: cashOf[r]!, hi: cashOf[r]! };
+      const next = intersect({ lo: cur.lo.add(move.lo), hi: cur.hi.add(move.hi) }, { lo: row.balance.sub(HALF_PAISA), hi: row.balance.add(HALF_PAISA) });
+      after[r] = next;
+      if (!next) {
+        emptyAt = r;
+        return false;
+      }
+      cur = next;
+    }
+    return compare.every((c) => intervalEquals(c.stored!, after[c.row!]!));
+  };
+}

@@ -30,11 +30,18 @@ export function instantSeconds(text: string): Decimal | undefined {
 }
 
 /**
- * "2026-11-16T03:30:01.0000015Z": UTC, whole seconds, then exactly the fractional digits the instant
- * has (none when it has none). Instants here are after 1970, so the integer part is the floor.
+ * "2026-11-16T03:30:01.0000015Z": UTC, whole seconds (the floor, also before 1970), then exactly the
+ * fractional digits the instant has (none when it has none).
  */
 export function canonicalSeconds(seconds: Decimal): string {
-  const [whole, fraction] = seconds.toString().split(".");
+  const [int, frac] = seconds.abs().toString().split(".");
+  let whole = BigInt(int) * BigInt(seconds.sign() < 0 ? -1 : 1);
+  let fraction = frac ?? "";
+  if (seconds.sign() < 0 && fraction) {
+    // −0.25 s is 0.75 s into the second before the epoch.
+    whole -= 1n;
+    fraction = Decimal.of(1).sub(Decimal.parse("0." + fraction)).toString().slice(2);
+  }
   const base = new Date(Number(whole) * 1000).toISOString().slice(0, 19);
   return base + (fraction ? "." + fraction : "") + "Z";
 }

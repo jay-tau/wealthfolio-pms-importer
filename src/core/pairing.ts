@@ -122,8 +122,12 @@ export function dueLegs(statement: Statement, built: BuildResult, stored: Stored
 /** Search budget: complete matchings (counted up to swapping interchangeable legs) checked for eligibility. */
 export const PAIRING_BUDGET = 20_000;
 
-/** Ledger rows a leg can pair with, in Bank Book order, found through an index, not a scan. */
-function candidates(statement: Statement, due: readonly DueTrade[], legs: readonly Leg[], legRows: readonly number[]): number[][] {
+/**
+ * Ledger rows a leg can pair with, in Bank Book order, found through an index, not a scan. Legs
+ * with the same index key and amount range share one list (`listId` names it), so many identical
+ * legs cost one list, not one each.
+ */
+function candidates(statement: Statement, due: readonly DueTrade[], legs: readonly Leg[], legRows: readonly number[]): { cand: number[][]; listId: Int32Array } {
   const hashOf = new Map<string, string>();
   const hash = (name: string) => {
     let h = hashOf.get(name);
@@ -140,7 +144,9 @@ function candidates(statement: Statement, due: readonly DueTrade[], legs: readon
     const h = hash(row.name);
     if (row.kind === "Sec. Tran. Tax") {
       const k = JSON.stringify([h, row.tranDate, row.setDate, row.expenses.toString()]);
-      stts.set(k, [...(stts.get(k) ?? []), r]);
+      const list = stts.get(k);
+      if (list) list.push(r);
+      else stts.set(k, [r]);
     } else {
       const side = row.buySell.sign() < 0 ? "BUY" : row.buySell.sign() > 0 ? "SELL" : undefined;
       if (side === undefined) continue;
@@ -151,11 +157,24 @@ function candidates(statement: Statement, due: readonly DueTrade[], legs: readon
     }
   }
   for (const list of trades.values()) list.sort((a, b) => a.abs.cmp(b.abs) || a.row - b.row);
-  return legs.map((leg) => {
+  const shared = new Map<string, { id: number; rows: number[] }>();
+  const share = (key: string, make: () => number[]) => {
+    let s = shared.get(key);
+    if (!s) shared.set(key, (s = { id: shared.size, rows: make() }));
+    return s;
+  };
+  const listId = new Int32Array(legs.length);
+  const cand = legs.map((leg, l) => {
     const d = due[leg.due];
-    if (leg.kind === "stt") return stts.get(JSON.stringify([d.nameHash, d.tradeDate, d.settlementDate, d.stt.toString()])) ?? [];
-    const list = trades.get(JSON.stringify([d.nameHash, d.side, d.tradeDate, d.settlementDate])) ?? [];
-    // |Buy/Sell Amount| within ₹0.005 of the amount: a binary search for the range's start.
+    if (leg.kind === "stt") {
+      const key = JSON.stringify(["stt", d.nameHash, d.tradeDate, d.settlementDate, d.stt.toString()]);
+      const s = share(key, () => stts.get(JSON.stringify([d.nameHash, d.tradeDate, d.settlementDate, d.stt.toString()])) ?? []);
+      listId[l] = s.id;
+      return s.rows;
+    }
+    const tkey = JSON.stringify([d.nameHash, d.side, d.tradeDate, d.settlementDate]);
+    const list = trades.get(tkey) ?? [];
+    // |Buy/Sell Amount| within ₹0.005 of the amount: a binary search for the range's start…
     const lo = d.amount.sub(HALF_PAISA);
     const hi = d.amount.add(HALF_PAISA);
     let a = 0;
@@ -165,11 +184,28 @@ function candidates(statement: Statement, due: readonly DueTrade[], legs: readon
       if (list[mid].abs.lt(lo)) a = mid + 1;
       else b = mid;
     }
-    const out: number[] = [];
-    for (let k = a; k < list.length && list[k].abs.lte(hi); k++) out.push(list[k].row);
-    return out.sort((x, y) => x - y);
+    // …and for its end: the first row above amount + ₹0.005.
+    let end = a;
+    let c = list.length;
+    while (end < c) {
+      const mid = (end + c) >> 1;
+      if (list[mid].abs.lte(hi)) end = mid + 1;
+      else c = mid;
+    }
+    // The rows in Bank Book order again (the index sorts them by amount).
+    const s = share(JSON.stringify(["trade", tkey, a, end]), () => list.slice(a, end).map((x) => x.row).sort((x, y) => x - y));
+    listId[l] = s.id;
+    return s.rows;
   });
+  return { cand, listId };
 }
+
+/**
+ * Says whether C5 passes under a complete matching. `pairs` lists every leg's pair in leg order; it
+ * is reused between calls (read it, don't keep it), and only legs from `since` on changed since the
+ * previous call.
+ */
+export type Eligible = (due: DueTrade[], pairs: Pair[], since: number) => boolean;
 
 /**
  * Pairs the due legs with the ledger rows. `eligible` says whether C5 passes under a complete
@@ -184,7 +220,7 @@ function candidates(statement: Statement, due: readonly DueTrade[], legs: readon
  * iterative, so the number of legs doesn't bound the stack.
  */
 export function pairSettlements(
-  statement: Statement, built: BuildResult, stored: StoredState, eligible: (due: DueTrade[], pairs: Pair[]) => boolean = () => true,
+  statement: Statement, built: BuildResult, stored: StoredState, eligible: Eligible = () => true,
 ): Pairing {
   const { due, carryIns: carry, legs } = dueLegs(statement, built, stored);
   const deposits: { row: number; activity: number }[] = [];
@@ -203,7 +239,7 @@ export function pairSettlements(
   }
 
   // Rows are numbered by ledger index; `cand` lists ledger indexes in Bank Book order.
-  const cand = candidates(statement, due, legs, legRows);
+  const { cand, listId } = candidates(statement, due, legs, legRows);
   const L = legs.length;
   const R = statement.ledger.length;
   const legRow = new Int32Array(L).fill(-1);
@@ -225,13 +261,14 @@ export function pairSettlements(
   // Interchangeable legs share a signature; each signature's last fixed row.
   const sigOf = new Map<string, number>();
   const sig = legs.map((leg, l) => {
-    const k = `${leg.kind}|${cand[l].join()}|${legCash(due[leg.due], leg.kind).toString()}`;
+    const k = `${leg.kind}|${listId[l]}|${legCash(due[leg.due], leg.kind).toString()}`;
     let id = sigOf.get(k);
     if (id === undefined) sigOf.set(k, (id = sigOf.size));
     return id;
   });
   const members: number[][] = Array.from({ length: sigOf.size }, () => []);
-  for (let l = 0; l < L; l++) members[sig[l]].push(l);
+  const memberPos = new Int32Array(L);
+  for (let l = 0; l < L; l++) memberPos[l] = members[sig[l]].push(l) - 1;
   // How many interchangeable legs come after each leg.
   const after = new Int32Array(L);
   for (const m of members) m.forEach((l, k) => (after[l] = m.length - k - 1));
@@ -289,15 +326,21 @@ export function pairSettlements(
     return false;
   };
 
-  // A maximum matching: greedy, then augmenting paths for the rest.
+  // A maximum matching: greedy, then augmenting paths for the rest. Greedy keeps one cursor per
+  // shared list (rows before it are taken), so identical legs don't rescan the same rows.
+  const cursor = new Map<number, number>();
   for (let l = 0; l < L; l++) {
-    for (const r of cand[l]) {
+    const list = cand[l];
+    let k = cursor.get(listId[l]) ?? 0;
+    while (k < list.length && rowOwner[list[k]] >= 0) {
       edges++;
-      if (rowOwner[r] < 0) {
-        setLeg(l, r);
-        setRow(r, l);
-        break;
-      }
+      k++;
+    }
+    cursor.set(listId[l], k);
+    if (k < list.length) {
+      edges++;
+      setLeg(l, list[k]);
+      setRow(list[k], l);
     }
   }
   for (let l = 0; l < L; l++) if (legRow[l] < 0) augment(l, 0);
@@ -339,8 +382,10 @@ export function pairSettlements(
       setRow(r, l);
     }
     setLast(sig[l], r);
-    for (const j of members[sig[l]]) {
-      if (j <= l || legRow[j] < 0 || legRow[j] > r) continue;
+    const group = members[sig[l]];
+    for (let m = memberPos[l] + 1; m < group.length; m++) {
+      const j = group[m];
+      if (legRow[j] < 0 || legRow[j] > r) continue;
       setRow(legRow[j], -1);
       setLeg(j, -1);
       loose.push(j);
@@ -355,20 +400,41 @@ export function pairSettlements(
   const marks = new Int32Array(L + 1);
   let first: Int32Array | undefined;
   let best: Int32Array | undefined;
+  // The pairs handed to `eligible`, updated in place from the shallowest leg that changed.
+  const shown: Pair[] = [];
+  let since = 0;
+  // Where leg l's tries start: after its signature's last fixed row (a binary search in its list).
+  const startAt = (l: number) => {
+    const list = cand[l];
+    const min = lastRow[sig[l]];
+    let a = 0;
+    let b = list.length;
+    while (a < b) {
+      const mid = (a + b) >> 1;
+      if (list[mid] <= min) a = mid + 1;
+      else b = mid;
+    }
+    return a;
+  };
   let depth = 0;
-  next[0] = 0;
+  next[0] = L > 0 ? startAt(0) : 0;
   while (depth >= 0) {
     if (depth === L) {
       checked++;
-      const m = legRow.slice();
-      first ??= m;
-      if (eligible(due, toPairs(m))) {
-        best = m;
+      if (!first) first = legRow.slice();
+      for (let l = since; l < L; l++) shown[l] = { ...legs[l], row: legRow[l] };
+      const ok = eligible(due, shown, since);
+      since = L;
+      if (ok) {
+        best = legRow.slice();
         break;
       }
       if (checked >= PAIRING_BUDGET) break;
       depth--;
-      rollback(marks[depth]);
+      if (depth >= 0) {
+        rollback(marks[depth]);
+        since = Math.min(since, depth);
+      }
       continue;
     }
     const list = cand[depth];
@@ -389,16 +455,20 @@ export function pairSettlements(
       marks[depth] = undo.length;
       if (tryFix(depth, r)) {
         depth++;
-        next[depth] = 0;
+        if (depth < L) next[depth] = startAt(depth);
         advanced = true;
         break;
       }
+      // A rejected try rolls back to the state before it; `since` was lowered on the way here.
       rollback(marks[depth]);
     }
     if (advanced) continue;
     // Leg `depth` has no row left: back to the leg before, undoing its try.
     depth--;
-    if (depth >= 0) rollback(marks[depth]);
+    if (depth >= 0) {
+      rollback(marks[depth]);
+      since = Math.min(since, depth);
+    }
   }
   return best ? result(best, true, true) : result(first!, true, false);
 }

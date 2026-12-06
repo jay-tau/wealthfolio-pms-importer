@@ -43,7 +43,11 @@ const dateFormats = new Map<string, Intl.DateTimeFormat>();
 export function localDateOf(ms: number, timezone: string, locale = "en-US"): LocalDate {
   const key = `${locale} ${timezone}`;
   let f = dateFormats.get(key);
-  if (!f) dateFormats.set(key, (f = new Intl.DateTimeFormat(locale, { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit", numberingSystem: "latn" })));
+  if (!f) {
+    // The Gregorian calendar and Latin digits whatever the locale (th-TH would give Buddhist years).
+    f = new Intl.DateTimeFormat(locale, { timeZone: timezone, calendar: "gregory", year: "numeric", month: "2-digit", day: "2-digit", numberingSystem: "latn" });
+    dateFormats.set(key, f);
+  }
   const p: Record<string, string> = {};
   for (const part of f.formatToParts(new Date(ms))) p[part.type] = part.value;
   return `${p.year.padStart(4, "0")}-${p.month.padStart(2, "0")}-${p.day.padStart(2, "0")}`;
@@ -57,7 +61,11 @@ export type RecoveryTimes =
 export function recoveryTimes(plan: readonly BuiltActivity[], stored: readonly StoredActivity[], timezone: string): RecoveryTimes {
   const storedById = new Map(stored.map((a) => [a.recordId, a]));
   const byDate = new Map<LocalDate, number[]>();
-  for (const [i, a] of plan.entries()) byDate.set(a.localDate, [...(byDate.get(a.localDate) ?? []), i]);
+  for (const [i, a] of plan.entries()) {
+    const day = byDate.get(a.localDate);
+    if (day) day.push(i);
+    else byDate.set(a.localDate, [i]);
+  }
   const out = [...plan];
   const adjusted: LocalDate[] = [];
   const bad: LocalDate[] = [];
@@ -72,9 +80,11 @@ export function recoveryTimes(plan: readonly BuiltActivity[], stored: readonly S
     });
     const first = implied[0];
     const one = first !== undefined && implied.every((o) => o !== undefined && o.eq(first));
-    const offset = one ? Number(first.toString()) : NaN;
-    // One offset, whole minutes, within what RFC 3339 can write (±23:59).
-    if (!one || !Number.isInteger(offset) || offset % 60 !== 0 || Math.abs(offset) > MAX_OFFSET) {
+    // One offset, whole minutes, within what RFC 3339 can write (±23:59): checked on the exact
+    // decimal, before any conversion to a float could round a fraction away.
+    const whole = one && first.scale === 0 && first.coefficient % 60n === 0n && first.abs().lte(Decimal.of(MAX_OFFSET));
+    const offset = whole ? Number(first.coefficient) : NaN;
+    if (!whole) {
       bad.push(date);
       continue;
     }

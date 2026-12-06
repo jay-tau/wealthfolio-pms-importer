@@ -8,7 +8,7 @@
 
 import type { LocalDate, Statement } from "../wealthspectrum/types.ts";
 import type { BuildResult, BuiltActivity, Listings } from "./build.ts";
-import { type IntervalWalk, walkInterval, walkPasses } from "./interval.ts";
+import { type IntervalWalk, walkChecker, walkInterval } from "./interval.ts";
 import { type Pairing, pairSettlements } from "./pairing.ts";
 import {
   type BatchStatus, type Gap, type Overlap, batchStatus, compareOverlap, compareRows, duplicateIds, findGap, fingerprintOf, timezoneMatches,
@@ -52,6 +52,8 @@ export type Refusal =
   | { code: "digest"; check: "C3" }
   | { code: "unpaired-ledger"; check: "C4" }
   | { code: "interval-empty"; check: "C5"; row: number }
+  /** C5's footers (Bank Total, Grand Total) failed, as step 6 reports through `footersPass`. */
+  | { code: "footers"; check: "C5" }
   | { code: "opening-balance"; check: "C5" }
   | { code: "interval-differs"; check: "C5"; dates: LocalDate[] }
   | { code: "interval-missing"; check: "C5"; dates: LocalDate[] }
@@ -154,10 +156,13 @@ export function analyseDrop(input: DropInput): DropAnalysis {
 
   // Pairing prefers a matching under which C5 passes (spec §3.6); C5 is evaluated only with one.
   const footersPass = input.footersPass ?? true;
-  const pairing = pairSettlements(statement, built, stored, (due, pairs) => footersPass && walkPasses(walkInterval(statement, due, pairs, stored)));
+  // Each matching's walk reuses the last one's up to the first row whose cash changed.
+  const walkPassesFor = walkChecker(statement, stored);
+  const pairing = pairSettlements(statement, built, stored, (due, pairs, since) => footersPass && walkPassesFor(due, pairs, since));
   let interval: IntervalWalk | undefined;
   if (!pairing.complete) refusals.push({ code: "unpaired-ledger", check: "C4" });
   else {
+    if (!footersPass) refusals.push({ code: "footers", check: "C5" });
     interval = walkInterval(statement, pairing.due, pairing.pairs, stored);
     if (interval.opening && !interval.opening.consistent) refusals.push({ code: "opening-balance", check: "C5" });
     if (interval.empty) refusals.push({ code: "interval-empty", check: "C5", row: interval.empty.row });
