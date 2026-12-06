@@ -1632,6 +1632,8 @@ test("Codex 16: replay for s12 b keeps the pending SELL S4 with its quantity and
   const a = analyse(f, S12("b", ["transaction-statement", "bank-book", "open-lots", "portfolio-appraisal"]), LISTINGS, TZ).analysis;
   const s4 = a.replay.find((x) => x.type === "SELL" && x.localDate === "2026-11-26")!;
   assert.deepEqual([s4.quantity!.toString(), s4.stt!.toString(), s4.settlementDate, s4.amount.toString()], ["3", "0.34", "2026-11-30", "335.7984"]);
+  // From the stored row, its settlement a receivable, not a debit (round 26, Codex 6).
+  assert.deepEqual([s4.origin, s4.settlementAmount!.toString()], ["stored", "335.46"]);
   const cash = a.replay.reduce((t, x) => t.add(x.cash), D("0"));
   assert.equal(cash.toString(), "8390.8184");
 });
@@ -4214,4 +4216,111 @@ test("Codex 3: a reloaded fake holds only what reached storage", () => {
   const { f: g } = crashedS03(1);
   assert.ok(g.record?.batch);
   assert.equal(serializeRecord(g.record), g.storage[accountKey(g.accountId)]);
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Round 26
+
+/** ₹10 deposited on 16/11 and a ₹5 ETF buy that settles on 17/11 (made up): A is 16/11 alone, B is 16/11–17/11. */
+const FIVE: CsvTrade = { date: NOV16, settle: NOV17, price: "5" };
+const fiveA = () => parsedDay(NOV16, [FIVE], [{ kind: "dep", date: NOV16, amount: "10", balance: "10" }]);
+const fiveB = (extra: CsvRow[] = []) => csvDrop({
+  from: NOV16, to: NOV17, trades: [FIVE],
+  rows: [{ kind: "dep", date: NOV16, amount: "10", balance: "10" }, { kind: "buy", date: NOV16, set: NOV17, amount: "5", balance: "5" }, ...extra],
+});
+
+test("Codex 1 (round 26): an overlapping drop that sends nothing still stages, writes and checks its settlement date's key", () => {
+  const f = afterDrops(fiveA());
+  assert.equal(f.record!.to, NOV16);
+  const b = analyse(f, fiveB(), LISTINGS, TZ).analysis;
+  assert.deepEqual([b.refusals, b.toSend], [[], []]);
+  assert.deepEqual(iv(b.intervals[NOV17]), ["5", "5"]);
+  // Staging lists the date.
+  const staged = recordWithBatch(b, f.record, "unused");
+  assert.ok(staged.intervalDates.includes(NOV17));
+  // The checkpoint writes the key.
+  importInto(f, b, []);
+  assert.deepEqual([f.record!.to, f.record!.batch], [NOV17, undefined]);
+  assert.ok(f.record!.intervalDates.includes(NOV17));
+  assert.deepEqual(iv(getKey(f, f.record!.generation, NOV17)), ["5", "5"]);
+  // A re-drop passes C5 against it.
+  assert.deepEqual(codes(f, fiveB()), []);
+});
+
+test("agy 1 (round 26): history order on an overlapping drop takes only the rows after `to` as fresh", () => {
+  // B adds a ₹1 deposit on 17/11; it's read back dated 17/11 but at an instant before 16/11's committed rows.
+  const f = afterDrops(fiveA());
+  const b = analyse(f, fiveB([{ kind: "dep", date: NOV17, amount: "1", balance: "6" }]), LISTINGS, TZ).analysis;
+  assert.deepEqual(b.refusals, []);
+  assert.equal(b.toSend.length, 1);
+  const sent = storedFromPlan(b.plan[b.toSend[0]]);
+  assert.equal(sent.localDate, NOV17);
+  const early = { ...sent, instant: "2026-11-16T03:29:59+00:00" };
+  const back = commitPinned(b, recordWithBatch(b, f.record, "unused"), [...f.activities, early]);
+  assert.ok(!back.ok);
+  // Fresh rows only (dated after `to`): with the committed 16/11 rows counted as fresh too, nothing
+  // would be dated before the earliest, and this row would go unreported here.
+  assert.deepEqual(back.historyOrder, [early.recordId]);
+});
+
+/** An all-saved s03 recovery after s01, past its preview: the analysis, the record and the stored rows. */
+function allSavedS03() {
+  const { f } = crashedS03(6);
+  const r = analyse(f, S03(), LISTINGS, TZ).analysis;
+  assert.deepEqual([r.refusals, r.toSend, r.batch.kind], [[], [], "recovery"]);
+  assert.ok(commitPinned(r, f.record!, f.activities).ok);
+  const saved = f.activities.filter((a) => a.localDate >= "2026-11-20");
+  assert.equal(saved.length, 6);
+  return { f, r, saved };
+}
+
+test("Codex 2 (round 26): a POSTED add-on row on 24/11 added during an all-saved recovery is an extra", () => {
+  const { f, r } = allSavedS03();
+  const extra: StoredActivity = { recordId: "ws1:round-26-extra", activityType: "DEPOSIT", instant: "2026-11-24T03:30:30+00:00", localDate: "2026-11-24", amount: D("1"), fee: D("0"), tax: D("0"), currency: "INR", status: "POSTED" };
+  const back = commitPinned(r, f.record!, [...f.activities, extra]);
+  assert.ok(!back.ok);
+  assert.deepEqual(back.extras, [extra.recordId]);
+});
+
+test("Codex 3 (round 26): a second copy of a saved row added during an all-saved recovery is a duplicate", () => {
+  const { f, r, saved } = allSavedS03();
+  const back = commitPinned(r, f.record!, [...f.activities, { ...saved[2] }]);
+  assert.ok(!back.ok);
+  assert.deepEqual(back.duplicates, [saved[2].recordId]);
+});
+
+test("Codex 4 (round 26): a saved row flagged for review during an all-saved recovery differs", () => {
+  const { f, r, saved } = allSavedS03();
+  const back = commitPinned(r, f.record!, f.activities.map((a) => (a === saved[1] ? { ...a, needsReview: true } : a)));
+  assert.ok(!back.ok);
+  assert.deepEqual(back.differing, [saved[1].recordId]);
+});
+
+test("Codex 5 (round 26): an all-saved recovery's read-back throws when Wealthfolio's timezone moved", () => {
+  const { f, r } = allSavedS03();
+  assert.equal(f.record!.timezone, "Asia/Kolkata");
+  assert.throws(() => commit(r, f.record!, f.activities, { timezoneNow: "America/Los_Angeles" }), /timezone/);
+});
+
+test("Codex 7 (round 26): an unset timezone (UTC) at each gate of the write protocol, on a Kolkata-pinned record", () => {
+  const first = () => {
+    const f = emptyFake();
+    const a = analyse(f, S01(), LISTINGS, TZ).analysis;
+    return { f, a, rows: a.toSend.map((i) => storedFromPlan(a.plan[i])) };
+  };
+  const durable = (f: Fake) => reloadFake(f).record!;
+  const gates: ["timezoneBeforeImport" | "timezoneNow" | "timezoneBeforeRecord", boolean, boolean][] = [
+    // gate, rows stored, keys written
+    ["timezoneBeforeImport", false, false],
+    ["timezoneNow", true, false],
+    ["timezoneBeforeRecord", true, true],
+  ];
+  for (const [gate, rowsStored, keysWritten] of gates) {
+    const { f, a, rows } = first();
+    assert.throws(() => importInto(f, a, rows, { [gate]: undefined }), /timezone/, gate);
+    assert.equal(f.activities.length, rowsStored ? rows.length : 0, gate);
+    const keys = keysOf(f)[durable(f).generation] ?? {};
+    assert.deepEqual(Object.keys(keys).sort(), keysWritten ? Object.keys(a.intervals).sort() : [], gate);
+    assert.deepEqual([durable(f).to, durable(f).batch], [null, { from: a.from, to: a.to, planHash: a.planHash }], gate);
+  }
 });

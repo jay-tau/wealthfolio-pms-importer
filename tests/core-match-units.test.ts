@@ -300,6 +300,10 @@ test("a rounding on a date the pinned zone skipped is the builder's typed proble
   assert.equal(t.problem.report, "bankBook");
   const last30 = st.ledger.filter((r) => r.setDate === "2011-12-30").at(-1)!;
   assert.equal(t.problem.record, last30.source.record);
+  // The position in full (round 26, Codex 8): the Bank Book is the drop's second file, and the
+  // physical line is 14, three past the record number: the quoted address spans four lines.
+  assert.deepEqual([t.problem.file, t.problem.record, t.problem.line], [2, 11, 14]);
+  assert.deepEqual([last30.source.file, last30.source.line], [2, 14]);
   assert.ok(!/Apia|2011|EXAMPLE|ZZ0001/.test(t.problem.message));
   assert.deepEqual(a.plan, []);
   assert.deepEqual(a.toSend, []);
