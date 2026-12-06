@@ -141,7 +141,7 @@ function refusedEarly(input: DropInput, pinned: string, refusal: Refusal): DropA
   return {
     from, to, firstImport: !record || record.to === null, timezone: pinned, fingerprint: fingerprintOf(input.salt, input.statement.clientCode),
     digest: undefined, batch: { kind: "none" },
-    pairing: { due: [], carryIns: [], pairs: [], deposits: [], unpairedLegs: [], unpairedRows: [], complete: false, eligible: false, searchSteps: 0, matchingsChecked: 0, edgeVisits: 0, workExhausted: false, searchWork: 0, walkSteps: 0 },
+    pairing: { due: [], carryIns: [], pairs: [], deposits: [], unpairedLegs: [], unpairedRows: [], complete: false, eligible: false, searchSteps: 0, rowsExamined: 0, matchingsChecked: 0, edgeVisits: 0, workExhausted: false, searchWork: 0, walkSteps: 0 },
     interval: undefined, rounding: { computed: false, reason: "refused" }, plan: [], planHash: planHash([]), alreadyImported: [], toSend: [],
     overlap: { applicable: false, storedUnmatched: [], rebuiltUnmatched: [], differing: [], afterTo: [], afterToUnexplained: [], needsReview: [], duplicates: [], ok: false },
     pendingAtTo: [], replay: [], intervals: {}, isinOf: {}, refusals: [refusal], recordBytes: 0,

@@ -69,10 +69,12 @@ export interface Pairing {
   eligible: boolean;
   /** Rows tried by the search, rejected prefixes included (a measure of its work). */
   searchSteps: number;
+  /** Candidate rows the search looked at, tried or skipped; each was charged one unit. */
+  rowsExamined: number;
   /** The search stopped on its work budget before finding an eligible matching. */
   workExhausted: boolean;
   /**
-   * Work charged to the search: rows tried, edges visited after the initial matching, and rows the
+   * Work charged to the search: candidate rows examined (rowsExamined: tried or skipped), edges visited after the initial matching, and rows the
    * eligibility check walked (walkSteps); never over the budget.
    */
   searchWork: number;
@@ -132,7 +134,7 @@ export function dueLegs(statement: Statement, built: BuildResult, stored: Stored
 export const PAIRING_BUDGET = 20_000;
 
 /**
- * Work budget for the search after a complete matching is known: rows tried, candidate edges
+ * Work budget for the search after a complete matching is known: candidate rows examined (tried or skipped), candidate edges
  * visited, and rows the eligibility check walks, so it bounds the whole search, checks included (a
  * few seconds on a laptop at most; 100,000,000 walk steps took about 1.4 s). When it runs out the search stops as when the matching budget
  * does: the first complete matching found (or, before any, the one the maximum matching gave) is
@@ -272,8 +274,9 @@ export function pairSettlements(
   const legRow = new Int32Array(L).fill(-1);
   const rowOwner = new Int32Array(R).fill(-1);
   let steps = 0;
+  let examined = 0;
   let workExhausted = false;
-  // Work is charged before it's spent: each row the search tries, each candidate edge visited and
+  // Work is charged before it's spent: each candidate row the search examines (tried or skipped), each candidate edge visited and
   // each row the eligibility check walks (`walkCharge`), once the search starts (the initial matching
   // isn't charged). `charge` says no when it's spent.
   let workLeft = Infinity;
@@ -314,6 +317,8 @@ export function pairSettlements(
   };
   // Interchangeable legs share a signature; each signature's last fixed row.
   const sigOf = new Map<string, number>();
+  // (A list holds rows of one side only, so legs sharing it have cash of one sign: keying the
+  // signature by the cash's absolute value gives the same groups; round 13, an equivalent mutant.)
   const sig = legs.map((leg, l) => {
     const k = `${leg.kind}|${listId[l]}|${legCash(due[leg.due], leg.kind).toString()}`;
     let id = sigOf.get(k);
@@ -361,6 +366,8 @@ export function pairSettlements(
       if (kind === 0) legRow[i] = old;
       else if (kind === 1) rowOwner[i] = old;
       else if (kind === 2) lastRow[i] = old;
+      // A logged fixed flag is always set from 0 (a leg is fixed once per try), so restoring 0
+      // instead of the logged value is the same (round 13: an equivalent mutant).
       else fixed[i] = old;
     }
   };
@@ -390,7 +397,7 @@ export function pairSettlements(
         // search counts: its signature's members take increasing rows, and that row is the last
         // fixed member's. Such a row may be held by a fixed leg, or free, or held by an unfixed leg
         // of another signature; the bound keeps the path off all of them, and saves visiting them
-        // (the round 9 test pins its work at 77 units, refused at 76).
+        // (round 10's test pins its work, refused one unit below).
         if (r <= min || visitedRow[r] === stamp) continue;
         const owner = rowOwner[r];
         if (owner >= 0 && fixed[owner]) continue;
@@ -436,7 +443,10 @@ export function pairSettlements(
   }
   // A leg with no augmenting path never gets one after other paths are augmented (Kuhn's algorithm),
   // and legs sharing a candidate list have the same neighbours, so once one leg of a list fails the
-  // rest of that list are skipped: 19,000 legs for 9,500 rows fail once, not 9,500 times.
+  // rest of that list are skipped: 19,000 legs for 9,500 rows fail once, not 9,500 times. Any
+  // maximum matching serves the C4 diagnostic (which legs and rows are left over), so the order of
+  // the augmenting passes may change which of several identical legs is reported, not how many
+  // (round 13: reversing it is an equivalent mutant).
   const noPath = new Set<number>();
   for (let l = 0; l < L; l++) {
     if (legRow[l] >= 0 || noPath.has(listId[l])) continue;
@@ -454,7 +464,7 @@ export function pairSettlements(
       due, carryIns: carry, pairs: toPairs(rows), deposits,
       unpairedLegs: legs.filter((_, l) => rows[l] < 0),
       unpairedRows: [...legRows.filter((r) => !used.has(r)), ...unpairedDeposits].sort((a, b) => a - b),
-      complete: isComplete, eligible: isComplete && isEligible, searchSteps: steps, matchingsChecked: checked, edgeVisits: edges, workExhausted, searchWork, walkSteps,
+      complete: isComplete, eligible: isComplete && isEligible, searchSteps: steps, rowsExamined: examined, matchingsChecked: checked, edgeVisits: edges, workExhausted, searchWork, walkSteps,
     };
   };
   // Only more rows than legs needs the row count: with more legs than rows, `matched !== L` already
@@ -470,6 +480,9 @@ export function pairSettlements(
   const tryFix = (l: number, r: number, k: number): boolean => {
     // Later interchangeable legs hold rows after this signature's last fixed row, and from now on
     // they must hold rows after r: any that don't sit at list positions before k, from here on.
+    // Rows before `from` are at or before the signature's fixed bound, held by fixed legs (or
+    // free), never by an interchangeable leg to free, so the scan starts there (round 13: scanning
+    // from 0 instead is an equivalent mutant).
     const from = startAt(l);
     const owner = rowOwner[r];
     if (owner >= 0 && fixed[owner]) return false;
@@ -591,6 +604,11 @@ export function pairSettlements(
     const list = cand[leg];
     let advanced = false;
     while (next[depth] < list.length) {
+      // Every candidate row the search looks at is charged before it's looked at, even one it then
+      // skips (held by a fixed leg, a failed class, …): a backtrack that rescans thousands of fixed
+      // rows costs as many units, so the budget bounds the time (round 13).
+      if (!charge()) break;
+      examined++;
       const k = next[depth]++;
       const r = list[k];
       // startAt already began past the fixed bound, so this only guards (an equivalent mutant,
@@ -605,7 +623,6 @@ export function pairSettlements(
       const owner = rowOwner[r];
       if (owner >= 0 && fixed[owner]) continue;
       if (failed[depth].has(rowClass[r])) continue;
-      if (!charge()) break;
       steps++;
       marks[depth] = undo.length;
       if (tryFix(leg, r, k)) {

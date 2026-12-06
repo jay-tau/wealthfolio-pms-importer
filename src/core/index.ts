@@ -28,7 +28,7 @@ export {
   type BatchStatus, type Differing, type Gap, type Overlap, type OverlapField,
 } from "./periods.ts";
 export { canonicalSeconds, compareInstants, instantSeconds } from "./instant.ts";
-export { MAX_OFFSET, RETIMED_WINDOW, inMargin, localDateOf, localSecondsOf, offsetText, recoveryTimes, wallMs, type RecoveryTimes } from "./recovery.ts";
+export { MAX_OFFSET, RETIMED_WINDOW, floorMs, inMargin, localDateOf, localSecondsOf, offsetText, recoveryTimes, wallMs, type RecoveryTimes } from "./recovery.ts";
 export {
   ADDON_ID, MAX_GENERATION_LENGTH, MAX_STORAGE_KEY_LENGTH, RANGE_DAYS, STORAGE_PAYLOAD_LIMIT,
   decodeDays, encodeDays, isValidGeneration, parseRecord, recordPayloadBytes, serializeRecord, storagePayloadBytes,
