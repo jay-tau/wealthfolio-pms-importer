@@ -8,7 +8,10 @@
 import { Decimal } from "../wealthspectrum/decimal.ts";
 import type { LocalDate } from "../wealthspectrum/types.ts";
 import type { BuiltActivity, TradeMetadata } from "./build.ts";
+import { canonicalInstant, compareInstants } from "./instant.ts";
 import { sha256Hex } from "./sha256.ts";
+
+export { canonicalInstant };
 
 /** One stored add-on activity, normalised (spec §4.2). Foreign rows aren't in this list. */
 export interface StoredActivity {
@@ -166,11 +169,6 @@ export interface Economic {
 export const ECONOMIC_FIELDS = ["type", "subtype", "asset", "localDate", "dayOrder", "quantity", "unitPrice", "amount", "fee", "tax", "currency", "isExternal", "metadata"] as const;
 export type EconomicField = (typeof ECONOMIC_FIELDS)[number];
 
-/** Instants compare as instants: "2026-11-16T09:00:01+05:30" and "2026-11-16T03:30:01+00:00" are equal. */
-export function canonicalInstant(text: string): string {
-  const ms = Date.parse(text);
-  return Number.isNaN(ms) ? `invalid:${text}` : new Date(ms).toISOString();
-}
 
 function canonicalJson(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(canonicalJson).join(",")}]`;
@@ -260,13 +258,13 @@ export function digestOf(activities: readonly StoredActivity[], to: LocalDate | 
 export function planHash(plan: readonly BuiltActivity[]): string {
   return hashList(plan.map((a) => ({
     ...economicOfPlanned(a),
-    asset: a.row.exchangeMic === undefined ? null : `${a.row.symbol}@${a.row.exchangeMic}`,
+    asset: a.row.exchangeMic === undefined ? null : `${a.row.symbol}@${a.row.exchangeMic}@${a.row.instrumentType}`,
   })));
 }
 
-/** Stored activities in Wealthfolio's same-day order: by instant, then record ID. */
+/** Stored activities by exact instant, then record ID (carry-in order, spec §3.6; replay ranks). */
 export const byInstant = (a: StoredActivity, b: StoredActivity) =>
-  Date.parse(a.instant) - Date.parse(b.instant) || (a.recordId < b.recordId ? -1 : a.recordId > b.recordId ? 1 : 0);
+  compareInstants(a.instant, b.instant) || (a.recordId < b.recordId ? -1 : a.recordId > b.recordId ? 1 : 0);
 
 /** Each stored activity's 1-based rank among the stored activities of its local date, by instant. */
 export function dayRanks(activities: readonly StoredActivity[]): Map<StoredActivity, number> {

@@ -12,7 +12,7 @@ export {
 export { sha256Hex } from "./sha256.ts";
 export { DATE_CEILING, DATE_FLOOR, MAX_ORDER, activityTime, effectiveTimezone, inDateRange, wallTime, type ActivityTime } from "./time.ts";
 export {
-  analyseDrop, commit, recordWithBatch,
+  analyseDrop, commit, periodRefusal, recordWithBatch,
   type CommitResult, type DropAnalysis, type DropInput, type PendingTrade, type Refusal,
 } from "./drop.ts";
 export {
@@ -27,7 +27,8 @@ export {
   addDays, batchStatus, compareOverlap, compareRows, duplicateIds, findGap, fingerprintOf, shortDate, timezoneMatches,
   type BatchStatus, type Differing, type Gap, type Overlap, type OverlapField,
 } from "./periods.ts";
-export { localDateOf, offsetText, recoveryTimes, wallMs, type RecoveryTimes } from "./recovery.ts";
+export { canonicalSeconds, compareInstants, instantSeconds } from "./instant.ts";
+export { MAX_OFFSET, localDateOf, offsetText, recoveryTimes, wallMs, type RecoveryTimes } from "./recovery.ts";
 export { replaySet, type ReplayItem } from "./replay.ts";
 export { computeRounding, roundingActivity, type RoundingDay, type RoundingResult } from "./rounding.ts";
 export {

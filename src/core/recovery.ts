@@ -11,8 +11,10 @@
 // strictly increasing in planned order and each must read back on the planned date. Dates without
 // stored rows use the current rules.
 
+import { Decimal } from "../wealthspectrum/decimal.ts";
 import type { LocalDate } from "../wealthspectrum/types.ts";
 import type { BuiltActivity } from "./build.ts";
+import { instantSeconds } from "./instant.ts";
 import type { StoredActivity } from "./stored.ts";
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -23,18 +25,28 @@ export const wallMs = (date: LocalDate, order: number) => {
   return Date.UTC(y, m - 1, d, 9, 0, order);
 };
 
-/** "+05:30" for 19800 seconds. */
+/** "+05:30" for 19800 seconds, "-05:00" for −18000. Offsets are whole minutes within ±23:59. */
 export function offsetText(seconds: number): string {
   const a = Math.abs(seconds);
   return `${seconds < 0 ? "-" : "+"}${pad(Math.floor(a / 3600))}:${pad(Math.floor((a % 3600) / 60))}`;
 }
 
+/** The largest offset RFC 3339 can write: 23:59. */
+export const MAX_OFFSET = 23 * 3600 + 59 * 60;
+
 const dateFormats = new Map<string, Intl.DateTimeFormat>();
-/** The date of a UTC instant in `timezone`, with the device's current rules. */
-export function localDateOf(ms: number, timezone: string): LocalDate {
-  let f = dateFormats.get(timezone);
-  if (!f) dateFormats.set(timezone, (f = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" })));
-  return f.format(new Date(ms));
+/**
+ * The date of a UTC instant in `timezone`, with the device's current rules, composed from the
+ * formatter's parts: display formats differ by locale and CLDR version (en-US is month-first), so
+ * the formatted string itself is never parsed.
+ */
+export function localDateOf(ms: number, timezone: string, locale = "en-US"): LocalDate {
+  const key = `${locale} ${timezone}`;
+  let f = dateFormats.get(key);
+  if (!f) dateFormats.set(key, (f = new Intl.DateTimeFormat(locale, { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit", numberingSystem: "latn" })));
+  const p: Record<string, string> = {};
+  for (const part of f.formatToParts(new Date(ms))) p[part.type] = part.value;
+  return `${p.year.padStart(4, "0")}-${p.month.padStart(2, "0")}-${p.day.padStart(2, "0")}`;
 }
 
 export type RecoveryTimes =
@@ -53,9 +65,16 @@ export function recoveryTimes(plan: readonly BuiltActivity[], stored: readonly S
     const have = idx.filter((i) => storedById.has(plan[i].row.sourceRecordId));
     const missing = idx.filter((i) => !storedById.has(plan[i].row.sourceRecordId));
     if (have.length === 0 || missing.length === 0) continue;
-    const offsets = new Set(have.map((i) => (wallMs(date, plan[i].order) - Date.parse(storedById.get(plan[i].row.sourceRecordId)!.instant)) / 1000));
-    const [offset] = offsets;
-    if (offsets.size !== 1 || !Number.isInteger(offset) || offset % 60 !== 0) {
+    // Each stored row's implied offset, exactly (instants may have sub-millisecond digits).
+    const implied = have.map((i) => {
+      const at = instantSeconds(storedById.get(plan[i].row.sourceRecordId)!.instant);
+      return at === undefined ? undefined : Decimal.of(wallMs(date, plan[i].order) / 1000).sub(at);
+    });
+    const first = implied[0];
+    const one = first !== undefined && implied.every((o) => o !== undefined && o.eq(first));
+    const offset = one ? Number(first.toString()) : NaN;
+    // One offset, whole minutes, within what RFC 3339 can write (±23:59).
+    if (!one || !Number.isInteger(offset) || offset % 60 !== 0 || Math.abs(offset) > MAX_OFFSET) {
       bad.push(date);
       continue;
     }
@@ -65,12 +84,16 @@ export function recoveryTimes(plan: readonly BuiltActivity[], stored: readonly S
       const wall = new Date(wallMs(date, a.order)).toISOString().slice(0, 19);
       out[i] = { ...a, instant: new Date(ms).toISOString().slice(0, 19) + "+00:00", row: { ...a.row, date: wall + offsetText(offset) } };
     }
-    // The date's rows in planned order: strictly increasing instants, each on the planned date.
+    // The date's rows in planned order: strictly increasing instants, each on the planned date. A
+    // missing row is checked from its emitted payload: `row.date` must parse to its instant.
     const rows = [...idx].sort((x, y) => plan[x].order - plan[y].order).map((i) => {
       const s = storedById.get(plan[i].row.sourceRecordId);
-      return s ? { ms: Date.parse(s.instant), date: s.localDate } : { ms: Date.parse(out[i].instant), date: localDateOf(Date.parse(out[i].instant), timezone) };
+      if (s) return { at: instantSeconds(s.instant), date: s.localDate };
+      const at = instantSeconds(out[i].row.date);
+      const same = at !== undefined && at.eq(instantSeconds(out[i].instant)!);
+      return { at: same ? at : undefined, date: at === undefined ? "" : localDateOf(Number(at.toString()) * 1000, timezone) };
     });
-    const ordered = rows.every((r, k) => r.date === date && !Number.isNaN(r.ms) && (k === 0 || rows[k - 1].ms < r.ms));
+    const ordered = rows.every((r, k) => r.at !== undefined && r.date === date && (k === 0 || rows[k - 1].at!.lt(r.at)));
     if (!ordered) bad.push(date);
     else adjusted.push(date);
   }

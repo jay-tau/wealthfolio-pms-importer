@@ -1,0 +1,54 @@
+// Exact instants (spec §4.2, §7.2): Wealthfolio can return timestamps finer than a millisecond, and
+// `Date.parse` truncates to milliseconds. Everything that compares or hashes a stored instant (the
+// digest, same-day ranks and ties, carry-in order, recovery offsets) uses these exact values.
+
+import { Decimal } from "../wealthspectrum/decimal.ts";
+
+const RFC3339 = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:([Zz])|([+-])(\d{2}):(\d{2}))$/;
+
+/**
+ * Seconds since 1970-01-01T00:00:00Z, exactly, with every fractional digit kept; undefined when the
+ * text isn't an RFC 3339 date-time with a valid calendar date, time and offset.
+ */
+export function instantSeconds(text: string): Decimal | undefined {
+  const m = RFC3339.exec(text);
+  if (!m) return undefined;
+  const [y, mo, d, h, mi, s] = m.slice(1, 7).map(Number);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || s > 59) return undefined;
+  const wall = Date.UTC(y, mo - 1, d, h, mi, s);
+  const check = new Date(wall);
+  if (check.getUTCFullYear() !== y || check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== d) return undefined;
+  let offset = 0;
+  if (!m[8]) {
+    const oh = Number(m[10]);
+    const om = Number(m[11]);
+    if (oh > 23 || om > 59) return undefined;
+    offset = (m[9] === "-" ? -1 : 1) * (oh * 3600 + om * 60);
+  }
+  const whole = Decimal.of(wall / 1000 - offset);
+  return m[7] ? whole.add(Decimal.parse("0." + m[7])) : whole;
+}
+
+/**
+ * "2026-11-16T03:30:01.0000015Z": UTC, whole seconds, then exactly the fractional digits the instant
+ * has (none when it has none). Instants here are after 1970, so the integer part is the floor.
+ */
+export function canonicalSeconds(seconds: Decimal): string {
+  const [whole, fraction] = seconds.toString().split(".");
+  const base = new Date(Number(whole) * 1000).toISOString().slice(0, 19);
+  return base + (fraction ? "." + fraction : "") + "Z";
+}
+
+/** The canonical text of an instant, or `invalid:<text>` when it doesn't parse. */
+export function canonicalInstant(text: string): string {
+  const s = instantSeconds(text);
+  return s === undefined ? `invalid:${text}` : canonicalSeconds(s);
+}
+
+/** Compares two instants exactly; an unparseable one sorts last. */
+export function compareInstants(a: string, b: string): number {
+  const x = instantSeconds(a);
+  const y = instantSeconds(b);
+  if (x === undefined || y === undefined) return x === undefined ? (y === undefined ? 0 : 1) : -1;
+  return x.cmp(y);
+}

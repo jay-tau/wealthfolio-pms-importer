@@ -107,29 +107,40 @@ function refusedEarly(input: DropInput, pinned: string, refusal: Refusal): DropA
   return {
     from, to, firstImport: !record || record.to === null, timezone: pinned, fingerprint: fingerprintOf(input.salt, input.statement.clientCode),
     digest: undefined, batch: { kind: "none" },
-    pairing: { due: [], carryIns: [], pairs: [], deposits: [], unpairedLegs: [], unpairedRows: [], complete: false, eligible: false, searchSteps: 0, matchingsChecked: 0 },
+    pairing: { due: [], carryIns: [], pairs: [], deposits: [], unpairedLegs: [], unpairedRows: [], complete: false, eligible: false, searchSteps: 0, matchingsChecked: 0, edgeVisits: 0 },
     interval: undefined, rounding: { computed: false, reason: "refused" }, plan: [], planHash: planHash([]), alreadyImported: [], toSend: [],
     overlap: { applicable: false, storedUnmatched: [], rebuiltUnmatched: [], differing: [], afterTo: [], afterToUnexplained: [], needsReview: [], duplicates: [], ok: false },
     pendingAtTo: [], replay: [], intervals: {}, isinOf: {}, refusals: [refusal],
   };
 }
 
+/**
+ * The period gate (spec C2): a report period outside 1 January 1990 … 31 December 2099 is refused
+ * with the date-out-of-range description before anything else, the build included (an activity
+ * dated there couldn't be built). Undefined when the period is in range.
+ */
+export function periodRefusal(statement: Statement): Refusal | undefined {
+  const { from, to } = statement.period;
+  if (inDateRange(from) && inDateRange(to)) return undefined;
+  const file = statement.files.transactionStatement;
+  const problem = buildProblem("date-out-of-range", { ...(file !== undefined ? { file } : {}), report: "transactionStatement" });
+  return { code: "period-out-of-range", check: "C2", problem };
+}
+
 export function analyseDrop(input: DropInput): DropAnalysis {
   const { statement, built, stored, listings } = input;
-  if (built.problems.length) throw new Error("analyseDrop needs a build without problems");
   const { from, to } = statement.period;
   const record = stored.record;
   const pinned = effectiveTimezone(record ? record.timezone : input.timezoneNow);
+  // First the period (its build may have failed because of it), then an unfinished Forget (spec
+  // §7.3): both refused before any interval key is read.
+  const outOfRange = periodRefusal(statement);
+  if (outOfRange) return refusedEarly(input, pinned, outOfRange);
+  if (record?.forgetting) return refusedEarly(input, pinned, { code: "forgetting", check: "forget" });
+  if (built.problems.length) throw new Error("analyseDrop needs a build without problems");
   if (built.timezone !== pinned) throw new Error("the build must use the pinned timezone");
   const refusals: Refusal[] = [];
 
-  // Refused before any interval key is read: an unfinished Forget (spec §7.3), or a period outside
-  // the dates handled (spec §3.7), where the next-day arithmetic of the gap rule doesn't hold.
-  if (record?.forgetting) return refusedEarly(input, pinned, { code: "forgetting", check: "forget" });
-  if (!inDateRange(from) || !inDateRange(to)) {
-    const problem = buildProblem("date-out-of-range", { report: "transactionStatement" });
-    return refusedEarly(input, pinned, { code: "period-out-of-range", check: "C2", problem });
-  }
   if (!timezoneMatches(pinned, input.timezoneNow)) refusals.push({ code: "timezone", check: "timezone", pinned, now: effectiveTimezone(input.timezoneNow) });
   const gap = findGap(record, from);
   if (gap) refusals.push({ code: "gap", check: "C2", gap });

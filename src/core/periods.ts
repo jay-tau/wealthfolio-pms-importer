@@ -3,6 +3,7 @@
 
 import type { LocalDate } from "../wealthspectrum/types.ts";
 import type { BuiltActivity } from "./build.ts";
+import { instantSeconds } from "./instant.ts";
 import { sha256Hex } from "./sha256.ts";
 import {
   type AccountRecord, type Batch, type EconomicField, type StoredActivity,
@@ -135,14 +136,15 @@ export function compareRows(plan: readonly BuiltActivity[], compared: readonly {
   const planned = (a: { i: number }, b: { i: number }) =>
     plan[a.i].localDate < plan[b.i].localDate ? -1 : plan[a.i].localDate > plan[b.i].localDate ? 1 : plan[a.i].order - plan[b.i].order;
   for (const day of byDate.values()) {
-    const ms = new Map(day.map((c) => [c.s, Date.parse(c.s.instant)]));
-    const count = new Map<number, number>();
-    for (const t of ms.values()) count.set(t, (count.get(t) ?? 0) + 1);
+    // Exact instants: sub-millisecond digits count, for order and for ties.
+    const at = new Map(day.map((c) => [c.s, instantSeconds(c.s.instant)]));
+    const count = new Map<string, number>();
+    for (const t of at.values()) if (t) count.set(t.toString(), (count.get(t.toString()) ?? 0) + 1);
     // Only rows with a parseable instant of their own are ranked, on both sides; the others get 0,
     // which is never a planned rank, so they (and only they) differ.
-    const rankable = day.filter((c) => !Number.isNaN(ms.get(c.s)!) && count.get(ms.get(c.s)!) === 1);
+    const rankable = day.filter((c) => at.get(c.s) !== undefined && count.get(at.get(c.s)!.toString()) === 1);
     for (const c of day) storedRank.set(c.s, 0);
-    [...rankable].sort((a, b) => ms.get(a.s)! - ms.get(b.s)!).forEach((c, k) => storedRank.set(c.s, k + 1));
+    [...rankable].sort((a, b) => at.get(a.s)!.cmp(at.get(b.s)!)).forEach((c, k) => storedRank.set(c.s, k + 1));
     [...rankable].sort(planned).forEach((c, k) => plannedRank.set(c.s, k + 1));
     for (const c of day) if (!plannedRank.has(c.s)) plannedRank.set(c.s, plan[c.i].order);
   }
