@@ -90,7 +90,10 @@ export function walkInterval(statement: Statement, due: readonly DueTrade[], pai
  * The relaxed walk (spec §3.4): each Buy/Sell row moves by [min, max] of the exact cash of every leg
  * that is a candidate for it (`rowCash`, from pairing), so the walk doesn't depend on which matching
  * was chosen and contains every complete matching's exact walk, the PMS's own among them. It is what
- * storage keeps and what re-drops compare.
+ * storage keeps and what re-drops compare. After a stored start it starts from the whole stored
+ * interval, not its overlap with the Opening Balance band: the band depends on how the PMS printed a
+ * balance that sits exactly on a half paisa (₹89.905 as 89.90 or 89.91), and a drop that starts on
+ * a later day must rebuild the very keys the drop that walked through that day stored.
  */
 export function relaxedWalk(
   statement: Statement, stored: StoredState, rowCash: readonly (Interval | undefined)[], tradeCashByDate: ReadonlyMap<LocalDate, Decimal>,
@@ -109,7 +112,7 @@ export function relaxedWalk(
   const seenDates = new Set<LocalDate>();
   for (const [r, row] of statement.ledger.entries()) {
     if (r > 0 && statement.ledger[r - 1].setDate === row.setDate) continue;
-    if (seenDates.has(row.setDate)) return walkWith(statement, stored, tradeMove, false);
+    if (seenDates.has(row.setDate)) return walkWith(statement, stored, tradeMove, false, undefined, false);
     seenDates.add(row.setDate);
   }
   for (const row of statement.ledger) {
@@ -117,7 +120,7 @@ export function relaxedWalk(
     const m = rowMove(row);
     total.set(row.setDate, m ? { lo: t.lo.add(m.lo), hi: t.hi.add(m.hi) } : t);
   }
-  return walkWith(statement, stored, tradeMove, false, total);
+  return walkWith(statement, stored, tradeMove, false, total, false);
 }
 
 const rowMove = (row: Statement["ledger"][number]): Interval | undefined =>
@@ -125,8 +128,15 @@ const rowMove = (row: Statement["ledger"][number]): Interval | undefined =>
     : row.kind === "Sec. Tran. Tax" ? { lo: row.expenses.neg().sub(HALF_PAISA), hi: row.expenses.neg().add(HALF_PAISA) }
       : undefined;
 
+/**
+ * `narrow`: after a stored start, the walk starts from the stored interval ∩ the Opening Balance
+ * band (the exact walks: C5's eligibility and emptiness), or from the whole stored interval (the
+ * relaxed walk, which storage keeps and re-drops compare with: spec §3.4). The opening's
+ * consistency is checked either way.
+ */
 function walkWith(
   statement: Statement, stored: StoredState, tradeMove: (row: number) => Interval, startOnly = false, dayTotal?: ReadonlyMap<LocalDate, Interval>,
+  narrow = true,
 ): IntervalWalk {
   const start = intervalStart(stored, statement.period.from);
   let cur = start.interval;
@@ -134,11 +144,13 @@ function walkWith(
   const ob = statement.openingBalance;
   if (start.kind === "stored" && ob === undefined) opening = { balance: undefined, consistent: false };
   else if (ob !== undefined) {
+    // Exactly 0.00: printed balances have two decimals, so allowing ±₹0.005 here would accept the
+    // same rows (round 10, Codex 14: an equivalent mutant); the sign matters (−0.01 is refused).
     if (start.kind === "inception") opening = { balance: ob, consistent: ob.isZero() };
     else {
       const met = intersect(cur, { lo: ob.sub(HALF_PAISA), hi: ob.add(HALF_PAISA) });
       opening = { balance: ob, consistent: met !== undefined };
-      if (met) cur = met;
+      if (met && narrow) cur = met;
     }
   }
   const committed = committedIntervals(stored);
@@ -236,6 +248,7 @@ export function walkChecker(
       const old = cashOf[p.row];
       if (old === undefined || !old.eq(c)) {
         cashOf[p.row] = c;
+        // (`<=` would assign fwd to itself: an equivalent mutant, round 10.)
         if (p.row < fwd) fwd = p.row;
         if (p.row > last) last = p.row;
         // Backward sets at rows before a changed row are stale (feasible[r] depends on rows after r).
