@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import {
   type AccountRecord, type BuildResult, type DropAnalysis, type Interval, type Listings, type StoredActivity, type StoredState,
-  STORAGE_PAYLOAD_LIMIT, accountKey, analyseDrop, build, commit, intervalKey, localDateOf, parseRecord, periodRefusal, recordPayloadBytes, recordWithBatch,
+  STORAGE_PAYLOAD_LIMIT, accountKey, analyseDrop, build, commit, intervalKey, isValidGeneration, localDateOf, parseRecord, periodRefusal, recordPayloadBytes, recordWithBatch,
   serializeRecord,
 } from "../../src/core/index.ts";
 import { Decimal, type Statement } from "../../src/wealthspectrum/index.ts";
@@ -68,8 +68,9 @@ export const reads = { intervals: 0, getKey: 0, builds: 0 };
  * test can count them: the core reads none for a record with `forgetting`.
  */
 export const view = (f: Fake): StoredState => {
-  // The host reads no interval key for a record being forgotten.
-  const keys = f.record?.forgetting ? {} : currentKeys(f);
+  // The host reads no interval key for a record being forgotten, or whose generation no key can
+  // carry (parseRecord refuses such a record before any key is named).
+  const keys = f.record?.forgetting || (f.record && !isValidGeneration(f.record.generation)) ? {} : currentKeys(f);
   const intervals = new Proxy(keys, {
     get(t, k) {
       if (typeof k === "string") reads.intervals++;

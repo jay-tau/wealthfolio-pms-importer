@@ -14,7 +14,7 @@ State: the first import of scenario 1 crashed after `import` and before step 4. 
   dated after the record's `to` (null), so they aren't committed: C5 starts at [0, 0] (inception)
   and compares nothing with them. Dropping `s01-inception` again matches all 20 rows, so nothing is
   new and `import` is called **zero** times. Step 4 then writes all four interval keys (overwriting
-  17/11 with [4873.085, 4873.0945]), then the record with `to` = 19/11 and the 20-row digest, and
+  17/11 with [4873.085, 4873.095]), then the record with `to` = 19/11 and the 20-row digest, and
   clears `batch`.
 - Dropping `s03-next-day` (20/11 to 25/11) while the batch is open is refused. The screen says to
   drop 16/11 to 19/11 again.
@@ -32,8 +32,8 @@ import's generation is `G0` and the new one `G1` (placeholders for random values
 **Record gone, G0 keys left.** The account is empty and has no record, but three G0 keys are left:
 16/11 [1367.6645, 1367.665] (scenario 11c's value), 18/11 [9999.995, 10000.005] and Sat 28/11
 [5000, 5000.005] (both made up). Dropping `s01-inception` is a first import: C5 starts at [0, 0],
-reads no G0 key, and passes with scenario 1's trace (16/11 ends at [8331.8761, 8331.885] and 18/11
-at [6763.495, 6763.5035], both different from the G0 values). Step 2 creates a fresh record with a
+reads no G0 key, and passes with scenario 1's keys (16/11 [8331.8761, 8331.885] and 18/11
+[6763.495, 6763.504], both different from the G0 values). Step 2 creates a fresh record with a
 new generation, G1, and `intervalDates` 16/11 to 19/11; nothing is deleted. Step 4 writes scenario
 1's four keys under G1. The three G0 keys stay in storage, and no record names G0, so they're never
 read. No G1 drop ever writes 28/11 (a Saturday without ledger rows: scenario 12 c covers it, from
@@ -63,9 +63,9 @@ are never read.
 
 **The same date in both generations.** Step h branches from d (scenario 1 imported under G1) and
 drops `s02-overlap` (19/11 to 25/11). Its start date is 18/11, which has a key in both generations:
-G1's [6763.495, 6763.5035] and G0's [9999.995, 10000.005]. Opening 6,763.50 ± 0.005 =
-[6763.495, 6763.505]: G1's overlap is [max(6763.495, 6763.495), min(6763.5035, 6763.505)] =
-[6763.495, 6763.5035], scenario 2's start; G0's is empty (9999.995 > 6763.505), so reading it would
+G1's [6763.495, 6763.504] and G0's [9999.995, 10000.005]. Opening 6,763.50 ± 0.005 =
+[6763.495, 6763.505]: G1's overlap is [max(6763.495, 6763.495), min(6763.504, 6763.505)] =
+[6763.495, 6763.504], scenario 2's start; G0's is empty (9999.995 > 6763.505), so reading it would
 fail a correct drop. Only G1's is read, and everything else is scenario 2's.
 
 **The setup's sources.** Step e lists the steps it stands for in `builtFrom` (scenario 3, then 12 a,

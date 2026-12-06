@@ -48,11 +48,11 @@
           ],
           "2026-11-17": [
             "4873.085",
-            "4873.0945"
+            "4873.095"
           ],
           "2026-11-18": [
             "6763.495",
-            "6763.5035"
+            "6763.504"
           ],
           "2026-11-19": [
             "6012.895",
@@ -118,11 +118,11 @@
           ],
           "2026-11-17": [
             "4873.085",
-            "4873.0945"
+            "4873.095"
           ],
           "2026-11-18": [
             "6763.495",
-            "6763.5035"
+            "6763.504"
           ],
           "2026-11-19": [
             "6012.895",
@@ -187,7 +187,7 @@
         "C4": "pass",
         "C5": {
           "result": "pass",
-          "why": "No record, so this is a first import: the walk starts at [0, 0]. The G0 keys aren't read: 16/11 rebuilds to [8331.8761, 8331.885] and 18/11 to [6763.495, 6763.5035], which differ from them, and C5 still passes."
+          "why": "No record, so this is a first import: the walk starts at [0, 0]. The G0 keys aren't read: 16/11 rebuilds to [8331.8761, 8331.885] and 18/11 to [6763.495, 6763.504], which differ from them, and C5 still passes."
         },
         "C6": "pass",
         "C7": "pass",
@@ -210,11 +210,11 @@
           ],
           "2026-11-17": [
             "4873.085",
-            "4873.0945"
+            "4873.095"
           ],
           "2026-11-18": [
             "6763.495",
-            "6763.5035"
+            "6763.504"
           ],
           "2026-11-19": [
             "6012.895",
@@ -244,7 +244,7 @@
         "to": "2026-11-30",
         "intervals": {
           "2026-11-20": [
-            "8000.11",
+            "8000.105",
             "8000.115"
           ],
           "2026-11-23": [
@@ -400,7 +400,7 @@
           "intervals": {
             "2026-11-18": [
               "6763.495",
-              "6763.5035"
+              "6763.504"
             ],
             "2026-11-19": [
               "6012.895",
@@ -636,17 +636,17 @@
         "C4": "pass",
         "C5": {
           "result": "pass",
-          "why": "The last committed ledger date before 19/11 under generation G1 is 18/11, stored [6763.495, 6763.5035]. Opening Balance 6,763.50 ± 0.005 = [6763.495, 6763.505] overlaps it; the walk is scenario 2's. G0's 18/11 [9999.995, 10000.005] isn't read: it would be disjoint from [6763.495, 6763.505] and fail C5.",
+          "why": "The last committed ledger date before 19/11 under generation G1 is 18/11, stored [6763.495, 6763.504]. Opening Balance 6,763.50 ± 0.005 = [6763.495, 6763.505] overlaps it; the walk is scenario 2's. G0's 18/11 [9999.995, 10000.005] isn't read: it would be disjoint from [6763.495, 6763.505] and fail C5.",
           "start": {
             "storedDate": "2026-11-18",
             "stored": [
               "6763.495",
-              "6763.5035"
+              "6763.504"
             ],
             "opening": "6763.5",
             "overlap": [
               "6763.495",
-              "6763.5035"
+              "6763.504"
             ]
           },
           "rebuiltCommitted": {
@@ -677,7 +677,7 @@
             "6012.905"
           ],
           "2026-11-20": [
-            "8000.11",
+            "8000.105",
             "8000.115"
           ],
           "2026-11-23": [
@@ -690,7 +690,7 @@
           ]
         }
       },
-      "stateNote": "scenario 1 imported under G1 (to 19/11, G1 keys 16/11 to 19/11). G0 still holds 16/11, 18/11 and 28/11. 18/11 is the start date here and has a key in both generations: G1's [6763.495, 6763.5035] overlaps the opening band, G0's [9999.995, 10000.005] doesn't. Only G1's is read.",
+      "stateNote": "scenario 1 imported under G1 (to 19/11, G1 keys 16/11 to 19/11). G0 still holds 16/11, 18/11 and 28/11. 18/11 is the start date here and has a key in both generations: G1's [6763.495, 6763.504] overlaps the opening band, G0's [9999.995, 10000.005] doesn't. Only G1's is read.",
       "storedKeysAfter": {
         "G0": [
           "2026-11-16",
