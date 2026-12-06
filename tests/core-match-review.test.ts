@@ -3764,3 +3764,67 @@ test("Codex 9: step 4 rewrites every key of the drop's ledger dates, committed o
   assert.deepEqual(iv(r.intervals["2026-11-19"]), iv(getKey(f, f.record!.generation, "2026-11-19")));
   assert.deepEqual(Object.keys(r.intervals).sort(), ["2026-11-19", "2026-11-20", "2026-11-23", "2026-11-25"]);
 });
+
+// ---------------------------------------------------------------------------------------------------
+// Round 17: Codex 1, 2; agy NITs
+
+test("Codex 1: negative balances keep their sign: the walk, the key, the rounding and the next opening", () => {
+  // ₹0.50 deposited; buys of ₹0.104, ₹1.004 and ₹0.996 on debits 0.10, 1.00, 1.00; balances 0.40,
+  // −0.60, −1.60 (₹0.996 first: 0.396 − 0.996 = −0.600, then −1.604).
+  const st = parsedDay(NOV16, ["0.104", "1.004", "0.996"].map((price) => ({ date: NOV16, price })), [
+    { kind: "dep", date: NOV16, amount: "0.5", balance: "0.5" }, { kind: "buy", date: NOV16, amount: "0.1", balance: "0.4" },
+    { kind: "buy", date: NOV16, amount: "1", balance: "-0.6" }, { kind: "buy", date: NOV16, amount: "1", balance: "-1.6" },
+  ]);
+  const f = emptyFake();
+  const a = analyse(f, st, LISTINGS, TZ).analysis;
+  assert.deepEqual(a.refusals, []);
+  assert.deepEqual(assignment(a, st), [1, 3, 2]);
+  // By hand: 0.5 − 0.104 − 1.004 − 0.996 = −1.604, inside −1.60's band.
+  assert.deepEqual(iv(a.intervals[NOV16]), ["-1.604", "-1.604"]);
+  const rounding = a.plan.find((p) => p.role === "rounding")!;
+  assert.deepEqual([rounding.row.activityType, rounding.row.amount], ["CREDIT", "0.004"]);
+  importInto(f, a, a.toSend.map((i) => storedFromPlan(a.plan[i])));
+  // The next day opens at −1.60 and a ₹1 buy takes it to −2.60.
+  const next = parsedDay(NOV17, [{ date: NOV17, price: "1" }], [{ kind: "buy", date: NOV17, amount: "1", balance: "-2.6" }], "-1.6");
+  const b = analyse(f, next, LISTINGS, TZ).analysis;
+  assert.deepEqual(b.refusals, []);
+  assert.deepEqual(iv(b.intervals[NOV17]), ["-2.604", "-2.604"]);
+});
+
+test("Codex 2: with carry-ins first, each current trade's `trade` still indexes built.trades (s03 after s01)", () => {
+  const f = afterS01();
+  const { built, analysis: a } = analyse(f, S03(), LISTINGS, TZ);
+  assert.deepEqual(a.refusals, []);
+  assert.equal(a.pairing.carryIns.length, 2);
+  const current = a.pairing.due.filter((d) => d.origin === "drop");
+  assert.equal(current.length, built.trades.filter((t) => t.trade.settlementDate <= a.to).length);
+  for (const d of current) {
+    if (d.origin !== "drop" || d.trade === undefined) assert.fail("a current trade without its index");
+    assert.equal(built.activities[built.trades[d.trade].activity].row.sourceRecordId, d.recordId);
+  }
+});
+
+test("agy 1: C11 applies with stored rows after `to` and no committed overlap (a first-import recovery)", () => {
+  const { f } = crashedIn(TZ, (d, k) => d === "2026-11-16" && k === 1);
+  const a = recoverIn(f, TZ);
+  assert.equal(a.overlap.committed, undefined);
+  assert.equal(a.overlap.applicable, true);
+});
+
+test("agy 2: a stored row on a committed date matching a planned row after `to` is stored-unmatched", () => {
+  // s02 over s01 (to = 19/11): a 20/11 planned row's ID stored on 19/11 (digest recomputed).
+  const f = afterS01();
+  const s02 = analyse(f, S02(), LISTINGS, TZ).analysis;
+  const later = s02.plan.find((p) => p.localDate === "2026-11-20")!;
+  f.activities.push({ ...storedFromPlan(later), localDate: "2026-11-19", instant: "2026-11-19T10:00:00Z" });
+  rehash(f);
+  const a = analyse(f, S02(), LISTINGS, TZ).analysis;
+  assert.ok(a.overlap.storedUnmatched.includes(later.row.sourceRecordId));
+  assert.ok(!a.overlap.differing.some((x) => x.recordId === later.row.sourceRecordId));
+});
+
+test("agy 3: an unparseable instant sorts after every parseable one", () => {
+  assert.ok(compareInstants("bad", "2026-11-16T00:00:00Z") > 0);
+  assert.ok(compareInstants("2026-11-16T00:00:00Z", "bad") < 0);
+  assert.equal(compareInstants("bad", "worse"), 0);
+});
