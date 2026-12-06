@@ -212,8 +212,8 @@ different keys for the same day and refuse the other export (`interval-differs`)
 contains the PMS's real balance at each date's end: prev does by induction, the real move is in
 total(d), and the real balance is within ₹0.005 of the printed close. A re-drop of the same dates
 rebuilds the same keys (a row's candidates are the same trades, whether they are the drop's own
-or carry-ins). The parser keeps each date's rows together; if they weren't, each run of a date's
-rows would be a step, and the date's key its last run's.
+or carry-ins). It assumes the parser's order: a Bank Book whose Set Dates go backwards is refused,
+so each date's rows are one run.
 
 Its start differs from the exact walk's in one way: after a stored start it begins from the whole
 stored interval of the last committed ledger date before `from`, not its overlap with the Opening
@@ -612,11 +612,14 @@ relies on finding keys by prefix: every key the add-on reads or deletes is named
   and the recovery can't interleave them wrongly. All of a date's stored rows must imply one offset,
   in whole minutes, within ±23:59 (what RFC 3339 can write); then the date's rows (stored ones at
   their instants, missing ones at the instants their payloads' `date` parses to) must be strictly
-  increasing in planned order and each on the planned local date, a missing row read in the pinned
-  zone with the current rules between 03:00:00 and 20:59:59 there (the day's 3-hour margin, §3.7:
-  a stored row moved towards midnight would otherwise carry the inferred offset, and the missing
-  rows with it, to where a 3-hour difference between the browser's rules and Wealthfolio's puts
-  them on another date; saved at 20:59:01 UTC, a day's 60th row would go out at 21:00:00); and across all the batch's
+  increasing in planned order and each on the planned local date; and every row of the batch,
+  saved or about to be sent, read in the pinned zone with the current rules, must be on its planned
+  date between 03:00:00 and 20:59:59 (the day's 3-hour margin, §3.7). A saved row moved towards
+  midnight would otherwise sit where a 3-hour difference between the browser's rules and
+  Wealthfolio's puts it on another date (21:00:00 reads 23:00 at +02:00 and midnight at +03:00),
+  and would carry the inferred offset, and the missing rows with it, there too (saved at 20:59:01
+  UTC, a day's 60th row would go out at 21:00:00). The read-back checks the same for every row
+  the drop added or completed, and refuses the checkpoint otherwise; and across all the batch's
   dates, every planned row (stored ones at their instants, the rest at the instants they'll be sent
   with) must be strictly increasing in planned (date, order) order (§3.7). Instants are compared
   exactly, sub-millisecond digits included. Otherwise the drop is refused before `import`. Dates without
