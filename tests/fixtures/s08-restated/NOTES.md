@@ -37,7 +37,7 @@ State: scenario 1 imported, then the user deleted the STT FEE of T1 (16/11, 0.70
 
 - C3: the digest recomputed from stored add-on rows ≤ 19/11 (19 rows) ≠ the record's digest (20 rows).
   An edited history refuses the drop whatever the files say, so the analysis stops before settlement
-  pairing: C4, C5 and C11 aren't evaluated (spec §6). C7–C9 still run on the replay.
+  pairing: C4, C5, C6 and C11 aren't evaluated (spec §6). C7–C9 still run on the replay.
 - C11, had the digest been recomputed after the deletion: in force on 19/11 now lacks −0.70, so settled(19/11) = 6012.9003 + 0.70 = 6013.6003. The
   rebuilt rounding is 6012.90 − 6013.6003 = −0.7003, a FEE of 0.7003, but the stored rounding with the
   same record ID is 0.0003.

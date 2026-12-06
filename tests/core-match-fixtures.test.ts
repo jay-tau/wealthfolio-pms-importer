@@ -271,7 +271,8 @@ test("s05: a gap, another client code and a changed timezone are each refused; t
   const gap = analyse(f, statementOf(gapStep.files!), LISTINGS, TZ).analysis;
   const g = gap.refusals.find((r) => r.code === "gap");
   assert.ok(g && g.code === "gap");
-  assert.equal(g.gap.message, (gapStep.checks!.C2 as { message: string }).message);
+  // The screen's text, formatted from the analysis (the report's finding is fixed text only).
+  assert.equal(g.gap.message, (gapStep.checks!.C2 as { screenMessage: string }).screenMessage);
   assert.equal(g.gap.downloadFrom, "2026-11-20");
 
   const cc = analyse(f, statementOf(stepOf("s05-refusals", "different client code").files!), LISTINGS, TZ).analysis;
@@ -610,7 +611,7 @@ function reportOf(f: Fake, files: Record<string, string>, tz = TZ, account = ACC
   return checkDrop({ statement: d.statement, built, analysis, account });
 }
 
-type Want = Record<string, string | { result: string }>;
+type Want = Record<string, string | { result: string; message?: string; at?: unknown[] }>;
 const statusOf = (r: CheckReport) => Object.fromEntries(r.checks.map((c) => [c.check, c.status]));
 
 /** The report's status for every check the step lists. */
@@ -618,6 +619,18 @@ function expectChecks(name: string, want: Want, r: CheckReport) {
   const statuses = statusOf(r);
   const expected = Object.fromEntries(Object.entries(want).map(([k, v]) => [k, typeof v === "string" ? v : v.result]));
   assert.deepEqual(Object.fromEntries(Object.keys(expected).map((k) => [k, statuses[k]])), expected, name);
+  // A step that gives a check's message: one of its findings says it.
+  for (const [k, v] of Object.entries(want)) {
+    if (typeof v === "object" && v.message) {
+      const msgs = r.checks.find((c) => c.check === k)!.findings.map((f) => f.message);
+      assert.ok(msgs.some((m) => m.startsWith(v.message!)), `${name}: ${k} says "${v.message}": ${JSON.stringify(msgs)}`);
+    }
+    // And where: the finding with that message names exactly these rows.
+    if (typeof v === "object" && v.at) {
+      const f = r.checks.find((c) => c.check === k)!.findings.find((x) => !v.message || x.message.startsWith(v.message));
+      assert.deepEqual(f?.at, v.at, `${name}: ${k} positions`);
+    }
+  }
   // Every failing check names where; nothing else fails.
   for (const c of r.checks) assert.equal(c.status === "fail", c.findings.length > 0, `${name}: ${c.check} findings`);
   assert.equal(r.importable, Object.values(expected).every((v) => v === "pass" || v === "not-applicable"), `${name}: importable`);

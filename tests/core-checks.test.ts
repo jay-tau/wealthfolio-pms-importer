@@ -177,7 +177,8 @@ test("footers: failing footers are C5's finding, and no matching is eligible", (
   assert.equal(r.analysis.pairing.eligible, false);
   const rep = check(r);
   assert.deepEqual(codes(rep, "C5"), ["footers"]);
-  assert.deepEqual(result(rep, "C5").findings[0].at, [{ file: 2, report: "bankBook" }]);
+  // At the Grand Total row, its Balance column (15).
+  assert.deepEqual(result(rep, "C5").findings[0].at, [{ file: 2, report: "bankBook", ...pick(st.sources.grandTotal), column: 15 }]);
   assert.deepEqual(failing(rep), ["C5", "C6"]);
 });
 
@@ -206,9 +207,12 @@ test("problemReport: the parser's C1 problems leave C2 unevaluated; C2's alone f
   const two = problemReport([c2]);
   assert.deepEqual([result(two, "C1").status, result(two, "C2").status, codes(two, "C2")], ["pass", "fail", ["as-of-differs"]]);
   const both = problemReport([c1, c2]);
-  assert.deepEqual([result(both, "C1").status, result(both, "C2").status], ["fail", "fail"]);
+  // C1 comes first: C2 isn't evaluated, and its problems wait for the files to read.
+  assert.deepEqual([result(both, "C1").status, result(both, "C2").status, result(both, "C2").findings], ["fail", "not-evaluated", []]);
   const other = problemReport([sec], [buildProblem("no-listing", { file: 1, report: "transactionStatement", record: 12, line: 15 })]);
-  assert.deepEqual([result(other, "C1").status, result(other, "C2").status], ["pass", "pass"]);
+  // Securities and build problems: the files read (C1 passes), but C2's rules on the stored record never ran.
+  assert.deepEqual([result(other, "C1").status, result(other, "C2").status], ["pass", "not-evaluated"]);
+  assert.equal(result(problemReport([]), "C2").status, "not-evaluated");
   assert.deepEqual(other.other.map((f) => [f.code, f.at]), [["name-two-isins", [{ file: 3, report: "openLots", record: 10, line: 13 }]], ["no-listing", [{ file: 1, report: "transactionStatement", record: 12, line: 15 }]]]);
   assert.equal(other.importable, false);
   // A problem with no position has none.
@@ -247,8 +251,8 @@ test("C2: the timezone, the client code and a gap are C2's findings, without the
   assert.ok(!/UTC|Kolkata/.test(tz.checks[1].findings[0].message));
   const gap = check(run(afterS01(), { ...S03(), period: { from: "2026-11-23", to: "2026-11-25" } }));
   const g = result(gap, "C2").findings[0];
-  assert.deepEqual([g.code, g.dates], ["gap", ["2026-11-20"]]);
-  assert.match(g.message, /Download them from 20\/11/);
+  // Fixed text only: the screen formats the day to download from from the analysis.
+  assert.deepEqual([g.code, g.dates, g.at, g.message], ["gap", [], [], "The files start after the day after the last imported date, which would leave days out; download the missing days first."]);
   const cc = readDrop(["transaction-statement", "bank-book", "open-lots", "capital-gain-loss"].map((n) => read(`s03-next-day/${n}.csv`).split("ZZ0001").join("ZZ0002"))).statement!;
   const other = check(run(afterS01(), cc));
   assert.deepEqual(codes(other, "C2"), ["client-code"]);
@@ -308,11 +312,20 @@ test("C4: unpaired legs and rows, by position; a carry-in's by record ID; C5 and
   const a = readDrop([read("s01-inception/transaction-statement.csv"), read("s11-ledger-precision/a-prices/bank-book.csv"), read("s01-inception/open-lots.csv"), read("s01-inception/capital-gain-loss.csv"), read("s01-inception/portfolio-appraisal.csv"), read("s01-inception/capital-register.csv")]).statement!;
   const r = run(emptyFake(), a);
   const rep = check(r);
-  assert.deepEqual(codes(rep, "C4"), ["unpaired-leg", "unpaired-row"]);
-  const [leg, row] = result(rep, "C4").findings;
+  // T3's Buy row is there by name, side and dates, its amount ₹0.0076 off: spec §3.2's printed-prices case, at both rows.
+  assert.deepEqual(codes(rep, "C4"), ["printed-prices"]);
+  const [pp] = result(rep, "C4").findings;
   const t3 = r.built.trades.find((t) => t.amount.eq(D("2948.3676")))!;
-  assert.deepEqual(leg.at, [{ file: 1, report: "transactionStatement", ...pick(t3.trade.source) }]);
-  assert.deepEqual(row.at, [{ file: 2, report: "bankBook", record: 11, line: a.ledger.find((x) => x.source.record === 11)!.source.line }]);
+  const row11 = { file: 2, report: "bankBook", record: 11, line: a.ledger.find((x) => x.source.record === 11)!.source.line };
+  assert.deepEqual(pp.at, [{ file: 1, report: "transactionStatement", ...pick(t3.trade.source) }, row11]);
+  assert.ok(pp.message.startsWith("This PMS's printed prices don't reproduce its cash; this add-on can't match it exactly."));
+  // A leg with no such row, and a row with no leg: each its own finding.
+  const t3due = r.analysis.pairing.due.findIndex((d) => d.trade === r.built.trades.indexOf(t3));
+  const sttRow = a.ledger.findIndex((x) => x.kind === "Sec. Tran. Tax");
+  const apart = { ...r.analysis, pairing: { ...r.analysis.pairing, unpairedLegs: [{ due: t3due, kind: "stt" as const }], unpairedRows: [sttRow] } };
+  assert.deepEqual(result(check(r, { analysis: apart }), "C4").findings.map((x) => [x.code, x.at]), [
+    ["unpaired-leg", [{ file: 1, report: "transactionStatement", ...pick(t3.trade.source) }]], ["unpaired-row", [{ file: 2, report: "bankBook", ...pick(a.ledger[sttRow].source) }]],
+  ]);
   assert.deepEqual([result(rep, "C5").status, result(rep, "C6").status], ["not-evaluated", "not-evaluated"]);
   // A carry-in that doesn't pair: named by its stored record ID.
   const carry = { ...r.analysis, pairing: { ...r.analysis.pairing, due: [{ ...r.analysis.pairing.due[0], origin: "carry-in" as const, recordId: "ws1:carried" }], unpairedLegs: [{ due: 0, kind: "trade" as const }], unpairedRows: [] } };
@@ -344,7 +357,11 @@ test("C5: an emptied interval at its row; a different or missing stored key by i
   assert.deepEqual(result(noRow, "C5").findings.map((x) => [x.dates, x.at]), [[["2026-11-21"], [{ file: 2, report: "bankBook" }]]]);
   // The opening and the budget.
   const o = check(r, { analysis: { ...r.analysis, refusals: [{ code: "opening-balance", check: "C5" }, { code: "pairing-budget", check: "C5" }] } });
-  assert.deepEqual(result(o, "C5").findings.map((x) => [x.code, x.at]), [["opening-balance", [{ file: 2, report: "bankBook" }]], ["pairing-budget", []]]);
+  assert.deepEqual(result(o, "C5").findings.map((x) => [x.code, x.at]), [["opening-balance", [{ file: 2, report: "bankBook", ...pick(r.st.sources.opening!) }]], ["pairing-budget", [{ file: 2, report: "bankBook" }]]]);
+  // Without an Opening Balance row, the Bank Book itself.
+  const { openingBalance: _, ...noOpening } = r.st;
+  const n = check(r, { st: { ...noOpening, sources: { bankTotal: r.st.sources.bankTotal, grandTotal: r.st.sources.grandTotal } }, analysis: { ...r.analysis, refusals: [{ code: "opening-balance", check: "C5" }] } });
+  assert.deepEqual(result(n, "C5").findings[0].at, [{ file: 2, report: "bankBook" }]);
 });
 
 test("C6: not applicable without pending trades or an Appraisal; the Appraisal required when trades are pending", () => {
@@ -370,7 +387,7 @@ test("C6: the Appraisal's Cash exactly; its Cash Rec/Payable within ₹0.005 × 
   // Pending: S1 and S2, printed 988.42 + 998.80 = 1987.22; n = 2.
   assert.equal(r.analysis.pendingAtTo.length, 2);
   const ap = r.st.appraisal!;
-  const at = [{ file: 5, report: "portfolioAppraisal" }];
+  const at = [{ file: 5, report: "portfolioAppraisal", ...pick(r.st.sources.appraisalCash!) }];
   const withAp = (x: Partial<NonNullable<Statement["appraisal"]>>) => check(r, { st: { ...r.st, appraisal: { ...ap, ...x } } });
   assert.deepEqual(result(withAp({ cash: ap.cash.add(D("0.01")) }), "C6").findings.map((f) => [f.code, f.at]), [["appraisal-cash", at]]);
   for (const [v, ok] of [["1987.235", true], ["1987.2351", false], ["1987.205", true], ["1987.2049", false]] as const) {
@@ -399,7 +416,9 @@ test("C7: a quantity that differs, a holding Open Lots lacks, an oversold sale a
   const miss = result(noPow, "C7").findings;
   assert.deepEqual(miss.map((x) => x.code), ["holding-missing"]);
   const powLots = fifoReplay(r.analysis.replay).lots.filter((l) => l.holding === POW).map((l) => l.recordId);
-  assert.deepEqual(miss[0].recordIds, powLots);
+  // Rebuilt lots are named by their Transaction Statement rows, not their record IDs.
+  const rowOf = (id: string) => r.built.trades.find((t) => r.built.activities[t.activity].row.sourceRecordId === id)!.trade.source;
+  assert.deepEqual([miss[0].at, miss[0].recordIds], [powLots.map((id) => ({ file: 1, report: "transactionStatement", ...pick(rowOf(id)) })), []]);
   // A listed holding the replay doesn't have: its quantity differs from none.
   const extra = check(r, { st: { ...st, openLots: [...st.openLots, { ...st.openLots[0], isin: "INE000Q01010" }] } });
   assert.ok(codes(extra, "C7").includes("holding-differs"));
@@ -427,7 +446,10 @@ test("C8: lots one-to-one by buy date and quantity; unit cost within half a unit
   // Another buy date: the row matches nothing, and the replayed lot is left over.
   const date = set({ buyDate: "2026-11-16" });
   const t4 = fifoReplay(r.analysis.replay).lots.find((l) => l.holding === IND)!;
-  assert.deepEqual(result(date, "C8").findings.map((x) => [x.code, x.recordIds]), [["lot-unmatched", []], ["replay-lot-unmatched", [t4.recordId]]]);
+  const t4row = r.built.trades.find((t) => r.built.activities[t.activity].row.sourceRecordId === t4.recordId)!.trade.source;
+  assert.deepEqual(result(date, "C8").findings.map((x) => [x.code, x.at, x.recordIds]), [
+    ["lot-unmatched", [{ file: 3, report: "openLots", ...pick(st.openLots[i].source) }], []], ["replay-lot-unmatched", [{ file: 1, report: "transactionStatement", ...pick(t4row) }], []],
+  ]);
   // C7 doesn't fail for that: the quantity per ISIN is the same.
   assert.deepEqual(codes(date, "C7"), []);
 });
@@ -466,14 +488,14 @@ test("C9: each gains group matched to a sale by ISIN, sale date and quantity; ro
   assert.deepEqual(codes(check(r, { st: set(0, { purchaseQuantity: D("6") }) }), "C9"), ["gains-row-quantity"]);
   // A purchase date no disposal has: the row is unmatched, and its disposal is left over.
   const moved = check(r, { st: set(0, { purchaseDate: "2026-11-18" }) });
-  assert.deepEqual(result(moved, "C9").findings.map((x) => [x.code, x.at.length, x.recordIds.length]), [["gains-row-unmatched", 1, 0], ["gains-disposal-unmatched", 0, 1]]);
+  assert.deepEqual(result(moved, "C9").findings.map((x) => [x.code, x.at.length, x.recordIds.length]), [["gains-row-unmatched", 1, 0], ["gains-disposal-unmatched", 1, 0]]);
   // Every row of SR0001 on another sale date: no sale that day.
   const moved19 = st.realised.map((g) => (g.saleRef === "SR0001" ? { ...g, saleDate: "2026-11-18" } : g));
   assert.deepEqual(result(check(r, { st: { ...st, realised: moved19 } }), "C9").findings.map((f) => f.code), ["gains-group-unmatched", "sale-without-gains"]);
   // The group's quantity, ISIN or sale date not a sale's: the group is unmatched and the sale has no rows.
   for (const x of [{ saleQuantity: D("8"), purchaseQuantity: D("8") }, { isin: ETF }, { saleDate: "2026-11-18" }]) {
     const rep = check(r, { st: set(1, x) });
-    assert.deepEqual(result(rep, "C9").findings.map((f) => [f.code, f.at.length, f.recordIds.length]), [["gains-group-unmatched", 2, 0], ["sale-without-gains", 0, 1]], JSON.stringify(x));
+    assert.deepEqual(result(rep, "C9").findings.map((f) => [f.code, f.at.length, f.recordIds.length]), [["gains-group-unmatched", 2, 0], ["sale-without-gains", 1, 0]], JSON.stringify(x));
   }
 });
 
@@ -510,15 +532,20 @@ test("C9: not applicable without a sale or gains rows; gains rows without a sale
   // Gains rows but no sale in the period.
   const s13g = check(run(emptyFake(), s13), { st: { ...s13, realised: r.st.realised } });
   assert.deepEqual([...new Set(codes(s13g, "C9"))], ["gains-group-unmatched"]);
-  // Two sales alike (same ISIN, date and quantity): each group takes one.
-  const sale = r.analysis.replay.find((x) => x.type === "SELL" && x.isin === POW)!;
-  const twin = { ...sale, recordId: "ws1:twin", dayOrder: sale.dayOrder + 50 };
-  const buy = item({ type: "BUY", localDate: "2026-11-16", isin: POW, quantity: D("4"), amount: D("982.7892"), recordId: "ws1:extra-lot", dayOrder: 0 });
-  const replay = [buy, ...r.analysis.replay, twin].sort((x, y) => (x.localDate < y.localDate ? -1 : x.localDate > y.localDate ? 1 : x.dayOrder - y.dayOrder));
-  const sr2 = r.st.realised.filter((g) => g.saleRef === "SR0002");
-  const twice = { ...r.st, realised: [...r.st.realised, ...sr2.map((g) => ({ ...g, saleRef: "SR9999", purchaseDate: "2026-11-17" }))] };
-  const rep = check(r, { st: twice, analysis: { ...r.analysis, replay } });
-  assert.ok(!codes(rep, "C9").includes("gains-group-unmatched") && !codes(rep, "C9").includes("sale-without-gains"), JSON.stringify(codes(rep, "C9")));
+  // Two sales alike (same ISIN, date and quantity, 1 share each at ₹15 and ₹16 from lots of ₹10):
+  // each group takes the sale its amounts match, in either report order (round 1, both reviewers).
+  const q = "INE000Q01010";
+  const replay = [
+    ...r.analysis.replay,
+    item({ type: "BUY", localDate: "2026-11-18", isin: q, quantity: D("2"), amount: D("20"), recordId: "qb", dayOrder: 90 }),
+    item({ type: "SELL", localDate: "2026-11-19", isin: q, quantity: D("1"), amount: D("15"), recordId: "q15", dayOrder: 90 }),
+    item({ type: "SELL", localDate: "2026-11-19", isin: q, quantity: D("1"), amount: D("16"), recordId: "q16", dayOrder: 91 }),
+  ];
+  const g = (ref: string, sale: string) => ({ ...r.st.realised[0], saleRef: ref, isin: q, saleDate: "2026-11-19", saleQuantity: D("1"), purchaseQuantity: D("1"), purchaseDate: "2026-11-18", saleAmount: D(sale), purchaseAmount: D("10"), gain: D(sale).sub(D("10")) });
+  for (const order of [["15", "16"], ["16", "15"]]) {
+    const st = { ...r.st, realised: [...r.st.realised, g("SRQ1", order[0]), g("SRQ2", order[1])] };
+    assert.deepEqual(codes(check(r, { st, analysis: { ...r.analysis, replay } }), "C9"), [], order.join());
+  }
 });
 
 test("C10: the Capital Register's credits and the deposits are equal as multisets of (set date, amount); a Debit row fails", () => {
@@ -578,7 +605,7 @@ test("C11: the overlap's findings, recovery times and history order; not applica
 
 test("the identity stop: C4, C5 and C6 aren't evaluated, C11 only where it would apply; C7–C10 still run", () => {
   const tz = check(run(afterS01(), S03(), "UTC"));
-  assert.deepEqual(status(tz), { C1: "pass", C2: "fail", C3: "pass", C4: "not-evaluated", C5: "not-evaluated", C6: "not-applicable", C7: "pass", C8: "pass", C9: "pass", C10: "not-applicable", C11: "not-applicable" });
+  assert.deepEqual(status(tz), { C1: "pass", C2: "fail", C3: "pass", C4: "not-evaluated", C5: "not-evaluated", C6: "not-evaluated", C7: "pass", C8: "pass", C9: "pass", C10: "not-applicable", C11: "not-applicable" });
   // With pending trades (s01 re-dropped onto a moved timezone), C6 isn't evaluated; s01 overlaps, so C11 isn't either.
   const again = check(run(afterS01(), S01(), "UTC"));
   assert.deepEqual([result(again, "C6").status, result(again, "C11").status, result(again, "C7").status], ["not-evaluated", "not-evaluated", "pass"]);

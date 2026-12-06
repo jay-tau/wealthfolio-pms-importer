@@ -10,9 +10,11 @@
 // - C3: analyseDrop's not-posted, digest, open-batch and generation refusals, and the account's own
 //   facts (AccountFacts), which the host reads from Wealthfolio.
 // - C4: settlement pairing (pairing.ts) and the Settlement Amount tolerance here.
-// - C5: the footers (footers.ts) and the feasibility interval (interval.ts, analyseDrop's refusals).
+// - C5: the footers (footers.ts) and the feasibility interval (interval.ts), both from analyseDrop.
 // - C6: the pending trades and the replay's cash, here.
-// - C7–C9: the FIFO replay (fifo.ts) over analyseDrop's replay set, here.
+// - C7–C9: the FIFO replay (fifo.ts) over analyseDrop's replay set, here. Rows are assigned to
+//   replayed lots, disposals and sales one-to-one by a maximum matching within each bucket of equal
+//   keys, so the order rows are printed in never makes a valid drop fail.
 // - C10: the Capital Register against the deposits, here.
 // - C11: the overlap, recovery-time and history-order refusals (periods.ts, recovery.ts).
 
@@ -22,7 +24,7 @@ import type { LocalDate, Source, Statement } from "../wealthspectrum/types.ts";
 import type { BuildResult } from "./build.ts";
 import type { DropAnalysis, Refusal } from "./drop.ts";
 import { type Disposal, type ReplayLot, fifoReplay } from "./fifo.ts";
-import { footerMismatches } from "./footers.ts";
+import type { FooterMismatch } from "./footers.ts";
 import { Fraction } from "./fraction.ts";
 import type { BuildProblem } from "./problems.ts";
 
@@ -44,6 +46,11 @@ export type CheckStatus = "pass" | "fail" | "not-applicable" | "not-evaluated";
 /** Where a finding is: rows of the dropped files, stored rows by record ID, stored interval keys by date. */
 export interface Finding {
   code: string;
+  /**
+   * A fixed explanation added to the finding: "order-sensitive" when a sale in the security relieves
+   * a buy of its own day, which the replay orders BUY before SELL (spec §3.7) and the reports may not.
+   */
+  note?: "order-sensitive";
   /** The fixed description, then where: built only from the code and the positions below. */
   message: string;
   at: Position[];
@@ -90,7 +97,7 @@ const CODES = {
   // C2
   timezone: { check: "C2", text: "Wealthfolio's timezone setting isn't the one this account's first import was made in" },
   "client-code": { check: "C2", text: "The files are for a different client from the one this account was imported from" },
-  gap: { check: "C2", text: "The files start after the day after the last imported date, which would leave days out" },
+  gap: { check: "C2", text: "The files start after the day after the last imported date, which would leave days out; download the missing days first" },
   "first-import-opening": { check: "C2", text: "has an Opening Balance row, but this is the account's first import: drop files that start at the account's inception" },
   "first-import-lot": { check: "C2", text: "has a lot bought before the period's first day, but this is the account's first import: drop files that start at the account's inception" },
   "first-import-purchase": { check: "C2", text: "has a gains row for a purchase before the period's first day, but this is the account's first import: drop files that start at the account's inception" },
@@ -107,12 +114,13 @@ const CODES = {
   "open-batch": { check: "C3", text: "An earlier import didn't finish; drop its files again to complete it" },
   generation: { check: "C3", text: "The add-on's stored record for this account can't be read" },
   // C4
+  "printed-prices": { check: "C4", text: "This PMS's printed prices don't reproduce its cash; this add-on can't match it exactly" },
   "unpaired-leg": { check: "C4", text: "has a trade or STT whose settlement isn't in the Bank Book" },
   "unpaired-carry-in": { check: "C4", text: "An earlier import's pending trade settles in this period, but its settlement isn't in the Bank Book" },
   "unpaired-row": { check: "C4", text: "has a row that no trade, STT or deposit in the files accounts for" },
   "settlement-amount": { check: "C4", text: "has a trade whose Settlement Amount isn't within ₹0.01 of its amount and STT (₹0.005 without STT)" },
   // C5
-  footers: { check: "C5", text: "has a Bank Total or Grand Total that doesn't match its rows" },
+  footers: { check: "C5", text: "has a Bank Total or Grand Total column that doesn't match its rows" },
   "interval-empty": { check: "C5", text: "has a Balance no exact amount of the rows before it can reach" },
   "pairing-budget": { check: "C5", text: "has too many interchangeable settlement rows to check within the work budget" },
   "opening-balance": { check: "C5", text: "has an Opening Balance that doesn't continue the last imported day's balance (or is missing)" },
@@ -127,7 +135,7 @@ const CODES = {
   "holding-differs": { check: "C7", text: "has a security whose quantity differs from the replay's" },
   "holding-missing": { check: "C7", text: "The replay holds a security that Open Lots doesn't list" },
   oversold: { check: "C7", text: "A sale sells more of a security than the replay holds" },
-  malformed: { check: "C7", text: "A trade has no quantity, so it can't open or relieve a lot" },
+  malformed: { check: "C7", text: "A trade has no quantity above 0, so it can't open or relieve a lot" },
   // C8
   "lot-unmatched": { check: "C8", text: "has a lot the replay doesn't have (no replayed lot with that buy date and quantity)" },
   "replay-lot-unmatched": { check: "C8", text: "The replay has a lot that Open Lots doesn't list" },
@@ -159,6 +167,10 @@ const CODES = {
 
 export type FindingCode = keyof typeof CODES;
 
+/** The fixed explanation of an order-sensitive finding (spec §3.7), added after its description. */
+export const ORDER_SENSITIVE_NOTE =
+  "A sale of this security relieves a buy of the same day: the replay sells that day's buys first (BUY before SELL), and the reports may have used another order";
+
 /** Every fixed description, for tests that check no message carries anything else. */
 export const findingDescriptions = (): string[] => Object.values(CODES).map((c) => c.text);
 
@@ -167,6 +179,7 @@ function where(p: Position): string {
   if (p.file !== undefined) parts.push(`File ${p.file}${p.report ? ` (${REPORT_NAMES[p.report]})` : ""}`);
   else if (p.report) parts.push(REPORT_NAMES[p.report]);
   if (p.record !== undefined) parts.push(`record ${p.record}${p.line !== undefined ? ` (line ${p.line})` : ""}`);
+  if (p.column !== undefined) parts.push(`column ${p.column}`);
   return parts.join(", ");
 }
 
@@ -181,6 +194,9 @@ export function finding(code: FindingCode, at: Position[] = [], recordIds: strin
   return { code, message, at, recordIds, dates };
 }
 
+/** The finding with the order-sensitive explanation added (spec §3.7). */
+const orderSensitive = (f: Finding): Finding => ({ ...f, note: "order-sensitive", message: `${f.message} ${ORDER_SENSITIVE_NOTE}.` });
+
 const fromProblem = (p: Problem | BuildProblem): Finding => {
   const at: Position = {};
   for (const k of ["file", "report", "record", "line", "column"] as const) if (k in p && p[k as keyof typeof p] !== undefined) (at as Record<string, unknown>)[k] = p[k as keyof typeof p];
@@ -190,6 +206,84 @@ const fromProblem = (p: Problem | BuildProblem): Finding => {
 const pos = (report: ReportKind, s: Source): Position => ({ file: s.file, report, record: s.record, line: s.line });
 const reportPos = (statement: Statement, report: ReportKind): Position =>
   statement.files[report] !== undefined ? { file: statement.files[report], report } : { report };
+/** A single-row figure's row, or its report when the row isn't known. */
+const rowPos = (statement: Statement, report: ReportKind, s: Source | undefined): Position => (s ? pos(report, s) : reportPos(statement, report));
+
+/** The Bank Book's columns of a footer's figures (1-based; docs/wealthspectrum-layouts.md). */
+const FOOTER_COLUMN: Record<FooterMismatch["column"], number> = { buySell: 11, income: 12, expenses: 13, depWith: 14, balance: 15 };
+
+/**
+ * Where a replayed row is: a rebuilt trade by its Transaction Statement row, a stored one by its
+ * record ID (it has no row in these files).
+ */
+function trades(built: BuildResult) {
+  const rowOf = new Map(built.trades.map((t) => [built.activities[t.activity].row.sourceRecordId, pos("transactionStatement", t.trade.source)]));
+  return (ids: readonly string[]): { at: Position[]; recordIds: string[] } => ({
+    at: ids.flatMap((id) => (rowOf.has(id) ? [rowOf.get(id)!] : [])),
+    recordIds: ids.filter((id) => !rowOf.has(id)),
+  });
+}
+
+// ---------------------------------------------------------------------------------------------------
+// One-to-one assignment
+
+/** A maximum matching of left to right over `edge` (augmenting paths): each left's right index, or −1. */
+export function maxMatching(nLeft: number, nRight: number, edge: (l: number, r: number) => boolean): number[] {
+  const adj = Array.from({ length: nLeft }, (_, l) => Array.from({ length: nRight }, (_, r) => r).filter((r) => edge(l, r)));
+  const rightOf = new Array<number>(nLeft).fill(-1);
+  const leftOf = new Array<number>(nRight).fill(-1);
+  const augment = (l: number, seen: boolean[]): boolean => {
+    for (const r of adj[l]) {
+      if (seen[r]) continue;
+      seen[r] = true;
+      if (leftOf[r] < 0 || augment(leftOf[r], seen)) {
+        leftOf[r] = l;
+        rightOf[l] = r;
+        return true;
+      }
+    }
+    return false;
+  };
+  for (let l = 0; l < nLeft; l++) augment(l, new Array<boolean>(nRight).fill(false));
+  return rightOf;
+}
+
+interface Assignment<L, R> {
+  /** Pairs with equal keys: `ok` when they pass, false for the ones left over and paired in order. */
+  pairs: { left: L; right: R; ok: boolean }[];
+  /** Left and right items no item with their key was left for. */
+  left: L[];
+  right: R[];
+}
+
+/**
+ * Within each bucket of equal keys, as many passing pairs as there can be (a maximum matching over
+ * `ok`), then the bucket's leftovers paired in order (failing), then what's left of either side.
+ * So the order the items come in never turns a valid set into a failing one.
+ */
+export function assign<L, R>(lefts: readonly L[], rights: readonly R[], keyL: (l: L) => string, keyR: (r: R) => string, ok: (l: L, r: R) => boolean): Assignment<L, R> {
+  const out: Assignment<L, R> = { pairs: [], left: [], right: [] };
+  const buckets = new Map<string, { l: L[]; r: R[] }>();
+  const bucket = (k: string) => {
+    let b = buckets.get(k);
+    if (!b) buckets.set(k, (b = { l: [], r: [] }));
+    return b;
+  };
+  for (const l of lefts) bucket(keyL(l)).l.push(l);
+  for (const r of rights) bucket(keyR(r)).r.push(r);
+  for (const { l, r } of buckets.values()) {
+    const m = maxMatching(l.length, r.length, (i, j) => ok(l[i], r[j]));
+    const usedR = new Set(m.filter((j) => j >= 0));
+    const restL = l.filter((_, i) => m[i] < 0);
+    const restR = r.filter((_, j) => !usedR.has(j));
+    for (const [i, j] of m.entries()) if (j >= 0) out.pairs.push({ left: l[i], right: r[j], ok: true });
+    const n = Math.min(restL.length, restR.length);
+    for (let k = 0; k < n; k++) out.pairs.push({ left: restL[k], right: restR[k], ok: false });
+    out.left.push(...restL.slice(n));
+    out.right.push(...restR.slice(n));
+  }
+  return out;
+}
 
 // ---------------------------------------------------------------------------------------------------
 // The report
@@ -208,15 +302,16 @@ const notApplicable = () => ({ status: "not-applicable" as CheckStatus, findings
 /**
  * The report for a drop refused before analysis: the parser's problems (C1, C2; securities ones
  * belong to no check), or, once the files read, the build's (no check: a missing listing, an
- * ambiguous order, a time the zone skips). Checks the problems don't reach aren't evaluated; C2
- * isn't evaluated when a file failed C1, since a file that didn't read wasn't compared.
+ * ambiguous order, a time the zone skips). A C1 failure comes first: C2 isn't evaluated then, since
+ * a file that didn't read wasn't compared. Without a C2 problem, C2 isn't evaluated either: its
+ * rules on the stored record (the gap, the fingerprint, the timezone) never ran.
  */
 export function problemReport(problems: readonly Problem[], buildProblems: readonly BuildProblem[] = []): CheckReport {
   const results = Object.fromEntries(CHECK_IDS.map((c) => [c, notEvaluated()])) as Results;
   const c1 = problems.filter((p) => p.check === "C1").map(fromProblem);
   const c2 = problems.filter((p) => p.check === "C2").map(fromProblem);
   results.C1 = evaluated(c1);
-  results.C2 = c2.length ? evaluated(c2) : c1.length ? notEvaluated() : evaluated([]);
+  if (c1.length === 0 && c2.length > 0) results.C2 = evaluated(c2);
   const other = [...problems.filter((p) => p.check === undefined), ...buildProblems].map(fromProblem);
   return report(results, other);
 }
@@ -253,14 +348,22 @@ export function checkDrop(input: CheckInput): CheckReport {
   results.C3 = evaluated([...accountFindings(account), ...by.C3]);
   const full = analysis.scope === "full";
   results.C4 = full ? evaluated([...by.C4, ...settlementAmountFindings(built)]) : notEvaluated();
-  results.C5 = full && analysis.pairing.complete ? evaluated([...footerFindings(statement), ...by.C5]) : notEvaluated();
+  results.C5 = full && analysis.pairing.complete ? evaluated(by.C5) : notEvaluated();
   const fifo = fifoReplay(analysis.replay);
-  results.C6 = pendingCheck(statement, analysis, fifo.cash);
-  results.C7 = evaluated(holdingFindings(statement, fifo.lots, fifo.oversold, fifo.malformed));
-  results.C8 = evaluated(lotFindings(statement, fifo.lots));
-  results.C9 = realisedCheck(statement, analysis, fifo.disposals);
+  const where = trades(built);
+  // Sales that relieve a buy of their own day: their holding's lots and their gains rows depend on
+  // the BUY-before-SELL order (spec §3.7).
+  const sameDay = fifo.disposals.filter((d) => d.purchaseDate === d.saleDate);
+  const sensitiveHolding = new Set(sameDay.map((d) => d.holding));
+  const sensitiveSale = new Set(sameDay.map((d) => d.saleRecordId));
+  results.C6 = full ? pendingCheck(statement, analysis, fifo.cash) : notEvaluated();
+  results.C7 = evaluated(holdingFindings(statement, fifo, where));
+  results.C8 = evaluated(lotFindings(statement, fifo.lots, where, sensitiveHolding));
+  results.C9 = realisedCheck(statement, analysis, fifo.disposals, where, sensitiveSale);
   results.C10 = capitalCheck(statement);
-  results.C11 = by.C11.length ? evaluated(by.C11) : !analysis.overlap.applicable ? notApplicable() : full ? evaluated([]) : notEvaluated();
+  // C11 compares the whole plan: it's evaluated only when the analysis built it, roundings included.
+  const compared = full && analysis.rounding.computed;
+  results.C11 = by.C11.length ? evaluated(by.C11) : !analysis.overlap.applicable ? notApplicable() : compared ? evaluated([]) : notEvaluated();
   return report(results, other);
 }
 
@@ -287,37 +390,33 @@ function refusalFindings(r: Refusal, statement: Statement, built: BuildResult, a
     case "client-code":
     case "digest":
     case "generation":
-    case "pairing-budget":
     case "record-size":
     case "forgetting":
-      return [finding(r.code)];
+    // Fixed text only: the screen formats the days to download, or the unfinished import's period,
+    // from the analysis and the record (spec §6, §10).
     case "gap":
-      // The gap's own message names the day to download from: a date, not a value from the files.
-      return [{ ...finding("gap"), message: r.gap.message, dates: [r.gap.downloadFrom] }];
     case "open-batch":
-      return [{ ...finding("open-batch"), message: r.message }];
+      return [finding(r.code)];
+    case "pairing-budget":
+      return [finding(r.code, [reportPos(statement, "bankBook")])];
     case "not-posted":
       return [finding("not-posted", [], r.recordIds)];
     case "footers":
-      // Reported by footerFindings, column by column.
-      return [];
-    case "unpaired-ledger": {
-      const { pairing } = analysis;
-      const out: Finding[] = [];
-      for (const leg of pairing.unpairedLegs) {
-        const due = pairing.due[leg.due];
-        if (due.origin === "drop") out.push(finding("unpaired-leg", [pos("transactionStatement", built.trades[due.trade!].trade.source)]));
-        else out.push(finding("unpaired-carry-in", [], [due.recordId]));
-      }
-      for (const row of pairing.unpairedRows) out.push(finding("unpaired-row", [pos("bankBook", statement.ledger[row].source)]));
-      return out;
-    }
+      // Each failing column, at its footer row.
+      return analysis.footers.map((m) => {
+        const at = rowPos(statement, "bankBook", statement.sources[m.footer]);
+        return finding("footers", [{ ...at, column: FOOTER_COLUMN[m.column] }]);
+      });
+    case "unpaired-ledger":
+      return unpairedFindings(statement, built, analysis);
     case "interval-empty":
       return [finding("interval-empty", [pos("bankBook", statement.ledger[r.row].source)])];
     case "opening-balance":
-      return [finding("opening-balance", [reportPos(statement, "bankBook")])];
-    case "interval-differs":
-      return [finding("interval-differs", closingRows(statement, r.dates).length ? closingRows(statement, r.dates) : [reportPos(statement, "bankBook")], [], r.dates)];
+      return [finding("opening-balance", [rowPos(statement, "bankBook", statement.sources.opening)])];
+    case "interval-differs": {
+      const rows = closingRows(statement, r.dates);
+      return [finding("interval-differs", rows.length ? rows : [reportPos(statement, "bankBook")], [], r.dates)];
+    }
     case "interval-missing":
       return [finding("interval-missing", [], [], r.dates)];
     case "recovery-times":
@@ -337,6 +436,40 @@ function refusalFindings(r: Refusal, statement: Statement, built: BuildResult, a
   }
 }
 
+/**
+ * C4's pairing, leg by leg and row by row. A trade left unpaired whose Bank Book row is there by name,
+ * side and dates, only its amount more than ₹0.005 off, is the printed-prices case (spec §3.2): one
+ * finding names both, with the fixed explanation.
+ */
+function unpairedFindings(statement: Statement, built: BuildResult, analysis: DropAnalysis): Finding[] {
+  const { pairing } = analysis;
+  const out: Finding[] = [];
+  const rows = new Set(pairing.unpairedRows);
+  for (const leg of pairing.unpairedLegs) {
+    const due = pairing.due[leg.due];
+    if (due.origin !== "drop") {
+      out.push(finding("unpaired-carry-in", [], [due.recordId]));
+      continue;
+    }
+    const t = built.trades[due.trade!].trade;
+    const at = pos("transactionStatement", t.source);
+    const near = leg.kind === "trade"
+      ? [...rows].find((r) => {
+        const row = statement.ledger[r];
+        return row.kind === (t.side === "BUY" ? "Buy" : "Sell") && row.name === t.name && row.tranDate === t.tradeDate && row.setDate === t.settlementDate;
+      })
+      : undefined;
+    if (near === undefined) {
+      out.push(finding("unpaired-leg", [at]));
+      continue;
+    }
+    rows.delete(near);
+    out.push(finding("printed-prices", [at, pos("bankBook", statement.ledger[near].source)]));
+  }
+  for (const row of pairing.unpairedRows) if (rows.has(row)) out.push(finding("unpaired-row", [pos("bankBook", statement.ledger[row].source)]));
+  return out;
+}
+
 // ---------------------------------------------------------------------------------------------------
 // C2: first import
 
@@ -344,7 +477,7 @@ function firstImportFindings(statement: Statement, analysis: DropAnalysis): Find
   if (!analysis.firstImport) return [];
   const { from } = statement.period;
   const out: Finding[] = [];
-  if (statement.openingBalance !== undefined) out.push(finding("first-import-opening", [reportPos(statement, "bankBook")]));
+  if (statement.openingBalance !== undefined) out.push(finding("first-import-opening", [rowPos(statement, "bankBook", statement.sources.opening)]));
   for (const l of statement.openLots) if (l.buyDate < from) out.push(finding("first-import-lot", [pos("openLots", l.source)]));
   for (const g of statement.realised) if (g.purchaseDate < from) out.push(finding("first-import-purchase", [pos("capitalGainLoss", g.source)]));
   return out;
@@ -385,13 +518,6 @@ function settlementAmountFindings(built: BuildResult): Finding[] {
 }
 
 // ---------------------------------------------------------------------------------------------------
-// C5: footers
-
-function footerFindings(statement: Statement): Finding[] {
-  return footerMismatches(statement).length ? [finding("footers", [reportPos(statement, "bankBook")])] : [];
-}
-
-// ---------------------------------------------------------------------------------------------------
 // C6: pending at `to`
 
 function pendingCheck(statement: Statement, analysis: DropAnalysis, replayCash: Decimal): { status: CheckStatus; findings: Finding[] } {
@@ -407,20 +533,23 @@ function pendingCheck(statement: Statement, analysis: DropAnalysis, replayCash: 
   const out: Finding[] = [];
   if (pending.length > 0 && !appraisal) out.push(finding("appraisal-missing"));
   if (appraisal) {
-    const at = [reportPos(statement, "portfolioAppraisal")];
-    if (!appraisal.cash.eq(close)) out.push(finding("appraisal-cash", at));
-    if (appraisal.recPayable.sub(printed).abs().gt(HALF_PAISA.mul(n).add(HALF_PAISA))) out.push(finding("appraisal-rec-payable", at));
+    if (!appraisal.cash.eq(close)) out.push(finding("appraisal-cash", [rowPos(statement, "portfolioAppraisal", statement.sources.appraisalCash)]));
+    if (appraisal.recPayable.sub(printed).abs().gt(HALF_PAISA.mul(n).add(HALF_PAISA))) {
+      out.push(finding("appraisal-rec-payable", [rowPos(statement, "portfolioAppraisal", statement.sources.appraisalRecPayable)]));
+    }
   }
-  if (replayCash.sub(close).sub(printed).abs().gt(PAISA.mul(n).add(HALF_PAISA))) out.push(finding("replay-cash"));
+  if (replayCash.sub(close).sub(printed).abs().gt(PAISA.mul(n).add(HALF_PAISA))) out.push(finding("replay-cash", [rowPos(statement, "bankBook", statement.sources.grandTotal)]));
   return evaluated(out);
 }
 
 // ---------------------------------------------------------------------------------------------------
 // C7: holdings
 
-function holdingFindings(statement: Statement, lots: readonly ReplayLot[], oversold: readonly string[], malformed: readonly string[]): Finding[] {
+type Where = ReturnType<typeof trades>;
+
+function holdingFindings(statement: Statement, fifo: ReturnType<typeof fifoReplay>, where: Where): Finding[] {
   const replay = new Map<string, Decimal>();
-  for (const l of lots) replay.set(l.holding, (replay.get(l.holding) ?? Decimal.ZERO).add(l.quantity));
+  for (const l of fifo.lots) replay.set(l.holding, (replay.get(l.holding) ?? Decimal.ZERO).add(l.quantity));
   const listed = new Map<string, Decimal>();
   for (const l of statement.openLots) listed.set(l.isin, (listed.get(l.isin) ?? Decimal.ZERO).add(l.quantity));
   const out: Finding[] = [];
@@ -429,11 +558,13 @@ function holdingFindings(statement: Statement, lots: readonly ReplayLot[], overs
       out.push(finding("holding-differs", statement.openLots.filter((l) => l.isin === isin).map((l) => pos("openLots", l.source))));
     }
   }
-  for (const [holding] of replay) {
-    if (!listed.has(holding)) out.push(finding("holding-missing", [], lots.filter((l) => l.holding === holding).map((l) => l.recordId)));
-  }
-  if (oversold.length) out.push(finding("oversold", [], [...oversold]));
-  if (malformed.length) out.push(finding("malformed", [], [...malformed]));
+  const of = (ids: readonly string[], code: FindingCode) => {
+    const w = where(ids);
+    return finding(code, w.at, w.recordIds);
+  };
+  for (const [holding] of replay) if (!listed.has(holding)) out.push(of(fifo.lots.filter((l) => l.holding === holding).map((l) => l.recordId), "holding-missing"));
+  if (fifo.oversold.length) out.push(of(fifo.oversold, "oversold"));
+  if (fifo.malformed.length) out.push(of(fifo.malformed, "malformed"));
   return out;
 }
 
@@ -449,83 +580,84 @@ function lotCostsMatch(l: ReplayLot, unitCost: Decimal, totalCost: Decimal): boo
   return unitOk && l.cost.within(totalCost, PAISA);
 }
 
-function lotFindings(statement: Statement, lots: readonly ReplayLot[]): Finding[] {
-  const used = new Set<ReplayLot>();
+/** Each Open Lots row to one replayed lot of its security, buy date and quantity, costs matching where they can. */
+function lotFindings(statement: Statement, lots: readonly ReplayLot[], where: Where, sensitive: ReadonlySet<string>): Finding[] {
+  const a = assign(statement.openLots, lots, (r) => `${r.isin}|${r.buyDate}|${r.quantity.toString()}`, (l) => `${l.holding}|${l.buyDate}|${l.quantity.toString()}`,
+    (r, l) => lotCostsMatch(l, r.unitCost, r.totalCost));
+  const note = (f: Finding, holding: string) => (sensitive.has(holding) ? orderSensitive(f) : f);
   const out: Finding[] = [];
-  for (const row of statement.openLots) {
-    const same = lots.filter((l) => !used.has(l) && l.holding === row.isin && l.buyDate === row.buyDate && l.quantity.eq(row.quantity));
-    const match = same.find((l) => lotCostsMatch(l, row.unitCost, row.totalCost)) ?? same[0];
-    if (!match) {
-      out.push(finding("lot-unmatched", [pos("openLots", row.source)]));
-      continue;
-    }
-    used.add(match);
-    if (!lotCostsMatch(match, row.unitCost, row.totalCost)) out.push(finding("lot-cost", [pos("openLots", row.source)]));
+  for (const p of a.pairs) if (!p.ok) out.push(note(finding("lot-cost", [pos("openLots", p.left.source)]), p.left.isin));
+  for (const row of a.left) out.push(note(finding("lot-unmatched", [pos("openLots", row.source)]), row.isin));
+  for (const l of a.right) {
+    const w = where([l.recordId]);
+    out.push(note(finding("replay-lot-unmatched", w.at, w.recordIds), l.holding));
   }
-  const left = lots.filter((l) => !used.has(l));
-  if (left.length) out.push(finding("replay-lot-unmatched", [], left.map((l) => l.recordId)));
   return out;
 }
 
 // ---------------------------------------------------------------------------------------------------
 // C9: realised gains
 
-function realisedCheck(statement: Statement, analysis: DropAnalysis, disposals: readonly Disposal[]): { status: CheckStatus; findings: Finding[] } {
+type GainsRow = Statement["realised"][number];
+
+function realisedCheck(statement: Statement, analysis: DropAnalysis, disposals: readonly Disposal[], where: Where, sensitive: ReadonlySet<string>): { status: CheckStatus; findings: Finding[] } {
   const { from, to } = statement.period;
   const sales = analysis.replay.filter((x) => x.origin === "rebuilt" && x.type === "SELL" && from <= x.localDate && x.localDate <= to);
   const rows = statement.realised;
   if (sales.length === 0 && rows.length === 0) return notApplicable();
-  const groups = new Map<string, typeof rows>();
+  const groups = new Map<string, GainsRow[]>();
   for (const r of rows) {
     const g = groups.get(r.saleRef);
     if (g) g.push(r);
     else groups.set(r.saleRef, [r]);
   }
-  const at = (g: typeof rows) => g.map((r) => pos("capitalGainLoss", r.source));
-  const out: Finding[] = [];
-  const matched = new Set<string>();
-  for (const g of groups.values()) {
-    const first = g[0];
-    const quantity = g.reduce((t, r) => t.add(r.saleQuantity), Decimal.ZERO);
-    const consistent = g.every((r) => r.isin === first.isin && r.saleDate === first.saleDate);
-    const sale = consistent
-      ? sales.find((s) => !matched.has(s.recordId) && s.isin === first.isin && s.localDate === first.saleDate && s.quantity !== undefined && s.quantity.eq(quantity))
-      : undefined;
-    if (!sale) {
-      out.push(finding("gains-group-unmatched", at(g)));
-      continue;
-    }
-    matched.add(sale.recordId);
-    out.push(...groupFindings(g, disposals.filter((d) => d.saleRecordId === sale.recordId)));
+  const at = (g: readonly GainsRow[]) => g.map((r) => pos("capitalGainLoss", r.source));
+  const disposalsOf = new Map<string, Disposal[]>();
+  for (const d of disposals) {
+    const list = disposalsOf.get(d.saleRecordId);
+    if (list) list.push(d);
+    else disposalsOf.set(d.saleRecordId, [d]);
   }
-  for (const s of sales) if (!matched.has(s.recordId)) out.push(finding("sale-without-gains", [], [s.recordId]));
+  const out: Finding[] = [];
+  // A group whose rows disagree on the security or the sale date is no sale's.
+  const all = [...groups.values()];
+  const consistent = all.filter((g) => g.every((r) => r.isin === g[0].isin && r.saleDate === g[0].saleDate));
+  for (const g of all) if (!consistent.includes(g)) out.push(finding("gains-group-unmatched", at(g)));
+  const quantity = (g: readonly GainsRow[]) => g.reduce((t, r) => t.add(r.saleQuantity), Decimal.ZERO);
+  // Each group to one sale with its security, sale date and quantity: one whose disposals its rows
+  // match, wherever such a one-to-one assignment exists.
+  const findingsOf = (g: readonly GainsRow[], saleId: string) => groupFindings(g, disposalsOf.get(saleId) ?? [], where);
+  const a = assign(consistent, sales, (g) => `${g[0].isin}|${g[0].saleDate}|${quantity(g).toString()}`, (s) => `${s.isin ?? ""}|${s.localDate}|${s.quantity?.toString() ?? ""}`,
+    (g, s) => findingsOf(g, s.recordId).length === 0);
+  const note = (f: Finding, saleId: string) => (sensitive.has(saleId) ? orderSensitive(f) : f);
+  for (const p of a.pairs) if (!p.ok) out.push(...findingsOf(p.left, p.right.recordId).map((f) => note(f, p.right.recordId)));
+  for (const g of a.left) out.push(finding("gains-group-unmatched", at(g)));
+  for (const s of a.right) {
+    const w = where([s.recordId]);
+    out.push(note(finding("sale-without-gains", w.at, w.recordIds), s.recordId));
+  }
   return evaluated(out);
 }
 
-function groupFindings(group: Statement["realised"], disposals: readonly Disposal[]): Finding[] {
+/** A sale's gains rows against its replayed disposals: one-to-one by purchase date and quantity, amounts matching where they can. */
+function groupFindings(group: readonly GainsRow[], disposals: readonly Disposal[], where: Where): Finding[] {
   const out: Finding[] = [];
-  const at = (r: Statement["realised"][number]) => [pos("capitalGainLoss", r.source)];
-  const amountsMatch = (r: Statement["realised"][number], d: Disposal) =>
+  const at = (r: GainsRow) => [pos("capitalGainLoss", r.source)];
+  for (const r of group) if (!r.purchaseQuantity.eq(r.saleQuantity)) out.push(finding("gains-row-quantity", at(r)));
+  const amountsMatch = (r: GainsRow, d: Disposal) =>
     d.proceeds.within(r.saleAmount, PAISA) && d.cost.within(r.purchaseAmount, PAISA) && d.proceeds.sub(d.cost).within(r.gain, PAISA);
-  const used = new Set<Disposal>();
-  for (const r of group) {
-    if (!r.purchaseQuantity.eq(r.saleQuantity)) out.push(finding("gains-row-quantity", at(r)));
-    const same = disposals.filter((d) => !used.has(d) && d.purchaseDate === r.purchaseDate && d.quantity.eq(r.saleQuantity));
-    const match = same.find((d) => amountsMatch(r, d)) ?? same[0];
-    if (!match) {
-      out.push(finding("gains-row-unmatched", at(r)));
-      continue;
-    }
-    used.add(match);
-    if (!amountsMatch(r, match)) out.push(finding("gains-row-amounts", at(r)));
+  const a = assign(group, disposals, (r) => `${r.purchaseDate}|${r.saleQuantity.toString()}`, (d) => `${d.purchaseDate}|${d.quantity.toString()}`, amountsMatch);
+  for (const p of a.pairs) if (!p.ok) out.push(finding("gains-row-amounts", at(p.left)));
+  for (const r of a.left) out.push(finding("gains-row-unmatched", at(r)));
+  if (a.right.length) {
+    const w = where([...new Set(a.right.map((d) => d.saleRecordId))]);
+    out.push(finding("gains-disposal-unmatched", w.at, w.recordIds));
   }
-  const left = disposals.filter((d) => !used.has(d));
-  if (left.length) out.push(finding("gains-disposal-unmatched", [], [...new Set(left.map((d) => d.saleRecordId))]));
   // Per sale: the printed sums against the replay's unrounded totals.
   const tolerance = HALF_PAISA.mul(count(group.length)).add(HALF_PAISA);
   const proceeds = disposals.reduce((t, d) => t.add(d.proceeds), Fraction.ZERO);
   const cost = disposals.reduce((t, d) => t.add(d.cost), Fraction.ZERO);
-  const sum = (f: (r: Statement["realised"][number]) => Decimal) => group.reduce((t, r) => t.add(f(r)), Decimal.ZERO);
+  const sum = (f: (r: GainsRow) => Decimal) => group.reduce((t, r) => t.add(f(r)), Decimal.ZERO);
   if (!proceeds.within(sum((r) => r.saleAmount), tolerance) || !cost.within(sum((r) => r.purchaseAmount), tolerance) || !proceeds.sub(cost).within(sum((r) => r.gain), tolerance)) {
     out.push(finding("gains-sale-totals", group.map((r) => pos("capitalGainLoss", r.source))));
   }

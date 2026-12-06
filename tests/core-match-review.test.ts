@@ -50,6 +50,11 @@ const LISTINGS: Listings = {
  */
 const analyse = (f: Fake, st: Statement, l: Listings, tz: string | undefined) => analyseFake(f, refoot(st), l, tz);
 const analyseDrop = (input: DropInput) => analyseDropRaw({ ...input, statement: refoot(input.statement) });
+/** The statement with its rows' footers, then ₹1 more Income in the Bank Total only: C5's footers fail. */
+const badBankTotal = (st: Statement): Statement => {
+  const r = refoot(st);
+  return { ...r, footers: { ...r.footers, bankTotal: { ...r.footers.bankTotal, income: r.footers.bankTotal.income.add(Decimal.parse("1")) } } };
+};
 const sha = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
 const iv = (i: Interval | undefined) => (i ? [i.lo.toString(), i.hi.toString()] : undefined);
 const codes = (f: Fake, st: Statement) => analyse(f, st, LISTINGS, TZ).analysis.refusals.map((r) => r.code);
@@ -422,7 +427,7 @@ test("agy 6, S5: legs with the same candidates but different cash are both tried
   assert.ok(!a.refusals.some((r) => r.code === "interval-empty"));
   // With C5's footers failing, the first complete matching (B on the first row) is kept and walked.
   const built = build(st, LISTINGS, TZ);
-  const f = analyseDrop({ statement: st, built, stored: { activities: [], intervals: {} }, listings: LISTINGS, salt: SALT, timezoneNow: TZ, footersPass: false });
+  const f = analyseDropRaw({ statement: badBankTotal(st), built, stored: { activities: [], intervals: {} }, listings: LISTINGS, salt: SALT, timezoneNow: TZ });
   assert.ok(f.pairing.complete && !f.pairing.eligible);
   assert.equal(rowOfAmount(f, st, "99.995"), 600);
   assert.ok(f.refusals.some((r) => r.code === "interval-empty"));
@@ -1117,10 +1122,11 @@ test("R2: a partly stored date whose stored instant has sub-millisecond digits i
 test("F1: failed footers on an otherwise passing walk are a C5 refusal, and no batch can be written", () => {
   const st = S01();
   const built = build(st, LISTINGS, TZ);
-  const a = analyseDrop({ statement: st, built, stored: { activities: [], intervals: {} }, listings: LISTINGS, salt: SALT, timezoneNow: TZ, footersPass: false });
+  const a = analyseDropRaw({ statement: badBankTotal(st), built, stored: { activities: [], intervals: {} }, listings: LISTINGS, salt: SALT, timezoneNow: TZ });
   assert.ok(a.pairing.complete && !a.pairing.eligible);
   assert.equal(a.interval!.empty, undefined);
   assert.deepEqual(a.refusals, [{ code: "footers", check: "C5" }]);
+  assert.deepEqual(a.footers, [{ footer: "bankTotal", column: "income" }]);
   assert.throws(() => recordWithBatch(a, undefined, "G1"));
 });
 
@@ -2006,7 +2012,7 @@ test("Codex 7: an extra POSTED row inside the appended period is reported by ID 
 
 test("Codex 9: with failed footers the fallback is the canonical first matching; a missing key checks one matching", () => {
   const st = tenRupees(["1.005", "1", "1.01"], [["1", "9"], ["1", "8"], ["1.01", "6.98"]]);
-  const a = analyseDrop({ statement: st, built: build(st, LISTINGS, TZ), stored: { activities: [], intervals: {} }, listings: LISTINGS, salt: SALT, timezoneNow: TZ, footersPass: false });
+  const a = analyseDropRaw({ statement: badBankTotal(st), built: build(st, LISTINGS, TZ), stored: { activities: [], intervals: {} }, listings: LISTINGS, salt: SALT, timezoneNow: TZ });
   assert.deepEqual(assignment(a, st), [1, 2, 3]);
   assert.equal(a.pairing.matchingsChecked, 1);
   const f = afterS01();
@@ -3685,7 +3691,9 @@ test("agy 1: a committed row on `from` whose stored date moved before `from` fai
   const f = afterS01();
   const a0 = analyse(f, S02(), LISTINGS, TZ).analysis;
   assert.deepEqual(a0.refusals, []);
-  const moved = f.activities.find((x) => x.localDate === "2026-11-19")!;
+  // T6's STT fee (0.75): moving it changes no pairing.
+  const g = cloneFake(f);
+  const moved = f.activities.find((x) => x.localDate === "2026-11-19" && x.activityType === "FEE" && x.amount.eq(D("0.75")))!;
   edit(f, (x) => x.recordId === moved.recordId, { localDate: "2026-11-18" });
   rehash(f);
   const a = analyse(f, S02(), LISTINGS, TZ).analysis;
@@ -3693,6 +3701,14 @@ test("agy 1: a committed row on `from` whose stored date moved before `from` fai
   assert.equal(a.overlap.ok, false);
   assert.deepEqual(a.overlap.rebuiltUnmatched, [i]);
   assert.ok(a.refusals.some((r) => r.code === "overlap"));
+  // A committed sale moved the same way becomes a carry-in whose leg is already paired: C4 fails, so
+  // rounding isn't computed and C11 isn't compared (step 6, round 1).
+  const sale = g.activities.find((x) => x.localDate === "2026-11-19" && x.activityType === "SELL")!;
+  edit(g, (x) => x.recordId === sale.recordId, { localDate: "2026-11-18" });
+  rehash(g);
+  const b = analyse(g, S02(), LISTINGS, TZ).analysis;
+  assert.deepEqual(b.refusals.map((r) => r.code), ["unpaired-ledger"]);
+  assert.deepEqual([b.rounding.computed, b.overlap.applicable, b.overlap.rebuiltUnmatched, b.overlap.storedUnmatched], [false, true, [], []]);
 });
 
 // ---------------------------------------------------------------------------------------------------

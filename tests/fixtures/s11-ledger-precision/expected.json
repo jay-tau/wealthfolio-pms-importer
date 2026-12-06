@@ -86,7 +86,11 @@
         "C4": {
           "result": "fail",
           "why": "Bank Book record 11 (Buy 17/11 EXAMPLE POWER LTD) has -2,948.36, but T3's amount is 2948.3676: |2948.36 − 2948.3676| = 0.0076 > 0.005. Neither the leg nor the row pairs.",
-          "message": "This PMS's printed prices don't reproduce its cash; this add-on can't match it exactly."
+          "message": "This PMS's printed prices don't reproduce its cash; this add-on can't match it exactly.",
+          "at": [
+            { "file": 1, "report": "transactionStatement", "record": 12, "line": 15 },
+            { "file": 2, "report": "bankBook", "record": 11, "line": 14 }
+          ]
         },
         "C5": {
           "result": "not-evaluated",

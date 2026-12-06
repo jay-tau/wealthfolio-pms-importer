@@ -45,7 +45,7 @@
         "C2": {
           "result": "fail",
           "why": "The record ends Thu 19/11. These files start Fri 27/11, later than 19/11 + 1 calendar day (Fri 20/11).",
-          "message": "Your last import ended 19/11. These files start 27/11. Download them from 20/11."
+          "screenMessage": "Your last import ended 19/11. These files start 27/11. Download them from 20/11."
         }
       },
       "otherChecks": "not asserted: with a gap, the opening balance and holdings belong to another history",
@@ -101,7 +101,7 @@
         "C3": "pass",
         "C4": "not-evaluated",
         "C5": "not-evaluated",
-        "C6": "not-applicable",
+        "C6": "not-evaluated",
         "C7": "pass",
         "C8": "pass",
         "C9": "pass",
@@ -159,7 +159,7 @@
         "C3": "pass",
         "C4": "not-evaluated",
         "C5": "not-evaluated",
-        "C6": "not-applicable",
+        "C6": "not-evaluated",
         "C7": "pass",
         "C8": "pass",
         "C9": "pass",

@@ -14,7 +14,7 @@ import { type DueTrade, type Pairing, legCash, pairSettlements } from "./pairing
 import {
   type BatchStatus, type Gap, type Overlap, batchStatus, compareOverlap, compareRows, duplicateIds, findGap, fingerprintOf, historyOrderViolations, timezoneMatches,
 } from "./periods.ts";
-import { footersPass as footersPassOf } from "./footers.ts";
+import { type FooterMismatch, footerMismatches } from "./footers.ts";
 import { type BuildProblem, buildProblem } from "./problems.ts";
 import { inMargin, recoveryTimes } from "./recovery.ts";
 import { MAX_GENERATION_LENGTH, MAX_STORAGE_KEY_LENGTH, STORAGE_PAYLOAD_LIMIT, isValidGeneration, recordPayloadBytes } from "./record.ts";
@@ -36,12 +36,6 @@ export interface DropInput {
   salt: string;
   /** Wealthfolio's timezone setting now. */
   timezoneNow: string | undefined;
-  /**
-   * C5's matching-independent part: the Bank Total and Grand Total footers (spec §6 C5); pairing
-   * treats every matching as ineligible when it's false (spec §3.6). Computed from the statement
-   * (footers.ts) unless given; tests give it to probe pairing alone.
-   */
-  footersPass?: boolean;
   /**
    * The Wealthfolio account ID, for the record's storage key in the size check (spec §7.2). Without
    * it the check assumes the longest key the host allows.
@@ -110,6 +104,12 @@ export interface DropAnalysis {
   digest: { recorded: string; recomputed: string } | undefined;
   batch: BatchStatus;
   pairing: Pairing;
+  /**
+   * C5's footers (Bank Total and Grand Total, footers.ts), each failing column. Computed from the
+   * statement whenever the analysis gets past its early gates; when any fails, no matching is
+   * eligible (spec §3.6) and the drop is refused (`footers`).
+   */
+  footers: FooterMismatch[];
   /** The C5 walk under the chosen matching; undefined when pairing isn't complete (C5 not evaluated). */
   interval: IntervalWalk | undefined;
   rounding: RoundingResult;
@@ -160,8 +160,8 @@ function refusedEarly(input: DropInput, pinned: string, refusal: Refusal): DropA
     scope: "early", from, to, firstImport: !record || record.to === null, timezone: pinned, fingerprint: fingerprintOf(input.salt, input.statement.clientCode),
     digest: undefined, batch: { kind: "none" },
     pairing: { due: [], carryIns: [], pairs: [], deposits: [], unpairedLegs: [], unpairedRows: [], complete: false, eligible: false, searchSteps: 0, rowsExamined: 0, matchingsChecked: 0, edgeVisits: 0, workExhausted: false, searchWork: 0, walkSteps: 0 },
-    interval: undefined, rounding: { computed: false, reason: "refused" }, plan: [], planHash: planHash([]), alreadyImported: [], toSend: [],
-    overlap: { applicable: false, storedUnmatched: [], rebuiltUnmatched: [], differing: [], afterTo: [], afterToUnexplained: [], needsReview: [], duplicates: [], ok: false },
+    footers: [], interval: undefined, rounding: { computed: false, reason: "refused" }, plan: [], planHash: planHash([]), alreadyImported: [], toSend: [],
+    overlap: UNCOMPARED,
     pendingAtTo: [], replay: [], intervals: {}, isinOf: {}, refusals: [refusal], recordBytes: 0, holdingsCheck: false,
   };
 }
@@ -224,17 +224,16 @@ export function analyseDrop(input: DropInput): DropAnalysis {
   // still gives C7–C9.
   if (refusals.some((r) => r.code === "timezone" || r.code === "client-code" || r.code === "digest")) {
     const early = refusedEarly(input, pinned, refusals[0]);
-    // Whether C11 would have had anything to compare (compareOverlap's `applicable`), without the plan.
-    const recordTo = record?.to ?? null;
-    const applicable = (recordTo !== null && from <= recordTo) || stored.activities.some((a) => recordTo === null || a.localDate > recordTo);
     return {
-      ...early, scope: "identity", fingerprint, digest, refusals, pendingAtTo, isinOf, overlap: { ...early.overlap, applicable },
+      ...early, scope: "identity", fingerprint, digest, refusals, pendingAtTo, isinOf, overlap: notCompared(record, stored.activities, from),
       replay: replaySet(built.activities, built, stored.activities, from, to, listings),
     };
   }
 
-  // Pairing prefers a matching under which C5 passes (spec §3.6); C5 is evaluated only with one.
-  const footersPass = input.footersPass ?? footersPassOf(statement);
+  // Pairing prefers a matching under which C5 passes (spec §3.6); C5 is evaluated only with one. The
+  // footers are C5's matching-independent part: read from the statement, never given.
+  const footers = footerMismatches(statement);
+  const footersPass = footers.length === 0;
   // The stored walk (§3.4) is what storage keeps and what committed keys are compared with; each
   // matching's own exact walk decides whether it's eligible. Both are built only once a complete
   // matching is being checked (C5 isn't evaluated otherwise). When the footers fail, the search
@@ -283,7 +282,10 @@ export function analyseDrop(input: DropInput): DropAnalysis {
     : [...built.activities, ...(rounding.computed ? rounding.activities : [])]
       .sort((a, b) => (a.localDate < b.localDate ? -1 : a.localDate > b.localDate ? 1 : a.order - b.order));
   const hash = planHash(plan);
-  const batch = batchStatus(record, from, to, hash);
+  // Without the day's roundings the plan isn't the drop's, so its hash can't say whether an open
+  // batch is this drop's: only another period's batch is known to be another drop's.
+  const staged = record?.batch;
+  const batch = rounding.computed || !staged || staged.from !== from || staged.to !== to ? batchStatus(record, from, to, hash) : { kind: "none" as const };
   if (batch.kind === "other") refusals.push({ code: "open-batch", check: "C3", message: batch.message });
 
   const storedIds = new Set(stored.activities.map((a) => a.recordId));
@@ -291,8 +293,11 @@ export function analyseDrop(input: DropInput): DropAnalysis {
   const toSend: number[] = [];
   for (const [i, a] of plan.entries()) (storedIds.has(a.row.sourceRecordId) ? alreadyImported : toSend).push(i);
 
-  const overlap = compareOverlap(plan, stored.activities, record, from, to, batch.kind === "recovery");
-  if (!overlap.ok) refusals.push({ code: "overlap", check: "C11" });
+  // C11 compares the whole plan, roundings included: without them it isn't evaluated (spec §6).
+  const overlap = rounding.computed
+    ? compareOverlap(plan, stored.activities, record, from, to, batch.kind === "recovery")
+    : notCompared(record, stored.activities, from);
+  if (rounding.computed && !overlap.ok) refusals.push({ code: "overlap", check: "C11" });
   if (batch.kind === "recovery") {
     const times = recoveryTimes(plan, stored.activities, pinned, record?.to ?? null);
     if (times.ok) plan = times.plan;
@@ -308,7 +313,7 @@ export function analyseDrop(input: DropInput): DropAnalysis {
   // row is sent at 09:00:00 + k on its date with today's rules, and every committed row before that
   // date reads (with today's rules, as the host gives `localDate`) on an earlier date, so it's
   // earlier: the check can only fail in recovery, where saved rows keep their instants.
-  {
+  if (rounding.computed) {
     const storedById = new Map(stored.activities.map((a) => [a.recordId, a]));
     const recordTo = record?.to ?? null;
     const fresh = plan.flatMap((p) => {
@@ -333,14 +338,32 @@ export function analyseDrop(input: DropInput): DropAnalysis {
   }
   return {
     scope: "full", from, to, firstImport: !record || record.to === null, timezone: pinned, fingerprint, digest, batch,
-    pairing, interval, rounding, plan, planHash: hash, alreadyImported, toSend, overlap, pendingAtTo,
-    replay: replaySet(effectiveInstants(plan, stored.activities), built, stored.activities, from, to, listings),
+    footers, pairing, interval, rounding, plan, planHash: hash, alreadyImported, toSend, overlap, pendingAtTo,
+    // Without the roundings (an incomplete pairing, or a rounding time refused), the replay still
+    // holds every built activity: rounding moves cash only, so C7–C9 still run (C6 doesn't).
+    replay: replaySet(effectiveInstants(rounding.computed ? plan : built.activities, stored.activities), built, stored.activities, from, to, listings),
     intervals,
     relaxed,
     isinOf, refusals, recordBytes,
     holdingsCheck: refusals.length === 0 && (toSend.length > 0 || batch.kind === "recovery") && (record?.to == null || to >= record.to),
   };
 }
+
+/**
+ * An overlap that wasn't compared (the analysis stopped before the plan, or the plan lacks its
+ * roundings), with only whether C11 would have had anything to compare: a committed day in the
+ * period, or a stored row after the record's `to` (compareOverlap's `applicable`).
+ */
+function notCompared(record: AccountRecord | undefined, stored: readonly StoredActivity[], from: LocalDate): Overlap {
+  const recordTo = record?.to ?? null;
+  const applicable = (recordTo !== null && from <= recordTo) || stored.some((a) => recordTo === null || a.localDate > recordTo);
+  return { ...UNCOMPARED, applicable };
+}
+
+/** An overlap nothing was compared for: no finding, and `ok` false since it passed nothing. */
+const UNCOMPARED: Overlap = Object.freeze({
+  applicable: false, storedUnmatched: [], rebuiltUnmatched: [], differing: [], afterTo: [], afterToUnexplained: [], needsReview: [], duplicates: [], ok: false,
+});
 
 /**
  * The plan with each row at the instant it has in Wealthfolio: a stored row's own stored instant (a
