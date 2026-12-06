@@ -6,9 +6,17 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  type Listings, type StoredActivity, type StoredState, batchStatus, build, commit, computeRounding, digestOf, economicOfPlanned, legCash, pairSettlements,
+  type AccountRecord, type Listings, type StoredActivity, type StoredState, batchStatus, build, commit, computeRounding, digestOf, economicOfPlanned, legCash, pairSettlements,
   planHash, recordWithBatch, replaySet, tradeMetadata, timezoneMatches, walkPasses,
 } from "../src/core/index.ts";
+
+/**
+ * `commit` with Wealthfolio's timezone unchanged since the drop was pinned (the record's own zone):
+ * the case nearly every read-back test means. The timezone check itself is tested on `commit`.
+ */
+const commitPinned = (a: Parameters<typeof commit>[0], record: AccountRecord, rows: readonly StoredActivity[], resolved?: Listings) =>
+  commit(a, record, rows, { timezoneNow: record.timezone, ...(resolved ? { resolved } : {}) });
+
 import { Decimal, type LedgerRow, type Statement, type Trade, readDrop } from "../src/wealthspectrum/index.ts";
 import { type Fake, analyse, emptyFake, getKey, importInto, setKey, storedFromPlan, view } from "./support/stored-fake.ts";
 
@@ -156,12 +164,12 @@ test("commit verifies the stored rows: a missing, changed or extra row stops the
   const { analysis } = analyse(f, S01(), LISTINGS, TZ);
   const rows = analysis.toSend.map((i) => storedFromPlan(analysis.plan[i]));
   const record = recordWithBatch(analysis, undefined, "G1");
-  assert.ok(commit(analysis, record, rows).ok);
-  const missing = commit(analysis, record, rows.slice(1));
+  assert.ok(commitPinned(analysis, record, rows).ok);
+  const missing = commitPinned(analysis, record, rows.slice(1));
   assert.ok(!missing.ok && missing.missing.length === 1);
-  const changed = commit(analysis, record, rows.map((r, i) => (i === 0 ? { ...r, amount: r.amount.add(r.amount) } : r)));
+  const changed = commitPinned(analysis, record, rows.map((r, i) => (i === 0 ? { ...r, amount: r.amount.add(r.amount) } : r)));
   assert.ok(!changed.ok && changed.differing.length === 1);
-  const extra = commit(analysis, record, [...rows, { ...rows[0], recordId: "ws1:extra" }]);
+  const extra = commitPinned(analysis, record, [...rows, { ...rows[0], recordId: "ws1:extra" }]);
   assert.ok(!extra.ok && extra.extras.length === 1);
   assert.throws(() => recordWithBatch({ ...analysis, refusals: [{ code: "digest", check: "C3" }] }, undefined, "G1"));
 });

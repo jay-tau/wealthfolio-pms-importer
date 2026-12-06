@@ -20,6 +20,7 @@ import { Decimal, type LedgerRow, type Statement, type Trade, readDrop } from ".
 //   balance needs two ₹499.996 legs, which only the relaxed walk allows, so no matching is
 //   eligible, the relaxed walk passes, and each check re-walks the unique block;
 // - "short": n ₹1 buys on n/2 −1.00 rows: no complete matching (C4);
+// - "late": the bracketing buys with a ₹1-off penultimate balance (see below): a long feasible prefix;
 // - "chain": 2(n − 1) buys on n rows in overlapping bands: no complete matching (C4);
 // - "scan": n ₹1 buys, a group of ₹2 buys and a ₹1.005 buy whose −1.01 row is first (see below).
 const n = Number(process.argv[2] ?? 19_000);
@@ -54,6 +55,18 @@ if (mode === "pin") {
     // The PMS took the ₹2 group in reverse.
     ...[...twos].reverse().map((p) => ({ printed: "-2", cash: D(p) })),
   ];
+} else if (mode === "late") {
+  // Codex 4 (round 22): the bracketing case with a long feasible prefix. Eight ambiguous buys
+  // (₹500.003 down to ₹499.996) on four −500.00 rows before n unique buys and four after, balances
+  // from the PMS taking them in order, except the penultimate row's, ₹1 off: the stored walk (each
+  // day's total and close) passes, and every matching's exact walk carries a real interval through
+  // the unique block before emptying at that row.
+  deposit0 = D(String(1_000_000 + 8 * 500));
+  const ambiguous = ["500.003", "500.002", "500.001", "500", "499.999", "499.998", "499.997", "499.996"];
+  const unique = Array.from({ length: n }, (_, i) => (100 + i / 100).toFixed(2));
+  prices = [...ambiguous, ...unique];
+  const amb = (k: number) => ({ printed: "-500", cash: D(ambiguous[k]) });
+  rows = [amb(0), amb(1), amb(2), amb(3), ...unique.map((p) => ({ printed: "-" + p, cash: D(p) })), amb(4), amb(5), { ...amb(6), balance: (e: Decimal) => e.round(2).add(D("1")) }, amb(7)];
 } else if (mode === "chain") {
   // Codex 9 (round 15): n rows printed −1.00, −1.01, … and two legs per adjacent pair of rows,
   // priced half a paisa between them (₹1.005 fits −1.00 and −1.01): 2(n − 1) legs on n rows, a

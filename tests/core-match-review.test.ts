@@ -16,6 +16,14 @@ import {
   type DueTrade, type Pair, addDays, batchStatus, byInstant, carryIns, compareInstants, compareOverlap, compareRows, dayRanks, duplicateIds, historyOrderViolations, parseRecord,
   MAX_GENERATION_LENGTH, MAX_ORDER, MAX_STORAGE_KEY_LENGTH, RETIMED_WINDOW, floorMs, inMargin, localSecondsOf, RANGE_DAYS, isValidGeneration, rowClassKey, STORAGE_PAYLOAD_LIMIT, decodeDays, encodeDays, recordPayloadBytes, serializeRecord, storagePayloadBytes,
 } from "../src/core/index.ts";
+
+/**
+ * `commit` with Wealthfolio's timezone unchanged since the drop was pinned (the record's own zone):
+ * the case nearly every read-back test means. The timezone check itself is tested on `commit`.
+ */
+const commitPinned = (a: Parameters<typeof commit>[0], record: AccountRecord, rows: readonly StoredActivity[], resolved?: Listings) =>
+  commit(a, record, rows, { timezoneNow: record.timezone, ...(resolved ? { resolved } : {}) });
+
 import { Decimal, type LedgerRow, type Statement, type Trade, readDrop } from "../src/wealthspectrum/index.ts";
 import {
   type Fake, SALT, analyse, cloneFake, currentKeys, deleteKey, emptyFake, getKey, importInto, keysOf, reads, setKey, storedFromPlan, view,
@@ -221,29 +229,29 @@ function s03Commit() {
 
 test("B3: an edit to a committed row before `from` during the import wait stops the checkpoint", () => {
   const { a, record, after } = s03Commit();
-  assert.ok(commit(a, record, after).ok);
+  assert.ok(commitPinned(a, record, after).ok);
   const dep = after.findIndex((x) => x.activityType === "DEPOSIT");
-  const deleted = commit(a, record, after.filter((_, j) => j !== dep));
+  const deleted = commitPinned(a, record, after.filter((_, j) => j !== dep));
   assert.ok(!deleted.ok && deleted.digestChanged);
-  const changed = commit(a, record, after.map((x, j) => (j === dep ? { ...x, amount: x.amount.add(D("1")) } : x)));
+  const changed = commitPinned(a, record, after.map((x, j) => (j === dep ? { ...x, amount: x.amount.add(D("1")) } : x)));
   assert.ok(!changed.ok && changed.digestChanged);
-  const unposted = commit(a, record, after.map((x, j) => (j === dep ? { ...x, status: "DRAFT" } : x)));
+  const unposted = commitPinned(a, record, after.map((x, j) => (j === dep ? { ...x, status: "DRAFT" } : x)));
   assert.ok(!unposted.ok && unposted.notPosted.length === 1);
 });
 
 test("read-back: review flags, duplicates, a non-POSTED planned row and an extra row beyond the new `to` stop the checkpoint", () => {
   const { a, record, after } = s03Commit();
   const planned = after.length - 1; // a row this drop stored
-  const flagged = commit(a, record, after.map((x, j) => (j === planned ? { ...x, needsReview: true } : x)));
+  const flagged = commitPinned(a, record, after.map((x, j) => (j === planned ? { ...x, needsReview: true } : x)));
   assert.ok(!flagged.ok && flagged.differing.length === 1);
-  const twice = commit(a, record, [...after, after[planned]]);
+  const twice = commitPinned(a, record, [...after, after[planned]]);
   assert.ok(!twice.ok && twice.duplicates.length === 1);
-  const draft = commit(a, record, after.map((x, j) => (j === planned ? { ...x, status: "DRAFT" } : x)));
+  const draft = commitPinned(a, record, after.map((x, j) => (j === planned ? { ...x, status: "DRAFT" } : x)));
   assert.ok(!draft.ok && draft.differing.length === 1 && draft.notPosted.length === 1);
-  const extra = commit(a, record, [...after, { ...after[planned], recordId: "ws1:later", localDate: "2026-11-27", instant: "2026-11-27T03:30:01+00:00" }]);
+  const extra = commitPinned(a, record, [...after, { ...after[planned], recordId: "ws1:later", localDate: "2026-11-27", instant: "2026-11-27T03:30:01+00:00" }]);
   assert.ok(!extra.ok && extra.extras.length === 1);
   // Shuffled read-back order changes nothing.
-  assert.ok(commit(a, record, [...after].reverse()).ok);
+  assert.ok(commitPinned(a, record, [...after].reverse()).ok);
 });
 
 test("S3: cash rows have no asset; a trade sent without one must be stored with the host-resolved asset", () => {
@@ -262,10 +270,10 @@ test("S3: cash rows have no asset; a trade sent without one must be stored with 
     const isin = first.isinOf[x.recordId];
     resolved[isin] = { ...bare[isin], assetId: x.assetId };
   }
-  assert.ok(commit(first, record, stored, resolved).ok);
-  const none = commit(first, record, stored);
+  assert.ok(commitPinned(first, record, stored, resolved).ok);
+  const none = commitPinned(first, record, stored);
   assert.ok(!none.ok && none.unresolvedAssets.length === 8);
-  const wrong = commit(first, record, stored.map((x, j) => (j === 1 ? { ...x, assetId: "host-other" } : x)), resolved);
+  const wrong = commitPinned(first, record, stored.map((x, j) => (j === 1 ? { ...x, assetId: "host-other" } : x)), resolved);
   assert.ok(!wrong.ok && wrong.unresolvedAssets.length === 1);
 });
 
@@ -289,7 +297,7 @@ test("S1: two stored rows of one date at one instant, or an unparseable instant,
   const { a: c, record, after } = s03Commit();
   const mine = after.filter((x) => x.localDate === "2026-11-24");
   assert.equal(mine.length, 2);
-  const tied = commit(c, record, after.map((x) => (x === mine[1] ? { ...x, instant: mine[0].instant } : x)));
+  const tied = commitPinned(c, record, after.map((x) => (x === mine[1] ? { ...x, instant: mine[0].instant } : x)));
   assert.ok(!tied.ok && tied.differing.length === 2);
 });
 
@@ -486,7 +494,7 @@ test("item 19: C11 and the read-back report each field alone; metadata keys in a
     assert.deepEqual(a.overlap.differing.map((x) => x.fields), [[field]], `recovery ${field}`);
     const { a: c, record, after } = s03Commit();
     const i = after.findIndex((x) => x.activityType === "BUY" && x.localDate === "2026-11-23");
-    const r = commit(c, record, after.map((x, j) => (j === i ? { ...x, ...change } : x)));
+    const r = commitPinned(c, record, after.map((x, j) => (j === i ? { ...x, ...change } : x)));
     assert.ok(!r.ok && r.differing.length === 1, `read-back ${field}`);
   }
 });
@@ -993,7 +1001,7 @@ test("Codex 13: assets on FEE and CREDIT rows, a CREDIT without its external fla
     const { a: c, record, after } = s03Commit();
     const i = after.findIndex((x, j) => j >= after.length - c.toSend.length && pred(x));
     if (i >= 0) {
-      const r = commit(c, record, after.map((x, j) => (j === i ? { ...x, ...change } : x)));
+      const r = commitPinned(c, record, after.map((x, j) => (j === i ? { ...x, ...change } : x)));
       assert.ok(!r.ok && r.differing.length === 1, `read-back ${what}`);
     }
   }
@@ -1001,7 +1009,7 @@ test("Codex 13: assets on FEE and CREDIT rows, a CREDIT without its external fla
   const first = analyse(emptyFake(), S01(), bare, TZ).analysis;
   const stored = first.toSend.map((i) => storedFromPlan(first.plan[i]));
   assert.ok(stored.every((x) => x.assetId === undefined));
-  const r = commit(first, recordWithBatch(first, undefined, "G1"), stored, bare);
+  const r = commitPinned(first, recordWithBatch(first, undefined, "G1"), stored, bare);
   assert.ok(!r.ok && r.unresolvedAssets.length === 8);
 });
 
@@ -1283,16 +1291,16 @@ test("Codex 8, 9: the read-back compares rows saved before the crash, and the lo
   assert.deepEqual(a.refusals, []);
   const rows = a.toSend.map((i) => storedFromPlan(a.plan[i]));
   const record = recordWithBatch(a, f.record, "G9");
-  assert.ok(commit(a, record, [...f.activities, ...rows]).ok);
+  assert.ok(commitPinned(a, record, [...f.activities, ...rows]).ok);
   const savedEarlier = f.activities[0];
   const edited = f.activities.map((x) => (x === savedEarlier ? { ...x, amount: x.amount.add(D("1")) } : x));
-  const r = commit(a, record, [...edited, ...rows]);
+  const r = commitPinned(a, record, [...edited, ...rows]);
   assert.ok(!r.ok && r.differing.includes(savedEarlier.recordId));
   // First import: only the deposit's local date read back differently.
   const first = analyse(emptyFake(), S01(), LISTINGS, TZ).analysis;
   const stored = first.toSend.map((i) => storedFromPlan(first.plan[i]));
   const dep = stored.findIndex((x) => x.activityType === "DEPOSIT");
-  const moved = commit(first, recordWithBatch(first, undefined, "G1"), stored.map((x, j) => (j === dep ? { ...x, localDate: "2026-11-15" } : x)));
+  const moved = commitPinned(first, recordWithBatch(first, undefined, "G1"), stored.map((x, j) => (j === dep ? { ...x, localDate: "2026-11-15" } : x)));
   assert.ok(!moved.ok && moved.differing.length === 1);
 });
 
@@ -1307,7 +1315,7 @@ test("Codex 10: one instant spelled two ways is a tie, in C11 and on read-back",
   const stored = first.toSend.map((i) => storedFromPlan(first.plan[i]));
   const [x, y] = stored.filter((r) => r.localDate === "2026-11-16");
   const tied = stored.map((r) => (r === x ? { ...r, instant: "2026-11-16T03:30:01Z" } : r === y ? { ...r, instant: "2026-11-16T09:00:01+05:30" } : r));
-  const c = commit(first, recordWithBatch(first, undefined, "G1"), tied);
+  const c = commitPinned(first, recordWithBatch(first, undefined, "G1"), tied);
   assert.ok(!c.ok && c.differing.length === 2);
 });
 
@@ -1319,7 +1327,7 @@ test("Codex 11: a review flag on a DEPOSIT, or on a rounding CREDIT, blocks the 
     const first = analyse(emptyFake(), S01(), LISTINGS, TZ).analysis;
     const stored = first.toSend.map((i) => storedFromPlan(first.plan[i]));
     const i = stored.findIndex((x) => x.activityType === type);
-    const r = commit(first, recordWithBatch(first, undefined, "G1"), stored.map((x, j) => (j === i ? { ...x, needsReview: true } : x)));
+    const r = commitPinned(first, recordWithBatch(first, undefined, "G1"), stored.map((x, j) => (j === i ? { ...x, needsReview: true } : x)));
     assert.ok(!r.ok && r.differing.length === 1, type);
   }
 });
@@ -1537,22 +1545,22 @@ test("Codex 10: a saved row moved off its planned date during recovery is refuse
 
 test("Codex 11, 12: the read-back refuses a historical DRAFT, an edited row in an all-saved recovery, and an edit in a committed-only re-drop", () => {
   const { a, record, after } = s03Commit();
-  const draft = commit(a, record, [...after, { ...after[0], recordId: "ws1:old-draft", status: "DRAFT", localDate: "2026-11-16", instant: "2026-11-16T03:30:55+00:00" }]);
+  const draft = commitPinned(a, record, [...after, { ...after[0], recordId: "ws1:old-draft", status: "DRAFT", localDate: "2026-11-16", instant: "2026-11-16T03:30:55+00:00" }]);
   assert.ok(!draft.ok && draft.notPosted.length === 1 && !draft.digestChanged);
   // All rows saved before the crash; one edited during the wait.
   const { f } = crashedIn(TZ, () => true);
   const rec = recoverIn(f, TZ);
   assert.deepEqual([rec.refusals, rec.toSend.length], [[], 0]);
   const recRecord = recordWithBatch(rec, f.record, "G9");
-  assert.ok(commit(rec, recRecord, f.activities).ok);
-  const r = commit(rec, recRecord, f.activities.map((x, j) => (j === 3 ? { ...x, amount: x.amount.add(D("1")) } : x)));
+  assert.ok(commitPinned(rec, recRecord, f.activities).ok);
+  const r = commitPinned(rec, recRecord, f.activities.map((x, j) => (j === 3 ? { ...x, amount: x.amount.add(D("1")) } : x)));
   assert.ok(!r.ok && r.differing.length === 1);
   // s01 re-dropped after s01 and s03: nothing to send; s03's 23/11 BUY edited during the wait.
   const g = afterDrops(S01(), S03());
   const re = analyse(g, S01(), LISTINGS, TZ).analysis;
   const reRecord = recordWithBatch(re, g.record, "G9");
   const t7 = g.activities.findIndex((x) => x.localDate === "2026-11-23" && x.activityType === "BUY");
-  const c = commit(re, reRecord, g.activities.map((x, j) => (j === t7 ? { ...x, amount: x.amount.add(D("1")) } : x)));
+  const c = commitPinned(re, reRecord, g.activities.map((x, j) => (j === t7 ? { ...x, amount: x.amount.add(D("1")) } : x)));
   assert.ok(!c.ok && c.digestChanged);
 });
 
@@ -1562,15 +1570,15 @@ test("Codex 13: an append with an unresolved ISIN, and a read-back that swaps tw
   const a = analyse(f, S03(), JSON.parse(JSON.stringify(bare)), TZ).analysis;
   const record = recordWithBatch(a, f.record, "G9");
   const rows = a.toSend.map((i) => storedFromPlan(a.plan[i]));
-  const r = commit(a, record, [...f.activities, ...rows], JSON.parse(JSON.stringify(bare)));
+  const r = commitPinned(a, record, [...f.activities, ...rows], JSON.parse(JSON.stringify(bare)));
   assert.ok(!r.ok && r.unresolvedAssets.length === 1);
-  const ok = commit(a, record, [...f.activities, ...rows.map((x) => (x.activityType === "SELL" ? { ...x, assetId: "asset-expow" } : x))], LISTINGS);
+  const ok = commitPinned(a, record, [...f.activities, ...rows.map((x) => (x.activityType === "SELL" ? { ...x, assetId: "asset-expow" } : x))], LISTINGS);
   assert.ok(ok.ok);
   // Known assets swapped on read-back: the 16/11 INDUSTRIES BUY stored under the ETF's asset.
   const first = analyse(emptyFake(), S01(), LISTINGS, TZ).analysis;
   const stored = first.toSend.map((i) => storedFromPlan(first.plan[i]));
   const ind = stored.findIndex((x) => x.assetId === "asset-exind");
-  const s = commit(first, recordWithBatch(first, undefined, "G1"), stored.map((x, j) => (j === ind ? { ...x, assetId: "asset-exetf" } : x)), LISTINGS);
+  const s = commitPinned(first, recordWithBatch(first, undefined, "G1"), stored.map((x, j) => (j === ind ? { ...x, assetId: "asset-exetf" } : x)), LISTINGS);
   assert.ok(!s.ok && s.differing.length === 1);
 });
 
@@ -1596,7 +1604,7 @@ test("Codex 14: one-field edits to metadata, FEE quantity and review flags, in o
     const first = analyse(emptyFake(), S01(), LISTINGS, TZ).analysis;
     const stored = first.toSend.map((i) => storedFromPlan(first.plan[i]));
     const i = stored.findIndex((x) => x.recordId === target.recordId);
-    const c = commit(first, recordWithBatch(first, undefined, "G1"), stored.map((x, j) => (j === i ? { ...x, ...(typeof change === "function" ? change(x) : change) } : x)));
+    const c = commitPinned(first, recordWithBatch(first, undefined, "G1"), stored.map((x, j) => (j === i ? { ...x, ...(typeof change === "function" ? change(x) : change) } : x)));
     assert.ok(!c.ok && c.differing.includes(target.recordId), `read-back ${what}`);
   }
 });
@@ -1606,12 +1614,12 @@ test("Codex 15: malformed instants fail a singleton day on read-back; clock fiel
   // s03's 20/11 has one row, its rounding FEE.
   const lone = after.findIndex((x) => x.localDate === "2026-11-20");
   assert.equal(after.filter((x) => x.localDate === "2026-11-20").length, 1);
-  const r = commit(a, record, after.map((x, j) => (j === lone ? { ...x, instant: "2026-11-20T03:30:01" } : x)));
+  const r = commitPinned(a, record, after.map((x, j) => (j === lone ? { ...x, instant: "2026-11-20T03:30:01" } : x)));
   assert.ok(!r.ok && r.differing.length === 1);
   const first = analyse(emptyFake(), S01(), LISTINGS, TZ).analysis;
   const stored = first.toSend.map((i) => storedFromPlan(first.plan[i]));
   const credit = stored.findIndex((x) => x.activityType === "CREDIT");
-  const c = commit(first, recordWithBatch(first, undefined, "G1"), stored.map((x, j) => (j === credit ? { ...x, instant: "2026-11-17T03:30:61Z" } : x)));
+  const c = commitPinned(first, recordWithBatch(first, undefined, "G1"), stored.map((x, j) => (j === credit ? { ...x, instant: "2026-11-17T03:30:61Z" } : x)));
   assert.ok(!c.ok && c.differing.length === 1);
   for (const bad of ["2026-11-16T02:90:01Z", "2026-11-16T03:29:61Z", "2026-11-16T24:00:00Z", "2026-11-16T09:00:01+23:60"]) assert.equal(instantSeconds(bad), undefined, bad);
   for (const good of ["2026-11-16T23:00:00Z", "2026-11-16T09:59:59Z", "2026-11-16T09:00:01-23:59", "2026-11-16T09:00:01+23:59"]) assert.ok(instantSeconds(good), good);
@@ -1815,7 +1823,7 @@ test("Codex 8: numeric STT, an upper-case nameHash and empty DEPOSIT metadata ea
     ["upper-case nameHash", sell, { metadata: { ...stored[sell].metadata, nameHash: String(stored[sell].metadata!.nameHash).toUpperCase() } }],
     ["empty DEPOSIT metadata", dep, { metadata: {} }],
   ] as const) {
-    const r = commit(first, record, stored.map((x, k) => (k === j ? { ...x, ...change } : x)));
+    const r = commitPinned(first, record, stored.map((x, k) => (k === j ? { ...x, ...change } : x)));
     assert.ok(!r.ok && r.differing.length === 1, what);
   }
 });
@@ -1834,7 +1842,7 @@ test("Codex 10, 15: the 31st parses, second 60 doesn't (even on a singleton day)
   assert.equal(canonicalInstant("2026-11-16t09:00:01z"), "2026-11-16T09:00:01Z");
   const { a, record, after } = s03Commit();
   const lone = after.findIndex((x) => x.localDate === "2026-11-20");
-  const r = commit(a, record, after.map((x, j) => (j === lone ? { ...x, instant: "2026-11-20T03:29:60Z" } : x)));
+  const r = commitPinned(a, record, after.map((x, j) => (j === lone ? { ...x, instant: "2026-11-20T03:29:60Z" } : x)));
   assert.ok(!r.ok && r.differing.length === 1);
 });
 
@@ -1911,7 +1919,7 @@ test("H1: a row sent before committed history in instant order is refused, befor
   // On read-back, had the buy been sent at 03:00:01Z, both. (The read-back belongs to the admitted
   // analysis whose batch the record holds, `d`: a refused one can't be committed.)
   const after = [...f.activities, { ...storedFromPlan(buyRow, GOOSE), instant: "2009-11-01T03:00:01Z" }];
-  const back = commit(d, f.record!, after);
+  const back = commitPinned(d, f.record!, after);
   assert.ok(!back.ok);
   assert.deepEqual([...back.historyOrder].sort(), [buyRow.row.sourceRecordId, rounding.row.sourceRecordId].sort());
 });
@@ -1964,17 +1972,17 @@ test("Codex 6: the read-back checks order across dates, not per date (s11 c/d in
   assert.deepEqual(first.refusals, []);
   const stored = first.toSend.map((i) => storedFromPlan(first.plan[i], GOOSE));
   const record = recordWithBatch(first, undefined, "G1");
-  assert.ok(commit(first, record, stored).ok);
+  assert.ok(commitPinned(first, record, stored).ok);
   // 31 October's ETF buy at 03:20:04Z, 1 November's at 03:00:01Z: each on its date, order inverted in UTC.
   const etf31 = stored.findIndex((x) => x.activityType === "BUY" && x.localDate === "2009-10-31" && x.amount.eq(D("1006.345")));
   const etf01 = stored.findIndex((x) => x.activityType === "BUY" && x.localDate === "2009-11-01");
-  const r = commit(first, record, stored.map((x, j) => (j === etf31 ? { ...x, instant: "2009-11-01T03:20:04Z" } : j === etf01 ? { ...x, instant: "2009-11-01T03:00:01Z" } : x)));
+  const r = commitPinned(first, record, stored.map((x, j) => (j === etf31 ? { ...x, instant: "2009-11-01T03:20:04Z" } : j === etf01 ? { ...x, instant: "2009-11-01T03:00:01Z" } : x)));
   assert.ok(!r.ok && r.differing.includes(stored[etf31].recordId) && r.differing.includes(stored[etf01].recordId));
 });
 
 test("Codex 7: an extra POSTED row inside the appended period is reported by ID and refused", () => {
   const { a, record, after } = s03Commit();
-  const r = commit(a, record, [...after, { ...after[after.length - 1], recordId: "ws1:inside", localDate: "2026-11-20", instant: "2026-11-20T03:30:30+00:00" }]);
+  const r = commitPinned(a, record, [...after, { ...after[after.length - 1], recordId: "ws1:inside", localDate: "2026-11-20", instant: "2026-11-20T03:30:30+00:00" }]);
   assert.ok(!r.ok);
   assert.deepEqual(r.extras, ["ws1:inside"]);
 });
@@ -2068,12 +2076,12 @@ test("Codex 1: saved rows before committed history are refused by ID, before imp
   // Analysed with the rows in order, then moved before history by the read-back: refused too.
   const record = recordWithBatch(d, f.record, "G7");
   const sent = d.toSend.map((i) => storedFromPlan(d.plan[i], GOOSE));
-  assert.ok(commit(d, record, [...f.activities, ...sent]).ok);
+  assert.ok(commitPinned(d, record, [...f.activities, ...sent]).ok);
   const moved = sent.map((x) => {
     const p = nov1.find((q) => q.row.sourceRecordId === x.recordId);
     return p ? { ...x, instant: `2009-11-01T03:00:0${p.order}Z` } : x;
   });
-  const back = commit(d, record, [...f.activities, ...moved]);
+  const back = commitPinned(d, record, [...f.activities, ...moved]);
   assert.ok(!back.ok);
   assert.deepEqual([...back.historyOrder].sort(), ids);
   assert.deepEqual([...back.outsideMargin].sort(), ids);
@@ -2105,7 +2113,7 @@ test("Codex 2: the history order covers every row, not just trades: a saved depo
   // (The deposit, at 00:00:01 local, is also outside the day's margin: round 12, Q1.)
   assert.deepEqual(r.refusals, [{ code: "recovery-times", check: "C11", dates: ["2009-11-01"] }, { code: "history-order", check: "C11", recordIds: [depId] }]);
   const record = recordWithBatch(d, f.record, "G8");
-  const back = commit(d, record, [...f.activities, { ...storedFromPlan(dep, GOOSE), instant: "2009-11-01T03:00:01Z" }, storedFromPlan(buyP, GOOSE)]);
+  const back = commitPinned(d, record, [...f.activities, { ...storedFromPlan(dep, GOOSE), instant: "2009-11-01T03:00:01Z" }, storedFromPlan(buyP, GOOSE)]);
   assert.ok(!back.ok);
   assert.deepEqual(back.historyOrder, [depId]);
 });
@@ -2214,7 +2222,7 @@ test("Codex 7: a key missing before `from` (the predecessor intact) stops the se
 test("Codex 9: a record ID stored once POSTED and once DRAFT is both a duplicate and not posted", () => {
   const { a, record, after } = s03Commit();
   const x = after[after.length - 1];
-  const r = commit(a, record, [...after, { ...x, status: "DRAFT" }]);
+  const r = commitPinned(a, record, [...after, { ...x, status: "DRAFT" }]);
   assert.ok(!r.ok);
   assert.deepEqual(r.duplicates, [x.recordId]);
   assert.deepEqual(r.notPosted, [x.recordId]);
@@ -2421,7 +2429,7 @@ test("Codex 6: history order is exact at the nanosecond across UTC midnight (s11
   const record = recordWithBatch(d, f.record, "G5");
   const sent = d.toSend.map((i) => storedFromPlan(d.plan[i], "UTC"));
   const firstId = d.plan.find((p) => p.order === 1)!.row.sourceRecordId;
-  const back = commit(d, record, [...f.activities, ...sent.map((x) => (x.recordId === firstId ? { ...x, instant: "2026-11-17T00:00:00.000000001Z" } : x))]);
+  const back = commitPinned(d, record, [...f.activities, ...sent.map((x) => (x.recordId === firstId ? { ...x, instant: "2026-11-17T00:00:00.000000001Z" } : x))]);
   // History order passes at the nanosecond; the row, at midnight, is outside the day's margin
   // (round 12, Q1), which is the only thing the read-back reports.
   assert.ok(!back.ok);
@@ -2449,7 +2457,7 @@ test("Codex 8: a saved row that goes missing after preflight is reported and ref
   const a = recoverIn(f, TZ);
   assert.deepEqual(a.refusals, []);
   const gone = f.activities[0].recordId;
-  const r = commit(a, f.record!, [...f.activities.slice(1), ...a.toSend.map((i) => storedFromPlan(a.plan[i]))]);
+  const r = commitPinned(a, f.record!, [...f.activities.slice(1), ...a.toSend.map((i) => storedFromPlan(a.plan[i]))]);
   assert.ok(!r.ok);
   assert.deepEqual(r.missing, [gone]);
 });
@@ -2467,7 +2475,7 @@ test("Codex 9: a buy saved earlier under the wrong asset, its listing unresolved
   assert.deepEqual(a.refusals, []);
   assert.ok(!a.toSend.some((i) => a.plan[i].row.sourceRecordId === id));
   const sent = a.toSend.map((i) => ({ ...storedFromPlan(a.plan[i]), ...(a.isinOf[a.plan[i].row.sourceRecordId] === isin ? { assetId: LISTINGS[isin].assetId } : {}) }));
-  const r = commit(a, f.record!, [...f.activities, ...sent], LISTINGS);
+  const r = commitPinned(a, f.record!, [...f.activities, ...sent], LISTINGS);
   assert.ok(!r.ok);
   assert.deepEqual(r.unresolvedAssets, [id]);
 });
@@ -2478,9 +2486,9 @@ test("Codex 10: an overlap row flagged for review during the wait differs at rea
   assert.deepEqual(a.refusals, []);
   const record = recordWithBatch(a, f.record, "G4");
   const sent = a.toSend.map((i) => storedFromPlan(a.plan[i]));
-  assert.ok(commit(a, record, [...f.activities, ...sent]).ok);
+  assert.ok(commitPinned(a, record, [...f.activities, ...sent]).ok);
   const overlapRow = f.activities.find((x) => x.localDate >= a.from && x.localDate <= f.record!.to!)!;
-  const r = commit(a, record, [...f.activities.map((x) => (x === overlapRow ? { ...x, needsReview: true } : x)), ...sent]);
+  const r = commitPinned(a, record, [...f.activities.map((x) => (x === overlapRow ? { ...x, needsReview: true } : x)), ...sent]);
   assert.ok(!r.ok);
   assert.deepEqual([r.differing, r.digestChanged], [[overlapRow.recordId], false]);
 });
@@ -2766,7 +2774,7 @@ test("Codex 3: commit's history check covers saved rows: an all-saved recovery w
     const p = nov1.find((q) => q.row.sourceRecordId === x.recordId);
     return p ? { ...x, instant: `2009-11-01T03:00:0${p.order}Z` } : x;
   });
-  const back = commit(r, g.record!, moved);
+  const back = commitPinned(r, g.record!, moved);
   assert.ok(!back.ok);
   assert.deepEqual([...back.historyOrder].sort(), ids);
   assert.deepEqual(back.differing, []);
@@ -3081,7 +3089,7 @@ test("Codex 8: commit's fresh rows are taken by local date: Casey 2010, 5 March 
     return { ...x, instant: `2010-03-04T13:00:0${p.order}Z` };
   });
   for (const x of moved) assert.equal(localDateOf(Date.parse(x.instant), casey), "2010-03-05");
-  const back = commit(a, recordWithBatch(a, f.record, "G6"), [...f.activities, ...moved]);
+  const back = commitPinned(a, recordWithBatch(a, f.record, "G6"), [...f.activities, ...moved]);
   assert.ok(!back.ok);
   assert.deepEqual([...back.historyOrder].sort(), moved.map((x) => x.recordId).sort());
 });
@@ -3125,7 +3133,7 @@ test("Codex 12: the plan hash keeps a listing symbol's case; a stored batch hash
 test("Codex 13: a DRAFT row after the drop's `to` is in both status diagnostics, and an existing DRAFT row isn't sent again", () => {
   const { a, record, after } = s03Commit();
   const later: StoredActivity = { ...after[after.length - 1], recordId: "ws1:later-draft", localDate: "2026-11-27", instant: "2026-11-27T03:30:01Z", status: "DRAFT" };
-  const r = commit(a, record, [...after, later]);
+  const r = commitPinned(a, record, [...after, later]);
   assert.ok(!r.ok);
   assert.deepEqual([r.notPosted, r.extras], [["ws1:later-draft"], ["ws1:later-draft"]]);
   const f = afterS01();
@@ -3167,9 +3175,9 @@ test("Q1: every saved row of an unfinished batch keeps the day's margin, before 
   const a = analyse(f, st, LISTINGS, "UTC").analysis;
   const rows = a.toSend.map((i) => storedFromPlan(a.plan[i], "UTC"));
   const record = recordWithBatch(a, undefined, "G1");
-  assert.ok(commit(a, record, rows).ok);
+  assert.ok(commitPinned(a, record, rows).ok);
   const lastId = a.plan.find((p) => p.localDate === d1 && p.order === 3)!.row.sourceRecordId;
-  const back = commit(a, record, rows.map((x) => (x.recordId === lastId ? { ...x, instant: "2026-11-16T21:00:00Z" } : x)));
+  const back = commitPinned(a, record, rows.map((x) => (x.recordId === lastId ? { ...x, instant: "2026-11-16T21:00:00Z" } : x)));
   assert.ok(!back.ok);
   assert.deepEqual([back.outsideMargin, back.differing, back.historyOrder], [[lastId], [], []]);
   // And the helper itself.
@@ -3206,7 +3214,7 @@ test("Codex 3: a stored BUY with no asset ID is unresolved, whatever the resolut
   // Every ETF trade stored with the resolved asset except this one, stored with none.
   const rows = a.toSend.map((i) => storedFromPlan(a.plan[i])).map((x) => (a.isinOf[x.recordId] === isin && x.recordId !== etf.row.sourceRecordId ? { ...x, assetId: LISTINGS[isin].assetId } : x));
   assert.equal(rows.find((x) => x.recordId === etf.row.sourceRecordId)!.assetId, undefined);
-  const r = commit(a, recordWithBatch(a, undefined, "G1"), rows, LISTINGS);
+  const r = commitPinned(a, recordWithBatch(a, undefined, "G1"), rows, LISTINGS);
   assert.ok(!r.ok);
   assert.deepEqual(r.unresolvedAssets, [etf.row.sourceRecordId]);
 });
@@ -3260,7 +3268,7 @@ test("Codex 7: the committed side of the history check covers every row: a commi
   const late = r.refusals.find((x) => x.code === "history-order");
   assert.ok(late && late.code === "history-order");
   assert.deepEqual([...late.recordIds].sort(), ids);
-  const back = commit(d, g.record!, g.activities);
+  const back = commitPinned(d, g.record!, g.activities);
   assert.ok(!back.ok);
   assert.deepEqual([...back.historyOrder].sort(), ids);
 });
@@ -3285,7 +3293,7 @@ test("Codex 10: a historical duplicate ID is reported by C11 and the read-back, 
   const b = analyse(g, S03(), LISTINGS, TZ).analysis;
   const rows = [...g.activities, { ...g.activities.find((x) => x.localDate === "2026-11-16")! }, ...b.toSend.map((i) => storedFromPlan(b.plan[i]))];
   g.record = { ...g.record!, digest: digestOf(rows, g.record!.to) };
-  const r = commit(b, recordWithBatch(b, g.record, "G9"), rows);
+  const r = commitPinned(b, recordWithBatch(b, g.record, "G9"), rows);
   assert.ok(!r.ok && !r.digestChanged);
   assert.deepEqual(r.duplicates, [dup.recordId]);
 });
@@ -3384,10 +3392,10 @@ test("Codex 7: read-back amounts compare exactly at ₹500 trillion", () => {
   assert.deepEqual(a.refusals, []);
   const rows = a.toSend.map((i) => storedFromPlan(a.plan[i]));
   const record = recordWithBatch(a, undefined, "G1");
-  assert.ok(commit(a, record, rows).ok);
+  assert.ok(commitPinned(a, record, rows).ok);
   const b = rows.find((x) => x.activityType === "BUY")!;
   assert.equal(b.amount.toString(), big("0.01"));
-  const r = commit(a, record, rows.map((x) => (x === b ? { ...x, amount: D(big("0.02")) } : x)));
+  const r = commitPinned(a, record, rows.map((x) => (x === b ? { ...x, amount: D(big("0.02")) } : x)));
   assert.ok(!r.ok);
   assert.deepEqual(r.differing, [b.recordId]);
 });
@@ -3428,7 +3436,7 @@ test("Codex 10: the margin check takes the batch's rows by local date, before se
   assert.deepEqual(analyse(g, S03(), LISTINGS, KIRI).analysis.refusals, [{ code: "recovery-times", check: "C11", dates: ["2026-11-20"] }]);
   // On read-back: everything sent, that row found at 12:59:59Z.
   const rows = d.toSend.map((i) => storedFromPlan(d.plan[i], KIRI)).map((x) => (x.recordId === first.row.sourceRecordId ? moved : x));
-  const back = commit(d, recordWithBatch(d, f.record, "G5"), [...f.activities, ...rows]);
+  const back = commitPinned(d, recordWithBatch(d, f.record, "G5"), [...f.activities, ...rows]);
   assert.ok(!back.ok);
   assert.deepEqual([back.outsideMargin, back.historyOrder], [[first.row.sourceRecordId], []]);
 });
@@ -3440,7 +3448,7 @@ test("Codex 11: an all-saved recovery's read-back holds every row to the margin,
   const fee = first.plan.find((p) => p.localDate === "2026-11-16" && p.role === "rounding")!;
   assert.equal(fee.row.activityType, "FEE");
   // 21:00:00 in Kolkata, still last on 16/11.
-  const back = commit(r, f.record!, f.activities.map((x) => (x.recordId === fee.row.sourceRecordId ? { ...x, instant: "2026-11-16T15:30:00Z" } : x)));
+  const back = commitPinned(r, f.record!, f.activities.map((x) => (x.recordId === fee.row.sourceRecordId ? { ...x, instant: "2026-11-16T15:30:00Z" } : x)));
   assert.ok(!back.ok);
   assert.deepEqual([back.outsideMargin, back.differing], [[fee.row.sourceRecordId], []]);
 });
@@ -3454,7 +3462,7 @@ test("Codex 12, agy 2: the recovery over a committed 22:00 row commits", () => {
   importInto(f, a, [storedFromPlan(a.plan[a.toSend[0]])], { crash: true });
   const r = analyse(f, S02(), LISTINGS, TZ).analysis;
   assert.deepEqual(r.refusals, []);
-  const back = commit(r, f.record!, [...f.activities, ...r.toSend.map((i) => storedFromPlan(r.plan[i]))]);
+  const back = commitPinned(r, f.record!, [...f.activities, ...r.toSend.map((i) => storedFromPlan(r.plan[i]))]);
   assert.ok(back.ok, JSON.stringify(!back.ok && back));
   importInto(f, r, r.toSend.map((i) => storedFromPlan(r.plan[i])));
   assert.equal(f.record!.to, "2026-11-25");
@@ -3473,7 +3481,7 @@ test("Codex 13: assets are verified at read-back even when the recovery sends no
   importInto(f, a, a.toSend.map((i) => storedFromPlan(a.plan[i])).map((x) => (a.isinOf[x.recordId] === isin ? { ...x, assetId: x.recordId === wrong ? "asset-wrong" : LISTINGS[isin].assetId } : x)), { crash: true });
   const r = analyse(f, S01(), unresolved, TZ).analysis;
   assert.deepEqual([r.refusals, r.toSend], [[], []]);
-  const back = commit(r, f.record!, f.activities, LISTINGS);
+  const back = commitPinned(r, f.record!, f.activities, LISTINGS);
   assert.ok(!back.ok);
   assert.deepEqual(back.unresolvedAssets, [wrong]);
 });
@@ -3484,7 +3492,7 @@ test("Codex 15: commit names a missing committed row; a saved DRAFT row that mat
   const g = afterS01();
   const s02 = analyse(g, S02(), LISTINGS, TZ).analysis;
   const overlapId = s02.plan.find((p) => p.localDate === "2026-11-19")!.row.sourceRecordId;
-  const r2 = commit(s02, recordWithBatch(s02, g.record, "G3"), [...g.activities.filter((x) => x.recordId !== overlapId), ...s02.toSend.map((i) => storedFromPlan(s02.plan[i]))]);
+  const r2 = commitPinned(s02, recordWithBatch(s02, g.record, "G3"), [...g.activities.filter((x) => x.recordId !== overlapId), ...s02.toSend.map((i) => storedFromPlan(s02.plan[i]))]);
   assert.ok(!r2.ok && r2.digestChanged);
   assert.deepEqual(r2.missing, [overlapId]);
   // A crashed first import whose saved row came back DRAFT: C11 says "status", it isn't unexplained.
@@ -3762,7 +3770,7 @@ test("Codex 9: step 4 rewrites every key of the drop's ledger dates, committed o
   // s02 over s01: 19/11 is committed and rebuilt equal; commit's writes include it.
   const f = afterS01();
   const a = analyse(f, S02(), LISTINGS, TZ).analysis;
-  const r = commit(a, recordWithBatch(a, f.record, "G2"), [...f.activities, ...a.toSend.map((i) => storedFromPlan(a.plan[i]))]);
+  const r = commitPinned(a, recordWithBatch(a, f.record, "G2"), [...f.activities, ...a.toSend.map((i) => storedFromPlan(a.plan[i]))]);
   assert.ok(r.ok);
   assert.deepEqual(iv(r.intervals["2026-11-19"]), iv(getKey(f, f.record!.generation, "2026-11-19")));
   assert.deepEqual(Object.keys(r.intervals).sort(), ["2026-11-19", "2026-11-20", "2026-11-23", "2026-11-25"]);
@@ -3883,20 +3891,20 @@ test("CodeRabbit 7: commit takes only an admitted drop, against the record whose
   const later = { ...S03(), period: { from: "2026-11-23", to: "2026-11-25" } };
   const refused = analyse(f, later, LISTINGS, TZ).analysis;
   assert.ok(refused.refusals.length > 0);
-  assert.throws(() => commit(refused, f.record!, f.activities), /refused drop/);
+  assert.throws(() => commitPinned(refused, f.record!, f.activities), /refused drop/);
   // An admitted drop needs step 2's record: none, another drop's, or another plan's is refused.
   const a = analyse(f, S03(), LISTINGS, TZ).analysis;
   assert.deepEqual(a.refusals, []);
   const rows = [...f.activities, ...a.toSend.map((i) => storedFromPlan(a.plan[i]))];
-  assert.throws(() => commit(a, f.record!, rows), /batch is this drop's/);
+  assert.throws(() => commitPinned(a, f.record!, rows), /batch is this drop's/);
   const staged = recordWithBatch(a, f.record, "G9");
-  assert.throws(() => commit(a, { ...staged, batch: { ...staged.batch!, to: "2026-11-26" } }, rows), /batch is this drop's/);
-  assert.throws(() => commit(a, { ...staged, batch: { ...staged.batch!, planHash: "0".repeat(64) } }, rows), /batch is this drop's/);
-  assert.ok(commit(a, staged, rows).ok);
+  assert.throws(() => commitPinned(a, { ...staged, batch: { ...staged.batch!, to: "2026-11-26" } }, rows), /batch is this drop's/);
+  assert.throws(() => commitPinned(a, { ...staged, batch: { ...staged.batch!, planHash: "0".repeat(64) } }, rows), /batch is this drop's/);
+  assert.ok(commitPinned(a, staged, rows).ok);
   // A drop with nothing to send commits the same way (a re-drop of committed days).
   const again = analyse(f, S01(), LISTINGS, TZ).analysis;
   assert.deepEqual([again.refusals, again.toSend], [[], []]);
-  assert.ok(commit(again, recordWithBatch(again, f.record, "G9"), f.activities).ok);
+  assert.ok(commitPinned(again, recordWithBatch(again, f.record, "G9"), f.activities).ok);
 });
 
 test("CodeRabbit 8: replay gives each row its instant in Wealthfolio: saved rows their stored one, retimed rows theirs", () => {
@@ -3932,12 +3940,12 @@ test("Codex 1, agy 1: commit's batch check covers `from`, and holds when nothing
   assert.deepEqual([b.refusals, c.refusals, b.toSend, c.toSend], [[], [], [], []]);
   assert.deepEqual([b.from, c.from, b.to === c.to, b.planHash === c.planHash], ["2026-11-14", "2026-11-13", true, true]);
   const stagedB = recordWithBatch(b, f.record, "G9");
-  assert.throws(() => commit(c, stagedB, f.activities), /batch is this drop's/);
-  assert.ok(commit(b, stagedB, f.activities).ok);
+  assert.throws(() => commitPinned(c, stagedB, f.activities), /batch is this drop's/);
+  assert.ok(commitPinned(b, stagedB, f.activities).ok);
   // Without a batch, neither commits.
-  for (const x of [b, c]) assert.throws(() => commit(x, f.record!, f.activities), /batch is this drop's/);
+  for (const x of [b, c]) assert.throws(() => commitPinned(x, f.record!, f.activities), /batch is this drop's/);
   // And directly: the same batch with another `from`.
-  assert.throws(() => commit(b, { ...stagedB, batch: { ...stagedB.batch!, from: "2026-11-13" } }, f.activities), /batch is this drop's/);
+  assert.throws(() => commitPinned(b, { ...stagedB, batch: { ...stagedB.batch!, from: "2026-11-13" } }, f.activities), /batch is this drop's/);
 });
 
 test("Codex 2: a refused re-drop whose batch matches still can't be staged or committed", () => {
@@ -3955,7 +3963,7 @@ test("Codex 2: a refused re-drop whose batch matches still can't be staged or co
   // A refused recovery-shaped drop (its batch matches) isn't checked either (round 21).
   assert.equal(r.batch.kind, "recovery");
   assert.equal(r.holdingsCheck, false);
-  assert.throws(() => commit(r, staged, g.activities), /refused drop/);
+  assert.throws(() => commitPinned(r, staged, g.activities), /refused drop/);
 });
 
 test("agy 2: a stored batch with an impossible date doesn't parse", () => {
@@ -4027,4 +4035,44 @@ test("holdingsCheck: an all-saved recovery that moves an existing checkpoint on 
   const r = analyse(f, S03(), LISTINGS, TZ).analysis;
   assert.deepEqual([r.refusals, r.toSend, r.batch.kind, r.to], [[], [], "recovery", "2026-11-25"]);
   assert.equal(r.holdingsCheck, true);
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Round 22: Codex 1–3
+
+test("Codex 1: a change of Wealthfolio's timezone during the import stops the checkpoint; the batch stays open", () => {
+  // A ₹10 deposit and a ₹1 buy on 16/11, pinned to Asia/Kolkata (09:00:0k there, 03:30:0kZ).
+  const st = parsedDay(NOV16, [{ date: NOV16, price: "1" }], [{ kind: "dep", date: NOV16, amount: "10", balance: "10" }, { kind: "buy", date: NOV16, amount: "1", balance: "9" }]);
+  const f = emptyFake();
+  const a = analyse(f, st, LISTINGS, TZ).analysis;
+  assert.deepEqual(a.refusals, []);
+  const staged = recordWithBatch(a, undefined, "G1");
+  const rows = a.toSend.map((i) => storedFromPlan(a.plan[i]));
+  // In Los Angeles those instants are on 15/11.
+  assert.deepEqual(rows.map((x) => localDateOf(Date.parse(x.instant), "America/Los_Angeles")), ["2026-11-15", "2026-11-15"]);
+  for (const now of ["America/Los_Angeles", "UTC", undefined, "Asia/Calcutta"]) {
+    assert.throws(() => commit(a, staged, rows, { timezoneNow: now }), /timezone/, String(now));
+  }
+  assert.ok(commit(a, staged, rows, { timezoneNow: TZ }).ok);
+  // Through the write protocol: the read-back throws, nothing is published, the batch stays open.
+  assert.throws(() => importInto(f, a, rows, { timezoneNow: "America/Los_Angeles" }), /timezone/);
+  assert.equal(f.record!.to, null);
+  assert.deepEqual(f.record!.batch, { from: a.from, to: a.to, planHash: a.planHash });
+});
+
+test("Codex 2: one row sent is enough for the holdings check (a ₹1 append, no rounding)", () => {
+  const f = afterDrops(bigBuy(NOV16));
+  const next = parsedDay(NOV17, [{ date: NOV17, price: "1" }], [{ kind: "buy", date: NOV17, amount: "1", balance: minus(BIG_CLOSE, "1") }], BIG_CLOSE);
+  const a = analyse(f, next, LISTINGS, TZ).analysis;
+  assert.deepEqual(a.refusals, []);
+  assert.deepEqual(a.toSend.map((i) => a.plan[i].row.activityType), ["BUY"]);
+  assert.equal(a.holdingsCheck, true);
+});
+
+test("Codex 3: a re-drop extended over a quiet day sends nothing, has no batch, and isn't checked", () => {
+  // s01 and s03 committed (to 25/11); s03 again through Thu 26/11, which has no rows.
+  const f = afterDrops(S01(), S03());
+  const a = analyse(f, { ...S03(), period: { from: "2026-11-20", to: "2026-11-26" } }, LISTINGS, TZ).analysis;
+  assert.deepEqual([a.refusals, a.toSend, a.batch.kind, a.to > f.record!.to!], [[], [], "none", true]);
+  assert.equal(a.holdingsCheck, false);
 });
