@@ -162,6 +162,9 @@ test("S4: a listed committed key that's missing, and a committed key the rebuild
   assert.deepEqual(a.refusals.map((r) => r.code), ["interval-differs", "interval-missing"]);
   assert.deepEqual(a.interval!.missingKeys, ["2026-11-19"]);
   assert.deepEqual(a.interval!.storedDiffers.map((x) => [x.date, iv(x.stored), iv(x.rebuilt)]), [["2026-11-19", undefined, ["6012.895", "6012.905"]]]);
+  // The exact walk is a per-row trace: it never compares its closes with stored keys (step 6).
+  assert.deepEqual(walkInterval(S01(), a.pairing.due, a.pairing.pairs, view(f)).storedDiffers, []);
+  assert.deepEqual(a.relaxed!.storedDiffers.map((x) => x.date), ["2026-11-19"]);
 
   // A committed key on Sat 21/11, a date s02's rebuild has no ledger rows for.
   const g = afterDrops(S01(), S03());
@@ -2268,7 +2271,12 @@ test("L1: the record stores its interval dates as a bitmap; the worst case is a 
     intervalDates: dates, batch: { from: "2099-12-31", to: "2099-12-31", planHash: sha("p") }, forgetting: true,
   };
   const text = serializeRecord(record);
-  assert.deepEqual(parseRecord(text), record);
+  // Compared in parts, the dates one at a time, so a failure doesn't print a 40,177-date diff.
+  const back = parseRecord(text)!;
+  assert.ok(back);
+  assert.equal(back.intervalDates.length, dates.length);
+  for (const [k, d] of dates.entries()) if (back.intervalDates[k] !== d) assert.fail(`date ${k}: ${back.intervalDates[k]} ≠ ${d}`);
+  assert.deepEqual({ ...back, intervalDates: [] }, { ...record, intervalDates: [] });
   const accountId = "a".repeat(MAX_STORAGE_KEY_LENGTH - "account:".length);
   const bytes = recordPayloadBytes(accountId, record);
   assert.equal(bytes, storagePayloadBytes(`account:${accountId}`, text));
@@ -2319,8 +2327,12 @@ test("L1: parseRecord reads only what serializeRecord writes", () => {
     { ...ok, batch: { from: "2026-11-16", to: "2026-11-16", planHash: "h", extra: 1 } },
     // M2: generations no storage key can carry.
     { ...ok, generation: "" }, { ...ok, generation: "g".repeat(65) }, { ...ok, generation: "abc=" }, { ...ok, generation: "a:b" },
+    // Step 6: a batch whose `from` is after its `to`.
+    { ...ok, batch: { from: "2026-11-17", to: "2026-11-16", planHash: "h" } },
   ]) assert.equal(parseRecord(JSON.stringify(bad)), undefined, JSON.stringify(bad));
   assert.equal(parseRecord("not json"), undefined);
+  // A one-day batch is a batch.
+  assert.ok(parseRecord(JSON.stringify({ ...ok, batch: { from: "2026-11-16", to: "2026-11-16", planHash: "h" } }))?.batch);
 });
 
 test("L1: a record over the host's limit is refused before step 2 (record-size)", () => {
@@ -3891,7 +3903,7 @@ test("CodeRabbit 4: a deposit row without its deposit makes the drop incomplete 
 
 test("CodeRabbit 7: commit takes only an admitted drop, against the record whose batch is that drop's", () => {
   const f = afterS01();
-  // A refused drop (a gap): its plan is empty and its `to` is later than the record's.
+  // A refused drop (a gap): it has a plan, and its `to` is later than the record's; still refused.
   const later = { ...S03(), period: { from: "2026-11-23", to: "2026-11-25" } };
   const refused = analyse(f, later, LISTINGS, TZ).analysis;
   assert.ok(refused.refusals.length > 0);

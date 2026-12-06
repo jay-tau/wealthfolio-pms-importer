@@ -329,8 +329,7 @@ export function pairSettlements(
     return id;
   });
   const members: number[][] = Array.from({ length: sigOf.size }, () => []);
-  const memberPos = new Int32Array(L);
-  for (let l = 0; l < L; l++) memberPos[l] = members[sig[l]].push(l) - 1;
+  for (let l = 0; l < L; l++) members[sig[l]].push(l);
   // How many interchangeable legs come after each leg.
   const after = new Int32Array(L);
   for (const m of members) m.forEach((l, k) => (after[l] = m.length - k - 1));

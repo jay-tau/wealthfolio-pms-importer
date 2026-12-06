@@ -216,15 +216,13 @@ export function analyseDrop(input: DropInput): DropAnalysis {
     return relaxed;
   };
   let checker: ReturnType<typeof walkChecker> | undefined;
-  let fixedPasses = true;
   const pairing = pairSettlements(statement, built, stored, (due, pairs, changed, charge) => {
     // Failed footers or fixed C5 parts: no matching can be eligible, so the search stops at the
     // first (the incremental checker isn't even built; the chosen matching still gets its walk).
+    // "never" ends the search, so this runs at most once without a checker.
     if (!footersPass) return "never";
-    if (!fixedPasses) return "never";
     if (!checker) {
-      fixedPasses = walkPasses(relaxedOf(due));
-      if (!fixedPasses) return "never";
+      if (!walkPasses(relaxedOf(due))) return "never";
       checker = walkChecker(statement, stored, true);
     }
     return checker(due, pairs, changed, charge);
@@ -403,8 +401,8 @@ export function commit(
     throw new Error("Wealthfolio's timezone isn't the pinned one: the checkpoint can't be published");
   }
   // Only an admitted drop, against the record step 2 wrote for it (its batch: this drop's period and
-  // plan hash), whether or not anything was sent: a refused analysis has an empty plan and no keys,
-  // and its read-back could otherwise pass and advance `to` with nothing imported or checked.
+  // plan hash), whether or not anything was sent: a refused analysis may still have a plan and keys
+  // (a gap, say), and its read-back could otherwise pass and advance `to` past what was checked.
   if (analysis.refusals.length) throw new Error("a refused drop can't be committed");
   const staged = record.batch;
   if (!staged || staged.from !== analysis.from || staged.to !== analysis.to || staged.planHash !== analysis.planHash) {

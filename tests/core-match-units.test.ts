@@ -157,6 +157,10 @@ test("the digest doesn't depend on the stored order, and covers only POSTED rows
   assert.notEqual(digestOf(f.activities, "2026-11-18"), d);
   assert.equal(digestOf(f.activities, null), digestOf([], null));
   assert.equal(f.record!.digest, d);
+  // A row that isn't POSTED, dated inside the committed period, isn't part of the digest.
+  const draft: StoredActivity = { ...f.activities[0], recordId: "ws1:in-period-draft", localDate: "2026-11-17", status: "DRAFT" };
+  assert.equal(digestOf([...f.activities, draft], "2026-11-19"), d);
+  assert.notEqual(digestOf([...f.activities, { ...draft, status: "POSTED" }], "2026-11-19"), d);
 });
 
 test("commit verifies the stored rows: a missing, changed or extra row stops the checkpoint", () => {

@@ -45,11 +45,10 @@ interface Model {
   expectedTo: string | null;
   /**
    * Total shift applied to stored instants by `tzRulesChange`, in hours, and the lowest and highest
-   * it has been. A row saved when the shift was s has since moved by shift − s, so keeping the whole
-   * span within 6 hours keeps every stored row inside the day's margin for the histories generated
-   * here: their days are small, so times stay near 09:00 (09:00 + k for small k), and moved by at
-   * most 6 hours they stay within 03:00:00 … 20:59:59 (spec §3.7, §7.2). A day of thousands of rows,
-   * reaching towards 20:59:59, would leave less room than 6 hours later in the day.
+   * it has been. A row saved when the shift was s has since moved by shift − s. The 6-hour cap on the
+   * whole span is a bound for the histories generated here only, not a property of the add-on: their
+   * days are small, so times stay near 09:00 (09:00 + k for small k), and moved by at most 6 hours
+   * they stay within the day's margin, 03:00:00 … 20:59:59 (spec §3.7, §7.2).
    */
   shift: number;
   shiftLo: number;
