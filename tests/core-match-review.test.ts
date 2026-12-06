@@ -3972,3 +3972,42 @@ test("agy 3: when the exact walk empties but the stored walk doesn't, the drop w
   assert.deepEqual(iv(a.relaxed!.byDate[NOV16]), ["99", "99"]);
   assert.deepEqual(a.intervals, {});
 });
+
+// ---------------------------------------------------------------------------------------------------
+// PR #6, CodeRabbit: the holdings check after import
+
+test("holdingsCheck: rows sent, or an open batch completed, with `to` the account's latest date", () => {
+  // A first import that sends rows: checked.
+  const first = analyse(emptyFake(), S01(), LISTINGS, TZ).analysis;
+  assert.ok(first.toSend.length > 0);
+  assert.equal(first.holdingsCheck, true);
+  // A crashed first import that had saved every row: the retry sends nothing and still checks.
+  const { f } = crashedIn(TZ, () => true);
+  const r = recoverIn(f, TZ);
+  assert.deepEqual([r.refusals, r.toSend, r.batch.kind], [[], [], "recovery"]);
+  assert.equal(r.holdingsCheck, true);
+  // A plain re-drop with nothing new: not checked.
+  const g = afterS01();
+  const again = analyse(g, S01(), LISTINGS, TZ).analysis;
+  assert.deepEqual([again.refusals, again.toSend, again.batch.kind], [[], [], "none"]);
+  assert.equal(again.holdingsCheck, false);
+  // A recovered re-drop of earlier days (s01 after s01 and s03): `to` isn't the latest date, so not checked.
+  const h = afterDrops(S01(), S03());
+  const early = analyse(h, S01(), LISTINGS, TZ).analysis;
+  importInto(h, early, [], { crash: true });
+  const rec = analyse(h, S01(), LISTINGS, TZ).analysis;
+  assert.deepEqual([rec.refusals, rec.batch.kind, rec.to < h.record!.to!], [[], "recovery", true]);
+  assert.equal(rec.holdingsCheck, false);
+  // A recovered re-drop ending on the checkpoint itself (s01 after s01): `to` is the latest date, so checked.
+  const k = afterS01();
+  const same = analyse(k, S01(), LISTINGS, TZ).analysis;
+  importInto(k, same, [], { crash: true });
+  const recSame = analyse(k, S01(), LISTINGS, TZ).analysis;
+  assert.deepEqual([recSame.refusals, recSame.batch.kind, recSame.to === k.record!.to], [[], "recovery", true]);
+  assert.equal(recSame.holdingsCheck, true);
+  // An append that sends rows past the checkpoint: checked; a refused drop: never.
+  assert.equal(analyse(afterS01(), S03(), LISTINGS, TZ).analysis.holdingsCheck, true);
+  const refused = analyse(afterS01(), { ...S03(), period: { from: "2026-11-23", to: "2026-11-25" } }, LISTINGS, TZ).analysis;
+  assert.ok(refused.refusals.length > 0);
+  assert.equal(refused.holdingsCheck, false);
+});
