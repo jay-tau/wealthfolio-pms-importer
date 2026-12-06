@@ -26,7 +26,7 @@ const commitPinned = (a: Parameters<typeof commit>[0], record: AccountRecord, ro
 
 import { Decimal, type LedgerRow, type Statement, type Trade, readDrop } from "../src/wealthspectrum/index.ts";
 import {
-  type Fake, SALT, analyse, cloneFake, currentKeys, deleteKey, emptyFake, getKey, importInto, keysOf, reads, setKey, storedFromPlan, view,
+  type Fake, SALT, analyse, cloneFake, currentKeys, reloadFake, deleteKey, emptyFake, getKey, importInto, keysOf, reads, setKey, storedFromPlan, view,
 } from "./support/stored-fake.ts";
 import { type CsvRow, type CsvTrade, csvDrop } from "./support/csv-drop.ts";
 
@@ -755,7 +755,8 @@ function crashedIn(tz: string, keep: (date: string, order: number) => boolean, m
   const rows = first.toSend.map((i) => first.plan[i]).filter((p) => keep(p.localDate, p.order)).map((p) => storedFromPlan(p, tz));
   importInto(f, first, rows, { crash: true });
   f.activities = f.activities.map((a) => ({ ...a, instant: move(a) }));
-  return { f, first };
+  // The retry starts from what reached storage: the record re-read from its serialized write.
+  return { f: reloadFake(f), first };
 }
 const recoverIn = (f: Fake, tz: string) => analyse(f, S01(), LISTINGS, tz).analysis;
 /** The instant each emitted payload's `date` parses to, exactly as text. */
@@ -2413,7 +2414,8 @@ function crashedWith(st: Statement, tz: string, keep: (date: string, order: numb
   const rows = first.toSend.map((i) => first.plan[i]).filter((p) => keep(p.localDate, p.order)).map((p) => storedFromPlan(p, tz));
   importInto(f, first, rows, { crash: true });
   f.activities = f.activities.map((a) => ({ ...a, instant: move(a) }));
-  return { f, first };
+  // The retry starts from what reached storage: the record re-read from its serialized write.
+  return { f: reloadFake(f), first };
 }
 
 test("Codex 6: history order is exact at the nanosecond across UTC midnight (s11 c/d read-back)", () => {
@@ -4147,4 +4149,69 @@ test("agy 2: with an existing record, recordWithBatch keeps its generation (an e
   const staged = recordWithBatch(a, f.record, "");
   assert.equal(staged.generation, f.record!.generation);
   assert.deepEqual(staged.batch, { from: a.from, to: a.to, planHash: a.planHash });
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Round 25: Codex 1, 2, 5
+
+/** s01 committed, then s03 staged and crashed after saving its first `saved` new rows; reloaded from storage. */
+function crashedS03(saved: number) {
+  const f = afterS01();
+  const a = analyse(f, S03(), LISTINGS, TZ).analysis;
+  importInto(f, a, a.toSend.slice(0, saved).map((i) => storedFromPlan(a.plan[i])), { crash: true });
+  return { f: reloadFake(f), a };
+}
+/** The committed 16/11 deposit moved by one nanosecond (its digest not recomputed). */
+const nudgeDeposit = (f: Fake) => edit(f, (x) => x.activityType === "DEPOSIT" && x.localDate === NOV16, { instant: "2026-11-16T03:30:01.000000001+00:00" });
+
+test("Codex 1: a committed row edited during recovery: refused at preview while rows remain, at read-back when all were saved", () => {
+  // Two of s03's six rows saved; the 16/11 deposit then moved by a nanosecond: the preview refuses.
+  const { f } = crashedS03(2);
+  nudgeDeposit(f);
+  const r = analyse(f, S03(), LISTINGS, TZ).analysis;
+  assert.equal(r.batch.kind, "recovery");
+  assert.ok(r.toSend.length > 0);
+  assert.ok(r.refusals.some((x) => x.code === "digest"));
+  // All six saved: the preview passes; the edit lands after it, and the read-back refuses.
+  const { f: g, a } = crashedS03(6);
+  const ok = analyse(g, S03(), LISTINGS, TZ).analysis;
+  assert.deepEqual([ok.refusals, ok.toSend, ok.batch.kind], [[], [], "recovery"]);
+  assert.equal(a.planHash, ok.planHash);
+  nudgeDeposit(g);
+  const back = commitPinned(ok, g.record!, g.activities);
+  assert.ok(!back.ok);
+  assert.equal(back.digestChanged, true);
+});
+
+test("Codex 2: a historical DRAFT added during an all-saved recovery is listed by the read-back and refused", () => {
+  const { f } = crashedS03(6);
+  const r = analyse(f, S03(), LISTINGS, TZ).analysis;
+  assert.deepEqual([r.refusals, r.toSend], [[], []]);
+  const draft: StoredActivity = { recordId: "ws1:historical-draft", activityType: "DEPOSIT", instant: "2026-11-18T03:30:09Z", localDate: "2026-11-18", amount: D("1"), fee: D("0"), tax: D("0"), currency: "INR", status: "DRAFT" };
+  const back = commitPinned(r, f.record!, [...f.activities, draft]);
+  assert.ok(!back.ok);
+  assert.deepEqual(back.notPosted, [draft.recordId]);
+});
+
+test("Codex 5: a timezone change before import sends nothing and writes no keys; the batch is durable and open", () => {
+  const f = emptyFake();
+  const a = analyse(f, S01(), LISTINGS, TZ).analysis;
+  const rows = a.toSend.map((i) => storedFromPlan(a.plan[i]));
+  assert.throws(() => importInto(f, a, rows, { timezoneBeforeImport: "America/Los_Angeles" }), /timezone/);
+  assert.deepEqual([f.activities, keysOf(f)], [[], {}]);
+  // What reached storage: the staged record, its batch open.
+  const stored = reloadFake(f);
+  assert.deepEqual([stored.record!.to, stored.record!.batch], [null, { from: a.from, to: a.to, planHash: a.planHash }]);
+});
+
+test("Codex 3: a reloaded fake holds only what reached storage", () => {
+  const f = emptyFake();
+  const a = analyse(f, S01(), LISTINGS, TZ).analysis;
+  // A batch held in memory only: the reload drops it.
+  const memoryOnly: Fake = { ...f, record: { fingerprint: "x", timezone: TZ, generation: "g1", to: null, digest: "", intervalDates: [], batch: { from: a.from, to: a.to, planHash: a.planHash } } };
+  assert.equal(reloadFake(memoryOnly).record, undefined);
+  // A crashed append reloads with its staged batch, read back from storage.
+  const { f: g } = crashedS03(1);
+  assert.ok(g.record?.batch);
+  assert.equal(serializeRecord(g.record), g.storage[accountKey(g.accountId)]);
 });

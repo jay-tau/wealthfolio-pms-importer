@@ -122,7 +122,7 @@ export function analyse(f: Fake, statement: Statement, listings: Listings, timez
  */
 export function importInto(
   f: Fake, analysis: DropAnalysis, rows: StoredActivity[],
-  opts: { crash?: boolean; crashInStep4?: number; timezoneNow?: string; timezoneBeforeRecord?: string } = {},
+  opts: { crash?: boolean; crashInStep4?: number; timezoneBeforeImport?: string; timezoneNow?: string; timezoneBeforeRecord?: string } = {},
 ): void {
   // The write helpers get frozen copies too: they must return new records, never change their input.
   // Step 2: the staged record is installed only by writing it, and what the fake holds from then on
@@ -131,6 +131,10 @@ export function importInto(
   if (staged.generation === `G${f.generations + 1}`) f.generations++;
   writeRecord(f, staged);
   if (!f.record) throw new Error("the staged record wasn't installed");
+  // Step 3: the timezone, re-read just before `import`: on a mismatch nothing is sent (round 25).
+  if ("timezoneBeforeImport" in opts && !timezoneMatches(f.record.timezone, opts.timezoneBeforeImport)) {
+    throw new Error("Wealthfolio's timezone changed before import: nothing is sent and the batch stays open");
+  }
   f.activities.push(...rows);
   if (opts.crash) return;
   const now = "timezoneNow" in opts ? opts.timezoneNow : f.record.timezone;
@@ -143,6 +147,18 @@ export function importInto(
   const beforeRecord = "timezoneBeforeRecord" in opts ? opts.timezoneBeforeRecord : now;
   if (!timezoneMatches(f.record.timezone, beforeRecord)) throw new Error("Wealthfolio's timezone changed before the checkpoint: the batch stays open");
   writeRecord(f, c.record);
+}
+
+/**
+ * The fake as the host would find it after a restart: the record re-read from its serialized write
+ * (none if it never reached storage), so a batch that was never written can't be used (round 25).
+ */
+export function reloadFake(f: Fake): Fake {
+  const text = f.storage[accountKey(f.accountId)];
+  const record = typeof text === "string" ? parseRecord(text) : undefined;
+  if (typeof text === "string" && !record) throw new Error("the stored record doesn't parse");
+  const { record: _, ...rest } = f;
+  return { ...rest, activities: [...f.activities], storage: { ...f.storage }, ...(record ? { record } : {}) };
 }
 
 /**

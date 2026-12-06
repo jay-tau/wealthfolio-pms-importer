@@ -63,11 +63,9 @@ for (const [mode, initial] of [["identical", (n: number) => 2 * n - 1], ["mixed"
 for (const n of [1000, 4000]) {
   test(`G3: ${n} ₹1.00 and ₹1.0049 buys with a deep eligible matching stop on the work budget within seconds`, () => {
     const out = dense(n, "deep");
-    assert.ok(out.complete);
-    if (!out.eligible) {
-      assert.equal(out.workExhausted, true);
-      assert.ok(out.refusals.includes("pairing-budget"));
-    }
+    // Refused on the budget, unconditionally (round 25): the eligible matching is too deep to reach.
+    assert.deepEqual([out.complete, out.eligible, out.workExhausted, out.searchWork], [true, false, true, 100_000_000]);
+    assert.deepEqual(out.refusals, ["pairing-budget", "interval-empty"]);
     assertWork(out, 2 * n - 1);
     assert.ok(out.wallMs < 20_000, `${out.wallMs} ms`);
   });
