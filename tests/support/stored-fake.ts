@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import {
   type AccountRecord, type BuildResult, type DropAnalysis, type Interval, type Listings, type StoredActivity, type StoredState,
-  accountKey, analyseDrop, build, commit, intervalKey, localDateOf, recordWithBatch,
+  accountKey, analyseDrop, build, commit, intervalKey, localDateOf, periodRefusal, recordWithBatch,
 } from "../../src/core/index.ts";
 import { Decimal, type Statement } from "../../src/wealthspectrum/index.ts";
 
@@ -35,7 +35,10 @@ export const setKey = (f: Fake, generation: string, date: string, i: Interval) =
 export const deleteKey = (f: Fake, generation: string, date: string) => {
   delete f.storage[intervalKey(f.accountId, generation, date)];
 };
-export const getKey = (f: Fake, generation: string, date: string) => f.storage[intervalKey(f.accountId, generation, date)] as Interval | undefined;
+export const getKey = (f: Fake, generation: string, date: string) => {
+  reads.getKey++;
+  return f.storage[intervalKey(f.accountId, generation, date)] as Interval | undefined;
+};
 /** Every stored interval key of the account, by generation then date (parsed from the key strings). */
 export function keysOf(f: Fake): Record<string, Record<string, Interval>> {
   const out: Record<string, Record<string, Interval>> = {};
@@ -58,7 +61,7 @@ export const currentKeys = (f: Fake): Record<string, Interval> => {
   return out;
 };
 /** Interval keys read through `view`, to check that a refusal reads none. */
-export const reads = { intervals: 0 };
+export const reads = { intervals: 0, getKey: 0 };
 /**
  * The stored state as the host hands it over. Interval keys are read lazily, one per access, so a
  * test can count them: the core reads none for a record with `forgetting`.
@@ -82,7 +85,8 @@ export const view = (f: Fake): StoredState => {
 /** Analyse a drop against the fake, built with the pinned timezone. */
 export function analyse(f: Fake, statement: Statement, listings: Listings, timezoneNow: string): { built: BuildResult; analysis: DropAnalysis } {
   const built = build(statement, listings, f.record ? f.record.timezone : timezoneNow);
-  if (built.problems.length) throw new Error(`build problems: ${built.problems.map((p) => p.code).join(", ")}`);
+  // The period gate comes before the build's problems (an out-of-range period can't build).
+  if (built.problems.length && !periodRefusal(statement)) throw new Error(`build problems: ${built.problems.map((p) => p.code).join(", ")}`);
   return { built, analysis: analyseDrop({ statement, built, stored: view(f), listings, salt: SALT, timezoneNow }) };
 }
 
