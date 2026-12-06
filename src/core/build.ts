@@ -6,8 +6,8 @@
 // and the date it reaches the ledger, each trade's pending information, and how many activities each
 // day already has (rounding comes last on its day, spec §3.7).
 //
-// Rounding (§3.4), matching existing activities (§7.1), settlement pairing (§3.6), the checks (§6)
-// and storage (§7.2) are later steps.
+// Rounding (§3.4, rounding.ts), settlement pairing (§3.6, pairing.ts), matching existing activities
+// and storage (§7, drop.ts, periods.ts, stored.ts) build on this; the checks (§6) are step 6.
 
 import type { Decimal } from "../wealthspectrum/decimal.ts";
 import type { LedgerRow, LocalDate, Source, Statement, Trade } from "../wealthspectrum/types.ts";
@@ -39,7 +39,9 @@ export interface TradeMetadata {
 
 /** The fields sent to Wealthfolio (spec §4.1), all decimals as strings. The host adds `accountId`. */
 export interface ActivityRow {
-  activityType: "BUY" | "SELL" | "FEE" | "DEPOSIT";
+  activityType: "BUY" | "SELL" | "FEE" | "DEPOSIT" | "CREDIT";
+  /** Rounding CREDITs only (spec §3.4). */
+  subtype?: "REFUND";
   symbol: string;
   exchangeMic?: string;
   quoteCcy?: string;
@@ -53,14 +55,17 @@ export interface ActivityRow {
   currency: "INR";
   /** RFC 3339 in the pinned timezone. */
   date: string;
-  comment: "WealthSpectrum import" | "STT";
+  /** Rounding CREDITs only: an internal flow (spec §3.4). */
+  isExternal?: false;
+  comment: "WealthSpectrum import" | "STT" | "Rounding";
   metadata?: TradeMetadata;
   sourceRecordId: string;
   isDraft: false;
   isValid: true;
 }
 
-export type Role = "trade" | "stt" | "deposit";
+/** "rounding" activities are made by rounding.ts (spec §3.4), not by build. */
+export type Role = "trade" | "stt" | "deposit" | "rounding";
 
 export interface BuiltActivity {
   role: Role;
@@ -77,7 +82,10 @@ export interface BuiltActivity {
   cashDate: LocalDate;
   /** Index into BuildResult.trades for trades and STT. */
   trade?: number;
-  /** Where it came from: the Transaction Statement row (trades, STT) or Bank Book row (deposits). */
+  /**
+   * Where it came from: the Transaction Statement row (trades, STT) or Bank Book row (deposits); for
+   * a rounding, the Bank Book row whose Balance it snaps to (the day's last).
+   */
   source: Source;
   row: ActivityRow;
 }

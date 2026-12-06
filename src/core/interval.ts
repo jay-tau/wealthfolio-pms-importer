@@ -1,0 +1,120 @@
+// The feasibility interval (spec §3.4, C5): an interval [lo, hi] that must contain the PMS's exact
+// settled balance after every Bank Book row.
+//
+// Start: if no committed interval key (dated ≤ the record's `to`) is dated before `from`, [0, 0],
+// and the drop must have no Opening Balance row or one of 0.00. Otherwise [Opening − ₹0.005,
+// Opening + ₹0.005] must overlap the stored interval of the last committed ledger date before
+// `from`, and the walk starts from that overlap.
+//
+// Each row then moves it by the row's exact cash as Wealthfolio holds it: a trade leg by its exact
+// amount (so the walk needs every row paired, §3.6), a deposit exactly, an STT leg by its printed
+// value ± ₹0.005. After each row it's intersected with [Balance − ₹0.005, Balance + ₹0.005]; the
+// first row where it empties is reported. The interval at the end of each ledger date (by Set Date)
+// is what storage keeps.
+
+import { Decimal } from "../wealthspectrum/decimal.ts";
+import type { LocalDate, Statement } from "../wealthspectrum/types.ts";
+import { HALF_PAISA, type DueTrade, type Pair, legCash } from "./pairing.ts";
+import { type Interval, type StoredState, committedIntervals } from "./stored.ts";
+
+export type IntervalStart =
+  | { kind: "inception"; interval: Interval }
+  | { kind: "stored"; date: LocalDate; interval: Interval };
+
+export interface IntervalEmpty {
+  /** Index into Statement.ledger. */
+  row: number;
+  /** The interval before the row, moved by the row's cash. */
+  moved: Interval;
+  /** [Balance − ₹0.005, Balance + ₹0.005]. */
+  band: Interval;
+}
+
+export interface IntervalWalk {
+  start: IntervalStart;
+  /**
+   * The Opening Balance row, when the Bank Book has one, and whether it's consistent with the start:
+   * 0.00 after an inception start, or within ₹0.005 of some value in the stored interval.
+   */
+  opening?: { balance: Decimal; consistent: boolean };
+  /** Where the walk starts: the start interval, overlapped with the Opening Balance ± ₹0.005. */
+  from: Interval;
+  /** The interval after each row, in Bank Book order, up to (not including) the row where it empties. */
+  rows: Interval[];
+  empty?: IntervalEmpty;
+  /** The interval at the end of each ledger date, up to the last date before it empties. */
+  byDate: Record<LocalDate, Interval>;
+  /** Committed dates whose stored interval differs from the rebuilt one (C5). */
+  storedDiffers: { date: LocalDate; stored: Interval; rebuilt: Interval }[];
+}
+
+const ZERO: Interval = { lo: Decimal.ZERO, hi: Decimal.ZERO };
+
+export const intervalEquals = (a: Interval, b: Interval) => a.lo.eq(b.lo) && a.hi.eq(b.hi);
+export const contains = (i: Interval, x: Decimal) => i.lo.lte(x) && x.lte(i.hi);
+
+/** The intersection, or undefined when it's empty. */
+export function intersect(a: Interval, b: Interval): Interval | undefined {
+  const i = { lo: a.lo.gt(b.lo) ? a.lo : b.lo, hi: a.hi.lt(b.hi) ? a.hi : b.hi };
+  return i.lo.gt(i.hi) ? undefined : i;
+}
+
+/** The committed interval of the last ledger date before `from`, or [0, 0] when there's none. */
+export function intervalStart(stored: StoredState, from: LocalDate): IntervalStart {
+  const committed = committedIntervals(stored);
+  const dates = Object.keys(committed).filter((d) => d < from).sort();
+  const date = dates[dates.length - 1];
+  return date === undefined ? { kind: "inception", interval: ZERO } : { kind: "stored", date, interval: committed[date] };
+}
+
+/** The walk with each Buy/Sell row moved by its paired leg's exact amount. Every Buy/Sell row must be paired. */
+export function walkInterval(statement: Statement, due: readonly DueTrade[], pairs: readonly Pair[], stored: StoredState): IntervalWalk {
+  const start = intervalStart(stored, statement.period.from);
+  let cur = start.interval;
+  let opening: IntervalWalk["opening"];
+  const ob = statement.openingBalance;
+  if (ob !== undefined) {
+    if (start.kind === "inception") opening = { balance: ob, consistent: ob.isZero() };
+    else {
+      const met = intersect(cur, { lo: ob.sub(HALF_PAISA), hi: ob.add(HALF_PAISA) });
+      opening = { balance: ob, consistent: met !== undefined };
+      if (met) cur = met;
+    }
+  }
+  const walk: IntervalWalk = { start, from: cur, rows: [], byDate: {}, storedDiffers: [] };
+  if (opening) walk.opening = opening;
+
+  const pairOf = new Map(pairs.map((p) => [p.row, p]));
+  for (const [r, row] of statement.ledger.entries()) {
+    let move: Interval;
+    if (row.kind === "Cash Deposits") move = { lo: row.depWith, hi: row.depWith };
+    else if (row.kind === "Sec. Tran. Tax") move = { lo: row.expenses.neg().sub(HALF_PAISA), hi: row.expenses.neg().add(HALF_PAISA) };
+    else {
+      const pair = pairOf.get(r);
+      if (!pair) throw new Error("walkInterval needs every Buy and Sell row paired");
+      const c = legCash(due[pair.due], pair.kind);
+      move = { lo: c, hi: c };
+    }
+    const moved = { lo: cur.lo.add(move.lo), hi: cur.hi.add(move.hi) };
+    const band = { lo: row.balance.sub(HALF_PAISA), hi: row.balance.add(HALF_PAISA) };
+    const next = intersect(moved, band);
+    if (!next) {
+      walk.empty = { row: r, moved, band };
+      // The date the interval emptied on has no end-of-day interval.
+      delete walk.byDate[row.setDate];
+      break;
+    }
+    cur = next;
+    walk.rows.push(cur);
+    walk.byDate[row.setDate] = cur;
+  }
+  const committed = committedIntervals(stored);
+  for (const [date, rebuilt] of Object.entries(walk.byDate)) {
+    const s = committed[date];
+    if (s !== undefined && !intervalEquals(s, rebuilt)) walk.storedDiffers.push({ date, stored: s, rebuilt });
+  }
+  return walk;
+}
+
+/** C5's walk-dependent parts pass: a consistent opening, a non-empty walk, committed dates equal. */
+export const walkPasses = (w: IntervalWalk) => (w.opening?.consistent ?? true) && !w.empty && w.storedDiffers.length === 0;
