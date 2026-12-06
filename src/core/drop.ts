@@ -1,0 +1,454 @@
+// A drop against the account's stored state (spec §6 order: build → rounding → match existing →
+// checks; §7.1–7.3): settlement pairing, the feasibility interval, rounding, the plan, which rows are
+// already imported, the period, identity, digest, batch and overlap results, pending trades and the
+// replay set. Everything here is typed data; step 6 turns it into checks C1–C11.
+//
+// Also the storage writes of the write protocol (spec §7.2): the record with the batch before
+// `import`, and the checkpoint after it, once the stored rows are verified against the plan.
+
+import { Decimal } from "../wealthspectrum/decimal.ts";
+import type { LocalDate, Statement } from "../wealthspectrum/types.ts";
+import type { BuildResult, BuiltActivity, Listings } from "./build.ts";
+import { type IntervalWalk, relaxedWalk, walkChecker, walkInterval, walkPasses } from "./interval.ts";
+import { type DueTrade, type Pairing, legCash, pairSettlements } from "./pairing.ts";
+import {
+  type BatchStatus, type Gap, type Overlap, batchStatus, compareOverlap, compareRows, duplicateIds, findGap, fingerprintOf, historyOrderViolations, timezoneMatches,
+} from "./periods.ts";
+import { type BuildProblem, buildProblem } from "./problems.ts";
+import { inMargin, recoveryTimes } from "./recovery.ts";
+import { MAX_GENERATION_LENGTH, MAX_STORAGE_KEY_LENGTH, STORAGE_PAYLOAD_LIMIT, isValidGeneration, recordPayloadBytes } from "./record.ts";
+import { type ReplayItem, replaySet } from "./replay.ts";
+import { type RoundingResult, computeRounding } from "./rounding.ts";
+import {
+  type AccountRecord, type Interval, type StoredActivity, type StoredState,
+  accountKey, digestOf, isPosted, planHash, tradeMetadata,
+} from "./stored.ts";
+import { effectiveTimezone, inDateRange } from "./time.ts";
+
+export interface DropInput {
+  statement: Statement;
+  /** Built with the pinned timezone: the record's, or Wealthfolio's at the first import. */
+  built: BuildResult;
+  stored: StoredState;
+  listings: Listings;
+  /** The add-on's storage salt; with the statement's client code it gives the fingerprint. */
+  salt: string;
+  /** Wealthfolio's timezone setting now. */
+  timezoneNow: string | undefined;
+  /**
+   * C5's matching-independent part: the Bank Total and Grand Total footers (spec §6 C5). Step 6
+   * computes it; pairing treats every matching as ineligible when it's false (spec §3.6). Default true.
+   */
+  footersPass?: boolean;
+  /**
+   * The Wealthfolio account ID, for the record's storage key in the size check (spec §7.2). Without
+   * it the check assumes the longest key the host allows.
+   */
+  accountId?: string;
+}
+
+/** Why this part of the core refuses a drop, tagged with the check (or rule) it belongs to. */
+export type Refusal =
+  | { code: "forgetting"; check: "forget" }
+  /** The stored record's generation isn't one a storage key can carry (spec §7.2). */
+  | { code: "generation"; check: "C3" }
+  | { code: "period-out-of-range"; check: "C2"; problem: BuildProblem }
+  | { code: "timezone"; check: "timezone"; pinned: string; now: string }
+  | { code: "gap"; check: "C2"; gap: Gap }
+  | { code: "client-code"; check: "C2" }
+  | { code: "open-batch"; check: "C3"; message: string }
+  | { code: "not-posted"; check: "C3"; recordIds: string[] }
+  | { code: "digest"; check: "C3" }
+  | { code: "unpaired-ledger"; check: "C4" }
+  | { code: "interval-empty"; check: "C5"; row: number }
+  /** The pairing search ran out of its work budget before finding an eligible matching (spec §3.6). */
+  | { code: "pairing-budget"; check: "C5" }
+  /** C5's footers (Bank Total, Grand Total) failed, as step 6 reports through `footersPass`. */
+  | { code: "footers"; check: "C5" }
+  | { code: "opening-balance"; check: "C5" }
+  | { code: "interval-differs"; check: "C5"; dates: LocalDate[] }
+  | { code: "interval-missing"; check: "C5"; dates: LocalDate[] }
+  | { code: "recovery-times"; check: "C11"; dates: LocalDate[] }
+  /** A row this drop adds would come before committed history in instant order (spec §3.7). */
+  | { code: "history-order"; check: "C11"; recordIds: string[] }
+  | { code: "time"; check: "build"; problem: BuildProblem }
+  | { code: "overlap"; check: "C11" }
+  /**
+   * The record step 2 would write (or Forget would, with `forgetting`) is over Wealthfolio's storage
+   * limit (spec §7.2): `bytes` of its serialized {addon_id, key, value}, against `limit`.
+   */
+  | { code: "record-size"; check: "storage"; bytes: number; limit: number };
+
+export interface PendingTrade {
+  origin: "drop" | "stored";
+  recordId: string;
+  /** Index into BuildResult.trades, for this drop's trades. */
+  trade?: number;
+}
+
+export interface DropAnalysis {
+  from: LocalDate;
+  to: LocalDate;
+  /** No committed import yet (no record, or `to` null). */
+  firstImport: boolean;
+  /** The effective pinned timezone. */
+  timezone: string;
+  /** SHA-256(salt + client code): stored at the first import, compared after. */
+  fingerprint: string;
+  /** Recomputed from stored rows dated ≤ the record's `to`; compared with the record's (C3). */
+  digest: { recorded: string; recomputed: string } | undefined;
+  batch: BatchStatus;
+  pairing: Pairing;
+  /** The C5 walk under the chosen matching; undefined when pairing isn't complete (C5 not evaluated). */
+  interval: IntervalWalk | undefined;
+  rounding: RoundingResult;
+  /** Built activities plus rounding, by date and order; empty when a rounding time fails (`time`). */
+  plan: BuiltActivity[];
+  planHash: string;
+  /** Plan indexes found among the stored activities by record ID (spec §7.1). */
+  alreadyImported: number[];
+  /** Plan indexes to send; empty means `import` isn't called. */
+  toSend: number[];
+  overlap: Overlap;
+  /** Trades pending at `to`: this drop's and stored ones from earlier drops (C6). */
+  pendingAtTo: PendingTrade[];
+  replay: ReplayItem[];
+  /**
+   * The stored walk (spec §3.4; `relaxedWalk`), when pairing was complete: its per-date keys are what
+   * this drop writes, and its comparison with committed keys is C5's.
+   */
+  relaxed?: IntervalWalk;
+  /** The interval keys this drop writes: one per ledger date it covers (the stored walk's). */
+  intervals: Record<LocalDate, Interval>;
+  /** Each planned trade's ISIN, by record ID (for checking host-resolved assets after `import`). */
+  isinOf: Record<string, string>;
+  refusals: Refusal[];
+  /**
+   * The bytes of the storage write step 2 would make at its largest, as Wealthfolio counts them
+   * (spec §7.2); 0 for a drop refused before anything else is read.
+   */
+  recordBytes: number;
+  /**
+   * Whether the host must check Wealthfolio's holdings against the replay after `import` (spec §6,
+   * After import): rows are sent now, or the drop completes an open batch (a recovery, which may
+   * send nothing if a crashed attempt saved every row before its check ran), and `to` is the
+   * account's latest imported date. False for a refused drop, which imports nothing.
+   */
+  holdingsCheck: boolean;
+}
+
+/**
+ * A drop refused before anything else is read (no interval key, no pairing). Its fields other than
+ * the refusal are placeholders: a refused drop writes nothing, so nothing reads `firstImport` or the
+ * rest from it.
+ */
+function refusedEarly(input: DropInput, pinned: string, refusal: Refusal): DropAnalysis {
+  const { from, to } = input.statement.period;
+  const record = input.stored.record;
+  return {
+    from, to, firstImport: !record || record.to === null, timezone: pinned, fingerprint: fingerprintOf(input.salt, input.statement.clientCode),
+    digest: undefined, batch: { kind: "none" },
+    pairing: { due: [], carryIns: [], pairs: [], deposits: [], unpairedLegs: [], unpairedRows: [], complete: false, eligible: false, searchSteps: 0, rowsExamined: 0, matchingsChecked: 0, edgeVisits: 0, workExhausted: false, searchWork: 0, walkSteps: 0 },
+    interval: undefined, rounding: { computed: false, reason: "refused" }, plan: [], planHash: planHash([]), alreadyImported: [], toSend: [],
+    overlap: { applicable: false, storedUnmatched: [], rebuiltUnmatched: [], differing: [], afterTo: [], afterToUnexplained: [], needsReview: [], duplicates: [], ok: false },
+    pendingAtTo: [], replay: [], intervals: {}, isinOf: {}, refusals: [refusal], recordBytes: 0, holdingsCheck: false,
+  };
+}
+
+/**
+ * The period gate (spec C2): a report period outside 1 January 1990 … 31 December 2099 is refused
+ * with the date-out-of-range description before anything else, the build included (an activity
+ * dated there couldn't be built). Undefined when the period is in range.
+ */
+export function periodRefusal(statement: Statement): Refusal | undefined {
+  const { from, to } = statement.period;
+  if (inDateRange(from) && inDateRange(to)) return undefined;
+  const file = statement.files.transactionStatement;
+  const problem = buildProblem("date-out-of-range", { ...(file !== undefined ? { file } : {}), report: "transactionStatement" });
+  return { code: "period-out-of-range", check: "C2", problem };
+}
+
+export function analyseDrop(input: DropInput): DropAnalysis {
+  const { statement, built, stored, listings } = input;
+  const { from, to } = statement.period;
+  const record = stored.record;
+  const pinned = effectiveTimezone(record ? record.timezone : input.timezoneNow);
+  // First the period (its build may have failed because of it), then an unfinished Forget (spec
+  // §7.3): both refused before any interval key is read.
+  const outOfRange = periodRefusal(statement);
+  if (outOfRange) return refusedEarly(input, pinned, outOfRange);
+  // A stored generation no key may carry (parseRecord already refuses such a record): before Forget,
+  // since even Forget couldn't name the keys.
+  if (record && !isValidGeneration(record.generation)) return refusedEarly(input, pinned, { code: "generation", check: "C3" });
+  if (record?.forgetting) return refusedEarly(input, pinned, { code: "forgetting", check: "forget" });
+  if (built.problems.length) throw new Error("analyseDrop needs a build without problems");
+  // A contract on the host, not a check on the drop: it builds with the pinned timezone (the record's,
+  // or Wealthfolio's at the first import), so no accepted or refused drop depends on this line.
+  if (built.timezone !== pinned) throw new Error("the build must use the pinned timezone");
+  const refusals: Refusal[] = [];
+
+  if (!timezoneMatches(pinned, input.timezoneNow)) refusals.push({ code: "timezone", check: "timezone", pinned, now: effectiveTimezone(input.timezoneNow) });
+  const gap = findGap(record, from);
+  if (gap) refusals.push({ code: "gap", check: "C2", gap });
+  const fingerprint = fingerprintOf(input.salt, statement.clientCode);
+  if (record && record.fingerprint !== fingerprint) refusals.push({ code: "client-code", check: "C2" });
+
+  const notPosted = stored.activities.filter((a) => !isPosted(a)).map((a) => a.recordId);
+  if (notPosted.length) refusals.push({ code: "not-posted", check: "C3", recordIds: notPosted });
+  const digest = record ? { recorded: record.digest, recomputed: digestOf(stored.activities, record.to) } : undefined;
+  if (digest && digest.recorded !== digest.recomputed) refusals.push({ code: "digest", check: "C3" });
+
+  // Pairing prefers a matching under which C5 passes (spec §3.6); C5 is evaluated only with one.
+  const footersPass = input.footersPass ?? true;
+  // The stored walk (§3.4) is what storage keeps and what committed keys are compared with; each
+  // matching's own exact walk decides whether it's eligible. Both are built only once a complete
+  // matching is being checked (C5 isn't evaluated otherwise). When the footers fail, the search
+  // never builds the incremental checker; the diagnostics below still build both walks for the
+  // chosen matching.
+  let relaxed: IntervalWalk | undefined;
+  const relaxedOf = (due: readonly DueTrade[]) => {
+    if (!relaxed) {
+      // Each date's exact trade cash: every due leg settles on its own Set Date in this Bank Book.
+      const byDate = new Map<LocalDate, Decimal>();
+      for (const d of due) byDate.set(d.settlementDate, (byDate.get(d.settlementDate) ?? Decimal.ZERO).add(legCash(d, "trade")));
+      relaxed = relaxedWalk(statement, stored, byDate);
+    }
+    return relaxed;
+  };
+  let checker: ReturnType<typeof walkChecker> | undefined;
+  let fixedPasses = true;
+  const pairing = pairSettlements(statement, built, stored, (due, pairs, changed, charge) => {
+    // Failed footers or fixed C5 parts: no matching can be eligible, so the search stops at the
+    // first (the incremental checker isn't even built; the chosen matching still gets its walk).
+    if (!footersPass) return "never";
+    if (!fixedPasses) return "never";
+    if (!checker) {
+      fixedPasses = walkPasses(relaxedOf(due));
+      if (!fixedPasses) return "never";
+      checker = walkChecker(statement, stored, true);
+    }
+    return checker(due, pairs, changed, charge);
+  });
+  let interval: IntervalWalk | undefined;
+  if (!pairing.complete) refusals.push({ code: "unpaired-ledger", check: "C4" });
+  else {
+    if (!footersPass) refusals.push({ code: "footers", check: "C5" });
+    if (pairing.workExhausted) refusals.push({ code: "pairing-budget", check: "C5" });
+    // The chosen matching's walk, with the stored walk's comparison with committed keys.
+    interval = { ...walkInterval(statement, pairing.due, pairing.pairs, stored), storedDiffers: relaxedOf(pairing.due).storedDiffers };
+    if (interval.opening && !interval.opening.consistent) refusals.push({ code: "opening-balance", check: "C5" });
+    if (interval.empty) refusals.push({ code: "interval-empty", check: "C5", row: interval.empty.row });
+    if (interval.storedDiffers.length) refusals.push({ code: "interval-differs", check: "C5", dates: interval.storedDiffers.map((x) => x.date) });
+    if (interval.missingKeys.length) refusals.push({ code: "interval-missing", check: "C5", dates: interval.missingKeys });
+  }
+
+  const rounding = computeRounding(statement, built, stored, pairing);
+  if (!rounding.computed && rounding.reason === "time") refusals.push({ code: "time", check: "build", problem: rounding.problem });
+  // A rounding whose time can't be given leaves the drop with nothing built (as the builder does).
+  let plan = !rounding.computed && rounding.reason === "time"
+    ? []
+    : [...built.activities, ...(rounding.computed ? rounding.activities : [])]
+      .sort((a, b) => (a.localDate < b.localDate ? -1 : a.localDate > b.localDate ? 1 : a.order - b.order));
+  const hash = planHash(plan);
+  const batch = batchStatus(record, from, to, hash);
+  if (batch.kind === "other") refusals.push({ code: "open-batch", check: "C3", message: batch.message });
+
+  const storedIds = new Set(stored.activities.map((a) => a.recordId));
+  const alreadyImported: number[] = [];
+  const toSend: number[] = [];
+  for (const [i, a] of plan.entries()) (storedIds.has(a.row.sourceRecordId) ? alreadyImported : toSend).push(i);
+
+  const overlap = compareOverlap(plan, stored.activities, record, from, to, batch.kind === "recovery");
+  if (!overlap.ok) refusals.push({ code: "overlap", check: "C11" });
+  if (batch.kind === "recovery") {
+    const times = recoveryTimes(plan, stored.activities, pinned, record?.to ?? null);
+    if (times.ok) plan = times.plan;
+    else refusals.push({ code: "recovery-times", check: "C11", dates: times.dates });
+  }
+  // The rows this drop adds or completes (to send, or saved by an unfinished batch), at the times
+  // they'll have, must all come after the committed history before them (spec §3.7).
+  //
+  // Guards that mask mutations here (round 8, Codex 16): a non-POSTED stored row already refuses the
+  // drop (not-posted, C3), so indexing only POSTED rows changes nothing. A row dated on the record's
+  // `to` is committed, and C11 already orders committed rows in [from, to] against the plan by
+  // global rank, so also counting it as fresh changes nothing. Without an open batch, every fresh
+  // row is sent at 09:00:00 + k on its date with today's rules, and every committed row before that
+  // date reads (with today's rules, as the host gives `localDate`) on an earlier date, so it's
+  // earlier: the check can only fail in recovery, where saved rows keep their instants.
+  {
+    const storedById = new Map(stored.activities.map((a) => [a.recordId, a]));
+    const recordTo = record?.to ?? null;
+    const fresh = plan.flatMap((p) => {
+      const s = storedById.get(p.row.sourceRecordId);
+      if (s && recordTo !== null && s.localDate <= recordTo) return [];
+      return [{ recordId: p.row.sourceRecordId, localDate: p.localDate, instant: s ? s.instant : p.instant }];
+    });
+    const late = historyOrderViolations(fresh, stored.activities, recordTo);
+    if (late.length) refusals.push({ code: "history-order", check: "C11", recordIds: late });
+  }
+  const isinOf: Record<string, string> = {};
+  for (const t of built.trades) isinOf[built.activities[t.activity].row.sourceRecordId] = t.isin;
+
+  const pendingAtTo: PendingTrade[] = [
+    ...built.trades.flatMap((t, i) => (to < t.trade.settlementDate ? [{ origin: "drop" as const, recordId: built.activities[t.activity].row.sourceRecordId, trade: i }] : [])),
+    ...stored.activities
+      .filter((a) => isPosted(a) && a.localDate < from && (tradeMetadata(a)?.settlementDate ?? "") > to)
+      .map((a) => ({ origin: "stored" as const, recordId: a.recordId })),
+  ];
+
+  const intervals = interval && !interval.empty && relaxed && !relaxed.empty ? relaxed.byDate : {};
+  // The record step 2 writes, at its largest (a first import's generation at the longest the host
+  // makes, and `forgetting` set as Forget would write it), must fit the host's storage limit.
+  let recordBytes: number;
+  {
+    const largest: AccountRecord = {
+      ...recordBody(fingerprint, pinned, record, intervals, from, to, hash, "g".repeat(MAX_GENERATION_LENGTH)), forgetting: true,
+    };
+    const bytes = recordPayloadBytes(input.accountId ?? "a".repeat(MAX_STORAGE_KEY_LENGTH - accountKey("").length), largest);
+    if (bytes > STORAGE_PAYLOAD_LIMIT) refusals.push({ code: "record-size", check: "storage", bytes, limit: STORAGE_PAYLOAD_LIMIT });
+    recordBytes = bytes;
+  }
+  return {
+    from, to, firstImport: !record || record.to === null, timezone: pinned, fingerprint, digest, batch,
+    pairing, interval, rounding, plan, planHash: hash, alreadyImported, toSend, overlap, pendingAtTo,
+    replay: replaySet(effectiveInstants(plan, stored.activities), built, stored.activities, from, to, listings),
+    intervals,
+    relaxed,
+    isinOf, refusals, recordBytes,
+    holdingsCheck: refusals.length === 0 && (toSend.length > 0 || batch.kind === "recovery") && (record?.to == null || to >= record.to),
+  };
+}
+
+/**
+ * The plan with each row at the instant it has in Wealthfolio: a stored row's own stored instant (a
+ * saved batch row, or a committed one), a missing row's as it will be sent (recovery has already
+ * retimed it). Only replay reads this; the plan, `toSend` and the payloads are unchanged.
+ */
+function effectiveInstants(plan: readonly BuiltActivity[], stored: readonly StoredActivity[]): BuiltActivity[] {
+  const instantOf = new Map(stored.map((a) => [a.recordId, a.instant]));
+  return plan.map((p) => {
+    const at = instantOf.get(p.row.sourceRecordId);
+    return at === undefined || at === p.instant ? p : { ...p, instant: at };
+  });
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Write protocol (spec §7.2)
+
+/**
+ * Step 2: the record to write before `import`: the batch, and the drop's ledger dates added to
+ * `intervalDates`. On the first import (no record) it's created with the fingerprint, the pinned
+ * timezone, `generation` (a fresh random value the caller makes), `to: null` and the empty digest.
+ */
+export function recordWithBatch(analysis: DropAnalysis, record: AccountRecord | undefined, generation: string): AccountRecord {
+  if (analysis.refusals.length) throw new Error("a refused drop writes nothing");
+  // A new record's generation is the host's to make; one no storage key can carry is a host bug.
+  if (!record && !isValidGeneration(generation)) throw new RangeError("a generation is 1 to 64 of A–Z a–z 0–9 _ . -");
+  return recordBody(analysis.fingerprint, analysis.timezone, record, analysis.intervals, analysis.from, analysis.to, analysis.planHash, generation);
+}
+
+function recordBody(
+  fingerprint: string, timezone: string, record: AccountRecord | undefined, intervals: Record<LocalDate, Interval>,
+  from: LocalDate, to: LocalDate, planHash: string, generation: string,
+): AccountRecord {
+  // A new record, never the caller's changed in place: the size check builds one for every drop,
+  // refused ones included (round 15).
+  const base: AccountRecord = record ?? { fingerprint, timezone, generation, to: null, digest: digestOf([], null), intervalDates: [] };
+  // Sorted for the in-memory record; the stored bitmap is sorted whatever the order, so on the
+  // storage path dropping the sort changes nothing (round 12: an equivalent mutant).
+  const intervalDates = [...new Set([...base.intervalDates, ...Object.keys(intervals)])].sort();
+  // On recovery the record already holds this very batch (same from, to and plan hash: that's what
+  // made it a recovery), so writing it again leaves it as it was.
+  return { ...base, intervalDates, batch: { from, to, planHash } };
+}
+
+export type CommitResult =
+  /** Write `intervals` under the record's generation, then the record (one write). */
+  | { ok: true; record: AccountRecord; intervals: Record<LocalDate, Interval> }
+  | {
+    ok: false; missing: string[]; differing: string[]; extras: string[]; duplicates: string[];
+    /** Add-on rows anywhere in the account that aren't POSTED. */
+    notPosted: string[];
+    /** The committed rows (dated ≤ the record's `to`) no longer give the record's digest. */
+    digestChanged: boolean;
+    /** Planned trades sent without an `assetId` whose stored asset isn't the host-resolved one. */
+    unresolvedAssets: string[];
+    /** Rows this drop added that come before committed history in instant order (spec §3.7). */
+    historyOrder: string[];
+    /** Rows this drop added or completed that don't read on their planned date between 03:00:00 and 20:59:59 (spec §7.2). */
+    outsideMargin: string[];
+  };
+
+/**
+ * Steps 3–4: after `import` (or with nothing to send), the read-back must show:
+ * - every planned row stored once, POSTED, not flagged for review, with the planned fields (compared
+ *   as C11 compares them, so a recovery that spans a tz database update still completes);
+ * - a trade planned without an `assetId` stored with the asset the host resolved for its ISIN after
+ *   `import` (`resolved`, the confirmed listings with their recorded `assetId`s);
+ * - no other add-on row after the record's `to`, no add-on row that isn't POSTED, and the committed
+ *   history unchanged (its digest still the record's), so an edit made during the wait can't
+ *   become part of history.
+ * Then the checkpoint: `to` = max(stored `to`, the drop's `to`), the digest of the rows dated ≤ it,
+ * the drop's interval keys, and no batch.
+ */
+export function commit(
+  analysis: DropAnalysis, record: AccountRecord, storedAfter: readonly StoredActivity[],
+  host: { timezoneNow: string | undefined; resolved?: Listings },
+): CommitResult {
+  const resolved = host.resolved ?? {};
+  // Wealthfolio's timezone, re-read by the host just before this call: if it changed since the
+  // record was pinned, Wealthfolio would book the rows on other dates, so nothing is published and
+  // the batch stays open (spec §7.2; round 22).
+  if (!timezoneMatches(record.timezone, host.timezoneNow)) {
+    throw new Error("Wealthfolio's timezone isn't the pinned one: the checkpoint can't be published");
+  }
+  // Only an admitted drop, against the record step 2 wrote for it (its batch: this drop's period and
+  // plan hash), whether or not anything was sent: a refused analysis has an empty plan and no keys,
+  // and its read-back could otherwise pass and advance `to` with nothing imported or checked.
+  if (analysis.refusals.length) throw new Error("a refused drop can't be committed");
+  const staged = record.batch;
+  if (!staged || staged.from !== analysis.from || staged.to !== analysis.to || staged.planHash !== analysis.planHash) {
+    throw new Error("commit needs the record whose batch is this drop's (step 2)");
+  }
+  const byId = new Map(storedAfter.map((a) => [a.recordId, a]));
+  const duplicates = duplicateIds(storedAfter);
+  const planned = new Set(analysis.plan.map((a) => a.row.sourceRecordId));
+  const missing: string[] = [];
+  const compared: { s: StoredActivity; i: number }[] = [];
+  const unresolvedAssets: string[] = [];
+  for (const [i, p] of analysis.plan.entries()) {
+    const s = byId.get(p.row.sourceRecordId);
+    if (!s) {
+      missing.push(p.row.sourceRecordId);
+      continue;
+    }
+    compared.push({ s, i });
+    if (p.role === "trade" && p.row.assetId === undefined) {
+      const isin = analysis.isinOf[p.row.sourceRecordId];
+      const want = isin === undefined ? undefined : resolved[isin]?.assetId;
+      if (want === undefined || s.assetId !== want) unresolvedAssets.push(s.recordId);
+    }
+  }
+  const differing = compareRows(analysis.plan, compared).map((d) => d.recordId);
+  const extras = storedAfter
+    .filter((a) => (record.to === null || a.localDate > record.to) && !planned.has(a.recordId))
+    .map((a) => a.recordId);
+  const notPosted = storedAfter.filter((a) => !isPosted(a)).map((a) => a.recordId);
+  const digestChanged = digestOf(storedAfter, record.to) !== record.digest;
+  // The rows this drop added or completed, as stored, after the committed history before them.
+  const fresh = compared.filter(({ s }) => record.to === null || s.localDate > record.to).map(({ s }) => ({ recordId: s.recordId, localDate: s.localDate, instant: s.instant }));
+  const historyOrder = historyOrderViolations(fresh, storedAfter, record.to);
+  // Every fresh row keeps the day's 3-hour margin on its planned date (spec §7.2), as recovery checked.
+  // (Selecting these by planned date instead of stored date refuses the same read-backs: C11 checks
+  // the stored date against the planned one independently; round 14, an equivalent mutant.)
+  const outsideMargin = compared
+    .filter(({ s }) => record.to === null || s.localDate > record.to)
+    .filter(({ s, i }) => !inMargin(s.instant, analysis.plan[i].localDate, analysis.timezone))
+    .map(({ s }) => s.recordId);
+  if (missing.length || differing.length || extras.length || duplicates.length || notPosted.length || digestChanged || unresolvedAssets.length || historyOrder.length || outsideMargin.length) {
+    return { ok: false, missing, differing, extras, duplicates, notPosted, digestChanged, unresolvedAssets, historyOrder, outsideMargin };
+  }
+  const to = record.to !== null && record.to > analysis.to ? record.to : analysis.to;
+  const { batch: _, ...rest } = record;
+  return { ok: true, record: { ...rest, to, digest: digestOf(storedAfter, to) }, intervals: analysis.intervals };
+}

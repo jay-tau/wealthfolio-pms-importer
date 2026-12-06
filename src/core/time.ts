@@ -41,7 +41,8 @@ function offsetAt(f: Intl.DateTimeFormat, utcMs: number): number {
 
 const pad = (n: number, w = 2) => String(n).padStart(w, "0");
 
-function offsetText(seconds: number): string {
+/** "+05:30" for 19800 seconds, "-00:30" for −1800. Offsets are whole minutes within ±23:59 (the builder's and recovery's). */
+export function offsetText(seconds: number): string {
   const sign = seconds < 0 ? "-" : "+";
   const a = Math.abs(seconds);
   return `${sign}${pad(Math.floor(a / 3600))}:${pad(Math.floor((a % 3600) / 60))}`;
@@ -99,5 +100,11 @@ export function activityTime(date: LocalDate, k: number, timezone: string): Acti
   return t;
 }
 
-/** The largest k a day can have: 09:00:00 + k must stay before midnight. */
-export const MAX_ORDER = 15 * 3600 - 1;
+/**
+ * The largest k a day can have: 09:00:00 + k ≤ 20:59:59 (spec §3.7). Every time is then more than
+ * 3 hours before the next midnight (and 9 hours after the last), so if Wealthfolio's timezone rules
+ * and the browser's disagree by up to 3 hours, an activity still lands on its date: 20:59:59 + 3 h
+ * is 23:59:59, where 21:00:00 + 3 h would be midnight, the next date. The last slot is the day's
+ * rounding, so a day holds MAX_ORDER − 1 other activities.
+ */
+export const MAX_ORDER = 12 * 3600 - 1;

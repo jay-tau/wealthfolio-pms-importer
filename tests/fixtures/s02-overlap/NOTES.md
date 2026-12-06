@@ -51,14 +51,20 @@ rebuilt roundings before d.
 ## C5 and the interval at the start of an overlapping drop
 
 The last committed ledger date before `from` (19/11) is 18/11, whose stored interval is
-[6763.495, 6763.5035]. The Opening Balance 6,763.50 ± 0.005 = [6763.495, 6763.505] overlaps it, and the
-walk starts from the overlap, [6763.495, 6763.5035] (spec §3.4, C5). The 19/11 key, [6012.895,
+[6763.495, 6763.504]. The Opening Balance 6,763.50 ± 0.005 = [6763.495, 6763.505] overlaps it, and the
+walk starts from the overlap, [6763.495, 6763.504] (spec §3.4, C5). The 19/11 key, [6012.895,
 6012.905], is the end of the day this drop starts on, so it isn't the start.
 
-Rows: T6 −749.8497 → [6013.6453, 6013.6538] ∩ [6013.645, 6013.655] = [6013.6453, 6013.6538]. STT T6
-−(0.75 ± 0.005) → [6012.8903, 6012.9088] ∩ [6012.895, 6012.905] = [6012.895, 6012.905], equal to the
-stored 19/11 key, as C5 requires on a committed date. Then as in scenario 3: 20/11 ends at
-[8000.11, 8000.115], 23/11 at [7444.865, 7444.8654], 25/11 at [8972.415, 8972.4224].
+The exact walk, row by row: T6 −749.8497 → [6013.6453, 6013.6543] ∩ [6013.645, 6013.655] =
+[6013.6453, 6013.6543]. STT T6 −(0.75 ± 0.005) → [6012.8903, 6012.9093] ∩ [6012.895, 6012.905] =
+[6012.895, 6012.905]. Then as in scenario 3: 20/11 ends at [8000.11, 8000.115], 23/11 at
+[7444.865, 7444.8654], 25/11 at [8972.415, 8972.4224].
+
+The 19/11 key C5 compares with the stored one comes from the stored walk (spec §3.4), which starts
+from the whole 18/11 key, not its overlap with the opening: [6763.495, 6763.504] + 19/11's total
+move, −749.8497 − (0.75 ± 0.005) = [−750.6047, −750.5947], gives [6012.8903, 6012.9093]; cut to the
+close's band [6012.895, 6012.905], that's [6012.895, 6012.905]: equal to the stored 19/11 key, as
+C5 requires on a committed date.
 
 ## C11
 
@@ -80,6 +86,7 @@ Open Lots: INDUSTRIES 3; POWER 2 + 3 = 5; ETF 48 + 30 + 27 = 105. Shares-Listed 
 
 ## Checkpoint
 
-`to` = 25/11. Interval keys written: 19/11 [6012.895, 6012.905] (unchanged), 20/11 [8000.11,
-8000.115], 23/11 [7444.865, 7444.8654] and 25/11 [8972.415, 8972.4224]. 24/11 has no ledger rows, so
+`to` = 25/11. Interval keys written: 19/11 [6012.895, 6012.905] (unchanged), 20/11 [8000.105,
+8000.115] (19/11's key + 989.4069 + 999.7996 − (0.99 + 1.00 ± 0.01) = [8000.1015, 8000.1315], cut to
+the close's band; the trace above ends the day narrower, at [8000.11, 8000.115]), 23/11 [7444.865, 7444.8654] and 25/11 [8972.415, 8972.4224]. 24/11 has no ledger rows, so
 no key.
