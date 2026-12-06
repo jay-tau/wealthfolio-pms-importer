@@ -45,7 +45,8 @@ for (const n of [1000, 4000]) {
     if (!out.eligible) {
       assert.equal(out.workExhausted, true);
       assert.ok(out.refusals.includes("pairing-budget"));
-      assert.ok(out.edgeVisits + out.searchSteps <= 100_000_000 + 2 * n * n, `${out.edgeVisits} edge visits`);
+      // The budget is exact: no work past it.
+      assert.ok(out.searchWork <= 100_000_000, `${out.searchWork} units of search work`);
     }
     assert.ok(ms < 20_000, `${ms} ms`);
   });
