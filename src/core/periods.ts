@@ -157,6 +157,31 @@ export function compareRows(plan: readonly BuiltActivity[], compared: readonly {
   return differing;
 }
 
+/**
+ * Order across the committed-history boundary (spec §3.7, §7.2): every row a drop adds or completes
+ * (`fresh`: its instant, as it will be or was sent) must be strictly later, by exact instant, than
+ * every committed add-on row (POSTED, dated ≤ the record's `to`) dated before the earliest fresh
+ * row's date. Wealthfolio's FIFO orders lots by instant, so a new lot sent before an older one
+ * would be relieved first. Returns the fresh record IDs that aren't.
+ */
+export function historyOrderViolations(
+  fresh: readonly { recordId: string; localDate: LocalDate; instant: string }[], stored: readonly StoredActivity[], recordTo: LocalDate | null,
+): string[] {
+  if (fresh.length === 0 || recordTo === null) return [];
+  const earliest = fresh.reduce((m, f) => (f.localDate < m ? f.localDate : m), fresh[0].localDate);
+  let latest: ReturnType<typeof instantSeconds>;
+  for (const a of stored) {
+    if (!isPosted(a) || a.localDate > recordTo || a.localDate >= earliest) continue;
+    const t = instantSeconds(a.instant);
+    if (t && (!latest || t.gt(latest))) latest = t;
+  }
+  if (!latest) return [];
+  return fresh.filter((f) => {
+    const t = instantSeconds(f.instant);
+    return !t || !t.gt(latest!);
+  }).map((f) => f.recordId);
+}
+
 /** Record IDs stored more than once, in one pass. */
 export function duplicateIds(stored: readonly StoredActivity[]): string[] {
   const seen = new Set<string>();

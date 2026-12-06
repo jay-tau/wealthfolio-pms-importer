@@ -93,8 +93,13 @@ export function walkInterval(statement: Statement, due: readonly DueTrade[], pai
  * storage keeps and what re-drops compare.
  */
 export function relaxedWalk(
-  statement: Statement, stored: StoredState, rowCash: readonly (Interval | undefined)[], tradeCashByDate: ReadonlyMap<LocalDate, Decimal> = new Map(),
+  statement: Statement, stored: StoredState, rowCash: readonly (Interval | undefined)[], tradeCashByDate: ReadonlyMap<LocalDate, Decimal>,
 ): IntervalWalk {
+  const tradeMove = (r: number) => {
+    const c = rowCash[r];
+    if (!c) throw new Error("relaxedWalk needs a candidate for every Buy and Sell row");
+    return c;
+  };
   // Every matching gives each date's rows the same legs (a candidate's Set Date is its settlement
   // date), so a date's total move is the same under all of them: its deposits and trade legs
   // exactly, its STT rows printed ± ₹0.005 each. Each date's close is also cut to its start plus
@@ -104,7 +109,7 @@ export function relaxedWalk(
   const seenDates = new Set<LocalDate>();
   for (const [r, row] of statement.ledger.entries()) {
     if (r > 0 && statement.ledger[r - 1].setDate === row.setDate) continue;
-    if (seenDates.has(row.setDate)) return walkWith(statement, stored, (i) => rowCash[i]!, false);
+    if (seenDates.has(row.setDate)) return walkWith(statement, stored, tradeMove, false);
     seenDates.add(row.setDate);
   }
   for (const row of statement.ledger) {
@@ -112,11 +117,7 @@ export function relaxedWalk(
     const m = rowMove(row);
     total.set(row.setDate, m ? { lo: t.lo.add(m.lo), hi: t.hi.add(m.hi) } : t);
   }
-  return walkWith(statement, stored, (r) => {
-    const c = rowCash[r];
-    if (!c) throw new Error("relaxedWalk needs a candidate for every Buy and Sell row");
-    return c;
-  }, false, total);
+  return walkWith(statement, stored, tradeMove, false, total);
 }
 
 const rowMove = (row: Statement["ledger"][number]): Interval | undefined =>

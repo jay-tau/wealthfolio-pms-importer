@@ -69,8 +69,10 @@ export interface Pairing {
   eligible: boolean;
   /** Rows tried by the search, rejected prefixes included (a measure of its work). */
   searchSteps: number;
-  /** The search stopped on PAIRING_WORK_BUDGET before finding an eligible matching. */
+  /** The search stopped on its work budget before finding an eligible matching. */
   workExhausted: boolean;
+  /** Work charged to the search (rows tried and edges visited after the initial matching); never over the budget. */
+  searchWork: number;
   /** Complete matchings checked for eligibility (at most PAIRING_BUDGET). */
   matchingsChecked: number;
   /** Candidate edges examined by the matching and its augmenting paths (a measure of its work). */
@@ -238,6 +240,8 @@ export function pairSettlements(
   statement: Statement, built: BuildResult, stored: StoredState, eligible: Eligible = () => true,
   /** Called with `rowCash` once the candidates are known, before any matching is checked. */
   prepare?: (rowCash: (Interval | undefined)[]) => void,
+  /** The search's work budget (default PAIRING_WORK_BUDGET); tests use small ones. */
+  workBudget: number = PAIRING_WORK_BUDGET,
 ): Pairing {
   const { due, carryIns: carry, legs } = dueLegs(statement, built, stored);
   const deposits: { row: number; activity: number }[] = [];
@@ -282,6 +286,19 @@ export function pairSettlements(
   const rowOwner = new Int32Array(R).fill(-1);
   let steps = 0;
   let workExhausted = false;
+  // Work is charged before it's spent: each row the search tries and each candidate edge visited,
+  // once the search starts (the initial matching isn't charged). `charge` says no when it's spent.
+  let workLeft = Infinity;
+  let searchWork = 0;
+  const charge = (): boolean => {
+    if (workLeft <= 0) {
+      workExhausted = true;
+      return false;
+    }
+    workLeft--;
+    if (workLeft !== Infinity) searchWork++;
+    return true;
+  };
   let edges = 0;
   let checked = 0;
 
@@ -373,7 +390,10 @@ export function pairSettlements(
       if (expanded.get(key) === stamp) continue;
       expanded.set(key, stamp);
       for (const r of cand[u]) {
+        if (!charge()) return false;
         edges++;
+        // Rows at or before the signature's last fixed row are held by fixed legs (its members take
+        // rows in order); the bound only saves visiting them.
         if (r <= min || visitedRow[r] === stamp) continue;
         const owner = rowOwner[r];
         if (owner >= 0 && fixed[owner]) continue;
@@ -430,7 +450,7 @@ export function pairSettlements(
       due, carryIns: carry, pairs: toPairs(rows), deposits,
       unpairedLegs: legs.filter((_, l) => rows[l] < 0),
       unpairedRows: [...legRows.filter((r) => !used.has(r)), ...unpairedDeposits].sort((a, b) => a - b),
-      complete: isComplete, eligible: isComplete && isEligible, searchSteps: steps, matchingsChecked: checked, edgeVisits: edges, rowCash, workExhausted,
+      complete: isComplete, eligible: isComplete && isEligible, searchSteps: steps, matchingsChecked: checked, edgeVisits: edges, rowCash, workExhausted, searchWork,
     };
   };
   if (L !== legRows.length || matched !== L) return result(legRow, false, false);
@@ -461,6 +481,7 @@ export function pairSettlements(
     }
     const list = cand[l];
     for (let p = from; p < k; p++) {
+      if (!charge()) return false;
       edges++;
       const j = rowOwner[list[p]];
       if (j < 0 || fixed[j] || sig[j] !== sig[l]) continue;
@@ -484,7 +505,7 @@ export function pairSettlements(
   undo.length = 0;
   // The complete matching to fall back on if the work budget runs out before the first leaf.
   const initial = legRow.slice();
-  const searchStart = steps + edges;
+  workLeft = workBudget;
   const order: number[] = [];
   for (let l = 0; l < L; l++) if (!fixed[l]) order.push(l);
   const D = order.length;
@@ -566,10 +587,7 @@ export function pairSettlements(
       const owner = rowOwner[r];
       if (owner >= 0 && fixed[owner]) continue;
       if (failed[depth].has(rowClass[r])) continue;
-      if (steps + edges - searchStart > PAIRING_WORK_BUDGET) {
-        workExhausted = true;
-        break;
-      }
+      if (!charge()) break;
       steps++;
       marks[depth] = undo.length;
       if (tryFix(leg, r, k)) {
@@ -583,6 +601,7 @@ export function pairSettlements(
       }
       // A rejected try rolls back to the state before it; `since` was lowered on the way here.
       rollback(marks[depth]);
+      if (workExhausted) break;
       failed[depth].add(rowClass[r]);
     }
     if (workExhausted) break;

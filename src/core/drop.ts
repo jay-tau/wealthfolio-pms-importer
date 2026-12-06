@@ -12,7 +12,7 @@ import type { BuildResult, BuiltActivity, Listings } from "./build.ts";
 import { type IntervalWalk, relaxedWalk, walkChecker, walkInterval, walkPasses } from "./interval.ts";
 import { type DueTrade, type Pairing, legCash, pairSettlements } from "./pairing.ts";
 import {
-  type BatchStatus, type Gap, type Overlap, batchStatus, compareOverlap, compareRows, duplicateIds, findGap, fingerprintOf, timezoneMatches,
+  type BatchStatus, type Gap, type Overlap, batchStatus, compareOverlap, compareRows, duplicateIds, findGap, fingerprintOf, historyOrderViolations, timezoneMatches,
 } from "./periods.ts";
 import { type BuildProblem, buildProblem } from "./problems.ts";
 import { recoveryTimes } from "./recovery.ts";
@@ -61,6 +61,8 @@ export type Refusal =
   | { code: "interval-differs"; check: "C5"; dates: LocalDate[] }
   | { code: "interval-missing"; check: "C5"; dates: LocalDate[] }
   | { code: "recovery-times"; check: "C11"; dates: LocalDate[] }
+  /** A row this drop adds would come before committed history in instant order (spec §3.7). */
+  | { code: "history-order"; check: "C11"; recordIds: string[] }
   | { code: "time"; check: "build"; problem: BuildProblem }
   | { code: "overlap"; check: "C11" };
 
@@ -117,7 +119,7 @@ function refusedEarly(input: DropInput, pinned: string, refusal: Refusal): DropA
   return {
     from, to, firstImport: !record || record.to === null, timezone: pinned, fingerprint: fingerprintOf(input.salt, input.statement.clientCode),
     digest: undefined, batch: { kind: "none" },
-    pairing: { due: [], carryIns: [], pairs: [], deposits: [], unpairedLegs: [], unpairedRows: [], complete: false, eligible: false, searchSteps: 0, matchingsChecked: 0, edgeVisits: 0, rowCash: [], workExhausted: false },
+    pairing: { due: [], carryIns: [], pairs: [], deposits: [], unpairedLegs: [], unpairedRows: [], complete: false, eligible: false, searchSteps: 0, matchingsChecked: 0, edgeVisits: 0, rowCash: [], workExhausted: false, searchWork: 0 },
     interval: undefined, rounding: { computed: false, reason: "refused" }, plan: [], planHash: planHash([]), alreadyImported: [], toSend: [],
     overlap: { applicable: false, storedUnmatched: [], rebuiltUnmatched: [], differing: [], afterTo: [], afterToUnexplained: [], needsReview: [], duplicates: [], ok: false },
     pendingAtTo: [], replay: [], intervals: {}, isinOf: {}, refusals: [refusal],
@@ -184,11 +186,13 @@ export function analyseDrop(input: DropInput): DropAnalysis {
     // Failed footers or fixed C5 parts: no matching can be eligible, so the search stops at the
     // first (the incremental checker isn't even built; the chosen matching still gets its walk).
     if (!footersPass) return "never";
+    if (!fixedPasses) return "never";
     if (!checker) {
       fixedPasses = walkPasses(relaxedOf(due));
-      checker = walkChecker(statement, stored, fixedPasses);
+      if (!fixedPasses) return "never";
+      checker = walkChecker(statement, stored, true);
     }
-    return fixedPasses ? checker(due, pairs, changed) : "never";
+    return checker(due, pairs, changed);
   }, (cash) => (rowCash = cash));
   let interval: IntervalWalk | undefined;
   if (!pairing.complete) refusals.push({ code: "unpaired-ledger", check: "C4" });
@@ -225,6 +229,19 @@ export function analyseDrop(input: DropInput): DropAnalysis {
     const times = recoveryTimes(plan, stored.activities, pinned);
     if (times.ok) plan = times.plan;
     else refusals.push({ code: "recovery-times", check: "C11", dates: times.dates });
+  }
+  // The rows this drop adds or completes (to send, or saved by an unfinished batch), at the times
+  // they'll have, must all come after the committed history before them (spec §3.7).
+  {
+    const storedById = new Map(stored.activities.map((a) => [a.recordId, a]));
+    const recordTo = record?.to ?? null;
+    const fresh = plan.flatMap((p) => {
+      const s = storedById.get(p.row.sourceRecordId);
+      if (s && recordTo !== null && s.localDate <= recordTo) return [];
+      return [{ recordId: p.row.sourceRecordId, localDate: p.localDate, instant: s ? s.instant : p.instant }];
+    });
+    const late = historyOrderViolations(fresh, stored.activities, recordTo);
+    if (late.length) refusals.push({ code: "history-order", check: "C11", recordIds: late });
   }
   const isinOf: Record<string, string> = {};
   for (const t of built.trades) isinOf[built.activities[t.activity].row.sourceRecordId] = t.isin;
@@ -272,6 +289,8 @@ export type CommitResult =
     digestChanged: boolean;
     /** Planned trades sent without an `assetId` whose stored asset isn't the host-resolved one. */
     unresolvedAssets: string[];
+    /** Rows this drop added that come before committed history in instant order (spec §3.7). */
+    historyOrder: string[];
   };
 
 /**
@@ -312,8 +331,11 @@ export function commit(analysis: DropAnalysis, record: AccountRecord, storedAfte
     .map((a) => a.recordId);
   const notPosted = storedAfter.filter((a) => !isPosted(a)).map((a) => a.recordId);
   const digestChanged = digestOf(storedAfter, record.to) !== record.digest;
-  if (missing.length || differing.length || extras.length || duplicates.length || notPosted.length || digestChanged || unresolvedAssets.length) {
-    return { ok: false, missing, differing, extras, duplicates, notPosted, digestChanged, unresolvedAssets };
+  // The rows this drop added or completed, as stored, after the committed history before them.
+  const fresh = compared.filter(({ s }) => record.to === null || s.localDate > record.to).map(({ s }) => ({ recordId: s.recordId, localDate: s.localDate, instant: s.instant }));
+  const historyOrder = historyOrderViolations(fresh, storedAfter, record.to);
+  if (missing.length || differing.length || extras.length || duplicates.length || notPosted.length || digestChanged || unresolvedAssets.length || historyOrder.length) {
+    return { ok: false, missing, differing, extras, duplicates, notPosted, digestChanged, unresolvedAssets, historyOrder };
   }
   const to = record.to !== null && record.to > analysis.to ? record.to : analysis.to;
   const { batch: _, ...rest } = record;
