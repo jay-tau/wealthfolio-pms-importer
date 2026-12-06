@@ -6,10 +6,19 @@ import { readFileSync } from "node:fs";
 import { type Listings, analyseDrop, build } from "../../src/core/index.ts";
 import { Decimal, type LedgerRow, type Statement, type Trade, readDrop } from "../../src/wealthspectrum/index.ts";
 
-// argv: count, then "identical" (n ₹1 buys on n −1.00 rows), "mixed" (n/2 ₹1.005 buys then n/2
-// ₹1.00 buys; the −1.00 rows first, then −1.01 rows, balances as the one complete matching gives) or
-// "deep" (n/2 ₹1.00 buys then n/2 ₹1.0049 buys, all on −1.00 rows, balances from an alternating
-// assignment, far from the first matching in search order).
+// argv: count, then a mode:
+// - "identical": n ₹1 buys on n −1.00 rows;
+// - "mixed": n/2 ₹1.005 buys then n/2 ₹1.00 buys; the −1.00 rows first, then −1.01 rows, balances
+//   as the one complete matching gives;
+// - "deep": n/2 ₹1.00 buys then n/2 ₹1.0049 buys, all on −1.00 rows, balances from an alternating
+//   assignment, far from the first matching in search order;
+// - "pin" (Codex 4; n = 3,500): a ₹7,010 deposit, a ₹2.0049 buy on −2.00, then n −1.00 rows for n − 1
+//   ₹1 buys and one ₹1.0049 buy (last in the Transaction Statement), balances with that buy at
+//   debit 3,300: one eligible matching, deep in search order;
+// - "bracket" (Codex 8; n = 16,000): eight ambiguous buys (₹500.003 down to ₹499.996, all fitting
+//   −500.00) on four −500.00 rows before n unique buys and four after; the second −500.00 row's
+//   balance needs two ₹499.996 legs, which only the relaxed walk allows, so no matching is
+//   eligible, the relaxed walk passes, and each check re-walks the unique block.
 const n = Number(process.argv[2] ?? 19_000);
 const mode = process.argv[3] ?? "identical";
 const read = (p: string) => readFileSync("tests/fixtures/" + p, "utf8");
@@ -19,26 +28,57 @@ const ETF = "EXAMPLE NIFTY 50 ETF";
 const date = "2026-11-16";
 const tpl = base.trades.find((t) => t.name === ETF)!;
 const half = n / 2;
-const price = (i: number) => (mode === "mixed" && i < half ? "1.005" : mode === "deep" && i >= half ? "1.0049" : "1");
-const trades: Trade[] = Array.from({ length: n }, (_, i) => ({
-  ...tpl, side: "BUY", tradeDate: date, settlementDate: date, settled: true, quantity: D("1"), unitPrice: D(price(i)), brkg: D("0"), stt: D("0"),
-  settlementAmount: D(price(i)), position: i, source: { ...tpl.source, record: 100 + i },
+
+// Trades in Transaction Statement order (cash), and Bank Book rows after the deposit: printed
+// debit, and the exact cash the balance follows (rounded to paise unless `balance` is given).
+let deposit0: Decimal;
+let prices: string[];
+let rows: { printed: string; cash: Decimal; balance?: (exact: Decimal) => Decimal }[];
+if (mode === "pin") {
+  deposit0 = D("7010");
+  prices = ["2.0049", ...Array.from({ length: n - 1 }, () => "1"), "1.0049"];
+  rows = [{ printed: "-2", cash: D("2.0049") }, ...Array.from({ length: n }, (_, i) => ({ printed: "-1", cash: D(i === 3299 ? "1.0049" : "1") }))];
+} else if (mode === "bracket") {
+  // ₹50.003 first puts the balance at …x.997, so the second −500.00 row's band can end exactly at
+  // the ₹999.992 two ₹499.996 legs would take.
+  deposit0 = D(String(1_000_000 + 8 * 500 + 50));
+  const ambiguous = ["500.003", "500.002", "500.001", "500", "499.999", "499.998", "499.997", "499.996"];
+  const unique = Array.from({ length: n }, (_, i) => (100 + i / 100).toFixed(2));
+  prices = ["50.003", ...ambiguous, ...unique];
+  // The made-up path: 499.996 twice, then the remaining six summing to the true total (3,999.996).
+  const fake = ["499.996", "499.996", "500", "500", "500", "500", "500.002", "500.002"].map(D);
+  const amb = (k: number) => ({ printed: "-500", cash: fake[k] });
+  rows = [
+    { printed: "-50", cash: D("50.003") },
+    amb(0), { ...amb(1), balance: (e: Decimal) => e.add(D("0.005")) }, amb(2), amb(3),
+    ...unique.map((p) => ({ printed: "-" + p, cash: D(p) })),
+    amb(4), amb(5), amb(6), amb(7),
+  ];
+} else {
+  const price = (i: number) => (mode === "mixed" && i < half ? "1.005" : mode === "deep" && i >= half ? "1.0049" : "1");
+  deposit0 = Decimal.of(n * 2);
+  prices = Array.from({ length: n }, (_, i) => price(i));
+  rows = Array.from({ length: n }, (_, i) => ({
+    // Mixed: the ₹1.00 buys' rows (−1.00) come first, then the ₹1.005 buys' (printed −1.01).
+    printed: mode === "mixed" && i >= half ? "-1.01" : "-1",
+    cash: mode === "mixed" && i >= half ? D("1.005") : mode === "deep" && i % 2 === 0 ? D("1.0049") : D("1"),
+  }));
+}
+const trades: Trade[] = prices.map((p, i) => ({
+  ...tpl, side: "BUY", tradeDate: date, settlementDate: date, settled: true, quantity: D("1"), unitPrice: D(p), brkg: D("0"), stt: D("0"),
+  settlementAmount: D(p), position: i, source: { ...tpl.source, record: 100 + i },
 }));
-const deposit = base.ledger.find((r) => r.kind === "Cash Deposits")!;
+const depositRow = base.ledger.find((r) => r.kind === "Cash Deposits")!;
 const buyTpl = base.ledger.find((r) => r.kind === "Buy")!;
-const start = Decimal.of(n * 2);
-let exact = start;
-const rows = Array.from({ length: n }, (_, i) => {
-  // Mixed: the ₹1.00 buys' rows (−1.00) come first, then the ₹1.005 buys' (printed −1.01).
-  const printed = mode === "mixed" && i >= half ? "-1.01" : "-1";
-  exact = exact.sub(mode === "mixed" && i >= half ? D("1.005") : mode === "deep" && i % 2 === 0 ? D("1.0049") : D("1"));
-  return { printed, balance: exact.round(2) };
-});
+let exact = deposit0;
 const ledger: LedgerRow[] = [
-  { ...deposit, tranDate: date, setDate: date, depWith: start, balance: start },
-  ...rows.map((x, i): LedgerRow => ({
-    ...buyTpl, name: ETF, tranDate: date, setDate: date, buySell: D(x.printed), balance: x.balance, source: { ...buyTpl.source, record: 100_000 + i },
-  })),
+  { ...depositRow, tranDate: date, setDate: date, depWith: deposit0, balance: deposit0 },
+  ...rows.map((x, i): LedgerRow => {
+    exact = exact.sub(x.cash);
+    return {
+      ...buyTpl, name: ETF, tranDate: date, setDate: date, buySell: D(x.printed), balance: x.balance ? x.balance(exact) : exact.round(2), source: { ...buyTpl.source, record: 100_000 + i },
+    };
+  }),
 ];
 const statement: Statement = { ...base, period: { from: date, to: date }, trades, ledger, capitalFlows: [] };
 const listings: Listings = { INF000Z01018: { symbol: "EXETF", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "ETF", assetId: "asset-exetf" } };
@@ -55,4 +95,5 @@ console.log(JSON.stringify({
   n, mode, ms: Math.round(performance.now() - t0), sampledHeapMiB: Math.round(peak / 2 ** 20), refusals: a.refusals.map((r) => r.code),
   complete: a.pairing.complete, eligible: a.pairing.eligible, matchingsChecked: a.pairing.matchingsChecked, pairs: a.pairing.pairs.length,
   searchSteps: a.pairing.searchSteps, edgeVisits: a.pairing.edgeVisits, workExhausted: a.pairing.workExhausted, searchWork: a.pairing.searchWork,
+  walkSteps: a.pairing.walkSteps,
 }));
