@@ -204,7 +204,12 @@ the same bands; it contains every complete matching's walk, the PMS's own among 
 pass over the rows. It doesn't depend on which matching was chosen, so a re-drop of the same dates
 rebuilds the same relaxed intervals (a row's candidates are the same trades, whether they are the
 drop's own or carry-ins), and the next drop's opening overlap (§3.4 above) starts from a set that
-contains the real balance.
+contains the real balance. Each date's relaxed close is also cut to the date's start (the previous
+date's close, or the walk's start) plus the date's total move: every complete matching gives a
+date's rows the same legs (a candidate's Set Date is its settlement date), so the date's deposits
+and trade legs move it exactly and its STT rows by their printed values ± ₹0.005 each. Only the path
+within a day stays relaxed; that is the remaining approximation (a date whose rows are not together
+in the Bank Book isn't cut).
 
 A fabricated or wrong balance makes the interval empty; legitimate print rounding never does. The
 rounding activity only snaps Wealthfolio's cash to the printed balance. Every ledger row must be
@@ -242,7 +247,12 @@ earliest row in Bank Book order that still leaves a considered matching for the 
 for an eligible matching checks at most 20,000 complete matchings, counted up to swapping
 interchangeable legs: legs of one kind with the same candidate rows and the same exact cash give the
 same C5 walk whichever of them takes which row, so they take increasing rows in leg order and each
-such set of matchings counts once. If none of those is eligible, the
+such set of matchings counts once. The search also has a work budget of 100,000,000 rows tried and
+candidate edges visited (about two seconds on a laptop); if it runs out first, the first complete
+matching found (or, before any, the complete matching the initial maximum matching gave) is taken
+as not eligible, and the drop is refused (`pairing-budget`). When C5's matching-independent parts
+already fail (the footers, a missing key, the opening, or the relaxed walk of §3.4), no matching can
+be eligible, and the search stops at the first. If none of those is eligible, the
 first complete matching is taken as if none were, so C5 fails and the drop is refused rather than
 searched for longer. A leg and a row are candidates for each other when:
 
@@ -272,7 +282,13 @@ local times. They can still rebuild different instants: when the device's tz dat
 zone's offsets for dates already imported, every rebuilt instant on those dates moves, though the
 stored rows are still right (09:00 + k on their date, in their order). Browsers can't pin a tz
 database version, so nothing compares exact instants across drops: C11, the check after `import`
-(§7.2) and the plan hash compare each activity's local date and same-day order instead. The one
+(§7.2) and the plan hash compare each activity's local date and order instead. C11 and the check
+after `import` compare the order globally: the compared stored rows, sorted by exact instant
+(ties fail), must be in planned (date, order) order across all dates, because Wealthfolio's FIFO
+orders lots by instant, and in a zone whose clocks go back across midnight two dates' times can
+interleave in UTC while each keeps its date and same-day rank. A tz rules shift keeps the global
+order unless it makes days overlap. (The plan hash keeps each row's date and same-day order, which
+fix the global order.) The one
 exception to "09:00:00 + k in the current rules" is the recovery of an open batch (§7.2): on a
 date with some rows already stored, the missing rows are sent at 09:00:00 + k with the UTC offset
 the stored rows imply, so the date's order stays right. Each time must exist in the pinned timezone: the computed instant, read back in
@@ -417,7 +433,7 @@ numbers, the difference and the rows involved, by report and row number.
 | C8 | Lots | Replay FIFO lots at `to` = Open Lots one-to-one: buy date and quantity exact; unit cost rounds to the printed 4 dp; total cost within ₹0.01 |
 | C9 | Realised | Gains rows are grouped by Sale Ref (in memory) and each group matched to one of this period's sales by ISIN, sale date and quantity; no group or sale left over. Within a group, each row has Purchase Quantity = Sale Quantity and equals a replay disposal: purchase date, quantity, and Sale Amount, Purchase Amount and Realized Gain/Loss within ₹0.01. Per sale, Σ Sale Amount, Σ Purchase Amount and Σ Realized Gain/Loss are each within ₹0.005 × rows + ₹0.005 of the replay's unrounded totals |
 | C10 | Deposits | With Capital Register: its capital-at-cost Credit rows and the period's deposits are equal as multisets of (set date, amount); Debit rows refused (§9) |
-| C11 | Overlap | On committed days (≤ the record's `to`) in [from, to], stored add-on activities and rebuilt ones match one-to-one by record ID; after the record's `to`, stored ones are allowed only as part of an unfinished batch (§7.2). Matching rows agree and on: type, subtype, asset, local date, same-day order, quantity, unit price, amount, fee, tax, currency, external flag (CREDIT), add-on metadata; none needs review. Local date is the stored instant read in the pinned timezone with the device's current rules; same-day order is a stored row's rank by instant among that date's compared stored add-on activities, against the rebuilt row's rank among the same activities. Two compared stored rows of one date with the same exact instant (sub-millisecond digits count), or an instant that doesn't parse, fail: Wealthfolio breaks such ties its own way, so their order isn't known. Exact instants aren't compared: a tz database update can move every rebuilt instant (§3.7). An instant that crosses midnight under new rules changes its local date and fails. Cash rows (DEPOSIT, FEE, CREDIT) have no asset; a trade planned before its listing's asset ID is known isn't compared on asset here, and is checked against the host-resolved asset after `import` (§7.2) |
+| C11 | Overlap | On committed days (≤ the record's `to`) in [from, to], stored add-on activities and rebuilt ones match one-to-one by record ID; after the record's `to`, stored ones are allowed only as part of an unfinished batch (§7.2). Matching rows agree and on: type, subtype, asset, local date, same-day order, quantity, unit price, amount, fee, tax, currency, external flag (CREDIT), add-on metadata; none needs review. Local date is the stored instant read in the pinned timezone with the device's current rules; order is a stored row's rank by exact instant among all compared stored add-on activities, against the rebuilt row's rank by (date, same-day order) among the same activities, so rows out of order across dates fail as well as within a day (§3.7). Two compared stored rows of one date with the same exact instant (sub-millisecond digits count), or an instant that doesn't parse, fail: Wealthfolio breaks such ties its own way, so their order isn't known. Exact instants aren't compared: a tz database update can move every rebuilt instant (§3.7). An instant that crosses midnight under new rules changes its local date and fails. Cash rows (DEPOSIT, FEE, CREDIT) have no asset; a trade planned before its listing's asset ID is known isn't compared on asset here, and is checked against the host-resolved asset after `import` (§7.2) |
 
 The core's FIFO replay follows Wealthfolio's rules: lot cost = BUY amount; unit cost = amount ÷
 quantity; partial relief prorates cost by quantity; SELL proceeds = SELL amount prorated across
@@ -543,8 +559,10 @@ relies on finding keys by prefix: every key the add-on reads or deletes is named
   and the recovery can't interleave them wrongly. All of a date's stored rows must imply one offset,
   in whole minutes, within ±23:59 (what RFC 3339 can write); then the date's rows (stored ones at
   their instants, missing ones at the instants their payloads' `date` parses to) must be strictly
-  increasing in planned order and each on the planned local date. Instants are compared exactly,
-  sub-millisecond digits included. Otherwise the drop is refused before `import`. Dates without
+  increasing in planned order and each on the planned local date; and across all the batch's
+  dates, every planned row (stored ones at their instants, the rest at the instants they'll be sent
+  with) must be strictly increasing in planned (date, order) order (§3.7). Instants are compared
+  exactly, sub-millisecond digits included. Otherwise the drop is refused before `import`. Dates without
   stored rows use the current rules. Known limitation: if new rules skip one of the batch's wall
   times (09:00 + k on a date of the batch), the build refuses the drop before recovery can apply the
   stored offset; such a batch can't be recovered, and the account is cleared with "Forget this
