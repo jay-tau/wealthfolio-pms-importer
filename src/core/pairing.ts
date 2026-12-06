@@ -69,7 +69,7 @@ export interface Pairing {
   eligible: boolean;
   /** Rows tried by the search, rejected prefixes included (a measure of its work). */
   searchSteps: number;
-  /** Candidate rows the search looked at, tried or skipped; each was charged one unit. */
+  /** Candidate rows the search looked at (tried, skipped, or probed by a binary search); each was charged one unit. */
   rowsExamined: number;
   /** The search stopped on its work budget before finding an eligible matching. */
   workExhausted: boolean;
@@ -481,8 +481,9 @@ export function pairSettlements(
     // Later interchangeable legs hold rows after this signature's last fixed row, and from now on
     // they must hold rows after r: any that don't sit at list positions before k, from here on.
     // Rows before `from` are at or before the signature's fixed bound, held by fixed legs (or
-    // free), never by an interchangeable leg to free, so the scan starts there (round 13: scanning
-    // from 0 instead is an equivalent mutant).
+    // free), never by an interchangeable leg to free, so the scan starts there. Scanning from 0
+    // would free the same legs but charge every row before `from` too (a cost, not a different
+    // matching: the two-identical-buy case's exact cutoff would no longer hold).
     const from = startAt(l);
     const owner = rowOwner[r];
     if (owner >= 0 && fixed[owner]) return false;
@@ -546,12 +547,16 @@ export function pairSettlements(
   const shown: Pair[] = [];
   let since = 0;
   // Where leg l's tries start: after its signature's last fixed row (a binary search in its list).
+  // Each probe reads a candidate row, so it's charged like any other row examined (round 14); when
+  // the budget is spent the search has no row left to start from.
   const startAt = (l: number) => {
     const list = cand[l];
     const min = lastRow[sig[l]];
     let a = 0;
     let b = list.length;
     while (a < b) {
+      if (!charge()) return list.length;
+      examined++;
       const mid = (a + b) >> 1;
       if (list[mid] <= min) a = mid + 1;
       else b = mid;
