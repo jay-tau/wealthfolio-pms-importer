@@ -67,12 +67,17 @@ export function intersect(a: Interval, b: Interval): Interval | undefined {
   return i.lo.gt(i.hi) ? undefined : i;
 }
 
-/** The committed interval of the last ledger date before `from`, or [0, 0] when there's none. */
+/**
+ * The committed interval of the last ledger date before `from`, or [0, 0] when there's none. A new
+ * object each time (Decimals are immutable): a caller that changes it can't change the stored key
+ * or another walk's start.
+ */
 export function intervalStart(stored: StoredState, from: LocalDate): IntervalStart {
   const committed = committedIntervals(stored);
   const dates = Object.keys(committed).filter((d) => d < from).sort();
   const date = dates[dates.length - 1];
-  return date === undefined ? { kind: "inception", interval: ZERO } : { kind: "stored", date, interval: committed[date] };
+  if (date === undefined) return { kind: "inception", interval: { lo: ZERO.lo, hi: ZERO.hi } };
+  return { kind: "stored", date, interval: { lo: committed[date].lo, hi: committed[date].hi } };
 }
 
 /** The walk with each Buy/Sell row moved by its paired leg's exact amount. Every Buy/Sell row must be paired. */
@@ -236,7 +241,8 @@ export function walkChecker(
   let back = n; // feasible[n - 1] is everything
   let seen = false;
   // Each due trade's cash, computed once; a pair whose row already holds that very cash is unchanged.
-  const dueCash = new Map<number, Decimal>();
+  // Keyed by the due trade itself, not its index: a caller may hand over a reindexed `due`.
+  const dueCash = new Map<DueTrade, Decimal>();
   const free = () => true;
   return (due, pairs, changed, charge = free) => {
     if (!fixedPasses) return false;
@@ -246,8 +252,9 @@ export function walkChecker(
     for (let j = 0; j < count; j++) {
       const p = pairs[seen && changed ? changed[j] : j];
       if (p.kind !== "trade") continue;
-      let c = dueCash.get(p.due);
-      if (c === undefined) dueCash.set(p.due, (c = legCash(due[p.due], "trade")));
+      const d = due[p.due];
+      let c = dueCash.get(d);
+      if (c === undefined) dueCash.set(d, (c = legCash(d, "trade")));
       // The same Decimal object means the same cash; comparing by value below gives the same result,
       // so dropping this shortcut changes only the work (round 12: an equivalent mutant).
       if (cashOf[p.row] === c) continue;

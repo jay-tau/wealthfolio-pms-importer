@@ -471,7 +471,9 @@ export function pairSettlements(
   };
   // Only more rows than legs needs the row count: with more legs than rows, `matched !== L` already
   // holds, so weakening the count to `L < legRows.length` is the same (round 12: an equivalent mutant).
-  if (L !== legRows.length || matched !== L) return result(legRow, false, false);
+  // Incomplete (a leg or row left over, or a deposit row without its deposit): no matching is
+  // complete, so eligibility is never asked; the diagnostics keep the maximum matching.
+  if (L !== legRows.length || matched !== L || unpairedDeposits.length > 0) return result(legRow, false, false);
 
   /**
    * Fix leg `l` (legs before it are fixed) to row `r`, keeping a complete matching of the rest:
