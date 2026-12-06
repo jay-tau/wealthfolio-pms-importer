@@ -253,9 +253,11 @@ earliest row in Bank Book order that still leaves a considered matching for the 
 for an eligible matching checks at most 20,000 complete matchings, counted up to swapping
 interchangeable legs: legs of one kind with the same candidate rows and the same exact cash give the
 same C5 walk whichever of them takes which row, so they take increasing rows in leg order and each
-such set of matchings counts once. The search also has a work budget of 100,000,000 units: each row it tries and each candidate edge
-it visits after the initial maximum matching (which isn't charged) costs one, charged before it's
-spent, so the budget is never exceeded (about two seconds on a laptop); if it runs out first, the first complete
+such set of matchings counts once. The search also has a work budget of 100,000,000 units: each row it tries, each candidate edge
+it visits after the initial maximum matching (which isn't charged), and each Bank Book row the C5
+check walks (forward or backward, in its incremental walk) costs one, charged before it's spent, so
+the budget is never exceeded and bounds the whole search's time, checks included (a few seconds on a
+laptop); if it runs out first, the first complete
 matching found (or, before any, the complete matching the initial maximum matching gave) is taken
 as not eligible, and the drop is refused (`pairing-budget`). When C5's matching-independent parts
 already fail (the footers, a missing key, the opening, or the relaxed walk of §3.4), no matching can
@@ -298,7 +300,8 @@ order unless it makes days overlap. (The plan hash keeps each row's date and sam
 fix the global order.) The same holds across the committed-history boundary: every row a drop adds
 or completes (saved by an unfinished batch, or to be sent, at the instant it will be sent with) must
 be strictly later, by exact instant, than every committed add-on row dated before the earliest of
-those rows' dates. It's checked before `import` and again on the read-back (`history-order`). The one
+those rows' dates; if one of those committed rows has an instant that doesn't parse, every such row
+fails, since nothing can be ordered against it. It's checked before `import` and again on the read-back (`history-order`). The one
 exception to "09:00:00 + k in the current rules" is the recovery of an open batch (§7.2): on a
 date with some rows already stored, the missing rows are sent at 09:00:00 + k with the UTC offset
 the stored rows imply, so the date's order stays right. Each time must exist in the pinned timezone: the computed instant, read back in
