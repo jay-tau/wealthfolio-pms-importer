@@ -727,3 +727,12 @@ test("checks round 2, Codex 9: s12 b without its Appraisal, while a stored sale 
   // With it, C6 passes (the pending trade is a stored one, carried from a).
   assert.equal(reportOf(f, S12("b").files).checks.find((c) => c.check === "C6")!.status, "pass");
 });
+
+test("checks round 3, item 3: a Cash Rec/Payable mismatch names a stored pending trade by its record ID", () => {
+  const f = after(S01(), S03(), S12("a"));
+  const st = statementOf(S12("b").files);
+  const { built, analysis } = analyse(f, { ...st, appraisal: { ...st.appraisal!, recPayable: D("0") } }, LISTINGS, TZ);
+  const r = checkDrop({ statement: { ...st, appraisal: { ...st.appraisal!, recPayable: D("0") } }, built, analysis, account: ACCOUNT });
+  const finding = r.checks.find((c) => c.check === "C6")!.findings.find((x) => x.code === "appraisal-rec-payable")!;
+  assert.deepEqual([finding.at.map((x) => x.report), finding.recordIds], [["portfolioAppraisal"], [tradeIdAnywhere("S4")]]);
+});

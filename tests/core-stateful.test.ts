@@ -19,7 +19,9 @@ import { test } from "node:test";
 import * as hegel from "@hegeldev/hegel";
 import type { TestCase } from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
-import { type AccountFacts, type DropAnalysis, type Listings, addDays, checkDrop, digestOf, isPosted, storedCash, tradeMetadata } from "../src/core/index.ts";
+import {
+  type AccountFacts, type BuildResult, type DropAnalysis, type Listings, addDays, checkDrop, digestOf, fifoReplay, isPosted, replaySet, storedCash, tradeMetadata,
+} from "../src/core/index.ts";
 import { Decimal, type Statement, readDrop } from "../src/wealthspectrum/index.ts";
 import { plain } from "./support/decimal.ts";
 import { type History, type Period, SECURITIES, consecutive, histories, slice, startsWithoutGap } from "./support/period.ts";
@@ -306,6 +308,28 @@ const machine: hegel.stateful.StateMachine<Model> = {
       const to = recordTo(m);
       if (m.lastTo !== null) assert.ok(to !== null && to >= m.lastTo, "the checkpoint never moves back");
       m.lastTo = to;
+    } },
+    // Spec §11: the account's lots after each step are the generator's at the checkpoint. The fake's
+    // POSTED rows dated ≤ the committed `to` are replayed (FIFO), whatever an open batch has saved
+    // after it, and compared with the history's open lots on that day: security, buy date and
+    // quantity exactly, cost within C8's tolerances (round 3, Codex 5).
+    lotsAreTheGenerators: { alwaysCheck: true, check: (_tc, m) => {
+      const to = recordTo(m);
+      if (!to) return;
+      const none: BuildResult = { activities: [], trades: [], dayCounts: {}, timezone: TZ, problems: [] };
+      const replay = replaySet([], none, m.fake.activities, addDays(to, 1), addDays(to, 1), LISTINGS);
+      const lots = fifoReplay(replay).lots.map((l) => ({ isin: l.holding, buyDate: l.buyDate, quantity: l.quantity.toString(), cost: l.cost }));
+      const day = [...m.h.days].reverse().find((d) => d <= to)!;
+      const want = slice(m.h, m.h.inception, day).openLots.lots.map((l) => ({
+        isin: l.security.isin, buyDate: l.buyDate, quantity: plain(l.quantity), unit: D(plain(l.unitCost)), total: D(plain(l.totalCost)),
+      }));
+      const key = (x: { isin: string; buyDate: string; quantity: string }) => `${x.isin} ${x.buyDate} ${x.quantity}`;
+      assert.deepEqual(lots.map(key).sort(), want.map(key).sort(), `open lots at ${to}`);
+      for (const w of want) {
+        const fits = lots.some((l) => key(l) === key(w)
+          && l.cost.within(w.unit.mul(D(w.quantity)), D("0.00005").mul(D(w.quantity))) && l.cost.within(w.total, D("0.01")));
+        assert.ok(fits, `the cost of the lot ${key(w)} at ${to}`);
+      }
     } },
     settledCashIsTheBankBook: { alwaysCheck: true, check: (_tc, m) => {
       const to = recordTo(m);

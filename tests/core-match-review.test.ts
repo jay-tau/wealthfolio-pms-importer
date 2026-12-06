@@ -3328,6 +3328,8 @@ test("Codex 10: a historical duplicate ID is reported by C11 and the read-back, 
   assert.ok(!a.refusals.some((x) => x.code === "digest"));
   assert.deepEqual(a.overlap.duplicates, [dup.recordId]);
   assert.ok(a.refusals.some((x) => x.code === "overlap"));
+  // s03 starts after the checkpoint: the duplicate alone makes C11 apply (step 6, round 3).
+  assert.equal(a.overlap.applicable, true);
   const g = afterS01();
   const b = analyse(g, S03(), LISTINGS, TZ).analysis;
   const rows = [...g.activities, { ...g.activities.find((x) => x.localDate === "2026-11-16")! }, ...b.toSend.map((i) => storedFromPlan(b.plan[i]))];

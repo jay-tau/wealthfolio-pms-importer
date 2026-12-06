@@ -160,7 +160,7 @@ test("CodeRabbit 1 (rejected): the 20,000-matching budget ends in C5's refusal, 
 // Step 6, round 2 (Codex 1): the check report's matching on dense drops. Before, 4,000 identical
 // lots took 27.7 s in checkDrop and 19,000 ran out of heap; 9,500 one-share sales took over 2 minutes.
 
-function denseChecks(n: number, mode: "lots" | "sales") {
+function denseChecks(n: number, mode: "lots" | "sales" | "dated-sales" | "compatible-sales") {
   const r = spawnSync(process.execPath, ["--max-old-space-size=512", "tests/support/dense-checks.ts", String(n), mode], {
     encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL",
   });
@@ -177,6 +177,20 @@ test("checks: 19,000 identical pending buys and their Open Lots match in C8 with
 
 test("checks: 9,500 identical one-share sales and their gains groups match in C9 within seconds, in a 512 MiB heap", () => {
   const out = denseChecks(9_500, "sales");
+  assert.equal(out.statuses.C9, "pass");
+  assert.ok(out.ms < 5_000, `${out.ms} ms`);
+});
+
+// Round 3 (Codex 1): before, 1,500 dated sales took 13.3 s and 9,500 over two minutes; 3,900
+// mutually compatible sales and groups ran out of heap.
+test("checks: 9,500 same-day sales, each relieving a lot of its own date, match their groups in C9 within seconds", () => {
+  const out = denseChecks(9_500, "dated-sales");
+  assert.equal(out.statuses.C9, "pass");
+  assert.ok(out.ms < 5_000, `${out.ms} ms`);
+});
+
+test("checks: 3,900 distinct, mutually compatible sales and groups match in C9 within seconds", () => {
+  const out = denseChecks(3_900, "compatible-sales");
   assert.equal(out.statuses.C9, "pass");
   assert.ok(out.ms < 5_000, `${out.ms} ms`);
 });
