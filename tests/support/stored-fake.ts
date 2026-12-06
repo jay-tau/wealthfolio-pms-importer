@@ -4,7 +4,8 @@
 import { createHash } from "node:crypto";
 import {
   type AccountRecord, type BuildResult, type DropAnalysis, type Interval, type Listings, type StoredActivity, type StoredState,
-  accountKey, analyseDrop, build, commit, intervalKey, localDateOf, periodRefusal, recordWithBatch,
+  STORAGE_PAYLOAD_LIMIT, accountKey, analyseDrop, build, commit, intervalKey, localDateOf, parseRecord, periodRefusal, recordPayloadBytes, recordWithBatch,
+  serializeRecord,
 } from "../../src/core/index.ts";
 import { Decimal, type Statement } from "../../src/wealthspectrum/index.ts";
 
@@ -15,8 +16,8 @@ export interface Fake {
   activities: StoredActivity[];
   record?: AccountRecord;
   /**
-   * Add-on storage, by key, written through the core's key helpers: `account:<accountId>` (a copy
-   * of `record`) and `interval:<accountId>:<generation>:<date>`.
+   * Add-on storage, by key, written through the core's key helpers: `account:<accountId>` (`record`
+   * as serializeRecord writes it) and `interval:<accountId>:<generation>:<date>`.
    */
   storage: Record<string, unknown>;
   /** Counts generations made, for fresh made-up ones ("G1", "G2", …). */
@@ -105,7 +106,7 @@ export function analyse(f: Fake, statement: Statement, listings: Listings, timez
 export function importInto(f: Fake, analysis: DropAnalysis, rows: StoredActivity[], opts: { crash?: boolean; crashInStep4?: number } = {}): void {
   f.record = recordWithBatch(analysis, f.record, `G${f.generations + 1}`);
   if (f.record.generation === `G${f.generations + 1}`) f.generations++;
-  f.storage[accountKey(f.accountId)] = f.record;
+  writeRecord(f, f.record);
   f.activities.push(...rows);
   if (opts.crash) return;
   const c = commit(analysis, f.record, f.activities);
@@ -113,8 +114,20 @@ export function importInto(f: Fake, analysis: DropAnalysis, rows: StoredActivity
   const entries = Object.entries(c.intervals);
   for (const [d, i] of entries.slice(0, opts.crashInStep4 ?? entries.length)) setKey(f, f.record.generation, d, i);
   if (opts.crashInStep4 !== undefined) return;
-  f.record = c.record;
-  f.storage[accountKey(f.accountId)] = f.record;
+  writeRecord(f, c.record);
+}
+
+/**
+ * Writes the record as the host would: serialized (spec §7.2), checked against the host's storage
+ * limit, then read back through the core's parser, so every test round-trips the stored form.
+ */
+export function writeRecord(f: Fake, record: AccountRecord): void {
+  const text = serializeRecord(record);
+  if (recordPayloadBytes(f.accountId, record) > STORAGE_PAYLOAD_LIMIT) throw new Error("record over the storage limit");
+  const back = parseRecord(text);
+  if (!back) throw new Error(`record doesn't parse back: ${text}`);
+  f.storage[accountKey(f.accountId)] = text;
+  f.record = back;
 }
 
 /** A planned row as Wealthfolio would store it (what `getAll` returns, normalised). */
