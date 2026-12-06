@@ -245,8 +245,12 @@ ISIN, BUY before SELL, then settlement date, then Transaction Statement file pos
 same-ISIN same-side trades with the same settlement date; each trade's STT straight after it;
 rounding last. Times are 09:00:00 plus k seconds, k = 1, 2, … in that order, in the timezone
 pinned at the first import (Wealthfolio's setting, or UTC if it's unset or `""`). If Wealthfolio's timezone later
-differs from the pinned one, drops are refused with an explanation, so re-drops always rebuild
-identical times. Each time must exist in the pinned timezone: the computed instant, read back in
+differs from the pinned one, drops are refused with an explanation, so re-drops rebuild the same
+local times. They can still rebuild different instants: when the device's tz database changes a
+zone's offsets for dates already imported, every rebuilt instant on those dates moves, though the
+stored rows are still right (09:00 + k on their date, in their order). Browsers can't pin a tz
+database version, so nothing compares exact instants across drops: C11, the check after `import`
+(§7.2) and the plan hash compare each activity's local date and same-day order instead. Each time must exist in the pinned timezone: the computed instant, read back in
 that zone, must be the activity's own date and wall time. A date or hour the zone skipped (as
 Pacific/Apia skipped 30/12/2011) fails that, and the drop is refused with a fixed description and
 the row's position, naming no zone. An activity dated before 1 January 1990 or after 31 December
@@ -255,7 +259,8 @@ offsets with seconds, which RFC 3339 can't write, and far enough ahead a time cr
 10000, which it can't write either. k runs to 53,999 (23:59:59) and the last slot is kept for the day's rounding,
 so a day with more than 53,998 other activities is refused.
 
-Order matters for FIFO within a security, and for the times C11 compares across drops. Same-ISIN
+Order matters for FIFO within a security, and for the dates and same-day order C11 compares across
+drops. Same-ISIN
 same-side trades on one day that settle on different days can sit in different report sections
 (one settled, one not), so their file order can change between drops; ordering them by settlement
 date first keeps their order, and so their times, the same in every drop. Trades with the same
@@ -387,7 +392,7 @@ numbers, the difference and the rows involved, by report and row number.
 | C8 | Lots | Replay FIFO lots at `to` = Open Lots one-to-one: buy date and quantity exact; unit cost rounds to the printed 4 dp; total cost within ₹0.01 |
 | C9 | Realised | Gains rows are grouped by Sale Ref (in memory) and each group matched to one of this period's sales by ISIN, sale date and quantity; no group or sale left over. Within a group, each row has Purchase Quantity = Sale Quantity and equals a replay disposal: purchase date, quantity, and Sale Amount, Purchase Amount and Realized Gain/Loss within ₹0.01. Per sale, Σ Sale Amount, Σ Purchase Amount and Σ Realized Gain/Loss are each within ₹0.005 × rows + ₹0.005 of the replay's unrounded totals |
 | C10 | Deposits | With Capital Register: its capital-at-cost Credit rows and the period's deposits are equal as multisets of (set date, amount); Debit rows refused (§9) |
-| C11 | Overlap | On committed days (≤ the record's `to`) in [from, to], stored add-on activities and rebuilt ones match one-to-one by record ID; after the record's `to`, stored ones are allowed only as part of an unfinished batch (§7.2). Matching rows agree and on: type, subtype, asset, instant, quantity, unit price, amount, fee, tax, currency, external flag (CREDIT), add-on metadata; none needs review |
+| C11 | Overlap | On committed days (≤ the record's `to`) in [from, to], stored add-on activities and rebuilt ones match one-to-one by record ID; after the record's `to`, stored ones are allowed only as part of an unfinished batch (§7.2). Matching rows agree and on: type, subtype, asset, local date, same-day order, quantity, unit price, amount, fee, tax, currency, external flag (CREDIT), add-on metadata; none needs review. Local date is the stored instant read in the pinned timezone with the device's current rules; same-day order is a stored row's rank by instant among that date's compared stored add-on activities, against the rebuilt row's rank among the same activities. Exact instants aren't compared: a tz database update can move every rebuilt instant (§3.7). An instant that crosses midnight under new rules changes its local date and fails |
 
 The core's FIFO replay follows Wealthfolio's rules: lot cost = BUY amount; unit cost = amount ÷
 quantity; partial relief prorates cost by quantity; SELL proceeds = SELL amount prorated across
@@ -456,8 +461,10 @@ relies on finding keys by prefix: every key the add-on reads or deletes is named
 - `digest` = SHA-256 over the normalised economic fields (as in C11) of every committed add-on
   activity, in record-ID order. Each drop recomputes it from stored add-on activities dated ≤ `to`
   and must match (C3). With `to` null it's the digest of nothing.
-- `batch` = `{ from, to, planHash }`, planHash = SHA-256 of the full normalised plan (every row to
-  be stored for the drop, in record-ID order). Small and fixed-size, so it stays well under the
+- `batch` = `{ from, to, planHash }`, planHash = SHA-256 of the full normalised plan (every row the
+  drop stores or finds already stored, in record-ID order, with each row's local date and same-day
+  order rather than its instant, §3.7; a trade's asset hashed as its listing's symbol and exchange,
+  so it doesn't change when the host learns the asset ID). Small and fixed-size, so it stays well under the
   storage value limit.
 - A drop must start on or before `to` + 1 calendar day, weekends included: after a Friday, the
   next drop starts on Saturday. Bank Book rows can carry weekend dates (a Saturday deposit), and a
@@ -484,8 +491,8 @@ relies on finding keys by prefix: every key the add-on reads or deletes is named
      calling `import` (so every key step 4 writes is listed before it exists). On the first import
      (no record), the record is created with `fingerprint`, `timezone`, a new `generation`, `to:
      null`, the empty digest, `intervalDates` and `batch`; nothing is deleted first.
-  3. Import, wait (§6), re-read. Every planned row must be stored and POSTED with the planned fields,
-     and no other add-on row may exist after the record's `to`.
+  3. Import, wait (§6), re-read. Every planned row must be stored and POSTED with the planned fields
+     (compared as C11 compares them), and no other add-on row may exist after the record's `to`.
   4. Write the drop's interval keys under the record's generation, then publish the checkpoint: one write of the record with
      `to` = max(stored `to`, new `to`), the new `digest`, and `batch` cleared. Interval keys after the
      old `to` count only once that write lands.
