@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { type DropAnalysis, type Interval, type Listings, build, findGap } from "../src/core/index.ts";
+import { type DropAnalysis, type Interval, type Listings, build, digestOf, findGap } from "../src/core/index.ts";
 import { Decimal, type Statement, readDrop } from "../src/wealthspectrum/index.ts";
 import {
   type Act, type Fake, type Securities, type TradeRow, analyse, cloneFake, currentKeys, deleteKey, emptyFake, expectedId, importInto, keysOf, setKey, kolkataInstant,
@@ -274,11 +274,13 @@ test("s05: a gap, another client code and a changed timezone are each refused; t
 
   const cc = analyse(f, statementOf(stepOf("s05-refusals", "different client code").files!), LISTINGS, TZ).analysis;
   assert.deepEqual(cc.refusals, [{ code: "client-code", check: "C2" }]);
-  assert.ok(cc.pairing.complete && !cc.interval!.empty && !cc.overlap.applicable);
+  // Stopped before settlement pairing and C5 (step 6): another client's files are refused whatever their ledger says.
+  assert.deepEqual([cc.scope, cc.pairing.complete, cc.interval, cc.plan], ["identity", false, undefined, []]);
   assert.ok(!JSON.stringify({ ...cc, replay: undefined }).includes("ZZ0002"), "the client code isn't in the result");
 
   const tz = analyse(f, statementOf(S03().files), LISTINGS, "UTC").analysis;
   assert.deepEqual(tz.refusals, [{ code: "timezone", check: "timezone", pinned: TZ, now: "UTC" }]);
+  assert.equal(tz.scope, "identity");
   assert.deepEqual(analyse(f, statementOf(S03().files), LISTINGS, TZ).analysis.refusals, []);
 });
 
@@ -340,9 +342,14 @@ test("s08b: a deleted earlier STT FEE fails the digest (C3) and the 19/11 roundi
   const s01 = S01();
   const sttT1 = idsOf(s01)(s01.acts.find((x) => x.sttOf === "T1")!);
   f.activities = f.activities.filter((x) => x.recordId !== sttT1);
+  const refused = analyse(f, statementOf(S02().files), LISTINGS, TZ).analysis;
+  // The digest stops the drop before pairing (step 6), so C11 isn't evaluated.
+  assert.deepEqual([refused.scope, refused.refusals.map((r) => r.code)], ["identity", ["digest"]]);
+  assert.notEqual(refused.digest!.recomputed, refused.digest!.recorded);
+  // Had the digest been recomputed after the deletion, C11 would still fail on the 19/11 rounding.
+  f.record = { ...f.record!, digest: digestOf(f.activities, f.record!.to) };
   const a = analyse(f, statementOf(S02().files), LISTINGS, TZ).analysis;
-  assert.deepEqual(a.refusals.map((r) => r.code), ["digest", "overlap"]);
-  assert.notEqual(a.digest!.recomputed, a.digest!.recorded);
+  assert.deepEqual(a.refusals.map((r) => r.code), ["overlap"]);
   assert.deepEqual(a.overlap.differing.map((x) => [x.recordId, x.fields]), [[idsOfTuple(["rounding", "2026-11-19"]), ["amount"]]]);
   assert.equal(a.plan[a.overlap.differing[0].plan].row.amount, "0.7003");
   assert.deepEqual(a.overlap.storedUnmatched, []);

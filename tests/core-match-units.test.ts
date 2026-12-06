@@ -106,6 +106,8 @@ test("C11 compares instants by local date and rank, so any offset text for the s
 test("C11 lists each differing field; asset is compared only when the plan has an assetId", () => {
   const f = afterS01();
   edit(f, on19(f), { assetId: "asset-other", fee: f.activities[0].fee.add(f.activities[0].amount) });
+  // The digest recomputed, so the drop gets as far as C11.
+  f.record = { ...f.record!, digest: digestOf(f.activities, f.record!.to) };
   const a = analyse(f, S02(), LISTINGS, TZ).analysis;
   assert.deepEqual(a.overlap.differing.map((d) => d.fields), [["asset", "fee"]]);
   const { INE000Y01012: power, ...rest } = LISTINGS;
@@ -118,7 +120,8 @@ test("C11 lists each differing field; asset is compared only when the plan has a
 test("a stored row that isn't POSTED or needs review refuses the drop", () => {
   const f = afterS01();
   edit(f, on19(f), { status: "DRAFT" });
-  assert.deepEqual(codes(f), ["not-posted", "digest", "overlap"]);
+  // A DRAFT committed row leaves the digest (POSTED rows only), which stops the drop before pairing.
+  assert.deepEqual(codes(f), ["not-posted", "digest"]);
   for (const status of ["PENDING", "posted", ""]) {
     const h = afterS01();
     edit(h, on19(h), { status });
@@ -145,6 +148,7 @@ test("without a batch, no add-on row may be dated after the record's `to`; none 
 test("a record ID stored twice refuses the drop", () => {
   const f = afterS01();
   f.activities = [...f.activities, f.activities[on19(f)]];
+  f.record = { ...f.record!, digest: digestOf(f.activities, f.record!.to) };
   const a = analyse(f, S02(), LISTINGS, TZ).analysis;
   assert.equal(a.overlap.duplicates.length, 1);
   assert.ok(a.refusals.some((r) => r.code === "overlap"));

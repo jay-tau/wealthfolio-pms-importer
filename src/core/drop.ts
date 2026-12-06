@@ -87,6 +87,15 @@ export interface PendingTrade {
 }
 
 export interface DropAnalysis {
+  /**
+   * How far the analysis went: "full"; "identity", stopped before settlement pairing because the
+   * client fingerprint, the timezone or the committed digest doesn't match (pairing, C5, rounding,
+   * the plan and C11 aren't evaluated; the replay holds the built activities without rounding, so
+   * the holdings checks C7–C9 still run; `batch` is "none" there, since without the plan its hash
+   * isn't known); or "early", refused before anything else was read (the
+   * period, the generation or an unfinished Forget).
+   */
+  scope: "full" | "identity" | "early";
   from: LocalDate;
   to: LocalDate;
   /** No committed import yet (no record, or `to` null). */
@@ -146,7 +155,7 @@ function refusedEarly(input: DropInput, pinned: string, refusal: Refusal): DropA
   const { from, to } = input.statement.period;
   const record = input.stored.record;
   return {
-    from, to, firstImport: !record || record.to === null, timezone: pinned, fingerprint: fingerprintOf(input.salt, input.statement.clientCode),
+    scope: "early", from, to, firstImport: !record || record.to === null, timezone: pinned, fingerprint: fingerprintOf(input.salt, input.statement.clientCode),
     digest: undefined, batch: { kind: "none" },
     pairing: { due: [], carryIns: [], pairs: [], deposits: [], unpairedLegs: [], unpairedRows: [], complete: false, eligible: false, searchSteps: 0, rowsExamined: 0, matchingsChecked: 0, edgeVisits: 0, workExhausted: false, searchWork: 0, walkSteps: 0 },
     interval: undefined, rounding: { computed: false, reason: "refused" }, plan: [], planHash: planHash([]), alreadyImported: [], toSend: [],
@@ -197,6 +206,27 @@ export function analyseDrop(input: DropInput): DropAnalysis {
   if (notPosted.length) refusals.push({ code: "not-posted", check: "C3", recordIds: notPosted });
   const digest = record ? { recorded: record.digest, recomputed: digestOf(stored.activities, record.to) } : undefined;
   if (digest && digest.recorded !== digest.recomputed) refusals.push({ code: "digest", check: "C3" });
+
+  const isinOf: Record<string, string> = {};
+  for (const t of built.trades) isinOf[built.activities[t.activity].row.sourceRecordId] = t.isin;
+  const pendingAtTo: PendingTrade[] = [
+    ...built.trades.flatMap((t, i) => (to < t.trade.settlementDate ? [{ origin: "drop" as const, recordId: built.activities[t.activity].row.sourceRecordId, trade: i }] : [])),
+    ...stored.activities
+      .filter((a) => isPosted(a) && a.localDate < from && (tradeMetadata(a)?.settlementDate ?? "") > to)
+      .map((a) => ({ origin: "stored" as const, recordId: a.recordId })),
+  ];
+
+  // Another client's files, a changed timezone or an edited committed history refuse the drop
+  // whatever its ledger says: stop before settlement pairing and C5's search, whose work is bounded
+  // but can be long (spec §3.6). The replay of the built activities (no rounding: it's cash only)
+  // still gives C7–C9.
+  if (refusals.some((r) => r.code === "timezone" || r.code === "client-code" || r.code === "digest")) {
+    const early = refusedEarly(input, pinned, refusals[0]);
+    return {
+      ...early, scope: "identity", fingerprint, digest, refusals, pendingAtTo, isinOf,
+      replay: replaySet(built.activities, built, stored.activities, from, to, listings),
+    };
+  }
 
   // Pairing prefers a matching under which C5 passes (spec §3.6); C5 is evaluated only with one.
   const footersPass = input.footersPass ?? true;
@@ -284,16 +314,6 @@ export function analyseDrop(input: DropInput): DropAnalysis {
     const late = historyOrderViolations(fresh, stored.activities, recordTo);
     if (late.length) refusals.push({ code: "history-order", check: "C11", recordIds: late });
   }
-  const isinOf: Record<string, string> = {};
-  for (const t of built.trades) isinOf[built.activities[t.activity].row.sourceRecordId] = t.isin;
-
-  const pendingAtTo: PendingTrade[] = [
-    ...built.trades.flatMap((t, i) => (to < t.trade.settlementDate ? [{ origin: "drop" as const, recordId: built.activities[t.activity].row.sourceRecordId, trade: i }] : [])),
-    ...stored.activities
-      .filter((a) => isPosted(a) && a.localDate < from && (tradeMetadata(a)?.settlementDate ?? "") > to)
-      .map((a) => ({ origin: "stored" as const, recordId: a.recordId })),
-  ];
-
   const intervals = interval && !interval.empty && relaxed && !relaxed.empty ? relaxed.byDate : {};
   // The record step 2 writes, at its largest (a first import's generation at the longest the host
   // makes, and `forgetting` set as Forget would write it), must fit the host's storage limit.
@@ -307,7 +327,7 @@ export function analyseDrop(input: DropInput): DropAnalysis {
     recordBytes = bytes;
   }
   return {
-    from, to, firstImport: !record || record.to === null, timezone: pinned, fingerprint, digest, batch,
+    scope: "full", from, to, firstImport: !record || record.to === null, timezone: pinned, fingerprint, digest, batch,
     pairing, interval, rounding, plan, planHash: hash, alreadyImported, toSend, overlap, pendingAtTo,
     replay: replaySet(effectiveInstants(plan, stored.activities), built, stored.activities, from, to, listings),
     intervals,

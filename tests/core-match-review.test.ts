@@ -321,6 +321,7 @@ test("carry-ins: by stored instant, then record ID on equal instants, whatever t
   const later = edit(g, (x) => x.recordId === s2.recordId, { instant: s1.instant });
   edit(g, (x) => x.recordId === s1.recordId, { instant: later.instant });
   g.activities = [...g.activities].reverse();
+  rehash(g);
   const b = analyse(g, S03(), LISTINGS, TZ).analysis;
   assert.deepEqual(b.pairing.due.slice(0, 2).map((d) => d.recordId), [s1.recordId, s2.recordId].sort());
 });
@@ -678,6 +679,7 @@ test("carry-ins follow stored instants even against record-ID order", () => {
     const late = early === sells[0].instant ? sells[1].instant : sells[0].instant;
     edit(f, (a) => a.recordId === x.recordId, { instant: early });
     edit(f, (a) => a.recordId === y.recordId, { instant: late });
+    rehash(f);
     const a = analyse(f, S03(), LISTINGS, TZ).analysis;
     assert.deepEqual(a.pairing.due.slice(0, 2).map((d) => d.recordId), [x.recordId, y.recordId], `swap ${swap}`);
   }
@@ -831,6 +833,7 @@ test("R2, Codex 12: carry-ins in exact instant order after a fractional read-bac
     const [s1, s2] = f.activities.filter((x) => x.activityType === "SELL");
     edit(f, (x) => x === s1, { instant: a1 });
     edit(f, (x) => x === s2, { instant: a2 });
+    rehash(f);
     const a = analyse(f, S03(), LISTINGS, TZ).analysis;
     assert.deepEqual(a.pairing.due.slice(0, 2).map((d) => d.recordId), [s2.recordId, s1.recordId], a1);
   }
@@ -3974,10 +3977,10 @@ test("Codex 2: a refused re-drop whose batch matches still can't be staged or co
   g.record = staged;
   const r = analyse(g, other, LISTINGS, TZ).analysis;
   assert.deepEqual(r.refusals.map((x) => x.code), ["client-code"]);
-  assert.deepEqual([r.planHash, r.from, r.to, r.toSend], [b.planHash, b.from, b.to, []]);
+  // Stopped before pairing (step 6): no plan, so nothing to send and no batch status.
+  assert.deepEqual([r.scope, r.plan, r.from, r.to, r.toSend, r.batch.kind], ["identity", [], b.from, b.to, [], "none"]);
   assert.throws(() => recordWithBatch(r, staged, "G9"), /refused drop/);
-  // A refused recovery-shaped drop (its batch matches) isn't checked either (round 21).
-  assert.equal(r.batch.kind, "recovery");
+  // A refused drop over the staged batch's period isn't checked either (round 21).
   assert.equal(r.holdingsCheck, false);
   assert.throws(() => commitPinned(r, staged, g.activities), /refused drop/);
 });
@@ -4183,9 +4186,14 @@ test("Codex 1: a committed row edited during recovery: refused at preview while 
   const { f } = crashedS03(2);
   nudgeDeposit(f);
   const r = analyse(f, S03(), LISTINGS, TZ).analysis;
-  assert.equal(r.batch.kind, "recovery");
-  assert.ok(r.toSend.length > 0);
-  assert.ok(r.refusals.some((x) => x.code === "digest"));
+  // Refused on the digest before pairing (step 6): no plan, no batch status.
+  assert.deepEqual([r.scope, r.refusals.map((x) => x.code)], ["identity", ["digest"]]);
+  // With the digest recomputed, the same state is a recovery with rows still to send.
+  const same = reloadFake(f);
+  same.record = { ...same.record!, digest: digestOf(same.activities, same.record!.to) };
+  const s = analyse(same, S03(), LISTINGS, TZ).analysis;
+  assert.equal(s.batch.kind, "recovery");
+  assert.ok(s.toSend.length > 0);
   // All six saved: the preview passes; the edit lands after it, and the read-back refuses.
   const { f: g, a } = crashedS03(6);
   const ok = analyse(g, S03(), LISTINGS, TZ).analysis;
@@ -4483,4 +4491,59 @@ test("Codex 5 (round 28): an append after history with an unparseable committed 
   const late = a.refusals.find((x) => x.code === "history-order");
   assert.ok(late && late.code === "history-order");
   assert.deepEqual([...late.recordIds].sort(), a.plan.map((p) => p.row.sourceRecordId).sort());
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Step 6: the early refusal (CodeRabbit, PR #6)
+
+test("step 6: a changed timezone, another client code or an edited history stops the drop before pairing, with the same codes", () => {
+  const cases: [string, Fake, Statement, string | undefined, string[]][] = [];
+  // Timezone: Wealthfolio now on UTC.
+  cases.push(["timezone", afterS01(), S03(), "UTC", ["timezone"]]);
+  // Client code: the same drop with another client's code throughout.
+  const other = readDrop(["transaction-statement", "bank-book", "open-lots", "capital-gain-loss"].map((n) => read(`s03-next-day/${n}.csv`).split("ZZ0001").join("ZZ0002"))).statement!;
+  cases.push(["client-code", afterS01(), other, TZ, ["client-code"]]);
+  // Digest: a committed deposit's amount edited.
+  const f = afterS01();
+  edit(f, (x) => x.activityType === "DEPOSIT", { amount: D("1") });
+  cases.push(["digest", f, S03(), TZ, ["digest"]]);
+  // All three at once, with a gap and a DRAFT row: every cheap refusal is still listed.
+  const g = afterS01();
+  edit(g, (x) => x.activityType === "DEPOSIT", { status: "DRAFT" });
+  const gap = { ...other, period: { from: "2026-11-23", to: "2026-11-25" } };
+  cases.push(["all", g, gap, "UTC", ["timezone", "gap", "client-code", "not-posted", "digest"]]);
+  for (const [name, fake, st, tz, want] of cases) {
+    const builds = reads.builds;
+    const a = analyse(fake, st, LISTINGS, tz).analysis;
+    assert.equal(reads.builds, builds + 1, name);
+    assert.deepEqual(a.refusals.map((r) => r.code), want, name);
+    assert.equal(a.scope, "identity", name);
+    // No pairing or C5 work at all, no rounding and no plan.
+    assert.deepEqual([a.pairing.due, a.pairing.searchWork, a.pairing.rowsExamined, a.pairing.complete, a.interval, a.relaxed, a.rounding.computed], [[], 0, 0, false, undefined, undefined, false], name);
+    assert.deepEqual([a.plan, a.toSend, a.intervals, a.holdingsCheck, a.recordBytes], [[], [], {}, false, 0], name);
+    // The replay still holds the built activities (C7–C9 run), but no rounding.
+    const built = build(st, LISTINGS, f.record!.timezone);
+    const rebuilt = a.replay.filter((x) => x.origin === "rebuilt").map((x) => x.recordId).sort();
+    assert.deepEqual(rebuilt, built.activities.map((x) => x.row.sourceRecordId).sort(), name);
+    assert.throws(() => recordWithBatch(a, fake.record, "G9"), /refused drop/, name);
+  }
+});
+
+test("step 6: a gap, a DRAFT row or an open batch alone doesn't stop the drop before pairing", () => {
+  const gap = analyse(afterS01(), { ...S03(), period: { from: "2026-11-23", to: "2026-11-25" } }, LISTINGS, TZ).analysis;
+  assert.equal(gap.scope, "full");
+  assert.equal(gap.refusals[0].code, "gap");
+  assert.ok(gap.pairing.due.length > 0);
+  // Another drop's batch open (s03 staged, two rows saved): refused on it, after the full analysis.
+  const { f: open } = crashedS03(2);
+  const other = analyse(open, S02(), LISTINGS, TZ).analysis;
+  assert.equal(other.scope, "full");
+  assert.ok(other.refusals.some((r) => r.code === "open-batch"));
+  assert.ok(other.pairing.due.length > 0);
+  const f = afterS01();
+  f.activities = [...f.activities, { ...f.activities[0], recordId: "ws1:later-draft", localDate: "2026-11-20", status: "DRAFT" }];
+  const draft = analyse(f, S03(), LISTINGS, TZ).analysis;
+  assert.equal(draft.scope, "full");
+  assert.ok(draft.refusals.some((r) => r.code === "not-posted"));
+  assert.ok(draft.pairing.due.length > 0);
 });
