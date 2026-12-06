@@ -117,6 +117,9 @@ test("n counts identical tuples only, across interleaved variants of every field
     assert.equal(r.activities[bt.activity].row.sourceRecordId, ws1(tuple), `row ${i}`);
     assert.deepEqual(r.activities[bt.stt!].tuple, ["stt", ...tuple]);
     assert.equal(r.activities[bt.stt!].row.sourceRecordId, ws1(["stt", ...tuple]));
+    // Each fill hashes its own printed name, an alias included (not one name per ISIN).
+    assert.equal(bt.nameHash, sha(t.name), `row ${i}: name hash`);
+    assert.equal(r.activities[bt.activity].row.metadata!.nameHash, sha(t.name), `row ${i}: metadata name hash`);
   }
   const dep = r.activities.filter((a) => a.role === "deposit");
   assert.deepEqual(dep.map((a) => [a.tuple, a.row.sourceRecordId, a.source]), [0, 1, 2].map((n) => {
@@ -149,10 +152,13 @@ test("decimals no binary64 number holds stay exact in every sent and tupled fiel
     assert.deepEqual([a.row.quantity, a.row.unitPrice, a.row.amount], [q, unit, amount], `trade ${i}: row`);
     assert.deepEqual(a.row.metadata, { settlementDate: "2026-11-16", stt: "100000000000000.01", settlementAmount: settlement, nameHash: sha("EXAMPLE INDUSTRIES LTD") });
     assert.deepEqual(a.tuple, tupleOf(t, ISINS.INDUSTRIES, 0));
+    assert.equal(a.row.sourceRecordId, ws1(tupleOf(t, ISINS.INDUSTRIES, 0)), `trade ${i}: ID`);
+    assert.deepEqual([bt.unitPrice.toString(), bt.amount.toString(), bt.settlementAmount.toString()], [unit, amount, settlement], `trade ${i}: built trade`);
     assert.deepEqual(a.tuple.slice(6, 9), [t.quantity.toString(), t.unitPrice.toString(), t.brkg.toString()]);
     assert.equal(a.cash.toString(), t.side === "BUY" ? `-${amount}` : amount);
     const fee = r.activities[bt.stt!];
     assert.deepEqual([fee.row.amount, fee.cash.toString()], ["100000000000000.01", "-100000000000000.01"]);
+    assert.equal(fee.row.sourceRecordId, ws1(["stt", ...tupleOf(t, ISINS.INDUSTRIES, 0)]), `trade ${i}: fee ID`);
   }
   const d = r.activities.find((a) => a.role === "deposit")!;
   assert.deepEqual([d.row.amount, d.tuple, d.cash.toString()], ["100000000000000.01", ["deposit", "2026-11-16", "100000000000000.01", 0], "100000000000000.01"]);
@@ -226,6 +232,7 @@ test("order ambiguity: exact net prices and quantities, every section, every gro
   ambiguous({ unitPrice: D("100"), brkg: D("0.06") }, { unitPrice: D("100.02"), brkg: D("0.08") });
   // Differences binary64 can't see: 100000000000000 + 0 against + 0.0001.
   ambiguous({ unitPrice: D("100000000000000"), brkg: D("0") }, { unitPrice: D("100000000000000"), brkg: D("0.0001") });
+  ambiguous({ quantity: D("100000000000000.001"), unitPrice: D("1"), brkg: D("0") }, { quantity: D("100000000000000.002"), unitPrice: D("1"), brkg: D("0") });
   // 7 and 7.001 shares; 4 × 100 and 2 × 200 (one amount); net 10 × 23 and 102 × 3 (one string if unseparated).
   ambiguous({}, { quantity: D("7.001") });
   ambiguous({ quantity: D("4"), unitPrice: D("100"), brkg: D("0") }, { quantity: D("2"), unitPrice: D("200"), brkg: D("0") });
@@ -381,6 +388,37 @@ test("Africa/Khartoum skipped 12:00–12:59 on 15/1/2000: orders 10,800–14,399
   refused(r);
 });
 
+test("America/St_Johns: a negative half-hour offset is written as -03:30", () => {
+  // Newfoundland standard time, UTC−3:30, on 1/1/2026.
+  assert.deepStrictEqual(wallTime("2026-01-01", 1, "America/St_Johns"), { date: "2026-01-01T09:00:01-03:30", instant: "2026-01-01T12:30:01+00:00" });
+});
+
+test("Pacific/Easter repeated 21:00–21:59 on 4/4/2026: those times exist (either instant), and times stay in order", () => {
+  // At 22:00 local (−05:00) clocks went back to 21:00 (−06:00). Order k is 09:00:00 + k seconds.
+  const at = (k: number) => wallTime("2026-04-04", k, "Pacific/Easter");
+  assert.deepStrictEqual(at(43_199), { date: "2026-04-04T20:59:59-05:00", instant: "2026-04-05T01:59:59+00:00" });
+  // A repeated wall time is either its first instant (−05:00) or its second (−06:00).
+  const either = (k: number, wall: string, firstUtc: string, secondUtc: string) => {
+    const t = at(k);
+    assert.ok(t, `order ${k} exists`);
+    const ok = (t.date === `2026-04-04T${wall}-05:00` && t.instant === `2026-04-05T${firstUtc}+00:00`)
+      || (t.date === `2026-04-04T${wall}-06:00` && t.instant === `2026-04-05T${secondUtc}+00:00`);
+    assert.ok(ok, JSON.stringify(t));
+  };
+  either(43_200, "21:00:00", "02:00:00", "03:00:00");
+  either(43_201, "21:00:01", "02:00:01", "03:00:01");
+  either(46_799, "21:59:59", "02:59:59", "03:59:59");
+  assert.deepStrictEqual(at(46_800), { date: "2026-04-04T22:00:00-06:00", instant: "2026-04-05T04:00:00+00:00" });
+  const instants = [43_199, 43_200, 43_201, 46_799, 46_800].map((k) => at(k)!.instant);
+  assert.deepEqual([...instants].sort(), instants);
+  assert.equal(new Set(instants).size, instants.length);
+  // A day of deposits through 21:00:00 builds.
+  const deps = Array.from({ length: 43_200 }, () => deposit({ tranDate: "2026-04-04", setDate: "2026-04-04", depWith: D("1") }));
+  const r = build(statement([], deps), LISTINGS, "Pacific/Easter");
+  assert.deepEqual(r.problems, []);
+  assert.equal(r.activities.length, 43_200);
+});
+
 test("timezones: a blank one is refused whole, the build reports its own, and an unknown one throws", () => {
   for (const blank of [" ", "\t "]) {
     const r = build(statement([trade()]), LISTINGS, blank);
@@ -412,7 +450,7 @@ test("name hashes are of the spec's normalised name: trim, collapse whitespace, 
 });
 
 test("SHA-256 matches node:crypto on multi-byte text, a lone surrogate (as U+FFFD) and 8,192 bytes", () => {
-  for (const s of ["é", "✈️", "😀", "\uD800", "x".repeat(8_192), "x".repeat(8_191), "é".repeat(4_096)]) {
+  for (const s of ["é", "e\u0301", "✈️", "😀", "\uD800", "x".repeat(8_192), "x".repeat(8_191), "é".repeat(4_096)]) {
     assert.equal(sha256Hex(s), sha(s), JSON.stringify(s.slice(0, 8)));
   }
   // A lone surrogate is encoded as U+FFFD, as TextEncoder and node:crypto both do.
