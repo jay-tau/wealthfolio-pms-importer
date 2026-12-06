@@ -59,12 +59,13 @@ export type Refusal =
   | { code: "interval-empty"; check: "C5"; row: number }
   /** The pairing search ran out of its work budget before finding an eligible matching (spec §3.6). */
   | { code: "pairing-budget"; check: "C5" }
-  /** C5's footers (Bank Total, Grand Total) failed, as step 6 reports through `footersPass`. */
+  /** C5's footers (Bank Total, Grand Total) failed: analyseDrop reads them from the statement (footers.ts). */
   | { code: "footers"; check: "C5" }
   | { code: "opening-balance"; check: "C5" }
   | { code: "interval-differs"; check: "C5"; dates: LocalDate[] }
   | { code: "interval-missing"; check: "C5"; dates: LocalDate[] }
-  | { code: "recovery-times"; check: "C11"; dates: LocalDate[] }
+  /** The dates whose rows can't be completed in order, and the plan indexes of those rows. */
+  | { code: "recovery-times"; check: "C11"; dates: LocalDate[]; rows: number[] }
   /** A row this drop adds would come before committed history in instant order (spec §3.7). */
   | { code: "history-order"; check: "C11"; recordIds: string[] }
   | { code: "time"; check: "build"; problem: BuildProblem }
@@ -223,9 +224,14 @@ export function analyseDrop(input: DropInput): DropAnalysis {
   // but can be long (spec §3.6). The replay of the built activities (no rounding: it's cash only)
   // still gives C7–C9.
   if (refusals.some((r) => r.code === "timezone" || r.code === "client-code" || r.code === "digest")) {
+    // Another period's open batch is known from its dates alone, plan or no plan: it's reported here
+    // too. (One of this period needs the plan hash, which the identity stop doesn't build.)
+    const staged = record?.batch;
+    const batch = staged && (staged.from !== from || staged.to !== to) ? batchStatus(record, from, to, "") : { kind: "none" as const };
+    if (batch.kind === "other") refusals.push({ code: "open-batch", check: "C3", message: batch.message });
     const early = refusedEarly(input, pinned, refusals[0]);
     return {
-      ...early, scope: "identity", fingerprint, digest, refusals, pendingAtTo, isinOf, overlap: notCompared(record, stored.activities, from),
+      ...early, scope: "identity", batch, fingerprint, digest, refusals, pendingAtTo, isinOf, overlap: notCompared(record, stored.activities, from),
       replay: replaySet(built.activities, built, stored.activities, from, to, listings),
     };
   }
@@ -301,7 +307,7 @@ export function analyseDrop(input: DropInput): DropAnalysis {
   if (batch.kind === "recovery") {
     const times = recoveryTimes(plan, stored.activities, pinned, record?.to ?? null);
     if (times.ok) plan = times.plan;
-    else refusals.push({ code: "recovery-times", check: "C11", dates: times.dates });
+    else refusals.push({ code: "recovery-times", check: "C11", dates: times.dates, rows: times.rows });
   }
   // The rows this drop adds or completes (to send, or saved by an unfinished batch), at the times
   // they'll have, must all come after the committed history before them (spec §3.7).

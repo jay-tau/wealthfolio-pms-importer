@@ -35,10 +35,11 @@ export {
 } from "./record.ts";
 export { replaySet, type ReplayItem } from "./replay.ts";
 export { Fraction } from "./fraction.ts";
+export { around, assign, assignToIntervals, classFlow, type Assignment, type AssignOptions } from "./assign.ts";
 export { fifoReplay, holdingOf, type Disposal, type FifoResult, type ReplayLot } from "./fifo.ts";
 export { footerMismatches, footersPass, type FooterColumn, type FooterMismatch } from "./footers.ts";
 export {
-  CHECK_IDS, CHECK_TITLES, ORDER_SENSITIVE_NOTE, assign, checkDrop, finding, findingDescriptions, maxMatching, problemReport,
+  CHECK_IDS, CHECK_TITLES, ORDER_SENSITIVE_NOTE, checkDrop, finding, findingDescriptions, problemReport,
   type AccountFacts, type CheckId, type CheckInput, type CheckReport, type CheckResult, type CheckStatus, type Finding, type FindingCode,
 } from "./checks.ts";
 export { computeRounding, roundingActivity, type RoundingDay, type RoundingResult } from "./rounding.ts";

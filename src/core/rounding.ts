@@ -37,7 +37,15 @@ export type RoundingResult =
   | { computed: false; reason: "refused" }
   /** A rounding falls on a date the pinned zone skipped, or outside the dates handled (spec §3.7). */
   | { computed: false; reason: "time"; problem: BuildProblem }
-  | { computed: true; days: RoundingDay[]; activities: BuiltActivity[] };
+  | {
+    computed: true; days: RoundingDay[]; activities: BuiltActivity[];
+    /**
+     * The cash booked as settled at `to`: the stored and rebuilt activities whose cash reaches the
+     * ledger by then, with the roundings. With Bank Book rows it's the last printed close; with
+     * none it's the last close the stored rows book (spec §6 C6).
+     */
+    settledAtTo: Decimal;
+  };
 
 /**
  * The rounding activity of a date (spec §3.4, §4.1), as the day's last activity, or undefined when
@@ -117,5 +125,8 @@ export function computeRounding(statement: Statement, built: BuildResult, stored
       settled = settled.add(rounding);
     }
   }
-  return { computed: true, days, activities };
+  // Everything that settles after the last ledger date, by `to`.
+  const { to } = statement.period;
+  while (e < eventDates.length && eventDates[e] <= to) settled = settled.add(events.get(eventDates[e++])!);
+  return { computed: true, days, activities, settledAtTo: settled };
 }
