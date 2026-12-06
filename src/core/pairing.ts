@@ -658,6 +658,10 @@ export function pairSettlements(
     depth--;
     if (depth >= 0) {
       rollback(marks[depth]);
+      // (tryFix keeps a complete matching at every node, so each branch reaches a leaf, which
+      // resets `since` to L, before backtracking; order[depth] then only decreases along a
+      // backtrack chain, and assigning it directly would be the same: an equivalent mutant,
+      // rounds 10 and 17.)
       since = Math.min(since, order[depth]);
     }
   }
