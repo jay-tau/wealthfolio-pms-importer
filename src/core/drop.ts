@@ -391,7 +391,17 @@ export type CommitResult =
  * Then the checkpoint: `to` = max(stored `to`, the drop's `to`), the digest of the rows dated ≤ it,
  * the drop's interval keys, and no batch.
  */
-export function commit(analysis: DropAnalysis, record: AccountRecord, storedAfter: readonly StoredActivity[], resolved: Listings = {}): CommitResult {
+export function commit(
+  analysis: DropAnalysis, record: AccountRecord, storedAfter: readonly StoredActivity[],
+  host: { timezoneNow: string | undefined; resolved?: Listings },
+): CommitResult {
+  const resolved = host.resolved ?? {};
+  // Wealthfolio's timezone, re-read by the host just before this call: if it changed since the
+  // record was pinned, Wealthfolio would book the rows on other dates, so nothing is published and
+  // the batch stays open (spec §7.2; round 22).
+  if (!timezoneMatches(record.timezone, host.timezoneNow)) {
+    throw new Error("Wealthfolio's timezone isn't the pinned one: the checkpoint can't be published");
+  }
   // Only an admitted drop, against the record step 2 wrote for it (its batch: this drop's period and
   // plan hash), whether or not anything was sent: a refused analysis has an empty plan and no keys,
   // and its read-back could otherwise pass and advance `to` with nothing imported or checked.
