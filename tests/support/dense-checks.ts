@@ -13,7 +13,7 @@ const n = Number(process.argv[2]);
 
 /** Money with two decimals from paise. */
 const rupees = (paise: number) => `${Math.floor(paise / 100)}.${String(paise % 100).padStart(2, "0")}`;
-interface Shape { lots: string[]; sales: { quantity: string; amount: string }[]; nudge?: (k: number) => string; nudgeCost?: (k: number) => string; scramble?: boolean }
+interface Shape { lots: string[]; sales: { quantity: string; amount: string }[]; nudge?: (k: number) => string; nudgeCost?: (k: number) => string; scramble?: boolean; forward?: boolean }
 const SHAPES: Record<string, (n: number) => Shape> = {
   // Codex's: n one-share sales at ₹15, relieving lots at distinct costs (₹10.00, ₹10.02, …).
   "equal-proceeds": (n) => ({ lots: Array.from({ length: n }, (_, k) => rupees(1000 + 2 * k)), sales: Array.from({ length: n }, () => ({ quantity: "1", amount: "15" })) }),
@@ -33,6 +33,14 @@ const SHAPES: Record<string, (n: number) => Shape> = {
   "cost-chain": (n) => ({ lots: Array.from({ length: n }, (_, k) => rupees(1000 + k)), sales: Array.from({ length: n }, () => ({ quantity: "1", amount: "15" })), nudgeCost: (k) => (k % 2 ? "0.01" : "0") }),
   // Both chains at once, the groups in a scrambled order.
   shuffled: (n) => ({ lots: Array.from({ length: n }, (_, k) => rupees(1000 + k)), sales: Array.from({ length: n }, (_, k) => ({ quantity: "1", amount: rupees(1500 + k) })), nudge: (k) => (k % 3 === 1 ? "-0.01" : "0"), nudgeCost: (k) => (k % 3 === 2 ? "0.01" : "0"), scramble: true }),
+  // Codex's (round 5): pairs of one-share lots at ₹10 + ₹0.03k and ₹990 − ₹0.03k, each pair sold
+  // for ₹300: equal totals, told apart only by their reliefs' costs.
+  "equal-totals": (n) => ({ lots: Array.from({ length: n }, (_, k) => [rupees(1000 + 3 * k), rupees(99000 - 3 * k)]).flat(), sales: Array.from({ length: n }, () => ({ quantity: "2", amount: "300" })) }),
+  // The same, the groups in FIFO order.
+  "equal-totals-forward": (n) => ({ ...SHAPES["equal-totals"](n), forward: true }),
+  // Beyond the windows (round 5): four-share sales whose reliefs share their dates, totals, cheapest
+  // and dearest costs (₹10 and ₹990), differing only in the middle two: the matching budget's case.
+  "middle-costs": (n) => ({ lots: Array.from({ length: n }, (_, k) => ["10", rupees(49000 + 3 * k), rupees(49000 - 3 * k), "990"]).flat(), sales: Array.from({ length: n }, () => ({ quantity: "4", amount: "1200" })) }),
   // Every group fits every sale: proceeds within a paisa of each other (₹15.00 and ₹15.01), costs ₹10.
   "all-compatible": (n) => ({ lots: Array.from({ length: n }, () => "10"), sales: Array.from({ length: n }, (_, k) => ({ quantity: "1", amount: k % 2 ? "15.01" : "15" })) }),
 };
@@ -78,22 +86,23 @@ if (mode === "lots") {
     saleAmount: dated ? D("2") : D("2").add(step(n - 1 - k)), gain: dated ? D("1") : D("1").add(step(n - 1 - k)),
   })) };
 } else if (mode === "lots-overlap") {
-  // C8 (round 4): n one-share lots bought on 13/11 at ₹10.0000, ₹10.0001, …, so each Open Lots row's
-  // ±₹0.01 total-cost window holds about 200 of them; the rows listed in reverse.
+  // C8 (rounds 4, 5): n one-share lots bought on 13/11 at ₹10.00000, ₹10.00001, …, each row printed
+  // from one (Unit Cost to 4 places, Total Cost to 2), so each row's effective cost interval (its
+  // unit-cost band within its total-cost band) holds about 10 lots; the rows listed in reverse.
   const st0 = csvDrop({ from: day, to: day, trades: [{ date: day, price: "1" }], rows: [{ kind: "dep", date: day, amount: "100000", balance: "100000" }, { kind: "buy", date: day, amount: "1", balance: "99999" }] });
   const a = analyse(emptyFake(), st0, listings, "Asia/Kolkata");
   built = a.built;
-  const cost = (k: number) => D("10").add(D("0.0001").mul(D(String(k))));
+  const cost = (k: number) => D("10").add(D("0.00001").mul(D(String(k))));
   analysis = { ...a.analysis, replay: Array.from({ length: n }, (_, k): ReplayItem => ({ origin: "stored", recordId: `BUY-${k}`, type: "BUY", localDate: "2026-11-13", instant: "2026-11-13T03:30:01+00:00", dayOrder: k, isin: ISIN, quantity: D("1"), amount: cost(k), cash: D("0") })) };
   const lot = { ...st0.openLots[0], isin: ISIN, buyDate: "2026-11-13", quantity: D("1") };
-  st = { ...st0, realised: [], openLots: Array.from({ length: n }, (_, k) => ({ ...lot, unitCost: cost(n - 1 - k), totalCost: cost(n - 1 - k).round(2) })) };
+  st = { ...st0, realised: [], openLots: Array.from({ length: n }, (_, k) => ({ ...lot, unitCost: cost(n - 1 - k).round(4), totalCost: cost(n - 1 - k).round(2) })) };
 } else if (mode.startsWith("shape:")) {
   // Adversarial but valid C9 shapes (round 4): one-share lots bought on 13/11 in order, sales on 16/11
   // relieving them FIFO; each sale's gains rows printed from its replayed disposals (exact, two
   // decimals), the groups listed in reverse. See SHAPES below for each.
   const shape = SHAPES[mode.slice(6)];
   if (!shape) throw new Error(`unknown shape ${mode}`);
-  const { lots, sales, nudge, nudgeCost, scramble } = shape(n);
+  const { lots, sales, nudge, nudgeCost, scramble, forward } = shape(n);
   const st0 = csvDrop({ from: day, to: day, trades: [{ date: day, price: "1" }], rows: [{ kind: "dep", date: day, amount: "100000", balance: "100000" }, { kind: "buy", date: day, amount: "1", balance: "99999" }] });
   const a = analyse(emptyFake(), st0, listings, "Asia/Kolkata");
   built = a.built;
@@ -108,7 +117,8 @@ if (mode === "lots") {
     const sa = plain(d.proceeds).add(D(nudge?.(k) ?? "0"));
     const pa = plain(d.cost).add(D(nudgeCost?.(k) ?? "0"));
     return { ...row, saleRef: `SR${k}`, saleQuantity: d.quantity, purchaseQuantity: d.quantity, saleAmount: sa, purchaseAmount: pa, gain: sa.sub(pa) };
-  }).reverse()).reverse();
+  }).reverse());
+  if (!forward) groups.reverse();
   // A fixed scramble (a multiplicative step through the indexes) instead of the reverse.
   if (scramble) {
     const order = Array.from({ length: groups.length }, (_, k) => (k * 7919) % groups.length);
@@ -118,6 +128,7 @@ if (mode === "lots") {
 } else throw new Error(`unknown mode ${mode}`);
 
 const t0 = performance.now();
-const rep = checkDrop({ statement: st, built, analysis, account });
+const budget = process.argv[4] ? Number(process.argv[4]) : undefined;
+const rep = checkDrop({ statement: st, built, analysis, account, ...(budget !== undefined ? { matchingBudget: budget } : {}) });
 const ms = performance.now() - t0;
-console.log(JSON.stringify({ n, ms: Math.round(ms), statuses: Object.fromEntries(rep.checks.map((c) => [c.check, c.status])), findings: rep.checks.reduce((t, c) => t + c.findings.length, 0) }));
+console.log(JSON.stringify({ n, ms: Math.round(ms), statuses: Object.fromEntries(rep.checks.map((c) => [c.check, c.status])), findings: rep.checks.reduce((t, c) => t + c.findings.length, 0), work: rep.matchingWork, codes: rep.checks.find((c) => c.check === "C9")!.findings.map((f) => f.code).slice(0, 5) }));

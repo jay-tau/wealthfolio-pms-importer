@@ -198,7 +198,7 @@ test("checks: 3,900 distinct, mutually compatible sales and groups match in C9 w
 // Round 4: Codex's shapes (equal-proceeds sales over lots of distinct costs, printed in reverse FIFO
 // order: 1,500 took 6.9 s and 3,000 took 28.8 s; one sale relieving 3,000 lots of distinct costs took
 // 1.1 s) and our own adversarial ones (tests/support/dense-checks.ts describes each), all valid.
-for (const shape of ["equal-proceeds", "equal-costs", "diagonal", "chain", "cost-chain", "shuffled", "one-sale-distinct", "one-sale-identical", "all-compatible"]) {
+for (const shape of ["equal-proceeds", "equal-costs", "diagonal", "chain", "cost-chain", "shuffled", "one-sale-distinct", "one-sale-identical", "all-compatible", "equal-totals", "equal-totals-forward"]) {
   test(`checks: C9's ${shape} shape at 9,500 sales or reliefs passes within seconds`, () => {
     const out = denseChecks(9_500, `shape:${shape}`);
     assert.equal(out.statuses.C9, "pass");
@@ -206,8 +206,19 @@ for (const shape of ["equal-proceeds", "equal-costs", "diagonal", "chain", "cost
   });
 }
 
-test("checks: 19,000 lots ₹0.0001 apart, each row's window holding about 200, listed in reverse, match in C8 within seconds", () => {
+test("checks: 19,000 lots ₹0.00001 apart, about 10 in each row's cost interval, listed in reverse, match in C8 within seconds", () => {
   const out = denseChecks(19_000, "lots-overlap");
   assert.deepEqual([out.statuses.C7, out.statuses.C8], ["pass", "pass"]);
+  assert.ok(out.ms < 5_000, `${out.ms} ms`);
+});
+
+// Round 5: equal-total sales told apart only by their reliefs' costs (Codex's: 600 reversed took 2.07 s
+// before) are in the loop above, both orders. A shape past every window, sales whose reliefs differ
+// only in their middle costs, still grows quadratically: the matching budget stops it at about 2 s,
+// and C9 fails on the budget, the drop refused.
+test("checks: 1,200 sales differing only in their reliefs' middle costs run C9 out of its work budget, in seconds", () => {
+  const out = denseChecks(1_200, "shape:middle-costs") as ReturnType<typeof denseChecks> & { work: { C9: number }; codes: string[] };
+  assert.equal(out.statuses.C9, "fail");
+  assert.ok(out.codes.includes("matching-budget"), JSON.stringify(out.codes));
   assert.ok(out.ms < 5_000, `${out.ms} ms`);
 });

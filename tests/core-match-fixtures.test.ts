@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  type AccountFacts, type CheckReport, type DropAnalysis, type Interval, type Listings, build, checkDrop, digestOf, findGap, problemReport,
+  type AccountFacts, type CheckReport, type DropAnalysis, type Interval, type Listings, build, checkDrop, digestOf, findGap, problemReport, shortDate,
 } from "../src/core/index.ts";
 import { Decimal, type Statement, readDrop } from "../src/wealthspectrum/index.ts";
 import {
@@ -272,7 +272,9 @@ test("s05: a gap, another client code and a changed timezone are each refused; t
   const g = gap.refusals.find((r) => r.code === "gap");
   assert.ok(g && g.code === "gap");
   // The screen's text, formatted from the analysis (the report's finding is fixed text only).
-  assert.equal(g.gap.message, (gapStep.checks!.C2 as { screenMessage: string }).screenMessage);
+  // The screen's text, worded from the gap's typed dates (the report's finding is fixed text only).
+  const screen = `Your last import ended ${shortDate(g.gap.lastTo)}. These files start ${shortDate(g.gap.from)}. Download them from ${shortDate(g.gap.downloadFrom)}.`;
+  assert.equal(screen, (gapStep.checks!.C2 as { screenMessage: string }).screenMessage);
   assert.equal(g.gap.downloadFrom, "2026-11-20");
 
   const cc = analyse(f, statementOf(stepOf("s05-refusals", "different client code").files!), LISTINGS, TZ).analysis;
@@ -378,7 +380,7 @@ test("s10 a, c: an interrupted first import recovers with the same drop; another
   const other = analyse(f, statementOf(S03().files), LISTINGS, TZ).analysis;
   const refusal = other.refusals.find((r) => r.code === "open-batch");
   assert.ok(refusal && refusal.code === "open-batch");
-  assert.match(refusal.message, /16\/11 to 19\/11/);
+  assert.deepEqual(refusal.batch, { from: "2026-11-16", to: "2026-11-19" });
 
   const recovery = { ...d, acts: withStatus(d.acts, (x) => (early(x) ? "already-imported" : "new")) };
   const before = cloneFake(f);

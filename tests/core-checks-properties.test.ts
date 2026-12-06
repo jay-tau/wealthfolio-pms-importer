@@ -75,10 +75,10 @@ test("a valid drop fails no check, at the first import and later", () =>
     assert.ok(r.checks.every((c) => c.status === "pass" || c.status === "not-applicable"));
   }));
 
-/** Each conditional tampering seen on an empty account and on a committed prefix (round 1, Codex 21). */
-const seen = new Set<string>();
-
-test("each file tampering fails its own check and no other (C7 with C8): the rest of the report is the untampered drop's", () =>
+test("each file tampering fails its own check and no other (C7 with C8): the rest of the report is the untampered drop's", () => {
+  // Each conditional tampering seen on an empty account and on a committed prefix (round 1, Codex
+  // 21), checked here, after the run that collects it (round 5).
+  const seen = new Set<string>();
   hegel.test((tc) => {
     const { f, p, committedTo } = draw(tc);
     // The untampered drop, on the same draw: what every check not tampered with must still give.
@@ -96,9 +96,7 @@ test("each file tampering fails its own check and no other (C7 with C8): the res
       assert.deepEqual(r.other, [], v.description);
       assert.equal(r.importable, false);
     }
-  }));
-
-test("every conditional tampering ran on an empty account and on a committed prefix", () => {
+  });
   for (const c of ["C4", "C5", "C6", "C9", "C10"]) for (const where of ["empty", "committed"]) assert.ok(seen.has(`${c} ${where}`), `${c} on a ${where} account`);
 });
 
@@ -106,7 +104,10 @@ test("an activity the add-on didn't write fails C3 alone", () =>
   hegel.test((tc) => {
     const { f, p } = draw(tc);
     const n = tc.draw(gs.integers({ minValue: 1, maxValue: 5 }));
-    const baseline = statusOf(reportOf(f, p));
+    // An importable baseline: C3 passes before the tampering (round 5).
+    const before = reportOf(f, p);
+    assert.ok(before.importable, describe(before));
+    const baseline = statusOf(before);
     const r = reportOf(f, p, { ...ACCOUNT, foreignActivities: n });
     assert.deepEqual([statusOf(r), r.other], [{ ...baseline, C3: "fail" }, []], describe(r));
   }));
@@ -118,7 +119,11 @@ test("a committed row edited on a day the drop overlaps (its digest recomputed) 
     const overlapped = f.activities.map((a, i) => [a, i] as const).filter(([a]) => a.localDate >= p.from && a.localDate <= committedTo!);
     tc.assume(overlapped.length > 0);
     const [row, i] = tc.draw(gs.sampledFrom(overlapped));
-    const baseline = statusOf(reportOf(f, p));
+    // An importable baseline: C11 passes before the edit (round 5).
+    const before = reportOf(f, p);
+    assert.ok(before.importable, describe(before));
+    assert.equal(statusOf(before).C11, "pass");
+    const baseline = statusOf(before);
     const field = tc.draw(gs.sampledFrom(["amount", "fee"] as const));
     f.activities = f.activities.map((a, j) => (j === i ? { ...a, [field]: a[field].add(Decimal.parse("0.01")) } : a));
     f.record = { ...f.record!, digest: digestOf(f.activities, f.record!.to) };

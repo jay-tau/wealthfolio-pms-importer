@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   type AccountFacts, type BuildResult, type CheckId, type CheckReport, type DropAnalysis, type Listings, type ReplayItem,
-  Fraction, ORDER_SENSITIVE_NOTE, assign, assignToIntervals, checkDrop, digestOf, recordWithBatch, fifoReplay, findingDescriptions, footerMismatches, footersPass, problemReport,
+  Fraction, MATCHING_BUDGET, ORDER_SENSITIVE_NOTE, assign, assignToIntervals, checkDrop, digestOf, recordWithBatch, fifoReplay, findingDescriptions, footerMismatches, footersPass, problemReport,
 } from "../src/core/index.ts";
 import { Decimal, type Statement, problem, readDrop } from "../src/wealthspectrum/index.ts";
 import { buildProblem } from "../src/core/problems.ts";
@@ -1497,4 +1497,113 @@ test("round 4, mutation pass: an augmenting path moves no more than each of its 
   assert.equal(ok.filter((p) => p.right === 1).length, 3);
   // One "b" is left over, paired (failing) with one of the two class 2 items left.
   assert.deepEqual([a.pairs.filter((p) => !p.ok).length, a.left.length, a.right.length], [1, 0, 1]);
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Step 6, review round 5
+
+test("round 5: the matching budget, one unit under and one over, for C8 and for C9", () => {
+  const r = s01();
+  const used = check(r).matchingWork;
+  assert.ok(used.C8 > 0 && used.C9 > 0);
+  assert.ok(used.C8 < MATCHING_BUDGET / 100 && used.C9 < MATCHING_BUDGET / 100);
+  for (const c of ["C8", "C9"] as const) {
+    const exact = checkDrop({ statement: r.st, built: r.built, analysis: r.analysis, account: ACCOUNT, matchingBudget: used[c] });
+    assert.equal(result(exact, c).status, "pass", `${c} at its work`);
+    assert.equal(exact.matchingWork[c], used[c]);
+    const short = checkDrop({ statement: r.st, built: r.built, analysis: r.analysis, account: ACCOUNT, matchingBudget: used[c] - 1 });
+    assert.deepEqual([result(short, c).status, codes(short, c), short.importable], ["fail", ["matching-budget"], false], `${c} a unit short`);
+    assert.deepEqual(result(short, c).findings[0].at, [{ file: c === "C8" ? 3 : 4, report: c === "C8" ? "openLots" : "capitalGainLoss" }]);
+  }
+});
+
+test("round 5, item 2: finding descriptions carry no figures, and an out-of-range date's finding no calendar bounds", () => {
+  for (const d of findingDescriptions()) assert.ok(!/[0-9₹]/.test(d), d);
+  assert.ok(!/[0-9₹]/.test(ORDER_SENSITIVE_NOTE));
+  const r = s01();
+  const out = check(r, { analysis: { ...r.analysis, scope: "early", refusals: [{ code: "period-out-of-range", check: "C2", problem: buildProblem("date-out-of-range", { file: 1, report: "transactionStatement" }) }] } });
+  const f = result(out, "C2").findings[0];
+  assert.deepEqual([f.code, f.at], ["period-out-of-range", [{ file: 1, report: "transactionStatement" }]]);
+  assert.ok(!/1990|2099/.test(f.message), f.message);
+});
+
+test("round 5, Codex 3: an empty lot-selection setting is an override; C3 alone fails", () => {
+  const rep = check(s01(), {}, { ...ACCOUNT, accounting: { ...ACCOUNT.accounting, lotSelectionStrategy: "" } });
+  assert.deepEqual([failing(rep), codes(rep, "C3")], [["C3"], ["account-accounting"]]);
+});
+
+test("round 5, Codex 4: a settled ₹15.00 sale without STT printed at ₹15.01 fails C4 alone", () => {
+  const r = s01();
+  const s2 = r.built.trades.findIndex((t) => t.trade.side === "SELL" && t.amount.eq(D("999.7996")));
+  const built = { ...r.built, trades: r.built.trades.map((t, i) => (i === s2 ? { ...t, amount: D("15"), trade: { ...t.trade, stt: D("0"), settlementAmount: D("15.01") } } : t)) };
+  const rep = check(r, { built });
+  assert.deepEqual([failing(rep), codes(rep, "C4")], [["C4"], ["settlement-amount"]]);
+});
+
+test("round 5, Codex 5: a −₹10 close against +₹10 Appraisal Cash fails C6 alone", () => {
+  const f = emptyFake();
+  const st = csvDrop({ from: "2026-11-16", to: "2026-11-16", trades: [{ date: "2026-11-16", price: "10" }], rows: [{ kind: "buy", date: "2026-11-16", amount: "10", balance: "-10" }] });
+  const r = run(f, { ...st, appraisal: { cash: D("10"), recPayable: D("0") } });
+  const rep = check(r);
+  assert.deepEqual([failing(rep), codes(rep, "C6")], [["C6"], ["appraisal-cash"]]);
+  assert.deepEqual(failing(check(r, { st: { ...r.st, appraisal: { cash: D("-10"), recPayable: D("0") } } })), []);
+});
+
+test("round 5, Codex 6: three groups all printed ₹15.01 against sales of ₹15.00, ₹15.01 and ₹15.02 (two reassignments) pass", () => {
+  const items = [
+    item({ type: "BUY", localDate: "2026-11-18", isin: Q, quantity: D("3"), amount: D("30"), recordId: "qb", dayOrder: 90 }),
+    ...["15", "15.01", "15.02"].map((a, k) => item({ type: "SELL", localDate: "2026-11-19", isin: Q, quantity: D("1"), amount: D(a), recordId: `qs${k}`, dayOrder: 90 + k })),
+  ];
+  const g = (ref: string, gain: string) => qRow({ saleRef: ref, purchaseDate: "2026-11-18", saleAmount: D("15.01"), purchaseAmount: D("10"), gain: D(gain) });
+  assert.deepEqual(codes(withQ(items, [g("A", "5"), g("B", "5.02"), g("C", "4.99")]), "C9"), []);
+});
+
+test("round 5, Codex 7: an augmenting path releases one copy from a class holding two", () => {
+  // Two sets of same-day one-share sales from ₹10 lots: ₹25.00, ₹25.00, ₹25.01 and ₹15.00, ₹15.00,
+  // ₹15.01. Each set's groups print the lower proceeds; the third group's gain is a paisa low, so it
+  // fits only a lower-proceeds sale. The ₹15 groups print first.
+  const sets = [["15", "15", "15.01"], ["25", "25", "25.01"]];
+  const items = [
+    item({ type: "BUY", localDate: "2026-11-18", isin: Q, quantity: D("6"), amount: D("60"), recordId: "qb", dayOrder: 90 }),
+    ...sets.flat().map((a, k) => item({ type: "SELL", localDate: "2026-11-19", isin: Q, quantity: D("1"), amount: D(a), recordId: `qs${k}`, dayOrder: 90 + k })),
+  ];
+  const rows = sets.flatMap(([low], j) => [0, 1, 2].map((k) => qRow({
+    saleRef: `S${j}${k}`, purchaseDate: "2026-11-18", saleAmount: D(low), purchaseAmount: D("10"), gain: D(low).sub(D("10")).sub(D(k === 2 ? "0.01" : "0")),
+  })));
+  assert.deepEqual(codes(withQ(items, rows), "C9"), []);
+});
+
+test("round 5, Codex 8: same-day deposits of ₹5 and ₹7 against credits of ₹7 and ₹5 pass C10", () => {
+  const r = s01();
+  const dep = r.st.ledger.findIndex((x) => x.kind === "Cash Deposits" && x.setDate === "2026-11-18");
+  const d = r.st.ledger[dep];
+  const ledger = [...r.st.ledger.slice(0, dep), { ...d, depWith: D("5") }, { ...d, depWith: D("7"), source: { ...d.source, record: 99 } }, ...r.st.ledger.slice(dep + 1)];
+  const f = r.st.capitalFlows![1];
+  const flows = [r.st.capitalFlows![0], { ...f, credit: D("7") }, { ...f, credit: D("5"), source: { ...f.source, record: 98 } }];
+  assert.deepEqual(codes(check(r, { st: { ...r.st, ledger, capitalFlows: flows } }), "C10"), []);
+});
+
+test("round 5, Codex 9: an interrupted first import re-dropped under another timezone leaves C11 'not evaluated', the saved row POSTED or DRAFT", () => {
+  for (const status of ["POSTED", "DRAFT"]) {
+    const f = emptyFake();
+    const a = analyse(f, S01(), LISTINGS, TZ).analysis;
+    importInto(f, a, [{ ...storedFromPlan(a.plan[a.toSend[0]]), status }], { crash: true });
+    assert.equal(f.record!.to, null);
+    const r = run(f, S01(), "UTC");
+    assert.equal(r.analysis.scope, "identity", status);
+    assert.equal(result(check(r), "C11").status, "not-evaluated", status);
+  }
+});
+
+test("round 5, agy 1: the bottleneck when the end has more room than the start has items, and the reverse", () => {
+  const fits = (l: string, r: number) => l === "a" || r === 1;
+  const run_ = (lefts: string[], rights: number[]) => assign(lefts, rights, { keyL: () => "", keyR: () => "", viewL: (l) => l, viewR: (r) => r, ok: fits });
+  // room[end] > left[i0]: "a" ×2 take both 1s first; "b" frees one by moving an "a" to a 2.
+  const x = run_(["a", "a", "b"], [1, 1, 2, 2]);
+  assert.deepEqual([x.pairs.filter((p) => p.ok).length, x.left.length, x.right.length + x.pairs.filter((p) => !p.ok).length], [3, 0, 1]);
+  for (const p of x.pairs.filter((q) => q.ok)) assert.ok(fits(p.left, p.right));
+  // left[i0] > room[end]: two "b"s, one 2 to move an "a" to.
+  const y = run_(["a", "a", "b", "b"], [1, 1, 2]);
+  assert.deepEqual([y.pairs.filter((p) => p.ok).length, y.left.length + y.pairs.filter((p) => !p.ok).length, y.right.length], [3, 1, 0]);
+  for (const p of y.pairs.filter((q) => q.ok)) assert.ok(fits(p.left, p.right));
 });
