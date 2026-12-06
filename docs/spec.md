@@ -271,8 +271,9 @@ it visits after the initial maximum matching (which isn't charged), and each Ban
 check walks (forward or backward, in its incremental walk) costs one, charged before it's spent, so
 the budget is never exceeded and bounds the whole search's work, checks included: at most
 100,000,000 such operations. The time that takes depends on the operations: on a laptop the
-bracketing and long-prefix benchmarks (tests/core-match-dense.test.ts) take about 2 seconds, and a
-16,011-row drop with an impossible penultimate balance took about 60 seconds in a review. Moving
+bracketing benchmark (tests/core-match-dense.test.ts) takes about 2 seconds, and the long-prefix
+one (tests/core-match-worst.test.ts: 16,000 rows that every check walks with a non-empty interval,
+emptying only at the penultimate balance) about a minute, as a 16,011-row case did in a review. Moving
 the analysis off the UI thread is step 8's; the budget isn't retuned here. If it runs out first, the first complete
 matching found (or, before any, the complete matching the initial maximum matching gave) is taken
 as not eligible, and the drop is refused (`pairing-budget`). When C5's matching-independent parts
@@ -605,12 +606,17 @@ relies on finding keys by prefix: every key the add-on reads or deletes is named
      after the record's `to`, no add-on row may be other than POSTED, and the committed rows (dated
      ≤ the record's `to`) must still give the record's digest, so an edit made during the wait can't
      become part of the new checkpoint. Otherwise nothing is written and the batch stays open.
-  4. Re-read Wealthfolio's effective timezone again: if it isn't the pinned one, Wealthfolio now
-     books the rows on other dates (16/11 at 09:00 in Kolkata is 15/11 in Los Angeles), so nothing
-     is written and the batch stays open (`commit` takes the current zone and refuses). Otherwise
-     write the drop's interval keys under the record's generation, then publish the checkpoint: one write of the record with
+  4. Re-read Wealthfolio's effective timezone for the read-back: if it isn't the pinned one,
+     Wealthfolio now books the rows on other dates (16/11 at 09:00 in Kolkata is 15/11 in Los
+     Angeles), so nothing is written and the batch stays open (`commit` takes the current zone and
+     refuses). Otherwise write the drop's interval keys under the record's generation. Then, at the
+     last moment, re-read the timezone once more, immediately before writing the account record: on
+     a mismatch the record isn't written and the batch stays open (the keys just written are dated
+     after the record's `to`, so they aren't committed and are ignored). Otherwise publish the
+     checkpoint: one write of the record with
      `to` = max(stored `to`, new `to`), the new `digest`, and `batch` cleared. Interval keys after the
-     old `to` count only once that write lands.
+     old `to` count only once that write lands. An unset setting (undefined or "") means UTC
+     throughout.
 - **Recovery**: while a record has a `batch`, only a drop with the same `from`, `to` and planHash is
   accepted; the screen says which period to drop again. Rows already stored are checked against the
   plan, extras refuse the drop, the missing rows are sent (if none are missing, `import` isn't
