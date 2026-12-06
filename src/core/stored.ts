@@ -237,11 +237,17 @@ export function economicOfPlanned(a: BuiltActivity, dayOrder: number = a.order):
   };
 }
 
-/** The fields on which two activities with one record ID differ. */
+/**
+ * The fields on which two activities with one record ID differ. (Equivalent mutants, round 14:
+ * planned fees and taxes are always zero, so comparing them more loosely changes nothing on valid
+ * plans.)
+ */
 export function economicDifferences(a: Economic, b: Economic): EconomicField[] {
   return ECONOMIC_FIELDS.filter((f) => a[f] !== b[f]);
 }
 
+// Record IDs are lowercase hexadecimal after "ws1:", so a locale-aware sort orders them as this
+// code-unit sort does (round 14: an equivalent mutant in the collations tested).
 const hashList = (xs: Economic[]) =>
   sha256Hex(canonicalJson([...xs].sort((a, b) => (a.recordId < b.recordId ? -1 : a.recordId > b.recordId ? 1 : 0))));
 

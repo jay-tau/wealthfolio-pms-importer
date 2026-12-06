@@ -175,6 +175,8 @@ export function recoveryTimes(
       // A retimed row keeps the day's 3-hour margin: a saved row moved late (or early) makes the
       // inferred offset carry the missing rows towards midnight, where a 3-hour difference between
       // the browser's rules and Wealthfolio's would put them on another date.
+      // Retimed payloads are whole seconds, so flooring changes nothing here; it's kept for one rule
+      // throughout (round 14: an equivalent mutant on valid inputs).
       const ms = floorMs(at);
       const secs = localSecondsOf(ms, timezone);
       const inWindow = secs >= RETIMED_WINDOW.from && secs <= RETIMED_WINDOW.to;

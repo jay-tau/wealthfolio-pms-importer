@@ -195,7 +195,9 @@ export function analyseDrop(input: DropInput): DropAnalysis {
   const footersPass = input.footersPass ?? true;
   // The stored walk (§3.4) is what storage keeps and what committed keys are compared with; each
   // matching's own exact walk decides whether it's eligible. Both are built only once a complete
-  // matching is being checked (C5 isn't evaluated otherwise), and not at all when the footers fail.
+  // matching is being checked (C5 isn't evaluated otherwise). When the footers fail, the search
+  // never builds the incremental checker; the diagnostics below still build both walks for the
+  // chosen matching.
   let relaxed: IntervalWalk | undefined;
   const relaxedOf = (due: readonly DueTrade[]) => {
     if (!relaxed) {
@@ -396,6 +398,8 @@ export function commit(analysis: DropAnalysis, record: AccountRecord, storedAfte
   const fresh = compared.filter(({ s }) => record.to === null || s.localDate > record.to).map(({ s }) => ({ recordId: s.recordId, localDate: s.localDate, instant: s.instant }));
   const historyOrder = historyOrderViolations(fresh, storedAfter, record.to);
   // Every fresh row keeps the day's 3-hour margin on its planned date (spec §7.2), as recovery checked.
+  // (Selecting these by planned date instead of stored date refuses the same read-backs: C11 checks
+  // the stored date against the planned one independently; round 14, an equivalent mutant.)
   const outsideMargin = compared
     .filter(({ s }) => record.to === null || s.localDate > record.to)
     .filter(({ s, i }) => !inMargin(s.instant, analysis.plan[i].localDate, analysis.timezone))
