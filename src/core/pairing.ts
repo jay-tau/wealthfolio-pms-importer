@@ -138,8 +138,8 @@ export const PAIRING_BUDGET = 20_000;
 /**
  * Work budget for the search after a complete matching is known: candidate rows examined (tried or skipped), candidate edges
  * visited, and rows the eligibility check walks, so it bounds the whole search's work, checks
- * included, at 100,000,000 operations (spec §3.6: about 2 s in the dense benchmarks, up to about
- * 60 s measured on one 16,011-row case). When it runs out the search stops as when the matching budget
+ * included, at 100,000,000 operations (spec §3.6: about 2 s in the bracketing benchmark, about a
+ * minute in the long-prefix one, tests/core-match-worst.test.ts). When it runs out the search stops as when the matching budget
  * does: the first complete matching found (or, before any, the one the maximum matching gave) is
  * taken as not eligible, and the drop is refused (spec §3.6).
  */
