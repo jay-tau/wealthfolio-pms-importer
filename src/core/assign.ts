@@ -34,8 +34,16 @@ export interface Matching<L, R, VL, VR> {
   ok: (l: VL, r: VR) => boolean;
   /** An exact necessary condition for `ok`: equal index keys. */
   index?: { l: (v: VL) => string; r: (v: VR) => string };
-  /** Another: the right view's value lies in the left view's [lo, hi]. */
-  near?: { range: (v: VL) => [Fraction, Fraction] | undefined; value: (v: VR) => Fraction };
+  /**
+   * Others: for each, the right view's value lies in the left view's [lo, hi]. Each left item scans
+   * only the narrowest of its windows; the first orders the greedy pass (by the window's upper end).
+   */
+  near?: Near<VL, VR>[];
+}
+
+export interface Near<VL, VR> {
+  range: (v: VL) => [Fraction, Fraction] | undefined;
+  value: (v: VR) => Fraction;
 }
 
 interface Bucket<L, R> { l: { item: L; at: number }[]; r: { item: R; at: number }[] }
@@ -77,6 +85,18 @@ function classesOf<T, V>(items: { item: T; at: number }[], view: (t: T) => V): C
   return [...by.values()];
 }
 
+/** The first index in `sorted` whose value is above `hi`. */
+function upperBound(sorted: readonly Fraction[], hi: Fraction): number {
+  let a = 0;
+  let b = sorted.length;
+  while (a < b) {
+    const m = (a + b) >>> 1;
+    if (sorted[m].cmp(hi) <= 0) a = m + 1;
+    else b = m;
+  }
+  return a;
+}
+
 /** The first index in `sorted` whose value isn't below `lo`. */
 function lowerBound(sorted: readonly Fraction[], lo: Fraction): number {
   let a = 0;
@@ -89,71 +109,99 @@ function lowerBound(sorted: readonly Fraction[], lo: Fraction): number {
   return a;
 }
 
+/** One ordering of a group's right classes: by a near value, with a path-compressed "next with room". */
+interface Order { ids: number[]; values: Fraction[]; pos: Map<number, number>; next: number[] }
+
 /**
  * Within each bucket of equal keys, as many passing pairs as there can be, then the bucket's
  * leftovers paired in order (failing), then what's left of either side (see the file's comment).
  */
 export function assign<L, R, VL, VR>(lefts: readonly L[], rights: readonly R[], m: Matching<L, R, VL, VR>): Assignment<L, R> {
   const out: Assignment<L, R> = { pairs: [], left: [], right: [] };
+  const near = m.near ?? [];
   for (const b of buckets(lefts, rights, m.keyL, m.keyR)) {
     const cl = classesOf(b.l, m.viewL);
     const cr = classesOf(b.r, m.viewR);
-    // Right classes by index key, each list in order of its value.
-    const groups = new Map<string, { ids: number[]; values: Fraction[]; next: number[] }>();
+    // Right classes by index key; for each, one ordering per near dimension (or one in plain order).
+    const groups = new Map<string, Order[]>();
+    const members = new Map<string, number[]>();
     for (const [j, c] of cr.entries()) {
       const k = m.index ? m.index.r(c.view) : "";
-      let g = groups.get(k);
-      if (!g) groups.set(k, (g = { ids: [], values: [], next: [] }));
-      g.ids.push(j);
+      const list = members.get(k);
+      if (list) list.push(j);
+      else members.set(k, [j]);
     }
-    for (const g of groups.values()) {
-      if (m.near) {
-        const v = new Map(g.ids.map((j) => [j, m.near!.value(cr[j].view)]));
-        g.ids.sort((x, y) => v.get(x)!.cmp(v.get(y)!) || x - y);
-        g.values = g.ids.map((j) => v.get(j)!);
+    const ordered = (ids: number[], values: Fraction[]): Order => ({
+      ids, values, pos: new Map(ids.map((j, k) => [j, k])), next: Array.from({ length: ids.length + 1 }, (_, k) => k),
+    });
+    for (const [k, ids] of members) {
+      if (near.length === 0) groups.set(k, [ordered(ids, [])]);
+      else {
+        groups.set(k, near.map((n) => {
+          const v = new Map(ids.map((j) => [j, n.value(cr[j].view)]));
+          const sorted = [...ids].sort((x, y) => v.get(x)!.cmp(v.get(y)!) || x - y);
+          return ordered(sorted, sorted.map((j) => v.get(j)!));
+        }));
       }
-      g.next = Array.from({ length: g.ids.length + 1 }, (_, k) => k);
     }
+    const indexOf = (i: number) => (m.index ? m.index.l(cl[i].view) : "");
+    // The narrowest window of a left class: an ordering and [from, to) in it, both ends by binary search.
+    const windowOf = (i: number): { o: Order; from: number; to: number } | undefined => {
+      const orders = groups.get(indexOf(i));
+      if (!orders) return undefined;
+      if (near.length === 0) return { o: orders[0], from: 0, to: orders[0].ids.length };
+      let best: { o: Order; from: number; to: number } | undefined;
+      for (const [d, n] of near.entries()) {
+        const range = n.range(cl[i].view);
+        if (!range) return undefined;
+        const o = orders[d];
+        const w = { o, from: lowerBound(o.values, range[0]), to: upperBound(o.values, range[1]) };
+        if (!best || w.to - w.from < best.to - best.from) best = w;
+      }
+      return best;
+    };
     const room = cr.map((c) => c.items.length);
     const left = cl.map((c) => c.items.length);
     // flow[j]: the left classes holding right class j, and how many of its items each holds.
     const flow = cr.map(() => new Map<number, number>());
-    const windowOf = (i: number) => {
-      const g = groups.get(m.index ? m.index.l(cl[i].view) : "");
-      if (!g) return undefined;
-      if (!m.near) return { g, from: 0, to: g.ids.length };
-      const range = m.near.range(cl[i].view);
-      if (!range) return undefined;
-      const from = lowerBound(g.values, range[0]);
-      let to = from;
-      while (to < g.ids.length && g.values[to].cmp(range[1]) <= 0) to++;
-      return { g, from, to };
-    };
-    // Full right classes are skipped by a path-compressed pointer to the next one with room.
-    const free = (g: { next: number[] }, k: number) => {
+    const free = (o: Order, k: number) => {
       let root = k;
-      while (g.next[root] !== root) root = g.next[root];
-      while (g.next[k] !== root) [g.next[k], k] = [root, g.next[k]];
+      while (o.next[root] !== root) root = o.next[root];
+      while (o.next[k] !== root) [o.next[k], k] = [root, o.next[k]];
       return root;
+    };
+    // A full right class is skipped from then on, in every ordering of its group.
+    const full = (j: number) => {
+      for (const o of groups.get(m.index ? m.index.r(cr[j].view) : "")!) {
+        const k = o.pos.get(j)!;
+        o.next[k] = k + 1;
+      }
     };
     const give = (i: number, j: number, n: number) => {
       flow[j].set(i, (flow[j].get(i) ?? 0) + n);
       room[j] -= n;
       left[i] -= n;
+      if (room[j] === 0) full(j);
     };
-    // Greedy: each left class takes compatible right classes with room, in order of value.
-    for (const i of cl.keys()) {
+    // Greedy: left classes by the upper end of their first window (optimal when compatibility is
+    // that interval alone), each taking compatible right classes with room in its narrowest window.
+    const firstHi = cl.map((c) => (near.length ? near[0].range(c.view)?.[1] : undefined));
+    const byHi = [...cl.keys()].sort((x, y) => {
+      const a = firstHi[x];
+      const c = firstHi[y];
+      return a && c ? a.cmp(c) || x - y : x - y;
+    });
+    for (const i of byHi) {
       const w = windowOf(i);
       if (!w) continue;
-      for (let k = free(w.g, w.from); k < w.to && left[i] > 0; k = free(w.g, k + 1)) {
-        const j = w.g.ids[k];
-        if (!m.ok(cl[i].view, cr[j].view)) continue;
-        give(i, j, Math.min(left[i], room[j]));
-        if (room[j] === 0) w.g.next[k] = k + 1;
+      for (let k = free(w.o, w.from); k < w.to && left[i] > 0; k = free(w.o, k + 1)) {
+        const j = w.o.ids[k];
+        if (m.ok(cl[i].view, cr[j].view)) give(i, j, Math.min(left[i], room[j]));
       }
     }
-    // Augmenting paths, one item at a time: from a left class with items left, breadth-first through
-    // compatible right classes (evaluated as reached) and the left classes holding them.
+    // Augmenting paths: from a left class with items left, breadth-first through compatible right
+    // classes (evaluated as reached) and the left classes holding them; each path moves as many
+    // items as all its steps allow.
     for (const i0 of cl.keys()) {
       while (left[i0] > 0) {
         const viaR = new Map<number, number>(); // right class → the left class it was reached from
@@ -165,7 +213,7 @@ export function assign<L, R, VL, VR>(lefts: readonly L[], rights: readonly R[], 
           const w = windowOf(i);
           if (!w) continue;
           for (let k = w.from; k < w.to && end < 0; k++) {
-            const j = w.g.ids[k];
+            const j = w.o.ids[k];
             if (viaR.has(j) || !m.ok(cl[i].view, cr[j].view)) continue;
             viaR.set(j, i);
             if (room[j] > 0) end = j;
@@ -173,18 +221,22 @@ export function assign<L, R, VL, VR>(lefts: readonly L[], rights: readonly R[], 
           }
         }
         if (end < 0) break;
-        // Shift one item along the path: the last left class takes `end`, each earlier one takes
-        // the right class it reached the next through, releasing one of it.
-        room[end] -= 1;
+        // The bottleneck: the room at the end, the items left at the start, and each step's release.
+        let f = Math.min(room[end], left[i0]);
+        for (let j = end, i = viaR.get(j)!; viaL.get(i)! >= 0; j = viaL.get(i)!, i = viaR.get(j)!) f = Math.min(f, flow[viaL.get(i)!].get(i)!);
+        // Shift f items along the path: the last left class takes `end`, each earlier one takes the
+        // right class it reached the next through, releasing as many of it.
+        room[end] -= f;
+        if (room[end] === 0) full(end);
         let j = end;
         for (let i = viaR.get(j)!; ; ) {
-          flow[j].set(i, (flow[j].get(i) ?? 0) + 1);
+          flow[j].set(i, (flow[j].get(i) ?? 0) + f);
           const back = viaL.get(i)!;
           if (back < 0) {
-            left[i] -= 1;
+            left[i] -= f;
             break;
           }
-          const n = flow[back].get(i)! - 1;
+          const n = flow[back].get(i)! - f;
           if (n === 0) flow[back].delete(i);
           else flow[back].set(i, n);
           j = back;

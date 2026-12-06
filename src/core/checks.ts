@@ -510,7 +510,13 @@ function pendingCheck(statement: Statement, analysis: DropAnalysis, replayCash: 
   // half-paisa balance the other way from the day that committed it (C5 allows either): the replay
   // books that day's own print, so its cash is compared with the close it books (spec §6 C6).
   const booked = statement.ledger.length === 0 ? analysis.rounding.settledAtTo : close;
-  if (replayCash.sub(booked).sub(printed).abs().gt(PAISA.mul(n).add(HALF_PAISA))) out.push(finding("replay-cash", [rowPos(statement, "bankBook", statement.sources.grandTotal)]));
+  if (replayCash.sub(booked).sub(printed).abs().gt(PAISA.mul(n).add(HALF_PAISA))) {
+    // The close it used (the Grand Total, or with no detail row the Opening Balance that C5 tied to
+    // the booked close), and the pending trades.
+    const trades = where(pending.map((p) => p.recordId));
+    const closeRow = statement.ledger.length === 0 ? rowPos(statement, "bankBook", statement.sources.opening) : rowPos(statement, "bankBook", statement.sources.grandTotal);
+    out.push(finding("replay-cash", [closeRow, ...trades.at], trades.recordIds));
+  }
   return evaluated(out);
 }
 
@@ -611,7 +617,9 @@ const rowMatches = (r: RowView, d: DisposalView) =>
 function matchRows<R, D>(rows: readonly R[], disposals: readonly D[], rv: (r: R) => RowView, dv: (d: D) => DisposalView) {
   return assign(rows, disposals, {
     keyL: (r) => rowKey(rv(r)), keyR: (d) => rowKey(dv(d)), viewL: rv, viewR: dv, ok: rowMatches,
-    near: { range: (v) => around(v.saleAmount, PAISA), value: (v) => v.proceeds },
+    // Windows on proceeds and on cost: a sale's equal-proceeds reliefs of different lots are told
+    // apart by cost, equal-cost ones by proceeds.
+    near: [{ range: (v) => around(v.saleAmount, PAISA), value: (v) => v.proceeds }, { range: (v) => around(v.purchaseAmount, PAISA), value: (v) => v.cost }],
   });
 }
 
@@ -653,17 +661,22 @@ const reliefs = (xs: readonly { purchaseDate: LocalDate; quantity: Decimal }[]) 
  */
 function matchSales<S extends ReplayItem>(groups: readonly GainsRow[][], sales: readonly S[], disposalsOf: ReadonlyMap<string, readonly Disposal[]>) {
   const quantity = (g: readonly GainsRow[]) => g.reduce((t, r) => t.add(r.saleQuantity), Decimal.ZERO);
-  return assign<GainsRow[], S, { rows: RowView[]; saleAmount: Decimal }, { disposals: DisposalView[]; proceeds: Fraction }>(groups, sales, {
+  return assign<GainsRow[], S, { rows: RowView[]; saleAmount: Decimal; purchaseAmount: Decimal }, { disposals: DisposalView[]; proceeds: Fraction; cost: Fraction }>(groups, sales, {
     keyL: (g) => `${g[0].isin}|${g[0].saleDate}|${quantity(g).toString()}`,
     keyR: (s) => `${s.isin ?? ""}|${s.localDate}|${s.quantity?.toString() ?? ""}`,
-    viewL: (g) => ({ rows: byJson(g.map(rowView)), saleAmount: g.reduce((t, r) => t.add(r.saleAmount), Decimal.ZERO) }),
+    viewL: (g) => ({
+      rows: byJson(g.map(rowView)), saleAmount: g.reduce((t, r) => t.add(r.saleAmount), Decimal.ZERO), purchaseAmount: g.reduce((t, r) => t.add(r.purchaseAmount), Decimal.ZERO),
+    }),
     viewR: (s) => {
       const ds = byJson((disposalsOf.get(s.recordId) ?? []).map(disposalView));
-      return { disposals: ds, proceeds: ds.reduce((t, d) => t.add(d.proceeds), Fraction.ZERO) };
+      return { disposals: ds, proceeds: ds.reduce((t, d) => t.add(d.proceeds), Fraction.ZERO), cost: ds.reduce((t, d) => t.add(d.cost), Fraction.ZERO) };
     },
     ok: (g, s) => groupMatches(g.rows, s.disposals),
     index: { l: (g) => reliefs(g.rows), r: (s) => reliefs(s.disposals) },
-    near: { range: (g) => around(g.saleAmount, totalsTolerance(g.rows.length)), value: (s) => s.proceeds },
+    near: [
+      { range: (g) => around(g.saleAmount, totalsTolerance(g.rows.length)), value: (s) => s.proceeds },
+      { range: (g) => around(g.purchaseAmount, totalsTolerance(g.rows.length)), value: (s) => s.cost },
+    ],
   });
 }
 
@@ -695,8 +708,11 @@ function realisedCheck(statement: Statement, analysis: DropAnalysis, disposals: 
   const out: Finding[] = [];
   // A group whose rows disagree on the security or the sale date is no sale's.
   const all = [...groups.values()];
-  const consistent = all.filter((g) => g.every((r) => r.isin === g[0].isin && r.saleDate === g[0].saleDate));
-  for (const g of all) if (!consistent.includes(g)) out.push(finding("gains-group-unmatched", at(g)));
+  const consistent: GainsRow[][] = [];
+  for (const g of all) {
+    if (g.every((r) => r.isin === g[0].isin && r.saleDate === g[0].saleDate)) consistent.push(g);
+    else out.push(finding("gains-group-unmatched", at(g)));
+  }
   // Each group to one sale with its security, sale date and quantity whose disposals its rows match,
   // wherever such a one-to-one assignment exists (matchSales).
   const a = matchSales(consistent, sales, disposalsOf);
@@ -730,7 +746,7 @@ function groupFindings(group: readonly GainsRow[], saleId: string, disposals: re
     const lot = where([p.right.lotRecordId]);
     out.push(finding("gains-row-amounts", [...at(p.left), ...sale.at, ...lot.at], [...sale.recordIds, ...lot.recordIds]));
   }
-  for (const r of a.left) out.push(finding("gains-row-unmatched", at(r)));
+  for (const r of a.left) out.push(finding("gains-row-unmatched", [...at(r), ...sale.at], sale.recordIds));
   if (a.right.length) {
     const lots = where([...new Set(a.right.map((d) => d.lotRecordId))]);
     out.push(finding("gains-disposal-unmatched", [...sale.at, ...lots.at], [...sale.recordIds, ...lots.recordIds]));
@@ -750,11 +766,20 @@ function capitalCheck(statement: Statement): { status: CheckStatus; findings: Fi
   const out: Finding[] = [];
   for (const f of flows) if (f.debit.sign() > 0) out.push(finding("capital-debit", [pos("capitalRegister", f.source)]));
   const deposits = statement.ledger.filter((r) => r.kind === "Cash Deposits");
+  // Deposits by Set Date and exact amount, each list in Bank Book order, consumed from the front.
+  const key = (date: LocalDate, amount: Decimal) => `${date}|${amount.toString()}`;
+  const byKey = new Map<string, number[]>();
+  for (const [k, d] of deposits.entries()) {
+    const list = byKey.get(key(d.setDate, d.depWith));
+    if (list) list.push(k);
+    else byKey.set(key(d.setDate, d.depWith), [k]);
+  }
+  for (const list of byKey.values()) list.reverse();
   const used = new Set<number>();
   for (const f of flows) {
     if (f.credit.sign() <= 0) continue;
-    const i = deposits.findIndex((d, k) => !used.has(k) && d.setDate === f.setDate && d.depWith.eq(f.credit));
-    if (i < 0) out.push(finding("capital-unmatched", [pos("capitalRegister", f.source)]));
+    const i = byKey.get(key(f.setDate, f.credit))?.pop();
+    if (i === undefined) out.push(finding("capital-unmatched", [pos("capitalRegister", f.source)]));
     else used.add(i);
   }
   for (const [k, d] of deposits.entries()) if (!used.has(k)) out.push(finding("deposit-unmatched", [pos("bankBook", d.source)]));

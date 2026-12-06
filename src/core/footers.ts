@@ -27,6 +27,8 @@ export function footerMismatches(statement: Statement): FooterMismatch[] {
   for (const footer of ["bankTotal", "grandTotal"] as const) {
     const f: Amounts = statement.footers[footer];
     for (const column of COLUMNS) if (f[column].sub(sums[column]).abs().gt(tolerance)) out.push({ footer, column });
+    // Exactly: both are printed to the paisa, so a half-paisa tolerance here would accept the same
+    // files (an equivalent mutant, round 4).
     if (!f.balance.eq(last)) out.push({ footer, column: "balance" });
   }
   return out;
