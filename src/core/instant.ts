@@ -15,6 +15,10 @@ export function instantSeconds(text: string): Decimal | undefined {
   if (!m) return undefined;
   const [y, mo, d, h, mi, s] = m.slice(1, 7).map(Number);
   if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || s > 59) return undefined;
+  // A day past the month's end (30 February, 31 April) rolls over in Date.UTC; the round trip
+  // catches it. The month and day checks each catch every rollover on their own, so a mutant of one
+  // is masked by the other; the year check covers years Date.UTC maps (0–99 → 1900–1999), outside
+  // any activity date. tests/core-match-review.test.ts keeps invalid-calendar vectors here.
   const wall = Date.UTC(y, mo - 1, d, h, mi, s);
   const check = new Date(wall);
   if (check.getUTCFullYear() !== y || check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== d) return undefined;

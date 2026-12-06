@@ -162,7 +162,8 @@ export function compareRows(plan: readonly BuiltActivity[], compared: readonly {
  * (`fresh`: its instant, as it will be or was sent) must be strictly later, by exact instant, than
  * every committed add-on row (POSTED, dated ≤ the record's `to`) dated before the earliest fresh
  * row's date. Wealthfolio's FIFO orders lots by instant, so a new lot sent before an older one
- * would be relieved first. Returns the fresh record IDs that aren't.
+ * would be relieved first. Returns the fresh record IDs that aren't. A committed row whose instant
+ * doesn't parse can't be ordered against, so every fresh row fails (closed, not skipped).
  */
 export function historyOrderViolations(
   fresh: readonly { recordId: string; localDate: LocalDate; instant: string }[], stored: readonly StoredActivity[], recordTo: LocalDate | null,
@@ -173,7 +174,8 @@ export function historyOrderViolations(
   for (const a of stored) {
     if (!isPosted(a) || a.localDate > recordTo || a.localDate >= earliest) continue;
     const t = instantSeconds(a.instant);
-    if (t && (!latest || t.gt(latest))) latest = t;
+    if (!t) return fresh.map((f) => f.recordId);
+    if (!latest || t.gt(latest)) latest = t;
   }
   if (!latest) return [];
   return fresh.filter((f) => {
@@ -193,10 +195,10 @@ export function duplicateIds(stored: readonly StoredActivity[]): string[] {
 /**
  * C11: on committed days in [from, to], stored and rebuilt activities match one-to-one by record ID
  * and agree on every compared field. Times are compared as each stored activity's local date (its
- * instant read in the pinned zone, as the host normalised it) and its same-day order (its rank by
- * instant among that date's matched stored activities, against the rebuilt one's rank among the
- * same activities), not as exact instants: a tz database update may move rebuilt instants without
- * making the stored ones wrong. A rebuilt activity without an `assetId` isn't compared on asset: the
+ * instant read in the pinned zone, as the host normalised it) and its global rank (its rank by exact
+ * instant among all compared stored activities, across dates, against the rebuilt one's rank by
+ * (date, same-day order) among the same activities; see compareRows), not as exact instants: a tz
+ * database update may move rebuilt instants without making the stored ones wrong. A rebuilt activity without an `assetId` isn't compared on asset: the
  * host passes each listing's recorded `assetId` (spec §5). After the record's `to`, stored
  * activities are allowed only as part of this drop's open batch, and then each must equal its
  * planned row the same way.

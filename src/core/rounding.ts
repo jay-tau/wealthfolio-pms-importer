@@ -62,7 +62,9 @@ export function computeRounding(statement: Statement, built: BuildResult, stored
   if (!pairing.complete) return { computed: false, reason: "unpaired-ledger" };
   const { from } = statement.period;
 
-  // The last row of each ledger date, in date order.
+  // The last row of each ledger date, in date order. (The parser already refuses a Bank Book whose
+  // Set Dates go backwards, so the sort below changes nothing today; it keeps this pass correct
+  // without that guarantee. A mutant that drops it is equivalent under the parser.)
   const lastRow = new Map<LocalDate, { balance: Decimal; source: Source }>();
   for (const row of statement.ledger) lastRow.set(row.setDate, { balance: row.balance, source: row.source });
   const dates = [...lastRow.keys()].sort();
@@ -86,6 +88,9 @@ export function computeRounding(statement: Statement, built: BuildResult, stored
     add(a.localDate, cash.neg());
     add(m.settlementDate, cash);
   }
+  // The builder and parser give every activity cashDate ≥ localDate (a trade's settlement date is
+  // never before its trade date; other rows have cashDate = localDate), so the max is cashDate today;
+  // it's kept as a guard, and a mutant that takes cashDate alone is equivalent under that invariant.
   for (const a of built.activities) add(a.cashDate > a.localDate ? a.cashDate : a.localDate, a.cash);
   const eventDates = [...events.keys()].sort();
   let e = 0;

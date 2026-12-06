@@ -138,10 +138,13 @@ export function storedCash(a: StoredActivity): Decimal {
 /**
  * An activity's normalised fields, each as canonical text (or null when the activity has none).
  *
- * C11 compares `localDate` and `dayOrder` rather than the instant (spec §6 C11, §3.7): a tz database
+ * C11 compares `localDate` and `dayOrder` rather than the instant (spec §6 C11, §3.7), where
+ * `dayOrder` is a global rank: a stored row's rank by exact instant among all compared rows, across
+ * dates, against its planned row's rank by (date, same-day order) among the same rows. A tz database
  * update can move every rebuilt instant for dates already imported, while the stored rows stay right
  * (09:00 + k on their date). The digest covers stored rows only, so it keeps the stored `instant`;
- * the plan hash uses `localDate` and `dayOrder`, so a recovery after such an update hashes the same.
+ * the plan hash uses `localDate` and each row's same-day order (not a global rank), so a recovery
+ * after such an update hashes the same.
  */
 export interface Economic {
   recordId: string;
@@ -151,7 +154,7 @@ export interface Economic {
   /** The exact instant in UTC with all its fractional digits (digest only; null elsewhere). */
   instant: string | null;
   localDate: string;
-  /** 1-based same-day order (C11 and the plan hash; null in the digest). */
+  /** 1-based order: C11's global rank, the plan hash's same-day order; null in the digest. */
   dayOrder: number | null;
   quantity: string | null;
   unitPrice: string | null;
@@ -186,7 +189,7 @@ const decString = (s: string | undefined) => {
   return d === undefined ? `invalid:${s}` : d.toString();
 };
 
-/** A stored activity's fields; `dayOrder` is its rank among its date's stored activities (C11), or null. */
+/** A stored activity's fields; `dayOrder` is its global rank by exact instant among the compared stored activities (C11), or null. */
 export function economicOfStored(a: StoredActivity, dayOrder: number | null = null): Economic {
   return {
     recordId: a.recordId,
@@ -209,7 +212,7 @@ export function economicOfStored(a: StoredActivity, dayOrder: number | null = nu
 
 /**
  * A planned activity's fields. `asset` is the row's `assetId` when the confirmed listing has one,
- * else null; `dayOrder` its order on its date unless given; no instant.
+ * else null; `dayOrder` its same-day order unless given (C11 gives its global rank); no instant.
  */
 export function economicOfPlanned(a: BuiltActivity, dayOrder: number = a.order): Economic {
   const r = a.row;
