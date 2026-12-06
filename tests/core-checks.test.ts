@@ -1382,3 +1382,16 @@ test("round 3, agy 4: the identity stop reports a batch sharing only `from`, or 
     assert.deepEqual([r.analysis.scope, r.analysis.batch.kind, codes(check(r), "C3")], ["identity", "other", ["open-batch"]], JSON.stringify(period));
   }
 });
+
+test("round 3, mutation pass: the printed-prices case takes the first of two fitting rows, in Bank Book order", () => {
+  const a = readDrop([read("s01-inception/transaction-statement.csv"), read("s11-ledger-precision/a-prices/bank-book.csv"), read("s01-inception/open-lots.csv"), read("s01-inception/capital-gain-loss.csv"), read("s01-inception/portfolio-appraisal.csv"), read("s01-inception/capital-register.csv")]).statement!;
+  const r = run(emptyFake(), a);
+  const t3 = r.built.trades.find((t) => t.amount.eq(D("2948.3676")))!;
+  const due = r.analysis.pairing.due.findIndex((d) => d.trade === r.built.trades.indexOf(t3));
+  const row = a.ledger.findIndex((x) => x.source.record === 11);
+  // A second row like record 11, later in the Bank Book (a made-up record 99).
+  const twin = { ...a.ledger[row], source: { ...a.ledger[row].source, record: 99, line: 102 } };
+  const st = { ...a, ledger: [...a.ledger, twin] };
+  const analysis = { ...r.analysis, pairing: { ...r.analysis.pairing, unpairedLegs: [{ due, kind: "trade" as const }], unpairedRows: [row, st.ledger.length - 1] } };
+  assert.deepEqual(result(check(r, { st, analysis }), "C4").findings.map((x) => [x.code, x.at.map((p) => p.record)]), [["printed-prices", [t3.trade.source.record, 11]], ["unpaired-row", [99]]]);
+});

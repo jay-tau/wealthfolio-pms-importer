@@ -626,7 +626,12 @@ function totalsMatch(rows: readonly RowView[], disposals: readonly DisposalView[
   return proceeds.within(sum((r) => r.saleAmount), tolerance) && cost.within(sum((r) => r.purchaseAmount), tolerance) && proceeds.sub(cost).within(sum((r) => r.gain), tolerance);
 }
 
-/** A group passes against a sale: groupFindings would give nothing (the same conditions, no diagnostics). */
+/**
+ * A group passes against a sale: groupFindings would give nothing (the same conditions, no
+ * diagnostics). (Under matchSales's index, equal reliefs, no row or disposal is ever left over, so
+ * dropping that condition here is an equivalent mutant there, round 3; it's kept so the predicate
+ * stands on its own.)
+ */
 function groupMatches(rows: readonly RowView[], disposals: readonly DisposalView[]): boolean {
   if (rows.some((r) => !r.purchaseQuantity.eq(r.quantity))) return false;
   const a = matchRows(rows, disposals, (r) => r, (d) => d);
