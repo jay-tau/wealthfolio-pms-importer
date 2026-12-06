@@ -10,7 +10,8 @@
 // offsets.) All of them must imply one offset, a whole number of
 // minutes (RFC 3339 offsets have no seconds); otherwise the drop is refused before `import`. Then the
 // date's rows, stored ones at their instants and missing ones at the computed instants, must be
-// strictly increasing in planned order and each must read back on the planned date. Dates without
+// strictly increasing in planned order and each must read back on the planned date, and across all
+// dates the planned rows' instants must increase in planned (date, order) order. Dates without
 // stored rows use the current rules.
 
 import { Decimal } from "../wealthspectrum/decimal.ts";
@@ -116,5 +117,17 @@ export function recoveryTimes(plan: readonly BuiltActivity[], stored: readonly S
     if (!ordered) bad.push(date);
     else adjusted.push(date);
   }
-  return bad.length ? { ok: false, dates: bad } : { ok: true, plan: out, adjusted };
+  if (bad.length) return { ok: false, dates: bad };
+  // Across dates too: every planned row, stored ones at their instants and the rest at the instants
+  // they'll be sent with, strictly increasing in planned (date, order) order. Wealthfolio's FIFO
+  // orders lots by instant, so a row that lands before an earlier date's row would change it.
+  const times = out.map((a) => {
+    const s = storedById.get(a.row.sourceRecordId);
+    return instantSeconds(s ? s.instant : a.instant);
+  });
+  for (let k = 1; k < out.length; k++) {
+    const [prev, cur] = [times[k - 1], times[k]];
+    if (!prev || !cur || !prev.lt(cur)) bad.push(out[k].localDate);
+  }
+  return bad.length ? { ok: false, dates: [...new Set(bad)] } : { ok: true, plan: out, adjusted };
 }

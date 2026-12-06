@@ -148,7 +148,7 @@ export interface Economic {
   type: string;
   subtype: string | null;
   asset: string | null;
-  /** ISO instant with milliseconds (digest only; null elsewhere). */
+  /** The exact instant in UTC with all its fractional digits (digest only; null elsewhere). */
   instant: string | null;
   localDate: string;
   /** 1-based same-day order (C11 and the plan hash; null in the digest). */

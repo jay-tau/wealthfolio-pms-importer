@@ -20,7 +20,7 @@ export {
   type IntervalEmpty, type IntervalStart, type IntervalWalk,
 } from "./interval.ts";
 export {
-  HALF_PAISA, PAIRING_BUDGET, carryIns, dueLegs, legCash, pairSettlements,
+  HALF_PAISA, PAIRING_BUDGET, PAIRING_WORK_BUDGET, carryIns, dueLegs, legCash, pairSettlements,
   type DueTrade, type Leg, type Pair, type Pairing,
 } from "./pairing.ts";
 export {

@@ -69,6 +69,8 @@ export interface Pairing {
   eligible: boolean;
   /** Rows tried by the search, rejected prefixes included (a measure of its work). */
   searchSteps: number;
+  /** The search stopped on PAIRING_WORK_BUDGET before finding an eligible matching. */
+  workExhausted: boolean;
   /** Complete matchings checked for eligibility (at most PAIRING_BUDGET). */
   matchingsChecked: number;
   /** Candidate edges examined by the matching and its augmenting paths (a measure of its work). */
@@ -126,6 +128,14 @@ export function dueLegs(statement: Statement, built: BuildResult, stored: Stored
 
 /** Search budget: complete matchings (counted up to swapping interchangeable legs) checked for eligibility. */
 export const PAIRING_BUDGET = 20_000;
+
+/**
+ * Work budget for the search after a complete matching is known: rows tried plus candidate edges
+ * visited. About 2 seconds on a laptop. When it runs out the search stops as when the matching budget
+ * does: the first complete matching found (or, before any, the one the maximum matching gave) is
+ * taken as not eligible, and the drop is refused (spec §3.6).
+ */
+export const PAIRING_WORK_BUDGET = 100_000_000;
 
 /**
  * Ledger rows a leg can pair with, in Bank Book order, found through an index, not a scan. Legs
@@ -210,7 +220,7 @@ function candidates(statement: Statement, due: readonly DueTrade[], legs: readon
  * is reused between calls (read it, don't keep it). `changed` lists the legs (indexes into `pairs`)
  * that may differ from the previous call; undefined means all of them (the first call).
  */
-export type Eligible = (due: DueTrade[], pairs: Pair[], changed?: readonly number[]) => boolean;
+export type Eligible = (due: DueTrade[], pairs: Pair[], changed?: readonly number[]) => boolean | "never";
 
 /**
  * Pairs the due legs with the ledger rows. `eligible` says whether C5 passes under a complete
@@ -271,6 +281,7 @@ export function pairSettlements(
   const legRow = new Int32Array(L).fill(-1);
   const rowOwner = new Int32Array(R).fill(-1);
   let steps = 0;
+  let workExhausted = false;
   let edges = 0;
   let checked = 0;
 
@@ -419,7 +430,7 @@ export function pairSettlements(
       due, carryIns: carry, pairs: toPairs(rows), deposits,
       unpairedLegs: legs.filter((_, l) => rows[l] < 0),
       unpairedRows: [...legRows.filter((r) => !used.has(r)), ...unpairedDeposits].sort((a, b) => a - b),
-      complete: isComplete, eligible: isComplete && isEligible, searchSteps: steps, matchingsChecked: checked, edgeVisits: edges, rowCash,
+      complete: isComplete, eligible: isComplete && isEligible, searchSteps: steps, matchingsChecked: checked, edgeVisits: edges, rowCash, workExhausted,
     };
   };
   if (L !== legRows.length || matched !== L) return result(legRow, false, false);
@@ -471,6 +482,9 @@ export function pairSettlements(
     lastRow[sig[l]] = cand[l][0];
   }
   undo.length = 0;
+  // The complete matching to fall back on if the work budget runs out before the first leaf.
+  const initial = legRow.slice();
+  const searchStart = steps + edges;
   const order: number[] = [];
   for (let l = 0; l < L; l++) if (!fixed[l]) order.push(l);
   const D = order.length;
@@ -519,7 +533,10 @@ export function pairSettlements(
         changed = order.slice(a);
         for (const l of changed) shown[l] = { ...legs[l], row: legRow[l] };
       }
-      const ok = eligible(due, shown, changed);
+      const verdict = eligible(due, shown, changed);
+      // "never": nothing can be eligible (C5's fixed parts fail), so stop at the first matching.
+      if (verdict === "never") break;
+      const ok = verdict;
       since = L;
       if (ok) {
         best = legRow.slice();
@@ -549,6 +566,10 @@ export function pairSettlements(
       const owner = rowOwner[r];
       if (owner >= 0 && fixed[owner]) continue;
       if (failed[depth].has(rowClass[r])) continue;
+      if (steps + edges - searchStart > PAIRING_WORK_BUDGET) {
+        workExhausted = true;
+        break;
+      }
       steps++;
       marks[depth] = undo.length;
       if (tryFix(leg, r, k)) {
@@ -564,6 +585,7 @@ export function pairSettlements(
       rollback(marks[depth]);
       failed[depth].add(rowClass[r]);
     }
+    if (workExhausted) break;
     if (advanced) continue;
     // Leg order[depth] has no row left: back to the leg before, undoing its try.
     depth--;
@@ -572,5 +594,5 @@ export function pairSettlements(
       since = Math.min(since, order[depth]);
     }
   }
-  return best ? result(best, true, true) : result(first!, true, false);
+  return best ? result(best, true, true) : result(first ?? initial, true, false);
 }

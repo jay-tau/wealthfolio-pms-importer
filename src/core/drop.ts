@@ -6,10 +6,11 @@
 // Also the storage writes of the write protocol (spec §7.2): the record with the batch before
 // `import`, and the checkpoint after it, once the stored rows are verified against the plan.
 
+import { Decimal } from "../wealthspectrum/decimal.ts";
 import type { LocalDate, Statement } from "../wealthspectrum/types.ts";
 import type { BuildResult, BuiltActivity, Listings } from "./build.ts";
 import { type IntervalWalk, relaxedWalk, walkChecker, walkInterval, walkPasses } from "./interval.ts";
-import { type Pairing, pairSettlements } from "./pairing.ts";
+import { type DueTrade, type Pairing, legCash, pairSettlements } from "./pairing.ts";
 import {
   type BatchStatus, type Gap, type Overlap, batchStatus, compareOverlap, compareRows, duplicateIds, findGap, fingerprintOf, timezoneMatches,
 } from "./periods.ts";
@@ -52,6 +53,8 @@ export type Refusal =
   | { code: "digest"; check: "C3" }
   | { code: "unpaired-ledger"; check: "C4" }
   | { code: "interval-empty"; check: "C5"; row: number }
+  /** The pairing search ran out of its work budget before finding an eligible matching (spec §3.6). */
+  | { code: "pairing-budget"; check: "C5" }
   /** C5's footers (Bank Total, Grand Total) failed, as step 6 reports through `footersPass`. */
   | { code: "footers"; check: "C5" }
   | { code: "opening-balance"; check: "C5" }
@@ -114,7 +117,7 @@ function refusedEarly(input: DropInput, pinned: string, refusal: Refusal): DropA
   return {
     from, to, firstImport: !record || record.to === null, timezone: pinned, fingerprint: fingerprintOf(input.salt, input.statement.clientCode),
     digest: undefined, batch: { kind: "none" },
-    pairing: { due: [], carryIns: [], pairs: [], deposits: [], unpairedLegs: [], unpairedRows: [], complete: false, eligible: false, searchSteps: 0, matchingsChecked: 0, edgeVisits: 0, rowCash: [] },
+    pairing: { due: [], carryIns: [], pairs: [], deposits: [], unpairedLegs: [], unpairedRows: [], complete: false, eligible: false, searchSteps: 0, matchingsChecked: 0, edgeVisits: 0, rowCash: [], workExhausted: false },
     interval: undefined, rounding: { computed: false, reason: "refused" }, plan: [], planHash: planHash([]), alreadyImported: [], toSend: [],
     overlap: { applicable: false, storedUnmatched: [], rebuiltUnmatched: [], differing: [], afterTo: [], afterToUnexplained: [], needsReview: [], duplicates: [], ok: false },
     pendingAtTo: [], replay: [], intervals: {}, isinOf: {}, refusals: [refusal],
@@ -166,22 +169,34 @@ export function analyseDrop(input: DropInput): DropAnalysis {
   // matching is being checked (C5 isn't evaluated otherwise), and not at all when the footers fail.
   let rowCash: (Interval | undefined)[] = [];
   let relaxed: IntervalWalk | undefined;
-  const relaxedOf = () => (relaxed ??= relaxedWalk(statement, stored, rowCash));
-  let checker: ReturnType<typeof walkChecker> | undefined;
-  const pairing = pairSettlements(statement, built, stored, (due, pairs, changed) => {
-    if (!footersPass) return false;
-    if (!checker) {
-      const r = relaxedOf();
-      checker = walkChecker(statement, stored, walkPasses(r) && (r.opening?.consistent ?? true));
+  const relaxedOf = (due: readonly DueTrade[]) => {
+    if (!relaxed) {
+      // Each date's exact trade cash: every due leg settles on its own Set Date in this Bank Book.
+      const byDate = new Map<LocalDate, Decimal>();
+      for (const d of due) byDate.set(d.settlementDate, (byDate.get(d.settlementDate) ?? Decimal.ZERO).add(legCash(d, "trade")));
+      relaxed = relaxedWalk(statement, stored, rowCash, byDate);
     }
-    return checker(due, pairs, changed);
+    return relaxed;
+  };
+  let checker: ReturnType<typeof walkChecker> | undefined;
+  let fixedPasses = true;
+  const pairing = pairSettlements(statement, built, stored, (due, pairs, changed) => {
+    // Failed footers or fixed C5 parts: no matching can be eligible, so the search stops at the
+    // first (the incremental checker isn't even built; the chosen matching still gets its walk).
+    if (!footersPass) return "never";
+    if (!checker) {
+      fixedPasses = walkPasses(relaxedOf(due));
+      checker = walkChecker(statement, stored, fixedPasses);
+    }
+    return fixedPasses ? checker(due, pairs, changed) : "never";
   }, (cash) => (rowCash = cash));
   let interval: IntervalWalk | undefined;
   if (!pairing.complete) refusals.push({ code: "unpaired-ledger", check: "C4" });
   else {
     if (!footersPass) refusals.push({ code: "footers", check: "C5" });
+    if (pairing.workExhausted) refusals.push({ code: "pairing-budget", check: "C5" });
     // The chosen matching's walk, with the relaxed walk's comparison with committed keys.
-    interval = { ...walkInterval(statement, pairing.due, pairing.pairs, stored), storedDiffers: relaxedOf().storedDiffers };
+    interval = { ...walkInterval(statement, pairing.due, pairing.pairs, stored), storedDiffers: relaxedOf(pairing.due).storedDiffers };
     if (interval.opening && !interval.opening.consistent) refusals.push({ code: "opening-balance", check: "C5" });
     if (interval.empty) refusals.push({ code: "interval-empty", check: "C5", row: interval.empty.row });
     if (interval.storedDiffers.length) refusals.push({ code: "interval-differs", check: "C5", dates: interval.storedDiffers.map((x) => x.date) });

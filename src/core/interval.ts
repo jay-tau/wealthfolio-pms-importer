@@ -92,12 +92,31 @@ export function walkInterval(statement: Statement, due: readonly DueTrade[], pai
  * was chosen and contains every complete matching's exact walk, the PMS's own among them. It is what
  * storage keeps and what re-drops compare.
  */
-export function relaxedWalk(statement: Statement, stored: StoredState, rowCash: readonly (Interval | undefined)[]): IntervalWalk {
+export function relaxedWalk(
+  statement: Statement, stored: StoredState, rowCash: readonly (Interval | undefined)[], tradeCashByDate: ReadonlyMap<LocalDate, Decimal> = new Map(),
+): IntervalWalk {
+  // Every matching gives each date's rows the same legs (a candidate's Set Date is its settlement
+  // date), so a date's total move is the same under all of them: its deposits and trade legs
+  // exactly, its STT rows printed ± ₹0.005 each. Each date's close is also cut to its start plus
+  // that total; only the path within a day stays relaxed.
+  const total = new Map<LocalDate, Interval>();
+  // Only when each date's rows are together (the Bank Book lists them by Set Date).
+  const seenDates = new Set<LocalDate>();
+  for (const [r, row] of statement.ledger.entries()) {
+    if (r > 0 && statement.ledger[r - 1].setDate === row.setDate) continue;
+    if (seenDates.has(row.setDate)) return walkWith(statement, stored, (i) => rowCash[i]!, false);
+    seenDates.add(row.setDate);
+  }
+  for (const row of statement.ledger) {
+    const t = total.get(row.setDate) ?? { lo: tradeCashByDate.get(row.setDate) ?? Decimal.ZERO, hi: tradeCashByDate.get(row.setDate) ?? Decimal.ZERO };
+    const m = rowMove(row);
+    total.set(row.setDate, m ? { lo: t.lo.add(m.lo), hi: t.hi.add(m.hi) } : t);
+  }
   return walkWith(statement, stored, (r) => {
     const c = rowCash[r];
     if (!c) throw new Error("relaxedWalk needs a candidate for every Buy and Sell row");
     return c;
-  });
+  }, false, total);
 }
 
 const rowMove = (row: Statement["ledger"][number]): Interval | undefined =>
@@ -105,7 +124,9 @@ const rowMove = (row: Statement["ledger"][number]): Interval | undefined =>
     : row.kind === "Sec. Tran. Tax" ? { lo: row.expenses.neg().sub(HALF_PAISA), hi: row.expenses.neg().add(HALF_PAISA) }
       : undefined;
 
-function walkWith(statement: Statement, stored: StoredState, tradeMove: (row: number) => Interval, startOnly = false): IntervalWalk {
+function walkWith(
+  statement: Statement, stored: StoredState, tradeMove: (row: number) => Interval, startOnly = false, dayTotal?: ReadonlyMap<LocalDate, Interval>,
+): IntervalWalk {
   const start = intervalStart(stored, statement.period.from);
   let cur = start.interval;
   let opening: IntervalWalk["opening"];
@@ -125,11 +146,18 @@ function walkWith(statement: Statement, stored: StoredState, tradeMove: (row: nu
   const walk: IntervalWalk = { start, from: cur, rows: [], byDate: {}, storedDiffers: [], missingKeys };
   if (opening) walk.opening = opening;
   if (startOnly) return walk;
-  for (const [r, row] of statement.ledger.entries()) {
+  const ledger = statement.ledger;
+  let dayStart = cur;
+  for (const [r, row] of ledger.entries()) {
+    if (r === 0 || ledger[r - 1].setDate !== row.setDate) dayStart = cur;
     const move = rowMove(row) ?? tradeMove(r);
     const moved = { lo: cur.lo.add(move.lo), hi: cur.hi.add(move.hi) };
     const band = { lo: row.balance.sub(HALF_PAISA), hi: row.balance.add(HALF_PAISA) };
-    const next = intersect(moved, band);
+    let next = intersect(moved, band);
+    const t = dayTotal?.get(row.setDate);
+    if (next && t && (r === ledger.length - 1 || ledger[r + 1].setDate !== row.setDate)) {
+      next = intersect(next, { lo: dayStart.lo.add(t.lo), hi: dayStart.hi.add(t.hi) });
+    }
     if (!next) {
       walk.empty = { row: r, moved, band };
       // The date the interval emptied on has no end-of-day interval.
@@ -202,8 +230,8 @@ export function walkChecker(statement: Statement, stored: StoredState, fixedPass
         cashOf[p.row] = c;
         if (p.row < fwd) fwd = p.row;
         if (p.row > last) last = p.row;
-        // Backward sets at rows before a changed row are stale.
-        if (p.row > back - 1) back = p.row + 1;
+        // Backward sets at rows before a changed row are stale (feasible[r] depends on rows after r).
+        if (p.row > back) back = p.row;
       }
     }
     seen = true;

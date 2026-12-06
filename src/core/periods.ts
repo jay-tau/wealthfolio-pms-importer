@@ -117,37 +117,33 @@ export interface Overlap {
 
 /**
  * Compares stored rows with their planned rows (spec §6 C11's fields; also the check after
- * `import`). Times are compared as local date and same-day order: each stored row's rank by instant
- * among the compared stored rows of its date, against its planned row's rank among the same rows'
- * planned orders. Two stored rows of one date with the same instant, or an instant that doesn't
- * parse, have no rank (Wealthfolio breaks such ties its own way), so they differ in "dayOrder".
- * Asset is skipped only for a trade whose listing has no `assetId` yet; cash rows must have none. A
- * stored row that isn't POSTED differs in "status", one flagged for review in "needsReview".
+ * `import`). Times are compared as local date and order: the compared stored rows, sorted by exact
+ * instant, must be in planned (date, order) order across all dates, since Wealthfolio's FIFO orders
+ * lots by instant, not by local date. Each stored row's rank by instant among the compared rows is
+ * compared with its planned row's rank by (date, order) among the same rows ("dayOrder"). Two
+ * stored rows with the same instant, or an instant that doesn't parse, have no rank (Wealthfolio
+ * breaks such ties its own way), so they differ. Asset is skipped only for a trade whose listing has
+ * no `assetId` yet; cash rows must have none. A stored row that isn't POSTED differs in "status",
+ * one flagged for review in "needsReview".
  */
 export function compareRows(plan: readonly BuiltActivity[], compared: readonly { s: StoredActivity; i: number }[]): Differing[] {
   const storedRank = new Map<StoredActivity, number>();
   const plannedRank = new Map<StoredActivity, number>();
-  const byDate = new Map<LocalDate, { s: StoredActivity; i: number }[]>();
-  for (const c of compared) {
-    const day = byDate.get(c.s.localDate);
-    if (day) day.push(c);
-    else byDate.set(c.s.localDate, [c]);
-  }
   const planned = (a: { i: number }, b: { i: number }) =>
     plan[a.i].localDate < plan[b.i].localDate ? -1 : plan[a.i].localDate > plan[b.i].localDate ? 1 : plan[a.i].order - plan[b.i].order;
-  for (const day of byDate.values()) {
-    // Exact instants: sub-millisecond digits count, for order and for ties.
-    const at = new Map(day.map((c) => [c.s, instantSeconds(c.s.instant)]));
-    const count = new Map<string, number>();
-    for (const t of at.values()) if (t) count.set(t.toString(), (count.get(t.toString()) ?? 0) + 1);
-    // Only rows with a parseable instant of their own are ranked, on both sides; the others get 0,
-    // which is never a planned rank, so they (and only they) differ.
-    const rankable = day.filter((c) => at.get(c.s) !== undefined && count.get(at.get(c.s)!.toString()) === 1);
-    for (const c of day) storedRank.set(c.s, 0);
-    [...rankable].sort((a, b) => at.get(a.s)!.cmp(at.get(b.s)!)).forEach((c, k) => storedRank.set(c.s, k + 1));
-    [...rankable].sort(planned).forEach((c, k) => plannedRank.set(c.s, k + 1));
-    for (const c of day) if (!plannedRank.has(c.s)) plannedRank.set(c.s, plan[c.i].order);
+  // Exact instants: sub-millisecond digits count, for order and for ties.
+  const at = new Map(compared.map((c) => [c.s, instantSeconds(c.s.instant)]));
+  const count = new Map<string, number>();
+  for (const t of at.values()) if (t) count.set(t.toString(), (count.get(t.toString()) ?? 0) + 1);
+  // Only rows with a parseable instant of their own are ranked, on both sides; the others get 0 on
+  // the stored side and −1 on the planned side, so they (and only they) differ.
+  const rankable = compared.filter((c) => at.get(c.s) !== undefined && count.get(at.get(c.s)!.toString()) === 1);
+  for (const c of compared) {
+    storedRank.set(c.s, 0);
+    plannedRank.set(c.s, -1);
   }
+  [...rankable].sort((a, b) => at.get(a.s)!.cmp(at.get(b.s)!)).forEach((c, k) => storedRank.set(c.s, k + 1));
+  [...rankable].sort(planned).forEach((c, k) => plannedRank.set(c.s, k + 1));
   const differing: Differing[] = [];
   for (const { s, i } of compared) {
     const p = economicOfPlanned(plan[i], plannedRank.get(s)!);

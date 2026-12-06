@@ -67,25 +67,31 @@ export function computeRounding(statement: Statement, built: BuildResult, stored
   for (const row of statement.ledger) lastRow.set(row.setDate, { balance: row.balance, source: row.source });
   const dates = [...lastRow.keys()].sort();
 
-  const before = stored.activities.filter((a) => isPosted(a) && a.localDate < from);
-  const storedBase = before.reduce((s, a) => s.add(storedCash(a)), Decimal.ZERO);
-  const storedTrades = before.flatMap((a) => {
+  // settled(d) as a running sum over dates, in one chronological pass: each change to it is an event
+  // on a date. A rebuilt activity counts from the day its cash reaches the ledger (it's pending
+  // before); a stored trade before `from` stops counting, with its STT, from its trade date until it
+  // settles.
+  const events = new Map<LocalDate, Decimal>();
+  const add = (d: LocalDate, c: Decimal) => events.set(d, (events.get(d) ?? Decimal.ZERO).add(c));
+  let settled = Decimal.ZERO;
+  for (const a of stored.activities) {
+    if (!isPosted(a) || a.localDate >= from) continue;
+    settled = settled.add(storedCash(a));
     const m = tradeMetadata(a);
+    if (!m) continue;
     // A pending stored trade takes its STT FEE with it.
-    return m ? [{ tradeDate: a.localDate, settlementDate: m.settlementDate, cash: storedCash(a).sub(Decimal.parse(m.stt)) }] : [];
-  });
+    const cash = storedCash(a).sub(Decimal.parse(m.stt));
+    add(a.localDate, cash.neg());
+    add(m.settlementDate, cash);
+  }
+  for (const a of built.activities) add(a.cashDate > a.localDate ? a.cashDate : a.localDate, a.cash);
+  const eventDates = [...events.keys()].sort();
+  let e = 0;
 
   const days: RoundingDay[] = [];
   const activities: BuiltActivity[] = [];
-  let roundings = Decimal.ZERO;
   for (const d of dates) {
-    let settled = storedBase.add(roundings);
-    for (const a of built.activities) {
-      if (a.localDate < from || a.localDate > d) continue;
-      if (a.localDate <= d && d < a.cashDate) continue; // pending on d
-      settled = settled.add(a.cash);
-    }
-    for (const t of storedTrades) if (t.tradeDate <= d && d < t.settlementDate) settled = settled.sub(t.cash);
+    while (e < eventDates.length && eventDates[e] <= d) settled = settled.add(events.get(eventDates[e++])!);
     const { balance, source } = lastRow.get(d)!;
     const rounding = balance.sub(settled);
     days.push({ date: d, balance, settled, rounding });
@@ -97,7 +103,8 @@ export function computeRounding(statement: Statement, built: BuildResult, stored
         return { computed: false, reason: "time", problem: buildProblem(inDateRange(d) ? "skipped-local-time" : "date-out-of-range", at) };
       }
       activities.push(a);
-      roundings = roundings.add(rounding);
+      // Rounding counts from the next date on (in force: roundings before d).
+      settled = settled.add(rounding);
     }
   }
   return { computed: true, days, activities };
