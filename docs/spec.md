@@ -461,7 +461,10 @@ order, starting at 0; a day is always complete in any export that covers it, so 
 Order: build → rounding (§3.4) → match existing (§7.1) → checks. **Replay** = stored POSTED add-on
 activities dated before `from` + all rebuilt activities in [from, to]; stored rows in [from, to]
 aren't replayed but compared (C11). Any failed check disables Import; the screen gives the two
-numbers, the difference and the rows involved, by report and row number.
+numbers, the difference and the rows involved, by report and row number. It reads the numbers at
+display time from the parsed files and the replay, at the positions the report names; they're shown
+only, never logged or stored. The report itself carries positions and fixed text only (step 8 builds
+the screen).
 
 The core gives one report of C1–C11. Each check passes, fails, doesn't apply (C6 with no pending
 trade and no Appraisal, C9 with no sale in the period and no gains rows, C10 without a Capital
@@ -469,7 +472,8 @@ Register, C11 with no committed day in [from, to] and no stored row after the re
 isn't evaluated because an earlier stage refused the drop. A failing check lists findings: a fixed
 description and where (file, report, record and line; stored rows by record ID; stored interval
 keys by date), never a value from the files (§10). When the parser refuses a file (C1, or C2's file
-rules), nothing after it is evaluated, nor C2 after a C1 failure. When the client fingerprint or
+rules), it returns no statement, so the checks after it are "not evaluated", C2 too after a C1
+failure. When the client fingerprint or
 the pinned timezone (C2) or the committed digest (C3) doesn't match, the drop is refused whatever
 its ledger says, so the analysis stops before settlement pairing (§3.6): C4, C5 and C6 aren't
 evaluated, nor C11 where it would apply; C7–C10 run on the built activities (rounding moves cash

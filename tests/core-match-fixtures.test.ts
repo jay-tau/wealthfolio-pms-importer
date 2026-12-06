@@ -613,19 +613,10 @@ function reportOf(f: Fake, files: Record<string, string>, tz = TZ, account = ACC
 type Want = Record<string, string | { result: string }>;
 const statusOf = (r: CheckReport) => Object.fromEntries(r.checks.map((c) => [c.check, c.status]));
 
-/**
- * The report's status for every check the step lists. A drop the parser refuses (C1, or C2's file
- * rules) has nothing analysed: every later check is "not-evaluated", whatever the step's note says
- * it would give.
- */
+/** The report's status for every check the step lists. */
 function expectChecks(name: string, want: Want, r: CheckReport) {
   const statuses = statusOf(r);
   const expected = Object.fromEntries(Object.entries(want).map(([k, v]) => [k, typeof v === "string" ? v : v.result]));
-  const parserStop = r.checks.every((c) => c.check === "C1" || c.check === "C2" || c.status === "not-evaluated") && !r.importable;
-  if (parserStop && (expected.C1 === "fail" || expected.C2 === "fail")) {
-    for (const k of Object.keys(expected)) if (k !== "C1" && k !== "C2") expected[k] = "not-evaluated";
-    if (expected.C1 === "fail") expected.C2 = "not-evaluated";
-  }
   assert.deepEqual(Object.fromEntries(Object.keys(expected).map((k) => [k, statuses[k]])), expected, name);
   // Every failing check names where; nothing else fails.
   for (const c of r.checks) assert.equal(c.status === "fail", c.findings.length > 0, `${name}: ${c.check} findings`);
