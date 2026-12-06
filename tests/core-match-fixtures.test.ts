@@ -1,0 +1,543 @@
+// Step 5 of the core (spec §3.4, §3.6, §7) against the hand-written fixtures: settlement pairing,
+// rounding, the feasibility interval, matching existing activities, periods, batches, generations and
+// overlaps. Each drop runs against an in-memory fake of the stored state made from the previous drops'
+// expected activities (tests/support/stored-fake.ts), never from the core's own output; the
+// checkpoint is written by the core's commit, which first verifies the stored rows against the plan.
+
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { type DropAnalysis, type Interval, type Listings, build, findGap } from "../src/core/index.ts";
+import { Decimal, type Statement, readDrop } from "../src/wealthspectrum/index.ts";
+import {
+  type Act, type Fake, type Securities, type TradeRow, analyse, cloneFake, currentKeys, emptyFake, expectedId, importInto, kolkataInstant,
+  storedFromExpected, tupleTable,
+} from "./support/stored-fake.ts";
+
+const FIX = "tests/fixtures/";
+const read = (p: string) => readFileSync(FIX + p, "utf8");
+const json = (p: string) => JSON.parse(read(p));
+const TZ = "Asia/Kolkata";
+const D = Decimal.parse;
+
+/** Made-up listings, each with a known assetId so stored trades carry one. */
+const LISTINGS: Listings = {
+  INE000X01014: { symbol: "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY", assetId: "asset-exind" },
+  INE000Y01012: { symbol: "EXPOW", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY", assetId: "asset-expow" },
+  INF000Z01018: { symbol: "EXETF", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "ETF", assetId: "asset-exetf" },
+};
+
+type Pair = [string, string];
+interface C5 { start?: { storedDate: string | null; stored: Pair; opening: string | null; overlap: Pair }; rebuiltCommitted?: Record<string, Pair> }
+interface Step {
+  drop: string; files?: Record<string, string>; activities?: Act[] | string; pendingAtTo?: string[]; carryIns?: string[];
+  newCount?: number; alreadyImportedCount?: number; checkpoint?: { to: string; intervals: Record<string, Pair> };
+  state?: { record?: { to: string | null; intervals?: Record<string, Pair> } | null } | string;
+  checks?: { C5?: C5 | string; C2?: { message?: string } | string };
+}
+interface Expected { trades?: unknown; securities?: Securities; steps: Step[] }
+
+const base = json("base-trades.json") as { securities: Securities; trades: Record<string, TradeRow> };
+const expectedOf = (dir: string) => json(`${dir}/expected.json`) as Expected;
+const stepOf = (dir: string, drop: string) => {
+  const s = expectedOf(dir).steps.find((x) => x.drop === drop || x.drop.startsWith(drop + ":") || x.drop.startsWith(drop + " "));
+  assert.ok(s, `${dir}: no step ${drop}`);
+  return s;
+};
+const tableOf = (e: Expected): Record<string, TradeRow> => {
+  const t = e.trades as { base?: string; own?: Record<string, TradeRow> | string[] } | Record<string, TradeRow> | string | undefined;
+  if (t === undefined || typeof t === "string") return base.trades;
+  // { base: "<other expected.json>", own: [ids] }: trades defined in another scenario (s13 uses 11c's).
+  if ("own" in t && Array.isArray(t.own)) return { ...base.trades, ...tableOf(json(t.base as string) as Expected) };
+  if ("own" in t) return { ...base.trades, ...(t.own as Record<string, TradeRow>) };
+  return t as Record<string, TradeRow>;
+};
+const securitiesOf = (e: Expected): Securities => {
+  const t = e.trades as { base?: string; own?: unknown } | undefined;
+  const other = t && typeof t === "object" && Array.isArray(t.own) ? securitiesOf(json(t.base as string) as Expected) : {};
+  return { ...base.securities, ...other, ...(e.securities ?? {}) };
+};
+const statementOf = (files: Record<string, string>): Statement => {
+  const d = readDrop(Object.values(files).map(read));
+  assert.deepEqual(d.problems, []);
+  return d.statement!;
+};
+
+/** A drop: its files and its expected activity list (with statuses), and the tables to read it with. */
+interface Drop { name: string; files: Record<string, string>; acts: Act[]; table: Record<string, TradeRow>; securities: Securities }
+
+function dropOf(dir: string, name: string, acts?: Act[], files?: Record<string, string>): Drop {
+  const e = expectedOf(dir);
+  const step = stepOf(dir, name);
+  return {
+    name: `${dir} / ${name}`, files: files ?? step.files!, acts: acts ?? (step.activities as Act[]), table: tableOf(e),
+    securities: securitiesOf(e),
+  };
+}
+const withStatus = (acts: Act[], status: (a: Act) => string) => acts.map((a) => ({ ...a, status: status(a) }));
+
+const S01 = () => dropOf("s01-inception", "s01");
+const S02 = () => dropOf("s02-overlap", "s02");
+const S03 = () => dropOf("s03-next-day", "s03");
+const S12 = (n: "a" | "b" | "c") => dropOf("s12-pending-across", n);
+const S11 = (n: "c" | "d") => dropOf("s11-ledger-precision", n);
+
+/** The expected activity's record ID, with the drop's tuples. */
+const idsOf = (d: Drop) => {
+  const tuples = tupleTable(d.acts, d.table, d.securities);
+  return (a: Act) => expectedId(a, tuples);
+};
+const tradeId = (d: Drop, trade: string) => idsOf(d)(d.acts.find((a) => a.trade === trade)!);
+
+/** A base-chain trade's record ID (n is 0 for every base trade). */
+function tradeIdAnywhere(trade: string): string {
+  for (const d of [S01(), S02(), S12("a"), S12("b"), S12("c")]) if (d.acts.some((a) => a.trade === trade)) return tradeId(d, trade);
+  throw new Error(trade);
+}
+
+/** The plan in expected.json's terms. */
+const planView = (a: DropAnalysis) =>
+  a.plan.map((p, i) => ({
+    date: p.localDate, order: p.order, instant: p.instant, type: p.row.activityType, subtype: p.row.subtype, isExternal: p.row.isExternal,
+    amount: p.row.amount, comment: p.row.comment, recordId: p.row.sourceRecordId, status: a.alreadyImported.includes(i) ? "already-imported" : "new",
+  }));
+const expectedPlanView = (d: Drop) => {
+  const id = idsOf(d);
+  return d.acts.map((a) => {
+    const amount = a.rounding !== undefined ? D(a.rounding).abs().toString() : a.sttOf ? d.table[a.sttOf].stt : a.trade ? d.table[a.trade].amount : a.amount!;
+    const comment = a.rounding !== undefined ? "Rounding" : a.sttOf ? "STT" : "WealthSpectrum import";
+    if (a.amount !== undefined) assert.equal(a.amount, amount, `${a.date} ${a.order}: amount`);
+    return {
+      date: a.date, order: a.order, instant: kolkataInstant(a.date, a.order), type: a.type, subtype: a.subtype, isExternal: a.isExternal,
+      amount, comment, recordId: id(a), status: a.status!,
+    };
+  });
+};
+
+const iv = (i: Interval | undefined) => (i ? [i.lo.toString(), i.hi.toString()] : undefined);
+const ivs = (r: Record<string, Interval>) => Object.fromEntries(Object.entries(r).sort().map(([d, i]) => [d, iv(i)]));
+
+/** Expected rows as the host would read them back. */
+const storedRows = (d: Drop, filter: (x: Act) => boolean) => {
+  const tuples = tupleTable(d.acts, d.table, d.securities);
+  return d.acts.filter(filter).map((x) => storedFromExpected(x, d.table, d.securities, tuples, LISTINGS));
+};
+
+/** Analyse a drop that should import cleanly, compare its plan, then store its expected new rows and checkpoint. */
+function cleanDrop(f: Fake, d: Drop, timezoneNow = TZ): DropAnalysis {
+  const { analysis } = analyse(f, statementOf(d.files), LISTINGS, timezoneNow);
+  assert.deepEqual(analysis.refusals, [], `${d.name}: no refusal`);
+  assert.deepEqual(planView(analysis), expectedPlanView(d), `${d.name}: plan`);
+  importInto(f, analysis, storedRows(d, (x) => x.status === "new"));
+  return analysis;
+}
+
+/** What expected.json says about a step: counts, pending trades, C5's start and the checkpoint. */
+function checkStep(f: Fake, a: DropAnalysis, name: string, step: Step) {
+  if (step.newCount !== undefined) assert.equal(a.toSend.length, step.newCount, `${name}: new`);
+  if (step.alreadyImportedCount !== undefined) assert.equal(a.alreadyImported.length, step.alreadyImportedCount, `${name}: already imported`);
+  if (step.pendingAtTo) {
+    const want = step.pendingAtTo.map((x) => tradeIdAnywhere(x.split(" ")[0]));
+    assert.deepEqual(a.pendingAtTo.map((p) => p.recordId).sort(), want.sort(), `${name}: pending at to`);
+  }
+  if (step.carryIns) assert.deepEqual(a.pairing.carryIns.map((i) => a.pairing.due[i].recordId), step.carryIns.map(tradeIdAnywhere), `${name}: carry-ins`);
+  const c5 = typeof step.checks?.C5 === "object" ? step.checks.C5 : undefined;
+  if (c5?.start) {
+    const s = a.interval!.start;
+    assert.equal(s.kind === "stored" ? s.date : null, c5.start.storedDate, `${name}: C5 start date`);
+    assert.deepEqual(iv(s.interval), c5.start.stored, `${name}: C5 stored start`);
+    assert.equal(a.interval!.opening?.balance.toString() ?? null, c5.start.opening, `${name}: opening`);
+    assert.deepEqual(iv(a.interval!.from), c5.start.overlap, `${name}: C5 overlap`);
+  }
+  if (c5?.rebuiltCommitted) for (const [d, v] of Object.entries(c5.rebuiltCommitted)) assert.deepEqual(iv(a.interval!.byDate[d]), v);
+  if (step.checkpoint) {
+    assert.equal(f.record?.to, step.checkpoint.to, `${name}: checkpoint to`);
+    assert.deepEqual(ivs(a.intervals), step.checkpoint.intervals, `${name}: interval keys written`);
+    const keys = currentKeys(f);
+    for (const [d, v] of Object.entries(step.checkpoint.intervals)) assert.deepEqual(iv(keys[d]), v, `${name}: stored key ${d}`);
+    assert.equal(f.record?.batch, undefined);
+  }
+}
+
+/** The state before a step, as expected.json states it. */
+function checkState(f: Fake, step: Step, name: string) {
+  if (typeof step.state !== "object" || !step.state.record) return;
+  assert.equal(f.record?.to, step.state.record.to, `${name}: state to`);
+  if (step.state.record.intervals) assert.deepEqual(ivs(currentKeys(f)), step.state.record.intervals, `${name}: state keys`);
+}
+
+/** A drop that imports cleanly, checked against its own step. */
+function run(f: Fake, dir: string, name: string, d: Drop) {
+  const step = stepOf(dir, name);
+  checkState(f, step, `${dir} / ${name}`);
+  const a = cleanDrop(f, d);
+  checkStep(f, a, `${dir} / ${name}`, step);
+  return a;
+}
+
+const after = (...drops: Drop[]) => {
+  const f = emptyFake();
+  for (const d of drops) cleanDrop(f, d);
+  return f;
+};
+
+// ---------------------------------------------------------------------------------------------------
+
+test("s01: inception: roundings −0.0011, +0.0081, +0.001, −0.0003; S1 and S2 pending; the interval trace of NOTES.md", () => {
+  const f = emptyFake();
+  const a = run(f, "s01-inception", "s01", S01());
+  assert.equal(a.firstImport, true);
+  assert.equal(a.overlap.applicable, false);
+  assert.equal(a.interval!.start.kind, "inception");
+  assert.ok(a.rounding.computed);
+  assert.deepEqual(a.rounding.days.map((x) => [x.date, x.settled.toString(), x.rounding.toString()]), [
+    ["2026-11-16", "8331.8811", "-0.0011"], ["2026-11-17", "4873.0819", "0.0081"], ["2026-11-18", "6763.499", "0.001"], ["2026-11-19", "6012.9003", "-0.0003"],
+  ]);
+  // NOTES.md's "Interval after the row" column, row by row.
+  assert.deepEqual(a.interval!.rows.map(iv), [
+    ["10000", "10000"], ["9298.6819", "9298.6819"], ["8332.5811", "8332.5811"], ["8331.8761", "8331.885"],
+    ["5383.5085", "5383.515"], ["4876.538", "4876.5445"], ["4873.595", "4873.5995"], ["4873.085", "4873.0945"],
+    ["7373.085", "7373.0945"], ["6763.495", "6763.5035"], ["6013.6453", "6013.6538"], ["6012.895", "6012.905"],
+  ]);
+  // Every Buy/Sell and STT row pairs with this drop's own settled trades; S1 and S2 aren't due.
+  assert.equal(a.pairing.pairs.length, 6 + 4);
+  assert.ok(a.pairing.complete && a.pairing.eligible);
+  assert.deepEqual(a.pairing.carryIns, []);
+  assert.equal(a.pairing.due.length, 6);
+  assert.equal(a.pairing.deposits.length, 2);
+  // The record, as the first import writes it.
+  assert.equal(f.record!.timezone, TZ);
+  assert.equal(f.record!.fingerprint, a.fingerprint);
+  assert.equal(f.record!.generation, "G1");
+  assert.deepEqual(f.record!.intervalDates, ["2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19"]);
+  assert.ok(!JSON.stringify(f.record).includes("ZZ0001"));
+});
+
+test("s02: overlapping by a day: 7 already imported, 6 new; the walk starts from 18/11's key overlapped with the opening", () => {
+  const f = after(S01());
+  const a = run(f, "s02-overlap", "s02", S02());
+  assert.ok(a.overlap.applicable && a.overlap.ok);
+  assert.deepEqual(a.overlap.committed, { from: "2026-11-19", to: "2026-11-19" });
+  assert.deepEqual(a.interval!.storedDiffers, []);
+  assert.deepEqual(a.pairing.carryIns, []);
+});
+
+test("s03: the day after: S1 and S2 are carry-ins, paired by nameHash with their Sell and STT rows", () => {
+  const f = after(S01());
+  const d = S03();
+  const st = statementOf(d.files);
+  const a = run(f, "s03-next-day", "s03", d);
+  assert.equal(a.pairing.carryIns.length, 2);
+  for (const i of a.pairing.carryIns) {
+    const rows = a.pairing.pairs.filter((p) => p.due === i).map((p) => [p.kind, st.ledger[p.row].kind, st.ledger[p.row].tranDate, st.ledger[p.row].setDate]);
+    assert.deepEqual(rows, [["trade", "Sell", "2026-11-19", "2026-11-20"], ["stt", "Sec. Tran. Tax", "2026-11-19", "2026-11-20"]]);
+  }
+  assert.deepEqual(a.interval!.opening, { balance: D("6012.9"), consistent: true });
+  assert.equal(a.overlap.applicable, false);
+  // NOTES.md's trace.
+  assert.deepEqual(a.interval!.rows.map(iv), [
+    ["7002.305", "7002.3119"], ["8002.105", "8002.1115"], ["8001.115", "8001.125"], ["8000.11", "8000.115"],
+    ["7444.865", "7444.8654"], ["8973.947", "8973.9474"], ["8972.415", "8972.4224"],
+  ]);
+});
+
+test("s04: re-dropping s01 and s02 after s01 and s03: nothing new, keys rewritten equal, the checkpoint stays at 25/11", () => {
+  const f = after(S01(), S03());
+  for (const [name, d] of [["s01 again", S01()], ["s02 again", S02()]] as const) {
+    const all = { ...d, acts: withStatus(d.acts, () => "already-imported") };
+    const before = cloneFake(f);
+    const a = run(f, "s04-redrop", name, all);
+    assert.deepEqual(a.toSend, []);
+    assert.ok(a.overlap.applicable && a.overlap.ok);
+    assert.deepEqual(f.activities, before.activities);
+    assert.deepEqual(ivs(currentKeys(f)), ivs(currentKeys(before)));
+    assert.equal(f.record!.digest, before.record!.digest);
+    assert.equal(f.record!.generation, before.record!.generation);
+  }
+  const again = analyse(f, statementOf(S01().files), LISTINGS, TZ).analysis;
+  assert.equal(again.interval!.start.kind, "inception");
+});
+
+test("s05: a gap, another client code and a changed timezone are each refused, and nothing else here fails", () => {
+  const f = after(S01());
+  const gapStep = stepOf("s05-refusals", "gap");
+  const gap = analyse(f, statementOf(gapStep.files!), LISTINGS, TZ).analysis;
+  const g = gap.refusals.find((r) => r.code === "gap");
+  assert.ok(g && g.code === "gap");
+  assert.equal(g.gap.message, (gapStep.checks!.C2 as { message: string }).message);
+  assert.equal(g.gap.downloadFrom, "2026-11-20");
+
+  const cc = analyse(f, statementOf(stepOf("s05-refusals", "different client code").files!), LISTINGS, TZ).analysis;
+  assert.deepEqual(cc.refusals, [{ code: "client-code", check: "C2" }]);
+  assert.ok(cc.pairing.complete && !cc.interval!.empty && !cc.overlap.applicable);
+  assert.ok(!JSON.stringify({ ...cc, replay: undefined }).includes("ZZ0002"), "the client code isn't in the result");
+
+  const tz = analyse(f, statementOf(S03().files), LISTINGS, "UTC").analysis;
+  assert.deepEqual(tz.refusals, [{ code: "timezone", check: "timezone", pinned: TZ, now: "UTC" }]);
+  assert.deepEqual(analyse(f, statementOf(S03().files), LISTINGS, TZ).analysis.refusals, []);
+});
+
+test("s06: only the C5 tampering empties the interval (at the 18/11 deposit, record 15); the others pass these parts", () => {
+  let parsedSteps = 0;
+  for (const step of expectedOf("s06-each-check").steps) {
+    if (!step.files) continue;
+    const parsed = readDrop(Object.values({ ...S01().files, ...step.files }).map(read));
+    if (!parsed.statement) continue; // C1 and C2 are the parser's
+    parsedSteps++;
+    const a = analyse(emptyFake(), parsed.statement, LISTINGS, TZ).analysis;
+    if (step.drop === "C5 tampered") {
+      assert.deepEqual(a.refusals.map((r) => r.code), ["interval-empty"]);
+      const row = parsed.statement.ledger[a.interval!.empty!.row];
+      assert.deepEqual([row.kind, row.setDate, row.source.record, row.source.line], ["Cash Deposits", "2026-11-18", 15, 18]);
+      assert.deepEqual(iv(a.interval!.empty!.moved), ["7373.085", "7373.0945"]);
+      assert.deepEqual(iv(a.interval!.empty!.band), ["7373.185", "7373.195"]);
+      // No complete matching is eligible, so the first complete one is kept and C5 reports it.
+      assert.ok(a.pairing.complete && !a.pairing.eligible);
+    } else {
+      assert.deepEqual(a.refusals, [], step.drop);
+    }
+  }
+  assert.ok(parsedSteps >= 7);
+});
+
+const idsOfTuple = (t: unknown[]) => "ws1:" + createHash("sha256").update(JSON.stringify(t)).digest("hex");
+
+test("s08a: a restated T6 on a committed day fails C11, naming the unmatched rows on both sides", () => {
+  const f = after(S01());
+  const step = stepOf("s08-restated", "restated overlap");
+  const s01 = S01();
+  const id = idsOf(s01);
+  const a = analyse(f, statementOf(step.files!), LISTINGS, TZ).analysis;
+  assert.deepEqual(a.refusals.map((r) => r.code), ["overlap"]);
+  const storedId = (pred: (x: Act) => boolean) => id(s01.acts.find(pred)!);
+  assert.deepEqual(a.overlap.storedUnmatched.sort(), [
+    storedId((x) => x.trade === "T6"), storedId((x) => x.sttOf === "T6"), storedId((x) => x.date === "2026-11-19" && x.rounding !== undefined),
+  ].sort());
+  const t6 = base.trades.T6;
+  const tuple = ["trade", "INE000Y01012", t6.tradeDate, t6.settlementDate, "BUY", "NSE", "3", "249.8", "0.15", 0];
+  assert.deepEqual(a.overlap.rebuiltUnmatched.map((i) => a.plan[i].row.sourceRecordId).sort(), [tuple, ["stt", ...tuple]].map(idsOfTuple).sort());
+  // The surviving 19/11 rows (S1, its STT, S2, its STT) keep their relative order: no "dayOrder" difference.
+  assert.deepEqual(a.overlap.differing, []);
+  assert.ok(a.rounding.computed);
+  assert.deepEqual(a.rounding.days.map((x) => [x.date, x.rounding.toString()]), [
+    ["2026-11-19", "0"], ["2026-11-20", "-0.0065"], ["2026-11-23", "-0.0004"], ["2026-11-25", "0.008"],
+  ]);
+  assert.deepEqual(a.rounding.activities.map((x) => [x.localDate, x.row.activityType, x.row.amount]), [
+    ["2026-11-20", "FEE", "0.0065"], ["2026-11-23", "FEE", "0.0004"], ["2026-11-25", "CREDIT", "0.008"],
+  ]);
+  assert.deepEqual(iv(a.intervals["2026-11-19"]), ["6012.895", "6012.905"]);
+  assert.deepEqual(iv(a.intervals["2026-11-20"]), ["8000.105", "8000.115"]);
+  assert.deepEqual(iv(a.intervals["2026-11-25"]), ["8972.415", "8972.422"]);
+});
+
+test("s08b: a deleted earlier STT FEE fails the digest (C3) and the 19/11 rounding comparison (C11)", () => {
+  const f = after(S01());
+  const s01 = S01();
+  const sttT1 = idsOf(s01)(s01.acts.find((x) => x.sttOf === "T1")!);
+  f.activities = f.activities.filter((x) => x.recordId !== sttT1);
+  const a = analyse(f, statementOf(S02().files), LISTINGS, TZ).analysis;
+  assert.deepEqual(a.refusals.map((r) => r.code), ["digest", "overlap"]);
+  assert.notEqual(a.digest!.recomputed, a.digest!.recorded);
+  assert.deepEqual(a.overlap.differing.map((x) => [x.recordId, x.fields]), [[idsOfTuple(["rounding", "2026-11-19"]), ["amount"]]]);
+  assert.equal(a.plan[a.overlap.differing[0].plan].row.amount, "0.7003");
+  assert.deepEqual(a.overlap.storedUnmatched, []);
+  assert.deepEqual(a.overlap.rebuiltUnmatched, []);
+});
+
+test("s09: same-day lots at inception: roundings +0.002, +0.0005, −0.0012, +0.0004", () => {
+  const a = run(emptyFake(), "s09-same-day-lots", "s09", dropOf("s09-same-day-lots", "s09"));
+  assert.deepEqual(a.pendingAtTo, []);
+});
+
+test("s10 a, c: an interrupted first import recovers with the same drop; another drop is refused while the batch is open", () => {
+  const f = emptyFake();
+  const d = S01();
+  const first = analyse(f, statementOf(d.files), LISTINGS, TZ).analysis;
+  const early = (x: Act) => x.date <= "2026-11-17";
+  importInto(f, first, storedRows(d, early), { crash: true });
+  assert.deepEqual(f.record!.batch, { from: "2026-11-16", to: "2026-11-19", planHash: first.planHash });
+  assert.equal(f.record!.to, null);
+  assert.deepEqual(f.record!.intervalDates, ["2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19"]);
+  assert.equal(f.activities.length, 10);
+
+  const other = analyse(f, statementOf(S03().files), LISTINGS, TZ).analysis;
+  const refusal = other.refusals.find((r) => r.code === "open-batch");
+  assert.ok(refusal && refusal.code === "open-batch");
+  assert.match(refusal.message, /16\/11 to 19\/11/);
+
+  const recovery = { ...d, acts: withStatus(d.acts, (x) => (early(x) ? "already-imported" : "new")) };
+  const before = cloneFake(f);
+  const a = analyse(f, statementOf(d.files), LISTINGS, TZ).analysis;
+  assert.deepEqual(a.refusals, []);
+  assert.equal(a.batch.kind, "recovery");
+  assert.equal(a.planHash, first.planHash);
+  assert.deepEqual(planView(a), expectedPlanView(recovery));
+  assert.equal(a.overlap.afterTo.length, 10);
+  assert.deepEqual(a.overlap.afterToUnexplained, []);
+  assert.deepEqual(f, before);
+  importInto(f, a, storedRows(recovery, (x) => x.status === "new"));
+  checkStep(f, a, "s10 a", stepOf("s10-interrupted", "a"));
+  assert.equal(f.activities.length, 20);
+});
+
+test("s10 b: every row stored, two uncommitted keys (one wrong): nothing is sent, and step 4 overwrites the keys", () => {
+  const f = emptyFake();
+  const d = S01();
+  const first = analyse(f, statementOf(d.files), LISTINGS, TZ).analysis;
+  importInto(f, first, storedRows(d, () => true), { crashInStep4: 2 });
+  // The interrupted step 4 wrote 16/11 and 17/11; make 17/11 the fixture's wrong [0, 0].
+  f.keys[f.record!.generation]["2026-11-17"] = { lo: D("0"), hi: D("0") };
+  assert.equal(f.record!.to, null);
+  const all = { ...d, acts: withStatus(d.acts, () => "already-imported") };
+  const a = analyse(f, statementOf(d.files), LISTINGS, TZ).analysis;
+  assert.deepEqual(a.refusals, [], "uncommitted keys are ignored");
+  assert.equal(a.interval!.start.kind, "inception");
+  assert.deepEqual(a.interval!.storedDiffers, []);
+  assert.deepEqual(planView(a), expectedPlanView(all));
+  importInto(f, a, []);
+  checkStep(f, a, "s10 b", stepOf("s10-interrupted", "b"));
+});
+
+/** s10's state before d: no record, three G0 keys left by an interrupted Forget. */
+function afterForget(): Fake {
+  const f = emptyFake();
+  f.keys.G0 = {
+    "2026-11-16": { lo: D("1367.6645"), hi: D("1367.665") },
+    "2026-11-18": { lo: D("9999.995"), hi: D("10000.005") },
+    "2026-11-28": { lo: D("5000"), hi: D("5000.005") },
+  };
+  return f;
+}
+
+test("s10 d–h: after an interrupted Forget, old generation keys are never read; a remaining forgetting record refuses drops", () => {
+  // d: a fresh first import gets a new generation and writes its keys beside G0's.
+  const f = afterForget();
+  const d = run(f, "s10-interrupted", "d", S01());
+  assert.equal(d.interval!.start.kind, "inception");
+  assert.equal(f.record!.generation, "G1");
+  const storedKeys = (x: Fake) => Object.fromEntries(Object.entries(x.keys).map(([g, k]) => [g, Object.keys(k).sort()]));
+  assert.deepEqual(storedKeys(f), (stepOf("s10-interrupted", "d") as unknown as { storedKeysAfter: unknown }).storedKeysAfter);
+
+  // h (from d): s02 starts from G1's 18/11, not G0's.
+  const h = cloneFake(f);
+  run(h, "s10-interrupted", "h", S02());
+  assert.deepEqual(storedKeys(h), (stepOf("s10-interrupted", "h") as unknown as { storedKeysAfter: unknown }).storedKeysAfter);
+
+  // e: s03 and s12 a, b, c, then f: 30/11 alone starts from G1's 27/11, not G0's 28/11.
+  for (const x of [S03(), S12("a"), S12("b"), S12("c")]) cleanDrop(f, x);
+  const e = stepOf("s10-interrupted", "e");
+  assert.equal(f.record!.to, e.checkpoint!.to);
+  for (const [date, v] of Object.entries(e.checkpoint!.intervals)) assert.deepEqual(iv(currentKeys(f)[date]), v);
+  const s12c = S12("c");
+  const step = stepOf("s10-interrupted", "f");
+  const fd = { ...s12c, files: step.files!, acts: withStatus(s12c.acts, () => "already-imported") };
+  const fa = run(f, "s10-interrupted", "f", fd);
+  assert.deepEqual(fa.interval!.start, { kind: "stored", date: "2026-11-27", interval: { lo: D("8055.3596"), hi: D("8055.365") } });
+  assert.deepEqual(storedKeys(f), (step as unknown as { storedKeysAfter: unknown }).storedKeysAfter);
+
+  // g: the record is still there with `forgetting`: refused.
+  const g = afterS01WithForgetting();
+  const ga = analyse(g, statementOf(S01().files), LISTINGS, TZ).analysis;
+  assert.deepEqual(ga.refusals.map((r) => r.code).filter((c) => c === "forgetting"), ["forgetting"]);
+});
+
+function afterS01WithForgetting(): Fake {
+  const f = after(S01());
+  f.activities = [];
+  f.record = { ...f.record!, forgetting: true };
+  delete f.keys[f.record.generation]["2026-11-16"];
+  delete f.keys[f.record.generation]["2026-11-17"];
+  return f;
+}
+
+test("s11a: printed prices that don't reproduce the ledger: no complete matching, so C5 isn't evaluated and rounding isn't computed", () => {
+  const st = statementOf(stepOf("s11-ledger-precision", "a").files!);
+  const a = analyse(emptyFake(), st, LISTINGS, TZ).analysis;
+  assert.deepEqual(a.refusals.map((r) => r.code), ["unpaired-ledger"]);
+  assert.deepEqual(a.pairing.unpairedLegs.map((l) => [a.pairing.due[l.due].recordId, l.kind]), [[tradeIdAnywhere("T3"), "trade"]]);
+  assert.deepEqual(a.pairing.unpairedRows.map((r) => st.ledger[r].source.record), [11]);
+  assert.ok(!a.pairing.complete);
+  assert.equal(a.interval, undefined);
+  assert.deepEqual(a.rounding, { computed: false, reason: "unpaired-ledger" });
+  assert.deepEqual(a.intervals, {});
+});
+
+test("s11b: a fabricated closing balance empties the interval at the last row (record 18)", () => {
+  const st = statementOf(stepOf("s11-ledger-precision", "b").files!);
+  const a = analyse(emptyFake(), st, LISTINGS, TZ).analysis;
+  assert.deepEqual(a.refusals.map((r) => r.code), ["interval-empty"]);
+  assert.equal(st.ledger[a.interval!.empty!.row].source.record, 18);
+  assert.deepEqual(iv(a.interval!.empty!.moved), ["6012.8903", "6012.9088"]);
+  // 19/11 emptied part-way: it has no end-of-day interval; the dates before it do.
+  assert.deepEqual(Object.keys(a.interval!.byDate).sort(), ["2026-11-16", "2026-11-17", "2026-11-18"]);
+  assert.deepEqual(a.intervals, {});
+});
+
+test("s11c, d: half-paisa ties pair on the bound; the next drop opens at the printed close, outside the stored interval", () => {
+  const f = emptyFake();
+  const c = S11("c");
+  const st = statementOf(c.files);
+  const a = run(f, "s11-ledger-precision", "c", c);
+  const h1 = a.pairing.pairs.find((p) => p.kind === "trade" && st.ledger[p.row].buySell.eq(D("-1006.34")));
+  assert.ok(h1);
+  assert.deepEqual(iv(a.interval!.rows[1]), ["1993.665", "1993.665"]);
+  const d = run(f, "s11-ledger-precision", "d", S11("d"));
+  assert.ok(d.rounding.computed);
+  assert.deepEqual(d.rounding.activities.map((x) => [x.row.activityType, x.row.amount]), [["CREDIT", "0.0084"]]);
+});
+
+test("s12: a sale pending across a whole drop: pending at b's `to`, a carry-in in c (28/11 to 30/11, no gap after Fri 27/11)", () => {
+  const f = after(S01(), S03());
+  for (const name of ["a", "b", "c"] as const) {
+    const a = run(f, "s12-pending-across", name, S12(name));
+    assert.equal(a.overlap.applicable, false);
+  }
+});
+
+test("s13: no committed key before `from`: the walk starts at [0, 0], and the Opening Balance must be absent or 0.00", () => {
+  const f = emptyFake();
+  const dir = "s13-start-before-ledger";
+  run(f, dir, "a", dropOf(dir, "a"));
+  for (const name of ["b", "c"] as const) {
+    const before = cloneFake(f);
+    const a = run(f, dir, name, dropOf(dir, name));
+    assert.deepEqual(a.toSend, []);
+    assert.equal(a.interval!.start.kind, "inception");
+    assert.deepEqual(f.activities, before.activities);
+  }
+  // A non-zero Opening Balance with no committed key before `from` is refused.
+  const st = statementOf(stepOf(dir, "b").files!);
+  const bad = analyse(f, { ...st, openingBalance: D("0.01") }, LISTINGS, TZ).analysis;
+  assert.ok(bad.refusals.some((r) => r.code === "opening-balance"));
+});
+
+test("the gap rule: `to` + 1 calendar day, weekends included", () => {
+  const rec = (to: string) => ({ fingerprint: "", timezone: TZ, generation: "G", to, digest: "", intervalDates: [] });
+  assert.equal(findGap(rec("2026-11-27"), "2026-11-28"), undefined); // Fri → Sat
+  assert.equal(findGap(rec("2026-11-27")!, "2026-11-30")?.downloadFrom, "2026-11-28"); // Fri → Mon skips the weekend
+  assert.ok(findGap(rec("2026-11-25"), "2026-11-27"));
+  assert.equal(findGap(rec("2026-11-25"), "2026-11-26"), undefined);
+  assert.equal(findGap(rec("2026-11-25"), "2026-11-16"), undefined); // a re-drop
+  assert.equal(findGap(rec("2026-12-31"), "2027-01-01"), undefined); // across a year
+  assert.ok(findGap(rec("2026-12-31"), "2027-01-02"));
+  assert.equal(findGap(undefined, "2026-11-27"), undefined);
+});
+
+test("same-day buys of one ISIN with different settlement dates get the same times in either file order (spec §3.7)", () => {
+  const st = statementOf(S01().files);
+  // Two 17/11 buys of POWER at one net price and quantity, one settling 17/11 and one 18/11.
+  const t3 = st.trades.find((t) => t.tradeDate === "2026-11-17" && t.side === "BUY" && t.exchange === "BSE")!;
+  const later = { ...t3, settlementDate: "2026-11-18", exchange: "NSE" as const };
+  const others = st.trades.filter((t) => t !== t3).map((t, i) => ({ ...t, position: i + 2 }));
+  const timesOf = (trades: typeof st.trades) => {
+    const r = build({ ...st, trades: [...trades, ...others] }, LISTINGS, TZ);
+    assert.deepEqual(r.problems, []);
+    return r.activities.filter((x) => x.localDate === "2026-11-17").map((x) => [x.row.sourceRecordId, x.instant, x.role, x.row.symbol, x.row.metadata?.settlementDate]);
+  };
+  const first = timesOf([{ ...t3, position: 0 }, { ...later, position: 1 }]);
+  const second = timesOf([{ ...later, position: 0 }, { ...t3, position: 1 }]);
+  assert.deepEqual(first, second);
+  // The one settling first comes first.
+  assert.deepEqual(first.filter((x) => x[2] === "trade" && x[3] === "EXPOW").map((x) => x[4]), ["2026-11-17", "2026-11-18"]);
+});

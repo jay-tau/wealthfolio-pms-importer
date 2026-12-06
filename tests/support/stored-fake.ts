@@ -1,0 +1,145 @@
+// Test helper: an in-memory fake of the account's stored state (spec §4.2, §7.2), and stored rows made
+// from expected.json activities with node:crypto, independently of the core's own record IDs.
+
+import { createHash } from "node:crypto";
+import {
+  type AccountRecord, type BuildResult, type DropAnalysis, type Interval, type Listings, type StoredActivity, type StoredState,
+  analyseDrop, build, commit, recordWithBatch,
+} from "../../src/core/index.ts";
+import { Decimal, type Statement } from "../../src/wealthspectrum/index.ts";
+
+export const SALT = "made-up-salt";
+
+export interface Fake {
+  activities: StoredActivity[];
+  record?: AccountRecord;
+  /** Interval keys by generation, then date (`interval:<accountId>:<generation>:<date>`). */
+  keys: Record<string, Record<string, Interval>>;
+  /** Counts generations made, for fresh made-up ones ("G1", "G2", …). */
+  generations: number;
+}
+
+export const emptyFake = (): Fake => ({ activities: [], keys: {}, generations: 0 });
+/** Stored rows are never mutated in place, so a shallow copy is a snapshot. */
+export const cloneFake = (f: Fake): Fake => ({
+  activities: [...f.activities], ...(f.record ? { record: { ...f.record } } : {}),
+  keys: Object.fromEntries(Object.entries(f.keys).map(([g, k]) => [g, { ...k }])), generations: f.generations,
+});
+/** The keys under the record's generation, as the host reads them: one per date in `intervalDates`. */
+export const currentKeys = (f: Fake): Record<string, Interval> => {
+  if (!f.record) return {};
+  const keys = f.keys[f.record.generation] ?? {};
+  return Object.fromEntries(f.record.intervalDates.filter((d) => d in keys).map((d) => [d, keys[d]]));
+};
+export const view = (f: Fake): StoredState => ({ activities: f.activities, ...(f.record ? { record: f.record } : {}), intervals: currentKeys(f) });
+
+/** Analyse a drop against the fake, built with the pinned timezone. */
+export function analyse(f: Fake, statement: Statement, listings: Listings, timezoneNow: string): { built: BuildResult; analysis: DropAnalysis } {
+  const built = build(statement, listings, f.record ? f.record.timezone : timezoneNow);
+  if (built.problems.length) throw new Error(`build problems: ${built.problems.map((p) => p.code).join(", ")}`);
+  return { built, analysis: analyseDrop({ statement, built, stored: view(f), listings, salt: SALT, timezoneNow }) };
+}
+
+/**
+ * The host's write protocol against the fake: write the record with the batch, store `rows`, then
+ * step 4 (the interval keys under the record's generation, then the record). `crash` stops after
+ * storing the rows; `crashInStep4` after writing that many of the interval keys.
+ */
+export function importInto(f: Fake, analysis: DropAnalysis, rows: StoredActivity[], opts: { crash?: boolean; crashInStep4?: number } = {}): void {
+  f.record = recordWithBatch(analysis, f.record, `G${f.generations + 1}`);
+  if (f.record.generation === `G${f.generations + 1}`) f.generations++;
+  f.activities.push(...rows);
+  if (opts.crash) return;
+  const c = commit(analysis, f.record, f.activities);
+  if (!c.ok) throw new Error(`commit refused: ${JSON.stringify(c)}`);
+  const keys = (f.keys[f.record.generation] ??= {});
+  const entries = Object.entries(c.intervals);
+  for (const [d, i] of entries.slice(0, opts.crashInStep4 ?? entries.length)) keys[d] = i;
+  if (opts.crashInStep4 !== undefined) return;
+  f.record = c.record;
+}
+
+/** A planned row as Wealthfolio would store it (what `getAll` returns, normalised). */
+export function storedFromPlan(a: DropAnalysis["plan"][number]): StoredActivity {
+  const r = a.row;
+  const out: StoredActivity = {
+    recordId: r.sourceRecordId, activityType: r.activityType, instant: a.instant, localDate: a.localDate,
+    amount: Decimal.parse(r.amount), fee: Decimal.parse(r.fee), tax: Decimal.parse(r.tax), currency: r.currency, status: "POSTED",
+  };
+  if (r.subtype) out.subtype = r.subtype;
+  if (r.assetId) out.assetId = r.assetId;
+  if (r.quantity) out.quantity = Decimal.parse(r.quantity);
+  if (r.unitPrice) out.unitPrice = Decimal.parse(r.unitPrice);
+  if (r.metadata) out.metadata = { ...r.metadata };
+  if (r.isExternal !== undefined) out.isExternal = r.isExternal;
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Rows from expected.json
+
+export interface TradeRow {
+  side: "BUY" | "SELL"; name: string; exchange: "NSE" | "BSE"; tradeDate: string; settlementDate: string; quantity: string;
+  printedUnitPrice: string; brkg: string; unitPrice: string; amount: string; stt: string; settlementAmount: string;
+}
+export interface Act {
+  date: string; order: number; type: string; trade?: string; sttOf?: string; rounding?: string; amount?: string;
+  subtype?: string; isExternal?: boolean; record?: [string, string, string, number]; status?: string;
+}
+export type Securities = Record<string, { isin: string; nameHash: string }>;
+
+const sha = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
+const pad = (n: number) => String(n).padStart(2, "0");
+export const idOf = (tuple: unknown[]) => "ws1:" + sha(JSON.stringify(tuple));
+/** 09:00:00 + order seconds in Asia/Kolkata, as a UTC instant. */
+export const kolkataInstant = (date: string, order: number) => `${date}T03:30:${pad(order)}+00:00`;
+
+/** The trade tuples of a list, with `n` counted over the list in order. */
+export function tupleTable(acts: Act[], table: Record<string, TradeRow>, securities: Securities): Map<string, unknown[]> {
+  const counts = new Map<string, number>();
+  const tuples = new Map<string, unknown[]>();
+  for (const a of acts) {
+    const id = a.trade ?? a.sttOf;
+    if (!id || tuples.has(id)) continue;
+    const t = table[id];
+    const key = ["trade", securities[t.name].isin, t.tradeDate, t.settlementDate, t.side, t.exchange, t.quantity, t.printedUnitPrice, t.brkg];
+    const k = JSON.stringify(key);
+    const n = counts.get(k) ?? 0;
+    counts.set(k, n + 1);
+    tuples.set(id, [...key, n]);
+  }
+  return tuples;
+}
+
+/** The record ID of an expected activity. */
+export function expectedId(a: Act, tuples: Map<string, unknown[]>): string {
+  if (a.rounding !== undefined) return idOf(["rounding", a.date]);
+  if (a.type === "DEPOSIT") return idOf(a.record!);
+  if (a.sttOf) return idOf(["stt", ...tuples.get(a.sttOf)!]);
+  return idOf(tuples.get(a.trade!)!);
+}
+
+/** An expected activity as the host would read it back. */
+export function storedFromExpected(a: Act, table: Record<string, TradeRow>, securities: Securities, tuples: Map<string, unknown[]>, listings: Listings): StoredActivity {
+  const base = {
+    recordId: expectedId(a, tuples), instant: kolkataInstant(a.date, a.order), localDate: a.date,
+    fee: Decimal.ZERO, tax: Decimal.ZERO, currency: "INR", status: "POSTED",
+  };
+  if (a.rounding !== undefined) {
+    const r = Decimal.parse(a.rounding);
+    return r.sign() > 0
+      ? { ...base, activityType: "CREDIT", subtype: "REFUND", isExternal: false, amount: r }
+      : { ...base, activityType: "FEE", amount: r.neg() };
+  }
+  if (a.type === "DEPOSIT") return { ...base, activityType: "DEPOSIT", amount: Decimal.parse(a.amount!) };
+  if (a.sttOf) return { ...base, activityType: "FEE", amount: Decimal.parse(table[a.sttOf].stt) };
+  const t = table[a.trade!];
+  const sec = securities[t.name];
+  const out: StoredActivity = {
+    ...base, activityType: t.side, quantity: Decimal.parse(t.quantity), unitPrice: Decimal.parse(t.unitPrice), amount: Decimal.parse(t.amount),
+    metadata: { settlementDate: t.settlementDate, stt: t.stt, settlementAmount: (t.side === "BUY" ? "-" : "") + t.settlementAmount, nameHash: sec.nameHash },
+  };
+  const assetId = listings[sec.isin]?.assetId;
+  if (assetId) out.assetId = assetId;
+  return out;
+}
