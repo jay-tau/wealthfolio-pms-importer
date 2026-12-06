@@ -324,6 +324,8 @@ test("boundaries: pending dates, timeOf's timezone, k from 1 to MAX_ORDER, and a
   assert.deepEqual(full.problems, []);
   assert.deepEqual(full.dayCounts, { "2026-11-16": MAX_ORDER - 1 });
   assert.equal(full.activities[full.activities.length - 1].row.date, "2026-11-16T23:59:58+00:00");
+  // The slot kept for the day's rounding is still a time.
+  assert.deepStrictEqual(timeOf("2026-11-16", full.dayCounts["2026-11-16"] + 1, "UTC"), { date: "2026-11-16T23:59:59+00:00", instant: "2026-11-16T23:59:59+00:00" });
   const over = day(MAX_ORDER);
   assert.deepEqual(over.problems.map((p) => p.code), ["too-many-activities"]);
   // A count, not deepEqual: a failure listing 53,999 activities would take minutes to print.

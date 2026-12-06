@@ -187,6 +187,9 @@ function expectedRows(acts: Act[], table: Record<string, TradeRow>, securities: 
   });
 }
 
+const DEPOSIT_KEYS = ["cash", "cashDate", "instant", "localDate", "order", "role", "row", "source", "tuple"];
+const TRADE_KEYS = ["cash", "cashDate", "instant", "localDate", "order", "role", "row", "source", "trade", "tuple"];
+
 const actual = (a: BuiltActivity) => ({
   role: a.role, localDate: a.localDate, order: a.order, instant: a.instant, tuple: a.tuple, cash: a.cash.toString(), cashDate: a.cashDate, row: a.row,
 });
@@ -213,6 +216,8 @@ for (const dir of scenarios) {
       const r = build(st, LISTINGS, TZ);
       assert.deepEqual(r.problems, [], `${dir} / ${step.drop}: no build problems`);
       assert.deepEqual(r.activities.map(actual), expectedRows(exp.acts, exp.table, securities), `${dir} / ${step.drop}`);
+      // Nothing else rides along on a built activity (no parsed trade, no name): exactly these keys.
+      for (const a of r.activities) assert.deepEqual(Object.keys(a).sort(), a.role === "deposit" ? DEPOSIT_KEYS : TRADE_KEYS, `${dir} / ${step.drop}: ${a.role} keys`);
       // Wiring for the later steps: each trade points at its BUY/SELL and STT, and carries the values
       // its row was checked against above (expected.json's net unit price, positive amount, signed
       // Settlement Amount and name hash).

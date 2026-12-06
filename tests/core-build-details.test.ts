@@ -117,7 +117,8 @@ test("n counts identical tuples only, across interleaved variants of every field
     assert.equal(r.activities[bt.activity].row.sourceRecordId, ws1(tuple), `row ${i}`);
     assert.deepEqual(r.activities[bt.stt!].tuple, ["stt", ...tuple]);
     assert.equal(r.activities[bt.stt!].row.sourceRecordId, ws1(["stt", ...tuple]));
-    // Each fill hashes its own printed name, an alias included (not one name per ISIN).
+    // Each fill keeps and hashes its own printed name, an alias included (not one name per ISIN).
+    assert.equal(bt.trade.name, t.name, `row ${i}: name`);
     assert.equal(bt.nameHash, sha(t.name), `row ${i}: name hash`);
     assert.equal(r.activities[bt.activity].row.metadata!.nameHash, sha(t.name), `row ${i}: metadata name hash`);
   }
@@ -162,6 +163,50 @@ test("decimals no binary64 number holds stay exact in every sent and tupled fiel
   }
   const d = r.activities.find((a) => a.role === "deposit")!;
   assert.deepEqual([d.row.amount, d.tuple, d.cash.toString()], ["100000000000000.01", ["deposit", "2026-11-16", "100000000000000.01", 0], "100000000000000.01"]);
+});
+
+test("occurrence numbers compare quantities exactly: 100000000000000.001, .002, then .001 again give n = 0, 0, 1", () => {
+  const fill = (q: string) => trade({ quantity: D(q), unitPrice: D("1"), brkg: D("0") });
+  const rows = [fill("100000000000000.001"), fill("100000000000000.002"), fill("100000000000000.001")];
+  const r = build(statement(rows), LISTINGS, TZ);
+  assert.deepEqual(r.problems, []);
+  for (const [i, n] of [0, 0, 1].entries()) {
+    const tuple = tupleOf(rows[i], ISINS.INDUSTRIES, n);
+    const bt = r.trades[i];
+    assert.deepEqual(r.activities[bt.activity].tuple, tuple, `row ${i}`);
+    assert.equal(r.activities[bt.activity].row.sourceRecordId, ws1(tuple), `row ${i}: ID`);
+    assert.equal(r.activities[bt.stt!].row.sourceRecordId, ws1(["stt", ...tuple]), `row ${i}: fee ID`);
+  }
+});
+
+test("each fill keeps its own STT and Settlement Amount, and its fee takes its own trade's n", () => {
+  // Two one-share buys at 5, equal in every tuple field: STT 0.00 and 0.01, Settlement Amounts 5.00 and 5.01.
+  const one = (stt: string, settlement: string) => trade({ quantity: D("1"), unitPrice: D("5"), brkg: D("0"), stt: D(stt), settlementAmount: D(settlement) });
+  const a = one("0.00", "5.00"), b = one("0.01", "5.01");
+  const r = build(statement([a, b]), LISTINGS, TZ);
+  assert.deepEqual(r.problems, []);
+  const [ta, tb] = r.trades;
+  const meta = (stt: string, settlementAmount: string) => ({ settlementDate: "2026-11-16", stt, settlementAmount, nameHash: sha("EXAMPLE INDUSTRIES LTD") });
+  assert.deepEqual(r.activities[ta.activity].row.metadata, meta("0", "-5"));
+  assert.deepEqual(r.activities[tb.activity].row.metadata, meta("0.01", "-5.01"));
+  assert.deepEqual([ta.settlementAmount.toString(), tb.settlementAmount.toString()], ["-5", "-5.01"]);
+  assert.equal(ta.stt, undefined, "no fee for zero STT");
+  const tuple = tupleOf(b, ISINS.INDUSTRIES, 1);
+  assert.deepEqual(r.activities[tb.activity].tuple, tuple);
+  assert.deepEqual(r.activities[tb.stt!].tuple, ["stt", ...tuple]);
+  assert.equal(r.activities[tb.stt!].row.sourceRecordId, ws1(["stt", ...tuple]));
+  assert.equal(r.activities.length, 3);
+});
+
+test("settlement dates compare as whole dates: a 30/11 settlement comes before a 1/12 one, for buys and sales", () => {
+  for (const side of ["BUY", "SELL"] as const) {
+    const early = trade({ side, tradeDate: "2026-11-30", settlementDate: "2026-11-30" });
+    const late = trade({ side, tradeDate: "2026-11-30", settlementDate: "2026-12-01" });
+    const r = build(statement([late, early]), LISTINGS, TZ);
+    assert.deepEqual(r.problems, [], side);
+    assert.deepEqual(r.activities.map((a) => [a.role, r.trades[a.trade!].trade.settlementDate]),
+      [["trade", "2026-11-30"], ["stt", "2026-11-30"], ["trade", "2026-12-01"], ["stt", "2026-12-01"]], side);
+  }
 });
 
 // ---- STT ownership
@@ -269,7 +314,8 @@ test("a day's capacity counts every activity, STT included, per day", () => {
   assert.deepEqual(split.dayCounts, { "2026-11-16": 27_000, "2026-11-17": 27_000 });
   // On one day, 54,000 > MAX_ORDER − 1: refused, with nothing built.
   assert.ok(54_000 > MAX_ORDER - 1);
-  const oneDay = build(statement(trades("2026-11-16", 18_000), deposits("2026-11-16", 18_000)), LISTINGS, "UTC");
+  // A valid day before it (15/11) is dropped too: a refusal builds nothing.
+  const oneDay = build(statement(trades("2026-11-16", 18_000), [deposit({ tranDate: "2026-11-15", setDate: "2026-11-15" }), ...deposits("2026-11-16", 18_000)]), LISTINGS, "UTC");
   assert.deepStrictEqual(oneDay.problems, [{ code: "too-many-activities", message: "The drop has more activities on one day than fit in the day's times." }]);
   refused(oneDay);
 });
@@ -331,16 +377,33 @@ test("refusals in a shuffled drop name the row's file position and build nothing
   refused(r9);
   // Scenario 1 dropped in another order, its 18/11 deposit moved to 1/1/2100: the days before it are
   // built first, then the deposit is refused at its Bank Book row, and nothing is returned.
-  const { st, bb } = shuffled([3, 1, 5, 0, 2, 4]);
+  const { st, bb, ts } = shuffled([3, 5, 1, 4, 0, 2]);
   const dep = st.ledger.find((row) => row.kind === "Cash Deposits" && row.setDate === "2026-11-18")!;
   const late = { ...dep, tranDate: "2100-01-01", setDate: "2100-01-01" };
   const r = build({ ...st, ledger: st.ledger.map((row) => (row === dep ? late : row)) }, LISTINGS, TZ);
-  assert.equal(bb, 2);
+  assert.deepEqual([ts, bb], [5, 3]);
   assert.deepStrictEqual(r.problems, [{
-    code: "date-out-of-range", file: 2, report: "bankBook", record: dep.source.record, line: dep.source.line,
-    message: `File 2 (Bank Book), record ${dep.source.record} (line ${dep.source.line}) has an activity dated before 1 January 1990 or after 31 December 2099, outside the dates this add-on handles.`,
+    code: "date-out-of-range", file: 3, report: "bankBook", record: dep.source.record, line: dep.source.line,
+    message: `File 3 (Bank Book), record ${dep.source.record} (line ${dep.source.line}) has an activity dated before 1 January 1990 or after 31 December 2099, outside the dates this add-on handles.`,
   }]);
   refused(r);
+  // The same for a trade moved to 1/1/2100, at its Transaction Statement row in file 5.
+  const tr = st.trades[0];
+  const rt = build({ ...st, trades: st.trades.map((t) => (t === tr ? { ...t, tradeDate: "2100-01-01", settlementDate: "2100-01-01" } : t)) }, LISTINGS, TZ);
+  assert.deepStrictEqual(rt.problems, [{
+    code: "date-out-of-range", file: 5, report: "transactionStatement", record: tr.source.record, line: tr.source.line,
+    message: `File 5 (Transaction Statement), record ${tr.source.record} (line ${tr.source.line}) has an activity dated before 1 January 1990 or after 31 December 2099, outside the dates this add-on handles.`,
+  }]);
+  refused(rt);
+  // And missing listings, at each POWER trade's row in file 5.
+  const { [ISINS.POWER]: _, ...noPower } = LISTINGS;
+  const rl = build(st, noPower, TZ);
+  assert.deepStrictEqual(rl.problems, st.trades.filter((t) => t.name === "EXAMPLE POWER LTD").map(({ source: { record, line } }) => ({
+    code: "no-listing", file: 5, report: "transactionStatement", record, line,
+    message: `File 5 (Transaction Statement), record ${record} (line ${line}) has a traded security without a confirmed NSE listing; confirm its listing first.`,
+  })));
+  assert.equal(rl.problems.length, 3);
+  refused(rl);
   // A deposit on a date the zone skipped, after a valid trade a day earlier: nothing either.
   const apia = build(statement([trade({ tradeDate: "2011-12-29", settlementDate: "2011-12-29" })], [deposit({ tranDate: "2011-12-30", setDate: "2011-12-30" })]),
     LISTINGS, "Pacific/Apia");
@@ -393,6 +456,11 @@ test("America/St_Johns: a negative half-hour offset is written as -03:30", () =>
   assert.deepStrictEqual(wallTime("2026-01-01", 1, "America/St_Johns"), { date: "2026-01-01T09:00:01-03:30", instant: "2026-01-01T12:30:01+00:00" });
 });
 
+test("Australia/Lord_Howe: a half-hour DST change is corrected too (4/4/2026, the day before it ends)", () => {
+  // Still +11:00 at 16:00 local on 4/4; the UTC-read guess falls after the 5/4 change, at +10:30.
+  assert.deepStrictEqual(wallTime("2026-04-04", 25_200, "Australia/Lord_Howe"), { date: "2026-04-04T16:00:00+11:00", instant: "2026-04-04T05:00:00+00:00" });
+});
+
 test("Pacific/Easter repeated 21:00–21:59 on 4/4/2026: those times exist (either instant), and times stay in order", () => {
   // At 22:00 local (−05:00) clocks went back to 21:00 (−06:00). Order k is 09:00:00 + k seconds.
   const at = (k: number) => wallTime("2026-04-04", k, "Pacific/Easter");
@@ -438,6 +506,8 @@ test("name hashes are of the spec's normalised name: trim, collapse whitespace, 
   // ß and é aren't ASCII, so they stay; NBSP is whitespace, so it's trimmed and collapsed too.
   assert.equal(nameHash("  example ß  corp "), sha("EXAMPLE ß CORP"));
   assert.equal(nameHash("\u00a0example\u00a0ß \u00a0corp\u00a0"), sha("EXAMPLE ß CORP"));
+  // No Unicode normalisation either: a decomposed é stays e + U+0301.
+  assert.equal(nameHash("  Cafe\u0301   Corp "), sha("CAFE\u0301 CORP"));
   // A parsed security name with non-ASCII lower case: scenario 1 with EXAMPLE INDUSTRIES LTD printed
   // as "Example Industriés Ltd" in every file.
   const texts = S01_FILES.map((t) => t.split("EXAMPLE INDUSTRIES LTD").join("Example Industriés Ltd"));
