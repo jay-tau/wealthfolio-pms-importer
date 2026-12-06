@@ -213,10 +213,15 @@ for (const dir of scenarios) {
       const r = build(st, LISTINGS, TZ);
       assert.deepEqual(r.problems, [], `${dir} / ${step.drop}: no build problems`);
       assert.deepEqual(r.activities.map(actual), expectedRows(exp.acts, exp.table, securities), `${dir} / ${step.drop}`);
-      // Wiring for the later steps: each trade points at its BUY/SELL and STT.
+      // Wiring for the later steps: each trade points at its BUY/SELL and STT, and carries the values
+      // its row was checked against above (expected.json's net unit price, positive amount, signed
+      // Settlement Amount and name hash).
       for (const [i, t] of r.trades.entries()) {
         assert.equal(r.activities[t.activity].trade, i);
         assert.equal(r.activities[t.activity].role, "trade");
+        const row = r.activities[t.activity].row;
+        assert.deepEqual([t.unitPrice.toString(), t.amount.toString(), t.settlementAmount.toString(), t.nameHash],
+          [row.unitPrice, row.amount, row.metadata!.settlementAmount, row.metadata!.nameHash], `${dir} / ${step.drop}: trade ${i}`);
         if (t.trade.stt.isZero()) assert.equal(t.stt, undefined);
         else {
           assert.equal(r.activities[t.stt!].role, "stt");

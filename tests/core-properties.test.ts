@@ -59,6 +59,12 @@ function assertTradesMatch(p: Period, r: BuildResult) {
     assert.equal(row.metadata!.stt, plain(g.stt));
     assert.equal(row.metadata!.settlementAmount, plain(g.trade.side === "Buy" ? -g.settlementAmount : g.settlementAmount));
     assert.equal(row.metadata!.nameHash, nameHash(g.trade.security.name));
+    // The BuiltTrade's own fields, against the generator's values and node:crypto: the net unit
+    // price, the exact amount (positive for a sale too), the signed Settlement Amount, the name hash.
+    assert.equal(bt.unitPrice.toString(), plain(netUnit(g.trade)), `trade ${i}: BuiltTrade unitPrice`);
+    assert.equal(bt.amount.toString(), plain(amount(g.trade)), `trade ${i}: BuiltTrade amount`);
+    assert.equal(bt.settlementAmount.toString(), plain(g.trade.side === "Buy" ? -g.settlementAmount : g.settlementAmount));
+    assert.equal(bt.nameHash, createHash("sha256").update(g.trade.security.name, "utf8").digest("hex"));
     assert.equal(bt.stt === undefined, g.stt === 0n);
     if (bt.stt !== undefined) {
       assert.equal(r.activities[bt.stt].row.amount, plain(g.stt));

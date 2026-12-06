@@ -90,8 +90,13 @@ test("trades with equal tuple fields and equal deposits on one day get n = 0, 1 
   // Six distinct record IDs, each the SHA-256 of its tuple.
   assert.deepEqual(r.activities.map((a) => a.row.sourceRecordId), want.map(([, t]) => ws1(t as unknown[])));
   assert.equal(new Set(r.activities.map((a) => a.row.sourceRecordId)).size, 6);
-  // Each STT is its own trade's.
+  // Each STT is its own trade's, and each trade's fee points back at it.
   assert.deepEqual(r.activities.filter((a) => a.role === "stt").map((a) => a.row.amount), ["0.7", "0.71"]);
+  for (const [i, t] of r.trades.entries()) {
+    assert.equal(t.stt, t.activity + 1);
+    assert.equal(r.activities[t.stt!].trade, i);
+    assert.equal(r.activities[t.stt!].row.amount, trades[i].stt.toString());
+  }
   // Deposits are dated, and reach the ledger, on their Set Date, not their Tran Date.
   for (const a of r.activities.filter((x) => x.role === "deposit")) {
     assert.equal(a.localDate, "2026-11-16");
@@ -119,9 +124,11 @@ test("a day's deposits get the same times whatever order the Bank Book lists the
   const times = exports.map((ledger) => {
     const r = build(statement([trade()], ledger), LISTINGS, TZ);
     assert.deepEqual(r.problems, []);
-    return r.activities.map((a) => [a.row.sourceRecordId, a.role, a.row.amount, a.order, a.instant, a.row.date]);
+    return r.activities.map((a) => [a.row.sourceRecordId, a.role, a.row.amount, a.order, a.instant, a.row.date, a.cash.toString()]);
   });
   assert.deepStrictEqual(times[1], times[0]);
+  // The deposits' cash is exact too.
+  assert.deepEqual(times[0].filter(([, role]) => role === "deposit").map((x) => x[6]), ["9", "9", "100000000000000.01", "100000000000000.02"]);
   // Smallest first: the two ₹9 deposits (n 0, 1) at 09:00:01 and 09:00:02, then …01 and …02.
   assert.deepEqual(times[0].map(([id, role, amount, order]) => [role, amount, order, id]), [
     ["deposit", "9", 1, ws1(["deposit", "2026-11-16", "9", 0])], ["deposit", "9", 2, ws1(["deposit", "2026-11-16", "9", 1])],
@@ -319,5 +326,6 @@ test("boundaries: pending dates, timeOf's timezone, k from 1 to MAX_ORDER, and a
   assert.equal(full.activities[full.activities.length - 1].row.date, "2026-11-16T23:59:58+00:00");
   const over = day(MAX_ORDER);
   assert.deepEqual(over.problems.map((p) => p.code), ["too-many-activities"]);
-  assert.deepEqual(over.activities, []);
+  // A count, not deepEqual: a failure listing 53,999 activities would take minutes to print.
+  assert.equal(over.activities.length, 0);
 });
