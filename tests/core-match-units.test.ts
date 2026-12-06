@@ -6,11 +6,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  type Listings, type StoredActivity, type StoredState, batchStatus, build, commit, digestOf, economicOfPlanned, legCash, pairSettlements,
+  type Listings, type StoredActivity, type StoredState, batchStatus, build, commit, computeRounding, digestOf, economicOfPlanned, legCash, pairSettlements,
   planHash, recordWithBatch, replaySet, tradeMetadata, timezoneMatches, walkPasses,
 } from "../src/core/index.ts";
 import { Decimal, type LedgerRow, type Statement, type Trade, readDrop } from "../src/wealthspectrum/index.ts";
-import { type Fake, analyse, emptyFake, importInto, storedFromPlan } from "./support/stored-fake.ts";
+import { type Fake, analyse, emptyFake, getKey, importInto, setKey, storedFromPlan, view } from "./support/stored-fake.ts";
 
 const read = (p: string) => readFileSync("tests/fixtures/" + p, "utf8");
 const files = (dir: string, names: string[]) => readDrop(names.map((n) => read(`${dir}/${n}.csv`))).statement!;
@@ -276,7 +276,7 @@ test("a rounding on a date the pinned zone skipped is the builder's typed proble
   const f = emptyFake();
   const first = analyse(f, remap(S01(), map), LISTINGS, tz).analysis;
   assert.deepEqual(first.refusals, []);
-  importInto(f, first, first.toSend.map((i) => storedFromPlan(first.plan[i])));
+  importInto(f, first, first.toSend.map((i) => storedFromPlan(first.plan[i], tz)));
   const st = remap(S03(), map);
   const a = analyse(f, st, LISTINGS, tz).analysis;
   const t = a.refusals.find((r) => r.code === "time");
@@ -290,17 +290,32 @@ test("a rounding on a date the pinned zone skipped is the builder's typed proble
   assert.deepEqual(a.toSend, []);
 });
 
-test("a rounding before 1 January 1990 is the builder's date-out-of-range problem", () => {
+test("a period outside 1990 … 2099 is refused first; a rounding there would be the builder's date-out-of-range", () => {
   // s01 committed in 2026, then its stored state and s03 moved so that 20/11 is 31/12/1989.
   const map = dayMap(["1989-12-27", "1989-12-28", "1989-12-29", "1989-12-30", "1989-12-31", "1990-01-01", "1990-01-02", "1990-01-03"]);
   const f = remap(afterS01(), map);
   f.activities = f.activities.map((a) => ({ ...a, metadata: a.metadata ? remap(a.metadata, map) : undefined }));
   f.record = { ...f.record!, digest: digestOf(f.activities, f.record!.to) };
-  const a = analyse(f, remap(S03(), map), LISTINGS, TZ).analysis;
-  const t = a.refusals.find((r) => r.code === "time");
-  assert.ok(t && t.code === "time");
-  assert.equal(t.problem.code, "date-out-of-range");
+  const st = remap(S03(), map);
+  const a = analyse(f, st, LISTINGS, TZ).analysis;
+  assert.deepEqual(a.refusals.map((r) => r.code), ["period-out-of-range"]);
+  const r = a.refusals[0];
+  assert.ok(r.code === "period-out-of-range" && r.problem.code === "date-out-of-range");
   assert.deepEqual(a.plan, []);
+  // The rounding path itself, below the period check.
+  const built = build(st, LISTINGS, TZ);
+  const stored = view(f);
+  const rounding = computeRounding(st, built, stored, pairSettlements(st, built, stored));
+  assert.ok(!rounding.computed && rounding.reason === "time" && rounding.problem.code === "date-out-of-range");
+  // A parser-valid `to` of 9999-12-31 is refused the same way, before the gap rule's next-day arithmetic.
+  for (const period of [{ from: "2026-11-20", to: "9999-12-31" }, { from: "1989-12-31", to: "2026-11-25" }]) {
+    const b = analyse(afterS01(), { ...S03(), period }, LISTINGS, TZ).analysis;
+    assert.deepEqual(b.refusals.map((x) => x.code), ["period-out-of-range"]);
+  }
+  for (const period of [{ from: "1990-01-01", to: "2026-11-25" }, { from: "2026-11-20", to: "2099-12-31" }]) {
+    const b = analyse(afterS01(), { ...S03(), period }, LISTINGS, TZ).analysis;
+    assert.ok(!b.refusals.some((x) => x.code === "period-out-of-range"));
+  }
 });
 
 // ---------------------------------------------------------------------------------------------------
@@ -319,9 +334,9 @@ test("tradeMetadata needs all four string fields, on BUY and SELL only", () => {
 
 test("C11 compares the external flag on CREDIT rows only", () => {
   const f = afterS01();
-  const credit = f.activities.findIndex((a) => a.localDate === "2026-11-19" && a.activityType === "FEE" && a.metadata === undefined);
-  // 19/11's rounding is a FEE (−0.0003): a stray flag on it isn't compared.
-  edit(f, credit, { isExternal: true });
+  // A FEE on 19/11 (T6's STT): a stray external flag on a FEE isn't compared.
+  const fee = f.activities.findIndex((a) => a.localDate === "2026-11-19" && a.activityType === "FEE");
+  edit(f, fee, { isExternal: true });
   assert.deepEqual(codes(f), []);
   // 17/11's rounding is a CREDIT; re-drop s01 with it marked external.
   const g = afterS01();
@@ -375,14 +390,14 @@ test("timezones: an empty or missing setting means UTC", () => {
 test("C5 start: the walk starts from the overlap of the stored key and the opening band", () => {
   const f = afterS01();
   // Widen the stored 18/11 key so the opening band (6763.50 ± 0.005) cuts it.
-  f.keys[f.record!.generation]["2026-11-18"] = { lo: D("6763.4951"), hi: D("6763.5099") };
+  setKey(f, f.record!.generation, "2026-11-18", { lo: D("6763.4951"), hi: D("6763.5099") });
   const a = analyse(f, S02(), LISTINGS, TZ).analysis;
   assert.deepEqual([a.interval!.from.lo.toString(), a.interval!.from.hi.toString()], ["6763.4951", "6763.505"]);
   assert.equal(a.interval!.rows[0].lo.toString(), "6013.6454");
   // A committed key that differs only in its upper bound is refused.
   const g = afterS01();
-  const k = g.keys[g.record!.generation]["2026-11-19"];
-  g.keys[g.record!.generation]["2026-11-19"] = { lo: k.lo, hi: k.hi.add(D("0.0001")) };
+  const k = getKey(g, g.record!.generation, "2026-11-19")!;
+  setKey(g, g.record!.generation, "2026-11-19", { lo: k.lo, hi: k.hi.add(D("0.0001")) });
   const b = analyse(g, S02(), LISTINGS, TZ).analysis;
   assert.ok(b.refusals.some((r) => r.code === "interval-differs"));
   assert.ok(!walkPasses(b.interval!));

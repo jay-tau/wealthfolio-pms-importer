@@ -11,7 +11,7 @@ import { test } from "node:test";
 import { type DropAnalysis, type Interval, type Listings, build, findGap } from "../src/core/index.ts";
 import { Decimal, type Statement, readDrop } from "../src/wealthspectrum/index.ts";
 import {
-  type Act, type Fake, type Securities, type TradeRow, analyse, cloneFake, currentKeys, emptyFake, expectedId, importInto, kolkataInstant,
+  type Act, type Fake, type Securities, type TradeRow, analyse, cloneFake, currentKeys, deleteKey, emptyFake, expectedId, importInto, keysOf, setKey, kolkataInstant,
   storedFromExpected, tupleTable,
 } from "./support/stored-fake.ts";
 
@@ -99,7 +99,7 @@ function tradeIdAnywhere(trade: string): string {
 /** The plan in expected.json's terms. */
 const planView = (a: DropAnalysis) =>
   a.plan.map((p, i) => ({
-    date: p.localDate, order: p.order, instant: p.instant, type: p.row.activityType, subtype: p.row.subtype, isExternal: p.row.isExternal,
+    date: p.localDate, order: p.order, instant: p.instant, rowDate: p.row.date, type: p.row.activityType, subtype: p.row.subtype, isExternal: p.row.isExternal,
     amount: p.row.amount, comment: p.row.comment, recordId: p.row.sourceRecordId, status: a.alreadyImported.includes(i) ? "already-imported" : "new",
   }));
 const expectedPlanView = (d: Drop) => {
@@ -109,7 +109,7 @@ const expectedPlanView = (d: Drop) => {
     const comment = a.rounding !== undefined ? "Rounding" : a.sttOf ? "STT" : "WealthSpectrum import";
     if (a.amount !== undefined) assert.equal(a.amount, amount, `${a.date} ${a.order}: amount`);
     return {
-      date: a.date, order: a.order, instant: kolkataInstant(a.date, a.order), type: a.type, subtype: a.subtype, isExternal: a.isExternal,
+      date: a.date, order: a.order, instant: kolkataInstant(a.date, a.order), rowDate: `${a.date}T09:00:${String(a.order).padStart(2, "0")}+05:30`, type: a.type, subtype: a.subtype, isExternal: a.isExternal,
       amount, comment, recordId: id(a), status: a.status!,
     };
   });
@@ -138,8 +138,8 @@ function checkStep(f: Fake, a: DropAnalysis, name: string, step: Step) {
   if (step.newCount !== undefined) assert.equal(a.toSend.length, step.newCount, `${name}: new`);
   if (step.alreadyImportedCount !== undefined) assert.equal(a.alreadyImported.length, step.alreadyImportedCount, `${name}: already imported`);
   if (step.pendingAtTo) {
-    const want = step.pendingAtTo.map((x) => tradeIdAnywhere(x.split(" ")[0]));
-    assert.deepEqual(a.pendingAtTo.map((p) => p.recordId).sort(), want.sort(), `${name}: pending at to`);
+    const want = step.pendingAtTo.map((x) => `${x.includes("stored") ? "stored" : "drop"} ${tradeIdAnywhere(x.split(" ")[0])}`);
+    assert.deepEqual(a.pendingAtTo.map((p) => `${p.origin} ${p.recordId}`).sort(), want.sort(), `${name}: pending at to`);
   }
   if (step.carryIns) assert.deepEqual(a.pairing.carryIns.map((i) => a.pairing.due[i].recordId), step.carryIns.map(tradeIdAnywhere), `${name}: carry-ins`);
   const c5 = typeof step.checks?.C5 === "object" ? step.checks.C5 : undefined;
@@ -147,7 +147,7 @@ function checkStep(f: Fake, a: DropAnalysis, name: string, step: Step) {
     const s = a.interval!.start;
     assert.equal(s.kind === "stored" ? s.date : null, c5.start.storedDate, `${name}: C5 start date`);
     assert.deepEqual(iv(s.interval), c5.start.stored, `${name}: C5 stored start`);
-    assert.equal(a.interval!.opening?.balance.toString() ?? null, c5.start.opening, `${name}: opening`);
+    assert.equal(a.interval!.opening?.balance?.toString() ?? null, c5.start.opening, `${name}: opening`);
     assert.deepEqual(iv(a.interval!.from), c5.start.overlap, `${name}: C5 overlap`);
   }
   if (c5?.rebuiltCommitted) for (const [d, v] of Object.entries(c5.rebuiltCommitted)) assert.deepEqual(iv(a.interval!.byDate[d]), v);
@@ -387,7 +387,7 @@ test("s10 b: every row stored, two uncommitted keys (one wrong): nothing is sent
   const first = analyse(f, statementOf(d.files), LISTINGS, TZ).analysis;
   importInto(f, first, storedRows(d, () => true), { crashInStep4: 2 });
   // The interrupted step 4 wrote 16/11 and 17/11; make 17/11 the fixture's wrong [0, 0].
-  f.keys[f.record!.generation]["2026-11-17"] = { lo: D("0"), hi: D("0") };
+  setKey(f, f.record!.generation, "2026-11-17", { lo: D("0"), hi: D("0") });
   assert.equal(f.record!.to, null);
   const all = { ...d, acts: withStatus(d.acts, () => "already-imported") };
   const a = analyse(f, statementOf(d.files), LISTINGS, TZ).analysis;
@@ -402,11 +402,9 @@ test("s10 b: every row stored, two uncommitted keys (one wrong): nothing is sent
 /** s10's state before d: no record, three G0 keys left by an interrupted Forget. */
 function afterForget(): Fake {
   const f = emptyFake();
-  f.keys.G0 = {
-    "2026-11-16": { lo: D("1367.6645"), hi: D("1367.665") },
-    "2026-11-18": { lo: D("9999.995"), hi: D("10000.005") },
-    "2026-11-28": { lo: D("5000"), hi: D("5000.005") },
-  };
+  setKey(f, "G0", "2026-11-16", { lo: D("1367.6645"), hi: D("1367.665") });
+  setKey(f, "G0", "2026-11-18", { lo: D("9999.995"), hi: D("10000.005") });
+  setKey(f, "G0", "2026-11-28", { lo: D("5000"), hi: D("5000.005") });
   return f;
 }
 
@@ -416,7 +414,7 @@ test("s10 d–h: after an interrupted Forget, old generation keys are never read
   const d = run(f, "s10-interrupted", "d", S01());
   assert.equal(d.interval!.start.kind, "inception");
   assert.equal(f.record!.generation, "G1");
-  const storedKeys = (x: Fake) => Object.fromEntries(Object.entries(x.keys).map(([g, k]) => [g, Object.keys(k).sort()]));
+  const storedKeys = (x: Fake) => Object.fromEntries(Object.entries(keysOf(x)).map(([g, k]) => [g, Object.keys(k).sort()]));
   assert.deepEqual(storedKeys(f), (stepOf("s10-interrupted", "d") as unknown as { storedKeysAfter: unknown }).storedKeysAfter);
 
   // h (from d): s02 starts from G1's 18/11, not G0's.
@@ -439,15 +437,15 @@ test("s10 d–h: after an interrupted Forget, old generation keys are never read
   // g: the record is still there with `forgetting`: refused.
   const g = afterS01WithForgetting();
   const ga = analyse(g, statementOf(S01().files), LISTINGS, TZ).analysis;
-  assert.deepEqual(ga.refusals.map((r) => r.code).filter((c) => c === "forgetting"), ["forgetting"]);
+  assert.deepEqual(ga.refusals.map((r) => r.code), ["forgetting"]);
 });
 
 function afterS01WithForgetting(): Fake {
   const f = after(S01());
   f.activities = [];
   f.record = { ...f.record!, forgetting: true };
-  delete f.keys[f.record.generation]["2026-11-16"];
-  delete f.keys[f.record.generation]["2026-11-17"];
+  deleteKey(f, f.record.generation, "2026-11-16");
+  deleteKey(f, f.record.generation, "2026-11-17");
   return f;
 }
 
@@ -540,4 +538,40 @@ test("same-day buys of one ISIN with different settlement dates get the same tim
   assert.deepEqual(first, second);
   // The one settling first comes first.
   assert.deepEqual(first.filter((x) => x[2] === "trade" && x[3] === "EXPOW").map((x) => x[4]), ["2026-11-17", "2026-11-18"]);
+});
+
+test("the replay set of s02 after s01: every field from the expected activities, whatever order the stored rows come in", () => {
+  const f = after(S01());
+  f.activities = [...f.activities].sort((x, y) => (x.recordId < y.recordId ? 1 : -1));
+  const a = analyse(f, statementOf(S02().files), LISTINGS, TZ).analysis;
+  const view = (d: Drop, origin: string, keep: (x: Act) => boolean) => {
+    const id = idsOf(d);
+    return d.acts.filter(keep).map((x) => {
+      const out: Record<string, string | number> = { origin, recordId: id(x), type: x.type, localDate: x.date, instant: kolkataInstant(x.date, x.order), dayOrder: x.order };
+      if (x.trade) {
+        const t = d.table[x.trade];
+        Object.assign(out, {
+          isin: d.securities[t.name].isin, quantity: t.quantity, amount: t.amount, cash: (t.side === "BUY" ? "-" : "") + t.amount,
+          settlementDate: t.settlementDate, stt: t.stt, settlementAmount: (t.side === "BUY" ? "-" : "") + t.settlementAmount,
+        });
+      } else if (x.sttOf) Object.assign(out, { amount: d.table[x.sttOf].stt, cash: "-" + d.table[x.sttOf].stt });
+      else if (x.rounding !== undefined) Object.assign(out, { amount: D(x.rounding).abs().toString(), cash: x.rounding });
+      else Object.assign(out, { amount: x.amount!, cash: x.amount! });
+      return out;
+    });
+  };
+  const actual = a.replay.map((r) => {
+    const out: Record<string, string | number> = { origin: r.origin, recordId: r.recordId, type: r.type, localDate: r.localDate, instant: r.instant, dayOrder: r.dayOrder };
+    if (r.isin !== undefined) out.isin = r.isin;
+    if (r.quantity !== undefined) out.quantity = r.quantity.toString();
+    out.amount = r.amount.toString();
+    out.cash = r.cash.toString();
+    if (r.settlementDate !== undefined) out.settlementDate = r.settlementDate;
+    if (r.stt !== undefined) out.stt = r.stt.toString();
+    if (r.settlementAmount !== undefined) out.settlementAmount = r.settlementAmount.toString();
+    return out;
+  });
+  const expected = [...view(S01(), "stored", (x) => x.date < "2026-11-19"), ...view(S02(), "rebuilt", () => true)];
+  assert.equal(actual.length, expected.length);
+  assert.deepEqual(actual, expected);
 });

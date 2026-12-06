@@ -137,6 +137,16 @@ function drawStart(tc: TestCase, m: Model, maxIndex: number): string {
   return tc.draw(gs.sampledFrom([...new Set(options)].sort()));
 }
 
+/** The device's tz rules change by `hours`, modelled by moving the stored instants (see tzRulesChange). */
+function shiftRules(tc: TestCase, m: Model, hours: number) {
+  tc.assume(Math.abs(m.shift + hours) <= 6);
+  m.shift += hours;
+  m.fake.activities = m.fake.activities.map((a) => ({ ...a, instant: new Date(Date.parse(a.instant) + hours * 3_600_000).toISOString().slice(0, 19) + "+00:00" }));
+  m.fake.record = { ...m.fake.record!, digest: digestOf(m.fake.activities, m.fake.record!.to) };
+  m.log.push(`tz rules change ${hours}h`);
+  tc.note(m.log[m.log.length - 1]);
+}
+
 const machine: hegel.stateful.StateMachine<Model> = {
   rules: {
     // The next consecutive drop (or the batch's drop, when one is open: recovery).
@@ -189,17 +199,37 @@ const machine: hegel.stateful.StateMachine<Model> = {
     // (modelled by moving the stored instants; the record's digest is of the rows as stored). Dates
     // and same-day order don't change, so nothing may be refused for it (spec §6 C11).
     tzRulesChange: (tc: TestCase, m: Model) => {
-      tc.assume(m.batch === undefined && m.fake.record !== undefined);
-      const hours = tc.draw(gs.sampledFrom([-1, 1]));
-      tc.assume(Math.abs(m.shift + hours) <= 6);
-      m.shift += hours;
-      m.fake.activities = m.fake.activities.map((a) => ({ ...a, instant: new Date(Date.parse(a.instant) + hours * 3_600_000).toISOString().slice(0, 19) + "+00:00" }));
-      m.fake.record = { ...m.fake.record!, digest: digestOf(m.fake.activities, m.fake.record!.to) };
-      m.log.push(`tz rules change ${hours}h`);
-      tc.note(m.log[m.log.length - 1]);
+      // Also while a batch is open: recovery then sends the missing rows of a partly stored date
+      // with the offset its stored rows imply (spec §7.2).
+      tc.assume(m.fake.record !== undefined);
+      shiftRules(tc, m, tc.draw(gs.sampledFrom([-1, 1])));
+    },
+    // The sequence B1 is about, in one step: a crash part-way through a day's rows, a tz rules
+    // change, then the recovery.
+    crashMidDayShiftRecover: (tc: TestCase, m: Model) => {
+      tc.assume(m.batch === undefined);
+      const t = toIndex(m);
+      tc.assume(t + 1 <= lastDay(m));
+      const from = t < 0 ? m.h.inception : addDays(m.h.days[t], 1);
+      const to = m.h.days[pick(tc, t + 1, lastDay(m))];
+      const first = analyse(m.fake, statementOf(m, from, to), LISTINGS, TZ).analysis;
+      tc.assume(first.refusals.length === 0 && first.toSend.length >= 2);
+      drop(tc, m, from, to, { crash: pick(tc, 1, first.toSend.length - 1) });
+      shiftRules(tc, m, tc.draw(gs.sampledFrom([-1, 1])));
+      drop(tc, m, from, to);
+      assert.equal(m.batch, undefined, "recovered");
     },
   },
   invariants: {
+    sameDayInstantsDistinct: { alwaysCheck: true, check: (_tc, m) => {
+      // Wealthfolio orders a day by instant; ties would leave the order to its own tie-break.
+      const seen = new Set<string>();
+      for (const a of m.fake.activities) {
+        const k = `${a.localDate} ${Date.parse(a.instant)}`;
+        assert.ok(!seen.has(k), `two stored rows at one instant on ${a.localDate}`);
+        seen.add(k);
+      }
+    } },
     noRecordIdTwice: { alwaysCheck: true, check: (_tc, m) => {
       const ids = m.fake.activities.map((x) => x.recordId);
       assert.equal(new Set(ids).size, ids.length, "no record ID is stored twice");

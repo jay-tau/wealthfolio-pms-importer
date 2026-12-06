@@ -4,34 +4,80 @@
 import { createHash } from "node:crypto";
 import {
   type AccountRecord, type BuildResult, type DropAnalysis, type Interval, type Listings, type StoredActivity, type StoredState,
-  analyseDrop, build, commit, recordWithBatch,
+  accountKey, analyseDrop, build, commit, intervalKey, localDateOf, recordWithBatch,
 } from "../../src/core/index.ts";
 import { Decimal, type Statement } from "../../src/wealthspectrum/index.ts";
 
 export const SALT = "made-up-salt";
 
 export interface Fake {
+  accountId: string;
   activities: StoredActivity[];
   record?: AccountRecord;
-  /** Interval keys by generation, then date (`interval:<accountId>:<generation>:<date>`). */
-  keys: Record<string, Record<string, Interval>>;
+  /**
+   * Add-on storage, by key, written through the core's key helpers: `account:<accountId>` (a copy
+   * of `record`) and `interval:<accountId>:<generation>:<date>`.
+   */
+  storage: Record<string, unknown>;
   /** Counts generations made, for fresh made-up ones ("G1", "G2", …). */
   generations: number;
 }
 
-export const emptyFake = (): Fake => ({ activities: [], keys: {}, generations: 0 });
+export const emptyFake = (accountId = "acct-1"): Fake => ({ accountId, activities: [], storage: {}, generations: 0 });
 /** Stored rows are never mutated in place, so a shallow copy is a snapshot. */
 export const cloneFake = (f: Fake): Fake => ({
-  activities: [...f.activities], ...(f.record ? { record: { ...f.record } } : {}),
-  keys: Object.fromEntries(Object.entries(f.keys).map(([g, k]) => [g, { ...k }])), generations: f.generations,
+  accountId: f.accountId, activities: [...f.activities], ...(f.record ? { record: { ...f.record } } : {}),
+  storage: { ...f.storage }, generations: f.generations,
 });
+export const setKey = (f: Fake, generation: string, date: string, i: Interval) => {
+  f.storage[intervalKey(f.accountId, generation, date)] = i;
+};
+export const deleteKey = (f: Fake, generation: string, date: string) => {
+  delete f.storage[intervalKey(f.accountId, generation, date)];
+};
+export const getKey = (f: Fake, generation: string, date: string) => f.storage[intervalKey(f.accountId, generation, date)] as Interval | undefined;
+/** Every stored interval key of the account, by generation then date (parsed from the key strings). */
+export function keysOf(f: Fake): Record<string, Record<string, Interval>> {
+  const out: Record<string, Record<string, Interval>> = {};
+  const prefix = `interval:${f.accountId}:`;
+  for (const [k, v] of Object.entries(f.storage)) {
+    if (!k.startsWith(prefix)) continue;
+    const [g, d] = k.slice(prefix.length).split(":");
+    (out[g] ??= {})[d] = v as Interval;
+  }
+  return out;
+}
 /** The keys under the record's generation, as the host reads them: one per date in `intervalDates`. */
 export const currentKeys = (f: Fake): Record<string, Interval> => {
   if (!f.record) return {};
-  const keys = f.keys[f.record.generation] ?? {};
-  return Object.fromEntries(f.record.intervalDates.filter((d) => d in keys).map((d) => [d, keys[d]]));
+  const out: Record<string, Interval> = {};
+  for (const d of f.record.intervalDates) {
+    const i = getKey(f, f.record.generation, d);
+    if (i) out[d] = i;
+  }
+  return out;
 };
-export const view = (f: Fake): StoredState => ({ activities: f.activities, ...(f.record ? { record: f.record } : {}), intervals: currentKeys(f) });
+/** Interval keys read through `view`, to check that a refusal reads none. */
+export const reads = { intervals: 0 };
+/**
+ * The stored state as the host hands it over. Interval keys are read lazily, one per access, so a
+ * test can count them: the core reads none for a record with `forgetting`.
+ */
+export const view = (f: Fake): StoredState => {
+  // The host reads no interval key for a record being forgotten.
+  const keys = f.record?.forgetting ? {} : currentKeys(f);
+  const intervals = new Proxy(keys, {
+    get(t, k) {
+      if (typeof k === "string") reads.intervals++;
+      return Reflect.get(t, k);
+    },
+    ownKeys(t) {
+      reads.intervals++;
+      return Reflect.ownKeys(t);
+    },
+  });
+  return { activities: f.activities, ...(f.record ? { record: f.record } : {}), intervals };
+};
 
 /** Analyse a drop against the fake, built with the pinned timezone. */
 export function analyse(f: Fake, statement: Statement, listings: Listings, timezoneNow: string): { built: BuildResult; analysis: DropAnalysis } {
@@ -48,22 +94,28 @@ export function analyse(f: Fake, statement: Statement, listings: Listings, timez
 export function importInto(f: Fake, analysis: DropAnalysis, rows: StoredActivity[], opts: { crash?: boolean; crashInStep4?: number } = {}): void {
   f.record = recordWithBatch(analysis, f.record, `G${f.generations + 1}`);
   if (f.record.generation === `G${f.generations + 1}`) f.generations++;
+  f.storage[accountKey(f.accountId)] = f.record;
   f.activities.push(...rows);
   if (opts.crash) return;
   const c = commit(analysis, f.record, f.activities);
   if (!c.ok) throw new Error(`commit refused: ${JSON.stringify(c)}`);
-  const keys = (f.keys[f.record.generation] ??= {});
   const entries = Object.entries(c.intervals);
-  for (const [d, i] of entries.slice(0, opts.crashInStep4 ?? entries.length)) keys[d] = i;
+  for (const [d, i] of entries.slice(0, opts.crashInStep4 ?? entries.length)) setKey(f, f.record.generation, d, i);
   if (opts.crashInStep4 !== undefined) return;
   f.record = c.record;
+  f.storage[accountKey(f.accountId)] = f.record;
 }
 
 /** A planned row as Wealthfolio would store it (what `getAll` returns, normalised). */
-export function storedFromPlan(a: DropAnalysis["plan"][number]): StoredActivity {
+/**
+ * A planned row as Wealthfolio would store it and the host read it back: the instant parsed from the
+ * payload's `date` (what's actually sent), its local date read in the pinned timezone.
+ */
+export function storedFromPlan(a: DropAnalysis["plan"][number], timezone = "Asia/Kolkata"): StoredActivity {
   const r = a.row;
+  const ms = Date.parse(r.date);
   const out: StoredActivity = {
-    recordId: r.sourceRecordId, activityType: r.activityType, instant: a.instant, localDate: a.localDate,
+    recordId: r.sourceRecordId, activityType: r.activityType, instant: new Date(ms).toISOString().slice(0, 19) + "+00:00", localDate: localDateOf(ms, timezone),
     amount: Decimal.parse(r.amount), fee: Decimal.parse(r.fee), tax: Decimal.parse(r.tax), currency: r.currency, status: "POSTED",
   };
   if (r.subtype) out.subtype = r.subtype;
