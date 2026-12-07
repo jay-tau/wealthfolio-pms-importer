@@ -280,7 +280,9 @@ memory-cap wrapper (`systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax
 `timeout 120`), as the file's header shows. Moving
 the analysis off the UI thread is step 8's; the budget isn't retuned here. If it runs out first, the first complete
 matching found (or, before any, the complete matching the initial maximum matching gave) is taken
-as not eligible, and the drop is refused (`pairing-budget`). When C5's matching-independent parts
+as not eligible, and the drop is refused (`pairing-budget`); its walk is that fallback matching's, so
+an empty interval on it isn't reported (`interval-empty` would claim what the search never
+established). A search that finished and found no eligible matching reports `interval-empty`. When C5's matching-independent parts
 already fail (the footers, a missing key, the opening, or the stored walk of §3.4), no matching can
 be eligible, and the search stops at the first. If none of those is eligible, the
 first complete matching is taken as if none were, so C5 fails and the drop is refused rather than
