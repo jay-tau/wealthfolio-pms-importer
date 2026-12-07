@@ -8,7 +8,7 @@ import { type AccountRecord, accountKey, parseRecord, serializeRecord } from "..
 import { Decimal } from "../src/wealthspectrum/decimal.ts";
 import { type CallEvent, FakeHost, contractMultiplier, fakeClock } from "../src/host/fake.ts";
 import {
-  type HostDeps, type ImportRow, IMPORT_SETTLED_MS, KeyedQueue, PendingHolds, accountChoices, assetOwnerKey, changeBlock, chooseAccount, confirmListing,
+  type HostDeps, type ImportRow, HOLDINGS_TIMEOUT_MS, IMPORT_SETTLED_MS, KeyedQueue, PendingHolds, accountChoices, assetOwnerKey, changeBlock, chooseAccount, confirmListing,
   createAccount, evaluateDrop, forgetAccount, importDrop, isOne, listingKey, listingOwnerKey, multiplierIsOne, parseAccounting, rankResults, readListing,
   readSalt, recordAssetIdHeld, rustDecimalFromF64, rustDecimalFromPlain, sdkPort, secureUuid, serdeJsonValue, suggestListings,
 } from "../src/host/index.ts";
@@ -811,4 +811,29 @@ test("C7 (K3): restaging a recovered batch keeps its bindings", async () => {
   failCheckImport(w.host);
   assert.equal((await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S03)))).kind, "failed");
   assert.deepEqual(recordOf(w, accountId)!.batch!.assets, bindings);
+});
+
+test("C2 (L58): an account gone from the list since the guard scanned stops a mapping change too", async () => {
+  const { w } = await afterS01();
+  const spare = w.host.addAccount({ name: "Made-up spare" });
+  const first = await rankResults(w.host, TEX, [madeUp("EXTEXA")]);
+  assert.equal((await confirmListing(w.host, w.deps.locks, TEX, first.options[0])).ok, true);
+  const second = await rankResults(w.host, TEX, [madeUp("EXTEXB")]);
+  w.host.hooks.push((e) => {
+    if (e.name === "storageSet" && e.phase === "after" && e.args[0] === listingOwnerKey("XNSE", "EXTEXB")) w.host.accounts = w.host.accounts.filter((a) => a.id !== spare.id);
+  });
+  assert.deepEqual(await confirmListing(w.host, w.deps.locks, TEX, second.options[0]), { ok: false, reason: "changed" });
+});
+
+test("C20 (R22b): the deadline is taken on the monotonic clock, whatever the wall clock reads", { timeout: 20_000 }, async () => {
+  const { w, accountId } = await inception();
+  const fc = w.clock;
+  // A wall clock far from the monotonic one, as in a browser (epoch milliseconds against performance.now()).
+  const clock = { now: () => fc.now() + 1e12, monotonic: () => fc.monotonic(), sleep: fc.sleep };
+  w.host.autoRecalculate = false;
+  const deps = { ...w.deps, clock };
+  const start = fc.monotonic();
+  const o = await importDrop(deps, await evaluateDrop(deps, accountId, statementOf(S01)));
+  assert.ok(o.kind === "failed" && o.error.code === "holdings-timeout", JSON.stringify(o));
+  assert.ok(fc.monotonic() - start <= HOLDINGS_TIMEOUT_MS + 5_000);
 });
