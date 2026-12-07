@@ -476,11 +476,25 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   providerSymbol?, assetId? }`. New assets are created by the import; afterwards the add-on records
   each `assetId` from the stored trades. A stored `assetId` is checked with `assets.getProfile`, and
   a missing one is recovered from the account's stored trades before asking.
+  In step 7's reading: right after `import`, the read-back gives each traded ISIN's asset: its trades
+  in the plan that are stored must all be on one asset (the planned one when the listing had it),
+  whose profile is the confirmed listing; that asset is recorded before the checkpoint (§7.2 step 4)
+  and is what `commit` checks the trades sent without one against. A listing that has no asset ID
+  while the plan's own stored trades of its ISIN agree on one (an import stopped before recording
+  it) uses that one, once its profile is the confirmed listing; trades of one ISIN on two assets
+  refuse the drop. The listings of securities the drop doesn't trade come from the assets of the
+  account's stored trades, through their owner keys, so the replay knows every stored trade's ISIN.
 - Mappings are listed on a settings panel. Changing a mapping for an ISIN with imported activities
-  is blocked in v1, including when its asset was deleted; the screen explains why.
+  is blocked in v1, including when its asset was deleted; the screen explains why. An ISIN has
+  imported activities when its mapping records an asset (only ever recorded from stored trades, so
+  also after the asset is deleted), or when an add-on trade in an account the add-on keeps a record
+  for is on an asset whose profile is that listing, or whose profile can't be read.
 - Before each import, every stored asset is re-read and must still be the confirmed listing: same
   canonical symbol, exchange XNSE, quote currency INR and instrument type. Otherwise the user is
-  asked to fix the asset in Wealthfolio.
+  asked to fix the asset in Wealthfolio. "Every stored asset" is each traded listing's asset and
+  each asset the account's stored add-on trades are on; a profile that can't be read is a missing
+  asset, and a stored trade's asset no mapping owns refuses the drop too. These refusals are the
+  host's, beside the check report, and disable Import as a failed check does.
 - Stored listing fields are Wealthfolio's canonical ones from the search result (`canonicalSymbol`,
   `canonicalExchangeMic`), not the provider's `.NS` symbol. The instrument type is Wealthfolio's
   canonical one (an ETF or a fund's quote type is EQUITY, as Wealthfolio stores it); a result
