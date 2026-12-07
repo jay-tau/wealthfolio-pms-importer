@@ -512,18 +512,24 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   mapping still names that listing or asset, and only when it names a valid ISIN, so a mapping
   changed after a crash leaves no stale lock. Confirming writes the mapped-ISIN index (below), the
   listing's owner key, then the mapping; a change then releases the old listing's owner key if it's
-  still this ISIN's. The asset's owner key is written before the asset ID is recorded. Before
-  staging, each traded ISIN's listing must be its own: its owner key must name it (two mappings can
-  hold one listing's text only if storage was changed by hand, and a missing owner key is claimed
-  again by confirming the same listing), and no asset may be under two ISINs' listings, as recorded
-  or as recovered for the drop; otherwise the host refuses the drop (`listing-taken`,
-  `asset-shared`). Confirmation writes only for a valid ISIN, and each of its writes comes right
-  after a re-read of what it depends on (§7.2's tab rule): the index before the index write; the
-  listing's owner, after the index is written, before the owner key's (another tab confirming the
-  same listing meanwhile is found, and this one refused as taken); before the mapping's, on a
-  change, the accounts and their records as the guard saw them (a batch staged meanwhile in another
-  tab is planned with the old listing), then the owner key, then the mapping itself; the old owner
-  key before its delete. A change found refuses the confirmation ("changed"; try again).
+  still this ISIN's. The asset's owner key is written before the asset ID is recorded, and read
+  again as stored, right after the mapping's own re-read and immediately before the mapping that
+  records it is written: another tab's claim on the asset in between is seen. Before staging, each
+  traded ISIN's listing must be its own: its owner key must name it (two mappings can hold one
+  listing's text only if storage was changed by hand, and a missing owner key is claimed again by
+  confirming the same listing, whose card the first-run questions show again for it), and no asset
+  may be under two ISINs' listings, as recorded or as recovered for the drop; otherwise the host
+  refuses the drop (`listing-taken`, `asset-shared`). Confirmation writes only for a valid ISIN, and
+  each of its writes comes right after a re-read of what it depends on (§7.2's tab rule): the index
+  before the index write; the listing's owner, after the index is written, before the owner key's
+  (another tab confirming the same listing meanwhile is found, and this one refused as taken);
+  before the mapping's: on a change, the accounts, their archived flags and their records as the
+  guard saw them (a batch staged meanwhile in another tab is planned with the old listing; an
+  account archived while the guard read asset profiles hides its activities), then the mapping
+  itself, then, last, the owner key as stored, which must name this ISIN (another tab that found
+  this one's owner key unbelieved, its mapping not yet written, and took the listing while the
+  mapping was read is seen); the old owner key before its delete. A change found refuses the
+  confirmation ("changed"; try again).
 - Ownership spans ISINs, so every read-then-write of owner keys and mappings runs on one lock shared
   by all ISINs (the listings lock, §7.2's locks): confirmations, asset recording, clearing a deleted
   asset, and an import from its step 1 rerun to its assets' recording, so no mapping changes
@@ -594,18 +600,25 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   included, is the default 1 for anything but an option) and checks a supplied trade amount against
   quantity × unit price × multiplier, storing a trade more than half a paisa off flagged for review,
   which the read-back would refuse with the batch open. The add-on reproduces both conversions
-  exactly (rust-decimal.ts); text with an exponent or underscores, which the crate also reads, counts
-  as not 1. And 3.13.1 writes a quote from every trade's price into an asset priced manually
-  (activities_service.rs: "Create a quote from the activity price … for MANUAL-mode assets",
-  replacing that day's quote, and logging the date and price at debug level), which would import
-  prices the add-on doesn't import and put statement values in Wealthfolio's log: an asset whose
-  quote mode is MANUAL is refused wherever it comes from (recorded, recovered, an earlier attempt's
-  binding, or newly resolved by `checkImport`), before anything is sent ("A security's Wealthfolio
-  asset is priced manually …: switch it to market pricing in Wealthfolio, then drop the files
-  again"). Otherwise the user is asked to fix the asset in Wealthfolio. "Every stored asset" is each traded listing's asset and
-  each asset the account's stored add-on trades are on; a profile that can't be read is a missing
-  asset, and a stored trade's asset no mapping owns refuses the drop too. These refusals are the
-  host's, beside the check report, and disable Import as a failed check does.
+  (rust-decimal.ts), text with underscores (separators after the first digit) or an exponent
+  (`from_scientific_lossy`) included, so `1e0` and `1_0e-1` are 1, and text the crate refuses
+  (`none`, `1e`) is the default 1; only the two exponent cases the crate rounds itself (a negative
+  exponent pushing the scale past 28, a positive one pushing the mantissa past 96 bits) aren't
+  reproduced, and count as not 1. And 3.13.1 writes a quote from every trade's price into an asset
+  priced manually (activities_service.rs: "Create a quote from the activity price … for MANUAL-mode
+  assets", replacing that day's quote, and logging the date and price at debug level), which would
+  import prices the add-on doesn't import and put statement values in Wealthfolio's log: an asset
+  whose quote mode is MANUAL is refused wherever it comes from (recorded, recovered, an earlier
+  attempt's binding, or newly resolved by `checkImport`), before anything is sent, and the final
+  guard (§4.1) reads every concrete asset's quote mode again, last, and refuses a trade going out
+  without an asset that now resolves to one (3.13.1's `checkImport` fills a resolved row's quote
+  mode from its asset, activities_service.rs, and its ticker search reports an existing asset's; the
+  fake does both) ("A security's Wealthfolio asset is priced manually …: switch it to market pricing
+  in Wealthfolio, then drop the files again"). Otherwise the user is asked to fix the asset in
+  Wealthfolio. "Every stored asset" is each traded listing's asset and each asset the account's
+  stored add-on trades are on; a profile that can't be read is a missing asset, and a stored trade's
+  asset no mapping owns refuses the drop too. These refusals are the host's, beside the check
+  report, and disable Import as a failed check does.
 - Stored listing fields are Wealthfolio's canonical ones from the search result (`canonicalSymbol`,
   `canonicalExchangeMic`), not the provider's `.NS` symbol. The instrument type is Wealthfolio's
   canonical one (an ETF or a fund's quote type is EQUITY, as Wealthfolio stores it); a result
