@@ -397,6 +397,14 @@ exact decimal strings back into `quantity`, `unitPrice`, `amount`, `fee` and `ta
 by `sourceRecordId`, before importing, and never relies on the returned numbers. If `checkImport`
 returns a record ID that wasn't sent, misses one, or returns one twice, nothing is imported.
 
+Before anything is sent, every row `checkImport` returns must still carry what the add-on sent: the
+type, account, currency, subtype, symbol and exchange (absent, null and `""` alike), the asset ID
+when one was sent (a resolved one is fine when none was), the same instant (the `date` text may be
+written another way), the external flag when one was sent, and the add-on's metadata. A row changed
+in any of these fails the whole import before `import` is called, as an invalid row does: the
+read-back would only find it after it was stored. Fields Wealthfolio resolves (its row ID, the
+symbol's name, quote mode, an existing asset) are kept; only the five decimals are put back.
+
 `import` can fail in two ways, and the host layer handles both after every call:
 
 - **It rejects** (throws), e.g. when an account lookup fails. The import failed; the screen says why.
