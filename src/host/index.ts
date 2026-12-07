@@ -24,6 +24,7 @@ export {
   suggestListings, toCoreListings, tradedIsins, validAssetId, validListing,
 } from "./listings.ts";
 export { type Blocker, type Evaluation, HOLDINGS_VERIFIABLE, canonical, evaluateDrop, holdingsVerifiable } from "./evaluate.ts";
+export { BLOCKER_TEXTS, blockerText } from "./blockers.ts";
 export {
   type ExpectedHoldings, type ImportOutcome, type ImportStage, HOLDINGS_POLL_MS, HOLDINGS_TIMEOUT_MS, HOLDINGS_TOLERANCE, checkSummary, expectedHoldings,
   floatDecimal, holdingsMatch, importDrop, importPayload,

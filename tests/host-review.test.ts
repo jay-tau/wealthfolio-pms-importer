@@ -681,3 +681,9 @@ test("review: a recovered asset owned by another ISIN is refused before anything
 });
 
 test("review: the digest of no rows stays the empty one", () => assert.equal(digestOf([], null).length, 64));
+
+test("review: every host refusal has a fixed text with no figure", async () => {
+  const { BLOCKER_TEXTS } = await import("../src/host/index.ts");
+  assert.equal(BLOCKER_TEXTS["holdings-unverifiable"], "This drop's values are too large for Wealthfolio's holdings to be checked to the paisa");
+  for (const t of Object.values(BLOCKER_TEXTS)) assert.ok(!/\d/.test(t), t);
+});
