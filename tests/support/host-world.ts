@@ -40,12 +40,20 @@ export function world(): World {
   const host = new FakeHost();
   host.timezoneSetting = TZ;
   host.tickers = TICKERS.map((t) => ({ ...t, result: { ...t.result } }));
-  const clock = fakeClock(1_000_000);
+  // Today is after every fixture and generated date: nothing is future-dated unless a test says so.
+  const clock = fakeClock(Date.parse("2027-06-01T00:00:00Z"));
+  host.now = () => clock.now();
   return { host, clock, deps: { host, clock, random: fakeRandom(), locks: new KeyedQueue() } };
 }
 
-/** A fresh deps on the same host, as after a restart: a new lock queue, the clock and randomness kept. */
-export const restart = (w: World): World => ({ ...w, deps: { ...w.deps, locks: new KeyedQueue() } });
+/**
+ * A fresh deps on the same host, as after a page reload: a new lock queue, Wealthfolio's event
+ * listeners gone, the clock and randomness kept.
+ */
+export const restart = (w: World): World => {
+  w.host.restart();
+  return { ...w, deps: { ...w.deps, locks: new KeyedQueue() } };
+};
 
 const FIX = "tests/fixtures/";
 export const read = (p: string) => readFileSync(FIX + p, "utf8");
@@ -61,7 +69,12 @@ export function statementOf(files: Record<string, string> | string[]): Statement
  */
 export async function answerFirstRun(w: World, statement: Statement): Promise<string> {
   let state = await firstRunState(w.deps, statement);
-  const accountId = state.account?.id ?? (await createAccount(w.host, w.deps.locks, state.fingerprint)).id;
+  let accountId = state.account?.id;
+  if (accountId === undefined) {
+    const created = await createAccount(w.host, w.deps.locks, state.fingerprint);
+    if (!created.ok) throw new Error(`account not created: ${created.reason}`);
+    accountId = created.account.id;
+  }
   for (const q of state.listingQuestions) {
     const s = await suggestListings(w.host, q.isin);
     if (s.preselected === undefined) throw new Error("no preselected listing");
@@ -75,6 +88,6 @@ export async function answerFirstRun(w: World, statement: Statement): Promise<st
 
 /** Evaluate the drop as the screen would, then press Import. */
 export async function drop(w: World, accountId: string, statement: Statement): Promise<{ screen: Evaluation; outcome: ImportOutcome }> {
-  const screen = await evaluateDrop(w.host, accountId, statement);
+  const screen = await evaluateDrop(w.deps, accountId, statement);
   return { screen, outcome: await importDrop(w.deps, screen) };
 }

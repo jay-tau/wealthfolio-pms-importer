@@ -112,16 +112,22 @@ export interface HostAsset {
 
 /** Each method is one SDK call (its name in the comment), and nothing else. */
 export interface HostPort {
-  /** accounts.getAll */
+  /**
+   * accounts.getAll(true): archived accounts included (3.13.1 leaves them out without the flag,
+   * and the bridge forwards it), so an archived account is reported as archived, not as missing.
+   */
   listAccounts(): Promise<HostAccount[]>;
   /** accounts.create */
   createAccount(payload: NewAccount): Promise<HostAccount>;
-  /** activities.getAll(accountId) */
+  /**
+   * activities.getAll(accountId). 3.13.1 leaves out the activities of archived accounts (and reads
+   * every account for ""), so absence can only be proven for a listed account that isn't archived.
+   */
   listActivities(accountId: string): Promise<HostActivity[]>;
   /** activities.checkImport */
   checkImport(rows: readonly ImportRow[]): Promise<CheckedRow[]>;
   /** activities.import */
-  importActivities(rows: readonly Record<string, unknown>[]): Promise<ImportResult>;
+  importActivities(rows: readonly ImportRow[]): Promise<ImportResult>;
   /** portfolio.getHoldings(accountId) */
   holdings(accountId: string): Promise<HostHolding[]>;
   /** events.portfolio.onUpdateComplete: resolves with the unsubscribe function. */
@@ -142,10 +148,11 @@ export interface HostPort {
   storageDelete(key: string): Promise<void>;
 }
 
-/** Time, injectable: the holdings check's poll and its two-minute limit. */
+/** Time, injectable: the holdings check's poll and its two-minute limit, and today's date. */
 export interface Clock {
   now(): number;
-  sleep(ms: number): Promise<void>;
+  /** Resolves after `ms`, or as soon as `signal` aborts (its timer cleared). */
+  sleep(ms: number, signal?: AbortSignal): Promise<void>;
 }
 
 /** Fresh random values: the storage salt and record generations (spec §7.2). */
@@ -158,7 +165,16 @@ export interface Random {
 
 export const realClock: Clock = {
   now: () => Date.now(),
-  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  sleep: (ms, signal) => new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const timer = setTimeout(done, Math.max(0, ms));
+    function done() {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    }
+    signal?.addEventListener("abort", done);
+  }),
 };
 
 export const realRandom: Random = {

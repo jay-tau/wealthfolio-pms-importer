@@ -1,30 +1,43 @@
 // An in-memory fake of Wealthfolio, behind the host port, for tests and step 8's browser harness. It
-// models what the spec and the spike (docs/spike-results.md) say Wealthfolio does:
+// models what the spec, the spike (docs/spike-results.md) and Wealthfolio v3.13.1's source say the
+// host does:
 //
-// - accounts: `getAll`, and `create`, which stores the payload with the default `meta.accounting`
-//   (as JSON text) and fires one `onUpdateComplete` (spike items 6, 8, 9);
+// - accounts: `getAll(true)`, archived accounts included; `create` stores the payload with the
+//   default `meta.accounting` (as JSON text) and fires one `onUpdateComplete` (spike items 6, 8, 9);
 // - activities: `getAll(accountId)` gives the stored rows with `sourceRecordId` prefixed
-//   `addon:<id>:`, the add-on's metadata wrapped under `metadata.addons[<id>]`, a CREDIT's external flag
-//   at `metadata.flow.is_external` beside it, `metadata: null` with neither, status POSTED, dates in
-//   UTC RFC 3339, decimals as strings, and `assetId: ""` on cash rows (items 3, 4, 5, 14);
-// - `checkImport` returns the rows with decimals as numbers, resolved fields (a FEE's symbol dropped,
-//   an existing asset's ID), and duplicate flags (`warnings._duplicate`, `duplicateOfId`) for record
-//   IDs already stored (items 4, 6b, 14); tests can mark rows invalid or tamper with the result;
-// - `import([])` resolves with `success: false` ("Account is required for all activities."); rows
-//   already stored are skipped as duplicates (`success: true`, `imported: 0` when all are); a row
-//   for an account that doesn't exist rejects the call; new trades create their asset (items 6b, 7);
-//   tests can make it reject or come back short;
-// - an import that inserts rows recalculates the account's holdings (cash, and per asset quantity and
-//   FIFO cost basis, as floats) and then fires `onUpdateComplete`; tests can hold either back;
-// - `searchTicker` answers from a table of made-up results; `getProfile` from the assets;
+//   `addon:<id>:` and the add-on's metadata still wrapped under `metadata.addons[<id>]` (the bridge
+//   unwraps it only for `checkImport` and `import`), a CREDIT's external flag at
+//   `metadata.flow.is_external` beside it, `metadata: null` with neither, dates in UTC RFC 3339,
+//   decimals as strings and `assetId: ""` on cash rows. An archived account's rows are left out
+//   (3.13.1 joins accounts and drops archived ones), and `""` reads every account. JSON objects keep
+//   their keys' order (3.13.1 builds serde_json with `preserve_order`);
+// - `checkImport` returns the rows with decimals as numbers, a new `id`, the subtype canonicalised,
+//   cash rows' symbol, exchange, quote currency and type cleared, a sent asset ID kept, and a trade
+//   without one resolved by its instrument key (`TYPE:SYMBOL@MIC`), whatever the existing asset's
+//   quote currency; `isDraft`, `forceImport`, `isExternal`, `metadata` and `comment` are echoed.
+//   Rows whose record ID is stored are flagged duplicates; tests can mark rows invalid or tamper;
+// - `import([])` resolves with `success: false` ("Account is required for all activities."); a row
+//   with `isDraft: true` is stored DRAFT; `forceImport: true` skips the duplicate check; decimal
+//   strings are stored as given less any sign; a row for an account that doesn't exist rejects the
+//   call; new trades create their asset; tests can make it reject or come back short;
+// - an import that inserts rows recalculates the account's holdings, then fires `onUpdateComplete`;
+//   `getHoldings` reads that calculation as of today in Wealthfolio's zone (UTC when the setting is
+//   ""): only POSTED rows dated today or earlier count, closed positions and a zero cash balance
+//   aren't listed, and floats are returned; tests can hold the recalculation or its event back, or
+//   make the read reject as pending;
+// - `searchTicker` answers from a table of made-up provider results; a result whose instrument key is
+//   an existing asset's is replaced by that asset's own summary (its stored type, so an ETF reads
+//   EQUITY), as are provider results with the same symbol and exchange; `getProfile` rejects an
+//   unknown ID;
 // - storage refuses a key outside `[A-Za-z0-9_.:-]{1,128}` and a write whose {addon_id, key, value}
-//   payload is over 250,000 bytes; the timezone setting starts as "" (unset, which means UTC).
+//   payload is over 250,000 bytes; a missing key reads null and deletes quietly; the timezone
+//   setting starts as "" (unset, which means UTC).
 //
 // Every call goes through `hooks` before and after it takes effect, so a test can crash (throw) or
 // change any state between any two calls. Results are copies: nothing the caller does to them
-// reaches the fake's state.
+// reaches the fake's state. `restart()` drops event listeners, as a page reload does.
 
-import { ADDON_ID, STORAGE_PAYLOAD_LIMIT, canonicalSeconds, instantSeconds, storagePayloadBytes } from "../core/index.ts";
+import { ADDON_ID, STORAGE_PAYLOAD_LIMIT, canonicalSeconds, effectiveTimezone, floorMs, instantSeconds, localDateOf, storagePayloadBytes } from "../core/index.ts";
 import { Fraction } from "../core/fraction.ts";
 import { Decimal } from "../wealthspectrum/decimal.ts";
 import type {
@@ -77,7 +90,7 @@ export interface FakeRow {
   seq: number;
 }
 
-/** A made-up search result and the queries that find it. */
+/** A made-up provider search result and the queries that find it. */
 export interface FakeTicker {
   result: SearchResult;
   /** Exact queries (ISINs) that return it, beside a text search of its names and symbol. */
@@ -91,10 +104,16 @@ export const DEFAULT_ACCOUNTING = {
 const KEY = /^[A-Za-z0-9_.:-]{1,128}$/;
 const PREFIX = `addon:${ADDON_ID}:`;
 const copy = <T>(v: T): T => (v === undefined ? v : structuredClone(v));
+const TRADES = new Set(["BUY", "SELL"]);
+/** Wealthfolio's instrument type for a provider quote type: ETFs and funds are EQUITY. */
+const instrumentTypeOf = (quoteType: unknown) => (/^(STOCK|ETF|MUTUAL[_ ]?FUND|EQUITY)$/i.test(String(quoteType ?? "")) ? "EQUITY" : String(quoteType ?? "").toUpperCase());
+const instrumentKey = (type: unknown, symbol: unknown, mic: unknown) => `${String(type ?? "")}:${String(symbol ?? "")}@${String(mic ?? "")}`;
 
 export class FakeHost implements HostPort {
   /** Wealthfolio's timezone setting: "" on a fresh install. */
   timezoneSetting: string | undefined = "";
+  /** The host's clock, for its "today" (holdings are read as of today in its zone). */
+  now: () => number = () => Date.now();
   accounts: (HostAccount & { isDefault?: boolean })[] = [];
   rows: FakeRow[] = [];
   assets: FakeAsset[] = [];
@@ -115,12 +134,15 @@ export class FakeHost implements HostPort {
   emitEvents = true;
   /** Fire `onUpdateError` after each import that inserts rows. */
   failRecalculation = false;
+  /** `getHoldings` rejects as pending (a recalculation is required). */
+  holdingsPending = false;
 
   private seq = 0;
   private ids = new Map<string, number>();
   private complete: (() => void)[] = [];
   private error: (() => void)[] = [];
-  private holdingsOf = new Map<string, HostHolding[]>();
+  /** Each account's rows as its last recalculation saw them. */
+  private calculated = new Map<string, FakeRow[]>();
 
   // -------------------------------------------------------------------------------------------------
   // Test helpers (not calls)
@@ -167,18 +189,24 @@ export class FakeHost implements HostPort {
     for (const h of [...this.complete]) h();
   }
 
+  emitError(): void {
+    for (const h of [...this.error]) h();
+  }
+
   /** How many portfolio-event handlers are subscribed now. */
   subscribers(): number {
     return this.complete.length + this.error.length;
   }
 
-  emitError(): void {
-    for (const h of [...this.error]) h();
+  /** A page reload: every event listener is gone. */
+  restart(): void {
+    this.complete = [];
+    this.error = [];
   }
 
-  /** Recomputes the account's holdings from its stored rows, as Wealthfolio's recalculation does. */
+  /** Wealthfolio's recalculation of the account: its holdings now reflect the stored rows. */
   recalculate(accountId: string): void {
-    this.holdingsOf.set(accountId, this.computeHoldings(accountId));
+    this.calculated.set(accountId, copy(this.rows.filter((r) => r.accountId === accountId)));
   }
 
   /** Whatever the host could see of the fake's state, as text (for "nothing changed" assertions). */
@@ -217,8 +245,12 @@ export class FakeHost implements HostPort {
   }
 
   listActivities(accountId: string): Promise<HostActivity[]> {
-    return this.around("listActivities", [accountId], () =>
-      this.rows.filter((r) => r.accountId === accountId).map(({ seq: _, ...r }) => ({ ...r, assetId: r.assetId ?? "" }) as HostActivity));
+    return this.around("listActivities", [accountId], () => {
+      const visible = new Set(this.accounts.filter((a) => !a.isArchived).map((a) => a.id));
+      return this.rows
+        .filter((r) => visible.has(r.accountId) && (accountId === "" || r.accountId === accountId))
+        .map(({ seq: _, ...r }) => ({ ...r, assetId: r.assetId ?? "" }) as HostActivity);
+    });
   }
 
   checkImport(rows: readonly ImportRow[]): Promise<CheckedRow[]> {
@@ -228,12 +260,15 @@ export class FakeHost implements HostPort {
     });
   }
 
-  importActivities(rows: readonly Record<string, unknown>[]): Promise<ImportResult> {
-    return this.around("importActivities", [rows], () => this.doImport(rows));
+  importActivities(rows: readonly ImportRow[]): Promise<ImportResult> {
+    return this.around("importActivities", [rows], () => this.doImport(rows as unknown as readonly Record<string, unknown>[]));
   }
 
   holdings(accountId: string): Promise<HostHolding[]> {
-    return this.around("holdings", [accountId], () => this.holdingsOf.get(accountId) ?? []);
+    return this.around("holdings", [accountId], () => {
+      if (this.holdingsPending) throw new Error("HoldingsPending");
+      return this.computeHoldings(this.calculated.get(accountId) ?? []);
+    });
   }
 
   onUpdateComplete(handler: () => void): Promise<() => void> {
@@ -257,12 +292,29 @@ export class FakeHost implements HostPort {
   searchTicker(query: string): Promise<SearchResult[]> {
     return this.around("searchTicker", [query], () => {
       const q = query.trim().toUpperCase();
-      return this.tickers
-        .filter((t) => t.isins?.includes(q) || [t.result.symbol, t.result.shortName, t.result.longName].some((x) => (x ?? "").toUpperCase().includes(q)))
-        .map((t) => {
-          const asset = this.assets.find((a) => a.symbol === t.result.canonicalSymbol && a.exchangeMic === t.result.canonicalExchangeMic);
-          return asset ? { ...t.result, isExisting: true, existingAssetId: asset.id } : t.result;
-        });
+      const local = (a: FakeAsset): SearchResult => ({
+        symbol: `${a.symbol}${a.exchangeMic === "XNSE" ? ".NS" : a.exchangeMic === "XBOM" ? ".BO" : ""}`, canonicalSymbol: a.symbol, canonicalExchangeMic: a.exchangeMic,
+        exchangeMic: a.exchangeMic, exchange: a.exchangeMic === "XNSE" ? "NSE" : a.exchangeMic, currency: a.quoteCcy, quoteType: a.instrumentType,
+        shortName: a.name ?? a.symbol, longName: a.name ?? a.symbol, isExisting: true, existingAssetId: a.id, score: 100,
+      });
+      const existing: SearchResult[] = [];
+      const seen = new Set<string>();
+      const addLocal = (a: FakeAsset) => {
+        if (seen.has(a.id)) return;
+        seen.add(a.id);
+        existing.push(local(a));
+      };
+      const provider: SearchResult[] = [];
+      for (const t of this.tickers) {
+        if (!(t.isins?.includes(q) || [t.result.symbol, t.result.shortName, t.result.longName].some((x) => (x ?? "").toUpperCase().includes(q)))) continue;
+        const key = instrumentKey(instrumentTypeOf(t.result.quoteType), t.result.canonicalSymbol, t.result.canonicalExchangeMic);
+        const asset = this.assets.find((a) => instrumentKey(a.instrumentType, a.symbol, a.exchangeMic) === key);
+        if (asset) addLocal(asset);
+        else provider.push(t.result);
+      }
+      for (const a of this.assets) if (q && [a.symbol, a.name ?? ""].some((x) => x.toUpperCase().includes(q))) addLocal(a);
+      const kept = provider.filter((p) => !existing.some((e) => e.canonicalSymbol === p.canonicalSymbol && e.canonicalExchangeMic === p.canonicalExchangeMic));
+      return [...existing, ...kept];
     });
   }
 
@@ -272,7 +324,7 @@ export class FakeHost implements HostPort {
       if (!a) throw new Error("asset not found");
       return {
         id: a.id, kind: "INVESTMENT", name: a.name ?? null, displayCode: a.symbol, instrumentSymbol: a.symbol, instrumentExchangeMic: a.exchangeMic,
-        instrumentKey: `${a.instrumentType}:${a.symbol}@${a.exchangeMic}`, quoteCcy: a.quoteCcy, instrumentType: a.instrumentType, quoteMode: "MARKET",
+        instrumentKey: instrumentKey(a.instrumentType, a.symbol, a.exchangeMic), quoteCcy: a.quoteCcy, instrumentType: a.instrumentType, quoteMode: "MARKET",
       } as HostAsset;
     });
   }
@@ -307,8 +359,9 @@ export class FakeHost implements HostPort {
   // -------------------------------------------------------------------------------------------------
   // Wealthfolio's behaviour
 
-  private assetFor(symbol: unknown, exchangeMic: unknown): FakeAsset | undefined {
-    return this.assets.find((a) => a.symbol === symbol && a.exchangeMic === exchangeMic);
+  private assetByKey(type: unknown, symbol: unknown, mic: unknown): FakeAsset | undefined {
+    const key = instrumentKey(type, symbol, mic);
+    return this.assets.find((a) => instrumentKey(a.instrumentType, a.symbol, a.exchangeMic) === key);
   }
 
   private storedId(accountId: string, sourceRecordId: unknown): FakeRow | undefined {
@@ -319,18 +372,25 @@ export class FakeHost implements HostPort {
 
   private checkRow(r: ImportRow): CheckedRow {
     const num = (v: unknown) => (v === undefined || v === null ? null : Number(v));
-    const trade = r.activityType === "BUY" || r.activityType === "SELL";
+    const trade = TRADES.has(r.activityType);
     const account = this.accounts.find((a) => a.id === r.accountId);
-    const asset = trade ? this.assetFor(r.symbol, r.exchangeMic) : undefined;
+    const subtype = typeof r.subtype === "string" && r.subtype.trim() !== "" && r.subtype.toUpperCase() !== r.activityType ? r.subtype.toUpperCase() : null;
     const out: CheckedRow = {
       ...copy(r) as unknown as Record<string, unknown>,
-      id: this.newId("check"), symbol: trade ? r.symbol : "", accountName: account?.name ?? null, symbolName: null,
-      exchangeMic: trade ? (r.exchangeMic ?? null) : null, quoteCcy: trade ? (r.quoteCcy ?? null) : null, instrumentType: trade ? (r.instrumentType ?? null) : null,
-      quoteMode: trade ? "MARKET" : null, subtype: r.subtype ?? null,
+      id: this.newId("check"), accountName: account?.name ?? null, symbolName: null, subtype, date: String(r.date).trim(),
+      symbol: trade ? r.symbol : "", exchangeMic: trade ? (r.exchangeMic ?? null) : null, quoteCcy: trade ? (r.quoteCcy ?? null) : null,
+      instrumentType: trade ? (r.instrumentType ?? null) : null, quoteMode: trade ? "MARKET" : null,
       quantity: num(r.quantity), unitPrice: num(r.unitPrice), amount: num(r.amount), fee: num(r.fee), tax: num(r.tax),
-      errors: null, warnings: null, isDraft: false, isValid: true, lineNumber: null, fxRate: null, forceImport: false,
+      forceImport: (r as { forceImport?: boolean }).forceImport ?? false,
+      errors: null, warnings: null, isValid: true, lineNumber: null, fxRate: null,
     };
-    if (asset && r.assetId === undefined) out.assetId = asset.id;
+    if (trade) {
+      // A sent asset ID is kept (an unknown one too); otherwise the instrument key resolves it,
+      // whatever the existing asset's quote currency.
+      const asset = r.assetId !== undefined ? this.assets.find((a) => a.id === r.assetId) : this.assetByKey(r.instrumentType, r.symbol, r.exchangeMic);
+      if (r.assetId === undefined && asset) out.assetId = asset.id;
+      if (asset) out.symbolName = asset.name ?? null;
+    }
     if (!account) {
       out.isValid = false;
       out.errors = { accountId: ["Account not found"] };
@@ -348,43 +408,51 @@ export class FakeHost implements HostPort {
   }
 
   private doImport(rows: readonly Record<string, unknown>[]): ImportResult {
-    if (rows.length === 0) {
-      return {
-        persistedRows: [], activities: [], importRunId: "",
-        summary: { total: 0, imported: 0, skipped: 0, duplicates: 0, assetsCreated: 0, success: false, errorMessage: "Account is required for all activities." },
-      };
-    }
+    const failed = (errorMessage: string): ImportResult => ({
+      persistedRows: [], activities: [], importRunId: "",
+      summary: { total: rows.length, imported: 0, skipped: 0, duplicates: 0, assetsCreated: 0, success: false, errorMessage },
+    });
+    if (rows.length === 0) return failed("Account is required for all activities.");
     if (this.importMode === "reject") throw new Error("import refused");
     for (const r of rows) if (!this.accounts.some((a) => a.id === r.accountId)) throw new Error("account lookup failed");
-    const fresh = rows.filter((r) => !this.storedId(r.accountId as string, r.sourceRecordId));
+    // Validation errors write nothing.
+    for (const r of rows) {
+      if (instantSeconds(String(r.date)) === undefined || typeof r.isDraft !== "boolean") return failed("Validation errors found");
+      if (TRADES.has(String(r.activityType)) && (!r.quoteCcy || !r.instrumentType)) return failed("Validation errors found");
+    }
+    const fresh = rows.filter((r) => r.forceImport === true || !this.storedId(r.accountId as string, r.sourceRecordId));
     const stored = this.importMode === "short" && fresh.length > 0 ? fresh.slice(0, -1) : fresh;
     let assetsCreated = 0;
     const persisted: { index: number; activityId: string }[] = [];
     const touched = new Set<string>();
     for (const r of stored) {
-      const trade = r.activityType === "BUY" || r.activityType === "SELL";
+      const trade = TRADES.has(String(r.activityType));
       let assetId: string | null = null;
       if (trade) {
         const given = typeof r.assetId === "string" && r.assetId !== "" ? this.assets.find((a) => a.id === r.assetId) : undefined;
-        let asset = given ?? this.assetFor(r.symbol, r.exchangeMic);
+        if (typeof r.assetId === "string" && r.assetId !== "" && !given) throw new Error("asset not found");
+        let asset = given ?? this.assetByKey(r.instrumentType, r.symbol, r.exchangeMic);
         if (!asset) {
           asset = this.addAsset({
-            symbol: String(r.symbol), exchangeMic: String(r.exchangeMic), quoteCcy: String(r.quoteCcy ?? "INR"), instrumentType: String(r.instrumentType ?? "EQUITY"),
+            symbol: String(r.symbol), exchangeMic: String(r.exchangeMic), quoteCcy: String(r.quoteCcy), instrumentType: String(r.instrumentType),
+            ...(typeof r.symbolName === "string" ? { name: r.symbolName } : {}),
           });
           assetsCreated++;
         }
         assetId = asset.id;
       }
-      const seconds = instantSeconds(String(r.date));
-      if (seconds === undefined) throw new Error("bad date");
-      const text = (v: unknown) => (v === undefined || v === null ? null : String(v));
+      const seconds = instantSeconds(String(r.date))!;
+      // Decimal text keeps its scale; numbers are what f64 gives; the sign is dropped either way.
+      const text = (v: unknown) => (v === undefined || v === null ? null : typeof v === "number" ? String(Math.abs(v)) : String(v).replace(/^-/, ""));
       const own = r.metadata && typeof r.metadata === "object" ? { addons: { [ADDON_ID]: copy(r.metadata) } } : {};
       const flow = r.activityType === "CREDIT" && typeof r.isExternal === "boolean" ? { flow: { is_external: r.isExternal } } : {};
       const metadata = Object.keys(own).length || Object.keys(flow).length ? { ...own, ...flow } : null;
       const row: FakeRow = {
-        id: this.newId("row"), accountId: String(r.accountId), assetId, activityType: String(r.activityType), subtype: text(r.subtype), status: "POSTED",
+        id: this.newId("row"), accountId: String(r.accountId), assetId, activityType: String(r.activityType), subtype: typeof r.subtype === "string" ? r.subtype : null,
+        status: r.isDraft === true ? "DRAFT" : "POSTED",
         date: canonicalSeconds(seconds).replace(/Z$/, "+00:00"), quantity: trade ? text(r.quantity) : null, unitPrice: trade ? text(r.unitPrice) : null,
-        amount: text(r.amount), fee: text(r.fee) ?? "0", tax: text(r.tax) ?? "0", currency: String(r.currency), needsReview: false, comment: text(r.comment),
+        amount: text(r.amount), fee: text(r.fee) ?? "0", tax: text(r.tax) ?? "0", currency: String(r.currency), needsReview: false,
+        comment: typeof r.comment === "string" ? r.comment : null,
         sourceRecordId: typeof r.sourceRecordId === "string" && r.sourceRecordId.trim() ? PREFIX + r.sourceRecordId.trim() : null, metadata, seq: ++this.seq,
       };
       this.rows.push(row);
@@ -405,11 +473,17 @@ export class FakeHost implements HostPort {
     };
   }
 
-  /** Cash, and per asset the quantity and FIFO cost basis, from the account's POSTED rows by instant. */
-  private computeHoldings(accountId: string): HostHolding[] {
-    const rows = this.rows
-      .filter((r) => r.accountId === accountId && r.status === "POSTED")
+  /**
+   * Cash, and per asset the quantity and FIFO cost basis, from the calculated rows that are POSTED
+   * and dated today or earlier in Wealthfolio's zone, by instant.
+   */
+  private computeHoldings(calculated: readonly FakeRow[]): HostHolding[] {
+    const zone = effectiveTimezone(this.timezoneSetting);
+    const today = localDateOf(this.now(), zone);
+    const rows = calculated
+      .filter((r) => r.status === "POSTED")
       .map((r) => ({ r, at: instantSeconds(r.date)! }))
+      .filter(({ at }) => localDateOf(floorMs(at), zone) <= today)
       .sort((a, b) => a.at.cmp(b.at) || a.r.seq - b.r.seq)
       .map((x) => x.r);
     let cash = Decimal.ZERO;
@@ -454,10 +528,13 @@ export class FakeHost implements HostPort {
     }
     // Wealthfolio's holdings are floats.
     const float = (f: Fraction) => Number(f.num) / Number(f.den);
-    const out: HostHolding[] = [{
-      holdingType: "cash", instrument: { id: "cash:INR", symbol: "INR", currency: "INR" }, localCurrency: "INR",
-      quantity: Number(cash.toString()), costBasis: { local: Number(cash.toString()) },
-    }];
+    const out: HostHolding[] = [];
+    if (!cash.isZero()) {
+      out.push({
+        holdingType: "cash", instrument: { id: "cash:INR", symbol: "INR", currency: "INR" }, localCurrency: "INR",
+        quantity: Number(cash.toString()), costBasis: { local: Number(cash.toString()) },
+      });
+    }
     for (const [assetId, q] of lots) {
       const quantity = q.reduce((s, l) => s.add(l.quantity), Decimal.ZERO);
       if (quantity.isZero()) continue;
@@ -465,25 +542,60 @@ export class FakeHost implements HostPort {
       const a = this.assets.find((x) => x.id === assetId);
       out.push({
         holdingType: "security", instrument: { id: assetId, symbol: a?.symbol ?? null, exchangeMic: a?.exchangeMic ?? null, currency: a?.quoteCcy ?? null },
-        localCurrency: "INR", quantity: Number(quantity.toString()), costBasis: { local: float(cost) },
+        localCurrency: a?.quoteCcy ?? "INR", quantity: Number(quantity.toString()), costBasis: { local: float(cost) },
       });
     }
     return out;
   }
 }
 
-/** A clock for tests: `sleep` moves time on at once (after letting pending callbacks run). */
-export function fakeClock(start = 0): { now(): number; sleep(ms: number): Promise<void>; advance(ms: number): void } {
+/**
+ * A clock for tests: a sleep lets pending callbacks run, then moves time on by its whole length at
+ * once, unless its signal aborted meanwhile (something else won the race it was in).
+ */
+export function fakeClock(start = 0): { now(): number; sleep(ms: number, signal?: AbortSignal): Promise<void>; advance(ms: number): void } {
   let now = start;
   return {
     now: () => now,
-    sleep: async (ms: number) => {
-      now += ms;
+    sleep: async (ms: number, signal?: AbortSignal) => {
       await new Promise((resolve) => setTimeout(resolve, 0));
+      if (signal?.aborted) return;
+      now += Math.max(0, ms);
     },
     advance: (ms: number) => {
       now += ms;
     },
+  };
+}
+
+/**
+ * A clock for tests that moves only when told: a sleep resolves once `advance` reaches its time, or
+ * at once when its signal aborts. `sleepers()` counts the sleeps still pending.
+ */
+export function manualClock(start = 0) {
+  let now = start;
+  const pending: { due: number; resolve: () => void }[] = [];
+  return {
+    now: () => now,
+    sleep: (ms: number, signal?: AbortSignal) => new Promise<void>((resolve) => {
+      if (signal?.aborted) return resolve();
+      const entry = { due: now + Math.max(0, ms), resolve };
+      pending.push(entry);
+      signal?.addEventListener("abort", () => {
+        const i = pending.indexOf(entry);
+        if (i >= 0) pending.splice(i, 1);
+        resolve();
+      });
+    }),
+    advance(ms: number) {
+      now += ms;
+      for (const e of [...pending]) {
+        if (e.due > now) continue;
+        pending.splice(pending.indexOf(e), 1);
+        e.resolve();
+      }
+    },
+    sleepers: () => pending.length,
   };
 }
 
