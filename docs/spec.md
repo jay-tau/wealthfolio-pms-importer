@@ -424,6 +424,16 @@ to an instant, reads the external flag from `metadata.flow.is_external` (CREDIT 
 the add-on's metadata), treats an empty-string `assetId` on cash rows as no asset, and parses
 decimals. Only POSTED rows count.
 
+Exactly, in step 7's reading: what follows the prefix must be a record ID the add-on makes (`ws1:`
+and 64 lowercase hex digits); a foreign row is counted for C3 and never read further. In the
+add-on's rows, `activityType`, `status`, `currency` and `date` are non-empty strings, `date` an RFC
+3339 instant whose local date is that of the whole second it falls in (floored, so
+23:59:59.9999995 stays on its day); `amount`, `fee` and `tax` are plain decimal text, `quantity` and
+`unitPrice` plain decimal text or absent; `needsReview` a boolean; `metadata`, `metadata.addons`,
+the add-on's own entry and `metadata.flow` objects when present, and `is_external` a boolean when
+present. Anything else is a host error naming the row's position in what `getAll` returned and a
+fixed field label, never the value (§10).
+
 ### 4.3 Record IDs
 
 `sourceRecordId` = `ws1:` + hex SHA-256 of a canonical tuple; the add-on sends it bare and Wealthfolio
