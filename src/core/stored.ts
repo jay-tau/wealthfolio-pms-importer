@@ -59,6 +59,13 @@ export interface Batch {
    * the host can show that can't happen, the batch isn't released or forgotten (spec §7.2, §7.3).
    */
   submittedAt?: number;
+  /**
+   * The asset each ISIN's trades were handed to `import` with explicitly (ISIN → asset ID), written
+   * with the submitted mark: 3.13.1 drops a sent ID whose asset is gone or no longer that identity
+   * and resolves another, so a recovery must find the batch's trades on exactly these assets, never
+   * adopt the substitute (spec §7.2). Only with `submittedAt`.
+   */
+  assets?: Record<string, string>;
 }
 
 /** `account:<accountId>` (spec §7.2). */

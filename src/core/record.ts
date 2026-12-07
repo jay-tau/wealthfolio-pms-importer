@@ -10,6 +10,7 @@
 // Wealthfolio (v3.13.1, `set_addon_storage_item`) refuses a storage write whose serialized sync
 // payload, the JSON text of {addon_id, key, value}, is longer than 250,000 bytes.
 
+import { isIsin } from "../wealthspectrum/csv.ts";
 import type { LocalDate } from "../wealthspectrum/types.ts";
 import { DATE_CEILING, DATE_FLOOR } from "./time.ts";
 import type { AccountRecord, Batch } from "./stored.ts";
@@ -93,12 +94,22 @@ export function serializeRecord(r: AccountRecord): string {
   return JSON.stringify({
     fingerprint: r.fingerprint, timezone: r.timezone, generation: r.generation, to: r.to, digest: r.digest,
     intervalDays: encodeDays(r.intervalDates),
-    ...(r.batch ? { batch: { from: r.batch.from, to: r.batch.to, planHash: r.batch.planHash, ...(r.batch.submittedAt !== undefined ? { submittedAt: r.batch.submittedAt } : {}) } } : {}),
+    ...(r.batch ? { batch: serializeBatch(r.batch) } : {}),
     ...(r.forgetting ? { forgetting: true } : {}),
   });
 }
 
+/** A batch as stored: its mark and its asset bindings (ISINs sorted) only when present. */
+function serializeBatch(b: Batch): Record<string, unknown> {
+  return {
+    from: b.from, to: b.to, planHash: b.planHash, ...(b.submittedAt !== undefined ? { submittedAt: b.submittedAt } : {}),
+    ...(b.assets !== undefined ? { assets: Object.fromEntries(Object.keys(b.assets).sort().map((isin) => [isin, b.assets![isin]])) } : {}),
+  };
+}
+
 const isDate = (v: unknown): v is LocalDate => typeof v === "string" && dayOf(v) !== undefined;
+/** An asset ID as a binding holds it: text, non-empty, no surrounding whitespace. */
+const isAssetId = (v: unknown): v is string => typeof v === "string" && v !== "" && v.trim() === v;
 
 /** A stored record read back, or undefined when it isn't one serializeRecord could have written. */
 export function parseRecord(text: string): AccountRecord | undefined {
@@ -125,12 +136,22 @@ export function parseRecord(text: string): AccountRecord | undefined {
     if (!batch || typeof batch !== "object" || Array.isArray(batch)) return undefined;
     const b = batch as Record<string, unknown>;
     const keys = Object.keys(b);
-    if (keys.some((k) => !["from", "to", "planHash", "submittedAt"].includes(k)) || !isDate(b.from) || !isDate(b.to) || typeof b.planHash !== "string") return undefined;
+    if (keys.some((k) => !["from", "to", "planHash", "submittedAt", "assets"].includes(k)) || !isDate(b.from) || !isDate(b.to) || typeof b.planHash !== "string") return undefined;
     // The submitted mark, when present: a whole, non-negative millisecond count.
     if (b.submittedAt !== undefined && (typeof b.submittedAt !== "number" || !Number.isSafeInteger(b.submittedAt) || b.submittedAt < 0)) return undefined;
     // A batch is a drop's period: `from` after `to` isn't one any drop could have staged.
     if (b.from > b.to) return undefined;
-    out.batch = { from: b.from, to: b.to, planHash: b.planHash, ...(b.submittedAt !== undefined ? { submittedAt: b.submittedAt as number } : {}) } satisfies Batch;
+    // Asset bindings, when present: valid ISINs to asset IDs, written only with the mark.
+    let assets: Record<string, string> | undefined;
+    if (b.assets !== undefined) {
+      if (!b.assets || typeof b.assets !== "object" || Array.isArray(b.assets) || b.submittedAt === undefined) return undefined;
+      const entries = Object.entries(b.assets as Record<string, unknown>);
+      if (entries.some(([isin, id]) => !isIsin(isin) || !isAssetId(id))) return undefined;
+      assets = Object.fromEntries(entries) as Record<string, string>;
+    }
+    out.batch = {
+      from: b.from, to: b.to, planHash: b.planHash, ...(b.submittedAt !== undefined ? { submittedAt: b.submittedAt as number } : {}), ...(assets ? { assets } : {}),
+    } satisfies Batch;
   }
   if (forgetting) out.forgetting = true;
   return out;
