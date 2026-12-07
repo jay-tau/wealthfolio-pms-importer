@@ -50,7 +50,9 @@ export interface IntervalWalk {
   byDate: Record<LocalDate, Interval>;
   /**
    * Committed dates in [from, to] whose stored interval differs from the rebuilt one, or that have
-   * only one of the two (C5). Not checked once the walk empties.
+   * only one of the two (C5). The stored walk's (relaxedWalk) only: storage keeps its keys, so only
+   * they compare with stored ones; the exact walk leaves it empty. When the walk empties, dates from
+   * the one it empties on aren't checked; earlier ones still are (round 26).
    */
   storedDiffers: { date: LocalDate; stored: Interval | undefined; rebuilt: Interval | undefined }[];
   /** Committed dates the record lists in `intervalDates` whose key wasn't read (C5). */
@@ -80,7 +82,12 @@ export function intervalStart(stored: StoredState, from: LocalDate): IntervalSta
   return { kind: "stored", date, interval: { lo: committed[date].lo, hi: committed[date].hi } };
 }
 
-/** The walk with each Buy/Sell row moved by its paired leg's exact amount. Every Buy/Sell row must be paired. */
+/**
+ * The exact walk: the per-row feasibility trace of one matching, each Buy/Sell row moved by its
+ * paired leg's exact amount (C5's emptiness under that matching, spec §3.4). Its `byDate` closes
+ * aren't what storage keeps, so it doesn't compare them with stored keys (`storedDiffers` stays
+ * empty): relaxedWalk does. Every Buy/Sell row must be paired.
+ */
 export function walkInterval(statement: Statement, due: readonly DueTrade[], pairs: readonly Pair[], stored: StoredState, startOnly = false): IntervalWalk {
   const pairOf = new Map(pairs.map((p) => [p.row, p]));
   return walkWith(statement, stored, (r) => {
@@ -193,10 +200,13 @@ function walkWith(
       walk.byDate[row.setDate] = cur;
     }
   }
-  if (walk.empty || recordTo === null) return walk;
+  // Only the stored walk's per-date keys are compared with stored ones; when it empties, those of the
+  // dates strictly before the one it emptied on still are (they were rebuilt: round 26).
+  if (recordTo === null || !byDate) return walk;
   const { from, to } = statement.period;
   const last = recordTo < to ? recordTo : to;
-  const inRange = (d: LocalDate) => from <= d && d <= last;
+  const emptiedOn = walk.empty ? ledger[walk.empty.row].setDate : undefined;
+  const inRange = (d: LocalDate) => from <= d && d <= last && (emptiedOn === undefined || d < emptiedOn);
   const dates = [...new Set([...Object.keys(committed), ...Object.keys(walk.byDate)])].filter(inRange).sort();
   for (const date of dates) {
     const s = committed[date];

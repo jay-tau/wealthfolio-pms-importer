@@ -30,7 +30,7 @@ test("Codex 4 (rounds 22–24): a long feasible block the search recomputes over
   assert.equal(r.status, 0, `child failed: ${r.signal ?? ""} ${r.stderr.slice(-500)}`);
   const out = JSON.parse(r.stdout.trim().split("\n").at(-1)!);
   assert.deepEqual([out.complete, out.eligible, out.workExhausted, out.searchWork], [true, false, true, 100_000_000]);
-  assert.deepEqual(out.refusals, ["pairing-budget", "interval-empty"]);
+  assert.deepEqual(out.refusals, ["pairing-budget"]);
   assert.equal(out.searchWork, out.rowsExamined + (out.edgeVisits - (n + 15)) + out.walkSteps);
   assert.ok(out.walkSteps > 90_000_000, `${out.walkSteps} walk steps`);
   // The chosen matching's walk first empties at the penultimate row, past the whole block.

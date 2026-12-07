@@ -74,6 +74,19 @@ export interface Pairing {
   /** The search stopped on its work budget before finding an eligible matching. */
   workExhausted: boolean;
   /**
+   * The search stopped at PAIRING_BUDGET matchings before finding an eligible one: like the work
+   * budget, a truncation, not a proof that none is (CodeRabbit and Codex, PR #7). Set only when a
+   * further complete matching would have needed checking: a search whose last matching is the
+   * cap's is exhaustive (round 21).
+   */
+  matchingCapped: boolean;
+  /**
+   * The search ran out of candidate matchings without finding an eligible one: no cap, no early stop
+   * on C5's fixed parts (finding one exits before this is set). Only then does the chosen matching's
+   * empty interval prove that none is feasible (round 21).
+   */
+  searchExhausted: boolean;
+  /**
    * Work charged to the search: candidate rows examined (rowsExamined: tried or skipped), edges visited after the initial matching, and rows the
    * eligibility check walked (walkSteps); never over the budget.
    */
@@ -279,6 +292,8 @@ export function pairSettlements(
   let steps = 0;
   let examined = 0;
   let workExhausted = false;
+  let matchingCapped = false;
+  let searchExhausted = false;
   // Work is charged before it's spent: each candidate row the search examines (tried or skipped), each candidate edge visited and
   // each row the eligibility check walks (`walkCharge`), once the search starts (the initial matching
   // isn't charged). `charge` says no when it's spent.
@@ -329,8 +344,7 @@ export function pairSettlements(
     return id;
   });
   const members: number[][] = Array.from({ length: sigOf.size }, () => []);
-  const memberPos = new Int32Array(L);
-  for (let l = 0; l < L; l++) memberPos[l] = members[sig[l]].push(l) - 1;
+  for (let l = 0; l < L; l++) members[sig[l]].push(l);
   // How many interchangeable legs come after each leg.
   const after = new Int32Array(L);
   for (const m of members) m.forEach((l, k) => (after[l] = m.length - k - 1));
@@ -467,7 +481,7 @@ export function pairSettlements(
       due, carryIns: carry, pairs: toPairs(rows), deposits,
       unpairedLegs: legs.filter((_, l) => rows[l] < 0),
       unpairedRows: [...legRows.filter((r) => !used.has(r)), ...unpairedDeposits].sort((a, b) => a - b),
-      complete: isComplete, eligible: isComplete && isEligible, searchSteps: steps, rowsExamined: examined, matchingsChecked: checked, edgeVisits: edges, workExhausted, searchWork, walkSteps,
+      complete: isComplete, eligible: isComplete && isEligible, searchSteps: steps, rowsExamined: examined, matchingsChecked: checked, edgeVisits: edges, workExhausted, matchingCapped, searchExhausted, searchWork, walkSteps,
     };
   };
   // Only more rows than legs needs the row count: with more legs than rows, `matched !== L` already
@@ -579,6 +593,11 @@ export function pairSettlements(
   if (D > 0) next[0] = startAt(order[0]);
   while (depth >= 0) {
     if (depth === D) {
+      // A complete matching past the cap: the search is truncated here, not before (round 21).
+      if (checked >= PAIRING_BUDGET) {
+        matchingCapped = true;
+        break;
+      }
       checked++;
       let changed: number[] | undefined;
       if (!first) {
@@ -606,7 +625,6 @@ export function pairSettlements(
         best = legRow.slice();
         break;
       }
-      if (checked >= PAIRING_BUDGET) break;
       depth--;
       if (depth >= 0) {
         rollback(marks[depth]);
@@ -668,5 +686,7 @@ export function pairSettlements(
       since = Math.min(since, order[depth]);
     }
   }
+  // Every break above leaves depth ≥ 0; only running out of candidates ends with depth < 0.
+  searchExhausted = depth < 0;
   return best ? result(best, true, true) : result(first ?? initial, true, false);
 }

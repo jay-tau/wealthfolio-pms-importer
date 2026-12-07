@@ -3,7 +3,7 @@
 import { FileReader, type Rec, isLabel, normaliseName, range } from "./csv.ts";
 import type { Decimal } from "./decimal.ts";
 import { periodLine } from "./transaction-statement.ts";
-import type { Amounts, LedgerKind, LedgerRow, LocalDate } from "./types.ts";
+import type { Amounts, LedgerKind, LedgerRow, LocalDate, Source } from "./types.ts";
 
 export const BB_TITLE = "BANK BOOK";
 export const BB_HEADER =
@@ -17,6 +17,7 @@ export interface BankBookFile {
   openingBalance?: Decimal;
   ledger: LedgerRow[];
   footers: { bankTotal: Amounts; grandTotal: Amounts };
+  sources: { opening?: Source; bankTotal: Source; grandTotal: Source };
 }
 
 function amounts(rec: Rec, r: FileReader): Amounts | undefined {
@@ -59,6 +60,7 @@ export function parseBankBook(recs: Rec[], r: FileReader): BankBookFile | undefi
 
   const ledger: LedgerRow[] = [];
   let openingBalance: Decimal | undefined;
+  let openingSource: Source | undefined;
   let i = 6;
   for (; i < recs.length; i++) {
     const rec = recs[i];
@@ -83,6 +85,7 @@ export function parseBankBook(recs: Rec[], r: FileReader): BankBookFile | undefi
       if (!shapeOk("Opening Balance", a!)) r.add("row-shape", rec);
       if (period && (tranDate !== period.from || setDate !== period.from)) r.add("opening-date", rec);
       openingBalance = a!.balance;
+      openingSource = r.source(rec);
       continue;
     }
     const kind = KINDS.find((k) => k === c[4]);
@@ -135,9 +138,13 @@ export function parseBankBook(recs: Rec[], r: FileReader): BankBookFile | undefi
     if (!end || end.cells.some((x) => x !== "")) r.add("missing-row", end ?? gt);
     else if (recs.length > i + 3) r.add("unexpected-row", recs[i + 3]);
   }
-  if (ledger.length === 0 && r.problems.length === 0) r.add("empty-report", recs[6]);
+  // A period with no settlement, deposit or STT row prints only its Opening Balance (spec §6 C5); with
+  // no Opening Balance either, the report has no rows at all, which hasn't been seen.
+  if (ledger.length === 0 && openingBalance === undefined && r.problems.length === 0) r.add("empty-report", recs[6]);
   if (!period || !clientCode || !bankTotal || !grandTotal) return undefined;
-  const out: BankBookFile = { ...period, clientCode, ledger, footers: { bankTotal, grandTotal } };
+  const sources: BankBookFile["sources"] = { bankTotal: r.source(bt!), grandTotal: r.source(gt!) };
+  if (openingSource) sources.opening = openingSource;
+  const out: BankBookFile = { ...period, clientCode, ledger, footers: { bankTotal, grandTotal }, sources };
   if (openingBalance !== undefined) out.openingBalance = openingBalance;
   return out;
 }

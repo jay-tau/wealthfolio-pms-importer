@@ -24,7 +24,7 @@ export {
   type DueTrade, type Leg, type Pair, type Pairing,
 } from "./pairing.ts";
 export {
-  addDays, batchStatus, compareOverlap, compareRows, duplicateIds, findGap, historyOrderViolations, fingerprintOf, shortDate, timezoneMatches,
+  addDays, batchStatus, compareOverlap, compareRows, duplicateIds, findGap, historyOrder, historyOrderViolations, fingerprintOf, timezoneMatches,
   type BatchStatus, type Differing, type Gap, type Overlap, type OverlapField,
 } from "./periods.ts";
 export { canonicalSeconds, compareInstants, instantSeconds } from "./instant.ts";
@@ -34,6 +34,14 @@ export {
   decodeDays, encodeDays, isValidGeneration, parseRecord, recordPayloadBytes, serializeRecord, storagePayloadBytes,
 } from "./record.ts";
 export { replaySet, type ReplayItem } from "./replay.ts";
+export { Fraction } from "./fraction.ts";
+export { Work, around, assign, assignToIntervals, type Assignment, type Matching, type Near } from "./assign.ts";
+export { fifoQueuesForTests, fifoReplay, holdingOf, type Disposal, type FifoResult, type ReplayLot, type TradeRef } from "./fifo.ts";
+export { footerMismatches, type FooterColumn, type FooterMismatch } from "./footers.ts";
+export {
+  CHECK_IDS, CHECK_TITLES, MATCHING_BUDGET, ORDER_SENSITIVE_NOTE, checkDrop, finding, findingDescriptions, matchingsForTests, problemReport,
+  type AccountFacts, type CheckId, type CheckInput, type CheckReport, type CheckResult, type CheckStatus, type Finding, type FindingCode,
+} from "./checks.ts";
 export { computeRounding, roundingActivity, type RoundingDay, type RoundingResult } from "./rounding.ts";
 export {
   ECONOMIC_FIELDS, accountKey, byInstant, canonicalInstant, committedIntervals, dayRanks, digestOf, economicDifferences,

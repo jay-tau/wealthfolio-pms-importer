@@ -8,12 +8,17 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { type DropAnalysis, type Interval, type Listings, build, findGap } from "../src/core/index.ts";
+import {
+  type AccountFacts, type CheckReport, type DropAnalysis, type Interval, type Listings, build, checkDrop, digestOf, findGap, problemReport,
+} from "../src/core/index.ts";
 import { Decimal, type Statement, readDrop } from "../src/wealthspectrum/index.ts";
 import {
   type Act, type Fake, type Securities, type TradeRow, analyse, cloneFake, currentKeys, deleteKey, emptyFake, expectedId, importInto, keysOf, setKey, kolkataInstant,
   storedFromExpected, tupleTable,
 } from "./support/stored-fake.ts";
+
+/** "19/11", as the screen will write short dates (the core no longer exports it: round 10). */
+const shortDate = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
 
 const FIX = "tests/fixtures/";
 const read = (p: string) => readFileSync(FIX + p, "utf8");
@@ -269,16 +274,20 @@ test("s05: a gap, another client code and a changed timezone are each refused; t
   const gap = analyse(f, statementOf(gapStep.files!), LISTINGS, TZ).analysis;
   const g = gap.refusals.find((r) => r.code === "gap");
   assert.ok(g && g.code === "gap");
-  assert.equal(g.gap.message, (gapStep.checks!.C2 as { message: string }).message);
+  // The screen's text, worded from the gap's typed dates (the report's finding is fixed text only).
+  const screen = `Your last import ended ${shortDate(g.gap.lastTo)}. These files start ${shortDate(g.gap.from)}. Download them from ${shortDate(g.gap.downloadFrom)}.`;
+  assert.equal(screen, (gapStep.checks!.C2 as { screenMessage: string }).screenMessage);
   assert.equal(g.gap.downloadFrom, "2026-11-20");
 
   const cc = analyse(f, statementOf(stepOf("s05-refusals", "different client code").files!), LISTINGS, TZ).analysis;
   assert.deepEqual(cc.refusals, [{ code: "client-code", check: "C2" }]);
-  assert.ok(cc.pairing.complete && !cc.interval!.empty && !cc.overlap.applicable);
+  // Stopped before settlement pairing and C5 (step 6): another client's files are refused whatever their ledger says.
+  assert.deepEqual([cc.scope, cc.pairing.complete, cc.interval, cc.plan], ["identity", false, undefined, []]);
   assert.ok(!JSON.stringify({ ...cc, replay: undefined }).includes("ZZ0002"), "the client code isn't in the result");
 
   const tz = analyse(f, statementOf(S03().files), LISTINGS, "UTC").analysis;
   assert.deepEqual(tz.refusals, [{ code: "timezone", check: "timezone", pinned: TZ, now: "UTC" }]);
+  assert.equal(tz.scope, "identity");
   assert.deepEqual(analyse(f, statementOf(S03().files), LISTINGS, TZ).analysis.refusals, []);
 });
 
@@ -335,14 +344,19 @@ test("s08a: a restated T6 on a committed day fails C11, naming the unmatched row
   assert.deepEqual(iv(a.intervals["2026-11-25"]), ["8972.415", "8972.422"]);
 });
 
-test("s08b: a deleted earlier STT FEE fails the digest (C3) and the 19/11 rounding comparison (C11)", () => {
+test("s08b: a deleted earlier STT FEE: the digest refusal (C3) stops C11; with the digest recomputed, C11 fails on the 19/11 rounding", () => {
   const f = after(S01());
   const s01 = S01();
   const sttT1 = idsOf(s01)(s01.acts.find((x) => x.sttOf === "T1")!);
   f.activities = f.activities.filter((x) => x.recordId !== sttT1);
+  const refused = analyse(f, statementOf(S02().files), LISTINGS, TZ).analysis;
+  // The digest stops the drop before pairing (step 6), so C11 isn't evaluated.
+  assert.deepEqual([refused.scope, refused.refusals.map((r) => r.code)], ["identity", ["digest"]]);
+  assert.notEqual(refused.digest!.recomputed, refused.digest!.recorded);
+  // Had the digest been recomputed after the deletion, C11 would still fail on the 19/11 rounding.
+  f.record = { ...f.record!, digest: digestOf(f.activities, f.record!.to) };
   const a = analyse(f, statementOf(S02().files), LISTINGS, TZ).analysis;
-  assert.deepEqual(a.refusals.map((r) => r.code), ["digest", "overlap"]);
-  assert.notEqual(a.digest!.recomputed, a.digest!.recorded);
+  assert.deepEqual(a.refusals.map((r) => r.code), ["overlap"]);
   assert.deepEqual(a.overlap.differing.map((x) => [x.recordId, x.fields]), [[idsOfTuple(["rounding", "2026-11-19"]), ["amount"]]]);
   assert.equal(a.plan[a.overlap.differing[0].plan].row.amount, "0.7003");
   assert.deepEqual(a.overlap.storedUnmatched, []);
@@ -368,7 +382,7 @@ test("s10 a, c: an interrupted first import recovers with the same drop; another
   const other = analyse(f, statementOf(S03().files), LISTINGS, TZ).analysis;
   const refusal = other.refusals.find((r) => r.code === "open-batch");
   assert.ok(refusal && refusal.code === "open-batch");
-  assert.match(refusal.message, /16\/11 to 19\/11/);
+  assert.deepEqual(refusal.batch, { from: "2026-11-16", to: "2026-11-19" });
 
   const recovery = { ...d, acts: withStatus(d.acts, (x) => (early(x) ? "already-imported" : "new")) };
   const before = cloneFake(f);
@@ -582,4 +596,154 @@ test("the replay set of s02 after s01: every field from the expected activities,
   const expected = [...view(S01(), "stored", (x) => x.date < "2026-11-19"), ...view(S02(), "rebuilt", () => true)];
   assert.equal(actual.length, expected.length);
   assert.deepEqual(actual, expected);
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Step 6: every step's checks (C1–C11) as expected.json gives them
+
+/** A Wealthfolio account as the add-on needs it (C3). */
+const ACCOUNT: AccountFacts = {
+  isActive: true, isArchived: false, currency: "INR", accountType: "SECURITIES", trackingMode: "TRANSACTIONS",
+  accounting: { costBasisMethod: "FIFO", costBasisProfile: "GENERIC", poolingScope: "ACCOUNT", lotSelectionStrategy: null }, foreignActivities: 0,
+};
+
+/** The check report of a drop of `files` onto `f`: the parser's problems, or the analysed drop's checks. */
+function reportOf(f: Fake, files: Record<string, string>, tz = TZ, account = ACCOUNT): CheckReport {
+  const d = readDrop(Object.values(files).map(read));
+  if (!d.statement) return problemReport(d.problems);
+  const { built, analysis } = analyse(f, d.statement, LISTINGS, tz);
+  return checkDrop({ statement: d.statement, built, analysis, account });
+}
+
+type Want = Record<string, string | { result: string; message?: string; at?: unknown[] }>;
+const statusOf = (r: CheckReport) => Object.fromEntries(r.checks.map((c) => [c.check, c.status]));
+
+/** The report's status for every check the step lists. */
+function expectChecks(name: string, want: Want, r: CheckReport, other: string[] = []) {
+  const statuses = statusOf(r);
+  // The findings that belong to no check, explicitly (round 21): a refused drop's importable flag
+  // alone wouldn't show an unexpected one.
+  assert.deepEqual(r.other.map((f) => f.code), other, `${name}: other findings`);
+  const expected = Object.fromEntries(Object.entries(want).map(([k, v]) => [k, typeof v === "string" ? v : v.result]));
+  assert.deepEqual(Object.fromEntries(Object.keys(expected).map((k) => [k, statuses[k]])), expected, name);
+  // A step that gives a check's message: one of its findings says it.
+  for (const [k, v] of Object.entries(want)) {
+    if (typeof v === "object" && v.message) {
+      const msgs = r.checks.find((c) => c.check === k)!.findings.map((f) => f.message);
+      assert.ok(msgs.some((m) => m.startsWith(v.message!)), `${name}: ${k} says "${v.message}": ${JSON.stringify(msgs)}`);
+    }
+    // And where: the finding with that message names exactly these rows.
+    if (typeof v === "object" && v.at) {
+      const f = r.checks.find((c) => c.check === k)!.findings.find((x) => !v.message || x.message.startsWith(v.message));
+      assert.deepEqual(f?.at, v.at, `${name}: ${k} positions`);
+    }
+  }
+  // Every failing check names where; nothing else fails.
+  for (const c of r.checks) assert.equal(c.status === "fail", c.findings.length > 0, `${name}: ${c.check} findings`);
+  assert.equal(r.importable, other.length === 0 && Object.values(expected).every((v) => v === "pass" || v === "not-applicable"), `${name}: importable`);
+}
+const checksOf = (dir: string, name: string) => stepOf(dir, name).checks as Want;
+
+test("checks: s01, s02, s03 and s04's re-drops", () => {
+  expectChecks("s01", checksOf("s01-inception", "s01"), reportOf(emptyFake(), S01().files));
+  expectChecks("s02", checksOf("s02-overlap", "s02"), reportOf(after(S01()), S02().files));
+  expectChecks("s03", checksOf("s03-next-day", "s03"), reportOf(after(S01()), S03().files));
+  const f = after(S01(), S03());
+  expectChecks("s04 s01 again", checksOf("s04-redrop", "s01 again"), reportOf(f, S01().files));
+  expectChecks("s04 s02 again", checksOf("s04-redrop", "s02 again"), reportOf(f, S02().files));
+});
+
+test("checks: s05's gap, client code and timezone each fail C2", () => {
+  const f = after(S01());
+  for (const name of ["gap", "different client code"]) expectChecks(name, checksOf("s05-refusals", name), reportOf(f, stepOf("s05-refusals", name).files!));
+  expectChecks("changed timezone", checksOf("s05-refusals", "changed timezone"), reportOf(f, S03().files, "UTC"));
+});
+
+test("checks: s06, each tampering fails its own check (C7 with C8) and no other", () => {
+  let n = 0;
+  for (const step of expectedOf("s06-each-check").steps) {
+    if (!step.checks) continue;
+    n++;
+    const files = { ...S01().files, ...(step.files ?? {}) };
+    // C3's tampering is the account's: a manual deposit, an activity without this add-on's record ID.
+    const account = step.drop === "C3 tampered" ? { ...ACCOUNT, foreignActivities: 1 } : ACCOUNT;
+    expectChecks(step.drop, step.checks as Want, reportOf(emptyFake(), files, TZ, account));
+  }
+  assert.equal(n, 10);
+});
+
+test("checks: s07's unknown rows fail C1", () => {
+  for (const step of expectedOf("s07-unknown-rows").steps) expectChecks(step.drop, step.checks as Want, reportOf(emptyFake(), step.files!));
+});
+
+test("checks: s08's restated overlap fails C11; a deleted earlier activity fails C3", () => {
+  expectChecks("restated", checksOf("s08-restated", "restated overlap"), reportOf(after(S01()), stepOf("s08-restated", "restated overlap").files!));
+  const f = after(S01());
+  const s01 = S01();
+  const sttT1 = idsOf(s01)(s01.acts.find((x) => x.sttOf === "T1")!);
+  f.activities = f.activities.filter((x) => x.recordId !== sttT1);
+  expectChecks("deleted", checksOf("s08-restated", "deleted earlier activity"), reportOf(f, stepOf("s08-restated", "deleted earlier activity").files!));
+});
+
+test("checks: s09, s11, s12 and s13", () => {
+  expectChecks("s09", checksOf("s09-same-day-lots", "s09"), reportOf(emptyFake(), dropOf("s09-same-day-lots", "s09").files));
+  for (const name of ["a", "b"]) expectChecks(`s11 ${name}`, checksOf("s11-ledger-precision", name), reportOf(emptyFake(), stepOf("s11-ledger-precision", name).files!));
+  const c = emptyFake();
+  expectChecks("s11 c", checksOf("s11-ledger-precision", "c"), reportOf(c, S11("c").files));
+  cleanDrop(c, S11("c"));
+  expectChecks("s11 d", checksOf("s11-ledger-precision", "d"), reportOf(c, S11("d").files));
+  const f = after(S01(), S03());
+  for (const name of ["a", "b", "c"] as const) {
+    expectChecks(`s12 ${name}`, checksOf("s12-pending-across", name), reportOf(f, S12(name).files));
+    cleanDrop(f, S12(name));
+  }
+  const dir = "s13-start-before-ledger";
+  const g = emptyFake();
+  expectChecks("s13 a", checksOf(dir, "a"), reportOf(g, dropOf(dir, "a").files));
+  cleanDrop(g, dropOf(dir, "a"));
+  for (const name of ["b", "c"]) expectChecks(`s13 ${name}`, checksOf(dir, name), reportOf(g, dropOf(dir, name).files));
+});
+
+test("checks: s10's recoveries pass as s01 does, with C11 comparing the stored rows; after a Forget, d, f and h", () => {
+  // a and b: "as scenario 1, all pass", with C11 evaluated on the rows already stored.
+  const recovered = { ...checksOf("s01-inception", "s01"), C11: "pass" };
+  const a = emptyFake();
+  const d = S01();
+  const first = analyse(a, statementOf(d.files), LISTINGS, TZ).analysis;
+  importInto(a, first, storedRows(d, (x) => x.date <= "2026-11-17"), { crash: true });
+  expectChecks("s10 a", recovered, reportOf(a, d.files));
+  const b = emptyFake();
+  importInto(b, analyse(b, statementOf(d.files), LISTINGS, TZ).analysis, storedRows(d, () => true), { crashInStep4: 2 });
+  // The fixture's wrong uncommitted 17/11 key, [0, 0] (round 15), as the step 5 test stages it.
+  setKey(b, b.record!.generation, "2026-11-17", { lo: D("0"), hi: D("0") });
+  expectChecks("s10 b", recovered, reportOf(b, d.files));
+  // d, h, f after an interrupted Forget.
+  const f = afterForget();
+  expectChecks("s10 d", checksOf("s10-interrupted", "d"), reportOf(f, d.files));
+  cleanDrop(f, S01());
+  const h = cloneFake(f);
+  expectChecks("s10 h", checksOf("s10-interrupted", "h"), reportOf(h, S02().files));
+  for (const x of [S03(), S12("a"), S12("b"), S12("c")]) cleanDrop(f, x);
+  expectChecks("s10 f", checksOf("s10-interrupted", "f"), reportOf(f, stepOf("s10-interrupted", "f").files!));
+});
+
+test("checks round 2, Codex 9: s12 b without its Appraisal, while a stored sale is pending, fails C6 (appraisal-missing)", () => {
+  const f = after(S01(), S03(), S12("a"));
+  const { portfolioAppraisal: _, ...files } = S12("b").files;
+  const r = reportOf(f, files);
+  const c6 = r.checks.find((c) => c.check === "C6")!;
+  assert.deepEqual([c6.status, c6.findings.map((x) => x.code)], ["fail", ["appraisal-missing"]]);
+  // Naming the pending trade that requires it: S4, stored, by its record ID (round 23).
+  assert.deepEqual([c6.findings[0].at, c6.findings[0].recordIds], [[], [tradeIdAnywhere("S4")]]);
+  // With it, C6 passes (the pending trade is a stored one, carried from a).
+  assert.equal(reportOf(f, S12("b").files).checks.find((c) => c.check === "C6")!.status, "pass");
+});
+
+test("checks round 3, item 3: a Cash Rec/Payable mismatch names a stored pending trade by its record ID", () => {
+  const f = after(S01(), S03(), S12("a"));
+  const st = statementOf(S12("b").files);
+  const { built, analysis } = analyse(f, { ...st, appraisal: { ...st.appraisal!, recPayable: D("0") } }, LISTINGS, TZ);
+  const r = checkDrop({ statement: { ...st, appraisal: { ...st.appraisal!, recPayable: D("0") } }, built, analysis, account: ACCOUNT });
+  const finding = r.checks.find((c) => c.check === "C6")!.findings.find((x) => x.code === "appraisal-rec-payable")!;
+  assert.deepEqual([finding.at.map((x) => x.report), finding.recordIds], [["portfolioAppraisal"], [tradeIdAnywhere("S4")]]);
 });

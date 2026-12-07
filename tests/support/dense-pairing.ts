@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import { type Listings, analyseDrop, build } from "../../src/core/index.ts";
 import { Decimal, type LedgerRow, type Statement, type Trade, readDrop } from "../../src/wealthspectrum/index.ts";
+import { refoot } from "./refoot.ts";
 
 // argv: count, then a mode:
 // - "identical": n ₹1 buys on n −1.00 rows;
@@ -132,11 +133,11 @@ const sample = () => (peak = Math.max(peak, process.memoryUsage().heapUsed));
 const t0 = performance.now();
 const built = build(statement, listings, "Asia/Kolkata");
 sample();
-const a = analyseDrop({ statement, built, stored: { activities: [], intervals: {} }, listings, salt: "made-up-salt", timezoneNow: "Asia/Kolkata" });
+const a = analyseDrop({ statement: refoot(statement), built, stored: { activities: [], intervals: {} }, listings, salt: "made-up-salt", timezoneNow: "Asia/Kolkata" });
 sample();
 console.log(JSON.stringify({
   n, mode, ms: Math.round(performance.now() - t0), sampledHeapMiB: Math.round(peak / 2 ** 20), refusals: a.refusals.map((r) => r.code),
   complete: a.pairing.complete, eligible: a.pairing.eligible, matchingsChecked: a.pairing.matchingsChecked, pairs: a.pairing.pairs.length,
-  searchSteps: a.pairing.searchSteps, edgeVisits: a.pairing.edgeVisits, workExhausted: a.pairing.workExhausted, searchWork: a.pairing.searchWork,
+  searchSteps: a.pairing.searchSteps, edgeVisits: a.pairing.edgeVisits, workExhausted: a.pairing.workExhausted, matchingCapped: a.pairing.matchingCapped, searchWork: a.pairing.searchWork,
   walkSteps: a.pairing.walkSteps, rowsExamined: a.pairing.rowsExamined, ledgerRows: statement.ledger.length, emptyRow: a.interval?.empty?.row ?? null,
 }));

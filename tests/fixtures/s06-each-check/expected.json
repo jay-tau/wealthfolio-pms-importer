@@ -23,16 +23,16 @@
           "result": "fail",
           "why": "Open Lots `Shares-Listed Total` has quantity 15.000, but the group's lots add up to 3 + 8 + 3 = 14.000."
         },
-        "C2": "pass",
-        "C3": "pass",
-        "C4": "pass",
-        "C5": "pass",
-        "C6": "pass",
-        "C7": "pass",
-        "C8": "pass",
-        "C9": "pass",
-        "C10": "pass",
-        "C11": "not-applicable"
+        "C2": "not-evaluated",
+        "C3": "not-evaluated",
+        "C4": "not-evaluated",
+        "C5": "not-evaluated",
+        "C6": "not-evaluated",
+        "C7": "not-evaluated",
+        "C8": "not-evaluated",
+        "C9": "not-evaluated",
+        "C10": "not-evaluated",
+        "C11": "not-evaluated"
       },
       "outcome": "refused",
       "newCount": 0
@@ -57,15 +57,15 @@
           "result": "fail",
           "why": "Open Lots is as of 18/11/2026, but `to` is 19/11/2026."
         },
-        "C3": "pass",
-        "C4": "pass",
-        "C5": "pass",
-        "C6": "pass",
-        "C7": "pass",
-        "C8": "pass",
-        "C9": "pass",
-        "C10": "pass",
-        "C11": "not-applicable"
+        "C3": "not-evaluated",
+        "C4": "not-evaluated",
+        "C5": "not-evaluated",
+        "C6": "not-evaluated",
+        "C7": "not-evaluated",
+        "C8": "not-evaluated",
+        "C9": "not-evaluated",
+        "C10": "not-evaluated",
+        "C11": "not-evaluated"
       },
       "outcome": "refused",
       "newCount": 0

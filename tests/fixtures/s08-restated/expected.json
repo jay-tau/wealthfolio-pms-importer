@@ -106,16 +106,16 @@
           "result": "fail",
           "why": "The digest of the stored add-on activities dated ≤ 19/11 (19 rows) ≠ the record's digest (20 rows)."
         },
-        "C4": "pass",
-        "C5": "pass",
-        "C6": "not-applicable",
+        "C4": "not-evaluated",
+        "C5": "not-evaluated",
+        "C6": "not-evaluated",
         "C7": "pass",
         "C8": "pass",
         "C9": "pass",
         "C10": "not-applicable",
         "C11": {
-          "result": "fail",
-          "why": "Without the 0.70 FEE, settled(19/11) = 6013.6003, so the rebuilt rounding is FEE 0.7003. The stored one is FEE 0.0003: same record ID, different amount."
+          "result": "not-evaluated",
+          "why": "C3's digest stops the drop before settlement pairing, so C4, C5 and C11 aren't evaluated. With the digest recomputed after the deletion, C11 would fail: without the 0.70 FEE, settled(19/11) = 6013.6003, so the rebuilt rounding is FEE 0.7003; the stored one is FEE 0.0003, same record ID, different amount."
         }
       },
       "outcome": "refused",

@@ -17,14 +17,16 @@ export type CheckId = "C1" | "C2" | "C3" | "C4" | "C5" | "C6" | "C7" | "C8" | "C
 export interface Tampered {
   /** The check this tampering targets. */
   check: CheckId;
-  /** Every check it must fail: its own, plus any it can't avoid (C7 always takes C8 with it). */
+  /** Which of the check's tamperings: the check's id, or "C7 fewer" (round 8: coverage per variant). */
+  variant: string;
+  /** Every check it must fail: its own, plus any it can't avoid (a holding-quantity tampering of C7 takes C8 with it). */
   mustFail: CheckId[];
   description: string;
   period: Period;
 }
 
 /** `committedTo`: the stored record's `to`; days ≤ it are committed. */
-type Tamper = (p: Period, committedTo: Day | undefined) => Omit<Tampered, "check" | "period"> | undefined;
+type Tamper = (p: Period, committedTo: Day | undefined) => Omit<Tampered, "check" | "variant" | "period"> | undefined;
 
 const committed = (d: Day, committedTo: Day | undefined) => committedTo !== undefined && d <= committedTo;
 
@@ -49,6 +51,14 @@ function relot(p: Period, lot: OpenLotRow, quantity: Dec, unitCost: Dec) {
   shift(lot.security.etf ? p.openLots.etf : p.openLots.listed);
   shift(p.openLots.overall);
 }
+
+/** C7's other direction (round 7): an open lot of two or more shares holds one share fewer. */
+const fewer: Tamper = (p) => {
+  const lot = p.openLots.lots.find((l) => l.quantity >= units(2, 0));
+  if (!lot) return undefined;
+  relot(p, lot, lot.quantity - units(1, 0), lot.unitCost);
+  return { mustFail: ["C7", "C8"], description: "an open lot holds one share fewer (totals adjusted)" };
+};
 
 const TAMPERS: Record<CheckId, Tamper | undefined> = {
   C1: (p) => {
@@ -114,11 +124,12 @@ const TAMPERS: Record<CheckId, Tamper | undefined> = {
  * at `committedTo` (undefined: nothing in the period is committed). */
 export function tamperings(p: Period, committedTo?: Day): Tampered[] {
   const out: Tampered[] = [];
-  for (const [check, tamper] of Object.entries(TAMPERS) as [CheckId, Tamper | undefined][]) {
+  const all = [...Object.entries(TAMPERS).map(([c, t]) => [c, c, t]), ["C7", "C7 fewer", fewer]] as [CheckId, string, Tamper | undefined][];
+  for (const [check, variant, tamper] of all) {
     if (!tamper) continue;
     const copy = structuredClone(p);
     const t = tamper(copy, committedTo);
-    if (t) out.push({ check, period: copy, ...t });
+    if (t) out.push({ check, variant, period: copy, ...t });
   }
   return out;
 }

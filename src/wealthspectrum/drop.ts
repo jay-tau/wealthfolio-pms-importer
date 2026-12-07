@@ -144,6 +144,7 @@ export function readDrop(texts: readonly string[]): Drop {
     trades: ts.trades,
     ledger: bb.ledger,
     footers: bb.footers,
+    sources: { ...bb.sources },
     openLots: ol.lots,
     openLotTotals: ol.totals,
     realised: cgl?.rows ?? [],
@@ -151,7 +152,11 @@ export function readDrop(texts: readonly string[]): Drop {
     files: position,
   };
   if (bb.openingBalance !== undefined) statement.openingBalance = bb.openingBalance;
-  if (pa) statement.appraisal = { cash: pa.cash, recPayable: pa.recPayable };
+  if (pa) {
+    statement.appraisal = { cash: pa.cash, recPayable: pa.recPayable };
+    statement.sources.appraisalCash = pa.cashSource;
+    statement.sources.appraisalRecPayable = pa.recPayableSource;
+  }
   if (cr) statement.capitalFlows = cr.flows;
   return { files, problems, statement };
 }

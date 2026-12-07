@@ -86,7 +86,16 @@ Open Lots: INDUSTRIES 3; POWER 2 + 3 = 5; ETF 48 + 30 + 27 = 105. Shares-Listed 
 
 ## Checkpoint
 
-`to` = 25/11. Interval keys written: 19/11 [6012.895, 6012.905] (unchanged), 20/11 [8000.105,
-8000.115] (19/11's key + 989.4069 + 999.7996 − (0.99 + 1.00 ± 0.01) = [8000.1015, 8000.1315], cut to
-the close's band; the trace above ends the day narrower, at [8000.11, 8000.115]), 23/11 [7444.865, 7444.8654] and 25/11 [8972.415, 8972.4224]. 24/11 has no ledger rows, so
-no key.
+`to` = 25/11. The keys written are the stored walk's (spec §3.4): each date's key is the previous
+date's key plus the date's total move (trade cash exactly, each STT row ± 0.005), cut to the band of
+the date's closing balance. It starts from the whole 18/11 key, not its overlap with the opening.
+
+| Date | Previous key | Total move | Moved | Close band | Key |
+| --- | --- | --- | --- | --- | --- |
+| 19/11 | 18/11 [6763.495, 6763.504] | −749.8497 − (0.75 ± 0.005) = [−750.6047, −750.5947] | [6012.8903, 6012.9093] | [6012.895, 6012.905] | **[6012.895, 6012.905]** (unchanged) |
+| 20/11 | [6012.895, 6012.905] | +989.4069 + 999.7996 − (0.99 + 1.00 ± 0.01) = [1987.1965, 1987.2265] | [8000.1015, 8000.1315] | [8000.105, 8000.115] | **[8000.105, 8000.115]** |
+| 23/11 | [8000.105, 8000.115] | −555.2496 | [7444.8554, 7444.8654] | [7444.865, 7444.875] | **[7444.865, 7444.8654]** |
+| 25/11 | [7444.865, 7444.8654] | +1529.082 − (1.53 ± 0.005) = [1527.547, 1527.557] | [8972.412, 8972.4224] | [8972.415, 8972.425] | **[8972.415, 8972.4224]** |
+
+The exact walk above ends 20/11 narrower, at [8000.11, 8000.115], because it steps row by row; the
+key is the stored walk's. 24/11 has no ledger rows, so no key.

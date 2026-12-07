@@ -18,8 +18,6 @@ const DAY_MS = 86_400_000;
 const ms = (d: LocalDate) => Date.parse(`${d}T00:00:00Z`);
 const iso = (t: number): LocalDate => new Date(t).toISOString().slice(0, 10);
 export const addDays = (d: LocalDate, n: number): LocalDate => iso(ms(d) + n * DAY_MS);
-/** "19/11", as the screen writes short dates. */
-export const shortDate = (d: LocalDate) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
 
 // ---------------------------------------------------------------------------------------------------
 // Gap (spec §7.2)
@@ -27,9 +25,8 @@ export const shortDate = (d: LocalDate) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
 export interface Gap {
   lastTo: LocalDate;
   from: LocalDate;
-  /** The day after the last import. */
+  /** The day after the last import. The screen words it from these dates (spec §6, §10). */
   downloadFrom: LocalDate;
-  message: string;
 }
 
 /**
@@ -41,10 +38,7 @@ export function findGap(record: AccountRecord | undefined, from: LocalDate): Gap
   if (to === null || to === undefined) return undefined;
   const downloadFrom = addDays(to, 1);
   if (from <= downloadFrom) return undefined;
-  return {
-    lastTo: to, from, downloadFrom,
-    message: `Your last import ended ${shortDate(to)}. These files start ${shortDate(from)}. Download them from ${shortDate(downloadFrom)}.`,
-  };
+  return { lastTo: to, from, downloadFrom };
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -67,17 +61,14 @@ export type BatchStatus =
   | { kind: "none" }
   /** The record's batch is this drop: recovery. */
   | { kind: "recovery"; batch: Batch }
-  /** Another drop's batch is open: refused. */
-  | { kind: "other"; batch: Batch; message: string };
+  /** Another drop's batch is open: refused. The screen words it from the batch's dates. */
+  | { kind: "other"; batch: Batch };
 
 export function batchStatus(record: AccountRecord | undefined, from: LocalDate, to: LocalDate, hash: string): BatchStatus {
   const batch = record?.batch;
   if (!batch) return { kind: "none" };
   if (batch.from === from && batch.to === to && batch.planHash === hash) return { kind: "recovery", batch };
-  return {
-    kind: "other", batch,
-    message: `An import of ${shortDate(batch.from)} to ${shortDate(batch.to)} didn't finish. Drop the files for ${shortDate(batch.from)} to ${shortDate(batch.to)} again to complete it.`,
-  };
+  return { kind: "other", batch };
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -94,7 +85,11 @@ export interface Differing {
 }
 
 export interface Overlap {
-  /** False when the drop has no committed day and nothing is stored after the record's `to`. */
+  /**
+   * False when the drop has no committed day, nothing is stored after the record's `to`, no add-on
+   * record ID is stored twice (a duplicate anywhere in the account fails C11, spec §6) and no
+   * committed row before `from` shares a record ID with one this drop builds (`committedEarlier`).
+   */
   applicable: boolean;
   /** [from, min(to, record's to)], when not empty. */
   committed?: { from: LocalDate; to: LocalDate };
@@ -171,7 +166,17 @@ export function compareRows(plan: readonly BuiltActivity[], compared: readonly {
 export function historyOrderViolations(
   fresh: readonly { recordId: string; localDate: LocalDate; instant: string }[], stored: readonly StoredActivity[], recordTo: LocalDate | null,
 ): string[] {
-  if (fresh.length === 0 || recordTo === null) return [];
+  return historyOrder(fresh, stored, recordTo).late;
+}
+
+/**
+ * historyOrderViolations, with the committed row the fresh ones are compared with (round 15): the
+ * latest by instant, or the first whose instant doesn't parse; undefined when nothing is late.
+ */
+export function historyOrder(
+  fresh: readonly { recordId: string; localDate: LocalDate; instant: string }[], stored: readonly StoredActivity[], recordTo: LocalDate | null,
+): { late: string[]; committed?: string } {
+  if (fresh.length === 0 || recordTo === null) return { late: [] };
   // Masked mutations (round 8, Codex 16): `fresh` comes in plan order, (date, order), so its first
   // date is already the earliest. Checking only the earliest date's rows would pass the same drops:
   // recovery's cross-date check (before `import`) and C11's global rank (on read-back) keep later
@@ -180,17 +185,27 @@ export function historyOrderViolations(
   // writes (whole seconds) and the digest keeps from changing.
   const earliest = fresh.reduce((m, f) => (f.localDate < m ? f.localDate : m), fresh[0].localDate);
   let latest: ReturnType<typeof instantSeconds>;
+  let latestId = "";
   for (const a of stored) {
     if (!isPosted(a) || a.localDate > recordTo || a.localDate >= earliest) continue;
     const t = instantSeconds(a.instant);
-    if (!t) return fresh.map((f) => f.recordId);
-    if (!latest || t.gt(latest)) latest = t;
+    if (!t) return { late: fresh.map((f) => f.recordId), committed: a.recordId };
+    if (!latest || t.gt(latest)) [latest, latestId] = [t, a.recordId];
   }
-  if (!latest) return [];
-  return fresh.filter((f) => {
+  if (!latest) return { late: [] };
+  const late = fresh.filter((f) => {
     const t = instantSeconds(f.instant);
     return !t || !t.gt(latest!);
   }).map((f) => f.recordId);
+  return late.length ? { late, committed: latestId } : { late };
+}
+
+/**
+ * Committed stored rows (dated ≤ the record's `to`) before `from` whose record ID this drop also
+ * builds (`builds`): C11 fails each (spec §6), so with one, C11 applies.
+ */
+export function committedEarlier(stored: readonly StoredActivity[], recordTo: LocalDate | null, from: LocalDate, builds: (id: string) => boolean): StoredActivity[] {
+  return recordTo === null ? [] : stored.filter((a) => a.localDate <= recordTo && a.localDate < from && builds(a.recordId));
 }
 
 /** Record IDs stored more than once, in one pass. */
@@ -236,8 +251,19 @@ export function compareOverlap(
     if (i === undefined || !inCommitted(plan[i].localDate)) storedUnmatched.push(s.recordId);
     else compared.push({ s, i });
   }
+  // A committed row before `from` that the plan also names, whatever its type (round 10): every
+  // planned row is dated in [from, to], so its local date differs; without this the row would count
+  // as already imported, and the planned one would never be sent. (Rows after the record's `to` are
+  // the after-`to` loop's, compared in recovery: round 11.) Its planned row is accounted for here: on
+  // a committed day it isn't also rebuilt-unmatched (round 12).
+  const earlier: Differing[] = [];
+  for (const s of committedEarlier(stored, recordTo, from, (id) => planById.has(id))) {
+    const i = planById.get(s.recordId)!;
+    earlier.push({ recordId: s.recordId, plan: i, fields: ["localDate"] });
+  }
+  const explained = new Set(earlier.map((d) => d.plan));
   for (const [i, p] of plan.entries()) {
-    if (!inCommitted(p.localDate)) continue;
+    if (!inCommitted(p.localDate) || explained.has(i)) continue;
     const s = storedById.get(p.row.sourceRecordId);
     if (s === undefined || !inCommitted(s.localDate)) rebuiltUnmatched.push(i);
   }
@@ -247,16 +273,17 @@ export function compareOverlap(
     else compared.push({ s, i });
   }
 
-  const differing = compareRows(plan, compared);
+  const differing = [...compareRows(plan, compared), ...earlier];
   const needsReview = differing.filter((d) => d.fields.includes("needsReview")).map((d) => d.recordId);
 
   const out: Overlap = {
-    applicable: committed !== undefined || after.length > 0,
+    applicable: committed !== undefined || after.length > 0 || duplicates.length > 0 || earlier.length > 0,
     storedUnmatched, rebuiltUnmatched, differing,
     afterTo: after.map((a) => a.recordId), afterToUnexplained, needsReview, duplicates,
     ok: false,
   };
   if (committed) out.committed = committed;
+  // (`needsReview` is drawn from `differing`, so leaving it out here is an equivalent mutant: round 28.)
   out.ok = !storedUnmatched.length && !rebuiltUnmatched.length && !differing.length && !afterToUnexplained.length && !needsReview.length && !duplicates.length;
   return out;
 }

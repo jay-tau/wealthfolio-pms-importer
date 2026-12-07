@@ -100,7 +100,8 @@ export function inMargin(instant: string, date: LocalDate, timezone: string): bo
 
 export type RecoveryTimes =
   | { ok: true; plan: BuiltActivity[] }
-  | { ok: false; dates: LocalDate[] };
+  /** The dates that can't be completed, and the plan indexes of the rows that make them so. */
+  | { ok: false; dates: LocalDate[]; rows: number[] };
 
 /**
  * The plan with missing rows on partly stored dates re-timed, or the dates that can't be. Dates
@@ -119,13 +120,16 @@ export function recoveryTimes(
   }
   const out = [...plan];
   const bad: LocalDate[] = [];
+  const badRows = new Set<number>();
   for (const [date, idx] of [...byDate].sort(([a], [b]) => (a < b ? -1 : 1))) {
     const have = idx.filter((i) => storedById.has(plan[i].row.sourceRecordId));
     const missing = idx.filter((i) => !storedById.has(plan[i].row.sourceRecordId));
     // A saved row of the batch outside the day's margin: under rules 3 hours from the browser's,
     // Wealthfolio could book it on another date. Refused before anything is sent.
-    if ((committedTo === null || date > committedTo) && have.some((i) => !inMargin(storedById.get(plan[i].row.sourceRecordId)!.instant, date, timezone))) {
+    const outside = committedTo === null || date > committedTo ? have.filter((i) => !inMargin(storedById.get(plan[i].row.sourceRecordId)!.instant, date, timezone)) : [];
+    if (outside.length) {
       bad.push(date);
+      for (const i of outside) badRows.add(i);
       continue;
     }
     if (have.length === 0 || missing.length === 0) continue;
@@ -150,7 +154,9 @@ export function recoveryTimes(
     const whole = one && first.scale === 0 && first.coefficient % 60n === 0n && first.abs().lte(Decimal.of(MAX_OFFSET));
     const offset = whole ? Number(first.coefficient) : NaN;
     if (!whole) {
+      // The saved rows don't agree on one offset: they're the ones named.
       bad.push(date);
+      for (const i of have) badRows.add(i);
       continue;
     }
     // Only the missing rows are retimed. Retiming the stored ones too would change nothing that's
@@ -186,10 +192,21 @@ export function recoveryTimes(
       const inWindow = secs >= RETIMED_WINDOW.from && secs <= RETIMED_WINDOW.to;
       return { at: same && inWindow ? at : undefined, date: localDateOf(ms, timezone) };
     });
-    const ordered = rows.every((r, k) => r.at !== undefined && r.date === date && (k === 0 || rows[k - 1].at!.lt(r.at)));
-    if (!ordered) bad.push(date);
+    const sortedIdx = [...idx].sort((x, y) => plan[x].order - plan[y].order);
+    // Each row out of place: no time, another date, or not after the row before it.
+    const wrong = sortedIdx.filter((_, k) => {
+      const r = rows[k];
+      const prev = k === 0 ? undefined : rows[k - 1].at;
+      // Compared with the row before only when both have a usable time: a row after one that has
+      // none is named only for its own faults (step 6, round 23).
+      return r.at === undefined || r.date !== date || (prev !== undefined && !prev.lt(r.at));
+    });
+    if (wrong.length) {
+      bad.push(date);
+      for (const i of wrong) badRows.add(i);
+    }
   }
-  if (bad.length) return { ok: false, dates: bad };
+  if (bad.length) return { ok: false, dates: bad, rows: [...badRows].sort((x, y) => x - y) };
   // Across dates too: every planned row, stored ones at their instants and the rest at the instants
   // they'll be sent with, strictly increasing in planned (date, order) order. Wealthfolio's FIFO
   // orders lots by instant, so a row that lands before an earlier date's row would change it.
@@ -202,7 +219,12 @@ export function recoveryTimes(
   // can't share an instant, so equality here can only be within a date, where both checks are strict.
   for (let k = 1; k < out.length; k++) {
     const [prev, cur] = [times[k - 1], times[k]];
-    if (!prev || !cur || !prev.lt(cur)) bad.push(out[k].localDate);
+    if (!prev || !cur || !prev.lt(cur)) {
+      // Both rows of the inversion (round 15): the one before, and the one not after it.
+      bad.push(out[k].localDate);
+      badRows.add(k - 1);
+      badRows.add(k);
+    }
   }
-  return bad.length ? { ok: false, dates: [...new Set(bad)] } : { ok: true, plan: out };
+  return bad.length ? { ok: false, dates: [...new Set(bad)], rows: [...badRows].sort((x, y) => x - y) } : { ok: true, plan: out };
 }

@@ -10,10 +10,10 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  type AccountRecord, type BuildResult, type Interval, type Listings, type StoredActivity, type StoredState, MAX_OFFSET, PAIRING_BUDGET, accountKey, analyseDrop, build,
-  canonicalInstant, canonicalSeconds, commit, digestOf, fingerprintOf, instantSeconds, intervalKey, localDateOf, offsetText, pairSettlements, planHash,
+  type AccountRecord, type BuildResult, type DropInput, type Interval, type Listings, type StoredActivity, type StoredState, MAX_OFFSET, PAIRING_BUDGET, accountKey, analyseDrop as analyseDropRaw, build,
+  canonicalInstant, canonicalSeconds, checkDrop, commit, footerMismatches, digestOf, fingerprintOf, instantSeconds, intervalKey, localDateOf, offsetText, pairSettlements, planHash,
   intervalStart, recordWithBatch, recoveryTimes, replaySet, timeOf, timezoneMatches, tradeMetadata, walkChecker, walkInterval, walkPasses,
-  type DueTrade, type Pair, addDays, batchStatus, byInstant, carryIns, compareInstants, compareOverlap, compareRows, dayRanks, duplicateIds, historyOrderViolations, parseRecord,
+  type DueTrade, type Pair, addDays, batchStatus, byInstant, carryIns, compareInstants, compareOverlap, compareRows, dayRanks, duplicateIds, historyOrder, historyOrderViolations, parseRecord,
   MAX_GENERATION_LENGTH, MAX_ORDER, MAX_STORAGE_KEY_LENGTH, RETIMED_WINDOW, floorMs, inMargin, localSecondsOf, RANGE_DAYS, isValidGeneration, rowClassKey, STORAGE_PAYLOAD_LIMIT, decodeDays, encodeDays, recordPayloadBytes, serializeRecord, storagePayloadBytes,
 } from "../src/core/index.ts";
 
@@ -26,9 +26,10 @@ const commitPinned = (a: Parameters<typeof commit>[0], record: AccountRecord, ro
 
 import { Decimal, type LedgerRow, type Statement, type Trade, readDrop } from "../src/wealthspectrum/index.ts";
 import {
-  type Fake, SALT, analyse, cloneFake, currentKeys, reloadFake, deleteKey, emptyFake, getKey, importInto, keysOf, reads, setKey, storedFromPlan, view,
+  type Fake, SALT, analyse as analyseFake, cloneFake, currentKeys, reloadFake, deleteKey, emptyFake, getKey, importInto, keysOf, reads, setKey, storedFromPlan, view,
 } from "./support/stored-fake.ts";
 import { type CsvRow, type CsvTrade, csvDrop } from "./support/csv-drop.ts";
+import { refoot } from "./support/refoot.ts";
 
 const read = (p: string) => readFileSync("tests/fixtures/" + p, "utf8");
 const files = (dir: string, names: string[]) => readDrop(names.map((n) => read(`${dir}/${n}.csv`))).statement!;
@@ -42,6 +43,21 @@ const LISTINGS: Listings = {
   INE000Y01012: { symbol: "EXPOW", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY", assetId: "asset-expow" },
   INF000Z01018: { symbol: "EXETF", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "ETF", assetId: "asset-exetf" },
 };
+/**
+ * The statements here are often built or changed by hand, Bank Book rows included. Their footers
+ * are rebuilt from the rows (refoot), so C5's footers, which analyseDrop reads since step 6, pass
+ * and each test probes what it means to. Tests of the footers themselves corrupt the footer cells
+ * (badBankTotal) and call analyseDropRaw, which reads them from the statement.
+ */
+const analyse = (f: Fake, st: Statement, l: Listings, tz: string | undefined) => analyseFake(f, refoot(st), l, tz);
+const analyseDrop = (input: DropInput) => analyseDropRaw({ ...input, statement: refoot(input.statement) });
+/** The statement with its rows' footers, then ₹1 more Income in the Bank Total only: C5's footers fail. */
+const badBankTotal = (st: Statement): Statement => {
+  const r = refoot(st);
+  return { ...r, footers: { ...r.footers, bankTotal: { ...r.footers.bankTotal, income: r.footers.bankTotal.income.add(Decimal.parse("1")) } } };
+};
+/** A refusal list without recovery-times' plan rows (asserted where they're the point). */
+const noRows = <T extends object>(xs: readonly T[]) => xs.map((x) => (("rows" in x) ? (({ rows: _, ...rest }) => rest)(x as T & { rows: unknown }) : x));
 const sha = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
 const iv = (i: Interval | undefined) => (i ? [i.lo.toString(), i.hi.toString()] : undefined);
 const codes = (f: Fake, st: Statement) => analyse(f, st, LISTINGS, TZ).analysis.refusals.map((r) => r.code);
@@ -162,6 +178,9 @@ test("S4: a listed committed key that's missing, and a committed key the rebuild
   assert.deepEqual(a.refusals.map((r) => r.code), ["interval-differs", "interval-missing"]);
   assert.deepEqual(a.interval!.missingKeys, ["2026-11-19"]);
   assert.deepEqual(a.interval!.storedDiffers.map((x) => [x.date, iv(x.stored), iv(x.rebuilt)]), [["2026-11-19", undefined, ["6012.895", "6012.905"]]]);
+  // The exact walk is a per-row trace: it never compares its closes with stored keys (step 6).
+  assert.deepEqual(walkInterval(S01(), a.pairing.due, a.pairing.pairs, view(f)).storedDiffers, []);
+  assert.deepEqual(a.relaxed!.storedDiffers.map((x) => x.date), ["2026-11-19"]);
 
   // A committed key on Sat 21/11, a date s02's rebuild has no ledger rows for.
   const g = afterDrops(S01(), S03());
@@ -318,6 +337,7 @@ test("carry-ins: by stored instant, then record ID on equal instants, whatever t
   const later = edit(g, (x) => x.recordId === s2.recordId, { instant: s1.instant });
   edit(g, (x) => x.recordId === s1.recordId, { instant: later.instant });
   g.activities = [...g.activities].reverse();
+  rehash(g);
   const b = analyse(g, S03(), LISTINGS, TZ).analysis;
   assert.deepEqual(b.pairing.due.slice(0, 2).map((d) => d.recordId), [s1.recordId, s2.recordId].sort());
 });
@@ -410,10 +430,21 @@ test("agy 6, S5: legs with the same candidates but different cash are both tried
   assert.ok(!a.refusals.some((r) => r.code === "interval-empty"));
   // With C5's footers failing, the first complete matching (B on the first row) is kept and walked.
   const built = build(st, LISTINGS, TZ);
-  const f = analyseDrop({ statement: st, built, stored: { activities: [], intervals: {} }, listings: LISTINGS, salt: SALT, timezoneNow: TZ, footersPass: false });
+  const f = analyseDropRaw({ statement: badBankTotal(st), built, stored: { activities: [], intervals: {} }, listings: LISTINGS, salt: SALT, timezoneNow: TZ });
   assert.ok(f.pairing.complete && !f.pairing.eligible);
   assert.equal(rowOfAmount(f, st, "99.995"), 600);
-  assert.ok(f.refusals.some((r) => r.code === "interval-empty"));
+  // That walk empties, but the search stopped early on the footers, so the emptiness proves nothing
+  // about the matching that passes (step 6, round 21): C5 reports the footers alone.
+  assert.ok(f.interval!.empty);
+  assert.deepEqual([f.refusals.map((r) => r.code), f.pairing.matchingsChecked, f.pairing.searchExhausted], [["footers"], 1, false]);
+  // Codex's (round 21): only the Grand Total's Income changed: the same. The footers rebuilt from the
+  // rows first (ambiguous() keeps S01's printed ones), so the Grand Total's Income is the one mismatch
+  // (CodeRabbit, PR #7).
+  const base = refoot(st);
+  const gt = { ...base, footers: { ...base.footers, grandTotal: { ...base.footers.grandTotal, income: base.footers.grandTotal.income.add(D("1")) } } };
+  assert.deepEqual(footerMismatches(gt), [{ footer: "grandTotal", column: "income" }]);
+  const g = analyseDropRaw({ statement: gt, built, stored: { activities: [], intervals: {} }, listings: LISTINGS, salt: SALT, timezoneNow: TZ });
+  assert.deepEqual([g.refusals.map((r) => r.code), g.pairing.matchingsChecked], [["footers"], 1]);
 });
 
 test("item 16, K1: committed keys hold the relaxed interval, the same whichever matching is chosen; both bounds compared", () => {
@@ -675,6 +706,7 @@ test("carry-ins follow stored instants even against record-ID order", () => {
     const late = early === sells[0].instant ? sells[1].instant : sells[0].instant;
     edit(f, (a) => a.recordId === x.recordId, { instant: early });
     edit(f, (a) => a.recordId === y.recordId, { instant: late });
+    rehash(f);
     const a = analyse(f, S03(), LISTINGS, TZ).analysis;
     assert.deepEqual(a.pairing.due.slice(0, 2).map((d) => d.recordId), [x.recordId, y.recordId], `swap ${swap}`);
   }
@@ -828,6 +860,7 @@ test("R2, Codex 12: carry-ins in exact instant order after a fractional read-bac
     const [s1, s2] = f.activities.filter((x) => x.activityType === "SELL");
     edit(f, (x) => x === s1, { instant: a1 });
     edit(f, (x) => x === s2, { instant: a2 });
+    rehash(f);
     const a = analyse(f, S03(), LISTINGS, TZ).analysis;
     assert.deepEqual(a.pairing.due.slice(0, 2).map((d) => d.recordId), [s2.recordId, s1.recordId], a1);
   }
@@ -1103,10 +1136,11 @@ test("R2: a partly stored date whose stored instant has sub-millisecond digits i
 test("F1: failed footers on an otherwise passing walk are a C5 refusal, and no batch can be written", () => {
   const st = S01();
   const built = build(st, LISTINGS, TZ);
-  const a = analyseDrop({ statement: st, built, stored: { activities: [], intervals: {} }, listings: LISTINGS, salt: SALT, timezoneNow: TZ, footersPass: false });
+  const a = analyseDropRaw({ statement: badBankTotal(st), built, stored: { activities: [], intervals: {} }, listings: LISTINGS, salt: SALT, timezoneNow: TZ });
   assert.ok(a.pairing.complete && !a.pairing.eligible);
   assert.equal(a.interval!.empty, undefined);
   assert.deepEqual(a.refusals, [{ code: "footers", check: "C5" }]);
+  assert.deepEqual(a.footers, [{ footer: "bankTotal", column: "income" }]);
   assert.throws(() => recordWithBatch(a, undefined, "G1"));
 });
 
@@ -1734,6 +1768,10 @@ test("G1: rows in order on each date but inverted across dates in UTC (America/G
   // Recovery with order 1 of 31 October still to send: refused before import.
   const r = recoveryTimes(plan, [b, c], tz);
   assert.ok(!r.ok);
+  // Across dates alone (each date fully saved, the margins not checked: committed through 1 November),
+  // the inversion names both rows: 31 October's and 1 November's (step 6, round 15).
+  const cross = recoveryTimes([plan[1], plan[2]], [b, c], tz, "2009-11-01");
+  assert.deepEqual(cross.ok ? null : [cross.dates, cross.rows], [["2009-11-01"], [0, 1]]);
   // In order across dates, the same partial batch recovers.
   const ok = recoveryTimes(plan, [savedAt(plan[1], plan[1].instant), savedAt(plan[2], plan[2].instant)], tz);
   assert.ok(ok.ok);
@@ -1992,7 +2030,7 @@ test("Codex 7: an extra POSTED row inside the appended period is reported by ID 
 
 test("Codex 9: with failed footers the fallback is the canonical first matching; a missing key checks one matching", () => {
   const st = tenRupees(["1.005", "1", "1.01"], [["1", "9"], ["1", "8"], ["1.01", "6.98"]]);
-  const a = analyseDrop({ statement: st, built: build(st, LISTINGS, TZ), stored: { activities: [], intervals: {} }, listings: LISTINGS, salt: SALT, timezoneNow: TZ, footersPass: false });
+  const a = analyseDropRaw({ statement: badBankTotal(st), built: build(st, LISTINGS, TZ), stored: { activities: [], intervals: {} }, listings: LISTINGS, salt: SALT, timezoneNow: TZ });
   assert.deepEqual(assignment(a, st), [1, 2, 3]);
   assert.equal(a.pairing.matchingsChecked, 1);
   const f = afterS01();
@@ -2076,6 +2114,19 @@ test("Codex 1: saved rows before committed history are refused by ID, before imp
   const late = r.refusals[1];
   assert.ok(late.code === "history-order");
   assert.deepEqual([...late.recordIds].sort(), ids);
+  // The check report names both sides (step 6, round 15): the saved rows, by record ID, and the
+  // committed row they'd come before, 31 October's rounding at 03:20:05Z, the latest committed.
+  const hist = f.activities.find((x) => x.instant === "2009-11-01T03:20:05Z")!.recordId;
+  assert.equal(late.committed, hist);
+  const { built } = analyse(g, st, LISTINGS, GOOSE);
+  const account = {
+    isActive: true, isArchived: false, currency: "INR", accountType: "SECURITIES", trackingMode: "TRANSACTIONS", foreignActivities: 0,
+    accounting: { costBasisMethod: "FIFO", costBasisProfile: "GENERIC", poolingScope: "ACCOUNT", lotSelectionStrategy: null },
+  };
+  const c11 = checkDrop({ statement: st, built, analysis: r, account }).checks.find((c) => c.check === "C11")!;
+  const of = (code: string) => c11.findings.find((x) => x.code === code)!;
+  assert.deepEqual([of("history-order").at, [...of("history-order").recordIds].sort()], [[], [...ids, hist].sort()]);
+  assert.deepEqual([of("recovery-times").at, [...of("recovery-times").recordIds].sort()], [[], ids]);
   // Analysed with the rows in order, then moved before history by the read-back: refused too.
   const record = recordWithBatch(d, f.record, "G7");
   const sent = d.toSend.map((i) => storedFromPlan(d.plan[i], GOOSE));
@@ -2114,7 +2165,9 @@ test("Codex 2: the history order covers every row, not just trades: a saved depo
   // The buy is sent on 2 November, after history; only the deposit is out of order.
   assert.equal(r.plan[1].instant, buyP.instant);
   // (The deposit, at 00:00:01 local, is also outside the day's margin: round 12, Q1.)
-  assert.deepEqual(r.refusals, [{ code: "recovery-times", check: "C11", dates: ["2009-11-01"] }, { code: "history-order", check: "C11", recordIds: [depId] }]);
+  // The committed row it would come before: 31 October's rounding, moved to 03:20:05Z (round 15).
+  const hist = f.activities.find((x) => x.instant === "2009-11-01T03:20:05Z")!.recordId;
+  assert.deepEqual(noRows(r.refusals), [{ code: "recovery-times", check: "C11", dates: ["2009-11-01"] }, { code: "history-order", check: "C11", recordIds: [depId], committed: hist }]);
   const record = recordWithBatch(d, f.record, "G8");
   const back = commitPinned(d, record, [...f.activities, { ...storedFromPlan(dep, GOOSE), instant: "2009-11-01T03:00:01Z" }, storedFromPlan(buyP, GOOSE)]);
   assert.ok(!back.ok);
@@ -2215,8 +2268,10 @@ test("Codex 7: a key missing before `from` (the predecessor intact) stops the se
   deleteKey(f, f.record!.generation, "2026-11-16");
   assert.ok(getKey(f, f.record!.generation, "2026-11-19"));
   const a = analyse(f, st, LISTINGS, TZ).analysis;
-  // The search stops at the first matching, whose own walk then empties on 25/11.
-  assert.deepEqual(a.refusals.map((r) => r.code), ["interval-empty", "interval-missing"]);
+  // The search stops at the first matching, whose own walk then empties on 25/11: an early stop, so
+  // that emptiness isn't reported (step 6, round 21), only the missing key.
+  assert.ok(a.interval!.empty);
+  assert.deepEqual(a.refusals.map((r) => r.code), ["interval-missing"]);
   assert.deepEqual([a.pairing.matchingsChecked, a.pairing.eligible], [1, false]);
   assert.deepEqual(a.interval!.missingKeys, ["2026-11-16"]);
   assert.deepEqual(a.interval!.storedDiffers, []);
@@ -2244,6 +2299,8 @@ test("agy 3: a committed instant that doesn't parse fails every fresh row (close
   const fresh = [{ recordId: "ws1:a", localDate: "2026-11-17", instant: "2026-11-17T03:30:01Z" }, { recordId: "ws1:b", localDate: "2026-11-17", instant: "2026-11-17T03:30:02Z" }];
   assert.deepEqual(historyOrderViolations(fresh, [committed("2026-11-16T03:30:01Z")], "2026-11-16"), []);
   assert.deepEqual(historyOrderViolations(fresh, [committed("not a time")], "2026-11-16"), ["ws1:a", "ws1:b"]);
+  // C11's finding names the unreadable committed row too: the side they can't be ordered against (step 6, round 16).
+  assert.deepEqual(historyOrder(fresh, [committed("not a time")], "2026-11-16"), { late: ["ws1:a", "ws1:b"], committed: "ws1:old" });
   // Rows on or after the earliest fresh date, and after the record's `to`, aren't history.
   assert.deepEqual(historyOrderViolations(fresh, [{ ...committed("not a time"), localDate: "2026-11-17" }], "2026-11-17"), []);
 });
@@ -2268,7 +2325,12 @@ test("L1: the record stores its interval dates as a bitmap; the worst case is a 
     intervalDates: dates, batch: { from: "2099-12-31", to: "2099-12-31", planHash: sha("p") }, forgetting: true,
   };
   const text = serializeRecord(record);
-  assert.deepEqual(parseRecord(text), record);
+  // Compared in parts, the dates one at a time, so a failure doesn't print a 40,177-date diff.
+  const back = parseRecord(text)!;
+  assert.ok(back);
+  assert.equal(back.intervalDates.length, dates.length);
+  for (const [k, d] of dates.entries()) if (back.intervalDates[k] !== d) assert.fail(`date ${k}: ${back.intervalDates[k]} ≠ ${d}`);
+  assert.deepEqual({ ...back, intervalDates: [] }, { ...record, intervalDates: [] });
   const accountId = "a".repeat(MAX_STORAGE_KEY_LENGTH - "account:".length);
   const bytes = recordPayloadBytes(accountId, record);
   assert.equal(bytes, storagePayloadBytes(`account:${accountId}`, text));
@@ -2319,8 +2381,12 @@ test("L1: parseRecord reads only what serializeRecord writes", () => {
     { ...ok, batch: { from: "2026-11-16", to: "2026-11-16", planHash: "h", extra: 1 } },
     // M2: generations no storage key can carry.
     { ...ok, generation: "" }, { ...ok, generation: "g".repeat(65) }, { ...ok, generation: "abc=" }, { ...ok, generation: "a:b" },
+    // Step 6: a batch whose `from` is after its `to`.
+    { ...ok, batch: { from: "2026-11-17", to: "2026-11-16", planHash: "h" } },
   ]) assert.equal(parseRecord(JSON.stringify(bad)), undefined, JSON.stringify(bad));
   assert.equal(parseRecord("not json"), undefined);
+  // A one-day batch is a batch.
+  assert.ok(parseRecord(JSON.stringify({ ...ok, batch: { from: "2026-11-16", to: "2026-11-16", planHash: "h" } }))?.batch);
 });
 
 test("L1: a record over the host's limit is refused before step 2 (record-size)", () => {
@@ -2567,7 +2633,7 @@ test("M1: recovery's retimed rows use the same wall times, so the last slot is 2
   assert.equal(payloadUtc(r.plan[1].row.date), "2026-11-16T14:29:59Z");
   // An hour later (+04:30) instead, it would read 21:59:59 in Kolkata: past the window (round 11, P2).
   const later = recoveryTimes([p1, last], [{ ...storedFromPlan(p1), instant: shiftInstant(p1.instant, 3_600_000) }], TZ);
-  assert.deepEqual(later, { ok: false, dates: ["2026-11-16"] });
+  assert.deepEqual(noRows([later]), [{ ok: false, dates: ["2026-11-16"] }]);
   assert.equal(timeOf("2026-11-16", MAX_ORDER, TZ)!.date, "2026-11-16T20:59:59+05:30");
 });
 
@@ -2679,7 +2745,7 @@ test("Codex 5 (round 8): recovery order between a saved row and an unsent one ac
   // retimed 4 March row too (round 11, P2), and the two saved rows are themselves out of order, so
   // C11's global rank refuses as well.
   assert.deepEqual(r.refusals.map((x) => x.code), ["overlap", "recovery-times"]);
-  assert.deepEqual(r.refusals[1], { code: "recovery-times", check: "C11", dates: ["2010-03-04", "2010-03-05"] });
+  assert.deepEqual(noRows([r.refusals[1]]), [{ code: "recovery-times", check: "C11", dates: ["2010-03-04", "2010-03-05"] }]);
   // With each date's orders contiguous, the day's window and C11, a saved row can't sit between two
   // of another date's rows in a drop (rounds 9 and 11): the cross-date check over saved and unsent
   // rows is a second line, pinned here on recoveryTimes itself with a 4 March row planned at 23:00
@@ -2687,10 +2753,14 @@ test("Codex 5 (round 8): recovery order between a saved row and an unsent one ac
   // dates are passed as committed (committedTo 5 March), so the saved rows' margin isn't checked
   // and only the cross-date order decides.
   const plan = [{ ...first.plan[1], instant: "2010-03-04T15:00:00+00:00" }, first.plan[2]];
-  assert.deepEqual(recoveryTimes(plan, [f.activities[1]], tz, "2010-03-05"), { ok: false, dates: ["2010-03-05"] });
+  const cross = recoveryTimes(plan, [f.activities[1]], tz, "2010-03-05");
+  assert.deepEqual(noRows([cross]), [{ ok: false, dates: ["2010-03-05"] }]);
+  // It names both rows of the inversion (step 6, round 15): the unsent 4 March row and the saved
+  // 5 March deposit (before round 15, the deposit alone: round 2).
+  assert.deepEqual(cross.ok ? [] : cross.rows, [0, 1]);
   assert.ok(recoveryTimes(plan, [{ ...f.activities[1], instant: "2010-03-04T16:00:01Z" }], tz, "2010-03-05").ok);
   // As the batch's (nothing committed), the saved 5 March row at 00:00:01 is outside the margin itself.
-  assert.deepEqual(recoveryTimes(plan, [{ ...f.activities[1], instant: "2010-03-04T16:00:01Z" }], tz), { ok: false, dates: ["2010-03-05"] });
+  assert.deepEqual(noRows([recoveryTimes(plan, [{ ...f.activities[1], instant: "2010-03-04T16:00:01Z" }], tz)]), [{ ok: false, dates: ["2010-03-05"] }]);
 });
 
 // ---------------------------------------------------------------------------------------------------
@@ -2970,7 +3040,7 @@ test("P2: recovery's retimed rows keep the day's 3-hour margin: 03:00:00 … 20:
     return analyse(f, st, LISTINGS, "UTC").analysis;
   };
   // Codex's case: saved at 20:59:01, the offset is −11:59; with 70 rows, order 60 goes out at 21:00:00.
-  assert.deepEqual(at(70, "2026-11-16T20:59:01Z").refusals, [{ code: "recovery-times", check: "C11", dates: ["2026-11-16"] }]);
+  assert.deepEqual(noRows(at(70, "2026-11-16T20:59:01Z").refusals), [{ code: "recovery-times", check: "C11", dates: ["2026-11-16"] }]);
   // With 59, the last goes out at 20:59:59, the window's end: accepted.
   const edge = at(59, "2026-11-16T20:59:01Z");
   assert.deepEqual(edge.refusals, []);
@@ -3169,7 +3239,7 @@ test("Q1: every saved row of an unfinished batch keeps the day's margin, before 
     // Partly saved (17/11 still to send) or fully saved: refused before anything is sent.
     const { f } = crashed(both, "2026-11-16T21:00:00Z");
     const a = analyse(f, st, LISTINGS, "UTC").analysis;
-    assert.deepEqual(a.refusals, [{ code: "recovery-times", check: "C11", dates: [d1] }], `both ${both}`);
+    assert.deepEqual(noRows(a.refusals), [{ code: "recovery-times", check: "C11", dates: [d1] }], `both ${both}`);
     // At 20:59:59 it's accepted.
     const { f: g } = crashed(both, "2026-11-16T20:59:59Z");
     assert.deepEqual(analyse(g, st, LISTINGS, "UTC").analysis.refusals, [], `both ${both}`);
@@ -3293,6 +3363,8 @@ test("Codex 10: a historical duplicate ID is reported by C11 and the read-back, 
   assert.ok(!a.refusals.some((x) => x.code === "digest"));
   assert.deepEqual(a.overlap.duplicates, [dup.recordId]);
   assert.ok(a.refusals.some((x) => x.code === "overlap"));
+  // s03 starts after the checkpoint: the duplicate alone makes C11 apply (step 6, round 3).
+  assert.equal(a.overlap.applicable, true);
   const g = afterS01();
   const b = analyse(g, S03(), LISTINGS, TZ).analysis;
   const rows = [...g.activities, { ...g.activities.find((x) => x.localDate === "2026-11-16")! }, ...b.toSend.map((i) => storedFromPlan(b.plan[i]))];
@@ -3331,7 +3403,7 @@ test("R1: the margin reads the exact second: 02:59:59.9999999 is before 03:00:00
   assert.deepEqual([floorMs(D("1794797999.9999999")), floorMs(D("-0.5")), floorMs(D("-1"))], [1_794_797_999_000, -1000, -1000]);
   // In a recovery: s01's first 16/11 row saved at 02:59:59.999999999 (UTC), every row saved.
   const { f } = crashedIn("UTC", () => true, (a) => (a.instant === "2026-11-16T09:00:01+00:00" ? "2026-11-16T02:59:59.999999999Z" : a.instant));
-  assert.deepEqual(recoverIn(f, "UTC").refusals, [{ code: "recovery-times", check: "C11", dates: ["2026-11-16"] }]);
+  assert.deepEqual(noRows(recoverIn(f, "UTC").refusals), [{ code: "recovery-times", check: "C11", dates: ["2026-11-16"] }]);
 });
 
 /** ₹500 trillion and more: exact in Decimal, not in a float (made up; within the parser's 15 integer digits). */
@@ -3417,14 +3489,14 @@ test("Codex 8: a historical replay amount keeps the paisa at ₹500 trillion", (
 test("Codex 9: every saved row is held to the margin: the first of a fully saved date, and a partly saved date's saved rows", () => {
   // Fully saved s01 (UTC), its first 16/11 row moved to 02:59:59.
   const { f } = crashedIn("UTC", () => true, (a) => (a.instant === "2026-11-16T09:00:01+00:00" ? "2026-11-16T02:59:59Z" : a.instant));
-  assert.deepEqual(recoverIn(f, "UTC").refusals, [{ code: "recovery-times", check: "C11", dates: ["2026-11-16"] }]);
+  assert.deepEqual(noRows(recoverIn(f, "UTC").refusals), [{ code: "recovery-times", check: "C11", dates: ["2026-11-16"] }]);
   // 65 deposits on 16/11, orders 1–59 saved at 02:59:01 … 02:59:59 (+06:01): 60–65 would go out at
   // 03:00:00 … 03:00:05, inside the margin; the saved rows aren't.
   const st = oneDay("2026-11-16", [], Array.from({ length: 65 }, (_, k) => deposit("2026-11-16", "1", String(k + 1))));
   const { f: g } = crashedWith(st, "UTC", (_d, k) => k <= 59, (a) => new Date(Date.parse(a.instant) - (6 * 3600 + 60) * 1000).toISOString().slice(0, 19) + "Z");
   assert.equal(g.activities.length, 59);
   const r = analyse(g, st, LISTINGS, "UTC").analysis;
-  assert.deepEqual(r.refusals, [{ code: "recovery-times", check: "C11", dates: ["2026-11-16"] }]);
+  assert.deepEqual(noRows(r.refusals), [{ code: "recovery-times", check: "C11", dates: ["2026-11-16"] }]);
 });
 
 test("Codex 10: the margin check takes the batch's rows by local date, before sending and on read-back (Kiritimati)", () => {
@@ -3437,7 +3509,7 @@ test("Codex 10: the margin check takes the batch's rows by local date, before se
   assert.equal(localDateOf(Date.parse(moved.instant), KIRI), "2026-11-20");
   const g = cloneFake(f);
   importInto(g, d, [moved], { crash: true });
-  assert.deepEqual(analyse(g, S03(), LISTINGS, KIRI).analysis.refusals, [{ code: "recovery-times", check: "C11", dates: ["2026-11-20"] }]);
+  assert.deepEqual(noRows(analyse(g, S03(), LISTINGS, KIRI).analysis.refusals), [{ code: "recovery-times", check: "C11", dates: ["2026-11-20"] }]);
   // On read-back: everything sent, that row found at 12:59:59Z.
   const rows = d.toSend.map((i) => storedFromPlan(d.plan[i], KIRI)).map((x) => (x.recordId === first.row.sourceRecordId ? moved : x));
   const back = commitPinned(d, recordWithBatch(d, f.record, "G5"), [...f.activities, ...rows]);
@@ -3657,19 +3729,30 @@ test("Codex 7: 29 February 2000 is a valid calendar date (a century leap year)",
   assert.equal(instantSeconds("2100-02-29T09:00:01Z"), undefined);
 });
 
-test("agy 1: a committed row on `from` whose stored date moved before `from` fails C11 (rebuilt unmatched)", () => {
+test("agy 1: a committed row on `from` whose stored date moved before `from` fails C11 (differing on its date; since step 6 round 12, not also rebuilt-unmatched)", () => {
   // s02 over s01 starts 19/11; one committed 19/11 row now reads 18/11 (its digest recomputed).
   const f = afterS01();
   const a0 = analyse(f, S02(), LISTINGS, TZ).analysis;
   assert.deepEqual(a0.refusals, []);
-  const moved = f.activities.find((x) => x.localDate === "2026-11-19")!;
+  // T6's STT fee (0.75): moving it changes no pairing.
+  const g = cloneFake(f);
+  const moved = f.activities.find((x) => x.localDate === "2026-11-19" && x.activityType === "FEE" && x.amount.eq(D("0.75")))!;
   edit(f, (x) => x.recordId === moved.recordId, { localDate: "2026-11-18" });
   rehash(f);
   const a = analyse(f, S02(), LISTINGS, TZ).analysis;
   const i = a.plan.findIndex((p) => p.row.sourceRecordId === moved.recordId);
   assert.equal(a.overlap.ok, false);
-  assert.deepEqual(a.overlap.rebuiltUnmatched, [i]);
+  // (The 19/11 rounding differs too: the fee's cash moved a day.)
+  assert.deepEqual([a.overlap.rebuiltUnmatched, a.overlap.differing.filter((d) => d.recordId === moved.recordId)], [[], [{ recordId: moved.recordId, plan: i, fields: ["localDate"] }]]);
   assert.ok(a.refusals.some((r) => r.code === "overlap"));
+  // A committed sale moved the same way becomes a carry-in whose leg is already paired: C4 fails, so
+  // rounding isn't computed and C11 isn't compared (step 6, round 1).
+  const sale = g.activities.find((x) => x.localDate === "2026-11-19" && x.activityType === "SELL")!;
+  edit(g, (x) => x.recordId === sale.recordId, { localDate: "2026-11-18" });
+  rehash(g);
+  const b = analyse(g, S02(), LISTINGS, TZ).analysis;
+  assert.deepEqual(b.refusals.map((r) => r.code), ["unpaired-ledger"]);
+  assert.deepEqual([b.rounding.computed, b.overlap.applicable, b.overlap.rebuiltUnmatched, b.overlap.storedUnmatched], [false, true, [], []]);
 });
 
 // ---------------------------------------------------------------------------------------------------
@@ -3685,7 +3768,12 @@ test("Codex 1: a retimed row below the margin is refused on its own: only order 
   assert.equal(f.activities.length, 1);
   assert.ok(inMargin(f.activities[0].instant, NOV16, "UTC"));
   const a = analyse(f, st, LISTINGS, "UTC").analysis;
-  assert.deepEqual(a.refusals, [{ code: "recovery-times", check: "C11", dates: [NOV16] }]);
+  assert.deepEqual(noRows(a.refusals), [{ code: "recovery-times", check: "C11", dates: [NOV16] }]);
+  // It names orders 1–59, retimed below the margin; order 60 retimes to 03:00:00, inside it, and
+  // isn't named for following one without a usable time (step 6, round 23).
+  const times = a.refusals[0];
+  assert.ok(times.code === "recovery-times");
+  assert.deepEqual(times.rows.map((i) => a.plan[i].order), Array.from({ length: 59 }, (_, k) => k + 1));
 });
 
 test("Codex 2: the start is the latest committed key before `from`, whatever order the keys come in", () => {
@@ -3891,7 +3979,7 @@ test("CodeRabbit 4: a deposit row without its deposit makes the drop incomplete 
 
 test("CodeRabbit 7: commit takes only an admitted drop, against the record whose batch is that drop's", () => {
   const f = afterS01();
-  // A refused drop (a gap): its plan is empty and its `to` is later than the record's.
+  // A refused drop (a gap): it has a plan, and its `to` is later than the record's; still refused.
   const later = { ...S03(), period: { from: "2026-11-23", to: "2026-11-25" } };
   const refused = analyse(f, later, LISTINGS, TZ).analysis;
   assert.ok(refused.refusals.length > 0);
@@ -3962,10 +4050,10 @@ test("Codex 2: a refused re-drop whose batch matches still can't be staged or co
   g.record = staged;
   const r = analyse(g, other, LISTINGS, TZ).analysis;
   assert.deepEqual(r.refusals.map((x) => x.code), ["client-code"]);
-  assert.deepEqual([r.planHash, r.from, r.to, r.toSend], [b.planHash, b.from, b.to, []]);
+  // Stopped before pairing (step 6): no plan, so nothing to send and no batch status.
+  assert.deepEqual([r.scope, r.plan, r.from, r.to, r.toSend, r.batch.kind], ["identity", [], b.from, b.to, [], "none"]);
   assert.throws(() => recordWithBatch(r, staged, "G9"), /refused drop/);
-  // A refused recovery-shaped drop (its batch matches) isn't checked either (round 21).
-  assert.equal(r.batch.kind, "recovery");
+  // A refused drop over the staged batch's period isn't checked either (round 21).
   assert.equal(r.holdingsCheck, false);
   assert.throws(() => commitPinned(r, staged, g.activities), /refused drop/);
 });
@@ -4171,9 +4259,14 @@ test("Codex 1: a committed row edited during recovery: refused at preview while 
   const { f } = crashedS03(2);
   nudgeDeposit(f);
   const r = analyse(f, S03(), LISTINGS, TZ).analysis;
-  assert.equal(r.batch.kind, "recovery");
-  assert.ok(r.toSend.length > 0);
-  assert.ok(r.refusals.some((x) => x.code === "digest"));
+  // Refused on the digest before pairing (step 6): no plan, no batch status.
+  assert.deepEqual([r.scope, r.refusals.map((x) => x.code), r.batch.kind], ["identity", ["digest"], "none"]);
+  // With the digest recomputed, the same state is a recovery with rows still to send.
+  const same = reloadFake(f);
+  same.record = { ...same.record!, digest: digestOf(same.activities, same.record!.to) };
+  const s = analyse(same, S03(), LISTINGS, TZ).analysis;
+  assert.equal(s.batch.kind, "recovery");
+  assert.ok(s.toSend.length > 0);
   // All six saved: the preview passes; the edit lands after it, and the read-back refuses.
   const { f: g, a } = crashedS03(6);
   const ok = analyse(g, S03(), LISTINGS, TZ).analysis;
@@ -4390,7 +4483,7 @@ test("agy 1 (round 27): a stored trade that isn't POSTED is left out of pendingA
   const buy = f.activities.find((x) => x.activityType === "BUY")!;
   const posted = analyse(f, next(), LISTINGS, TZ).analysis;
   assert.deepEqual(posted.refusals, []);
-  assert.deepEqual(posted.pendingAtTo, [{ origin: "stored", recordId: buy.recordId }]);
+  assert.deepEqual(posted.pendingAtTo.map((p) => [p.origin, p.recordId, p.settlementAmount.toString()]), [["stored", buy.recordId, "-5"]]);
   edit(f, (x) => x === buy, { status: "DRAFT" });
   const draft = analyse(f, next(), LISTINGS, TZ).analysis;
   assert.ok(draft.refusals.some((x) => x.code === "not-posted"));
@@ -4471,4 +4564,59 @@ test("Codex 5 (round 28): an append after history with an unparseable committed 
   const late = a.refusals.find((x) => x.code === "history-order");
   assert.ok(late && late.code === "history-order");
   assert.deepEqual([...late.recordIds].sort(), a.plan.map((p) => p.row.sourceRecordId).sort());
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Step 6: the early refusal (CodeRabbit, PR #6)
+
+test("step 6: a changed timezone, another client code or an edited history stops the drop before pairing, with the same codes", () => {
+  const cases: [string, Fake, Statement, string | undefined, string[]][] = [];
+  // Timezone: Wealthfolio now on UTC.
+  cases.push(["timezone", afterS01(), S03(), "UTC", ["timezone"]]);
+  // Client code: the same drop with another client's code throughout.
+  const other = readDrop(["transaction-statement", "bank-book", "open-lots", "capital-gain-loss"].map((n) => read(`s03-next-day/${n}.csv`).split("ZZ0001").join("ZZ0002"))).statement!;
+  cases.push(["client-code", afterS01(), other, TZ, ["client-code"]]);
+  // Digest: a committed deposit's amount edited.
+  const f = afterS01();
+  edit(f, (x) => x.activityType === "DEPOSIT", { amount: D("1") });
+  cases.push(["digest", f, S03(), TZ, ["digest"]]);
+  // All three at once, with a gap and a DRAFT row: every cheap refusal is still listed.
+  const g = afterS01();
+  edit(g, (x) => x.activityType === "DEPOSIT", { status: "DRAFT" });
+  const gap = { ...other, period: { from: "2026-11-23", to: "2026-11-25" } };
+  cases.push(["all", g, gap, "UTC", ["timezone", "gap", "client-code", "not-posted", "digest"]]);
+  for (const [name, fake, st, tz, want] of cases) {
+    const builds = reads.builds;
+    const a = analyse(fake, st, LISTINGS, tz).analysis;
+    assert.equal(reads.builds, builds + 1, name);
+    assert.deepEqual(a.refusals.map((r) => r.code), want, name);
+    assert.equal(a.scope, "identity", name);
+    // No pairing or C5 work at all, no rounding and no plan.
+    assert.deepEqual([a.pairing.due, a.pairing.searchWork, a.pairing.rowsExamined, a.pairing.complete, a.interval, a.relaxed, a.rounding.computed], [[], 0, 0, false, undefined, undefined, false], name);
+    assert.deepEqual([a.plan, a.toSend, a.intervals, a.holdingsCheck, a.recordBytes], [[], [], {}, false, 0], name);
+    // The replay still holds the built activities (C7–C9 run), but no rounding.
+    const built = build(st, LISTINGS, f.record!.timezone);
+    const rebuilt = a.replay.filter((x) => x.origin === "rebuilt").map((x) => x.recordId).sort();
+    assert.deepEqual(rebuilt, built.activities.map((x) => x.row.sourceRecordId).sort(), name);
+    assert.throws(() => recordWithBatch(a, fake.record, "G9"), /refused drop/, name);
+  }
+});
+
+test("step 6: a gap, a DRAFT row or an open batch alone doesn't stop the drop before pairing", () => {
+  const gap = analyse(afterS01(), { ...S03(), period: { from: "2026-11-23", to: "2026-11-25" } }, LISTINGS, TZ).analysis;
+  assert.equal(gap.scope, "full");
+  assert.equal(gap.refusals[0].code, "gap");
+  assert.ok(gap.pairing.due.length > 0);
+  // Another drop's batch open (s03 staged, two rows saved): refused on it, after the full analysis.
+  const { f: open } = crashedS03(2);
+  const other = analyse(open, S02(), LISTINGS, TZ).analysis;
+  assert.equal(other.scope, "full");
+  assert.ok(other.refusals.some((r) => r.code === "open-batch"));
+  assert.ok(other.pairing.due.length > 0);
+  const f = afterS01();
+  f.activities = [...f.activities, { ...f.activities[0], recordId: "ws1:later-draft", localDate: "2026-11-20", status: "DRAFT" }];
+  const draft = analyse(f, S03(), LISTINGS, TZ).analysis;
+  assert.equal(draft.scope, "full");
+  assert.ok(draft.refusals.some((r) => r.code === "not-posted"));
+  assert.ok(draft.pairing.due.length > 0);
 });

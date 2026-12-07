@@ -7,9 +7,11 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   type AccountRecord, type Listings, type StoredActivity, type StoredState, batchStatus, build, commit, computeRounding, digestOf, economicOfPlanned, legCash, pairSettlements,
-  planHash, recordWithBatch, replaySet, tradeMetadata, timezoneMatches, walkPasses,
+  checkDrop, planHash, recordWithBatch, replaySet, tradeMetadata, timezoneMatches, walkPasses,
 } from "../src/core/index.ts";
 
+/** Hand-built statements get footers rebuilt from their rows (refoot), so C5's footers pass (step 6). */
+const analyse = (f: Fake, st: Statement, l: Listings, tz: string | undefined) => analyseFake(f, refoot(st), l, tz);
 /**
  * `commit` with Wealthfolio's timezone unchanged since the drop was pinned (the record's own zone):
  * the case nearly every read-back test means. The timezone check itself is tested on `commit`.
@@ -18,7 +20,8 @@ const commitPinned = (a: Parameters<typeof commit>[0], record: AccountRecord, ro
   commit(a, record, rows, { timezoneNow: record.timezone, ...(resolved ? { resolved } : {}) });
 
 import { Decimal, type LedgerRow, type Statement, type Trade, readDrop } from "../src/wealthspectrum/index.ts";
-import { type Fake, analyse, emptyFake, getKey, importInto, setKey, storedFromPlan, view } from "./support/stored-fake.ts";
+import { type Fake, analyse as analyseFake, emptyFake, getKey, importInto, setKey, storedFromPlan, view } from "./support/stored-fake.ts";
+import { refoot } from "./support/refoot.ts";
 
 const read = (p: string) => readFileSync("tests/fixtures/" + p, "utf8");
 const files = (dir: string, names: string[]) => readDrop(names.map((n) => read(`${dir}/${n}.csv`))).statement!;
@@ -106,6 +109,8 @@ test("C11 compares instants by local date and rank, so any offset text for the s
 test("C11 lists each differing field; asset is compared only when the plan has an assetId", () => {
   const f = afterS01();
   edit(f, on19(f), { assetId: "asset-other", fee: f.activities[0].fee.add(f.activities[0].amount) });
+  // The digest recomputed, so the drop gets as far as C11.
+  f.record = { ...f.record!, digest: digestOf(f.activities, f.record!.to) };
   const a = analyse(f, S02(), LISTINGS, TZ).analysis;
   assert.deepEqual(a.overlap.differing.map((d) => d.fields), [["asset", "fee"]]);
   const { INE000Y01012: power, ...rest } = LISTINGS;
@@ -118,7 +123,8 @@ test("C11 lists each differing field; asset is compared only when the plan has a
 test("a stored row that isn't POSTED or needs review refuses the drop", () => {
   const f = afterS01();
   edit(f, on19(f), { status: "DRAFT" });
-  assert.deepEqual(codes(f), ["not-posted", "digest", "overlap"]);
+  // A DRAFT committed row leaves the digest (POSTED rows only), which stops the drop before pairing.
+  assert.deepEqual(codes(f), ["not-posted", "digest"]);
   for (const status of ["PENDING", "posted", ""]) {
     const h = afterS01();
     edit(h, on19(h), { status });
@@ -145,6 +151,7 @@ test("without a batch, no add-on row may be dated after the record's `to`; none 
 test("a record ID stored twice refuses the drop", () => {
   const f = afterS01();
   f.activities = [...f.activities, f.activities[on19(f)]];
+  f.record = { ...f.record!, digest: digestOf(f.activities, f.record!.to) };
   const a = analyse(f, S02(), LISTINGS, TZ).analysis;
   assert.equal(a.overlap.duplicates.length, 1);
   assert.ok(a.refusals.some((r) => r.code === "overlap"));
@@ -157,6 +164,10 @@ test("the digest doesn't depend on the stored order, and covers only POSTED rows
   assert.notEqual(digestOf(f.activities, "2026-11-18"), d);
   assert.equal(digestOf(f.activities, null), digestOf([], null));
   assert.equal(f.record!.digest, d);
+  // A row that isn't POSTED, dated inside the committed period, isn't part of the digest.
+  const draft: StoredActivity = { ...f.activities[0], recordId: "ws1:in-period-draft", localDate: "2026-11-17", status: "DRAFT" };
+  assert.equal(digestOf([...f.activities, draft], "2026-11-19"), d);
+  assert.notEqual(digestOf([...f.activities, { ...draft, status: "POSTED" }], "2026-11-19"), d);
 });
 
 test("commit verifies the stored rows: a missing, changed or extra row stops the checkpoint", () => {
@@ -297,7 +308,7 @@ test("a rounding on a date the pinned zone skipped is the builder's typed proble
   assert.deepEqual(first.refusals, []);
   importInto(f, first, first.toSend.map((i) => storedFromPlan(first.plan[i], tz)));
   const st = remap(S03(), map);
-  const a = analyse(f, st, LISTINGS, tz).analysis;
+  const { built, analysis: a } = analyse(f, st, LISTINGS, tz);
   const t = a.refusals.find((r) => r.code === "time");
   assert.ok(t && t.code === "time");
   assert.equal(t.problem.code, "skipped-local-time");
@@ -311,6 +322,12 @@ test("a rounding on a date the pinned zone skipped is the builder's typed proble
   assert.ok(!/Apia|2011|EXAMPLE|ZZ0001/.test(t.problem.message));
   assert.deepEqual(a.plan, []);
   assert.deepEqual(a.toSend, []);
+  // The replay still holds the built trades (round 1, item 3): C7–C9 pass; C6 and C11 aren't evaluated where they would apply (here neither does).
+  const account = { isActive: true, isArchived: false, currency: "INR", accountType: "SECURITIES", trackingMode: "TRANSACTIONS", foreignActivities: 0 };
+  const rep = checkDrop({ statement: refoot(st), built, analysis: a, account });
+  const status = Object.fromEntries(rep.checks.map((c) => [c.check, c.status]));
+  assert.deepEqual([status.C7, status.C8, status.C9, status.C6, status.C11], ["pass", "pass", "pass", "not-applicable", "not-applicable"]);
+  assert.deepEqual(rep.other.map((x) => x.code), ["skipped-local-time"]);
 });
 
 test("a period outside 1990 … 2099 is refused first; a rounding there would be the builder's date-out-of-range", () => {

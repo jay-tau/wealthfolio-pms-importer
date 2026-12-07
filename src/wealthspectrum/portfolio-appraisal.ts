@@ -4,7 +4,7 @@
 
 import { FileReader, type Rec, captionCode, isLabel, isRow, parseDate } from "./csv.ts";
 import type { Decimal } from "./decimal.ts";
-import type { LocalDate } from "./types.ts";
+import type { LocalDate, Source } from "./types.ts";
 
 export const PA_TITLE = "Portfolio Appraisal";
 export const PA_HEADER = "Security,Quantity,Unit Cost,Cost,Price,Market Value,Gain / Loss (+/-),% G/L,% Assets";
@@ -14,6 +14,9 @@ export interface PortfolioAppraisalFile {
   clientCode: string;
   cash: Decimal;
   recPayable: Decimal;
+  /** The Cash and Cash Rec/Payable rows. */
+  cashSource: Source;
+  recPayableSource: Source;
 }
 
 const CASH_ROWS = ["Cash", "Cash Rec/Payable"];
@@ -80,15 +83,19 @@ export function parsePortfolioAppraisal(recs: Rec[], r: FileReader): PortfolioAp
   // one isn't reported as unknown too.
   let cash: Decimal | undefined;
   let recPayable: Decimal | undefined;
+  let cashSource: Source | undefined;
+  let recPayableSource: Source | undefined;
   let seen: "none" | "cash" | "both" = "none";
   for (; i < recs.length && !isSubtotal(recs[i]); i++) {
     const rec = recs[i];
     if (rec.cells[0] === "Cash" && seen === "none") {
       seen = "cash";
       cash = cashCost(rec);
+      cashSource = r.source(rec);
     } else if (rec.cells[0] === "Cash Rec/Payable" && seen === "cash") {
       seen = "both";
       recPayable = cashCost(rec);
+      recPayableSource = r.source(rec);
     } else if (CASH_ROWS.includes(rec.cells[0])) r.add("unexpected-row", rec); // known, out of order
     else if (isLabel(rec)) r.add("unknown-section", rec);
     else r.add("unknown-row-kind", rec);
@@ -98,5 +105,5 @@ export function parsePortfolioAppraisal(recs: Rec[], r: FileReader): PortfolioAp
   if (!subtotal(recs[i]) || !subtotal(recs[i + 1])) return undefined;
   if (recs.length > i + 2) r.add("unexpected-row", recs[i + 2]);
   if (!asOf || !clientCode || cash === undefined || recPayable === undefined) return undefined;
-  return { asOf, clientCode, cash, recPayable };
+  return { asOf, clientCode, cash, recPayable, cashSource: cashSource!, recPayableSource: recPayableSource! };
 }

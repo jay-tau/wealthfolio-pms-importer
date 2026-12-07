@@ -125,6 +125,8 @@ export function parseRecord(text: string): AccountRecord | undefined {
     if (!batch || typeof batch !== "object" || Array.isArray(batch)) return undefined;
     const b = batch as Record<string, unknown>;
     if (Object.keys(b).length !== 3 || !isDate(b.from) || !isDate(b.to) || typeof b.planHash !== "string") return undefined;
+    // A batch is a drop's period: `from` after `to` isn't one any drop could have staged.
+    if (b.from > b.to) return undefined;
     out.batch = { from: b.from, to: b.to, planHash: b.planHash } satisfies Batch;
   }
   if (forgetting) out.forgetting = true;
