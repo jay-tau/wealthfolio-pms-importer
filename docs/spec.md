@@ -414,13 +414,18 @@ without one. Nothing else it returns is copied, so a returned draft flag (3.13.1
 DRAFT), `forceImport` (which skips its duplicate check), comment, quote currency or FX rate never
 reaches `import`. That resolved asset is checked first (§5): each traded ISIN's rows to send, and its
 trades in the plan already stored, must be on one asset, or all on none yet (a new asset `import`
-creates), no asset may be under two ISINs, and a newly resolved asset must be the ISIN's confirmed
-listing and no other ISIN's.
+creates), no asset may be under two ISINs (every listing's own asset, recorded or recovered,
+claims it for its ISIN first, so an ISIN whose trades are all stored still holds its asset), and
+every concrete asset sent, a mapping's own included, is re-read right after `checkImport`: still
+the ISIN's confirmed listing, its contract multiplier 1, priced by the market (not MANUAL, §5), and
+no other ISIN's; an ISIN an earlier attempt of this batch sent with an explicit asset goes out with
+exactly that one (§7.2's bindings).
 3.13.1 resolves an equity by its instrument key (`EQUITY:<symbol>@<MIC>`) whatever the existing
 asset's quote currency, so a USD asset with the confirmed symbol is caught here, before any row is
-written. Then the account's C3 settings are read again (§7.2 step 3; 3.13.1's import doesn't apply
-the add-on's account rules), the batch is marked submitted, and Wealthfolio's timezone is read once
-more immediately before `import`. The asset IDs actually sent are carried into the read-back: a
+written. Then, just before submitting (§7.2 step 3): every storage key step 1 read, the account's
+activities and its C3 settings are read again (3.13.1's import doesn't apply the add-on's account
+rules), the batch is marked submitted with the asset each ISIN's trades go out with, and
+Wealthfolio's timezone is read once more immediately before `import`. The asset IDs actually sent are carried into the read-back: a
 trade sent with one must be stored on it (3.13.1 can drop a sent ID whose asset went away, and
 resolve another), and only a trade sent without one takes the asset the read-back shows.
 
