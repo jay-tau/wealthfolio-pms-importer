@@ -1186,9 +1186,9 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   (`Search: provider '…' failed to look up '…'`). These go to Wealthfolio's own local log: the
   desktop build writes debug lines only in debug builds (release builds log at info, so the first
   line isn't written there, but the warning is), and the server logs to its standard output at its
-  `info` default unless set lower. The search text is what the add-on sends automatically, an ISIN,
-  or what the user types on a listing card, a security's name or symbol; never a client detail, and
-  the add-on never pre-fills the typed search (it starts empty).
+  `info` default unless set lower. The automatic search sends only an ISIN. A typed search sends
+  whatever the user types on a listing card, so any typed text can reach Wealthfolio's own log;
+  the add-on never pre-fills it (it starts empty) and never types anything itself.
 
 ## 11. Tests
 
