@@ -914,3 +914,73 @@ test("agy 3: confirming for a text that isn't an ISIN writes nothing, so the ind
   assert.equal(host.storage.size, 0);
   assert.deepEqual(await readIndex(host), []);
 });
+
+// ---------------------------------------------------------------------------------------------------
+// Edges the round 2 sweep asked for
+
+test("C4: a record another tab changed during the wait isn't overwritten by the publish", async () => {
+  const { w, accountId } = await inception();
+  let changed: string | undefined;
+  w.host.hooks.push((e) => {
+    if (e.name === "holdings" && e.phase === "after" && changed === undefined) {
+      const r = parseRecord(w.host.storage.get(accountKey(accountId))!)!;
+      changed = serializeRecord({ ...r, batch: { ...r.batch!, submittedAt: r.batch!.submittedAt! + 1 } });
+      w.host.storage.set(accountKey(accountId), changed);
+    }
+  });
+  const o = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)));
+  assert.ok(o.kind === "failed" && o.stage === "publish" && o.error.code === "record-changed", JSON.stringify(o));
+  assert.equal(w.host.storage.get(accountKey(accountId)), changed, "the other tab's write stands");
+});
+
+test("C4: the add-on's own queue takes the page's Web Locks (Node has them; 3.13.1's iframe refuses them)", async () => {
+  const { accountLocks, pageLocks } = await import("../src/host/lock.ts");
+  assert.equal(pageLocks(), (globalThis as { navigator?: { locks?: unknown } }).navigator?.locks);
+  assert.ok(pageLocks() !== undefined, "Node 26 has navigator.locks");
+  assert.equal(accountLocks.shared, true);
+});
+
+test("C10: a stored trade whose asset ID the add-on can't use is unbound too", async () => {
+  const { w, accountId } = await afterS01();
+  const row = w.host.addonRows(accountId).find((r) => r.activityType === "BUY")!;
+  row.assetId = "x".repeat(62);
+  const e = await evaluateDrop(w.deps, accountId, statementOf(S03));
+  assert.deepEqual(e.blockers.find((b) => b.code === "asset-unbound")?.recordIds, [row.sourceRecordId!.slice("addon:pms-importer:".length)]);
+});
+
+test("C22: an entry with an ID and name but no currency, type or tracking mode is counted, not offered", async () => {
+  for (const field of ["currency", "accountType", "trackingMode"] as const) {
+    const host = new FakeHost();
+    host.addAccount({ name: "Fine" });
+    const odd = host.addAccount({ name: "Odd" });
+    delete (odd as unknown as Record<string, unknown>)[field];
+    const c = await accountChoices(host, "f".repeat(64));
+    assert.deepEqual([c.offered.map((o) => o.account.name), c.unreadable], [["Fine"], 1], field);
+  }
+});
+
+test("C11: confirming a listing a mapping already holds is refused while its owner key is another ISIN's", async () => {
+  const { w } = await inception();
+  w.host.storage.set(listingKey(POW), w.host.storage.get(listingKey(IND))!);
+  const s = await suggestListings(w.host, IND);
+  const option = s.options[s.preselected!];
+  const before = w.host.snapshot();
+  assert.deepEqual(await confirmListing(w.host, w.deps.locks, POW, option), { ok: false, reason: "listing-taken" });
+  assert.equal(w.host.snapshot(), before);
+});
+
+test("C1: a record changed between a release's key deletions stops it, the change kept", async () => {
+  const { host, acct, deps } = staleBatch();
+  let deletes = 0;
+  let changed: string | undefined;
+  host.hooks.push((e) => {
+    if (e.name === "storageDelete" && e.phase === "after" && ++deletes === 1) {
+      const r = parseRecord(host.storage.get(accountKey(acct.id))!)!;
+      changed = serializeRecord({ ...r, batch: { ...r.batch!, planHash: "d".repeat(64) } });
+      host.storage.set(accountKey(acct.id), changed);
+    }
+  });
+  assert.deepEqual(await releaseBatch(deps, acct.id), { kind: "stopped" });
+  assert.equal(deletes, 1, "no key deleted after the change");
+  assert.equal(host.storage.get(accountKey(acct.id)), changed);
+});

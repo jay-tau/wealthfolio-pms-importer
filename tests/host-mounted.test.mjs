@@ -208,6 +208,27 @@ test("mounted: an answered listing is retired even when the refresh after it fai
   await p.close();
 });
 
+test("mounted: the last answer doesn't finish the questions until a read after it succeeds", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.evaluate(() => {
+    window.harness.host.listAccounts = () => Promise.reject(new Error("unreachable"));
+  });
+  await p.getByRole("button", { name: "Confirm this listing" }).click();
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
+  await p.waitForTimeout(50);
+  assert.deepEqual(await p.evaluate(() => window.done), [], "not finished on a failed read");
+  await p.evaluate(() => {
+    delete window.harness.host.listAccounts;
+  });
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.waitForFunction(() => window.done.length === 1);
+  quiet();
+  await p.close();
+});
+
 test("mounted: a create that lands, loses its reply and can't be refreshed can't create again until a read succeeds", { skip }, async () => {
   const { p, errors, quiet } = await page();
   await p.evaluate(() => {
