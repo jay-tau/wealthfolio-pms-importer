@@ -347,10 +347,12 @@ function planRows(analysis: DropAnalysis, ids: readonly string[]): { at: Positio
 }
 
 /** The Bank Book row that closes each date (its last row), for findings about a date's stored key. */
-const closingRows = (statement: Statement, dates: readonly LocalDate[]): Position[] => dates.flatMap((d) => {
-  const rows = statement.ledger.filter((r) => r.setDate === d);
-  return rows.length ? [pos("bankBook", rows[rows.length - 1].source)] : [];
-});
+function closingRows(statement: Statement, dates: readonly LocalDate[]): Position[] {
+  // Each date's last row, indexed in one pass over the ledger.
+  const last = new Map<LocalDate, Source>();
+  for (const r of statement.ledger) last.set(r.setDate, r.source);
+  return dates.flatMap((d) => (last.has(d) ? [pos("bankBook", last.get(d)!)] : []));
+}
 
 function refusalFindings(r: Refusal, statement: Statement, built: BuildResult, analysis: DropAnalysis): Finding[] {
   switch (r.code) {
@@ -547,23 +549,37 @@ function pendingCheck(statement: Statement, analysis: DropAnalysis, replayCash: 
 type Where = ReturnType<typeof trades>;
 
 function holdingFindings(statement: Statement, fifo: ReturnType<typeof fifoReplay>, where: Where): Finding[] {
-  const replay = new Map<string, Decimal>();
-  for (const l of fifo.lots) replay.set(l.holding, (replay.get(l.holding) ?? Decimal.ZERO).add(l.quantity));
-  const listed = new Map<string, Decimal>();
-  for (const l of statement.openLots) listed.set(l.isin, (listed.get(l.isin) ?? Decimal.ZERO).add(l.quantity));
+  // Per holding, in one pass each: the quantity and the rows (replayed BUYs, Open Lots rows).
+  const replay = new Map<string, { quantity: Decimal; ids: string[] }>();
+  for (const l of fifo.lots) {
+    const h = replay.get(l.holding);
+    if (h) {
+      h.quantity = h.quantity.add(l.quantity);
+      h.ids.push(l.recordId);
+    } else replay.set(l.holding, { quantity: l.quantity, ids: [l.recordId] });
+  }
+  const listed = new Map<string, { quantity: Decimal; at: Position[] }>();
+  for (const l of statement.openLots) {
+    const h = listed.get(l.isin);
+    if (h) {
+      h.quantity = h.quantity.add(l.quantity);
+      h.at.push(pos("openLots", l.source));
+    } else listed.set(l.isin, { quantity: l.quantity, at: [pos("openLots", l.source)] });
+  }
   const out: Finding[] = [];
-  for (const [isin, q] of listed) {
-    if (!(replay.get(isin) ?? Decimal.ZERO).eq(q)) {
+  for (const [isin, { quantity, at }] of listed) {
+    const held = replay.get(isin);
+    if (!(held?.quantity ?? Decimal.ZERO).eq(quantity)) {
       // The Open Lots rows, and the replay's BUYs still holding the security.
-      const buys = where(fifo.lots.filter((l) => l.holding === isin).map((l) => l.recordId));
-      out.push(finding("holding-differs", [...statement.openLots.filter((l) => l.isin === isin).map((l) => pos("openLots", l.source)), ...buys.at], buys.recordIds));
+      const buys = where(held?.ids ?? []);
+      out.push(finding("holding-differs", [...at, ...buys.at], buys.recordIds));
     }
   }
   const of = (ids: readonly string[], code: FindingCode) => {
     const w = where(ids);
     return finding(code, w.at, w.recordIds);
   };
-  for (const [holding] of replay) if (!listed.has(holding)) out.push(of(fifo.lots.filter((l) => l.holding === holding).map((l) => l.recordId), "holding-missing"));
+  for (const [holding, { ids }] of replay) if (!listed.has(holding)) out.push(of(ids, "holding-missing"));
   if (fifo.oversold.length) out.push(of(fifo.oversold, "oversold"));
   if (fifo.malformed.length) out.push(of(fifo.malformed, "malformed"));
   return out;
@@ -630,10 +646,8 @@ const rowKey = (v: { purchaseDate: LocalDate; quantity: Decimal }) => `${v.purch
 /**
  * A row and a disposal agree: the row's Purchase Quantity is its Sale Quantity (so a row with a bad
  * quantity never takes a disposal another row could: round 6), and Sale Amount, Purchase Amount and
- * Realized Gain/Loss are each within ₹0.01.
- * (The candidate windows, `near`, hold both the Sale Amount's and the Purchase Amount's bounds, so
- * dropping the Sale Amount's lower bound, or the Purchase Amount's test, here alone is an
- * equivalent mutant: rounds 3 and 5.)
+ * Realized Gain/Loss are each within ₹0.01. The candidate windows (`near`) are filters only: each
+ * row scans the narrowest of them, so the predicate must test every bound itself (round 7).
  */
 const rowAmounts = (r: RowView, d: DisposalView) =>
   d.proceeds.within(r.saleAmount, PAISA) && d.cost.within(r.purchaseAmount, PAISA) && d.proceeds.sub(d.cost).within(r.gain, PAISA);
@@ -688,17 +702,22 @@ const reliefs = (xs: readonly { purchaseDate: LocalDate; quantity: Decimal }[]) 
  */
 function matchSales<S extends ReplayItem>(groups: readonly GainsRow[][], sales: readonly S[], disposalsOf: ReadonlyMap<string, readonly Disposal[]>, work?: Work) {
   const quantity = (g: readonly GainsRow[]) => g.reduce((t, r) => t.add(r.saleQuantity), Decimal.ZERO);
-  type GroupView = { rows: RowView[]; saleAmount: Decimal; purchaseAmount: Decimal; cheapest: Decimal; dearest: Decimal };
-  type SaleView = { disposals: DisposalView[]; proceeds: Fraction; cost: Fraction; cheapest: Fraction; dearest: Fraction };
+  // Each view holds its reliefs key, computed once, for the index.
+  type GroupView = { rows: RowView[]; reliefs: string; saleAmount: Decimal; purchaseAmount: Decimal; cheapest: Decimal; dearest: Decimal };
+  type SaleView = { disposals: DisposalView[]; reliefs: string; proceeds: Fraction; cost: Fraction; cheapest: Fraction; dearest: Fraction };
   const least = <T>(xs: T[], cmp: (a: T, b: T) => number) => xs.reduce((m, x) => (cmp(x, m) < 0 ? x : m), xs[0]);
+  // Every row and disposal the views read is charged before any view is built (round 7).
+  const rows = groups.reduce((t, g) => t + g.length, 0) + sales.reduce((t, s) => t + (disposalsOf.get(s.recordId)?.length ?? 0), 0);
+  if (work && !work.charge(rows)) return { pairs: [], left: [], right: [] };
   return assign<GainsRow[], S, GroupView, SaleView>(groups, sales, {
     work,
     keyL: (g) => `${g[0].isin}|${g[0].saleDate}|${quantity(g).toString()}`,
     keyR: (s) => `${s.isin ?? ""}|${s.localDate}|${s.quantity?.toString() ?? ""}`,
     viewL: (g) => {
       const pa = g.map((r) => r.purchaseAmount);
+      const rows = byJson(g.map(rowView));
       return {
-        rows: byJson(g.map(rowView)), saleAmount: g.reduce((t, r) => t.add(r.saleAmount), Decimal.ZERO), purchaseAmount: pa.reduce((t, x) => t.add(x), Decimal.ZERO),
+        rows, reliefs: reliefs(rows), saleAmount: g.reduce((t, r) => t.add(r.saleAmount), Decimal.ZERO), purchaseAmount: pa.reduce((t, x) => t.add(x), Decimal.ZERO),
         cheapest: least(pa, (a, b) => a.cmp(b)), dearest: least(pa, (a, b) => b.cmp(a)),
       };
     },
@@ -706,12 +725,12 @@ function matchSales<S extends ReplayItem>(groups: readonly GainsRow[][], sales: 
       const ds = byJson((disposalsOf.get(s.recordId) ?? []).map(disposalView));
       const costs = ds.map((d) => d.cost);
       return {
-        disposals: ds, proceeds: ds.reduce((t, d) => t.add(d.proceeds), Fraction.ZERO), cost: costs.reduce((t, x) => t.add(x), Fraction.ZERO),
+        disposals: ds, reliefs: reliefs(ds), proceeds: ds.reduce((t, d) => t.add(d.proceeds), Fraction.ZERO), cost: costs.reduce((t, x) => t.add(x), Fraction.ZERO),
         cheapest: costs.length ? least(costs, (a, b) => a.cmp(b)) : Fraction.ZERO, dearest: costs.length ? least(costs, (a, b) => b.cmp(a)) : Fraction.ZERO,
       };
     },
     ok: (g, s) => groupMatches(g.rows, s.disposals, work),
-    index: { l: (g) => reliefs(g.rows), r: (s) => reliefs(s.disposals) },
+    index: { l: (g) => g.reliefs, r: (s) => s.reliefs },
     // Windows on the totals, and on the cheapest and dearest relief: when each row is within ₹0.01 of
     // its own disposal, the two sorted lists of costs are within ₹0.01 place by place, so their
     // extremes are too. (Sales of equal totals that differ only in their reliefs' costs are told
