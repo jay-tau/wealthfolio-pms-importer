@@ -130,10 +130,13 @@ export interface HostPort {
   importActivities(rows: readonly ImportRow[]): Promise<ImportResult>;
   /** portfolio.getHoldings(accountId) */
   holdings(accountId: string): Promise<HostHolding[]>;
-  /** events.portfolio.onUpdateComplete: resolves with the unsubscribe function. */
-  onUpdateComplete(handler: () => void): Promise<() => void>;
+  /**
+   * events.portfolio.onUpdateComplete: resolves with the unsubscribe function, which may itself
+   * return a promise (the SDK types it as returning nothing, but the host's can be async).
+   */
+  onUpdateComplete(handler: () => void): Promise<() => unknown>;
   /** events.portfolio.onUpdateError */
-  onUpdateError(handler: () => void): Promise<() => void>;
+  onUpdateError(handler: () => void): Promise<() => unknown>;
   /** market.searchTicker */
   searchTicker(query: string): Promise<SearchResult[]>;
   /** assets.getProfile */
@@ -150,7 +153,10 @@ export interface HostPort {
 
 /** Time, injectable: the holdings check's poll and its two-minute limit, and today's date. */
 export interface Clock {
+  /** Wall-clock epoch milliseconds: today's date, and marks that must survive a restart. */
   now(): number;
+  /** Milliseconds on a clock no wall-clock correction moves: the holdings check's deadline. */
+  monotonic(): number;
   /** Resolves after `ms`, or as soon as `signal` aborts (its timer cleared). */
   sleep(ms: number, signal?: AbortSignal): Promise<void>;
 }
@@ -165,6 +171,7 @@ export interface Random {
 
 export const realClock: Clock = {
   now: () => Date.now(),
+  monotonic: () => performance.now(),
   sleep: (ms, signal) => new Promise((resolve) => {
     if (signal?.aborted) return resolve();
     const timer = setTimeout(done, Math.max(0, ms));

@@ -10,7 +10,7 @@ import { FakeHost, fakeRandom } from "../src/host/fake.ts";
 import { accountFindings } from "../src/core/index.ts";
 import {
   type HostAsset, type HostPort, HOLDINGS_POLL_MS, HOLDINGS_TIMEOUT_MS, HostError, KeyedQueue, RECORD_PREFIX, accountFacts, assetIssue, assetOwner, assetOwnerKey,
-  confirmListing, createAccount, ensureSalt, evaluateDrop, firstRunState, forgetAccount, hasImportedActivities, importDrop, listAccounts, listingKey,
+  confirmListing, createAccount, ensureSalt, evaluateDrop, firstRunState, forgetAccount, hasImportedActivities, importDrop, readAccounts, listingKey,
   listingOf, listingOwner, listingOwnerKey, rankResults, recordAssetId, rememberedAccount, searchListings, serializeListing, storageDelete, storageRead, suggestListings,
 } from "../src/host/index.ts";
 import { IND, POW, TZ, type World, answerFirstRun, restart, statementOf, world } from "./support/host-world.ts";
@@ -53,11 +53,14 @@ test("accountFacts: an empty meta is Wealthfolio's defaults; a null accounting i
   assert.deepEqual(accountFindings(accountFacts({ ...a, meta: '{"accounting":null}' }, 0)).map((f) => f.code), ["account-accounting"]);
 });
 
-test("accounts: a list or a created account Wealthfolio returns malformed is a host error; nothing is remembered", async () => {
-  for (const bad of [{}, [{ name: "x" }], [null]]) {
+test("accounts: a reply that isn't a list is a host error, an entry the add-on can't use is only counted, and a malformed created account isn't remembered", async () => {
+  const host0 = new FakeHost();
+  host0.listAccounts = async () => ({}) as never;
+  await assert.rejects(readAccounts(host0), code("account-malformed"));
+  for (const bad of [[{ name: "x" }], [null]]) {
     const host = new FakeHost();
     host.listAccounts = async () => bad as never;
-    await assert.rejects(listAccounts(host), code("account-malformed"));
+    assert.deepEqual({ ...(await readAccounts(host)), unusableIds: [] }, { accounts: [], unusable: 1, unusableIds: [] });
   }
   // A created account without a usable ID: Wealthfolio didn't confirm it, so it may exist; the
   // screen refreshes the choices before another create. Nothing is remembered.
@@ -490,7 +493,7 @@ test("protocol: a recovery that sends nothing still listens: an error event duri
 test("forget: no record is nothing to do, and writes nothing; foreign rows don't count as left", async () => {
   const host = new FakeHost();
   const acct = host.addAccount();
-  const deps = { host, clock: { now: () => 0, sleep: async () => {} }, random: fakeRandom(), locks: new KeyedQueue() };
+  const deps = { host, clock: { now: () => 0, monotonic: () => 0, sleep: async () => {} }, random: fakeRandom(), locks: new KeyedQueue() };
   assert.deepEqual(await forgetAccount(deps, acct.id), { kind: "nothing" });
   assert.equal(host.calls.filter((c) => c === "storageSet" || c === "storageDelete").length, 0);
   const record: AccountRecord = { fingerprint: "f".repeat(64), timezone: TZ, generation: "g", to: "2026-11-19", digest: "d".repeat(64), intervalDates: ["2026-11-16"] };
@@ -504,7 +507,7 @@ test("forget: an unreadable record is deleted once nothing is left, unless it ch
   for (const change of ["none", "changed", "gone"] as const) {
     const host = new FakeHost();
     const acct = host.addAccount();
-    const deps = { host, clock: { now: () => 0, sleep: async () => {} }, random: fakeRandom(), locks: new KeyedQueue() };
+    const deps = { host, clock: { now: () => 0, monotonic: () => 0, sleep: async () => {} }, random: fakeRandom(), locks: new KeyedQueue() };
     host.storage.set(accountKey(acct.id), "{not a record");
     let reads = 0;
     host.hooks.push((e) => {

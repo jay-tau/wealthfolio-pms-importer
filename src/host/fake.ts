@@ -25,17 +25,28 @@
 //   ""): only POSTED rows dated today or earlier count, closed positions and a zero cash balance
 //   aren't listed, and floats are returned; tests can hold the recalculation or its event back, or
 //   make the read reject as pending;
-// - `searchTicker` answers from a table of made-up provider results; a result whose instrument key is
-//   an existing asset's is replaced by that asset's own summary (its stored type, so an ETF reads
-//   EQUITY), as are provider results with the same symbol and exchange; `getProfile` rejects an
-//   unknown ID;
+// - `checkImport` also flags a row repeating an earlier row's record ID in the same submission
+//   (`_duplicate` and `duplicateOfLineNumber`, the earlier row's 1-based line); `import` checks a
+//   trade's amount against quantity × unit price × the asset's contract multiplier (its
+//   `metadata.contractMultiplier`, 1 by default) and stores it flagged `needsReview` when it's more
+//   than half a paisa off;
+// - `searchTicker` answers existing assets first (a substring of their symbol or name, a query with
+//   an exchange suffix such as `.NS` naming their symbol and exchange, or one of their provider
+//   aliases), then a table of made-up provider results (none while `searchFails`), sorted by score,
+//   highest first, as 3.13.1 sorts them; a provider result whose instrument key is an existing
+//   asset's is replaced by that asset's own summary (its stored type, so an ETF reads EQUITY), as
+//   are provider results with the same symbol and exchange. `getProfile` rejects an unknown ID: with
+//   `code: "not_found"` on the web build, and `code: "internal_error"` on desktop, where 3.13.1's
+//   Tauri commands turn every error into text (the default);
+// - holdings floats are what rust_decimal 1.43.0's Decimal-to-f64 conversion gives (`rustDecimalF64`);
 // - storage refuses a key outside `[A-Za-z0-9_.:-]{1,128}` and a write whose {addon_id, key, value}
 //   payload is over 250,000 bytes; a missing key reads null and deletes quietly; the timezone
 //   setting starts as "" (unset, which means UTC).
 //
 // Every call goes through `hooks` before and after it takes effect, so a test can crash (throw) or
 // change any state between any two calls. Results are copies: nothing the caller does to them
-// reaches the fake's state. `restart()` drops event listeners, as a page reload does.
+// reaches the fake's state. `restart()` drops event listeners, as a page reload does. FakeLockManager
+// is a Web Locks stand-in two sessions (two KeyedQueues, as two tabs) can share.
 
 import { ADDON_ID, STORAGE_PAYLOAD_LIMIT, canonicalSeconds, effectiveTimezone, floorMs, instantSeconds, localDateOf, storagePayloadBytes } from "../core/index.ts";
 import { Fraction } from "../core/fraction.ts";
@@ -65,6 +76,10 @@ export interface FakeAsset {
   quoteCcy: string;
   instrumentType: string;
   name?: string;
+  /** The asset's metadata as 3.13.1 stores it (`contractMultiplier` among it). */
+  metadata?: Record<string, unknown>;
+  /** Provider symbols the asset is known by (3.13.1's provider aliases), matched exactly by search. */
+  aliases?: string[];
 }
 
 /** A row as Wealthfolio stores it. */
@@ -126,8 +141,14 @@ export class FakeHost implements HostPort {
   invalid = new Set<string>();
   /** Changes `checkImport`'s result before it's returned. */
   tamperCheck?: (rows: CheckedRow[]) => CheckedRow[];
-  /** "reject": `import` throws; "short": it stores all but the last new row and says so. */
-  importMode: "normal" | "reject" | "short" = "normal";
+  /**
+   * "reject": `import` throws; "short": it stores all but the last new row and says so; "late": the
+   * client gives up (`import` throws, as 3.13.1's does after its 300 s), but the command goes on:
+   * its rows are kept, to land when the test calls `land()` (or never, after `abandon()`).
+   */
+  importMode: "normal" | "reject" | "short" | "late" = "normal";
+  /** Imports the client gave up on that haven't landed yet. */
+  late: ImportRow[][] = [];
   /** An import that inserts rows recalculates the holdings; false leaves them as they were. */
   autoRecalculate = true;
   /** After a recalculation, `onUpdateComplete` fires; false: it never does. */
@@ -136,6 +157,10 @@ export class FakeHost implements HostPort {
   failRecalculation = false;
   /** `getHoldings` rejects as pending (a recalculation is required). */
   holdingsPending = false;
+  /** Which build's errors: "web" keeps 3.13.1's error codes (`not_found`); "desktop" turns every one into `internal_error`. */
+  build: "desktop" | "web" = "desktop";
+  /** The search provider fails: only existing assets are found. */
+  searchFails = false;
 
   private seq = 0;
   private ids = new Map<string, number>();
@@ -167,6 +192,17 @@ export class FakeHost implements HostPort {
     const a: FakeAsset = { id: this.newId("asset"), exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY", ...over };
     this.assets.push(a);
     return a;
+  }
+
+  /**
+   * Deletes an asset as 3.13.1 does: refused while any activity is on it (its repository counts
+   * them first). `force` is a delete that skips that guard (as a sync might): every activity on it
+   * keeps no asset (`ON DELETE SET NULL`).
+   */
+  deleteAsset(assetId: string, force = false): void {
+    if (!force && this.rows.some((r) => r.assetId === assetId)) throw new Error("Cannot delete asset: it has existing activities");
+    this.assets = this.assets.filter((a) => a.id !== assetId);
+    for (const r of this.rows) if (r.assetId === assetId) r.assetId = null;
   }
 
   /** A row not from this add-on (a manual activity). */
@@ -255,13 +291,44 @@ export class FakeHost implements HostPort {
 
   checkImport(rows: readonly ImportRow[]): Promise<CheckedRow[]> {
     return this.around("checkImport", [rows], () => {
-      const out = rows.map((r) => this.checkRow(r));
+      const first = new Map<string, number>();
+      const out = rows.map((r, i) => {
+        const c = this.checkRow(r);
+        // A record ID an earlier row of this submission (same account) has: a duplicate of that line,
+        // unless the row is already stored (that marker wins).
+        const key = `${r.accountId}\u0000${String(r.sourceRecordId ?? "").trim()}`;
+        const line = first.get(key);
+        if (line === undefined) first.set(key, i + 1);
+        else if (c.duplicateOfId === undefined) {
+          c.warnings = { _duplicate: [`Duplicate of line ${line} in this import batch`] };
+          (c as Record<string, unknown>).duplicateOfLineNumber = line;
+        }
+        return c;
+      });
       return this.tamperCheck ? this.tamperCheck(out) : out;
     });
   }
 
   importActivities(rows: readonly ImportRow[]): Promise<ImportResult> {
-    return this.around("importActivities", [rows], () => this.doImport(rows as unknown as readonly Record<string, unknown>[]));
+    return this.around("importActivities", [rows], () => {
+      if (this.importMode === "late" && rows.length > 0) {
+        this.late.push(copy([...rows]));
+        throw new Error("Command import_activities timed out");
+      }
+      return this.doImport(rows as unknown as readonly Record<string, unknown>[]);
+    });
+  }
+
+  /** The imports the client gave up on land now, in order (their rows stored, their events fired). */
+  land(): void {
+    const pending = this.late;
+    this.late = [];
+    for (const rows of pending) this.doImport(rows as unknown as readonly Record<string, unknown>[]);
+  }
+
+  /** The imports the client gave up on never land. */
+  abandon(): void {
+    this.late = [];
   }
 
   holdings(accountId: string): Promise<HostHolding[]> {
@@ -304,27 +371,38 @@ export class FakeHost implements HostPort {
         seen.add(a.id);
         existing.push(local(a));
       };
+      // Existing assets: a substring of the symbol or name; an exchange suffix naming the symbol and
+      // exchange exactly; a provider alias, exactly.
+      for (const a of this.assets) if (q && [a.symbol, a.name ?? ""].some((x) => x.toUpperCase().includes(q))) addLocal(a);
+      const suffix = /^(.+)\.(NS|BO)$/.exec(q);
+      if (suffix) {
+        const mic = suffix[2] === "NS" ? "XNSE" : "XBOM";
+        for (const a of this.assets) if (a.symbol.toUpperCase() === suffix[1] && a.exchangeMic === mic) addLocal(a);
+      }
+      for (const a of this.assets) if (q && (a.aliases ?? []).some((x) => x.toUpperCase() === q)) addLocal(a);
       const provider: SearchResult[] = [];
-      for (const t of this.tickers) {
+      for (const t of this.searchFails ? [] : this.tickers) {
         if (!(t.isins?.includes(q) || [t.result.symbol, t.result.shortName, t.result.longName].some((x) => (x ?? "").toUpperCase().includes(q)))) continue;
         const key = instrumentKey(instrumentTypeOf(t.result.quoteType), t.result.canonicalSymbol, t.result.canonicalExchangeMic);
         const asset = this.assets.find((a) => instrumentKey(a.instrumentType, a.symbol, a.exchangeMic) === key);
         if (asset) addLocal(asset);
         else provider.push(t.result);
       }
-      for (const a of this.assets) if (q && [a.symbol, a.name ?? ""].some((x) => x.toUpperCase().includes(q))) addLocal(a);
       const kept = provider.filter((p) => !existing.some((e) => e.canonicalSymbol === p.canonicalSymbol && e.canonicalExchangeMic === p.canonicalExchangeMic));
-      return [...existing, ...kept];
+      // 3.13.1: existing first, then by score, highest first (a stable sort).
+      const score = (r: SearchResult) => (typeof r.score === "number" ? r.score : 0);
+      return [...existing, ...kept].sort((a, b) => Number(b.isExisting === true) - Number(a.isExisting === true) || score(b) - score(a));
     });
   }
 
   assetProfile(assetId: string): Promise<HostAsset> {
     return this.around("assetProfile", [assetId], () => {
       const a = this.assets.find((x) => x.id === assetId);
-      if (!a) throw new Error("asset not found");
+      if (!a) throw Object.assign(new Error("Record not found"), { code: this.build === "web" ? "not_found" : "internal_error" });
       return {
         id: a.id, kind: "INVESTMENT", name: a.name ?? null, displayCode: a.symbol, instrumentSymbol: a.symbol, instrumentExchangeMic: a.exchangeMic,
         instrumentKey: instrumentKey(a.instrumentType, a.symbol, a.exchangeMic), quoteCcy: a.quoteCcy, instrumentType: a.instrumentType, quoteMode: "MARKET",
+        metadata: a.metadata ?? null,
       } as HostAsset;
     });
   }
@@ -441,6 +519,16 @@ export class FakeHost implements HostPort {
         }
         assetId = asset.id;
       }
+      // 3.13.1 checks a supplied trade amount against quantity × unit price × the asset's contract
+      // multiplier, with the charges (the add-on sends none): over half a paisa off, it's flagged.
+      let needsReview = false;
+      if (trade && r.quantity !== undefined && r.unitPrice !== undefined && r.amount !== undefined) {
+        const multiplier = contractMultiplier(this.assets.find((a) => a.id === assetId)!);
+        const gross = Decimal.parse(String(r.quantity).replace(/^-/, "")).mul(Decimal.parse(String(r.unitPrice).replace(/^-/, ""))).mul(multiplier);
+        const charges = Decimal.parse(String(r.fee ?? "0").replace(/^-/, "")).add(Decimal.parse(String(r.tax ?? "0").replace(/^-/, "")));
+        const final = r.activityType === "BUY" ? gross.add(charges) : gross.sub(charges);
+        needsReview = Decimal.parse(String(r.amount).replace(/^-/, "")).sub(final).abs().gt(Decimal.parse("0.005"));
+      }
       const seconds = instantSeconds(String(r.date))!;
       // Decimal text keeps its scale; numbers are what f64 gives; the sign is dropped either way.
       const text = (v: unknown) => (v === undefined || v === null ? null : typeof v === "number" ? String(Math.abs(v)) : String(v).replace(/^-/, ""));
@@ -451,7 +539,7 @@ export class FakeHost implements HostPort {
         id: this.newId("row"), accountId: String(r.accountId), assetId, activityType: String(r.activityType), subtype: typeof r.subtype === "string" ? r.subtype : null,
         status: r.isDraft === true ? "DRAFT" : "POSTED",
         date: canonicalSeconds(seconds).replace(/Z$/, "+00:00"), quantity: trade ? text(r.quantity) : null, unitPrice: trade ? text(r.unitPrice) : null,
-        amount: text(r.amount), fee: text(r.fee) ?? "0", tax: text(r.tax) ?? "0", currency: String(r.currency), needsReview: false,
+        amount: text(r.amount), fee: text(r.fee) ?? "0", tax: text(r.tax) ?? "0", currency: String(r.currency), needsReview,
         comment: typeof r.comment === "string" ? r.comment : null,
         sourceRecordId: typeof r.sourceRecordId === "string" && r.sourceRecordId.trim() ? PREFIX + r.sourceRecordId.trim() : null, metadata, seq: ++this.seq,
       };
@@ -526,13 +614,13 @@ export class FakeHost implements HostPort {
           break;
       }
     }
-    // Wealthfolio's holdings are floats.
-    const float = (f: Fraction) => Number(f.num) / Number(f.den);
+    // Wealthfolio's holdings are Decimals, sent as floats by rust_decimal 1.43.0's conversion.
+    const float = (f: Fraction) => rustDecimalF64(rustDecimalOf(f));
     const out: HostHolding[] = [];
     if (!cash.isZero()) {
       out.push({
         holdingType: "cash", instrument: { id: "cash:INR", symbol: "INR", currency: "INR" }, localCurrency: "INR",
-        quantity: Number(cash.toString()), costBasis: { local: Number(cash.toString()) },
+        quantity: float(Fraction.from(cash)), costBasis: { local: float(Fraction.from(cash)) },
       });
     }
     for (const [assetId, q] of lots) {
@@ -542,21 +630,114 @@ export class FakeHost implements HostPort {
       const a = this.assets.find((x) => x.id === assetId);
       out.push({
         holdingType: "security", instrument: { id: assetId, symbol: a?.symbol ?? null, exchangeMic: a?.exchangeMic ?? null, currency: a?.quoteCcy ?? null },
-        localCurrency: a?.quoteCcy ?? "INR", quantity: Number(quantity.toString()), costBasis: { local: float(cost) },
+        localCurrency: a?.quoteCcy ?? "INR", quantity: float(Fraction.from(quantity)), costBasis: { local: float(cost) },
       });
     }
     return out;
   }
 }
 
+/** 3.13.1's effective contract multiplier for a non-option asset: `metadata.contractMultiplier` when it's a positive number or decimal text, else 1. */
+export function contractMultiplier(a: FakeAsset): Decimal {
+  const v = a.metadata?.contractMultiplier;
+  const d = typeof v === "number" && Number.isFinite(v) ? floatToDecimal(v) : typeof v === "string" ? Decimal.tryParse(v.trim()) : undefined;
+  return d !== undefined && d.sign() > 0 ? d : Decimal.parse("1");
+}
+
+function floatToDecimal(x: number): Decimal {
+  let m = x;
+  let e = 0;
+  while (!Number.isInteger(m)) {
+    m *= 2;
+    e++;
+  }
+  return Decimal.of(BigInt(m) * 5n ** BigInt(e), e);
+}
+
+/** A rust_decimal value: an unsigned 96-bit mantissa, a scale of 0 to 28, and a sign. */
+export interface RustDecimal {
+  mantissa: bigint;
+  scale: number;
+  negative: boolean;
+}
+
+const MAX_MANTISSA = (1n << 96n) - 1n;
+
+/**
+ * A value as Wealthfolio's Decimal holds it: exactly, at its least scale, when it fits 96 bits and 28
+ * places; otherwise rounded (half to even) at the greatest scale up to 28 whose mantissa fits.
+ */
+export function rustDecimalOf(f: Fraction): RustDecimal {
+  const negative = f.num < 0n;
+  const num = negative ? -f.num : f.num;
+  for (let scale = 0; scale <= 28; scale++) {
+    const scaled = num * 10n ** BigInt(scale);
+    if (scaled % f.den === 0n && scaled / f.den <= MAX_MANTISSA) return { mantissa: scaled / f.den, scale, negative };
+  }
+  for (let scale = 28; scale >= 0; scale--) {
+    const scaled = num * 10n ** BigInt(scale);
+    let q = scaled / f.den;
+    const r = scaled % f.den;
+    if (2n * r > f.den || (2n * r === f.den && q % 2n === 1n)) q++;
+    if (q <= MAX_MANTISSA) return { mantissa: q, scale, negative };
+  }
+  throw new RangeError("too large for a Decimal");
+}
+
+/**
+ * rust_decimal 1.43.0's `to_f64` (decimal.rs, `as_f64`), which Wealthfolio's serde-float serializer
+ * uses for every holdings value: scale 0 converts the integer once; otherwise the integral part and
+ * the fraction (fraction mantissa / 10^scale) are converted separately and added, then that sum is
+ * scaled by 10^scale, rounded half away from zero, and divided back. `Number(bigint)` and
+ * `Number("1e" + scale)` round to nearest as Rust's `as f64` and `10f64.powi(scale)` do here.
+ */
+export function rustDecimalF64(d: RustDecimal): number {
+  const sign = (x: number) => (d.negative ? -x : x);
+  if (d.scale === 0) return sign(Number(d.mantissa));
+  const precision = 10n ** BigInt(d.scale);
+  const integral = Number(d.mantissa / precision);
+  const frac = Number(d.mantissa % precision) / Number(precision);
+  if (frac === 0) return sign(integral);
+  const value = integral + frac;
+  const roundTo = Number(`1e${d.scale}`);
+  return sign(Math.round(value * roundTo) / roundTo);
+}
+
+/** A Web Locks stand-in: exclusive locks by name, shared by every session given the same manager. */
+export class FakeLockManager {
+  private readonly tails = new Map<string, Promise<void>>();
+  /** Every request, by name, in order (for tests). */
+  readonly requests: string[] = [];
+
+  request<T>(name: string, _options: { mode: "exclusive" }, callback: () => Promise<T>): Promise<T> {
+    this.requests.push(name);
+    const before = this.tails.get(name) ?? Promise.resolve();
+    const result = before.then(callback);
+    this.tails.set(name, result.then(() => undefined, () => undefined));
+    return result;
+  }
+}
+
+/** A lock manager that refuses every request before running it, as an opaque origin's does (SecurityError). */
+export function refusingLockManager(): { requests: number; request<T>(name: string, options: { mode: "exclusive" }, callback: () => Promise<T>): Promise<T> } {
+  return {
+    requests: 0,
+    request<T>(_name: string, _options: { mode: "exclusive" }, _callback: () => Promise<T>): Promise<T> {
+      this.requests++;
+      return Promise.reject(Object.assign(new Error("The request is not allowed in this context."), { name: "SecurityError" }));
+    },
+  };
+}
+
 /**
  * A clock for tests: a sleep lets pending callbacks run, then moves time on by its whole length at
  * once, unless its signal aborted meanwhile (something else won the race it was in).
  */
-export function fakeClock(start = 0): { now(): number; sleep(ms: number, signal?: AbortSignal): Promise<void>; advance(ms: number): void } {
+export function fakeClock(start = 0): { now(): number; monotonic(): number; sleep(ms: number, signal?: AbortSignal): Promise<void>; advance(ms: number): void } {
   let now = start;
   return {
     now: () => now,
+    monotonic: () => now,
     sleep: async (ms: number, signal?: AbortSignal) => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       if (signal?.aborted) return;
@@ -577,6 +758,7 @@ export function manualClock(start = 0) {
   const pending: { due: number; resolve: () => void }[] = [];
   return {
     now: () => now,
+    monotonic: () => now,
     sleep: (ms: number, signal?: AbortSignal) => new Promise<void>((resolve) => {
       if (signal?.aborted) return resolve();
       const entry = { due: now + Math.max(0, ms), resolve };

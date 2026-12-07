@@ -7,10 +7,15 @@ import type { Blocker } from "./evaluate.ts";
 export const BLOCKER_TEXTS: Record<Blocker["code"], string> = {
   "listing-needed": "A traded security has no confirmed NSE listing: confirm it first",
   "asset-missing": "A security's Wealthfolio asset can't be found any more: fix it in Wealthfolio",
+  "asset-deleted": "A security's Wealthfolio asset was deleted: clear it from the security's listing (the listing stays), then drop the files again",
   "asset-changed": "A security's Wealthfolio asset isn't its confirmed NSE listing any more (symbol, exchange, currency or type): fix it in Wealthfolio",
   "asset-unmapped": "The account has trades on a Wealthfolio asset no confirmed listing names",
   "asset-ambiguous": "A security's imported trades are on more than one Wealthfolio asset",
   "asset-taken": "A security's Wealthfolio asset is another security's confirmed listing",
+  "asset-shared": "Two securities' confirmed listings name the same Wealthfolio asset",
+  "asset-unbound": "The account has imported trades on no Wealthfolio asset (its asset was deleted): delete those activities in Wealthfolio, then forget the account and import again",
+  "listing-taken": "A security's confirmed NSE listing is recorded as another security's, or as no one's: confirm its listing again",
+  "import-pending": "An earlier import of these files was handed to Wealthfolio less than ten minutes ago and none of its rows shows yet: it may still finish. Wait ten minutes, then drop the same files again",
   "future-dated": "This drop has activities dated after today, which Wealthfolio's holdings don't count yet: import it once they're past",
   "holdings-unverifiable": "This drop's values are too large for Wealthfolio's holdings to be checked to the paisa",
 };

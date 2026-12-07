@@ -3,12 +3,12 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type AccountRecord, accountKey, digestOf, fifoReplay, serializeRecord } from "../src/core/index.ts";
+import { type AccountRecord, accountKey, digestOf, fifoReplay, parseRecord, serializeRecord } from "../src/core/index.ts";
 import { Fraction } from "../src/core/fraction.ts";
 import { Decimal } from "../src/wealthspectrum/decimal.ts";
 import { FakeHost, manualClock } from "../src/host/fake.ts";
 import {
-  type ImportRow, type ListingOption, HOLDINGS_POLL_MS, canonical, HOLDINGS_TIMEOUT_MS, HOLDINGS_VERIFIABLE, INDEX_KEY, KeyedQueue, accountChoices, changeBlock,
+  type ImportRow, type ListingOption, HOLDINGS_POLL_MS, canonical, HOLDINGS_TIMEOUT_MS, HOLDINGS_VERIFIABLE, IMPORT_SETTLED_MS, INDEX_KEY, KeyedQueue, accountChoices, changeBlock,
   confirmListing, createAccount, evaluateDrop, findAccount, firstRunState, forgetAccount, holdingsMatch, holdingsVerifiable, importDrop, listMappings,
   listingKey, listingOwnerKey, rankResults, readListing, recordAssetIdHeld, releaseBatch, rememberedAccount, serializeListing, suggestListings,
 } from "../src/host/index.ts";
@@ -233,10 +233,14 @@ test("review: a manual activity added before the final read-back isn't published
 
 test("review: no mapping changes while any batch is open or an account with a record is archived; a batch that wrote nothing can be released", async () => {
   const { w, accountId } = await inception();
-  w.host.importMode = "reject";
+  // checkImport fails: the batch is staged, never handed to import.
+  const failCheck = (h: FakeHost) => h.hooks.push((e) => {
+    if (e.name === "checkImport" && e.phase === "before") throw new Error("unreachable");
+  });
+  failCheck(w.host);
   const o = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)));
   assert.ok(o.kind === "failed" && o.batchOpen === true);
-  w.host.importMode = "normal";
+  w.host.hooks = [];
   const mapping = (await readListing(w.host, POW))!;
   assert.equal(await changeBlock(w.host, mapping), "open-batch");
   // Released: it wrote no row; before the first checkpoint the record goes with it.
@@ -246,8 +250,9 @@ test("review: no mapping changes while any batch is open or an account with a re
   // After a checkpoint, a released batch leaves the record without it.
   {
     const c = await afterS01();
-    c.w.host.importMode = "reject";
+    failCheck(c.w.host);
     await importDrop(c.w.deps, await evaluateDrop(c.w.deps, c.accountId, statementOf(S03)));
+    c.w.host.hooks = [];
     assert.ok(recordOf(c.w, c.accountId)!.batch);
     assert.deepEqual(await releaseBatch(c.w.deps, c.accountId), { kind: "released" });
     assert.deepEqual([recordOf(c.w, c.accountId)!.to, recordOf(c.w, c.accountId)!.batch], ["2026-11-19", undefined]);
@@ -264,6 +269,11 @@ test("review: no mapping changes while any batch is open or an account with a re
     return r;
   })();
   assert.ok(short.kind === "failed" && short.batchOpen === true);
+  // Handed to import, it's never released: only the same drop recovers it.
+  assert.deepEqual(await releaseBatch(w.deps, accountId), { kind: "submitted" });
+  // Without the mark (as a record from before it), the rows it wrote still keep it.
+  const marked = parseRecord(w.host.storage.get(accountKey(accountId))!)!;
+  w.host.storage.set(accountKey(accountId), serializeRecord({ ...marked, batch: { from: marked.batch!.from, to: marked.batch!.to, planHash: marked.batch!.planHash } }));
   assert.deepEqual(await releaseBatch(w.deps, accountId), { kind: "rows-written", count: 19 });
   assert.deepEqual(await releaseBatch(w.deps, "acct-none"), { kind: "nothing" });
 });
@@ -341,8 +351,11 @@ test("review: a holdings read that never returns doesn't hold the lock past an e
     const o = await run;
     assert.ok(o.kind === "failed" && o.error.code === (ending === "error" ? "recalculation-error" : "holdings-timeout"), JSON.stringify(o));
     assert.equal(clock.sleepers(), 0);
-    // The lock is free: Forget gets its turn.
+    // The lock is free: Forget gets its turn. With the rows gone, the submitted batch might still be
+    // landing them, so Forget waits until ten minutes after its mark.
     w.host.rows = w.host.rows.filter((r) => r.accountId !== accountId);
+    assert.equal((await forgetAccount(deps, accountId)).kind, "import-pending");
+    clock.advance(IMPORT_SETTLED_MS);
     assert.equal((await forgetAccount(deps, accountId)).kind, "forgotten");
   }
 });
@@ -515,6 +528,17 @@ test("review: batchOpen is read back after a write lands and its reply is lost",
       if (e.name === "storageSet" && e.phase === "after" && e.args[0] === accountKey(accountId) && ++writes === 2) throw new Error("lost reply");
     });
     const o = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)));
+    // The second write is the submitted mark: it landed, so the batch is open (and marked).
+    assert.ok(o.kind === "failed" && o.stage === "import" && o.batchOpen === true, JSON.stringify(o));
+    assert.ok(parseRecord(w.host.storage.get(accountKey(accountId))!)!.batch!.submittedAt !== undefined, "marked");
+  }
+  {
+    const { w, accountId } = await inception();
+    let writes = 0;
+    w.host.hooks.push((e) => {
+      if (e.name === "storageSet" && e.phase === "after" && e.args[0] === accountKey(accountId) && ++writes === 3) throw new Error("lost reply");
+    });
+    const o = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)));
     assert.ok(o.kind === "failed" && o.stage === "publish" && o.batchOpen === false, JSON.stringify(o));
     assert.equal(recordOf(w, accountId)!.to, "2026-11-19", "published");
   }
@@ -554,7 +578,9 @@ test("review: one account Wealthfolio returns malformed doesn't stop the picker"
   host.addAccount({ name: "Fine" });
   const c = await accountChoices(host, "f".repeat(64));
   assert.deepEqual(c.offered.map((o) => o.account.name), ["Fine"]);
-  assert.deepEqual(c.notOffered.map((o) => [o.account.name, o.reason]), [["Broken", "account-rules"], ["Flags", "unreadable-account"]]);
+  // An entry whose flags aren't booleans isn't an account the add-on can use: counted only.
+  assert.deepEqual(c.notOffered.map((o) => [o.account.name, o.reason]), [["Broken", "account-rules"]]);
+  assert.equal(c.unreadable, 1);
 });
 
 test("review: two clients pick one empty account; once one imports, the other is asked again", async () => {

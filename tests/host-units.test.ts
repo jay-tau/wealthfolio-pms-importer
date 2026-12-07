@@ -233,7 +233,11 @@ const account = (over: Partial<HostAccount> = {}): HostAccount => ({
 
 test("accountFacts: meta.accounting resolved as 3.13.1 resolves it: defaults, aliases, partial objects; anything it can't read fails C3", () => {
   const defaults = { costBasisMethod: "FIFO", costBasisProfile: "GENERIC", poolingScope: "ACCOUNT", lotSelectionStrategy: null };
-  for (const meta of [undefined, null, "", "  ", "{}", '{"other":1}']) assert.deepEqual(accountFacts(account({ meta }), 0).accounting, defaults, String(meta));
+  // No accounting member (serde's `get` finds none in an array, null, a number or a string either),
+  // or blank after Rust's trim (U+0085 is white space there, U+FEFF isn't).
+  for (const meta of [undefined, null, "", "  ", "\u0085", "{}", '{"other":1}', "[]", "null", "5", '"x"', '[{"accounting":{"costBasisMethod":"LIFO"}}]']) {
+    assert.deepEqual(accountFacts(account({ meta }), 0).accounting, defaults, String(meta));
+  }
   const spike = '{"accounting":{"costBasisMethod":"FIFO","costBasisProfile":"GENERIC","poolingScope":"ACCOUNT","lotSelectionStrategy":null,"settingsJson":{},"createdAt":"x","updatedAt":"y"}}';
   assert.deepEqual(accountFacts(account({ meta: spike }), 3), {
     isActive: true, isArchived: false, currency: "INR", accountType: "SECURITIES", trackingMode: "TRANSACTIONS", foreignActivities: 3, accounting: defaults,
@@ -242,9 +246,15 @@ test("accountFacts: meta.accounting resolved as 3.13.1 resolves it: defaults, al
   assert.deepEqual(parseAccounting('{"accounting":{"cost_basis_method":"FIFO"}}'), { ok: true, ...defaults });
   assert.deepEqual(parseAccounting('{"accounting":{"lot_selection_strategy":"HIGHEST_COST"}}'), { ok: true, ...defaults, lotSelectionStrategy: "HIGHEST_COST" });
   assert.deepEqual(parseAccounting('{"accounting":{"costBasisMethod":"WAC","poolingScope":null}}'), { ok: true, ...defaults, costBasisMethod: "WAC" });
+  // Any settings JSON, null timestamps and unknown members are read; a meta that isn't text isn't 3.13.1's.
+  assert.deepEqual(parseAccounting('{"accounting":{"settings_json":[1],"createdAt":null,"updated_at":"t","other":5}}'), { ok: true, ...defaults });
+  assert.deepEqual(parseAccounting({ accounting: {} }), { ok: false });
   // Errors in 3.13.1: not JSON, accounting null or not an object, a field and its alias both, an unknown or lowercase value.
-  for (const meta of ["{", "[]", '"x"', '{"accounting":null}', '{"accounting":5}', '{"accounting":[]}', '{"accounting":{"costBasisMethod":"FIFO","cost_basis_method":"FIFO"}}',
-    '{"accounting":{"costBasisMethod":"fifo"}}', '{"accounting":{"poolingScope":"GLOBAL"}}', '{"accounting":{"costBasisMethod":1}}']) {
+  // The struct's other fields count too: a timestamp that isn't text, or a field and its alias both.
+  for (const meta of ["{", "\ufeff", '{"accounting":null}', '{"accounting":5}', '{"accounting":[]}', '{"accounting":{"costBasisMethod":"FIFO","cost_basis_method":"FIFO"}}',
+    '{"accounting":{"costBasisMethod":"fifo"}}', '{"accounting":{"poolingScope":"GLOBAL"}}', '{"accounting":{"costBasisMethod":1}}', '{"accounting":{"createdAt":5}}',
+    '{"accounting":{"updated_at":true}}', '{"accounting":{"settingsJson":{},"settings_json":"{}"}}', '{"accounting":{"createdAt":"x","created_at":"y"}}',
+    '{"accounting":{"updatedAt":null,"updated_at":null}}']) {
     assert.deepEqual(parseAccounting(meta), { ok: false }, meta);
     assert.deepEqual(accountFindings(accountFacts(account({ meta }), 0)).map((f) => f.code), ["account-accounting"], meta);
   }
@@ -326,8 +336,11 @@ test("listings: the stored form is exact, canonical fields in a fixed order", ()
 test("listings: canonical instrument types and the ISIN's kind", () => {
   assert.deepEqual(["ETF", "Equity", "MUTUALFUND", "stock", "CRYPTOCURRENCY", "BOND"].map(canonicalInstrumentType), ["EQUITY", "EQUITY", "EQUITY", "EQUITY", "CRYPTO", "BOND"]);
   const r = (quoteType: string, over: Record<string, unknown> = {}) => ({ symbol: "X", quoteType, ...over });
-  assert.deepEqual(["ETF", "MUTUALFUND", "Mutual Fund", "FUND", "EQUITY", "STOCK", ""].map((t) => kindOf(ETF, r(t))), ["fits", "fits", "fits", "fits", "differs", "differs", "unknown"]);
-  assert.deepEqual(["EQUITY", "stock", "COMMON_STOCK", "ETF", "", "INDEX"].map((t) => kindOf(IND, r(t))), ["fits", "fits", "fits", "differs", "unknown", "unknown"]);
+  // One decision (supportedKind): shares and ETFs; a mutual fund, a fund of no known kind, an index aren't supported, so their kind isn't known.
+  assert.deepEqual(["ETF", "MUTUALFUND", "Mutual Fund", "FUND", "EQUITY", "STOCK", ""].map((t) => kindOf(ETF, r(t))), ["fits", "unknown", "unknown", "unknown", "differs", "differs", "unknown"]);
+  assert.deepEqual(["EQUITY", "stock", "COMMON_STOCK", "Common Stock", "share", "ETF", "", "INDEX"].map((t) => kindOf(IND, r(t))), ["fits", "fits", "fits", "fits", "fits", "differs", "unknown", "unknown"]);
+  // A quote type that isn't text is no kind, and doesn't throw.
+  assert.equal(kindOf(IND, { symbol: "X", quoteType: 5 as unknown as string }), "unknown");
   // An existing asset's result carries its stored type (an ETF reads EQUITY): its kind isn't known.
   assert.equal(kindOf(IND, r("EQUITY", { isExisting: true })), "unknown");
   assert.equal(kindOf(IND, r("EQUITY", { existingAssetId: "a" })), "unknown");
@@ -543,7 +556,11 @@ test("floatDecimal: a float's exact decimal; non-numbers and non-finite values a
   assert.equal(floatDecimal(0.5)!.toString(), "0.5");
   assert.ok(floatDecimal(7788.1738)!.sub(D("7788.1738")).abs().lt(D("0.000000001")));
   assert.equal(floatDecimal(-2)!.toString(), "-2");
-  for (const x of [Number.NaN, Infinity, "1", null, undefined, 1e22]) assert.equal(floatDecimal(x), undefined);
+  for (const x of [Number.NaN, Infinity, "1", null, undefined]) assert.equal(floatDecimal(x), undefined);
+  // Exact at every magnitude: past 1e21 (where toFixed gives exponent text) and far below 1e-20 (where it gives 0).
+  assert.equal(floatDecimal(1e22)!.toString(), "10000000000000000000000");
+  assert.equal(floatDecimal(2 ** -60)!.toString(), "0.000000000000000000867361737988403547205962240695953369140625");
+  assert.ok(!floatDecimal(1e-21)!.isZero());
 });
 
 // ---------------------------------------------------------------------------------------------------

@@ -21,11 +21,11 @@
 // `canonicalExchangeMic`), never the provider's `.NS` symbol, and only an XNSE, INR, EQUITY listing
 // is ever stored or accepted back. The asset ID is recorded from the account's stored trades once an
 // import has stored them, so a mapping with an asset ID has had activities imported, and can't be
-// changed (also when its asset was deleted since).
+// changed, unless Wealthfolio says for certain that its asset was deleted (clearDeletedAsset).
 
 import type { Listing, Listings } from "../core/index.ts";
 import { isIsin } from "../wealthspectrum/csv.ts";
-import { validAccountId, listAccounts, listActivitiesOf } from "./accounts.ts";
+import { type AccountList, listActivitiesOf, readAccounts, validAccountId } from "./accounts.ts";
 import { HostError, asHostError } from "./errors.ts";
 import type { KeyedQueue } from "./lock.ts";
 import { isAddonRow } from "./normalise.ts";
@@ -36,6 +36,9 @@ export const NSE_MIC = "XNSE";
 export const INR = "INR";
 /** The instrument types a listing may have: Wealthfolio's canonical type for NSE shares and ETFs. */
 export const SUPPORTED_TYPES: readonly string[] = ["EQUITY"];
+/** Provider quote types (upper case, spaces and hyphens as underscores) of what this add-on imports: shares, and ETFs. */
+export const SHARE_QUOTE_TYPES: readonly string[] = ["EQUITY", "STOCK", "COMMON_STOCK", "SHARE"];
+export const FUND_QUOTE_TYPES: readonly string[] = ["ETF"];
 /** The queue key every ownership read-then-write runs on. */
 export const LISTINGS_LOCK = "listings";
 export const INDEX_KEY = "isins";
@@ -179,32 +182,65 @@ export async function listMappings(host: HostPort): Promise<{ isin: string; list
 // ---------------------------------------------------------------------------------------------------
 // Assets and owners
 
-/** Why an asset isn't its ISIN's confirmed listing any more. */
-export type AssetIssue = "missing" | "changed";
+/**
+ * Why an asset isn't its ISIN's confirmed listing any more: "deleted" when Wealthfolio says for
+ * certain it doesn't exist (its web build's `not_found`), "missing" when its profile can't be read
+ * for any other reason (the desktop build reports every error alike), "changed" when it's another
+ * listing now.
+ */
+export type AssetIssue = "missing" | "deleted" | "changed";
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** An asset's profile, or undefined when Wealthfolio can't give one for that ID (it rejects, or returns another). */
-async function profileOf(host: HostPort, assetId: string): Promise<HostAsset | undefined> {
+export type ProfileRead = { kind: "ok"; profile: HostAsset } | { kind: "not-found" } | { kind: "unreadable" };
+
+/**
+ * An asset's profile. "not-found" only when the call rejects with `code: "not_found"` (3.13.1's web
+ * build, from the database's own not-found); any other failure, or a reply that isn't an object for
+ * that ID, is "unreadable".
+ */
+export async function readProfile(host: HostPort, assetId: string): Promise<ProfileRead> {
   let profile: unknown;
   try {
     profile = await host.assetProfile(assetId);
-  } catch {
-    return undefined;
+  } catch (e) {
+    return isObject(e) && e.code === "not_found" ? { kind: "not-found" } : { kind: "unreadable" };
   }
-  return isObject(profile) && profile.id === assetId ? (profile as unknown as HostAsset) : undefined;
+  return isObject(profile) && profile.id === assetId ? { kind: "ok", profile: profile as unknown as HostAsset } : { kind: "unreadable" };
+}
+
+/**
+ * 3.13.1's contract multiplier for a non-option asset is its `metadata.contractMultiplier` when that's
+ * a positive number or decimal text, else 1; it scales a trade's cash, so an asset whose multiplier
+ * isn't 1 stores the add-on's trades flagged for review. Whether it's 1: text that isn't a plain
+ * decimal, which 3.13.1's parser might still read, counts as not 1.
+ */
+export function multiplierIsOne(profile: HostAsset): boolean {
+  const meta = (profile as unknown as { metadata?: unknown }).metadata;
+  if (!isObject(meta)) return true;
+  const v = meta.contractMultiplier;
+  if (typeof v === "number") return !(v > 0) || v === 1;
+  if (typeof v === "string") {
+    const m = /^[+-]?(\d+)(?:\.(\d+))?$/.exec(v.trim());
+    if (!m) return false;
+    const positive = !v.trim().startsWith("-") && /[1-9]/.test(m[1] + (m[2] ?? ""));
+    return !positive || (/^0*1$/.test(m[1]) && /^0*$/.test(m[2] ?? ""));
+  }
+  return true;
 }
 
 /**
  * An asset re-read (spec §5): it must still be the confirmed listing: the same canonical symbol,
- * exchange XNSE, quote currency INR and instrument type. A profile Wealthfolio can't give (the asset
- * was deleted) is "missing".
+ * exchange XNSE, quote currency INR and instrument type, with a contract multiplier of 1. A profile
+ * Wealthfolio can't give is "missing", or "deleted" when it says so for certain.
  */
 export async function assetIssue(host: HostPort, assetId: string, listing: StoredListing): Promise<AssetIssue | undefined> {
-  const profile = await profileOf(host, assetId);
-  if (!profile) return "missing";
+  const read = await readProfile(host, assetId);
+  if (read.kind === "not-found") return "deleted";
+  if (read.kind === "unreadable") return "missing";
+  const profile = read.profile;
   const fits = profile.instrumentSymbol === listing.symbol && profile.instrumentExchangeMic === NSE_MIC && listing.exchangeMic === NSE_MIC
-    && profile.quoteCcy === INR && listing.quoteCcy === INR && profile.instrumentType === listing.instrumentType;
+    && profile.quoteCcy === INR && listing.quoteCcy === INR && profile.instrumentType === listing.instrumentType && multiplierIsOne(profile);
   return fits ? undefined : "changed";
 }
 
@@ -275,17 +311,29 @@ export function isinClass(isin: string): SecurityClass {
   return isin.startsWith("INF") ? "fund" : isin.startsWith("INE") ? "share" : "unknown";
 }
 
+/** Whether a search result is for an asset Wealthfolio already has. */
+const isExistingResult = (r: SearchResult) => r.isExisting === true || (typeof r.existingAssetId === "string" && r.existingAssetId !== "");
+
+/** A result's quote type, upper case, spaces and hyphens as underscores; "" when it isn't text. */
+const quoteTypeOf = (r: SearchResult) => (typeof r.quoteType === "string" ? r.quoteType.trim().toUpperCase().replace(/[ -]/g, "_") : "");
+
 /**
- * A search result's class, from the provider's quote type. A result for an existing asset carries
- * that asset's stored type instead (3.13.1 stores an ETF as EQUITY and drops the provider's result
- * for it), so it's unknown.
+ * The one decision on what a provider result is: a share or an ETF (what this add-on imports), or
+ * neither (an index, a future, a mutual fund, a fund of no known kind, or no quote type at all).
+ */
+export function supportedKind(r: SearchResult): "share" | "fund" | undefined {
+  const type = quoteTypeOf(r);
+  return SHARE_QUOTE_TYPES.includes(type) ? "share" : FUND_QUOTE_TYPES.includes(type) ? "fund" : undefined;
+}
+
+/**
+ * A search result's class, from the provider's quote type (supportedKind). A result for an existing
+ * asset carries that asset's stored type instead (3.13.1 stores an ETF as EQUITY and drops the
+ * provider's result for it), so it's unknown, and can be confirmed only explicitly.
  */
 export function resultClass(r: SearchResult): SecurityClass {
-  if (r.isExisting || r.existingAssetId) return "unknown";
-  const type = (r.quoteType ?? "").trim().toUpperCase().replace(/[ -]/g, "_");
-  if (["EQUITY", "STOCK", "COMMON_STOCK", "SHARE"].includes(type)) return "share";
-  if (["ETF", "MUTUALFUND", "MUTUAL_FUND", "FUND"].includes(type)) return "fund";
-  return "unknown";
+  if (isExistingResult(r)) return "unknown";
+  return supportedKind(r) ?? "unknown";
 }
 
 /** "fits" when both classes are known and equal; "differs" when both are known and not; else "unknown". */
@@ -320,11 +368,17 @@ export interface ListingSuggestions {
   searched: boolean;
 }
 
-/** The listing a search result would store, or undefined when it lacks tidy canonical fields. */
+/**
+ * The listing a search result would store, or undefined when it lacks tidy canonical fields. Its
+ * instrument type is EQUITY for a provider share or ETF (supportedKind) and an existing asset's own
+ * stored type; any other provider quote type keeps its own name, so it's refused as unsupported
+ * (Wealthfolio would file an index, a future or a mutual fund as EQUITY too).
+ */
 export function listingOf(r: SearchResult): StoredListing | undefined {
   const { canonicalSymbol: symbol, canonicalExchangeMic: exchangeMic, currency: quoteCcy, quoteType: type } = r;
   if (!tidy(symbol) || !tidy(exchangeMic) || !tidy(quoteCcy) || !tidy(type)) return undefined;
-  const out: StoredListing = { symbol, exchangeMic, quoteCcy, instrumentType: canonicalInstrumentType(type) };
+  const instrumentType = isExistingResult(r) ? canonicalInstrumentType(type) : supportedKind(r) ? "EQUITY" : quoteTypeOf(r);
+  const out: StoredListing = { symbol, exchangeMic, quoteCcy, instrumentType };
   if (tidy(r.providerId)) out.providerId = r.providerId;
   if (tidy(r.providerSymbol)) out.providerSymbol = r.providerSymbol;
   return out;
@@ -401,22 +455,30 @@ export type ChangeBlock =
   | "imported"
   /** An account the add-on keeps a record for has an unfinished import, whose plan hash names its listings. */
   | "open-batch"
-  /** An account with a record can't be shown to hold none of its trades: archived (its activities aren't listed) or its record unreadable. */
+  /**
+   * Absence can't be shown: an account with a record is archived (its activities aren't listed), its
+   * record can't be read, it was archived while its activities were read, an account entry can't be
+   * read, or an add-on trade's asset can't be placed (no asset ID, or a profile without its symbol
+   * and exchange).
+   */
   | "unprovable";
 
 /**
- * Whether an ISIN's mapping can change (spec §5): not when it has imported activities (also when its
- * asset was deleted since: an asset is recorded only from stored trades), not while any import is
- * unfinished (its batch's plan hash names the listings it was planned with, across restarts), and
- * not when absence can't be proven: an account with a record that's archived (3.13.1 doesn't list
- * its activities) or whose record can't be read. A stored add-on trade on an asset whose profile
- * can't be read counts as this listing's.
+ * Whether an ISIN's mapping can change (spec §5): not when it has imported activities, not while any
+ * import is unfinished (its batch's plan hash names the listings it was planned with, across
+ * restarts), and not when absence can't be proven (ChangeBlock's "unprovable"). A stored add-on trade
+ * on an asset whose profile can't be read counts as this listing's.
  */
 export async function changeBlock(host: HostPort, mapping: StoredListing): Promise<ChangeBlock | undefined> {
   if (mapping.assetId !== undefined) return "imported";
+  const list = await readAccounts(host);
+  // An entry the add-on can't read blocks only if it could have a record: one whose ID could name
+  // storage keys (the add-on never imports into any other).
+  const unreadable = (l: AccountList) => [...l.unusableIds].some(validAccountId);
+  if (unreadable(list)) return "unprovable";
   const assets = new Set<string>();
-  for (const account of await listAccounts(host)) {
-    if (!validAccountId(account.id)) continue;
+  const read: string[] = [];
+  for (const account of list.accounts) {
     const record = await readRecord(host, account.id);
     if (record.kind === "none") continue;
     if (record.kind === "unreadable") return "unprovable";
@@ -425,13 +487,21 @@ export async function changeBlock(host: HostPort, mapping: StoredListing): Promi
     for (const row of await listActivitiesOf(host, account.id)) {
       if (!isAddonRow(row)) continue;
       const r = row as Record<string, unknown>;
-      if ((r.activityType === "BUY" || r.activityType === "SELL") && typeof r.assetId === "string" && r.assetId !== "") assets.add(r.assetId);
+      if (r.activityType !== "BUY" && r.activityType !== "SELL") continue;
+      if (!validAssetId(r.assetId)) return "unprovable";
+      assets.add(r.assetId);
     }
+    read.push(account.id);
   }
+  // Archived while its activities were read, the account's rows would have been hidden.
+  const again = await readAccounts(host);
+  if (unreadable(again) || read.some((id) => again.accounts.find((a) => a.id === id)?.isArchived !== false)) return "unprovable";
   for (const id of [...assets].sort()) {
-    const profile = await profileOf(host, id);
-    if (!profile) return "imported";
-    if (profile.instrumentSymbol === mapping.symbol && profile.instrumentExchangeMic === mapping.exchangeMic) return "imported";
+    const profile = await readProfile(host, id);
+    if (profile.kind !== "ok") return "imported";
+    const { instrumentSymbol: symbol, instrumentExchangeMic: mic } = profile.profile;
+    if (typeof symbol !== "string" || typeof mic !== "string") return "unprovable";
+    if (symbol === mapping.symbol && mic === mapping.exchangeMic) return "imported";
   }
   return undefined;
 }
@@ -441,7 +511,7 @@ export const hasImportedActivities = async (host: HostPort, mapping: StoredListi
 
 export type ConfirmResult =
   | { ok: true; listing: StoredListing }
-  | { ok: false; reason: OptionIssue | ChangeBlock };
+  | { ok: false; reason: OptionIssue | ChangeBlock | "not-isin" };
 
 /**
  * Confirms (or changes) an ISIN's listing on LISTINGS_LOCK: the index (for a new ISIN), the
@@ -451,11 +521,19 @@ export type ConfirmResult =
  */
 export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, option: ListingOption): Promise<ConfirmResult> {
   return locks.run(LISTINGS_LOCK, async () => {
+    // Only a valid ISIN is ever written to the index (readIndex refuses anything else).
+    if (!isIsin(isin)) return { ok: false, reason: "not-isin" };
     const listing = option.listing;
     const fixed = listingIssues(listing)[0] ?? option.blocked.find((b) => b === "not-nse" || b === "not-inr" || b === "no-canonical" || b === "unsupported-type");
     if (fixed || !listing) return { ok: false, reason: fixed ?? "no-canonical" };
     const existing = await readListing(host, isin);
-    if (existing && sameListing(existing, listing)) return { ok: true, listing: existing };
+    if (existing && sameListing(existing, listing)) {
+      // The same listing again: it's this ISIN's, so its owner key is written if it's missing.
+      const owner = await listingOwner(host, existing);
+      if (owner !== undefined && owner !== isin) return { ok: false, reason: "listing-taken" };
+      if (owner === undefined) await storageWrite(host, listingOwnerKey(existing.exchangeMic, existing.symbol), isin);
+      return { ok: true, listing: existing };
+    }
     if (existing) {
       const block = await changeBlock(host, existing);
       if (block) return { ok: false, reason: block };
@@ -474,5 +552,30 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
       if (old === isin) await storageDelete(host, listingOwnerKey(existing.exchangeMic, existing.symbol));
     }
     return { ok: true, listing };
+  });
+}
+
+export type ClearResult = { ok: true } | { ok: false; reason: "no-asset" | "not-deleted" };
+
+/**
+ * Clears an ISIN's asset binding once Wealthfolio says for certain the asset is gone (spec §5), on
+ * LISTINGS_LOCK, keeping the confirmed listing, so the next import resolves a new asset. 3.13.1
+ * deletes an asset only when no activity is on it (its repository refuses otherwise), and its
+ * `activities.asset_id` is `ON DELETE SET NULL` with foreign keys on, so no activity can carry the
+ * old ID afterwards (one a forced delete left without an asset is refused as `asset-unbound`).
+ * "Certain" is the web build's `not_found`; on desktop every failure reads alike, so this refuses
+ * there ("not-deleted"). The mapping is written first, then the old owner key deleted if it's still
+ * this ISIN's: a crash between leaves an owner key no mapping names, which isn't believed.
+ */
+export function clearDeletedAsset(host: HostPort, locks: KeyedQueue, isin: string): Promise<ClearResult> {
+  return locks.run(LISTINGS_LOCK, async () => {
+    if (!isIsin(isin)) return { ok: false, reason: "no-asset" };
+    const mapping = await readListing(host, isin);
+    if (!mapping || mapping.assetId === undefined) return { ok: false, reason: "no-asset" };
+    if ((await readProfile(host, mapping.assetId)).kind !== "not-found") return { ok: false, reason: "not-deleted" };
+    const { assetId, ...listing } = mapping;
+    await storageWrite(host, listingKey(isin), serializeListing(listing));
+    if ((await storageRead(host, assetOwnerKey(assetId))) === isin) await storageDelete(host, assetOwnerKey(assetId));
+    return { ok: true };
   });
 }

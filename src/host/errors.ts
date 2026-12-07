@@ -29,6 +29,8 @@ const TEXTS = {
   "foreign-activity": "The account has activities this add-on didn't import",
   "host-call": "A call to Wealthfolio failed",
   "forget-account": "The account must be listed, active and not archived in Wealthfolio before this add-on can forget it; unarchive it first",
+  "record-changed": "This account's record changed while the add-on was working on it, perhaps in another tab; reload and try again",
+  "account-changed": "The account's settings changed during the import (archived, inactive, or its currency, type, tracking or cost basis); fix them in Wealthfolio and drop the files again",
 } as const;
 
 export type HostErrorCode = keyof typeof TEXTS;

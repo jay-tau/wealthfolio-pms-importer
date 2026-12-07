@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { type AccountRecord, accountKey, intervalKey, parseRecord } from "../src/core/index.ts";
 import type { Statement } from "../src/wealthspectrum/types.ts";
 import type { CallEvent } from "../src/host/fake.ts";
-import { type ImportOutcome, type ImportRow, HOLDINGS_TIMEOUT_MS, evaluateDrop, forgetAccount, importDrop } from "../src/host/index.ts";
+import { type ImportOutcome, type ImportRow, HOLDINGS_TIMEOUT_MS, IMPORT_SETTLED_MS, evaluateDrop, forgetAccount, importDrop } from "../src/host/index.ts";
 import { TZ, type World, answerFirstRun, restart, statementOf, world } from "./support/host-world.ts";
 
 const S01 = ["s01-inception/transaction-statement.csv", "s01-inception/bank-book.csv", "s01-inception/open-lots.csv", "s01-inception/capital-gain-loss.csv", "s01-inception/portfolio-appraisal.csv", "s01-inception/capital-register.csv"];
@@ -87,7 +87,15 @@ function afterInterruption(w: World, accountId: string, before: AccountRecord | 
 /** Drop the same files again after a restart: it must finish, leaving the uninterrupted run's state. */
 async function recover(w: World, accountId: string, files: string[], final: string, label: string) {
   const r = restart(w);
-  const screen = await evaluateDrop(r.deps, accountId, st(files));
+  let screen = await evaluateDrop(r.deps, accountId, st(files));
+  if (screen.blockers.some((b) => b.code === "import-pending")) {
+    // Rows handed to import, none of them visible: they may still land, so the drop waits until ten
+    // minutes after the submitted mark, and only for that.
+    assert.deepEqual(screen.blockers.map((b) => b.code), ["import-pending"], label);
+    assert.ok(recordOf(r, accountId)?.batch?.submittedAt !== undefined, `${label}: marked`);
+    r.clock.advance(IMPORT_SETTLED_MS);
+    screen = await evaluateDrop(r.deps, accountId, st(files));
+  }
   assert.ok(screen.importable, `${label}: the same drop is admitted again (${screen.analysis?.refusals.map((x) => x.code).join(",")}; ${JSON.stringify(screen.blockers)})`);
   const outcome = await importDrop(r.deps, screen);
   assert.equal(outcome.kind, "imported", `${label}: ${JSON.stringify(outcome)}`);

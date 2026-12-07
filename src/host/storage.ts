@@ -12,7 +12,7 @@
 // account record, "unreadable", which the core refuses as `generation`).
 
 import {
-  type AccountRecord, type Interval, MAX_STORAGE_KEY_LENGTH, STORAGE_PAYLOAD_LIMIT, accountKey, digestOf, intervalKey, parseRecord, serializeRecord,
+  type AccountRecord, type Interval, MAX_STORAGE_KEY_LENGTH, STORAGE_PAYLOAD_LIMIT, accountKey, addDays, digestOf, intervalKey, parseRecord, serializeRecord,
   storagePayloadBytes,
 } from "../core/index.ts";
 import { Decimal } from "../wealthspectrum/decimal.ts";
@@ -104,6 +104,12 @@ export function reachableRecord(r: AccountRecord): boolean {
   if (!HASH.test(r.fingerprint) || !HASH.test(r.digest) || r.timezone === "" || r.timezone.trim() !== r.timezone) return false;
   if (r.batch && !HASH.test(r.batch.planHash)) return false;
   if (r.to === null && (!r.batch || r.digest !== digestOf([], null))) return false;
+  // Dates: a batch starts no later than the day after the checkpoint (C2's gap rule), and every
+  // listed date after the checkpoint (every one, before the first) is one of the batch's: only
+  // step 2 lists dates past `to`, and the checkpoint or a release takes them off again.
+  if (r.batch && r.to !== null && r.batch.from > addDays(r.to, 1)) return false;
+  const uncommitted = r.intervalDates.filter((d) => r.to === null || d > r.to);
+  if (uncommitted.some((d) => !r.batch || d < r.batch.from || d > r.batch.to)) return false;
   return true;
 }
 

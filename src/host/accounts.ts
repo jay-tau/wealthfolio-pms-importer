@@ -21,7 +21,8 @@ export const ACCOUNT_ID = /^[A-Za-z0-9_.-]{1,43}$/;
 export const validAccountId = (id: unknown): id is string => typeof id === "string" && ACCOUNT_ID.test(id);
 
 // ---------------------------------------------------------------------------------------------------
-// meta.accounting, as Wealthfolio v3.13.1 reads it (accounts_model.rs, AccountAccountingSettingsMeta)
+// meta.accounting, as Wealthfolio v3.13.1 reads it (accounts_model.rs, `accounting_settings` and
+// AccountAccountingSettingsMeta)
 
 const ACCOUNTING_FIELDS = [
   ["costBasisMethod", "cost_basis_method", ["FIFO", "LIFO", "HIFO", "WAC"], "FIFO"],
@@ -29,37 +30,56 @@ const ACCOUNTING_FIELDS = [
   ["poolingScope", "pooling_scope", ["ACCOUNT", "PORTFOLIO"], "ACCOUNT"],
   ["lotSelectionStrategy", "lot_selection_strategy", ["SPECIFIC_ID", "HIGHEST_COST", "LOWEST_COST"], null],
 ] as const;
+/** The struct's other fields: any JSON value, and two texts. Each with its alias, too. */
+const OTHER_FIELDS = [
+  ["settingsJson", "settings_json", "any"],
+  ["createdAt", "created_at", "text"],
+  ["updatedAt", "updated_at", "text"],
+] as const;
+
+/** Rust's `str::trim`: Unicode White_Space (JavaScript's `trim` differs: it trims U+FEFF, not U+0085). */
+const RUST_TRIM = /^\p{White_Space}+|\p{White_Space}+$/gu;
 
 export type Accounting =
   | { ok: true; costBasisMethod: string; costBasisProfile: string; poolingScope: string; lotSelectionStrategy: string | null }
   | { ok: false };
 
 /**
- * `meta.accounting` with 3.13.1's rules: `meta` null, absent or blank, or without `accounting`, is
- * the defaults (FIFO, GENERIC, ACCOUNT, no lot selection); each field is camelCase or its snake_case
- * alias (both at once is an error), null or absent being its default; values are the enums'
- * case-sensitive names. Text that isn't JSON, an `accounting` that's null or not an object, and an
- * unknown value are errors there, so the account can't be calculated: unreadable here.
+ * `meta.accounting` with 3.13.1's rules. `meta` is text: absent, null or blank (after Rust's trim) is
+ * the defaults (FIFO, GENERIC, ACCOUNT, no lot selection); text that isn't JSON is an error; JSON
+ * with no `accounting` member (an object without one, or `[]`, `null`, a number or a string, where
+ * serde's `get` finds nothing) is the defaults; an `accounting` that's null or not an object is an
+ * error. Inside it, each field is camelCase or its snake_case alias (both at once is an error, for
+ * every field the struct has); a null or absent field is its default; the enums take their exact
+ * names; `settingsJson` may be any value and `createdAt`/`updatedAt` must be text; other members
+ * are ignored. An error means Wealthfolio can't calculate the account: unreadable here. A `meta`
+ * that isn't text isn't one 3.13.1 returns: unreadable too.
  */
 export function parseAccounting(meta: unknown): Accounting {
   const defaults = { ok: true as const, costBasisMethod: "FIFO", costBasisProfile: "GENERIC", poolingScope: "ACCOUNT", lotSelectionStrategy: null };
-  if (meta === undefined || meta === null || (typeof meta === "string" && meta.trim() === "")) return defaults;
-  let parsed: unknown = meta;
-  if (typeof meta === "string") {
-    try {
-      parsed = JSON.parse(meta);
-    } catch {
-      return { ok: false };
-    }
+  if (meta === undefined || meta === null) return defaults;
+  if (typeof meta !== "string") return { ok: false };
+  const raw = meta.replace(RUST_TRIM, "");
+  if (raw === "") return defaults;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { ok: false };
   }
-  if (!isObject(parsed)) return { ok: false };
-  if (!("accounting" in parsed)) return defaults;
+  if (!isObject(parsed) || !Object.prototype.hasOwnProperty.call(parsed, "accounting")) return defaults;
   const a = parsed.accounting;
   if (!isObject(a)) return { ok: false };
+  const has = (k: string) => Object.prototype.hasOwnProperty.call(a, k);
+  for (const [camel, snake, kind] of OTHER_FIELDS) {
+    if (has(camel) && has(snake)) return { ok: false };
+    const v = has(camel) ? a[camel] : a[snake];
+    if (kind === "text" && v !== undefined && v !== null && typeof v !== "string") return { ok: false };
+  }
   const out: Record<string, string | null> = {};
   for (const [camel, snake, values, fallback] of ACCOUNTING_FIELDS) {
-    if (camel in a && snake in a) return { ok: false };
-    const v = camel in a ? a[camel] : a[snake];
+    if (has(camel) && has(snake)) return { ok: false };
+    const v = has(camel) ? a[camel] : a[snake];
     if (v === undefined || v === null) out[camel] = fallback;
     else if (typeof v === "string" && (values as readonly string[]).includes(v)) out[camel] = v;
     else return { ok: false };
@@ -86,27 +106,56 @@ export function accountFacts(account: HostAccount, foreignActivities: number): A
   };
 }
 
-/** Wealthfolio's accounts, archived ones included (port.ts). */
-export async function listAccounts(host: HostPort): Promise<HostAccount[]> {
+/**
+ * An account entry the add-on can use: an object with a usable ID, a name to show, the two flags as
+ * booleans, and its currency, type and tracking mode as text. Whether it passes C3 is another matter.
+ */
+export function wellFormedAccount(a: unknown): a is HostAccount {
+  return isObject(a) && validAccountId(a.id) && typeof a.name === "string" && typeof a.isActive === "boolean" && typeof a.isArchived === "boolean"
+    && typeof a.currency === "string" && typeof a.accountType === "string" && typeof a.trackingMode === "string";
+}
+
+export interface AccountList {
+  /** The well-formed entries. */
+  accounts: HostAccount[];
+  /** How many entries aren't (shown as a count; never offered). */
+  unusable: number;
+  /** The text IDs those entries carry, so a lookup can tell "malformed" from "not listed". */
+  unusableIds: Set<string>;
+}
+
+/**
+ * Wealthfolio's accounts, archived ones included (port.ts), split into the well-formed and a count
+ * of the rest: one entry the add-on can't use doesn't hide the others. A reply that isn't a list is
+ * a host error. What needs proof that an account has no add-on trades (the mapping guard) counts an
+ * unusable entry against it.
+ */
+export async function readAccounts(host: HostPort): Promise<AccountList> {
+  let reply: unknown;
   try {
-    const accounts = await host.listAccounts();
-    if (!Array.isArray(accounts) || accounts.some((a) => !isObject(a) || typeof a.id !== "string")) throw new HostError("account-malformed", { field: "list" });
-    return accounts;
+    reply = await host.listAccounts();
   } catch (e) {
     throw asHostError(e, "accounts.getAll");
   }
+  if (!Array.isArray(reply)) throw new HostError("account-malformed", { call: "accounts.getAll", field: "list" });
+  const out: AccountList = { accounts: [], unusable: 0, unusableIds: new Set() };
+  for (const a of reply) {
+    if (wellFormedAccount(a)) out.accounts.push(a);
+    else {
+      out.unusable++;
+      if (isObject(a) && typeof a.id === "string") out.unusableIds.add(a.id);
+    }
+  }
+  return out;
 }
 
-/** An account the add-on can work with: a usable ID and a name to show. */
-const usable = (a: HostAccount) => validAccountId(a.id) && typeof a.name === "string";
-
-/** The account by ID, as Wealthfolio lists it now; a host error when it isn't listed or usable. */
+/** The account by ID, as Wealthfolio lists it now; a host error when it isn't listed, or isn't well-formed. */
 export async function findAccount(host: HostPort, accountId: string): Promise<HostAccount> {
   if (!validAccountId(accountId)) throw new HostError("account-malformed", { field: "id" });
-  const account = (await listAccounts(host)).find((a) => a.id === accountId);
-  if (!account) throw new HostError("account-missing");
-  if (!usable(account)) throw new HostError("account-malformed", { field: "name" });
-  return account;
+  const list = await readAccounts(host);
+  const account = list.accounts.find((a) => a.id === accountId);
+  if (account) return account;
+  throw list.unusableIds.has(accountId) ? new HostError("account-malformed", { field: "entry" }) : new HostError("account-missing");
 }
 
 /**
@@ -143,21 +192,16 @@ export interface AccountChoices {
   /** Accounts the user can pick: empty ones that pass C3, and this client's (recovery included). */
   offered: { account: HostAccount; kind: "empty" | "this-client" }[];
   notOffered: { account: HostAccount; reason: NotOfferedReason }[];
+  /** Entries Wealthfolio returned that the add-on can't read (no usable ID, name or flags): counted, not shown. */
+  unreadable: number;
 }
 
 /** One account's place on the first-run screen. */
 async function choiceOf(host: HostPort, account: HostAccount, fingerprint: string): Promise<{ offered: "empty" | "this-client" } | { reason: NotOfferedReason }> {
-  if (!usable(account)) return { reason: "unreadable-account" };
   const record = await readRecord(host, account.id);
   if (record.kind === "unreadable") return { reason: "unreadable-record" };
   if (record.kind === "ok") return record.record.fingerprint === fingerprint ? { offered: "this-client" } : { reason: "other-client" };
-  let facts: AccountFacts;
-  try {
-    facts = accountFacts(account, 0);
-  } catch (e) {
-    if (e instanceof HostError) return { reason: "unreadable-account" };
-    throw e;
-  }
+  const facts = accountFacts(account, 0);
   // An archived account's activities aren't listed, so it can't be shown to be empty; C3 fails it anyway.
   if (accountFindings(facts).length > 0) return { reason: "account-rules" };
   let rows: unknown[];
@@ -174,12 +218,13 @@ async function choiceOf(host: HostPort, account: HostAccount, fingerprint: strin
  * Every listed account, offered or not (spec §8 step 2). An account with this client's record is
  * offered even when it isn't empty, and even when it fails C3 (the check screen then says why). An
  * account without a record is offered only when it has no activities and passes C3's account rules.
- * One account Wealthfolio returns in a form the add-on can't use isn't offered, and doesn't stop the
- * others.
+ * An entry Wealthfolio returns in a form the add-on can't use (wellFormedAccount) is only counted,
+ * and doesn't stop the others.
  */
 export async function accountChoices(host: HostPort, fingerprint: string): Promise<AccountChoices> {
-  const out: AccountChoices = { offered: [], notOffered: [] };
-  for (const account of await listAccounts(host)) {
+  const list = await readAccounts(host);
+  const out: AccountChoices = { offered: [], notOffered: [], unreadable: list.unusable };
+  for (const account of list.accounts) {
     const c = await choiceOf(host, account, fingerprint);
     if ("offered" in c) out.offered.push({ account, kind: c.offered });
     else out.notOffered.push({ account, reason: c.reason });
@@ -194,11 +239,11 @@ export async function accountChoices(host: HostPort, fingerprint: string): Promi
  */
 export async function rememberedAccount(host: HostPort, fingerprint: string): Promise<HostAccount | undefined> {
   const id = await storageRead(host, clientKey(fingerprint));
-  // (Equivalent mutant, step 7 round 2 sweep A26: `usable` below checks the ID too; this only
-  // saves listing the accounts.)
+  // (Equivalent mutant, step 7 round 2 sweep A26: only well-formed accounts, whose IDs are valid,
+  // are looked through below; this only saves listing the accounts.)
   if (id === null || !validAccountId(id)) return undefined;
-  const account = (await listAccounts(host)).find((a) => a.id === id);
-  if (!account || !usable(account)) return undefined;
+  const account = (await readAccounts(host)).accounts.find((a) => a.id === id);
+  if (!account) return undefined;
   const record = await readRecord(host, id);
   if (record.kind === "ok" && record.record.fingerprint !== fingerprint) return undefined;
   return account;
@@ -225,7 +270,7 @@ export function chooseAccount(host: HostPort, locks: KeyedQueue, fingerprint: st
 
 export type CreateResult =
   | { ok: true; account: HostAccount }
-  /** Wealthfolio didn't confirm the account (no reply, or one without an ID): it may exist. Refresh the choices first. */
+  /** Wealthfolio didn't confirm the account (no reply, or not a well-formed account): it may exist. Refresh the choices first. */
   | { ok: false; reason: "uncertain" }
   /** Created, but the choice couldn't be saved (tried twice): it's listed as an empty account to pick. */
   | { ok: false; reason: "not-remembered"; account: HostAccount };
@@ -247,7 +292,7 @@ export function createAccount(host: HostPort, locks: KeyedQueue, fingerprint: st
     } catch {
       return { ok: false, reason: "uncertain" };
     }
-    if (!isObject(account) || !validAccountId(account.id)) return { ok: false, reason: "uncertain" };
+    if (!wellFormedAccount(account)) return { ok: false, reason: "uncertain" };
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         await storageWrite(host, clientKey(fingerprint), account.id);

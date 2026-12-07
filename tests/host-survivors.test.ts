@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type AccountRecord, accountKey, serializeRecord } from "../src/core/index.ts";
+import { type AccountRecord, accountKey, digestOf, serializeRecord } from "../src/core/index.ts";
 import { Fraction } from "../src/core/fraction.ts";
 import { Decimal } from "../src/wealthspectrum/decimal.ts";
 import { FakeHost, fakeClock } from "../src/host/fake.ts";
@@ -19,7 +19,7 @@ const S03 = ["s03-next-day/transaction-statement.csv", "s03-next-day/bank-book.c
 const D = Decimal.parse;
 const EXIND = { symbol: "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" };
 const code = (c: string) => (e: unknown) => (e as { code?: string }).code === c;
-const record = (over: Partial<AccountRecord> = {}): AccountRecord => ({
+const record0 = (over: Partial<AccountRecord> = {}): AccountRecord => ({
   fingerprint: "a".repeat(64), timezone: TZ, generation: "g", to: "2026-11-19", digest: "b".repeat(64), intervalDates: [], ...over,
 });
 
@@ -181,7 +181,7 @@ test("survivors: a matching reply that arrives after the deadline isn't accepted
   const accountId = await answerFirstRun(w, statementOf(S01));
   // The machine slept: time jumps past the deadline during the read, and no timer has fired.
   let now = w.clock.now();
-  const clock = { now: () => now, sleep: (_ms: number, signal?: AbortSignal) => new Promise<void>((resolve) => signal?.addEventListener("abort", () => resolve())) };
+  const clock = { now: () => now, monotonic: () => now, sleep: (_ms: number, signal?: AbortSignal) => new Promise<void>((resolve) => signal?.addEventListener("abort", () => resolve())) };
   w.host.now = () => now;
   w.host.hooks.push((e) => {
     if (e.name === "holdings" && e.phase === "after") now += HOLDINGS_TIMEOUT_MS + 1;
@@ -218,6 +218,8 @@ test("survivors: a batch isn't released while Forget is unfinished, for an archi
   const acct = host.addAccount();
   const deps = { host, clock: fakeClock(0), random: { salt: () => "0".repeat(64), generation: () => "g" }, locks: new KeyedQueue() };
   const batch = { from: "2026-11-20", to: "2026-11-25", planHash: "c".repeat(64) };
+  // The account has no row, so its committed digest is the empty one.
+  const record = (over: Partial<AccountRecord> = {}) => record0({ digest: digestOf([], "2026-11-19"), ...over });
   host.storage.set(accountKey(acct.id), serializeRecord(record({ batch, forgetting: true })));
   assert.deepEqual(await releaseBatch(deps, acct.id), { kind: "nothing" });
   host.storage.set(accountKey(acct.id), serializeRecord(record({ batch })));
@@ -227,7 +229,7 @@ test("survivors: a batch isn't released while Forget is unfinished, for an archi
   let reads = 0;
   host.hooks.push((e) => {
     if (e.name === "storageGet" && e.phase === "before" && e.args[0] === accountKey(acct.id) && ++reads === 2) {
-      host.storage.set(accountKey(acct.id), serializeRecord(record({ batch, digest: "e".repeat(64) })));
+      host.storage.set(accountKey(acct.id), serializeRecord(record0({ batch, digest: "e".repeat(64) })));
     }
   });
   assert.deepEqual(await releaseBatch(deps, acct.id), { kind: "stopped" });
