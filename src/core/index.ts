@@ -10,7 +10,7 @@ export {
   type DepositTuple, type RecordTuple, type RoundingTuple, type SttTuple, type TradeTuple,
 } from "./record-id.ts";
 export { sha256Hex } from "./sha256.ts";
-export { DATE_CEILING, DATE_FLOOR, MAX_ORDER, activityTime, effectiveTimezone, inDateRange, wallTime, type ActivityTime } from "./time.ts";
+export { DATE_CEILING, DATE_FLOOR, MAX_ORDER, activityTime, effectiveTimezone, inDateRange, isKnownTimezone, wallTime, type ActivityTime } from "./time.ts";
 export {
   analyseDrop, commit, periodRefusal, recordWithBatch,
   type CommitResult, type DropAnalysis, type DropInput, type PendingTrade, type Refusal,
@@ -39,7 +39,7 @@ export { Work, around, assign, assignToIntervals, type Assignment, type Matching
 export { fifoQueuesForTests, fifoReplay, holdingOf, type Disposal, type FifoResult, type ReplayLot, type TradeRef } from "./fifo.ts";
 export { footerMismatches, type FooterColumn, type FooterMismatch } from "./footers.ts";
 export {
-  CHECK_IDS, CHECK_TITLES, MATCHING_BUDGET, ORDER_SENSITIVE_NOTE, checkDrop, finding, findingDescriptions, matchingsForTests, problemReport,
+  CHECK_IDS, CHECK_TITLES, MATCHING_BUDGET, ORDER_SENSITIVE_NOTE, accountFindings, checkDrop, finding, findingDescriptions, matchingsForTests, problemReport,
   type AccountFacts, type CheckId, type CheckInput, type CheckReport, type CheckResult, type CheckStatus, type Finding, type FindingCode,
 } from "./checks.ts";
 export { computeRounding, roundingActivity, type RoundingDay, type RoundingResult } from "./rounding.ts";

@@ -489,7 +489,8 @@ function firstImportFindings(statement: Statement, analysis: DropAnalysis): Find
 // ---------------------------------------------------------------------------------------------------
 // C3: the account
 
-function accountFindings(a: AccountFacts): Finding[] {
+/** C3's account rules (spec §6): the host also offers only accounts that pass them (§8 step 2). */
+export function accountFindings(a: AccountFacts): Finding[] {
   const out: Finding[] = [];
   if (a.foreignActivities > 0) out.push(finding("foreign-activity"));
   if (!a.isActive) out.push(finding("account-inactive"));

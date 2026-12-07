@@ -1,0 +1,49 @@
+// First-run questions (spec §8 step 2): which account, each traded ISIN's NSE listing, and the
+// one-device note. Each question appears once per client and listing: the account is remembered
+// under `client:<fingerprint>` and each listing under `isin:<ISIN>`, so a later drop of the same
+// client with the same securities asks nothing.
+
+import { fingerprintOf } from "../core/index.ts";
+import type { Statement } from "../wealthspectrum/types.ts";
+import { type AccountChoices, accountChoices, rememberedAccount } from "./accounts.ts";
+import type { HostDeps } from "./deps.ts";
+import { readListings, tradedIsins } from "./listings.ts";
+import type { HostAccount } from "./port.ts";
+import { ensureSalt } from "./storage.ts";
+
+export interface ListingQuestion {
+  isin: string;
+  /** The name the reports print for it (shown on the card with the ISIN). */
+  name: string;
+}
+
+export interface FirstRunState {
+  /** The client's salted fingerprint: the key its account choice is remembered under. */
+  fingerprint: string;
+  /** The account remembered for this client, while Wealthfolio still lists it. */
+  account?: HostAccount;
+  /** Asked when no account is remembered: the accounts offered, and those that aren't. */
+  accountQuestion?: AccountChoices;
+  /** Shown with the account question (spec §7.2: one device). */
+  oneDeviceNote: boolean;
+  /** One card per traded ISIN without a confirmed listing, in ISIN order. */
+  listingQuestions: ListingQuestion[];
+  /** Nothing left to ask. */
+  done: boolean;
+}
+
+export async function firstRunState(deps: HostDeps, statement: Pick<Statement, "clientCode" | "trades" | "isinByName">): Promise<FirstRunState> {
+  const salt = await ensureSalt(deps.host, deps.random, deps.locks);
+  const fingerprint = fingerprintOf(salt, statement.clientCode);
+  const account = await rememberedAccount(deps.host, fingerprint);
+  const accountQuestion = account ? undefined : await accountChoices(deps.host, fingerprint);
+  const isins = tradedIsins(statement);
+  const listings = await readListings(deps.host, isins);
+  const listingQuestions = isins.filter((isin) => listings[isin] === undefined).map((isin) => ({
+    isin, name: statement.trades.find((t) => statement.isinByName.get(t.name) === isin)!.name,
+  }));
+  return {
+    fingerprint, ...(account ? { account } : {}), ...(accountQuestion ? { accountQuestion } : {}),
+    oneDeviceNote: accountQuestion !== undefined, listingQuestions, done: account !== undefined && listingQuestions.length === 0,
+  };
+}
