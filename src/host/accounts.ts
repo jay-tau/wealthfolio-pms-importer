@@ -194,6 +194,8 @@ export async function accountChoices(host: HostPort, fingerprint: string): Promi
  */
 export async function rememberedAccount(host: HostPort, fingerprint: string): Promise<HostAccount | undefined> {
   const id = await storageRead(host, clientKey(fingerprint));
+  // (Equivalent mutant, step 7 round 2 sweep A26: `usable` below checks the ID too; this only
+  // saves listing the accounts.)
   if (id === null || !validAccountId(id)) return undefined;
   const account = (await listAccounts(host)).find((a) => a.id === id);
   if (!account || !usable(account)) return undefined;

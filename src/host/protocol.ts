@@ -302,9 +302,14 @@ async function verifyAssets(
   for (const row of payload) {
     if (!isTrade(row)) continue;
     const isin = analysis.isinOf[row.sourceRecordId];
+    // (Equivalent mutant, step 7 round 2 sweep P47: every planned trade has its ISIN in `isinOf`;
+    // a guard.)
     if (isin === undefined) throw new HostError("check-import-asset", { recordIds: [row.sourceRecordId] });
     add(isin, row.assetId ?? NEW, row.sourceRecordId);
   }
+  // The ISIN's trades already stored count too. (Equivalent mutant, step 7 round 2 sweep P48: when
+  // they're on one asset, the evaluation recovers it and the rows go out with it, so checkImport
+  // changing it is a change; when they aren't, it refuses the drop. A guard.)
   const storedById = new Map(stored.map((a) => [a.recordId, a]));
   for (const [recordId, isin] of Object.entries(analysis.isinOf)) {
     const s = storedById.get(recordId);
@@ -496,6 +501,8 @@ async function waitForHoldings(deps: HostDeps, accountId: string, expected: Expe
       try {
         const read = host.holdings(accountId).then((h) => ({ holdings: h as unknown }), () => ({ holdings: undefined as unknown }));
         const first = await Promise.race([read, clock.sleep(deadline - clock.now(), timer.signal).then(() => "deadline" as const), failed]);
+        // (Equivalent mutant, step 7 round 2 sweep P77: an error during the read settles `failed`
+        // before the read can, so the race already says "error"; `recalc.failed` is a guard.)
         if (first === "error" || recalc.failed) throw new HostError("recalculation-error");
         if (first === "deadline" || clock.now() > deadline) throw new HostError("holdings-timeout");
         if (first.holdings !== undefined && holdingsMatch(first.holdings, expected)) return;

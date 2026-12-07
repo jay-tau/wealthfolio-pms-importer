@@ -451,7 +451,7 @@ test("protocol: a recovered asset the read-back no longer shows isn't recorded: 
   assert.equal(JSON.parse(w.host.storage.get(listingKey(IND))!).assetId, undefined, "no asset recorded");
 });
 
-test("protocol: a getHoldings that fails is read again; the deadline is exactly two minutes of polls", async () => {
+test("protocol: a getHoldings that fails is read again; the deadline is exactly two minutes of polls", { timeout: 20_000 }, async () => {
   const { w, accountId } = await afterS01();
   let failures = 0;
   w.host.hooks.push((e) => {

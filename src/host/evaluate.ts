@@ -120,6 +120,11 @@ const NO_FACTS: AccountFacts = { isActive: false, isArchived: false, currency: "
 function finish(e: Omit<Evaluation, "importable" | "digest">): Evaluation {
   const importable = e.report.importable && e.blockers.length === 0 && e.analysis !== undefined;
   const replayTotals = e.analysis ? fifoReplay(e.analysis.replay) : undefined;
+  // Equivalent mutants (step 7 round 2 sweep E27, E33, E34): leaving out today, the facts or the
+  // zone setting changes nothing step 1 can tell apart: each feeds only what's kept here (today the
+  // future-dated blocker; the facts C3's findings; the setting the timezone refusal, today's zone
+  // and a first import's pinned zone, where "" and unset and "UTC" are one zone). They're kept so
+  // the comparison doesn't rest on that reasoning.
   const digest = canonical({
     timezoneNow: e.timezoneNow ?? null, facts: e.facts ?? null, record: e.record.kind === "ok" || e.record.kind === "unreadable" ? e.record.text : e.record.kind,
     today: e.today ?? null, listings: e.listings, isins: e.isins, report: e.report, blockers: e.blockers,
@@ -164,7 +169,12 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock">, accou
   const coreRecord = record.kind === "ok" ? record.record : undefined;
   const pinned = effectiveTimezone(coreRecord ? coreRecord.timezone : timezoneNow);
   const blockers: Blocker[] = [];
-  /** Assets re-read so far, by asset and the ISIN whose listing it was compared with. */
+  /**
+   * Assets re-read so far, by asset and the ISIN whose listing it was compared with. (Equivalent
+   * mutant, step 7 round 2 sweep E26: keyed by asset alone, an asset claimed by two listings is
+   * compared with only one; but only one ISIN can own an asset, and the owner checks refuse the
+   * other claim first.)
+   */
   const checked = new Map<string, AssetIssue | undefined>();
   const checkKey = (assetId: string, isin: string) => `${assetId}\u0000${isin}`;
 

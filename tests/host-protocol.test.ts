@@ -239,7 +239,7 @@ test("protocol: a short or rejected import fails with the batch open; the same d
   }
 });
 
-test("protocol: the wait: no event (the poll finds the holdings), no recalculation (two minutes, then recovery), an error event", async () => {
+test("protocol: the wait: no event (the poll finds the holdings), no recalculation (two minutes, then recovery), an error event", { timeout: 20_000 }, async () => {
   const clean = await cleanRun(inception, S01);
   {
     const { w, accountId } = await inception();

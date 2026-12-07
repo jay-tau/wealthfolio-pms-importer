@@ -8,7 +8,7 @@ import { Fraction } from "../src/core/fraction.ts";
 import { Decimal } from "../src/wealthspectrum/decimal.ts";
 import { FakeHost, manualClock } from "../src/host/fake.ts";
 import {
-  type ImportRow, type ListingOption, HOLDINGS_POLL_MS, HOLDINGS_TIMEOUT_MS, HOLDINGS_VERIFIABLE, INDEX_KEY, KeyedQueue, accountChoices, changeBlock,
+  type ImportRow, type ListingOption, HOLDINGS_POLL_MS, canonical, HOLDINGS_TIMEOUT_MS, HOLDINGS_VERIFIABLE, INDEX_KEY, KeyedQueue, accountChoices, changeBlock,
   confirmListing, createAccount, evaluateDrop, findAccount, firstRunState, forgetAccount, holdingsMatch, holdingsVerifiable, importDrop, listMappings,
   listingKey, listingOwnerKey, rankResults, readListing, recordAssetIdHeld, releaseBatch, rememberedAccount, serializeListing, suggestListings,
 } from "../src/host/index.ts";
@@ -621,7 +621,13 @@ test("review: step 1 refreshes when the record is recreated under another genera
     w.host.importMode = "normal";
     const screen = await evaluateDrop(w.deps, accountId, statementOf(S01));
     const text = w.host.storage.get(accountKey(accountId))!;
-    w.host.storage.set(accountKey(accountId), text.replace(/"generation":"[^"]+"/, '"generation":"another"'));
+    // A generation of the same length: the plan, its sizes and its analysis are all the same; only
+    // the record differs.
+    const gen = JSON.parse(text).generation as string;
+    const other = gen.replace(/.$/, (c) => (c === "9" ? "8" : "9"));
+    w.host.storage.set(accountKey(accountId), text.replace(`"generation":"${gen}"`, `"generation":"${other}"`));
+    const fresh = await evaluateDrop(w.deps, accountId, statementOf(S01));
+    assert.equal(canonical(fresh.analysis), canonical(screen.analysis), "the analysis alone doesn't show it");
     assert.equal((await importDrop(w.deps, screen)).kind, "changed", "a same-plan batch under another generation");
   }
   {
