@@ -3389,3 +3389,81 @@ test("round 27, Codex 2: a committed date the rebuilt Bank Book lacks (17/11's d
   assert.ok(differs && differs.code === "interval-differs", JSON.stringify(r.analysis.refusals));
   assert.deepEqual(differs.dates, [D2]);
 });
+
+// ---------------------------------------------------------------------------------------------------
+// Step 6, review round 28
+
+test("round 28, Codex 1: an overlap that also appends, with a committed BUY's instant unparseable: C11 alone fails (history-order), naming the fresh row and that BUY", () => {
+  const f = emptyFake();
+  stage(f, csvDrop({ from: D1, to: D2, trades: [{ date: D1, price: "10" }], rows: [START[0], { kind: "buy", date: D1, amount: "10", balance: "90" }, { kind: "dep", date: D2, amount: "5", balance: "95" }] }));
+  const buy = f.activities.find((x) => x.activityType === "BUY")!;
+  f.activities = f.activities.map((x) => (x === buy ? { ...x, instant: "not a time" } : x));
+  f.record = { ...f.record!, digest: digestOf(f.activities, f.record!.to) };
+  // 17/11 again, then 18/11: a ₹1 buy.
+  const st = csvDrop({
+    from: D2, to: D4, trades: [{ date: D4, price: "1" }], opening: "90",
+    rows: [{ kind: "dep", date: D2, amount: "5", balance: "95" }, { kind: "buy", date: D4, amount: "1", balance: "94" }],
+    lots: [{ date: D1, price: "10" }, { date: D4, price: "1" }],
+  });
+  const rep = check(run(f, st));
+  assert.deepEqual([failing(rep), codes(rep, "C11")], [["C11"], ["history-order"]], failingOf(rep));
+  const h = result(rep, "C11").findings[0];
+  // The fresh 18/11 buy by its Transaction Statement row (and its Bank Book row is the same activity),
+  // and the committed BUY by its record ID.
+  assert.deepEqual([h.at.map((a) => a.report), h.recordIds], [["transactionStatement"], [buy.recordId]]);
+});
+
+test("round 28, Codex 2: after a gap, an opening-only drop with a pending buy still needs its Appraisal (C6), whatever C2 says", () => {
+  const f = emptyFake();
+  stage(f, csvDrop({ from: D1, to: D1, trades: [{ date: D1, price: "10" }], rows: [START[0], { kind: "buy", date: D1, amount: "10", balance: "90" }] }));
+  // 17/11 skipped; 18/11: a ₹1 buy pending until 20/11.
+  const spec = { from: D4, to: D4, trades: [{ date: D4, settle: "2026-11-20", price: "1" }], rows: [], opening: "90", lots: [{ date: D1, price: "10" }, { date: D4, price: "1" }] };
+  const withAppraisal = check(run(f, csvDrop({ ...spec, appraisal: { cash: "90", recPayable: "-1" } })));
+  assert.deepEqual([failing(withAppraisal), codes(withAppraisal, "C2")], [["C2"], ["gap"]]);
+  const without = check(run(f, csvDrop(spec)));
+  assert.deepEqual([failing(without), codes(without, "C6")], [["C2", "C6"], ["appraisal-missing"]]);
+});
+
+test("round 28, Codex 3: after a gap, a book with detail rows whose Grand Total and Appraisal Cash say ₹89.01 against a last row of ₹89 fails C6 (replay-cash), with C2 and C5", () => {
+  const f = emptyFake();
+  stage(f, csvDrop({ from: D1, to: D1, trades: [{ date: D1, price: "10" }], rows: [START[0], { kind: "buy", date: D1, amount: "10", balance: "90" }] }));
+  const texts = csvTexts({
+    from: D4, to: D4, trades: [{ date: D4, price: "1" }], opening: "90", rows: [{ kind: "buy", date: D4, amount: "1", balance: "89" }],
+    lots: [{ date: D1, price: "10" }, { date: D4, price: "1" }], appraisal: { cash: "89.01", recPayable: "0" },
+  });
+  const e = editLine(texts, 1, "Closing Balance,-1.00,0.00,0.00,0.00,89.00,", "Closing Balance,-1.00,0.00,0.00,0.00,89.01,");
+  const d = readDrop(e.texts);
+  assert.deepEqual(d.problems, []);
+  const rep = check(run(f, d.statement!));
+  assert.deepEqual([failing(rep), codes(rep, "C6")], [["C2", "C5", "C6"], ["replay-cash"]], failingOf(rep));
+});
+
+test("round 28, Codex 4 (NIT): a staged append whose planned BUY shares a committed BUY's ID before `from`: recovery reports overlap-differs for it, and recovery-times", () => {
+  const f = emptyFake();
+  stage(f, csvDrop({ from: D1, to: D1, trades: [{ date: D1, price: "10" }], rows: [START[0], { kind: "buy", date: D1, amount: "10", balance: "90" }] }));
+  const st = csvDrop({ from: D2, to: D2, trades: [{ date: D2, price: "1" }], opening: "90", rows: [{ kind: "buy", date: D2, amount: "1", balance: "89" }], lots: [{ date: D1, price: "10" }, { date: D2, price: "1" }] });
+  const a = run(f, st).analysis;
+  importInto(f, a, [], { crash: true });
+  const planned = a.plan.find((p) => p.role === "trade")!.row.sourceRecordId;
+  const buy = f.activities.find((x) => x.activityType === "BUY")!;
+  f.activities = f.activities.map((x) => (x === buy ? { ...x, recordId: planned } : x));
+  f.record = { ...f.record!, digest: digestOf(f.activities, f.record!.to) };
+  const r = run(f, st);
+  assert.equal(r.analysis.batch.kind, "recovery");
+  assert.deepEqual(r.analysis.refusals.map((x) => x.code).sort(), ["overlap", "recovery-times"]);
+  assert.deepEqual(r.analysis.overlap.differing.map((d) => [d.recordId, d.fields]), [[planned, ["localDate"]]]);
+  assert.ok(codes(check(r), "C11").includes("overlap-differs"));
+});
+
+test("round 28, the drop/periods sweep: an add-on row after the checkpoint isn't committed history: C11 reports it as after `to`, not as history order", () => {
+  // 16/11 committed; an add-on deposit stored on 17/11 (after the record's `to`, no batch) at a late
+  // instant; then a drop of 18/11 (a gap). The 17/11 row is unexplained, but it isn't history the
+  // 18/11 rows must come after.
+  const f = emptyFake();
+  stage(f, csvDrop({ from: D1, to: D1, trades: [{ date: D1, price: "10" }], rows: [START[0], { kind: "buy", date: D1, amount: "10", balance: "90" }] }));
+  const dep = f.activities.find((x) => x.activityType === "DEPOSIT")!;
+  f.activities.push({ ...dep, recordId: `ws1:${"e".repeat(64)}`, localDate: D2, instant: "2026-11-30T12:00:00+00:00" });
+  const st = csvDrop({ from: D4, to: D4, trades: [{ date: D4, price: "1" }], opening: "90", rows: [{ kind: "buy", date: D4, amount: "1", balance: "89" }], lots: [{ date: D1, price: "10" }, { date: D4, price: "1" }] });
+  const rep = check(run(f, st));
+  assert.deepEqual(codes(rep, "C11"), ["overlap-after-to"]);
+});

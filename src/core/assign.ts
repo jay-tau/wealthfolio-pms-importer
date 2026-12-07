@@ -215,8 +215,9 @@ export function assign<L, R, VL, VR>(lefts: readonly L[], rights: readonly R[], 
     // Greedy: left classes by the upper end of their first window (optimal when compatibility is
     // that interval alone), each taking compatible right classes with room in its narrowest window.
     // (The order and the "full" marks below only save work: the augmenting paths make the matching
-    // maximum whatever the greedy pass did, so plain order, or marks in one ordering only, are
-    // equivalent mutants, round 4.)
+    // maximum whatever the greedy pass did, so plain order, or marks in one ordering only, give the
+    // same matching when the search finishes (round 4). They can change whether it finishes within
+    // the work budget, though: with less pruning, more candidates are charged (PR #7, round 28).)
     const firstHi = cl.map((c) => (near.length ? near[0].range(c.view)?.[1] : undefined));
     const byHi = [...cl.keys()].sort((x, y) => {
       const a = firstHi[x];

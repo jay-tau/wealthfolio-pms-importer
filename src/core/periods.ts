@@ -283,6 +283,7 @@ export function compareOverlap(
     ok: false,
   };
   if (committed) out.committed = committed;
+  // (`needsReview` is drawn from `differing`, so leaving it out here is an equivalent mutant: round 28.)
   out.ok = !storedUnmatched.length && !rebuiltUnmatched.length && !differing.length && !afterToUnexplained.length && !needsReview.length && !duplicates.length;
   return out;
 }

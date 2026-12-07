@@ -360,7 +360,9 @@ export function analyseDrop(input: DropInput): DropAnalysis {
   // global rank, so also counting it as fresh changes nothing. Without an open batch, every fresh
   // row is sent at 09:00:00 + k on its date with today's rules, and every committed row before that
   // date reads (with today's rules, as the host gives `localDate`) on an earlier date, so it's
-  // earlier: the check can only fail in recovery, where saved rows keep their instants.
+  // earlier: with parseable committed instants, the check can only fail in recovery, where saved
+  // rows keep their instants. (A committed instant that doesn't parse fails every fresh row, in any
+  // drop: periods.ts, historyOrder.)
   if (rounding.computed) {
     const storedById = new Map(stored.activities.map((a) => [a.recordId, a]));
     const recordTo = record?.to ?? null;

@@ -745,8 +745,10 @@ function matchSales<S extends ReplayItem>(groups: readonly GainsRow[][], sales: 
   const least = <T>(xs: T[], cmp: (a: T, b: T) => number) => xs.reduce((m, x) => (cmp(x, m) < 0 ? x : m), xs[0]);
   // Every row and disposal the views read is charged before any view is built (round 7), unless the
   // caller charged them already (realisedCheck, round 8: it reads them first, to group them).
-  const rows = groups.reduce((t, g) => t + g.length, 0) + sales.reduce((t, s) => t + (disposalsOf.get(s.recordId)?.length ?? 0), 0);
-  if (work && !precharged && !work.charge(rows)) return { pairs: [], left: [], right: [] };
+  if (work && !precharged) {
+    const rows = groups.reduce((t, g) => t + g.length, 0) + sales.reduce((t, s) => t + (disposalsOf.get(s.recordId)?.length ?? 0), 0);
+    if (!work.charge(rows)) return { pairs: [], left: [], right: [] };
+  }
   return assign<GainsRow[], S, GroupView, SaleView>(groups, sales, {
     work,
     keyL: (g) => `${g[0].isin}|${g[0].saleDate}|${quantity(g).toString()}`,
