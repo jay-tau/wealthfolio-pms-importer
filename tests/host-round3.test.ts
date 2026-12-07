@@ -345,7 +345,7 @@ test("C9: a drop that leaves every compared holdings value unchanged passes agai
   const start = w.clock.now();
   const o = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, second));
   assert.equal(o.kind, "imported", JSON.stringify(o));
-  assert.ok(w.clock.now() - start >= 2_000, "without a completion event, a second matching read a poll later decides");
+  assert.equal(w.clock.now() - start, 2_000, "without a completion event, a second matching read one poll later decides");
 });
 
 test("C9: an error event during that second look fails the import; a completion event after import decides at once", async () => {
@@ -602,4 +602,102 @@ test("deps: a fresh session's holds start empty; the add-on's default deps share
   assert.equal(hostDeps(new FakeHost()).holds, pendingHolds);
   assert.ok(Decimal.parse("1"));
   void ({} as CallEvent);
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Edges the round 3 sweep asked for
+
+test("C6: another tab's add-on rows appearing during checkImport stop the import before anything is sent", async () => {
+  const { w, accountId } = await afterS01();
+  w.host.hooks.push((e) => {
+    if (e.name === "checkImport" && e.phase === "after") {
+      const row = w.host.addonRows(accountId)[0];
+      w.host.rows.push({ ...row, id: "row-other-tab", sourceRecordId: `addon:pms-importer:ws1:${"9".repeat(64)}`, date: "2026-11-20T03:30:01+00:00" });
+    }
+  });
+  const base = w.host.calls.length;
+  const o = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S03)));
+  assert.ok(o.kind === "failed" && o.error.code === "activities-changed", JSON.stringify(o));
+  assert.equal(w.host.calls.slice(base).includes("importActivities"), false);
+});
+
+test("C3: the session that submitted measures its hold from the mark, not from when it next looks", async () => {
+  const { w, accountId } = await inception();
+  const { c, clock } = splitClock(w.clock.now());
+  const deps: HostDeps = { ...w.deps, clock };
+  w.host.importMode = "late";
+  await importDrop(deps, await evaluateDrop(deps, accountId, statementOf(S01)));
+  w.host.importMode = "normal";
+  c.mono += IMPORT_SETTLED_MS - 60_000;
+  c.wall += IMPORT_SETTLED_MS - 60_000;
+  assert.deepEqual((await evaluateDrop(deps, accountId, statementOf(S01))).blockers, [{ code: "import-pending" }]);
+  c.mono += 60_000;
+  c.wall += 60_000;
+  assert.deepEqual((await evaluateDrop(deps, accountId, statementOf(S01))).blockers, [], "ten minutes after the mark, on both clocks");
+});
+
+test("C9: an event from before this run's import (another account's recalculation) doesn't make a read fresh", async () => {
+  const { w, accountId, second } = await afterFirst();
+  w.host.autoRecalculate = false;
+  w.host.emitEvents = false;
+  w.host.hooks.push((e) => {
+    if (e.name === "checkImport" && e.phase === "after") w.host.emitComplete();
+  });
+  const start = w.clock.now();
+  assert.equal((await importDrop(w.deps, await evaluateDrop(w.deps, accountId, second))).kind, "imported");
+  assert.equal(w.clock.now() - start, 2_000, "it waited for the second look");
+});
+
+test("C9: a mismatch between two matches starts the second look over", async () => {
+  const { w, accountId, second } = await afterFirst();
+  w.host.autoRecalculate = false;
+  w.host.emitEvents = false;
+  const real = w.host.holdings.bind(w.host);
+  let reads = 0;
+  w.host.holdings = async (id: string) => (++reads === 2 ? [] : real(id));
+  const start = w.clock.now();
+  assert.equal((await importDrop(w.deps, await evaluateDrop(w.deps, accountId, second))).kind, "imported");
+  assert.equal(w.clock.now() - start, 6_000, "match, mismatch, match, match");
+});
+
+test("tab rule: confirming re-reads the owner key and the mapping right before the mapping's write", async () => {
+  for (const what of ["owner", "mapping"] as const) {
+    const w = world();
+    const s = await suggestListings(w.host, IND);
+    const option = s.options[s.preselected!];
+    w.host.hooks.push((e) => {
+      if (e.name === "storageSet" && e.phase === "after" && e.args[0] === listingOwnerKey("XNSE", "EXIND")) {
+        if (what === "owner") w.host.storage.set(listingOwnerKey("XNSE", "EXIND"), POW);
+        else w.host.storage.set(listingKey(IND), JSON.stringify({ symbol: "EXOTHER", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" }));
+      }
+    });
+    assert.deepEqual(await confirmListing(w.host, w.deps.locks, IND, option), { ok: false, reason: "changed" }, what);
+    if (what === "mapping") assert.equal(JSON.parse(w.host.storage.get(listingKey(IND))!).symbol, "EXOTHER", "the other tab's mapping stands");
+    else assert.equal(w.host.storage.has(listingKey(IND)), false);
+  }
+});
+
+test("tab rule: clearing a deleted asset re-reads the mapping right before writing it", async () => {
+  const { w } = await afterS01();
+  w.host.build = "web";
+  const mapping = (await readListing(w.host, IND))!;
+  w.host.assets = w.host.assets.filter((a) => a.id !== mapping.assetId);
+  w.host.hooks.push((e) => {
+    // Another tab changes the mapping while the profile is read (the read itself rejects: the asset is gone).
+    if (e.name === "assetProfile" && e.phase === "before") w.host.storage.set(listingKey(IND), JSON.stringify({ ...mapping, providerId: "OTHER" }));
+  });
+  const { clearDeletedAsset } = await import("../src/host/index.ts");
+  assert.deepEqual(await clearDeletedAsset(w.host, w.deps.locks, IND), { ok: false, reason: "not-deleted" });
+  assert.equal(JSON.parse(w.host.storage.get(listingKey(IND))!).assetId, mapping.assetId);
+});
+
+test("C4: a profile without a quote mode 3.13.1 gives isn't taken for a market-priced listing", async () => {
+  const { w, accountId } = await afterS01();
+  const real = w.host.assetProfile.bind(w.host);
+  w.host.assetProfile = async (id: string) => {
+    const { quoteMode: _, ...rest } = (await real(id)) as unknown as Record<string, unknown>;
+    return rest as never;
+  };
+  const e = await evaluateDrop(w.deps, accountId, statementOf(S03));
+  assert.ok(e.blockers.some((b) => b.code === "asset-changed"), JSON.stringify(e.blockers));
 });
