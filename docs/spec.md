@@ -876,6 +876,20 @@ it every drop would stay refused (`generation`). Storage has no compare-and-swap
 re-read and the write or delete right after it there's one call in which a change can't be seen;
 the per-account lock keeps every writer in this process out of it, and v1 supports one device.
 
+Forget's "no add-on activities left" can only be shown for an account Wealthfolio lists, active and
+not archived: 3.13.1's `getAll` leaves out an archived account's activities, so an empty list proves
+nothing there. Otherwise Forget refuses, deleting nothing, and the screen says to unarchive the
+account (or make it active) first. An activity list that isn't a list of activity objects is a host
+error, never "none left".
+
+Releasing an unfinished import (step 7 addition): an open batch whose plan hash names the listings
+it was planned with blocks every mapping change (§5). One that provably wrote nothing can be
+released, under the account's lock: the account listed, active and not archived, and no add-on row
+dated after the record's `to` (none at all before the first checkpoint), the record re-read
+unchanged. The record is then rewritten without its batch, or, before the first checkpoint, deleted
+(nothing was committed, and the next drop is a first import with a new generation). A batch that
+wrote rows can't be released: drop its files again to finish it, or Forget the account.
+
 ## 8. User flow and check screen
 
 1. **Drop.** One drop zone and a checklist of the reports needed, ticked as recognised.
@@ -889,12 +903,21 @@ the per-account lock keeps every writer in this process out of it, and v1 suppor
 
    Step 7's reading: the account question is asked once per client (its fingerprint): the answer
    is remembered under `client:<fingerprint>` (§7.2) and used while Wealthfolio lists the account;
-   the check screen's C3 says if it no longer fits. An account whose record is this client's is
+   the check screen's C3 says if it no longer fits. One exception: two clients can pick one empty
+   account before either imports, and once the other client's record is on it, this client's
+   remembered choice is dropped and the question asked again (C2 would refuse every drop). An account whose record is this client's is
    offered whether or not it's empty or passes C3; any other is offered only with no activities at
    all, no record, and C3's account rules passing. Accounts not offered are counted with the
-   reasons, not named. Creating is serialised per client, so a second click returns the account the
-   first one made. The note is shown with the account question. Each listing card appears until its
-   ISIN has a stored mapping.
+   reasons, not named; an account Wealthfolio returns in a form the add-on can't use (an ID that
+   isn't storage-safe, no name, flags that aren't booleans) isn't offered, and doesn't stop the
+   others. Creating is serialised per client, so a second click returns the account the first one
+   made. When Wealthfolio's reply to a create is lost, the account may exist: the screen refreshes
+   the choices (where it's offered as an empty account) before another create, saying so; when the
+   choice can't be saved, it's retried once with the known ID, then the account is offered to pick.
+   The note is shown with the account question. Each listing card appears until its ISIN has a
+   stored mapping; an answer retires its question even if the refresh after it fails, a refusal's
+   message stays through the refresh, and only a card's latest search is shown. A new drop starts
+   the questions afresh.
 3. **Check screen.** A verdict line ("Matches the statement up to 19/11" or "Doesn't match: 2
    problems"), the checks with ticks or crosses, activities to add grouped by day, and counts of
    already-imported rows and settlements of earlier trades. A totals block compares cash, cost and
