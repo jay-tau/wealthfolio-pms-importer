@@ -399,11 +399,23 @@ returns a record ID that wasn't sent, misses one, or returns one twice, nothing 
 
 Before anything is sent, every row `checkImport` returns must still carry what the add-on sent: the
 type, account, currency, subtype, symbol and exchange (absent, null and `""` alike), the asset ID
-when one was sent (a resolved one is fine when none was), the same instant (the `date` text may be
-written another way), the external flag when one was sent, and the add-on's metadata. A row changed
-in any of these fails the whole import before `import` is called, as an invalid row does: the
-read-back would only find it after it was stored. Fields Wealthfolio resolves (its row ID, the
-symbol's name, quote mode, an existing asset) are kept; only the five decimals are put back.
+when one was sent (dropped or changed alike count), the same instant (the `date` text may be
+written another way), the external flag when one was sent, and the add-on's metadata (compared with
+its keys sorted, as the core compares stored metadata: Wealthfolio 3.13.1 keeps JSON keys in the
+order it got them, but nothing here relies on that). A row changed in any of these fails the whole
+import before `import` is called, as an invalid row does: the read-back would only find it after it
+was stored.
+
+The rows sent to `import` are the planned rows themselves, exact decimal strings, `isDraft: false`
+and all, with one resolution of `checkImport`'s added: the asset ID it found for a trade sent
+without one. Nothing else it returns is copied, so a returned draft flag (3.13.1 stores a draft
+DRAFT), `forceImport` (which skips its duplicate check), comment, quote currency or FX rate never
+reaches `import`. That resolved asset is checked first (§5): each traded ISIN's rows to send, and its
+trades in the plan already stored, must be on one asset, or all on none yet (a new asset `import`
+creates), and a newly resolved asset must be the ISIN's confirmed listing and no other ISIN's.
+3.13.1 resolves an equity by its instrument key (`EQUITY:<symbol>@<MIC>`) whatever the existing
+asset's quote currency, so a USD asset with the confirmed symbol is caught here, before any row is
+written. Wealthfolio's timezone is read once more immediately before `import` (§7.2 step 3).
 
 `import` can fail in two ways, and the host layer handles both after every call:
 
