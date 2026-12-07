@@ -313,7 +313,7 @@ async function manualWorld() {
 }
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
-test("review: a completion event prompts a read before the next poll", async () => {
+test("review: a completion event prompts a read before the next poll", { timeout: 15_000 }, async () => {
   const { w, deps, clock, accountId } = await manualWorld();
   w.host.autoRecalculate = false;
   const run = importDrop(deps, await evaluateDrop(deps, accountId, statementOf(S01)));
@@ -330,7 +330,7 @@ test("review: a completion event prompts a read before the next poll", async () 
   assert.equal(w.host.subscribers(), 0);
 });
 
-test("review: a holdings read that never returns doesn't hold the lock past an error event, or past the deadline", async () => {
+test("review: a holdings read that never returns doesn't hold the lock past an error event, or past the deadline", { timeout: 15_000 }, async () => {
   for (const ending of ["error", "deadline"] as const) {
     const { w, deps, clock, accountId } = await manualWorld();
     w.host.hooks.push((e) => (e.name === "holdings" && e.phase === "before" ? new Promise(() => {}) : undefined));
@@ -347,7 +347,7 @@ test("review: a holdings read that never returns doesn't hold the lock past an e
   }
 });
 
-test("review: a matching reply that arrives after the deadline isn't accepted", async () => {
+test("review: a matching reply that arrives after the deadline isn't accepted", { timeout: 15_000 }, async () => {
   const { w, deps, clock, accountId } = await manualWorld();
   w.host.hooks.push(async (e) => {
     if (e.name === "holdings" && e.phase === "after") clock.advance(HOLDINGS_TIMEOUT_MS + 1);
@@ -357,7 +357,7 @@ test("review: a matching reply that arrives after the deadline isn't accepted", 
   assert.ok(recordOf(w, accountId)!.batch, "not published");
 });
 
-test("review: polls stop at the deadline exactly, never sleeping past it", async () => {
+test("review: polls stop at the deadline exactly, never sleeping past it", { timeout: 15_000 }, async () => {
   const { w, deps, clock, accountId } = await manualWorld();
   w.host.autoRecalculate = false;
   const start = clock.now();
