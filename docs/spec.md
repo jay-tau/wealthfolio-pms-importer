@@ -982,20 +982,31 @@ dates, so Forget, once no add-on activity is left, re-reads it and deletes it on
 same text; whatever keys it named stay, unread, since the next record gets a new generation. Without
 it every drop would stay refused (`generation`). Storage has no compare-and-swap, so between the
 re-read and the write or delete right after it there's one call in which a change can't be seen;
-the per-account lock keeps every writer in this process out of it, and v1 supports one device.
+the per-account lock keeps every writer of this add-on instance out of it (§7.2 for other tabs),
+and v1 supports one device.
 
 Forget's "no add-on activities left" can only be shown for an account Wealthfolio lists, active and
-not archived: 3.13.1's `getAll` leaves out an archived account's activities, so an empty list proves
-nothing there. Otherwise Forget refuses, deleting nothing, and the screen says to unarchive the
-account (or make it active) first. An activity list that isn't a list of activity objects is a host
-error, never "none left".
+not archived, before and after its activities are read: 3.13.1's `getAll` leaves out an archived
+account's activities, so an empty list proves nothing there, and an account archived while they're
+read would pass as empty. Otherwise Forget refuses, deleting nothing, and the screen says to
+unarchive the account (or make it active) first. An activity list that isn't a list of activity
+objects is a host error, never "none left". A record whose batch was marked submitted less than ten
+minutes ago (§7.2) is a batch whose rows may still land, though none shows now: Forget refuses with
+the same fixed text and the time it can go on, deleting nothing, until then (the stated assumption
+of §7.2).
 
 Releasing an unfinished import (step 7 addition): an open batch whose plan hash names the listings
 it was planned with blocks every mapping change (§5). One that provably wrote nothing can be
-released, under the account's lock: the account listed, active and not archived, and no add-on row
-dated after the record's `to` (none at all before the first checkpoint), the record re-read
-unchanged. The record is then rewritten without its batch, or, before the first checkpoint, deleted
-(nothing was committed, and the next drop is a first import with a new generation). A batch that
+released, under the account's lock: never handed to `import` (no submitted mark, §7.2; a marked one
+is recovered only by the same drop), the account listed, active and not archived before and after
+its activities are read, no add-on row dated after the record's `to` (none at all before the first
+checkpoint), and the committed rows still giving the record's digest (a batch row moved onto a
+committed date doesn't pass as "nothing written"). Then, each step after a re-read showing the
+record unchanged, so a crash at any call leaves a record the next release finishes from: the
+batch's interval keys (its dates after `to`, which a crash between step 4's key writes and its
+record write leaves) are deleted while the record still names them; then one write takes the
+batch and those dates off the record (or, before the first checkpoint, the record is deleted:
+nothing was committed, and the next drop is a first import with a new generation). A batch that
 wrote rows can't be released: drop its files again to finish it, or Forget the account.
 
 ## 8. User flow and check screen
