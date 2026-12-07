@@ -638,7 +638,7 @@ in the analysis; finding texts carry no figures, tolerances or dates.
 | --- | --- | --- |
 | C1 | Files | Required files present, one per kind; every row, total row and field count understood. Row shapes: Buy has Buy/Sell Amount < 0, Sell > 0, Sec. Tran. Tax Expenses > 0, Cash Deposits Dep/With > 0, each with the other three movement columns 0; Opening Balance has all four 0. Trades have Quantity > 0 and unit price > 0. Gains rows have a seen Remarks and Security Type. Open Lots group totals equal their group's lots (quantity exact; Total Cost within ₹0.005 × lots + ₹0.005), and the overall totals equal all lots |
 | C2 | Period and identity | `from` and `to` within 1 January 1990 … 31 December 2099 (§3.7; otherwise refused with the date-out-of-range description before anything else, the build and any interval read included); equal `from`/`to` across range reports; as-of dates = `to`; client code equal across files and to the stored fingerprint (§7.2). Transaction Statement: from ≤ trade date ≤ to, settlement date ≥ trade date, settled section iff settlement date ≤ to. Bank Book detail rows: from ≤ Set Date ≤ to, Tran Date ≤ Set Date. Pinned timezone equals Wealthfolio's (§3.7). First import: no Opening Balance row, no Open Lots Buy Date or Capital Gain/Loss Purchase Date before `from`. Later imports: no gap (§7.2: `from` ≤ the record's `to` + 1 calendar day; otherwise "Download them from <to + 1>", which the screen formats from the analysis) |
-| C3 | Account | No add-on activity that isn't POSTED; active, not archived, INR, SECURITIES, tracking TRANSACTIONS; `meta.accounting` cost-basis method FIFO, profile generic, scope account, and no lot-selection override (absent means Wealthfolio's defaults, which the spike confirmed are these; other `meta` fields such as `settingsJson` and timestamps are ignored; read as 3.13.1 reads it: each field camelCase or its snake_case alias, a missing or null field its default, values case-sensitive; `meta` that isn't JSON, an `accounting` that's null or not an object, a field given twice or an unknown value is one 3.13.1 can't calculate with, so C3 fails, as it does for any lot-selection strategy, which 3.13.1's calculator refuses); no activity without this add-on's record ID, at any date; the committed-history digest matches (§7.2) |
+| C3 | Account | No add-on activity that isn't POSTED; active, not archived, INR, SECURITIES, tracking TRANSACTIONS; `meta.accounting` cost-basis method FIFO, profile generic, scope account, and no lot-selection override (absent means Wealthfolio's defaults, which the spike confirmed are these; read exactly as 3.13.1's `accounting_settings` reads it: `meta` absent, null or blank after Rust's trim (Unicode White_Space: U+0085 is, U+FEFF isn't) is the defaults; JSON with no `accounting` member, including `[]`, `null`, a number or a string, where serde's `get` finds none, is the defaults; each field camelCase or its snake_case alias, a missing or null field its default, enum values case-sensitive; `settingsJson` may be any JSON value and `createdAt`/`updatedAt` must be text when present; other members are ignored; `meta` that isn't JSON, an `accounting` that's null or not an object, any field given with its alias too, a timestamp that isn't text or an unknown value is one 3.13.1 can't calculate with, so C3 fails, as it does for any lot-selection strategy, which 3.13.1's calculator refuses); no activity without this add-on's record ID, at any date; the committed-history digest matches (§7.2) |
 | C4 | Ledger legs | §3.6 pairing complete both ways; each Cash Deposits row has its DEPOSIT; each trade's Settlement Amount is within ₹0.01 of amount + STT (buy) or amount − STT (sell), and within ₹0.005 when STT is 0. An unpaired trade whose Buy or Sell row is there by name, side and dates, only its amount more than ₹0.005 off, is §3.2's printed-prices case: the finding names both rows (a carry-in's trade by its stored record ID) and gives §3.2's explanation |
 | C5 | Ledger cash | The feasibility interval (§3.4) never empties. Bank Total and Grand Total column sums are within ₹0.005 × rows + ₹0.005 of the rows' sum, and their Balance equals the last row's (the Opening Balance's when there's no detail row: a period whose Bank Book has nothing to settle prints only its Opening Balance and the footers). With no committed ledger date before `from`, the walk starts at [0, 0] and the Opening Balance is absent or 0.00; otherwise the Opening Balance ± ₹0.005 overlaps the stored interval of the last committed ledger date before `from`, and the walk starts from the overlap (§3.4); a drop without an Opening Balance row then fails. On committed ledger dates in [from, to] (≤ the record's `to`), the rebuilt stored-walk keys (§3.4: each date's key from the previous key, the date's total move and its closing band, so neither the matching nor the order of a date's rows changes it) and the stored keys cover the same dates and are equal (both bounds; when the stored walk empties, the dates before the one it empties on are still compared); the chosen matching's own walk must not empty; every committed date the record lists in `intervalDates` has its key. When the last committed ledger date before `from` is listed but its key is missing, only the missing key is reported: the Opening Balance, the walk's emptiness and the stored-key comparison all start from that key, so they'd be judged against an older key or zero, and aren't evaluated. An empty walk is reported only when it's proven: the stored walk (which every matching's walk lies within) is empty, citing the row where it empties, or the search ran through every candidate matching (§3.6). Keys after the record's `to` aren't committed and are ignored |
 | C6 | Pending at `to` | Pending trades at `to` include stored POSTED trades from earlier drops with settlement date > `to`. If any trade is pending, the Appraisal is required. When there is one, its Cash equals the Grand Total Balance and its Cash Rec/Payable is within ₹0.005 × n + ₹0.005 of Σ printed signed Settlement Amounts of the n pending trades (0 when none is pending), each pending entry counting its own (two stored rows sharing a record ID count twice, each its own amount). Replay cash at `to` − Grand Total Balance is within ₹0.01 × n + ₹0.005 of that same sum. A failing comparison names the close it used, its rows' pending trades and, for the Appraisal, its own rows. With no detail row in the Bank Book (only its Opening Balance), the Grand Total Balance may print the last committed day's half-paisa balance the other way from the drop that committed it (C5 allows either): the replay books that drop's print, so its cash is compared with the cash it books as settled at `to` instead, and a failure names that committed close by its ledger date (the checkpoint's last listed committed date before `from`, whether or not its key could be read), with the Opening Balance row as context; the Appraisal's Cash is still compared with the Grand Total Balance. Any other Rec/Payable content fails as unsupported (§9) |
@@ -663,9 +663,10 @@ quantities and cost basis equal the **replay's** values at `to` (an absent cash 
 Wealthfolio returns floats, compared within ₹0.0001), or until two minutes pass or an error event
 arrives, which is shown as a failure. This runs only when `to` is the account's latest imported
 date. The core's analysis says whether it runs (`holdingsCheck`), so the host can't skip it.
-In step 7's reading, the order after `import` is: read back the activities, resolve and record each
-traded ISIN's asset from them (§5), wait for the holdings, read the activities back again, then
-verify (§7.2 steps 3–4), so an edit during the wait is in what's verified. An event is only a prompt
+In step 7's reading, the order after `import` is: read back the activities, resolve each traded
+ISIN's asset from them (§5), check the rows (`commit`, before anything is recorded), record the
+assets, wait for the holdings, read the activities back again, then verify (§7.2 steps 3–4), so an
+edit during the wait is in what's verified. An event is only a prompt
 to read: the holdings are also read every 2 seconds, and a `getHoldings` that fails is read again
 (Wealthfolio may be mid-recalculation). If `onUpdateComplete` never fires, the poll still sees the
 holdings once they're recalculated; if they never match within the two minutes, the import fails
@@ -673,22 +674,40 @@ with the batch open, and dropping the same files again recovers it: nothing is s
 holdings are checked again. Rows are only sent when the drop extends the account's history (rows on
 committed days must already be stored, C11), which makes `holdingsCheck` true, so every import that
 inserts rows waits. Every read and every pause races the two-minute deadline and the error event
-(a read that never returns can't hold the account's lock past either), the pause before the last
-read ends at the deadline, unused timers and waiters are cancelled, and a matching reply that
-arrives after the deadline isn't accepted. The comparison: cash is the INR cash rows (a row's
-currency is its instrument's, or its local currency when the instrument has none; any other
-currency fails), an absent cash row counting as 0; a security position of exactly zero is closed
-and skipped (3.13.1 doesn't list closed positions); every other position must be one the replay
-holds and carry a cost basis.
+(a read that never returns can't hold the account's lock past either), the deadline is kept on a
+monotonic clock (setting the wall clock back doesn't extend it), the pause before the last read
+ends at the deadline, unused timers and waiters are cancelled on every exit, and a matching reply
+that arrives after the deadline isn't accepted, nor one read while an error event came in (it can
+arrive after the read settles and before the wait resumes). Unsubscribing is awaited, since the
+host's unsubscribe returns a promise though the SDK types it as returning nothing. The comparison:
+each float is converted to the exact decimal it is; cash is the INR cash rows (a row's currency is
+its instrument's, or its local currency when the instrument has none; any other currency fails), an
+absent cash row counting as 0; a security position whose float is exactly zero is closed and
+skipped (3.13.1 doesn't list closed positions), and any other, however small, must be one the
+replay holds and carry a cost basis.
 
 Two drops are refused before anything is staged, because their holdings check couldn't pass
 (3.13.1 counts in holdings only activities dated up to today in its timezone, and returns floats):
 a planned activity dated after today in Wealthfolio's zone ("This drop has activities dated after
 today, which Wealthfolio's holdings don't count yet: import it once they're past"), and, when the
-host check would run, a cash balance, holding quantity or cost basis of 2^40 (₹1,09,95,11,62,776)
-or more in magnitude, where a float's spacing (2^-12 and up) can put an exact value outside the
-₹0.0001 tolerance ("This drop's values are too large for Wealthfolio's holdings to be checked to
-the paisa"). Both are the host's refusals, beside the check report. It proves Wealthfolio agrees with the replay; C5–C9 already proved the replay agrees with the
+host check would run, a cash balance, holding quantity or cost basis of 2^36 (₹68,71,94,76,736,
+about ₹6,872 crore) or more in magnitude ("This drop's values are too large for Wealthfolio's
+holdings to be checked to the paisa"). Both are the host's refusals, beside the check report.
+
+The bound comes from how 3.13.1 sends a holdings value, not from one correctly rounded conversion.
+Wealthfolio holds it as a rust_decimal Decimal x (a 96-bit mantissa m, a scale s of 0 to 28) and
+serialises it with rust_decimal 1.43.0's `to_f64` (its serde-float feature, the workspace's pinned
+version), which for s > 0 converts the integral part and the fraction separately and adds them,
+then scales the sum by 10^s, rounds it, and divides back. With u = 2^-53 and x below 2^36: the
+integral part converts exactly (it's below 2^53); the fraction F = fl(fl(m mod 10^s) / fl(10^s))
+is within 3u of the true one; their sum v = fl(I + F) is within E = u·(x + 3.0001) of x. If the
+scaled sum P = fl(v·10^s) is within ½ of m, the rounding recovers m and the result is fl(m/10^s),
+within 2u·x of x; otherwise the rounding moves it at most ½ + |P − m| ≤ 2|P − m|, so the result is
+within 2(E + u·v) + u·x of x; past 2^53 the rounding does nothing and the result is within E + 2u·v.
+For s = 0 it's one rounding of an integer below 2^53: exact. So the error is at most about
+5u·x + 6u, which below 2^36 is under ₹0.0000381: within the ₹0.0001 tolerance with a margin of over
+2.6 times, for any scale, the cost basis's 28 included. At 2^40 that bound is ₹0.00061, and a real
+value fails: a one-share buy at ₹10,99,51,16,27,000.1473 comes back as …000.1474609375. It proves Wealthfolio agrees with the replay; C5–C9 already proved the replay agrees with the
 statement. `getHoldings` returns `lots: null`. `portfolio.getHolding` (singular) returns an asset's
 open lots, but the manifest doesn't declare it (§12), and no SDK call returns disposals or closed
 lots, so this in-app
