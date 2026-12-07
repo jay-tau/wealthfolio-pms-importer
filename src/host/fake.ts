@@ -117,7 +117,7 @@ export class FakeHost implements HostPort {
   failRecalculation = false;
 
   private seq = 0;
-  private ids = 0;
+  private ids = new Map<string, number>();
   private complete: (() => void)[] = [];
   private error: (() => void)[] = [];
   private holdingsOf = new Map<string, HostHolding[]>();
@@ -125,9 +125,11 @@ export class FakeHost implements HostPort {
   // -------------------------------------------------------------------------------------------------
   // Test helpers (not calls)
 
+  /** IDs numbered per kind, so an asset's ID doesn't depend on how many rows were checked first. */
   newId(kind: string): string {
-    this.ids++;
-    return `${kind}-${String(this.ids).padStart(4, "0")}`;
+    const n = (this.ids.get(kind) ?? 0) + 1;
+    this.ids.set(kind, n);
+    return `${kind}-${String(n).padStart(4, "0")}`;
   }
 
   addAccount(over: Partial<HostAccount> = {}): HostAccount & { isDefault?: boolean } {

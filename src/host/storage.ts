@@ -93,11 +93,12 @@ export type RecordRead =
   /** Stored, but not a record this add-on wrote (spec §7.2): the core refuses the drop (`generation`). */
   | { kind: "unreadable"; text: string };
 
+/** The record, read back only in the exact text serializeRecord writes (as every stored form here). */
 export async function readRecord(host: HostPort, accountId: string): Promise<RecordRead> {
   const text = await storageRead(host, accountKey(accountId));
   if (text === null) return { kind: "none" };
   const record = parseRecord(text);
-  return record ? { kind: "ok", record, text } : { kind: "unreadable", text };
+  return record && serializeRecord(record) === text ? { kind: "ok", record, text } : { kind: "unreadable", text };
 }
 
 /**
