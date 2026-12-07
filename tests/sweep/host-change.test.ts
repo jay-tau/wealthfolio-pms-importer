@@ -8,9 +8,9 @@
 //   crash at the same call, the change, then the operation again in a new session, waiting out any
 //   hold).
 // The only changes allowed to go unseen are those inside the accepted windows: right before a
-// write, after its re-read; inside a write's final validation group (from where the code marks it,
-// src/host/probe.ts, to the write), the import's group (from the final guard to `import`) being the
-// stated import exception. Made-up accounts, listings and amounts only.
+// write, after its first re-read; inside a write's final validation group (after its first call,
+// which the code marks, src/host/probe.ts, to the write), the import's group (from the final guard
+// to `import`) being the stated import exception. Made-up accounts, listings and amounts only.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -19,7 +19,7 @@ import type { Statement } from "../../src/wealthspectrum/types.ts";
 import type { CallName } from "../../src/host/fake.ts";
 import {
   type Evaluation, IMPORT_SETTLED_MS, KeyedQueue, chooseAccount, clearDeletedAsset, confirmListing, createAccount, evaluateDrop, firstRunState, forgetAccount,
-  importDrop, listingKey, listingOwnerKey, normaliseActivities, rankResults, readListing, releaseBatch, suggestListings,
+  assetOwnerKey, importDrop, listingKey, listingOwnerKey, normaliseActivities, rankResults, readListing, releaseBatch, suggestListings,
 } from "../../src/host/index.ts";
 import { probe } from "../../src/host/probe.ts";
 import { IND, TEX, TZ, type World, answerFirstRun, restart, statementOf, world } from "../support/host-world.ts";
@@ -158,7 +158,12 @@ const OPS: Op[] = [
       return c;
     },
     run: async (c) => (await clearDeletedAsset(c.w.host, c.w.deps.locks, IND)).ok,
-    fresh: async (c) => (await clearDeletedAsset(c.w.host, new KeyedQueue(), IND)).ok,
+    // Done, or nothing left to do: the mapping already without its asset (a crash after its write
+    // leaves only the old owner key, which isn't believed).
+    fresh: async (c) => {
+      const r = await clearDeletedAsset(c.w.host, new KeyedQueue(), IND);
+      return r.ok || (r.reason === "no-asset" && (await readListing(c.w.host, IND))?.assetId === undefined && (await readListing(c.w.host, IND)) !== undefined);
+    },
   },
   {
     name: "choose an account",
@@ -290,16 +295,40 @@ async function cleanRun(op: Op): Promise<{ calls: CallName[]; window: Set<number
   const window = new Set<number>();
   calls.forEach((name, i) => {
     if (!WRITES.has(name)) return;
-    // Right before a write, after its re-read: the write itself, and the storage reads just before it.
+    // Right before a write, after its re-reads: the write itself, and every read of the run of
+    // storage and account reads just before it but the first (a change before the first re-read is
+    // one it must see).
     window.add(i + 1);
-    for (let j = i - 1; j >= 0 && (calls[j] === "storageGet" || calls[j] === "listAccounts"); j--) window.add(j + 1);
+    let first = i;
+    while (first > 0 && (calls[first - 1] === "storageGet" || calls[first - 1] === "listAccounts")) first--;
+    for (let j = first + 1; j < i; j++) window.add(j + 1);
   });
   for (const g of groups) {
-    // From the group's first call to its write (the import's to `import` itself).
+    // After the group's first call, to its write (the import's to `import` itself): a change before
+    // the group's first call is one the group must see.
     const end = calls.findIndex((name, i) => i >= g.at && (g.name === "import" ? name === "importActivities" : WRITES.has(name)));
-    for (let k = g.at + 1; k <= (end < 0 ? calls.length : end + 1); k++) window.add(k);
+    for (let k = g.at + 2; k <= (end < 0 ? calls.length : end + 1); k++) window.add(k);
   }
   return { calls, window };
+}
+
+/**
+ * The host's state as the add-on reads it: an owner key no mapping backs isn't believed (spec §5),
+ * so one left by a crash between a mapping's write and the old owner key's delete, which a fresh
+ * run finds nothing to do about, counts as absent.
+ */
+function believed(c: Ctx): string {
+  const snap = JSON.parse(c.w.host.snapshot()) as { storage: [string, string][] };
+  const backed = new Set<string>();
+  for (const [key, value] of snap.storage) {
+    if (!key.startsWith(listingKey(""))) continue;
+    const isin = key.slice(listingKey("").length);
+    const m = JSON.parse(value) as { symbol?: string; exchangeMic?: string; assetId?: string };
+    if (m.symbol !== undefined && m.exchangeMic !== undefined) backed.add(`${listingOwnerKey(m.exchangeMic, m.symbol)}\u0000${isin}`);
+    if (m.assetId !== undefined) backed.add(`${assetOwnerKey(m.assetId)}\u0000${isin}`);
+  }
+  snap.storage = snap.storage.filter(([key, value]) => !(key.startsWith("listing:") || key.startsWith("asset:")) || backed.has(`${key}\u0000${value}`));
+  return JSON.stringify(snap);
 }
 
 /** What must hold after any run: no add-on row outside a record's history or batch, no quote written. */
@@ -355,8 +384,21 @@ async function sweep(op: Op): Promise<{ pairs: number; found: string[]; windowed
       }
       invariants(c, label, found);
       if (!ok) continue;
-      // The reference: a crash at the same call, the change, then a fresh run.
+      // The reference: a crash at the same call, the change, then a fresh run. A fresh run started
+      // where the run was draws the generations the run drew from there: the crashed run's are
+      // handed out again.
       const ref = await op.setup();
+      const random = ref.w.deps.random;
+      const drawn: string[] = [];
+      const again: string[] = [];
+      ref.w.deps.random = {
+        salt: () => random.salt(),
+        generation: () => {
+          const g = again.shift() ?? random.generation();
+          drawn.push(g);
+          return g;
+        },
+      };
       const rbase = ref.w.host.calls.length;
       ref.w.host.hooks.push((e) => {
         if (e.index === rbase + k && e.phase === "before") throw new Error("crash");
@@ -367,6 +409,7 @@ async function sweep(op: Op): Promise<{ pairs: number; found: string[]; windowed
         // The crash.
       }
       ref.w.host.hooks = [];
+      again.push(...drawn.splice(0));
       change.apply(ref);
       let refOk = false;
       try {
@@ -375,7 +418,7 @@ async function sweep(op: Op): Promise<{ pairs: number; found: string[]; windowed
         refOk = false;
       }
       if (!refOk) found.push(`${label}: it succeeded, but a fresh run after the change refuses`);
-      else if (c.w.host.snapshot() !== ref.w.host.snapshot()) found.push(`${label}: it wrote something other than a fresh run after the change`);
+      else if (believed(c) !== believed(ref)) found.push(`${label}: it wrote something other than a fresh run after the change`);
     }
   }
   return { pairs, found, windowed };
@@ -384,6 +427,10 @@ async function sweep(op: Op): Promise<{ pairs: number; found: string[]; windowed
 for (const op of OPS) {
   test(`change sweep: ${op.name}`, { timeout: 110_000 }, async () => {
     const { pairs, found, windowed } = await sweep(op);
+    if (process.env.PMS_SWEEP === "calls") {
+      const { calls, window } = await cleanRun(op);
+      console.log(`${op.name}: ${calls.map((c, i) => `${i + 1}${window.has(i + 1) ? "*" : ""} ${c}`).join(", ")}`);
+    }
     if (process.env.PMS_SWEEP) {
       console.log(`${op.name}: ${pairs} (call, change) pairs; ${found.length} found; ${windowed.length} inside an accepted window`);
       for (const x of windowed) console.log(`  window: ${x}`);

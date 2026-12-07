@@ -398,3 +398,71 @@ test("restart keeps nothing of the session: a reload's holds are fresh", async (
   const { w } = await inception();
   assert.notEqual(restart(w).deps.holds, w.deps.holds);
 });
+
+// ---------------------------------------------------------------------------------------------------
+// The change sweep's findings (tests/sweep/host-change.test.ts), each failing before its fix
+
+test("sweep: an account archived after Forget's mark stops it before the next delete; unarchived, Forget finishes", async () => {
+  const { w, accountId } = await afterS01();
+  w.host.rows = w.host.rows.filter((r) => r.accountId !== accountId);
+  const keys = recordOf(w, accountId)!.intervalDates.length;
+  assert.ok(keys > 0);
+  let archived = false;
+  w.host.hooks.push((e) => {
+    if (e.name === "storageSet" && e.phase === "after" && String(e.args[1]).includes('"forgetting":true') && !archived) {
+      archived = true;
+      w.host.accounts.find((a) => a.id === accountId)!.isArchived = true;
+    }
+  });
+  assert.equal((await forgetAccount(w.deps, accountId)).kind, "account-hidden");
+  const left = recordOf(w, accountId)!;
+  assert.equal(left.forgetting, true);
+  assert.ok(w.host.storage.has(intervalKey(accountId, left.generation, left.intervalDates[0])), "nothing deleted after the archive");
+  w.host.hooks = [];
+  w.host.accounts.find((a) => a.id === accountId)!.isArchived = false;
+  assert.equal((await forgetAccount(w.deps, accountId)).kind, "forgotten");
+  assert.equal(w.host.storage.has(accountKey(accountId)), false);
+});
+
+test("sweep: a committed row edited between a release's deletes stops it before the next one", async () => {
+  const { w, accountId } = await afterS01();
+  w.host.hooks.push((e) => {
+    if (e.name === "checkImport" && e.phase === "before") throw new Error("made-up failure");
+  });
+  await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S03)));
+  w.host.hooks = [];
+  const staged = recordOf(w, accountId)!;
+  assert.ok(staged.batch && staged.batch.submittedAt === undefined);
+  const uncommitted = staged.intervalDates.filter((d) => d > staged.to!);
+  assert.ok(uncommitted.length > 1);
+  let edited = false;
+  w.host.hooks.push((e) => {
+    if (e.name === "storageDelete" && e.phase === "after" && !edited) {
+      edited = true;
+      const row = w.host.rows.find((r) => r.accountId === accountId && r.sourceRecordId?.startsWith("addon:") && r.activityType === "DEPOSIT")!;
+      row.amount = String(Number(row.amount) + 1);
+    }
+  });
+  const { releaseBatch } = await import("../src/host/index.ts");
+  const base = w.host.calls.length;
+  assert.equal((await releaseBatch(w.deps, accountId)).kind, "history-changed");
+  assert.equal(recordOf(w, accountId)!.batch?.planHash, staged.batch.planHash, "the batch stays");
+  assert.equal(w.host.calls.slice(base).filter((c) => c === "storageDelete").length, 1, "no delete after the edit");
+});
+
+test("sweep: another client's record on a just-created account before its choice is saved: not remembered", async () => {
+  const host = new FakeHost();
+  const fingerprint = "f".repeat(64);
+  host.hooks.push((e) => {
+    if (e.name === "createAccount" && e.phase === "after") {
+      const id = (e.result as { id: string }).id;
+      host.storage.set(accountKey(id), serializeRecord({
+        fingerprint: "e".repeat(64), timezone: TZ, generation: "other-tab", to: null, digest: digestOf([], null), intervalDates: [],
+        batch: { from: "2026-11-01", to: "2026-12-31", planHash: "e".repeat(64) },
+      }));
+    }
+  });
+  const r = await createAccount(host, new KeyedQueue(), fingerprint);
+  assert.ok(!r.ok && r.reason === "other-client", JSON.stringify(r));
+  assert.equal(host.storage.has(`client:${fingerprint}`), false);
+});
