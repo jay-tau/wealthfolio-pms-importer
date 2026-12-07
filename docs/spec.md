@@ -692,7 +692,11 @@ relies on finding keys by prefix: every key the add-on reads or deletes is named
      (every check result and every value the screen displays, compared exactly as computed
      before any rounding for display, including the cash, cost and realised-gain totals; the full normalised plan, rounding activities included; the record IDs
      selected to send; and every interval's exact bounds), nothing is written and the screen
-     refreshes with the new results.
+     refreshes with the new results. (Step 7 compares one canonical text of everything computed:
+     the report, the whole analysis, the replay's totals, the listings, the account's facts, the
+     record as stored, the host's refusals and the timezone setting.) The drop goes on only when
+     the check report is importable (`checkDrop(…).importable`, not just an empty refusal list)
+     and no host refusal (§5's assets and listings) stands.
   2. Write the record with `batch`, and the drop's ledger dates added to `intervalDates`, before
      calling `import` (so every key step 4 writes is listed before it exists). On the first import
      (no record), the record is created with `fingerprint`, `timezone`, a new `generation`, `to:
