@@ -40,6 +40,7 @@ const ALLOWED: { file: string; snippet: string; why: string }[] = [
   { file: "instant.ts", snippet: "new Date(Number(whole) * 1000)", why: "whole epoch seconds (an exact bigint) to milliseconds, only to format the date and time" },
   { file: "instant.ts", snippet: "Decimal.of(1).sub(", why: "the literal 1" },
   { file: "record.ts", snippet: "Number.isNaN(t)", why: "Date.parse's result for a calendar date" },
+  { file: "record.ts", snippet: "Number.isSafeInteger(b.submittedAt)", why: "a batch's submitted mark: whole epoch milliseconds, not money" },
   { file: "record.ts", snippet: "new Uint8Array(Math.ceil(RANGE_DAYS / 8))", why: "the bitmap's byte count" },
   { file: "record.ts", snippet: "bin.length > Math.ceil(RANGE_DAYS / 8)", why: "the bitmap's byte count" },
   { file: "sha256.ts", snippet: "Math.ceil((data.length + 9) / 64) * 64", why: "SHA-256 block padding length" },

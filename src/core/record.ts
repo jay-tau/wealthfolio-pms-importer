@@ -93,7 +93,7 @@ export function serializeRecord(r: AccountRecord): string {
   return JSON.stringify({
     fingerprint: r.fingerprint, timezone: r.timezone, generation: r.generation, to: r.to, digest: r.digest,
     intervalDays: encodeDays(r.intervalDates),
-    ...(r.batch ? { batch: { from: r.batch.from, to: r.batch.to, planHash: r.batch.planHash } } : {}),
+    ...(r.batch ? { batch: { from: r.batch.from, to: r.batch.to, planHash: r.batch.planHash, ...(r.batch.submittedAt !== undefined ? { submittedAt: r.batch.submittedAt } : {}) } } : {}),
     ...(r.forgetting ? { forgetting: true } : {}),
   });
 }
@@ -124,10 +124,13 @@ export function parseRecord(text: string): AccountRecord | undefined {
   if (batch !== undefined) {
     if (!batch || typeof batch !== "object" || Array.isArray(batch)) return undefined;
     const b = batch as Record<string, unknown>;
-    if (Object.keys(b).length !== 3 || !isDate(b.from) || !isDate(b.to) || typeof b.planHash !== "string") return undefined;
+    const keys = Object.keys(b);
+    if (keys.some((k) => !["from", "to", "planHash", "submittedAt"].includes(k)) || !isDate(b.from) || !isDate(b.to) || typeof b.planHash !== "string") return undefined;
+    // The submitted mark, when present: a whole, non-negative millisecond count.
+    if (b.submittedAt !== undefined && (typeof b.submittedAt !== "number" || !Number.isSafeInteger(b.submittedAt) || b.submittedAt < 0)) return undefined;
     // A batch is a drop's period: `from` after `to` isn't one any drop could have staged.
     if (b.from > b.to) return undefined;
-    out.batch = { from: b.from, to: b.to, planHash: b.planHash } satisfies Batch;
+    out.batch = { from: b.from, to: b.to, planHash: b.planHash, ...(b.submittedAt !== undefined ? { submittedAt: b.submittedAt as number } : {}) } satisfies Batch;
   }
   if (forgetting) out.forgetting = true;
   return out;

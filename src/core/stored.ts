@@ -53,6 +53,12 @@ export interface Batch {
   from: LocalDate;
   to: LocalDate;
   planHash: string;
+  /**
+   * When the host last handed this batch's rows to `import` (epoch milliseconds), written just
+   * before the call: Wealthfolio may still write them after its client gives up waiting, so until
+   * the host can show that can't happen, the batch isn't released or forgotten (spec §7.2, §7.3).
+   */
+  submittedAt?: number;
 }
 
 /** `account:<accountId>` (spec §7.2). */

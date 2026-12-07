@@ -467,8 +467,10 @@ function recordBody(
   // storage path dropping the sort changes nothing (round 12: an equivalent mutant).
   const intervalDates = [...new Set([...base.intervalDates, ...Object.keys(intervals)])].sort();
   // On recovery the record already holds this very batch (same from, to and plan hash: that's what
-  // made it a recovery), so writing it again leaves it as it was.
-  return { ...base, intervalDates, batch: { from, to, planHash } };
+  // made it a recovery), so writing it again leaves it as it was, its submitted mark included: rows
+  // handed to `import` before may still land (spec §7.2).
+  const mark = base.batch && base.batch.from === from && base.batch.to === to && base.batch.planHash === planHash ? base.batch.submittedAt : undefined;
+  return { ...base, intervalDates, batch: { from, to, planHash, ...(mark !== undefined ? { submittedAt: mark } : {}) } };
 }
 
 export type CommitResult =
