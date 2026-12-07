@@ -2,9 +2,12 @@
 // (tests/support/period.ts) go through the first-run answers, the screen's evaluation, the write
 // protocol, recovery and Forget, against the in-memory fake of Wealthfolio. Drops are interrupted at a
 // drawn call of the write protocol: a crash before or after it, a timezone change, another writer
-// storing a row before `checkImport`, an invalid row, a short or rejected import, a recalculation
-// that never comes, an edit to a committed row during the wait; Forget is interrupted at a drawn call
-// too. After every step:
+// storing a row before `checkImport`, an invalid row, a short or rejected import, an import the
+// client gives up on that lands later (before the retry, or after a retry the submitted mark makes
+// wait) or never, a recalculation that never comes, an edit to a committed row during the wait;
+// Forget is interrupted at a drawn call too. A batch handed to import with none of its rows visible
+// makes drops and Forget wait until ten minutes after its mark; by the stated assumption (spec §7.2)
+// a late import has landed or been abandoned by then. After every step:
 // - settled cash of the stored rows equals the Bank Book's printed balance on every committed ledger
 //   date, and the generator's exact balance lies in that date's stored interval;
 // - the account's lots (its committed rows replayed FIFO) are the generator's open lots;
@@ -26,7 +29,7 @@ import {
 import { Decimal, type Statement, readDrop } from "../src/wealthspectrum/index.ts";
 import type { CallEvent, CallName } from "../src/host/fake.ts";
 import {
-  type ImportOutcome, type ImportRow, coreListing, evaluateDrop, forgetAccount, importDrop, normaliseActivities, parseInterval, parseListing, confirmListing, suggestListings, listingKey,
+  type ImportOutcome, type ImportRow, IMPORT_SETTLED_MS, coreListing, evaluateDrop, forgetAccount, importDrop, normaliseActivities, parseInterval, parseListing, confirmListing, suggestListings, listingKey,
 } from "../src/host/index.ts";
 import { plain } from "./support/decimal.ts";
 import { type History, type Period, SECURITIES, consecutive, histories, slice, startsWithoutGap } from "./support/period.ts";
@@ -90,7 +93,21 @@ interface At { name: CallName; nth: number }
 type Interruption =
   | { kind: "crash"; at: At; phase: "before" | "after" }
   | { kind: "timezone"; at: At }
-  | { kind: "duplicate" | "invalid" | "short" | "reject" | "no-recalculation" | "edit-during-wait" };
+  | { kind: "duplicate" | "invalid" | "short" | "reject" | "late" | "no-recalculation" | "edit-during-wait" };
+
+/**
+ * A submitted batch none of whose rows shows is waited for (spec §7.2): an import the client gave up
+ * on lands now, or it's abandoned and the ten minutes pass.
+ */
+function settleLateImport(tc: TestCase, m: Model): void {
+  if (m.w.host.late.length && tc.draw(gs.booleans())) {
+    m.w.host.land();
+    count("late import landed");
+  } else {
+    m.w.host.abandon();
+    m.w.clock.advance(IMPORT_SETTLED_MS);
+  }
+}
 
 /** Drop [from, to] through the host layer, interrupted as drawn; check the outcome against the model. */
 async function drop(tc: TestCase, m: Model, from: string, to: string, interruption?: Interruption): Promise<ImportOutcome | undefined> {
@@ -98,7 +115,23 @@ async function drop(tc: TestCase, m: Model, from: string, to: string, interrupti
   m.w = restart(m.w);
   const { w } = m;
   const st = statementOf(m, from, to);
-  const screen = await evaluateDrop(w.deps, m.accountId, st);
+  // An import the client gave up on may land before the user retries.
+  if (w.host.late.length && tc.draw(gs.booleans())) {
+    w.host.land();
+    count("late import landed before the retry");
+  }
+  let screen = await evaluateDrop(w.deps, m.accountId, st);
+  if (screen.blockers.some((b) => b.code === "import-pending")) {
+    // Handed to import less than ten minutes ago and none of its rows shows: the drop waits, and
+    // stores nothing meanwhile; then the late import lands, or the ten minutes pass.
+    assert.ok(recordOf(m)?.batch?.submittedAt !== undefined, "only a submitted batch waits");
+    const before = w.host.snapshot();
+    assert.equal((await importDrop(w.deps, screen)).kind, "refused");
+    assert.equal(w.host.snapshot(), before, "a waiting drop stores nothing");
+    count("import pending");
+    settleLateImport(tc, m);
+    screen = await evaluateDrop(w.deps, m.accountId, st);
+  }
   const expected = accepts(m, from, to);
   note(tc, m, `[${from},${to}] ${interruption ? JSON.stringify(interruption) : ""}: ${screen.analysis?.refusals.map((r) => r.code).join(",") || (screen.importable ? "ok" : "checks refuse")}`);
   assert.equal(screen.importable, expected, "the screen admits exactly what the model does");
@@ -138,7 +171,7 @@ async function drop(tc: TestCase, m: Model, from: string, to: string, interrupti
       }
     });
   }
-  if (i?.kind === "short" || i?.kind === "reject") w.host.importMode = i.kind;
+  if (i?.kind === "short" || i?.kind === "reject" || i?.kind === "late") w.host.importMode = i.kind;
   if (i?.kind === "no-recalculation") w.host.autoRecalculate = false;
   if (i?.kind === "edit-during-wait") {
     const committed = recordTo(m);
@@ -211,7 +244,7 @@ const CALLS: CallName[] = [
   "holdings", "storageGet", "listAccounts", "assetProfile", "onUpdateComplete", "onUpdateError",
 ];
 const interruption = (tc: TestCase): Interruption => {
-  const kind = tc.draw(gs.sampledFrom(["crash", "crash", "crash", "timezone", "timezone", "duplicate", "invalid", "short", "reject", "no-recalculation", "edit-during-wait"] as const));
+  const kind = tc.draw(gs.sampledFrom(["crash", "crash", "crash", "timezone", "timezone", "duplicate", "invalid", "short", "reject", "late", "late", "no-recalculation", "edit-during-wait"] as const));
   const at = (): At => ({ name: tc.draw(gs.sampledFrom(CALLS)), nth: pick(tc, 1, 3) });
   if (kind === "crash") return { kind, at: at(), phase: tc.draw(gs.sampledFrom(["before", "after"] as const)) };
   if (kind === "timezone") return { kind, at: at() };
@@ -263,7 +296,19 @@ const machine: hegel.stateful.StateMachine<Model> = {
       tc.assume(recordOf(m) !== undefined);
       m.w = restart(m.w);
       const { w } = m;
+      // The user deletes the account's activities once any late import has landed (or won't).
+      if (w.host.late.length) settleLateImport(tc, m);
       w.host.rows = w.host.rows.filter((r) => r.accountId !== m.accountId);
+      // A submitted batch whose rows are gone may still be landing them: Forget waits for its mark,
+      // writing nothing.
+      const mark = recordOf(m)?.batch?.submittedAt;
+      if (mark !== undefined && w.clock.now() < mark + IMPORT_SETTLED_MS) {
+        const before = w.host.snapshot();
+        assert.equal((await forgetAccount(w.deps, m.accountId)).kind, "import-pending");
+        assert.equal(w.host.snapshot(), before, "a waiting Forget changes nothing");
+        count("forget import-pending");
+        w.clock.advance(IMPORT_SETTLED_MS);
+      }
       const call = pick(tc, 0, 12);
       const base = w.host.calls.length;
       if (call > 0) {
@@ -369,6 +414,7 @@ test("host stateful: drops, overlaps, gaps and Forget, interrupted at any call, 
     const seen = Object.fromEntries([...stats].sort());
     if (process.env.PMS_STATS) console.log(JSON.stringify(seen, null, 1));
     // The broad paths happened (every stage's failures are swept call by call in host-protocol.test.ts).
-    for (const k of ["imported", "refused", "recovery imported", "forget forgotten"]) assert.ok(seen[k] > 0, k);
+    for (const k of ["imported", "refused", "recovery imported", "forget forgotten", "interrupted late", "import pending"]) assert.ok(seen[k] > 0, k);
+    assert.ok(seen["late import landed"] > 0 || seen["late import landed before the retry"] > 0, "a late import landed");
     assert.ok(Object.keys(seen).some((k) => k.startsWith("failed ")), "some run failed");
   }));
