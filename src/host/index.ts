@@ -4,7 +4,7 @@
 
 export * from "./port.ts";
 export { sdkPort } from "./sdk.ts";
-export { type HostDeps, IMPORT_SETTLED_MS, PendingHolds, hostDeps, pendingHolds } from "./deps.ts";
+export { type HostDeps, IMPORT_CLIENT_BUDGET_MS, IMPORT_SETTLED_MS, PendingHolds, SEND_WINDOW_MS, hostDeps, pendingHolds } from "./deps.ts";
 export {
   type RustDecimal, effectiveContractMultiplier, isOne, isPositive, rustDecimalF64, rustDecimalFromF64, rustDecimalFromStr,
 } from "./rust-decimal.ts";
@@ -17,7 +17,8 @@ export {
 } from "./storage.ts";
 export {
   type AccountChoices, type AccountList, type Accounting, type ChooseResult, type CreateResult, type NotOfferedReason, ACCOUNT_ID, accountChoices, accountFacts,
-  chooseAccount, createAccount, findAccount, listActivitiesOf, parseAccounting, readAccounts, rememberedAccount, serdeJsonValue, validAccountId, wellFormedAccount,
+  CREATE_SETTLED_MS, chooseAccount, createAccount, createPending, findAccount, listActivitiesOf, parseAccounting, readAccounts, reconcileCreate, rememberedAccount, serdeJsonValue,
+  validAccountId, wellFormedAccount,
 } from "./accounts.ts";
 export {
   type AssetIssue, type ChangeBlock, type ClearResult, type ConfirmResult, type ListingOption, type ListingSuggestions, type OptionIssue, type ProfileRead,

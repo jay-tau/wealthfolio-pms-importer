@@ -15,8 +15,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  type FirstRunState, type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, HostError, NEW_ACCOUNT, chooseAccount, confirmListing,
-  createAccount, firstRunState, searchListings, suggestListings,
+  type FirstRunState, type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, HostError, chooseAccount, confirmListing,
+  createAccount, firstRunState, reconcileCreate, searchListings, suggestListings,
 } from "../../host/index.ts";
 import type { Statement } from "../../wealthspectrum/types.ts";
 import { AccountPicker } from "./account-picker.tsx";
@@ -48,31 +48,13 @@ export const CREATE_TAKEN =
 export const READ_AGAIN = "Read Wealthfolio again";
 export const CREATE_PENDING =
   "A new account may still appear: Wealthfolio didn't confirm the last one. Create comes back once a read two minutes after that attempt shows no new account named PMS; if one appears, choose it.";
-/**
- * How long after a create whose reply was lost its account may still appear: twice the 60 s that
- * Wealthfolio 3.13.1's client gives `create_account` (the "interactive" budget, config/timeouts.json).
- */
-export const CREATE_SETTLED_MS = 120_000;
+export { CREATE_SETTLED_MS } from "../../host/index.ts";
 export const STALE = "Wealthfolio couldn't be read after the last answer, so nothing else can be answered until it is.";
 
 interface CardState {
   suggestions?: ListingSuggestions;
   searching: boolean;
   problem?: string;
-}
-
-/**
- * Creates whose reply was lost, per host and client, for the page: a new drop's remount keeps them
- * (the create may still land), a reload drops them. `at`: when the create was sent (monotonic);
- * `before`: the accounts listed just before it.
- */
-const lostCreates = new WeakMap<object, Map<string, { at: number; before: ReadonlySet<string> }>>();
-const lostCreate = (host: object, fingerprint: string) => lostCreates.get(host)?.get(fingerprint);
-function setLostCreate(host: object, fingerprint: string, v: { at: number; before: ReadonlySet<string> } | undefined) {
-  const m = lostCreates.get(host) ?? new Map<string, { at: number; before: ReadonlySet<string> }>();
-  if (v) m.set(fingerprint, v);
-  else m.delete(fingerprint);
-  lostCreates.set(host, m);
 }
 
 const ids = new WeakMap<object, number>();
@@ -102,9 +84,8 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   /** A read in flight: one at a time. */
   const [reading, setReading] = useState(false);
   /**
-   * A create whose reply was lost, for this client (kept for the page, lostCreates): Create stays
-   * off across reads until one begun CREATE_SETTLED_MS after it was sent shows no new account named
-   * PMS, or one appears (then it's offered).
+   * A create for this client that may still land (the host layer's createPending, kept with the
+   * page's lock queue): Create stays off across reads until reconcileCreate settles it.
    */
   const [createHeld, setCreateHeld] = useState(false);
   const searched = useRef(new Set<string>());
@@ -130,13 +111,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       setStale(false);
       setAnswered(new Set());
       setChosen(undefined);
-      const pending = lostCreate(deps.host, fresh.fingerprint);
-      if (pending) {
-        const listed = fresh.accountQuestion ? [...fresh.accountQuestion.offered, ...fresh.accountQuestion.notOffered].map((c) => c.account) : [];
-        const landed = listed.some((a) => !pending.before.has(a.id) && a.name === NEW_ACCOUNT.name);
-        if (landed || fresh.account !== undefined || startedAt - pending.at >= CREATE_SETTLED_MS) setLostCreate(deps.host, fresh.fingerprint, undefined);
-      }
-      setCreateHeld(lostCreate(deps.host, fresh.fingerprint) !== undefined);
+      setCreateHeld(reconcileCreate(deps.locks, fresh.fingerprint, fresh, startedAt));
     } catch (e) {
       if (epoch.current === mine) setLoadProblem(problemText(e));
     } finally {
@@ -263,13 +238,13 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
                   if (r.ok) {
                     setChosen(r.account);
                     setNotice(undefined);
-                  } else if (r.reason === "uncertain") {
-                    // Sent, unconfirmed: it may still land. Held from when it was sent, against the
-                    // accounts read just before it.
-                    setNotice(CREATE_UNCERTAIN);
-                    setLostCreate(deps.host, state.fingerprint, { at: r.dispatchedAt, before: new Set(r.before) });
+                  } else if (r.reason === "uncertain" || r.reason === "pending") {
+                    // Sent (now, or earlier) and unconfirmed: it may still land, and stays pending
+                    // (createAccount registered it when it was sent) until a read settles it.
+                    setNotice(r.reason === "uncertain" ? CREATE_UNCERTAIN : CREATE_PENDING);
                     setCreateHeld(true);
-                  } else setNotice(r.reason === "other-client" ? CREATE_TAKEN : CREATE_NOT_REMEMBERED);
+                  } else if (r.reason === "changed") setNotice(undefined);
+                  else setNotice(r.reason === "other-client" ? CREATE_TAKEN : CREATE_NOT_REMEMBERED);
                 } catch (e) {
                   // A failure before anything was sent: nothing to hold.
                   setNotice(problemText(e));

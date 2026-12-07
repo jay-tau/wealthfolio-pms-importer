@@ -378,24 +378,84 @@ export type CreateResult =
   /** Created, but the choice couldn't be saved (tried twice): it's listed as an empty account to pick. */
   | { ok: false; reason: "not-remembered"; account: HostAccount }
   /** Created, but another client's record is on it already (that client picked it, empty, meanwhile): not remembered. */
-  | { ok: false; reason: "other-client"; account: HostAccount };
+  | { ok: false; reason: "other-client"; account: HostAccount }
+  /** An earlier create for this client may still land (createPending): none is sent until it's settled. */
+  | { ok: false; reason: "pending" }
+  /** This client's choice was saved meanwhile (another tab): nothing was created; the screen reads it. */
+  | { ok: false; reason: "changed" };
+
+/**
+ * How long after a create whose reply was lost its account may still appear: twice the 60 s that
+ * Wealthfolio 3.13.1's client gives `create_account` (the "interactive" budget, config/timeouts.json).
+ */
+export const CREATE_SETTLED_MS = 120_000;
+
+interface PendingCreate {
+  /** When it was sent, on the monotonic clock. */
+  at: number;
+  /** The accounts listed just before it. */
+  before: ReadonlySet<string>;
+}
+
+/**
+ * Creates sent and not known to be settled, by client, kept with the lock queue the creates take
+ * turns on: the page's (spec §8), so a new drop's questions share it, a reload starts afresh, and the
+ * check and the registration both run inside the client's queue.
+ */
+const pendingCreates = new WeakMap<KeyedQueue, Map<string, PendingCreate>>();
+const pendingOf = (locks: KeyedQueue) => {
+  let m = pendingCreates.get(locks);
+  if (!m) pendingCreates.set(locks, (m = new Map()));
+  return m;
+};
+
+/** Whether a create for this client may still land: Create stays off. */
+export const createPending = (locks: KeyedQueue, fingerprint: string): boolean => pendingOf(locks).has(fingerprint);
+
+/**
+ * After a read of the first-run state begun at `startedAt` (monotonic): a pending create is settled
+ * only by this client's saved choice, by a new account named PMS offered to pick (one not listed
+ * just before the create; one that isn't offered, another client's say, proves nothing), or by
+ * expiry: the read began CREATE_SETTLED_MS or more after the create was sent. Returns whether it's
+ * still pending.
+ */
+export function reconcileCreate(
+  locks: KeyedQueue, fingerprint: string, state: { account?: unknown; accountQuestion?: AccountChoices }, startedAt: number,
+): boolean {
+  const m = pendingOf(locks);
+  const p = m.get(fingerprint);
+  if (!p) return false;
+  const offeredNew = state.accountQuestion?.offered.some((c) => !p.before.has(c.account.id) && c.account.name === NEW_ACCOUNT.name) ?? false;
+  if (state.account !== undefined || offeredNew || startedAt - p.at >= CREATE_SETTLED_MS) {
+    m.delete(fingerprint);
+    return false;
+  }
+  return true;
+}
 
 /**
  * Creates the account with the exact payload of spec §8 and remembers it for this client. Serialised
  * on the client's key: a second click while the first runs finds the account remembered and returns
- * it. When Wealthfolio's reply is lost, the account may exist, so the screen refreshes the choices
- * (where it's offered as empty) before another create; when saving the choice fails, it's retried
- * once with the known ID.
+ * it. A create is registered as pending when it's sent; a reply that is a well-formed account settles
+ * it at once, and otherwise it stays pending (the account may still land) until reconcileCreate
+ * settles it: until then no other create for this client is sent (`pending`). When saving the choice
+ * fails, it's retried once with the known ID.
  */
 export function createAccount(host: HostPort, locks: KeyedQueue, fingerprint: string, clock: Pick<Clock, "monotonic"> = realClock): Promise<CreateResult> {
   return locks.run(clientKey(fingerprint), async () => {
     const choice = await storageRead(host, clientKey(fingerprint));
     const remembered = await rememberedAccount(host, fingerprint);
     if (remembered) return { ok: true, account: remembered };
-    // The accounts listed just before the create, so a later read can tell one it made.
+    // An earlier create that may still land (a new drop's questions share the queue): no second one.
+    if (createPending(locks, fingerprint)) return { ok: false, reason: "pending" };
+    // The accounts listed just before the create, so a later read can tell one it made; this
+    // client's choice read again with them, so one saved meanwhile (another tab) stops the create.
     groupStarts("create");
+    if ((await storageRead(host, clientKey(fingerprint))) !== choice) return { ok: false, reason: "changed" };
     const before = (await readAccounts(host)).accounts.map((a) => a.id);
     const dispatchedAt = clock.monotonic();
+    // Pending from the moment it's sent, before anything can await.
+    pendingOf(locks).set(fingerprint, { at: dispatchedAt, before: new Set(before) });
     let account: HostAccount;
     try {
       account = await host.createAccount({ ...NEW_ACCOUNT });
@@ -403,6 +463,8 @@ export function createAccount(host: HostPort, locks: KeyedQueue, fingerprint: st
       return { ok: false, reason: "uncertain", dispatchedAt, before };
     }
     if (!wellFormedAccount(account)) return { ok: false, reason: "uncertain", dispatchedAt, before };
+    // Its reply is the account: nothing more can land.
+    pendingOf(locks).delete(fingerprint);
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         // The tab rule, as one group right before the write: the new account's record (another
