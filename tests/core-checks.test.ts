@@ -12,7 +12,7 @@ import {
 import { Decimal, type Statement, problem, readDrop } from "../src/wealthspectrum/index.ts";
 import { buildProblem } from "../src/core/problems.ts";
 import { type Fake, analyse, emptyFake, importInto, storedFromPlan } from "./support/stored-fake.ts";
-import { type CsvRow, type CsvTrade, csvDrop } from "./support/csv-drop.ts";
+import { type CsvLot, type CsvRow, type CsvTrade, csvDrop } from "./support/csv-drop.ts";
 
 const D = Decimal.parse;
 const F = (s: string) => Fraction.from(D(s));
@@ -131,8 +131,8 @@ test("FIFO: holdings by ISIN; a stored trade no listing names is held under its 
   const fee = item({ type: "FEE", localDate: "2026-11-17", amount: D("1"), cash: D("-1"), recordId: "fee", quantity: D("5") });
   const fifo = fifoReplay([a, b, c, sold, noQty, zero, fee]);
   assert.deepEqual(fifo.lots.map((l) => [l.holding, l.recordId, l.origin]), [[IND, "a", "rebuilt"], ["asset:asset-x", "b", "stored"]]);
-  assert.deepEqual(fifo.oversold, ["over"]);
-  assert.deepEqual(fifo.malformed, ["noqty", "zero"]);
+  assert.deepEqual(fifo.oversold, [{ recordId: "over", origin: "rebuilt" }]);
+  assert.deepEqual(fifo.malformed, [{ recordId: "noqty", origin: "rebuilt" }, { recordId: "zero", origin: "rebuilt" }]);
   // The oversold sale relieves what there was: 1 of 2, half its proceeds.
   assert.deepEqual(fifo.disposals.map((d) => [d.lotRecordId, d.quantity.toString(), d.proceeds.toString()]), [["c", "1", "2"]]);
   assert.equal(fifo.cash.toString(), "-1");
@@ -1630,7 +1630,7 @@ test("round 5, mutation pass: the work accounting: each item read and each candi
   const r = s01();
   const q = (k: number) => ({ ...r.st.realised[0], saleRef: "SRQ", isin: Q, saleDate: "2026-11-19", saleQuantity: D("1"), purchaseQuantity: D("1"), purchaseDate: "2026-11-18", saleAmount: D("15"), purchaseAmount: D(String(10 + k)), gain: D(String(5 - k)), position: k });
   const sale = item({ type: "SELL", localDate: "2026-11-19", isin: Q, quantity: D("2"), amount: D("30"), recordId: "qs", dayOrder: 90 });
-  const disposals = [0, 1].map((k) => ({ saleRecordId: "qs", holding: Q, saleDate: "2026-11-19", lotRecordId: `l${k}`, purchaseDate: "2026-11-18", quantity: D("1"), proceeds: F("15"), cost: F(String(10 + k)) }));
+  const disposals = [0, 1].map((k) => ({ saleOrigin: "rebuilt" as const, lotOrigin: "stored" as const, saleRecordId: "qs", holding: Q, saleDate: "2026-11-19", lotRecordId: `l${k}`, purchaseDate: "2026-11-18", quantity: D("1"), proceeds: F("15"), cost: F(String(10 + k)) }));
   const nested = new Work(1000);
   const m = matchingsForTests.sales([[q(0), q(1)]], [sale], new Map([["qs", disposals]]), nested);
   assert.equal(m.pairs.filter((p) => p.ok).length, 1);
@@ -1778,7 +1778,7 @@ test("round 7, Codex 1: C9 charges every row and disposal before reading them; a
   assert.deepEqual([matchingsForTests.sales([rows], [], new Map(), three).left.length, three.used, three.out], [1, 5, false]);
   // A sale's disposals are charged too: one sale of two disposals, no groups.
   const sale = item({ type: "SELL", localDate: "2026-11-19", isin: Q, quantity: D("2"), amount: D("30"), recordId: "qs" });
-  const ds = [0, 1].map((k) => ({ saleRecordId: "qs", holding: Q, saleDate: "2026-11-19", lotRecordId: `l${k}`, purchaseDate: "2026-11-18", quantity: D("1"), proceeds: F("15"), cost: F("10") }));
+  const ds = [0, 1].map((k) => ({ saleOrigin: "rebuilt" as const, lotOrigin: "stored" as const, saleRecordId: "qs", holding: Q, saleDate: "2026-11-19", lotRecordId: `l${k}`, purchaseDate: "2026-11-18", quantity: D("1"), proceeds: F("15"), cost: F("10") }));
   const one_ = new Work(1);
   assert.deepEqual([matchingsForTests.sales([], [sale], new Map([["qs", ds]]), one_).right.length, one_.out, one_.used], [0, true, 0]);
   const enough = new Work(3);
@@ -1991,4 +1991,205 @@ test("round 8, Codex 9: a sale of a security never held fails C7 as oversold (an
   });
   const rep = check(run(emptyFake(), st));
   assert.deepEqual([failing(rep), codes(rep, "C7"), result(rep, "C8").status], [["C7", "C9"], ["oversold"], "pass"]);
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Step 6, review round 9
+
+const D0 = "2026-11-13";
+const D4 = "2026-11-18";
+/** A one-share ETF sale at ₹10 (no STT). */
+const sell10 = (date: string): CsvTrade => ({ side: "Sell", date, price: "10" });
+const gain10 = (saleDate: string) => ({ saleDate, qty: "1", saleAmount: "10", ref: "R1", purchaseDate: D1, purchaseAmount: "10", gain: "0" });
+/** Commits `st` (in `zone`) as the host would: its report admits it, then every planned row (none on a crash). */
+function stage(f: Fake, st: Statement, zone = TZ, crash = false) {
+  const { built, analysis: a } = analyse(f, st, LISTINGS, zone);
+  const rep = checkDrop({ statement: st, built, analysis: a, account: ACCOUNT });
+  assert.ok(rep.importable, failingOf(rep));
+  importInto(f, a, crash ? [] : a.toSend.map((i) => storedFromPlan(a.plan[i], zone)), { crash });
+}
+/** A stored SELL of one ETF share on `date`, under the record ID of `st`'s own (rebuilt) sale, the digest recomputed so C3 passes. */
+function storedTwinSale(f: Fake, st: Statement, date: string) {
+  const id = run(f, st).analysis.replay.find((x) => x.type === "SELL" && x.origin === "rebuilt")!.recordId;
+  const buy = f.activities.find((x) => x.activityType === "BUY" && x.assetId === "asset-exetf")!;
+  f.activities.push({ ...buy, recordId: id, activityType: "SELL", localDate: date, instant: `${date}T09:00:00+00:00`, quantity: D("1"), amount: D("10") });
+  f.record = { ...f.record!, digest: digestOf(f.activities, f.record!.to) };
+  return id;
+}
+/** ₹100 in on 16/11, an IND share held throughout (so Open Lots isn't empty), and `etf` ETF shares bought at ₹10. */
+const prefix = (etf: string) => csvDrop({
+  from: D1, to: D1, trades: [{ date: D1, qty: etf, price: "10" }, { sec: "IND", date: D1, price: "10" }],
+  rows: [START[0], { kind: "buy", date: D1, amount: String(10 * Number(etf)), balance: String(100 - 10 * Number(etf)) }, { kind: "buy", sec: "IND", date: D1, amount: "10", balance: String(90 - 10 * Number(etf)) }],
+});
+const suffix = (opening: string, lots: CsvLot[]) => csvDrop({
+  from: D2, to: D2, trades: [sell10(D2)], opening, rows: [{ kind: "sell", date: D2, amount: "10", balance: String(Number(opening) + 10) }],
+  lots: [{ sec: "IND", date: D1, price: "10" }, ...lots], gains: [gain10(D2)],
+});
+
+test("round 9, Codex 1: C9 reads only this period's rebuilt sales' reliefs: a stored sale under the same record ID lends none", () => {
+  // One ETF share; a stored sale before `from`, under the rebuilt sale's record ID, relieves it: the
+  // rebuilt sale is oversold, and its gains row matches no relief of its own.
+  const f = emptyFake();
+  stage(f, prefix("1"));
+  const st = suffix("80", []);
+  const id = storedTwinSale(f, st, D1);
+  const rep = check(run(f, st));
+  assert.equal(result(rep, "C9").status, "fail");
+  assert.deepEqual(result(rep, "C7").findings.filter((x) => x.code === "oversold").map((x) => [x.at.map((a) => a.report), x.recordIds]), [[["transactionStatement"], []]]);
+  // Two shares: each sale relieves one, and the rebuilt sale's gains row matches its own relief.
+  const g = emptyFake();
+  stage(g, prefix("2"));
+  const st2 = suffix("70", [{ date: D1, price: "10" }]);
+  assert.equal(storedTwinSale(g, st2, D1), id);
+  const rep2 = check(run(g, st2));
+  assert.deepEqual([result(rep2, "C9").status, codes(rep2, "C9")], ["pass", []]);
+});
+
+test("round 9, Codex 1: a stored sale's relief before `from` adds no budget units", () => {
+  // Codex's: 16/11 buys four ETF shares and sells one; 17/11 sells another. C9's work is the suffix's
+  // alone: 1 row and 1 relief read, the sale matching (2 items, 1 window, 1 candidate) and the rows
+  // inside its predicate (2 items, 1 window, 1 candidate): 10 units (11 when the stored relief counted).
+  const f = emptyFake();
+  stage(f, csvDrop({
+    from: D1, to: D1, trades: [{ date: D1, qty: "4", price: "10" }, sell10(D1)],
+    rows: [START[0], { kind: "buy", date: D1, amount: "40", balance: "60" }, { kind: "sell", date: D1, amount: "10", balance: "70" }],
+    lots: [{ date: D1, qty: "3", price: "10" }], gains: [gain10(D1)],
+  }));
+  const st = csvDrop({ from: D2, to: D2, trades: [sell10(D2)], opening: "70", rows: [{ kind: "sell", date: D2, amount: "10", balance: "80" }], lots: [{ date: D1, qty: "2", price: "10" }], gains: [gain10(D2)] });
+  const r = run(f, st);
+  assert.ok(fifoReplay(r.analysis.replay).disposals.some((d) => d.saleOrigin === "stored"));
+  const rep = checkDrop({ statement: st, built: r.built, analysis: r.analysis, account: ACCOUNT, matchingBudget: 10 });
+  assert.deepEqual([rep.importable, rep.matchingWork.C9], [true, 10], failingOf(rep));
+});
+
+test("round 9, Codex 2: an oversold stored sale is cited by its record ID even when a rebuilt sale shares it", () => {
+  // Two ETF shares; the stored twin moved before inception (13/11) is oversold, the rebuilt one isn't.
+  const f = emptyFake();
+  stage(f, prefix("2"));
+  const st = suffix("70", [{ date: D1, price: "10" }]);
+  const id = storedTwinSale(f, st, D0);
+  const rep = check(run(f, st));
+  assert.deepEqual(result(rep, "C7").findings.filter((x) => x.code === "oversold").map((x) => [x.at, x.recordIds]), [[[], [id]]]);
+  // The disposals carry both origins.
+  const fifo = fifoReplay(run(f, st).analysis.replay);
+  assert.deepEqual([fifo.oversold, fifo.disposals.map((d) => [d.saleOrigin, d.lotOrigin])], [[{ recordId: id, origin: "stored" }], [["rebuilt", "stored"]]]);
+});
+
+test("round 9, Codex 3: an opening-only drop's replay-cash names the committed close it booked, by its date, the Opening Balance as context", () => {
+  // 16/11 closes at ₹89.90 (a ₹10.095 buy booked at ₹10.10); 17/11 prints the Opening Balance ₹89.91,
+  // C5's half paisa the other way. The pending buy's Settlement Amount ₹15.55 (₹15.5165 + ₹0.01 STT
+  // is ₹15.5265): the booked ₹89.90 gives ₹0.0235 off, past ₹0.015; the printed ₹89.91 would give ₹0.0135.
+  const f = emptyFake();
+  stage(f, csvDrop({ from: D1, to: D1, trades: [{ date: D1, price: "10.095" }], rows: [START[0], { kind: "buy", date: D1, amount: "10.10", balance: "89.90" }] }));
+  const st = csvDrop({ from: D2, to: D2, trades: [{ date: D2, settle: D4, price: "15.5165", stt: "0.01", settlement: "15.55" }], rows: [], opening: "89.91", lots: [{ date: D1, price: "10.095" }, { date: D2, price: "15.5165" }], appraisal: { cash: "89.91", recPayable: "-15.55" } });
+  const r = run(f, st);
+  assert.equal(r.analysis.rounding.computed && r.analysis.rounding.settledAtTo.toString(), "89.9");
+  const rep = check(r);
+  assert.deepEqual(failing(rep), ["C4", "C6"]);
+  const cash = result(rep, "C6").findings.find((x) => x.code === "replay-cash")!;
+  assert.deepEqual([cash.at[0], cash.dates], [{ file: 2, report: "bankBook", ...pick(st.sources.opening!) }, [D1]]);
+});
+
+test("round 9, Codex 4: a carried buy printed −₹10.02, booked −₹10.01, against Cash Rec/Payable −₹10.03: C6 passes, importable", () => {
+  const f = emptyFake();
+  stage(f, csvDrop({ from: D1, to: D1, trades: [{ date: D1, settle: D3, price: "10", stt: "0.01", settlement: "10.02" }], rows: [START[0]], appraisal: { cash: "100", recPayable: "-10.02" } }));
+  const st = csvDrop({
+    from: D2, to: D2, trades: [{ date: D2, price: "1" }], rows: [{ kind: "buy", date: D2, amount: "1", balance: "99" }], opening: "100",
+    lots: [{ date: D1, price: "10" }, { date: D2, price: "1" }], appraisal: { cash: "99", recPayable: "-10.03" },
+  });
+  const rep = check(run(f, st));
+  assert.deepEqual([failing(rep), rep.importable], [[], true], failingOf(rep));
+});
+
+test("round 9, Codex 5: a Capital Register row with no credit and a ₹1 Debit fails C10 alone, at that row", () => {
+  const names = ["transaction-statement", "bank-book", "open-lots", "capital-gain-loss", "portfolio-appraisal", "capital-register"];
+  const texts = names.map((n) => read(`s01-inception/${n}.csv`));
+  texts[5] = texts[5].replace("Total,,,Closing Balance", 'Cash Deposits,18/11/2026,18/11/2026,FUNDS FROM CLIENT,0.00,1.00,"12,499.00",0.00,1.00,"12,499.00"\nTotal,,,Closing Balance');
+  const d = readDrop(texts);
+  assert.deepEqual(d.problems, []);
+  const added = d.statement!.capitalFlows!.find((x) => x.debit.eq(D("1")))!;
+  const rep = check(run(emptyFake(), d.statement!));
+  assert.deepEqual([failing(rep), result(rep, "C10").findings.map((x) => [x.code, x.at])], [["C10"], [["capital-debit", [{ file: 6, report: "capitalRegister", ...pick(added.source) }]]]]);
+});
+
+test("round 9, Codex 6: s09's SR0102 renamed `SR0101 ` (a trailing space) stays its own group; C9 passes", () => {
+  const cg = read("s09-same-day-lots/capital-gain-loss.csv").split(",SR0102,").join(",SR0101 ,");
+  const d = readDrop(["transaction-statement", "bank-book", "open-lots", "capital-register"].map((n) => read(`s09-same-day-lots/${n}.csv`)).concat(cg));
+  assert.deepEqual(d.problems, []);
+  assert.ok(d.statement!.realised.some((g) => g.saleRef === "SR0101 "));
+  const rep = check(run(emptyFake(), d.statement!));
+  assert.deepEqual([result(rep, "C9").status, codes(rep, "C9")], ["pass", []]);
+});
+
+test("round 9, Codex 7: s09's Bank Total with only its Dep/With's sign flipped fails C5 alone at that column", () => {
+  const names = ["transaction-statement", "bank-book", "open-lots", "capital-gain-loss", "capital-register"];
+  const texts = names.map((n) => read(`s09-same-day-lots/${n}.csv`));
+  const bankTotal = 'Bank Total ,,,,,,,,,,-241.60,0.00,4.84,"5,000.00","4,753.56",,,,';
+  assert.ok(texts[1].includes(bankTotal));
+  texts[1] = texts[1].replace(bankTotal, 'Bank Total ,,,,,,,,,,-241.60,0.00,4.84,"-5,000.00","4,753.56",,,,');
+  const d = readDrop(texts);
+  assert.deepEqual(d.problems, []);
+  const rep = check(run(emptyFake(), d.statement!));
+  assert.deepEqual([failing(rep), codes(rep, "C5"), result(rep, "C5").findings[0].at.map((a) => a.column)], [["C5"], ["footers"], [14]]);
+});
+
+test("round 9, Codex 8: an interrupted first import with a corrupted digest, re-dropped with a zero Opening Balance row, fails C3 and C2", () => {
+  const f = emptyFake();
+  const first = csvDrop({ from: D1, to: D1, trades: [{ date: D1, price: "10" }], rows: [START[0], { kind: "buy", date: D1, amount: "10", balance: "90" }] });
+  stage(f, first, TZ, true);
+  assert.equal(f.record!.to, null);
+  f.record = { ...f.record!, digest: "0".repeat(64) };
+  const again = csvDrop({ from: D1, to: D1, trades: [{ date: D1, price: "10" }], rows: [START[0], { kind: "buy", date: D1, amount: "10", balance: "90" }], opening: "0" });
+  const rep = check(run(f, again));
+  assert.deepEqual(failing(rep), ["C2", "C3"], failingOf(rep));
+});
+
+test("round 9, Codex 9: a prefix ending on a quiet day, the next drop starting on it: C11 compares it and passes", () => {
+  const f = emptyFake();
+  stage(f, csvDrop({ from: D1, to: D2, trades: [{ date: D1, qty: "4", price: "10" }], rows: [START[0], { kind: "buy", date: D1, amount: "40", balance: "60" }] }));
+  const st = csvDrop({ from: D2, to: D4, trades: [sell10(D4)], opening: "60", rows: [{ kind: "sell", date: D4, amount: "10", balance: "70" }], lots: [{ date: D1, qty: "3", price: "10" }], gains: [gain10(D4)] });
+  const rep = check(run(f, st));
+  assert.deepEqual([rep.importable, result(rep, "C11").status], [true, "pass"], failingOf(rep));
+});
+
+test("round 9, Codex 10: s02 overlapping a committed day, with a rounding on a date Pacific/Apia skipped: C11 isn't evaluated, skipped-local-time reported apart", () => {
+  // Apia skipped 30/12/2011: the fixtures' dates moved so a rounding falls on it.
+  const dates = new Map([["16/11/2026", "26/12/2011"], ["17/11/2026", "27/12/2011"], ["18/11/2026", "28/12/2011"], ["19/11/2026", "29/12/2011"], ["20/11/2026", "30/12/2011"], ["23/11/2026", "31/12/2011"], ["24/11/2026", "01/01/2012"], ["25/11/2026", "02/01/2012"]]);
+  const remap = (dir: string, names: string[]) => {
+    const d = readDrop(names.map((n) => read(`${dir}/${n}.csv`).replace(/\d{2}\/\d{2}\/\d{4}/g, (x) => dates.get(x) ?? x)));
+    assert.deepEqual(d.problems, []);
+    return d.statement!;
+  };
+  const f = emptyFake();
+  stage(f, remap("s01-inception", ["transaction-statement", "bank-book", "open-lots", "capital-gain-loss", "portfolio-appraisal", "capital-register"]), "Pacific/Apia");
+  const rep = check(run(f, remap("s02-overlap", ["transaction-statement", "bank-book", "open-lots", "capital-gain-loss"]), "Pacific/Apia"));
+  assert.deepEqual([rep.other.map((x) => x.code), result(rep, "C11").status], [["skipped-local-time"], "not-evaluated"]);
+});
+
+test("round 9, agy 1: a holder a path empties isn't charged when a later search visits its class", () => {
+  // B fits classes 1 and 2, A and C only 1 (one item each). Greedy: B takes 1. A's path moves B to 2
+  // and takes 1, emptying B's hold on 1. C's search then visits 1's holders: A alone.
+  // 5 items; greedy 3 windows + 3 candidates; A's search 2 windows + 4 candidates + 1 holder; C's
+  // search 2 windows + 4 candidates + 1 holder: 25 (26 if B's emptied hold were still counted).
+  const w = new Work(100);
+  const a = assign(["B", "A", "C"], [1, 2], { keyL: () => "", keyR: () => "", viewL: (l) => l, viewR: (r) => r, ok: (l, r) => r === 1 || l === "B", work: w });
+  assert.deepEqual([w.used, a.pairs.map((p) => [p.left, p.right, p.ok]), a.left], [25, [["A", 1, true], ["B", 2, true]], ["C"]]);
+});
+
+test("round 9, Codex 2: a stored pending trade sharing a rebuilt trade's record ID is read as the stored one in C6", () => {
+  // The carried-in pending buy (printed −₹10.02) stored under the record ID of the suffix's own ₹1 buy.
+  const f = emptyFake();
+  stage(f, csvDrop({ from: D1, to: D1, trades: [{ date: D1, settle: D3, price: "10", stt: "0.01", settlement: "10.02" }], rows: [START[0]], appraisal: { cash: "100", recPayable: "-10.02" } }));
+  const st = csvDrop({
+    from: D2, to: D2, trades: [{ date: D2, price: "1" }], rows: [{ kind: "buy", date: D2, amount: "1", balance: "99" }], opening: "100",
+    lots: [{ date: D1, price: "10" }, { date: D2, price: "1" }], appraisal: { cash: "99", recPayable: "-10.02" },
+  });
+  const id = run(f, st).analysis.replay.find((x) => x.origin === "rebuilt" && x.type === "BUY")!.recordId;
+  const pending = f.activities.findIndex((x) => x.activityType === "BUY");
+  f.activities[pending] = { ...f.activities[pending], recordId: id };
+  f.record = { ...f.record!, digest: digestOf(f.activities, f.record!.to) };
+  const r = run(f, st);
+  assert.deepEqual(r.analysis.pendingAtTo.map((p) => [p.origin, p.recordId]), [["stored", id]]);
+  const rep = check(r);
+  assert.deepEqual([result(rep, "C6").status, codes(rep, "C6")], ["pass", []]);
 });

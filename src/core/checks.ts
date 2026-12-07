@@ -23,7 +23,7 @@ import { type Position, type Problem, REPORT_NAMES, type ReportKind } from "../w
 import type { LocalDate, Source, Statement } from "../wealthspectrum/types.ts";
 import type { BuildResult } from "./build.ts";
 import type { DropAnalysis, Refusal } from "./drop.ts";
-import { type Disposal, type ReplayLot, fifoReplay } from "./fifo.ts";
+import { type Disposal, type ReplayLot, type TradeRef, fifoReplay } from "./fifo.ts";
 import type { FooterMismatch } from "./footers.ts";
 import { Fraction } from "./fraction.ts";
 import { Work, around, assign, assignToIntervals } from "./assign.ts";
@@ -229,15 +229,20 @@ const FOOTER_COLUMN: Record<FooterMismatch["column"], number> = { buySell: 11, i
 
 /**
  * Where a replayed row is: a rebuilt trade by its Transaction Statement row, a stored one by its
- * record ID (it has no row in these files).
+ * record ID (it has no row in these files), by its origin even when the two share a record ID
+ * (round 9).
  */
 function trades(built: BuildResult) {
   const rowOf = new Map(built.trades.map((t) => [built.activities[t.activity].row.sourceRecordId, pos("transactionStatement", t.trade.source)]));
-  return (ids: readonly string[]): { at: Position[]; recordIds: string[] } => ({
-    at: ids.flatMap((id) => (rowOf.has(id) ? [rowOf.get(id)!] : [])),
-    recordIds: ids.filter((id) => !rowOf.has(id)),
+  const inFiles = (r: TradeRef) => r.origin === "rebuilt" && rowOf.has(r.recordId);
+  return (refs: readonly TradeRef[]): { at: Position[]; recordIds: string[] } => ({
+    at: refs.flatMap((r) => (inFiles(r) ? [rowOf.get(r.recordId)!] : [])),
+    recordIds: refs.filter((r) => !inFiles(r)).map((r) => r.recordId),
   });
 }
+/** A pending trade's replay reference. */
+const pendingRef = (p: DropAnalysis["pendingAtTo"][number]): TradeRef => ({ recordId: p.recordId, origin: p.origin === "drop" ? "rebuilt" : "stored" });
+const refKey = (r: TradeRef) => `${r.origin}|${r.recordId}`;
 
 // ---------------------------------------------------------------------------------------------------
 // The report
@@ -513,8 +518,8 @@ function pendingCheck(statement: Statement, analysis: DropAnalysis, replayCash: 
   if (pending.length === 0 && !appraisal) return notApplicable();
   // The replay's cash needs the day's roundings, which need a complete pairing.
   if (!analysis.rounding.computed) return notEvaluated();
-  const byId = new Map(analysis.replay.map((x) => [x.recordId, x]));
-  const printed = pending.reduce((t, p) => t.add(byId.get(p.recordId)?.settlementAmount ?? Decimal.ZERO), Decimal.ZERO);
+  const byRef = new Map(analysis.replay.map((x) => [refKey(x), x]));
+  const printed = pending.reduce((t, p) => t.add(byRef.get(refKey(pendingRef(p)))?.settlementAmount ?? Decimal.ZERO), Decimal.ZERO);
   const n = count(pending.length);
   const close = statement.footers.grandTotal.balance;
   const out: Finding[] = [];
@@ -525,7 +530,7 @@ function pendingCheck(statement: Statement, analysis: DropAnalysis, replayCash: 
       out.push(finding("appraisal-cash", [rowPos(statement, "portfolioAppraisal", statement.sources.appraisalCash), rowPos(statement, "bankBook", statement.sources.grandTotal)]));
     }
     if (appraisal.recPayable.sub(printed).abs().gt(HALF_PAISA.mul(n).add(HALF_PAISA))) {
-      const trades = where(pending.map((p) => p.recordId));
+      const trades = where(pending.map(pendingRef));
       out.push(finding("appraisal-rec-payable", [rowPos(statement, "portfolioAppraisal", statement.sources.appraisalRecPayable), ...trades.at], trades.recordIds));
     }
   }
@@ -534,11 +539,15 @@ function pendingCheck(statement: Statement, analysis: DropAnalysis, replayCash: 
   // books that day's own print, so its cash is compared with the close it books (spec §6 C6).
   const booked = statement.ledger.length === 0 ? analysis.rounding.settledAtTo : close;
   if (replayCash.sub(booked).sub(printed).abs().gt(PAISA.mul(n).add(HALF_PAISA))) {
-    // The close it used (the Grand Total, or with no detail row the Opening Balance that C5 tied to
-    // the booked close), and the pending trades.
-    const trades = where(pending.map((p) => p.recordId));
-    const closeRow = statement.ledger.length === 0 ? rowPos(statement, "bankBook", statement.sources.opening) : rowPos(statement, "bankBook", statement.sources.grandTotal);
-    out.push(finding("replay-cash", [closeRow, ...trades.at], trades.recordIds));
+    // The close it used, and the pending trades: the Grand Total; or, with no detail row, the
+    // committed close it booked, by that ledger date, with the Opening Balance as context (it may
+    // print that close's half paisa the other way, so it isn't the figure compared: round 9).
+    const trades = where(pending.map(pendingRef));
+    if (statement.ledger.length > 0) out.push(finding("replay-cash", [rowPos(statement, "bankBook", statement.sources.grandTotal), ...trades.at], trades.recordIds));
+    else {
+      const start = analysis.interval?.start;
+      out.push(finding("replay-cash", [rowPos(statement, "bankBook", statement.sources.opening), ...trades.at], trades.recordIds, start?.kind === "stored" ? [start.date] : []));
+    }
   }
   return evaluated(out);
 }
@@ -550,13 +559,13 @@ type Where = ReturnType<typeof trades>;
 
 function holdingFindings(statement: Statement, fifo: ReturnType<typeof fifoReplay>, where: Where): Finding[] {
   // Per holding, in one pass each: the quantity and the rows (replayed BUYs, Open Lots rows).
-  const replay = new Map<string, { quantity: Decimal; ids: string[] }>();
+  const replay = new Map<string, { quantity: Decimal; ids: TradeRef[] }>();
   for (const l of fifo.lots) {
     const h = replay.get(l.holding);
     if (h) {
       h.quantity = h.quantity.add(l.quantity);
-      h.ids.push(l.recordId);
-    } else replay.set(l.holding, { quantity: l.quantity, ids: [l.recordId] });
+      h.ids.push(l);
+    } else replay.set(l.holding, { quantity: l.quantity, ids: [l] });
   }
   const listed = new Map<string, { quantity: Decimal; at: Position[] }>();
   for (const l of statement.openLots) {
@@ -575,7 +584,7 @@ function holdingFindings(statement: Statement, fifo: ReturnType<typeof fifoRepla
       out.push(finding("holding-differs", [...at, ...buys.at], buys.recordIds));
     }
   }
-  const of = (ids: readonly string[], code: FindingCode) => {
+  const of = (ids: readonly TradeRef[], code: FindingCode) => {
     const w = where(ids);
     return finding(code, w.at, w.recordIds);
   };
@@ -619,12 +628,12 @@ function lotFindings(statement: Statement, lots: readonly ReplayLot[], where: Wh
   const out: Finding[] = [];
   for (const p of a.pairs) {
     if (p.ok) continue;
-    const w = where([p.right.recordId]);
+    const w = where([p.right]);
     out.push(note(finding("lot-cost", [pos("openLots", p.left.source), ...w.at], w.recordIds), p.left.isin));
   }
   for (const row of a.left) out.push(note(finding("lot-unmatched", [pos("openLots", row.source)]), row.isin));
   for (const l of a.right) {
-    const w = where([l.recordId]);
+    const w = where([l]);
     out.push(note(finding("replay-lot-unmatched", w.at, w.recordIds), l.holding));
   }
   return out;
@@ -760,7 +769,10 @@ function realisedCheck(statement: Statement, analysis: DropAnalysis, disposals: 
   // Every gains row and every disposal is read below (grouped, indexed, checked for consistency),
   // so each is charged first, once: matchSales doesn't charge them again (round 8).
   const budgetOut = () => evaluated([finding("matching-budget", [reportPos(statement, "capitalGainLoss")])]);
-  if (!work.charge(rows.length + disposals.length)) return budgetOut();
+  // Only this period's sales' reliefs, the rebuilt ones (every rebuilt sale is in `sales`): a stored
+  // sale's (before `from`, even under the same record ID) is no gains row's, and costs no work (round 9).
+  const reliefs_ = disposals.filter((d) => d.saleOrigin === "rebuilt");
+  if (!work.charge(rows.length + reliefs_.length)) return budgetOut();
   const groups = new Map<string, GainsRow[]>();
   for (const r of rows) {
     const g = groups.get(r.saleRef);
@@ -769,7 +781,7 @@ function realisedCheck(statement: Statement, analysis: DropAnalysis, disposals: 
   }
   const at = (g: readonly GainsRow[]) => g.map((r) => pos("capitalGainLoss", r.source));
   const disposalsOf = new Map<string, Disposal[]>();
-  for (const d of disposals) {
+  for (const d of reliefs_) {
     const list = disposalsOf.get(d.saleRecordId);
     if (list) list.push(d);
     else disposalsOf.set(d.saleRecordId, [d]);
@@ -790,13 +802,13 @@ function realisedCheck(statement: Statement, analysis: DropAnalysis, disposals: 
   // Diagnostics only for what's left over.
   for (const p of a.pairs) {
     if (p.ok) continue;
-    out.push(...groupFindings(p.left, p.right.recordId, disposalsOf.get(p.right.recordId) ?? [], where, work).map((f) => note(f, p.right.recordId)));
+    out.push(...groupFindings(p.left, p.right, disposalsOf.get(p.right.recordId) ?? [], where, work).map((f) => note(f, p.right.recordId)));
     // The diagnostics charge the same budget: out of it, they stop there.
     if (work.out) return budgetOut();
   }
   for (const g of a.left) out.push(finding("gains-group-unmatched", at(g)));
   for (const s of a.right) {
-    const w = where([s.recordId]);
+    const w = where([s]);
     out.push(note(finding("sale-without-gains", w.at, w.recordIds), s.recordId));
   }
   return evaluated(out);
@@ -807,10 +819,11 @@ function realisedCheck(statement: Statement, analysis: DropAnalysis, disposals: 
  * amounts matching where they can. Amount findings name the row, the sale and the relieved buy;
  * the totals finding names the rows and the sale.
  */
-function groupFindings(group: readonly GainsRow[], saleId: string, disposals: readonly Disposal[], where: Where, work?: Work): Finding[] {
+function groupFindings(group: readonly GainsRow[], saleRef: TradeRef, disposals: readonly Disposal[], where: Where, work?: Work): Finding[] {
   const out: Finding[] = [];
   const at = (r: GainsRow) => [pos("capitalGainLoss", r.source)];
-  const sale = where([saleId]);
+  const sale = where([saleRef]);
+  const lotOf = (d: Disposal): TradeRef => ({ recordId: d.lotRecordId, origin: d.lotOrigin });
   // The row matching first: it charges the rows and disposals before anything reads them (round 8).
   const a = matchRows(group, disposals, rowView, disposalView, work);
   if (work?.out) return [];
@@ -818,12 +831,12 @@ function groupFindings(group: readonly GainsRow[], saleId: string, disposals: re
   for (const p of a.pairs) {
     // A pair that fails on the row's quantity alone has its quantity finding above.
     if (p.ok || rowAmounts(rowView(p.left), disposalView(p.right))) continue;
-    const lot = where([p.right.lotRecordId]);
+    const lot = where([lotOf(p.right)]);
     out.push(finding("gains-row-amounts", [...at(p.left), ...sale.at, ...lot.at], [...sale.recordIds, ...lot.recordIds]));
   }
   for (const r of a.left) out.push(finding("gains-row-unmatched", [...at(r), ...sale.at], sale.recordIds));
   if (a.right.length) {
-    const lots = where([...new Set(a.right.map((d) => d.lotRecordId))]);
+    const lots = where([...new Map(a.right.map((d) => [refKey(lotOf(d)), lotOf(d)])).values()]);
     out.push(finding("gains-disposal-unmatched", [...sale.at, ...lots.at], [...sale.recordIds, ...lots.recordIds]));
   }
   if (!totalsMatch(group.map(rowView), disposals.map(disposalView))) {

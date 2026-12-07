@@ -66,7 +66,7 @@ const SETTINGS = { testCases: 1000 };
 const disposal = (tc: TestCase, k: number): Disposal & { p: Decimal; c: Decimal } => {
   const p = D(pick(tc, ["14.988", "14.99", "14.995", "15", "15.005", "15.01", "15.011", "15.02", "20", "10"]));
   const c = D(pick(tc, ["9.99", "9.995", "10", "10.004", "10.01", "10.011", "8", "12"]));
-  return { saleRecordId: "s", holding: "INE000Q01010", saleDate: "2026-11-19", lotRecordId: `lot${k}`, purchaseDate: pick(tc, DATES), quantity: D(pick(tc, QTYS)), proceeds: Fraction.from(p), cost: Fraction.from(c), p, c };
+  return { saleOrigin: "rebuilt", lotOrigin: "stored", saleRecordId: "s", holding: "INE000Q01010", saleDate: "2026-11-19", lotRecordId: `lot${k}`, purchaseDate: pick(tc, DATES), quantity: D(pick(tc, QTYS)), proceeds: Fraction.from(p), cost: Fraction.from(c), p, c };
 };
 const OFF = ["-0.02", "-0.01", "0", "0", "0", "0.01", "0.02"];
 /** A gains row: mostly printed from one of the disposals (rounded, nudged across the tolerances), else drawn. */

@@ -24,13 +24,21 @@ export interface ReplayLot {
   cost: Fraction;
 }
 
+/**
+ * A replayed trade: its record ID and where it came from. A stored trade and a rebuilt one can share
+ * a record ID (a stored row edited or moved), so findings and lookups go by both (round 9).
+ */
+export interface TradeRef { recordId: string; origin: ReplayItem["origin"] }
+
 export interface Disposal {
   /** The SELL's record ID. */
   saleRecordId: string;
+  saleOrigin: ReplayItem["origin"];
   holding: string;
   saleDate: LocalDate;
   /** The relieved lot's BUY. */
   lotRecordId: string;
+  lotOrigin: ReplayItem["origin"];
   purchaseDate: LocalDate;
   quantity: Decimal;
   /** The sale's amount × quantity ÷ the sale's quantity. */
@@ -44,10 +52,10 @@ export interface FifoResult {
   lots: ReplayLot[];
   /** Every relief, in replay order. */
   disposals: Disposal[];
-  /** SELLs of more than the holding had: their record IDs. */
-  oversold: string[];
+  /** SELLs of more than the holding had. */
+  oversold: TradeRef[];
   /** BUYs and SELLs without a quantity > 0: they can't open or relieve a lot. */
-  malformed: string[];
+  malformed: TradeRef[];
   /** The replay's cash: the sum of every item's signed cash. */
   cash: Decimal;
 }
@@ -57,15 +65,15 @@ export const holdingOf = (i: ReplayItem): string => i.isin ?? `asset:${i.assetId
 export function fifoReplay(replay: readonly ReplayItem[]): FifoResult {
   const open = new Map<string, ReplayLot[]>();
   const disposals: Disposal[] = [];
-  const oversold: string[] = [];
-  const malformed: string[] = [];
+  const oversold: TradeRef[] = [];
+  const malformed: TradeRef[] = [];
   let cash = Decimal.ZERO;
   for (const item of replay) {
     cash = cash.add(item.cash);
     if (item.type !== "BUY" && item.type !== "SELL") continue;
     const quantity = item.quantity;
     if (quantity === undefined || quantity.sign() <= 0) {
-      malformed.push(item.recordId);
+      malformed.push({ recordId: item.recordId, origin: item.origin });
       continue;
     }
     const holding = holdingOf(item);
@@ -85,14 +93,14 @@ export function fifoReplay(replay: readonly ReplayItem[]): FifoResult {
       const take = lot.quantity.lte(left) ? lot.quantity : left;
       const cost = lot.cost.mul(Fraction.from(take)).div(Fraction.from(lot.quantity));
       disposals.push({
-        saleRecordId: item.recordId, holding, saleDate: item.localDate, lotRecordId: lot.recordId, purchaseDate: lot.buyDate,
+        saleRecordId: item.recordId, saleOrigin: item.origin, holding, saleDate: item.localDate, lotRecordId: lot.recordId, lotOrigin: lot.origin, purchaseDate: lot.buyDate,
         quantity: take, proceeds: amount.mul(Fraction.from(take)).div(sold), cost,
       });
       if (take.eq(lot.quantity)) queue.shift();
       else queue[0] = { ...lot, quantity: lot.quantity.sub(take), cost: lot.cost.sub(cost) };
       left = left.sub(take);
     }
-    if (left.sign() > 0) oversold.push(item.recordId);
+    if (left.sign() > 0) oversold.push({ recordId: item.recordId, origin: item.origin });
   }
   return { lots: [...open.values()].flat(), disposals, oversold, malformed, cash };
 }
