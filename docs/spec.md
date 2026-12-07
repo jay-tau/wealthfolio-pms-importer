@@ -1111,10 +1111,12 @@ record with `forgetting: true`, deletes `interval:<accountId>:<generation>:<date
 the record's `intervalDates` under the record's own generation (deleting a key that was never
 written is harmless), and deletes the `account:` record last. It never touches another generation's
 keys, so a repeated Forget, or one racing a new import's fresh record, can't delete the new
-history's keys. Before each write or delete it re-reads the record (§7.2's tab rule): before the
-`forgetting` write it must be exactly the text whose activities were seen gone, and before each
-delete exactly the `forgetting` text written; anything else (gone, a new import's record, another
-tab marking the same batch submitted, whose rows may then land) stops it without deleting anything
+history's keys. Before each write or delete, as one validation group (§7.2's tab rule), it shows
+again that no add-on activity is left (the account listed, active and not archived before and after
+they're read), then re-reads the record: before the `forgetting` write it must be exactly the text
+whose activities were seen gone, and before each delete exactly the `forgetting` text written;
+anything else (gone, a new import's record, another tab marking the same batch submitted, whose rows
+may then land, an account hidden or an add-on activity back) stops it without deleting anything
 more. If it's interrupted:
 
 - **The record still exists** (with `forgetting`): every drop for the account is refused until the
@@ -1138,11 +1140,13 @@ not archived, before and after its activities are read: 3.13.1's `getAll` leaves
 account's activities, so an empty list proves nothing there, and an account archived while they're
 read would pass as empty. Otherwise Forget refuses, deleting nothing, and the screen says to
 unarchive the account (or make it active) first. An activity list that isn't a list of activity
-objects is a host error, never "none left". A record whose batch was marked submitted (§7.2) is a
-batch whose rows may still land, though none shows now: Forget refuses with the same fixed text and
-how long is left, deleting nothing, until the wait of §7.2 is over (ten minutes after the mark by
-the wall clock, and ten on the session's monotonic clock since it first saw it; a reload starts it
-again; the stated assumption of §7.2).
+objects is a host error, never "none left". A record whose latest submission hasn't settled (§7.2:
+marked, and its `import` never answered) is a batch whose rows may still land: Forget checks that
+first, before it reads the activities that must show none left (a list read before the wait is over
+can't show rows still to land), and refuses with the same fixed text and how long is left, deleting
+nothing, until the wait of §7.2 is over (ten minutes after the mark by the wall clock, and ten on
+the session's monotonic clock since it first saw it; a reload starts it again; the stated
+assumptions of §7.2).
 
 Releasing an unfinished import (step 7 addition): an open batch whose plan hash names the listings
 it was planned with blocks every mapping change (§5). One that provably wrote nothing can be
@@ -1150,13 +1154,14 @@ released, under the account's lock: never handed to `import` (no submitted mark,
 is recovered only by the same drop), the account listed, active and not archived before and after
 its activities are read, no add-on row dated after the record's `to` (none at all before the first
 checkpoint), and the committed rows still giving the record's digest (a batch row moved onto a
-committed date doesn't pass as "nothing written"). Then, each step after a re-read showing the
-record unchanged, so a crash at any call leaves a record the next release finishes from: the
-batch's interval keys (its dates after `to`, which a crash between step 4's key writes and its
-record write leaves) are deleted while the record still names them; then one write takes the
-batch and those dates off the record (or, before the first checkpoint, the record is deleted:
-nothing was committed, and the next drop is a first import with a new generation). A batch that
-wrote rows can't be released: drop its files again to finish it, or Forget the account.
+committed date doesn't pass as "nothing written"). Then, each step after that proof again and a
+re-read showing the record unchanged, as one validation group, so a crash at any call leaves a
+record the next release finishes from: the batch's interval keys (its dates after `to`, which a
+crash between step 4's key writes and its record write leaves) are deleted while the record still
+names them; then one write takes the batch and those dates off the record (or, before the first
+checkpoint, the record is deleted: nothing was committed, and the next drop is a first import with a
+new generation). A batch that wrote rows can't be released: drop its files again to finish it, or
+Forget the account.
 
 ## 8. User flow and check screen
 
