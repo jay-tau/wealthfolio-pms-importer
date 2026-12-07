@@ -95,6 +95,8 @@ const DISTINCTIVE = [CLIENT, "ZQXV", "unreachable", "lost reply"];
 
 async function page() {
   const p = await browser.newPage();
+  // A wait that fails, fails in seconds (a mutant then fails the file well inside its 120 s).
+  p.setDefaultTimeout(5_000);
   const errors = [];
   /** Every console message, whatever its level. */
   const logs = [];

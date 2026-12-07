@@ -490,7 +490,7 @@ test("C9: a verdict of a shape 3.13.1 doesn't return, or with any duplicate mark
   const ok = { ...sent[0], isValid: true, errors: null, warnings: null };
   assert.equal(importPayload(sent, [ok]).length, 1);
   const code = (c: string) => (e: unknown) => (e as { code?: string }).code === c;
-  for (const bad of [{ errors: ["invalid"] }, { errors: "x" }, { errors: { a: "x" } }, { errors: { a: [1] } }, { warnings: [] }, { warnings: { a: "x" } }, { assetId: {} }, { assetId: 5 }]) {
+  for (const bad of [{ errors: ["invalid"] }, { errors: "x" }, { errors: { a: "x" } }, { errors: { a: [1] } }, { warnings: [] }, { warnings: { a: "x" } }, { warnings: { a: [1] } }, { assetId: {} }, { assetId: 5 }]) {
     assert.throws(() => importPayload(sent, [{ ...ok, ...bad }]), code("check-import-invalid"), JSON.stringify(bad));
   }
   for (const dup of [{ duplicateOfLineNumber: 1 }, { duplicateOfLineNumber: 0 }, { duplicateOfId: "x" }, { warnings: { _duplicate: [] } }]) {
@@ -983,4 +983,44 @@ test("C1: a record changed between a release's key deletions stops it, the chang
   assert.deepEqual(await releaseBatch(deps, acct.id), { kind: "stopped" });
   assert.equal(deletes, 1, "no key deleted after the change");
   assert.equal(host.storage.get(accountKey(acct.id)), changed);
+});
+
+test("R2: an import for an account ID the add-on can't use fails with no batch open, not unknown", async () => {
+  const { w, accountId } = await inception();
+  const screen = await evaluateDrop(w.deps, accountId, statementOf(S01));
+  const o = await importDrop(w.deps, { ...screen, accountId: "a b" });
+  assert.ok(o.kind === "failed" && o.stage === "rerun" && o.error.code === "account-malformed" && o.batchOpen === false, JSON.stringify(o));
+});
+
+test("C2 (E47): after a checkpoint, a submitted batch none of whose rows shows waits too; committed rows don't count", async () => {
+  const { w, accountId } = await afterS01();
+  w.host.importMode = "late";
+  const o = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S03)));
+  assert.ok(o.kind === "failed" && o.error.code === "import-rejected", JSON.stringify(o));
+  w.host.importMode = "normal";
+  assert.deepEqual((await evaluateDrop(w.deps, accountId, statementOf(S03))).blockers, [{ code: "import-pending" }]);
+  w.host.land();
+  assert.deepEqual((await evaluateDrop(w.deps, accountId, statementOf(S03))).blockers, []);
+  assert.equal((await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S03)))).kind, "imported");
+});
+
+test("C14 (L48): clearing for a text that isn't an ISIN reads nothing and clears nothing", async () => {
+  const host = new FakeHost();
+  assert.deepEqual(await clearDeletedAsset(host, new KeyedQueue(), "a b"), { ok: false, reason: "no-asset" });
+  assert.deepEqual(host.calls, []);
+});
+
+test("C3: an account listed (or readable) only after the guard read activities makes a mapping change unprovable", async () => {
+  const { w } = await afterS01();
+  const mapping = { ...(await readListing(w.host, IND))!, symbol: "EXOTHER" };
+  delete mapping.assetId;
+  assert.equal(await changeBlock(w.host, mapping), undefined);
+  let lists = 0;
+  const real = w.host.listAccounts.bind(w.host);
+  w.host.listAccounts = async () => {
+    const accounts = await real();
+    // The second read lists an account the first didn't.
+    return ++lists === 2 ? [...accounts, { ...accounts[0], id: "acct-late", name: "Made-up late" }] : accounts;
+  };
+  assert.equal(await changeBlock(w.host, mapping), "unprovable");
 });

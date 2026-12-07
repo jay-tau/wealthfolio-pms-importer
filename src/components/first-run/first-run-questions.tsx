@@ -122,7 +122,9 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   }, [deps, state, searchFor]);
 
   const account = state?.account;
-  const listingQuestions = (state?.listingQuestions ?? []).filter((q) => !(stale && answered.has(q.isin)));
+  // Local answers are set only during a write and cleared by the read after it: they stand in for
+  // storage only while that read fails.
+  const listingQuestions = (state?.listingQuestions ?? []).filter((q) => !answered.has(q.isin));
   const finished = state !== undefined && !stale && account !== undefined && listingQuestions.length === 0;
   useEffect(() => {
     if (finished && account && !done.current) {
@@ -168,7 +170,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
           </button>
         </p>
       )}
-      {state.accountQuestion && !(stale && chosen) && (
+      {state.accountQuestion && !chosen && (
         <>
           <AccountPicker
             choices={state.accountQuestion}

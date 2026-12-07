@@ -475,6 +475,8 @@ export async function changeBlock(host: HostPort, mapping: StoredListing): Promi
   // An entry the add-on can't read blocks only if it could have a record: one whose ID could name
   // storage keys (the add-on never imports into any other).
   const unreadable = (l: AccountList) => [...l.unusableIds].some(validAccountId);
+  // (Equivalent mutant, step 7 round 3 sweep L36: the re-read after the activity reads refuses the
+  // same entry, still unreadable or newly listed; this only stops early.)
   if (unreadable(list)) return "unprovable";
   const assets = new Set<string>();
   const read: string[] = [];
@@ -493,9 +495,11 @@ export async function changeBlock(host: HostPort, mapping: StoredListing): Promi
     }
     read.push(account.id);
   }
-  // Archived while its activities were read, the account's rows would have been hidden.
+  // Archived while its activities were read, the account's rows would have been hidden; one listed
+  // (or readable) only now had none of its activities read.
   const again = await readAccounts(host);
   if (unreadable(again) || read.some((id) => again.accounts.find((a) => a.id === id)?.isArchived !== false)) return "unprovable";
+  if (again.accounts.some((a) => !list.accounts.some((b) => b.id === a.id))) return "unprovable";
   for (const id of [...assets].sort()) {
     const profile = await readProfile(host, id);
     if (profile.kind !== "ok") return "imported";

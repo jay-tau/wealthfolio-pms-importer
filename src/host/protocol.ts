@@ -401,13 +401,17 @@ async function verifyAssets(
     if (isin === undefined) throw new HostError("check-import-asset", { recordIds: [row.sourceRecordId] });
     add(isin, row.assetId ?? NEW, row.sourceRecordId);
   }
-  // The ISIN's trades already stored count too.
+  // The ISIN's trades already stored count too. (Equivalent mutant, step 7 round 3 sweep P48: since
+  // step 1 refuses stored trades without a usable asset (`asset-unbound`), the ones here are on the
+  // asset the evaluation recovered or recorded, which the rows go out with; a guard.)
   const storedById = new Map(stored.map((a) => [a.recordId, a]));
   for (const [recordId, isin] of Object.entries(analysis.isinOf)) {
     const s = storedById.get(recordId);
     if (s && perIsin.has(isin)) add(isin, s.assetId ?? NEW, recordId);
   }
-  // No asset under two ISINs, whoever's records say so.
+  // No asset under two ISINs, whoever's records say so. (Equivalent mutant, step 7 round 3 sweep
+  // R20: two ISINs reach one asset only through two listings that are one listing, which step 1
+  // refuses (`listing-taken`), or an asset checked against the other's listing below; a guard.)
   const claimedBy = new Map<string, string>();
   for (const [isin, { ids, rows }] of [...perIsin].sort(([a], [b]) => (a < b ? -1 : 1))) {
     for (const id of ids) {
@@ -638,6 +642,8 @@ async function waitForHoldings(deps: HostDeps, accountId: string, expected: Expe
           pause.abort();
         }
       } finally {
+        // (Equivalent mutant, step 7 round 3 sweep R24: a waiter left behind only wakes on a later
+        // event of this run's own Recalculation, which nothing reads after the run; kept tidy.)
         woken.cancel();
       }
     }
