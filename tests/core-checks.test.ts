@@ -1053,6 +1053,22 @@ test("round 2, item 2: an opening-only drop printing the last close's half paisa
   assert.deepEqual(codes(check(r, { st: { ...st, appraisal: { ...st.appraisal, cash: D("89.90") } } }), "C6"), ["appraisal-cash"]);
   // With a detail row, the close is the Grand Total's (rounding snaps the books to it).
   assert.ok(s01().analysis.rounding.computed);
+  // A booked close of ₹0.00 is a close like any other (round 24): 16/11 ends at exactly ₹0.005
+  // (₹10 in, a ₹9.995 buy), booked ₹0.00; 17/11 opens at ₹0.01 (the other print) with a ₹4.999 buy and
+  // ₹0.01 STT pending (cash −₹5.009), printed ₹5.00. Against the booked ₹0.00 the replay is ₹0.009 off,
+  // within ₹0.015; against the printed ₹0.01 it would be ₹0.019.
+  const z = emptyFake();
+  commitDrop(z, csvDrop({ from: "2026-11-16", to: "2026-11-16", trades: [{ date: "2026-11-16", price: "9.995" }], rows: [
+    { kind: "dep", date: "2026-11-16", amount: "10", balance: "10" }, { kind: "buy", date: "2026-11-16", amount: "10", balance: "0" },
+  ] }));
+  const zst = csvDrop({
+    from: "2026-11-17", to: "2026-11-17", trades: [{ date: "2026-11-17", settle: "2026-11-18", price: "4.999", stt: "0.01", settlement: "5.00" }], rows: [], opening: "0.01",
+    lots: [{ date: "2026-11-16", price: "9.995" }, { date: "2026-11-17", price: "4.999" }], appraisal: { cash: "0.01", recPayable: "-5.00" },
+  });
+  const zr = run(z, zst);
+  assert.ok(zr.analysis.rounding.computed && zr.analysis.rounding.settledAtTo.isZero());
+  const zrep = check(zr);
+  assert.deepEqual([result(zrep, "C6").status, zrep.importable], ["pass", true], failingOf(zrep));
 });
 
 test("round 2, item 4: a carry-in sale whose row is a paisa off is C4's printed-prices case, at the row and the stored trade", () => {
