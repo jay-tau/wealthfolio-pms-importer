@@ -336,9 +336,16 @@ async function expectUnresolved(host: HostPort, payload: readonly ImportRow[]): 
   if (appeared.length) throw new HostError("asset-appeared", { recordIds: appeared });
 }
 
-/** Every concrete asset sent, its profile (quote mode and multiplier included) and owner re-read in the final guard. */
+/**
+ * Every concrete asset step 1 checked, and every one sent, re-read in the final guard: its profile
+ * (quote mode and multiplier included) and its owner. That is each listing's own asset (recorded, or
+ * recovered from the stored trades, for the traded ISINs and for the owners of the stored trades'
+ * assets), whether or not this submission sends a trade on it: a recovery that sends only a cash row
+ * still rests on them.
+ */
 async function expectConcreteAssets(host: HostPort, payload: readonly ImportRow[], analysis: DropAnalysis, listings: Readonly<Record<string, StoredListing>>): Promise<void> {
   const byAsset = new Map<string, { isin: string; rows: string[] }>();
+  for (const [isin, l] of Object.entries(listings)) if (l.assetId !== undefined) byAsset.set(l.assetId, { isin, rows: [] });
   for (const r of payload) {
     if (!isTrade(r) || r.assetId === undefined) continue;
     const isin = analysis.isinOf[r.sourceRecordId];
@@ -346,13 +353,18 @@ async function expectConcreteAssets(host: HostPort, payload: readonly ImportRow[
     e.rows.push(r.sourceRecordId);
     byAsset.set(r.assetId, e);
   }
-  for (const [assetId, { isin, rows }] of [...byAsset].sort(([a], [b]) => (a < b ? -1 : 1))) {
+  const all = [...byAsset].sort(([a], [b]) => (a < b ? -1 : 1));
+  // The owners first, then every profile: the profiles (a switch to manual pricing) are what the
+  // stated import exception is about, so the fewest calls follow them.
+  for (const [assetId, { isin, rows }] of all) {
+    const owner = await assetOwner(host, assetId);
+    if (owner !== undefined && owner !== isin) throw new HostError("check-import-asset", { recordIds: rows });
+  }
+  for (const [assetId, { isin, rows }] of all) {
     const listing = listings[isin];
     const issue = listing ? await assetIssue(host, assetId, listing) : "missing";
     if (issue === "manual") throw new HostError("asset-manual", { recordIds: rows });
     if (issue) throw new HostError("check-import-asset", { recordIds: rows });
-    const owner = await assetOwner(host, assetId);
-    if (owner !== undefined && owner !== isin) throw new HostError("check-import-asset", { recordIds: rows });
   }
 }
 

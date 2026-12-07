@@ -379,6 +379,8 @@ export type CreateResult =
   | { ok: false; reason: "not-remembered"; account: HostAccount }
   /** Created, but another client's record is on it already (that client picked it, empty, meanwhile): not remembered. */
   | { ok: false; reason: "other-client"; account: HostAccount }
+  /** Created, but no longer one the first run offers (archived, its facts changed, or not empty since): not remembered. */
+  | { ok: false; reason: "unusable"; account: HostAccount }
   /** An earlier create for this client may still land (createPending): none is sent until it's settled. */
   | { ok: false; reason: "pending" }
   /** This client's choice was saved meanwhile (another tab): nothing was created; the screen reads it. */
@@ -467,14 +469,17 @@ export function createAccount(host: HostPort, locks: KeyedQueue, fingerprint: st
     pendingOf(locks).delete(fingerprint);
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        // The tab rule, as one group right before the write: the new account's record (another
-        // client that picked it, empty, meanwhile keeps it, as rememberedAccount would decide), then
-        // this client's choice: one saved meanwhile (another tab) isn't overwritten, and the account
-        // is offered to pick; one that already names this account is this create's own write, which
-        // landed and lost its reply.
+        // The tab rule, as one group right before the write: the new account listed again and judged
+        // as a choice is (its record: another client that picked it, empty, meanwhile keeps it; its
+        // facts and emptiness: changed or used meanwhile, it can't be remembered), then this client's
+        // choice: one saved meanwhile (another tab) isn't overwritten, and the account is offered to
+        // pick; one that already names this account is this create's own write, which landed and lost
+        // its reply.
         groupStarts("remember");
-        const record = await readRecord(host, account.id);
-        if (record.kind === "ok" && record.record.fingerprint !== fingerprint) return { ok: false, reason: "other-client", account };
+        const listed = (await readAccounts(host)).accounts.find((a) => a.id === account.id);
+        const judged = listed ? await choiceOf(host, listed, fingerprint) : undefined;
+        if (judged && "reason" in judged && judged.reason === "other-client") return { ok: false, reason: "other-client", account };
+        if (!judged || !("offered" in judged)) return { ok: false, reason: "unusable", account };
         const now = await storageRead(host, clientKey(fingerprint));
         if (now === account.id) return { ok: true, account };
         if (now !== choice) return { ok: false, reason: "not-remembered", account };

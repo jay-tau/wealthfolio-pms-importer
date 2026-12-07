@@ -43,6 +43,8 @@ const CONFIRM_REFUSED: Record<string, string> = {
 export const CHOOSE_REFUSED = "That account can't be used any more. Choose again.";
 export const CREATE_UNCERTAIN = "Wealthfolio didn't confirm the new account. If an empty account named PMS is listed now, choose it.";
 export const CREATE_NOT_REMEMBERED = "The account named PMS was created, but the choice couldn't be saved. Choose it below.";
+export const CREATE_UNUSABLE =
+  "The account named PMS was created, but it changed in Wealthfolio meanwhile (archived, its settings, or activities added), so it can't be used here. Choose another account, or create one.";
 export const CREATE_TAKEN =
   "The account named PMS was created, but another client's statements were imported into it meanwhile, so it can't be used here. Choose another account, or create one.";
 export const READ_AGAIN = "Read Wealthfolio again";
@@ -244,7 +246,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
                     setNotice(r.reason === "uncertain" ? CREATE_UNCERTAIN : CREATE_PENDING);
                     setCreateHeld(true);
                   } else if (r.reason === "changed") setNotice(undefined);
-                  else setNotice(r.reason === "other-client" ? CREATE_TAKEN : CREATE_NOT_REMEMBERED);
+                  else setNotice(r.reason === "other-client" ? CREATE_TAKEN : r.reason === "unusable" ? CREATE_UNUSABLE : CREATE_NOT_REMEMBERED);
                 } catch (e) {
                   // A failure before anything was sent: nothing to hold.
                   setNotice(problemText(e));

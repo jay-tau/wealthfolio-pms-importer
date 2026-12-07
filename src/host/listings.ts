@@ -613,6 +613,11 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
       const old = await storageRead(host, listingOwnerKey(existing.exchangeMic, existing.symbol));
       if (old === isin) await storageDelete(host, listingOwnerKey(existing.exchangeMic, existing.symbol));
     }
+    // Last, what a confirmation of the same listing would repair: the index entry and the listing's
+    // owner key, should either have gone since they were written.
+    await addToIndex(host, isin);
+    groupStarts("listing-owner");
+    if ((await listingOwner(host, listing)) === undefined) await storageWrite(host, ownerKey, isin);
     return { ok: true, listing };
   });
 }
