@@ -689,12 +689,11 @@ export class FakeHost implements HostPort {
 
 /**
  * 3.13.1's effective contract multiplier for a non-option asset (rust-decimal.ts's reading of
- * `metadata.contractMultiplier`, the guard's too). A text form that module doesn't reproduce is a
- * test error here.
+ * `metadata.contractMultiplier`, the guard's too; both are checked against the crate's own results,
+ * tests/host-decimal-pinned.test.ts).
  */
 export function contractMultiplier(a: FakeAsset): Decimal {
   const m = effectiveContractMultiplier(a.metadata);
-  if (!m) throw new Error("the fake doesn't model this multiplier text");
   return Decimal.of(m.negative ? -m.mantissa : m.mantissa, m.scale);
 }
 

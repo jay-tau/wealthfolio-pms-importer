@@ -215,14 +215,12 @@ export async function readProfile(host: HostPort, assetId: string): Promise<Prof
 /**
  * Whether an asset's contract multiplier is 1, as 3.13.1 reads it (rust-decimal.ts,
  * effectiveContractMultiplier: a number through `Decimal::from_f64`, which rounds 1.0000000000000002
- * to 1; text through `Decimal::from_str`, which rounds past 28 places; anything unreadable is the
- * default 1). A multiplier other than 1 scales a trade's cash, so 3.13.1 stores the add-on's trades
- * flagged for review. Text whose reading isn't reproduced here (an exponent, underscores) counts as
- * not 1.
+ * to 1; text through `Decimal::from_str`, which rounds past 28 places, reads underscores and
+ * exponents, and refuses what it can't read, which is the default 1). A multiplier other than 1
+ * scales a trade's cash, so 3.13.1 stores the add-on's trades flagged for review.
  */
 export function multiplierIsOne(profile: HostAsset): boolean {
-  const m = effectiveContractMultiplier(profile.metadata);
-  return m !== undefined && isOne(m);
+  return isOne(effectiveContractMultiplier(profile.metadata));
 }
 
 /**

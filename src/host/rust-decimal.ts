@@ -4,9 +4,8 @@
 // - `Decimal::from_f64` (decimal.rs `from_f64` and `base2_to_decimal`, with `remove_excess_bits`):
 //   3.13.1 reads a numeric `metadata.contractMultiplier` this way;
 // - `Decimal::from_str` (str.rs `parse_str_radix_10`, then decimal.rs `from_scientific_lossy` for text
-//   with an exponent): a sign, digits, one point and underscores after the first digit; digits past
-//   what 96 bits and 28 places hold rounded on the next digit alone (5 or more rounds up); exponents
-//   exactly, but for the two cases the crate itself rounds, which are reported as not known;
+//   with an exponent), byte for byte, its rounding included (tests/support/pinned-decimal is the
+//   crate itself, run on a corpus the tests compare against);
 // - `to_f64` (decimal.rs `as_f64`): how every holdings value is sent as a float.
 
 /** A rust_decimal value: an unsigned 96-bit mantissa, a scale of 0 to 28, and a sign. */
@@ -94,71 +93,138 @@ function base2ToDecimal(start: bigint, exponent2: number, positive: boolean): Ru
   return { mantissa: bits, scale: -exponent10, negative: !positive };
 }
 
+const DOT = 0x2e;
+const UNDERSCORE = 0x5f;
+const isDigit = (b: number) => b >= 0x30 && b <= 0x39;
+/** str.rs: a string this long or longer takes the `BIG` path, which can reach 96 bits and 28 places. */
+const BYTES_TO_OVERFLOW_U64 = 18;
+/** constants.rs: `u64::MAX / 10 - u8::MAX`, where the `BIG` path leaves 64 bits for 128. */
+const WILL_OVERFLOW_U64 = (1n << 64n) / 10n - 255n;
+
 /**
- * `parse_str_radix_10` (str.rs): an optional sign first, digits with at most one point, and
- * underscores anywhere after the first digit (separators, skipped); digits past what 96 bits and
- * 28 places hold are rounded on the next digit alone (5 or more rounds up). "error" for anything
- * else (no digit, a second point, any other character, surrounding spaces included: it doesn't
- * trim), and for an integer part past 96 bits.
+ * `parse_str_radix_10` (str.rs), byte for byte as rust_decimal 1.43.0 runs it with rounding on:
+ * an optional sign as the first byte; digits with at most one point; underscores only after a digit
+ * (separators). A string of 18 bytes or more takes the `BIG` path. On it, while the mantissa is under
+ * `WILL_OVERFLOW_U64` (the 64-bit stage), reaching 28 places rounds on the very next byte, an
+ * underscore there counting as 0; past that (the 128-bit stage), reaching 28 places rounds on the
+ * next byte that isn't an underscore, and a digit that would take the mantissa to 96 bits rounds on
+ * that digit (an error before the point). Rounding (`maybe_round`) adds one for 5 or more, dropping a
+ * place if that overflows, and the bytes after it must still be digits, underscores or a first
+ * point. "error" wherever the crate refuses: no digit, a second point, any other byte (surrounding
+ * spaces included: it doesn't trim).
  */
 function parseRadix10(text: string): RustDecimal | "error" {
-  let i = 0;
-  let negative = false;
-  if (text[0] === "-" || text[0] === "+") {
-    negative = text[0] === "-";
-    i = 1;
-  }
-  let int = "";
-  let frac = "";
+  const bytes = new TextEncoder().encode(text);
+  const len = bytes.length;
+  if (len === 0) return "error";
+  const big = len >= BYTES_TO_OVERFLOW_U64;
   let point = false;
-  let seen = false;
-  for (; i < text.length; i++) {
-    const c = text[i];
-    if (c >= "0" && c <= "9") {
-      seen = true;
-      if (point) frac += c;
-      else int += c;
-    } else if (c === "." && !point) point = true;
-    else if (c === "_" && seen) continue;
-    else return "error";
-  }
-  if (!seen) return "error";
+  let negative = false;
+  let has = false;
   let data = 0n;
   let scale = 0;
-  for (const d of int) {
-    data = data * 10n + BigInt(d);
-    if (data >= TWO_96) return "error";
-  }
-  const fraction = [...frac].map(Number);
-  for (let k = 0; k < fraction.length; k++) {
-    const next = data * 10n + BigInt(fraction[k]);
-    // Past 28 places, or past 96 bits: the crate rounds on this digit alone and stops.
-    if (scale >= MAX_SCALE || next >= TWO_96) {
-      if (fraction[k] >= 5) {
-        data += 1n;
-        if (data >= TWO_96) {
-          if (scale === 0) return "error";
-          data = (data + 4n) / 10n;
-          scale -= 1;
-        }
-      }
-      return { mantissa: data, scale, negative };
+  // The 64-bit stage: `byte_dispatch_u64` and `handle_digit_64`.
+  for (let i = 0; ; ) {
+    if (i >= len) return has ? { mantissa: data, scale, negative } : "error";
+    const first = i === 0;
+    const b = bytes[i++];
+    if (isDigit(b)) {
+      data = data * 10n + BigInt(b - 0x30);
+      scale = point ? scale + 1 : 0;
+      has = true;
+      if (i >= len) return { mantissa: data, scale, negative };
+      const next = bytes[i];
+      if (point && big && scale >= 28) return maybeRound(data, next, bytes.subarray(i + 1), scale, point, negative);
+      if (big && data >= WILL_OVERFLOW_U64) return full128(data, bytes, i + 1, scale, next, point, negative);
+      continue;
     }
-    data = next;
-    scale += 1;
+    if (b === DOT && !point) {
+      point = true;
+      continue;
+    }
+    if (b === 0x2d && first && !has) negative = true;
+    else if (b === 0x2b && first && !has) continue;
+    else if (b === UNDERSCORE && has) continue;
+    else return "error";
+  }
+}
+
+/** `handle_full_128` (str.rs): the 128-bit stage, from byte `b`, with `i` the index after it. */
+function full128(data: bigint, bytes: Uint8Array, i: number, scale: number, b: number, point: boolean, negative: boolean): RustDecimal | "error" {
+  const len = bytes.length;
+  for (;;) {
+    if (isDigit(b)) {
+      const next = data * 10n + BigInt(b - 0x30);
+      if (next >= TWO_96) return point ? maybeRound(data, b, bytes.subarray(i), scale, point, negative) : "error";
+      data = next;
+      if (point) scale += 1;
+      if (i >= len) return { mantissa: data, scale, negative };
+      const after = bytes[i++];
+      if (point && scale >= 28) {
+        if (after !== UNDERSCORE) return maybeRound(data, after, bytes.subarray(i), scale, point, negative);
+        let j = i;
+        while (j < len && bytes[j] === UNDERSCORE) j++;
+        return j < len ? maybeRound(data, bytes[j], bytes.subarray(j + 1), scale, point, negative) : { mantissa: data, scale, negative };
+      }
+      b = after;
+      continue;
+    }
+    if ((b === DOT && !point) || b === UNDERSCORE) {
+      if (b === DOT) point = true;
+      if (i >= len) return { mantissa: data, scale, negative };
+      b = bytes[i++];
+      continue;
+    }
+    return "error";
+  }
+}
+
+/** `maybe_round` (str.rs): round on `next`, then check that what follows is still a number's bytes. */
+function maybeRound(data: bigint, next: number, rest: Uint8Array, scale: number, point: boolean, negative: boolean): RustDecimal | "error" {
+  let digit: number;
+  if (isDigit(next)) digit = next - 0x30;
+  else if (next === UNDERSCORE || (next === DOT && !point)) digit = 0;
+  else return "error";
+  if (digit >= 5) {
+    data += 1n;
+    if (data >= TWO_96) {
+      if (scale === 0) return "error";
+      data = (data + 4n) / 10n;
+      scale -= 1;
+    }
+  }
+  let seenDot = point || next === DOT;
+  for (const b of rest) {
+    if (isDigit(b) || b === UNDERSCORE) continue;
+    if (b === DOT && !seenDot) seenDot = true;
+    else return "error";
   }
   return { mantissa: data, scale, negative };
 }
 
 /**
- * `Decimal::from_str` (decimal.rs): parse_str_radix_10, and, when that fails and the text has an
- * `e` or `E`, `from_scientific_lossy`: split at the first one, the base read by parse_str_radix_10,
- * the exponent an optional `-` then a `u32` as Rust reads one (an optional `+`, digits). "error"
- * where the crate refuses; "unsupported" for the two cases whose rounding this module doesn't
- * reproduce (a negative exponent pushing the scale past 28, which rescales; a positive one pushing
- * the mantissa past 96 bits, which `checked_mul` may round), counted as not known.
+ * `Decimal::rescale` to fewer places (ops/array.rs, `rescale::<true>`): every dropped digit but the
+ * most significant is discarded, and that one alone rounds (5 or more up).
  */
-export function rustDecimalFromStr(text: string): RustDecimal | "unsupported" | "error" {
+function rescaleDown(d: RustDecimal, newScale: number): RustDecimal {
+  if (d.mantissa === 0n) return { ...d, scale: newScale };
+  const diff = d.scale - newScale;
+  const kept = d.mantissa / 10n ** BigInt(diff - 1);
+  const mantissa = kept / 10n + (kept % 10n >= 5n ? 1n : 0n);
+  return { mantissa, scale: newScale, negative: d.negative };
+}
+
+/**
+ * `Decimal::from_str` (decimal.rs): parse_str_radix_10, and, when that fails and the text has an
+ * `e` or `E`, `from_scientific_lossy`: split at the first one, the base read by `from_str`, the
+ * exponent an optional `-` then a `u32` as Rust reads one (an optional `+`, digits). A negative
+ * exponent past 28 is an error; one pushing the scale past 28 rescales the base to 28 less the
+ * exponent (rounding as `rescaleDown` does) and then sets the scale to 28. A positive exponent at
+ * most the scale lowers it; past 28 it's an error; otherwise the base is multiplied by powers of
+ * ten (`checked_mul`, whose scale-down here only ever drops the zeros it multiplied in, so the
+ * result is exact), an error when the value itself passes 96 bits.
+ */
+export function rustDecimalFromStr(text: string): RustDecimal | "error" {
   const plain = parseRadix10(text);
   if (plain !== "error") return plain;
   const at = text.search(/[eE]/);
@@ -176,14 +242,17 @@ export function rustDecimalFromStr(text: string): RustDecimal | "unsupported" | 
   const e = Number(n);
   if (negativeExp) {
     if (e > MAX_SCALE) return "error";
-    if (base.scale + e > MAX_SCALE) return "unsupported";
+    if (base.scale + e > MAX_SCALE) return { ...rescaleDown(base, MAX_SCALE - e), scale: MAX_SCALE };
     return { ...base, scale: base.scale + e };
   }
   if (e <= base.scale) return { ...base, scale: base.scale - e };
   if (e > MAX_SCALE) return "error";
   const mantissa = base.mantissa * 10n ** n;
-  if (mantissa >= TWO_96) return "unsupported";
-  return { mantissa, scale: base.scale, negative: base.negative };
+  if (mantissa < TWO_96) return { mantissa, scale: base.scale, negative: base.negative };
+  // Past 96 bits at this scale: the scale comes down over the zeros just multiplied in, as far as
+  // 0; the value, an integer here, must fit.
+  const value = mantissa / 10n ** BigInt(base.scale);
+  return value < TWO_96 ? { mantissa: value, scale: 0, negative: base.negative } : "error";
 }
 
 const ONE: RustDecimal = { mantissa: 1n, scale: 0, negative: false };
@@ -193,9 +262,8 @@ const ONE: RustDecimal = { mantissa: 1n, scale: 0, negative: false };
  * `explicit_contract_multiplier_from_asset_metadata`): `metadata.contractMultiplier` as a JSON number
  * through `Decimal::from_f64`, or as text through `Decimal::from_str`, kept when above zero; anything
  * else (absent, not a number or text, text the crate refuses, zero or less) is the default, 1.
- * Undefined only for the two scientific cases whose rounding isn't reproduced: not known.
  */
-export function effectiveContractMultiplier(metadata: unknown): RustDecimal | undefined {
+export function effectiveContractMultiplier(metadata: unknown): RustDecimal {
   if (typeof metadata !== "object" || metadata === null || Array.isArray(metadata)) return ONE;
   const v = (metadata as Record<string, unknown>).contractMultiplier;
   if (typeof v === "number") {
@@ -204,7 +272,6 @@ export function effectiveContractMultiplier(metadata: unknown): RustDecimal | un
   }
   if (typeof v === "string") {
     const d = rustDecimalFromStr(v);
-    if (d === "unsupported") return undefined;
     return d !== "error" && isPositive(d) ? d : ONE;
   }
   return ONE;
