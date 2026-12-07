@@ -3136,3 +3136,56 @@ test("round 21, Codex 3: a drop a day after a gap, its books otherwise consisten
   assert.deepEqual(status(rep), { C1: "pass", C2: "fail", C3: "pass", C4: "pass", C5: "pass", C6: "not-applicable", C7: "pass", C8: "pass", C9: "not-applicable", C10: "not-applicable", C11: "not-applicable" });
   assert.deepEqual(codes(rep, "C2"), ["gap"]);
 });
+
+// ---------------------------------------------------------------------------------------------------
+// Step 6, review round 22
+
+test("round 22, Codex 1 and agy 1: when the stored walk proves no matching feasible, interval-empty cites its row (the ₹79.99 close)", () => {
+  // ₹100 in; buys at ₹9.995 and ₹10.005, both rows printed −10.00: ₹20.00 in all, so the close is
+  // ₹80.00 and ₹79.99 can't be reached. The first matching fails earlier, at ₹89.99, which the other
+  // one reaches.
+  const st = csvDrop({
+    from: D1, to: D1, trades: [{ date: D1, price: "9.995" }, { date: D1, price: "10.005" }],
+    rows: [START[0], { kind: "buy", date: D1, amount: "10", balance: "89.99" }, { kind: "buy", date: D1, amount: "10", balance: "79.99" }],
+  });
+  const r = run(emptyFake(), st);
+  assert.deepEqual(r.analysis.refusals.map((x) => x.code), ["interval-empty"]);
+  const last = st.ledger[st.ledger.length - 1];
+  assert.equal(last.balance.toString(), "79.99");
+  assert.deepEqual(result(check(r), "C5").findings.map((f) => [f.code, f.at]), [["interval-empty", [{ file: 2, report: "bankBook", ...pick(last.source) }]]]);
+});
+
+test("round 22, Codex 2: the latest committed key before `from` missing: only interval-missing, nothing judged from an older key or zero", () => {
+  // A ₹90 close committed on 16/11, its key removed; then 17/11: a ₹1 buy, Opening Balance ₹90, close ₹89.
+  const f = emptyFake();
+  stage(f, csvDrop({ from: D1, to: D1, trades: [{ date: D1, price: "10" }], rows: [START[0], { kind: "buy", date: D1, amount: "10", balance: "90" }] }));
+  delete f.storage[intervalKey(f.accountId, f.record!.generation, D1)];
+  const next = csvDrop({ from: D2, to: D2, trades: [{ date: D2, price: "1" }], opening: "90", rows: [{ kind: "buy", date: D2, amount: "1", balance: "89" }], lots: [{ date: D1, price: "10" }, { date: D2, price: "1" }] });
+  const r = run(f, next);
+  assert.deepEqual([r.analysis.refusals.map((x) => x.code), codes(check(r), "C5")], [["interval-missing"], ["interval-missing"]]);
+  assert.deepEqual(result(check(r), "C5").findings[0].dates, [D1]);
+  // An overlap: 16/11 and 17/11 committed, 16/11's key removed; a drop of 17/11–18/11.
+  const g = emptyFake();
+  stage(g, csvDrop({
+    from: D1, to: D2, trades: [{ date: D1, price: "10" }, { date: D2, price: "1" }],
+    rows: [START[0], { kind: "buy", date: D1, amount: "10", balance: "90" }, { kind: "buy", date: D2, amount: "1", balance: "89" }],
+  }));
+  delete g.storage[intervalKey(g.accountId, g.record!.generation, D1)];
+  const over = csvDrop({
+    from: D2, to: D4, trades: [{ date: D2, price: "1" }, { date: D4, price: "2" }], opening: "90",
+    rows: [{ kind: "buy", date: D2, amount: "1", balance: "89" }, { kind: "buy", date: D4, amount: "2", balance: "87" }],
+    lots: [{ date: D1, price: "10" }, { date: D2, price: "1" }, { date: D4, price: "2" }],
+  });
+  const o = run(g, over);
+  assert.deepEqual([o.analysis.refusals.map((x) => x.code), codes(check(o), "C5")], [["interval-missing"], ["interval-missing"]]);
+});
+
+test("round 22, Codex 3: a ₹0 Opening Balance in an opening-only Bank Book parses and imports (C1, C5, C6 pass)", () => {
+  // 16/11 closes at ₹0 (₹10 in, a ₹10 buy); 17/11: a ₹5 buy pending until 19/11, nothing in the Bank Book.
+  const f = emptyFake();
+  stage(f, csvDrop({ from: D1, to: D1, trades: [{ date: D1, price: "10" }], rows: [{ kind: "dep", date: D1, amount: "10", balance: "10" }, { kind: "buy", date: D1, amount: "10", balance: "0" }] }));
+  const st = csvDrop({ from: D2, to: D2, trades: [{ date: D2, settle: D3, price: "5" }], rows: [], opening: "0", lots: [{ date: D1, price: "10" }, { date: D2, price: "5" }], appraisal: { cash: "0", recPayable: "-5" } });
+  assert.equal(st.openingBalance!.toString(), "0");
+  const rep = check(run(f, st));
+  assert.deepEqual([result(rep, "C1").status, result(rep, "C5").status, result(rep, "C6").status, rep.importable], ["pass", "pass", "pass", true], failingOf(rep));
+});

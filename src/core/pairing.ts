@@ -81,9 +81,9 @@ export interface Pairing {
    */
   matchingCapped: boolean;
   /**
-   * The search ran through every candidate matching (none eligible, or one found last): no cap, no
-   * early stop on C5's fixed parts. Only then does the chosen matching's empty interval prove that
-   * none is feasible (round 21).
+   * The search ran out of candidate matchings without finding an eligible one: no cap, no early stop
+   * on C5's fixed parts (finding one exits before this is set). Only then does the chosen matching's
+   * empty interval prove that none is feasible (round 21).
    */
   searchExhausted: boolean;
   /**

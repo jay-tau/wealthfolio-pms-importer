@@ -641,7 +641,7 @@ function expectChecks(name: string, want: Want, r: CheckReport, other: string[] 
   }
   // Every failing check names where; nothing else fails.
   for (const c of r.checks) assert.equal(c.status === "fail", c.findings.length > 0, `${name}: ${c.check} findings`);
-  assert.equal(r.importable, Object.values(expected).every((v) => v === "pass" || v === "not-applicable"), `${name}: importable`);
+  assert.equal(r.importable, other.length === 0 && Object.values(expected).every((v) => v === "pass" || v === "not-applicable"), `${name}: importable`);
 }
 const checksOf = (dir: string, name: string) => stepOf(dir, name).checks as Want;
 

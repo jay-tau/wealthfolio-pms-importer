@@ -301,15 +301,23 @@ export function analyseDrop(input: DropInput): DropAnalysis {
     const truncated = pairing.workExhausted || pairing.matchingCapped;
     if (truncated) refusals.push({ code: "pairing-budget", check: "C5" });
     // The chosen matching's walk, with the stored walk's comparison with committed keys.
-    interval = { ...walkInterval(statement, pairing.due, pairing.pairs, stored), storedDiffers: relaxedOf(pairing.due).storedDiffers };
-    if (interval.opening && !interval.opening.consistent) refusals.push({ code: "opening-balance", check: "C5" });
-    // The chosen matching's empty interval is reported only when it proves that none is feasible:
-    // the search ran through every candidate (round 21), or the stored walk, every matching's
-    // superset, is empty itself. Otherwise (a cap, or an early stop on the footers or another fixed
-    // part) the walk is the fallback matching's and proves nothing about the others (PR #7).
-    const proven = pairing.searchExhausted || relaxedOf(pairing.due).empty !== undefined;
-    if (interval.empty && proven) refusals.push({ code: "interval-empty", check: "C5", row: interval.empty.row });
-    if (interval.storedDiffers.length) refusals.push({ code: "interval-differs", check: "C5", dates: interval.storedDiffers.map((x) => x.date) });
+    const storedWalk = relaxedOf(pairing.due);
+    interval = { ...walkInterval(statement, pairing.due, pairing.pairs, stored), storedDiffers: storedWalk.storedDiffers };
+    // Every comparison below starts from the latest committed key before `from`: when the checkpoint
+    // lists that date but its key is missing, the walk would start from an older key (or zero), so
+    // they aren't evaluated; only the missing key is reported (round 22).
+    const startMissing = lastCommittedDate !== undefined && interval.missingKeys.includes(lastCommittedDate);
+    if (!startMissing) {
+      if (interval.opening && !interval.opening.consistent) refusals.push({ code: "opening-balance", check: "C5" });
+      // An empty interval is reported only when it's proven that no matching is feasible: the stored
+      // walk, every matching's superset, is empty itself (its row, the date's close, is cited: round
+      // 22), or the search ran through every candidate (round 21; the chosen matching's row).
+      // Otherwise (a cap, or an early stop on the footers or another fixed part) the walk is the
+      // fallback matching's and proves nothing about the others (PR #7).
+      if (interval.empty && storedWalk.empty) refusals.push({ code: "interval-empty", check: "C5", row: storedWalk.empty.row });
+      else if (interval.empty && pairing.searchExhausted) refusals.push({ code: "interval-empty", check: "C5", row: interval.empty.row });
+      if (interval.storedDiffers.length) refusals.push({ code: "interval-differs", check: "C5", dates: interval.storedDiffers.map((x) => x.date) });
+    }
     if (interval.missingKeys.length) refusals.push({ code: "interval-missing", check: "C5", dates: interval.missingKeys });
   }
 
