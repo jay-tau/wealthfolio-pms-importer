@@ -1107,9 +1107,9 @@ wrote rows can't be released: drop its files again to finish it, or Forget the a
    - Listings: one card per ISIN (§5).
    - A note: "Import into this account from one device only." Step 7's wording adds that two
      devices importing at once can add the same activities twice, which sync can't merge, and that
-     on one device an import that finds another tab changed the account stops instead of
-     overwriting it (§7.2's locks and record re-reads; not "safe": on 3.13.1 one call's window
-     remains).
+     on one device the add-on re-reads what it's about to change right before every write and stops
+     if another tab changed it, only a change made at that same moment slipping past (§7.2's tab
+     rule; not "safe").
 
    Step 7's reading: the account question is asked once per client (its fingerprint): the answer
    is remembered under `client:<fingerprint>` (§7.2) and used while Wealthfolio lists the account;
@@ -1119,9 +1119,9 @@ wrote rows can't be released: drop its files again to finish it, or Forget the a
    offered whether or not it's empty or passes C3; any other is offered only with no activities at
    all, no record, and C3's account rules passing. Accounts not offered are counted with the
    reasons, not named; an entry Wealthfolio returns in a form the add-on can't use (not an object,
-   an ID that isn't storage-safe, no name, flags that aren't booleans, a currency, type or tracking
-   mode that isn't text) is only counted, isn't offered even with this client's record, and doesn't
-   stop the others. A created account is remembered only when Wealthfolio's reply is such an
+   an ID that isn't storage-safe, no name or one blank under Rust's whitespace rule, flags that
+   aren't booleans, a currency, type or tracking mode that isn't text) is only counted, isn't offered
+   even with this client's record, and doesn't stop the others. A created account is remembered only when Wealthfolio's reply is such an
    account; otherwise the create is uncertain. Creating is serialised per client, so a second click returns the account the first one
    made. When Wealthfolio's reply to a create is lost, the account may exist: the screen refreshes
    the choices (where it's offered as an empty account) before another create, saying so; when the
@@ -1133,7 +1133,13 @@ wrote rows can't be released: drop its files again to finish it, or Forget the a
    storage reopens is asked again, over the answer just given). Until a read succeeds after a
    write, nothing else can be answered (a lost create can't become two accounts), the questions
    can't finish, the answers this screen saw succeed are shown as answered, and a "Read Wealthfolio
-   again" button retries the read without writing. A new drop starts the questions afresh.
+   again" button retries the read without writing; one read runs at a time, and a reply older than
+   a later answer or read is dropped. A create whose reply is lost may still land (3.13.1's client
+   gives `create_account` 60 seconds, the default "interactive" budget, and doesn't cancel it), so
+   Create stays off across reads, with a fixed text, until either a read shows a new account named
+   PMS (it's offered to pick) or a read taken at least two minutes after the attempt, on the
+   monotonic clock, shows none. A reload forgets that (in-memory only). A new drop starts the
+   questions afresh.
 3. **Check screen.** A verdict line ("Matches the statement up to 19/11" or "Doesn't match: 2
    problems"), the checks with ticks or crosses, activities to add grouped by day, and counts of
    already-imported rows and settlements of earlier trades. A totals block compares cash, cost and
