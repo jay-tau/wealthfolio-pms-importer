@@ -577,7 +577,17 @@ poll, retrying while holdings are pending or don't yet reflect the import, until
 quantities and cost basis equal the **replay's** values at `to` (an absent cash row counts as 0;
 Wealthfolio returns floats, compared within ₹0.0001), or until two minutes pass or an error event
 arrives, which is shown as a failure. This runs only when `to` is the account's latest imported
-date. The core's analysis says whether it runs (`holdingsCheck`), so the host can't skip it. It proves Wealthfolio agrees with the replay; C5–C9 already proved the replay agrees with the
+date. The core's analysis says whether it runs (`holdingsCheck`), so the host can't skip it.
+In step 7's reading, the order after `import` is: read back the activities, resolve and record each
+traded ISIN's asset from them (§5), wait for the holdings, read the activities back again, then
+verify (§7.2 steps 3–4), so an edit during the wait is in what's verified. An event is only a prompt
+to read: the holdings are also read every 2 seconds, and a `getHoldings` that fails is read again
+(Wealthfolio may be mid-recalculation). If `onUpdateComplete` never fires, the poll still sees the
+holdings once they're recalculated; if they never match within the two minutes, the import fails
+with the batch open, and dropping the same files again recovers it: nothing is sent, and the
+holdings are checked again. Rows are only sent when the drop extends the account's history (rows on
+committed days must already be stored, C11), which makes `holdingsCheck` true, so every import that
+inserts rows waits. It proves Wealthfolio agrees with the replay; C5–C9 already proved the replay agrees with the
 statement. `getHoldings` returns `lots: null`. `portfolio.getHolding` (singular) returns an asset's
 open lots, but the manifest doesn't declare it (§12), and no SDK call returns disposals or closed
 lots, so this in-app
