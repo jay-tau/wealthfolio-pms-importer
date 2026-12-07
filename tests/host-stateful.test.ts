@@ -1,11 +1,12 @@
 // Hegel stateful test (spec §11) of the host layer: sequences of drops cut from a generated history
 // (tests/support/period.ts) go through the first-run answers, the screen's evaluation, the write
 // protocol, recovery and Forget, against the in-memory fake of Wealthfolio. Drops are interrupted at a
-// drawn call of the write protocol: a crash before or after it, a timezone change, another writer
+// call drawn from every call the write protocol makes (counted first on a copy of the world; the
+// injection is asserted to land): a crash before or after it, a timezone change, another writer
 // storing a row before `checkImport`, an invalid row, a short or rejected import, an import the
 // client gives up on that lands later (before the retry, or after a retry the submitted mark makes
 // wait) or never, a recalculation that never comes, an edit to a committed row during the wait;
-// Forget is interrupted at a drawn call too. A batch handed to import with none of its rows visible
+// Forget is interrupted at any of its calls too. A batch handed to import with none of its rows visible
 // makes drops and Forget wait until ten minutes after its mark; by the stated assumption (spec §7.2)
 // a late import has landed or been abandoned by then. After every step:
 // - settled cash of the stored rows equals the Bank Book's printed balance on every committed ledger
@@ -27,9 +28,9 @@ import {
   type AccountRecord, type BuildResult, type Listings, Fraction, accountKey, addDays, fifoReplay, intervalKey, isPosted, parseRecord, replaySet, storedCash, tradeMetadata,
 } from "../src/core/index.ts";
 import { Decimal, type Statement, readDrop } from "../src/wealthspectrum/index.ts";
-import type { CallEvent, CallName } from "../src/host/fake.ts";
+import { type CallEvent, type FakeRandom, fakeClock } from "../src/host/fake.ts";
 import {
-  type ImportOutcome, type ImportRow, IMPORT_SETTLED_MS, coreListing, evaluateDrop, forgetAccount, importDrop, normaliseActivities, parseInterval, parseListing, confirmListing, suggestListings, listingKey,
+  type Evaluation, type HostDeps, type ImportOutcome, type ImportRow, IMPORT_SETTLED_MS, KeyedQueue, coreListing, evaluateDrop, forgetAccount, importDrop, normaliseActivities, parseInterval, parseListing, confirmListing, suggestListings, listingKey,
 } from "../src/host/index.ts";
 import { plain } from "./support/decimal.ts";
 import { type History, type Period, SECURITIES, consecutive, histories, slice, startsWithoutGap } from "./support/period.ts";
@@ -88,11 +89,10 @@ const startsRight = (m: Model, from: string) => {
 };
 const accepts = (m: Model, from: string, to: string) => (m.batch ? m.batch[0] === from && m.batch[1] === to : startsRight(m, from));
 
-/** A call of the write protocol: the `nth` call of that name after the screen's evaluation. */
-interface At { name: CallName; nth: number }
+/** At a call of the write protocol drawn from its actual calls (counted on a copy of the world first). */
 type Interruption =
-  | { kind: "crash"; at: At; phase: "before" | "after" }
-  | { kind: "timezone"; at: At }
+  | { kind: "crash"; phase: "before" | "after" }
+  | { kind: "timezone" }
   | { kind: "duplicate" | "invalid" | "short" | "reject" | "late" | "no-recalculation" | "edit-during-wait" };
 
 /**
@@ -148,12 +148,19 @@ async function drop(tc: TestCase, m: Model, from: string, to: string, interrupti
   let crashedAt: CallEvent | undefined;
   let edited: { row: { date: string }; date: string } | undefined;
   const i = interruption;
+  /** The call the interruption lands on, drawn from every call this import makes; whether it did. */
+  let landed = false;
   if (i?.kind === "crash" || i?.kind === "timezone") {
-    const seen = { before: 0, after: 0 };
+    const at = pick(tc, 1, await importCalls(w, screen));
+    note(tc, m, `  interrupted at call ${at}`);
     w.host.hooks.push((e) => {
-      if (e.name !== i.at.name || ++seen[e.phase] !== i.at.nth) return;
-      if (i.kind === "timezone" && e.phase === "before") w.host.timezoneSetting = "UTC";
+      if (e.index !== base + at) return;
+      if (i.kind === "timezone" && e.phase === "before") {
+        landed = true;
+        w.host.timezoneSetting = "UTC";
+      }
       if (i.kind === "crash" && e.phase === i.phase) {
+        landed = true;
         crashedAt = e;
         throw new Error("crash");
       }
@@ -184,6 +191,7 @@ async function drop(tc: TestCase, m: Model, from: string, to: string, interrupti
     });
   }
   const outcome = await importDrop(w.deps, screen);
+  if (i?.kind === "crash" || i?.kind === "timezone") assert.ok(landed, "the drawn interruption happened");
   // Undo the interruption: the zone set back, the injections cleared, Wealthfolio caught up, the edit undone.
   w.host.hooks = [];
   w.host.timezoneSetting = TZ;
@@ -238,18 +246,29 @@ function nextDrop(tc: TestCase, m: Model): [string, string] {
   tc.assume(p !== undefined);
   return [p!.from, p!.to];
 }
-/** Every kind of call the write protocol makes, its writes and re-reads more often. */
-const CALLS: CallName[] = [
-  "timezone", "timezone", "storageSet", "storageSet", "storageSet", "listActivities", "listActivities", "importActivities", "importActivities", "checkImport",
-  "holdings", "storageGet", "listAccounts", "assetProfile", "onUpdateComplete", "onUpdateError",
-];
 const interruption = (tc: TestCase): Interruption => {
   const kind = tc.draw(gs.sampledFrom(["crash", "crash", "crash", "timezone", "timezone", "duplicate", "invalid", "short", "reject", "late", "late", "no-recalculation", "edit-during-wait"] as const));
-  const at = (): At => ({ name: tc.draw(gs.sampledFrom(CALLS)), nth: pick(tc, 1, 3) });
-  if (kind === "crash") return { kind, at: at(), phase: tc.draw(gs.sampledFrom(["before", "after"] as const)) };
-  if (kind === "timezone") return { kind, at: at() };
+  if (kind === "crash") return { kind, phase: tc.draw(gs.sampledFrom(["before", "after"] as const)) };
   return { kind };
 };
+
+/**
+ * The same session on a copy of the world (the host forked, its randomness and holds too, a clock at
+ * the same time): what an operation run there does is what it would do here, so its calls can be
+ * counted before the real run, and an interruption drawn from all of them.
+ */
+function forkedDeps(w: World): HostDeps {
+  const host = w.host.fork();
+  const clock = fakeClock(w.clock.now());
+  host.now = () => clock.now();
+  return { host, clock, random: (w.deps.random as FakeRandom).fork(), locks: new KeyedQueue(), holds: w.deps.holds.fork() };
+}
+/** How many calls an import of `screen` makes, on a copy of the world. */
+async function importCalls(w: World, screen: Evaluation): Promise<number> {
+  const deps = forkedDeps(w);
+  await importDrop(deps, screen);
+  return (deps.host as typeof w.host).calls.length;
+}
 
 const machine: hegel.stateful.StateMachine<Model> = {
   rules: {
@@ -311,16 +330,24 @@ const machine: hegel.stateful.StateMachine<Model> = {
         w.clock.advance(IMPORT_SETTLED_MS);
       };
       await waitOut(w.deps);
-      const call = pick(tc, 0, 12);
+      // A crash at any of the calls Forget makes (counted on a copy of the world), or none.
+      const counted = forkedDeps(w);
+      await forgetAccount(counted, m.accountId);
+      const call = pick(tc, 0, (counted.host as typeof w.host).calls.length);
       const base = w.host.calls.length;
+      let crashed = false;
       if (call > 0) {
         const phase = tc.draw(gs.sampledFrom(["before", "after"] as const));
         w.host.hooks.push((e) => {
-          if (e.index === base + call && e.phase === phase) throw new Error("crash");
+          if (e.index === base + call && e.phase === phase) {
+            crashed = true;
+            throw new Error("crash");
+          }
         });
       }
       const first = await forgetAccount(w.deps, m.accountId);
       w.host.hooks = [];
+      assert.equal(crashed, call > 0, "the drawn crash happened");
       note(tc, m, `forget (crash at ${call}): ${first.kind}`);
       count(`forget ${first.kind}`);
       const left = recordOf(m);
