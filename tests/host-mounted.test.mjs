@@ -210,6 +210,31 @@ test("mounted: an answered listing is retired even when the refresh after it fai
   await p.close();
 });
 
+test("mounted: a read that asks for a listing again wins over the answer just given", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  // The mapping is saved, then gone again (another tab, say) before the screen reads.
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    h.hooks.push((e) => {
+      if (e.name === "storageSet" && e.phase === "after" && String(e.args[0]).startsWith("isin:")) {
+        h.hooks = [];
+        h.storage.delete(String(e.args[0]));
+      }
+    });
+  });
+  await p.getByRole("button", { name: "Confirm this listing" }).click();
+  await p.waitForFunction(() => window.harness.host.calls.filter((c) => c === "listAccounts").length >= 3);
+  await p.waitForTimeout(100);
+  assert.equal(await p.getByText("ISIN INE000X01014").count(), 1, "the question is asked again");
+  assert.deepEqual(await p.evaluate(() => window.done), [], "not finished");
+  assert.deepEqual(errors, []);
+  quiet();
+  await p.close();
+});
+
 test("mounted: the last answer doesn't finish the questions until a read after it succeeds", { skip }, async () => {
   const { p, errors, quiet } = await page();
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
