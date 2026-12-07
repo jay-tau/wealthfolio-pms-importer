@@ -466,7 +466,12 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   ETFs), the user types a search on the card. Known traps: look-alike names (an AMC versus an ETF it
   runs) and a BSE listing ranked first.
 - Each listing maps to exactly one ISIN, and each Wealthfolio asset to one ISIN; a second ISIN on
-  the same listing or asset is refused.
+  the same listing or asset is refused. Storage can't list keys, so each has an owner key naming its
+  ISIN: `listing:<hex MIC>:<hex symbol>` and `asset:<hex asset ID>` (hex of the UTF-8 text, since a
+  symbol such as `M&M` has characters a key can't). An owner key is believed only while its ISIN's
+  mapping still names that listing or asset, so a mapping changed after a crash leaves no stale
+  lock. Confirming writes the listing's owner key, then the mapping; a change then releases the old
+  listing's owner key. The asset's owner key is written before the asset ID is recorded.
 - Stored per ISIN (`isin:<ISIN>`): `{ symbol, exchangeMic, quoteCcy, instrumentType, providerId?,
   providerSymbol?, assetId? }`. New assets are created by the import; afterwards the add-on records
   each `assetId` from the stored trades. A stored `assetId` is checked with `assets.getProfile`, and
