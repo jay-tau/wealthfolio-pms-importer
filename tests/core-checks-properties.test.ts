@@ -90,6 +90,7 @@ test("each file tampering fails its own check and no other (C7 with C8): the res
     const variants = tamperings(p, committedTo);
     for (const v of variants) {
       seen.add(`${v.check} ${committedTo === undefined ? "empty" : "committed"}`);
+      seen.add(v.description);
       const r = reportOf(f, v.period);
       // The parser refuses C1's and C2's tamperings: nothing after them is evaluated (spec §6).
       const parser = v.check === "C1" || v.check === "C2";
@@ -101,6 +102,8 @@ test("each file tampering fails its own check and no other (C7 with C8): the res
     }
   });
   for (const c of ["C4", "C5", "C6", "C9", "C10"]) for (const where of ["empty", "committed"]) assert.ok(seen.has(`${c} ${where}`), `${c} on a ${where} account`);
+  // C7 both ways: a share more, and a share fewer (round 7).
+  assert.ok(seen.has("an open lot holds one share fewer (totals adjusted)"));
 });
 
 test("an activity the add-on didn't write fails C3 alone", () =>

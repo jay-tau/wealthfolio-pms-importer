@@ -50,6 +50,14 @@ function relot(p: Period, lot: OpenLotRow, quantity: Dec, unitCost: Dec) {
   shift(p.openLots.overall);
 }
 
+/** C7's other direction (round 7): an open lot of two or more shares holds one share fewer. */
+const fewer: Tamper = (p) => {
+  const lot = p.openLots.lots.find((l) => l.quantity >= units(2, 0));
+  if (!lot) return undefined;
+  relot(p, lot, lot.quantity - units(1, 0), lot.unitCost);
+  return { mustFail: ["C7", "C8"], description: "an open lot holds one share fewer (totals adjusted)" };
+};
+
 const TAMPERS: Record<CheckId, Tamper | undefined> = {
   C1: (p) => {
     const group = p.openLots.listed ?? p.openLots.etf!;
@@ -114,7 +122,8 @@ const TAMPERS: Record<CheckId, Tamper | undefined> = {
  * at `committedTo` (undefined: nothing in the period is committed). */
 export function tamperings(p: Period, committedTo?: Day): Tampered[] {
   const out: Tampered[] = [];
-  for (const [check, tamper] of Object.entries(TAMPERS) as [CheckId, Tamper | undefined][]) {
+  const all = [...Object.entries(TAMPERS), ["C7", fewer]] as [CheckId, Tamper | undefined][];
+  for (const [check, tamper] of all) {
     if (!tamper) continue;
     const copy = structuredClone(p);
     const t = tamper(copy, committedTo);

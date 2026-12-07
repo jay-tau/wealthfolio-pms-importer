@@ -75,12 +75,14 @@ const row = (tc: TestCase, k: number, from: (Disposal & { p: Decimal; c: Decimal
   const q = base ? base.quantity : D(pick(tc, QTYS));
   const sa = base ? base.p.round(2).add(D(pick(tc, OFF))) : D(pick(tc, ["14.99", "15", "15.01"]));
   const pa = base ? base.c.round(2).add(D(pick(tc, OFF))) : D(pick(tc, ["9.99", "10", "10.01"]));
+  // Purchase Quantity sometimes differs from Sale Quantity (round 7).
+  const pq = tc.draw(gs.integers({ minValue: 0, maxValue: 9 })) === 0 ? q.add(D("1")) : q;
   return {
-    saleRef: "SR", isin: "INE000Q01010", name: "EXAMPLE", saleDate: "2026-11-19", saleQuantity: q, purchaseQuantity: q, position: k,
+    saleRef: "SR", isin: "INE000Q01010", name: "EXAMPLE", saleDate: "2026-11-19", saleQuantity: q, purchaseQuantity: pq, position: k,
     purchaseDate: base ? base.purchaseDate : pick(tc, DATES), saleAmount: sa, purchaseAmount: pa, gain: sa.sub(pa).add(D(pick(tc, OFF))), source: { file: 4, record: k + 2, line: k + 2 },
   };
 };
-const rowFits = (r: GainsRow, d: Disposal) => r.purchaseDate === d.purchaseDate && r.saleQuantity.eq(d.quantity)
+const rowFits = (r: GainsRow, d: Disposal) => r.purchaseDate === d.purchaseDate && r.saleQuantity.eq(d.quantity) && r.purchaseQuantity.eq(r.saleQuantity)
   && within(d.proceeds, r.saleAmount, "0.01") && within(d.cost, r.purchaseAmount, "0.01") && within(d.proceeds.sub(d.cost), r.gain, "0.01");
 
 test("C9's row assignment pairs as many rows with disposals as a brute-force maximum matching, in either order", () =>
