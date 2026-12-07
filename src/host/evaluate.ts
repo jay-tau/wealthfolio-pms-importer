@@ -32,8 +32,9 @@ import { type RecordRead, UNREADABLE_RECORD, readIntervals, readRecord, readSalt
  *   (`asset-shared`), or two assets under one ISIN's stored trades (`asset-ambiguous`); a stored
  *   add-on trade with no usable asset ID (`asset-unbound`: Wealthfolio clears it when the asset is
  *   deleted);
- * - spec §7.2: an earlier import of this batch was handed to Wealthfolio less than ten minutes ago
- *   and none of its rows is visible yet, so it may still land (`import-pending`);
+ * - spec §7.2: the latest import of this batch was handed to Wealthfolio less than ten minutes ago
+ *   and never answered (not settled), and the drop still has rows to send, so it may still land
+ *   (`import-pending`);
  * - spec §6, after import: a planned activity dated after today in Wealthfolio's zone, which its
  *   holdings don't count yet (`future-dated`), or a value the holdings check can't verify to ₹0.0001
  *   through Wealthfolio's floats (`holdings-unverifiable`).

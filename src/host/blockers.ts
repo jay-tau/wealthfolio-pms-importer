@@ -17,7 +17,7 @@ export const BLOCKER_TEXTS: Record<Blocker["code"], string> = {
   "asset-shared": "Two securities' confirmed listings name the same Wealthfolio asset",
   "asset-unbound": "The account has imported trades on no Wealthfolio asset (its asset was deleted): delete those activities in Wealthfolio, then forget the account and import again",
   "listing-taken": "A security's confirmed NSE listing is recorded as another security's, or as no one's: confirm its listing again",
-  "import-pending": "An earlier import of these files was handed to Wealthfolio and none of its rows shows yet: it may still finish. Wait ten minutes from when the add-on first saw it (reloading the add-on starts the ten minutes again), then drop the same files again",
+  "import-pending": "An earlier import of these files was handed to Wealthfolio and never answered, and rows it was sent don't show yet: it may still finish. Wait ten minutes from when the add-on first saw it (reloading the add-on starts the ten minutes again), then drop the same files again",
   "future-dated": "This drop has activities dated after today, which Wealthfolio's holdings don't count yet: import it once they're past",
   "holdings-unverifiable": "This drop's values are too large for Wealthfolio's holdings to be checked to the paisa",
 };

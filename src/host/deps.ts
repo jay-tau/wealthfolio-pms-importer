@@ -26,7 +26,7 @@ export class PendingHolds {
   }
 
   /**
-   * Whether a submitted batch with none of its rows showing must still wait: until both ten minutes
+   * Whether an unsettled submission (its `import` never answered) must still wait: until both ten minutes
    * of wall-clock time after its mark and ten minutes on this session's monotonic clock since it
    * marked or first saw it have passed. Undefined when it needn't; else the milliseconds left.
    */

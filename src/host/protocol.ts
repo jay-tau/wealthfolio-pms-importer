@@ -36,11 +36,12 @@
 //
 // The submitted mark: Wealthfolio 3.13.1's client stops waiting for `import` after 300 s, but the
 // command isn't cancelled, so rows can land after the add-on saw a failure. A batch whose rows were
-// handed to `import` is never released (forget.ts), and while none of its rows is visible, a recovery
-// or Forget waits until both ten minutes after the mark (wall clock) and ten minutes on the
-// session's monotonic clock since it marked or first saw it have passed (PendingHolds; a reload
-// starts the wait again). This assumes 3.13.1 finishes or abandons an import within its own budget
-// (spec §7.2).
+// handed to `import` is never released (forget.ts). Once `import` answers, the record says the
+// submission settled; until then, a recovery with rows still to send, and Forget, wait until both ten
+// minutes after the mark (wall clock) and ten minutes on the session's monotonic clock since it
+// marked or first saw it have passed (PendingHolds; a reload starts the wait again). This assumes
+// 3.13.1 finishes or abandons an import within its own budget, and that once it has answered, no row
+// of it lands later (spec §7.2).
 //
 // Any error leaves whatever was written as it is: after step 2 the batch stays open, and nothing is
 // published unless every step passed. A failure is returned, typed, never thrown; whether the batch
