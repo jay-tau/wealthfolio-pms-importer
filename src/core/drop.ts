@@ -119,7 +119,8 @@ export interface DropAnalysis {
   /**
    * C5's footers (Bank Total and Grand Total, footers.ts), each failing column. Computed from the
    * statement whenever the analysis gets past its early gates; when any fails, no matching is
-   * eligible (spec §3.6) and the drop is refused (`footers`).
+   * eligible (spec §3.6). The `footers` refusal needs a complete pairing: without one, C4 refuses
+   * (`unpaired-ledger`) and C5 is `not-evaluated`, so the footers aren't reported.
    */
   footers: FooterMismatch[];
   /** The C5 walk under the chosen matching; undefined when pairing isn't complete (C5 not evaluated). */

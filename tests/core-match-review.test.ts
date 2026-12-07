@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   type AccountRecord, type BuildResult, type DropInput, type Interval, type Listings, type StoredActivity, type StoredState, MAX_OFFSET, PAIRING_BUDGET, accountKey, analyseDrop as analyseDropRaw, build,
-  canonicalInstant, canonicalSeconds, checkDrop, commit, digestOf, fingerprintOf, instantSeconds, intervalKey, localDateOf, offsetText, pairSettlements, planHash,
+  canonicalInstant, canonicalSeconds, checkDrop, commit, footerMismatches, digestOf, fingerprintOf, instantSeconds, intervalKey, localDateOf, offsetText, pairSettlements, planHash,
   intervalStart, recordWithBatch, recoveryTimes, replaySet, timeOf, timezoneMatches, tradeMetadata, walkChecker, walkInterval, walkPasses,
   type DueTrade, type Pair, addDays, batchStatus, byInstant, carryIns, compareInstants, compareOverlap, compareRows, dayRanks, duplicateIds, historyOrder, historyOrderViolations, parseRecord,
   MAX_GENERATION_LENGTH, MAX_ORDER, MAX_STORAGE_KEY_LENGTH, RETIMED_WINDOW, floorMs, inMargin, localSecondsOf, RANGE_DAYS, isValidGeneration, rowClassKey, STORAGE_PAYLOAD_LIMIT, decodeDays, encodeDays, recordPayloadBytes, serializeRecord, storagePayloadBytes,
@@ -437,8 +437,12 @@ test("agy 6, S5: legs with the same candidates but different cash are both tried
   // about the matching that passes (step 6, round 21): C5 reports the footers alone.
   assert.ok(f.interval!.empty);
   assert.deepEqual([f.refusals.map((r) => r.code), f.pairing.matchingsChecked, f.pairing.searchExhausted], [["footers"], 1, false]);
-  // Codex's (round 21): only the Grand Total's Income changed: the same.
-  const gt = { ...st, footers: { ...st.footers, grandTotal: { ...st.footers.grandTotal, income: st.footers.grandTotal.income.add(D("1")) } } };
+  // Codex's (round 21): only the Grand Total's Income changed: the same. The footers rebuilt from the
+  // rows first (ambiguous() keeps S01's printed ones), so the Grand Total's Income is the one mismatch
+  // (CodeRabbit, PR #7).
+  const base = refoot(st);
+  const gt = { ...base, footers: { ...base.footers, grandTotal: { ...base.footers.grandTotal, income: base.footers.grandTotal.income.add(D("1")) } } };
+  assert.deepEqual(footerMismatches(gt), [{ footer: "grandTotal", column: "income" }]);
   const g = analyseDropRaw({ statement: gt, built, stored: { activities: [], intervals: {} }, listings: LISTINGS, salt: SALT, timezoneNow: TZ });
   assert.deepEqual([g.refusals.map((r) => r.code), g.pairing.matchingsChecked], [["footers"], 1]);
 });

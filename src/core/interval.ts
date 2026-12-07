@@ -51,7 +51,8 @@ export interface IntervalWalk {
   /**
    * Committed dates in [from, to] whose stored interval differs from the rebuilt one, or that have
    * only one of the two (C5). The stored walk's (relaxedWalk) only: storage keeps its keys, so only
-   * they compare with stored ones; the exact walk leaves it empty. Not checked once the walk empties.
+   * they compare with stored ones; the exact walk leaves it empty. When the walk empties, dates from
+   * the one it empties on aren't checked; earlier ones still are (round 26).
    */
   storedDiffers: { date: LocalDate; stored: Interval | undefined; rebuilt: Interval | undefined }[];
   /** Committed dates the record lists in `intervalDates` whose key wasn't read (C5). */

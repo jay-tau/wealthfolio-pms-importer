@@ -3356,3 +3356,36 @@ test("round 26, Codex 7: an empty stored walk still compares the committed keys 
   assert.ok(differs.code === "interval-differs");
   assert.deepEqual(differs.dates, ["2026-11-16"]);
 });
+
+// ---------------------------------------------------------------------------------------------------
+// Step 6, review round 27
+
+/** 16/11: ₹100 in, a ₹10 buy (₹90); 17/11: ₹50 in (₹140), unless `noDeposit`; 18/11: a ₹1 buy, closing at `close`. */
+const threeDays = (close: string, noDeposit = false) => csvDrop({
+  from: D1, to: D4, trades: [{ date: D1, price: "10" }, { date: D4, price: "1" }],
+  rows: [START[0], { kind: "buy", date: D1, amount: "10", balance: "90" }, ...(noDeposit ? [] : [{ kind: "dep" as const, date: D2, amount: "50", balance: "140" }]), { kind: "buy", date: D4, amount: "1", balance: close }],
+  lots: [{ date: D1, price: "10" }, { date: D4, price: "1" }],
+});
+
+test("round 27, Codex 1: the stored walk emptying on a one-row day still compares the day before it (17/11's replaced key)", () => {
+  const f = emptyFake();
+  stage(f, threeDays("139"));
+  setKey(f, f.record!.generation, D2, { lo: D("0"), hi: D("0") });
+  // Re-dropped with 18/11's one row closing at an unreachable ₹138.
+  const r = run(f, threeDays("138"));
+  const refusals = r.analysis.refusals;
+  const empty = refusals.find((x) => x.code === "interval-empty");
+  const differs = refusals.find((x) => x.code === "interval-differs");
+  assert.ok(empty && empty.code === "interval-empty" && differs && differs.code === "interval-differs", JSON.stringify(refusals));
+  assert.equal(r.st.ledger[empty.row].setDate, D4);
+  assert.deepEqual(differs.dates, [D2]);
+});
+
+test("round 27, Codex 2: a committed date the rebuilt Bank Book lacks (17/11's deposit removed) is reported in interval-differs", () => {
+  const f = emptyFake();
+  stage(f, threeDays("139"));
+  const r = run(f, threeDays("139", true));
+  const differs = r.analysis.refusals.find((x) => x.code === "interval-differs");
+  assert.ok(differs && differs.code === "interval-differs", JSON.stringify(r.analysis.refusals));
+  assert.deepEqual(differs.dates, [D2]);
+});
