@@ -1087,6 +1087,15 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   activity fields of §4.1.
 - Activities and add-on storage replicate to the user's paired devices like any Wealthfolio data.
   The README says so.
+- Wealthfolio's own logging of the search (step 7 reading, outside the add-on's control): 3.13.1's
+  quote client logs every search query at debug level (`Searching for '…'`, crates/core quotes
+  client), and its provider registry logs a warning with the query when a provider fails
+  (`Search: provider '…' failed to look up '…'`). These go to Wealthfolio's own local log: the
+  desktop build writes debug lines only in debug builds (release builds log at info, so the first
+  line isn't written there, but the warning is), and the server logs to its standard output at its
+  `info` default unless set lower. The search text is what the add-on sends automatically, an ISIN,
+  or what the user types on a listing card, a security's name or symbol; never a client detail, and
+  the add-on never pre-fills the typed search (it starts empty).
 
 ## 11. Tests
 
