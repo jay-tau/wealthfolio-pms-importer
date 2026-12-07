@@ -68,6 +68,19 @@ export interface FifoResult {
 export const holdingOf = (i: ReplayItem): string => i.isin ?? `asset:${i.assetId ?? ""}`;
 
 export function fifoReplay(replay: readonly ReplayItem[]): FifoResult {
+  return replayQueues(replay).result;
+}
+
+/**
+ * For tests: the replay, with each holding's queue as left: its head index and the lots it ever
+ * held. Relieving a whole lot moves the head and removes nothing (PR #7, Codex 2).
+ */
+export function fifoQueuesForTests(replay: readonly ReplayItem[]): { result: FifoResult; queues: Record<string, { head: number; size: number }> } {
+  const { result, open } = replayQueues(replay);
+  return { result, queues: Object.fromEntries([...open].map(([h, q]) => [h, { head: q.head, size: q.lots.length }])) };
+}
+
+function replayQueues(replay: readonly ReplayItem[]): { result: FifoResult; open: Map<string, { lots: ReplayLot[]; head: number }> } {
   // Each holding's lots in FIFO order, from `head` on: relieving a whole lot moves the head, never
   // shifts the array (a sale of n lots is O(n), not O(n²): CodeRabbit, PR #7). A partly relieved lot
   // stays at the head with what's left.
@@ -112,5 +125,5 @@ export function fifoReplay(replay: readonly ReplayItem[]): FifoResult {
     }
     if (left.sign() > 0) oversold.push({ recordId: item.recordId, origin: item.origin, relieved });
   }
-  return { lots: [...open.values()].flatMap((q) => q.lots.slice(q.head)), disposals, oversold, malformed, cash };
+  return { result: { lots: [...open.values()].flatMap((q) => q.lots.slice(q.head)), disposals, oversold, malformed, cash }, open };
 }

@@ -157,7 +157,9 @@ export interface DropAnalysis {
    * Whether the host must check Wealthfolio's holdings against the replay after `import` (spec §6,
    * After import): rows are sent now, or the drop completes an open batch (a recovery, which may
    * send nothing if a crashed attempt saved every row before its check ran), and `to` is the
-   * account's latest imported date. False for a refused drop, which imports nothing.
+   * account's latest imported date. False for a drop analyseDrop refuses, which imports nothing.
+   * The host reads it only once `checkDrop(…).importable` is true: a drop refused by the checks
+   * alone (a C8 lot cost, say) leaves `refusals` empty and this flag possibly true (PR #7).
    */
   holdingsCheck: boolean;
 }
@@ -173,7 +175,7 @@ function refusedEarly(input: DropInput, pinned: string, refusal: Refusal): DropA
   return {
     scope: "early", from, to, firstImport: !record || record.to === null, timezone: pinned, fingerprint: fingerprintOf(input.salt, input.statement.clientCode),
     digest: undefined, batch: { kind: "none" },
-    pairing: { due: [], carryIns: [], pairs: [], deposits: [], unpairedLegs: [], unpairedRows: [], complete: false, eligible: false, searchSteps: 0, rowsExamined: 0, matchingsChecked: 0, edgeVisits: 0, workExhausted: false, searchWork: 0, walkSteps: 0 },
+    pairing: { due: [], carryIns: [], pairs: [], deposits: [], unpairedLegs: [], unpairedRows: [], complete: false, eligible: false, searchSteps: 0, rowsExamined: 0, matchingsChecked: 0, edgeVisits: 0, workExhausted: false, matchingCapped: false, searchWork: 0, walkSteps: 0 },
     footers: [], interval: undefined, rounding: { computed: false, reason: "refused" }, plan: [], planHash: planHash([]), alreadyImported: [], toSend: [],
     overlap: uncompared(),
     pendingAtTo: [], replay: [], intervals: {}, isinOf: {}, refusals: [refusal], recordBytes: 0, holdingsCheck: false,
@@ -292,13 +294,15 @@ export function analyseDrop(input: DropInput): DropAnalysis {
   if (!pairing.complete) refusals.push({ code: "unpaired-ledger", check: "C4" });
   else {
     if (!footersPass) refusals.push({ code: "footers", check: "C5" });
-    if (pairing.workExhausted) refusals.push({ code: "pairing-budget", check: "C5" });
+    // Either cap truncates the search: the work budget, or PAIRING_BUDGET matchings (PR #7).
+    const truncated = pairing.workExhausted || pairing.matchingCapped;
+    if (truncated) refusals.push({ code: "pairing-budget", check: "C5" });
     // The chosen matching's walk, with the stored walk's comparison with committed keys.
     interval = { ...walkInterval(statement, pairing.due, pairing.pairs, stored), storedDiffers: relaxedOf(pairing.due).storedDiffers };
     if (interval.opening && !interval.opening.consistent) refusals.push({ code: "opening-balance", check: "C5" });
-    // Out of budget, the walk is the fallback matching's: its empty interval proves nothing about the
-    // others, so only `pairing-budget` is reported (CodeRabbit, PR #7). A finished search's is.
-    if (interval.empty && !pairing.workExhausted) refusals.push({ code: "interval-empty", check: "C5", row: interval.empty.row });
+    // Truncated, the walk is the fallback matching's: its empty interval proves nothing about the
+    // others, so only `pairing-budget` is reported (CodeRabbit and Codex, PR #7). A finished search's is.
+    if (interval.empty && !truncated) refusals.push({ code: "interval-empty", check: "C5", row: interval.empty.row });
     if (interval.storedDiffers.length) refusals.push({ code: "interval-differs", check: "C5", dates: interval.storedDiffers.map((x) => x.date) });
     if (interval.missingKeys.length) refusals.push({ code: "interval-missing", check: "C5", dates: interval.missingKeys });
   }
@@ -420,6 +424,10 @@ function effectiveInstants(plan: readonly BuiltActivity[], stored: readonly Stor
 // Write protocol (spec §7.2)
 
 /**
+ * The host calls the write helpers (this, then `commit`) only for a drop whose check report is
+ * importable (`checkDrop(…).importable`): this throws on analyseDrop's refusals, but a drop refused
+ * by the checks alone has none (PR #7).
+ *
  * Step 2: the record to write before `import`: the batch, and the drop's ledger dates added to
  * `intervalDates`. On the first import (no record) it's created with the fingerprint, the pinned
  * timezone, `generation` (a fresh random value the caller makes), `to: null` and the empty digest.

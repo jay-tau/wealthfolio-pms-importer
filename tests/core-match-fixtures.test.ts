@@ -345,7 +345,7 @@ test("s08a: a restated T6 on a committed day fails C11, naming the unmatched row
   assert.deepEqual(iv(a.intervals["2026-11-25"]), ["8972.415", "8972.422"]);
 });
 
-test("s08b: a deleted earlier STT FEE fails the digest (C3) and the 19/11 rounding comparison (C11)", () => {
+test("s08b: a deleted earlier STT FEE: the digest refusal (C3) stops C11; with the digest recomputed, C11 fails on the 19/11 rounding", () => {
   const f = after(S01());
   const s01 = S01();
   const sttT1 = idsOf(s01)(s01.acts.find((x) => x.sttOf === "T1")!);

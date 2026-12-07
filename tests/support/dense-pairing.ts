@@ -138,6 +138,6 @@ sample();
 console.log(JSON.stringify({
   n, mode, ms: Math.round(performance.now() - t0), sampledHeapMiB: Math.round(peak / 2 ** 20), refusals: a.refusals.map((r) => r.code),
   complete: a.pairing.complete, eligible: a.pairing.eligible, matchingsChecked: a.pairing.matchingsChecked, pairs: a.pairing.pairs.length,
-  searchSteps: a.pairing.searchSteps, edgeVisits: a.pairing.edgeVisits, workExhausted: a.pairing.workExhausted, searchWork: a.pairing.searchWork,
+  searchSteps: a.pairing.searchSteps, edgeVisits: a.pairing.edgeVisits, workExhausted: a.pairing.workExhausted, matchingCapped: a.pairing.matchingCapped, searchWork: a.pairing.searchWork,
   walkSteps: a.pairing.walkSteps, rowsExamined: a.pairing.rowsExamined, ledgerRows: statement.ledger.length, emptyRow: a.interval?.empty?.row ?? null,
 }));

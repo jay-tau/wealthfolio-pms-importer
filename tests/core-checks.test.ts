@@ -3049,3 +3049,38 @@ test("round 18, Codex 3: a three-share sale against two one-share BUYs cites bot
 test("round 18, Codex 4: s03's Opening Balance is at file 2, record 7, line 10", () => {
   assert.deepEqual(S03().sources.opening, { file: 2, record: 7, line: 10 });
 });
+
+// ---------------------------------------------------------------------------------------------------
+// Step 6, review round 20
+
+/**
+ * `k` ambiguous ₹500 buys (₹500.0049, then ₹500.0001 up) and a ₹50.001 buy last, on one −50 row and
+ * `k` −500 rows (Codex's shape, made up), with the printed balances given.
+ */
+function ambiguousBuys(k: number, balances: string[]) {
+  const prices = ["500.0049", ...Array.from({ length: k - 1 }, (_, i) => `500.000${i + 1}`), "50.001"];
+  return csvDrop({
+    from: D1, to: D1, trades: prices.map((price) => ({ date: D1, price })),
+    rows: [{ kind: "dep", date: D1, amount: "10000", balance: "10000" }, { kind: "buy", date: D1, amount: "50", balance: "9950" }, ...balances.map((balance) => ({ kind: "buy" as const, date: D1, amount: "500", balance }))],
+  });
+}
+
+test("round 20, Codex 1: the 20,000-matching cap truncates the search: pairing-budget alone, though a later matching is eligible", () => {
+  // Eight ambiguous buys: the first eligible matching is the 35,281st (Codex, with the cap raised).
+  const st = ambiguousBuys(8, [...Array.from({ length: 7 }, (_, i) => String(9450 - 500 * i)), "5949.99"]);
+  const r = run(emptyFake(), st);
+  const p = r.analysis.pairing;
+  assert.deepEqual([p.matchingsChecked, p.matchingCapped, p.workExhausted, p.eligible], [20_000, true, false, false]);
+  assert.deepEqual(r.analysis.refusals.map((x) => x.code), ["pairing-budget"]);
+  assert.deepEqual(codes(check(r), "C5"), ["pairing-budget"]);
+});
+
+test("round 20, Codex 1: a search that runs through every candidate matching without an eligible one reports interval-empty", () => {
+  // Six ambiguous buys, the first −500 row's balance a paisa high: all 6! = 720 matchings checked.
+  const st = ambiguousBuys(6, ["9450.01", ...Array.from({ length: 4 }, (_, i) => String(8950 - 500 * i)), "6949.99"]);
+  const r = run(emptyFake(), st);
+  const p = r.analysis.pairing;
+  assert.deepEqual([p.matchingsChecked, p.matchingCapped, p.workExhausted, p.eligible], [720, false, false, false]);
+  assert.deepEqual(r.analysis.refusals.map((x) => x.code), ["interval-empty"]);
+  assert.deepEqual(codes(check(r), "C5"), ["interval-empty"]);
+});

@@ -74,6 +74,12 @@ export interface Pairing {
   /** The search stopped on its work budget before finding an eligible matching. */
   workExhausted: boolean;
   /**
+   * The search stopped at PAIRING_BUDGET matchings before finding an eligible one: like the work
+   * budget, a truncation, not a proof that none is (CodeRabbit and Codex, PR #7). (Reaching the cap
+   * on the very last matching there was counts as truncated too: refused either way.)
+   */
+  matchingCapped: boolean;
+  /**
    * Work charged to the search: candidate rows examined (rowsExamined: tried or skipped), edges visited after the initial matching, and rows the
    * eligibility check walked (walkSteps); never over the budget.
    */
@@ -279,6 +285,7 @@ export function pairSettlements(
   let steps = 0;
   let examined = 0;
   let workExhausted = false;
+  let matchingCapped = false;
   // Work is charged before it's spent: each candidate row the search examines (tried or skipped), each candidate edge visited and
   // each row the eligibility check walks (`walkCharge`), once the search starts (the initial matching
   // isn't charged). `charge` says no when it's spent.
@@ -466,7 +473,7 @@ export function pairSettlements(
       due, carryIns: carry, pairs: toPairs(rows), deposits,
       unpairedLegs: legs.filter((_, l) => rows[l] < 0),
       unpairedRows: [...legRows.filter((r) => !used.has(r)), ...unpairedDeposits].sort((a, b) => a - b),
-      complete: isComplete, eligible: isComplete && isEligible, searchSteps: steps, rowsExamined: examined, matchingsChecked: checked, edgeVisits: edges, workExhausted, searchWork, walkSteps,
+      complete: isComplete, eligible: isComplete && isEligible, searchSteps: steps, rowsExamined: examined, matchingsChecked: checked, edgeVisits: edges, workExhausted, matchingCapped, searchWork, walkSteps,
     };
   };
   // Only more rows than legs needs the row count: with more legs than rows, `matched !== L` already
@@ -605,7 +612,10 @@ export function pairSettlements(
         best = legRow.slice();
         break;
       }
-      if (checked >= PAIRING_BUDGET) break;
+      if (checked >= PAIRING_BUDGET) {
+        matchingCapped = true;
+        break;
+      }
       depth--;
       if (depth >= 0) {
         rollback(marks[depth]);

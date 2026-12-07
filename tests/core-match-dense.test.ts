@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
-import { type ReplayItem, fifoReplay } from "../src/core/index.ts";
+import { type ReplayItem, fifoQueuesForTests, fifoReplay } from "../src/core/index.ts";
 import { Decimal } from "../src/wealthspectrum/index.ts";
 
 interface Out {
@@ -150,12 +150,14 @@ test("Codex 9 (round 15): the initial matching on a chain of overlapping bands (
   assert.ok(out.wallMs < 20_000, `${out.wallMs} ms`);
 });
 
-test("CodeRabbit 1 (rejected): the 20,000-matching budget ends in C5's refusal, not pairing-budget (spec §3.6)", () => {
-  // Eight ambiguous buys with no eligible matching (the bracket case without its unique block):
-  // all 20,000 matchings checked within the work budget, then the first is taken as not eligible.
-  const out = dense(0, "bracket");
-  assert.deepEqual([out.matchingsChecked, out.workExhausted, out.eligible], [20_000, false, false]);
-  assert.deepEqual(out.refusals, ["interval-empty"]);
+test("the 20,000-matching cap truncates the search: pairing-budget alone, not interval-empty (spec §3.6; PR #7)", () => {
+  // Eight ambiguous buys with no eligible matching (the bracket case without its unique block): 8! =
+  // 40,320 candidate matchings, so the cap stops the search within the work budget. Before PR #7 this
+  // reported interval-empty (C5's walk on the fallback matching); the cap is a truncation, so now
+  // pairing-budget (the cases that exhaust every candidate are in core-checks.test.ts, round 20).
+  const out = dense(0, "bracket") as ReturnType<typeof dense> & { matchingCapped: boolean };
+  assert.deepEqual([out.matchingsChecked, out.workExhausted, out.matchingCapped, out.eligible], [20_000, false, true, false]);
+  assert.deepEqual(out.refusals, ["pairing-budget"]);
 });
 
 // ---------------------------------------------------------------------------------------------------
@@ -268,4 +270,7 @@ test("FIFO: one holding of 19,000 one-share lots relieved by one sale, all but h
   // The last lot, half relieved, stays at the head with what's left.
   assert.deepEqual(fifo.lots.map((l) => [l.recordId, l.quantity.toString(), l.cost.toString()]), [[`BUY-${n - 1}`, "0.5", "1/2"]]);
   assert.ok(ms < 2_000, `${Math.round(ms)} ms`);
+  // Deterministically (PR #7, Codex 2: the time alone passes with shift() too): no lot was removed
+  // from the queue; its head moved past the 18,999 lots relieved whole.
+  assert.deepEqual(fifoQueuesForTests(replay).queues, { INE000Q01010: { head: n - 1, size: n } });
 });
