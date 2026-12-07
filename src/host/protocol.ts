@@ -251,6 +251,9 @@ async function waitAndPublish(deps: HostDeps, accountId: string, p: Planned, run
   // The final validation, after the interval writes: the same read-back, zone and C3, giving the
   // same checkpoint; then the record re-read right before the checkpoint is written.
   const last = await validate();
+  // (Equivalent mutant, step 7 round 4 sweep X15: `commit` builds the checkpoint from the plan and
+  // the rows it has just verified to be the planned ones, so two that pass give the same one; this
+  // repeats that.)
   if (canonical({ record: last.record, intervals: last.intervals }) !== canonical({ record: result.record, intervals: result.intervals })) {
     throw new HostError("read-back", { readBack: { changedDuringPublish: true } });
   }
@@ -492,6 +495,8 @@ async function verifyAssets(
     if (!listing || ids.size !== 1) throw new HostError("check-import-asset", { recordIds: rows });
     const id = [...ids][0];
     const bound = bindings?.[isin];
+    // (Equivalent mutant, step 7 round 4 sweep X18: step 1 plans a bound ISIN's rows with its binding,
+    // and checkImport changing a sent asset is `check-import-changed`; this repeats that.)
     if (bound !== undefined && id !== bound) throw new HostError("check-import-asset", { recordIds: rows });
     if (id === NEW) continue;
     if (!validAssetId(id)) throw new HostError("check-import-asset", { recordIds: rows });
@@ -714,6 +719,9 @@ async function waitForHoldings(deps: HostDeps, accountId: string, expected: Expe
           if (first === "deadline" || left() < 0) throw new HostError("holdings-timeout");
           if (first.holdings !== undefined && holdingsMatch(first.holdings, expected)) {
             if (fresh || (matchedAt !== undefined && clock.monotonic() - matchedAt >= HOLDINGS_POLL_MS)) return;
+            // (Equivalent mutant, step 7 round 4 sweep X11: keeping the latest match instead of the
+            // first changes nothing, since the read after a match comes a full poll later, or after a
+            // completion event, which makes it fresh; this keeps the first.)
             matchedAt ??= clock.monotonic();
           } else matchedAt = undefined;
         } finally {

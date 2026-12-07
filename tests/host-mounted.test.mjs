@@ -320,6 +320,61 @@ test("mounted: after a lost create, Create comes back only with a read two minut
   await p.close();
 });
 
+test("mounted: a read's reply that comes after a later answer is dropped", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => {
+    window.harness.host.addAccount({ name: "Made-up empty" });
+    window.harness.host.createMode = "late";
+  });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText(/A new account may still appear/).waitFor();
+  // The retry's read is held; meanwhile the user picks the empty account.
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    let first = true;
+    h.listAccounts = () => {
+      if (!first) return Object.getPrototypeOf(h).listAccounts.call(h);
+      first = false;
+      const answer = Object.getPrototypeOf(h).listAccounts.call(h);
+      return new Promise((resolve) => (window.releaseRead = () => resolve(answer)));
+    };
+  });
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.waitForFunction(() => window.releaseRead !== undefined);
+  await p.getByLabel(/Made-up empty/).check();
+  await p.getByRole("button", { name: "Use this account" }).click();
+  await p.getByText("ISIN INE000X01014").waitFor();
+  // The old read, from before the choice, lands now: dropped, the question stays answered.
+  await p.evaluate(() => window.releaseRead());
+  await p.waitForTimeout(100);
+  assert.equal(await p.getByRole("button", { name: "Use this account" }).count(), 0, "the account question isn't brought back");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a create that throws holds Create too: it may have been sent", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    let thrown = false;
+    h.hooks.push((e) => {
+      if (!thrown && e.name === "storageGet" && e.phase === "before" && String(e.args[0]).startsWith("client:") && h.calls.includes("listAccounts")) {
+        thrown = true;
+        throw new Error("unreachable");
+      }
+    });
+  });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText(/A new account may still appear/).waitFor();
+  assert.ok(await p.getByRole("button", { name: "Create an account named PMS" }).isDisabled());
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
 test("mounted: one read at a time: the retry button waits while a read is in flight", { skip }, async () => {
   const { p, errors, quiet } = await page();
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);

@@ -701,3 +701,114 @@ test("C4: a profile without a quote mode 3.13.1 gives isn't taken for a market-p
   const e = await evaluateDrop(w.deps, accountId, statementOf(S03));
   assert.ok(e.blockers.some((b) => b.code === "asset-changed"), JSON.stringify(e.blockers));
 });
+
+// ---------------------------------------------------------------------------------------------------
+// Survivors of the round 4 sweep
+
+test("C7 (Y3): another account's import recording the substitute doesn't make it this batch's asset", async () => {
+  const w = world();
+  const existing = w.host.addAsset({ symbol: "EXIND", name: "EXAMPLE INDUSTRIES LTD" });
+  const a = await answerWithExisting(w);
+  w.host.hooks.push((e) => {
+    if (e.name === "storageSet" && e.phase === "after" && e.args[0] === accountKey(a) && parseRecord(String(e.args[1]))?.batch?.submittedAt !== undefined) {
+      w.host.assets = w.host.assets.filter((x) => x.id !== existing.id);
+    }
+  });
+  assert.equal((await importDrop(w.deps, await evaluateDrop(w.deps, a, statementOf(S01)))).kind, "failed");
+  w.host.hooks = [];
+  // Another client's account imports the same security: it resolves to the substitute and records it.
+  const other = csvDrop({
+    code: "ZZ0002", from: "2026-11-16", to: "2026-11-16", trades: [{ sec: "IND", date: "2026-11-16", price: "100" }],
+    rows: [{ kind: "dep", date: "2026-11-16", amount: "1000", balance: "1000" }, { kind: "buy", sec: "IND", date: "2026-11-16", amount: "100", balance: "900" }],
+  });
+  const b = await answerFirstRun(w, other);
+  assert.notEqual(b, a);
+  assert.equal((await importDrop(w.deps, await evaluateDrop(w.deps, b, other))).kind, "imported");
+  const recorded = (await readListing(w.host, IND))!.assetId!;
+  assert.ok(recorded !== existing.id);
+  const e = await evaluateDrop(w.deps, a, statementOf(S01));
+  assert.ok(e.blockers.some((x) => x.code === "asset-substituted" && x.security === e.isins.indexOf(IND)), JSON.stringify(e.blockers));
+  assert.equal((await importDrop(w.deps, e)).kind, "refused");
+});
+
+test("C7 (Y5): with nothing stored yet, an ISIN's bound asset is the one planned with: gone, the drop is refused before staging", async () => {
+  const w = world();
+  const existing = w.host.addAsset({ symbol: "EXIND", name: "EXAMPLE INDUSTRIES LTD" });
+  const accountId = await answerWithExisting(w);
+  w.host.importMode = "late";
+  await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)));
+  w.host.importMode = "normal";
+  w.host.abandon();
+  assert.deepEqual(recordOf(w, accountId)!.batch!.assets, { [IND]: existing.id });
+  w.host.deleteAsset(existing.id);
+  w.clock.advance(IMPORT_SETTLED_MS);
+  const e = await evaluateDrop(w.deps, accountId, statementOf(S01));
+  assert.ok(e.blockers.some((x) => x.code === "asset-missing" && x.security === e.isins.indexOf(IND)), JSON.stringify(e.blockers));
+  const before = w.host.snapshot();
+  assert.equal((await importDrop(w.deps, e)).kind, "refused");
+  assert.equal(w.host.snapshot(), before);
+});
+
+test("C2 (L57, L58): an account entry that can't be read, or an account listed, since the guard scanned stops a mapping change", async () => {
+  for (const what of ["unreadable", "new"] as const) {
+    const { w } = await afterS01();
+    const first = await rankResults(w.host, TEX, [madeUp("EXTEXA")]);
+    assert.equal((await confirmListing(w.host, w.deps.locks, TEX, first.options[0])).ok, true);
+    const second = await rankResults(w.host, TEX, [madeUp("EXTEXB")]);
+    w.host.hooks.push((e) => {
+      if (e.name === "storageSet" && e.phase === "after" && e.args[0] === listingOwnerKey("XNSE", "EXTEXB")) {
+        if (what === "new") w.host.addAccount({ name: "Made-up late" });
+        else {
+          const real = w.host.listAccounts.bind(w.host);
+          w.host.listAccounts = async () => [...(await real()), { id: "acct-odd", name: 5 }] as never;
+        }
+      }
+    });
+    assert.deepEqual(await confirmListing(w.host, w.deps.locks, TEX, second.options[0]), { ok: false, reason: "changed" }, what);
+  }
+});
+
+test("C17 (U4): the add-on's own randomness makes a generation without randomUUID", async () => {
+  const { realRandom } = await import("../src/host/port.ts");
+  const c = globalThis.crypto as unknown as { randomUUID?: unknown };
+  Object.defineProperty(c, "randomUUID", { value: undefined, configurable: true, writable: true });
+  try {
+    assert.match(realRandom.generation(), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  } finally {
+    delete (c as { randomUUID?: unknown }).randomUUID;
+  }
+  assert.equal(typeof globalThis.crypto.randomUUID, "function", "restored");
+});
+
+test("C14 (RD3, RD8): from_f64 rounds each excess digit on 5 or more; from_str rounds on the 29th place, whatever the size", () => {
+  const show = (d: ReturnType<typeof rustDecimalFromF64>) => (d ? `${d.mantissa}e-${d.scale}` : "none");
+  assert.equal(show(rustDecimalFromF64(8.428571701049805)), "842857170104981e-14");
+  assert.equal(show(rustDecimalFromF64(10.571428298950195)), "105714282989502e-13");
+  assert.equal(show(rustDecimalFromF64(0.0045000000000000005)), "4500000000000001e-18");
+  assert.deepEqual(rustDecimalFromPlain("0.10000000000000000000000000006"), { mantissa: 1000000000000000000000000001n, scale: 28, negative: false });
+  assert.deepEqual(rustDecimalFromPlain("0.10000000000000000000000000004"), { mantissa: 1000000000000000000000000000n, scale: 28, negative: false });
+});
+
+test("C7 (K1, K2): bindings are read back only with a mark and only for valid ISINs", () => {
+  const base: AccountRecord = {
+    fingerprint: "a".repeat(64), timezone: TZ, generation: "g", to: null, digest: "b".repeat(64), intervalDates: [],
+    batch: { from: "2026-11-16", to: "2026-11-19", planHash: "c".repeat(64), submittedAt: 5, assets: { [IND]: "asset-1" } },
+  };
+  assert.deepEqual(parseRecord(serializeRecord(base)), base);
+  const { submittedAt: _, ...unmarked } = base.batch!;
+  assert.equal(parseRecord(serializeRecord({ ...base, batch: unmarked })), undefined, "bindings without a mark");
+  assert.equal(parseRecord(serializeRecord({ ...base, batch: { ...base.batch!, assets: { NOTANISIN: "asset-1" } } })), undefined, "a key that isn't an ISIN");
+  assert.equal(parseRecord(serializeRecord({ ...base, batch: { ...base.batch!, assets: { [IND]: " asset-1" } } })), undefined, "an untidy asset ID");
+});
+
+test("C7 (K3): restaging a recovered batch keeps its bindings", async () => {
+  const { w, accountId } = await afterS01();
+  w.host.importMode = "short";
+  await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S03)));
+  w.host.importMode = "normal";
+  const bindings = recordOf(w, accountId)!.batch!.assets;
+  assert.ok(bindings && Object.keys(bindings).length > 0);
+  failCheckImport(w.host);
+  assert.equal((await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S03)))).kind, "failed");
+  assert.deepEqual(recordOf(w, accountId)!.batch!.assets, bindings);
+});
