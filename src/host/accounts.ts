@@ -374,7 +374,9 @@ export type CreateResult =
    */
   | { ok: false; reason: "uncertain"; dispatchedAt: number; before: string[] }
   /** Created, but the choice couldn't be saved (tried twice): it's listed as an empty account to pick. */
-  | { ok: false; reason: "not-remembered"; account: HostAccount };
+  | { ok: false; reason: "not-remembered"; account: HostAccount }
+  /** Created, but another client's record is on it already (that client picked it, empty, meanwhile): not remembered. */
+  | { ok: false; reason: "other-client"; account: HostAccount };
 
 /**
  * Creates the account with the exact payload of spec §8 and remembers it for this client. Serialised
@@ -401,9 +403,14 @@ export function createAccount(host: HostPort, locks: KeyedQueue, fingerprint: st
     if (!wellFormedAccount(account)) return { ok: false, reason: "uncertain", dispatchedAt, before };
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        // The tab rule: a choice saved meanwhile (another tab) isn't overwritten; the account is
-        // offered to pick. A choice that already names this account is this create's own write,
-        // which landed and lost its reply.
+        // The tab rule, as one group right before the write: the new account's record (another
+        // client that picked it, empty, meanwhile keeps it, as rememberedAccount would decide), then
+        // this client's choice: one saved meanwhile (another tab) isn't overwritten, and the account
+        // is offered to pick; one that already names this account is this create's own write, which
+        // landed and lost its reply.
+        groupStarts("remember");
+        const record = await readRecord(host, account.id);
+        if (record.kind === "ok" && record.record.fingerprint !== fingerprint) return { ok: false, reason: "other-client", account };
         const now = await storageRead(host, clientKey(fingerprint));
         if (now === account.id) return { ok: true, account };
         if (now !== choice) return { ok: false, reason: "not-remembered", account };
