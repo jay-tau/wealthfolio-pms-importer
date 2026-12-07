@@ -1302,6 +1302,23 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   13. A re-drop that starts after inception but before the first ledger row: no committed ledger
       date before `from`, so C5 starts at [0, 0]; its Opening Balance is 0.00.
 - **Unit tests** with `node --test`, as in the CAS importer.
+- **Change sweep** (step 7, `pnpm test:sweep`, its own run): generated from the host calls each
+  writing operation makes against the fake (the import: a first, a next and a recovery; Forget;
+  release; confirming a new listing and changing one; clearing a deleted asset; choosing an account
+  and creating one). Before every awaited call of each, one outside change is made: the record's
+  text, an owner key, an `isin:` mapping, a foreign activity, an edit to an add-on row, the
+  timezone, the account's C3 facts and its archived flag, an asset profile's quote mode, multiplier
+  and identity, and a new asset matching an unresolved instrument key (5,244 pairs). Each run must
+  refuse, or write what a fresh run started after the change writes (storage and activities alike;
+  the fresh run is the operation crashed at the same call, the change, then run again in a new
+  session, and an owner key no mapping backs counts as absent, since it isn't believed); no add-on
+  row may exist that the record doesn't cover (by its `to` or its batch); and no quote may be
+  written for a MANUAL asset. A change inside a write's validation group (after the group's first
+  read, up to the write), or inside the import's stated exception (§7.2's tab rule), is the accepted
+  gap: counted and reported, not failed. It found the stale reads its round fixed: an account
+  archived while a mapping change's guard read asset profiles, a manual asset appearing after the
+  final guard's re-resolution, an account hidden or a committed row edited between Forget's or a
+  release's writes, and another client's record on an account just created.
 - **Property tests with [Hegel](https://hegel.dev/)** (TypeScript):
   - A generator of made-up, internally consistent periods (deposits, buys with and without STT,
     sales across lots, pending trades, sub-paisa precision, half-paisa ties) that renders them in the
@@ -1335,15 +1352,19 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   resolve to an existing EQUITY asset at `checkImport`; an unset timezone setting ("") books
   activities and holdings on UTC days; `checkImport` flags a repeated record ID within one
   submission with `duplicateOfLineNumber`; a trade on an asset with a contract multiplier other than
-  1 is stored flagged for review; an asset with activities can't be deleted; `navigator.locks` in
-  the add-on's iframe is missing or refuses with a SecurityError; an event unsubscribe returns a
-  promise; a trade on a MANUAL asset writes a quote from its price (so the add-on's refusal is
-  needed); a sent asset ID whose asset is gone is dropped and the row resolved by its instrument
-  key; `create_account` gives up after 60 seconds while the account can still land; serde_json
-  refuses account metadata with `1e999`, a lone surrogate or nesting 128 deep, so the account can't
-  be calculated; a numeric `contractMultiplier` such as 1.0000000000000002 is read as 1; on a
-  plain-HTTP install `crypto.randomUUID` is missing and the generation comes from
-  `getRandomValues`; and how soon `onUpdateComplete` follows an import whose holdings it reflects.
+  1 is stored flagged for review; an asset with activities can't be deleted; once `import` has
+  answered, whatever it says, no row of that submission lands later (§7.2's second stated
+  assumption); `checkImport` fills a resolved row's quote mode from its asset, and the ticker search
+  reports an existing asset's; `navigator.locks` in the add-on's iframe is missing or refuses with a
+  SecurityError; an event unsubscribe returns a promise; a trade on a MANUAL asset writes a quote
+  from its price (so the add-on's refusal is needed); a sent asset ID whose asset is gone is dropped
+  and the row resolved by its instrument key; `create_account` gives up after 60 seconds while the
+  account can still land; serde_json refuses account metadata with `1e999` (also where a duplicate
+  key overwrites it), a lone surrogate or nesting 128 deep, so the account can't be calculated; a
+  numeric `contractMultiplier` such as 1.0000000000000002 is read as 1, and text such as `1e0` or
+  `1_0e-1` as 1, `none` or `1e` as the default 1; on a plain-HTTP install `crypto.randomUUID` is
+  missing and the generation comes from `getRandomValues`; and how soon `onUpdateComplete` follows
+  an import whose holdings it reflects.
 - **Private proof run** (manual): the user's real exports in a throwaway, unpaired Wealthfolio
   profile, never the live one. Real files, the profile and notes stay outside the repo;
   `.gitignore` covers `*.db`, `*.sqlite*` and `proof*/`.
