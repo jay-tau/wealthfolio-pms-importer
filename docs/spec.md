@@ -1301,11 +1301,11 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   13. A re-drop that starts after inception but before the first ledger row: no committed ledger
       date before `from`, so C5 starts at [0, 0]; its Opening Balance is 0.00.
 - **Unit tests** with `node --test`, as in the CAS importer.
-- **Change sweep** (step 7, `pnpm test:sweep`, its own run): generated from the host calls each
-  writing operation makes against the fake (the import: a first, a next and a recovery; Forget;
-  release; confirming a new listing and changing one; clearing a deleted asset; choosing an account
-  and creating one). Before every awaited call of each, one outside change is made: the record's
-  text, an owner key, an `isin:` mapping, a foreign activity, an edit to an add-on row, the
+- **Change sweep** (step 7, `pnpm test:sweep`, its own run, in two files): generated from the host
+  calls each writing operation makes against the fake (the import: a first, a next and a recovery;
+  Forget; release; confirming a new listing and changing one; clearing a deleted asset; choosing an
+  account and creating one). Before every awaited call of each, one outside change is made: the
+  record's text, an owner key, an `isin:` mapping, a foreign activity, an edit to an add-on row, the
   timezone, the account's C3 facts and its archived flag, an asset profile's quote mode, multiplier
   and identity, and a new asset matching an unresolved instrument key (5,244 pairs). Each run must
   refuse, or write what a fresh run started after the change writes (storage and activities alike;
@@ -1313,11 +1313,12 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   session, and an owner key no mapping backs counts as absent, since it isn't believed); no add-on
   row may exist that the record doesn't cover (by its `to` or its batch); and no quote may be
   written for a MANUAL asset. A change inside a write's validation group (after the group's first
-  read, up to the write), or inside the import's stated exception (§7.2's tab rule), is the accepted
-  gap: counted and reported, not failed. It found the stale reads its round fixed: an account
-  archived while a mapping change's guard read asset profiles, a manual asset appearing after the
-  final guard's re-resolution, an account hidden or a committed row edited between Forget's or a
-  release's writes, and another client's record on an account just created.
+  read, up to the write; a write with no re-read right before it has no such window), or inside the
+  import's stated exception (§7.2's tab rule), is the accepted gap: counted and reported, not
+  failed. It found the stale reads its round fixed: an account archived while a mapping change's
+  guard read asset profiles, a manual asset appearing after the final guard's re-resolution, an
+  account hidden or a committed row edited between Forget's or a release's writes, and another
+  client's record on an account just created.
 - **Property tests with [Hegel](https://hegel.dev/)** (TypeScript):
   - A generator of made-up, internally consistent periods (deposits, buys with and without STT,
     sales across lots, pending trades, sub-paisa precision, half-paisa ties) that renders them in the
