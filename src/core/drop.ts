@@ -58,7 +58,10 @@ export type Refusal =
   | { code: "digest"; check: "C3" }
   | { code: "unpaired-ledger"; check: "C4" }
   | { code: "interval-empty"; check: "C5"; row: number }
-  /** The pairing search ran out of its work budget before finding an eligible matching (spec §3.6). */
+  /**
+   * The pairing search was truncated by either cap, its work budget or PAIRING_BUDGET matchings,
+   * before finding an eligible matching (spec §3.6).
+   */
   | { code: "pairing-budget"; check: "C5" }
   /** C5's footers (Bank Total, Grand Total) failed: analyseDrop reads them from the statement (footers.ts). */
   | { code: "footers"; check: "C5" }
@@ -175,7 +178,7 @@ function refusedEarly(input: DropInput, pinned: string, refusal: Refusal): DropA
   return {
     scope: "early", from, to, firstImport: !record || record.to === null, timezone: pinned, fingerprint: fingerprintOf(input.salt, input.statement.clientCode),
     digest: undefined, batch: { kind: "none" },
-    pairing: { due: [], carryIns: [], pairs: [], deposits: [], unpairedLegs: [], unpairedRows: [], complete: false, eligible: false, searchSteps: 0, rowsExamined: 0, matchingsChecked: 0, edgeVisits: 0, workExhausted: false, matchingCapped: false, searchWork: 0, walkSteps: 0 },
+    pairing: { due: [], carryIns: [], pairs: [], deposits: [], unpairedLegs: [], unpairedRows: [], complete: false, eligible: false, searchSteps: 0, rowsExamined: 0, matchingsChecked: 0, edgeVisits: 0, workExhausted: false, matchingCapped: false, searchExhausted: false, searchWork: 0, walkSteps: 0 },
     footers: [], interval: undefined, rounding: { computed: false, reason: "refused" }, plan: [], planHash: planHash([]), alreadyImported: [], toSend: [],
     overlap: uncompared(),
     pendingAtTo: [], replay: [], intervals: {}, isinOf: {}, refusals: [refusal], recordBytes: 0, holdingsCheck: false,
@@ -300,9 +303,12 @@ export function analyseDrop(input: DropInput): DropAnalysis {
     // The chosen matching's walk, with the stored walk's comparison with committed keys.
     interval = { ...walkInterval(statement, pairing.due, pairing.pairs, stored), storedDiffers: relaxedOf(pairing.due).storedDiffers };
     if (interval.opening && !interval.opening.consistent) refusals.push({ code: "opening-balance", check: "C5" });
-    // Truncated, the walk is the fallback matching's: its empty interval proves nothing about the
-    // others, so only `pairing-budget` is reported (CodeRabbit and Codex, PR #7). A finished search's is.
-    if (interval.empty && !truncated) refusals.push({ code: "interval-empty", check: "C5", row: interval.empty.row });
+    // The chosen matching's empty interval is reported only when it proves that none is feasible:
+    // the search ran through every candidate (round 21), or the stored walk, every matching's
+    // superset, is empty itself. Otherwise (a cap, or an early stop on the footers or another fixed
+    // part) the walk is the fallback matching's and proves nothing about the others (PR #7).
+    const proven = pairing.searchExhausted || relaxedOf(pairing.due).empty !== undefined;
+    if (interval.empty && proven) refusals.push({ code: "interval-empty", check: "C5", row: interval.empty.row });
     if (interval.storedDiffers.length) refusals.push({ code: "interval-differs", check: "C5", dates: interval.storedDiffers.map((x) => x.date) });
     if (interval.missingKeys.length) refusals.push({ code: "interval-missing", check: "C5", dates: interval.missingKeys });
   }

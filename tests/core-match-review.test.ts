@@ -433,7 +433,14 @@ test("agy 6, S5: legs with the same candidates but different cash are both tried
   const f = analyseDropRaw({ statement: badBankTotal(st), built, stored: { activities: [], intervals: {} }, listings: LISTINGS, salt: SALT, timezoneNow: TZ });
   assert.ok(f.pairing.complete && !f.pairing.eligible);
   assert.equal(rowOfAmount(f, st, "99.995"), 600);
-  assert.ok(f.refusals.some((r) => r.code === "interval-empty"));
+  // That walk empties, but the search stopped early on the footers, so the emptiness proves nothing
+  // about the matching that passes (step 6, round 21): C5 reports the footers alone.
+  assert.ok(f.interval!.empty);
+  assert.deepEqual([f.refusals.map((r) => r.code), f.pairing.matchingsChecked, f.pairing.searchExhausted], [["footers"], 1, false]);
+  // Codex's (round 21): only the Grand Total's Income changed: the same.
+  const gt = { ...st, footers: { ...st.footers, grandTotal: { ...st.footers.grandTotal, income: st.footers.grandTotal.income.add(D("1")) } } };
+  const g = analyseDropRaw({ statement: gt, built, stored: { activities: [], intervals: {} }, listings: LISTINGS, salt: SALT, timezoneNow: TZ });
+  assert.deepEqual([g.refusals.map((r) => r.code), g.pairing.matchingsChecked], [["footers"], 1]);
 });
 
 test("item 16, K1: committed keys hold the relaxed interval, the same whichever matching is chosen; both bounds compared", () => {
@@ -2257,8 +2264,10 @@ test("Codex 7: a key missing before `from` (the predecessor intact) stops the se
   deleteKey(f, f.record!.generation, "2026-11-16");
   assert.ok(getKey(f, f.record!.generation, "2026-11-19"));
   const a = analyse(f, st, LISTINGS, TZ).analysis;
-  // The search stops at the first matching, whose own walk then empties on 25/11.
-  assert.deepEqual(a.refusals.map((r) => r.code), ["interval-empty", "interval-missing"]);
+  // The search stops at the first matching, whose own walk then empties on 25/11: an early stop, so
+  // that emptiness isn't reported (step 6, round 21), only the missing key.
+  assert.ok(a.interval!.empty);
+  assert.deepEqual(a.refusals.map((r) => r.code), ["interval-missing"]);
   assert.deepEqual([a.pairing.matchingsChecked, a.pairing.eligible], [1, false]);
   assert.deepEqual(a.interval!.missingKeys, ["2026-11-16"]);
   assert.deepEqual(a.interval!.storedDiffers, []);

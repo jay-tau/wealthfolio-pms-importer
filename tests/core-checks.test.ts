@@ -3084,3 +3084,55 @@ test("round 20, Codex 1: a search that runs through every candidate matching wit
   assert.deepEqual(r.analysis.refusals.map((x) => x.code), ["interval-empty"]);
   assert.deepEqual(codes(check(r), "C5"), ["interval-empty"]);
 });
+
+// ---------------------------------------------------------------------------------------------------
+// Step 6, review round 21
+
+/**
+ * Codex's shape (made up): one group of ETF buys per day from 16/11, of `sizes[g]` buys each: one at
+ * ₹500.004 and the rest at ₹499.999 (interchangeable), on as many −500.00 rows, printed from the
+ * matching with the ₹500.004 buy last. A group of m buys has m matchings; the groups are
+ * independent, so the drop has their product. With `bad`, the first row's balance is a paisa low:
+ * it would need ₹500.005 relieved first, which no buy gives, though the stored walk allows it, so
+ * every matching fails.
+ */
+function groupsDrop(sizes: number[], bad: boolean) {
+  const days = sizes.map((_, g) => `2026-11-${String(16 + g).padStart(2, "0")}`);
+  const trades: CsvTrade[] = [];
+  const rows: CsvRow[] = [{ kind: "dep", date: days[0], amount: "100000", balance: "100000" }];
+  let exact = D("100000");
+  sizes.forEach((m, g) => {
+    const date = days[g];
+    trades.push({ date, price: "500.004" }, ...Array.from({ length: m - 1 }, () => ({ date, price: "499.999" })));
+    for (let i = 0; i < m; i++) {
+      exact = exact.sub(D(i === m - 1 ? "500.004" : "499.999"));
+      const printed = bad && g === 0 && i === 0 ? exact.round(2).sub(D("0.01")) : exact.round(2);
+      rows.push({ kind: "buy", date, amount: "500", balance: printed.toFixed(2) });
+    }
+  });
+  return csvDrop({ from: days[0], to: days[days.length - 1], trades, rows });
+}
+
+test("round 21, Codex 1: a search whose last candidate is the 20,000th matching is exhaustive: interval-empty, not pairing-budget", () => {
+  // 5⁴ · 2⁵ = 20,000 matchings, none eligible.
+  const r = run(emptyFake(), groupsDrop([5, 5, 5, 5, 2, 2, 2, 2, 2], true));
+  const p = r.analysis.pairing;
+  assert.deepEqual([p.matchingsChecked, p.matchingCapped, p.searchExhausted, p.workExhausted, p.eligible], [20_000, false, true, false, false]);
+  assert.deepEqual(r.analysis.refusals.map((x) => x.code), ["interval-empty"]);
+  // 5⁴ · 3 · 2⁴ = 30,000: a 20,001st would need checking, so the cap truncates: pairing-budget alone.
+  const over = run(emptyFake(), groupsDrop([5, 5, 5, 5, 3, 2, 2, 2, 2], true)).analysis;
+  assert.deepEqual([over.pairing.matchingsChecked, over.pairing.matchingCapped, over.pairing.searchExhausted], [20_000, true, false]);
+  assert.deepEqual(over.refusals.map((x) => x.code), ["pairing-budget"]);
+  // The same books with the balance right: an eligible matching, importable.
+  assert.ok(check(run(emptyFake(), groupsDrop([5, 5, 5, 5, 2, 2, 2, 2, 2], false))).importable);
+});
+
+test("round 21, Codex 3: a drop a day after a gap, its books otherwise consistent: C2 fails, C4 and C5 keep their real statuses", () => {
+  const f = emptyFake();
+  stage(f, csvDrop({ from: D1, to: D1, trades: [{ date: D1, price: "10" }], rows: [START[0], { kind: "buy", date: D1, amount: "10", balance: "90" }] }));
+  // 17/11 missing: the next drop is 18/11.
+  const st = csvDrop({ from: D4, to: D4, trades: [{ date: D4, price: "1" }], opening: "90", rows: [{ kind: "buy", date: D4, amount: "1", balance: "89" }], lots: [{ date: D1, price: "10" }, { date: D4, price: "1" }] });
+  const rep = check(run(f, st));
+  assert.deepEqual(status(rep), { C1: "pass", C2: "fail", C3: "pass", C4: "pass", C5: "pass", C6: "not-applicable", C7: "pass", C8: "pass", C9: "not-applicable", C10: "not-applicable", C11: "not-applicable" });
+  assert.deepEqual(codes(rep, "C2"), ["gap"]);
+});

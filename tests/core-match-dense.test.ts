@@ -11,7 +11,7 @@ import { Decimal } from "../src/wealthspectrum/index.ts";
 
 interface Out {
   n: number; ms: number; sampledHeapMiB: number; refusals: string[]; complete: boolean; eligible: boolean; matchingsChecked: number; pairs: number;
-  searchSteps: number; edgeVisits: number; workExhausted: boolean; searchWork: number; walkSteps: number; rowsExamined: number;
+  searchSteps: number; edgeVisits: number; workExhausted: boolean; matchingCapped: boolean; searchWork: number; walkSteps: number; rowsExamined: number;
   ledgerRows: number; emptyRow: number | null;
 }
 
@@ -155,7 +155,7 @@ test("the 20,000-matching cap truncates the search: pairing-budget alone, not in
   // 40,320 candidate matchings, so the cap stops the search within the work budget. Before PR #7 this
   // reported interval-empty (C5's walk on the fallback matching); the cap is a truncation, so now
   // pairing-budget (the cases that exhaust every candidate are in core-checks.test.ts, round 20).
-  const out = dense(0, "bracket") as ReturnType<typeof dense> & { matchingCapped: boolean };
+  const out = dense(0, "bracket");
   assert.deepEqual([out.matchingsChecked, out.workExhausted, out.matchingCapped, out.eligible], [20_000, false, true, false]);
   assert.deepEqual(out.refusals, ["pairing-budget"]);
 });

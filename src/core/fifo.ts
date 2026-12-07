@@ -52,7 +52,10 @@ export interface Disposal {
 }
 
 export interface FifoResult {
-  /** Open lots after the last item, by holding in the order first bought, then FIFO order. */
+  /**
+   * Open lots after the last item, by holding in the order of its first trade with a positive
+   * quantity (a BUY, or an oversold SELL before any BUY), then FIFO order.
+   */
   lots: ReplayLot[];
   /** Every relief, in replay order. */
   disposals: Disposal[];

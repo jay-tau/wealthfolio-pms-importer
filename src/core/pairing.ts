@@ -75,10 +75,17 @@ export interface Pairing {
   workExhausted: boolean;
   /**
    * The search stopped at PAIRING_BUDGET matchings before finding an eligible one: like the work
-   * budget, a truncation, not a proof that none is (CodeRabbit and Codex, PR #7). (Reaching the cap
-   * on the very last matching there was counts as truncated too: refused either way.)
+   * budget, a truncation, not a proof that none is (CodeRabbit and Codex, PR #7). Set only when a
+   * further complete matching would have needed checking: a search whose last matching is the
+   * cap's is exhaustive (round 21).
    */
   matchingCapped: boolean;
+  /**
+   * The search ran through every candidate matching (none eligible, or one found last): no cap, no
+   * early stop on C5's fixed parts. Only then does the chosen matching's empty interval prove that
+   * none is feasible (round 21).
+   */
+  searchExhausted: boolean;
   /**
    * Work charged to the search: candidate rows examined (rowsExamined: tried or skipped), edges visited after the initial matching, and rows the
    * eligibility check walked (walkSteps); never over the budget.
@@ -286,6 +293,7 @@ export function pairSettlements(
   let examined = 0;
   let workExhausted = false;
   let matchingCapped = false;
+  let searchExhausted = false;
   // Work is charged before it's spent: each candidate row the search examines (tried or skipped), each candidate edge visited and
   // each row the eligibility check walks (`walkCharge`), once the search starts (the initial matching
   // isn't charged). `charge` says no when it's spent.
@@ -473,7 +481,7 @@ export function pairSettlements(
       due, carryIns: carry, pairs: toPairs(rows), deposits,
       unpairedLegs: legs.filter((_, l) => rows[l] < 0),
       unpairedRows: [...legRows.filter((r) => !used.has(r)), ...unpairedDeposits].sort((a, b) => a - b),
-      complete: isComplete, eligible: isComplete && isEligible, searchSteps: steps, rowsExamined: examined, matchingsChecked: checked, edgeVisits: edges, workExhausted, matchingCapped, searchWork, walkSteps,
+      complete: isComplete, eligible: isComplete && isEligible, searchSteps: steps, rowsExamined: examined, matchingsChecked: checked, edgeVisits: edges, workExhausted, matchingCapped, searchExhausted, searchWork, walkSteps,
     };
   };
   // Only more rows than legs needs the row count: with more legs than rows, `matched !== L` already
@@ -585,6 +593,11 @@ export function pairSettlements(
   if (D > 0) next[0] = startAt(order[0]);
   while (depth >= 0) {
     if (depth === D) {
+      // A complete matching past the cap: the search is truncated here, not before (round 21).
+      if (checked >= PAIRING_BUDGET) {
+        matchingCapped = true;
+        break;
+      }
       checked++;
       let changed: number[] | undefined;
       if (!first) {
@@ -610,10 +623,6 @@ export function pairSettlements(
       since = L;
       if (ok) {
         best = legRow.slice();
-        break;
-      }
-      if (checked >= PAIRING_BUDGET) {
-        matchingCapped = true;
         break;
       }
       depth--;
@@ -677,5 +686,7 @@ export function pairSettlements(
       since = Math.min(since, order[depth]);
     }
   }
+  // Every break above leaves depth ≥ 0; only running out of candidates ends with depth < 0.
+  searchExhausted = depth < 0;
   return best ? result(best, true, true) : result(first ?? initial, true, false);
 }

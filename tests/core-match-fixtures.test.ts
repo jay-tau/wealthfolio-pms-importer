@@ -620,8 +620,11 @@ type Want = Record<string, string | { result: string; message?: string; at?: unk
 const statusOf = (r: CheckReport) => Object.fromEntries(r.checks.map((c) => [c.check, c.status]));
 
 /** The report's status for every check the step lists. */
-function expectChecks(name: string, want: Want, r: CheckReport) {
+function expectChecks(name: string, want: Want, r: CheckReport, other: string[] = []) {
   const statuses = statusOf(r);
+  // The findings that belong to no check, explicitly (round 21): a refused drop's importable flag
+  // alone wouldn't show an unexpected one.
+  assert.deepEqual(r.other.map((f) => f.code), other, `${name}: other findings`);
   const expected = Object.fromEntries(Object.entries(want).map(([k, v]) => [k, typeof v === "string" ? v : v.result]));
   assert.deepEqual(Object.fromEntries(Object.keys(expected).map((k) => [k, statuses[k]])), expected, name);
   // A step that gives a check's message: one of its findings says it.
