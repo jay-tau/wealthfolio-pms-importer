@@ -215,7 +215,11 @@ const orderSensitive = (f: Finding): Finding => ({ ...f, note: "order-sensitive"
 const fromProblem = (p: Problem | BuildProblem): Finding => {
   const at: Position = {};
   for (const k of ["file", "report", "record", "line", "column"] as const) if (k in p && p[k as keyof typeof p] !== undefined) (at as Record<string, unknown>)[k] = p[k as keyof typeof p];
-  return { code: p.code, message: p.message, at: Object.keys(at).length ? [at] : [], recordIds: [], dates: [] };
+  const where = Object.keys(at).length ? [at] : [];
+  // A date out of range keeps its code and position, with the fixed text that has no calendar bounds
+  // (the screen gives them), as the period gate's finding has (round 13).
+  if (p.code === "date-out-of-range") return { ...finding("period-out-of-range", where), code: p.code };
+  return { code: p.code, message: p.message, at: where, recordIds: [], dates: [] };
 };
 
 const pos = (report: ReportKind, s: Source): Position => ({ file: s.file, report, record: s.record, line: s.line });

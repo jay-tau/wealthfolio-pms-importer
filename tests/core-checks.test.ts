@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   type AccountFacts, type BuildResult, type CheckId, type CheckReport, type DropAnalysis, type Listings, type ReplayItem,
-  Fraction, MATCHING_BUDGET, ORDER_SENSITIVE_NOTE, Work, assign, assignToIntervals, intervalKey, matchingsForTests, checkDrop, digestOf, recordWithBatch, fifoReplay, findingDescriptions, footerMismatches, footersPass, problemReport,
+  Fraction, MATCHING_BUDGET, ORDER_SENSITIVE_NOTE, Work, assign, assignToIntervals, finding, intervalKey, matchingsForTests, checkDrop, digestOf, recordWithBatch, fifoReplay, findingDescriptions, footerMismatches, footersPass, problemReport,
 } from "../src/core/index.ts";
 import { Decimal, type Statement, problem, readDrop } from "../src/wealthspectrum/index.ts";
 import { buildProblem } from "../src/core/problems.ts";
@@ -2602,4 +2602,74 @@ test("round 12, Codex 9: a committed row moved before `from` whose planned row i
   const o = run(f, s02).analysis.overlap;
   const i = o.differing.find((d) => d.recordId === stt.recordId)!.plan;
   assert.deepEqual([o.differing.filter((d) => d.recordId === stt.recordId).length, o.rebuiltUnmatched.includes(i)], [1, false]);
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Step 6, review round 13
+
+/** The 1-based line of the first line of `text` starting with `prefix`. */
+const lineOf = (text: string, prefix: string) => text.split("\n").findIndex((l) => l.startsWith(prefix)) + 1;
+
+test("round 13, Codex 1: a buy settling tomorrow, printed under Settled, fails C2 (wrong-section) at its row", () => {
+  const texts = csvTexts({ from: D1, to: D1, trades: [{ date: D1, settle: D2, price: "10" }], rows: [START[0]] });
+  texts[0] = texts[0].replace("Current Period Not Settled Transactions", "Current Period Settled  Transactions");
+  const d = readDrop(texts);
+  assert.deepEqual(d.problems.map((p) => [p.code, p.check, p.report, p.line]), [["wrong-section", "C2", "transactionStatement", lineOf(texts[0], "Buy,")]]);
+});
+
+test("round 13, Codex 2 and 3: each Open Lots total row changed on its own (the second group's subtotal, and each overall total) fails C1 at that row", () => {
+  const names = ["transaction-statement", "bank-book", "open-lots", "capital-gain-loss", "portfolio-appraisal", "capital-register"];
+  const base = names.map((n) => read(`s01-inception/${n}.csv`));
+  const edits: [string, string][] = [
+    ["Shares-Equity ETF Total,,,78.000,", "Shares-Equity ETF Total,,,79.000,"],
+    ["Equity Total,,,92.000,", "Equity Total,,,93.000,"],
+    ["Detailed Total,,,92.000,", "Detailed Total,,,93.000,"],
+    [",,,92.000,", ",,,93.000,"],
+  ];
+  for (const [from, to] of edits) {
+    const t = [...base];
+    const lines = t[2].split("\n");
+    const k = lines.findIndex((l) => l.startsWith(from));
+    assert.ok(k >= 0, from);
+    lines[k] = to + lines[k].slice(from.length);
+    t[2] = lines.join("\n");
+    const d = readDrop(t);
+    assert.deepEqual(d.problems.map((p) => [p.code, p.check, p.report, p.line]), [["group-total", "C1", "openLots", k + 1]], to);
+  }
+});
+
+test("round 13, Codex 4 and 5: a buy at Unit Price 0 with ₹10 brokerage, a ₹0.00 deposit, a ₹0.00 Buy row: each C1 row-shape", () => {
+  const spec = { from: D1, to: D1, trades: [{ date: D1, price: "10" }], rows: [START[0], { kind: "buy" as const, date: D1, amount: "10", balance: "90" }] };
+  const price = csvTexts(spec);
+  const row = ",1.000,10.0000,0.0000,";
+  assert.ok(price[0].includes(row));
+  price[0] = price[0].replace(row, ",1.000,0.0000,10.0000,");
+  assert.deepEqual(readDrop(price).problems.map((p) => [p.code, p.check, p.report]), [["row-shape", "C1", "transactionStatement"]]);
+  const deposit = csvTexts({ ...spec, rows: [...spec.rows, { kind: "dep", date: D1, amount: "0", balance: "90" }] });
+  assert.deepEqual(readDrop(deposit).problems.map((p) => [p.code, p.check, p.report, p.line]), [["row-shape", "C1", "bankBook", lineOf(deposit[1], "ZZ0001,EXAMPLE CLIENT,000000000000,EXAMPLE BANK,Cash Deposits,16/11/2026,16/11/2026,DIRECT,CASH,FUNDS FROM CLIENT,0.00,0.00,0.00,0.00,")]]);
+  const buy = csvTexts({ ...spec, rows: [...spec.rows, { kind: "buy", date: D1, amount: "0", balance: "90" }] });
+  const buyLines = buy[1].split("\n");
+  assert.deepEqual(readDrop(buy).problems.map((p) => [p.code, p.check, p.report, p.line]), [["row-shape", "C1", "bankBook", buyLines.findIndex((l) => l.includes(",Buy,16/11/2026,16/11/2026,EXAMPLE BROKING,EXETF,EXAMPLE NIFTY 50 ETF,0.00,")) + 1]]);
+});
+
+test("round 13, Codex 6: a one-share buy and sale at ₹0.005 each print ₹0.00 Sale and Purchase Amounts; both pending, another lot open: importable", () => {
+  const st = csvDrop({
+    from: D1, to: D1,
+    trades: [{ date: D1, price: "10" }, { sec: "IND", date: D1, settle: D2, price: "0.005" }, { sec: "IND", side: "Sell", date: D1, settle: D2, price: "0.005" }],
+    rows: [START[0], { kind: "buy", date: D1, amount: "10", balance: "90" }], lots: [{ date: D1, price: "10" }],
+    gains: [{ sec: "IND", saleDate: D1, qty: "1", saleAmount: "0", ref: "R1", purchaseDate: D1, purchaseAmount: "0", gain: "0" }],
+    appraisal: { cash: "90", recPayable: "0" },
+  });
+  assert.deepEqual(st.realised.map((g) => [g.saleAmount.toString(), g.purchaseAmount.toString()]), [["0", "0"]]);
+  const rep = check(run(emptyFake(), st));
+  assert.deepEqual([failing(rep), rep.importable], [[], true], failingOf(rep));
+});
+
+test("round 13, Codex 7: problemReport gives a builder date-out-of-range its code and position, with the bounds-free description", () => {
+  const at = { file: 2, report: "bankBook" as const, record: 9, line: 12 };
+  const rep = problemReport([], [buildProblem("date-out-of-range", at)]);
+  const f = rep.other[0];
+  assert.deepEqual([f.code, f.at], ["date-out-of-range", [at]]);
+  assert.ok(!/1990|2099/.test(f.message), f.message);
+  assert.equal(f.message, finding("period-out-of-range", [at]).message);
 });
