@@ -831,6 +831,12 @@ test("C20 (R22b): the deadline is taken on the monotonic clock, whatever the wal
   // A wall clock far from the monotonic one, as in a browser (epoch milliseconds against performance.now()).
   const clock = { now: () => fc.now() + 1e12, monotonic: () => fc.monotonic(), sleep: fc.sleep };
   w.host.autoRecalculate = false;
+  // Two minutes of 2-second polls is about 60 reads: a wait still reading at 100 has no deadline, and
+  // an error event ends it (so a broken deadline fails here, rather than polling for ever).
+  let reads = 0;
+  w.host.hooks.push((e) => {
+    if (e.name === "holdings" && e.phase === "after" && ++reads === 100) w.host.emitError();
+  });
   const deps = { ...w.deps, clock };
   const start = fc.monotonic();
   const o = await importDrop(deps, await evaluateDrop(deps, accountId, statementOf(S01)));
