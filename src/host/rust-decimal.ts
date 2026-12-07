@@ -170,6 +170,8 @@ export function rustDecimalFromStr(text: string): RustDecimal | "unsupported" | 
   if (negativeExp) exp = exp.slice(1);
   if (!/^\+?\d+$/.test(exp)) return "error";
   const n = BigInt(exp.replace("+", ""));
+  // The crate's u32 parse. (Equivalent mutant, step 7 round 5 sweep D5: an exponent past u32 is
+  // past 28 too, refused below either way; kept to follow the crate's order.)
   if (n > 4_294_967_295n) return "error";
   const e = Number(n);
   if (negativeExp) {

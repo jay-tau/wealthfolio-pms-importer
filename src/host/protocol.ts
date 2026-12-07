@@ -296,6 +296,10 @@ async function waitAndPublish(deps: HostDeps, accountId: string, p: Planned, run
 async function reEvaluate(deps: HostDeps, accountId: string, p: Planned, run: Run): Promise<Extract<ReturnType<typeof commit>, { ok: true }>> {
   const again = await evaluateDrop(deps, accountId, p.statement);
   const a = again.analysis;
+  // (Equivalent mutants, step 7 round 5 sweep P15–P17: rows left to send mean a planned row isn't
+  // stored, which `commit` refuses; another plan hash against this run's open batch isn't
+  // importable; another record text is found by the record re-read that ends the group. Each is
+  // refused here first, by name.)
   if (!again.importable || !a || a.toSend.length || a.planHash !== p.staged.batch!.planHash) throw new HostError("read-back", { readBack: { changedDuringPublish: true } });
   if (again.record.kind !== "ok" || again.record.text !== run.expected) throw new HostError("record-changed");
   return verified(commit(a, p.staged, again.stored.activities, { timezoneNow: again.timezoneNow, resolved: toCoreListings(again.listings) }));

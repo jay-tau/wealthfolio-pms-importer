@@ -265,7 +265,8 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
   // uncertain (not settled: its `import` never answered; ten minutes of wall-clock time after its
   // mark and ten on this session's monotonic clock since it marked or first saw it, PendingHolds),
   // the batch's missing rows wait, whatever an earlier attempt left visible; with none missing, the
-  // batch landed. Decided below, once the plan says what's missing.
+  // batch landed. Decided below, once the plan says what's missing (a drop the build refuses sends
+  // nothing, so nothing waits).
   const batch = coreRecord?.batch;
   const held = batch?.submittedAt !== undefined && batch.settled !== true
     && deps.holds.remaining(PendingHolds.key(accountId, batch.planHash, batch.submittedAt), batch.submittedAt, clock) !== undefined;
@@ -319,12 +320,7 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
     const future = analysis.plan.filter((p) => today === undefined || p.localDate > today).map((p) => p.row.sourceRecordId);
     if (future.length) blockers.push({ code: "future-dated", recordIds: future });
     if (analysis.holdingsCheck && !holdingsVerifiable(fifoReplay(analysis.replay))) blockers.push({ code: "holdings-unverifiable" });
-  } else {
-    report = problemReport([], built.problems);
-    // No plan to say what's missing: while held, the batch waits unless its rows show.
-    const to = coreRecord?.to ?? null;
-    if (held && !stored.activities.some((a) => to === null || a.localDate > to)) blockers.push({ code: "import-pending" });
-  }
+  } else report = problemReport([], built.problems);
   blockers.push(...(await assetBlockers(host, isins, listings, tradesOn, owners, checked, checkKey)));
   // No asset under two ISINs' listings (as recorded, or as recovered for this drop).
   const claims = new Map<string, number[]>();

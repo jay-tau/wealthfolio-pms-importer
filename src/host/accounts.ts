@@ -357,7 +357,9 @@ export function chooseAccount(host: HostPort, locks: KeyedQueue, fingerprint: st
     groupStarts("choice");
     const now = (await readAccounts(host)).accounts.find((a) => a.id === accountId);
     const again = now ? await choiceOf(host, now, fingerprint) : undefined;
-    if (!again || !("offered" in again) || again.offered !== offered.kind) return { ok: false, reason: "changed" };
+    // Either offer still allows the choice (an empty account that became this client's, or this
+    // client's that was forgotten and is empty now): only one no longer offered stops it.
+    if (!again || !("offered" in again)) return { ok: false, reason: "changed" };
     if ((await storageRead(host, accountKey(accountId))) !== record) return { ok: false, reason: "changed" };
     await storageWrite(host, clientKey(fingerprint), accountId);
     return { ok: true, account: offered.account };
