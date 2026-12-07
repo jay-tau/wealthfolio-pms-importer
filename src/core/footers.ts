@@ -34,4 +34,3 @@ export function footerMismatches(statement: Statement): FooterMismatch[] {
   return out;
 }
 
-export const footersPass = (statement: Statement): boolean => footerMismatches(statement).length === 0;

@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   type AccountFacts, type BuildResult, type CheckId, type CheckReport, type DropAnalysis, type Listings, type ReplayItem,
-  Fraction, MATCHING_BUDGET, ORDER_SENSITIVE_NOTE, Work, assign, assignToIntervals, finding, intervalKey, matchingsForTests, checkDrop, digestOf, recordWithBatch, fifoReplay, findingDescriptions, footerMismatches, footersPass, problemReport,
+  Fraction, MATCHING_BUDGET, ORDER_SENSITIVE_NOTE, Work, assign, assignToIntervals, finding, intervalKey, matchingsForTests, checkDrop, digestOf, recordWithBatch, fifoReplay, findingDescriptions, footerMismatches, problemReport,
 } from "../src/core/index.ts";
 import { Decimal, type Statement, problem, readDrop } from "../src/wealthspectrum/index.ts";
 import { buildProblem } from "../src/core/problems.ts";
@@ -143,7 +143,7 @@ test("FIFO: holdings by ISIN; a stored trade no listing names is held under its 
 
 test("footers: each column within ₹0.005 × rows + ₹0.005 of the rows' sum, the bound included; the Balance exactly", () => {
   const st = S01();
-  assert.ok(footersPass(st));
+  assert.deepEqual(footerMismatches(st), []);
   const n = st.ledger.length;
   assert.equal(n, 12);
   const tolerance = D("0.005").mul(D(String(n))).add(D("0.005"));
@@ -162,12 +162,12 @@ test("footers: each column within ₹0.005 × rows + ₹0.005 of the rows' sum, 
   // No detail rows: the Balance is the Opening Balance's, or 0.00.
   const zero = { buySell: D("0"), income: D("0"), expenses: D("0"), depWith: D("0"), balance: D("0") };
   const empty: Statement = { ...st, ledger: [], footers: { bankTotal: zero, grandTotal: zero } };
-  assert.ok(footersPass(empty));
-  assert.ok(!footersPass({ ...empty, openingBalance: D("5") }));
-  assert.ok(footersPass({ ...empty, openingBalance: D("5"), footers: { bankTotal: { ...zero, balance: D("5") }, grandTotal: { ...zero, balance: D("5") } } }));
+  assert.deepEqual(footerMismatches(empty), []);
+  assert.deepEqual(footerMismatches({ ...empty, openingBalance: D("5") }), [{ footer: "bankTotal", column: "balance" }, { footer: "grandTotal", column: "balance" }]);
+  assert.deepEqual(footerMismatches({ ...empty, openingBalance: D("5"), footers: { bankTotal: { ...zero, balance: D("5") }, grandTotal: { ...zero, balance: D("5") } } }), []);
   // With no detail rows, the tolerance is ₹0.005.
-  assert.ok(footersPass({ ...empty, footers: { bankTotal: { ...zero, income: D("0.005") }, grandTotal: zero } }));
-  assert.ok(!footersPass({ ...empty, footers: { bankTotal: { ...zero, income: D("0.0051") }, grandTotal: zero } }));
+  assert.deepEqual(footerMismatches({ ...empty, footers: { bankTotal: { ...zero, income: D("0.005") }, grandTotal: zero } }), []);
+  assert.deepEqual(footerMismatches({ ...empty, footers: { bankTotal: { ...zero, income: D("0.0051") }, grandTotal: zero } }), [{ footer: "bankTotal", column: "income" }]);
 });
 
 test("footers: failing footers are C5's finding, and no matching is eligible", () => {
@@ -3250,4 +3250,41 @@ test("round 23, Codex 4: a missing start key and a Grand Total Balance a paisa o
   const r = run(twoCommittedDays(D2), off);
   assert.deepEqual(r.analysis.refusals.map((x) => x.code), ["footers", "interval-missing"]);
   assert.deepEqual(codes(check(r), "C5"), ["footers", "interval-missing"]);
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Step 6, review round 25
+
+test("round 25, Codex 1: a stored zero-quantity BUY carrying ₹10 keeps its cash in the replay (C6 passes) and is malformed (C7 fails)", () => {
+  // 16/11: ₹100 in, a ₹10 ETF buy; that BUY then stored with quantity 0 (an interrupted import's row,
+  // made up), its ₹10 kept. 17/11: a ₹5 buy pending until 18/11, the Appraisal Cash ₹90, Rec/Payable −₹5.
+  const f = emptyFake();
+  stage(f, csvDrop({ from: D1, to: D1, trades: [{ date: D1, price: "10" }], rows: [START[0], { kind: "buy", date: D1, amount: "10", balance: "90" }] }));
+  const buy = f.activities.find((x) => x.activityType === "BUY")!;
+  f.activities = f.activities.map((x) => (x === buy ? { ...x, quantity: D("0") } : x));
+  f.record = { ...f.record!, digest: digestOf(f.activities, f.record!.to) };
+  const st = csvDrop({
+    from: D2, to: D2, trades: [{ date: D2, settle: D4, price: "5" }], rows: [], opening: "90",
+    lots: [{ date: D1, price: "10" }, { date: D2, price: "5" }], appraisal: { cash: "90", recPayable: "-5" },
+  });
+  const r = run(f, st);
+  assert.equal(fifoReplay(r.analysis.replay).cash.toString(), "85");
+  const rep = check(r);
+  assert.deepEqual([result(rep, "C6").status, result(rep, "C7").status, codes(rep, "C7").includes("malformed")], ["pass", "fail", true]);
+});
+
+test("round 25, the replay sweep: a stored DRAFT BUY before `from` (pending past `to`) is in neither the replay nor the pending trades: C3 alone fails", () => {
+  const f = emptyFake();
+  stage(f, csvDrop({ from: D1, to: D1, trades: [{ date: D1, price: "10" }], rows: [START[0], { kind: "buy", date: D1, amount: "10", balance: "90" }] }));
+  const buy = f.activities.find((x) => x.activityType === "BUY")!;
+  f.activities.push({ ...buy, recordId: `ws1:${"d".repeat(64)}`, status: "DRAFT", metadata: { ...buy.metadata, settlementDate: "2026-11-20" } });
+  f.record = { ...f.record!, digest: digestOf(f.activities, f.record!.to) };
+  const st = csvDrop({
+    from: D2, to: D2, trades: [{ date: D2, settle: D4, price: "5" }], rows: [], opening: "90",
+    lots: [{ date: D1, price: "10" }, { date: D2, price: "5" }], appraisal: { cash: "90", recPayable: "-5" },
+  });
+  const r = run(f, st);
+  assert.deepEqual([r.analysis.pendingAtTo.length, r.analysis.replay.filter((x) => x.origin === "stored" && x.type === "BUY").length], [1, 1]);
+  const rep = check(r);
+  assert.deepEqual([failing(rep), codes(rep, "C3")], [["C3"], ["not-posted"]]);
 });

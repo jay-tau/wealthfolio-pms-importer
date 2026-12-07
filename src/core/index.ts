@@ -37,7 +37,7 @@ export { replaySet, type ReplayItem } from "./replay.ts";
 export { Fraction } from "./fraction.ts";
 export { Work, around, assign, assignToIntervals, type Assignment, type Matching, type Near } from "./assign.ts";
 export { fifoQueuesForTests, fifoReplay, holdingOf, type Disposal, type FifoResult, type ReplayLot, type TradeRef } from "./fifo.ts";
-export { footerMismatches, footersPass, type FooterColumn, type FooterMismatch } from "./footers.ts";
+export { footerMismatches, type FooterColumn, type FooterMismatch } from "./footers.ts";
 export {
   CHECK_IDS, CHECK_TITLES, MATCHING_BUDGET, ORDER_SENSITIVE_NOTE, checkDrop, finding, findingDescriptions, matchingsForTests, problemReport,
   type AccountFacts, type CheckId, type CheckInput, type CheckReport, type CheckResult, type CheckStatus, type Finding, type FindingCode,
