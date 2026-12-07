@@ -596,7 +596,7 @@ test("C11: the overlap's findings, recovery times and history order; not applica
   const depId = p[depIdx].row.sourceRecordId;
   const refusals = [
     { code: "overlap" as const, check: "C11" as const }, { code: "recovery-times" as const, check: "C11" as const, dates: ["2026-11-17"], rows: [tradeIdx, depIdx] },
-    { code: "history-order" as const, check: "C11" as const, recordIds: [tradeId, "ws1:late"] },
+    { code: "history-order" as const, check: "C11" as const, recordIds: [tradeId, "ws1:late"], committed: "ws1:hist" },
   ];
   const alreadyImported = r.analysis.alreadyImported.filter((i) => i !== tradeIdx);
   const rep = check(r, { analysis: { ...r.analysis, overlap, refusals, alreadyImported } });
@@ -606,7 +606,7 @@ test("C11: the overlap's findings, recovery times and history order; not applica
   assert.deepEqual(result(rep, "C11").findings.map((x) => [x.code, x.at, x.recordIds, x.dates]), [
     ["overlap-stored-unmatched", [], ["ws1:s"], []], ["overlap-rebuilt-unmatched", [tradeAt, depAt, sttAt], [], []],
     ["overlap-differs", [tradeAt], [p[tradeIdx].row.sourceRecordId], []], ["overlap-after-to", [], ["ws1:after"], []], ["overlap-duplicate", [], ["ws1:dup"], []],
-    ["recovery-times", [tradeAt], [depId], []], ["history-order", [tradeAt], ["ws1:late"], []],
+    ["recovery-times", [tradeAt], [depId], []], ["history-order", [tradeAt], ["ws1:late", "ws1:hist"], []],
   ]);
   // An overlap with nothing wrong of a kind lists nothing for it.
   const one = check(r, { analysis: { ...r.analysis, overlap: { ...o, ok: false, duplicates: ["ws1:dup"] }, refusals: [refusals[0]] } });
@@ -614,7 +614,7 @@ test("C11: the overlap's findings, recovery times and history order; not applica
   assert.equal(result(check(s01()), "C11").status, "not-applicable");
   // History order fails even when the overlap doesn't apply.
   const s = s01();
-  const late = check(s, { analysis: { ...s.analysis, refusals: [{ code: "history-order", check: "C11", recordIds: ["ws1:late"] }] } });
+  const late = check(s, { analysis: { ...s.analysis, refusals: [{ code: "history-order", check: "C11", recordIds: ["ws1:late"], committed: "ws1:hist" }] } });
   assert.deepEqual([result(late, "C11").status, codes(late, "C11")], ["fail", ["history-order"]]);
 });
 
@@ -2799,4 +2799,66 @@ test("round 14, agy 5: an Opening Balance after a detail row is C1 unexpected-ro
     const e = editLine(s03, 1, "Opening Balance,20/11/2026,20/11/2026", to);
     assert.deepEqual(problemsOf(e.texts), [["opening-date", "C2", "bankBook", e.line]], to);
   }
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Step 6, review round 15
+
+test("round 15, Codex 2: a parsed sale of 1.01 shares printed with Purchase Quantity 1 fails C9 alone (gains-row-quantity)", () => {
+  const texts = csvTexts({
+    from: D1, to: D2, trades: [BUY2, { side: "Sell", date: D2, qty: "1.01", price: "10" }],
+    rows: [...START, { kind: "sell", date: D2, amount: "10.10", balance: "90.10" }], lots: [{ date: D1, qty: "0.99", price: "10" }],
+    gains: [{ saleDate: D2, qty: "1", saleAmount: "10.10", ref: "R1", purchaseDate: D1, purchaseAmount: "10.10", gain: "0" }],
+  });
+  // The writer prints Sale Quantity from `qty`: the row's Sale Quantity made 1.01, its Purchase Quantity left 1.
+  const e = editLine(texts, 3, ",17/11/2026,1.00,", ",17/11/2026,1.01,");
+  const d = readDrop(e.texts);
+  assert.deepEqual(d.problems, []);
+  assert.deepEqual(d.statement!.realised.map((g) => [g.saleQuantity.toString(), g.purchaseQuantity.toString()]), [["1.01", "1"]]);
+  const rep = check(run(emptyFake(), d.statement!));
+  assert.deepEqual([failing(rep), codes(rep, "C9")], [["C9"], ["gains-row-quantity"]]);
+});
+
+test("round 15, Codex 3: buying 1.25 shares and selling 1 leaves exactly 0.25 open; importable", () => {
+  const st = csvDrop({
+    from: D1, to: D2, trades: [{ date: D1, qty: "1.25", price: "10" }, sell10(D2)],
+    rows: [START[0], { kind: "buy", date: D1, amount: "12.50", balance: "87.50" }, { kind: "sell", date: D2, amount: "10", balance: "97.50" }],
+    lots: [{ date: D1, qty: "0.25", price: "10" }], gains: [{ ...gain10(D2) }],
+  });
+  const r = run(emptyFake(), st);
+  assert.deepEqual(fifoReplay(r.analysis.replay).lots.map((l) => [l.quantity.toString(), l.cost.toString()]), [["0.25", "5/2"]]);
+  const rep = check(r);
+  assert.deepEqual([failing(rep), rep.importable], [[], true], failingOf(rep));
+});
+
+test("round 15, Codex 4: a 0.25-share lot bought at ₹10 printed with Unit Cost ₹10.0001 (Total Cost ₹2.50) fails C8 alone (lot-cost)", () => {
+  // The unit band is ₹0.00005 × 0.25 wide either side of ₹2.500025: ₹2.50 is outside it.
+  const texts = csvTexts({ from: D1, to: D1, trades: [{ date: D1, qty: "0.25", price: "10" }], rows: [START[0], { kind: "buy", date: D1, amount: "2.50", balance: "97.50" }] });
+  const e = editLine(texts, 2, ",0.250,10.0000,2.50,", ",0.250,10.0001,2.50,");
+  const d = readDrop(e.texts);
+  assert.deepEqual(d.problems, []);
+  const rep = check(run(emptyFake(), d.statement!));
+  assert.deepEqual([failing(rep), codes(rep, "C8")], [["C8"], ["lot-cost"]]);
+});
+
+test("round 15, Codex 5: a DRAFT copy of a suffix sale, under its planned ID and dated in the committed prefix, fails C3 and C11 (overlap-differs)", () => {
+  const f = emptyFake();
+  stage(f, prefix("2"));
+  const st = suffix("70", [{ date: D1, price: "10" }]);
+  const id = run(f, st).analysis.replay.find((x) => x.type === "SELL" && x.origin === "rebuilt")!.recordId;
+  const buy = f.activities.find((x) => x.activityType === "BUY" && x.assetId === "asset-exetf")!;
+  f.activities.push({ ...buy, recordId: id, activityType: "SELL", instant: `${D1}T09:00:00+00:00`, quantity: D("1"), amount: D("10"), status: "DRAFT" });
+  f.record = { ...f.record!, digest: digestOf(f.activities, f.record!.to) };
+  const rep = check(run(f, st));
+  assert.deepEqual([result(rep, "C3").status, result(rep, "C11").status, codes(rep, "C11")], ["fail", "fail", ["overlap-differs"]]);
+});
+
+test("round 15, Codex 6: the Bank Total's Income and the Grand Total's Expenses both wrong: both footer findings, at columns 12 and 13", () => {
+  let e = editLine(s01Texts(), 1, 'Bank Total ,,,,,,,,,,"-6,482.20",0.00,', 'Bank Total ,,,,,,,,,,"-6,482.20",1.00,');
+  e = editLine(e.texts, 1, 'Closing Balance,"-6,482.20",0.00,4.90,', 'Closing Balance,"-6,482.20",0.00,-4.90,');
+  const d = readDrop(e.texts);
+  assert.deepEqual(d.problems, []);
+  const st = d.statement!;
+  const rep = check(run(emptyFake(), st));
+  assert.deepEqual(result(rep, "C5").findings.map((f) => [f.code, f.at[0].record, f.at[0].column]), [["footers", st.sources.bankTotal.record, 12], ["footers", st.sources.grandTotal.record, 13]]);
 });

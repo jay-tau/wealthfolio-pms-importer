@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   type AccountRecord, type BuildResult, type DropInput, type Interval, type Listings, type StoredActivity, type StoredState, MAX_OFFSET, PAIRING_BUDGET, accountKey, analyseDrop as analyseDropRaw, build,
-  canonicalInstant, canonicalSeconds, commit, digestOf, fingerprintOf, instantSeconds, intervalKey, localDateOf, offsetText, pairSettlements, planHash,
+  canonicalInstant, canonicalSeconds, checkDrop, commit, digestOf, fingerprintOf, instantSeconds, intervalKey, localDateOf, offsetText, pairSettlements, planHash,
   intervalStart, recordWithBatch, recoveryTimes, replaySet, timeOf, timezoneMatches, tradeMetadata, walkChecker, walkInterval, walkPasses,
   type DueTrade, type Pair, addDays, batchStatus, byInstant, carryIns, compareInstants, compareOverlap, compareRows, dayRanks, duplicateIds, historyOrderViolations, parseRecord,
   MAX_GENERATION_LENGTH, MAX_ORDER, MAX_STORAGE_KEY_LENGTH, RETIMED_WINDOW, floorMs, inMargin, localSecondsOf, RANGE_DAYS, isValidGeneration, rowClassKey, STORAGE_PAYLOAD_LIMIT, decodeDays, encodeDays, recordPayloadBytes, serializeRecord, storagePayloadBytes,
@@ -1757,6 +1757,10 @@ test("G1: rows in order on each date but inverted across dates in UTC (America/G
   // Recovery with order 1 of 31 October still to send: refused before import.
   const r = recoveryTimes(plan, [b, c], tz);
   assert.ok(!r.ok);
+  // Across dates alone (each date fully saved, the margins not checked: committed through 1 November),
+  // the inversion names both rows: 31 October's and 1 November's (step 6, round 15).
+  const cross = recoveryTimes([plan[1], plan[2]], [b, c], tz, "2009-11-01");
+  assert.deepEqual(cross.ok ? null : [cross.dates, cross.rows], [["2009-11-01"], [0, 1]]);
   // In order across dates, the same partial batch recovers.
   const ok = recoveryTimes(plan, [savedAt(plan[1], plan[1].instant), savedAt(plan[2], plan[2].instant)], tz);
   assert.ok(ok.ok);
@@ -2099,6 +2103,19 @@ test("Codex 1: saved rows before committed history are refused by ID, before imp
   const late = r.refusals[1];
   assert.ok(late.code === "history-order");
   assert.deepEqual([...late.recordIds].sort(), ids);
+  // The check report names both sides (step 6, round 15): the saved rows, by record ID, and the
+  // committed row they'd come before, 31 October's rounding at 03:20:05Z, the latest committed.
+  const hist = f.activities.find((x) => x.instant === "2009-11-01T03:20:05Z")!.recordId;
+  assert.equal(late.committed, hist);
+  const { built } = analyse(g, st, LISTINGS, GOOSE);
+  const account = {
+    isActive: true, isArchived: false, currency: "INR", accountType: "SECURITIES", trackingMode: "TRANSACTIONS", foreignActivities: 0,
+    accounting: { costBasisMethod: "FIFO", costBasisProfile: "GENERIC", poolingScope: "ACCOUNT", lotSelectionStrategy: null },
+  };
+  const c11 = checkDrop({ statement: st, built, analysis: r, account }).checks.find((c) => c.check === "C11")!;
+  const of = (code: string) => c11.findings.find((x) => x.code === code)!;
+  assert.deepEqual([of("history-order").at, [...of("history-order").recordIds].sort()], [[], [...ids, hist].sort()]);
+  assert.deepEqual([of("recovery-times").at, [...of("recovery-times").recordIds].sort()], [[], ids]);
   // Analysed with the rows in order, then moved before history by the read-back: refused too.
   const record = recordWithBatch(d, f.record, "G7");
   const sent = d.toSend.map((i) => storedFromPlan(d.plan[i], GOOSE));
@@ -2137,7 +2154,9 @@ test("Codex 2: the history order covers every row, not just trades: a saved depo
   // The buy is sent on 2 November, after history; only the deposit is out of order.
   assert.equal(r.plan[1].instant, buyP.instant);
   // (The deposit, at 00:00:01 local, is also outside the day's margin: round 12, Q1.)
-  assert.deepEqual(noRows(r.refusals), [{ code: "recovery-times", check: "C11", dates: ["2009-11-01"] }, { code: "history-order", check: "C11", recordIds: [depId] }]);
+  // The committed row it would come before: 31 October's rounding, moved to 03:20:05Z (round 15).
+  const hist = f.activities.find((x) => x.instant === "2009-11-01T03:20:05Z")!.recordId;
+  assert.deepEqual(noRows(r.refusals), [{ code: "recovery-times", check: "C11", dates: ["2009-11-01"] }, { code: "history-order", check: "C11", recordIds: [depId], committed: hist }]);
   const record = recordWithBatch(d, f.record, "G8");
   const back = commitPinned(d, record, [...f.activities, { ...storedFromPlan(dep, GOOSE), instant: "2009-11-01T03:00:01Z" }, storedFromPlan(buyP, GOOSE)]);
   assert.ok(!back.ok);
@@ -2721,8 +2740,9 @@ test("Codex 5 (round 8): recovery order between a saved row and an unsent one ac
   const plan = [{ ...first.plan[1], instant: "2010-03-04T15:00:00+00:00" }, first.plan[2]];
   const cross = recoveryTimes(plan, [f.activities[1]], tz, "2010-03-05");
   assert.deepEqual(noRows([cross]), [{ ok: false, dates: ["2010-03-05"] }]);
-  // It names the row out of order across dates: the saved 5 March deposit (step 6, round 2).
-  assert.deepEqual(cross.ok ? [] : cross.rows, [1]);
+  // It names both rows of the inversion (step 6, round 15): the unsent 4 March row and the saved
+  // 5 March deposit (before round 15, the deposit alone: round 2).
+  assert.deepEqual(cross.ok ? [] : cross.rows, [0, 1]);
   assert.ok(recoveryTimes(plan, [{ ...f.activities[1], instant: "2010-03-04T16:00:01Z" }], tz, "2010-03-05").ok);
   // As the batch's (nothing committed), the saved 5 March row at 00:00:01 is outside the margin itself.
   assert.deepEqual(noRows([recoveryTimes(plan, [{ ...f.activities[1], instant: "2010-03-04T16:00:01Z" }], tz)]), [{ ok: false, dates: ["2010-03-05"] }]);

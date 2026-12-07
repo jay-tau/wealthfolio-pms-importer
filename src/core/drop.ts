@@ -12,7 +12,7 @@ import type { BuildResult, BuiltActivity, Listings } from "./build.ts";
 import { type IntervalWalk, relaxedWalk, walkChecker, walkInterval, walkPasses } from "./interval.ts";
 import { type DueTrade, type Pairing, legCash, pairSettlements } from "./pairing.ts";
 import {
-  type BatchStatus, type Gap, type Overlap, batchStatus, committedEarlier, compareOverlap, compareRows, duplicateIds, findGap, fingerprintOf, historyOrderViolations, timezoneMatches,
+  type BatchStatus, type Gap, type Overlap, batchStatus, committedEarlier, compareOverlap, compareRows, duplicateIds, findGap, fingerprintOf, historyOrder, historyOrderViolations, timezoneMatches,
 } from "./periods.ts";
 import { type FooterMismatch, footerMismatches } from "./footers.ts";
 import { type BuildProblem, buildProblem } from "./problems.ts";
@@ -68,7 +68,8 @@ export type Refusal =
   /** The dates whose rows can't be completed in order, and the plan indexes of those rows. */
   | { code: "recovery-times"; check: "C11"; dates: LocalDate[]; rows: number[] }
   /** A row this drop adds would come before committed history in instant order (spec §3.7). */
-  | { code: "history-order"; check: "C11"; recordIds: string[] }
+  /** `recordIds`: the rows that would come too early; `committed`: the committed row they'd come before. */
+  | { code: "history-order"; check: "C11"; recordIds: string[]; committed: string }
   | { code: "time"; check: "build"; problem: BuildProblem }
   | { code: "overlap"; check: "C11" }
   /**
@@ -347,8 +348,8 @@ export function analyseDrop(input: DropInput): DropAnalysis {
       if (s && recordTo !== null && s.localDate <= recordTo) return [];
       return [{ recordId: p.row.sourceRecordId, localDate: p.localDate, instant: s ? s.instant : p.instant }];
     });
-    const late = historyOrderViolations(fresh, stored.activities, recordTo);
-    if (late.length) refusals.push({ code: "history-order", check: "C11", recordIds: late });
+    const order = historyOrder(fresh, stored.activities, recordTo);
+    if (order.late.length) refusals.push({ code: "history-order", check: "C11", recordIds: order.late, committed: order.committed! });
   }
   const intervals = interval && !interval.empty && relaxed && !relaxed.empty ? relaxed.byDate : {};
   // The record step 2 writes, at its largest (a first import's generation at the longest the host

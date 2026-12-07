@@ -218,7 +218,9 @@ export function recoveryTimes(
   for (let k = 1; k < out.length; k++) {
     const [prev, cur] = [times[k - 1], times[k]];
     if (!prev || !cur || !prev.lt(cur)) {
+      // Both rows of the inversion (round 15): the one before, and the one not after it.
       bad.push(out[k].localDate);
+      badRows.add(k - 1);
       badRows.add(k);
     }
   }

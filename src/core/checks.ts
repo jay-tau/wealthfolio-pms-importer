@@ -414,8 +414,10 @@ function refusalFindings(r: Refusal, statement: Statement, built: BuildResult, a
       return [finding("recovery-times", w.at, w.recordIds)];
     }
     case "history-order": {
+      // Both sides (round 15): the rows that would come too early, and the committed row they'd
+      // come before (stored: by its record ID).
       const w = planRows(analysis, r.recordIds);
-      return [finding("history-order", w.at, w.recordIds)];
+      return [finding("history-order", w.at, [...w.recordIds, r.committed])];
     }
     case "overlap": {
       const o = analysis.overlap;
@@ -784,6 +786,8 @@ function realisedCheck(statement: Statement, analysis: DropAnalysis, disposals: 
   const budgetOut = () => evaluated([finding("matching-budget", [reportPos(statement, "capitalGainLoss")])]);
   // Only this period's sales' reliefs, the rebuilt ones (every rebuilt sale is in `sales`): a stored
   // sale's (before `from`, even under the same record ID) is no gains row's, and costs no work (round 9).
+  // (Filtering by `saleDate >= from` instead is an equivalent mutant: the replay puts every stored
+  // sale before `from` and every rebuilt one in the period. Round 15.)
   const reliefs_ = disposals.filter((d) => d.saleOrigin === "rebuilt");
   if (!work.charge(rows.length + reliefs_.length)) return budgetOut();
   const groups = new Map<string, GainsRow[]>();

@@ -166,7 +166,17 @@ export function compareRows(plan: readonly BuiltActivity[], compared: readonly {
 export function historyOrderViolations(
   fresh: readonly { recordId: string; localDate: LocalDate; instant: string }[], stored: readonly StoredActivity[], recordTo: LocalDate | null,
 ): string[] {
-  if (fresh.length === 0 || recordTo === null) return [];
+  return historyOrder(fresh, stored, recordTo).late;
+}
+
+/**
+ * historyOrderViolations, with the committed row the fresh ones are compared with (round 15): the
+ * latest by instant, or the first whose instant doesn't parse; undefined when nothing is late.
+ */
+export function historyOrder(
+  fresh: readonly { recordId: string; localDate: LocalDate; instant: string }[], stored: readonly StoredActivity[], recordTo: LocalDate | null,
+): { late: string[]; committed?: string } {
+  if (fresh.length === 0 || recordTo === null) return { late: [] };
   // Masked mutations (round 8, Codex 16): `fresh` comes in plan order, (date, order), so its first
   // date is already the earliest. Checking only the earliest date's rows would pass the same drops:
   // recovery's cross-date check (before `import`) and C11's global rank (on read-back) keep later
@@ -175,17 +185,19 @@ export function historyOrderViolations(
   // writes (whole seconds) and the digest keeps from changing.
   const earliest = fresh.reduce((m, f) => (f.localDate < m ? f.localDate : m), fresh[0].localDate);
   let latest: ReturnType<typeof instantSeconds>;
+  let latestId = "";
   for (const a of stored) {
     if (!isPosted(a) || a.localDate > recordTo || a.localDate >= earliest) continue;
     const t = instantSeconds(a.instant);
-    if (!t) return fresh.map((f) => f.recordId);
-    if (!latest || t.gt(latest)) latest = t;
+    if (!t) return { late: fresh.map((f) => f.recordId), committed: a.recordId };
+    if (!latest || t.gt(latest)) [latest, latestId] = [t, a.recordId];
   }
-  if (!latest) return [];
-  return fresh.filter((f) => {
+  if (!latest) return { late: [] };
+  const late = fresh.filter((f) => {
     const t = instantSeconds(f.instant);
     return !t || !t.gt(latest!);
   }).map((f) => f.recordId);
+  return late.length ? { late, committed: latestId } : { late };
 }
 
 /**

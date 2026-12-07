@@ -125,7 +125,10 @@ export function computeRounding(statement: Statement, built: BuildResult, stored
       settled = settled.add(rounding);
     }
   }
-  // Everything that settles after the last ledger date, by `to`.
+  // Everything that settles after the last ledger date, by `to`. (`< to` here is an equivalent
+  // mutant: with pairing complete, every event dated in [from, to] is on a ledger date the loop above
+  // already consumed; only stored events before `from` can remain when there's no ledger date. Step 6,
+  // round 15.)
   const { to } = statement.period;
   while (e < eventDates.length && eventDates[e] <= to) settled = settled.add(events.get(eventDates[e++])!);
   return { computed: true, days, activities, settledAtTo: settled };
