@@ -2345,3 +2345,106 @@ test("round 10, Codex 3: the last committed date is the checkpoint's latest list
   // Nothing committed: none.
   assert.equal(s01().analysis.lastCommittedDate, undefined);
 });
+
+// ---------------------------------------------------------------------------------------------------
+// Step 6, review round 11
+
+test("round 11, Codex 1 and agy 1: round 10's sale collision under a timezone mismatch, or an incomplete pairing: C11 isn't evaluated", () => {
+  const f = emptyFake();
+  stage(f, prefix("2"));
+  const st = suffix("70", []);
+  storedTwinSale(f, st, D1);
+  // The identity stop: another timezone.
+  const tz = run(f, st, "UTC");
+  assert.deepEqual([tz.analysis.scope, tz.analysis.overlap.applicable, result(check(tz), "C11").status], ["identity", true, "not-evaluated"]);
+  // No roundings: the sale's Bank Book row ₹0.50 off, so it pairs with nothing.
+  const off = csvDrop({ from: D2, to: D2, trades: [sell10(D2)], opening: "70", rows: [{ kind: "sell", date: D2, amount: "10.50", balance: "80.50" }], lots: [{ sec: "IND", date: D1, price: "10" }], gains: [gain10(D2)] });
+  const r = run(f, off);
+  assert.deepEqual([r.analysis.scope, r.analysis.rounding.computed, r.analysis.overlap.applicable, result(check(r), "C11").status], ["full", false, true, "not-evaluated"]);
+  // Without the collision, both are not-applicable (the prefix ends before `from`).
+  const g = emptyFake();
+  stage(g, prefix("2"));
+  assert.equal(result(check(run(g, st, "UTC")), "C11").status, "not-applicable");
+  assert.equal(result(check(run(g, off)), "C11").status, "not-applicable");
+});
+
+test("round 11, Codex 2: a committed deposit, STT fee or rounding before `from` under a suffix row's record ID fails C11 alone; the drop can't be staged", () => {
+  // 16/11: ₹100 in, a ₹10.095 buy with ₹0.01 STT (printed ₹10.10: a rounding). 17/11 the same with ₹50 in.
+  const day = (d: string, opening: string | undefined, dep: string, close: number) => csvDrop({
+    from: d, to: d, trades: [{ date: d, price: "10.095", stt: "0.01" }], ...(opening ? { opening } : {}),
+    rows: [{ kind: "dep", date: d, amount: dep, balance: (close + 10.11).toFixed(2) }, { kind: "buy", date: d, amount: "10.10", balance: (close + 0.01).toFixed(2) }, { kind: "stt", date: d, amount: "0.01", balance: close.toFixed(2) }],
+    lots: d === D1 ? [{ date: D1, price: "10.095" }] : [{ date: D1, price: "10.095" }, { date: D2, price: "10.095" }],
+  });
+  const first = day(D1, undefined, "100", 89.89);
+  const next = day(D2, "89.89", "50", 129.78);
+  for (const role of ["deposit", "stt", "rounding"] as const) {
+    const f = emptyFake();
+    const a = run(f, first).analysis;
+    stage(f, first);
+    const r0 = run(f, next);
+    assert.deepEqual([check(r0).importable, result(check(r0), "C11").status], [true, "not-applicable"], role);
+    const committedId = a.plan.find((p) => p.role === role)!.row.sourceRecordId;
+    const nextId = r0.analysis.plan.find((p) => p.role === role)!.row.sourceRecordId;
+    f.activities = f.activities.map((x) => (x.recordId === committedId ? { ...x, recordId: nextId } : x));
+    f.record = { ...f.record!, digest: digestOf(f.activities, f.record!.to) };
+    const r = run(f, next);
+    const rep = check(r);
+    assert.deepEqual([failing(rep), result(rep, "C11").findings.map((x) => [x.code, x.recordIds])], [["C11"], [["overlap-differs", [nextId]]]], role);
+    assert.throws(() => recordWithBatch(r.analysis, f.record, "unused"), /a refused drop writes nothing/, role);
+  }
+});
+
+test("round 11, Codex 3 and agy 2: a recovered first batch whose saved sale moved before `from` lists it once in C11", () => {
+  // The first import (16/11–17/11) crashed after saving every row; its 17/11 sale then dated 13/11,
+  // and left a draft so the cash history before `from` (and so the plan, and its hash) is unchanged.
+  const f = emptyFake();
+  const st = csvDrop({
+    from: D1, to: D2, trades: [BUY2, sell10(D2)], rows: [...START, { kind: "sell", date: D2, amount: "10", balance: "90" }],
+    lots: [{ date: D1, price: "10" }], gains: [gain10(D2)],
+  });
+  const a = run(f, st).analysis;
+  importInto(f, a, a.toSend.map((i) => storedFromPlan(a.plan[i])), { crash: true });
+  assert.equal(f.record!.to, null);
+  const sale = f.activities.find((x) => x.activityType === "SELL")!;
+  f.activities = f.activities.map((x) => (x === sale ? { ...x, localDate: D0, instant: `${D0}T09:00:00+00:00`, status: "DRAFT" } : x));
+  const r = run(f, st);
+  assert.equal(r.analysis.batch.kind, "recovery", JSON.stringify([r.analysis.refusals, r.analysis.rounding.computed, r.analysis.batch]));
+  assert.deepEqual(r.analysis.overlap.differing.filter((d) => d.recordId === sale.recordId).length, 1);
+  assert.deepEqual(result(check(r), "C11").findings.find((x) => x.code === "overlap-differs")!.recordIds.filter((x) => x === sale.recordId), [sale.recordId]);
+});
+
+test("round 11, Codex 4: a ledger date staged after the checkpoint isn't the committed close an opening-only drop books", () => {
+  // 16/11 committed at ₹89.90; a batch for 17/11 staged (its key listed, uncommitted); then 18/11,
+  // opening-only, with the replay-cash case of round 9.
+  const f = emptyFake();
+  stage(f, csvDrop({ from: D1, to: D1, trades: [{ date: D1, price: "10.095" }], rows: [START[0], { kind: "buy", date: D1, amount: "10.10", balance: "89.90" }] }));
+  const staged = csvDrop({ from: D2, to: D2, trades: [{ date: D2, price: "1" }], opening: "89.90", rows: [{ kind: "buy", date: D2, amount: "1", balance: "88.90" }], lots: [{ date: D1, price: "10.095" }, { date: D2, price: "1" }] });
+  const sa = run(f, staged).analysis;
+  importInto(f, sa, [], { crash: true });
+  assert.deepEqual([f.record!.to, f.record!.intervalDates], [D1, [D1, D2]]);
+  const st = csvDrop({
+    from: D4, to: D4, trades: [{ date: D4, settle: "2026-11-20", price: "15.5165", stt: "0.01", settlement: "15.55" }], rows: [], opening: "89.91",
+    lots: [{ date: D1, price: "10.095" }, { date: D4, price: "15.5165" }], appraisal: { cash: "89.91", recPayable: "-15.55" },
+  });
+  const r = run(f, st);
+  assert.equal(r.analysis.lastCommittedDate, D1);
+  const cash = result(check(r), "C6").findings.find((x) => x.code === "replay-cash");
+  assert.deepEqual(cash?.dates, [D1]);
+});
+
+test("round 11, Codex 3: a saved, uncommitted row between the checkpoint and a later `from` is the after-`to` rule's alone, not listed as differing too", () => {
+  // 16/11 committed; 17/11's batch saved its rows and crashed; a drop of 18/11 (a gap) builds a row
+  // under the ID of one of those saved rows.
+  const f = emptyFake();
+  stage(f, prefix("2"));
+  const mid = csvDrop({ from: D2, to: D2, trades: [{ date: D2, price: "1" }], opening: "70", rows: [{ kind: "buy", date: D2, amount: "1", balance: "69" }], lots: [{ sec: "IND", date: D1, price: "10" }, { date: D1, qty: "2", price: "10" }, { date: D2, price: "1" }] });
+  const ma = run(f, mid).analysis;
+  importInto(f, ma, ma.toSend.map((i) => storedFromPlan(ma.plan[i])), { crash: true });
+  const later = csvDrop({ from: D4, to: D4, trades: [{ date: D4, price: "1" }], opening: "69", rows: [{ kind: "buy", date: D4, amount: "1", balance: "68" }], lots: [{ sec: "IND", date: D1, price: "10" }, { date: D1, qty: "2", price: "10" }, { date: D2, price: "1" }, { date: D4, price: "1" }] });
+  const laterId = run(f, later).analysis.plan.find((p) => p.role === "trade")!.row.sourceRecordId;
+  const saved = f.activities.find((x) => x.localDate === D2 && x.activityType === "BUY")!;
+  f.activities = f.activities.map((x) => (x === saved ? { ...x, recordId: laterId } : x));
+  const r = run(f, later);
+  assert.equal(r.analysis.rounding.computed, true, JSON.stringify(r.analysis.refusals));
+  assert.deepEqual([r.analysis.overlap.afterToUnexplained.includes(laterId), r.analysis.overlap.differing.map((d) => d.recordId)], [true, []]);
+});

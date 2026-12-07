@@ -12,7 +12,7 @@ import type { BuildResult, BuiltActivity, Listings } from "./build.ts";
 import { type IntervalWalk, relaxedWalk, walkChecker, walkInterval, walkPasses } from "./interval.ts";
 import { type DueTrade, type Pairing, legCash, pairSettlements } from "./pairing.ts";
 import {
-  type BatchStatus, type Gap, type Overlap, batchStatus, compareOverlap, compareRows, duplicateIds, findGap, fingerprintOf, historyOrderViolations, timezoneMatches,
+  type BatchStatus, type Gap, type Overlap, batchStatus, committedEarlier, compareOverlap, compareRows, duplicateIds, findGap, fingerprintOf, historyOrderViolations, timezoneMatches,
 } from "./periods.ts";
 import { type FooterMismatch, footerMismatches } from "./footers.ts";
 import { type BuildProblem, buildProblem } from "./problems.ts";
@@ -251,7 +251,7 @@ export function analyseDrop(input: DropInput): DropAnalysis {
     if (batch.kind === "other") refusals.push({ code: "open-batch", check: "C3", batch: { from: batch.batch.from, to: batch.batch.to } });
     const early = refusedEarly(input, pinned, refusals[0]);
     return {
-      ...early, scope: "identity", batch, fingerprint, digest, refusals, pendingAtTo, isinOf, ...(lastCommittedDate ? { lastCommittedDate } : {}), overlap: notCompared(record, stored.activities, from),
+      ...early, scope: "identity", batch, fingerprint, digest, refusals, pendingAtTo, isinOf, ...(lastCommittedDate ? { lastCommittedDate } : {}), overlap: notCompared(record, stored.activities, from, built),
       replay: replaySet(built.activities, built, stored.activities, from, to, listings),
     };
   }
@@ -322,7 +322,7 @@ export function analyseDrop(input: DropInput): DropAnalysis {
   // C11 compares the whole plan, roundings included: without them it isn't evaluated (spec §6).
   const overlap = rounding.computed
     ? compareOverlap(plan, stored.activities, record, from, to, batch.kind === "recovery")
-    : notCompared(record, stored.activities, from);
+    : notCompared(record, stored.activities, from, built);
   if (rounding.computed && !overlap.ok) refusals.push({ code: "overlap", check: "C11" });
   if (batch.kind === "recovery") {
     const times = recoveryTimes(plan, stored.activities, pinned, record?.to ?? null);
@@ -380,9 +380,13 @@ export function analyseDrop(input: DropInput): DropAnalysis {
  * roundings), with only whether C11 would have had anything to compare: a committed day in the
  * period, or a stored row after the record's `to` (compareOverlap's `applicable`).
  */
-function notCompared(record: AccountRecord | undefined, stored: readonly StoredActivity[], from: LocalDate): Overlap {
+function notCompared(record: AccountRecord | undefined, stored: readonly StoredActivity[], from: LocalDate, built: BuildResult): Overlap {
   const recordTo = record?.to ?? null;
-  const applicable = (recordTo !== null && from <= recordTo) || stored.some((a) => recordTo === null || a.localDate > recordTo) || duplicateIds(stored).length > 0;
+  // The build's record IDs stand in for the plan's (no roundings without the comparison): a
+  // committed row before `from` sharing one would fail C11 (round 11).
+  const builtIds = new Set(built.activities.map((a) => a.row.sourceRecordId));
+  const applicable = (recordTo !== null && from <= recordTo) || stored.some((a) => recordTo === null || a.localDate > recordTo) || duplicateIds(stored).length > 0
+    || committedEarlier(stored, recordTo, from, (id) => builtIds.has(id)).length > 0;
   return { ...UNCOMPARED, applicable };
 }
 

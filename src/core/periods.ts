@@ -86,8 +86,9 @@ export interface Differing {
 
 export interface Overlap {
   /**
-   * False when the drop has no committed day, nothing is stored after the record's `to` and no add-on
-   * record ID is stored twice (a duplicate anywhere in the account fails C11, spec §6).
+   * False when the drop has no committed day, nothing is stored after the record's `to`, no add-on
+   * record ID is stored twice (a duplicate anywhere in the account fails C11, spec §6) and no
+   * committed row before `from` shares a record ID with one this drop builds (`committedEarlier`).
    */
   applicable: boolean;
   /** [from, min(to, record's to)], when not empty. */
@@ -187,6 +188,14 @@ export function historyOrderViolations(
   }).map((f) => f.recordId);
 }
 
+/**
+ * Committed stored rows (dated ≤ the record's `to`) before `from` whose record ID this drop also
+ * builds (`builds`): C11 fails each (spec §6), so with one, C11 applies.
+ */
+export function committedEarlier(stored: readonly StoredActivity[], recordTo: LocalDate | null, from: LocalDate, builds: (id: string) => boolean): StoredActivity[] {
+  return recordTo === null ? [] : stored.filter((a) => a.localDate <= recordTo && a.localDate < from && builds(a.recordId));
+}
+
 /** Record IDs stored more than once, in one pass. */
 export function duplicateIds(stored: readonly StoredActivity[]): string[] {
   const seen = new Set<string>();
@@ -240,13 +249,14 @@ export function compareOverlap(
     if (!recovery || i === undefined) afterToUnexplained.push(s.recordId);
     else compared.push({ s, i });
   }
-  // A stored row before `from` that the plan also names (round 10): every planned row is dated in
-  // [from, to], so its local date differs; without this the row would count as already imported,
-  // and the planned one would never be sent.
+  // A committed row before `from` that the plan also names, whatever its type (round 10): every
+  // planned row is dated in [from, to], so its local date differs; without this the row would count
+  // as already imported, and the planned one would never be sent. (Rows after the record's `to` are
+  // the loop above's, compared in recovery: round 11.)
   const earlier: Differing[] = [];
-  for (const s of stored) {
-    const i = s.localDate < from ? planById.get(s.recordId) : undefined;
-    if (i !== undefined && s.localDate !== plan[i].localDate) earlier.push({ recordId: s.recordId, plan: i, fields: ["localDate"] });
+  for (const s of committedEarlier(stored, recordTo, from, (id) => planById.has(id))) {
+    const i = planById.get(s.recordId)!;
+    earlier.push({ recordId: s.recordId, plan: i, fields: ["localDate"] });
   }
 
   const differing = [...compareRows(plan, compared), ...earlier];
