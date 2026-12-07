@@ -66,6 +66,12 @@ export interface Batch {
    * adopt the substitute (spec §7.2). Only with `submittedAt`.
    */
   assets?: Record<string, string>;
+  /**
+   * The latest submission settled: `import` returned (whatever its summary said), so none of its
+   * rows can still land. Absent while it's uncertain (a lost reply, a crash): its missing rows wait
+   * (spec §7.2). Only with `submittedAt`; a new submission's mark clears it.
+   */
+  settled?: true;
 }
 
 /** `account:<accountId>` (spec §7.2). */

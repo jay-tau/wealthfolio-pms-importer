@@ -104,6 +104,7 @@ function serializeBatch(b: Batch): Record<string, unknown> {
   return {
     from: b.from, to: b.to, planHash: b.planHash, ...(b.submittedAt !== undefined ? { submittedAt: b.submittedAt } : {}),
     ...(b.assets !== undefined ? { assets: Object.fromEntries(Object.keys(b.assets).sort().map((isin) => [isin, b.assets![isin]])) } : {}),
+    ...(b.settled ? { settled: true } : {}),
   };
 }
 
@@ -136,7 +137,9 @@ export function parseRecord(text: string): AccountRecord | undefined {
     if (!batch || typeof batch !== "object" || Array.isArray(batch)) return undefined;
     const b = batch as Record<string, unknown>;
     const keys = Object.keys(b);
-    if (keys.some((k) => !["from", "to", "planHash", "submittedAt", "assets"].includes(k)) || !isDate(b.from) || !isDate(b.to) || typeof b.planHash !== "string") return undefined;
+    if (keys.some((k) => !["from", "to", "planHash", "submittedAt", "assets", "settled"].includes(k)) || !isDate(b.from) || !isDate(b.to) || typeof b.planHash !== "string") return undefined;
+    // Settled, only as `true`, and only after a mark.
+    if (b.settled !== undefined && (b.settled !== true || b.submittedAt === undefined)) return undefined;
     // The submitted mark, when present: a whole, non-negative millisecond count.
     if (b.submittedAt !== undefined && (typeof b.submittedAt !== "number" || !Number.isSafeInteger(b.submittedAt) || b.submittedAt < 0)) return undefined;
     // A batch is a drop's period: `from` after `to` isn't one any drop could have staged.
@@ -151,6 +154,7 @@ export function parseRecord(text: string): AccountRecord | undefined {
     }
     out.batch = {
       from: b.from, to: b.to, planHash: b.planHash, ...(b.submittedAt !== undefined ? { submittedAt: b.submittedAt as number } : {}), ...(assets ? { assets } : {}),
+      ...(b.settled === true ? { settled: true as const } : {}),
     } satisfies Batch;
   }
   if (forgetting) out.forgetting = true;
