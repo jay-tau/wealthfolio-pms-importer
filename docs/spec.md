@@ -846,7 +846,11 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   "PMS".
 - The check screen shows the user's own statement values locally. Logs, error messages, parser
   problems and host errors carry only file positions, rows, columns and fixed labels, never cell
-  values or file names. Wealthfolio may log its own errors for rejected rows; those contain only the
+  values or file names. A host error (step 7) is a fixed description with, at most, the position of
+  a row in what Wealthfolio returned, a fixed field label, a stored interval key's date, record IDs
+  (hashes) and the name of the SDK call that failed; a rejected SDK call's own text, which can quote
+  values, is never kept. Securities are named in host refusals by their index among the drop's
+  traded ISINs, or by the record IDs of the stored trades concerned. Wealthfolio may log its own errors for rejected rows; those contain only the
   activity fields of §4.1.
 - Activities and add-on storage replicate to the user's paired devices like any Wealthfolio data.
   The README says so.
