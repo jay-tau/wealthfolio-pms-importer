@@ -274,7 +274,6 @@ test("s05: a gap, another client code and a changed timezone are each refused; t
   const gap = analyse(f, statementOf(gapStep.files!), LISTINGS, TZ).analysis;
   const g = gap.refusals.find((r) => r.code === "gap");
   assert.ok(g && g.code === "gap");
-  // The screen's text, formatted from the analysis (the report's finding is fixed text only).
   // The screen's text, worded from the gap's typed dates (the report's finding is fixed text only).
   const screen = `Your last import ended ${shortDate(g.gap.lastTo)}. These files start ${shortDate(g.gap.from)}. Download them from ${shortDate(g.gap.downloadFrom)}.`;
   assert.equal(screen, (gapStep.checks!.C2 as { screenMessage: string }).screenMessage);
@@ -734,6 +733,8 @@ test("checks round 2, Codex 9: s12 b without its Appraisal, while a stored sale 
   const r = reportOf(f, files);
   const c6 = r.checks.find((c) => c.check === "C6")!;
   assert.deepEqual([c6.status, c6.findings.map((x) => x.code)], ["fail", ["appraisal-missing"]]);
+  // Naming the pending trade that requires it: S4, stored, by its record ID (round 23).
+  assert.deepEqual([c6.findings[0].at, c6.findings[0].recordIds], [[], [tradeIdAnywhere("S4")]]);
   // With it, C6 passes (the pending trade is a stored one, carried from a).
   assert.equal(reportOf(f, S12("b").files).checks.find((c) => c.check === "C6")!.status, "pass");
 });

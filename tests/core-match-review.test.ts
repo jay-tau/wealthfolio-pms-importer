@@ -3765,6 +3765,11 @@ test("Codex 1: a retimed row below the margin is refused on its own: only order 
   assert.ok(inMargin(f.activities[0].instant, NOV16, "UTC"));
   const a = analyse(f, st, LISTINGS, "UTC").analysis;
   assert.deepEqual(noRows(a.refusals), [{ code: "recovery-times", check: "C11", dates: [NOV16] }]);
+  // It names orders 1–59, retimed below the margin; order 60 retimes to 03:00:00, inside it, and
+  // isn't named for following one without a usable time (step 6, round 23).
+  const times = a.refusals[0];
+  assert.ok(times.code === "recovery-times");
+  assert.deepEqual(times.rows.map((i) => a.plan[i].order), Array.from({ length: 59 }, (_, k) => k + 1));
 });
 
 test("Codex 2: the start is the latest committed key before `from`, whatever order the keys come in", () => {

@@ -197,7 +197,9 @@ export function recoveryTimes(
     const wrong = sortedIdx.filter((_, k) => {
       const r = rows[k];
       const prev = k === 0 ? undefined : rows[k - 1].at;
-      return r.at === undefined || r.date !== date || (k > 0 && (prev === undefined || !prev.lt(r.at)));
+      // Compared with the row before only when both have a usable time: a row after one that has
+      // none is named only for its own faults (step 6, round 23).
+      return r.at === undefined || r.date !== date || (prev !== undefined && !prev.lt(r.at));
     });
     if (wrong.length) {
       bad.push(date);

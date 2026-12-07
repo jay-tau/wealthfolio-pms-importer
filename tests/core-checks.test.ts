@@ -379,7 +379,8 @@ test("C6: not applicable without pending trades or an Appraisal; the Appraisal r
   const { appraisal: _, ...noAppraisal } = r.st;
   const missing = check(r, { st: noAppraisal });
   assert.deepEqual(codes(missing, "C6"), ["appraisal-missing"]);
-  assert.deepEqual(result(missing, "C6").findings[0].at, []);
+  // At the pending trades that require it: s01's two 19/11 sales (round 23).
+  assert.deepEqual(result(missing, "C6").findings[0].at, r.st.trades.filter((t) => !t.settled).map((t) => ({ file: 1, report: "transactionStatement", ...pick(t.source) })));
   // Not evaluated without rounding (a pairing that isn't complete).
   const noRounding = check(r, { analysis: { ...r.analysis, rounding: { computed: false, reason: "unpaired-ledger" } } });
   assert.equal(result(noRounding, "C6").status, "not-evaluated");
@@ -1444,11 +1445,18 @@ test("round 4, Codex 5: a pending ₹10 buy without STT printed at ₹10.01 fail
 test("round 4, Codex 6: an opening-only Bank Book at −₹10 passes C5 through the parser", () => {
   const f = emptyFake();
   commitDrop(f, csvDrop({ from: "2026-11-16", to: "2026-11-16", trades: [{ date: "2026-11-16", price: "10" }], rows: [{ kind: "buy", date: "2026-11-16", amount: "10", balance: "-10" }] }));
-  const st = csvDrop({ from: "2026-11-17", to: "2026-11-17", trades: [{ date: "2026-11-17", settle: "2026-11-18", price: "5" }], rows: [], opening: "-10" });
+  // With its Appraisal (round 23): Cash −₹10, Rec/Payable −₹5. C6 books the committed −₹10 close,
+  // sign and all.
+  const st = csvDrop({
+    from: "2026-11-17", to: "2026-11-17", trades: [{ date: "2026-11-17", settle: "2026-11-18", price: "5" }], rows: [], opening: "-10",
+    lots: [{ date: "2026-11-16", price: "10" }, { date: "2026-11-17", price: "5" }], appraisal: { cash: "-10", recPayable: "-5" },
+  });
   assert.deepEqual([st.openingBalance!.toString(), st.footers.grandTotal.balance.toString()], ["-10", "-10"]);
   const r = run(f, st);
   assert.deepEqual(r.analysis.footers, []);
-  assert.equal(result(check(r), "C5").status, "pass");
+  assert.equal(r.analysis.rounding.computed && r.analysis.rounding.settledAtTo.toString(), "-10");
+  const rep = check(r);
+  assert.deepEqual([result(rep, "C5").status, result(rep, "C6").status, rep.importable], ["pass", "pass", true], failingOf(rep));
 });
 
 test("round 4, Codex 7: sales at ₹15.00, ₹15.01 and ₹15.02 against groups printed ₹15.00, ₹15.02 and ₹14.99 pass", () => {
@@ -3188,4 +3196,42 @@ test("round 22, Codex 3: a ₹0 Opening Balance in an opening-only Bank Book par
   assert.equal(st.openingBalance!.toString(), "0");
   const rep = check(run(f, st));
   assert.deepEqual([result(rep, "C1").status, result(rep, "C5").status, result(rep, "C6").status, rep.importable], ["pass", "pass", "pass", true], failingOf(rep));
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Step 6, review round 23
+
+/** 16/11 (close ₹90) and 17/11 (close ₹89) committed in two drops; then a key deleted. */
+function twoCommittedDays(deleted: string) {
+  const f = emptyFake();
+  stage(f, csvDrop({ from: D1, to: D1, trades: [{ date: D1, price: "10" }], rows: [START[0], { kind: "buy", date: D1, amount: "10", balance: "90" }] }));
+  stage(f, csvDrop({ from: D2, to: D2, trades: [{ date: D2, price: "1" }], opening: "90", rows: [{ kind: "buy", date: D2, amount: "1", balance: "89" }], lots: [{ date: D1, price: "10" }, { date: D2, price: "1" }] }));
+  delete f.storage[intervalKey(f.accountId, f.record!.generation, deleted)];
+  return f;
+}
+/** 18/11: a ₹2 buy, opening at `opening`, closing at ₹87 (from the ₹89 committed close). */
+const day18 = (opening: string) => csvDrop({
+  from: D4, to: D4, trades: [{ date: D4, price: "2" }], opening, rows: [{ kind: "buy", date: D4, amount: "2", balance: "87" }],
+  lots: [{ date: D1, price: "10" }, { date: D2, price: "1" }, { date: D4, price: "2" }],
+});
+
+test("round 23, Codex 3 and agy 1: the latest key before `from` missing (an older one intact): interval-missing alone", () => {
+  const r = run(twoCommittedDays(D2), day18("89"));
+  assert.deepEqual([r.analysis.refusals.map((x) => x.code), codes(check(r), "C5")], [["interval-missing"], ["interval-missing"]]);
+  assert.deepEqual(result(check(r), "C5").findings[0].dates, [D2]);
+});
+
+test("round 23, Codex 3 and agy 1: an older key missing (the latest intact) leaves the opening judged: opening-balance and interval-missing", () => {
+  // The Opening Balance prints ₹88 against the intact ₹89 key; the close is right.
+  const r = run(twoCommittedDays(D1), day18("88"));
+  assert.deepEqual(r.analysis.refusals.map((x) => x.code), ["opening-balance", "interval-missing"]);
+  assert.deepEqual(codes(check(r), "C5"), ["opening-balance", "interval-missing"]);
+});
+
+test("round 23, Codex 4: a missing start key and a Grand Total Balance a paisa off: footers and interval-missing", () => {
+  const st = day18("89");
+  const off = { ...st, footers: { ...st.footers, grandTotal: { ...st.footers.grandTotal, balance: st.footers.grandTotal.balance.add(D("0.01")) } } };
+  const r = run(twoCommittedDays(D2), off);
+  assert.deepEqual(r.analysis.refusals.map((x) => x.code), ["footers", "interval-missing"]);
+  assert.deepEqual(codes(check(r), "C5"), ["footers", "interval-missing"]);
 });

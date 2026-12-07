@@ -533,7 +533,11 @@ function pendingCheck(statement: Statement, analysis: DropAnalysis, replayCash: 
   const n = count(pending.length);
   const close = statement.footers.grandTotal.balance;
   const out: Finding[] = [];
-  if (pending.length > 0 && !appraisal) out.push(finding("appraisal-missing"));
+  if (pending.length > 0 && !appraisal) {
+    // The pending trades that make it required (round 23).
+    const trades = where(pending.map(pendingRef));
+    out.push(finding("appraisal-missing", trades.at, trades.recordIds));
+  }
   if (appraisal) {
     // Both sides: the Appraisal row, and the Grand Total or the pending trades it's compared with.
     if (!appraisal.cash.eq(close)) {
