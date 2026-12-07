@@ -255,6 +255,22 @@ export class FakeHost implements HostPort {
     return this.complete.length + this.error.length;
   }
 
+  /**
+   * The host as it is now, in a new fake of its own (for a test's reference run started at this
+   * point): every piece of state copied; no hooks, no calls, no listeners.
+   */
+  fork(): FakeHost {
+    const f = new FakeHost();
+    const data = {
+      timezoneSetting: this.timezoneSetting, accounts: this.accounts, rows: this.rows, assets: this.assets, storage: this.storage, tickers: this.tickers,
+      invalid: this.invalid, importMode: this.importMode, late: this.late, createMode: this.createMode, lateCreates: this.lateCreates, quotes: this.quotes,
+      autoRecalculate: this.autoRecalculate, emitEvents: this.emitEvents, failRecalculation: this.failRecalculation, holdingsPending: this.holdingsPending,
+      build: this.build, searchFails: this.searchFails, seq: this.seq, ids: this.ids, calculated: this.calculated,
+    };
+    Object.assign(f, structuredClone(data), { now: this.now, tamperCheck: this.tamperCheck });
+    return f;
+  }
+
   /** A page reload: every event listener is gone. */
   restart(): void {
     this.complete = [];
@@ -809,11 +825,17 @@ export function manualClock(start = 0) {
 }
 
 /** Deterministic randomness for tests: salts and generations numbered from 1. */
-export function fakeRandom(): { salt(): string; generation(): string } {
-  let salts = 0;
-  let generations = 0;
+export interface FakeRandom {
+  salt(): string;
+  generation(): string;
+  /** The same sequence from here on, in a randomness of its own. */
+  fork(): FakeRandom;
+}
+
+export function fakeRandom(salts = 0, generations = 0): FakeRandom {
   return {
     salt: () => (++salts).toString(16).padStart(64, "0"),
     generation: () => `gen-${++generations}`,
+    fork: () => fakeRandom(salts, generations),
   };
 }

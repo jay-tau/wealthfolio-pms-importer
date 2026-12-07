@@ -39,6 +39,13 @@ export class PendingHolds {
     return JSON.stringify(["unreadable", accountId, text]);
   }
 
+  /** This session's holds as they are, in a view of their own (a test's forked session). */
+  fork(): PendingHolds {
+    const f = new PendingHolds();
+    for (const [k, v] of this.started) f.started.set(k, v);
+    return f;
+  }
+
   /** The session marked this batch now. */
   marked(key: string, monotonic: number): void {
     this.started.set(key, monotonic);
