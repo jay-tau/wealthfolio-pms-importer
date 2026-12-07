@@ -169,8 +169,10 @@ export function recoveryTimes(
       out[i] = { ...a, instant: new Date(ms).toISOString().slice(0, 19) + "+00:00", row: { ...a.row, date: wall + offsetText(offset) } };
     }
     // The date's rows in planned order: strictly increasing instants, each on the planned date. A
-    // missing row is checked from its emitted payload: `row.date` must parse to its instant.
-    const rows = [...idx].sort((x, y) => plan[x].order - plan[y].order).map((i) => {
+    // missing row is checked from its emitted payload: `row.date` must parse to its instant. The
+    // date's plan indexes are sorted once, for both the rows and the names of the rows out of place.
+    const sortedIdx = [...idx].sort((x, y) => plan[x].order - plan[y].order);
+    const rows = sortedIdx.map((i) => {
       const s = storedById.get(plan[i].row.sourceRecordId);
       if (s) return { at: instantSeconds(s.instant), date: s.localDate };
       // The emitted payload (`row.date`) is what Wealthfolio will read, so that's what's checked. With
@@ -192,7 +194,6 @@ export function recoveryTimes(
       const inWindow = secs >= RETIMED_WINDOW.from && secs <= RETIMED_WINDOW.to;
       return { at: same && inWindow ? at : undefined, date: localDateOf(ms, timezone) };
     });
-    const sortedIdx = [...idx].sort((x, y) => plan[x].order - plan[y].order);
     // Each row out of place: no time, another date, or not after the row before it.
     const wrong = sortedIdx.filter((_, k) => {
       const r = rows[k];
