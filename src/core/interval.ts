@@ -199,11 +199,13 @@ function walkWith(
       walk.byDate[row.setDate] = cur;
     }
   }
-  // Only the stored walk's per-date keys are compared with stored ones.
-  if (walk.empty || recordTo === null || !byDate) return walk;
+  // Only the stored walk's per-date keys are compared with stored ones; when it empties, those of the
+  // dates strictly before the one it emptied on still are (they were rebuilt: round 26).
+  if (recordTo === null || !byDate) return walk;
   const { from, to } = statement.period;
   const last = recordTo < to ? recordTo : to;
-  const inRange = (d: LocalDate) => from <= d && d <= last;
+  const emptiedOn = walk.empty ? ledger[walk.empty.row].setDate : undefined;
+  const inRange = (d: LocalDate) => from <= d && d <= last && (emptiedOn === undefined || d < emptiedOn);
   const dates = [...new Set([...Object.keys(committed), ...Object.keys(walk.byDate)])].filter(inRange).sort();
   for (const date of dates) {
     const s = committed[date];

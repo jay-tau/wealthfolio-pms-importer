@@ -230,6 +230,8 @@ const rowPos = (statement: Statement, report: ReportKind, s: Source | undefined)
 
 /** The Bank Book's columns of a footer's figures (1-based; docs/wealthspectrum-layouts.md). */
 const FOOTER_COLUMN: Record<FooterMismatch["column"], number> = { buySell: 11, income: 12, expenses: 13, depWith: 14, balance: 15 };
+/** The Grand Total's Balance: the close a C6 comparison uses, by its row and column (round 26). */
+const grandTotalBalance = (statement: Statement): Position => ({ ...rowPos(statement, "bankBook", statement.sources.grandTotal), column: FOOTER_COLUMN.balance });
 
 /**
  * Where a replayed row is: a rebuilt trade by its Transaction Statement row, a stored one by its
@@ -541,7 +543,7 @@ function pendingCheck(statement: Statement, analysis: DropAnalysis, replayCash: 
   if (appraisal) {
     // Both sides: the Appraisal row, and the Grand Total or the pending trades it's compared with.
     if (!appraisal.cash.eq(close)) {
-      out.push(finding("appraisal-cash", [rowPos(statement, "portfolioAppraisal", statement.sources.appraisalCash), rowPos(statement, "bankBook", statement.sources.grandTotal)]));
+      out.push(finding("appraisal-cash", [rowPos(statement, "portfolioAppraisal", statement.sources.appraisalCash), grandTotalBalance(statement)]));
     }
     if (appraisal.recPayable.sub(printed).abs().gt(HALF_PAISA.mul(n).add(HALF_PAISA))) {
       const trades = where(pending.map(pendingRef));
@@ -557,7 +559,7 @@ function pendingCheck(statement: Statement, analysis: DropAnalysis, replayCash: 
     // committed close it booked, by that ledger date, with the Opening Balance as context (it may
     // print that close's half paisa the other way, so it isn't the figure compared: round 9).
     const trades = where(pending.map(pendingRef));
-    if (statement.ledger.length > 0) out.push(finding("replay-cash", [rowPos(statement, "bankBook", statement.sources.grandTotal), ...trades.at], trades.recordIds));
+    if (statement.ledger.length > 0) out.push(finding("replay-cash", [grandTotalBalance(statement), ...trades.at], trades.recordIds));
     else {
       // By the checkpoint's listed date, whether or not its key could be read (round 10).
       const date = analysis.lastCommittedDate;
