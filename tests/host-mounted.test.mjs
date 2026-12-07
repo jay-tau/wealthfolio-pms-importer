@@ -1,0 +1,218 @@
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { join, resolve } from "node:path";
+import { after, before, test } from "node:test";
+
+// The first-run components mounted in headless Chromium (playwright-core), driven as a user would:
+// clicks, typing and searches that answer out of order, against the fake host (src/host/fake.ts)
+// bundled into the page with esbuild (Vite's own). Made-up accounts and listings only. No server and
+// no port: the page is set from a string. Skipped where Playwright's Chromium isn't installed
+// (`pnpm exec playwright-core install chromium`).
+
+const { chromium } = await import("playwright-core");
+const browserPath = chromium.executablePath();
+const skip = existsSync(browserPath) ? false : "Playwright's Chromium isn't installed";
+
+const esbuild = createRequire(createRequire(import.meta.url).resolve("vite"))("esbuild");
+await mkdir(resolve("node_modules/.cache"), { recursive: true });
+const temporary = await mkdtemp(resolve("node_modules/.cache/pms-mounted-test-"));
+const entry = join(temporary, "entry.tsx");
+const src = (p) => JSON.stringify(resolve(p));
+await writeFile(entry, `
+import { createRoot } from "react-dom/client";
+import { FirstRunQuestions, ListingCard } from ${src("src/components/first-run/index.ts")};
+import { FakeHost, fakeRandom } from ${src("src/host/fake.ts")};
+import { KeyedQueue } from ${src("src/host/lock.ts")};
+
+const ticker = (symbol, quoteType, name, mic = "XNSE") => ({
+  symbol: symbol + (mic === "XNSE" ? ".NS" : ".BO"), canonicalSymbol: symbol, canonicalExchangeMic: mic, exchangeMic: mic,
+  exchange: mic === "XNSE" ? "NSE" : "BSE", currency: "INR", quoteType, shortName: name, longName: name, score: 1,
+});
+const statement = (code, names) => ({
+  clientCode: code, trades: names.map(([name]) => ({ name })), isinByName: new Map(names),
+});
+const host = new FakeHost();
+host.timezoneSetting = "Asia/Kolkata";
+host.tickers = [
+  { isins: ["INE000X01014"], result: ticker("EXIND", "EQUITY", "EXAMPLE INDUSTRIES LTD") },
+  { isins: ["INE000Y01012"], result: ticker("EXPOW", "EQUITY", "EXAMPLE POWER LTD", "XBOM") },
+  { isins: ["INE000Y01012"], result: ticker("EXPOW", "EQUITY", "EXAMPLE POWER LTD") },
+  { result: ticker("ALPHA", "EQUITY", "ALPHA MADE-UP LTD") },
+  { result: ticker("BETA", "EQUITY", "BETA MADE-UP LTD") },
+];
+const deps = { host, clock: { now: () => Date.now(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)) }, random: fakeRandom(), locks: new KeyedQueue() };
+const root = createRoot(document.getElementById("root"));
+const searches = [];
+window.done = [];
+window.harness = {
+  host, deps, statement,
+  /** Typed searches wait for the test to answer them, in any order. */
+  holdSearches() {
+    const real = host.searchTicker.bind(host);
+    host.searchTicker = (q) => /^IN[A-Z0-9]{10}$/.test(q) ? real(q) : new Promise((resolve) => searches.push({ q, release: () => resolve(real(q)) }));
+  },
+  pending: () => searches.map((s) => s.q),
+  release(q) {
+    const i = searches.findIndex((s) => s.q === q);
+    searches.splice(i, 1)[0].release();
+  },
+  firstRun(code, names) {
+    const st = statement(code, names);
+    root.render(<FirstRunQuestions deps={deps} statement={st} onDone={(id) => window.done.push(id)} />);
+  },
+  card(props) {
+    root.render(<ListingCard searching={false} busy={false} onSearch={() => {}} onConfirm={(o) => (window.confirmed = o)} {...props} />);
+  },
+};
+`);
+const bundle = join(temporary, "bundle.js");
+await esbuild.build({
+  entryPoints: [entry], outfile: bundle, bundle: true, format: "iife", platform: "browser", jsx: "automatic", logLevel: "silent",
+  define: { "process.env.NODE_ENV": '"production"' },
+});
+const script = (await import("node:fs/promises")).readFile(bundle, "utf8");
+
+let browser;
+before(async () => {
+  if (!skip) browser = await chromium.launch({ executablePath: browserPath });
+});
+after(async () => {
+  await browser?.close();
+  await rm(temporary, { recursive: true, force: true });
+});
+
+async function page() {
+  const p = await browser.newPage();
+  const errors = [];
+  p.on("pageerror", (e) => errors.push(String(e)));
+  p.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text());
+  });
+  await p.setContent(`<!doctype html><html><body><div id="root"></div><script>${await script}</script></body></html>`);
+  return { p, errors };
+}
+const IND = ["EXAMPLE INDUSTRIES LTD", "INE000X01014"];
+const POW = ["EXAMPLE POWER LTD", "INE000Y01012"];
+
+test("mounted: the first run asks for the account with the note, then each listing; answered, it's done once", { skip }, async () => {
+  const { p, errors } = await page();
+  await p.evaluate(([a, b]) => window.harness.firstRun("ZZ0001", [a, b]), [IND, POW]);
+  await p.getByText("Import into this account from one device only.").waitFor();
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText("ISIN INE000X01014").waitFor();
+  assert.equal(await p.getByText("Import into this account from one device only.").count(), 0, "the note goes with the question");
+  // Each card preselects its NSE listing (POW's BSE listing, ranked first by the search, isn't).
+  const confirm = p.getByRole("button", { name: "Confirm this listing" });
+  await assert.rejects(p.waitForFunction(() => window.done.length > 0, null, { timeout: 200 }));
+  await confirm.first().click();
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await confirm.first().click();
+  await p.waitForFunction(() => window.done.length === 1);
+  assert.deepEqual(await p.evaluate(() => window.done), ["acct-0001"]);
+  // A new drop is a new session: its completion is reported too, though nothing is left to ask.
+  await p.evaluate(([a]) => window.harness.firstRun("ZZ0001", [a]), [IND]);
+  await p.waitForFunction(() => window.done.length === 2);
+  assert.deepEqual(errors, []);
+  await p.close();
+});
+
+test("mounted: only a card's latest search lands, and Confirm waits while one runs", { skip }, async () => {
+  const { p, errors } = await page();
+  await p.evaluate(() => window.harness.holdSearches());
+  await p.evaluate(([a]) => window.harness.firstRun("ZZ0001", [a]), [IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  const box = p.getByLabel("Search for EXAMPLE INDUSTRIES LTD's listing");
+  await box.fill("ALPHA");
+  await p.getByRole("button", { name: "Search" }).click();
+  await box.fill("BETA");
+  await p.getByRole("button", { name: "Search" }).click();
+  await p.waitForFunction(() => window.harness.pending().length === 2);
+  await p.getByText("Searching…").waitFor();
+  assert.ok(await p.getByRole("button", { name: "Confirm this listing" }).isDisabled(), "no confirming a hidden pick while searching");
+  await p.evaluate(() => window.harness.release("BETA"));
+  await p.getByText("BETA · BETA MADE-UP LTD · NSE").waitFor();
+  await p.evaluate(() => window.harness.release("ALPHA"));
+  await p.waitForTimeout(100);
+  assert.equal(await p.getByText("ALPHA · ALPHA MADE-UP LTD · NSE").count(), 0, "the older search doesn't overwrite the newer");
+  assert.equal(await p.getByText("BETA · BETA MADE-UP LTD · NSE").count(), 1);
+  assert.deepEqual(errors, []);
+  await p.close();
+});
+
+test("mounted: a refused account choice keeps its message through the refresh, and the pick is cleared", { skip }, async () => {
+  const { p, errors } = await page();
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    h.addAccount({ name: "Made-up empty" });
+  });
+  await p.evaluate(([a]) => window.harness.firstRun("ZZ0001", [a]), [IND]);
+  await p.getByLabel(/Made-up empty/).check();
+  // The account gets an activity before the click: no longer offered.
+  await p.evaluate(() => window.harness.host.addForeignRow("acct-0001"));
+  await p.getByRole("button", { name: "Use this account" }).click();
+  await p.getByText("That account can't be used any more. Choose again.").waitFor();
+  await p.waitForTimeout(100);
+  assert.equal(await p.getByText("That account can't be used any more. Choose again.").count(), 1, "still shown after the refresh");
+  assert.equal(await p.getByRole("button", { name: "Use this account" }).count(), 0, "nothing offered, nothing picked");
+  assert.deepEqual(errors, []);
+  await p.close();
+});
+
+test("mounted: an answered listing is retired even when the refresh after it fails", { skip }, async () => {
+  const { p, errors } = await page();
+  await p.evaluate(([a, b]) => window.harness.firstRun("ZZ0001", [a, b]), [IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText("ISIN INE000X01014").waitFor();
+  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.evaluate(() => {
+    window.harness.host.listAccounts = () => Promise.reject(new Error("unreachable"));
+  });
+  await p.getByRole("button", { name: "Confirm this listing" }).first().click();
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await p.getByText("ISIN INE000Y01012").waitFor();
+  await p.getByRole("alert").first().waitFor();
+  assert.ok(errors.every((e) => !e.includes("unreachable")), "the thrown text isn't shown or logged");
+  await p.close();
+});
+
+test("mounted: a create whose reply is lost refreshes the choices, where the new account is offered to pick", { skip }, async () => {
+  const { p, errors } = await page();
+  await p.evaluate(() => {
+    window.harness.host.hooks.push((e) => {
+      if (e.name === "createAccount" && e.phase === "after") throw new Error("lost reply");
+    });
+  });
+  await p.evaluate(([a]) => window.harness.firstRun("ZZ0001", [a]), [IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText(/Wealthfolio didn't confirm the new account/).waitFor();
+  await p.getByLabel(/PMS/).check();
+  await p.evaluate(() => {
+    window.harness.host.hooks = [];
+  });
+  await p.getByRole("button", { name: "Use this account" }).click();
+  await p.getByText("ISIN INE000X01014").waitFor();
+  assert.equal(await p.evaluate(() => window.harness.host.accounts.length), 1, "one account, not two");
+  assert.deepEqual(errors, []);
+  await p.close();
+});
+
+test("mounted: a card's pick belongs to its result set; a new set brings its own preselection", { skip }, async () => {
+  const { p, errors } = await page();
+  const option = (symbol) => ({
+    result: { symbol: `${symbol}.NS`, canonicalSymbol: symbol, canonicalExchangeMic: "XNSE", exchangeName: "NSE", longName: `${symbol} LTD`, currency: "INR", quoteType: "EQUITY" },
+    listing: { symbol, exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" }, blocked: [], kind: "fits",
+  });
+  await p.evaluate((s) => window.harness.card({ isin: "INE000X01014", name: "X", suggestions: s }), { options: [option("ONE"), option("TWO")], preselected: 1, searched: true });
+  await p.getByLabel(/ONE/).check();
+  await p.evaluate((s) => window.harness.card({ isin: "INE000X01014", name: "X", suggestions: s }), { options: [option("THREE"), option("FOUR")], preselected: 1, searched: true });
+  await p.getByRole("button", { name: "Confirm this listing" }).click();
+  assert.equal(await p.evaluate(() => window.confirmed.listing.symbol), "FOUR", "not the old pick's index");
+  await p.evaluate((s) => window.harness.card({ isin: "INE000X01014", name: "X", suggestions: s, searching: true }), { options: [option("FIVE")], preselected: 0, searched: true });
+  await p.getByText("Searching…").waitFor();
+  assert.ok(await p.getByRole("button", { name: "Confirm this listing" }).isDisabled());
+  assert.deepEqual(errors, []);
+  await p.close();
+});

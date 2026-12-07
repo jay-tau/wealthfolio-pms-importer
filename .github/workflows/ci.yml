@@ -30,6 +30,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
+      # The first-run components' interaction tests run in Playwright's Chromium (they skip without it).
+      - run: pnpm exec playwright-core install --with-deps chromium
       - run: pnpm test
       # Builds the add-on and checks the zip against Wealthfolio's limits.
       - run: pnpm bundle
