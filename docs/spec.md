@@ -909,8 +909,7 @@ the `isins` index for the mapped ISINs).
   session's monotonic clock since the session marked the batch, or first saw it pending (a forward
   wall-clock correction can't end the wait early; a later session can't tell how long ago the mark
   really was, so it waits the full ten minutes from its first sight; a reload is a new session, so
-  it starts again). A drop the build refuses has no plan to say what's missing: it waits while no
-  add-on row shows after the record's `to` (none at all before the first checkpoint). **Stated
+  it starts again). A drop the build refuses sends nothing, so nothing waits for it. **Stated
   assumptions:** 3.13.1 finishes or abandons an import within its own budget, so ten minutes after
   the mark no row of it can still land; and once its `import` has answered, whatever it says, no row
   of that submission lands later (the command has returned). Step 8's real-host test confirms both
