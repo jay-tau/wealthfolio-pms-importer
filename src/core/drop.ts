@@ -296,7 +296,9 @@ export function analyseDrop(input: DropInput): DropAnalysis {
     // The chosen matching's walk, with the stored walk's comparison with committed keys.
     interval = { ...walkInterval(statement, pairing.due, pairing.pairs, stored), storedDiffers: relaxedOf(pairing.due).storedDiffers };
     if (interval.opening && !interval.opening.consistent) refusals.push({ code: "opening-balance", check: "C5" });
-    if (interval.empty) refusals.push({ code: "interval-empty", check: "C5", row: interval.empty.row });
+    // Out of budget, the walk is the fallback matching's: its empty interval proves nothing about the
+    // others, so only `pairing-budget` is reported (CodeRabbit, PR #7). A finished search's is.
+    if (interval.empty && !pairing.workExhausted) refusals.push({ code: "interval-empty", check: "C5", row: interval.empty.row });
     if (interval.storedDiffers.length) refusals.push({ code: "interval-differs", check: "C5", dates: interval.storedDiffers.map((x) => x.date) });
     if (interval.missingKeys.length) refusals.push({ code: "interval-missing", check: "C5", dates: interval.missingKeys });
   }

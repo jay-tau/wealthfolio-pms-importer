@@ -6,6 +6,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
+import { type ReplayItem, fifoReplay } from "../src/core/index.ts";
+import { Decimal } from "../src/wealthspectrum/index.ts";
 
 interface Out {
   n: number; ms: number; sampledHeapMiB: number; refusals: string[]; complete: boolean; eligible: boolean; matchingsChecked: number; pairs: number;
@@ -65,7 +67,7 @@ for (const n of [1000, 4000]) {
     const out = dense(n, "deep");
     // Refused on the budget, unconditionally (round 25): the eligible matching is too deep to reach.
     assert.deepEqual([out.complete, out.eligible, out.workExhausted, out.searchWork], [true, false, true, 100_000_000]);
-    assert.deepEqual(out.refusals, ["pairing-budget", "interval-empty"]);
+    assert.deepEqual(out.refusals, ["pairing-budget"]);
     assertWork(out, 2 * n - 1);
     assert.ok(out.wallMs < 20_000, `${out.wallMs} ms`);
   });
@@ -91,7 +93,7 @@ test("Codex 8: eight ambiguous buys bracketing 16,000 unique ones are refused on
   assert.equal(out.complete, true);
   assert.equal(out.eligible, false);
   assert.equal(out.workExhausted, true);
-  assert.deepEqual(out.refusals, ["pairing-budget", "interval-empty"]);
+  assert.deepEqual(out.refusals, ["pairing-budget"]);
   // More than one matching checked (the relaxed walk passes), and the walks are what ran out.
   assert.ok(out.matchingsChecked > 1 && out.matchingsChecked < 20_000, `${out.matchingsChecked} matchings`);
   assert.equal(out.searchWork, 100_000_000);
@@ -121,7 +123,7 @@ test("Codex 2 (round 13): rescanning rows held by fixed legs is charged: 19,000 
   const out = dense(19_000, "scan");
   assert.equal(out.complete, true);
   assert.deepEqual([out.eligible, out.workExhausted, out.searchWork], [false, true, 100_000_000]);
-  assert.deepEqual(out.refusals, ["pairing-budget", "interval-empty"]);
+  assert.deepEqual(out.refusals, ["pairing-budget"]);
   assertWork(out, 38_015);
   assert.ok(out.rowsExamined > 90_000_000, `${out.rowsExamined} rows examined`);
   assert.ok(out.wallMs < 20_000, `${out.wallMs} ms`);
@@ -133,7 +135,7 @@ test("Codex 1 (round 14): the start search's probes are charged: the 3,535-row p
   const n = 3535;
   const out = dense(n, "pin");
   assert.deepEqual([out.complete, out.eligible, out.workExhausted, out.searchWork], [true, false, true, 100_000_000]);
-  assert.deepEqual(out.refusals, ["pairing-budget", "interval-empty"]);
+  assert.deepEqual(out.refusals, ["pairing-budget"]);
   assertWork(out, 2 * n);
 });
 
@@ -250,4 +252,20 @@ test("checks: 3,600 sales of the asymmetric-capacity shape run C9 out of its wor
   const out = denseChecks(1_800, "shape:asymmetric") as ReturnType<typeof denseChecks> & { work: { C9: number }; codes: string[] };
   assert.deepEqual([out.statuses.C9, out.codes], ["fail", ["matching-budget"]]);
   assert.ok(out.ms < 5_000, `${out.ms} ms`);
+});
+
+// CodeRabbit (PR #7): relieving a whole lot moves the holding's head index, never shifts the array.
+// Before, 19,000 one-share lots relieved by one sale took ~120 ms, 100,000 ~2.3 s (quadratic); now
+// ~35 ms and ~140 ms.
+test("FIFO: one holding of 19,000 one-share lots relieved by one sale, all but half a share, is linear", () => {
+  const n = 19_000;
+  const item = (type: string, k: number, q: string, a: string): ReplayItem => ({ origin: "rebuilt", recordId: `${type}-${k}`, type, localDate: "2026-11-16", instant: "", dayOrder: k, isin: "INE000Q01010", quantity: Decimal.parse(q), amount: Decimal.parse(a), cash: Decimal.ZERO });
+  const replay = [...Array.from({ length: n }, (_, k) => item("BUY", k, "1", "1")), item("SELL", n, String(n - 0.5), String(2 * n - 1))];
+  const t0 = performance.now();
+  const fifo = fifoReplay(replay);
+  const ms = performance.now() - t0;
+  assert.equal(fifo.disposals.length, n);
+  // The last lot, half relieved, stays at the head with what's left.
+  assert.deepEqual(fifo.lots.map((l) => [l.recordId, l.quantity.toString(), l.cost.toString()]), [[`BUY-${n - 1}`, "0.5", "1/2"]]);
+  assert.ok(ms < 2_000, `${Math.round(ms)} ms`);
 });

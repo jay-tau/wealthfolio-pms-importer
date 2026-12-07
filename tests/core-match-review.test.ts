@@ -4242,7 +4242,7 @@ test("Codex 1: a committed row edited during recovery: refused at preview while 
   nudgeDeposit(f);
   const r = analyse(f, S03(), LISTINGS, TZ).analysis;
   // Refused on the digest before pairing (step 6): no plan, no batch status.
-  assert.deepEqual([r.scope, r.refusals.map((x) => x.code)], ["identity", ["digest"]]);
+  assert.deepEqual([r.scope, r.refusals.map((x) => x.code), r.batch.kind], ["identity", ["digest"], "none"]);
   // With the digest recomputed, the same state is a recovery with rows still to send.
   const same = reloadFake(f);
   same.record = { ...same.record!, digest: digestOf(same.activities, same.record!.to) };

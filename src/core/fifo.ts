@@ -68,7 +68,10 @@ export interface FifoResult {
 export const holdingOf = (i: ReplayItem): string => i.isin ?? `asset:${i.assetId ?? ""}`;
 
 export function fifoReplay(replay: readonly ReplayItem[]): FifoResult {
-  const open = new Map<string, ReplayLot[]>();
+  // Each holding's lots in FIFO order, from `head` on: relieving a whole lot moves the head, never
+  // shifts the array (a sale of n lots is O(n), not O(n²): CodeRabbit, PR #7). A partly relieved lot
+  // stays at the head with what's left.
+  const open = new Map<string, { lots: ReplayLot[]; head: number }>();
   const disposals: Disposal[] = [];
   const oversold: FifoResult["oversold"] = [];
   const malformed: TradeRef[] = [];
@@ -83,17 +86,17 @@ export function fifoReplay(replay: readonly ReplayItem[]): FifoResult {
     }
     const holding = holdingOf(item);
     let queue = open.get(holding);
-    if (!queue) open.set(holding, (queue = []));
+    if (!queue) open.set(holding, (queue = { lots: [], head: 0 }));
     if (item.type === "BUY") {
-      queue.push({ holding, recordId: item.recordId, origin: item.origin, seq, buyDate: item.localDate, quantity, cost: Fraction.from(item.amount) });
+      queue.lots.push({ holding, recordId: item.recordId, origin: item.origin, seq, buyDate: item.localDate, quantity, cost: Fraction.from(item.amount) });
       continue;
     }
     const sold = Fraction.from(quantity);
     const amount = Fraction.from(item.amount);
     let left = quantity;
     const relieved: (TradeRef & { seq: number })[] = [];
-    while (left.sign() > 0 && queue.length > 0) {
-      const lot = queue[0];
+    while (left.sign() > 0 && queue.head < queue.lots.length) {
+      const lot = queue.lots[queue.head];
       // (When the lot holds exactly what's left, either branch takes the same quantity: `lt` here is
       // an equivalent mutant.)
       const take = lot.quantity.lte(left) ? lot.quantity : left;
@@ -103,11 +106,11 @@ export function fifoReplay(replay: readonly ReplayItem[]): FifoResult {
         quantity: take, proceeds: amount.mul(Fraction.from(take)).div(sold), cost,
       });
       relieved.push({ recordId: lot.recordId, origin: lot.origin, seq: lot.seq });
-      if (take.eq(lot.quantity)) queue.shift();
-      else queue[0] = { ...lot, quantity: lot.quantity.sub(take), cost: lot.cost.sub(cost) };
+      if (take.eq(lot.quantity)) queue.head++;
+      else queue.lots[queue.head] = { ...lot, quantity: lot.quantity.sub(take), cost: lot.cost.sub(cost) };
       left = left.sub(take);
     }
     if (left.sign() > 0) oversold.push({ recordId: item.recordId, origin: item.origin, relieved });
   }
-  return { lots: [...open.values()].flat(), disposals, oversold, malformed, cash };
+  return { lots: [...open.values()].flatMap((q) => q.lots.slice(q.head)), disposals, oversold, malformed, cash };
 }

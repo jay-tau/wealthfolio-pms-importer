@@ -151,7 +151,14 @@ if (mode === "lots") {
   // The disposals' exact two-decimal amounts, as decimals.
   const plain = (f: { num: bigint; den: bigint }) => D(String(f.num * (1_000_000n / f.den))).mul(D("0.000001"));
   const row = { ...st0.realised[0], isin: ISIN, name: "EXAMPLE NIFTY 50 ETF", saleDate: day, saleQuantity: D("1"), purchaseQuantity: D("1"), purchaseDate: "2026-11-13", position: 0, source: { file: 4, record: 2, line: 2 } };
-  const groups = sales.map((_, k) => disposals.filter((d) => d.saleRecordId === `SELL-${lots.length + k}`).map((d, j) => {
+  // The disposals by sale, indexed once (CodeRabbit, PR #7: filtering per sale was quadratic setup).
+  const bySale = new Map<string, typeof disposals>();
+  for (const d of disposals) {
+    const list = bySale.get(d.saleRecordId);
+    if (list) list.push(d);
+    else bySale.set(d.saleRecordId, [d]);
+  }
+  const groups = sales.map((_, k) => (bySale.get(`SELL-${lots.length + k}`) ?? []).map((d, j) => {
     const sa = plain(d.proceeds).add(D(nudge?.(k) ?? "0"));
     const pa = plain(d.cost).add(D(nudgeCost?.(k) ?? "0"));
     return { ...row, saleRef: `SR${k}`, saleQuantity: d.quantity, purchaseQuantity: d.quantity, saleAmount: sa, purchaseAmount: pa, gain: sa.sub(pa).add(D(wrongGain?.(k, j) ?? "0")) };
