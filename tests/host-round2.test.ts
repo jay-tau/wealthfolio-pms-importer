@@ -695,7 +695,10 @@ test("C15: a record whose dates no write could have left is unreadable, and Forg
   }
   host.storage.set(accountKey(acct.id), serializeRecord(bad[1]));
   host.storage.set(intervalKey(acct.id, "g", "2026-11-20"), '["1","1"]');
-  const deps = { host, clock: fakeClock(0), random: { salt: () => "0".repeat(64), generation: () => "g" }, locks: new KeyedQueue(), holds: new PendingHolds() };
+  const clock = manualClock(0);
+  const deps = { host, clock, random: { salt: () => "0".repeat(64), generation: () => "g" }, locks: new KeyedQueue(), holds: new PendingHolds() };
+  assert.equal((await forgetAccount(deps, acct.id)).kind, "import-pending", "unreadable: it waits");
+  clock.advance(IMPORT_SETTLED_MS);
   assert.deepEqual(await forgetAccount(deps, acct.id), { kind: "forgotten" });
   assert.equal(host.storage.has(accountKey(acct.id)), false);
   assert.equal(host.storage.has(intervalKey(acct.id, "g", "2026-11-20")), true, "a date the record can't be trusted for isn't deleted");

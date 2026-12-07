@@ -251,7 +251,10 @@ test("C8, C22: a record whose bindings or mark the writer can't make is unreadab
   const acct = host.addAccount();
   host.storage.set(accountKey(acct.id), serializeRecord(bad[0]));
   host.storage.set(intervalKey(acct.id, "g", "2026-11-16"), '["1","1"]');
-  const deps: HostDeps = { host, clock: manualClock(0), random: { salt: () => "0".repeat(64), generation: () => "g" }, locks: new KeyedQueue(), holds: new PendingHolds() };
+  const clock = manualClock(0);
+  const deps: HostDeps = { host, clock, random: { salt: () => "0".repeat(64), generation: () => "g" }, locks: new KeyedQueue(), holds: new PendingHolds() };
+  assert.equal((await forgetAccount(deps, acct.id)).kind, "import-pending", "unreadable: it waits");
+  clock.advance(IMPORT_SETTLED_MS);
   assert.deepEqual(await forgetAccount(deps, acct.id), { kind: "forgotten" });
   assert.equal(host.storage.has(intervalKey(acct.id, "g", "2026-11-16")), true, "the unreadable record's keys aren't trusted");
 });

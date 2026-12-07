@@ -97,7 +97,7 @@ const madeUp = (symbol: string) => ({
   symbol: `${symbol}.NS`, canonicalSymbol: symbol, canonicalExchangeMic: "XNSE", exchangeMic: "XNSE", currency: "INR", quoteType: "EQUITY", longName: "MADE-UP LTD",
 });
 
-test("C2: a mapping change re-reads the account records right before its write: a batch staged meanwhile stops it", async () => {
+test("C2: a mapping change runs its guard again right before its write: a batch staged meanwhile stops it", async () => {
   const { w, accountId } = await afterS01();
   const first = await rankResults(w.host, TEX, [madeUp("EXTEXA")]);
   assert.equal((await confirmListing(w.host, w.deps.locks, TEX, first.options[0])).ok, true);
@@ -110,7 +110,7 @@ test("C2: a mapping change re-reads the account records right before its write: 
       w.host.storage.set(accountKey(accountId), serializeRecord({ ...r, batch: { from: "2026-11-20", to: "2026-11-20", planHash: "c".repeat(64) } }));
     }
   });
-  assert.deepEqual(await confirmListing(w.host, w.deps.locks, TEX, second.options[0]), { ok: false, reason: "changed" });
+  assert.deepEqual(await confirmListing(w.host, w.deps.locks, TEX, second.options[0]), { ok: false, reason: "open-batch" });
   assert.equal(w.host.storage.get(listingKey(TEX)), before, "the mapping the batch was planned with stands");
 });
 
@@ -751,7 +751,7 @@ test("C7 (Y5): with nothing stored yet, an ISIN's bound asset is the one planned
   assert.equal(w.host.snapshot(), before);
 });
 
-test("C2 (L57, L58): an account entry that can't be read, or an account listed, since the guard scanned stops a mapping change", async () => {
+test("C2 (L57, L58): an account entry that can't be read since the guard scanned stops a mapping change; a new account is scanned again", async () => {
   for (const what of ["unreadable", "new"] as const) {
     const { w } = await afterS01();
     const first = await rankResults(w.host, TEX, [madeUp("EXTEXA")]);
@@ -766,7 +766,11 @@ test("C2 (L57, L58): an account entry that can't be read, or an account listed, 
         }
       }
     });
-    assert.deepEqual(await confirmListing(w.host, w.deps.locks, TEX, second.options[0]), { ok: false, reason: "changed" }, what);
+    // The final group runs the whole guard again: an unreadable entry can't be shown empty; a new
+    // account is read like the rest (no record: nothing of the add-on's on it).
+    const r = await confirmListing(w.host, w.deps.locks, TEX, second.options[0]);
+    if (what === "unreadable") assert.deepEqual(r, { ok: false, reason: "unprovable" }, what);
+    else assert.equal(r.ok, true, what);
   }
 });
 
@@ -815,7 +819,7 @@ test("C7 (K3): restaging a recovered batch keeps its bindings", async () => {
   assert.deepEqual(recordOf(w, accountId)!.batch!.assets, bindings);
 });
 
-test("C2 (L58): an account gone from the list since the guard scanned stops a mapping change too", async () => {
+test("C2 (L58): an account gone from the list since the guard scanned: the guard run again proves absence without it", async () => {
   const { w } = await afterS01();
   const spare = w.host.addAccount({ name: "Made-up spare" });
   const first = await rankResults(w.host, TEX, [madeUp("EXTEXA")]);
@@ -824,7 +828,8 @@ test("C2 (L58): an account gone from the list since the guard scanned stops a ma
   w.host.hooks.push((e) => {
     if (e.name === "storageSet" && e.phase === "after" && e.args[0] === listingOwnerKey("XNSE", "EXTEXB")) w.host.accounts = w.host.accounts.filter((a) => a.id !== spare.id);
   });
-  assert.deepEqual(await confirmListing(w.host, w.deps.locks, TEX, second.options[0]), { ok: false, reason: "changed" });
+  // Nothing of the add-on's was on it, and the guard, run again, sees what's there now.
+  assert.equal((await confirmListing(w.host, w.deps.locks, TEX, second.options[0])).ok, true);
 });
 
 test("C20 (R22b): the deadline is taken on the monotonic clock, whatever the wall clock reads", { timeout: 20_000 }, async () => {

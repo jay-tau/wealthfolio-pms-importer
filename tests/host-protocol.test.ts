@@ -286,7 +286,7 @@ test("protocol: the wait: no event (the poll finds the holdings), no recalculati
     w.host.autoRecalculate = false;
     let reads = 0;
     w.host.hooks.push((e) => {
-      if (e.name === "holdings" && e.phase === "after" && ++reads === 2) queueMicrotask(() => w.host.emitError());
+      if (e.name === "holdings" && e.phase === "before" && ++reads === 2) queueMicrotask(() => w.host.emitError());
     });
     const outcome = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, st(S01)));
     assert.ok(outcome.kind === "failed" && outcome.error.code === "recalculation-error" && outcome.stage === "wait");

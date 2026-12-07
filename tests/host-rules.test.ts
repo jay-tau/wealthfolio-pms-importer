@@ -487,7 +487,8 @@ test("protocol: a recovery that sends nothing still listens: an error event duri
   assert.deepEqual([screen.analysis!.toSend.length, screen.analysis!.holdingsCheck], [0, true]);
   let reads = 0;
   r.host.hooks.push((e) => {
-    if (e.name === "holdings" && e.phase === "after" && ++reads === 1) queueMicrotask(() => r.host.emitError());
+    // On the read's way in: with nothing calculated, 3.13.1's read is refused as pending.
+    if (e.name === "holdings" && e.phase === "before" && ++reads === 1) queueMicrotask(() => r.host.emitError());
   });
   const o = await importDrop(r.deps, screen);
   assert.ok(o.kind === "failed" && o.error.code === "recalculation-error", JSON.stringify(o));
@@ -513,8 +514,12 @@ test("forget: an unreadable record is deleted once nothing is left, unless it ch
   for (const change of ["none", "changed", "gone"] as const) {
     const host = new FakeHost();
     const acct = host.addAccount();
-    const deps = { host, clock: { now: () => 0, monotonic: () => 0, sleep: async () => {} }, random: fakeRandom(), locks: new KeyedQueue(), holds: new PendingHolds() };
+    let mono = 0;
+    const deps = { host, clock: { now: () => 0, monotonic: () => mono, sleep: async () => {} }, random: fakeRandom(), locks: new KeyedQueue(), holds: new PendingHolds() };
     host.storage.set(accountKey(acct.id), "{not a record");
+    // Whether it holds a submission can't be known: ten minutes from this session's first sight.
+    assert.deepEqual(await forgetAccount(deps, acct.id), { kind: "import-pending", waitMs: 600_000, unreadable: true });
+    mono += 600_000;
     let reads = 0;
     host.hooks.push((e) => {
       if (e.name === "storageGet" && e.phase === "before" && ++reads === 2) {

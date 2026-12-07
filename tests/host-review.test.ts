@@ -505,6 +505,8 @@ test("review: Forget of a record in a state the add-on never writes deletes only
   const text = w.host.storage.get(accountKey(accountId))!.replace(/"fingerprint":"[0-9a-f]+"/, '"fingerprint":"f"');
   w.host.storage.set(accountKey(accountId), text);
   const keys = [...w.host.storage.keys()].filter((k) => k.startsWith("interval:"));
+  assert.equal((await forgetAccount(w.deps, accountId)).kind, "import-pending", "unreadable: it waits");
+  w.clock.advance(600_000);
   assert.deepEqual(await forgetAccount(w.deps, accountId), { kind: "forgotten" });
   assert.equal(w.host.storage.has(accountKey(accountId)), false);
   assert.ok(keys.every((k) => w.host.storage.has(k)), "its claimed keys aren't trusted: left, unread");
