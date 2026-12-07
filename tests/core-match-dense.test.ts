@@ -200,8 +200,10 @@ test("checks: 3,900 distinct, mutually compatible sales and groups match in C9 w
 // 1.1 s) and our own adversarial ones (tests/support/dense-checks.ts describes each), all valid.
 for (const shape of ["equal-proceeds", "equal-costs", "diagonal", "chain", "cost-chain", "shuffled", "one-sale-distinct", "one-sale-identical", "all-compatible", "equal-totals", "equal-totals-forward"]) {
   test(`checks: C9's ${shape} shape at 9,500 sales or reliefs passes within seconds`, () => {
-    const out = denseChecks(9_500, `shape:${shape}`);
+    const out = denseChecks(9_500, `shape:${shape}`) as ReturnType<typeof denseChecks> & { work: { C9: number } };
     assert.equal(out.statuses.C9, "pass");
+    // Within a sixth of the budget, every charge included (round 8: windows and holders too).
+    assert.ok(out.work.C9 < 1_000_000 / 6, `${out.work.C9}`);
     assert.ok(out.ms < 5_000, `${out.ms} ms`);
   });
 }
@@ -230,5 +232,22 @@ test("checks: a 19,000-relief sale whose rows all fail stays within the budget's
   assert.equal(out.statuses.C9, "fail");
   // Charged by the diagnostics (before, 2 units), within the budget.
   assert.ok(out.work.C9 > 10_000 && out.work.C9 <= 1_000_000, `${out.work.C9}`);
+  assert.ok(out.ms < 5_000, `${out.ms} ms`);
+});
+
+// Round 8 (Codex 1): the augmenting search's visits to a full class's holders are charged. Codex's
+// asymmetric-capacity shape (tests/support/dense-checks.ts): 3,600 sales passed reporting 108,000
+// units while visiting another ~1.6 million holders uncharged. Charged, 600 sales pass within a
+// tenth of the budget; 3,600 run it out in well under a second, and C9 fails on the budget.
+test("checks: 600 sales of the asymmetric-capacity shape pass C9 within a tenth of the budget", () => {
+  const out = denseChecks(300, "shape:asymmetric") as ReturnType<typeof denseChecks> & { work: { C9: number }; codes: string[] };
+  assert.equal(out.statuses.C9, "pass", JSON.stringify(out.codes));
+  assert.ok(out.work.C9 < 100_000, `${out.work.C9}`);
+  assert.ok(out.ms < 5_000, `${out.ms} ms`);
+});
+
+test("checks: 3,600 sales of the asymmetric-capacity shape run C9 out of its work budget, in seconds", () => {
+  const out = denseChecks(1_800, "shape:asymmetric") as ReturnType<typeof denseChecks> & { work: { C9: number }; codes: string[] };
+  assert.deepEqual([out.statuses.C9, out.codes], ["fail", ["matching-budget"]]);
   assert.ok(out.ms < 5_000, `${out.ms} ms`);
 });

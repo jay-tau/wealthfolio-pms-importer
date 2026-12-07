@@ -700,15 +700,16 @@ const reliefs = (xs: readonly { purchaseDate: LocalDate; quantity: Decimal }[]) 
  * match the sale's disposals. Candidates: the same reliefs (purchase dates and quantities), and
  * proceeds within the summed Sale Amount's tolerance.
  */
-function matchSales<S extends ReplayItem>(groups: readonly GainsRow[][], sales: readonly S[], disposalsOf: ReadonlyMap<string, readonly Disposal[]>, work?: Work) {
+function matchSales<S extends ReplayItem>(groups: readonly GainsRow[][], sales: readonly S[], disposalsOf: ReadonlyMap<string, readonly Disposal[]>, work?: Work, precharged = false) {
   const quantity = (g: readonly GainsRow[]) => g.reduce((t, r) => t.add(r.saleQuantity), Decimal.ZERO);
   // Each view holds its reliefs key, computed once, for the index.
   type GroupView = { rows: RowView[]; reliefs: string; saleAmount: Decimal; purchaseAmount: Decimal; cheapest: Decimal; dearest: Decimal };
   type SaleView = { disposals: DisposalView[]; reliefs: string; proceeds: Fraction; cost: Fraction; cheapest: Fraction; dearest: Fraction };
   const least = <T>(xs: T[], cmp: (a: T, b: T) => number) => xs.reduce((m, x) => (cmp(x, m) < 0 ? x : m), xs[0]);
-  // Every row and disposal the views read is charged before any view is built (round 7).
+  // Every row and disposal the views read is charged before any view is built (round 7), unless the
+  // caller charged them already (realisedCheck, round 8: it reads them first, to group them).
   const rows = groups.reduce((t, g) => t + g.length, 0) + sales.reduce((t, s) => t + (disposalsOf.get(s.recordId)?.length ?? 0), 0);
-  if (work && !work.charge(rows)) return { pairs: [], left: [], right: [] };
+  if (work && !precharged && !work.charge(rows)) return { pairs: [], left: [], right: [] };
   return assign<GainsRow[], S, GroupView, SaleView>(groups, sales, {
     work,
     keyL: (g) => `${g[0].isin}|${g[0].saleDate}|${quantity(g).toString()}`,
@@ -756,6 +757,10 @@ function realisedCheck(statement: Statement, analysis: DropAnalysis, disposals: 
   const sales = analysis.replay.filter((x) => x.origin === "rebuilt" && x.type === "SELL" && from <= x.localDate && x.localDate <= to);
   const rows = statement.realised;
   if (sales.length === 0 && rows.length === 0) return notApplicable();
+  // Every gains row and every disposal is read below (grouped, indexed, checked for consistency),
+  // so each is charged first, once: matchSales doesn't charge them again (round 8).
+  const budgetOut = () => evaluated([finding("matching-budget", [reportPos(statement, "capitalGainLoss")])]);
+  if (!work.charge(rows.length + disposals.length)) return budgetOut();
   const groups = new Map<string, GainsRow[]>();
   for (const r of rows) {
     const g = groups.get(r.saleRef);
@@ -779,15 +784,15 @@ function realisedCheck(statement: Statement, analysis: DropAnalysis, disposals: 
   }
   // Each group to one sale with its security, sale date and quantity whose disposals its rows match,
   // wherever such a one-to-one assignment exists (matchSales).
-  const a = matchSales(consistent, sales, disposalsOf, work);
-  if (work.out) return evaluated([finding("matching-budget", [reportPos(statement, "capitalGainLoss")])]);
+  const a = matchSales(consistent, sales, disposalsOf, work, true);
+  if (work.out) return budgetOut();
   const note = (f: Finding, saleId: string) => (sensitive.has(saleId) ? orderSensitive(f) : f);
   // Diagnostics only for what's left over.
   for (const p of a.pairs) {
     if (p.ok) continue;
     out.push(...groupFindings(p.left, p.right.recordId, disposalsOf.get(p.right.recordId) ?? [], where, work).map((f) => note(f, p.right.recordId)));
     // The diagnostics charge the same budget: out of it, they stop there.
-    if (work.out) return evaluated([finding("matching-budget", [reportPos(statement, "capitalGainLoss")])]);
+    if (work.out) return budgetOut();
   }
   for (const g of a.left) out.push(finding("gains-group-unmatched", at(g)));
   for (const s of a.right) {
@@ -806,9 +811,10 @@ function groupFindings(group: readonly GainsRow[], saleId: string, disposals: re
   const out: Finding[] = [];
   const at = (r: GainsRow) => [pos("capitalGainLoss", r.source)];
   const sale = where([saleId]);
-  for (const r of group) if (!r.purchaseQuantity.eq(r.saleQuantity)) out.push(finding("gains-row-quantity", at(r)));
+  // The row matching first: it charges the rows and disposals before anything reads them (round 8).
   const a = matchRows(group, disposals, rowView, disposalView, work);
   if (work?.out) return [];
+  for (const r of group) if (!r.purchaseQuantity.eq(r.saleQuantity)) out.push(finding("gains-row-quantity", at(r)));
   for (const p of a.pairs) {
     // A pair that fails on the row's quantity alone has its quantity finding above.
     if (p.ok || rowAmounts(rowView(p.left), disposalView(p.right))) continue;

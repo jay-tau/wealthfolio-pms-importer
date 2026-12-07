@@ -17,6 +17,26 @@ interface Shape {
   lots: string[]; sales: { quantity: string; amount: string }[]; nudge?: (k: number) => string; nudgeCost?: (k: number) => string; scramble?: boolean; forward?: boolean;
   /** A wrong gain printed on relief j of sale k (the group then fails, so its diagnostics run). */
   wrongGain?: (k: number, j: number) => string;
+  /** The groups printed as given (Purchase Amount and gain per row, Sale Amount ₹15), not from the disposals. */
+  printed?: { purchaseAmount: string; gain: string }[][];
+}
+
+/** Codex's (round 8) asymmetric-capacity groups: see "asymmetric" below. */
+function asymmetric(n: number): Shape {
+  const lots = Array.from({ length: 2 * n }, (_, i) => [rupees(i < n ? 1000 : 1001), "11", "12", "13"]).flat();
+  const sales = Array.from({ length: 2 * n }, () => ({ quantity: "4", amount: "60" }));
+  // Paisa offsets per relief: every combination of −1, 0, +1 on the last three, after a given first,
+  // whose sum lies in [lo, hi].
+  const offsets: number[][] = [];
+  for (const a of [-1, 0, 1]) for (const b of [-1, 0, 1]) for (const c of [-1, 0, 1]) offsets.push([a, b, c]);
+  const vs = (first: number[], lo: number, hi: number) => first.flatMap((x) => offsets.map((o) => [x, ...o]).filter((v) => {
+    const sum = v.reduce((t, k) => t + k, 0);
+    return sum >= lo && sum <= hi;
+  }));
+  const fitsEither = vs([0, 1], -1, 2).flatMap((c) => vs([-1, 0], -2, 1).map((g) => [c, g])).slice(0, n);
+  const fitsFirst = Array.from({ length: n }, () => [[-1, 0, 0, 0], [1, 0, 0, 0]]);
+  const printed = [...fitsEither, ...fitsFirst].map(([c, g]) => c.map((v, j) => ({ purchaseAmount: rupees(1000 + j * 100 + v), gain: rupees(500 - j * 100 + g[j]) })));
+  return { lots, sales, printed };
 }
 const SHAPES: Record<string, (n: number) => Shape> = {
   // Codex's: n one-share sales at ₹15, relieving lots at distinct costs (₹10.00, ₹10.02, …).
@@ -55,6 +75,11 @@ const SHAPES: Record<string, (n: number) => Shape> = {
   }),
   "middle-costs": (n) => ({ lots: Array.from({ length: n }, (_, k) => ["10", rupees(49000 + 3 * k), rupees(49000 - 3 * k), "990"]).flat(), sales: Array.from({ length: n }, () => ({ quantity: "4", amount: "1200" })) }),
   // Every group fits every sale: proceeds within a paisa of each other (₹15.00 and ₹15.01), costs ₹10.
+  // Codex's (round 8): 2n four-share sales at ₹60, n relieving lots at ₹10.00, ₹11, ₹12, ₹13 and n
+  // at ₹10.01, ₹11, ₹12, ₹13. n groups fit either kind of sale (paisa offsets on each relief within
+  // the totals' window); n fit only the first kind (Purchase Amount ₹9.99): the first kind is
+  // saturated, and each augmenting search visits its many holders.
+  asymmetric,
   "all-compatible": (n) => ({ lots: Array.from({ length: n }, () => "10"), sales: Array.from({ length: n }, (_, k) => ({ quantity: "1", amount: k % 2 ? "15.01" : "15" })) }),
 };
 const mode = process.argv[3];
@@ -115,7 +140,7 @@ if (mode === "lots") {
   // decimals), the groups listed in reverse. See SHAPES below for each.
   const shape = SHAPES[mode.slice(6)];
   if (!shape) throw new Error(`unknown shape ${mode}`);
-  const { lots, sales, nudge, nudgeCost, scramble, forward, wrongGain } = shape(n);
+  const { lots, sales, nudge, nudgeCost, scramble, forward, wrongGain, printed } = shape(n);
   const st0 = csvDrop({ from: day, to: day, trades: [{ date: day, price: "1" }], rows: [{ kind: "dep", date: day, amount: "100000", balance: "100000" }, { kind: "buy", date: day, amount: "1", balance: "99999" }] });
   const a = analyse(emptyFake(), st0, listings, "Asia/Kolkata");
   built = a.built;
@@ -131,7 +156,9 @@ if (mode === "lots") {
     const pa = plain(d.cost).add(D(nudgeCost?.(k) ?? "0"));
     return { ...row, saleRef: `SR${k}`, saleQuantity: d.quantity, purchaseQuantity: d.quantity, saleAmount: sa, purchaseAmount: pa, gain: sa.sub(pa).add(D(wrongGain?.(k, j) ?? "0")) };
   }).reverse());
-  if (!forward) groups.reverse();
+  if (printed) {
+    groups.splice(0, groups.length, ...printed.map((g, k) => g.map((x) => ({ ...row, saleRef: `G${k}`, saleAmount: D("15"), purchaseAmount: D(x.purchaseAmount), gain: D(x.gain) }))));
+  } else if (!forward) groups.reverse();
   // A fixed scramble (a multiplicative step through the indexes) instead of the reverse.
   if (scramble) {
     const order = Array.from({ length: groups.length }, (_, k) => (k * 7919) % groups.length);

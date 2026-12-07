@@ -11,8 +11,9 @@
 //   pairs of a bucket. A greedy pass takes, for each class, the first compatible classes with room
 //   (skipping full ones); augmenting paths, searched breadth-first with the predicate evaluated as
 //   they go, complete it to a maximum matching. Memory is linear in the items.
-// - A work budget (Work) bounds the rest: each item read and each candidate examined costs one unit,
-//   charged before it's spent, nested matchings included. When it runs out, every matching sharing
+// - A work budget (Work) bounds the rest: each item read, each window looked up (its binary
+//   searches), each candidate examined and each holder of a full class visited in an augmenting
+//   search costs one unit, charged before it's spent, nested matchings included (round 8). When it runs out, every matching sharing
 //   it stops at once, and the check reports that instead of a result (spec §6).
 
 import { Decimal } from "../wealthspectrum/decimal.ts";
@@ -224,6 +225,7 @@ export function assign<L, R, VL, VR>(lefts: readonly L[], rights: readonly R[], 
       return a && c ? a.cmp(c) || x - y : a ? -1 : c ? 1 : x - y;
     });
     for (const i of byHi) {
+      if (!charge()) return out;
       const w = windowOf(i);
       if (!w) continue;
       for (let k = free(w.o, w.from); k < w.to && left[i] > 0; k = free(w.o, k + 1)) {
@@ -243,6 +245,7 @@ export function assign<L, R, VL, VR>(lefts: readonly L[], rights: readonly R[], 
         let end = -1;
         for (let q = 0; q < queue.length && end < 0; q++) {
           const i = queue[q];
+          if (!charge()) return out;
           const w = windowOf(i);
           if (!w) continue;
           for (let k = w.from; k < w.to && end < 0; k++) {
@@ -251,7 +254,12 @@ export function assign<L, R, VL, VR>(lefts: readonly L[], rights: readonly R[], 
             if (viaR.has(j) || !m.ok(cl[i].view, cr[j].view)) continue;
             viaR.set(j, i);
             if (room[j] > 0) end = j;
-            else for (const [h, n] of flow[j]) if (n > 0 && !viaL.has(h)) viaL.set(h, j), queue.push(h);
+            else {
+              // A full class: each left class holding it is visited (round 8: these reverse edges
+              // were uncharged, and a saturated class's many holders dominated the search).
+              if (!charge(flow[j].size)) return out;
+              for (const [h, n] of flow[j]) if (n > 0 && !viaL.has(h)) viaL.set(h, j), queue.push(h);
+            }
           }
         }
         if (end < 0) break;
