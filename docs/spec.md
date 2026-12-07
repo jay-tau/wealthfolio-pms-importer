@@ -487,9 +487,24 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   the same listing or asset is refused. Storage can't list keys, so each has an owner key naming its
   ISIN: `listing:<hex MIC>:<hex symbol>` and `asset:<hex asset ID>` (hex of the UTF-8 text, since a
   symbol such as `M&M` has characters a key can't). An owner key is believed only while its ISIN's
-  mapping still names that listing or asset, so a mapping changed after a crash leaves no stale
-  lock. Confirming writes the listing's owner key, then the mapping; a change then releases the old
-  listing's owner key. The asset's owner key is written before the asset ID is recorded.
+  mapping still names that listing or asset, and only when it names a valid ISIN, so a mapping
+  changed after a crash leaves no stale lock. Confirming writes the mapped-ISIN index (below), the
+  listing's owner key, then the mapping; a change then releases the old listing's owner key if it's
+  still this ISIN's. The asset's owner key is written before the asset ID is recorded.
+- Ownership spans ISINs, so every read-then-write of owner keys and mappings runs on one in-process
+  lock shared by all ISINs: confirmations, asset recording, and an import from its step 1 rerun to
+  its assets' recording, so no mapping changes between the plan and the assets it records. The
+  import takes it inside the account's lock (§7.2), always in that order; nothing takes them the
+  other way round. An asset is recorded only while the ISIN's mapping is still the listing the drop
+  was planned with.
+- `isins` is a durable index of every ISIN with a mapping, a sorted JSON list of valid ISINs, read
+  back only in that exact form; the settings panel lists mappings from it, leaving out an indexed
+  ISIN whose mapping was never written (a confirmation interrupted after the index).
+- One validator decides what's a listing, for what's confirmed and what's read back: a symbol,
+  exchange, quote currency and type that are non-empty with no surrounding whitespace, exchange
+  XNSE, quote currency INR, type EQUITY (Wealthfolio's canonical type for NSE shares and ETFs), and
+  tidy optional fields. A stored mapping that fails it is a host error; a search result that fails
+  it can't be confirmed.
 - Stored per ISIN (`isin:<ISIN>`): `{ symbol, exchangeMic, quoteCcy, instrumentType, providerId?,
   providerSymbol?, assetId? }`. New assets are created by the import; afterwards the add-on records
   each `assetId` from the stored trades. A stored `assetId` is checked with `assets.getProfile`, and
@@ -506,7 +521,12 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   is blocked in v1, including when its asset was deleted; the screen explains why. An ISIN has
   imported activities when its mapping records an asset (only ever recorded from stored trades, so
   also after the asset is deleted), or when an add-on trade in an account the add-on keeps a record
-  for is on an asset whose profile is that listing, or whose profile can't be read.
+  for is on an asset whose profile is that listing, or whose profile can't be read (it rejects, or
+  returns nothing or another asset). A change is also blocked while it can't be shown safe: while
+  any account with a record has an open batch (its plan hash names the listings it was planned
+  with, across restarts), and while an account with a record is archived (3.13.1 doesn't list an
+  archived account's activities) or has a record that can't be read. A batch that provably wrote
+  nothing can be released (§7.2) to allow a change.
 - Before each import, every stored asset is re-read and must still be the confirmed listing: same
   canonical symbol, exchange XNSE, quote currency INR and instrument type. Otherwise the user is
   asked to fix the asset in Wealthfolio. "Every stored asset" is each traded listing's asset and
@@ -516,12 +536,17 @@ order, starting at 0; a day is always complete in any export that covers it, so 
 - Stored listing fields are Wealthfolio's canonical ones from the search result (`canonicalSymbol`,
   `canonicalExchangeMic`), not the provider's `.NS` symbol. The instrument type is Wealthfolio's
   canonical one (an ETF or a fund's quote type is EQUITY, as Wealthfolio stores it); a result
-  without canonical fields, not on XNSE or not in INR can't be confirmed.
-- Ranking on the card: NSE INR results first, in Wealthfolio's order, then the rest; the
-  preselected one is the first NSE INR result whose quote type fits the ISIN's class (a fund ISIN,
-  `IN F…`, an ETF or mutual fund; any other a share), so neither a BSE listing ranked first nor a
-  look-alike of the other class (an asset manager's share for its ETF) is preselected. Without one,
-  nothing is.
+  without tidy canonical fields, not on XNSE, not in INR or of another type can't be confirmed.
+- Ranking on the card: XNSE INR results first, in Wealthfolio's order, then the rest; the
+  preselected one is the first XNSE INR result that can be confirmed and whose class fits the
+  ISIN's. An ISIN's class: `INE…` a company's share, `INF…` a fund (ETFs included), any other
+  unknown. A result's class comes from the provider's quote type (EQUITY, STOCK, COMMON STOCK or
+  SHARE a share; ETF, MUTUALFUND, MUTUAL FUND or FUND a fund), except that a result for an existing
+  asset is unknown: 3.13.1 gives it the asset's stored type (an ETF reads EQUITY) and drops the
+  provider's result for the same listing. So neither a BSE listing nor an XNSE listing in another
+  currency ranked first, nor a look-alike of the other class (an asset manager's share for its ETF),
+  nor an existing asset of unknown class is preselected; without a fitting result, nothing is, and
+  the card shows why for each result.
 
 ## 6. Checks
 
