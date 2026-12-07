@@ -4442,7 +4442,7 @@ test("agy 1 (round 27): a stored trade that isn't POSTED is left out of pendingA
   const buy = f.activities.find((x) => x.activityType === "BUY")!;
   const posted = analyse(f, next(), LISTINGS, TZ).analysis;
   assert.deepEqual(posted.refusals, []);
-  assert.deepEqual(posted.pendingAtTo, [{ origin: "stored", recordId: buy.recordId }]);
+  assert.deepEqual(posted.pendingAtTo.map((p) => [p.origin, p.recordId, p.settlementAmount.toString()]), [["stored", buy.recordId, "-5"]]);
   edit(f, (x) => x === buy, { status: "DRAFT" });
   const draft = analyse(f, next(), LISTINGS, TZ).analysis;
   assert.ok(draft.refusals.some((x) => x.code === "not-posted"));

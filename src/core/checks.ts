@@ -316,7 +316,8 @@ export function checkDrop(input: CheckInput): CheckReport {
   // the BUY-before-SELL order (spec §3.7).
   const sameDay = fifo.disposals.filter((d) => d.purchaseDate === d.saleDate);
   const sensitiveHolding = new Set(sameDay.map((d) => d.holding));
-  const sensitiveSale = new Set(sameDay.map((d) => d.saleRecordId));
+  // (Sales by the rebuilt ones' reliefs only: a stored sale may share a rebuilt one's record ID, round 10.)
+  const sensitiveSale = new Set(sameDay.filter((d) => d.saleOrigin === "rebuilt").map((d) => d.saleRecordId));
   results.C6 = full ? pendingCheck(statement, analysis, fifo.cash, where) : notEvaluated();
   results.C7 = evaluated(holdingFindings(statement, fifo, where));
   const work = { C8: new Work(input.matchingBudget ?? MATCHING_BUDGET), C9: new Work(input.matchingBudget ?? MATCHING_BUDGET) };
@@ -518,8 +519,9 @@ function pendingCheck(statement: Statement, analysis: DropAnalysis, replayCash: 
   if (pending.length === 0 && !appraisal) return notApplicable();
   // The replay's cash needs the day's roundings, which need a complete pairing.
   if (!analysis.rounding.computed) return notEvaluated();
-  const byRef = new Map(analysis.replay.map((x) => [refKey(x), x]));
-  const printed = pending.reduce((t, p) => t.add(byRef.get(refKey(pendingRef(p)))?.settlementAmount ?? Decimal.ZERO), Decimal.ZERO);
+  // Each pending entry's own printed amount (round 10: not looked up by record ID, which two stored
+  // rows may share).
+  const printed = pending.reduce((t, p) => t.add(p.settlementAmount), Decimal.ZERO);
   const n = count(pending.length);
   const close = statement.footers.grandTotal.balance;
   const out: Finding[] = [];
@@ -545,8 +547,9 @@ function pendingCheck(statement: Statement, analysis: DropAnalysis, replayCash: 
     const trades = where(pending.map(pendingRef));
     if (statement.ledger.length > 0) out.push(finding("replay-cash", [rowPos(statement, "bankBook", statement.sources.grandTotal), ...trades.at], trades.recordIds));
     else {
-      const start = analysis.interval?.start;
-      out.push(finding("replay-cash", [rowPos(statement, "bankBook", statement.sources.opening), ...trades.at], trades.recordIds, start?.kind === "stored" ? [start.date] : []));
+      // By the checkpoint's listed date, whether or not its key could be read (round 10).
+      const date = analysis.lastCommittedDate;
+      out.push(finding("replay-cash", [rowPos(statement, "bankBook", statement.sources.opening), ...trades.at], trades.recordIds, date ? [date] : []));
     }
   }
   return evaluated(out);
@@ -674,7 +677,11 @@ function matchRows<R, D>(rows: readonly R[], disposals: readonly D[], rv: (r: R)
 
 const totalsTolerance = (rows: number) => HALF_PAISA.mul(count(rows)).add(HALF_PAISA);
 
-/** Per sale, the printed sums against the replay's unrounded totals, each within ₹0.005 × rows + ₹0.005. */
+/**
+ * Per sale, the printed sums against the replay's unrounded totals, each within ₹0.005 × rows + ₹0.005.
+ * (Comparing the Purchase Amount total's magnitude instead is an equivalent mutant: the parser
+ * refuses a negative Purchase Amount, so the sum is never negative: round 10, Codex 12.)
+ */
 function totalsMatch(rows: readonly RowView[], disposals: readonly DisposalView[]): boolean {
   const tolerance = totalsTolerance(rows.length);
   const proceeds = disposals.reduce((t, d) => t.add(d.proceeds), Fraction.ZERO);

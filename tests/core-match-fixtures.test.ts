@@ -9,13 +9,16 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  type AccountFacts, type CheckReport, type DropAnalysis, type Interval, type Listings, build, checkDrop, digestOf, findGap, problemReport, shortDate,
+  type AccountFacts, type CheckReport, type DropAnalysis, type Interval, type Listings, build, checkDrop, digestOf, findGap, problemReport,
 } from "../src/core/index.ts";
 import { Decimal, type Statement, readDrop } from "../src/wealthspectrum/index.ts";
 import {
   type Act, type Fake, type Securities, type TradeRow, analyse, cloneFake, currentKeys, deleteKey, emptyFake, expectedId, importInto, keysOf, setKey, kolkataInstant,
   storedFromExpected, tupleTable,
 } from "./support/stored-fake.ts";
+
+/** "19/11", as the screen will write short dates (the core no longer exports it: round 10). */
+const shortDate = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
 
 const FIX = "tests/fixtures/";
 const read = (p: string) => readFileSync(FIX + p, "utf8");

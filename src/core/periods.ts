@@ -18,8 +18,6 @@ const DAY_MS = 86_400_000;
 const ms = (d: LocalDate) => Date.parse(`${d}T00:00:00Z`);
 const iso = (t: number): LocalDate => new Date(t).toISOString().slice(0, 10);
 export const addDays = (d: LocalDate, n: number): LocalDate => iso(ms(d) + n * DAY_MS);
-/** "19/11", as the screen writes short dates. */
-export const shortDate = (d: LocalDate) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
 
 // ---------------------------------------------------------------------------------------------------
 // Gap (spec §7.2)
@@ -242,12 +240,20 @@ export function compareOverlap(
     if (!recovery || i === undefined) afterToUnexplained.push(s.recordId);
     else compared.push({ s, i });
   }
+  // A stored row before `from` that the plan also names (round 10): every planned row is dated in
+  // [from, to], so its local date differs; without this the row would count as already imported,
+  // and the planned one would never be sent.
+  const earlier: Differing[] = [];
+  for (const s of stored) {
+    const i = s.localDate < from ? planById.get(s.recordId) : undefined;
+    if (i !== undefined && s.localDate !== plan[i].localDate) earlier.push({ recordId: s.recordId, plan: i, fields: ["localDate"] });
+  }
 
-  const differing = compareRows(plan, compared);
+  const differing = [...compareRows(plan, compared), ...earlier];
   const needsReview = differing.filter((d) => d.fields.includes("needsReview")).map((d) => d.recordId);
 
   const out: Overlap = {
-    applicable: committed !== undefined || after.length > 0 || duplicates.length > 0,
+    applicable: committed !== undefined || after.length > 0 || duplicates.length > 0 || earlier.length > 0,
     storedUnmatched, rebuiltUnmatched, differing,
     afterTo: after.map((a) => a.recordId), afterToUnexplained, needsReview, duplicates,
     ok: false,

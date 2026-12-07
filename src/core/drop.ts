@@ -80,6 +80,11 @@ export type Refusal =
 export interface PendingTrade {
   origin: "drop" | "stored";
   recordId: string;
+  /**
+   * Its printed Settlement Amount, signed (negative for a buy), carried on the entry itself: two
+   * stored rows sharing a record ID (an interrupted batch's duplicate) each count their own (round 10).
+   */
+  settlementAmount: Decimal;
   /** Index into BuildResult.trades, for this drop's trades. */
   trade?: number;
 }
@@ -126,6 +131,11 @@ export interface DropAnalysis {
   overlap: Overlap;
   /** Trades pending at `to`: this drop's and stored ones from earlier drops (C6). */
   pendingAtTo: PendingTrade[];
+  /**
+   * The checkpoint's last listed committed ledger date before `from` (its `intervalDates`, ≤ its
+   * `to`), whether or not that date's key could be read: the close an opening-only drop books (C6).
+   */
+  lastCommittedDate?: LocalDate;
   replay: ReplayItem[];
   /**
    * The stored walk (spec §3.4; `relaxedWalk`), when pairing was complete: its per-date keys are what
@@ -215,11 +225,19 @@ export function analyseDrop(input: DropInput): DropAnalysis {
   const isinOf: Record<string, string> = {};
   for (const t of built.trades) isinOf[built.activities[t.activity].row.sourceRecordId] = t.isin;
   const pendingAtTo: PendingTrade[] = [
-    ...built.trades.flatMap((t, i) => (to < t.trade.settlementDate ? [{ origin: "drop" as const, recordId: built.activities[t.activity].row.sourceRecordId, trade: i }] : [])),
-    ...stored.activities
-      .filter((a) => isPosted(a) && a.localDate < from && (tradeMetadata(a)?.settlementDate ?? "") > to)
-      .map((a) => ({ origin: "stored" as const, recordId: a.recordId })),
+    ...built.trades.flatMap((t, i) => (to < t.trade.settlementDate
+      ? [{ origin: "drop" as const, recordId: built.activities[t.activity].row.sourceRecordId, trade: i, settlementAmount: t.settlementAmount }]
+      : [])),
+    ...stored.activities.flatMap((a) => {
+      const m = tradeMetadata(a);
+      return isPosted(a) && a.localDate < from && m && m.settlementDate > to
+        ? [{ origin: "stored" as const, recordId: a.recordId, settlementAmount: Decimal.parse(m.settlementAmount) }]
+        : [];
+    }),
   ];
+  const committedTo = record?.to ?? null;
+  const listed = committedTo === null ? [] : record!.intervalDates.filter((d) => d <= committedTo && d < from);
+  const lastCommittedDate = listed.length ? listed.reduce((m, d) => (d > m ? d : m)) : undefined;
 
   // Another client's files, a changed timezone or an edited committed history refuse the drop
   // whatever its ledger says: stop before settlement pairing and C5's search, whose work is bounded
@@ -233,7 +251,7 @@ export function analyseDrop(input: DropInput): DropAnalysis {
     if (batch.kind === "other") refusals.push({ code: "open-batch", check: "C3", batch: { from: batch.batch.from, to: batch.batch.to } });
     const early = refusedEarly(input, pinned, refusals[0]);
     return {
-      ...early, scope: "identity", batch, fingerprint, digest, refusals, pendingAtTo, isinOf, overlap: notCompared(record, stored.activities, from),
+      ...early, scope: "identity", batch, fingerprint, digest, refusals, pendingAtTo, isinOf, ...(lastCommittedDate ? { lastCommittedDate } : {}), overlap: notCompared(record, stored.activities, from),
       replay: replaySet(built.activities, built, stored.activities, from, to, listings),
     };
   }
@@ -346,7 +364,7 @@ export function analyseDrop(input: DropInput): DropAnalysis {
   }
   return {
     scope: "full", from, to, firstImport: !record || record.to === null, timezone: pinned, fingerprint, digest, batch,
-    footers, pairing, interval, rounding, plan, planHash: hash, alreadyImported, toSend, overlap, pendingAtTo,
+    footers, pairing, interval, rounding, plan, planHash: hash, alreadyImported, toSend, overlap, pendingAtTo, ...(lastCommittedDate ? { lastCommittedDate } : {}),
     // Without the roundings (an incomplete pairing, or a rounding time refused), the replay still
     // holds every built activity: rounding moves cash only, so C7–C9 still run (C6 doesn't).
     replay: replaySet(effectiveInstants(rounding.computed ? plan : built.activities, stored.activities), built, stored.activities, from, to, listings),
