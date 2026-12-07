@@ -385,8 +385,11 @@ function refusalFindings(r: Refusal, statement: Statement, built: BuildResult, a
       return unpairedFindings(statement, built, analysis);
     case "interval-empty":
       return [finding("interval-empty", [pos("bankBook", statement.ledger[r.row].source)])];
-    case "opening-balance":
-      return [finding("opening-balance", [rowPos(statement, "bankBook", statement.sources.opening)])];
+    case "opening-balance": {
+      // With a stored start, the stored key it was compared with, by its date.
+      const start = analysis.interval?.start;
+      return [finding("opening-balance", [rowPos(statement, "bankBook", statement.sources.opening)], [], start?.kind === "stored" ? [start.date] : [])];
+    }
     case "interval-differs": {
       const rows = closingRows(statement, r.dates);
       return [finding("interval-differs", rows.length ? rows : [reportPos(statement, "bankBook")], [], r.dates)];
@@ -625,13 +628,16 @@ const disposalView = (d: Disposal): DisposalView => ({ purchaseDate: d.purchaseD
 const rowKey = (v: { purchaseDate: LocalDate; quantity: Decimal }) => `${v.purchaseDate}|${v.quantity.toString()}`;
 
 /**
- * A row and a disposal agree: Sale Amount, Purchase Amount and Realized Gain/Loss each within ₹0.01.
+ * A row and a disposal agree: the row's Purchase Quantity is its Sale Quantity (so a row with a bad
+ * quantity never takes a disposal another row could: round 6), and Sale Amount, Purchase Amount and
+ * Realized Gain/Loss are each within ₹0.01.
  * (The candidate windows, `near`, hold both the Sale Amount's and the Purchase Amount's bounds, so
  * dropping the Sale Amount's lower bound, or the Purchase Amount's test, here alone is an
  * equivalent mutant: rounds 3 and 5.)
  */
-const rowMatches = (r: RowView, d: DisposalView) =>
+const rowAmounts = (r: RowView, d: DisposalView) =>
   d.proceeds.within(r.saleAmount, PAISA) && d.cost.within(r.purchaseAmount, PAISA) && d.proceeds.sub(d.cost).within(r.gain, PAISA);
+const rowMatches = (r: RowView, d: DisposalView) => r.purchaseQuantity.eq(r.quantity) && rowAmounts(r, d);
 
 /** Rows to disposals, one-to-one by purchase date and quantity, amounts matching where they can. */
 function matchRows<R, D>(rows: readonly R[], disposals: readonly D[], rv: (r: R) => RowView, dv: (d: D) => DisposalView, work?: Work) {
@@ -661,8 +667,9 @@ function totalsMatch(rows: readonly RowView[], disposals: readonly DisposalView[
  * stands on its own.)
  */
 function groupMatches(rows: readonly RowView[], disposals: readonly DisposalView[], work?: Work): boolean {
-  if (rows.some((r) => !r.purchaseQuantity.eq(r.quantity))) return false;
   const a = matchRows(rows, disposals, (r) => r, (d) => d, work);
+  // Out of budget, the matching wasn't finished: not a pass.
+  if (work?.out) return false;
   return a.left.length === 0 && a.right.length === 0 && a.pairs.every((p) => p.ok) && totalsMatch(rows, disposals);
 }
 
@@ -759,7 +766,9 @@ function realisedCheck(statement: Statement, analysis: DropAnalysis, disposals: 
   // Diagnostics only for what's left over.
   for (const p of a.pairs) {
     if (p.ok) continue;
-    out.push(...groupFindings(p.left, p.right.recordId, disposalsOf.get(p.right.recordId) ?? [], where).map((f) => note(f, p.right.recordId)));
+    out.push(...groupFindings(p.left, p.right.recordId, disposalsOf.get(p.right.recordId) ?? [], where, work).map((f) => note(f, p.right.recordId)));
+    // The diagnostics charge the same budget: out of it, they stop there.
+    if (work.out) return evaluated([finding("matching-budget", [reportPos(statement, "capitalGainLoss")])]);
   }
   for (const g of a.left) out.push(finding("gains-group-unmatched", at(g)));
   for (const s of a.right) {
@@ -774,14 +783,16 @@ function realisedCheck(statement: Statement, analysis: DropAnalysis, disposals: 
  * amounts matching where they can. Amount findings name the row, the sale and the relieved buy;
  * the totals finding names the rows and the sale.
  */
-function groupFindings(group: readonly GainsRow[], saleId: string, disposals: readonly Disposal[], where: Where): Finding[] {
+function groupFindings(group: readonly GainsRow[], saleId: string, disposals: readonly Disposal[], where: Where, work?: Work): Finding[] {
   const out: Finding[] = [];
   const at = (r: GainsRow) => [pos("capitalGainLoss", r.source)];
   const sale = where([saleId]);
   for (const r of group) if (!r.purchaseQuantity.eq(r.saleQuantity)) out.push(finding("gains-row-quantity", at(r)));
-  const a = matchRows(group, disposals, rowView, disposalView);
+  const a = matchRows(group, disposals, rowView, disposalView, work);
+  if (work?.out) return [];
   for (const p of a.pairs) {
-    if (p.ok) continue;
+    // A pair that fails on the row's quantity alone has its quantity finding above.
+    if (p.ok || rowAmounts(rowView(p.left), disposalView(p.right))) continue;
     const lot = where([p.right.lotRecordId]);
     out.push(finding("gains-row-amounts", [...at(p.left), ...sale.at, ...lot.at], [...sale.recordIds, ...lot.recordIds]));
   }
