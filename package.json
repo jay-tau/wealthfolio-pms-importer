@@ -20,7 +20,9 @@
     "check:package": "node scripts/check-package.mjs",
     "lint": "tsc --noEmit",
     "type-check": "tsc --noEmit",
-    "test": "node --test tests/*.test.mjs tests/*.test.ts",
+    "test": "pnpm test:unit && pnpm test:sweep",
+    "test:unit": "node --test tests/*.test.mjs tests/*.test.ts",
+    "test:sweep": "node --test tests/sweep/*.test.ts",
     "spike": "node spike/run.mjs",
     "changelog": "node scripts/changelog.mjs"
   },
