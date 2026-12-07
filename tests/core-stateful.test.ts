@@ -12,7 +12,8 @@
 // - nothing is stored while a refusal is returned;
 // - the checkpoint never moves backwards;
 // - the interval never empties on these untampered drops.
-// Lots against Open Lots need the FIFO replay of step 6.
+// - the account's lots (its committed rows replayed FIFO) are the generator's open lots at the
+//   checkpoint, as an exact multiset of security, buy date, quantity and cost.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -142,12 +143,16 @@ function drop(tc: TestCase, m: Model, from: string, to: string, opts: { crash?: 
       assert.equal(JSON.stringify(m.fake), before, "nothing is stored, or changed, while the checks refuse");
       return analysis;
     }
-    assert.ok(analysis.refusals.length > 0, "refused");
+    // Refused: by analyseDrop (an open batch, a gap), or by the checks alone (C2's first-import rule).
     if (m.batch) assert.ok(analysis.refusals.some((r) => r.code === "open-batch"));
-    // A later gap is C2's; a first import that doesn't start at inception fails C5's opening rule, or
-    // pairing when a settlement in it belongs to a trade before it (C2's first-import rules are step 6's).
+    // A later gap is C2's, refused by analyseDrop.
     else if (recordTo(m) !== null) assert.ok(analysis.refusals.some((r) => r.code === "gap"));
-    else assert.ok(analysis.refusals.some((r) => r.code === "opening-balance" || r.code === "unpaired-ledger"));
+    else {
+      // A first import that skips inception: C2's first-import rule fails it, whether or not pairing
+      // or C5 refuses too (a skipped prefix can close at zero and pair cleanly: step 6, round 16).
+      const c2 = report.checks.find((c) => c.check === "C2")!.findings.map((f) => f.code);
+      assert.ok(c2.some((c) => c.startsWith("first-import")), `C2: ${c2.join(",")}`);
+    }
     assert.equal(JSON.stringify(m.fake), before, "nothing is stored, or changed, while a refusal is returned");
     return analysis;
   }
@@ -314,8 +319,8 @@ const machine: hegel.stateful.StateMachine<Model> = {
     } },
     // Spec §11: the account's lots after each step are the generator's at the checkpoint. The fake's
     // POSTED rows dated ≤ the committed `to` are replayed (FIFO), whatever an open batch has saved
-    // after it, and compared with the history's open lots on that day: security, buy date and
-    // quantity exactly, cost within C8's tolerances (round 3, Codex 5).
+    // after it, and compared with the history's open lots on that day as an exact multiset of
+    // security, buy date, quantity and cost (rounds 3 and 4: lotKeys and wantKeys below).
     lotsAreTheGenerators: { alwaysCheck: true, check: (_tc, m) => {
       const to = recordTo(m);
       if (!to) return;

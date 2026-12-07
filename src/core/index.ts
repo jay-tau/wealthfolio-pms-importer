@@ -24,7 +24,7 @@ export {
   type DueTrade, type Leg, type Pair, type Pairing,
 } from "./pairing.ts";
 export {
-  addDays, batchStatus, compareOverlap, compareRows, duplicateIds, findGap, historyOrderViolations, fingerprintOf, timezoneMatches,
+  addDays, batchStatus, compareOverlap, compareRows, duplicateIds, findGap, historyOrder, historyOrderViolations, fingerprintOf, timezoneMatches,
   type BatchStatus, type Differing, type Gap, type Overlap, type OverlapField,
 } from "./periods.ts";
 export { canonicalSeconds, compareInstants, instantSeconds } from "./instant.ts";

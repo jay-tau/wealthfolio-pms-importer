@@ -388,10 +388,13 @@ function refusalFindings(r: Refusal, statement: Statement, built: BuildResult, a
     case "not-posted":
       return [finding("not-posted", [], r.recordIds)];
     case "footers":
-      // Each failing column, at its footer row.
+      // Each failing column, at its footer row; a Balance with the closing row it's compared with
+      // too: the last detail row, or with none the Opening Balance row (round 16).
       return analysis.footers.map((m) => {
         const at = rowPos(statement, "bankBook", statement.sources[m.footer]);
-        return finding("footers", [{ ...at, column: FOOTER_COLUMN[m.column] }]);
+        const last = statement.ledger.length ? statement.ledger[statement.ledger.length - 1].source : statement.sources.opening;
+        const closing = m.column === "balance" && last ? [pos("bankBook", last)] : [];
+        return finding("footers", [{ ...at, column: FOOTER_COLUMN[m.column] }, ...closing]);
       });
     case "unpaired-ledger":
       return unpairedFindings(statement, built, analysis);
@@ -417,7 +420,7 @@ function refusalFindings(r: Refusal, statement: Statement, built: BuildResult, a
       // Both sides (round 15): the rows that would come too early, and the committed row they'd
       // come before (stored: by its record ID).
       const w = planRows(analysis, r.recordIds);
-      return [finding("history-order", w.at, [...w.recordIds, r.committed])];
+      return [finding("history-order", w.at, w.recordIds.includes(r.committed) ? w.recordIds : [...w.recordIds, r.committed])];
     }
     case "overlap": {
       const o = analysis.overlap;
@@ -598,7 +601,13 @@ function holdingFindings(statement: Statement, fifo: ReturnType<typeof fifoRepla
     return finding(code, w.at, w.recordIds);
   };
   for (const [holding, { ids }] of replay) if (!listed.has(holding)) out.push(of(ids, "holding-missing"));
-  if (fifo.oversold.length) out.push(of(fifo.oversold, "oversold"));
+  if (fifo.oversold.length) {
+    // The sales, and the BUYs they did relieve: what the replay held (round 16).
+    const sold = new Set(fifo.oversold.map(refKey));
+    const relieved = fifo.disposals.filter((d) => sold.has(refKey({ recordId: d.saleRecordId, origin: d.saleOrigin })))
+      .map((d): TradeRef => ({ recordId: d.lotRecordId, origin: d.lotOrigin }));
+    out.push(of([...fifo.oversold, ...new Map(relieved.map((r) => [refKey(r), r])).values()], "oversold"));
+  }
   if (fifo.malformed.length) out.push(of(fifo.malformed, "malformed"));
   return out;
 }
@@ -857,7 +866,9 @@ function groupFindings(group: readonly GainsRow[], saleRef: TradeRef, disposals:
     out.push(finding("gains-disposal-unmatched", [...sale.at, ...lots.at], [...sale.recordIds, ...lots.recordIds]));
   }
   if (!totalsMatch(group.map(rowView), disposals.map(disposalView))) {
-    out.push(finding("gains-sale-totals", [...group.map((r) => pos("capitalGainLoss", r.source)), ...sale.at], sale.recordIds));
+    // Both sides (round 16): the rows summed, and the sale and the BUYs it relieves (the replay's totals).
+    const lots = where([...new Map(disposals.map((d) => [refKey(lotOf(d)), lotOf(d)])).values()]);
+    out.push(finding("gains-sale-totals", [...group.map((r) => pos("capitalGainLoss", r.source)), ...sale.at, ...lots.at], [...sale.recordIds, ...lots.recordIds]));
   }
   return out;
 }

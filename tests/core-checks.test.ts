@@ -178,8 +178,8 @@ test("footers: failing footers are C5's finding, and no matching is eligible", (
   assert.equal(r.analysis.pairing.eligible, false);
   const rep = check(r);
   assert.deepEqual(codes(rep, "C5"), ["footers"]);
-  // At the Grand Total row, its Balance column (15).
-  assert.deepEqual(result(rep, "C5").findings[0].at, [{ file: 2, report: "bankBook", ...pick(st.sources.grandTotal), column: 15 }]);
+  // At the Grand Total row, its Balance column (15), and the last detail row it's compared with (round 16).
+  assert.deepEqual(result(rep, "C5").findings[0].at, [{ file: 2, report: "bankBook", ...pick(st.sources.grandTotal), column: 15 }, { file: 2, report: "bankBook", ...pick(st.ledger[st.ledger.length - 1].source) }]);
   assert.deepEqual(failing(rep), ["C5", "C6"]);
 });
 
@@ -515,8 +515,13 @@ test("C9: per sale, the summed amounts within ₹0.005 × rows + ₹0.005 of the
     const realised = st.realised.map((g, k) => (k === a ? { ...g, saleAmount: D("769.5387").add(D(shift)) } : k === b ? { ...g, saleAmount: D("219.8682").add(D(shift)) } : g));
     const rep = check(r, { st: { ...st, realised } });
     assert.deepEqual(codes(rep, "C9"), ok ? [] : ["gains-sale-totals"], shift);
-    // Both rows and the sale (S1).
-    if (!ok) assert.deepEqual(result(rep, "C9").findings[0].at.slice(2), [{ file: 1, report: "transactionStatement", ...pick(tsRow(r, 9, "2026-11-19")) }]);
+    // Both rows, the sale (S1) and the BUYs it relieved (16/11's and 17/11's INDUSTRIES buys: round 16).
+    if (!ok) {
+      assert.deepEqual(result(rep, "C9").findings[0].at.slice(2), [
+        { file: 1, report: "transactionStatement", ...pick(tsRow(r, 9, "2026-11-19")) },
+        { file: 1, report: "transactionStatement", ...pick(tsRow(r, 7, "2026-11-16")) }, { file: 1, report: "transactionStatement", ...pick(tsRow(r, 5, "2026-11-17")) },
+      ]);
+    }
   }
   // Purchase and gain sums alike.
   const exactCost = [D("701.3181"), D("202.7882")];
@@ -820,7 +825,8 @@ test("round 1, item 8: a Bank Book with only an Opening Balance parses, and C5 c
   const off = { ...st, footers: { ...st.footers, grandTotal: { ...st.footers.grandTotal, balance: D("8972.43") } } };
   const o = run(f, off);
   assert.deepEqual(o.analysis.footers, [{ footer: "grandTotal", column: "balance" }]);
-  assert.deepEqual(result(check(o), "C5").findings.map((x) => x.at), [[{ file: 2, report: "bankBook", ...pick(st.sources.grandTotal), column: 15 }]]);
+  // With no detail row, the Opening Balance row it's compared with (round 16).
+  assert.deepEqual(result(check(o), "C5").findings.map((x) => x.at), [[{ file: 2, report: "bankBook", ...pick(st.sources.grandTotal), column: 15 }, { file: 2, report: "bankBook", ...pick(st.sources.opening!) }]]);
 });
 
 test("round 1, item 11: a sale that relieves a same-day buy notes the order in its C8 and C9 findings", () => {
@@ -1944,7 +1950,7 @@ test("round 8, Codex 5: s09's Bank Total with only its Buy/Sell Amount's sign, o
     assert.deepEqual(d.problems, []);
     const rep = check(run(emptyFake(), d.statement!));
     assert.deepEqual([failing(rep), codes(rep, "C5")], [["C5"], ["footers"]], String(column));
-    assert.deepEqual(result(rep, "C5").findings[0].at.map((a) => [a.report, a.column]), [["bankBook", column]]);
+    assert.deepEqual(result(rep, "C5").findings[0].at.map((a) => [a.report, a.column]).slice(0, 1), [["bankBook", column]]);
   }
 });
 
@@ -2861,4 +2867,61 @@ test("round 15, Codex 6: the Bank Total's Income and the Grand Total's Expenses 
   const st = d.statement!;
   const rep = check(run(emptyFake(), st));
   assert.deepEqual(result(rep, "C5").findings.map((f) => [f.code, f.at[0].record, f.at[0].column]), [["footers", st.sources.bankTotal.record, 12], ["footers", st.sources.grandTotal.record, 13]]);
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Step 6, review round 16
+
+test("round 16, Codex 1: a sale's summed Purchase Amount off (s01's 701.31 and 202.78) names the rows, the sale and the BUYs it relieved", () => {
+  let e = editLine(s01Texts(), 3, ",100.1883,701.32,PR0001,", ",100.1883,701.31,PR0001,");
+  e = editLine(e.texts, 3, ",101.3941,202.79,PR0004,", ",101.3941,202.78,PR0004,");
+  const d = readDrop(e.texts);
+  assert.deepEqual(d.problems, []);
+  const r = run(emptyFake(), d.statement!);
+  const rep = check(r);
+  assert.deepEqual([failing(rep), codes(rep, "C9")], [["C9"], ["gains-sale-totals"]]);
+  const f = result(rep, "C9").findings[0];
+  const ts = (q: number, date: string) => ({ file: 1, report: "transactionStatement", ...pick(tsRow(r, q, date)) });
+  assert.deepEqual(f.at.filter((a) => a.report === "transactionStatement"), [ts(9, "2026-11-19"), ts(7, "2026-11-16"), ts(5, "2026-11-17")]);
+});
+
+test("round 16, Codex 2: s01's Bank Total Balance a paisa off names the footer's Balance and the last detail row (record 18)", () => {
+  const e = editLine(s01Texts(), 1, '"12,500.00","6,012.90",,,,', '"12,500.00","6,012.91",,,,');
+  const st = readDrop(e.texts).statement!;
+  const rep = check(run(emptyFake(), st));
+  assert.deepEqual(result(rep, "C5").findings.map((f) => f.at.map((a) => [a.record, a.column])), [[[st.sources.bankTotal.record, 15], [18, undefined]]]);
+  assert.equal(st.ledger[st.ledger.length - 1].source.record, 18);
+});
+
+test("round 16, Codex 3: on an identity stop (s01 re-dropped under another timezone), C10 still runs: it passes, and fails on a mismatched credit", () => {
+  const ok = check(run(afterS01(), S01(), "UTC"));
+  assert.equal(result(ok, "C3").status, "pass");
+  assert.deepEqual([run(afterS01(), S01(), "UTC").analysis.scope, result(ok, "C10").status], ["identity", "pass"]);
+  const e = editLine(s01Texts(), 5, "Cash Deposits,18/11/2026,18/11/2026,", "Cash Deposits,17/11/2026,17/11/2026,");
+  const bad = check(run(afterS01(), readDrop(e.texts).statement!, "UTC"));
+  assert.deepEqual(codes(bad, "C10"), ["capital-unmatched", "deposit-unmatched"]);
+});
+
+test("round 16, Codex 4: a pending buy booked at ₹9.999, printed ₹10.01, Rec/Payable −₹10.01: C4 alone fails; C6 allows the ₹0.011", () => {
+  const st = csvDrop({ from: D1, to: D1, trades: [{ date: D1, settle: D2, price: "9.999", settlement: "10.01" }], rows: [START[0]], appraisal: { cash: "100", recPayable: "-10.01" } });
+  const rep = check(run(emptyFake(), st));
+  assert.deepEqual([failing(rep), codes(rep, "C4"), result(rep, "C6").status], [["C4"], ["settlement-amount"], "pass"]);
+});
+
+test("round 16, the both-sides audit: an oversold sale names the BUYs it did relieve", () => {
+  // Two ETF shares held; a sale of three.
+  const st = csvDrop({
+    from: D1, to: D2, trades: [BUY2, { side: "Sell", date: D2, qty: "3", price: "10" }],
+    rows: [...START, { kind: "sell", date: D2, amount: "30", balance: "110" }], lots: [{ sec: "IND", date: D1, price: "1" }],
+    gains: [{ saleDate: D2, qty: "3", saleAmount: "30", ref: "R1", purchaseDate: D1, purchaseAmount: "30", gain: "0" }],
+  });
+  const r = run(emptyFake(), st);
+  const over = result(check(r), "C7").findings.find((x) => x.code === "oversold")!;
+  assert.deepEqual(over.at, [{ file: 1, report: "transactionStatement", ...pick(st.trades[1].source) }, { file: 1, report: "transactionStatement", ...pick(st.trades[0].source) }]);
+});
+
+test("round 16, agy 1: history-order lists its committed row once, even when that ID is among the late ones (a duplicate ID)", () => {
+  const s = s01();
+  const late = check(s, { analysis: { ...s.analysis, refusals: [{ code: "history-order", check: "C11", recordIds: ["ws1:late", "ws1:dup"], committed: "ws1:dup" }] } });
+  assert.deepEqual(result(late, "C11").findings.map((f) => f.recordIds), [["ws1:late", "ws1:dup"]]);
 });

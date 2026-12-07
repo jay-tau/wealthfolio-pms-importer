@@ -13,7 +13,7 @@ import {
   type AccountRecord, type BuildResult, type DropInput, type Interval, type Listings, type StoredActivity, type StoredState, MAX_OFFSET, PAIRING_BUDGET, accountKey, analyseDrop as analyseDropRaw, build,
   canonicalInstant, canonicalSeconds, checkDrop, commit, digestOf, fingerprintOf, instantSeconds, intervalKey, localDateOf, offsetText, pairSettlements, planHash,
   intervalStart, recordWithBatch, recoveryTimes, replaySet, timeOf, timezoneMatches, tradeMetadata, walkChecker, walkInterval, walkPasses,
-  type DueTrade, type Pair, addDays, batchStatus, byInstant, carryIns, compareInstants, compareOverlap, compareRows, dayRanks, duplicateIds, historyOrderViolations, parseRecord,
+  type DueTrade, type Pair, addDays, batchStatus, byInstant, carryIns, compareInstants, compareOverlap, compareRows, dayRanks, duplicateIds, historyOrder, historyOrderViolations, parseRecord,
   MAX_GENERATION_LENGTH, MAX_ORDER, MAX_STORAGE_KEY_LENGTH, RETIMED_WINDOW, floorMs, inMargin, localSecondsOf, RANGE_DAYS, isValidGeneration, rowClassKey, STORAGE_PAYLOAD_LIMIT, decodeDays, encodeDays, recordPayloadBytes, serializeRecord, storagePayloadBytes,
 } from "../src/core/index.ts";
 
@@ -2286,6 +2286,8 @@ test("agy 3: a committed instant that doesn't parse fails every fresh row (close
   const fresh = [{ recordId: "ws1:a", localDate: "2026-11-17", instant: "2026-11-17T03:30:01Z" }, { recordId: "ws1:b", localDate: "2026-11-17", instant: "2026-11-17T03:30:02Z" }];
   assert.deepEqual(historyOrderViolations(fresh, [committed("2026-11-16T03:30:01Z")], "2026-11-16"), []);
   assert.deepEqual(historyOrderViolations(fresh, [committed("not a time")], "2026-11-16"), ["ws1:a", "ws1:b"]);
+  // C11's finding names the unreadable committed row too: the side they can't be ordered against (step 6, round 16).
+  assert.deepEqual(historyOrder(fresh, [committed("not a time")], "2026-11-16"), { late: ["ws1:a", "ws1:b"], committed: "ws1:old" });
   // Rows on or after the earliest fresh date, and after the record's `to`, aren't history.
   assert.deepEqual(historyOrderViolations(fresh, [{ ...committed("not a time"), localDate: "2026-11-17" }], "2026-11-17"), []);
 });
