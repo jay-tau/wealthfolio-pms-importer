@@ -1,0 +1,87 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { join, resolve } from "node:path";
+import { after, test } from "node:test";
+import { pathToFileURL } from "node:url";
+
+// The first-run components (spec §8 step 2), bundled with esbuild (Vite's own) as tests/addon.test.mjs
+// does, and rendered to static markup: what each question shows, what's preselected, and what can't
+// be chosen. Made-up accounts and listings only.
+
+const esbuild = createRequire(createRequire(import.meta.url).resolve("vite"))("esbuild");
+await mkdir(resolve("node_modules/.cache"), { recursive: true });
+const temporary = await mkdtemp(resolve("node_modules/.cache/pms-components-test-"));
+after(() => rm(temporary, { recursive: true, force: true }));
+const entry = join(temporary, "entry.tsx");
+await writeFile(entry, `
+import { renderToStaticMarkup } from "react-dom/server";
+import { AccountPicker, ListingCard, OneDeviceNote, ONE_DEVICE_NOTE } from ${JSON.stringify(resolve("src/components/first-run/index.ts"))};
+export { ONE_DEVICE_NOTE };
+const noop = () => {};
+export const note = () => renderToStaticMarkup(<OneDeviceNote />);
+export const picker = (choices, busy = false) => renderToStaticMarkup(<AccountPicker choices={choices} busy={busy} onChoose={noop} onCreate={noop} />);
+export const card = (props) => renderToStaticMarkup(<ListingCard searching={false} busy={false} onSearch={noop} onConfirm={noop} {...props} />);
+`);
+const outfile = join(temporary, "entry.mjs");
+await esbuild.build({ entryPoints: [entry], outfile, bundle: true, format: "esm", platform: "node", jsx: "automatic", packages: "external", logLevel: "silent" });
+const ui = await import(pathToFileURL(outfile).href);
+
+const account = (id, name) => ({ id, name, accountType: "SECURITIES", currency: "INR", isActive: true, isArchived: false, trackingMode: "TRANSACTIONS" });
+const inputs = (html) => [...html.matchAll(/<input[^>]*>/g)].map((m) => m[0]);
+
+test("the one-device note says to import from one device only", () => {
+  assert.ok(ui.note().includes(ui.ONE_DEVICE_NOTE));
+  assert.equal(ui.ONE_DEVICE_NOTE, "Import into this account from one device only.");
+});
+
+test("the account picker offers the offered accounts, says why others aren't, and can create one named PMS", () => {
+  const html = ui.picker({
+    offered: [{ account: account("a1", "Made-up empty"), kind: "empty" }, { account: account("a2", "Made-up earlier"), kind: "this-client" }],
+    notOffered: [{ account: account("a3", "Made-up busy"), reason: "not-empty" }, { account: account("a4", "Made-up other"), reason: "other-client" }],
+  });
+  assert.ok(html.includes("Made-up empty") && html.includes("Made-up earlier"));
+  assert.ok(!html.includes("Made-up busy") && !html.includes("Made-up other"), "accounts not offered aren't listed by name");
+  assert.ok(html.includes("2 accounts aren&#x27;t offered: it already has activities; another client&#x27;s statements were imported into it."));
+  assert.equal(inputs(html).filter((i) => i.includes('type="radio"')).length, 2);
+  assert.ok(inputs(html).every((i) => !i.includes("checked")), "no account is preselected");
+  assert.ok(html.includes("Create an account named PMS"));
+  // With nothing offered, creating is the one way on.
+  const none = ui.picker({ offered: [], notOffered: [] });
+  assert.ok(!none.includes("Use this account") && none.includes("Create an account named PMS"));
+  // Busy: every control waits.
+  assert.ok(/<button[^>]*disabled/.test(ui.picker({ offered: [], notOffered: [] }, true)));
+});
+
+test("a listing card shows the printed name and ISIN, preselects the top NSE result, and can't confirm a blocked one", () => {
+  const result = (symbol, mic, quoteType, name) => ({ symbol: `${symbol}.NS`, canonicalSymbol: symbol, canonicalExchangeMic: mic, exchangeName: mic === "XNSE" ? "NSE" : "BSE", quoteType, longName: name, currency: "INR" });
+  const listing = (symbol, mic) => ({ symbol, exchangeMic: mic, quoteCcy: "INR", instrumentType: "EQUITY" });
+  const html = ui.card({
+    isin: "INF000Z01018", name: "EXAMPLE NIFTY 50 ETF",
+    suggestions: {
+      searched: true, preselected: 1,
+      options: [
+        { result: result("EXAMC", "XNSE", "EQUITY", "EXAMPLE ASSET MANAGEMENT LTD"), listing: listing("EXAMC", "XNSE"), blocked: [], kindMismatch: true },
+        { result: result("EXETF", "XNSE", "ETF", "EXAMPLE NIFTY ETF"), listing: listing("EXETF", "XNSE"), blocked: [], kindMismatch: false },
+        { result: result("EXETF", "XBOM", "ETF", "EXAMPLE NIFTY ETF"), listing: listing("EXETF", "XBOM"), blocked: ["not-nse"], kindMismatch: false },
+      ],
+    },
+  });
+  assert.ok(html.includes("EXAMPLE NIFTY 50 ETF") && html.includes("ISIN INF000Z01018"));
+  const radios = inputs(html).filter((i) => i.includes('type="radio"'));
+  assert.equal(radios.length, 3);
+  assert.ok(!radios[0].includes("checked") && radios[1].includes("checked") && !radios[2].includes("checked"), "the ETF is preselected");
+  assert.ok(radios[2].includes("disabled"), "the BSE listing can't be chosen");
+  assert.ok(html.includes("not an NSE listing"));
+  assert.ok(html.includes("its kind doesn&#x27;t match the ISIN&#x27;s"));
+  assert.ok(html.includes("Confirm this listing"));
+});
+
+test("a listing card without results says why and offers a typed search", () => {
+  const unsearched = ui.card({ isin: "INE000X01015", name: "EXAMPLE INDUSTRIES LTD", suggestions: { options: [], searched: false } });
+  assert.ok(unsearched.includes("This ISIN isn&#x27;t searched automatically. Type a search below."));
+  const empty = ui.card({ isin: "INE000X01014", name: "EXAMPLE INDUSTRIES LTD", suggestions: { options: [], searched: true }, problem: "That listing is already confirmed for another security." });
+  assert.ok(empty.includes("Nothing suitable was found.") && empty.includes('role="alert"'));
+  assert.ok(empty.includes("Search for EXAMPLE INDUSTRIES LTD"));
+  assert.ok(ui.card({ isin: "INE000X01014", name: "X", suggestions: undefined }).includes("Searching…"));
+});
