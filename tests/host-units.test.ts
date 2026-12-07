@@ -613,3 +613,25 @@ test("host errors: fixed descriptions with positions only", () => {
   assert.equal(new HostError("check-import-invalid", { recordIds: [ID, ID] }).message, "Wealthfolio's check found rows it can't import (2 rows).");
   for (const t of hostErrorTexts()) assert.ok(!/\d/.test(t.replace("two minutes", "")), `no figures: ${t}`);
 });
+
+test("the wait gives up at the deadline, with a clock that moves only when told: no read or pause after it", { timeout: 20_000 }, async () => {
+  const { manualClock } = await import("../src/host/fake.ts");
+  const { answerFirstRun, statementOf, world } = await import("./support/host-world.ts");
+  const { HOLDINGS_TIMEOUT_MS, evaluateDrop, importDrop } = await import("../src/host/index.ts");
+  const w = world();
+  const clock = manualClock(Date.parse("2027-06-01T00:00:00Z"));
+  w.host.now = () => clock.now();
+  const deps = { ...w.deps, clock };
+  const files = ["s01-inception/transaction-statement.csv", "s01-inception/bank-book.csv", "s01-inception/open-lots.csv", "s01-inception/capital-gain-loss.csv", "s01-inception/portfolio-appraisal.csv", "s01-inception/capital-register.csv"];
+  const accountId = await answerFirstRun(w, statementOf(files));
+  w.host.autoRecalculate = false;
+  const run = importDrop(deps, await evaluateDrop(deps, accountId, statementOf(files)));
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+  for (let i = 0; i < 40 && !w.host.calls.includes("holdings"); i++) await settle();
+  clock.advance(HOLDINGS_TIMEOUT_MS);
+  let outcome: unknown = "pending";
+  void run.then((o) => (outcome = o));
+  for (let i = 0; i < 40 && outcome === "pending"; i++) await settle();
+  assert.ok(typeof outcome === "object" && (outcome as { kind: string; error: { code: string } }).error.code === "holdings-timeout", "it ended at the deadline");
+  assert.equal(clock.sleepers(), 0);
+});
