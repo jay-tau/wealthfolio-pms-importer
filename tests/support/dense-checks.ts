@@ -13,7 +13,11 @@ const n = Number(process.argv[2]);
 
 /** Money with two decimals from paise. */
 const rupees = (paise: number) => `${Math.floor(paise / 100)}.${String(paise % 100).padStart(2, "0")}`;
-interface Shape { lots: string[]; sales: { quantity: string; amount: string }[]; nudge?: (k: number) => string; nudgeCost?: (k: number) => string; scramble?: boolean; forward?: boolean }
+interface Shape {
+  lots: string[]; sales: { quantity: string; amount: string }[]; nudge?: (k: number) => string; nudgeCost?: (k: number) => string; scramble?: boolean; forward?: boolean;
+  /** A wrong gain printed on relief j of sale k (the group then fails, so its diagnostics run). */
+  wrongGain?: (k: number, j: number) => string;
+}
 const SHAPES: Record<string, (n: number) => Shape> = {
   // Codex's: n one-share sales at ₹15, relieving lots at distinct costs (₹10.00, ₹10.02, …).
   "equal-proceeds": (n) => ({ lots: Array.from({ length: n }, (_, k) => rupees(1000 + 2 * k)), sales: Array.from({ length: n }, () => ({ quantity: "1", amount: "15" })) }),
@@ -40,6 +44,15 @@ const SHAPES: Record<string, (n: number) => Shape> = {
   "equal-totals-forward": (n) => ({ ...SHAPES["equal-totals"](n), forward: true }),
   // Beyond the windows (round 5): four-share sales whose reliefs share their dates, totals, cheapest
   // and dearest costs (₹10 and ₹990), differing only in the middle two: the matching budget's case.
+  // Round 6 (Codex 1): one sale of n shares relieving n lots over 201 nearby costs, each row printed
+  // with its own wrong gain: the group fails, and the diagnostics' row matching must stay bounded.
+  "one-sale-diagnostics": (n) => ({
+    lots: Array.from({ length: n }, (_, k) => rupees(1000 + (k % 201))), sales: [{ quantity: String(n), amount: rupees(1500 * n) }],
+    wrongGain: (_k, j) => rupees(2 + (j % 9_000)),
+    // Each Sale Amount a paisa high: within a row's tolerance, but the group's total is past its
+    // window, so the predicate never runs and only the diagnostics match the rows.
+    nudge: () => "0.01",
+  }),
   "middle-costs": (n) => ({ lots: Array.from({ length: n }, (_, k) => ["10", rupees(49000 + 3 * k), rupees(49000 - 3 * k), "990"]).flat(), sales: Array.from({ length: n }, () => ({ quantity: "4", amount: "1200" })) }),
   // Every group fits every sale: proceeds within a paisa of each other (₹15.00 and ₹15.01), costs ₹10.
   "all-compatible": (n) => ({ lots: Array.from({ length: n }, () => "10"), sales: Array.from({ length: n }, (_, k) => ({ quantity: "1", amount: k % 2 ? "15.01" : "15" })) }),
@@ -102,7 +115,7 @@ if (mode === "lots") {
   // decimals), the groups listed in reverse. See SHAPES below for each.
   const shape = SHAPES[mode.slice(6)];
   if (!shape) throw new Error(`unknown shape ${mode}`);
-  const { lots, sales, nudge, nudgeCost, scramble, forward } = shape(n);
+  const { lots, sales, nudge, nudgeCost, scramble, forward, wrongGain } = shape(n);
   const st0 = csvDrop({ from: day, to: day, trades: [{ date: day, price: "1" }], rows: [{ kind: "dep", date: day, amount: "100000", balance: "100000" }, { kind: "buy", date: day, amount: "1", balance: "99999" }] });
   const a = analyse(emptyFake(), st0, listings, "Asia/Kolkata");
   built = a.built;
@@ -113,10 +126,10 @@ if (mode === "lots") {
   // The disposals' exact two-decimal amounts, as decimals.
   const plain = (f: { num: bigint; den: bigint }) => D(String(f.num * (1_000_000n / f.den))).mul(D("0.000001"));
   const row = { ...st0.realised[0], isin: ISIN, name: "EXAMPLE NIFTY 50 ETF", saleDate: day, saleQuantity: D("1"), purchaseQuantity: D("1"), purchaseDate: "2026-11-13", position: 0, source: { file: 4, record: 2, line: 2 } };
-  const groups = sales.map((_, k) => disposals.filter((d) => d.saleRecordId === `SELL-${lots.length + k}`).map((d) => {
+  const groups = sales.map((_, k) => disposals.filter((d) => d.saleRecordId === `SELL-${lots.length + k}`).map((d, j) => {
     const sa = plain(d.proceeds).add(D(nudge?.(k) ?? "0"));
     const pa = plain(d.cost).add(D(nudgeCost?.(k) ?? "0"));
-    return { ...row, saleRef: `SR${k}`, saleQuantity: d.quantity, purchaseQuantity: d.quantity, saleAmount: sa, purchaseAmount: pa, gain: sa.sub(pa) };
+    return { ...row, saleRef: `SR${k}`, saleQuantity: d.quantity, purchaseQuantity: d.quantity, saleAmount: sa, purchaseAmount: pa, gain: sa.sub(pa).add(D(wrongGain?.(k, j) ?? "0")) };
   }).reverse());
   if (!forward) groups.reverse();
   // A fixed scramble (a multiplicative step through the indexes) instead of the reverse.

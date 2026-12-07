@@ -42,8 +42,10 @@ function stored(h: History, k: number | undefined): Fake {
   if (k === undefined) return f;
   const d = readDrop(Object.values(render(slice(h, h.inception, h.days[k]))));
   assert.deepEqual(d.problems, []);
-  const a = analyse(f, d.statement!, LISTINGS, TZ).analysis;
-  assert.deepEqual(a.refusals, []);
+  const { built, analysis: a } = analyse(f, d.statement!, LISTINGS, TZ);
+  // The prefix is staged only as the host would: its check report admits it (round 6).
+  const r = checkDrop({ statement: d.statement!, built, analysis: a, account: ACCOUNT });
+  assert.ok(r.importable, describe(r));
   importInto(f, a, a.toSend.map((i) => storedFromPlan(a.plan[i])));
   return f;
 }
@@ -84,6 +86,7 @@ test("each file tampering fails its own check and no other (C7 with C8): the res
     // The untampered drop, on the same draw: what every check not tampered with must still give.
     const baseline = reportOf(f, p);
     assert.deepEqual([failing(baseline), baseline.other], [[], []], describe(baseline));
+    assert.ok(baseline.importable, describe(baseline));
     const variants = tamperings(p, committedTo);
     for (const v of variants) {
       seen.add(`${v.check} ${committedTo === undefined ? "empty" : "committed"}`);

@@ -222,3 +222,13 @@ test("checks: 1,200 sales differing only in their reliefs' middle costs run C9 o
   assert.ok(out.codes.includes("matching-budget"), JSON.stringify(out.codes));
   assert.ok(out.ms < 5_000, `${out.ms} ms`);
 });
+
+// Round 6 (Codex 1): a failing group's diagnostics charge the budget too. One sale of 19,000 shares
+// over 201 nearby costs, every row with its own wrong gain: before, 4.6 s with 2 units charged.
+test("checks: a 19,000-relief sale whose rows all fail stays within the budget's time, and fails C9", () => {
+  const out = denseChecks(19_000, "shape:one-sale-diagnostics") as ReturnType<typeof denseChecks> & { work: { C9: number }; codes: string[] };
+  assert.equal(out.statuses.C9, "fail");
+  // Charged by the diagnostics (before, 2 units), within the budget.
+  assert.ok(out.work.C9 > 10_000 && out.work.C9 <= 1_000_000, `${out.work.C9}`);
+  assert.ok(out.ms < 5_000, `${out.ms} ms`);
+});

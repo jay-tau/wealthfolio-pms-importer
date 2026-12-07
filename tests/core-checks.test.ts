@@ -1634,3 +1634,114 @@ test("round 5, mutation pass: the work accounting: each item read and each candi
   assert.equal(m.pairs.filter((p) => p.ok).length, 1);
   assert.ok(nested.used >= 3 + 4 + 2, `${nested.used}`);
 });
+
+// ---------------------------------------------------------------------------------------------------
+// Step 6, review round 6
+
+test("round 6, item 1: a leftover group's diagnostics charge the budget, and running out there fails C9 on it", () => {
+  // SR0001's Sale Amounts (and gains) each ₹0.008 high: each row within its ₹0.01 (printed 769.54 and
+  // 219.87 against 769.5387 and 219.8682), the total ₹0.0191 off, past its ₹0.015 window, so the
+  // predicate never runs and only the diagnostics match the rows.
+  const r = s01();
+  const st = { ...r.st, realised: r.st.realised.map((g) => (g.saleRef === "SR0001" ? { ...g, saleAmount: g.saleAmount.add(D("0.008")), gain: g.gain.add(D("0.008")) } : g)) };
+  const full = check(r, { st });
+  assert.deepEqual(codes(full, "C9"), ["gains-sale-totals"]);
+  const used = full.matchingWork.C9;
+  // The groups-to-sales matching alone, as checkDrop makes it: the rest is the diagnostics'.
+  const sales = r.analysis.replay.filter((x) => x.type === "SELL" && x.origin === "rebuilt");
+  const disposals = fifoReplay(r.analysis.replay).disposals;
+  const of = new Map(sales.map((x) => [x.recordId, disposals.filter((d) => d.saleRecordId === x.recordId)]));
+  const outer = new Work(MATCHING_BUDGET);
+  matchingsForTests.sales(["SR0001", "SR0002"].map((ref) => st.realised.filter((g) => g.saleRef === ref)), sales, of, outer);
+  assert.ok(outer.used < used, `${outer.used} < ${used}`);
+  // A budget the matching fits and the diagnostics don't: they stop, and C9 fails on the budget.
+  const short = checkDrop({ statement: st, built: r.built, analysis: r.analysis, account: ACCOUNT, matchingBudget: outer.used });
+  assert.deepEqual(codes(short, "C9"), ["matching-budget"]);
+});
+
+test("round 6, item 1 (agy 2): a group doesn't pass when the budget runs out inside its predicate", () => {
+  const r = s01();
+  const sale = r.analysis.replay.find((x) => x.type === "SELL" && x.isin === IND)!;
+  const disposals = fifoReplay(r.analysis.replay).disposals.filter((d) => d.saleRecordId === sale.recordId);
+  const group = r.st.realised.filter((g) => g.saleRef === "SR0001");
+  assert.equal(matchingsForTests.sales([group], [sale], new Map([[sale.recordId, disposals]]), new Work(1000)).pairs[0].ok, true);
+  // Enough for the outer matching (2 items, 1 candidate), not for the rows inside the predicate.
+  const tight = new Work(4);
+  assert.deepEqual([matchingsForTests.sales([group], [sale], new Map([[sale.recordId, disposals]]), tight).pairs.filter((p) => p.ok).length, tight.out], [0, true]);
+});
+
+test("round 6, item 2: a row with a bad Purchase Quantity doesn't take the only disposal another row fits", () => {
+  // Lots of ₹10 and ₹12 sold together for ₹30; both rows print a ₹10 Purchase Amount, the first with Purchase Quantity 2.
+  const items = [
+    item({ type: "BUY", localDate: "2026-11-18", isin: Q, quantity: D("1"), amount: D("10"), recordId: "qa", dayOrder: 90 }),
+    item({ type: "BUY", localDate: "2026-11-18", isin: Q, quantity: D("1"), amount: D("12"), recordId: "qb", dayOrder: 91 }),
+    item({ type: "SELL", localDate: "2026-11-19", isin: Q, quantity: D("2"), amount: D("30"), recordId: "qs", dayOrder: 90 }),
+  ];
+  const rows = [
+    qRow({ saleRef: "SRQ", purchaseDate: "2026-11-18", saleAmount: D("15"), purchaseAmount: D("10"), gain: D("5"), purchaseQuantity: D("2"), source: { file: 4, record: 81, line: 81 } }),
+    qRow({ saleRef: "SRQ", purchaseDate: "2026-11-18", saleAmount: D("15"), purchaseAmount: D("10"), gain: D("5"), source: { file: 4, record: 82, line: 82 } }),
+  ];
+  const rep = withQ(items, rows);
+  const amounts = result(rep, "C9").findings.filter((f) => f.code === "gains-row-amounts");
+  // The second row takes the ₹10 lot; the first, with its bad quantity, is the one left with the ₹12.
+  assert.deepEqual([codes(rep, "C9").filter((c) => c !== "gains-sale-totals"), amounts.map((f) => f.at[0].record)], [["gains-row-quantity", "gains-row-amounts"], [81]]);
+});
+
+test("round 6, item 3: an Opening Balance that doesn't continue the stored key names that key's date", () => {
+  const st = S03();
+  const r = run(afterS01(), { ...st, openingBalance: st.openingBalance!.add(D("1")) });
+  const f = result(check(r), "C5").findings.find((x) => x.code === "opening-balance")!;
+  assert.deepEqual([f.at, f.dates], [[{ file: 2, report: "bankBook", ...pick(st.sources.opening!) }], ["2026-11-19"]]);
+});
+
+test("round 6, Codex 4: a settled ₹0.01 sale with ₹0.03 STT printed at ₹0.02 fails C4 alone (its expected Settlement Amount is −₹0.02)", () => {
+  const r = s01();
+  const s2 = r.built.trades.findIndex((t) => t.trade.side === "SELL" && t.amount.eq(D("999.7996")));
+  const built = { ...r.built, trades: r.built.trades.map((t, i) => (i === s2 ? { ...t, amount: D("0.01"), trade: { ...t.trade, stt: D("0.03"), settlementAmount: D("0.02") } } : t)) };
+  const rep = check(r, { built });
+  assert.deepEqual([failing(rep), codes(rep, "C4")], [["C4"], ["settlement-amount"]]);
+});
+
+test("round 6, Codex 5: a carried-in pending buy counts in C6's replay-cash tolerance", () => {
+  // 16/11: ₹100 in, a ₹10 buy with ₹0.01 STT pending until 19/11, its Settlement Amount printed 10.02.
+  const f = emptyFake();
+  const d1 = csvDrop({ from: "2026-11-16", to: "2026-11-16", trades: [{ date: "2026-11-16", settle: "2026-11-19", price: "10", stt: "0.01" }], rows: [{ kind: "dep", date: "2026-11-16", amount: "100", balance: "100" }] });
+  commitDrop(f, { ...d1, trades: d1.trades.map((t) => ({ ...t, settlementAmount: D("10.02") })) });
+  // 17/11: a settled ₹1 buy; the 16/11 buy still pending. Replay 100 − 10.01 − 1 = 88.99 against the
+  // close 99 and −10.02: ₹0.01 off, within ₹0.01 × 1 + ₹0.005.
+  const d2 = csvDrop({ from: "2026-11-17", to: "2026-11-17", trades: [{ date: "2026-11-17", price: "1" }], rows: [{ kind: "buy", date: "2026-11-17", amount: "1", balance: "99" }], opening: "100" });
+  const r = run(f, { ...d2, appraisal: { cash: D("99"), recPayable: D("-10.02") } });
+  assert.deepEqual([r.analysis.pendingAtTo.map((p) => p.origin), codes(check(r), "C6")], [["stored"], []]);
+});
+
+test("round 6, Codex 6: an identity stop on an inactive account fails C2 and C3; C4–C6 aren't evaluated", () => {
+  const r = run(afterS01(), S01(), "UTC");
+  const rep = check(r, {}, { ...ACCOUNT, isActive: false });
+  assert.deepEqual([result(rep, "C2").status, codes(rep, "C3"), result(rep, "C4").status, result(rep, "C5").status, result(rep, "C6").status],
+    ["fail", ["account-inactive"], "not-evaluated", "not-evaluated", "not-evaluated"]);
+});
+
+test("round 6, agy 3: a refused charge leaves the budget out for any later charge; C8's interval assignment charges 2 per row and 1 per lot", () => {
+  const w = new Work(10);
+  assert.equal(w.charge(5), true);
+  assert.equal(w.charge(6), false);
+  assert.deepEqual([w.out, w.charge(1), w.used], [true, false, 5]);
+  const lots = new Work(100);
+  assignToIntervals(["r1", "r2", "r3"], ["a", "b"], () => "", () => "", () => [F("0"), F("1")], () => F("0"), lots);
+  assert.equal(lots.used, 2 * 3 + 2);
+});
+
+test("round 6, agy 4: two sales in one bucket, reversed: the purchase-total, cheapest and dearest windows", () => {
+  // Sales of two shares from lots (₹10, ₹12) and (₹11, ₹13), each for ₹30; their groups printed in
+  // reverse, with Purchase Amounts at the edges of each window.
+  const items = [
+    ...[["10", "qa"], ["12", "qb"], ["11", "qc"], ["13", "qd"]].map(([c, id], k) => item({ type: "BUY", localDate: "2026-11-18", isin: Q, quantity: D("1"), amount: D(c), recordId: id, dayOrder: 90 + k })),
+    item({ type: "SELL", localDate: "2026-11-19", isin: Q, quantity: D("2"), amount: D("30"), recordId: "qs1", dayOrder: 90 }),
+    item({ type: "SELL", localDate: "2026-11-19", isin: Q, quantity: D("2"), amount: D("30"), recordId: "qs2", dayOrder: 91 }),
+  ];
+  const g = (ref: string, pa: string[]) => pa.map((p) => qRow({ saleRef: ref, purchaseDate: "2026-11-18", saleAmount: D("15"), purchaseAmount: D(p), gain: D("15").sub(D(p)) }));
+  // Second sale's group first: its Purchase Amounts ₹0.0075 off each (the total ₹0.015 off, the edge
+  // of its window); the first sale's: its cheapest and dearest each ₹0.01 off (their windows' edges).
+  const reversed = [...g("SRB", ["11.0075", "13.0075"]), ...g("SRA", ["10.01", "11.99"])];
+  assert.deepEqual(codes(withQ(items, reversed), "C9"), []);
+});
