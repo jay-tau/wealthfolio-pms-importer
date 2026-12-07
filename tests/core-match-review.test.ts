@@ -2707,6 +2707,17 @@ test("Codex 10: row classes key their list memberships exactly: [1, 23] and [1, 
   assert.equal(rowClassKey([1, 23]), rowClassKey([1, 23]));
 });
 
+// The batch at its largest, by hand: marked at the latest instant, settled, and every ISIN of the
+// drop bound to a 61-byte asset ID of control characters (7 payload bytes each, escaped twice).
+const markedBatch = (a: { from: string; to: string; planHash: string; isinOf: Record<string, string> }) => {
+  const isins = [...new Set(Object.values(a.isinOf))].sort();
+  assert.ok(isins.length > 0);
+  return {
+    from: a.from, to: a.to, planHash: a.planHash, submittedAt: 9007199254740991,
+    assets: Object.fromEntries(isins.map((isin) => [isin, "\u0001".repeat(61)])), settled: true,
+  };
+};
+
 test("Codex 13, agy 2: the size gate's exact boundary, its fallback key and its Forget flag", () => {
   const st = S01();
   const input = { statement: st, built: build(st, LISTINGS, TZ), stored: { activities: [], intervals: {} }, listings: LISTINGS, salt: SALT, timezoneNow: TZ };
@@ -2714,7 +2725,7 @@ test("Codex 13, agy 2: the size gate's exact boundary, its fallback key and its 
   // The payload checked, built here by hand: the first import's record at its largest.
   const largest = (accountId: string) => storagePayloadBytes(`account:${accountId}`, JSON.stringify({
     fingerprint: a.fingerprint, timezone: TZ, generation: "g".repeat(64), to: null, digest: digestOf([], null),
-    intervalDays: encodeDays(Object.keys(a.intervals)), batch: { from: a.from, to: a.to, planHash: a.planHash }, forgetting: true,
+    intervalDays: encodeDays(Object.keys(a.intervals)), batch: markedBatch(a), forgetting: true,
   }));
   // Without an account ID, the longest key the host allows: "account:" and 120 characters.
   assert.equal(a.recordBytes, largest("a".repeat(120)));
@@ -2914,7 +2925,7 @@ test("Codex 8: recordBytes on an append counts the record's own generation, `to`
   assert.ok(dates.length > Object.keys(a.intervals).length);
   const expected = storagePayloadBytes(`account:${"a".repeat(120)}`, JSON.stringify({
     fingerprint: r.fingerprint, timezone: r.timezone, generation: r.generation, to: r.to, digest: r.digest,
-    intervalDays: encodeDays(dates), batch: { from: a.from, to: a.to, planHash: a.planHash }, forgetting: true,
+    intervalDays: encodeDays(dates), batch: markedBatch(a), forgetting: true,
   }));
   assert.equal(a.recordBytes, expected);
 });

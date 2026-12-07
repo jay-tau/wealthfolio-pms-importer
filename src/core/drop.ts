@@ -18,9 +18,6 @@ import { type FooterMismatch, footerMismatches } from "./footers.ts";
 import { type BuildProblem, buildProblem } from "./problems.ts";
 import { inMargin, recoveryTimes } from "./recovery.ts";
 import { MAX_GENERATION_LENGTH, MAX_STORAGE_KEY_LENGTH, STORAGE_PAYLOAD_LIMIT, isValidGeneration, recordPayloadBytes } from "./record.ts";
-
-/** The longest asset ID the host stores (host/ids.ts): a batch's bindings are budgeted at it. */
-const MAX_ASSET_ID_BYTES = 61;
 import { type ReplayItem, replaySet } from "./replay.ts";
 import { type RoundingResult, computeRounding } from "./rounding.ts";
 import {
@@ -28,6 +25,13 @@ import {
   accountKey, digestOf, isPosted, planHash, tradeMetadata,
 } from "./stored.ts";
 import { effectiveTimezone, inDateRange } from "./time.ts";
+
+/**
+ * A batch's bindings are budgeted at the largest asset ID the host stores (host/ids.ts: 61 UTF-8
+ * bytes) as the payload counts it: each byte a control character, which is `\u0001` in the record's
+ * JSON and has its backslash escaped again in the payload's, 7 bytes each.
+ */
+export const LARGEST_ASSET_ID = "\u0001".repeat(61);
 
 export interface DropInput {
   statement: Statement;
@@ -380,8 +384,8 @@ export function analyseDrop(input: DropInput): DropAnalysis {
   const intervals = interval && !interval.empty && relaxed && !relaxed.empty ? relaxed.byDate : {};
   // The record this drop can make, at its largest, must fit the host's storage limit: step 2's,
   // with a first import's generation at the longest the host makes, marked submitted (the latest
-  // instant the mark can hold) with every traded ISIN bound to an asset ID of the longest the host
-  // stores (MAX_ASSET_ID_BYTES), and `forgetting` set as Forget would write it.
+  // instant the mark can hold) with every traded ISIN bound to the largest asset ID the host stores
+  // (LARGEST_ASSET_ID), and `forgetting` set as Forget would write it.
   let recordBytes: number;
   {
     const body = recordBody(fingerprint, pinned, record, intervals, from, to, hash, "g".repeat(MAX_GENERATION_LENGTH));
@@ -390,7 +394,7 @@ export function analyseDrop(input: DropInput): DropAnalysis {
       ...body, forgetting: true,
       batch: {
         ...body.batch!, submittedAt: Number.MAX_SAFE_INTEGER, settled: true,
-        ...(isins.length ? { assets: Object.fromEntries(isins.map((isin) => [isin, "a".repeat(MAX_ASSET_ID_BYTES)])) } : {}),
+        ...(isins.length ? { assets: Object.fromEntries(isins.map((isin) => [isin, LARGEST_ASSET_ID])) } : {}),
       },
     };
     const bytes = recordPayloadBytes(input.accountId ?? "a".repeat(MAX_STORAGE_KEY_LENGTH - accountKey("").length), largest);
