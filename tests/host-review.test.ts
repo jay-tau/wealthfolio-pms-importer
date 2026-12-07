@@ -541,6 +541,10 @@ test("review: an account with an empty, unsafe or too long ID, or no name, is ne
   assert.deepEqual(c.offered.map((o) => o.account.id), [ok.id]);
   assert.ok(c.notOffered.every((n) => n.reason === "unreadable-account"));
   for (const id of ["", "a b", "x".repeat(44)]) await assert.rejects(findAccount(host, id), (e: unknown) => (e as { code?: string }).code === "account-malformed");
+  // An ID no key can carry is refused before the list is even read.
+  const calls = host.calls.length;
+  await assert.rejects(findAccount(host, "not listed?"), (e: unknown) => (e as { code?: string }).code === "account-malformed");
+  assert.equal(host.calls.length, calls);
 });
 
 test("review: one account Wealthfolio returns malformed doesn't stop the picker", async () => {
@@ -681,6 +685,15 @@ test("review: a recovered asset owned by another ISIN is refused before anything
 });
 
 test("review: the digest of no rows stays the empty one", () => assert.equal(digestOf([], null).length, 64));
+
+test("review: a record with no checkpoint and no batch isn't one the add-on writes, even with the empty digest", async () => {
+  const host = new FakeHost();
+  const acct = host.addAccount();
+  const rec: AccountRecord = { fingerprint: "a".repeat(64), timezone: TZ, generation: "g", to: null, digest: digestOf([], null), intervalDates: [] };
+  host.storage.set(accountKey(acct.id), serializeRecord(rec));
+  const { readRecord } = await import("../src/host/index.ts");
+  assert.equal((await readRecord(host, acct.id)).kind, "unreadable");
+});
 
 test("review: every host refusal has a fixed text with no figure", async () => {
   const { BLOCKER_TEXTS } = await import("../src/host/index.ts");
