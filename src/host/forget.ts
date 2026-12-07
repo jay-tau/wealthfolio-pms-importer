@@ -66,9 +66,10 @@ export type ForgetOutcome =
   /**
    * An import was handed to Wealthfolio and may still land: try again in `waitMs` (ten minutes of
    * wall-clock time after its mark, and ten on this session's monotonic clock since it was first
-   * seen; a reload starts that again).
+   * seen; a reload starts that again). `unreadable`: the record can't be read, so whether it was
+   * handed over can't be known, and it waits the session's ten minutes from its first sight.
    */
-  | { kind: "import-pending"; waitMs: number }
+  | { kind: "import-pending"; waitMs: number; unreadable?: true }
   /** The record went away, or changed (another tab, a new import), while Forget ran: it stopped there. */
   | { kind: "stopped"; reason: "record-gone" | "record-changed" }
   | { kind: "failed"; error: HostError };
@@ -110,6 +111,13 @@ async function forget(deps: HostDeps, accountId: string): Promise<ForgetOutcome>
   if (batch?.submittedAt !== undefined && batch.settled !== true) {
     const wait = deps.holds.remaining(PendingHolds.key(accountId, batch.planHash, batch.submittedAt), batch.submittedAt, deps.clock);
     if (wait !== undefined) return { kind: "import-pending", waitMs: wait };
+  }
+  // A record the add-on can't read may hold a submission it can't see (a marked record reformatted,
+  // say): it waits the full ten minutes, on this session's monotonic clock, from the session's first
+  // sight of that text (spec §7.3).
+  if (first.kind === "unreadable") {
+    const wait = deps.holds.remaining(PendingHolds.unreadableKey(accountId, first.text), Number.NEGATIVE_INFINITY, deps.clock);
+    if (wait !== undefined) return { kind: "import-pending", waitMs: wait, unreadable: true };
   }
   /**
    * The tab rule (spec §7.2), as one validation group right before each write or delete: what

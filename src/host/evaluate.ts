@@ -198,6 +198,12 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
   if (salt === undefined) throw new HostError("salt-malformed", { field: "missing" });
   if (!validAccountId(accountId)) throw new HostError("account-malformed", { field: "id" });
   const record = await readRecord(host, accountId);
+  // A hold starts when the session first reads the mark (spec §7.2), before any read that could fail
+  // and send the session back to read it again; whether it still holds is decided below, afresh.
+  if (record.kind === "ok") {
+    const b = record.record.batch;
+    if (b?.submittedAt !== undefined && b.settled !== true) deps.holds.seen(PendingHolds.key(accountId, b.planHash, b.submittedAt), clock);
+  } else if (record.kind === "unreadable") deps.holds.seen(PendingHolds.unreadableKey(accountId, record.text), clock);
   if (record.kind === "unreadable" || (record.kind === "ok" && record.record.forgetting === true)) return early(accountId, statement, isins, record, salt, reads);
 
   let timezoneNow: string | undefined;
@@ -213,7 +219,11 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
   const blockers: Blocker[] = [];
   /** Assets re-read so far, by asset and the ISIN whose listing it was compared with: each claim is checked. */
   const checked = new Map<string, AssetIssue | undefined>();
-  const checkKey = (assetId: string, isin: string) => `${assetId}\u0000${isin}`;
+  // JSON of the pair: an asset ID is any text Wealthfolio accepts (a NUL included), so no separator
+  // character could keep two pairs apart.
+  const checkKey = (assetId: string, isin: string) => JSON.stringify([assetId, isin]);
+  /** The assets recovered for this drop from its stored trades, as they are. */
+  const recoveredIds = new Set<string>();
 
   const traded = await readListings(host, isins);
   for (const [security, isin] of isins.entries()) {
@@ -306,6 +316,7 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
       }
       const issue = await assetIssue(host, candidate, l);
       checked.set(checkKey(candidate, isin), issue);
+      recoveredIds.add(candidate);
       if (issue) blockers.push({ code: issueBlocker[issue], security });
       else {
         listings[isin] = { ...l, assetId: candidate };
@@ -321,7 +332,7 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
     if (future.length) blockers.push({ code: "future-dated", recordIds: future });
     if (analysis.holdingsCheck && !holdingsVerifiable(fifoReplay(analysis.replay))) blockers.push({ code: "holdings-unverifiable" });
   } else report = problemReport([], built.problems);
-  blockers.push(...(await assetBlockers(host, isins, listings, tradesOn, owners, checked, checkKey)));
+  blockers.push(...(await assetBlockers(host, isins, listings, tradesOn, owners, checked, checkKey, recoveredIds)));
   // No asset under two ISINs' listings (as recorded, or as recovered for this drop).
   const claims = new Map<string, number[]>();
   for (const [security, isin] of isins.entries()) {
@@ -345,9 +356,9 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
 async function assetBlockers(
   host: HostPort, isins: readonly string[], listings: Readonly<Record<string, StoredListing>>, tradesOn: ReadonlyMap<string, string[]>,
   owners: ReadonlyMap<string, string | undefined>, checked: Map<string, AssetIssue | undefined>, checkKey: (assetId: string, isin: string) => string,
+  recovered: ReadonlySet<string>,
 ): Promise<Blocker[]> {
   const out: Blocker[] = [];
-  const recovered = new Set([...checked.keys()].map((k) => k.split("\u0000")[0]));
   for (const [security, isin] of isins.entries()) {
     const l = listings[isin];
     if (!l?.assetId || checked.has(checkKey(l.assetId, isin))) continue;
