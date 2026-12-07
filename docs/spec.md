@@ -685,8 +685,20 @@ that parses but is re-spaced or reordered is unreadable, and refused as `generat
 interval or listing in any other form is a host error, an interval one naming its date. Writes are
 checked against Wealthfolio's key charset and payload limit before they're sent.
 
+The account record is read back only in a state the add-on can have written: its fingerprint,
+digest and any plan hash SHA-256 (64 lowercase hex digits), a timezone with no surrounding
+whitespace, and `to: null` only with a batch and the empty digest (step 2 writes the first record
+with its batch, and only the checkpoint sets `to`). Any other record is unreadable, refused as
+`generation`, and goes the exact-text way through Forget (§7.3). An account ID the add-on works
+with is 1 to 43 of A–Z, a–z, 0–9, `_`, `.` and `-` (a UUID is 36), so every key it names stays
+within 128 characters with any generation the add-on makes; any other is a host error, and
+`getAll("")`, which 3.13.1 reads as every account, is never called.
+
 Add-on storage can only get, set and delete a key it names exactly; it can't list keys. So nothing
-relies on finding keys by prefix: every key the add-on reads or deletes is named by the record.
+relies on finding keys by prefix: every interval key the add-on reads or deletes is named by its
+record, and every other key by something the add-on holds (the salt's fixed name, an account ID
+Wealthfolio lists, a client's fingerprint, an ISIN in the drop, an owner key's listing or asset, or
+the `isins` index for the mapped ISINs).
 
 - `fingerprint` = SHA-256(salt + client code). `timezone` is pinned at the first import (§3.7).
 - `generation` = a random value created with the record (a fresh one each time a record is created,
@@ -748,6 +760,16 @@ relies on finding keys by prefix: every key the add-on reads or deletes is named
   "Your last import ended 17/11. These files start 20/11. Download them from 18/11." With `to`
   null, C2's first-import rules apply.
 - Without a batch, no add-on activity may be dated after `to` (or exist at all when `to` is null).
+- **What step 1 reads, and in what order.** The period is refused before any host read. Then the
+  salt and the record: an unreadable record or one being forgotten is refused (`generation`,
+  `forgetting`) before the account, its activities or any interval key is read, so a read that would
+  fail can't stand in for those refusals. Accounts are listed with archived ones included (3.13.1's
+  `getAll` leaves them out unless asked), so an archived account is reported as archived (C3), not
+  as missing.
+- **When an import fails**, whether its batch is open is read back from storage then, since a write
+  can land and lose its reply (the stage write landed: open; the final record write landed:
+  published); when the record can't be read, it's reported as unknown, and the screen refreshes
+  before it says what to do.
 - **Per-account lock.** Import and "Forget this account" (§7.3) for one account are serialised by
   the same per-account lock (in the add-on's process, a queue keyed by account ID; v1 supports one
   device, below). It is held from the first read of the record through the final write or delete,
