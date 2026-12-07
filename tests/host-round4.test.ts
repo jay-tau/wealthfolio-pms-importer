@@ -557,14 +557,17 @@ test("round 5 (P12): a change after one interval write stops the next: each writ
   assert.equal(writes, 1);
 });
 
-test("round 5 (P20): a resubmission that sends no trade of a bound ISIN keeps its binding", async () => {
+test("round 5 (P20): a resubmission binding another ISIN keeps the binding of one whose trades are all stored", async () => {
   const { w, accountId } = await afterS01();
-  // The first submission's rows all land but one cash row, which vanishes after import answers.
+  // The first submission's rows all land but the last trade, which vanishes after import answers:
+  // the resubmission sends that trade, on its own asset, and nothing of the other bound ISIN.
   let gone = "";
   w.host.hooks.push((e) => {
     if (e.name === "importActivities" && e.phase === "after" && !gone) {
-      const sent = e.args[0] as { sourceRecordId: string; activityType: string }[];
-      gone = sent.find((r) => !["BUY", "SELL"].includes(r.activityType))!.sourceRecordId;
+      const sent = e.args[0] as { sourceRecordId: string; assetId?: string }[];
+      const bound = sent.filter((r) => r.assetId !== undefined);
+      assert.ok(new Set(bound.map((r) => r.assetId)).size > 1, "two ISINs sent on their own assets");
+      gone = bound.at(-1)!.sourceRecordId;
       // Stored with the fake's own prefix (its getAll's form).
       const before = w.host.rows.length;
       w.host.rows = w.host.rows.filter((r) => !(r.accountId === accountId && r.sourceRecordId?.endsWith(`:${gone}`)));
@@ -574,11 +577,11 @@ test("round 5 (P20): a resubmission that sends no trade of a bound ISIN keeps it
   assert.equal((await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S03)))).kind, "failed");
   w.host.hooks = [];
   const first = recordOf(w, accountId)!.batch!;
-  assert.ok(first.settled && first.assets && Object.keys(first.assets).length > 0, JSON.stringify(first));
+  assert.ok(first.settled && first.assets && Object.keys(first.assets).length > 1, JSON.stringify(first));
   let mark: AccountRecord | undefined;
   markOf(w, accountId, (r) => (mark = r));
   const screen = await evaluateDrop(w.deps, accountId, statementOf(S03));
-  assert.deepEqual(screen.analysis!.toSend.map((i) => screen.analysis!.plan[i].row.sourceRecordId), [gone], "only the cash row goes out");
+  assert.deepEqual(screen.analysis!.toSend.map((i) => screen.analysis!.plan[i].row.sourceRecordId), [gone], "only that trade goes out");
   assert.equal((await importDrop(w.deps, screen)).kind, "imported");
   assert.deepEqual(mark!.batch!.assets, first.assets);
 });
