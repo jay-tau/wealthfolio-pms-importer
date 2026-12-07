@@ -281,10 +281,13 @@ memory-cap wrapper (`systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax
 the analysis off the UI thread is step 8's; the budget isn't retuned here. If either cap stops the
 search first (the 20,000 matchings or the work budget), the first complete matching found (or,
 before any, the complete matching the initial maximum matching gave) is taken as not eligible, and
-the drop is refused (`pairing-budget`): an eligible matching may lie past the cap. Its walk is that
-fallback matching's, so an empty interval on it isn't reported (`interval-empty` would claim what
-the search never established). Only a search that ran through every candidate matching without an
-eligible one reports `interval-empty`, a C5 failure. When C5's matching-independent parts
+the drop is refused (`pairing-budget`): an eligible matching may lie past the cap. The matching cap
+truncates only when a 20,001st complete matching would need checking: a search whose last candidate
+is the 20,000th has run through them all. The chosen matching's walk is a fallback's whenever the
+search stopped early (a cap, or C5's fixed parts below), so an empty interval on it isn't reported
+then (`interval-empty` would claim what the search never established). `interval-empty` is reported
+only when the search ran through every candidate matching without an eligible one, or when the
+stored walk (§3.4), which every matching's walk lies within, is empty itself. When C5's matching-independent parts
 already fail (the footers, a missing key, the opening, or the stored walk of §3.4), no matching can
 be eligible, and the search stops at the first. A leg and a row are candidates for each other when:
 
