@@ -8,8 +8,9 @@ import { FakeHost, manualClock } from "../src/host/fake.ts";
 import {
   type HostDeps, HOLDINGS_POLL_MS, IMPORT_SETTLED_MS, KeyedQueue, PendingHolds, accountChoices, assetOwnerKey, chooseAccount, confirmListing, createAccount,
   evaluateDrop, firstRunState, forgetAccount, importDrop, listingKey, listingOwnerKey, multiplierIsOne, parseAccounting, readListing, readRecord,
-  recordAssetIdHeld, suggestListings,
+  recordAssetIdHeld, rustDecimalFromStr, suggestListings,
 } from "../src/host/index.ts";
+import { probe } from "../src/host/probe.ts";
 import { IND, POW, TZ, type World, answerFirstRun, restart, statementOf, world } from "./support/host-world.ts";
 
 const S01 = ["s01-inception/transaction-statement.csv", "s01-inception/bank-book.csv", "s01-inception/open-lots.csv", "s01-inception/capital-gain-loss.csv", "s01-inception/portfolio-appraisal.csv", "s01-inception/capital-register.csv"];
@@ -260,7 +261,10 @@ test("C8, C22: a record whose bindings or mark the writer can't make is unreadab
 
 test("C9: a value serde_json refuses counts even when a duplicate key overwrites it", () => {
   const deep = "[".repeat(128) + "]".repeat(128);
-  for (const meta of ['{"x":1e999,"x":0}', '{"x":"\\ud800","x":"a"}', `{"x":${deep},"x":0}`, '{"accounting":{"settingsJson":-1e999},"accounting":{}}', '{"x":"\\ud83d\\u0041"}']) {
+  // A high surrogate escape followed by anything but its low one (another escape, a plain
+  // character), even when a low one comes later: serde wants `\u` and the low half next.
+  for (const meta of ['{"x":1e999,"x":0}', '{"x":"\\ud800","x":"a"}', `{"x":${deep},"x":0}`, '{"accounting":{"settingsJson":-1e999},"accounting":{}}', '{"x":"\\ud83d\\u0041"}',
+    '{"x":"\\ud800\\n\\udc00"}', '{"x":"\\ud800x\\udc00"}']) {
     assert.deepEqual(parseAccounting(meta), { ok: false }, meta);
   }
   // The object and 126 arrays: 127 containers, serde's most.
@@ -271,12 +275,15 @@ test("C9: a value serde_json refuses counts even when a duplicate key overwrites
 
 test("C10: multiplier text as 3.13.1 reads it: what the crate refuses is the default 1, real exponents and underscores are read", () => {
   const p = (contractMultiplier: unknown) => ({ id: "a", metadata: { contractMultiplier } }) as never;
-  for (const v of ["none", "1e", "e1", "1e-29", "_1", "1..0", " 1", "1 ", "", "+-1", "1e+", "1e--1", "1e0", "10E-1", "1_", "1__0E-1", "+1.e0"]) {
+  for (const v of ["none", "1e", "e1", "1e-29", "_1", "_2", "1e29", "1..0", " 1", "1 ", "", "+-1", "1e+", "1e--1", "1e0", "10E-1", "1_", "1__0E-1", "+1.e0"]) {
     assert.equal(multiplierIsOne(p(v)), true, JSON.stringify(v));
   }
   for (const v of ["2", "1_0", "2e0", "1E1", "0.5e1"]) assert.equal(multiplierIsOne(p(v)), false, v);
   // A negative exponent pushing the scale past 28: the crate rounds it; not reproduced, so not known.
   assert.equal(multiplierIsOne(p("1.5e-28")), false);
+  // What the crate refuses (str.rs: a separator before any digit, no digit at all; decimal.rs
+  // `from_scientific_lossy`: a positive exponent past 28), whatever value it would otherwise give.
+  for (const v of ["_2", "-", "+", ".", "-.", "1e29", "0e29"]) assert.equal(rustDecimalFromStr(v), "error", v);
 });
 
 // ---------------------------------------------------------------------------------------------------
@@ -400,7 +407,7 @@ test("restart keeps nothing of the session: a reload's holds are fresh", async (
 });
 
 // ---------------------------------------------------------------------------------------------------
-// The change sweep's findings (tests/sweep/host-change.test.ts), each failing before its fix
+// The change sweep's findings (tests/sweep/change-sweep.ts), each failing before its fix
 
 test("sweep: an account archived after Forget's mark stops it before the next delete; unarchived, Forget finishes", async () => {
   const { w, accountId } = await afterS01();
@@ -465,4 +472,144 @@ test("sweep: another client's record on a just-created account before its choice
   const r = await createAccount(host, new KeyedQueue(), fingerprint);
   assert.ok(!r.ok && r.reason === "other-client", JSON.stringify(r));
   assert.equal(host.storage.has(`client:${fingerprint}`), false);
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Round 5's mutation sweep: a test for each survivor that wasn't equivalent
+
+const markOf = (w: World, accountId: string, onMark: (r: AccountRecord) => void) =>
+  w.host.hooks.push((e) => {
+    if (e.name === "storageSet" && e.phase === "before" && e.args[0] === accountKey(accountId)) {
+      const r = parseRecord(String(e.args[1]));
+      if (r?.batch?.submittedAt !== undefined && !r.batch.settled) onMark(r);
+    }
+  });
+
+test("round 5 (P5): another ISIN taking a sent asset during the final guard's account read: nothing sent", async () => {
+  const { w, accountId } = await afterS01();
+  const screen = await evaluateDrop(w.deps, accountId, statementOf(S03));
+  const pow = (await readListing(w.host, POW))!;
+  assert.ok(pow.assetId);
+  let guard = false;
+  let done = false;
+  probe.group = (name) => {
+    if (name === "import") guard = true;
+  };
+  w.host.hooks.push((e) => {
+    if (guard && !done && e.name === "listAccounts" && e.phase === "before") {
+      done = true;
+      // IND's mapping now names POW's asset, and its owner key IND: believed, another ISIN's.
+      const ind = JSON.parse(w.host.storage.get(listingKey(IND))!) as Record<string, unknown>;
+      w.host.storage.set(listingKey(IND), JSON.stringify({ ...ind, assetId: pow.assetId }));
+      w.host.storage.set(assetOwnerKey(pow.assetId!), IND);
+    }
+  });
+  const base = w.host.calls.length;
+  try {
+    assert.equal((await importDrop(w.deps, screen)).kind, "failed");
+  } finally {
+    probe.group = undefined;
+  }
+  assert.ok(done);
+  assert.equal(w.host.calls.slice(base).includes("importActivities"), false);
+});
+
+test("round 5 (P9): a record changed while import runs isn't overwritten by the settled write", async () => {
+  const { w, accountId } = await afterS01();
+  const screen = await evaluateDrop(w.deps, accountId, statementOf(S03));
+  let other = "";
+  w.host.hooks.push((e) => {
+    if (e.name === "importActivities" && e.phase === "after" && !other) {
+      other = serializeRecord({ ...recordOf(w, accountId)!, digest: "e".repeat(64) });
+      w.host.storage.set(accountKey(accountId), other);
+    }
+  });
+  assert.equal((await importDrop(w.deps, screen)).kind, "failed");
+  assert.equal(w.host.storage.get(accountKey(accountId)), other);
+});
+
+test("round 5 (P10): the checkpoint's last group reads the zone after C3: a zone change during that C3 read is seen", async () => {
+  // Where the last account read falls, from a clean run of the same world.
+  const clean = await afterS01();
+  const cleanBase = clean.w.host.calls.length;
+  assert.equal((await importDrop(clean.w.deps, await evaluateDrop(clean.w.deps, clean.accountId, statementOf(S03)))).kind, "imported");
+  const calls = clean.w.host.calls.slice(cleanBase);
+  const at = calls.lastIndexOf("listAccounts");
+  assert.deepEqual(calls.slice(at + 1), ["timezone", "storageGet", "storageSet"], "C3, then the zone, then the record, then the checkpoint");
+  const { w, accountId } = await afterS01();
+  const base = w.host.calls.length;
+  w.host.hooks.push((e) => {
+    if (e.index === base + at + 1 && e.phase === "before") w.host.timezoneSetting = "UTC";
+  });
+  assert.equal((await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S03)))).kind, "failed");
+  assert.equal(recordOf(w, accountId)!.to, "2026-11-19", "not published");
+});
+
+test("round 5 (P12): a change after one interval write stops the next: each write has its validation group", async () => {
+  const { w, accountId } = await afterS01();
+  const screen = await evaluateDrop(w.deps, accountId, statementOf(S03));
+  assert.ok(Object.keys(screen.analysis!.intervals).length > 1);
+  let writes = 0;
+  w.host.hooks.push((e) => {
+    if (e.name === "storageSet" && e.phase === "after" && String(e.args[0]).startsWith("interval:") && ++writes === 1) w.host.timezoneSetting = "UTC";
+  });
+  assert.equal((await importDrop(w.deps, screen)).kind, "failed");
+  assert.equal(writes, 1);
+});
+
+test("round 5 (P20): a resubmission that sends no trade of a bound ISIN keeps its binding", async () => {
+  const { w, accountId } = await afterS01();
+  // The first submission's rows all land but one cash row, which vanishes after import answers.
+  let gone = "";
+  w.host.hooks.push((e) => {
+    if (e.name === "importActivities" && e.phase === "after" && !gone) {
+      const sent = e.args[0] as { sourceRecordId: string; activityType: string }[];
+      gone = sent.find((r) => !["BUY", "SELL"].includes(r.activityType))!.sourceRecordId;
+      // Stored with the fake's own prefix (its getAll's form).
+      const before = w.host.rows.length;
+      w.host.rows = w.host.rows.filter((r) => !(r.accountId === accountId && r.sourceRecordId?.endsWith(`:${gone}`)));
+      assert.equal(w.host.rows.length, before - 1);
+    }
+  });
+  assert.equal((await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S03)))).kind, "failed");
+  w.host.hooks = [];
+  const first = recordOf(w, accountId)!.batch!;
+  assert.ok(first.settled && first.assets && Object.keys(first.assets).length > 0, JSON.stringify(first));
+  let mark: AccountRecord | undefined;
+  markOf(w, accountId, (r) => (mark = r));
+  const screen = await evaluateDrop(w.deps, accountId, statementOf(S03));
+  assert.deepEqual(screen.analysis!.toSend.map((i) => screen.analysis!.plan[i].row.sourceRecordId), [gone], "only the cash row goes out");
+  assert.equal((await importDrop(w.deps, screen)).kind, "imported");
+  assert.deepEqual(mark!.batch!.assets, first.assets);
+});
+
+test("round 5 (CD5): a recovery's restage keeps a settled submission settled", async () => {
+  const { w, accountId } = await shortS03();
+  assert.equal(recordOf(w, accountId)!.batch!.settled, true);
+  w.host.hooks.push((e) => {
+    if (e.name === "checkImport" && e.phase === "before") throw new Error("made-up failure");
+  });
+  assert.equal((await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S03)))).kind, "failed");
+  assert.equal(recordOf(w, accountId)!.batch!.settled, true);
+});
+
+test("round 5 (CR1, CR2): `settled` is read back only as true, and only with a mark", async () => {
+  const marked: AccountRecord = {
+    fingerprint: "a".repeat(64), timezone: TZ, generation: "g", to: "2026-11-19", digest: digestOf([], "2026-11-19"), intervalDates: ["2026-11-16"],
+    batch: { from: "2026-11-20", to: "2026-11-25", planHash: "c".repeat(64), submittedAt: 5, settled: true },
+  };
+  const text = serializeRecord(marked);
+  assert.ok(parseRecord(text)?.batch?.settled);
+  assert.equal(parseRecord(text.replace('"submittedAt":5,', "")), undefined, "settled without a mark");
+  assert.equal(parseRecord(text.replace('"settled":true', '"settled":false')), undefined, "settled false");
+  const host = new FakeHost();
+  const acct = host.addAccount();
+  host.storage.set(accountKey(acct.id), text.replace('"submittedAt":5,', ""));
+  assert.equal((await readRecord(host, acct.id)).kind, "unreadable");
+});
+
+test("round 5 (A3, A6): serde_json's escapes as raw tokens: a high surrogate must be followed at once by its low one", async () => {
+  const { serdeJsonValue } = await import("../src/host/index.ts");
+  for (const t of ['"\\ud800\\n\\udc00"', '"\\ud800x\\udc00"', '"\\ud800\\u0041"', '"\\udc00"', '"\\ud800"']) assert.equal(serdeJsonValue(t), undefined, t);
+  assert.deepEqual(serdeJsonValue('"\\ud83d\\ude00"'), { value: "\u{1F600}" });
 });

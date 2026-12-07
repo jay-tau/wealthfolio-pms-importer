@@ -1,6 +1,8 @@
-// The change sweep (step 7, round 4; its own run, `pnpm test:sweep`): every kind of outside change, injected before every awaited
-// host call of every operation that writes (spec §7.2's tab rule), generated from each operation's
-// own call list, as the timezone sweep does for the zone alone. A change lands through the fake's
+// The change sweep (step 7, round 4; its own run, `pnpm test:sweep`, in two files so each stays
+// well inside a two-minute run: host-change-import.test.ts and host-change-other.test.ts): every
+// kind of outside change, injected before every awaited host call of every operation that writes
+// (spec §7.2's tab rule), generated from each operation's own call list, as the timezone sweep does
+// for the zone alone. A change lands through the fake's
 // hooks, as another tab or Wealthfolio itself would make it. After each run:
 // - no add-on row exists without a record whose batch (or checkpoint) covers it;
 // - no quote is written into a manually priced asset;
@@ -279,6 +281,7 @@ const CHANGES: { name: string; apply(c: Ctx): void }[] = [
 ];
 
 const WRITES = new Set<CallName>(["storageSet", "storageDelete", "createAccount", "importActivities"]);
+const READS = new Set<CallName>(["storageGet", "listAccounts", "listActivities", "timezone", "assetProfile"]);
 
 /** One clean run: its calls, and the windows (1-based call numbers before which a change may go unseen). */
 async function cleanRun(op: Op): Promise<{ calls: CallName[]; window: Set<number> }> {
@@ -297,7 +300,9 @@ async function cleanRun(op: Op): Promise<{ calls: CallName[]; window: Set<number
     if (!WRITES.has(name)) return;
     // Right before a write, after its re-reads: the write itself, and every read of the run of
     // storage and account reads just before it but the first (a change before the first re-read is
-    // one it must see).
+    // one it must see). A write with no read right before it has no window at all: nothing was
+    // re-read for it.
+    if (i === 0 || !READS.has(calls[i - 1])) return;
     window.add(i + 1);
     let first = i;
     while (first > 0 && (calls[first - 1] === "storageGet" || calls[first - 1] === "listAccounts")) first--;
@@ -424,17 +429,20 @@ async function sweep(op: Op): Promise<{ pairs: number; found: string[]; windowed
   return { pairs, found, windowed };
 }
 
-for (const op of OPS) {
-  test(`change sweep: ${op.name}`, { timeout: 110_000 }, async () => {
-    const { pairs, found, windowed } = await sweep(op);
-    if (process.env.PMS_SWEEP === "calls") {
-      const { calls, window } = await cleanRun(op);
-      console.log(`${op.name}: ${calls.map((c, i) => `${i + 1}${window.has(i + 1) ? "*" : ""} ${c}`).join(", ")}`);
-    }
-    if (process.env.PMS_SWEEP) {
-      console.log(`${op.name}: ${pairs} (call, change) pairs; ${found.length} found; ${windowed.length} inside an accepted window`);
-      for (const x of windowed) console.log(`  window: ${x}`);
-    }
-    assert.deepEqual(found, [], `${op.name}: ${pairs} pairs`);
-  });
+/** The sweep of each operation whose name `pick` accepts, one test each. */
+export function sweepTests(pick: (name: string) => boolean): void {
+  for (const op of OPS.filter((o) => pick(o.name))) {
+    test(`change sweep: ${op.name}`, { timeout: 110_000 }, async () => {
+      const { pairs, found, windowed } = await sweep(op);
+      if (process.env.PMS_SWEEP === "calls") {
+        const { calls, window } = await cleanRun(op);
+        console.log(`${op.name}: ${calls.map((c, i) => `${i + 1}${window.has(i + 1) ? "*" : ""} ${c}`).join(", ")}`);
+      }
+      if (process.env.PMS_SWEEP) {
+        console.log(`${op.name}: ${pairs} (call, change) pairs; ${found.length} found; ${windowed.length} inside an accepted window`);
+        for (const x of windowed) console.log(`  window: ${x}`);
+      }
+      assert.deepEqual(found, [], `${op.name}: ${pairs} pairs`);
+    });
+  }
 }
