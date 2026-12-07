@@ -1,0 +1,98 @@
+// A listing card (spec §5): the printed name and ISIN, Wealthfolio's search results with the top NSE
+// result preselected, and a search the user can type when nothing suitable was found.
+
+import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input } from "@wealthfolio/ui";
+import { useEffect, useId, useState } from "react";
+import type { ListingOption, ListingSuggestions, OptionIssue } from "../../host/index.ts";
+
+export const OPTION_ISSUES: Record<OptionIssue, string> = {
+  "not-nse": "not an NSE listing",
+  "not-inr": "not quoted in INR",
+  "no-canonical": "Wealthfolio didn't give this result's listing",
+  "listing-taken": "already confirmed for another security",
+  "asset-taken": "its Wealthfolio asset is already another security's",
+};
+
+export const KIND_MISMATCH = "its kind doesn't match the ISIN's (a share for a fund, or a fund for a share): check the name";
+
+const describe = (o: ListingOption) => {
+  const r = o.result;
+  return [r.canonicalSymbol ?? r.symbol, r.longName ?? r.shortName, r.exchangeName ?? r.exchange].filter(Boolean).join(" · ");
+};
+
+export function ListingCard({
+  isin, name, suggestions, searching, busy, problem, onSearch, onConfirm,
+}: {
+  isin: string;
+  /** The name the reports print. */
+  name: string;
+  /** Undefined while the first search runs. */
+  suggestions: ListingSuggestions | undefined;
+  searching: boolean;
+  busy: boolean;
+  /** Why the last confirmation or search didn't work, as fixed text. */
+  problem?: string;
+  onSearch: (text: string) => void;
+  onConfirm: (option: ListingOption) => void;
+}) {
+  const group = useId();
+  const [picked, setPicked] = useState<number | undefined>(suggestions?.preselected);
+  const [text, setText] = useState("");
+  // A new set of results brings its own preselection.
+  useEffect(() => setPicked(suggestions?.preselected), [suggestions]);
+  const options = suggestions?.options ?? [];
+  const chosen = picked === undefined ? undefined : options[picked];
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{name}</CardTitle>
+        <CardDescription>
+          ISIN {isin}. Confirm its NSE listing. Search results don't show the ISIN, so check the name.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        {suggestions === undefined || searching ? (
+          <p className="text-muted-foreground text-sm">Searching…</p>
+        ) : options.length === 0 ? (
+          <p className="text-muted-foreground text-sm">
+            {suggestions.searched ? "Nothing suitable was found." : "This ISIN isn't searched automatically."} Type a search below.
+          </p>
+        ) : (
+          <fieldset className="flex flex-col gap-2">
+            <legend className="sr-only">Listings</legend>
+            {options.map((o, i) => {
+              const notes = [...o.blocked.map((b) => OPTION_ISSUES[b]), ...(o.kindMismatch ? [KIND_MISMATCH] : [])];
+              return (
+                <label key={i} className="flex items-start gap-2">
+                  <input type="radio" name={group} checked={picked === i} disabled={busy || o.blocked.length > 0} onChange={() => setPicked(i)} />
+                  <span className="flex flex-col">
+                    <span>{describe(o)}</span>
+                    {notes.length > 0 && <span className="text-muted-foreground text-sm">{notes.join("; ")}</span>}
+                  </span>
+                </label>
+              );
+            })}
+          </fieldset>
+        )}
+        <form
+          className="flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (text.trim()) onSearch(text);
+          }}
+        >
+          <Input aria-label={`Search for ${name}'s listing`} value={text} onChange={(e) => setText(e.target.value)} disabled={busy} />
+          <Button type="submit" variant="outline" disabled={busy || !text.trim()}>
+            Search
+          </Button>
+        </form>
+        {problem && <p role="alert" className="text-destructive text-sm">{problem}</p>}
+        <div>
+          <Button type="button" disabled={busy || !chosen || chosen.blocked.length > 0} onClick={() => chosen && onConfirm(chosen)}>
+            Confirm this listing
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
