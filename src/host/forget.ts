@@ -1,27 +1,42 @@
-// "Forget this account" (spec §7.3), under the account's lock (the import's), held to the end.
+// "Forget this account" (spec §7.3), and the release of an unfinished import that wrote nothing,
+// under the account's lock (the import's), held to the end.
 //
+// Forget:
 // 1. Read the record and note its generation; confirm the account has no add-on activities left.
+//    3.13.1 doesn't list an archived account's activities, so absence can only be shown for an
+//    account Wealthfolio lists, active and not archived; otherwise Forget refuses and the screen says
+//    to unarchive it (or make it active) first. A result that isn't a list of activity objects is a
+//    host error, never "none left".
 // 2. Write the record with `forgetting: true`.
 // 3. Delete `interval:<accountId>:<generation>:<date>` for each date in the record's `intervalDates`,
 //    under the record's own generation (deleting a key never written is harmless).
 // 4. Delete the `account:` record last.
 //
 // Before each write or delete the record is re-read: if it's gone, or has another generation than the
-// one noted (a new import's fresh record), Forget stops without deleting anything more. Interrupted
-// with the record still there (`forgetting` set), drops are refused until Forget is pressed again,
-// which repeats the deletions from the same `intervalDates` and finishes. Interrupted after the
-// record's deletion, the old generation's keys are never read again.
+// one noted (a new import's fresh record), Forget stops without deleting anything more. Storage has no
+// compare-and-swap, so between that re-read and the write right after it a change can't be seen; the
+// account's lock keeps every writer in this process out of that one call. Interrupted with the record
+// still there (`forgetting` set), drops are refused until Forget is pressed again, which repeats the
+// deletions from the same `intervalDates` and finishes. Interrupted after the record's deletion, the
+// old generation's keys are never read again.
 //
-// A stored record this add-on can't read (spec §7.2: not one it wrote) has no generation or dates to
-// name, so Forget can only delete the record itself, once no add-on activity is left and the record
-// still reads as the same text; any keys it named stay, unread, since a new record gets a new
-// generation.
+// A stored record this add-on can't read (spec §7.2: not one it wrote, or not in a state it writes)
+// has no generation or dates to trust, so Forget can only delete the record itself, once no add-on
+// activity is left and the record still reads as the same text; any keys it named stay, unread, since
+// a new record gets a new generation.
+//
+// Releasing a batch (spec §5, §7.2): a listing named by an open batch's plan hash can't change. A
+// batch that provably wrote nothing (the account listed, active and not archived, and no add-on row
+// dated after the record's `to`, or none at all before the first checkpoint) can be released: the
+// record is rewritten without it.
 
 import { type AccountRecord, accountKey, intervalKey } from "../core/index.ts";
-import { addonRowCount, listActivitiesOf } from "./accounts.ts";
+import { listAccounts, listActivitiesOf, validAccountId } from "./accounts.ts";
 import type { HostDeps } from "./deps.ts";
-import { type HostError, asHostError } from "./errors.ts";
+import { HostError, asHostError } from "./errors.ts";
 import { accountLockKey } from "./lock.ts";
+import { isAddonRow, normaliseActivities } from "./normalise.ts";
+import type { HostPort } from "./port.ts";
 import { type RecordRead, readRecord, storageDelete, writeRecord } from "./storage.ts";
 
 export type ForgetOutcome =
@@ -30,9 +45,17 @@ export type ForgetOutcome =
   | { kind: "nothing" }
   /** The account still has add-on activities: delete them in Wealthfolio first. */
   | { kind: "activities-remain"; count: number }
+  /** Wealthfolio doesn't list the account as active and not archived, so its activities can't be shown to be gone. */
+  | { kind: "account-hidden" }
   /** The record went away, or a new one replaced it, while Forget ran: it stopped there. */
   | { kind: "stopped"; reason: "record-gone" | "generation-changed" }
   | { kind: "failed"; error: HostError };
+
+/** Whether the account's activities can be listed in full: Wealthfolio lists it, active and not archived. */
+async function visible(host: HostPort, accountId: string): Promise<boolean> {
+  const account = (await listAccounts(host)).find((a) => a.id === accountId);
+  return account !== undefined && account.isActive === true && account.isArchived === false;
+}
 
 export function forgetAccount(deps: HostDeps, accountId: string): Promise<ForgetOutcome> {
   return deps.locks.run(accountLockKey(accountId), async () => {
@@ -46,9 +69,11 @@ export function forgetAccount(deps: HostDeps, accountId: string): Promise<Forget
 
 async function forget(deps: HostDeps, accountId: string): Promise<ForgetOutcome> {
   const { host } = deps;
+  if (!validAccountId(accountId)) throw new HostError("account-malformed", { field: "id" });
   const first = await readRecord(host, accountId);
   if (first.kind === "none") return { kind: "nothing" };
-  const left = addonRowCount(await listActivitiesOf(host, accountId));
+  if (!(await visible(host, accountId))) return { kind: "account-hidden" };
+  const left = (await listActivitiesOf(host, accountId)).filter(isAddonRow).length;
   if (left > 0) return { kind: "activities-remain", count: left };
   if (first.kind === "unreadable") {
     const again = await readRecord(host, accountId);
@@ -78,4 +103,38 @@ async function forget(deps: HostDeps, accountId: string): Promise<ForgetOutcome>
   if (!("generation" in last)) return last;
   await storageDelete(host, accountKey(accountId));
   return { kind: "forgotten" };
+}
+
+export type ReleaseOutcome =
+  | { kind: "released" }
+  /** No open batch (or no record) to release. */
+  | { kind: "nothing" }
+  /** The batch wrote rows (an add-on row after the record's `to`): drop its files again, or Forget the account. */
+  | { kind: "rows-written"; count: number }
+  | { kind: "account-hidden" }
+  | { kind: "stopped" }
+  | { kind: "failed"; error: HostError };
+
+/** Releases an open batch that provably wrote nothing (spec §5, §7.2), under the account's lock. */
+export function releaseBatch(deps: HostDeps, accountId: string): Promise<ReleaseOutcome> {
+  return deps.locks.run(accountLockKey(accountId), async () => {
+    try {
+      const { host } = deps;
+      if (!validAccountId(accountId)) throw new HostError("account-malformed", { field: "id" });
+      const first = await readRecord(host, accountId);
+      if (first.kind !== "ok" || !first.record.batch || first.record.forgetting) return { kind: "nothing" };
+      if (!(await visible(host, accountId))) return { kind: "account-hidden" };
+      const rows = normaliseActivities(await listActivitiesOf(host, accountId), accountId, first.record.timezone).activities;
+      const to = first.record.to;
+      const written = rows.filter((a) => to === null || a.localDate > to).length;
+      if (written > 0) return { kind: "rows-written", count: written };
+      const again = await readRecord(host, accountId);
+      if (again.kind !== "ok" || again.text !== first.text) return { kind: "stopped" };
+      const { batch: _, ...rest } = first.record;
+      await writeRecord(host, accountId, rest);
+      return { kind: "released" };
+    } catch (e) {
+      return { kind: "failed", error: asHostError(e, "release") };
+    }
+  });
 }

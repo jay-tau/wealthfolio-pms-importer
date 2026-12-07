@@ -2,7 +2,7 @@
 // result preselected, and a search the user can type when nothing suitable was found.
 
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input } from "@wealthfolio/ui";
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import type { ListingOption, ListingSuggestions, OptionIssue } from "../../host/index.ts";
 
 export const OPTION_ISSUES: Record<OptionIssue, string> = {
@@ -11,9 +11,11 @@ export const OPTION_ISSUES: Record<OptionIssue, string> = {
   "no-canonical": "Wealthfolio didn't give this result's listing",
   "listing-taken": "already confirmed for another security",
   "asset-taken": "its Wealthfolio asset is already another security's",
+  "unsupported-type": "its instrument type isn't a share or ETF this add-on imports",
 };
 
 export const KIND_MISMATCH = "its kind doesn't match the ISIN's (a share for a fund, or a fund for a share): check the name";
+export const KIND_UNKNOWN = "an asset already in Wealthfolio, whose kind (share or fund) the search doesn't say: check the name";
 
 const describe = (o: ListingOption) => {
   const r = o.result;
@@ -36,12 +38,13 @@ export function ListingCard({
   onConfirm: (option: ListingOption) => void;
 }) {
   const group = useId();
-  const [picked, setPicked] = useState<number | undefined>(suggestions?.preselected);
+  // A pick belongs to the result set it was made in: a new set brings its own preselection, and a
+  // pick from an older set (hidden while a search runs) is never confirmed.
+  const [pick, setPick] = useState<{ from: ListingSuggestions | undefined; index: number } | undefined>(undefined);
   const [text, setText] = useState("");
-  // A new set of results brings its own preselection.
-  useEffect(() => setPicked(suggestions?.preselected), [suggestions]);
+  const picked = pick && pick.from === suggestions ? pick.index : suggestions?.preselected;
   const options = suggestions?.options ?? [];
-  const chosen = picked === undefined ? undefined : options[picked];
+  const chosen = searching || picked === undefined ? undefined : options[picked];
   return (
     <Card>
       <CardHeader>
@@ -61,10 +64,10 @@ export function ListingCard({
           <fieldset className="flex flex-col gap-2">
             <legend className="sr-only">Listings</legend>
             {options.map((o, i) => {
-              const notes = [...o.blocked.map((b) => OPTION_ISSUES[b]), ...(o.kindMismatch ? [KIND_MISMATCH] : [])];
+              const notes = [...o.blocked.map((b) => OPTION_ISSUES[b]), ...(o.kind === "differs" ? [KIND_MISMATCH] : o.kind === "unknown" ? [KIND_UNKNOWN] : [])];
               return (
                 <label key={i} className="flex items-start gap-2">
-                  <input type="radio" name={group} checked={picked === i} disabled={busy || o.blocked.length > 0} onChange={() => setPicked(i)} />
+                  <input type="radio" name={group} checked={picked === i} disabled={busy || o.blocked.length > 0} onChange={() => setPick({ from: suggestions, index: i })} />
                   <span className="flex flex-col">
                     <span>{describe(o)}</span>
                     {notes.length > 0 && <span className="text-muted-foreground text-sm">{notes.join("; ")}</span>}
@@ -88,7 +91,7 @@ export function ListingCard({
         </form>
         {problem && <p role="alert" className="text-destructive text-sm">{problem}</p>}
         <div>
-          <Button type="button" disabled={busy || !chosen || chosen.blocked.length > 0} onClick={() => chosen && onConfirm(chosen)}>
+          <Button type="button" disabled={busy || searching || !chosen || chosen.blocked.length > 0} onClick={() => chosen && onConfirm(chosen)}>
             Confirm this listing
           </Button>
         </div>

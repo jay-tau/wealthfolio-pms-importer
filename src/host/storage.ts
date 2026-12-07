@@ -12,7 +12,7 @@
 // account record, "unreadable", which the core refuses as `generation`).
 
 import {
-  type AccountRecord, type Interval, MAX_STORAGE_KEY_LENGTH, STORAGE_PAYLOAD_LIMIT, accountKey, intervalKey, parseRecord, serializeRecord,
+  type AccountRecord, type Interval, MAX_STORAGE_KEY_LENGTH, STORAGE_PAYLOAD_LIMIT, accountKey, digestOf, intervalKey, parseRecord, serializeRecord,
   storagePayloadBytes,
 } from "../core/index.ts";
 import { Decimal } from "../wealthspectrum/decimal.ts";
@@ -93,12 +93,29 @@ export type RecordRead =
   /** Stored, but not a record this add-on wrote (spec §7.2): the core refuses the drop (`generation`). */
   | { kind: "unreadable"; text: string };
 
-/** The record, read back only in the exact text serializeRecord writes (as every stored form here). */
+const HASH = /^[0-9a-f]{64}$/;
+
+/**
+ * Whether a parsed record is one the write protocol or Forget can have written (spec §7.2): SHA-256
+ * fingerprint, digest and plan hash; a timezone; and `to: null` only with a batch (step 2 writes the
+ * first record with its batch, and only the checkpoint sets `to`), its digest then the empty one.
+ */
+export function reachableRecord(r: AccountRecord): boolean {
+  if (!HASH.test(r.fingerprint) || !HASH.test(r.digest) || r.timezone === "" || r.timezone.trim() !== r.timezone) return false;
+  if (r.batch && !HASH.test(r.batch.planHash)) return false;
+  if (r.to === null && (!r.batch || r.digest !== digestOf([], null))) return false;
+  return true;
+}
+
+/**
+ * The record, read back only in the exact text serializeRecord writes (as every stored form here),
+ * and only in a state the add-on can have written; anything else is unreadable.
+ */
 export async function readRecord(host: HostPort, accountId: string): Promise<RecordRead> {
   const text = await storageRead(host, accountKey(accountId));
   if (text === null) return { kind: "none" };
   const record = parseRecord(text);
-  return record && serializeRecord(record) === text ? { kind: "ok", record, text } : { kind: "unreadable", text };
+  return record && serializeRecord(record) === text && reachableRecord(record) ? { kind: "ok", record, text } : { kind: "unreadable", text };
 }
 
 /**

@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ADDON_ID, type AccountRecord, accountKey, intervalKey, serializeRecord } from "../src/core/index.ts";
 import { FakeHost, fakeRandom } from "../src/host/fake.ts";
+import { accountFindings } from "../src/core/index.ts";
 import {
   type HostAsset, type HostPort, HOLDINGS_POLL_MS, HOLDINGS_TIMEOUT_MS, HostError, KeyedQueue, RECORD_PREFIX, accountFacts, assetIssue, assetOwner, assetOwnerKey,
   confirmListing, createAccount, ensureSalt, evaluateDrop, firstRunState, forgetAccount, hasImportedActivities, importDrop, listAccounts, listingKey,
@@ -20,7 +21,7 @@ const code = (c: string) => (e: unknown) => e instanceof HostError && e.code ===
 const EXIND = { symbol: "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" };
 
 async function imported(w: World, accountId: string, files: string[]) {
-  const o = await importDrop(w.deps, await evaluateDrop(w.host, accountId, statementOf(files)));
+  const o = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(files)));
   assert.equal(o.kind, "imported", JSON.stringify(o));
 }
 async function afterS01() {
@@ -46,10 +47,10 @@ test("storage: a salt that isn't 64 hex characters is never written", async () =
   assert.equal(host.storage.has("salt"), false);
 });
 
-test("accountFacts: an empty meta and a null accounting are Wealthfolio's defaults", () => {
+test("accountFacts: an empty meta is Wealthfolio's defaults; a null accounting is an error there, so C3 fails", () => {
   const a = { id: "a", name: "n", accountType: "SECURITIES", currency: "INR", isActive: true, isArchived: false, trackingMode: "TRANSACTIONS" };
-  assert.equal(accountFacts({ ...a, meta: "" }, 0).accounting, undefined);
-  assert.equal(accountFacts({ ...a, meta: '{"accounting":null}' }, 0).accounting, undefined);
+  assert.deepEqual(accountFacts({ ...a, meta: "" }, 0).accounting, { costBasisMethod: "FIFO", costBasisProfile: "GENERIC", poolingScope: "ACCOUNT", lotSelectionStrategy: null });
+  assert.deepEqual(accountFindings(accountFacts({ ...a, meta: '{"accounting":null}' }, 0)).map((f) => f.code), ["account-accounting"]);
 });
 
 test("accounts: a list or a created account Wealthfolio returns malformed is a host error; nothing is remembered", async () => {
@@ -58,10 +59,19 @@ test("accounts: a list or a created account Wealthfolio returns malformed is a h
     host.listAccounts = async () => bad as never;
     await assert.rejects(listAccounts(host), code("account-malformed"));
   }
+  // A created account without a usable ID: Wealthfolio didn't confirm it, so it may exist; the
+  // screen refreshes the choices before another create. Nothing is remembered.
+  for (const reply of [{ name: "PMS" }, { id: "" }, { id: "a b" }, null]) {
+    const host = new FakeHost();
+    host.createAccount = async () => reply as never;
+    assert.deepEqual(await createAccount(host, new KeyedQueue(), "f".repeat(64)), { ok: false, reason: "uncertain" });
+    assert.equal(host.storage.size, 0);
+  }
   const host = new FakeHost();
-  host.createAccount = async () => ({ name: "PMS" }) as never;
-  await assert.rejects(createAccount(host, new KeyedQueue(), "f".repeat(64)), code("account-malformed"));
-  assert.equal(host.storage.size, 0);
+  host.createAccount = async () => {
+    throw new Error("lost reply");
+  };
+  assert.deepEqual(await createAccount(host, new KeyedQueue(), "f".repeat(64)), { ok: false, reason: "uncertain" });
 });
 
 test("accounts: a remembered account Wealthfolio no longer lists is asked for again", async () => {
@@ -181,7 +191,7 @@ test("listings: imported activities: only add-on trades in accounts with a recor
   const asset = host.addAsset({ symbol: "EXIND" });
   const bse = host.addAsset({ symbol: "EXIND", exchangeMic: "XBOM" });
   const withRecord = host.addAccount();
-  host.storage.set(accountKey(withRecord.id), serializeRecord({ fingerprint: "f", timezone: TZ, generation: "g", to: null, digest: "d", intervalDates: [] }));
+  host.storage.set(accountKey(withRecord.id), serializeRecord({ fingerprint: "f".repeat(64), timezone: TZ, generation: "g", to: "2026-11-19", digest: "d".repeat(64), intervalDates: [] }));
   const without = host.addAccount();
   const id = (n: number) => `${RECORD_PREFIX}ws1:${String(n).repeat(64)}`;
   // A foreign BUY on the asset, an add-on BUY in an account without a record, one on the BSE asset.
@@ -202,11 +212,13 @@ test("listings: a blank typed search isn't sent", async () => {
   assert.deepEqual(host.calls, []);
 });
 
-test("rankResults: a result for a fund ISIN is judged by the ISIN's class letter", async () => {
+test("rankResults: the ISIN's class (INE a share, INF a fund) picks the preselection; an ISIN of neither class preselects nothing", async () => {
   const host = new FakeHost();
   const r = (quoteType: string) => ({ symbol: "X.NS", canonicalSymbol: "X", canonicalExchangeMic: "XNSE", currency: "INR", quoteType });
   assert.equal((await rankResults(host, "INF000Z01018", [r("EQUITY"), r("ETF")])).preselected, 1);
-  assert.equal((await rankResults(host, "IFE000Z01018", [r("EQUITY"), r("ETF")])).preselected, 0);
+  assert.equal((await rankResults(host, "INE000X01014", [r("ETF"), r("EQUITY")])).preselected, 1);
+  assert.equal((await rankResults(host, "IFE000Z01018", [r("EQUITY"), r("ETF")])).preselected, undefined);
+  assert.equal((await rankResults(host, "INX000Z01018", [r("EQUITY"), r("ETF")])).preselected, undefined);
 });
 
 // ---------------------------------------------------------------------------------------------------
@@ -224,13 +236,13 @@ test("evaluate: a period out of range, or a record being forgotten, reads no lis
   const { w, accountId } = await afterS01();
   const st = statementOf(S03);
   const reads = keyReads(w.host);
-  const out = await evaluateDrop(w.host, accountId, { ...st, period: { from: "1989-12-30", to: st.period.to } });
+  const out = await evaluateDrop(w.deps, accountId, { ...st, period: { from: "1989-12-30", to: st.period.to } });
   assert.deepEqual(out.analysis!.refusals.map((r) => r.code), ["period-out-of-range"]);
   assert.deepEqual(reads.filter((k) => k.startsWith("interval:") || k.startsWith("isin:")), []);
   const record = w.host.storage.get(accountKey(accountId))!;
   w.host.storage.set(accountKey(accountId), record.replace(/}$/, ',"forgetting":true}'));
   reads.length = 0;
-  const forgetting = await evaluateDrop(w.host, accountId, st);
+  const forgetting = await evaluateDrop(w.deps, accountId, st);
   assert.deepEqual(forgetting.analysis!.refusals.map((r) => r.code), ["forgetting"]);
   assert.deepEqual(reads.filter((k) => k.startsWith("interval:") || k.startsWith("isin:")), []);
 });
@@ -240,7 +252,7 @@ test("evaluate: a traded ISIN without a confirmed listing is the host's refusal,
   const st = statementOf(S01);
   const accountId = await answerFirstRun(w, st);
   w.host.storage.delete(listingKey(POW));
-  const e = await evaluateDrop(w.host, accountId, st);
+  const e = await evaluateDrop(w.deps, accountId, st);
   assert.deepEqual(e.blockers, [{ code: "listing-needed", security: e.isins.indexOf(POW) }]);
   assert.equal(e.importable, false);
   assert.ok(e.report.other.some((f) => f.code === "no-listing"));
@@ -250,7 +262,7 @@ test("evaluate: a record pinned to a zone this device doesn't know is the build'
   const { w, accountId } = await afterS01();
   const text = w.host.storage.get(accountKey(accountId))!;
   w.host.storage.set(accountKey(accountId), text.replace('"Asia/Kolkata"', '"Made/Up_Zone"'));
-  const e = await evaluateDrop(w.host, accountId, statementOf(S03));
+  const e = await evaluateDrop(w.deps, accountId, statementOf(S03));
   assert.deepEqual(e.report.other.map((f) => f.code), ["unknown-timezone"]);
   assert.equal(e.importable, false);
 });
@@ -263,13 +275,13 @@ test("evaluate: the drop's trades stored on two assets, or on one that isn't the
     w.host.hooks.push((e) => {
       if (e.name === "importActivities" && e.phase === "after") throw new Error("crash");
     });
-    await importDrop(w.deps, await evaluateDrop(w.host, accountId, statementOf(S01)));
+    await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)));
     w.host.hooks = [];
     const buys = w.host.addonRows(accountId).filter((r) => r.activityType === "BUY" && r.assetId === w.host.assets.find((a) => a.symbol === "EXIND")!.id);
     assert.ok(buys.length >= 2);
     if (tamper === "two assets") buys[1].assetId = w.host.addAsset({ symbol: "EXIND", exchangeMic: "XBOM" }).id;
     else w.host.assets.find((a) => a.symbol === "EXIND")!.instrumentType = "ETF";
-    const e = await evaluateDrop(w.host, accountId, statementOf(S01));
+    const e = await evaluateDrop(w.deps, accountId, statementOf(S01));
     assert.deepEqual(e.blockers.map((b) => b.code).filter((c) => c !== "asset-unmapped"), [tamper === "two assets" ? "asset-ambiguous" : "asset-changed"], tamper);
     assert.equal(e.importable, false);
   }
@@ -281,14 +293,14 @@ test("evaluate: a held security's asset is re-read, and a stored trade's asset n
   const st = statementOf(S03);
   const held = w.host.assets.find((a) => a.symbol === "EXIND")!;
   const trades = w.host.addonRows(accountId).filter((r) => r.assetId === held.id).length;
-  const e0 = await evaluateDrop(w.host, accountId, st);
+  const e0 = await evaluateDrop(w.deps, accountId, st);
   assert.ok(!e0.isins.includes(IND) && e0.listings[IND]?.assetId === held.id, "held, not traded");
   held.quoteCcy = "USD";
-  const changed = await evaluateDrop(w.host, accountId, st);
+  const changed = await evaluateDrop(w.deps, accountId, st);
   assert.deepEqual(changed.blockers.map((b) => [b.code, b.recordIds?.length]), [["asset-changed", trades]]);
   held.quoteCcy = "INR";
   w.host.storage.delete(assetOwnerKey(held.id));
-  const unmapped = await evaluateDrop(w.host, accountId, st);
+  const unmapped = await evaluateDrop(w.deps, accountId, st);
   assert.deepEqual(unmapped.blockers.map((b) => b.code), ["asset-unmapped"]);
   assert.equal(unmapped.importable, false);
   assert.ok(!JSON.stringify(unmapped.blockers).includes(IND), "named by record IDs, not the ISIN");
@@ -297,7 +309,7 @@ test("evaluate: a held security's asset is re-read, and a stored trade's asset n
 test("evaluate: a traded listing's recorded asset changed is refused even when the report passes", async () => {
   const { w, accountId } = await afterS01();
   w.host.assets.find((a) => a.symbol === "EXPOW")!.symbol = "EXPOW2";
-  const e = await evaluateDrop(w.host, accountId, statementOf(S03));
+  const e = await evaluateDrop(w.deps, accountId, statementOf(S03));
   assert.ok(e.isins.includes(POW));
   assert.deepEqual(e.blockers, [{ code: "asset-changed", security: e.isins.indexOf(POW) }]);
   assert.deepEqual([e.report.importable, e.importable], [true, false]);
@@ -305,7 +317,7 @@ test("evaluate: a traded listing's recorded asset changed is refused even when t
 
 test("protocol: a host refusal that appears after the screen is a change: the screen refreshes, nothing written", async () => {
   const { w, accountId } = await afterS01();
-  const screen = await evaluateDrop(w.host, accountId, statementOf(S03));
+  const screen = await evaluateDrop(w.deps, accountId, statementOf(S03));
   assert.equal(screen.importable, true);
   w.host.assets.find((a) => a.symbol === "EXPOW")!.quoteCcy = "USD";
   const before = w.host.snapshot();
@@ -328,14 +340,14 @@ test("protocol: saved rows moved a minute after the screen retime the missing on
       throw new Error("crash");
     }
   });
-  await importDrop(w.deps, await evaluateDrop(w.host, accountId, statementOf(S01)));
+  await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)));
   w.host.hooks = [];
-  const screen = await evaluateDrop(w.host, accountId, statementOf(S01));
+  const screen = await evaluateDrop(w.deps, accountId, statementOf(S01));
   assert.ok(screen.importable && screen.analysis!.batch.kind === "recovery");
   // Both saved rows a minute later: the same date and order, so the checks still pass, but the
   // missing rows of 16/11 now go out at the offset they imply.
   for (const r of w.host.addonRows(accountId)) r.date = new Date(Date.parse(r.date) + 60_000).toISOString().replace(".000Z", "+00:00");
-  const fresh = await evaluateDrop(w.host, accountId, statementOf(S01));
+  const fresh = await evaluateDrop(w.deps, accountId, statementOf(S01));
   assert.deepEqual(fresh.report, screen.report, "the report alone doesn't show it");
   const mark = w.host.calls.length;
   const o = await importDrop(w.deps, screen);
@@ -348,14 +360,14 @@ test("protocol: an error event during a holdings read that matches still fails t
   w.host.hooks.push((e) => {
     if (e.name === "holdings" && e.phase === "before") w.host.emitError();
   });
-  const o = await importDrop(w.deps, await evaluateDrop(w.host, accountId, statementOf(S03)));
+  const o = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S03)));
   assert.ok(o.kind === "failed" && o.error.code === "recalculation-error" && o.stage === "wait", JSON.stringify(o));
 });
 
 test("evaluate: without a salt there's no fingerprint: a host error", async () => {
   const { w, accountId } = await afterS01();
   w.host.storage.delete("salt");
-  await assert.rejects(evaluateDrop(w.host, accountId, statementOf(S03)), code("salt-malformed"));
+  await assert.rejects(evaluateDrop(w.deps, accountId, statementOf(S03)), code("salt-malformed"));
 });
 
 // ---------------------------------------------------------------------------------------------------
@@ -365,7 +377,7 @@ test("protocol: subscriptions are dropped after every run, imported or failed", 
   const { w, accountId } = await afterS01();
   assert.equal(w.host.subscribers(), 0);
   w.host.importMode = "reject";
-  const failed = await importDrop(w.deps, await evaluateDrop(w.host, accountId, statementOf(S03)));
+  const failed = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S03)));
   assert.equal(failed.kind, "failed");
   assert.equal(w.host.subscribers(), 0);
 });
@@ -376,10 +388,10 @@ test("protocol: a failed stage write leaves no batch; a zone setting of another 
   w.host.hooks.push((e) => {
     if (e.name === "storageSet" && e.phase === "before" && String(e.args[0]).startsWith("account:")) throw new Error("refused");
   });
-  const o = await importDrop(w.deps, await evaluateDrop(w.host, accountId, statementOf(S01)));
+  const o = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)));
   assert.ok(o.kind === "failed" && o.stage === "stage" && !o.batchOpen);
   w.host.hooks = [];
-  const screen = await evaluateDrop(w.host, accountId, statementOf(S01));
+  const screen = await evaluateDrop(w.deps, accountId, statementOf(S01));
   const real = w.host.timezone.bind(w.host);
   for (const [nth, stage] of [[1, "rerun"], [2, "import"]] as const) {
     let reads = 0;
@@ -399,7 +411,7 @@ test("protocol: after import, an ISIN's trades on two assets, or on an asset tha
       if (tamper === "changed asset") exind.instrumentType = "ETF";
       else w.host.addonRows(accountId).filter((r) => r.assetId === exind.id)[1].assetId = w.host.addAsset({ symbol: "EXIND", exchangeMic: "XBOM" }).id;
     });
-    const o = await importDrop(w.deps, await evaluateDrop(w.host, accountId, statementOf(S01)));
+    const o = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)));
     assert.ok(o.kind === "failed" && o.error.code === "asset-unresolved" && o.batchOpen, `${tamper}: ${JSON.stringify(o)}`);
     assert.equal(w.host.storage.get(accountKey(accountId))!.includes('"to":null'), true, "nothing published");
   }
@@ -411,7 +423,7 @@ test("protocol: after import, an ISIN's trades on two assets, or on an asset tha
     const fresh = w.host.addAsset({ symbol: "EXPOW", exchangeMic: "XNSE" });
     for (const r of w.host.addonRows(accountId)) if (r.assetId === expow.id && r.date > "2026-11-20") r.assetId = fresh.id;
   });
-  const o = await importDrop(w.deps, await evaluateDrop(w.host, accountId, statementOf(S03)));
+  const o = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S03)));
   assert.ok(o.kind === "failed" && o.error.code === "asset-unresolved", JSON.stringify(o));
 });
 
@@ -422,9 +434,9 @@ test("protocol: a recovered asset the read-back no longer shows isn't recorded: 
   w.host.hooks.push((e) => {
     if (e.name === "importActivities" && e.phase === "after") throw new Error("crash");
   });
-  await importDrop(w.deps, await evaluateDrop(w.host, accountId, statementOf(S01)));
+  await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)));
   w.host.hooks = [];
-  const screen = await evaluateDrop(w.host, accountId, statementOf(S01));
+  const screen = await evaluateDrop(w.deps, accountId, statementOf(S01));
   const exind = w.host.assets.find((a) => a.symbol === "EXIND")!;
   assert.equal(screen.listings[IND].assetId, exind.id, "recovered from the stored trades");
   // During the recovery, before its read-back, every EXIND trade moves to a duplicate of the asset.
@@ -445,12 +457,12 @@ test("protocol: a getHoldings that fails is read again; the deadline is exactly 
   w.host.hooks.push((e) => {
     if (e.name === "holdings" && e.phase === "before" && failures++ < 2) throw new Error("recalculating");
   });
-  assert.equal((await importDrop(w.deps, await evaluateDrop(w.host, accountId, statementOf(S03)))).kind, "imported");
+  assert.equal((await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S03)))).kind, "imported");
   const w2 = world();
   const a2 = await answerFirstRun(w2, statementOf(S01));
   w2.host.autoRecalculate = false;
   const start = w2.clock.now();
-  const o = await importDrop(w2.deps, await evaluateDrop(w2.host, a2, statementOf(S01)));
+  const o = await importDrop(w2.deps, await evaluateDrop(w2.deps, a2, statementOf(S01)));
   assert.ok(o.kind === "failed" && o.error.code === "holdings-timeout");
   assert.equal(w2.clock.now() - start, HOLDINGS_TIMEOUT_MS, `polled every ${HOLDINGS_POLL_MS} ms up to the deadline, not past it`);
 });
@@ -459,10 +471,10 @@ test("protocol: a recovery that sends nothing still listens: an error event duri
   const w = world();
   const accountId = await answerFirstRun(w, statementOf(S01));
   w.host.autoRecalculate = false;
-  const first = await importDrop(w.deps, await evaluateDrop(w.host, accountId, statementOf(S01)));
+  const first = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)));
   assert.ok(first.kind === "failed" && first.error.code === "holdings-timeout");
   const r = restart(w);
-  const screen = await evaluateDrop(r.host, accountId, statementOf(S01));
+  const screen = await evaluateDrop(r.deps, accountId, statementOf(S01));
   assert.deepEqual([screen.analysis!.toSend.length, screen.analysis!.holdingsCheck], [0, true]);
   let reads = 0;
   r.host.hooks.push((e) => {
@@ -481,7 +493,7 @@ test("forget: no record is nothing to do, and writes nothing; foreign rows don't
   const deps = { host, clock: { now: () => 0, sleep: async () => {} }, random: fakeRandom(), locks: new KeyedQueue() };
   assert.deepEqual(await forgetAccount(deps, acct.id), { kind: "nothing" });
   assert.equal(host.calls.filter((c) => c === "storageSet" || c === "storageDelete").length, 0);
-  const record: AccountRecord = { fingerprint: "f", timezone: TZ, generation: "g", to: null, digest: "d", intervalDates: ["2026-11-16"] };
+  const record: AccountRecord = { fingerprint: "f".repeat(64), timezone: TZ, generation: "g", to: "2026-11-19", digest: "d".repeat(64), intervalDates: ["2026-11-16"] };
   host.storage.set(accountKey(acct.id), serializeRecord(record));
   host.addForeignRow(acct.id);
   assert.deepEqual(await forgetAccount(deps, acct.id), { kind: "forgotten" });

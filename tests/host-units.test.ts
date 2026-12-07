@@ -4,14 +4,15 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ADDON_ID, STORAGE_PAYLOAD_LIMIT, type AccountRecord, accountKey, intervalKey, parseRecord, serializeRecord } from "../src/core/index.ts";
+import { ADDON_ID, STORAGE_PAYLOAD_LIMIT, type AccountRecord, accountKey, digestOf, intervalKey, parseRecord, serializeRecord } from "../src/core/index.ts";
 import { Fraction } from "../src/core/fraction.ts";
+import { accountFindings } from "../src/core/index.ts";
 import { Decimal } from "../src/wealthspectrum/decimal.ts";
 import { FakeHost } from "../src/host/fake.ts";
 import {
   type HostAccount, type ImportRow, type ListingOption, HostError, KeyedQueue, NEW_ACCOUNT, RECORD_PREFIX, accountChoices, accountFacts, assetOwnerKey, canonicalInstrumentType,
   checkSummary, chooseAccount, clientKey, confirmListing, createAccount, ensureSalt, evaluateDrop, floatDecimal, hasImportedActivities, holdingsMatch, hostErrorTexts,
-  importPayload, kindFits, listingKey, listingOwnerKey, normaliseActivities, parseInterval, parseListing, rankResults, readIntervals, readRecord, recordAssetId,
+  importPayload, isinClass, kindOf, listingKey, parseAccounting, listingOwnerKey, normaliseActivities, parseInterval, parseListing, rankResults, readIntervals, readRecord, recordAssetId,
   serializeInterval, serializeListing, storageWrite, suggestListings,
 } from "../src/host/index.ts";
 import { ETF, IND, POW, TZ, statementOf, world } from "./support/host-world.ts";
@@ -180,16 +181,30 @@ test("storage: the record reads back only in its exact form; anything else is un
   const st = statementOf(["s01-inception/transaction-statement.csv", "s01-inception/bank-book.csv", "s01-inception/open-lots.csv", "s01-inception/capital-gain-loss.csv"]);
   await ensureSalt(w.host, w.deps.random, w.deps.locks);
   const acct = w.host.addAccount();
-  const record: AccountRecord = { fingerprint: "f", timezone: TZ, generation: "g-1", to: "2026-11-19", digest: "d", intervalDates: ["2026-11-16", "2026-11-19"] };
+  const record: AccountRecord = { fingerprint: "f".repeat(64), timezone: TZ, generation: "g-1", to: "2026-11-19", digest: "d".repeat(64), intervalDates: ["2026-11-16", "2026-11-19"] };
   w.host.storage.set(accountKey(acct.id), serializeRecord(record));
   assert.deepEqual(await readRecord(w.host, acct.id), { kind: "ok", record: parseRecord(serializeRecord(record)), text: serializeRecord(record) });
+  // States the add-on never writes: hashes that aren't SHA-256, no zone, `to: null` without a batch
+  // (or with a digest other than the empty one), a batch whose plan hash isn't SHA-256.
+  const unreachable = [
+    { ...record, fingerprint: "f" }, { ...record, digest: "D".repeat(64) }, { ...record, timezone: "" }, { ...record, timezone: " UTC" }, { ...record, to: null },
+    { ...record, to: null, batch: { from: "2026-11-16", to: "2026-11-19", planHash: "a".repeat(64) } },
+    { ...record, batch: { from: "2026-11-16", to: "2026-11-19", planHash: "x" } },
+  ];
+  for (const r of unreachable) {
+    w.host.storage.set(accountKey(acct.id), serializeRecord(r as AccountRecord));
+    assert.equal((await readRecord(w.host, acct.id)).kind, "unreadable", JSON.stringify(r).slice(0, 120));
+  }
+  const firstBatch = { ...record, to: null, digest: digestOf([], null), batch: { from: "2026-11-16", to: "2026-11-19", planHash: "a".repeat(64) } };
+  w.host.storage.set(accountKey(acct.id), serializeRecord(firstBatch));
+  assert.equal((await readRecord(w.host, acct.id)).kind, "ok", "a first import's staged record");
   // Another generation no key can carry, the same record re-spaced or with its keys reordered, and junk.
   const spaced = JSON.stringify(JSON.parse(serializeRecord(record)), null, 1);
   const reordered = JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(serializeRecord(record))).reverse()));
   for (const text of [serializeRecord(record).replace('"g-1"', '"g:1"'), serializeRecord(record) + " ", spaced, reordered, "{}"]) {
     w.host.storage.set(accountKey(acct.id), text);
     assert.equal((await readRecord(w.host, acct.id)).kind, "unreadable");
-    const e = await evaluateDrop(w.host, acct.id, st);
+    const e = await evaluateDrop(w.deps, acct.id, st);
     assert.deepEqual(e.analysis!.refusals.map((r) => r.code), ["generation"]);
     assert.equal(e.importable, false);
   }
@@ -197,7 +212,7 @@ test("storage: the record reads back only in its exact form; anything else is un
 
 test("storage: the interval keys read are the record's dates ≤ its `to`, under its generation; a bad one names its date", async () => {
   const host = new FakeHost();
-  const record: AccountRecord = { fingerprint: "f", timezone: TZ, generation: "g-1", to: "2026-11-18", digest: "d", intervalDates: ["2026-11-16", "2026-11-18", "2026-11-19"] };
+  const record: AccountRecord = { fingerprint: "f".repeat(64), timezone: TZ, generation: "g-1", to: "2026-11-18", digest: "d".repeat(64), intervalDates: ["2026-11-16", "2026-11-18", "2026-11-19"] };
   host.storage.set(intervalKey("a", "g-1", "2026-11-16"), '["1","2"]');
   host.storage.set(intervalKey("a", "g-0", "2026-11-18"), '["5","6"]');
   host.storage.set(intervalKey("a", "g-1", "2026-11-19"), '["3","4"]');
@@ -216,17 +231,28 @@ const account = (over: Partial<HostAccount> = {}): HostAccount => ({
   id: "a", name: "n", accountType: "SECURITIES", currency: "INR", isActive: true, isArchived: false, trackingMode: "TRANSACTIONS", ...over,
 });
 
-test("accountFacts: meta.accounting from Wealthfolio's JSON text; absent means the defaults; malformed is a host error", () => {
-  assert.equal(accountFacts(account(), 0).accounting, undefined);
-  assert.equal(accountFacts(account({ meta: null }), 0).accounting, undefined);
-  assert.equal(accountFacts(account({ meta: "{}" }), 0).accounting, undefined);
+test("accountFacts: meta.accounting resolved as 3.13.1 resolves it: defaults, aliases, partial objects; anything it can't read fails C3", () => {
+  const defaults = { costBasisMethod: "FIFO", costBasisProfile: "GENERIC", poolingScope: "ACCOUNT", lotSelectionStrategy: null };
+  for (const meta of [undefined, null, "", "  ", "{}", '{"other":1}']) assert.deepEqual(accountFacts(account({ meta }), 0).accounting, defaults, String(meta));
   const spike = '{"accounting":{"costBasisMethod":"FIFO","costBasisProfile":"GENERIC","poolingScope":"ACCOUNT","lotSelectionStrategy":null,"settingsJson":{},"createdAt":"x","updatedAt":"y"}}';
   assert.deepEqual(accountFacts(account({ meta: spike }), 3), {
-    isActive: true, isArchived: false, currency: "INR", accountType: "SECURITIES", trackingMode: "TRANSACTIONS", foreignActivities: 3,
-    accounting: { costBasisMethod: "FIFO", costBasisProfile: "GENERIC", poolingScope: "ACCOUNT", lotSelectionStrategy: null },
+    isActive: true, isArchived: false, currency: "INR", accountType: "SECURITIES", trackingMode: "TRANSACTIONS", foreignActivities: 3, accounting: defaults,
   });
-  assert.equal(accountFacts(account({ meta: '{"accounting":{"costBasisMethod":"AVERAGE"}}' }), 0).accounting?.costBasisMethod, "AVERAGE");
-  for (const meta of ["{", "[]", '"x"', '{"accounting":5}', '{"accounting":[]}']) hostError(() => accountFacts(account({ meta }), 0), "account-malformed", { field: "meta" });
+  // A partial object takes the defaults for what's missing; snake_case aliases are read.
+  assert.deepEqual(parseAccounting('{"accounting":{"cost_basis_method":"FIFO"}}'), { ok: true, ...defaults });
+  assert.deepEqual(parseAccounting('{"accounting":{"lot_selection_strategy":"HIGHEST_COST"}}'), { ok: true, ...defaults, lotSelectionStrategy: "HIGHEST_COST" });
+  assert.deepEqual(parseAccounting('{"accounting":{"costBasisMethod":"WAC","poolingScope":null}}'), { ok: true, ...defaults, costBasisMethod: "WAC" });
+  // Errors in 3.13.1: not JSON, accounting null or not an object, a field and its alias both, an unknown or lowercase value.
+  for (const meta of ["{", "[]", '"x"', '{"accounting":null}', '{"accounting":5}', '{"accounting":[]}', '{"accounting":{"costBasisMethod":"FIFO","cost_basis_method":"FIFO"}}',
+    '{"accounting":{"costBasisMethod":"fifo"}}', '{"accounting":{"poolingScope":"GLOBAL"}}', '{"accounting":{"costBasisMethod":1}}']) {
+    assert.deepEqual(parseAccounting(meta), { ok: false }, meta);
+    assert.deepEqual(accountFindings(accountFacts(account({ meta }), 0)).map((f) => f.code), ["account-accounting"], meta);
+  }
+  // A lot-selection override, by either name, fails C3 (3.13.1's calculator refuses every one).
+  for (const meta of ['{"accounting":{"lotSelectionStrategy":"LOWEST_COST"}}', '{"accounting":{"lot_selection_strategy":"HIGHEST_COST"}}']) {
+    assert.deepEqual(accountFindings(accountFacts(account({ meta }), 0)).map((f) => f.code), ["account-accounting"], meta);
+  }
+  assert.deepEqual(accountFindings(accountFacts(account({ meta: '{"accounting":{"costBasisMethod":"LIFO"}}' }), 0)).map((f) => f.code), ["account-accounting"]);
   hostError(() => accountFacts(account({ isActive: "yes" as unknown as boolean }), 0), "account-malformed");
 });
 
@@ -241,7 +267,7 @@ test("account choices: empty accounts passing C3 and this client's are offered; 
   const average = host.addAccount({ name: "Avg", meta: '{"accounting":{"costBasisMethod":"AVERAGE","costBasisProfile":"GENERIC","poolingScope":"ACCOUNT"}}' });
   const mine = host.addAccount({ name: "Mine" });
   host.addForeignRow(mine.id);
-  const rec: AccountRecord = { fingerprint: fp, timezone: TZ, generation: "g", to: null, digest: "d", intervalDates: [] };
+  const rec: AccountRecord = { fingerprint: fp, timezone: TZ, generation: "g", to: "2026-11-19", digest: "d".repeat(64), intervalDates: [] };
   host.storage.set(accountKey(mine.id), serializeRecord(rec));
   const theirs = host.addAccount({ name: "Theirs" });
   host.storage.set(accountKey(theirs.id), serializeRecord({ ...rec, fingerprint: "e".repeat(64) }));
@@ -268,12 +294,13 @@ test("createAccount: the exact payload the spike confirmed, remembered for the c
   const locks = new KeyedQueue();
   const fp = "c".repeat(64);
   const [a, b] = await Promise.all([createAccount(host, locks, fp), createAccount(host, locks, fp)]);
-  assert.equal(a.id, b.id);
+  assert.ok(a.ok && b.ok);
+  assert.equal(a.account.id, b.account.id);
   assert.equal(host.calls.filter((c) => c === "createAccount").length, 1);
   assert.deepEqual(NEW_ACCOUNT, { name: "PMS", accountType: "SECURITIES", currency: "INR", trackingMode: "TRANSACTIONS", isDefault: false, isActive: true, isArchived: false });
   const sent = host.accounts[0];
   for (const [k, v] of Object.entries(NEW_ACCOUNT)) assert.equal((sent as unknown as Record<string, unknown>)[k], v);
-  assert.equal(host.storage.get(clientKey(fp)), a.id);
+  assert.equal(host.storage.get(clientKey(fp)), a.account.id);
 });
 
 // ---------------------------------------------------------------------------------------------------
@@ -298,9 +325,14 @@ test("listings: the stored form is exact, canonical fields in a fixed order", ()
 
 test("listings: canonical instrument types and the ISIN's kind", () => {
   assert.deepEqual(["ETF", "Equity", "MUTUALFUND", "stock", "CRYPTOCURRENCY", "BOND"].map(canonicalInstrumentType), ["EQUITY", "EQUITY", "EQUITY", "EQUITY", "CRYPTO", "BOND"]);
-  const r = (quoteType: string) => ({ symbol: "X", quoteType });
-  assert.ok(kindFits(ETF, r("ETF")) && kindFits(ETF, r("MUTUALFUND")) && !kindFits(ETF, r("EQUITY")));
-  assert.ok(kindFits(IND, r("EQUITY")) && !kindFits(IND, r("ETF")) && !kindFits(IND, r("")));
+  const r = (quoteType: string, over: Record<string, unknown> = {}) => ({ symbol: "X", quoteType, ...over });
+  assert.deepEqual(["ETF", "MUTUALFUND", "Mutual Fund", "FUND", "EQUITY", "STOCK", ""].map((t) => kindOf(ETF, r(t))), ["fits", "fits", "fits", "fits", "differs", "differs", "unknown"]);
+  assert.deepEqual(["EQUITY", "stock", "COMMON_STOCK", "ETF", "", "INDEX"].map((t) => kindOf(IND, r(t))), ["fits", "fits", "fits", "differs", "unknown", "unknown"]);
+  // An existing asset's result carries its stored type (an ETF reads EQUITY): its kind isn't known.
+  assert.equal(kindOf(IND, r("EQUITY", { isExisting: true })), "unknown");
+  assert.equal(kindOf(IND, r("EQUITY", { existingAssetId: "a" })), "unknown");
+  // The ISIN's class: INE a share, INF a fund, anything else unknown (the third letter alone isn't enough).
+  assert.deepEqual(["INE000X01014", "INF000Z01018", "USF000000001", "IN9000000001"].map(isinClass), ["share", "fund", "unknown", "unknown"]);
 });
 
 test("listings: only valid ISINs are searched; the top NSE INR result is preselected, never a BSE one ranked first or a look-alike", async () => {
@@ -310,7 +342,7 @@ test("listings: only valid ISINs are searched; the top NSE INR result is presele
   assert.deepEqual(pow.options.map((o) => [o.listing?.symbol, o.listing?.exchangeMic, o.blocked]), [["EXPOW", "XNSE", []], ["EXPOW", "XBOM", ["not-nse"]]]);
   assert.equal(pow.preselected, 0);
   const etf = await suggestListings(w.host, ETF);
-  assert.deepEqual(etf.options.map((o) => [o.listing?.symbol, o.kindMismatch]), [["EXAMC", true], ["EXETF", false]]);
+  assert.deepEqual(etf.options.map((o) => [o.listing?.symbol, o.kind]), [["EXAMC", "differs"], ["EXETF", "fits"]]);
   assert.equal(etf.preselected, 1, "the ETF, not its asset manager's share");
   assert.equal(etf.options[1].listing?.instrumentType, "EQUITY", "stored as Wealthfolio's canonical type");
   assert.equal(etf.options[1].listing?.symbol, "EXETF", "the canonical symbol, not the provider's .NS");
@@ -322,7 +354,7 @@ test("listings: only valid ISINs are searched; the top NSE INR result is presele
     { symbol: "EXIND.NS", quoteType: "EQUITY" },
     { symbol: "EXIND.NS", canonicalSymbol: "EXIND", canonicalExchangeMic: "XNSE", currency: "USD", quoteType: "EQUITY" },
   ]);
-  assert.deepEqual(odd.options.map((o) => o.blocked), [["not-inr"], ["no-canonical"]]);
+  assert.deepEqual(odd.options.map((o) => o.blocked), [["no-canonical"], ["not-inr"]], "neither is XNSE INR: Wealthfolio's order");
   assert.equal(odd.preselected, undefined);
 });
 
@@ -367,7 +399,7 @@ test("listings: an ISIN whose trades were stored before its asset was recorded c
   const ind = await optionFor(w, IND);
   await confirmListing(w.host, w.deps.locks, IND, ind);
   const acct = w.host.addAccount();
-  w.host.storage.set(accountKey(acct.id), serializeRecord({ fingerprint: "f", timezone: TZ, generation: "g", to: null, digest: "d", intervalDates: [] }));
+  w.host.storage.set(accountKey(acct.id), serializeRecord({ fingerprint: "f".repeat(64), timezone: TZ, generation: "g", to: "2026-11-19", digest: "d".repeat(64), intervalDates: [] }));
   const mapping = parseListing(w.host.storage.get(listingKey(IND))!)!;
   assert.equal(await hasImportedActivities(w.host, mapping), false);
   const asset = w.host.addAsset({ symbol: "EXIND" });
@@ -384,7 +416,7 @@ const row = (n: number, over: Partial<ImportRow> = {}): ImportRow => ({
   sourceRecordId: `ws1:${String(n).repeat(64)}`, isDraft: false, isValid: true, ...over,
 } as ImportRow);
 
-test("importPayload: checkImport's rows with the exact decimal strings put back by record ID", async () => {
+test("importPayload: the planned rows, exact decimal strings and all, whatever order and numbers checkImport returns", async () => {
   const host = new FakeHost();
   host.addAccount({ id: "acct-1" } as Partial<HostAccount>);
   const sent = [row(1), row(2, { activityType: "FEE", symbol: "", exchangeMic: undefined, quantity: undefined, unitPrice: undefined, amount: "0.7" } as Partial<ImportRow>)];
@@ -392,11 +424,15 @@ test("importPayload: checkImport's rows with the exact decimal strings put back 
   assert.equal(typeof checked[0].amount, "number", "checkImport returns numbers");
   assert.notEqual(String(checked[0].amount), "2000000030.0000001", "which lose digits");
   const payload = importPayload(sent, [...checked].reverse());
-  assert.deepEqual(payload.map((p) => [p.sourceRecordId, p.quantity, p.unitPrice, p.amount, p.fee, p.tax]), [
-    [sent[1].sourceRecordId, null, null, "0.7", "0", "0"],
-    [sent[0].sourceRecordId, "10000.0001", "200000.001", "2000000030.0000001", "0", "0"],
-  ]);
-  assert.equal(payload[1].id, checked[0].id, "Wealthfolio's resolved fields are kept");
+  // Only the planned fields are sent, in the planned order: nothing else checkImport returned (its
+  // row ID, names, a draft flag, forceImport, a comment) reaches import.
+  assert.deepEqual(payload, sent.map((r) => ({ ...r })));
+  assert.deepEqual(payload.map((p) => [p.quantity, p.unitPrice, p.amount, p.fee, p.tax]), [["10000.0001", "200000.001", "2000000030.0000001", "0", "0"], [undefined, undefined, "0.7", "0", "0"]]);
+  const tampered = checked.map((c) => ({ ...c, isDraft: true, forceImport: true, comment: "changed", quoteCcy: "USD", fxRate: 2, quantity: 5 }));
+  assert.deepEqual(importPayload(sent, tampered), sent.map((r) => ({ ...r })));
+  // A trade sent without an asset takes the one checkImport resolved, and nothing else.
+  const resolved = importPayload(sent, checked.map((c, i) => (i === 0 ? { ...c, assetId: "asset-9" } : { ...c, assetId: "asset-8" })));
+  assert.deepEqual(resolved.map((r) => r.assetId), ["asset-9", undefined], "a cash row never takes an asset");
 });
 
 test("importPayload: a missing, unsent or repeated record ID imports nothing", async () => {
@@ -439,9 +475,15 @@ test("importPayload: an invalid row, a duplicate flag or a changed field imports
   changed([{ ...back[0], assetId: "asset-2" }, back[1]]);
   changed([back[0], { ...back[1], isExternal: undefined }]);
   changed([back[0], { ...back[1], isExternal: true }]);
-  // A sent asset that comes back absent is put up with (the payload is checkImport's row).
-  assert.equal(importPayload(withAsset, [{ ...back[0], assetId: undefined }, back[1]]).length, 2);
+  // A sent asset that comes back absent, null or empty is a change too.
+  for (const dropped of [undefined, null, ""]) changed([{ ...back[0], assetId: dropped }, back[1]]);
   assert.equal(importPayload(withAsset, [back[0], back[1]]).length, 2);
+  // The same metadata with its keys in another order isn't a change; other metadata is.
+  const meta = { settlementDate: "2026-11-17", stt: "0.7", settlementAmount: "-701.1458", nameHash: "h" };
+  const withMeta = [row(3, { metadata: meta } as Partial<ImportRow>)];
+  const reordered = Object.fromEntries(Object.entries(meta).reverse());
+  assert.equal(importPayload(withMeta, [{ ...withMeta[0], metadata: reordered }]).length, 1);
+  assert.throws(() => importPayload(withMeta, [{ ...withMeta[0], metadata: { ...reordered, stt: "0.70" } }]), (e: unknown) => e instanceof HostError && e.code === "check-import-changed");
 });
 
 test("checkSummary: a full success only: success, imported and persistedRows all equal to the rows sent", async () => {
@@ -452,10 +494,10 @@ test("checkSummary: a full success only: success, imported and persistedRows all
   assert.deepEqual(empty.summary, { total: 0, imported: 0, skipped: 0, duplicates: 0, assetsCreated: 0, success: false, errorMessage: "Account is required for all activities." });
   assert.throws(() => checkSummary(empty, 0), HostError);
   const rows = [row(1), row(2)];
-  const ok = await host.importActivities(rows as unknown as Record<string, unknown>[]);
+  const ok = await host.importActivities(rows);
   checkSummary(ok, 2);
   // Re-sending stored rows: success with nothing imported, a failure here.
-  const dup = await host.importActivities(rows as unknown as Record<string, unknown>[]);
+  const dup = await host.importActivities(rows);
   assert.deepEqual([dup.summary?.success, dup.summary?.imported, dup.summary?.duplicates, dup.persistedRows], [true, 0, 2, []]);
   assert.throws(() => checkSummary(dup, 2), (e: unknown) => e instanceof HostError && e.code === "import-summary");
   for (const bad of [

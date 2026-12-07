@@ -10,6 +10,7 @@ const NOT_OFFERED: Record<NotOfferedReason, string> = {
   "other-client": "another client's statements were imported into it",
   "unreadable-record": "this add-on's record for it can't be read",
   "account-rules": "it isn't an active INR securities account that tracks transactions with FIFO cost basis",
+  "unreadable-account": "Wealthfolio returned it in a form this add-on can't use",
 };
 
 export function AccountPicker({
@@ -22,7 +23,10 @@ export function AccountPicker({
   onCreate: () => void;
 }) {
   const name = useId();
-  const [picked, setPicked] = useState<string | undefined>(undefined);
+  const [pick, setPick] = useState<string | undefined>(undefined);
+  // A pick that's no longer offered (after a refresh) is no pick.
+  const picked = choices.offered.some((c) => c.account.id === pick) ? pick : undefined;
+  const setPicked = setPick;
   const reasons = [...new Set(choices.notOffered.map((n) => n.reason))];
   return (
     <Card>

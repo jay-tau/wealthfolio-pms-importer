@@ -81,7 +81,7 @@ async function imports(
 /** A refused drop: not importable, and pressing Import anyway writes nothing. */
 async function refused(w: World, accountId: string, files: Record<string, string>, name: string, want?: Step["checks"]) {
   const before = w.host.snapshot();
-  const screen = await evaluateDrop(w.host, accountId, statementOf(files));
+  const screen = await evaluateDrop(w.deps, accountId, statementOf(files));
   expectChecks(name, want, screen);
   assert.equal(screen.importable, false, `${name}: refused`);
   const outcome = await importDrop(w.deps, screen);
@@ -188,7 +188,7 @@ test("host fixtures s06, s07: tamperings refuse; a manual activity fails C3; the
     const accountId = await answerFirstRun(w, parsed.statement);
     if (s.drop === "C3 tampered") w.host.addForeignRow(accountId);
     const screen = await refused(w, accountId, files, s.drop, s.checks);
-    if (s.drop === "C3 tampered") assert.equal(screen.facts.foreignActivities, 1);
+    if (s.drop === "C3 tampered") assert.equal(screen.facts!.foreignActivities, 1);
   }
   for (const s of steps("s07-unknown-rows")) {
     const parsed = readDrop(Object.values(s.files!).map(read));

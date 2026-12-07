@@ -1,31 +1,41 @@
 // The write protocol and recovery (spec §7.2 steps 1–4), under the account's lock: the one function
 // step 8's Import button calls.
 //
+// Locks: the account's, then, inside it and always in that order, LISTINGS_LOCK from the rerun to
+// the recording of the assets, so no mapping changes between the plan and the assets it records.
+//
 // 1. Rerun: everything re-read and recomputed (evaluate.ts), compared exactly with what the screen
 //    computed, and admitted only when the check report is importable (`checkDrop(…).importable`, not
 //    just an empty refusal list) and no host blocker stands.
 // 2. Stage: the record with the batch, and the drop's ledger dates in `intervalDates`.
-// 3. Import: the timezone re-read; `checkImport`, its rows checked by record ID and its numbers put
-//    back as the exact decimal strings; `import` and its summary; the read-back resolves each traded
-//    ISIN's asset and records it; Wealthfolio's holdings checked against the replay when the analysis
-//    says so (`holdingsCheck`, a recovery that sends nothing included); then the activities re-read.
-// 4. Publish: the read-back verified (`commit`), with the timezone re-read for it; the interval keys
-//    written; the timezone re-read once more; then the record, with `to` advanced and no batch.
+// 3. Import: the timezone re-read; `checkImport`, its rows checked by record ID, for invalid rows,
+//    duplicates and changed fields, and each security's resolved asset checked (its profile, its
+//    owner, one asset per ISIN) before anything is sent; the payload is the planned rows with only
+//    those verified asset IDs added; the timezone re-read again just before `import`; `import` and
+//    its summary; the read-back (no foreign row) resolves each traded ISIN's asset and records it;
+//    Wealthfolio's holdings checked against the replay when the analysis says so (`holdingsCheck`, a
+//    recovery that sends nothing included); then the activities read back again.
+// 4. Publish: the read-back verified (`commit`, and no foreign row), with the timezone re-read for
+//    it; the interval keys written; the timezone re-read once more; then the record, with `to`
+//    advanced and no batch.
 //
 // Recovery is the core's: a drop matching the open batch sends only the missing rows (retimed as the
 // stored ones imply), and nothing at all, with no `import` call, when none are missing.
 //
 // Any error leaves whatever was written as it is: after step 2 the batch stays open, and nothing is
-// published unless every step passed. A failure is returned, typed, never thrown.
+// published unless every step passed. A failure is returned, typed, never thrown; whether the batch
+// is open is read back from storage then (a write may land and lose its reply), or "unknown".
 //
 // The wait (§6): the host subscribes to `onUpdateComplete` and `onUpdateError` before `import`. An
 // event is only a prompt to read the holdings (events aren't scoped to an account); they're also read
-// on a 2-second poll. If `onUpdateComplete` never fires, the poll still sees the holdings once
-// Wealthfolio has recalculated them; if they don't match the replay within two minutes, or an error
-// event arrives, the import fails with the batch open, and dropping the same files again recovers it
-// (nothing is sent, and the holdings are checked again). Rows are only ever sent when the drop
-// extends the account's history, which makes `holdingsCheck` true, so every import that inserts rows
-// waits this way; one that sends nothing and completes no batch doesn't wait.
+// on a 2-second poll. Every read and every pause races the two-minute deadline and the error event,
+// and a reply that comes after the deadline isn't accepted. If `onUpdateComplete` never fires, the
+// poll still sees the holdings once Wealthfolio has recalculated them; if they don't match the replay
+// within two minutes, or an error event arrives, the import fails with the batch open, and dropping
+// the same files again recovers it (nothing is sent, and the holdings are checked again). Rows are
+// only ever sent when the drop extends the account's history, which makes `holdingsCheck` true, so
+// every import that inserts rows waits this way; one that sends nothing and completes no batch
+// doesn't wait.
 
 import {
   type AccountRecord, type DropAnalysis, type Listings, commit, fifoReplay, instantSeconds, recordWithBatch, timezoneMatches,
@@ -37,11 +47,11 @@ import { listActivitiesOf } from "./accounts.ts";
 import type { HostDeps } from "./deps.ts";
 import { HostError, asHostError } from "./errors.ts";
 import { type Evaluation, canonical, evaluateDrop } from "./evaluate.ts";
-import { type StoredListing, assetIssue, coreListing, recordAssetId, toCoreListings } from "./listings.ts";
+import { LISTINGS_LOCK, type StoredListing, assetIssue, assetOwner, coreListing, recordAssetIdHeld, toCoreListings, validAssetId } from "./listings.ts";
 import { accountLockKey } from "./lock.ts";
 import { normaliseActivities } from "./normalise.ts";
 import type { CheckedRow, HostPort, ImportRow } from "./port.ts";
-import { writeInterval, writeRecord } from "./storage.ts";
+import { readRecord, writeInterval, writeRecord } from "./storage.ts";
 
 export const HOLDINGS_TIMEOUT_MS = 120_000;
 export const HOLDINGS_POLL_MS = 2_000;
@@ -56,98 +66,135 @@ export type ImportOutcome =
   /** Step 1's evaluation isn't importable: nothing written; show it. */
   | { kind: "refused"; evaluation: Evaluation }
   | { kind: "imported"; record: AccountRecord; sent: number; holdingsChecked: boolean }
-  /** `batchOpen`: step 2's record was written, so the batch stays open for a recovery. */
-  | { kind: "failed"; stage: ImportStage; error: HostError; batchOpen: boolean };
+  /**
+   * `batchOpen`: whether the record in storage has a batch now (read back after the failure, since a
+   * write can land and lose its reply), so the same drop recovers it; "unknown" when it can't be read.
+   */
+  | { kind: "failed"; stage: ImportStage; error: HostError; batchOpen: boolean | "unknown" };
+
+interface Run {
+  stage: ImportStage;
+  /** Step 2's write was attempted: storage may hold a batch. */
+  staging: boolean;
+  recalc: Recalculation;
+  unsubscribe: (() => void)[];
+}
 
 /** Runs §7.2 steps 1–4 for the drop the screen evaluated, under the account's lock. */
 export function importDrop(deps: HostDeps, screen: Evaluation): Promise<ImportOutcome> {
-  return deps.locks.run(accountLockKey(screen.accountId), () => runProtocol(deps, screen));
+  return deps.locks.run(accountLockKey(screen.accountId), async () => {
+    const run: Run = { stage: "rerun", staging: false, recalc: new Recalculation(), unsubscribe: [] };
+    try {
+      const planned = await deps.locks.run(LISTINGS_LOCK, () => planAndSend(deps, screen, run));
+      if ("kind" in planned) return planned;
+      return await waitAndPublish(deps, screen.accountId, planned, run);
+    } catch (e) {
+      return failed(deps, screen.accountId, run, e);
+    } finally {
+      for (const off of run.unsubscribe) {
+        try {
+          off();
+        } catch {
+          // Unsubscribing can't change what was written.
+        }
+      }
+    }
+  });
 }
 
-async function runProtocol(deps: HostDeps, screen: Evaluation): Promise<ImportOutcome> {
+async function failed(deps: HostDeps, accountId: string, run: Run, e: unknown): Promise<ImportOutcome> {
+  const error = asHostError(e, run.stage);
+  if (!run.staging) return { kind: "failed", stage: run.stage, error, batchOpen: false };
+  let batchOpen: boolean | "unknown";
+  try {
+    const now = await readRecord(deps.host, accountId);
+    batchOpen = now.kind === "ok" ? now.record.batch !== undefined : now.kind === "none" ? false : "unknown";
+  } catch {
+    batchOpen = "unknown";
+  }
+  return { kind: "failed", stage: run.stage, error, batchOpen };
+}
+
+interface Planned {
+  analysis: DropAnalysis;
+  staged: AccountRecord;
+  resolved: Listings;
+  listings: Record<string, StoredListing>;
+  sent: number;
+}
+
+/** Steps 1–3 up to the assets' recording, with LISTINGS_LOCK held. */
+async function planAndSend(deps: HostDeps, screen: Evaluation, run: Run): Promise<Planned | ImportOutcome> {
   const { host } = deps;
   const accountId = screen.accountId;
   // Step 1.
-  let fresh: Evaluation;
-  try {
-    fresh = await evaluateDrop(host, accountId, screen.statement);
-  } catch (e) {
-    return { kind: "failed", stage: "rerun", error: asHostError(e, "rerun"), batchOpen: false };
-  }
+  const fresh = await evaluateDrop(deps, accountId, screen.statement);
   if (fresh.digest !== screen.digest) return { kind: "changed", evaluation: fresh };
   const analysis = fresh.analysis;
   // `importable` already means the report is importable and no blocker stands; the report's flag and
   // the blockers are read again here so step 1 needs `checkDrop(…).importable` on its face (step 7
-  // sweep P2: dropping them is an equivalent mutant).
+  // sweeps P2: dropping them is an equivalent mutant).
   if (!fresh.importable || !fresh.report.importable || fresh.blockers.length || !analysis) return { kind: "refused", evaluation: fresh };
 
   // Step 2.
+  run.stage = "stage";
   const prior = fresh.record.kind === "ok" ? fresh.record.record : undefined;
-  let staged: AccountRecord;
-  try {
-    staged = recordWithBatch(analysis, prior, prior ? prior.generation : deps.random.generation());
-    await writeRecord(host, accountId, staged);
-  } catch (e) {
-    return { kind: "failed", stage: "stage", error: asHostError(e, "storage.set"), batchOpen: false };
-  }
+  const staged = recordWithBatch(analysis, prior, prior ? prior.generation : deps.random.generation());
+  run.staging = true;
+  await writeRecord(host, accountId, staged);
 
-  let stage: ImportStage = "import";
-  const recalc = new Recalculation();
-  const unsubscribe: (() => void)[] = [];
-  try {
-    // Step 3.
-    await expectPinnedZone(host, staged);
-    const rows: ImportRow[] = analysis.toSend.map((i) => ({ ...analysis.plan[i].row, accountId }));
-    if (rows.length || analysis.holdingsCheck) {
-      unsubscribe.push(await call("events.portfolio.onUpdateComplete", () => host.onUpdateComplete(recalc.complete)));
-      unsubscribe.push(await call("events.portfolio.onUpdateError", () => host.onUpdateError(recalc.error)));
-    }
-    if (rows.length) {
-      const checked = await call("activities.checkImport", () => host.checkImport(rows));
-      const payload = importPayload(rows, checked);
-      let result: unknown;
-      try {
-        result = await host.importActivities(payload);
-      } catch {
-        throw new HostError("import-rejected", { call: "activities.import" });
-      }
-      checkSummary(result, rows.length);
-    }
-    stage = "read-back";
-    const afterImport = await readBack(host, accountId, staged.timezone);
-    const resolved = await resolveAssets(deps, analysis, fresh.listings, afterImport);
-    let storedAfter = afterImport;
-    if (analysis.holdingsCheck) {
-      stage = "wait";
-      await waitForHoldings(deps, accountId, expectedHoldings(analysis, { ...toCoreListings(fresh.listings), ...resolved }), recalc);
-      stage = "read-back";
-      storedAfter = await readBack(host, accountId, staged.timezone);
-    }
-    // Step 4.
-    const zone = await expectPinnedZone(host, staged);
-    const result = commit(analysis, staged, storedAfter, { timezoneNow: zone, resolved });
-    if (!result.ok) {
-      const { ok: _, ...lists } = result;
-      throw new HostError("read-back", { readBack: lists });
-    }
-    stage = "publish";
-    for (const [date, interval] of Object.entries(result.intervals).sort(([a], [b]) => (a < b ? -1 : 1))) {
-      await writeInterval(host, accountId, staged.generation, date as LocalDate, interval);
-    }
-    await expectPinnedZone(host, staged);
-    await writeRecord(host, accountId, result.record);
-    return { kind: "imported", record: result.record, sent: rows.length, holdingsChecked: analysis.holdingsCheck };
-  } catch (e) {
-    return { kind: "failed", stage, error: asHostError(e, stage), batchOpen: true };
-  } finally {
-    for (const off of unsubscribe) {
-      try {
-        off();
-      } catch {
-        // Unsubscribing can't change what was written.
-      }
-    }
+  // Step 3.
+  run.stage = "import";
+  await expectPinnedZone(host, staged);
+  const rows: ImportRow[] = analysis.toSend.map((i) => ({ ...analysis.plan[i].row, accountId }));
+  if (rows.length || analysis.holdingsCheck) {
+    run.unsubscribe.push(await call("events.portfolio.onUpdateComplete", () => host.onUpdateComplete(run.recalc.complete)));
+    run.unsubscribe.push(await call("events.portfolio.onUpdateError", () => host.onUpdateError(run.recalc.error)));
   }
+  if (rows.length) {
+    const checked = await call("activities.checkImport", () => host.checkImport(rows));
+    const payload = importPayload(rows, checked);
+    await verifyAssets(host, analysis, fresh.listings, fresh.stored.activities, payload);
+    // The last moment before anything is sent: the zone must still be the pinned one.
+    await expectPinnedZone(host, staged);
+    let result: unknown;
+    try {
+      result = await host.importActivities(payload);
+    } catch {
+      throw new HostError("import-rejected", { call: "activities.import" });
+    }
+    checkSummary(result, rows.length);
+  }
+  run.stage = "read-back";
+  const afterImport = await readBack(host, accountId, staged.timezone);
+  const resolved = await resolveAssets(host, analysis, fresh.listings, afterImport);
+  return { analysis, staged, resolved, listings: fresh.listings, sent: rows.length };
+}
+
+/** Step 3's wait and step 4, under the account's lock only. */
+async function waitAndPublish(deps: HostDeps, accountId: string, p: Planned, run: Run): Promise<ImportOutcome> {
+  const { host } = deps;
+  const { analysis, staged, resolved } = p;
+  if (analysis.holdingsCheck) {
+    run.stage = "wait";
+    await waitForHoldings(deps, accountId, expectedHoldings(analysis, { ...toCoreListings(p.listings), ...resolved }), run.recalc);
+  }
+  run.stage = "read-back";
+  const storedAfter = await readBack(host, accountId, staged.timezone);
+  // Step 4.
+  const zone = await expectPinnedZone(host, staged);
+  const result = commit(analysis, staged, storedAfter, { timezoneNow: zone, resolved });
+  if (!result.ok) {
+    const { ok: _, ...lists } = result;
+    throw new HostError("read-back", { readBack: lists });
+  }
+  run.stage = "publish";
+  for (const [date, interval] of Object.entries(result.intervals).sort(([a], [b]) => (a < b ? -1 : 1))) {
+    await writeInterval(host, accountId, staged.generation, date as LocalDate, interval);
+  }
+  await expectPinnedZone(host, staged);
+  await writeRecord(host, accountId, result.record);
+  return { kind: "imported", record: result.record, sent: p.sent, holdingsChecked: analysis.holdingsCheck };
 }
 
 async function call<T>(name: string, f: () => Promise<T>): Promise<T> {
@@ -166,28 +213,32 @@ async function expectPinnedZone(host: HostPort, record: AccountRecord): Promise<
   return zone ?? undefined;
 }
 
+/** The account's add-on rows; any other row (a manual activity added meanwhile) fails, as C3 would. */
 async function readBack(host: HostPort, accountId: string, timezone: string) {
-  return normaliseActivities(await listActivitiesOf(host, accountId), accountId, timezone).activities;
+  const n = normaliseActivities(await listActivitiesOf(host, accountId), accountId, timezone);
+  if (n.foreign > 0) throw new HostError("foreign-activity");
+  return n.activities;
 }
 
 // ---------------------------------------------------------------------------------------------------
 // checkImport and import (spec §4.1)
 
-const FIELDS_PUT_BACK = ["quantity", "unitPrice", "amount", "fee", "tax"] as const;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const none = (v: unknown) => v === undefined || v === null || v === "";
 const same = (a: unknown, b: unknown) => (none(a) && none(b)) || a === b;
 const flagged = (v: unknown) => isObject(v) && Object.values(v).some((x) => !Array.isArray(x) || x.length > 0);
+const isTrade = (r: { activityType: string }) => r.activityType === "BUY" || r.activityType === "SELL";
 
 /**
  * Whether `checkImport` changed a field the add-on sent (its resolved fields aside): the type, account,
- * currency, subtype, symbol and exchange, the asset when one was sent, the instant, the external flag
- * and the add-on's metadata. Decimals aren't compared: they come back as numbers and are put back.
+ * currency, subtype, symbol and exchange, the asset when one was sent (dropped counts), the instant,
+ * the external flag and the add-on's metadata (compared with its keys sorted, as the core compares
+ * it). Decimals aren't compared: they come back as numbers, and the add-on's own strings are sent.
  */
 function changedFields(sent: ImportRow, back: CheckedRow): boolean {
   if (back.activityType !== sent.activityType || back.accountId !== sent.accountId || back.currency !== sent.currency) return true;
   if (!same(back.subtype, sent.subtype) || !same(back.symbol, sent.symbol) || !same(back.exchangeMic, sent.exchangeMic)) return true;
-  if (sent.assetId !== undefined && !none(back.assetId) && back.assetId !== sent.assetId) return true;
+  if (sent.assetId !== undefined && back.assetId !== sent.assetId) return true;
   if (sent.isExternal !== undefined && back.isExternal !== sent.isExternal) return true;
   const at = typeof back.date === "string" ? instantSeconds(back.date) : undefined;
   if (at === undefined || !at.eq(instantSeconds(sent.date)!)) return true;
@@ -195,39 +246,79 @@ function changedFields(sent: ImportRow, back: CheckedRow): boolean {
 }
 
 /**
- * The rows to send to `import` (spec §4.1): the ones `checkImport` returned, with the add-on's exact
- * decimal strings put back by record ID. Nothing is imported (a host error) when the returned record
- * IDs aren't exactly the ones sent (one missing, one not sent, one twice), when a row is invalid or
+ * The rows to send to `import` (spec §4.1): the planned rows exactly as built (every field the add-on
+ * sets, its exact decimal strings, `isDraft: false`), with one resolution of `checkImport`'s added:
+ * the asset ID it found for a trade sent without one (verifyAssets checks it before anything is
+ * sent). Nothing else it returns is copied: a returned draft flag, `forceImport`, comment or quote
+ * currency can't reach `import`. Nothing is imported (a host error) when the returned record IDs
+ * aren't exactly the ones sent (one missing, one not sent, one twice), when a row is invalid or
  * flagged a duplicate, or when a field the add-on sent came back changed.
  */
-export function importPayload(sent: readonly ImportRow[], checked: unknown): Record<string, unknown>[] {
+export function importPayload(sent: readonly ImportRow[], checked: unknown): ImportRow[] {
   if (!Array.isArray(checked)) throw new HostError("check-import-ids", { call: "activities.checkImport" });
   const byId = new Map(sent.map((r) => [r.sourceRecordId, r]));
-  const seen = new Set<string>();
+  const back = new Map<string, CheckedRow>();
   const repeated: string[] = [];
   let unexpected = 0;
   for (const c of checked) {
     const id = isObject(c) ? c.sourceRecordId : undefined;
     if (typeof id !== "string" || !byId.has(id)) unexpected++;
-    else if (seen.has(id)) repeated.push(id);
-    else seen.add(id);
+    else if (back.has(id)) repeated.push(id);
+    else back.set(id, c as CheckedRow);
   }
-  const missing = sent.map((r) => r.sourceRecordId).filter((id) => !seen.has(id));
+  const missing = sent.map((r) => r.sourceRecordId).filter((id) => !back.has(id));
   if (unexpected || repeated.length || missing.length) throw new HostError("check-import-ids", { recordIds: [...missing, ...repeated] });
-  const rows = checked as CheckedRow[];
-  const id = (c: CheckedRow) => c.sourceRecordId as string;
-  const invalid = rows.filter((c) => c.isValid !== true || flagged(c.errors)).map(id);
+  const rows = [...back.entries()];
+  const invalid = rows.filter(([, c]) => c.isValid !== true || flagged(c.errors)).map(([id]) => id);
   if (invalid.length) throw new HostError("check-import-invalid", { recordIds: invalid });
-  const duplicate = rows.filter((c) => !none(c.duplicateOfId) || (isObject(c.warnings) && c.warnings._duplicate !== undefined)).map(id);
+  const duplicate = rows.filter(([, c]) => !none(c.duplicateOfId) || (isObject(c.warnings) && c.warnings._duplicate !== undefined)).map(([id]) => id);
   if (duplicate.length) throw new HostError("check-import-duplicate", { recordIds: duplicate });
-  const changed = rows.filter((c) => changedFields(byId.get(id(c))!, c)).map(id);
+  const changed = rows.filter(([id, c]) => changedFields(byId.get(id)!, c)).map(([id]) => id);
   if (changed.length) throw new HostError("check-import-changed", { recordIds: changed });
-  return rows.map((c) => {
-    const own = byId.get(id(c))!;
-    const out: Record<string, unknown> = { ...c };
-    for (const f of FIELDS_PUT_BACK) if (own[f] !== undefined) out[f] = own[f];
-    return out;
+  return sent.map((own) => {
+    const resolved = back.get(own.sourceRecordId)!.assetId;
+    return isTrade(own) && own.assetId === undefined && typeof resolved === "string" && resolved !== "" ? { ...own, assetId: resolved } : { ...own };
   });
+}
+
+/**
+ * Before `import` (spec §5): each traded ISIN's rows to send, and its trades in this plan already
+ * stored, must be on one asset, or all unresolved (a new asset `import` creates); an asset newly
+ * resolved by `checkImport` must be the confirmed listing (Wealthfolio 3.13.1 resolves an equity by
+ * its instrument key whatever its quote currency) and no other ISIN's.
+ */
+async function verifyAssets(
+  host: HostPort, analysis: DropAnalysis, listings: Readonly<Record<string, StoredListing>>, stored: readonly { recordId: string; assetId?: string }[],
+  payload: readonly ImportRow[],
+): Promise<void> {
+  const NEW = "\u0000new";
+  const perIsin = new Map<string, { ids: Set<string>; rows: string[] }>();
+  const add = (isin: string, id: string, recordId: string) => {
+    const e = perIsin.get(isin) ?? { ids: new Set<string>(), rows: [] };
+    e.ids.add(id);
+    e.rows.push(recordId);
+    perIsin.set(isin, e);
+  };
+  for (const row of payload) {
+    if (!isTrade(row)) continue;
+    const isin = analysis.isinOf[row.sourceRecordId];
+    if (isin === undefined) throw new HostError("check-import-asset", { recordIds: [row.sourceRecordId] });
+    add(isin, row.assetId ?? NEW, row.sourceRecordId);
+  }
+  const storedById = new Map(stored.map((a) => [a.recordId, a]));
+  for (const [recordId, isin] of Object.entries(analysis.isinOf)) {
+    const s = storedById.get(recordId);
+    if (s && perIsin.has(isin)) add(isin, s.assetId ?? NEW, recordId);
+  }
+  for (const [isin, { ids, rows }] of [...perIsin].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const listing = listings[isin];
+    if (!listing || ids.size !== 1) throw new HostError("check-import-asset", { recordIds: rows });
+    const id = [...ids][0];
+    if (id === NEW || id === listing.assetId) continue;
+    if (!validAssetId(id) || (await assetIssue(host, id, listing))) throw new HostError("check-import-asset", { recordIds: rows });
+    const owner = await assetOwner(host, id);
+    if (owner !== undefined && owner !== isin) throw new HostError("check-import-asset", { recordIds: rows });
+  }
 }
 
 /**
@@ -247,11 +338,12 @@ export function checkSummary(result: unknown, sent: number): void {
 /**
  * Each traded ISIN's asset as the read-back shows it: its stored trades in the plan must all be on one
  * asset, the planned one when the listing had it, and that asset must be the confirmed listing. It's
- * recorded in the ISIN's mapping (spec §5: recorded from the stored trades). ISINs with no trade
- * stored yet are left as planned; `commit` reports their rows missing.
+ * recorded in the ISIN's mapping (spec §5: recorded from the stored trades), with LISTINGS_LOCK held,
+ * only while the mapping is still the one the drop was planned with. ISINs with no trade stored yet
+ * are left as planned; `commit` reports their rows missing.
  */
 async function resolveAssets(
-  deps: HostDeps, analysis: DropAnalysis, listings: Readonly<Record<string, StoredListing>>, stored: readonly { recordId: string; assetId?: string }[],
+  host: HostPort, analysis: DropAnalysis, listings: Readonly<Record<string, StoredListing>>, stored: readonly { recordId: string; assetId?: string }[],
 ): Promise<Listings> {
   const idsOf = new Map<string, string[]>();
   for (const [id, isin] of Object.entries(analysis.isinOf)) {
@@ -274,8 +366,9 @@ async function resolveAssets(
     if (assets.size !== 1 || assetId === undefined || (listing.assetId !== undefined && listing.assetId !== assetId)) {
       throw new HostError("asset-unresolved", { recordIds: rows.map((a) => a.recordId) });
     }
-    if (await assetIssue(deps.host, assetId, listing)) throw new HostError("asset-unresolved", { recordIds: rows.map((a) => a.recordId) });
-    resolved[isin] = coreListing(await recordAssetId(deps.host, deps.locks, isin, assetId));
+    if (await assetIssue(host, assetId, listing)) throw new HostError("asset-unresolved", { recordIds: rows.map((a) => a.recordId) });
+    const { assetId: _, ...planned } = listing;
+    resolved[isin] = coreListing(await recordAssetIdHeld(host, isin, assetId, planned));
   }
   return resolved;
 }
@@ -312,8 +405,10 @@ export function floatDecimal(x: unknown): Decimal | undefined {
 }
 
 /**
- * Whether `getHoldings` shows the replay: INR cash (an absent cash row is 0), and per asset the
- * quantity and cost basis, each within ₹0.0001; no other open holding.
+ * Whether `getHoldings` shows the replay: INR cash (an absent cash row is 0; a cash row's currency is
+ * its instrument's, or its local currency when the instrument has none), and per asset the quantity
+ * and cost basis, each within ₹0.0001; a position of exactly zero is closed and skipped, and every
+ * other position must be expected and carry a cost basis.
  */
 export function holdingsMatch(holdings: unknown, expected: ExpectedHoldings): boolean {
   if (!Array.isArray(holdings)) return false;
@@ -324,15 +419,15 @@ export function holdingsMatch(holdings: unknown, expected: ExpectedHoldings): bo
     const quantity = floatDecimal(h.quantity);
     if (quantity === undefined) return false;
     if (h.holdingType === "cash") {
-      const currency = isObject(h.instrument) ? h.instrument.currency : h.localCurrency;
-      if (currency !== "INR" && h.localCurrency !== "INR") return false;
+      const own = isObject(h.instrument) && typeof h.instrument.currency === "string" && h.instrument.currency !== "" ? h.instrument.currency : h.localCurrency;
+      if (own !== "INR") return false;
       cash = cash.add(quantity);
       continue;
     }
     if (h.holdingType !== "security") return false;
-    if (quantity.abs().lte(HOLDINGS_TOLERANCE)) continue;
+    if (quantity.isZero()) continue;
     const id = isObject(h.instrument) ? h.instrument.id : undefined;
-    const cost = floatDecimal(isObject(h.costBasis) ? (h.costBasis.local ?? 0) : 0);
+    const cost = floatDecimal(isObject(h.costBasis) ? h.costBasis.local : undefined);
     if (typeof id !== "string" || cost === undefined || seen.has(id)) return false;
     seen.set(id, { quantity, cost });
   }
@@ -347,47 +442,75 @@ export function holdingsMatch(holdings: unknown, expected: ExpectedHoldings): bo
   return true;
 }
 
-/** The portfolio events, counted: each wakes whoever waits. */
+/** The portfolio events: each completion wakes the next waiter; an error wakes everything, for good. */
 class Recalculation {
   failed = false;
-  private waiters: (() => void)[] = [];
-  readonly complete = () => this.wake();
+  private waiters = new Set<() => void>();
+  private failures = new Set<() => void>();
+  readonly complete = () => {
+    const w = [...this.waiters];
+    this.waiters.clear();
+    for (const f of w) f();
+  };
   readonly error = () => {
     this.failed = true;
-    this.wake();
+    const f = [...this.failures, ...this.waiters];
+    this.failures.clear();
+    this.waiters.clear();
+    for (const g of f) g();
   };
-  next(): Promise<void> {
-    return new Promise((resolve) => this.waiters.push(resolve));
+  /** The next event, cancellable. */
+  next(): { promise: Promise<void>; cancel(): void } {
+    let wake!: () => void;
+    const promise = new Promise<void>((resolve) => (wake = resolve));
+    this.waiters.add(wake);
+    return { promise, cancel: () => void this.waiters.delete(wake) };
   }
-  private wake() {
-    const w = this.waiters;
-    this.waiters = [];
-    for (const f of w) f();
+  /** An error event (now, if one came), cancellable. */
+  failure(): { promise: Promise<void>; cancel(): void } {
+    if (this.failed) return { promise: Promise.resolve(), cancel: () => {} };
+    let wake!: () => void;
+    const promise = new Promise<void>((resolve) => (wake = resolve));
+    this.failures.add(wake);
+    return { promise, cancel: () => void this.failures.delete(wake) };
   }
 }
 
 /**
- * Reads the holdings after each completion event and on a poll until they match the replay; an error
- * event, or two minutes without a match, fails. A `getHoldings` that fails is read again (Wealthfolio
- * may be mid-recalculation).
+ * Reads the holdings after each completion event and on a poll until they match the replay. Every
+ * read and every pause races the two-minute deadline and the error event, and is cancelled when
+ * something else wins; a reply after the deadline isn't accepted. A `getHoldings` that fails (pending,
+ * or not available yet) is read again.
  */
 async function waitForHoldings(deps: HostDeps, accountId: string, expected: ExpectedHoldings, recalc: Recalculation): Promise<void> {
   const { host, clock } = deps;
   const deadline = clock.now() + HOLDINGS_TIMEOUT_MS;
-  for (;;) {
-    // (Equivalent mutant, step 7 sweep P57: an error flagged before the read stays flagged, so the
-    // check after it fails the wait too; this one only saves a read.)
-    if (recalc.failed) throw new HostError("recalculation-error");
-    const woken = recalc.next();
-    let holdings: unknown;
-    try {
-      holdings = await host.holdings(accountId);
-    } catch {
-      holdings = undefined;
+  const failure = recalc.failure();
+  const failed = failure.promise.then(() => "error" as const);
+  try {
+    for (;;) {
+      if (recalc.failed) throw new HostError("recalculation-error");
+      if (clock.now() >= deadline) throw new HostError("holdings-timeout");
+      const woken = recalc.next();
+      const timer = new AbortController();
+      try {
+        const read = host.holdings(accountId).then((h) => ({ holdings: h as unknown }), () => ({ holdings: undefined as unknown }));
+        const first = await Promise.race([read, clock.sleep(deadline - clock.now(), timer.signal).then(() => "deadline" as const), failed]);
+        if (first === "error" || recalc.failed) throw new HostError("recalculation-error");
+        if (first === "deadline" || clock.now() > deadline) throw new HostError("holdings-timeout");
+        if (first.holdings !== undefined && holdingsMatch(first.holdings, expected)) return;
+      } finally {
+        timer.abort();
+      }
+      const pause = new AbortController();
+      try {
+        await Promise.race([woken.promise, clock.sleep(Math.min(HOLDINGS_POLL_MS, deadline - clock.now()), pause.signal), failed]);
+      } finally {
+        pause.abort();
+        woken.cancel();
+      }
     }
-    if (recalc.failed) throw new HostError("recalculation-error");
-    if (holdings !== undefined && holdingsMatch(holdings, expected)) return;
-    if (clock.now() >= deadline) throw new HostError("holdings-timeout");
-    await Promise.race([woken, clock.sleep(HOLDINGS_POLL_MS)]);
+  } finally {
+    failure.cancel();
   }
 }

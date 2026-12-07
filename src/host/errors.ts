@@ -18,6 +18,7 @@ const TEXTS = {
   "check-import-invalid": "Wealthfolio's check found rows it can't import",
   "check-import-duplicate": "Wealthfolio's check found rows it already has",
   "check-import-changed": "Wealthfolio's check changed fields of rows it was sent",
+  "check-import-asset": "Wealthfolio's check put a security's trades on an asset that isn't its confirmed listing",
   "import-rejected": "Wealthfolio refused the import",
   "import-summary": "Wealthfolio's import didn't store every row sent",
   "recalculation-error": "Wealthfolio reported an error while recalculating the portfolio",
@@ -25,7 +26,9 @@ const TEXTS = {
   "asset-unresolved": "The imported trades of a security aren't on one asset that is its confirmed listing",
   "asset-taken": "The asset is already the listing of another security",
   "read-back": "The rows Wealthfolio stored aren't the ones planned",
+  "foreign-activity": "The account has activities this add-on didn't import",
   "host-call": "A call to Wealthfolio failed",
+  "forget-account": "The account must be listed, active and not archived in Wealthfolio before this add-on can forget it; unarchive it first",
 } as const;
 
 export type HostErrorCode = keyof typeof TEXTS;

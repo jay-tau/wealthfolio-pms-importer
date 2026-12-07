@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { type AccountRecord, accountKey, intervalKey, parseRecord } from "../src/core/index.ts";
 import type { Statement } from "../src/wealthspectrum/types.ts";
 import type { CallEvent } from "../src/host/fake.ts";
-import { type ImportOutcome, HOLDINGS_TIMEOUT_MS, evaluateDrop, forgetAccount, importDrop } from "../src/host/index.ts";
+import { type ImportOutcome, type ImportRow, HOLDINGS_TIMEOUT_MS, evaluateDrop, forgetAccount, importDrop } from "../src/host/index.ts";
 import { TZ, type World, answerFirstRun, restart, statementOf, world } from "./support/host-world.ts";
 
 const S01 = ["s01-inception/transaction-statement.csv", "s01-inception/bank-book.csv", "s01-inception/open-lots.csv", "s01-inception/capital-gain-loss.csv", "s01-inception/portfolio-appraisal.csv", "s01-inception/capital-register.csv"];
@@ -55,7 +55,7 @@ const inception: Setup = async () => {
 const after = (...drops: string[][]): Setup => async () => {
   const { w, accountId } = await inception();
   for (const files of [S01, ...drops]) {
-    const e = await evaluateDrop(w.host, accountId, st(files));
+    const e = await evaluateDrop(w.deps, accountId, st(files));
     const o = await importDrop(w.deps, e);
     assert.equal(o.kind, "imported");
   }
@@ -66,7 +66,7 @@ const after = (...drops: string[][]): Setup => async () => {
 async function cleanRun(setup: Setup, files: string[]) {
   const { w, accountId } = await setup();
   const before = recordOf(w, accountId);
-  const screen = await evaluateDrop(w.host, accountId, st(files));
+  const screen = await evaluateDrop(w.deps, accountId, st(files));
   const base = w.host.calls.length;
   const outcome = await importDrop(w.deps, screen);
   assert.equal(outcome.kind, "imported", JSON.stringify(outcome));
@@ -87,7 +87,7 @@ function afterInterruption(w: World, accountId: string, before: AccountRecord | 
 /** Drop the same files again after a restart: it must finish, leaving the uninterrupted run's state. */
 async function recover(w: World, accountId: string, files: string[], final: string, label: string) {
   const r = restart(w);
-  const screen = await evaluateDrop(r.host, accountId, st(files));
+  const screen = await evaluateDrop(r.deps, accountId, st(files));
   assert.ok(screen.importable, `${label}: the same drop is admitted again (${screen.analysis?.refusals.map((x) => x.code).join(",")}; ${JSON.stringify(screen.blockers)})`);
   const outcome = await importDrop(r.deps, screen);
   assert.equal(outcome.kind, "imported", `${label}: ${JSON.stringify(outcome)}`);
@@ -101,7 +101,7 @@ async function crashSweep(name: string, setup: Setup, files: string[]) {
     for (const phase of ["before", "after"] as const) {
       const { w, accountId } = await setup();
       const before = recordOf(w, accountId);
-      const screen = await evaluateDrop(w.host, accountId, st(files));
+      const screen = await evaluateDrop(w.deps, accountId, st(files));
       const base = w.host.calls.length;
       const label = `${name}: crash ${phase} call ${k} (${clean.calls[k - 1]})`;
       w.host.hooks.push((e: CallEvent) => {
@@ -134,11 +134,13 @@ test("protocol: a crash at any call of a drop with carry-ins and held securities
 test("protocol: a timezone change before any call is caught at a re-read, nothing sent after it and nothing published", async () => {
   const clean = await cleanRun(after(), S03);
   const zoneReads = clean.calls.flatMap((c, i) => (c === "timezone" ? [i + 1] : []));
-  assert.equal(zoneReads.length, 4, "step 1, before import, for the read-back, before the record");
+  const importCall = clean.calls.indexOf("importActivities") + 1;
+  assert.equal(zoneReads.length, 5, "step 1, after staging, just before import, for the read-back, before the record");
+  assert.equal(zoneReads[2], importCall - 1, "the read just before import is the call right before it");
   for (let k = 1; k <= clean.calls.length; k++) {
     const { w, accountId } = await after()();
     const before = recordOf(w, accountId);
-    const screen = await evaluateDrop(w.host, accountId, st(S03));
+    const screen = await evaluateDrop(w.deps, accountId, st(S03));
     const base = w.host.calls.length;
     w.host.hooks.push((e) => {
       if (e.index === base + k && e.phase === "before") w.host.timezoneSetting = "UTC";
@@ -151,14 +153,18 @@ test("protocol: a timezone change before any call is caught at a re-read, nothin
     if (k <= zoneReads[0]) assert.equal(outcome.kind, "changed", label);
     else if (k > lastRead) assert.equal(outcome.kind, "imported", `${label}: after the last read, it's published as checked`);
     else {
-      assert.ok(outcome.kind === "failed" && outcome.error.code === "timezone-changed" && outcome.batchOpen, label);
+      assert.ok(outcome.kind === "failed" && outcome.error.code === "timezone-changed" && outcome.batchOpen === true, label);
       assert.ok(recordOf(w, accountId)!.batch, `${label}: the batch stays open`);
-      if (k <= zoneReads[1]) assert.ok(!calls.includes("checkImport") && !calls.includes("importActivities"), `${label}: nothing sent`);
+      // A change visible at any read before import (checkImport's included) sends nothing: no row written.
+      if (k <= zoneReads[2]) {
+        assert.ok(!calls.includes("importActivities"), `${label}: import isn't called`);
+        assert.equal(w.host.addonRows(accountId).length, 20, `${label}: no row written`);
+      }
     }
     afterInterruption(w, accountId, before, outcome, clean.final, label);
     // While the zone differs, the drop is refused; once it's set back, the same drop finishes.
     if (outcome.kind !== "imported") {
-      assert.equal((await evaluateDrop(w.host, accountId, st(S03))).importable, false);
+      assert.equal((await evaluateDrop(w.deps, accountId, st(S03))).importable, false);
       w.host.timezoneSetting = TZ;
       await recover(w, accountId, S03, clean.final, label);
     }
@@ -170,13 +176,13 @@ test("protocol: an unset timezone is UTC throughout: pinned at the first import,
     const w = world();
     w.host.timezoneSetting = unset;
     const accountId = await answerFirstRun(w, st(S01));
-    const outcome = await importDrop(w.deps, await evaluateDrop(w.host, accountId, st(S01)));
+    const outcome = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, st(S01)));
     assert.equal(outcome.kind, "imported");
     assert.equal(recordOf(w, accountId)!.timezone, "UTC");
     // A row's 09:00:01 is UTC's.
     assert.ok(w.host.addonRows(accountId).some((r) => r.date === "2026-11-16T09:00:01+00:00"));
     w.host.timezoneSetting = unset === "" ? undefined : "";
-    assert.equal((await evaluateDrop(w.host, accountId, st(S02))).importable, true, "'' and unset are the same zone");
+    assert.equal((await evaluateDrop(w.deps, accountId, st(S02))).importable, true, "'' and unset are the same zone");
   }
 });
 
@@ -191,7 +197,7 @@ test("protocol: checkImport's duplicate and invalid rows, and a tampered ID set,
     ["duplicate (another writer stored a row first)", (w) => {
       w.host.hooks.push(async (e) => {
         if (e.name === "checkImport" && e.phase === "before") {
-          const rows = e.args[0] as Record<string, unknown>[];
+          const rows = e.args[0] as ImportRow[];
           w.host.hooks = [];
           await w.host.importActivities([{ ...rows[2] }]);
         }
@@ -206,7 +212,7 @@ test("protocol: checkImport's duplicate and invalid rows, and a tampered ID set,
     const { w, accountId } = await inception();
     arrange(w);
     const base = w.host.calls.length;
-    const outcome = await importDrop(w.deps, await evaluateDrop(w.host, accountId, st(S01)));
+    const outcome = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, st(S01)));
     assert.ok(outcome.kind === "failed" && outcome.error.code === code && outcome.batchOpen, `${label}: ${JSON.stringify(outcome)}`);
     const after = w.host.calls.slice(base);
     assert.equal(after.includes("importActivities") && !label.startsWith("duplicate"), false, `${label}: import isn't called`);
@@ -223,11 +229,11 @@ test("protocol: a short or rejected import fails with the batch open; the same d
   for (const mode of ["short", "reject"] as const) {
     const { w, accountId } = await inception();
     w.host.importMode = mode;
-    const outcome = await importDrop(w.deps, await evaluateDrop(w.host, accountId, st(S01)));
+    const outcome = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, st(S01)));
     assert.ok(outcome.kind === "failed" && outcome.error.code === (mode === "short" ? "import-summary" : "import-rejected") && outcome.batchOpen);
     assert.equal(w.host.addonRows(accountId).length, mode === "short" ? 19 : 0);
     w.host.importMode = "normal";
-    const screen = await evaluateDrop(w.host, accountId, st(S01));
+    const screen = await evaluateDrop(w.deps, accountId, st(S01));
     assert.equal(screen.analysis!.toSend.length, mode === "short" ? 1 : 20);
     await recover(w, accountId, S01, clean.final, mode);
   }
@@ -238,27 +244,27 @@ test("protocol: the wait: no event (the poll finds the holdings), no recalculati
   {
     const { w, accountId } = await inception();
     w.host.emitEvents = false;
-    const outcome = await importDrop(w.deps, await evaluateDrop(w.host, accountId, st(S01)));
+    const outcome = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, st(S01)));
     assert.equal(outcome.kind, "imported", "onUpdateComplete never fired; the holdings were read on the poll");
   }
   {
     const { w, accountId } = await inception();
     w.host.autoRecalculate = false;
     const start = w.clock.now();
-    const outcome = await importDrop(w.deps, await evaluateDrop(w.host, accountId, st(S01)));
+    const outcome = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, st(S01)));
     assert.ok(outcome.kind === "failed" && outcome.stage === "wait" && outcome.error.code === "holdings-timeout" && outcome.batchOpen);
     assert.ok(w.clock.now() - start >= HOLDINGS_TIMEOUT_MS && w.clock.now() - start < HOLDINGS_TIMEOUT_MS + 5_000, "two minutes");
     assert.equal(recordOf(w, accountId)!.to, null, "nothing published");
     // Wealthfolio catches up; the same drop sends nothing and checks the holdings again.
     w.host.recalculate(accountId);
-    const screen = await evaluateDrop(w.host, accountId, st(S01));
+    const screen = await evaluateDrop(w.deps, accountId, st(S01));
     assert.deepEqual([screen.analysis!.toSend.length, screen.analysis!.holdingsCheck], [0, true]);
     await recover(w, accountId, S01, clean.final, "no recalculation");
   }
   {
     const { w, accountId } = await inception();
     w.host.failRecalculation = true;
-    const outcome = await importDrop(w.deps, await evaluateDrop(w.host, accountId, st(S01)));
+    const outcome = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, st(S01)));
     // The holdings may already read right when the error arrives; the error still fails the import.
     assert.ok(outcome.kind === "failed" || outcome.kind === "imported");
     if (outcome.kind === "failed") assert.equal(outcome.error.code, "recalculation-error");
@@ -271,7 +277,7 @@ test("protocol: the wait: no event (the poll finds the holdings), no recalculati
     w.host.hooks.push((e) => {
       if (e.name === "holdings" && e.phase === "after" && ++reads === 2) queueMicrotask(() => w.host.emitError());
     });
-    const outcome = await importDrop(w.deps, await evaluateDrop(w.host, accountId, st(S01)));
+    const outcome = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, st(S01)));
     assert.ok(outcome.kind === "failed" && outcome.error.code === "recalculation-error" && outcome.stage === "wait");
   }
   {
@@ -283,7 +289,7 @@ test("protocol: the wait: no event (the poll finds the holdings), no recalculati
         sec.costBasis!.local! += 0.01;
       }
     });
-    const outcome = await importDrop(w.deps, await evaluateDrop(w.host, accountId, st(S01)));
+    const outcome = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, st(S01)));
     assert.ok(outcome.kind === "failed" && outcome.error.code === "holdings-timeout");
   }
 });
@@ -300,7 +306,7 @@ test("protocol: an edit to a committed row during the wait isn't published; undo
       row.date = row.date.replace(/:0(\d)\+/, (_, s) => `:0${s}.5+`);
     }
   });
-  const outcome = await importDrop(w.deps, await evaluateDrop(w.host, accountId, st(S03)));
+  const outcome = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, st(S03)));
   assert.ok(outcome.kind === "failed" && outcome.error.code === "read-back" && outcome.batchOpen, JSON.stringify(outcome));
   assert.equal((outcome as { error: { where: { readBack?: { digestChanged?: boolean } } } }).error.where.readBack?.digestChanged, true);
   assert.equal(recordOf(w, accountId)!.to, "2026-11-19", "not published");
@@ -312,7 +318,7 @@ test("protocol: an edit to a committed row during the wait isn't published; undo
 
 test("protocol: step 1 compares exactly with the screen, and admits only an importable report", async () => {
   const { w, accountId } = await after()();
-  const screen = await evaluateDrop(w.host, accountId, st(S03));
+  const screen = await evaluateDrop(w.deps, accountId, st(S03));
   const before = w.host.snapshot();
   // Something changed since the screen: a manual activity.
   const foreign = w.host.addForeignRow(accountId);
@@ -322,30 +328,30 @@ test("protocol: step 1 compares exactly with the screen, and admits only an impo
   w.host.rows = w.host.rows.filter((r) => r !== foreign);
   assert.equal(w.host.snapshot(), before, "nothing written");
   // A screen that isn't importable is refused even if nothing changed.
-  const gap = await evaluateDrop(w.host, accountId, st(["s12-pending-across/b/transaction-statement.csv", "s12-pending-across/b/bank-book.csv", "s12-pending-across/b/open-lots.csv", "s12-pending-across/b/portfolio-appraisal.csv"]));
+  const gap = await evaluateDrop(w.deps, accountId, st(["s12-pending-across/b/transaction-statement.csv", "s12-pending-across/b/bank-book.csv", "s12-pending-across/b/open-lots.csv", "s12-pending-across/b/portfolio-appraisal.csv"]));
   assert.equal(gap.importable, false);
   assert.equal((await importDrop(w.deps, gap)).kind, "refused");
   // An asset changed in Wealthfolio since it was confirmed: the screen says so, and nothing imports.
   const asset = w.host.assets.find((a) => a.symbol === "EXIND")!;
   asset.instrumentType = "ETF";
-  const blocked = await evaluateDrop(w.host, accountId, st(S03));
+  const blocked = await evaluateDrop(w.deps, accountId, st(S03));
   assert.deepEqual(blocked.blockers.map((b) => b.code), ["asset-changed"]);
   assert.equal(blocked.report.importable, true, "the report itself passes");
   assert.equal((await importDrop(w.deps, blocked)).kind, "refused");
   asset.instrumentType = "EQUITY";
   w.host.assets = w.host.assets.filter((a) => a !== asset);
-  assert.deepEqual((await evaluateDrop(w.host, accountId, st(S03))).blockers.map((b) => b.code), ["asset-missing"]);
+  assert.deepEqual((await evaluateDrop(w.deps, accountId, st(S03))).blockers.map((b) => b.code), ["asset-missing"]);
   assert.equal(w.host.snapshot().length > 0, true);
 });
 
 test("protocol: the lock: two imports of one screen run one after the other, the second finds the first's work; Forget waits", async () => {
   const { w, accountId } = await inception();
-  const screen = await evaluateDrop(w.host, accountId, st(S01));
+  const screen = await evaluateDrop(w.deps, accountId, st(S01));
   const [a, b] = await Promise.all([importDrop(w.deps, screen), importDrop(w.deps, screen)]);
   assert.deepEqual([a.kind, b.kind], ["imported", "changed"]);
   noDuplicates(w, accountId);
   // Forget queued behind an import sees the import's rows and refuses.
-  const s2 = await evaluateDrop(w.host, accountId, st(S02));
+  const s2 = await evaluateDrop(w.deps, accountId, st(S02));
   const [i, f] = await Promise.all([importDrop(w.deps, s2), forgetAccount(w.deps, accountId)]);
   assert.equal(i.kind, "imported");
   assert.equal(f.kind, "activities-remain");
@@ -354,7 +360,7 @@ test("protocol: the lock: two imports of one screen run one after the other, the
   w.host.hooks.push((e) => {
     if (e.phase === "before") log.push(e.name);
   });
-  const s3 = await evaluateDrop(w.host, accountId, st(S03));
+  const s3 = await evaluateDrop(w.deps, accountId, st(S03));
   w.host.rows = w.host.rows.filter((r) => r.accountId !== accountId);
   log.length = 0;
   const [i2, f2] = await Promise.all([importDrop(w.deps, s3), forgetAccount(w.deps, accountId)]);
@@ -394,14 +400,14 @@ test("forget: a crash before or after any of its calls leaves drops refused whil
       const r = recordOf(w, accountId);
       if (r) {
         assert.equal(r.generation, generation, label);
-        const screen = await evaluateDrop(w.host, accountId, st(S01));
+        const screen = await evaluateDrop(w.deps, accountId, st(S01));
         assert.equal(screen.importable, false, `${label}: drops refused while the record remains`);
         if (r.forgetting) assert.deepEqual(screen.analysis!.refusals.map((x) => x.code), ["forgetting"]);
         assert.deepEqual(await forgetAccount(restart(w).deps, accountId), { kind: "forgotten" }, label);
       } else assert.ok(outcome.kind === "forgotten" || (k === calls.length && phase === "after"), label);
       for (const d of old.intervalDates) assert.equal(w.host.storage.has(intervalKey(accountId, generation, d)), false, `${label}: ${d}`);
       // Afterwards a fresh inception imports with a new generation.
-      const screen = await evaluateDrop(w.host, accountId, st(S01));
+      const screen = await evaluateDrop(w.deps, accountId, st(S01));
       assert.ok(screen.importable, label);
       assert.equal((await importDrop(restart(w).deps, screen)).kind, "imported");
       assert.notEqual(recordOf(w, accountId)!.generation, generation);

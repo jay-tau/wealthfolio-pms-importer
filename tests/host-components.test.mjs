@@ -61,9 +61,9 @@ test("a listing card shows the printed name and ISIN, preselects the top NSE res
     suggestions: {
       searched: true, preselected: 1,
       options: [
-        { result: result("EXAMC", "XNSE", "EQUITY", "EXAMPLE ASSET MANAGEMENT LTD"), listing: listing("EXAMC", "XNSE"), blocked: [], kindMismatch: true },
-        { result: result("EXETF", "XNSE", "ETF", "EXAMPLE NIFTY ETF"), listing: listing("EXETF", "XNSE"), blocked: [], kindMismatch: false },
-        { result: result("EXETF", "XBOM", "ETF", "EXAMPLE NIFTY ETF"), listing: listing("EXETF", "XBOM"), blocked: ["not-nse"], kindMismatch: false },
+        { result: result("EXAMC", "XNSE", "EQUITY", "EXAMPLE ASSET MANAGEMENT LTD"), listing: listing("EXAMC", "XNSE"), blocked: [], kind: "differs" },
+        { result: result("EXETF", "XNSE", "ETF", "EXAMPLE NIFTY ETF"), listing: listing("EXETF", "XNSE"), blocked: [], kind: "fits" },
+        { result: result("EXETF", "XBOM", "ETF", "EXAMPLE NIFTY ETF"), listing: listing("EXETF", "XBOM"), blocked: ["not-nse"], kind: "fits" },
       ],
     },
   });

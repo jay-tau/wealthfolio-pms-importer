@@ -26,7 +26,7 @@ import {
 import { Decimal, type Statement, readDrop } from "../src/wealthspectrum/index.ts";
 import type { CallEvent, CallName } from "../src/host/fake.ts";
 import {
-  type ImportOutcome, coreListing, evaluateDrop, forgetAccount, importDrop, normaliseActivities, parseInterval, parseListing, confirmListing, suggestListings, listingKey,
+  type ImportOutcome, type ImportRow, coreListing, evaluateDrop, forgetAccount, importDrop, normaliseActivities, parseInterval, parseListing, confirmListing, suggestListings, listingKey,
 } from "../src/host/index.ts";
 import { plain } from "./support/decimal.ts";
 import { type History, type Period, SECURITIES, consecutive, histories, slice, startsWithoutGap } from "./support/period.ts";
@@ -98,7 +98,7 @@ async function drop(tc: TestCase, m: Model, from: string, to: string, interrupti
   m.w = restart(m.w);
   const { w } = m;
   const st = statementOf(m, from, to);
-  const screen = await evaluateDrop(w.host, m.accountId, st);
+  const screen = await evaluateDrop(w.deps, m.accountId, st);
   const expected = accepts(m, from, to);
   note(tc, m, `[${from},${to}] ${interruption ? JSON.stringify(interruption) : ""}: ${screen.analysis?.refusals.map((r) => r.code).join(",") || (screen.importable ? "ok" : "checks refuse")}`);
   assert.equal(screen.importable, expected, "the screen admits exactly what the model does");
@@ -129,7 +129,7 @@ async function drop(tc: TestCase, m: Model, from: string, to: string, interrupti
   if (i?.kind === "duplicate" || i?.kind === "invalid") {
     w.host.hooks.push(async (e) => {
       if (e.name !== "checkImport" || e.phase !== "before") return;
-      const rows = e.args[0] as { sourceRecordId: string }[];
+      const rows = e.args[0] as ImportRow[];
       const victim = rows[tc.draw(gs.integers({ minValue: 0, maxValue: rows.length - 1 }))];
       if (i.kind === "invalid") w.host.invalid.add(victim.sourceRecordId);
       else {
@@ -278,7 +278,7 @@ const machine: hegel.stateful.StateMachine<Model> = {
       count(`forget ${first.kind}`);
       const left = recordOf(m);
       if (left?.forgetting) {
-        const refused = await evaluateDrop(w.host, m.accountId, statementOf(m, m.h.inception, m.h.days[0]));
+        const refused = await evaluateDrop(w.deps, m.accountId, statementOf(m, m.h.inception, m.h.days[0]));
         assert.deepEqual(refused.analysis?.refusals.map((r) => r.code), ["forgetting"], "drops are refused while the forgotten record remains");
       }
       // Stopped before it wrote anything, or part-way: pressing Forget again finishes.
