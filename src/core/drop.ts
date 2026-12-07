@@ -175,7 +175,7 @@ function refusedEarly(input: DropInput, pinned: string, refusal: Refusal): DropA
     digest: undefined, batch: { kind: "none" },
     pairing: { due: [], carryIns: [], pairs: [], deposits: [], unpairedLegs: [], unpairedRows: [], complete: false, eligible: false, searchSteps: 0, rowsExamined: 0, matchingsChecked: 0, edgeVisits: 0, workExhausted: false, searchWork: 0, walkSteps: 0 },
     footers: [], interval: undefined, rounding: { computed: false, reason: "refused" }, plan: [], planHash: planHash([]), alreadyImported: [], toSend: [],
-    overlap: UNCOMPARED,
+    overlap: uncompared(),
     pendingAtTo: [], replay: [], intervals: {}, isinOf: {}, refusals: [refusal], recordBytes: 0, holdingsCheck: false,
   };
 }
@@ -390,11 +390,14 @@ function notCompared(record: AccountRecord | undefined, stored: readonly StoredA
   const builtIds = new Set(built.activities.map((a) => a.row.sourceRecordId));
   const applicable = (recordTo !== null && from <= recordTo) || stored.some((a) => recordTo === null || a.localDate > recordTo) || duplicateIds(stored).length > 0
     || committedEarlier(stored, recordTo, from, (id) => builtIds.has(id)).length > 0;
-  return { ...UNCOMPARED, applicable };
+  return { ...uncompared(), applicable };
 }
 
-/** An overlap nothing was compared for: no finding, and `ok` false since it passed nothing. */
-const UNCOMPARED: Overlap = Object.freeze({
+/**
+ * An overlap nothing was compared for: no finding, and `ok` false since it passed nothing. Fresh
+ * arrays each time: no two analyses share one (round 17).
+ */
+const uncompared = (): Overlap => ({
   applicable: false, storedUnmatched: [], rebuiltUnmatched: [], differing: [], afterTo: [], afterToUnexplained: [], needsReview: [], duplicates: [], ok: false,
 });
 

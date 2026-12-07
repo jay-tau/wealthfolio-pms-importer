@@ -52,8 +52,9 @@ export interface FifoResult {
   lots: ReplayLot[];
   /** Every relief, in replay order. */
   disposals: Disposal[];
-  /** SELLs of more than the holding had. */
-  oversold: TradeRef[];
+  /** SELLs of more than the holding had, each with the BUYs it did relieve (captured as replayed:
+   * round 17, not joined back by record ID, which two stored SELLs may share). */
+  oversold: (TradeRef & { relieved: TradeRef[] })[];
   /** BUYs and SELLs without a quantity > 0: they can't open or relieve a lot. */
   malformed: TradeRef[];
   /** The replay's cash: the sum of every item's signed cash. */
@@ -65,7 +66,7 @@ export const holdingOf = (i: ReplayItem): string => i.isin ?? `asset:${i.assetId
 export function fifoReplay(replay: readonly ReplayItem[]): FifoResult {
   const open = new Map<string, ReplayLot[]>();
   const disposals: Disposal[] = [];
-  const oversold: TradeRef[] = [];
+  const oversold: FifoResult["oversold"] = [];
   const malformed: TradeRef[] = [];
   let cash = Decimal.ZERO;
   for (const item of replay) {
@@ -86,6 +87,7 @@ export function fifoReplay(replay: readonly ReplayItem[]): FifoResult {
     const sold = Fraction.from(quantity);
     const amount = Fraction.from(item.amount);
     let left = quantity;
+    const relieved: TradeRef[] = [];
     while (left.sign() > 0 && queue.length > 0) {
       const lot = queue[0];
       // (When the lot holds exactly what's left, either branch takes the same quantity: `lt` here is
@@ -96,11 +98,12 @@ export function fifoReplay(replay: readonly ReplayItem[]): FifoResult {
         saleRecordId: item.recordId, saleOrigin: item.origin, holding, saleDate: item.localDate, lotRecordId: lot.recordId, lotOrigin: lot.origin, purchaseDate: lot.buyDate,
         quantity: take, proceeds: amount.mul(Fraction.from(take)).div(sold), cost,
       });
+      relieved.push({ recordId: lot.recordId, origin: lot.origin });
       if (take.eq(lot.quantity)) queue.shift();
       else queue[0] = { ...lot, quantity: lot.quantity.sub(take), cost: lot.cost.sub(cost) };
       left = left.sub(take);
     }
-    if (left.sign() > 0) oversold.push({ recordId: item.recordId, origin: item.origin });
+    if (left.sign() > 0) oversold.push({ recordId: item.recordId, origin: item.origin, relieved });
   }
   return { lots: [...open.values()].flat(), disposals, oversold, malformed, cash };
 }

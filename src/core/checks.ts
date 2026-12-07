@@ -143,7 +143,7 @@ const CODES = {
   "appraisal-missing": { check: "C6", text: "Trades are pending at the period's end, but the Portfolio Appraisal is missing" },
   "appraisal-cash": { check: "C6", text: "has a Cash that isn't the Bank Book's closing balance" },
   "appraisal-rec-payable": { check: "C6", text: "has a Cash Rec/Payable that doesn't match the pending trades' Settlement Amounts" },
-  "replay-cash": { check: "C6", text: "The replayed cash at the period's end doesn't match the Bank Book's closing balance and the pending trades" },
+  "replay-cash": { check: "C6", text: "The replayed cash at the period's end doesn't match the settled cash it's compared with and the pending trades" },
   // C7
   "holding-differs": { check: "C7", text: "has a security whose quantity differs from the replay's" },
   "holding-missing": { check: "C7", text: "The replay holds a security that Open Lots doesn't list" },
@@ -602,11 +602,10 @@ function holdingFindings(statement: Statement, fifo: ReturnType<typeof fifoRepla
   };
   for (const [holding, { ids }] of replay) if (!listed.has(holding)) out.push(of(ids, "holding-missing"));
   if (fifo.oversold.length) {
-    // The sales, and the BUYs they did relieve: what the replay held (round 16).
-    const sold = new Set(fifo.oversold.map(refKey));
-    const relieved = fifo.disposals.filter((d) => sold.has(refKey({ recordId: d.saleRecordId, origin: d.saleOrigin })))
-      .map((d): TradeRef => ({ recordId: d.lotRecordId, origin: d.lotOrigin }));
-    out.push(of([...fifo.oversold, ...new Map(relieved.map((r) => [refKey(r), r])).values()], "oversold"));
+    // The sales, and the BUYs each did relieve, as the replay recorded them (rounds 16, 17).
+    const sales = fifo.oversold.map((s): TradeRef => ({ recordId: s.recordId, origin: s.origin }));
+    const relieved = fifo.oversold.flatMap((s) => s.relieved);
+    out.push(of([...sales, ...new Map(relieved.map((r) => [refKey(r), r])).values()], "oversold"));
   }
   if (fifo.malformed.length) out.push(of(fifo.malformed, "malformed"));
   return out;
@@ -843,7 +842,7 @@ function realisedCheck(statement: Statement, analysis: DropAnalysis, disposals: 
 /**
  * A sale's gains rows against its replayed disposals: one-to-one by purchase date and quantity,
  * amounts matching where they can. Amount findings name the row, the sale and the relieved buy;
- * the totals finding names the rows and the sale.
+ * the totals finding names the gains rows, the SELL and the BUYs it relieves.
  */
 function groupFindings(group: readonly GainsRow[], saleRef: TradeRef, disposals: readonly Disposal[], where: Where, work?: Work): Finding[] {
   const out: Finding[] = [];
@@ -866,7 +865,8 @@ function groupFindings(group: readonly GainsRow[], saleRef: TradeRef, disposals:
     out.push(finding("gains-disposal-unmatched", [...sale.at, ...lots.at], [...sale.recordIds, ...lots.recordIds]));
   }
   if (!totalsMatch(group.map(rowView), disposals.map(disposalView))) {
-    // Both sides (round 16): the rows summed, and the sale and the BUYs it relieves (the replay's totals).
+    // Both sides (round 16): the gains rows summed, and the SELL and the BUYs it relieves (the
+    // replay's totals).
     const lots = where([...new Map(disposals.map((d) => [refKey(lotOf(d)), lotOf(d)])).values()]);
     out.push(finding("gains-sale-totals", [...group.map((r) => pos("capitalGainLoss", r.source)), ...sale.at, ...lots.at], [...sale.recordIds, ...lots.recordIds]));
   }
@@ -880,6 +880,7 @@ function capitalCheck(statement: Statement): { status: CheckStatus; findings: Fi
   const flows = statement.capitalFlows;
   if (!flows) return notApplicable();
   const out: Finding[] = [];
+  // (A Debit is never negative here: C1 refuses one, so `!isZero()` would be an equivalent mutant.)
   for (const f of flows) if (f.debit.sign() > 0) out.push(finding("capital-debit", [pos("capitalRegister", f.source)]));
   const deposits = statement.ledger.filter((r) => r.kind === "Cash Deposits");
   // Deposits by Set Date and exact amount, each list in Bank Book order, consumed from the front.
