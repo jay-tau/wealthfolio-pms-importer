@@ -480,7 +480,9 @@ figures names the rows of both: the Appraisal's Cash and the Grand Total, its Ca
 the pending trades, an Open Lots quantity and the replay's BUYs still holding it. A finding about a replayed lot,
 sale or relief names the replay's rows too (the BUY or SELL's Transaction Statement row, or a
 stored one's record ID), and one about an unfinished import's rows names each row (unsent ones by
-their row in the files, saved ones by record ID). The screen formats the days to
+their row in the files, saved ones by record ID); an order finding names both sides: a row that
+would come before committed history and the committed row it would come before (by record ID), and
+both rows of an inversion across dates in a recovery. The screen formats the days to
 download, an unfinished import's period and the numbers from the analysis and the files. When the
 parser refuses a file (C1, or C2's file rules), it returns no statement, so the checks after it
 are "not evaluated", C2 too after a C1 failure; a C1 failure comes first. A drop refused by its
