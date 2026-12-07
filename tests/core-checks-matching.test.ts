@@ -66,7 +66,7 @@ const SETTINGS = { testCases: 1000 };
 const disposal = (tc: TestCase, k: number): Disposal & { p: Decimal; c: Decimal } => {
   const p = D(pick(tc, ["14.988", "14.99", "14.995", "15", "15.005", "15.01", "15.011", "15.02", "20", "10"]));
   const c = D(pick(tc, ["9.99", "9.995", "10", "10.004", "10.01", "10.011", "8", "12"]));
-  return { saleOrigin: "rebuilt", lotOrigin: "stored", saleRecordId: "s", holding: "INE000Q01010", saleDate: "2026-11-19", lotRecordId: `lot${k}`, purchaseDate: pick(tc, DATES), quantity: D(pick(tc, QTYS)), proceeds: Fraction.from(p), cost: Fraction.from(c), p, c };
+  return { saleOrigin: "rebuilt", lotOrigin: "stored", lotSeq: k, saleRecordId: "s", holding: "INE000Q01010", saleDate: "2026-11-19", lotRecordId: `lot${k}`, purchaseDate: pick(tc, DATES), quantity: D(pick(tc, QTYS)), proceeds: Fraction.from(p), cost: Fraction.from(c), p, c };
 };
 const OFF = ["-0.02", "-0.01", "0", "0", "0", "0.01", "0.02"];
 /** A gains row: mostly printed from one of the disposals (rounded, nudged across the tolerances), else drawn. */
@@ -140,7 +140,7 @@ const lot = (tc: TestCase, k: number): ReplayLot & { unit: Decimal; c: Decimal }
   const q = D(pick(tc, QTYS));
   const unit = D(pick(tc, ["10", "10.0001", "12"]));
   const c = unit.mul(q).add(D(pick(tc, ["-0.0002", "-0.0001", "0", "0.00005", "0.0001", "0.01"])));
-  return { holding: "INE000Q01010", recordId: `lot${k}`, origin: "rebuilt", buyDate: pick(tc, DATES), quantity: q, cost: Fraction.from(c), unit, c };
+  return { holding: "INE000Q01010", recordId: `lot${k}`, origin: "rebuilt", seq: k, buyDate: pick(tc, DATES), quantity: q, cost: Fraction.from(c), unit, c };
 };
 /** An Open Lots row: mostly printed from one of the lots (unit cost and total nudged across the tolerances), else drawn. */
 const lotRow = (tc: TestCase, k: number, from: (ReplayLot & { unit: Decimal; c: Decimal })[]): OpenLot => {

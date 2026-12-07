@@ -246,7 +246,6 @@ function trades(built: BuildResult) {
 }
 /** A pending trade's replay reference. */
 const pendingRef = (p: DropAnalysis["pendingAtTo"][number]): TradeRef => ({ recordId: p.recordId, origin: p.origin === "drop" ? "rebuilt" : "stored" });
-const refKey = (r: TradeRef) => `${r.origin}|${r.recordId}`;
 
 // ---------------------------------------------------------------------------------------------------
 // The report
@@ -604,8 +603,10 @@ function holdingFindings(statement: Statement, fifo: ReturnType<typeof fifoRepla
   if (fifo.oversold.length) {
     // The sales, and the BUYs each did relieve, as the replay recorded them (rounds 16, 17).
     const sales = fifo.oversold.map((s): TradeRef => ({ recordId: s.recordId, origin: s.origin }));
+    // One reference per lot relieved (by its replay position), not per record ID: two stored BUYs
+    // may share one (round 18).
     const relieved = fifo.oversold.flatMap((s) => s.relieved);
-    out.push(of([...sales, ...new Map(relieved.map((r) => [refKey(r), r])).values()], "oversold"));
+    out.push(of([...sales, ...new Map(relieved.map((r) => [r.seq, { recordId: r.recordId, origin: r.origin }])).values()], "oversold"));
   }
   if (fifo.malformed.length) out.push(of(fifo.malformed, "malformed"));
   return out;
@@ -861,13 +862,14 @@ function groupFindings(group: readonly GainsRow[], saleRef: TradeRef, disposals:
   }
   for (const r of a.left) out.push(finding("gains-row-unmatched", [...at(r), ...sale.at], sale.recordIds));
   if (a.right.length) {
-    const lots = where([...new Map(a.right.map((d) => [refKey(lotOf(d)), lotOf(d)])).values()]);
+    const lots = where([...new Map(a.right.map((d) => [d.lotSeq, lotOf(d)])).values()]);
     out.push(finding("gains-disposal-unmatched", [...sale.at, ...lots.at], [...sale.recordIds, ...lots.recordIds]));
   }
   if (!totalsMatch(group.map(rowView), disposals.map(disposalView))) {
     // Both sides (round 16): the gains rows summed, and the SELL and the BUYs it relieves (the
     // replay's totals).
-    const lots = where([...new Map(disposals.map((d) => [refKey(lotOf(d)), lotOf(d)])).values()]);
+    // One per lot (by replay position), not per record ID (round 18).
+    const lots = where([...new Map(disposals.map((d) => [d.lotSeq, lotOf(d)])).values()]);
     out.push(finding("gains-sale-totals", [...group.map((r) => pos("capitalGainLoss", r.source)), ...sale.at, ...lots.at], [...sale.recordIds, ...lots.recordIds]));
   }
   return out;

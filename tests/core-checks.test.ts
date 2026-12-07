@@ -131,7 +131,7 @@ test("FIFO: holdings by ISIN; a stored trade no listing names is held under its 
   const fee = item({ type: "FEE", localDate: "2026-11-17", amount: D("1"), cash: D("-1"), recordId: "fee", quantity: D("5") });
   const fifo = fifoReplay([a, b, c, sold, noQty, zero, fee]);
   assert.deepEqual(fifo.lots.map((l) => [l.holding, l.recordId, l.origin]), [[IND, "a", "rebuilt"], ["asset:asset-x", "b", "stored"]]);
-  assert.deepEqual(fifo.oversold, [{ recordId: "over", origin: "rebuilt", relieved: [{ recordId: "c", origin: "rebuilt" }] }]);
+  assert.deepEqual(fifo.oversold, [{ recordId: "over", origin: "rebuilt", relieved: [{ recordId: "c", origin: "rebuilt", seq: 2 }] }]);
   assert.deepEqual(fifo.malformed, [{ recordId: "noqty", origin: "rebuilt" }, { recordId: "zero", origin: "rebuilt" }]);
   // The oversold sale relieves what there was: 1 of 2, half its proceeds.
   assert.deepEqual(fifo.disposals.map((d) => [d.lotRecordId, d.quantity.toString(), d.proceeds.toString()]), [["c", "1", "2"]]);
@@ -1638,7 +1638,7 @@ test("round 5, mutation pass: the work accounting: each item read and each candi
   const r = s01();
   const q = (k: number) => ({ ...r.st.realised[0], saleRef: "SRQ", isin: Q, saleDate: "2026-11-19", saleQuantity: D("1"), purchaseQuantity: D("1"), purchaseDate: "2026-11-18", saleAmount: D("15"), purchaseAmount: D(String(10 + k)), gain: D(String(5 - k)), position: k });
   const sale = item({ type: "SELL", localDate: "2026-11-19", isin: Q, quantity: D("2"), amount: D("30"), recordId: "qs", dayOrder: 90 });
-  const disposals = [0, 1].map((k) => ({ saleOrigin: "rebuilt" as const, lotOrigin: "stored" as const, saleRecordId: "qs", holding: Q, saleDate: "2026-11-19", lotRecordId: `l${k}`, purchaseDate: "2026-11-18", quantity: D("1"), proceeds: F("15"), cost: F(String(10 + k)) }));
+  const disposals = [0, 1].map((k) => ({ saleOrigin: "rebuilt" as const, lotOrigin: "stored" as const, lotSeq: k, saleRecordId: "qs", holding: Q, saleDate: "2026-11-19", lotRecordId: `l${k}`, purchaseDate: "2026-11-18", quantity: D("1"), proceeds: F("15"), cost: F(String(10 + k)) }));
   const nested = new Work(1000);
   const m = matchingsForTests.sales([[q(0), q(1)]], [sale], new Map([["qs", disposals]]), nested);
   assert.equal(m.pairs.filter((p) => p.ok).length, 1);
@@ -1786,7 +1786,7 @@ test("round 7, Codex 1: C9 charges every row and disposal before reading them; a
   assert.deepEqual([matchingsForTests.sales([rows], [], new Map(), three).left.length, three.used, three.out], [1, 5, false]);
   // A sale's disposals are charged too: one sale of two disposals, no groups.
   const sale = item({ type: "SELL", localDate: "2026-11-19", isin: Q, quantity: D("2"), amount: D("30"), recordId: "qs" });
-  const ds = [0, 1].map((k) => ({ saleOrigin: "rebuilt" as const, lotOrigin: "stored" as const, saleRecordId: "qs", holding: Q, saleDate: "2026-11-19", lotRecordId: `l${k}`, purchaseDate: "2026-11-18", quantity: D("1"), proceeds: F("15"), cost: F("10") }));
+  const ds = [0, 1].map((k) => ({ saleOrigin: "rebuilt" as const, lotOrigin: "stored" as const, lotSeq: k, saleRecordId: "qs", holding: Q, saleDate: "2026-11-19", lotRecordId: `l${k}`, purchaseDate: "2026-11-18", quantity: D("1"), proceeds: F("15"), cost: F("10") }));
   const one_ = new Work(1);
   assert.deepEqual([matchingsForTests.sales([], [sale], new Map([["qs", ds]]), one_).right.length, one_.out, one_.used], [0, true, 0]);
   const enough = new Work(3);
@@ -2941,11 +2941,12 @@ test("round 17, Codex 1: an oversold stored SELL sharing its ID with another nam
   const r = run(f, st);
   const fifo = fifoReplay(r.analysis.replay);
   assert.equal(fifo.oversold.length, 1);
-  const b3 = fifo.oversold[0].relieved;
-  assert.equal(b3.length, 1);
+  // B3 from the stored fixture: s09's 17/11 buy of 5 shares (round 18: not from the replay's output).
+  const b3 = f.activities.find((x) => x.activityType === "BUY" && x.localDate === "2026-11-17" && x.quantity!.eq(D("5")))!.recordId;
+  assert.deepEqual(fifo.oversold[0].relieved.map((x) => x.recordId), [b3]);
   const over = result(check(r), "C7").findings.find((x) => x.code === "oversold")!;
   // The SELL's ID (stored) and B3's alone: not B1 and B2, which the other copy relieved.
-  assert.deepEqual([over.at, over.recordIds], [[], [x1.recordId, b3[0].recordId]]);
+  assert.deepEqual([over.at, over.recordIds], [[], [x1.recordId, b3]]);
 });
 
 test("round 17, Codex 2: a ₹10.004 buy on 29/12/2011 settling ₹10.00 on Pacific/Apia's skipped 30/12: the rounding time is refused and C6 isn't evaluated", () => {
@@ -2976,4 +2977,75 @@ test("round 17, Codex 6: stopped analyses don't share their overlap arrays", () 
   const b = run(afterS01(), S01(), "UTC").analysis;
   a.overlap.duplicates.push("ws1:x");
   assert.deepEqual(b.overlap.duplicates, []);
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Step 6, review round 18
+
+/** s09 committed, its 17/11 buy (B3, 5 shares) stored twice: the copy late on 19/11, under the same ID. */
+function s09WithTwinB3() {
+  const f = emptyFake();
+  stage(f, S09());
+  const b3 = f.activities.find((x) => x.activityType === "BUY" && x.localDate === "2026-11-17" && x.quantity!.eq(D("5")))!;
+  f.activities.push({ ...b3, localDate: "2026-11-19", instant: "2026-11-19T12:00:00+00:00" });
+  f.record = { ...f.record!, digest: digestOf(f.activities, f.record!.to) };
+  return { f, b3: b3.recordId };
+}
+/** A 20/11 suffix: an ETF share bought at ₹1, and `qty` INDUSTRIES shares sold at ₹105. */
+const s09Suffix = (qty: string, gains: Parameters<typeof csvDrop>[0]["gains"]) => csvDrop({
+  from: "2026-11-20", to: "2026-11-20", trades: [{ date: "2026-11-20", price: "1" }, { side: "Sell", sec: "IND", date: "2026-11-20", qty, price: "105" }], opening: "4753.56",
+  rows: [{ kind: "buy", date: "2026-11-20", amount: "1", balance: "4752.56" }, { kind: "sell", sec: "IND", date: "2026-11-20", amount: (105 * Number(qty)).toFixed(2), balance: (4752.56 + 105 * Number(qty)).toFixed(2) }],
+  lots: [{ date: "2026-11-20", price: "1" }], gains,
+});
+
+test("round 18, Codex 1: two stored BUYs sharing an ID, both relieved: C7 oversold and C9's unmatched-disposal and totals findings cite each", () => {
+  // B3's last 3 shares and its twin's 5: a sale of 9 is oversold by one.
+  const { f, b3 } = s09WithTwinB3();
+  const over = result(check(run(f, s09Suffix("9", [{ sec: "IND", saleDate: "2026-11-20", qty: "9", saleAmount: "945", ref: "R1", purchaseDate: "2026-11-17", purchaseAmount: "900", gain: "45" }]))), "C7").findings.find((x) => x.code === "oversold")!;
+  assert.deepEqual(over.recordIds, [b3, b3]);
+  // A sale of 8, its one gains row (8 shares) matching neither relief, its gain ₹1 off the total.
+  const { f: g, b3: id } = s09WithTwinB3();
+  const r = run(g, s09Suffix("8", [{ sec: "IND", saleDate: "2026-11-20", qty: "8", saleAmount: "840", ref: "R1", purchaseDate: "2026-11-17", purchaseAmount: "828", gain: "13" }]));
+  assert.deepEqual(fifoReplay(r.analysis.replay).disposals.filter((d) => d.saleOrigin === "rebuilt").map((d) => [d.lotRecordId, d.quantity.toString()]), [[id, "3"], [id, "5"]]);
+  const c9 = result(check(r), "C9").findings;
+  for (const code of ["gains-disposal-unmatched", "gains-sale-totals"]) {
+    assert.deepEqual(c9.find((x) => x.code === code)!.recordIds, [id, id], code);
+  }
+});
+
+test("round 18, Codex 2: under an identity stop, a DRAFT row after the checkpoint, a DRAFT duplicate, or a committed DRAFT sharing a rebuilt ID makes C11 not-evaluated", () => {
+  const st = S03();
+  assert.equal(result(check(run(afterS01(), st, "UTC")), "C11").status, "not-applicable");
+  // A trade this drop builds (the plan's first row is 20/11's rounding, which the identity stop doesn't build).
+  const rebuiltId = run(afterS01(), st, "UTC").built.activities.find((a) => a.role === "trade")!.row.sourceRecordId;
+  const cases: [string, (f: Fake) => void][] = [
+    ["a DRAFT row after the checkpoint", (f) => f.activities.push({ ...f.activities[0], recordId: "ws1:draft", localDate: "2026-11-20", instant: "2026-11-20T03:30:01+00:00", status: "DRAFT" })],
+    ["a DRAFT duplicate of a committed row", (f) => f.activities.push({ ...f.activities[0], status: "DRAFT" })],
+    ["a committed DRAFT sharing a rebuilt ID", (f) => f.activities.push({ ...f.activities[0], recordId: rebuiltId, status: "DRAFT" })],
+  ];
+  for (const [name, change] of cases) {
+    const f = afterS01();
+    change(f);
+    f.record = { ...f.record!, digest: digestOf(f.activities, f.record!.to) };
+    const r = run(f, st, "UTC");
+    assert.deepEqual([r.analysis.scope, result(check(r), "C11").status], ["identity", "not-evaluated"], name);
+  }
+});
+
+test("round 18, Codex 3: a three-share sale against two one-share BUYs cites both BUYs' rows in its oversold finding", () => {
+  const st = csvDrop({
+    from: D1, to: D2, trades: [{ date: D1, price: "10" }, { date: D1, price: "11" }, { sec: "IND", date: D1, price: "1" }, { side: "Sell", date: D2, qty: "3", price: "10" }],
+    rows: [START[0], { kind: "buy", date: D1, amount: "10", balance: "90" }, { kind: "buy", date: D1, amount: "11", balance: "79" }, { kind: "buy", sec: "IND", date: D1, amount: "1", balance: "78" }, { kind: "sell", date: D2, amount: "30", balance: "108" }],
+    lots: [{ sec: "IND", date: D1, price: "1" }], gains: [{ saleDate: D2, qty: "3", saleAmount: "30", ref: "R1", purchaseDate: D1, purchaseAmount: "21", gain: "9" }],
+  });
+  const over = result(check(run(emptyFake(), st)), "C7").findings.find((x) => x.code === "oversold")!;
+  const row = (k: number) => ({ file: 1, report: "transactionStatement", ...pick(st.trades[k].source) });
+  const sale = st.trades.findIndex((t) => t.side === "SELL");
+  const buys = st.trades.map((t, k) => [t, k] as const).filter(([t]) => t.side === "BUY" && t.name !== "EXAMPLE INDUSTRIES LTD").map(([, k]) => k);
+  assert.equal(buys.length, 2);
+  assert.deepEqual(over.at, [row(sale), ...buys.map(row)]);
+});
+
+test("round 18, Codex 4: s03's Opening Balance is at file 2, record 7, line 10", () => {
+  assert.deepEqual(S03().sources.opening, { file: 2, record: 7, line: 10 });
 });

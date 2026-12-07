@@ -17,6 +17,8 @@ export interface ReplayLot {
   /** The BUY's record ID. */
   recordId: string;
   origin: ReplayItem["origin"];
+  /** The BUY's position in the replay: which lot it is, even when two stored BUYs share a record ID (round 18). */
+  seq: number;
   buyDate: LocalDate;
   /** What's left of the lot. */
   quantity: Decimal;
@@ -39,6 +41,8 @@ export interface Disposal {
   /** The relieved lot's BUY. */
   lotRecordId: string;
   lotOrigin: ReplayItem["origin"];
+  /** The relieved lot's `seq`. */
+  lotSeq: number;
   purchaseDate: LocalDate;
   quantity: Decimal;
   /** The sale's amount × quantity ÷ the sale's quantity. */
@@ -54,7 +58,7 @@ export interface FifoResult {
   disposals: Disposal[];
   /** SELLs of more than the holding had, each with the BUYs it did relieve (captured as replayed:
    * round 17, not joined back by record ID, which two stored SELLs may share). */
-  oversold: (TradeRef & { relieved: TradeRef[] })[];
+  oversold: (TradeRef & { relieved: (TradeRef & { seq: number })[] })[];
   /** BUYs and SELLs without a quantity > 0: they can't open or relieve a lot. */
   malformed: TradeRef[];
   /** The replay's cash: the sum of every item's signed cash. */
@@ -69,7 +73,7 @@ export function fifoReplay(replay: readonly ReplayItem[]): FifoResult {
   const oversold: FifoResult["oversold"] = [];
   const malformed: TradeRef[] = [];
   let cash = Decimal.ZERO;
-  for (const item of replay) {
+  for (const [seq, item] of replay.entries()) {
     cash = cash.add(item.cash);
     if (item.type !== "BUY" && item.type !== "SELL") continue;
     const quantity = item.quantity;
@@ -81,13 +85,13 @@ export function fifoReplay(replay: readonly ReplayItem[]): FifoResult {
     let queue = open.get(holding);
     if (!queue) open.set(holding, (queue = []));
     if (item.type === "BUY") {
-      queue.push({ holding, recordId: item.recordId, origin: item.origin, buyDate: item.localDate, quantity, cost: Fraction.from(item.amount) });
+      queue.push({ holding, recordId: item.recordId, origin: item.origin, seq, buyDate: item.localDate, quantity, cost: Fraction.from(item.amount) });
       continue;
     }
     const sold = Fraction.from(quantity);
     const amount = Fraction.from(item.amount);
     let left = quantity;
-    const relieved: TradeRef[] = [];
+    const relieved: (TradeRef & { seq: number })[] = [];
     while (left.sign() > 0 && queue.length > 0) {
       const lot = queue[0];
       // (When the lot holds exactly what's left, either branch takes the same quantity: `lt` here is
@@ -95,10 +99,10 @@ export function fifoReplay(replay: readonly ReplayItem[]): FifoResult {
       const take = lot.quantity.lte(left) ? lot.quantity : left;
       const cost = lot.cost.mul(Fraction.from(take)).div(Fraction.from(lot.quantity));
       disposals.push({
-        saleRecordId: item.recordId, saleOrigin: item.origin, holding, saleDate: item.localDate, lotRecordId: lot.recordId, lotOrigin: lot.origin, purchaseDate: lot.buyDate,
+        saleRecordId: item.recordId, saleOrigin: item.origin, holding, saleDate: item.localDate, lotRecordId: lot.recordId, lotOrigin: lot.origin, lotSeq: lot.seq, purchaseDate: lot.buyDate,
         quantity: take, proceeds: amount.mul(Fraction.from(take)).div(sold), cost,
       });
-      relieved.push({ recordId: lot.recordId, origin: lot.origin });
+      relieved.push({ recordId: lot.recordId, origin: lot.origin, seq: lot.seq });
       if (take.eq(lot.quantity)) queue.shift();
       else queue[0] = { ...lot, quantity: lot.quantity.sub(take), cost: lot.cost.sub(cost) };
       left = left.sub(take);
