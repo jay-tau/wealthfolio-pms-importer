@@ -59,6 +59,20 @@ interface CardState {
   problem?: string;
 }
 
+/**
+ * Creates whose reply was lost, per host and client, for the page: a new drop's remount keeps them
+ * (the create may still land), a reload drops them. `at`: when the create was sent (monotonic);
+ * `before`: the accounts listed just before it.
+ */
+const lostCreates = new WeakMap<object, Map<string, { at: number; before: ReadonlySet<string> }>>();
+const lostCreate = (host: object, fingerprint: string) => lostCreates.get(host)?.get(fingerprint);
+function setLostCreate(host: object, fingerprint: string, v: { at: number; before: ReadonlySet<string> } | undefined) {
+  const m = lostCreates.get(host) ?? new Map<string, { at: number; before: ReadonlySet<string> }>();
+  if (v) m.set(fingerprint, v);
+  else m.delete(fingerprint);
+  lostCreates.set(host, m);
+}
+
 const ids = new WeakMap<object, number>();
 let nextId = 0;
 const idOf = (o: object) => {
@@ -86,19 +100,22 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   /** A read in flight: one at a time. */
   const [reading, setReading] = useState(false);
   /**
-   * A create whose reply was lost: when (monotonic) and which accounts were listed before it. Create
-   * stays off across reads until one taken CREATE_SETTLED_MS after it shows no new account named
+   * A create whose reply was lost, for this client (kept for the page, lostCreates): Create stays
+   * off across reads until one begun CREATE_SETTLED_MS after it was sent shows no new account named
    * PMS, or one appears (then it's offered).
    */
-  const pendingCreate = useRef<{ at: number; before: ReadonlySet<string> } | undefined>(undefined);
   const [createHeld, setCreateHeld] = useState(false);
   const searched = useRef(new Set<string>());
   const latest = useRef(new Map<string, number>());
   const done = useRef(false);
-  /** Bumped by every answer and every read: a read's reply lands only if nothing newer began after it. */
+  /** Bumped by every answer and every read as it begins: a read's reply lands only if nothing newer began after it. */
   const epoch = useRef(0);
+  /** The read in flight, which the next one waits for: one read at a time. */
+  const inflight = useRef<Promise<void> | undefined>(undefined);
+  /** An answer in progress (set synchronously, before React re-renders): a second click waits for nothing. */
+  const acting = useRef(false);
 
-  const reload = useCallback(async () => {
+  const readOnce = useCallback(async () => {
     const mine = ++epoch.current;
     setReading(true);
     try {
@@ -111,21 +128,29 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       setStale(false);
       setAnswered(new Set());
       setChosen(undefined);
-      const pending = pendingCreate.current;
+      const pending = lostCreate(deps.host, fresh.fingerprint);
       if (pending) {
         const listed = fresh.accountQuestion ? [...fresh.accountQuestion.offered, ...fresh.accountQuestion.notOffered].map((c) => c.account) : [];
         const landed = listed.some((a) => !pending.before.has(a.id) && a.name === NEW_ACCOUNT.name);
-        if (landed || fresh.account !== undefined || startedAt - pending.at >= CREATE_SETTLED_MS) {
-          pendingCreate.current = undefined;
-          setCreateHeld(false);
-        }
+        if (landed || fresh.account !== undefined || startedAt - pending.at >= CREATE_SETTLED_MS) setLostCreate(deps.host, fresh.fingerprint, undefined);
       }
+      setCreateHeld(lostCreate(deps.host, fresh.fingerprint) !== undefined);
     } catch (e) {
       if (epoch.current === mine) setLoadProblem(problemText(e));
     } finally {
       if (epoch.current === mine) setReading(false);
     }
   }, [deps, statement]);
+
+  /** A read, queued behind any read in flight. */
+  const reload = useCallback(() => {
+    const next = (inflight.current ?? Promise.resolve()).then(readOnce);
+    inflight.current = next;
+    void next.finally(() => {
+      if (inflight.current === next) inflight.current = undefined;
+    });
+    return next;
+  }, [readOnce]);
 
   useEffect(() => {
     void reload();
@@ -141,7 +166,9 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
         if (latest.current.get(isin) === id) setCards((c) => ({ ...c, [isin]: { suggestions, searching: false } }));
       },
       (e) => {
-        if (latest.current.get(isin) === id) setCards((c) => ({ ...c, [isin]: { ...c[isin], suggestions: c[isin]?.suggestions ?? { options: [], searched: true }, searching: false, problem: problemText(e) } }));
+        // A failed search leaves no result set to confirm from (not the older one): its fixed
+        // error, and the search controls.
+        if (latest.current.get(isin) === id) setCards((c) => ({ ...c, [isin]: { ...c[isin], suggestions: { options: [], searched: true }, searching: false, problem: problemText(e) } }));
       },
     );
   }, []);
@@ -169,7 +196,10 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
 
   /** An answer: a write, then the state read again whatever happened. */
   const act = async (f: () => Promise<void>) => {
-    // A read still in flight began before this answer: its reply is dropped.
+    if (acting.current) return;
+    acting.current = true;
+    // A read still in flight began before this answer: its reply is dropped, and the read after the
+    // answer waits for it to settle (one at a time).
     epoch.current += 1;
     setReading(false);
     setBusy(true);
@@ -179,6 +209,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
     } finally {
       await reload();
       setBusy(false);
+      acting.current = false;
     }
   };
   const locked = busy || stale;
@@ -225,26 +256,21 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
             createHeld={createHeld}
             onCreate={() =>
               act(async () => {
-                const choices = state.accountQuestion!;
-                const before = new Set([...choices.offered, ...choices.notOffered].map((c) => c.account.id));
-                const at = deps.clock.monotonic();
-                /** The create's account may exist and still appear: Create is held (pendingCreate). */
-                const hold = () => {
-                  pendingCreate.current = { at, before };
-                  setCreateHeld(true);
-                };
                 try {
-                  const r = await createAccount(deps.host, deps.locks, state.fingerprint);
+                  const r = await createAccount(deps.host, deps.locks, state.fingerprint, deps.clock);
                   if (r.ok) {
                     setChosen(r.account);
                     setNotice(undefined);
-                  } else {
-                    setNotice(r.reason === "uncertain" ? CREATE_UNCERTAIN : CREATE_NOT_REMEMBERED);
-                    if (r.reason === "uncertain") hold();
-                  }
+                  } else if (r.reason === "uncertain") {
+                    // Sent, unconfirmed: it may still land. Held from when it was sent, against the
+                    // accounts read just before it.
+                    setNotice(CREATE_UNCERTAIN);
+                    setLostCreate(deps.host, state.fingerprint, { at: r.dispatchedAt, before: new Set(r.before) });
+                    setCreateHeld(true);
+                  } else setNotice(CREATE_NOT_REMEMBERED);
                 } catch (e) {
+                  // A failure before anything was sent: nothing to hold.
                   setNotice(problemText(e));
-                  hold();
                 }
                 // The choices are read again (act) before anything else: a lost reply's account is listed then.
               })}

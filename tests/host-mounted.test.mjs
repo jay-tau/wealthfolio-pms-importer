@@ -354,7 +354,7 @@ test("mounted: a read's reply that comes after a later answer is dropped", { ski
   await p.close();
 });
 
-test("mounted: a create that throws holds Create too: it may have been sent", { skip }, async () => {
+test("mounted: a create that fails before anything is sent doesn't hold Create", { skip }, async () => {
   const { p, errors, quiet } = await page();
   await p.evaluate(() => {
     const h = window.harness.host;
@@ -368,8 +368,28 @@ test("mounted: a create that throws holds Create too: it may have been sent", { 
   });
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText(/A call to Wealthfolio failed/).waitFor();
+  await p.waitForTimeout(50);
+  assert.equal(await p.getByText(/A new account may still appear/).count(), 0);
+  assert.ok(await p.getByRole("button", { name: "Create an account named PMS" }).isEnabled());
+  assert.equal(await p.evaluate(() => window.harness.host.calls.filter((c) => c === "createAccount").length), 0, "nothing was sent");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a lost create's hold survives a new drop's remount on the same page", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => {
+    window.harness.host.createMode = "late";
+  });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
   await p.getByText(/A new account may still appear/).waitFor();
-  assert.ok(await p.getByRole("button", { name: "Create an account named PMS" }).isDisabled());
+  // The same client's files dropped again: a new session, the same page.
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByText(/A new account may still appear/).waitFor();
+  assert.ok(await p.getByRole("button", { name: "Create an account named PMS" }).isDisabled(), "still held after the remount");
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();
