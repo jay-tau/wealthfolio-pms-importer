@@ -73,6 +73,7 @@ import { type Evaluation, canonical, evaluateDrop } from "./evaluate.ts";
 import { LISTINGS_LOCK, type StoredListing, assetIssue, assetOwner, coreListing, recordAssetIdHeld, toCoreListings, validAssetId } from "./listings.ts";
 import { accountLockKey } from "./lock.ts";
 import { normaliseActivities } from "./normalise.ts";
+import { groupStarts } from "./probe.ts";
 import type { CheckedRow, HostPort, ImportRow } from "./port.ts";
 import { readRecord, storageRead, storageWrite, writeInterval } from "./storage.ts";
 
@@ -198,15 +199,17 @@ async function planAndSend(deps: HostDeps, screen: Evaluation, run: Run): Promis
     await verifyAssets(host, analysis, fresh.listings, fresh.stored.activities, payload, staged.batch!.assets);
     for (const r of payload) if (isTrade(r) && r.assetId !== undefined) sentAssets.set(r.sourceRecordId, r.assetId);
     // The final guard, just before submitting (spec §7.2's tab rule, as far as `import` allows):
-    // the trades going out without an asset resolved again (an asset that appeared since, 3.13.1
-    // would put them on, perhaps one priced manually), every concrete asset's profile and owner,
     // every storage key step 1 read (mappings, owners, the salt, intervals), the account's
-    // activities, and its C3 facts (3.13.1's import doesn't apply the add-on's account rules).
-    await expectUnresolved(host, payload);
-    await expectConcreteAssets(host, payload, analysis, fresh.listings);
+    // activities, its C3 facts (3.13.1's import doesn't apply the add-on's account rules), then,
+    // last so the fewest calls follow them, every concrete asset's profile and owner (a switch to
+    // manual pricing while the rest was read is seen) and the trades going out without an asset
+    // resolved again (an asset that appeared since, which 3.13.1 would put them on).
+    groupStarts("import");
     await expectReads(host, accountId, fresh);
     await expectActivities(host, accountId, fresh);
     await expectAccount(host, accountId, fresh.facts);
+    await expectConcreteAssets(host, payload, analysis, fresh.listings);
+    await expectUnresolved(host, payload);
     // The submitted mark, with the asset each ISIN's trades go out with, then the last moment
     // before anything is sent: the zone must still be the pinned one, read right before `import`.
     const submittedAt = deps.clock.now();
@@ -251,12 +254,13 @@ async function waitAndPublish(deps: HostDeps, accountId: string, p: Planned, run
   // the record, with no other call between; each group must give the same checkpoint as the first
   // (an instant moved within its day during the writes changes the digest, and stops it).
   run.stage = "read-back";
+  // The activities, C3, then the zone last (so a change to it while the others are read is seen),
+  // and `commit` on what they say.
   const validate = async () => {
     const storedAfter = await readBack(host, accountId, staged.timezone);
-    const zone = await expectPinnedZone(host, staged);
-    const ok = verified(commit(analysis, staged, storedAfter, { timezoneNow: zone, resolved }));
     await expectAccount(host, accountId, p.facts);
-    return ok;
+    const zone = await expectPinnedZone(host, staged);
+    return verified(commit(analysis, staged, storedAfter, { timezoneNow: zone, resolved }));
   };
   const result = await validate();
   const same = (v: { record: AccountRecord; intervals: unknown }) => {
@@ -266,15 +270,18 @@ async function waitAndPublish(deps: HostDeps, accountId: string, p: Planned, run
   };
   run.stage = "publish";
   for (const [date, interval] of Object.entries(result.intervals).sort(([a], [b]) => (a < b ? -1 : 1))) {
+    groupStarts("interval");
     same(await validate());
     await expectRecord(host, accountId, run);
     await writeInterval(host, accountId, staged.generation, date as LocalDate, interval);
   }
   // Before the checkpoint, the whole of step 1 again: a fresh run started now (a recovery with
   // nothing left to send) must be importable, the same batch, and give the same checkpoint; it
-  // re-reads the record, listings, owners, assets, activities, the zone and C3. Then the record,
-  // right before it's written.
+  // re-reads the record, listings, owners, assets, activities, the zone and C3. Then the tight
+  // group again (activities, C3, zone), then the record, right before it's written.
+  groupStarts("checkpoint");
   same(await reEvaluate(deps, accountId, p, run));
+  same(await validate());
   await expectRecord(host, accountId, run);
   await writeRecordText(host, accountId, run, result.record);
   return { kind: "imported", record: result.record, sent: p.sent, holdingsChecked: analysis.holdingsCheck };

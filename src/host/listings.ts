@@ -30,6 +30,7 @@ import { HostError, asHostError } from "./errors.ts";
 import { utf8, validAssetId } from "./ids.ts";
 import type { KeyedQueue } from "./lock.ts";
 import { isAddonRow } from "./normalise.ts";
+import { groupStarts } from "./probe.ts";
 import { effectiveContractMultiplier, isOne } from "./rust-decimal.ts";
 import type { HostAsset, HostPort, SearchResult } from "./port.ts";
 import { readRecord, storageDelete, storageRead, storageWrite } from "./storage.ts";
@@ -465,9 +466,10 @@ export type ChangeBlock =
    */
   | "unprovable";
 
-/** What the mapping guard read: every account it listed and each one's record text (null: none). */
+/** What the mapping guard read: every account it listed, each one's archived flag and record text (null: none). */
 export interface AccountSnapshot {
   ids: string[];
+  archived: Map<string, boolean>;
   records: Map<string, string | null>;
 }
 
@@ -520,7 +522,7 @@ export async function changeScan(host: HostPort, mapping: StoredListing): Promis
     if (!identity(symbol) || !identity(mic)) return { block: "unprovable" };
     if (symbol === mapping.symbol && mic === mapping.exchangeMic) return { block: "imported" };
   }
-  return { snapshot: { ids: list.accounts.map((a) => a.id).sort(), records } };
+  return { snapshot: { ids: list.accounts.map((a) => a.id).sort(), archived: new Map(again.accounts.map((a) => [a.id, a.isArchived])), records } };
 }
 
 /** changeScan's verdict alone. */
@@ -530,15 +532,18 @@ export async function changeBlock(host: HostPort, mapping: StoredListing): Promi
 }
 
 /**
- * The tab rule for a mapping change (spec §7.2): the accounts listed and every record read again,
- * right before the mapping write, must be what the guard saw (another tab staging a batch since
- * would be planned with the old listing).
+ * The tab rule for a mapping change (spec §7.2): the accounts listed (and whether each is
+ * archived) and every record read again, right before the mapping write, must be what the guard saw
+ * (another tab staging a batch since would be planned with the old listing; an account archived
+ * since hides rows the guard counted on seeing).
  */
 async function unchangedAccounts(host: HostPort, snapshot: AccountSnapshot): Promise<boolean> {
   const list = await readAccounts(host);
   if ([...list.unusableIds].some(validAccountId)) return false;
   const ids = list.accounts.map((a) => a.id).sort();
   if (ids.length !== snapshot.ids.length || ids.some((id, i) => id !== snapshot.ids[i])) return false;
+  // Archived since (3.13.1 hides its rows): the guard's proof of absence no longer stands.
+  if (list.accounts.some((a) => a.isArchived !== snapshot.archived.get(a.id))) return false;
   for (const id of ids) if ((await storageRead(host, accountKey(id))) !== snapshot.records.get(id)) return false;
   return true;
 }
@@ -594,6 +599,7 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     const ownerNow = await listingOwner(host, listing);
     if (ownerNow !== undefined && ownerNow !== isin) return { ok: false, reason: "listing-taken" };
     await storageWrite(host, ownerKey, isin);
+    groupStarts("mapping");
     if (snapshot && !(await unchangedAccounts(host, snapshot))) return { ok: false, reason: "changed" };
     if ((await storageRead(host, listingKey(isin))) !== (existing ? serializeListing(existing) : null)) return { ok: false, reason: "changed" };
     // The raw owner last, immediately before the mapping's write: another tab replacing it while
@@ -625,6 +631,7 @@ export function clearDeletedAsset(host: HostPort, locks: KeyedQueue, isin: strin
     if (!isIsin(isin)) return { ok: false, reason: "no-asset" };
     const mapping = await readListing(host, isin);
     if (!mapping || mapping.assetId === undefined) return { ok: false, reason: "no-asset" };
+    groupStarts("clear");
     if ((await readProfile(host, mapping.assetId)).kind !== "not-found") return { ok: false, reason: "not-deleted" };
     const { assetId, ...listing } = mapping;
     // The tab rule: the mapping re-read right before it's written.

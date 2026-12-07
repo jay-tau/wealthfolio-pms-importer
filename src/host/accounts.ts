@@ -7,6 +7,7 @@
 import { type AccountFacts, accountFindings, accountKey } from "../core/index.ts";
 import { canonical } from "./canonical.ts";
 import { HostError, asHostError } from "./errors.ts";
+import { groupStarts } from "./probe.ts";
 import { type Clock, NEW_ACCOUNT, type HostAccount, type HostPort, realClock } from "./port.ts";
 import { clientKey, readRecord, storageRead, storageWrite } from "./storage.ts";
 import type { KeyedQueue } from "./lock.ts";
@@ -353,6 +354,7 @@ export function chooseAccount(host: HostPort, locks: KeyedQueue, fingerprint: st
     // The final validation (spec §7.2's tab rule): the account read again and judged again (its
     // record, facts, emptiness and the re-check after an empty read), then its record re-read right
     // before the write it decided.
+    groupStarts("choice");
     const now = (await readAccounts(host)).accounts.find((a) => a.id === accountId);
     const again = now ? await choiceOf(host, now, fingerprint) : undefined;
     if (!again || !("offered" in again) || again.offered !== offered.kind) return { ok: false, reason: "changed" };
@@ -387,6 +389,7 @@ export function createAccount(host: HostPort, locks: KeyedQueue, fingerprint: st
     const remembered = await rememberedAccount(host, fingerprint);
     if (remembered) return { ok: true, account: remembered };
     // The accounts listed just before the create, so a later read can tell one it made.
+    groupStarts("create");
     const before = (await readAccounts(host)).accounts.map((a) => a.id);
     const dispatchedAt = clock.monotonic();
     let account: HostAccount;
