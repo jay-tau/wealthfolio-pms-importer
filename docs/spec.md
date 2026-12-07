@@ -805,6 +805,15 @@ the per-account lock keeps every writer in this process out of it, and v1 suppor
      isDefault: false, isActive: true, isArchived: false }` (exact payload confirmed by the spike).
    - Listings: one card per ISIN (§5).
    - A note: "Import into this account from one device only."
+
+   Step 7's reading: the account question is asked once per client (its fingerprint): the answer
+   is remembered under `client:<fingerprint>` (§7.2) and used while Wealthfolio lists the account;
+   the check screen's C3 says if it no longer fits. An account whose record is this client's is
+   offered whether or not it's empty or passes C3; any other is offered only with no activities at
+   all, no record, and C3's account rules passing. Accounts not offered are counted with the
+   reasons, not named. Creating is serialised per client, so a second click returns the account the
+   first one made. The note is shown with the account question. Each listing card appears until its
+   ISIN has a stored mapping.
 3. **Check screen.** A verdict line ("Matches the statement up to 19/11" or "Doesn't match: 2
    problems"), the checks with ticks or crosses, activities to add grouped by day, and counts of
    already-imported rows and settlements of earlier trades. A totals block compares cash, cost and
