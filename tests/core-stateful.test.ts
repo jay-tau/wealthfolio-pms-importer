@@ -220,7 +220,10 @@ const machine: hegel.stateful.StateMachine<Model> = {
       const to = recordTo(m);
       const p = m.batch ? { from: m.batch[0], to: m.batch[1] } : m.pieces.find((x) => x.from === (to === null ? m.h.inception : addDays(to, 1)));
       tc.assume(p !== undefined);
+      // Snapshotted outside drop()'s own guard (round 8): the fake and the model are as they were.
+      const before = JSON.stringify({ fake: m.fake, batch: m.batch, expectedTo: m.expectedTo });
       drop(tc, m, p!.from, p!.to, { checkOnly: true });
+      assert.equal(JSON.stringify({ fake: m.fake, batch: m.batch, expectedTo: m.expectedTo }), before, "a check-only refusal writes nothing");
     },
     // A drop starting on or before the day after the checkpoint and ending after it.
     overlap: (tc: TestCase, m: Model) => {

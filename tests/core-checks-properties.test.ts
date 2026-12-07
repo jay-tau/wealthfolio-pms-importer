@@ -1,5 +1,5 @@
 // Step 6: Hegel properties of the check report (spec §6, §11). Over made-up histories: a valid drop
-// fails no check, and each tampering fails its own check (C7 always with C8) and no other. File
+// fails no check, and each tampering fails its own check (C7's holding-quantity ones with C8) and no other. File
 // tamperings come from tests/support/tamper.ts; the stored-state ones (C3, C11) are made here:
 // an activity in the account that the add-on didn't write, and a committed row edited (its digest
 // recomputed, so C3 passes) on a day the drop overlaps.
@@ -89,8 +89,7 @@ test("each file tampering fails its own check and no other (C7 with C8): the res
     assert.ok(baseline.importable, describe(baseline));
     const variants = tamperings(p, committedTo);
     for (const v of variants) {
-      seen.add(`${v.check} ${committedTo === undefined ? "empty" : "committed"}`);
-      seen.add(v.description);
+      seen.add(`${v.variant} ${committedTo === undefined ? "empty" : "committed"}`);
       const r = reportOf(f, v.period);
       // The parser refuses C1's and C2's tamperings: nothing after them is evaluated (spec §6).
       const parser = v.check === "C1" || v.check === "C2";
@@ -101,9 +100,10 @@ test("each file tampering fails its own check and no other (C7 with C8): the res
       assert.equal(r.importable, false);
     }
   });
-  for (const c of ["C4", "C5", "C6", "C9", "C10"]) for (const where of ["empty", "committed"]) assert.ok(seen.has(`${c} ${where}`), `${c} on a ${where} account`);
-  // C7 both ways: a share more, and a share fewer (round 7).
-  assert.ok(seen.has("an open lot holds one share fewer (totals adjusted)"));
+  // Every variant on both: C7 both ways, a share more and a share fewer (rounds 7, 8).
+  for (const v of ["C1", "C2", "C4", "C5", "C6", "C7", "C7 fewer", "C8", "C9", "C10"]) {
+    for (const where of ["empty", "committed"]) assert.ok(seen.has(`${v} ${where}`), `${v} on a ${where} account`);
+  }
 });
 
 test("an activity the add-on didn't write fails C3 alone", () =>

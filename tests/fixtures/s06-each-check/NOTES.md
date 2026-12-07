@@ -20,6 +20,7 @@ with a changed stored state. `diff s01-inception/<file> s06-each-check/cNN-<file
 C1's and C2's tamperings are refused by the parser, so the checks after them are "not-evaluated"
 (spec §6), as `expected.json` gives them: the parser stays strict and returns no statement.
 
-C7 can't fail without C8. C8 matches lots one-to-one with exact quantities, so any per-ISIN quantity
-difference also leaves a lot unmatched. A test of "each tampering fails its check and no other" needs
-C7 to be allowed to fail together with C8.
+C7's tampering here, a holding's quantity, can't fail without C8. C8 matches lots one-to-one with
+exact quantities, so any per-ISIN quantity difference also leaves a lot unmatched. A test of "each
+tampering fails its check and no other" needs this one to be allowed to fail C8 too. (Other C7
+findings fail without C8: a sale of a security never held is `oversold`, its Open Lots untouched.)

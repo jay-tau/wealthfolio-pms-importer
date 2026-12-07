@@ -20,9 +20,18 @@
         "C1": {
           "result": "fail",
           "why": "An unsupported Bank Book row kind at record 17 (line 20). This blocks the import (spec §9)."
-        }
+        },
+        "C2": "not-evaluated",
+        "C3": "not-evaluated",
+        "C4": "not-evaluated",
+        "C5": "not-evaluated",
+        "C6": "not-evaluated",
+        "C7": "not-evaluated",
+        "C8": "not-evaluated",
+        "C9": "not-evaluated",
+        "C10": "not-evaluated",
+        "C11": "not-evaluated"
       },
-      "otherChecks": "not-evaluated",
       "message": {
         "mustContain": [
           "This add-on doesn't handle this yet"
@@ -56,9 +65,18 @@
         "C1": {
           "result": "fail",
           "why": "An unsupported Transaction Statement section label at record 18 (line 21). This blocks the import (spec §9)."
-        }
+        },
+        "C2": "not-evaluated",
+        "C3": "not-evaluated",
+        "C4": "not-evaluated",
+        "C5": "not-evaluated",
+        "C6": "not-evaluated",
+        "C7": "not-evaluated",
+        "C8": "not-evaluated",
+        "C9": "not-evaluated",
+        "C10": "not-evaluated",
+        "C11": "not-evaluated"
       },
-      "otherChecks": "not-evaluated",
       "message": {
         "mustContain": [
           "This add-on doesn't handle this yet"
@@ -92,9 +110,18 @@
         "C1": {
           "result": "fail",
           "why": "An unsupported Open Lots total row at record 14 (line 17). This blocks the import (spec §9)."
-        }
+        },
+        "C2": "not-evaluated",
+        "C3": "not-evaluated",
+        "C4": "not-evaluated",
+        "C5": "not-evaluated",
+        "C6": "not-evaluated",
+        "C7": "not-evaluated",
+        "C8": "not-evaluated",
+        "C9": "not-evaluated",
+        "C10": "not-evaluated",
+        "C11": "not-evaluated"
       },
-      "otherChecks": "not-evaluated",
       "message": {
         "mustContain": [
           "This add-on doesn't handle this yet"
