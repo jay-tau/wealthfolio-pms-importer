@@ -1,51 +1,104 @@
-// The change sweep (step 7, round 4; its own run, `pnpm test:sweep`, in two files so each stays
-// well inside a two-minute run: host-change-import.test.ts and host-change-other.test.ts): every
-// kind of outside change, injected before every awaited host call of every operation that writes
-// (spec §7.2's tab rule), generated from each operation's own call list, as the timezone sweep does
-// for the zone alone. A change lands through the fake's
-// hooks, as another tab or Wealthfolio itself would make it. After each run:
-// - no add-on row exists without a record whose batch (or checkpoint) covers it;
-// - no quote is written into a manually priced asset;
-// - the run refused, or what it wrote equals what a fresh run started after the change writes (a
-//   crash at the same call, the change, then the operation again in a new session, waiting out any
-//   hold).
-// The only changes allowed to go unseen are those inside the accepted windows: right before a
-// write, after its first re-read; inside a write's final validation group (after its first call,
-// which the code marks, src/host/probe.ts, to the write), the import's group (from the final guard
-// to `import`) being the stated import exception. Made-up accounts, listings and amounts only.
+// The change sweep (step 7, rounds 4 and 5; its own run, `pnpm test:sweep`, one file per import and
+// one for the rest, so each stays well inside a two-minute run): every kind of outside change,
+// injected before every awaited host call of every operation that writes (spec §7.2's tab rule),
+// generated from each operation's own call list, as the timezone sweep does for the zone alone. A
+// change lands through the fake's hooks, as another tab or Wealthfolio itself would make it, on the
+// operation's own keys and objects (its account, its ISIN's mapping, its listing's owner, its asset,
+// a competing claim on them, the `isins` index, its client's choice, a committed interval key).
+//
+// Each run starts from a fork of the operation's set-up state. At the chosen call the state is forked
+// again, before the change: the reference, which is the operation started afresh at that point, the
+// change applied (a new session: any hold waited out), the old run's later effects never in it. After
+// each run:
+// - no add-on row exists without a record whose batch (or checkpoint) covers it, and no quote is
+//   written into a manually priced asset;
+// - a run that succeeded wrote what the reference writes (an owner key no mapping backs isn't
+//   believed, spec §5, so it counts as absent);
+// - a run that failed wrote, after the change, only what the protocol leaves behind on purpose
+//   (staging, uncommitted interval keys, asset recording, a confirmation's index and owner key), and
+//   rows only if the reference sends the very same ones.
+// A change is excused only inside a validation group (src/host/probe.ts marks each; a write with one
+// read right before it is a group of that read) whose write is still to come, when that group read
+// the changed dependency before the change: storage has no compare-and-swap. The import's group runs
+// from its final guard to `import` itself: the stated import exception. A change that leaves the
+// state as it was is counted apart, as a no-op. Made-up accounts, listings and amounts only.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { accountKey, digestOf, parseRecord, serializeRecord } from "../../src/core/index.ts";
+import { accountKey, digestOf, intervalKey, parseRecord, serializeRecord } from "../../src/core/index.ts";
 import type { Statement } from "../../src/wealthspectrum/types.ts";
-import type { CallName } from "../../src/host/fake.ts";
+import { type CallName, type FakeHost, type FakeRandom, fakeClock } from "../../src/host/fake.ts";
 import {
-  type Evaluation, IMPORT_SETTLED_MS, KeyedQueue, chooseAccount, clearDeletedAsset, confirmListing, createAccount, evaluateDrop, firstRunState, forgetAccount,
-  assetOwnerKey, importDrop, listingKey, listingOwnerKey, normaliseActivities, rankResults, readListing, releaseBatch, suggestListings,
+  type Evaluation, IMPORT_SETTLED_MS, INDEX_KEY, KeyedQueue, assetOwnerKey, chooseAccount, clearDeletedAsset, clientKey, confirmListing, createAccount, evaluateDrop,
+  type StoredListing, firstRunState, forgetAccount, importDrop, listingKey, listingOwnerKey, normaliseActivities, rankResults, readListing, releaseBatch,
+  serializeListing, suggestListings,
 } from "../../src/host/index.ts";
 import { probe } from "../../src/host/probe.ts";
-import { IND, TEX, TZ, type World, answerFirstRun, restart, statementOf, world } from "../support/host-world.ts";
+import { IND, POW, TEX, TZ, type World, answerFirstRun, restart, statementOf, world } from "../support/host-world.ts";
 
 const S01 = ["s01-inception/transaction-statement.csv", "s01-inception/bank-book.csv", "s01-inception/open-lots.csv", "s01-inception/capital-gain-loss.csv", "s01-inception/portfolio-appraisal.csv", "s01-inception/capital-register.csv"];
 const S03 = ["s03-next-day/transaction-statement.csv", "s03-next-day/bank-book.csv", "s03-next-day/open-lots.csv", "s03-next-day/capital-gain-loss.csv"];
 
+/** What an operation depends on, by name: the changes act on these, and know their reads by them. */
+interface Targets {
+  /** Its account: the record, the activities, C3's facts, the archived flag. */
+  account?: string;
+  /** The ISIN whose mapping it reads, and the listing whose owner key it reads. */
+  isin?: string;
+  listing?: { mic: string; symbol: string };
+  /** A listing change's old listing. */
+  oldListing?: { mic: string; symbol: string };
+  /** An asset it rests on, and the symbol an identity change gives it. */
+  asset?: string;
+  identity?: string;
+  /** A listing with no asset yet, which a new asset would take. */
+  unresolved?: string;
+  /** Another ISIN with a mapping: a competing claim's. */
+  other?: string;
+  /** The client whose choice it reads. */
+  fingerprint?: string;
+  /** A committed interval key it reads. */
+  committed?: string;
+  /** An asset deleted in Wealthfolio, which a change can bring back. */
+  deleted?: string;
+}
+
 interface Ctx {
   w: World;
   accountId: string;
-  /** The operation's own inputs (a statement and its screen, a listing option, a fingerprint, …). */
   statement?: Statement;
   screen?: Evaluation;
   option?: Awaited<ReturnType<typeof rankResults>>["options"][number];
   fingerprint?: string;
+  /** The asset clearDeletedAsset's set-up deleted (its mapping still names it). */
+  deleted?: string;
 }
 
 interface Op {
   name: string;
   setup(): Promise<Ctx>;
+  /** The operation's dependencies, as the state now names them. */
+  targets(c: Ctx): Targets;
   /** One run, in the context's session; true when it did what it set out to. */
   run(ctx: Ctx): Promise<boolean>;
   /** The reference: the operation again in a new session (a reload), any hold waited out. */
   fresh(ctx: Ctx): Promise<boolean>;
+  /** Whether a failed run may leave `key` changed from `before` to `after` (undefined: absent). */
+  residual(key: string, before: string | undefined, after: string | undefined, t: Targets): boolean;
+  /**
+   * The key whose write publishes the operation's result, when cleanup follows it: another writer's
+   * change to that key after it is a later write over the operation's own, not a stale read.
+   */
+  published?(t: Targets): string;
+}
+
+/** A copy of a context's world, as it is now: the host, the randomness, a clock at the same time, a forked session. */
+function forkCtx(c: Ctx): Ctx {
+  const host = c.w.host.fork();
+  const clock = fakeClock(c.w.clock.now());
+  host.now = () => clock.now();
+  const deps = { host, clock, random: (c.w.deps.random as FakeRandom).fork(), locks: new KeyedQueue(), holds: c.w.deps.holds.fork() };
+  return { ...c, w: { host, clock, deps } };
 }
 
 async function inception(): Promise<Ctx> {
@@ -68,32 +121,85 @@ async function freshImport(ctx: Ctx): Promise<boolean> {
   }
   return (await importDrop(r.deps, screen)).kind === "imported";
 }
-const importOp = (name: string, setup: () => Promise<Ctx>): Op => ({
-  name,
-  setup: async () => {
-    const c = await setup();
-    c.screen = await evaluateDrop(c.w.deps, c.accountId, c.statement!);
-    assert.ok(c.screen.importable, `${name}: the screen admits the drop`);
-    return c;
-  },
-  run: async (c) => (await importDrop(c.w.deps, c.screen!)).kind === "imported",
-  fresh: freshImport,
-});
-const madeUp = (symbol: string) => ({
-  symbol: `${symbol}.NS`, canonicalSymbol: symbol, canonicalExchangeMic: "XNSE", exchangeMic: "XNSE", currency: "INR", quoteType: "EQUITY", longName: "MADE-UP LTD",
-});
+const mappingOf = (h: FakeHost, isin: string) => {
+  const t = h.storage.get(listingKey(isin));
+  return t === undefined ? undefined : (JSON.parse(t) as { symbol: string; exchangeMic: string; assetId?: string });
+};
+const listingOfIsin = (h: FakeHost, isin: string) => {
+  const m = mappingOf(h, isin);
+  return m && { mic: m.exchangeMic, symbol: m.symbol };
+};
+/** The last committed date's interval key of an account's record. */
+const committedKey = (h: FakeHost, accountId: string) => {
+  const t = h.storage.get(accountKey(accountId));
+  const r = t === undefined ? undefined : parseRecord(t);
+  if (!r || r.to === null) return undefined;
+  const dates = r.intervalDates.filter((d) => d <= r.to!);
+  return dates.length ? intervalKey(accountId, r.generation, dates.at(-1)!) : undefined;
+};
+
+/** What a failed import may leave: staging and its mark (no checkpoint), uncommitted interval keys, asset recording. */
+function importResidual(key: string, before: string | undefined, after: string | undefined, t: Targets): boolean {
+  if (after === undefined) return false;
+  if (key === accountKey(t.account!)) {
+    const a = parseRecord(after);
+    const b = before === undefined ? undefined : parseRecord(before);
+    return !!a && !!a.batch && (b ? a.to === b.to && a.digest === b.digest && a.generation === b.generation : a.to === null);
+  }
+  // Only past the committed `to` (failedWrites checks the date): uncommitted, ignored until the checkpoint.
+  if (key.startsWith(`interval:${t.account}:`)) return true;
+  if (key.startsWith("isin:")) {
+    if (before === undefined) return false;
+    const a = JSON.parse(after) as Record<string, unknown>;
+    const b = JSON.parse(before) as Record<string, unknown>;
+    const { assetId, ...rest } = a;
+    return b.assetId === undefined && typeof assetId === "string" && JSON.stringify(rest) === JSON.stringify(b);
+  }
+  if (key.startsWith("asset:")) return before === undefined && /^IN[A-Z0-9]{10}$/.test(after);
+  return false;
+}
+const none = () => false;
 
 const OPS: Op[] = [
-  importOp("import (first)", inception),
-  importOp("import (next)", async () => ({ ...(await afterS01()), statement: statementOf(S03) })),
-  importOp("import (recovery)", async () => {
-    const c = await afterS01();
-    c.statement = statementOf(S03);
-    c.w.host.importMode = "short";
-    await importDrop(c.w.deps, await evaluateDrop(c.w.deps, c.accountId, c.statement));
-    c.w.host.importMode = "normal";
-    return c;
-  }),
+  {
+    name: "import (first)",
+    setup: async () => {
+      const c = await inception();
+      c.screen = await evaluateDrop(c.w.deps, c.accountId, c.statement!);
+      assert.ok(c.screen.importable);
+      return c;
+    },
+    targets: (c) => ({
+      account: c.accountId, isin: IND, listing: listingOfIsin(c.w.host, IND), unresolved: listingOfIsin(c.w.host, IND)?.symbol, other: POW,
+      asset: mappingOf(c.w.host, IND)?.assetId ?? c.w.host.assets.find((a) => a.symbol === listingOfIsin(c.w.host, IND)?.symbol)?.id,
+      fingerprint: undefined,
+    }),
+    run: async (c) => (await importDrop(c.w.deps, c.screen!)).kind === "imported",
+    fresh: freshImport,
+    residual: importResidual,
+  },
+  ...(["next", "recovery"] as const).map((kind): Op => ({
+    name: `import (${kind})`,
+    setup: async () => {
+      const c = await afterS01();
+      c.statement = statementOf(S03);
+      if (kind === "recovery") {
+        c.w.host.importMode = "short";
+        await importDrop(c.w.deps, await evaluateDrop(c.w.deps, c.accountId, c.statement));
+        c.w.host.importMode = "normal";
+      }
+      c.screen = await evaluateDrop(c.w.deps, c.accountId, c.statement);
+      assert.ok(c.screen.importable);
+      return c;
+    },
+    targets: (c) => ({
+      account: c.accountId, isin: POW, listing: listingOfIsin(c.w.host, POW), asset: mappingOf(c.w.host, POW)?.assetId, other: IND,
+      committed: committedKey(c.w.host, c.accountId),
+    }),
+    run: async (c) => (await importDrop(c.w.deps, c.screen!)).kind === "imported",
+    fresh: freshImport,
+    residual: importResidual,
+  })),
   {
     name: "forget",
     setup: async () => {
@@ -101,6 +207,7 @@ const OPS: Op[] = [
       c.w.host.rows = c.w.host.rows.filter((r) => r.accountId !== c.accountId);
       return c;
     },
+    targets: (c) => ({ account: c.accountId, committed: committedKey(c.w.host, c.accountId) }),
     run: async (c) => (await forgetAccount(c.w.deps, c.accountId)).kind === "forgotten",
     fresh: async (c) => {
       const r = restart(c.w);
@@ -111,6 +218,7 @@ const OPS: Op[] = [
       }
       return o.kind === "forgotten";
     },
+    residual: none,
   },
   {
     name: "release",
@@ -123,18 +231,30 @@ const OPS: Op[] = [
       c.w.host.hooks = [];
       return c;
     },
+    targets: (c) => ({ account: c.accountId, committed: committedKey(c.w.host, c.accountId) }),
     run: async (c) => (await releaseBatch(c.w.deps, c.accountId)).kind === "released",
     fresh: async (c) => (await releaseBatch(restart(c.w).deps, c.accountId)).kind === "released",
+    residual: none,
   },
   {
     name: "confirm (new)",
     setup: async () => {
       const w = world();
+      // Another ISIN's mapping already there, for competing claims.
+      const pow = await suggestListings(w.host, POW);
+      assert.equal((await confirmListing(w.host, w.deps.locks, POW, pow.options[pow.preselected!])).ok, true);
       const s = await suggestListings(w.host, IND);
       return { w, accountId: "", option: s.options[s.preselected!] };
     },
+    targets: (c) => ({ isin: IND, listing: { mic: c.option!.listing!.exchangeMic, symbol: c.option!.listing!.symbol }, other: POW }),
     run: async (c) => (await confirmListing(c.w.host, c.w.deps.locks, IND, c.option!)).ok,
     fresh: async (c) => (await confirmListing(c.w.host, new KeyedQueue(), IND, c.option!)).ok,
+    published: (t) => listingKey(t.isin!),
+    // A confirmation stopped after its first writes leaves the index entry and the listing's owner
+    // key (unbelieved while no mapping names it).
+    residual: (key, before, after, t) =>
+      (key === INDEX_KEY && after !== undefined && (JSON.parse(after) as string[]).includes(t.isin!) && JSON.stringify((JSON.parse(after) as string[]).filter((x) => x !== t.isin)) === (before ?? "[]"))
+      || (key === listingOwnerKey(t.listing!.mic, t.listing!.symbol) && after === t.isin),
   },
   {
     name: "confirm (change)",
@@ -145,8 +265,15 @@ const OPS: Op[] = [
       c.option = (await rankResults(c.w.host, TEX, [madeUp("EXTEXB")])).options[0];
       return c;
     },
+    targets: (c) => ({
+      account: c.accountId, isin: TEX, listing: { mic: "XNSE", symbol: "EXTEXB" }, oldListing: { mic: "XNSE", symbol: "EXTEXA" }, other: POW,
+      // An imported asset: given the old listing's identity, the guard must find the old listing imported.
+      asset: mappingOf(c.w.host, IND)?.assetId, identity: "EXTEXA",
+    }),
     run: async (c) => (await confirmListing(c.w.host, c.w.deps.locks, TEX, c.option!)).ok,
     fresh: async (c) => (await confirmListing(c.w.host, new KeyedQueue(), TEX, c.option!)).ok,
+    published: (t) => listingKey(t.isin!),
+    residual: (key, _before, after, t) => key === listingOwnerKey(t.listing!.mic, t.listing!.symbol) && after === t.isin,
   },
   {
     name: "clear a deleted asset",
@@ -156,185 +283,319 @@ const OPS: Op[] = [
       const old = (await readListing(c.w.host, IND))!.assetId!;
       c.w.host.rows = c.w.host.rows.filter((r) => r.accountId !== c.accountId);
       c.w.host.deleteAsset(old);
-      assert.equal((await forgetAccount(c.w.deps, c.accountId)).kind, "forgotten");
-      return c;
+      const r = await forgetAccount(c.w.deps, c.accountId);
+      assert.equal(r.kind, "forgotten");
+      return { ...c, deleted: old };
     },
+    targets: (c) => ({ isin: IND, asset: c.deleted, deleted: c.deleted, other: POW, listing: listingOfIsin(c.w.host, IND) }),
     run: async (c) => (await clearDeletedAsset(c.w.host, c.w.deps.locks, IND)).ok,
-    // Done, or nothing left to do: the mapping already without its asset (a crash after its write
-    // leaves only the old owner key, which isn't believed).
+    // Done, or nothing left to do: the mapping already without its asset.
     fresh: async (c) => {
       const r = await clearDeletedAsset(c.w.host, new KeyedQueue(), IND);
-      return r.ok || (r.reason === "no-asset" && (await readListing(c.w.host, IND))?.assetId === undefined && (await readListing(c.w.host, IND)) !== undefined);
+      return r.ok || (r.reason === "no-asset" && (await readListing(c.w.host, IND)) !== undefined && (await readListing(c.w.host, IND))?.assetId === undefined);
     },
+    residual: none,
   },
   {
     name: "choose an account",
     setup: async () => {
       const w = world();
       const acct = w.host.addAccount({ name: "Made-up empty" });
+      w.host.addAccount({ name: "Made-up other" });
       const st = await firstRunState(w.deps, statementOf(S01));
       return { w, accountId: acct.id, fingerprint: st.fingerprint };
     },
+    targets: (c) => ({ account: c.accountId, fingerprint: c.fingerprint }),
     run: async (c) => (await chooseAccount(c.w.host, c.w.deps.locks, c.fingerprint!, c.accountId)).ok,
     fresh: async (c) => (await chooseAccount(c.w.host, new KeyedQueue(), c.fingerprint!, c.accountId)).ok,
+    residual: none,
   },
   {
     name: "create an account",
     setup: async () => {
       const w = world();
+      w.host.addAccount({ name: "Made-up other" });
       const st = await firstRunState(w.deps, statementOf(S01));
       return { w, accountId: "", fingerprint: st.fingerprint };
     },
+    targets: (c) => ({ account: c.w.host.accounts.find((a) => a.name === "PMS")?.id, fingerprint: c.fingerprint }),
     run: async (c) => (await createAccount(c.w.host, c.w.deps.locks, c.fingerprint!, c.w.clock)).ok,
-    fresh: async (c) => (await createAccount(c.w.host, new KeyedQueue(), c.fingerprint!, c.w.clock)).ok,
+    // The first run started afresh: an account remembered is done; a new account named PMS offered
+    // to pick is the one to choose (as the screen offers it); only otherwise is one created.
+    fresh: async (c) => {
+      const st = await firstRunState(c.w.deps, statementOf(S01));
+      if (st.account) return true;
+      const made = st.accountQuestion?.offered.find((o) => o.account.name === "PMS");
+      if (made) return (await chooseAccount(c.w.host, new KeyedQueue(), c.fingerprint!, made.account.id)).ok;
+      return (await createAccount(c.w.host, new KeyedQueue(), c.fingerprint!, c.w.clock)).ok;
+    },
+    residual: none,
   },
 ];
 
-/** The asset a security's listing names, or one with its symbol. */
-const indAsset = (c: Ctx) => {
-  const id = (() => {
-    const t = c.w.host.storage.get(listingKey(IND));
-    return t ? (JSON.parse(t) as { assetId?: string }).assetId : undefined;
-  })();
-  return c.w.host.assets.find((a) => a.id === id) ?? c.w.host.assets.find((a) => a.symbol === "EXIND");
-};
-const account = (c: Ctx) => c.w.host.accounts.find((a) => a.id === c.accountId) ?? c.w.host.accounts[0];
+function madeUp(symbol: string) {
+  return { symbol: `${symbol}.NS`, canonicalSymbol: symbol, canonicalExchangeMic: "XNSE", exchangeMic: "XNSE", currency: "INR", quoteType: "EQUITY", longName: "MADE-UP LTD" };
+}
 
-/** Each kind of outside change. Each leaves a fresh run refusing, or does nothing to what it writes. */
-const CHANGES: { name: string; apply(c: Ctx): void }[] = [
+interface Call {
+  name: CallName;
+  args: readonly unknown[];
+}
+
+/** Each kind of outside change: what it does to the operation's targets, and which calls read what it changes. */
+const CHANGES: { name: string; apply(c: Ctx, t: Targets): void; reads(call: Call, t: Targets): boolean; key?(t: Targets): string | undefined }[] = [
   {
     name: "the record's text",
-    apply: (c) => {
-      const id = c.accountId || c.w.host.accounts[0]?.id;
-      if (!id) return;
+    apply: (c, t) => {
+      const id = t.account;
+      // Only on an account that exists: another tab can't write to one not yet made.
+      if (!id || !c.w.host.accounts.some((a) => a.id === id)) return;
       const text = c.w.host.storage.get(accountKey(id));
       const r = text === undefined ? undefined : parseRecord(text);
       c.w.host.storage.set(accountKey(id), r
         ? serializeRecord({ ...r, digest: "e".repeat(64) })
         : serializeRecord({ fingerprint: "e".repeat(64), timezone: TZ, generation: "other-tab", to: null, digest: digestOf([], null), intervalDates: [], batch: { from: "2026-11-01", to: "2026-12-31", planHash: "e".repeat(64) } }));
     },
+    reads: (call, t) => call.name === "storageGet" && t.account !== undefined && call.args[0] === accountKey(t.account),
   },
-  { name: "an owner key", apply: (c) => void c.w.host.storage.delete(listingOwnerKey("XNSE", "EXIND")) },
   {
-    name: "an isin: mapping",
-    apply: (c) => {
-      const t = c.w.host.storage.get(listingKey(IND));
-      if (t) c.w.host.storage.set(listingKey(IND), JSON.stringify({ ...JSON.parse(t), symbol: "EXINDX" }));
+    name: "the listing's owner key, gone",
+    apply: (c, t) => void (t.listing && c.w.host.storage.delete(listingOwnerKey(t.listing.mic, t.listing.symbol))),
+    reads: (call, t) => call.name === "storageGet" && !!t.listing && call.args[0] === listingOwnerKey(t.listing.mic, t.listing.symbol),
+  },
+  {
+    name: "the listing's owner key, another ISIN's",
+    apply: (c, t) => void (t.listing && t.other && c.w.host.storage.set(listingOwnerKey(t.listing.mic, t.listing.symbol), t.other)),
+    reads: (call, t) => call.name === "storageGet" && !!t.listing && call.args[0] === listingOwnerKey(t.listing.mic, t.listing.symbol),
+  },
+  {
+    name: "the old listing's owner key",
+    apply: (c, t) => void (t.oldListing && t.other && c.w.host.storage.set(listingOwnerKey(t.oldListing.mic, t.oldListing.symbol), t.other)),
+    reads: (call, t) => call.name === "storageGet" && !!t.oldListing && call.args[0] === listingOwnerKey(t.oldListing.mic, t.oldListing.symbol),
+  },
+  {
+    name: "the ISIN's mapping",
+    apply: (c, t) => {
+      if (!t.isin) return;
+      // Another tab confirms the ISIN to another listing (or a first one).
+      const m = mappingOf(c.w.host, t.isin) as StoredListing | undefined;
+      const changed: StoredListing = m ? { ...m, symbol: `${m.symbol}X` } : { symbol: "EXOTHER", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" };
+      c.w.host.storage.set(listingKey(t.isin), serializeListing(changed));
     },
+    reads: (call, t) => call.name === "storageGet" && !!t.isin && call.args[0] === listingKey(t.isin),
+    key: (t) => t.isin && listingKey(t.isin),
+  },
+  {
+    name: "the isins index",
+    apply: (c, t) => {
+      const text = c.w.host.storage.get(INDEX_KEY);
+      const list = text === undefined ? [] : (JSON.parse(text) as string[]);
+      const next = list.includes(t.isin ?? "") ? list.filter((x) => x !== t.isin) : [...new Set([...list, t.other ?? IND])].sort();
+      c.w.host.storage.set(INDEX_KEY, JSON.stringify(next));
+    },
+    reads: (call) => call.name === "storageGet" && call.args[0] === INDEX_KEY,
+  },
+  {
+    name: "the asset's owner, another ISIN's",
+    apply: (c, t) => {
+      if (!t.asset || !t.other) return;
+      c.w.host.storage.set(assetOwnerKey(t.asset), t.other);
+      const m = mappingOf(c.w.host, t.other) as StoredListing | undefined;
+      if (m) c.w.host.storage.set(listingKey(t.other), serializeListing({ ...m, assetId: t.asset }));
+    },
+    reads: (call, t) => call.name === "storageGet" && ((!!t.asset && call.args[0] === assetOwnerKey(t.asset)) || (!!t.other && call.args[0] === listingKey(t.other))),
+  },
+  {
+    name: "the client's choice",
+    apply: (c, t) => {
+      if (!t.fingerprint) return;
+      const other = c.w.host.accounts.find((a) => a.name === "Made-up other");
+      c.w.host.storage.set(clientKey(t.fingerprint), other?.id ?? "acct-made-up");
+    },
+    reads: (call, t) => call.name === "storageGet" && !!t.fingerprint && call.args[0] === clientKey(t.fingerprint),
+  },
+  {
+    name: "a committed interval key",
+    apply: (c, t) => void (t.committed && c.w.host.storage.set(t.committed, '["0","0.01"]')),
+    reads: (call, t) => call.name === "storageGet" && !!t.committed && call.args[0] === t.committed,
   },
   {
     name: "a foreign activity",
-    apply: (c) => {
-      const a = account(c);
-      if (a) c.w.host.addForeignRow(a.id);
-    },
+    apply: (c, t) => void (t.account && c.w.host.accounts.some((a) => a.id === t.account) && c.w.host.addForeignRow(t.account)),
+    reads: (call) => call.name === "listActivities",
   },
   {
     name: "an edit to an add-on row",
-    apply: (c) => {
-      const row = c.w.host.rows.find((r) => r.sourceRecordId?.startsWith("addon:") && r.activityType === "DEPOSIT");
+    apply: (c, t) => {
+      const row = c.w.host.rows.find((r) => r.accountId === t.account && r.sourceRecordId?.startsWith("addon:") && r.activityType === "DEPOSIT");
       if (row) row.amount = String(Number(row.amount) + 1);
     },
+    reads: (call) => call.name === "listActivities",
   },
-  { name: "the timezone", apply: (c) => void (c.w.host.timezoneSetting = "UTC") },
+  { name: "the timezone", apply: (c) => void (c.w.host.timezoneSetting = "UTC"), reads: (call) => call.name === "timezone" },
   {
     name: "the account's C3 facts",
-    apply: (c) => {
-      const a = account(c);
+    apply: (c, t) => {
+      const a = c.w.host.accounts.find((x) => x.id === t.account);
       if (a) a.currency = "USD";
     },
+    reads: (call) => call.name === "listAccounts",
   },
   {
     name: "the archived flag",
-    apply: (c) => {
-      const a = account(c);
+    apply: (c, t) => {
+      const a = c.w.host.accounts.find((x) => x.id === t.account);
       if (a) a.isArchived = true;
     },
+    reads: (call) => call.name === "listAccounts",
   },
   {
-    name: "an asset's quote mode",
-    apply: (c) => {
-      const a = indAsset(c);
+    name: "the asset's quote mode",
+    apply: (c, t) => {
+      const a = c.w.host.assets.find((x) => x.id === t.asset);
       if (a) a.quoteMode = "MANUAL";
     },
+    reads: (call, t) => call.name === "assetProfile" && call.args[0] === t.asset,
   },
   {
-    name: "an asset's multiplier",
-    apply: (c) => {
-      const a = indAsset(c);
+    name: "the asset's multiplier",
+    apply: (c, t) => {
+      const a = c.w.host.assets.find((x) => x.id === t.asset);
       if (a) a.metadata = { contractMultiplier: 2 };
     },
+    reads: (call, t) => call.name === "assetProfile" && call.args[0] === t.asset,
   },
   {
-    name: "an asset's identity",
-    apply: (c) => {
-      const a = indAsset(c);
-      if (a) a.symbol = "EXINDZ";
+    name: "the asset's identity",
+    apply: (c, t) => {
+      const a = c.w.host.assets.find((x) => x.id === t.asset);
+      if (a) a.symbol = t.identity ?? `${a.symbol}Z`;
     },
+    reads: (call, t) => call.name === "assetProfile" && call.args[0] === t.asset,
   },
   {
-    name: "a new asset for an unresolved key",
-    apply: (c) => {
-      if (!c.w.host.assets.some((a) => a.symbol === "EXIND")) c.w.host.addAsset({ symbol: "EXIND", name: "MADE-UP NEW", quoteMode: "MANUAL" });
+    name: "a new asset for an unresolved listing",
+    apply: (c, t) => {
+      if (t.unresolved && !c.w.host.assets.some((a) => a.symbol === t.unresolved)) c.w.host.addAsset({ symbol: t.unresolved, name: "MADE-UP NEW", quoteMode: "MANUAL" });
     },
+    reads: (call) => call.name === "checkImport",
+  },
+  {
+    name: "the deleted asset back",
+    apply: (c, t) => {
+      if (t.deleted && !c.w.host.assets.some((a) => a.id === t.deleted)) c.w.host.assets.push({ id: t.deleted, symbol: t.listing?.symbol ?? "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" });
+    },
+    reads: (call, t) => call.name === "assetProfile" && call.args[0] === t.deleted,
   },
 ];
 
 const WRITES = new Set<CallName>(["storageSet", "storageDelete", "createAccount", "importActivities"]);
-const READS = new Set<CallName>(["storageGet", "listAccounts", "listActivities", "timezone", "assetProfile"]);
+const READS = new Set<CallName>(["storageGet", "listAccounts", "listActivities", "timezone", "assetProfile", "checkImport", "holdings"]);
 
-/** One clean run: its calls, and the windows (1-based call numbers before which a change may go unseen). */
-async function cleanRun(op: Op): Promise<{ calls: CallName[]; window: Set<number> }> {
-  const c = await op.setup();
-  const base = c.w.host.calls.length;
-  const groups: { name: string; at: number }[] = [];
-  probe.group = (name) => groups.push({ name, at: c.w.host.calls.length - base });
+interface Clean {
+  calls: Call[];
+  /** Validation groups, 1-based [first call, write]: a change before a call after `first`, up to the write, may be one of their gap. */
+  groups: { first: number; write: number }[];
+  targets: Targets;
+}
+
+/** One clean run from the set-up state: its calls, with their arguments, and its validation groups. */
+async function cleanRun(op: Op, base: Ctx): Promise<Clean> {
+  const c = forkCtx(base);
+  const calls: Call[] = [];
+  c.w.host.hooks.push((e) => {
+    if (e.phase === "before") calls.push({ name: e.name, args: e.args });
+  });
+  const marks: { name: string; at: number }[] = [];
+  probe.group = (name) => marks.push({ name, at: calls.length });
   try {
     assert.ok(await op.run(c), `${op.name}: the clean run succeeds`);
   } finally {
     probe.group = undefined;
+    c.w.host.hooks = [];
   }
-  const calls = c.w.host.calls.slice(base);
-  const window = new Set<number>();
-  calls.forEach((name, i) => {
-    if (!WRITES.has(name)) return;
-    // Right before a write, after its re-reads: the write itself, and every read of the run of
-    // storage and account reads just before it but the first (a change before the first re-read is
-    // one it must see). A write with no read right before it has no window at all: nothing was
-    // re-read for it.
-    if (i === 0 || !READS.has(calls[i - 1])) return;
-    window.add(i + 1);
-    let first = i;
-    while (first > 0 && (calls[first - 1] === "storageGet" || calls[first - 1] === "listAccounts")) first--;
-    for (let j = first + 1; j < i; j++) window.add(j + 1);
+  const groups: { first: number; write: number }[] = [];
+  for (const m of marks) {
+    // A marked group: from its first call to its write (the import's to `import` itself).
+    const end = calls.findIndex((call, i) => i >= m.at && (m.name === "import" ? call.name === "importActivities" : WRITES.has(call.name)));
+    if (end >= 0) groups.push({ first: m.at + 1, write: end + 1 });
+  }
+  calls.forEach((call, i) => {
+    // A write with a read right before it: that read is its group.
+    if (WRITES.has(call.name) && i > 0 && READS.has(calls[i - 1].name)) groups.push({ first: i, write: i + 1 });
   });
-  for (const g of groups) {
-    // After the group's first call, to its write (the import's to `import` itself): a change before
-    // the group's first call is one the group must see.
-    const end = calls.findIndex((name, i) => i >= g.at && (g.name === "import" ? name === "importActivities" : WRITES.has(name)));
-    for (let k = g.at + 2; k <= (end < 0 ? calls.length : end + 1); k++) window.add(k);
-  }
-  return { calls, window };
+  // One set of targets for every pair, applied and read alike: as the set-up state names them, and
+  // what only exists once the operation has run (an asset it creates, an account it makes) as the
+  // clean run left it.
+  const first = op.targets(base);
+  const last = op.targets(c) as Record<string, unknown>;
+  const targets = { ...first } as Record<string, unknown>;
+  for (const [k, v] of Object.entries(last)) if (targets[k] === undefined) targets[k] = v;
+  return { calls, groups, targets: targets as Targets };
+}
+
+/** Whether a change before call `k` comes after the operation published its result to the very key it changes. */
+function later(op: Op, clean: Clean, k: number, change: (typeof CHANGES)[number]): boolean {
+  const key = op.published?.(clean.targets);
+  if (key === undefined || change.key?.(clean.targets) !== key) return false;
+  return clean.calls.slice(0, k - 1).some((call) => call.name === "storageSet" && call.args[0] === key);
+}
+
+/** Whether a change before call `k` is in a group's gap: the group read what it changes, before it, and hasn't written yet. */
+function excused(clean: Clean, k: number, change: (typeof CHANGES)[number]): boolean {
+  return clean.groups.some((g) => g.first < k && k <= g.write && clean.calls.slice(g.first - 1, k - 1).some((call) => change.reads(call, clean.targets)));
 }
 
 /**
  * The host's state as the add-on reads it: an owner key no mapping backs isn't believed (spec §5),
- * so one left by a crash between a mapping's write and the old owner key's delete, which a fresh
- * run finds nothing to do about, counts as absent.
+ * so one left behind counts as absent.
  */
-function believed(c: Ctx): string {
-  const snap = JSON.parse(c.w.host.snapshot()) as { storage: [string, string][] };
+function believed(h: FakeHost): string {
+  const snap = JSON.parse(h.snapshot()) as { storage: [string, string][] };
   const backed = new Set<string>();
   for (const [key, value] of snap.storage) {
     if (!key.startsWith(listingKey(""))) continue;
     const isin = key.slice(listingKey("").length);
-    const m = JSON.parse(value) as { symbol?: string; exchangeMic?: string; assetId?: string };
+    let m: { symbol?: string; exchangeMic?: string; assetId?: string };
+    try {
+      m = JSON.parse(value);
+    } catch {
+      continue;
+    }
     if (m.symbol !== undefined && m.exchangeMic !== undefined) backed.add(`${listingOwnerKey(m.exchangeMic, m.symbol)}\u0000${isin}`);
     if (m.assetId !== undefined) backed.add(`${assetOwnerKey(m.assetId)}\u0000${isin}`);
   }
-  snap.storage = snap.storage.filter(([key, value]) => !(key.startsWith("listing:") || key.startsWith("asset:")) || backed.has(`${key}\u0000${value}`));
+  // An interval key under a generation no record names is never read (spec §7.2): absent too.
+  const generation = new Map<string, string>();
+  for (const [key, value] of snap.storage) {
+    if (!key.startsWith("account:")) continue;
+    const r = parseRecord(value);
+    if (r) generation.set(key.slice("account:".length), r.generation);
+  }
+  snap.storage = snap.storage.filter(([key, value]) => {
+    if (key.startsWith("listing:") || key.startsWith("asset:")) return backed.has(`${key}\u0000${value}`);
+    if (key.startsWith("interval:")) {
+      const [, account, gen] = key.split(":");
+      return generation.get(account) === gen;
+    }
+    return true;
+  });
+  // A generation is random: two runs that differ only in the one each drew wrote the same.
+  snap.storage = snap.storage.map(([key, value]) => {
+    if (key.startsWith("interval:")) {
+      const [, account, , date] = key.split(":");
+      return [`interval:${account}:<generation>:${date}`, value];
+    }
+    if (key.startsWith("account:") && generation.has(key.slice("account:".length))) {
+      return [key, value.replace(`"generation":${JSON.stringify(generation.get(key.slice("account:".length)))}`, '"generation":"<generation>"')];
+    }
+    return [key, value];
+  });
   return JSON.stringify(snap);
 }
+
+/** The add-on's rows, without the fake's own numbering, as a fresh run would make them. */
+const rowsOf = (h: FakeHost) => JSON.stringify(h.rows.map(({ seq: _, id: _id, ...r }) => r));
 
 /** What must hold after any run: no add-on row outside a record's history or batch, no quote written. */
 function invariants(c: Ctx, label: string, found: string[]): void {
@@ -354,24 +615,65 @@ function invariants(c: Ctx, label: string, found: string[]): void {
   }
 }
 
-async function sweep(op: Op): Promise<{ pairs: number; found: string[]; windowed: string[] }> {
-  const { calls, window } = await cleanRun(op);
-  const found: string[] = [];
-  /** What a change inside an accepted window did (reported, not failed). */
-  const windowed: string[] = [];
-  let pairs = 0;
-  for (let k = 1; k <= calls.length; k++) {
+/** A failed run's writes after the change: only the op's permitted residuals; rows only as the reference sends them. */
+async function failedWrites(op: Op, live: Ctx, ref: Ctx, t: Targets, label: string, found: string[]): Promise<void> {
+  const before = JSON.parse(ref.w.host.snapshot()) as { storage: [string, string][]; accounts: unknown[] };
+  const after = JSON.parse(live.w.host.snapshot()) as { storage: [string, string][]; accounts: unknown[] };
+  if (JSON.stringify(before.accounts) !== JSON.stringify(after.accounts)) found.push(`${label}: it failed, but changed the accounts`);
+  const b = new Map(before.storage);
+  const a = new Map(after.storage);
+  const beforeRecord = t.account === undefined ? undefined : b.get(accountKey(t.account));
+  const committedTo = beforeRecord === undefined ? null : (parseRecord(beforeRecord)?.to ?? null);
+  for (const key of new Set([...b.keys(), ...a.keys()])) {
+    if (b.get(key) === a.get(key)) continue;
+    // An interval key may be written only past the committed `to`: uncommitted, ignored until the checkpoint.
+    if (key.startsWith("interval:")) {
+      const date = key.split(":").at(-1)!;
+      if (op.residual(key, b.get(key), a.get(key), t) && a.get(key) !== undefined && (committedTo === null || date > committedTo)) continue;
+    } else if (op.residual(key, b.get(key), a.get(key), t)) continue;
+    found.push(`${label}: it failed, but changed ${key.split(":")[0]} storage after the change`);
+  }
+  if (rowsOf(live.w.host) !== rowsOf(ref.w.host)) {
+    const refOk = await op.fresh(ref).catch(() => false);
+    if (!refOk || rowsOf(live.w.host) !== rowsOf(ref.w.host)) found.push(`${label}: it failed, but sent rows a fresh run started at the change doesn't`);
+  }
+}
+
+interface Result {
+  pairs: number;
+  effective: number;
+  noop: number;
+  /** Changes to the key the operation had already published, after it did. */
+  over: number;
+  /** Changes after the operation's last write: nothing more is written, so nothing stale can be. */
+  after: number;
+  /** Changes inside a validation group's gap. */
+  excused: number;
+  found: string[];
+  windowed: string[];
+}
+
+async function sweep(op: Op): Promise<Result & { clean: Clean }> {
+  const base = await op.setup();
+  const clean = await cleanRun(op, base);
+  const res: Result = { pairs: 0, effective: 0, noop: 0, over: 0, after: 0, excused: 0, found: [], windowed: [] };
+  const lastWrite = clean.calls.reduce((at, call, i) => (WRITES.has(call.name) ? i + 1 : at), 0);
+  for (let k = 1; k <= clean.calls.length; k++) {
     for (const change of CHANGES) {
-      pairs++;
-      const label = `${op.name}: ${change.name} before call ${k} (${calls[k - 1]})`;
-      const c = await op.setup();
-      const base = c.w.host.calls.length;
-      let applied = false;
+      res.pairs++;
+      const label = `${op.name}: ${change.name} before call ${k} (${clean.calls[k - 1].name})`;
+      const c = forkCtx(base);
+      let ref: Ctx | undefined;
+      let effective = false;
+      let calls = 0;
       c.w.host.hooks.push((e) => {
-        if (!applied && e.index === base + k && e.phase === "before") {
-          applied = true;
-          change.apply(c);
-        }
+        if (e.phase !== "before" || ++calls !== k) return;
+        // The reference: the state as it is here, before the change; then the change, in both.
+        ref = forkCtx(c);
+        const was = c.w.host.snapshot();
+        change.apply(c, clean.targets);
+        effective = c.w.host.snapshot() !== was;
+        change.apply(ref, clean.targets);
       });
       let ok = false;
       try {
@@ -380,66 +682,59 @@ async function sweep(op: Op): Promise<{ pairs: number; found: string[]; windowed
         ok = false;
       }
       c.w.host.hooks = [];
-      if (window.has(k)) {
-        // Inside an accepted window: what the change does there isn't the run's to see. Counted.
-        const excused: string[] = [];
-        invariants(c, label, excused);
-        windowed.push(...excused);
+      assert.ok(ref, `${label}: the change was made`);
+      if (!effective) {
+        res.noop++;
         continue;
       }
-      invariants(c, label, found);
-      if (!ok) continue;
-      // The reference: a crash at the same call, the change, then a fresh run. A fresh run started
-      // where the run was draws the generations the run drew from there: the crashed run's are
-      // handed out again.
-      const ref = await op.setup();
-      const random = ref.w.deps.random;
-      const drawn: string[] = [];
-      const again: string[] = [];
-      ref.w.deps.random = {
-        salt: () => random.salt(),
-        generation: () => {
-          const g = again.shift() ?? random.generation();
-          drawn.push(g);
-          return g;
-        },
-      };
-      const rbase = ref.w.host.calls.length;
-      ref.w.host.hooks.push((e) => {
-        if (e.index === rbase + k && e.phase === "before") throw new Error("crash");
-      });
-      try {
-        await op.run(ref);
-      } catch {
-        // The crash.
+      res.effective++;
+      if (k > lastWrite) {
+        res.after++;
+        invariants(c, label, res.found);
+        continue;
       }
-      ref.w.host.hooks = [];
-      again.push(...drawn.splice(0));
-      change.apply(ref);
+      if (later(op, clean, k, change)) {
+        // Another writer's later write over the operation's own: the operation's cleanup must still
+        // leave no add-on row uncovered and write no quote.
+        res.over++;
+        invariants(c, label, res.found);
+        continue;
+      }
+      if (excused(clean, k, change)) {
+        // Inside an accepted gap: what the change does there isn't the run's to see. Counted.
+        res.excused++;
+        invariants(c, label, res.windowed);
+        continue;
+      }
+      invariants(c, label, res.found);
+      if (!ok) {
+        await failedWrites(op, c, ref!, clean.targets, label, res.found);
+        continue;
+      }
       let refOk = false;
       try {
-        refOk = await op.fresh(ref);
+        refOk = await op.fresh(ref!);
       } catch {
         refOk = false;
       }
-      if (!refOk) found.push(`${label}: it succeeded, but a fresh run after the change refuses`);
-      else if (believed(c) !== believed(ref)) found.push(`${label}: it wrote something other than a fresh run after the change`);
+      if (!refOk) res.found.push(`${label}: it succeeded, but a fresh run started at the change refuses`);
+      else if (believed(c.w.host) !== believed(ref!.w.host)) res.found.push(`${label}: it wrote something other than a fresh run started at the change`);
     }
   }
-  return { pairs, found, windowed };
+  return { ...res, clean };
 }
 
 /** The sweep of each operation whose name `pick` accepts, one test each. */
 export function sweepTests(pick: (name: string) => boolean): void {
   for (const op of OPS.filter((o) => pick(o.name))) {
     test(`change sweep: ${op.name}`, { timeout: 110_000 }, async () => {
-      const { pairs, found, windowed } = await sweep(op);
+      const { pairs, effective, noop, over, after, excused: gap, found, windowed, clean } = await sweep(op);
       if (process.env.PMS_SWEEP === "calls") {
-        const { calls, window } = await cleanRun(op);
-        console.log(`${op.name}: ${calls.map((c, i) => `${i + 1}${window.has(i + 1) ? "*" : ""} ${c}`).join(", ")}`);
+        console.log(`${op.name}: ${clean.calls.map((c, i) => `${i + 1} ${c.name}`).join(", ")}`);
+        console.log(`  groups: ${clean.groups.map((g) => `${g.first}-${g.write}`).join(" ")}`);
       }
       if (process.env.PMS_SWEEP) {
-        console.log(`${op.name}: ${pairs} (call, change) pairs; ${found.length} found; ${windowed.length} inside an accepted window`);
+        console.log(`${op.name}: ${pairs} (call, change) pairs: ${effective} effective, ${noop} no-op; ${found.length} found; ${gap} in a group's gap (${windowed.length} breaking an invariant there); ${over} over its published key; ${after} after its last write`);
         for (const x of windowed) console.log(`  window: ${x}`);
       }
       assert.deepEqual(found, [], `${op.name}: ${pairs} pairs`);
