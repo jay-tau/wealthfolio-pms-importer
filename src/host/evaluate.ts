@@ -129,9 +129,12 @@ export { IMPORT_SETTLED_MS } from "./deps.ts";
  * If |P − m| < 1/2, q = m and the result is fl(m / R): within 2u·x of x. Otherwise
  * |q − m| ≤ 1/2 + |P − m| ≤ 2|P − m| ≤ 2R(E + u·v), so the result is within 2(E + u·v) + u·x of x.
  * (When P is past 2^53, q = P and the result is within E + 2u·v.) For s = 0 it's one rounding of an
- * integer below 2^53: exact. So the error is at most about 2E + 3u·x ≤ 5u·x + 6.0002u, which for
- * x < 2^36 is under 5·2^-17 + 7u ≈ ₹0.0000381: the ₹0.0001 tolerance with a margin of over 2.6
- * times, also for the cost basis, whose scale can be 28. At 2^40 the bound is 6.1e-4, and a real
+ * integer below 2^53: exact. So up to scale 22, where 10^s is exact, the error is at most about
+ * 2E + 3u·x ≤ 5u·x + 6.0002u, which for x < 2^36 is under 5·2^-17 + 7u ≈ ₹0.0000381: the ₹0.0001
+ * tolerance with a margin of over 2.6 times. Above scale 22 (the cost basis's can be 28),
+ * R = 10^s(1 + r) with |r| ≤ u, so |P − m| ≤ 10^s(2u·x + E); with q = m the result fl(m/R) is within
+ * 2u·x, and otherwise q/R is within 2(2u·x + E) + u·x, the last division adding u·x: about
+ * 8u·x + 6u, under ₹0.0000611 below 2^36, a margin of about 1.6 times. At 2^40 the bound is 6.1e-4, and a real
  * vector fails: a one-share buy at ₹10,99,51,16,27,000.1473 comes back as …000.1474609375.
  */
 export const HOLDINGS_VERIFIABLE = Decimal.parse("68719476736");
