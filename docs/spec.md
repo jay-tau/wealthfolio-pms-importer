@@ -510,7 +510,13 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   hold one listing's text only if storage was changed by hand, and a missing owner key is claimed
   again by confirming the same listing), and no asset may be under two ISINs' listings, as recorded
   or as recovered for the drop; otherwise the host refuses the drop (`listing-taken`,
-  `asset-shared`). Confirmation writes only for a valid ISIN.
+  `asset-shared`). Confirmation writes only for a valid ISIN, and each of its writes comes right
+  after a re-read of what it depends on (§7.2's tab rule): the index before the index write; the
+  listing's owner, after the index is written, before the owner key's (another tab confirming the
+  same listing meanwhile is found, and this one refused as taken); before the mapping's, on a
+  change, the accounts and their records as the guard saw them (a batch staged meanwhile in another
+  tab is planned with the old listing), then the owner key, then the mapping itself; the old owner
+  key before its delete. A change found refuses the confirmation ("changed"; try again).
 - Ownership spans ISINs, so every read-then-write of owner keys and mappings runs on one lock shared
   by all ISINs (the listings lock, §7.2's locks): confirmations, asset recording, clearing a deleted
   asset, and an import from its step 1 rerun to its assets' recording, so no mapping changes
@@ -553,9 +559,11 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   shown safe: while any account with a record has an open batch (its plan hash names the listings
   it was planned with, across restarts); while an account with a record is archived (3.13.1 doesn't
   list an archived account's activities), or archived while its activities are read (the list is
-  read again after them), or has a record that can't be read; while an account entry Wealthfolio
-  returns can't be read but has an ID the add-on could have imported into; and while an add-on trade
-  can't be placed: no usable asset ID, or a profile without its symbol and exchange. A batch that
+  read again after them; an account listed only then, its activities never read, blocks too), or
+  has a record that can't be read; while an account entry Wealthfolio returns can't be read but has
+  an ID the add-on could have imported into (checked on the first read too: such an entry can be
+  gone by the second); and while an add-on trade can't be placed: no usable asset ID, or a profile
+  whose symbol or exchange isn't tidy, non-empty text (an empty or blank identity proves nothing). A batch that
   provably wrote nothing can be released (§7.2) to allow a change.
 - A deleted asset (step 7's reading): 3.13.1 deletes an asset only when no activity is on it (its
   repository refuses otherwise), and `activities.asset_id` is `ON DELETE SET NULL` with foreign keys
@@ -567,14 +575,27 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   `asset-deleted`, and the screen offers to clear the binding: under the listings lock, with the
   profile read again, the mapping is written without its asset ID (the confirmed listing stays),
   then the asset's owner key is deleted if it's still this ISIN's (a crash between leaves an owner
-  key no mapping names, which isn't believed). The next import resolves a new asset.
+  key no mapping names, which isn't believed); the mapping is re-read right before its write. The
+  next import resolves a new asset.
 - Before each import, every stored asset is re-read and must still be the confirmed listing: same
-  canonical symbol, exchange XNSE, quote currency INR and instrument type, and a contract multiplier
-  of 1. 3.13.1 reads an asset's multiplier from its `metadata.contractMultiplier` (a positive number
-  or decimal text; otherwise 1 for anything but an option) and checks a supplied trade amount
-  against quantity × unit price × multiplier, storing a trade more than half a paisa off flagged for
-  review, which the read-back would refuse with the batch open; text that isn't a plain decimal
-  counts as not 1. Otherwise the user is asked to fix the asset in Wealthfolio. "Every stored asset" is each traded listing's asset and
+  canonical symbol, exchange XNSE, quote currency INR and instrument type, a contract multiplier of
+  1, and priced by the market. 3.13.1 reads an asset's multiplier from its
+  `metadata.contractMultiplier` (assets_model.rs: a JSON number through rust_decimal 1.43.0's
+  `Decimal::from_f64`, which rounds a double's excess bits away, so 1.0000000000000002 is 1; text
+  through `Decimal::from_str`, which rounds on the 29th fractional digit, so
+  1.00000000000000000000000000004 is 1; kept when above zero; anything else, text the crate refuses
+  included, is the default 1 for anything but an option) and checks a supplied trade amount against
+  quantity × unit price × multiplier, storing a trade more than half a paisa off flagged for review,
+  which the read-back would refuse with the batch open. The add-on reproduces both conversions
+  exactly (rust-decimal.ts); text with an exponent or underscores, which the crate also reads, counts
+  as not 1. And 3.13.1 writes a quote from every trade's price into an asset priced manually
+  (activities_service.rs: "Create a quote from the activity price … for MANUAL-mode assets",
+  replacing that day's quote, and logging the date and price at debug level), which would import
+  prices the add-on doesn't import and put statement values in Wealthfolio's log: an asset whose
+  quote mode is MANUAL is refused wherever it comes from (recorded, recovered, an earlier attempt's
+  binding, or newly resolved by `checkImport`), before anything is sent ("A security's Wealthfolio
+  asset is priced manually …: switch it to market pricing in Wealthfolio, then drop the files
+  again"). Otherwise the user is asked to fix the asset in Wealthfolio. "Every stored asset" is each traded listing's asset and
   each asset the account's stored add-on trades are on; a profile that can't be read is a missing
   asset, and a stored trade's asset no mapping owns refuses the drop too. These refusals are the
   host's, beside the check report, and disable Import as a failed check does.
