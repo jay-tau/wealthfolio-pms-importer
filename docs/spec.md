@@ -1150,6 +1150,19 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   Docker image, pinned by digest, on the local Docker daemon, with a throwaway run folder under /var/tmp, headless browser, then the profile's
   database read directly). It imports the fixtures through the add-on and compares Wealthfolio's
   stored lots, disposals (including fully sold positions), cash and holdings with the expected values.
+  It also confirms what step 7 took from 3.13.1's source and models in the fake: an import finishes
+  or is abandoned within the client's 300-second budget (§7.2's stated assumption; an import made to
+  outlast the budget, then the database watched for ten minutes after the mark); `accounts.getAll`
+  with `includeArchived` true lists archived accounts, and `activities.getAll` leaves their
+  activities out; `getHoldings` while a recalculation is pending rejects, and every rejection reaches
+  the add-on as `internal_error` on desktop (`assets.getProfile` of a deleted asset too, and
+  `not_found` on the web build); holdings floats are rust_decimal 1.43.0's `to_f64`; an ETF's trades
+  resolve to an existing EQUITY asset at `checkImport`; an unset timezone setting ("") books
+  activities and holdings on UTC days; `checkImport` flags a repeated record ID within one
+  submission with `duplicateOfLineNumber`; a trade on an asset with a contract multiplier other than
+  1 is stored flagged for review; an asset with activities can't be deleted; `navigator.locks` in
+  the add-on's iframe is missing or refuses with a SecurityError; and an event unsubscribe returns a
+  promise.
 - **Private proof run** (manual): the user's real exports in a throwaway, unpaired Wealthfolio
   profile, never the live one. Real files, the profile and notes stay outside the repo;
   `.gitignore` covers `*.db`, `*.sqlite*` and `proof*/`.
