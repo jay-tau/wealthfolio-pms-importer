@@ -21,7 +21,8 @@ It refuses to import when cash, share counts or costs don't match the statements
 - It needs a fresh INR account, imported from the PMS account's inception. Starting part-way
   through an account's life isn't supported.
 - Import into an account from one device only. Two devices importing into the same account can
-  create the same activities twice.
+  create the same activities twice. On one device, an import that finds another tab changed the
+  account stops instead of overwriting it.
 - Everything runs inside Wealthfolio. Like any Wealthfolio data, the imported activities and the
   add-on's saved settings sync to your paired devices.
 

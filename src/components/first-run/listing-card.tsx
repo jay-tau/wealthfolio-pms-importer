@@ -14,8 +14,12 @@ export const OPTION_ISSUES: Record<OptionIssue, string> = {
   "unsupported-type": "its instrument type isn't a share or ETF this add-on imports",
 };
 
+/** Whether an option is an asset Wealthfolio already has. */
+const existing = (o: ListingOption) => o.result.isExisting === true || (typeof o.result.existingAssetId === "string" && o.result.existingAssetId !== "");
+
 export const KIND_MISMATCH = "its kind doesn't match the ISIN's (a share for a fund, or a fund for a share): check the name";
 export const KIND_UNKNOWN = "an asset already in Wealthfolio, whose kind (share or fund) the search doesn't say: check the name";
+export const KIND_UNKNOWN_RESULT = "its kind (share or fund) isn't known from the search: check the name";
 
 const describe = (o: ListingOption) => {
   const r = o.result;
@@ -64,7 +68,7 @@ export function ListingCard({
           <fieldset className="flex flex-col gap-2">
             <legend className="sr-only">Listings</legend>
             {options.map((o, i) => {
-              const notes = [...o.blocked.map((b) => OPTION_ISSUES[b]), ...(o.kind === "differs" ? [KIND_MISMATCH] : o.kind === "unknown" ? [KIND_UNKNOWN] : [])];
+              const notes = [...o.blocked.map((b) => OPTION_ISSUES[b]), ...(o.kind === "differs" ? [KIND_MISMATCH] : o.kind === "unknown" ? [existing(o) ? KIND_UNKNOWN : KIND_UNKNOWN_RESULT] : [])];
               return (
                 <label key={i} className="flex items-start gap-2">
                   <input type="radio" name={group} checked={picked === i} disabled={busy || o.blocked.length > 0} onChange={() => setPick({ from: suggestions, index: i })} />

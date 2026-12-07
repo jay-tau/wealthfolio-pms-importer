@@ -10,14 +10,16 @@ import { pathToFileURL } from "node:url";
 // be chosen. Made-up accounts and listings only.
 
 const esbuild = createRequire(createRequire(import.meta.url).resolve("vite"))("esbuild");
-await mkdir(resolve("node_modules/.cache"), { recursive: true });
-const temporary = await mkdtemp(resolve("node_modules/.cache/pms-components-test-"));
+// Built in the repository's gitignored `.cache/`, never in node_modules (which may be shared or
+// read-only); Node resolves the external packages from the repository's node_modules above it.
+await mkdir(resolve(".cache"), { recursive: true });
+const temporary = await mkdtemp(resolve(".cache/pms-components-test-"));
 after(() => rm(temporary, { recursive: true, force: true }));
 const entry = join(temporary, "entry.tsx");
 await writeFile(entry, `
 import { renderToStaticMarkup } from "react-dom/server";
-import { AccountPicker, ListingCard, OneDeviceNote, ONE_DEVICE_NOTE } from ${JSON.stringify(resolve("src/components/first-run/index.ts"))};
-export { ONE_DEVICE_NOTE };
+import { AccountPicker, ListingCard, OneDeviceNote, ONE_DEVICE_NOTE, OTHER_TABS } from ${JSON.stringify(resolve("src/components/first-run/index.ts"))};
+export { ONE_DEVICE_NOTE, OTHER_TABS };
 const noop = () => {};
 export const note = () => renderToStaticMarkup(<OneDeviceNote />);
 export const picker = (choices, busy = false) => renderToStaticMarkup(<AccountPicker choices={choices} busy={busy} onChoose={noop} onCreate={noop} />);
@@ -33,6 +35,9 @@ const inputs = (html) => [...html.matchAll(/<input[^>]*>/g)].map((m) => m[0]);
 test("the one-device note says to import from one device only", () => {
   assert.ok(ui.note().includes(ui.ONE_DEVICE_NOTE));
   assert.equal(ui.ONE_DEVICE_NOTE, "Import into this account from one device only.");
+  // Another tab is stopped, not promised safety: on 3.13.1 the record re-read leaves one call's window.
+  assert.ok(ui.note().includes(ui.OTHER_TABS));
+  assert.ok(ui.OTHER_TABS.includes("stops") && !/safe/i.test(ui.note()));
 });
 
 test("the account picker offers the offered accounts, says why others aren't, and can create one named PMS", () => {
@@ -51,6 +56,20 @@ test("the account picker offers the offered accounts, says why others aren't, an
   assert.ok(!none.includes("Use this account") && none.includes("Create an account named PMS"));
   // Busy: every control waits.
   assert.ok(/<button[^>]*disabled/.test(ui.picker({ offered: [], notOffered: [] }, true)));
+  // Entries Wealthfolio returned that can't be read are counted with the rest, never named.
+  const unreadable = ui.picker({ offered: [], notOffered: [{ account: account("a3", "Made-up busy"), reason: "not-empty" }], unreadable: 2 });
+  assert.ok(unreadable.includes("3 accounts aren&#x27;t offered: it already has activities; Wealthfolio returned it in a form this add-on can&#x27;t use."), unreadable);
+});
+
+test("a listing card says an existing asset's kind isn't known, and a provider result's kind isn't known, in different words", () => {
+  const result = (over) => ({ symbol: "EXIDX.NS", canonicalSymbol: "EXIDX", canonicalExchangeMic: "XNSE", exchangeName: "NSE", quoteType: "INDEX", longName: "EXAMPLE INDEX", currency: "INR", ...over });
+  const listing = { symbol: "EXIDX", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" };
+  const html = (r) => ui.card({ isin: "INE000X01014", name: "X", suggestions: { searched: true, options: [{ result: r, listing, blocked: [], kind: "unknown" }] } });
+  const provider = html(result({}));
+  assert.ok(provider.includes("its kind (share or fund) isn&#x27;t known from the search: check the name"), provider);
+  assert.ok(!provider.includes("an asset already in Wealthfolio"), "a provider result isn't called an existing asset");
+  const existing = html(result({ quoteType: "EQUITY", isExisting: true, existingAssetId: "asset-1" }));
+  assert.ok(existing.includes("an asset already in Wealthfolio, whose kind (share or fund) the search doesn&#x27;t say"));
 });
 
 test("a listing card shows the printed name and ISIN, preselects the top NSE result, and can't confirm a blocked one", () => {

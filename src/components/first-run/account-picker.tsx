@@ -27,7 +27,10 @@ export function AccountPicker({
   // A pick that's no longer offered (after a refresh) is no pick.
   const picked = choices.offered.some((c) => c.account.id === pick) ? pick : undefined;
   const setPicked = setPick;
-  const reasons = [...new Set(choices.notOffered.map((n) => n.reason))];
+  // Entries Wealthfolio returned that can't be read are counted with the accounts not offered.
+  const unreadable = choices.unreadable ?? 0;
+  const reasons = [...new Set([...choices.notOffered.map((n) => n.reason), ...(unreadable > 0 ? (["unreadable-account"] as const) : [])])];
+  const notOffered = choices.notOffered.length + unreadable;
   return (
     <Card>
       <CardHeader>
@@ -51,7 +54,7 @@ export function AccountPicker({
         )}
         {reasons.length > 0 && (
           <p className="text-muted-foreground text-sm">
-            {choices.notOffered.length === 1 ? "One account isn't offered" : `${choices.notOffered.length} accounts aren't offered`}: {reasons.map((r) => NOT_OFFERED[r]).join("; ")}.
+            {notOffered === 1 ? "One account isn't offered" : `${notOffered} accounts aren't offered`}: {reasons.map((r) => NOT_OFFERED[r]).join("; ")}.
           </p>
         )}
         <div className="flex flex-wrap gap-2">

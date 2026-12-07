@@ -5,8 +5,13 @@
 //
 // Everything is one session of one drop on one host: a new drop or host starts a new session, so no
 // answer, search or completion of the old one reaches it. Within a session only each card's latest
-// search counts, a question answered is retired even if the refresh after it fails, and a refusal's
-// message stays through the refresh.
+// search counts, and a refusal's message stays through the refresh.
+//
+// Every answer is a write that can land and lose its reply, so after each one the state is read
+// again, and what storage says wins: a question whose write landed is gone, one storage reopened is
+// asked again. Until a read succeeds after a write, no other answer can be given (a lost create
+// can't become two accounts), the session can't finish, and a "Read Wealthfolio again" button retries
+// the read; meanwhile only the answers this screen saw succeed are hidden.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -31,11 +36,14 @@ const CONFIRM_REFUSED: Record<string, string> = {
   "not-inr": "That listing isn't quoted in INR.",
   "no-canonical": "Wealthfolio didn't give that result's listing.",
   "unsupported-type": "That listing isn't a share or ETF this add-on imports.",
+  "not-isin": "That security's ISIN isn't valid.",
 };
 
 export const CHOOSE_REFUSED = "That account can't be used any more. Choose again.";
 export const CREATE_UNCERTAIN = "Wealthfolio didn't confirm the new account. If an empty account named PMS is listed now, choose it; otherwise create one again.";
 export const CREATE_NOT_REMEMBERED = "The account named PMS was created, but the choice couldn't be saved. Choose it below.";
+export const READ_AGAIN = "Read Wealthfolio again";
+export const STALE = "Wealthfolio couldn't be read after the last answer, so nothing else can be answered until it is.";
 
 interface CardState {
   suggestions?: ListingSuggestions;
@@ -62,16 +70,24 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   const [notice, setNotice] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [cards, setCards] = useState<Record<string, CardState>>({});
+  /** Answers seen to succeed since the last successful read: shown as answered only until a read succeeds. */
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set());
   const [chosen, setChosen] = useState<HostAccount | undefined>(undefined);
+  /** A write was attempted since the last successful read: nothing else can be answered, and the session can't finish. */
+  const [stale, setStale] = useState(false);
   const searched = useRef(new Set<string>());
   const latest = useRef(new Map<string, number>());
   const done = useRef(false);
 
   const reload = useCallback(async () => {
     try {
-      setState(await firstRunState(deps, statement));
+      const fresh = await firstRunState(deps, statement);
+      setState(fresh);
       setLoadProblem(undefined);
+      // Storage is the truth now: local answers no longer stand in for it.
+      setStale(false);
+      setAnswered(new Set());
+      setChosen(undefined);
     } catch (e) {
       setLoadProblem(problemText(e));
     }
@@ -105,9 +121,9 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
     }
   }, [deps, state, searchFor]);
 
-  const account = state?.account ?? chosen;
-  const listingQuestions = (state?.listingQuestions ?? []).filter((q) => !answered.has(q.isin));
-  const finished = state !== undefined && account !== undefined && listingQuestions.length === 0;
+  const account = state?.account;
+  const listingQuestions = (state?.listingQuestions ?? []).filter((q) => !(stale && answered.has(q.isin)));
+  const finished = state !== undefined && !stale && account !== undefined && listingQuestions.length === 0;
   useEffect(() => {
     if (finished && account && !done.current) {
       done.current = true;
@@ -115,41 +131,48 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
     }
   }, [finished, account, onDone]);
 
+  /** An answer: a write, then the state read again whatever happened. */
   const act = async (f: () => Promise<void>) => {
     setBusy(true);
+    setStale(true);
     try {
       await f();
     } finally {
+      await reload();
       setBusy(false);
     }
   };
+  const locked = busy || stale;
 
   if (!state) return loadProblem ? <p role="alert" className="text-destructive text-sm">{loadProblem}</p> : <p className="text-muted-foreground text-sm">Reading Wealthfolio…</p>;
   const confirm = (isin: string, option: ListingOption) =>
     act(async () => {
       try {
         const r = await confirmListing(deps.host, deps.locks, isin, option);
-        if (!r.ok) {
-          setCards((c) => ({ ...c, [isin]: { ...c[isin], searching: false, problem: CONFIRM_REFUSED[r.reason] } }));
-          return;
-        }
-        setAnswered((a) => new Set([...a, isin]));
+        if (!r.ok) setCards((c) => ({ ...c, [isin]: { ...c[isin], searching: false, problem: CONFIRM_REFUSED[r.reason] } }));
+        else setAnswered((a) => new Set([...a, isin]));
       } catch (e) {
         setCards((c) => ({ ...c, [isin]: { ...c[isin], searching: false, problem: problemText(e) } }));
-        return;
       }
-      await reload();
     });
 
   return (
     <div className="flex flex-col gap-4">
       {loadProblem && <p role="alert" className="text-destructive text-sm">{loadProblem}</p>}
       {notice && <p role="status" className="text-sm">{notice}</p>}
-      {state.accountQuestion && !chosen && (
+      {stale && !busy && (
+        <p className="flex flex-wrap items-center gap-2 text-sm">
+          {STALE}
+          <button type="button" className="underline" onClick={() => void reload()}>
+            {READ_AGAIN}
+          </button>
+        </p>
+      )}
+      {state.accountQuestion && !(stale && chosen) && (
         <>
           <AccountPicker
             choices={state.accountQuestion}
-            busy={busy}
+            busy={locked}
             onChoose={(id) =>
               act(async () => {
                 try {
@@ -159,7 +182,6 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
                 } catch (e) {
                   setNotice(problemText(e));
                 }
-                await reload();
               })}
             onCreate={() =>
               act(async () => {
@@ -172,8 +194,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
                 } catch (e) {
                   setNotice(problemText(e));
                 }
-                // The choices are refreshed before another create is possible: a lost reply's account is listed.
-                await reload();
+                // The choices are read again (act) before another create is possible: a lost reply's account is listed then.
               })}
           />
           {state.oneDeviceNote && <OneDeviceNote />}
@@ -188,7 +209,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
             name={q.name}
             suggestions={card.suggestions}
             searching={card.searching}
-            busy={busy}
+            busy={locked}
             {...(card.problem ? { problem: card.problem } : {})}
             onSearch={(text) => searchFor(q.isin, () => searchListings(deps.host, q.isin, text))}
             onConfirm={(option) => void confirm(q.isin, option)}
