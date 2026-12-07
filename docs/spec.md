@@ -1049,9 +1049,11 @@ record with `forgetting: true`, deletes `interval:<accountId>:<generation>:<date
 the record's `intervalDates` under the record's own generation (deleting a key that was never
 written is harmless), and deletes the `account:` record last. It never touches another generation's
 keys, so a repeated Forget, or one racing a new import's fresh record, can't delete the new
-history's keys. Before each write or delete it re-reads the record; if the record has a different
-generation than the one it started with (or is gone), it stops without deleting anything more. If
-it's interrupted:
+history's keys. Before each write or delete it re-reads the record (§7.2's tab rule): before the
+`forgetting` write it must be exactly the text whose activities were seen gone, and before each
+delete exactly the `forgetting` text written; anything else (gone, a new import's record, another
+tab marking the same batch submitted, whose rows may then land) stops it without deleting anything
+more. If it's interrupted:
 
 - **The record still exists** (with `forgetting`): every drop for the account is refused until the
   user presses "Forget this account" again, which repeats the deletions from the same
@@ -1074,10 +1076,11 @@ not archived, before and after its activities are read: 3.13.1's `getAll` leaves
 account's activities, so an empty list proves nothing there, and an account archived while they're
 read would pass as empty. Otherwise Forget refuses, deleting nothing, and the screen says to
 unarchive the account (or make it active) first. An activity list that isn't a list of activity
-objects is a host error, never "none left". A record whose batch was marked submitted less than ten
-minutes ago (§7.2) is a batch whose rows may still land, though none shows now: Forget refuses with
-the same fixed text and the time it can go on, deleting nothing, until then (the stated assumption
-of §7.2).
+objects is a host error, never "none left". A record whose batch was marked submitted (§7.2) is a
+batch whose rows may still land, though none shows now: Forget refuses with the same fixed text and
+how long is left, deleting nothing, until the wait of §7.2 is over (ten minutes after the mark by
+the wall clock, and ten on the session's monotonic clock since it first saw it; a reload starts it
+again; the stated assumption of §7.2).
 
 Releasing an unfinished import (step 7 addition): an open batch whose plan hash names the listings
 it was planned with blocks every mapping change (§5). One that provably wrote nothing can be
