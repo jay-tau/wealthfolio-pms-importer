@@ -3694,7 +3694,7 @@ test("Codex 7: 29 February 2000 is a valid calendar date (a century leap year)",
   assert.equal(instantSeconds("2100-02-29T09:00:01Z"), undefined);
 });
 
-test("agy 1: a committed row on `from` whose stored date moved before `from` fails C11 (rebuilt unmatched)", () => {
+test("agy 1: a committed row on `from` whose stored date moved before `from` fails C11 (differing on its date; since step 6 round 12, not also rebuilt-unmatched)", () => {
   // s02 over s01 starts 19/11; one committed 19/11 row now reads 18/11 (its digest recomputed).
   const f = afterS01();
   const a0 = analyse(f, S02(), LISTINGS, TZ).analysis;
@@ -3707,7 +3707,8 @@ test("agy 1: a committed row on `from` whose stored date moved before `from` fai
   const a = analyse(f, S02(), LISTINGS, TZ).analysis;
   const i = a.plan.findIndex((p) => p.row.sourceRecordId === moved.recordId);
   assert.equal(a.overlap.ok, false);
-  assert.deepEqual(a.overlap.rebuiltUnmatched, [i]);
+  // (The 19/11 rounding differs too: the fee's cash moved a day.)
+  assert.deepEqual([a.overlap.rebuiltUnmatched, a.overlap.differing.filter((d) => d.recordId === moved.recordId)], [[], [{ recordId: moved.recordId, plan: i, fields: ["localDate"] }]]);
   assert.ok(a.refusals.some((r) => r.code === "overlap"));
   // A committed sale moved the same way becomes a carry-in whose leg is already paired: C4 fails, so
   // rounding isn't computed and C11 isn't compared (step 6, round 1).

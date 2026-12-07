@@ -382,8 +382,10 @@ export function analyseDrop(input: DropInput): DropAnalysis {
  */
 function notCompared(record: AccountRecord | undefined, stored: readonly StoredActivity[], from: LocalDate, built: BuildResult): Overlap {
   const recordTo = record?.to ?? null;
-  // The build's record IDs stand in for the plan's (no roundings without the comparison): a
-  // committed row before `from` sharing one would fail C11 (round 11).
+  // The build's record IDs stand in for the plan's: a committed row before `from` sharing one would
+  // fail C11 (round 11). The roundings' IDs aren't known without the roundings (whether a ledger date
+  // has a non-zero rounding is what wasn't computed), so a collision with a rounding's ID isn't
+  // reported here, only once the comparison runs (round 12, agy 1).
   const builtIds = new Set(built.activities.map((a) => a.row.sourceRecordId));
   const applicable = (recordTo !== null && from <= recordTo) || stored.some((a) => recordTo === null || a.localDate > recordTo) || duplicateIds(stored).length > 0
     || committedEarlier(stored, recordTo, from, (id) => builtIds.has(id)).length > 0;

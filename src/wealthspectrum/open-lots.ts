@@ -156,7 +156,9 @@ function lotRow(rec: Rec, r: FileReader, group: string, asOf: LocalDate | undefi
   const totalCost = r.num(rec, 5, 2);
   const isin = r.isin(rec, 15);
   if (r.problems.length > before) return undefined;
-  if (quantity!.sign() <= 0 || unitCost!.sign() <= 0 || totalCost!.sign() <= 0) {
+  // Total Cost may print ₹0.00: a lot of positive cost under half a paisa rounds to it (0.001 share
+  // at ₹5 is ₹0.005, half-even ₹0.00), within C8's tolerance; its unit cost stays positive (round 12).
+  if (quantity!.sign() <= 0 || unitCost!.sign() <= 0 || totalCost!.sign() < 0) {
     r.add("row-shape", rec);
     return undefined;
   }

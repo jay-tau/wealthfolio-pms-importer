@@ -239,8 +239,19 @@ export function compareOverlap(
     if (i === undefined || !inCommitted(plan[i].localDate)) storedUnmatched.push(s.recordId);
     else compared.push({ s, i });
   }
+  // A committed row before `from` that the plan also names, whatever its type (round 10): every
+  // planned row is dated in [from, to], so its local date differs; without this the row would count
+  // as already imported, and the planned one would never be sent. (Rows after the record's `to` are
+  // the after-`to` loop's, compared in recovery: round 11.) Its planned row is accounted for here: on
+  // a committed day it isn't also rebuilt-unmatched (round 12).
+  const earlier: Differing[] = [];
+  for (const s of committedEarlier(stored, recordTo, from, (id) => planById.has(id))) {
+    const i = planById.get(s.recordId)!;
+    earlier.push({ recordId: s.recordId, plan: i, fields: ["localDate"] });
+  }
+  const explained = new Set(earlier.map((d) => d.plan));
   for (const [i, p] of plan.entries()) {
-    if (!inCommitted(p.localDate)) continue;
+    if (!inCommitted(p.localDate) || explained.has(i)) continue;
     const s = storedById.get(p.row.sourceRecordId);
     if (s === undefined || !inCommitted(s.localDate)) rebuiltUnmatched.push(i);
   }
@@ -248,15 +259,6 @@ export function compareOverlap(
     const i = planById.get(s.recordId);
     if (!recovery || i === undefined) afterToUnexplained.push(s.recordId);
     else compared.push({ s, i });
-  }
-  // A committed row before `from` that the plan also names, whatever its type (round 10): every
-  // planned row is dated in [from, to], so its local date differs; without this the row would count
-  // as already imported, and the planned one would never be sent. (Rows after the record's `to` are
-  // the loop above's, compared in recovery: round 11.)
-  const earlier: Differing[] = [];
-  for (const s of committedEarlier(stored, recordTo, from, (id) => planById.has(id))) {
-    const i = planById.get(s.recordId)!;
-    earlier.push({ recordId: s.recordId, plan: i, fields: ["localDate"] });
   }
 
   const differing = [...compareRows(plan, compared), ...earlier];
