@@ -76,6 +76,9 @@ async function runProtocol(deps: HostDeps, screen: Evaluation): Promise<ImportOu
   }
   if (fresh.digest !== screen.digest) return { kind: "changed", evaluation: fresh };
   const analysis = fresh.analysis;
+  // `importable` already means the report is importable and no blocker stands; the report's flag and
+  // the blockers are read again here so step 1 needs `checkDrop(…).importable` on its face (step 7
+  // sweep P2: dropping them is an equivalent mutant).
   if (!fresh.importable || !fresh.report.importable || fresh.blockers.length || !analysis) return { kind: "refused", evaluation: fresh };
 
   // Step 2.
@@ -296,6 +299,8 @@ export function expectedHoldings(analysis: DropAnalysis, resolved: Listings): Ex
     const h = securities.get(assetId) ?? { quantity: Decimal.ZERO, cost: Fraction.ZERO };
     securities.set(assetId, { quantity: h.quantity.add(lot.quantity), cost: h.cost.add(lot.cost) });
   }
+  // (Equivalent mutant, step 7 sweep P47: the replay's open lots never hold zero, since a lot
+  // relieved in full leaves the queue, so no holding sums to zero; kept as a guard.)
   for (const [id, h] of securities) if (h.quantity.isZero()) securities.delete(id);
   return { cash: fifo.cash, securities };
 }
@@ -370,6 +375,8 @@ async function waitForHoldings(deps: HostDeps, accountId: string, expected: Expe
   const { host, clock } = deps;
   const deadline = clock.now() + HOLDINGS_TIMEOUT_MS;
   for (;;) {
+    // (Equivalent mutant, step 7 sweep P57: an error flagged before the read stays flagged, so the
+    // check after it fails the wait too; this one only saves a read.)
     if (recalc.failed) throw new HostError("recalculation-error");
     const woken = recalc.next();
     let holdings: unknown;

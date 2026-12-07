@@ -415,6 +415,30 @@ test("protocol: after import, an ISIN's trades on two assets, or on an asset tha
   assert.ok(o.kind === "failed" && o.error.code === "asset-unresolved", JSON.stringify(o));
 });
 
+test("protocol: a recovered asset the read-back no longer shows isn't recorded: the trades on another asset fail it", async () => {
+  const w = world();
+  const accountId = await answerFirstRun(w, statementOf(S01));
+  // The import stores every row and stops before the read-back records the assets.
+  w.host.hooks.push((e) => {
+    if (e.name === "importActivities" && e.phase === "after") throw new Error("crash");
+  });
+  await importDrop(w.deps, await evaluateDrop(w.host, accountId, statementOf(S01)));
+  w.host.hooks = [];
+  const screen = await evaluateDrop(w.host, accountId, statementOf(S01));
+  const exind = w.host.assets.find((a) => a.symbol === "EXIND")!;
+  assert.equal(screen.listings[IND].assetId, exind.id, "recovered from the stored trades");
+  // During the recovery, before its read-back, every EXIND trade moves to a duplicate of the asset.
+  let lists = 0;
+  w.host.hooks.push((e) => {
+    if (e.name !== "listActivities" || e.phase !== "before" || ++lists !== 2) return;
+    const twin = w.host.addAsset({ symbol: "EXIND" });
+    for (const r of w.host.addonRows(accountId)) if (r.assetId === exind.id) r.assetId = twin.id;
+  });
+  const o = await importDrop(w.deps, screen);
+  assert.ok(o.kind === "failed" && o.error.code === "asset-unresolved", JSON.stringify(o));
+  assert.equal(JSON.parse(w.host.storage.get(listingKey(IND))!).assetId, undefined, "no asset recorded");
+});
+
 test("protocol: a getHoldings that fails is read again; the deadline is exactly two minutes of polls", async () => {
   const { w, accountId } = await afterS01();
   let failures = 0;

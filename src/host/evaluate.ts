@@ -159,6 +159,9 @@ export async function evaluateDrop(host: HostPort, accountId: string, statement:
           recovered[isin] = { ...known[isin], assetId: found.assetId };
         }
       }
+      // (Equivalent mutant, step 7 sweep E9: skipping this rebuild leaves the plan's trades without
+      // the recovered asset. They then aren't compared on asset in C11, but the asset came from those
+      // very stored trades, and the read-back checks every trade's asset against it.)
       if (Object.keys(recovered).some((isin) => recovered[isin].assetId !== known[isin].assetId)) built = build(statement, recovered, pinned);
       analysis = analyseDrop({ statement, built, stored, listings: recovered, salt, timezoneNow, accountId });
       report = checkDrop({ statement, built, analysis, account: facts });
@@ -167,6 +170,12 @@ export async function evaluateDrop(host: HostPort, accountId: string, statement:
   }
   const importable = report.importable && blockers.length === 0 && analysis !== undefined;
   const replayTotals = analysis ? fifoReplay(analysis.replay) : undefined;
+  // Equivalent mutants (step 7 sweep E14–E17, E20): leaving out the zone setting, the facts, the
+  // record's text, the listings or the report changes nothing step 1 can tell apart, since each
+  // feeds the analysis or the report kept here: an equivalent zone ("" or unset for UTC), facts
+  // that don't change a C3 finding, a record field the analysis doesn't read, a listing's provider
+  // fields (never sent), or a report recomputed from the same analysis. They're kept so the
+  // comparison doesn't depend on that reasoning.
   const digest = canonical({
     timezoneNow: timezoneNow ?? null, facts, record: record.kind === "none" ? null : record.text, listings, isins, report, blockers,
     built: { activities: built.activities, trades: built.trades, dayCounts: built.dayCounts, timezone: built.timezone, problems: built.problems },
