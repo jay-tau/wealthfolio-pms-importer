@@ -749,8 +749,11 @@ checked against Wealthfolio's key charset and payload limit before they're sent.
 The account record is read back only in a state the add-on can have written: its fingerprint,
 digest and any plan hash SHA-256 (64 lowercase hex digits), a timezone with no surrounding
 whitespace, and `to: null` only with a batch and the empty digest (step 2 writes the first record
-with its batch, and only the checkpoint sets `to`). Any other record is unreadable, refused as
-`generation`, and goes the exact-text way through Forget (§7.3). An account ID the add-on works
+with its batch, and only the checkpoint sets `to`); a batch starting no later than the day after
+`to` (C2's gap rule); and every listed date after `to` (every one, when `to` is null) inside the
+batch's period (only step 2 lists such dates, and the checkpoint or a release takes them off
+again). Any other record is unreadable, refused as `generation`, and goes the exact-text way
+through Forget (§7.3), which deletes only the record, never the dates it claims. An account ID the add-on works
 with is 1 to 43 of A–Z, a–z, 0–9, `_`, `.` and `-` (a UUID is 36), so every key it names stays
 within 128 characters with any generation the add-on makes; any other is a host error, and
 `getAll("")`, which 3.13.1 reads as every account, is never called.
@@ -808,12 +811,28 @@ the `isins` index for the mapped ISINs).
   unlike C11 it needs no allowance for them, and any edit to a committed row (even one that keeps
   its date and order) fails C3. Each drop recomputes it from stored add-on activities dated ≤ `to`
   and must match (C3). With `to` null it's the digest of nothing.
-- `batch` = `{ from, to, planHash }`, planHash = SHA-256 of the full normalised plan (every row the
-  drop stores or finds already stored, in record-ID order, with each row's local date and same-day
-  order rather than its instant, §3.7; a trade's asset hashed as its listing's symbol, exchange and
-  instrument type, so it doesn't change when the host learns the asset ID but does when the
-  listing sent with the rows changes). Small and fixed-size, so it stays well under the
-  storage value limit.
+- `batch` = `{ from, to, planHash, submittedAt? }`, planHash = SHA-256 of the full normalised plan
+  (every row the drop stores or finds already stored, in record-ID order, with each row's local
+  date and same-day order rather than its instant, §3.7; a trade's asset hashed as its listing's
+  symbol, exchange and instrument type, so it doesn't change when the host learns the asset ID but
+  does when the listing sent with the rows changes). Small and fixed-size, so it stays well under
+  the storage value limit. `submittedAt` (whole epoch milliseconds) is the submitted mark (below);
+  restaging the same batch in a recovery keeps it.
+- **The submitted mark** (step 7 addition). Wealthfolio 3.13.1's client gives `import_activities`
+  300 seconds (its config/timeouts.json) and then rejects, but the Rust command isn't cancelled, so
+  rows can land after the add-on saw the import fail (on the web build the server's own 270-second
+  limit leaves the outcome uncertain the same way). So immediately before the last timezone re-read
+  and `import` (step 3), the record is written with the batch marked submitted, with the instant.
+  A marked batch is never released (below); only the same drop recovers it. While none of a marked
+  batch's rows is visible (no add-on row after the record's `to`, or none at all before the first
+  checkpoint), a recovery and Forget refuse with a fixed text ("An earlier import of these files was
+  handed to Wealthfolio less than ten minutes ago and none of its rows shows yet: it may still
+  finish. Wait ten minutes, then drop the same files again") until 10 minutes after the mark, twice
+  the client's budget; once any row shows, the import landed and recovery goes on. **Stated
+  assumption:** 3.13.1 finishes or abandons an import within its own budget, so ten minutes after
+  the mark no row of it can still land; step 8's real-host test confirms it (§11). A failure after
+  the mark but before `import` (the timezone re-read) waits the ten minutes too: the add-on can't
+  tell it from a lost reply.
 - A drop must start on or before `to` + 1 calendar day, weekends included: after a Friday, the
   next drop starts on Saturday. Bank Book rows can carry weekend dates (a Saturday deposit), and a
   skipped weekend could hide activity that leaves cash and holdings unchanged, so no day is
@@ -827,15 +846,29 @@ the `isins` index for the mapped ISINs).
   fail can't stand in for those refusals. Accounts are listed with archived ones included (3.13.1's
   `getAll` leaves them out unless asked), so an archived account is reported as archived (C3), not
   as missing.
-- **When an import fails**, whether its batch is open is read back from storage then, since a write
+- **When an import fails**, at any stage, its rerun included (a recovery's rerun can fail with the
+  earlier batch still open), whether its batch is open is read back from storage then, since a write
   can land and lose its reply (the stage write landed: open; the final record write landed:
   published); when the record can't be read, it's reported as unknown, and the screen refreshes
   before it says what to do.
-- **Per-account lock.** Import and "Forget this account" (§7.3) for one account are serialised by
-  the same per-account lock (in the add-on's process, a queue keyed by account ID; v1 supports one
-  device, below). It is held from the first read of the record through the final write or delete,
-  so the two operations can't interleave while running. If the record still has `forgetting` set
-  after an interrupted Forget, later drops are refused (§7.3).
+- **Per-account lock.** Import, release and "Forget this account" (§7.3) for one account are
+  serialised by the same per-account lock. It is held from the first read of the record through the
+  final write or delete, so the operations can't interleave while running. If the record still has
+  `forgetting` set after an interrupted Forget, later drops are refused (§7.3). Step 7's reading of
+  the locks: each is an in-memory queue keyed by name, and the same names (`pms-importer:account:
+  <accountId>`, `pms-importer:listings`, named with the add-on's ID) are also taken through the Web
+  Locks API, `navigator.locks.request(name, { mode: "exclusive" }, …)`, when the page has it, so two
+  tabs of one Wealthfolio take turns; always the account's, then the listings lock, so two holders
+  can't deadlock. When `navigator.locks` is missing, or refuses a request before running it, the
+  add-on falls back to its in-memory queue alone. 3.13.1 runs an add-on in an iframe sandboxed
+  without `allow-same-origin` (addon-iframe-manager.ts), an opaque origin, where `request` rejects
+  with a SecurityError (and each instance would have a lock scope of its own anyway), so on 3.13.1
+  the fallback is what runs. What keeps two tabs apart then is that the record is re-read
+  immediately before every write of it (steps 2, 3 and 4): a run that finds it isn't what this run
+  expects (step 1's text, then its own last write) stops with a fixed text ("This account's record
+  changed while the add-on was working on it, perhaps in another tab; reload and try again"),
+  writing nothing more. Storage has no compare-and-swap, so a second tab writing between that
+  re-read and the write right after it isn't seen; it's one call's window, not a guarantee.
 - **Write protocol**, one import at a time per account, under the lock:
   1. Re-read the account's activities, the record, and the committed interval keys it needs
      (under the freshly read record's generation and `to`), never reusing values cached for the
@@ -844,18 +877,29 @@ the `isins` index for the mapped ISINs).
      (every check result and every value the screen displays, compared exactly as computed
      before any rounding for display, including the cash, cost and realised-gain totals; the full normalised plan, rounding activities included; the record IDs
      selected to send; and every interval's exact bounds), nothing is written and the screen
-     refreshes with the new results. (Step 7 compares one canonical text of everything computed:
-     the report, the whole analysis, the replay's totals, the listings, the account's facts, the
-     record as stored, the host's refusals and the timezone setting.) The drop goes on only when
-     the check report is importable (`checkDrop(…).importable`, not just an empty refusal list)
-     and no host refusal (§5's assets and listings) stands.
-  2. Write the record with `batch`, and the drop's ledger dates added to `intervalDates`, before
-     calling `import` (so every key step 4 writes is listed before it exists). On the first import
+     refreshes with the new results. (Step 7 compares one canonical text of everything read and
+     computed: the statement itself (every figure the checks compare, so a printed figure changed
+     within a check's tolerance still counts; the client code aside, which the fingerprint stands
+     for), the report, the whole analysis, the replay's totals, the listings, the account's facts,
+     the record as stored, the host's refusals, today in Wealthfolio's zone and the timezone
+     setting as read. Any change shows the screen again, also one that leaves every result the
+     same: a new day, another currency that fails C3 too, or "UTC" for an unset zone.) The drop
+     goes on only when the check report is importable (`checkDrop(…).importable`, not just an
+     empty refusal list) and no host refusal (§5's assets and listings, the submitted mark's wait)
+     stands.
+  2. Re-read the record (it must be step 1's), then write it with `batch`, and the drop's ledger
+     dates added to `intervalDates`, before calling `import` (so every key step 4 writes is listed
+     before it exists). On the first import
      (no record), the record is created with `fingerprint`, `timezone`, a new `generation`, `to:
      null`, the empty digest, `intervalDates` and `batch`; nothing is deleted first.
-  3. Re-read Wealthfolio's effective timezone just before `import`: if it isn't the pinned one
-     (the user changed it during the import), stop, sending nothing, and leave the batch open.
-     Import, wait (§6), re-read. Every planned row must be stored once and POSTED, not flagged for
+  3. Check the rows with `checkImport` and the assets (§4.1, §5). Re-read the account: it must still
+     be listed with the C3 facts step 1 saw (active, not archived, its currency, type, tracking
+     mode and cost basis), since 3.13.1's import doesn't apply the add-on's account rules;
+     otherwise stop with a fixed text, sending nothing. Re-read the record, then mark the batch
+     submitted (above). Re-read Wealthfolio's effective timezone just before `import`: if it isn't
+     the pinned one (the user changed it during the import), stop, sending nothing, and leave the
+     batch open. Import; read back, resolve the assets and check the rows (`commit`) before any
+     asset is recorded (§5); wait (§6); re-read. Every planned row must be stored once and POSTED, not flagged for
      review, with the planned fields (compared as C11 compares them); a trade sent without an asset
      ID must be stored with the asset the host resolved for its ISIN. No other add-on row may exist
      after the record's `to`, no add-on row may be other than POSTED, and the committed rows (dated
@@ -864,8 +908,10 @@ the `isins` index for the mapped ISINs).
   4. Re-read Wealthfolio's effective timezone for the read-back: if it isn't the pinned one,
      Wealthfolio now books the rows on other dates (16/11 at 09:00 in Kolkata is 15/11 in Los
      Angeles), so nothing is written and the batch stays open (`commit` takes the current zone and
-     refuses). Otherwise write the drop's interval keys under the record's generation. Then, at the
-     last moment, re-read the timezone once more, immediately before writing the account record: on
+     refuses). Re-read the account's C3 facts as in step 3 (a change that leaves rows and holdings
+     as they were is still a change), then write the drop's interval keys under the record's
+     generation. Then, at the last moment, re-read the record (it must be this run's last write)
+     and the timezone once more, immediately before writing the account record: on
      a mismatch the record isn't written and the batch stays open (keys on committed dates were
      rewritten unchanged, since C5 proved them equal to the stored ones; new keys after the old `to`
      stay uncommitted and are ignored). Otherwise publish the
@@ -902,7 +948,8 @@ the `isins` index for the mapped ISINs).
   account whose record matches the drop's fingerprint is offered even though it isn't empty.
 - **One device.** Two devices importing into one account offline can create the same rows twice
   under different IDs, which sync can't merge. v1 supports importing from one device only; the README
-  and the first-run screen say so.
+  and the first-run screen say so. Two tabs on one device are kept apart by the locks and the record
+  re-reads above, as far as they reach; nothing coordinates two devices at once.
 
 ### 7.3 Overlaps and restatements
 
