@@ -389,13 +389,15 @@ check screen says "Matches the statement up to <to>".
 | add-on metadata | `{ settlementDate, stt, settlementAmount, nameHash }` | — | — | — |
 | `sourceRecordId` | §4.3 | §4.3 | §4.3 | §4.3 |
 
-Every row: `isDraft: false`, `isValid: true`, decimals as strings. The rows sent to `import` are the
-ones `checkImport` returned (with Wealthfolio's resolved fields), provided every row is valid and
-none is flagged a duplicate; otherwise nothing is sent and the screen says why. `checkImport` returns
-amounts as JS numbers, which can lose digits for large values, so the add-on always puts its own
-exact decimal strings back into `quantity`, `unitPrice`, `amount`, `fee` and `tax`, matching rows
-by `sourceRecordId`, before importing, and never relies on the returned numbers. If `checkImport`
-returns a record ID that wasn't sent, misses one, or returns one twice, nothing is imported.
+Every row: `isDraft: false`, `isValid: true`, decimals as strings. `checkImport` is called first,
+and nothing is imported unless it returns exactly the record IDs sent (none missing, none that
+wasn't sent, none twice) and every row's verdict is one 3.13.1 gives a clean row: `isValid: true`;
+`errors` and `warnings` absent, null, or maps of field to lists of messages, with no error; a
+resolved `assetId` absent, empty or text; and no duplicate marker of any kind (`duplicateOfId` for a
+row already stored, `duplicateOfLineNumber` for one repeating an earlier record ID of the same
+submission, or a `_duplicate` warning). Otherwise nothing is sent and the screen says why.
+`checkImport` returns amounts as JS numbers, which can lose digits for large values, so nothing
+numeric it returns is ever used: what's sent is the rule below.
 
 Before anything is sent, every row `checkImport` returns must still carry what the add-on sent: the
 type, account, currency, subtype, symbol and exchange (absent, null and `""` alike), the asset ID
@@ -412,14 +414,22 @@ without one. Nothing else it returns is copied, so a returned draft flag (3.13.1
 DRAFT), `forceImport` (which skips its duplicate check), comment, quote currency or FX rate never
 reaches `import`. That resolved asset is checked first (§5): each traded ISIN's rows to send, and its
 trades in the plan already stored, must be on one asset, or all on none yet (a new asset `import`
-creates), and a newly resolved asset must be the ISIN's confirmed listing and no other ISIN's.
+creates), no asset may be under two ISINs, and a newly resolved asset must be the ISIN's confirmed
+listing and no other ISIN's.
 3.13.1 resolves an equity by its instrument key (`EQUITY:<symbol>@<MIC>`) whatever the existing
 asset's quote currency, so a USD asset with the confirmed symbol is caught here, before any row is
-written. Wealthfolio's timezone is read once more immediately before `import` (§7.2 step 3).
+written. Then the account's C3 settings are read again (§7.2 step 3; 3.13.1's import doesn't apply
+the add-on's account rules), the batch is marked submitted, and Wealthfolio's timezone is read once
+more immediately before `import`. The asset IDs actually sent are carried into the read-back: a
+trade sent with one must be stored on it (3.13.1 can drop a sent ID whose asset went away, and
+resolve another), and only a trade sent without one takes the asset the read-back shows.
 
 `import` can fail in two ways, and the host layer handles both after every call:
 
-- **It rejects** (throws), e.g. when an account lookup fails. The import failed; the screen says why.
+- **It rejects** (throws), e.g. when an account lookup fails, or when 3.13.1's client stops waiting
+  after its 300-second budget (config/timeouts.json), whose Rust command isn't cancelled and may
+  still store the rows. The import failed; the screen says why, and the batch's submitted mark
+  (§7.2) keeps it from being released or forgotten while its rows may still land.
 - **It resolves with a summary that isn't a full success.** The host layer needs
   `summary.success: true` with `summary.imported` and `persistedRows` both equal to the number of
   rows sent; anything else is a failure. Two cases are known from the spike: an empty `import([])`
