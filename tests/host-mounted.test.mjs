@@ -343,12 +343,54 @@ test("mounted: a read's reply that comes after a later answer is dropped", { ski
   await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
   await p.waitForFunction(() => window.releaseRead !== undefined);
   await p.getByLabel(/Made-up empty/).check();
+  const reads = () => p.evaluate(() => window.harness.host.calls.filter((c) => c === "listAccounts").length);
   await p.getByRole("button", { name: "Use this account" }).click();
   await p.getByText("ISIN INE000X01014").waitFor();
-  // The old read, from before the choice, lands now: dropped, the question stays answered.
+  await p.waitForFunction(() => window.harness.host.calls.includes("storageSet"));
+  await p.waitForTimeout(100);
+  // The answer's own read waits behind the held one: one read at a time.
+  const during = await reads();
+  // The old read, from before the choice, lands now: dropped, the question stays answered; then the answer's read runs.
   await p.evaluate(() => window.releaseRead());
+  await p.waitForFunction((n) => window.harness.host.calls.filter((c) => c === "listAccounts").length > n, during);
   await p.waitForTimeout(100);
   assert.equal(await p.getByRole("button", { name: "Use this account" }).count(), 0, "the account question isn't brought back");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a failed typed search leaves no result set to confirm, only its error and the search", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.evaluate(() => {
+    window.harness.host.searchTicker = () => Promise.reject(new Error("unreachable"));
+  });
+  await p.getByLabel("Search for EXAMPLE INDUSTRIES ZQXV LTD's listing").fill("ALPHA");
+  await p.getByRole("button", { name: "Search" }).click();
+  await p.getByText(/A call to Wealthfolio failed|Wealthfolio couldn't be reached/).waitFor();
+  assert.equal(await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").count(), 0, "the older results are gone");
+  assert.ok(await p.getByRole("button", { name: "Confirm this listing" }).isDisabled(), "nothing to confirm");
+  assert.ok(await p.getByRole("button", { name: "Search" }).isEnabled(), "the search stays");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: two clicks in one tick send one create", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor();
+  await p.evaluate(() => {
+    const button = [...document.querySelectorAll("button")].find((b) => b.textContent === "Create an account named PMS");
+    button.click();
+    button.click();
+  });
+  await p.getByText("ISIN INE000X01014").waitFor();
+  await p.waitForTimeout(100);
+  assert.equal(await p.evaluate(() => window.harness.host.calls.filter((c) => c === "createAccount").length), 1);
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();
