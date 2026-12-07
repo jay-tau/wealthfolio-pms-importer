@@ -20,6 +20,7 @@ const TEXTS = {
   "check-import-changed": "Wealthfolio's check changed fields of rows it was sent",
   "check-import-asset": "Wealthfolio's check put a security's trades on an asset that isn't its confirmed listing",
   "import-rejected": "Wealthfolio refused the import",
+  "import-late": "Too long passed between marking the import and handing it to Wealthfolio, so nothing was sent; wait ten minutes, then drop the same files again",
   "import-summary": "Wealthfolio's import didn't store every row sent",
   "recalculation-error": "Wealthfolio reported an error while recalculating the portfolio",
   "holdings-timeout": "Wealthfolio's holdings didn't reach the statement's within two minutes",

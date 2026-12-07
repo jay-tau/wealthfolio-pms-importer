@@ -9,6 +9,16 @@ import { type Clock, type HostPort, type Random, realClock, realRandom } from ".
  */
 export const IMPORT_SETTLED_MS = 600_000;
 
+/** What Wealthfolio 3.13.1's client gives `import` before it stops waiting (config/timeouts.json). */
+export const IMPORT_CLIENT_BUDGET_MS = 300_000;
+
+/**
+ * How long after its mark a run may still hand rows to `import` (spec §7.2): the client's whole
+ * budget must still fit inside the hold, so the rows have landed or been abandoned by the time any
+ * session's wait for the mark is over.
+ */
+export const SEND_WINDOW_MS = IMPORT_SETTLED_MS - IMPORT_CLIENT_BUDGET_MS;
+
 /**
  * This session's view of submitted batches (spec §7.2): when, on the monotonic clock, the session
  * marked each one, or first saw it pending. Kept in memory only, so a reload starts every wait again.
@@ -16,8 +26,17 @@ export const IMPORT_SETTLED_MS = 600_000;
 export class PendingHolds {
   private readonly started = new Map<string, number>();
 
+  /** A submitted batch's hold. */
   static key(accountId: string, planHash: string, submittedAt: number): string {
-    return `${accountId}\u0000${planHash}\u0000${submittedAt}`;
+    return JSON.stringify(["mark", accountId, planHash, submittedAt]);
+  }
+
+  /**
+   * An unreadable record's hold (spec §7.3): whether it holds a submission that may still land can't
+   * be known, so Forget waits as if it did, from when this session first saw that very text.
+   */
+  static unreadableKey(accountId: string, text: string): string {
+    return JSON.stringify(["unreadable", accountId, text]);
   }
 
   /** The session marked this batch now. */
@@ -25,10 +44,16 @@ export class PendingHolds {
     this.started.set(key, monotonic);
   }
 
+  /** The session sees this hold now: its ten minutes start here unless they already have. */
+  seen(key: string, clock: Clock): void {
+    if (!this.started.has(key)) this.started.set(key, clock.monotonic());
+  }
+
   /**
    * Whether an unsettled submission (its `import` never answered) must still wait: until both ten minutes
    * of wall-clock time after its mark and ten minutes on this session's monotonic clock since it
-   * marked or first saw it have passed. Undefined when it needn't; else the milliseconds left.
+   * marked or first saw it have passed. Undefined when it needn't; else the milliseconds left. An
+   * unreadable record's hold has no mark to count from: `submittedAt` minus infinity.
    */
   remaining(key: string, submittedAt: number, clock: Clock): number | undefined {
     const now = clock.monotonic();

@@ -68,7 +68,7 @@ import { Fraction } from "../core/fraction.ts";
 import { Decimal } from "../wealthspectrum/decimal.ts";
 import type { LocalDate } from "../wealthspectrum/types.ts";
 import { accountFacts, findAccount, listActivitiesOf, validAccountId } from "./accounts.ts";
-import { type HostDeps, PendingHolds } from "./deps.ts";
+import { type HostDeps, PendingHolds, SEND_WINDOW_MS } from "./deps.ts";
 import { HostError, asHostError } from "./errors.ts";
 import { type Evaluation, canonical, evaluateDrop } from "./evaluate.ts";
 import { LISTINGS_LOCK, type StoredListing, assetIssue, assetOwner, coreListing, recordAssetIdHeld, toCoreListings, validAssetId } from "./listings.ts";
@@ -216,9 +216,15 @@ async function planAndSend(deps: HostDeps, screen: Evaluation, run: Run): Promis
     const submittedAt = deps.clock.now();
     const { settled: _, ...unsettled } = staged.batch!;
     current = { ...staged, batch: { ...unsettled, submittedAt, ...withBindings(staged.batch!.assets, payload, analysis) } };
-    deps.holds.marked(PendingHolds.key(accountId, staged.batch!.planHash, submittedAt), deps.clock.monotonic());
+    const markedAt = deps.clock.monotonic();
+    deps.holds.marked(PendingHolds.key(accountId, staged.batch!.planHash, submittedAt), markedAt);
     await writeOwnRecord(host, accountId, run, current);
     await expectPinnedZone(host, staged);
+    // Checked synchronously, right before `import`: the client's whole budget must still fit inside
+    // the hold that began at the mark (spec §7.2), or another session could wait it out, recover and
+    // forget the account while these rows can still land. Too late, nothing is sent: the batch stays
+    // marked, and the hold and recovery apply as usual.
+    if (deps.clock.monotonic() - markedAt > SEND_WINDOW_MS) throw new HostError("import-late");
     run.baseline = run.recalc.completions;
     let result: unknown;
     try {
@@ -238,7 +244,15 @@ async function planAndSend(deps: HostDeps, screen: Evaluation, run: Run): Promis
   // The rows are checked before any asset is recorded: a mapping records an asset only once its
   // trades are the ones planned (a row Wealthfolio flagged for review, say, records nothing).
   verified(commit(analysis, current, afterImport, { timezoneNow: staged.timezone, resolved }));
-  for (const { isin, assetId, planned } of toRecord) resolved[isin] = coreListing(await recordAssetIdHeld(host, isin, assetId, planned));
+  for (const { isin, assetId, planned } of toRecord) {
+    // Before each of the recording's writes, what it rests on read again: the rows (each trade where
+    // the read-back put it, none flagged for review since) and the asset's profile, still the listing.
+    const proof = async () => {
+      verified(commit(analysis, current, await readBack(host, accountId, staged.timezone), { timezoneNow: staged.timezone, resolved }));
+      if (await assetIssue(host, assetId, fresh.listings[isin])) throw new HostError("asset-unresolved");
+    };
+    resolved[isin] = coreListing(await recordAssetIdHeld(host, isin, assetId, planned, proof));
+  }
   return { statement: screen.statement, analysis, staged: current, facts: fresh.facts, resolved, listings: fresh.listings, sent: rows.length };
 }
 
@@ -270,7 +284,11 @@ async function waitAndPublish(deps: HostDeps, accountId: string, p: Planned, run
     }
   };
   run.stage = "publish";
-  for (const [date, interval] of Object.entries(result.intervals).sort(([a], [b]) => (a < b ? -1 : 1))) {
+  // Only the drop's new dates: a committed date's key (on or before the record's `to`) is never
+  // written, so one deleted or changed meanwhile stays as C5 will find it, and the re-evaluation
+  // before the checkpoint refuses.
+  const committedTo = staged.to;
+  for (const [date, interval] of Object.entries(result.intervals).filter(([d]) => committedTo === null || d > committedTo).sort(([a], [b]) => (a < b ? -1 : 1))) {
     groupStarts("interval");
     same(await validate());
     await expectRecord(host, accountId, run);
@@ -520,14 +538,16 @@ export function importPayload(sent: readonly ImportRow[], checked: unknown): Imp
  * key whatever its quote currency), its multiplier 1, priced by the market, and no other ISIN's. An
  * ISIN an earlier attempt of this batch bound to an asset goes out with exactly that one.
  */
+/** A trade going out without an asset (a new one `import` creates): a value no asset ID can equal. */
+const NEW: unique symbol = Symbol("a new asset");
+
 async function verifyAssets(
   host: HostPort, analysis: DropAnalysis, listings: Readonly<Record<string, StoredListing>>, stored: readonly { recordId: string; assetId?: string }[],
   payload: readonly ImportRow[], bindings: Readonly<Record<string, string>> | undefined,
 ): Promise<void> {
-  const NEW = "\u0000new";
-  const perIsin = new Map<string, { ids: Set<string>; rows: string[] }>();
-  const add = (isin: string, id: string, recordId: string) => {
-    const e = perIsin.get(isin) ?? { ids: new Set<string>(), rows: [] };
+  const perIsin = new Map<string, { ids: Set<string | typeof NEW>; rows: string[] }>();
+  const add = (isin: string, id: string | typeof NEW, recordId: string) => {
+    const e = perIsin.get(isin) ?? { ids: new Set<string | typeof NEW>(), rows: [] };
     e.ids.add(id);
     e.rows.push(recordId);
     perIsin.set(isin, e);
@@ -789,15 +809,17 @@ async function waitForHoldings(deps: HostDeps, accountId: string, expected: Expe
           // calculated holdings while a recalculation is pending (they can match when the drop
           // changes no compared value, §6), so a match counts once a read a poll later matches too.
           const fresh = recalc.completions > baseline;
+          const startedAt = clock.monotonic();
           const read = host.holdings(accountId).then((h) => ({ holdings: h as unknown }), () => ({ holdings: undefined as unknown }));
           const first = await Promise.race([read, clock.sleep(left(), timer.signal).then(() => "deadline" as const), failed]);
           if (first === "error" || recalc.failed) throw new HostError("recalculation-error");
           if (first === "deadline" || left() < 0) throw new HostError("holdings-timeout");
           if (first.holdings !== undefined && holdingsMatch(first.holdings, expected)) {
-            if (fresh || (matchedAt !== undefined && clock.monotonic() - matchedAt >= HOLDINGS_POLL_MS)) return;
-            // (Equivalent mutant, step 7 round 4 sweep X11: keeping the latest match instead of the
-            // first changes nothing, since the read after a match comes a full poll later, or after a
-            // completion event, which makes it fresh; this keeps the first.)
+            // Without a fresh event, a second match counts only if its read began a full poll after
+            // the first match was seen (a reply that merely arrives late proves nothing). The first
+            // match is kept: events that only wake reads, a second apart, would otherwise move it on
+            // for ever.
+            if (fresh || (matchedAt !== undefined && startedAt - matchedAt >= HOLDINGS_POLL_MS)) return;
             matchedAt ??= clock.monotonic();
           } else matchedAt = undefined;
         } finally {
