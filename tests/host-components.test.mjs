@@ -35,9 +35,10 @@ const inputs = (html) => [...html.matchAll(/<input[^>]*>/g)].map((m) => m[0]);
 test("the one-device note says to import from one device only", () => {
   assert.ok(ui.note().includes(ui.ONE_DEVICE_NOTE));
   assert.equal(ui.ONE_DEVICE_NOTE, "Import into this account from one device only.");
-  // Another tab is stopped, not promised safety: on 3.13.1 the record re-read leaves one call's window.
-  assert.ok(ui.note().includes(ui.OTHER_TABS));
-  assert.ok(ui.OTHER_TABS.includes("stops") && !/safe/i.test(ui.note()));
+  // The markup escapes apostrophes.
+  assert.ok(ui.note().includes(ui.OTHER_TABS.replaceAll("'", "&#x27;")));
+  // Another tab is stopped, not promised safety: the re-read before each write leaves one call's window.
+  assert.ok(ui.OTHER_TABS.includes("stops") && ui.OTHER_TABS.includes("same moment") && !/safe/i.test(ui.note()));
 });
 
 test("the account picker offers the offered accounts, says why others aren't, and can create one named PMS", () => {

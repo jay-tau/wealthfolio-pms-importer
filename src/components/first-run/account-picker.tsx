@@ -14,11 +14,13 @@ const NOT_OFFERED: Record<NotOfferedReason, string> = {
 };
 
 export function AccountPicker({
-  choices, busy, onChoose, onCreate,
+  choices, busy, createHeld = false, onChoose, onCreate,
 }: {
   choices: AccountChoices;
   /** An answer is being saved: the buttons wait. */
   busy: boolean;
+  /** A create whose reply was lost may still land: no other create until that's settled. */
+  createHeld?: boolean;
   onChoose: (accountId: string) => void;
   onCreate: () => void;
 }) {
@@ -63,7 +65,7 @@ export function AccountPicker({
               Use this account
             </Button>
           )}
-          <Button type="button" variant={choices.offered.length > 0 ? "outline" : "default"} disabled={busy} onClick={onCreate}>
+          <Button type="button" variant={choices.offered.length > 0 ? "outline" : "default"} disabled={busy || createHeld} onClick={onCreate}>
             Create an account named PMS
           </Button>
         </div>

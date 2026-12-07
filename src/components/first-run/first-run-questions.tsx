@@ -15,8 +15,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  type FirstRunState, type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, HostError, chooseAccount, confirmListing, createAccount,
-  firstRunState, searchListings, suggestListings,
+  type FirstRunState, type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, HostError, NEW_ACCOUNT, chooseAccount, confirmListing,
+  createAccount, firstRunState, searchListings, suggestListings,
 } from "../../host/index.ts";
 import type { Statement } from "../../wealthspectrum/types.ts";
 import { AccountPicker } from "./account-picker.tsx";
@@ -37,12 +37,20 @@ const CONFIRM_REFUSED: Record<string, string> = {
   "no-canonical": "Wealthfolio didn't give that result's listing.",
   "unsupported-type": "That listing isn't a share or ETF this add-on imports.",
   "not-isin": "That security's ISIN isn't valid.",
+  changed: "Something this confirmation depends on changed while it ran (perhaps in another tab). Try again.",
 };
 
 export const CHOOSE_REFUSED = "That account can't be used any more. Choose again.";
-export const CREATE_UNCERTAIN = "Wealthfolio didn't confirm the new account. If an empty account named PMS is listed now, choose it; otherwise create one again.";
+export const CREATE_UNCERTAIN = "Wealthfolio didn't confirm the new account. If an empty account named PMS is listed now, choose it.";
 export const CREATE_NOT_REMEMBERED = "The account named PMS was created, but the choice couldn't be saved. Choose it below.";
 export const READ_AGAIN = "Read Wealthfolio again";
+export const CREATE_PENDING =
+  "A new account may still appear: Wealthfolio didn't confirm the last one. Create comes back once a read two minutes after that attempt shows no new account named PMS; if one appears, choose it.";
+/**
+ * How long after a create whose reply was lost its account may still appear: twice the 60 s that
+ * Wealthfolio 3.13.1's client gives `create_account` (the "interactive" budget, config/timeouts.json).
+ */
+export const CREATE_SETTLED_MS = 120_000;
 export const STALE = "Wealthfolio couldn't be read after the last answer, so nothing else can be answered until it is.";
 
 interface CardState {
@@ -75,21 +83,47 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   const [chosen, setChosen] = useState<HostAccount | undefined>(undefined);
   /** A write was attempted since the last successful read: nothing else can be answered, and the session can't finish. */
   const [stale, setStale] = useState(false);
+  /** A read in flight: one at a time. */
+  const [reading, setReading] = useState(false);
+  /**
+   * A create whose reply was lost: when (monotonic) and which accounts were listed before it. Create
+   * stays off across reads until one taken CREATE_SETTLED_MS after it shows no new account named
+   * PMS, or one appears (then it's offered).
+   */
+  const pendingCreate = useRef<{ at: number; before: ReadonlySet<string> } | undefined>(undefined);
+  const [createHeld, setCreateHeld] = useState(false);
   const searched = useRef(new Set<string>());
   const latest = useRef(new Map<string, number>());
   const done = useRef(false);
+  /** Bumped by every answer and every read: a read's reply lands only if nothing newer began after it. */
+  const epoch = useRef(0);
 
   const reload = useCallback(async () => {
+    const mine = ++epoch.current;
+    setReading(true);
     try {
+      const startedAt = deps.clock.monotonic();
       const fresh = await firstRunState(deps, statement);
+      if (epoch.current !== mine) return;
       setState(fresh);
       setLoadProblem(undefined);
       // Storage is the truth now: local answers no longer stand in for it.
       setStale(false);
       setAnswered(new Set());
       setChosen(undefined);
+      const pending = pendingCreate.current;
+      if (pending) {
+        const listed = fresh.accountQuestion ? [...fresh.accountQuestion.offered, ...fresh.accountQuestion.notOffered].map((c) => c.account) : [];
+        const landed = listed.some((a) => !pending.before.has(a.id) && a.name === NEW_ACCOUNT.name);
+        if (landed || fresh.account !== undefined || startedAt - pending.at >= CREATE_SETTLED_MS) {
+          pendingCreate.current = undefined;
+          setCreateHeld(false);
+        }
+      }
     } catch (e) {
-      setLoadProblem(problemText(e));
+      if (epoch.current === mine) setLoadProblem(problemText(e));
+    } finally {
+      if (epoch.current === mine) setReading(false);
     }
   }, [deps, statement]);
 
@@ -135,6 +169,9 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
 
   /** An answer: a write, then the state read again whatever happened. */
   const act = async (f: () => Promise<void>) => {
+    // A read still in flight began before this answer: its reply is dropped.
+    epoch.current += 1;
+    setReading(false);
     setBusy(true);
     setStale(true);
     try {
@@ -162,10 +199,10 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
     <div className="flex flex-col gap-4">
       {loadProblem && <p role="alert" className="text-destructive text-sm">{loadProblem}</p>}
       {notice && <p role="status" className="text-sm">{notice}</p>}
-      {stale && !busy && (
+      {(stale || createHeld) && !busy && (
         <p className="flex flex-wrap items-center gap-2 text-sm">
-          {STALE}
-          <button type="button" className="underline" onClick={() => void reload()}>
+          {stale ? STALE : CREATE_PENDING}
+          <button type="button" className="underline" disabled={reading} onClick={() => void reload()}>
             {READ_AGAIN}
           </button>
         </p>
@@ -185,18 +222,31 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
                   setNotice(problemText(e));
                 }
               })}
+            createHeld={createHeld}
             onCreate={() =>
               act(async () => {
+                const choices = state.accountQuestion!;
+                const before = new Set([...choices.offered, ...choices.notOffered].map((c) => c.account.id));
+                const at = deps.clock.monotonic();
+                /** The create's account may exist and still appear: Create is held (pendingCreate). */
+                const hold = () => {
+                  pendingCreate.current = { at, before };
+                  setCreateHeld(true);
+                };
                 try {
                   const r = await createAccount(deps.host, deps.locks, state.fingerprint);
                   if (r.ok) {
                     setChosen(r.account);
                     setNotice(undefined);
-                  } else setNotice(r.reason === "uncertain" ? CREATE_UNCERTAIN : CREATE_NOT_REMEMBERED);
+                  } else {
+                    setNotice(r.reason === "uncertain" ? CREATE_UNCERTAIN : CREATE_NOT_REMEMBERED);
+                    if (r.reason === "uncertain") hold();
+                  }
                 } catch (e) {
                   setNotice(problemText(e));
+                  hold();
                 }
-                // The choices are read again (act) before another create is possible: a lost reply's account is listed then.
+                // The choices are read again (act) before anything else: a lost reply's account is listed then.
               })}
           />
           {state.oneDeviceNote && <OneDeviceNote />}

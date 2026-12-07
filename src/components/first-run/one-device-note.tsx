@@ -1,10 +1,11 @@
 // The one-device note (spec §7.2, §8 step 2): shown with the account question, once per client. It
-// says what holds: nothing coordinates two devices; tabs on one device are kept apart by the locks
-// and the record re-read before every record write, which on Wealthfolio 3.13.1 (whose add-on
-// iframe can't use Web Locks) leaves one call's window, so it says "stops", not "safe".
+// says what holds: nothing coordinates two devices; tabs on one device are kept apart by the tab
+// rule (every write right after a re-read of what it depends on), which on Wealthfolio 3.13.1 (whose
+// add-on iframe can't use Web Locks) leaves one call's window, so it says "stops", not "safe".
 
 export const ONE_DEVICE_NOTE = "Import into this account from one device only.";
-export const OTHER_TABS = "On this device, an import that finds another tab changed the account stops instead of overwriting it.";
+export const OTHER_TABS =
+  "On this device, the add-on re-reads what it's about to change right before every write and stops if another tab changed it; only a change made at that same moment can slip past.";
 
 export function OneDeviceNote() {
   return (
