@@ -1247,15 +1247,23 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   or is abandoned within the client's 300-second budget (§7.2's stated assumption; an import made to
   outlast the budget, then the database watched for ten minutes after the mark); `accounts.getAll`
   with `includeArchived` true lists archived accounts, and `activities.getAll` leaves their
-  activities out; `getHoldings` while a recalculation is pending rejects, and every rejection reaches
-  the add-on as `internal_error` on desktop (`assets.getProfile` of a deleted asset too, and
+  activities out; `getHoldings` while a recalculation is pending returns the account's last
+  calculated holdings, with no freshness signal to the add-on (it rejects only when nothing is
+  calculated yet or the inputs are unavailable: holdings_read.rs, so the in-app check's limit of §6
+  stands), and every rejection reaches the add-on as `internal_error` on desktop (`assets.getProfile` of a deleted asset too, and
   `not_found` on the web build); holdings floats are rust_decimal 1.43.0's `to_f64`; an ETF's trades
   resolve to an existing EQUITY asset at `checkImport`; an unset timezone setting ("") books
   activities and holdings on UTC days; `checkImport` flags a repeated record ID within one
   submission with `duplicateOfLineNumber`; a trade on an asset with a contract multiplier other than
   1 is stored flagged for review; an asset with activities can't be deleted; `navigator.locks` in
-  the add-on's iframe is missing or refuses with a SecurityError; and an event unsubscribe returns a
-  promise.
+  the add-on's iframe is missing or refuses with a SecurityError; an event unsubscribe returns a
+  promise; a trade on a MANUAL asset writes a quote from its price (so the add-on's refusal is
+  needed); a sent asset ID whose asset is gone is dropped and the row resolved by its instrument
+  key; `create_account` gives up after 60 seconds while the account can still land; serde_json
+  refuses account metadata with `1e999`, a lone surrogate or nesting 128 deep, so the account can't
+  be calculated; a numeric `contractMultiplier` such as 1.0000000000000002 is read as 1; on a
+  plain-HTTP install `crypto.randomUUID` is missing and the generation comes from
+  `getRandomValues`; and how soon `onUpdateComplete` follows an import whose holdings it reflects.
 - **Private proof run** (manual): the user's real exports in a throwaway, unpaired Wealthfolio
   profile, never the live one. Real files, the profile and notes stay outside the repo;
   `.gitignore` covers `*.db`, `*.sqlite*` and `proof*/`.
