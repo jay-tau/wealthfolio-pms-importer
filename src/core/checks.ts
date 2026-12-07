@@ -774,6 +774,8 @@ export const matchingsForTests = {
 
 function realisedCheck(statement: Statement, analysis: DropAnalysis, disposals: readonly Disposal[], where: Where, sensitive: ReadonlySet<string>, work: Work): { status: CheckStatus; findings: Finding[] } {
   const { from, to } = statement.period;
+  // (The origin test is a defensive guard: replaySet takes stored rows from before `from` only, so the
+  // date test already leaves them out; dropping it is an equivalent mutant, round 14.)
   const sales = analysis.replay.filter((x) => x.origin === "rebuilt" && x.type === "SELL" && from <= x.localDate && x.localDate <= to);
   const rows = statement.realised;
   if (sales.length === 0 && rows.length === 0) return notApplicable();

@@ -2673,3 +2673,130 @@ test("round 13, Codex 7: problemReport gives a builder date-out-of-range its cod
   assert.ok(!/1990|2099/.test(f.message), f.message);
   assert.equal(f.message, finding("period-out-of-range", [at]).message);
 });
+
+// ---------------------------------------------------------------------------------------------------
+// Step 6, review round 14
+
+const S01_NAMES = ["transaction-statement", "bank-book", "open-lots", "capital-gain-loss", "portfolio-appraisal", "capital-register"];
+/** `texts` with the first line containing `from` in file `k` edited (that line only), and that line's number. */
+function editLine(texts: readonly string[], k: number, from: string, to: string): { texts: string[]; line: number } {
+  const lines = texts[k].split("\n");
+  const i = lines.findIndex((l) => l.includes(from));
+  assert.ok(i >= 0, from);
+  lines[i] = lines[i].replace(from, to);
+  const out = [...texts];
+  out[k] = lines.join("\n");
+  return { texts: out, line: i + 1 };
+}
+/** The parser's problems as [code, check, report, line]. */
+const problemsOf = (texts: string[]) => readDrop(texts).problems.map((p) => [p.code, p.check, p.report, p.line]);
+const s01Texts = () => S01_NAMES.map((n) => read(`s01-inception/${n}.csv`));
+
+test("round 14, Codex 1: s01's Grand Total Expenses flipped alone: no matching is eligible, C5 alone fails at column 13, the drop is refused", () => {
+  const { texts } = editLine(s01Texts(), 1, 'Closing Balance,"-6,482.20",0.00,4.90,', 'Closing Balance,"-6,482.20",0.00,-4.90,');
+  const d = readDrop(texts);
+  assert.deepEqual(d.problems, []);
+  const r = run(emptyFake(), d.statement!);
+  assert.equal(r.analysis.pairing.eligible, false);
+  const rep = check(r);
+  assert.deepEqual([failing(rep), result(rep, "C5").findings.map((f) => [f.code, f.at[0].column, f.at[0].record]), rep.importable],
+    [["C5"], [["footers", 13, d.statement!.sources.grandTotal.record]], false]);
+});
+
+test("round 14, Codex 2: a settled ₹0.01 sale with ₹0.03 STT printed at ₹0.00 fails C4 alone (₹0.02 from the expected −₹0.02)", () => {
+  const st = csvDrop({
+    from: D1, to: D2, trades: [BUY2, { side: "Sell", date: D2, price: "0.01", stt: "0.03", settlement: "0" }],
+    rows: [...START, { kind: "sell", date: D2, amount: "0.01", balance: "80.01" }, { kind: "stt", date: D2, amount: "0.03", balance: "79.98" }],
+    lots: [{ date: D1, price: "10" }],
+    gains: [{ saleDate: D2, qty: "1", saleAmount: "0.01", ref: "SR0001", purchaseDate: D1, purchaseAmount: "10", gain: "-9.99" }],
+  });
+  const rep = check(run(emptyFake(), st));
+  assert.deepEqual([failing(rep), codes(rep, "C4")], [["C4"], ["settlement-amount"]]);
+});
+
+test("round 14, agy 1: a Bank Book deposit of Tran 17/11, Set 18/11 matches an 18/11 credit (C10 passes) and not a 17/11 one", () => {
+  for (const [credit, want] of [[D4, []], [D2, ["capital-unmatched", "deposit-unmatched"]]] as const) {
+    const texts = csvTexts({
+      from: D2, to: D4, trades: [{ date: D4, price: "10" }], rows: [{ kind: "dep", date: D4, amount: "100", balance: "100" }, { kind: "buy", date: D4, amount: "10", balance: "90" }],
+      register: [{ date: credit, amount: "100" }],
+    });
+    const { texts: t } = editLine(texts, 1, "Cash Deposits,18/11/2026,18/11/2026", "Cash Deposits,17/11/2026,18/11/2026");
+    const d = readDrop(t);
+    assert.deepEqual(d.problems, [], credit);
+    assert.deepEqual(d.statement!.ledger.map((x) => [x.tranDate, x.setDate]), [[D2, D4], [D4, D4]]);
+    assert.deepEqual(codes(check(run(emptyFake(), d.statement!)), "C10"), want, credit);
+  }
+});
+
+test("round 14, Codex 3: a Capital Register starting a day late (s13) or ending a day early (s01) gives C2 period-differs at the Register", () => {
+  const s13 = ["transaction-statement", "bank-book", "open-lots", "capital-register"].map((n) => read(`s13-start-before-ledger/a-inception/${n}.csv`));
+  assert.deepEqual(readDrop(s13).problems, []);
+  for (const [texts, from, to] of [[s13, "From 13/11/2026 to 16/11/2026", "From 14/11/2026 to 16/11/2026"], [s01Texts(), "From 16/11/2026 to 19/11/2026", "From 16/11/2026 to 18/11/2026"]] as const) {
+    const k = texts.length - 1;
+    const { texts: t } = editLine(texts, k, from, to);
+    assert.deepEqual(readDrop(t).problems.map((p) => [p.code, p.check, p.report]), [["period-differs", "C2", "capitalRegister"]], to);
+  }
+});
+
+test("round 14, Codex 4: s01's ETF subtotal cost ₹0.02 high (its two lots allow ₹0.015) fails C1 at that row", () => {
+  const { texts, line } = editLine(s01Texts(), 2, 'Shares-Equity ETF Total,,,78.000,,"1,575.69"', 'Shares-Equity ETF Total,,,78.000,,"1,575.71"');
+  assert.deepEqual(problemsOf(texts), [["group-total", "C1", "openLots", line]]);
+  // ₹0.015 is within.
+  assert.deepEqual(problemsOf(editLine(s01Texts(), 2, 'Shares-Equity ETF Total,,,78.000,,"1,575.69"', 'Shares-Equity ETF Total,,,78.000,,"1,575.70"').texts), []);
+});
+
+test("round 14, Codex 5 and agy 4: a negative Brkg., STT or Settlement Amount is C1 row-shape at its trade row", () => {
+  // s01's 16/11 INDUSTRIES buy at ₹100.2516 less ₹0.0633: the same net price.
+  const brkg = editLine(s01Texts(), 0, "NSE,7.000,100.1250,0.0633,0.70,702.02", "NSE,7.000,100.2516,-0.0633,0.70,702.02");
+  assert.deepEqual(problemsOf(brkg.texts), [["row-shape", "C1", "transactionStatement", brkg.line]]);
+  // A pending ₹10 buy with −₹0.01 STT, printed ₹9.99.
+  const stt = csvTexts({ from: D1, to: D1, trades: [{ date: D1, settle: D2, price: "10", stt: "-0.01", settlement: "9.99" }], rows: [START[0]] });
+  assert.deepEqual(problemsOf(stt), [["row-shape", "C1", "transactionStatement", stt[0].split("\n").findIndex((l) => l.startsWith("Buy,")) + 1]]);
+  // A ₹0.01 sale with ₹0.03 STT printed −₹0.02.
+  const sa = csvTexts({
+    from: D1, to: D2, trades: [BUY2, { side: "Sell", date: D2, price: "0.01", stt: "0.03", settlement: "-0.02" }],
+    rows: [...START, { kind: "sell", date: D2, amount: "0.01", balance: "80.01" }, { kind: "stt", date: D2, amount: "0.03", balance: "79.98" }], lots: [{ date: D1, price: "10" }],
+  });
+  assert.deepEqual(problemsOf(sa), [["row-shape", "C1", "transactionStatement", sa[0].split("\n").findIndex((l) => l.startsWith("Sell,")) + 1]]);
+});
+
+test("round 14, Codex 6: a ₹0.00 Sell row and a ₹0.00 Sec. Tran. Tax row are each C1 row-shape", () => {
+  for (const kind of ["sell", "stt"] as const) {
+    const texts = csvTexts({ from: D1, to: D1, trades: [BUY2], rows: [...START, { kind, date: D1, amount: "0", balance: "80" }] });
+    const lines = texts[1].split("\n");
+    const line = lines.findIndex((l) => l.includes(kind === "sell" ? ",Sell,16/11/2026" : ",Sec. Tran. Tax,16/11/2026")) + 1;
+    assert.deepEqual(problemsOf(texts), [["row-shape", "C1", "bankBook", line]], kind);
+  }
+});
+
+test("round 14, Codex 7 and agy 3: a gains row with Purchase Quantity 0, a negative Sale Amount or a negative Purchase Amount is C1 row-shape", () => {
+  for (const [from, to] of [
+    [",16/11/2026,7,100.1883,701.32,", ",16/11/2026,0,100.1883,701.32,"],
+    [",769.54,SR0001,", ",-769.54,SR0001,"],
+    [",16/11/2026,7,100.1883,701.32,", ",16/11/2026,7,100.1883,-701.32,"],
+  ]) {
+    const e = editLine(s01Texts(), 3, from, to);
+    assert.deepEqual(problemsOf(e.texts), [["row-shape", "C1", "capitalGainLoss", e.line]], to);
+  }
+});
+
+test("round 14, agy 2: a negative Capital Register Debit is C1 row-shape", () => {
+  const e = editLine(s01Texts(), 5, 'Cash Deposits,16/11/2026,16/11/2026,FUNDS FROM CLIENT,"10,000.00",0.00,', 'Cash Deposits,16/11/2026,16/11/2026,FUNDS FROM CLIENT,"10,000.00",-1.00,');
+  assert.deepEqual(problemsOf(e.texts), [["row-shape", "C1", "capitalRegister", e.line]]);
+});
+
+test("round 14, agy 5: an Opening Balance after a detail row is C1 unexpected-row; one with only its Tran Date, or only its Set Date, off `from` is C2 opening-date", () => {
+  const s03 = ["transaction-statement", "bank-book", "open-lots", "capital-gain-loss"].map((n) => read(`s03-next-day/${n}.csv`));
+  assert.deepEqual(readDrop(s03).problems, []);
+  // Moved after the first detail row.
+  const lines = s03[1].split("\n");
+  const o = lines.findIndex((l) => l.includes(",Opening Balance,"));
+  [lines[o], lines[o + 1]] = [lines[o + 1], lines[o]];
+  const moved = [...s03];
+  moved[1] = lines.join("\n");
+  assert.deepEqual(problemsOf(moved), [["unexpected-row", "C1", "bankBook", o + 2]]);
+  for (const to of ["Opening Balance,19/11/2026,20/11/2026", "Opening Balance,20/11/2026,21/11/2026"]) {
+    const e = editLine(s03, 1, "Opening Balance,20/11/2026,20/11/2026", to);
+    assert.deepEqual(problemsOf(e.texts), [["opening-date", "C2", "bankBook", e.line]], to);
+  }
+});
