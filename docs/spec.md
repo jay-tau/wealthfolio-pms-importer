@@ -477,7 +477,14 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   canonical symbol, exchange XNSE, quote currency INR and instrument type. Otherwise the user is
   asked to fix the asset in Wealthfolio.
 - Stored listing fields are Wealthfolio's canonical ones from the search result (`canonicalSymbol`,
-  `canonicalExchangeMic`), not the provider's `.NS` symbol.
+  `canonicalExchangeMic`), not the provider's `.NS` symbol. The instrument type is Wealthfolio's
+  canonical one (an ETF or a fund's quote type is EQUITY, as Wealthfolio stores it); a result
+  without canonical fields, not on XNSE or not in INR can't be confirmed.
+- Ranking on the card: NSE INR results first, in Wealthfolio's order, then the rest; the
+  preselected one is the first NSE INR result whose quote type fits the ISIN's class (a fund ISIN,
+  `IN F…`, an ETF or mutual fund; any other a share), so neither a BSE listing ranked first nor a
+  look-alike of the other class (an asset manager's share for its ETF) is preselected. Without one,
+  nothing is.
 
 ## 6. Checks
 
