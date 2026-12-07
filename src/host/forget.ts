@@ -28,7 +28,7 @@
 // Releasing a batch (spec §5, §7.2): a listing named by an open batch's plan hash can't change. A
 // batch that provably wrote nothing (the account listed, active and not archived, and no add-on row
 // dated after the record's `to`, or none at all before the first checkpoint) can be released: the
-// record is rewritten without it.
+// record is rewritten without it (or, before the first checkpoint, deleted: nothing was committed).
 
 import { type AccountRecord, accountKey, intervalKey } from "../core/index.ts";
 import { listAccounts, listActivitiesOf, validAccountId } from "./accounts.ts";
@@ -130,8 +130,13 @@ export function releaseBatch(deps: HostDeps, accountId: string): Promise<Release
       if (written > 0) return { kind: "rows-written", count: written };
       const again = await readRecord(host, accountId);
       if (again.kind !== "ok" || again.text !== first.text) return { kind: "stopped" };
-      const { batch: _, ...rest } = first.record;
-      await writeRecord(host, accountId, rest);
+      // Before the first checkpoint nothing was committed: the record goes, and the next drop is a
+      // first import with a new generation. Otherwise the record stays, without the batch.
+      if (first.record.to === null) await storageDelete(host, accountKey(accountId));
+      else {
+        const { batch: _, ...rest } = first.record;
+        await writeRecord(host, accountId, rest);
+      }
       return { kind: "released" };
     } catch (e) {
       return { kind: "failed", error: asHostError(e, "release") };
