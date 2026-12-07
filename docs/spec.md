@@ -490,9 +490,9 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   says which report to add. The Bank Book's Symbol Code is never used.
 - First time per ISIN: `searchTicker(ISIN)` (only valid ISINs are sent automatically). Results
   don't carry the ISIN, so the user confirms the NSE listing on a card showing the printed name and
-  ISIN, with the top `.NS` result preselected. If the search finds nothing suitable (common for
-  ETFs), the user types a search on the card. Known traps: look-alike names (an AMC versus an ETF it
-  runs) and a BSE listing ranked first.
+  ISIN, with a result preselected by the ranking rule below (never just the top `.NS` result). If the
+  search finds nothing suitable (common for ETFs), the user types a search on the card. Known traps:
+  look-alike names (an AMC versus an ETF it runs) and a BSE listing ranked first.
 - Each listing maps to exactly one ISIN, and each Wealthfolio asset to one ISIN; a second ISIN on
   the same listing or asset is refused. Storage can't list keys, so each has an owner key naming its
   ISIN: `listing:<hex MIC>:<hex symbol>` and `asset:<hex asset ID>` (hex of the UTF-8 text, since a
@@ -500,13 +500,19 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   mapping still names that listing or asset, and only when it names a valid ISIN, so a mapping
   changed after a crash leaves no stale lock. Confirming writes the mapped-ISIN index (below), the
   listing's owner key, then the mapping; a change then releases the old listing's owner key if it's
-  still this ISIN's. The asset's owner key is written before the asset ID is recorded.
-- Ownership spans ISINs, so every read-then-write of owner keys and mappings runs on one in-process
-  lock shared by all ISINs: confirmations, asset recording, and an import from its step 1 rerun to
-  its assets' recording, so no mapping changes between the plan and the assets it records. The
-  import takes it inside the account's lock (§7.2), always in that order; nothing takes them the
-  other way round. An asset is recorded only while the ISIN's mapping is still the listing the drop
-  was planned with.
+  still this ISIN's. The asset's owner key is written before the asset ID is recorded. Before
+  staging, each traded ISIN's listing must be its own: its owner key must name it (two mappings can
+  hold one listing's text only if storage was changed by hand, and a missing owner key is claimed
+  again by confirming the same listing), and no asset may be under two ISINs' listings, as recorded
+  or as recovered for the drop; otherwise the host refuses the drop (`listing-taken`,
+  `asset-shared`). Confirmation writes only for a valid ISIN.
+- Ownership spans ISINs, so every read-then-write of owner keys and mappings runs on one lock shared
+  by all ISINs (the listings lock, §7.2's locks): confirmations, asset recording, clearing a deleted
+  asset, and an import from its step 1 rerun to its assets' recording, so no mapping changes
+  between the plan and the assets it records. The import takes it inside the account's lock (§7.2),
+  always in that order; nothing takes them the other way round. An asset is recorded only while the
+  ISIN's mapping is still the listing the drop was planned with, and only after the read-back's rows
+  are checked (§7.2 step 3): a row Wealthfolio flagged for review records nothing.
 - `isins` is a durable index of every ISIN with a mapping, a sorted JSON list of valid ISINs, read
   back only in that exact form; the settings panel lists mappings from it, leaving out an indexed
   ISIN whose mapping was never written (a confirmation interrupted after the index).
@@ -514,11 +520,18 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   exchange, quote currency and type that are non-empty with no surrounding whitespace, exchange
   XNSE, quote currency INR, type EQUITY (Wealthfolio's canonical type for NSE shares and ETFs), and
   tidy optional fields. A stored mapping that fails it is a host error; a search result that fails
-  it can't be confirmed.
+  it can't be confirmed. One decision says what a provider result is: its quote type (upper case,
+  spaces and hyphens as underscores) EQUITY, STOCK, COMMON_STOCK or SHARE is a share, ETF an ETF;
+  anything else (an index, a future, a mutual fund, a fund of no known kind, a quote type that isn't
+  text) is unsupported and keeps its own type, so it can't be confirmed, though 3.13.1 would file
+  several of those as EQUITY. A result for an existing asset carries the asset's stored type.
 - Stored per ISIN (`isin:<ISIN>`): `{ symbol, exchangeMic, quoteCcy, instrumentType, providerId?,
   providerSymbol?, assetId? }`. New assets are created by the import; afterwards the add-on records
   each `assetId` from the stored trades. A stored `assetId` is checked with `assets.getProfile`, and
-  a missing one is recovered from the account's stored trades before asking.
+  a missing one is recovered from the account's stored trades before asking. A stored add-on trade
+  with no usable asset ID refuses the drop (`asset-unbound`): 3.13.1's `activities.asset_id` is
+  `ON DELETE SET NULL` with foreign keys on, so a delete that skipped its guard leaves such rows,
+  and recovery couldn't place them.
   In step 7's reading: right after `import`, the read-back gives each traded ISIN's asset: its trades
   in the plan that are stored must all be on one asset (the planned one when the listing had it),
   whose profile is the confirmed listing; that asset is recorded before the checkpoint (§7.2 step 4)
@@ -528,18 +541,35 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   refuse the drop. The listings of securities the drop doesn't trade come from the assets of the
   account's stored trades, through their owner keys, so the replay knows every stored trade's ISIN.
 - Mappings are listed on a settings panel. Changing a mapping for an ISIN with imported activities
-  is blocked in v1, including when its asset was deleted; the screen explains why. An ISIN has
-  imported activities when its mapping records an asset (only ever recorded from stored trades, so
-  also after the asset is deleted), or when an add-on trade in an account the add-on keeps a record
-  for is on an asset whose profile is that listing, or whose profile can't be read (it rejects, or
-  returns nothing or another asset). A change is also blocked while it can't be shown safe: while
-  any account with a record has an open batch (its plan hash names the listings it was planned
-  with, across restarts), and while an account with a record is archived (3.13.1 doesn't list an
-  archived account's activities) or has a record that can't be read. A batch that provably wrote
-  nothing can be released (§7.2) to allow a change.
+  is blocked in v1; the screen explains why. An ISIN has imported activities when its mapping
+  records an asset (only ever recorded from stored trades), or when an add-on trade in an account the
+  add-on keeps a record for is on an asset whose profile is that listing, or whose profile can't be
+  read (it rejects, or returns nothing or another asset). A change is also blocked while it can't be
+  shown safe: while any account with a record has an open batch (its plan hash names the listings
+  it was planned with, across restarts); while an account with a record is archived (3.13.1 doesn't
+  list an archived account's activities), or archived while its activities are read (the list is
+  read again after them), or has a record that can't be read; while an account entry Wealthfolio
+  returns can't be read but has an ID the add-on could have imported into; and while an add-on trade
+  can't be placed: no usable asset ID, or a profile without its symbol and exchange. A batch that
+  provably wrote nothing can be released (§7.2) to allow a change.
+- A deleted asset (step 7's reading): 3.13.1 deletes an asset only when no activity is on it (its
+  repository refuses otherwise), and `activities.asset_id` is `ON DELETE SET NULL` with foreign keys
+  on, so once Wealthfolio says for certain that a mapping's asset is gone, no activity can carry
+  that ID. "For certain" is `assets.getProfile` rejecting with `code: "not_found"`, which only the
+  web build passes on: 3.13.1's desktop commands turn every error into text, which the frontend
+  reports as `internal_error`, so on desktop a deleted asset reads as one that can't be read
+  (`asset-missing`) and nothing is cleared. On the web build the drop is refused with
+  `asset-deleted`, and the screen offers to clear the binding: under the listings lock, with the
+  profile read again, the mapping is written without its asset ID (the confirmed listing stays),
+  then the asset's owner key is deleted if it's still this ISIN's (a crash between leaves an owner
+  key no mapping names, which isn't believed). The next import resolves a new asset.
 - Before each import, every stored asset is re-read and must still be the confirmed listing: same
-  canonical symbol, exchange XNSE, quote currency INR and instrument type. Otherwise the user is
-  asked to fix the asset in Wealthfolio. "Every stored asset" is each traded listing's asset and
+  canonical symbol, exchange XNSE, quote currency INR and instrument type, and a contract multiplier
+  of 1. 3.13.1 reads an asset's multiplier from its `metadata.contractMultiplier` (a positive number
+  or decimal text; otherwise 1 for anything but an option) and checks a supplied trade amount
+  against quantity × unit price × multiplier, storing a trade more than half a paisa off flagged for
+  review, which the read-back would refuse with the batch open; text that isn't a plain decimal
+  counts as not 1. Otherwise the user is asked to fix the asset in Wealthfolio. "Every stored asset" is each traded listing's asset and
   each asset the account's stored add-on trades are on; a profile that can't be read is a missing
   asset, and a stored trade's asset no mapping owns refuses the drop too. These refusals are the
   host's, beside the check report, and disable Import as a failed check does.
@@ -550,10 +580,12 @@ order, starting at 0; a day is always complete in any export that covers it, so 
 - Ranking on the card: XNSE INR results first, in Wealthfolio's order, then the rest; the
   preselected one is the first XNSE INR result that can be confirmed and whose class fits the
   ISIN's. An ISIN's class: `INE…` a company's share, `INF…` a fund (ETFs included), any other
-  unknown. A result's class comes from the provider's quote type (EQUITY, STOCK, COMMON STOCK or
-  SHARE a share; ETF, MUTUALFUND, MUTUAL FUND or FUND a fund), except that a result for an existing
-  asset is unknown: 3.13.1 gives it the asset's stored type (an ETF reads EQUITY) and drops the
-  provider's result for the same listing. So neither a BSE listing nor an XNSE listing in another
+  unknown. A result's class is the one decision above (a share, or an ETF, which is a fund), and
+  unknown for anything else, and for a result for an existing asset: 3.13.1 gives it the asset's
+  stored type (an ETF reads EQUITY) and drops the provider's result for the same listing. 3.13.1
+  lists existing assets first (a substring of their symbol or name, a query whose exchange suffix
+  such as `.NS` names their symbol and exchange, or one of their provider aliases), then provider
+  results by score, highest first. So neither a BSE listing nor an XNSE listing in another
   currency ranked first, nor a look-alike of the other class (an asset manager's share for its ETF),
   nor an existing asset of unknown class is preselected; without a fitting result, nothing is, and
   the card shows why for each result.
