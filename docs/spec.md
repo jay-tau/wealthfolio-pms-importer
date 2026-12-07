@@ -605,7 +605,16 @@ salt                      random, created once
 account:<accountId>       { fingerprint, timezone, generation, to | null, digest, intervalDays,
                             batch?, forgetting? }
 interval:<accountId>:<generation>:<date>   [lo, hi] at the end of each committed ledger date (§3.4)
+client:<fingerprint>      the account chosen for this client on the first run (§8 step 2)
 ```
+
+Exact forms (step 7): `salt` is 64 lowercase hex characters (32 random bytes), made once under the
+add-on's lock so two first runs can't make two; `interval:` values are `["<lo>","<hi>"]`, each bound
+in the shortest decimal text (no trailing zeros), lo ≤ hi; `client:` holds the account ID. Every
+value is read back only in exactly the text the add-on writes, the account record included (a record
+that parses but is re-spaced or reordered is unreadable, and refused as `generation`); a salt,
+interval or listing in any other form is a host error, an interval one naming its date. Writes are
+checked against Wealthfolio's key charset and payload limit before they're sent.
 
 Add-on storage can only get, set and delete a key it names exactly; it can't list keys. So nothing
 relies on finding keys by prefix: every key the add-on reads or deletes is named by the record.
