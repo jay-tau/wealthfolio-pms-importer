@@ -477,7 +477,9 @@ description and where (file, report, record, line and, for a footer, column; reb
 their Transaction Statement row; stored rows by record ID, by their origin even when a stored and a rebuilt trade share one; stored interval keys by date, the key an Opening Balance was compared with included), never a
 value from the files and no date or other figure in its text (§10). A finding that compares two
 figures names the rows of both: the Appraisal's Cash and the Grand Total, its Cash Rec/Payable and
-the pending trades, an Open Lots quantity and the replay's BUYs still holding it. A finding about a replayed lot,
+the pending trades, an Open Lots quantity and the replay's BUYs still holding it, a footer's Balance and
+the closing row (the last detail row, or the Opening Balance row), a sale's summed amounts and the BUYs it
+relieves, an oversold sale and the BUYs it did relieve. A finding about a replayed lot,
 sale or relief names the replay's rows too (the BUY or SELL's Transaction Statement row, or a
 stored one's record ID), and one about an unfinished import's rows names each row (unsent ones by
 their row in the files, saved ones by record ID); an order finding names both sides: a row that
