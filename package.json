@@ -21,7 +21,9 @@
     "lint": "tsc --noEmit",
     "type-check": "tsc --noEmit",
     "test": "pnpm test:unit && pnpm test:sweep",
-    "test:unit": "node --test tests/*.test.mjs tests/*.test.ts",
+    "test:unit": "pnpm test:core && pnpm test:host",
+    "test:core": "node --test 'tests/!(host-)*.test.{mjs,ts}'",
+    "test:host": "node --test 'tests/host-*.test.{mjs,ts}'",
     "test:sweep": "node --test tests/sweep/*.test.ts",
     "spike": "node spike/run.mjs",
     "changelog": "node scripts/changelog.mjs"
