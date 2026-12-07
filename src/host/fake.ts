@@ -167,6 +167,11 @@ export class FakeHost implements HostPort {
     for (const h of [...this.complete]) h();
   }
 
+  /** How many portfolio-event handlers are subscribed now. */
+  subscribers(): number {
+    return this.complete.length + this.error.length;
+  }
+
   emitError(): void {
     for (const h of [...this.error]) h();
   }

@@ -435,9 +435,12 @@ test("importPayload: an invalid row, a duplicate flag or a changed field imports
   assert.equal(importPayload(sent, [checked[0], { ...checked[1], date: "2026-11-16T03:30:02Z", assetId: "asset-9" }]).length, 2);
   const withAsset = [row(1, { assetId: "asset-1" }), row(2, { activityType: "CREDIT", subtype: "REFUND", isExternal: false, symbol: "" } as Partial<ImportRow>)];
   const back = withAsset.map((r) => ({ ...r }));
-  fails([{ ...back[0], assetId: "asset-2" }, back[1]], "check-import-changed");
-  fails([back[0], { ...back[1], isExternal: undefined }], "check-import-changed");
-  fails([back[0], { ...back[1], isExternal: true }], "check-import-changed");
+  const changed = (rows: unknown[]) => assert.throws(() => importPayload(withAsset, rows), (e: unknown) => e instanceof HostError && e.code === "check-import-changed");
+  changed([{ ...back[0], assetId: "asset-2" }, back[1]]);
+  changed([back[0], { ...back[1], isExternal: undefined }]);
+  changed([back[0], { ...back[1], isExternal: true }]);
+  // A sent asset that comes back absent is put up with (the payload is checkImport's row).
+  assert.equal(importPayload(withAsset, [{ ...back[0], assetId: undefined }, back[1]]).length, 2);
   assert.equal(importPayload(withAsset, [back[0], back[1]]).length, 2);
 });
 
@@ -473,6 +476,10 @@ test("holdingsMatch: cash (absent is 0) and each asset's quantity and cost withi
   assert.ok(holdingsMatch([cash(7788.1738), sec("asset-1", 8, 1900)], expected));
   assert.ok(holdingsMatch([cash(7788.1739), sec("asset-1", 8.0001, 1900.0001)], expected), "the bound is included");
   assert.ok(!holdingsMatch([cash(7788.17391), sec("asset-1", 8, 1900)], expected));
+  // Exactly ₹0.0001 off, with a float that is exactly 1: the bound itself passes.
+  assert.ok(holdingsMatch([cash(1)], { cash: D("1.0001"), securities: new Map() }));
+  assert.ok(holdingsMatch([cash(1)], { cash: D("0.9999"), securities: new Map() }));
+  assert.ok(!holdingsMatch([cash(1)], { cash: D("1.00010000001"), securities: new Map() }));
   assert.ok(!holdingsMatch([cash(7788.1738), sec("asset-1", 8.00011, 1900)], expected));
   assert.ok(!holdingsMatch([cash(7788.1738), sec("asset-1", 8, 1900.00011)], expected));
   assert.ok(!holdingsMatch([cash(7788.1738)], expected), "a missing holding");
@@ -527,6 +534,35 @@ test("the lock: tasks on one key run one at a time, in order, a failure not bloc
   assert.deepEqual(log, ["a start", "c", "a end", "b"]);
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(q.busy("k"), false);
+});
+
+test("the lock: a task's cleanup never drops a later task's place in the queue", async () => {
+  const q = new KeyedQueue();
+  const log: string[] = [];
+  const gates: (() => void)[] = [];
+  const slow = (name: string) => () => new Promise<void>((resolve) => {
+    log.push(`${name} start`);
+    gates.push(() => {
+      log.push(`${name} end`);
+      resolve();
+    });
+  });
+  const a = q.run("k", slow("a"));
+  const b = q.run("k", slow("b"));
+  await new Promise((r) => setTimeout(r, 0));
+  gates.shift()!();
+  await a;
+  await new Promise((r) => setTimeout(r, 0));
+  // a has finished and cleaned up; b runs; c must still wait for b.
+  const c = q.run("k", slow("c"));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(log, ["a start", "a end", "b start"]);
+  gates.shift()!();
+  await b;
+  await new Promise((r) => setTimeout(r, 0));
+  gates.shift()!();
+  await c;
+  assert.deepEqual(log, ["a start", "a end", "b start", "b end", "c start", "c end"]);
 });
 
 test("host errors: fixed descriptions with positions only", () => {
