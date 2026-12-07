@@ -281,10 +281,13 @@ export class FakeHost implements HostPort {
     this.calls.push(name);
     const index = this.calls.length;
     for (const h of [...this.hooks]) await h({ name, index, phase: "before", args });
-    const result = await body();
+    // The reply is copied before the after-hooks run: a hook that changes the host's state then (as
+    // another tab would, after the call) can't reach back into a reply already given; one that means
+    // to tamper with the reply itself changes this copy. An unsubscribe function is returned as it is.
+    const raw = await body();
+    const result = typeof raw === "function" ? raw : copy(raw);
     for (const h of [...this.hooks]) await h({ name, index, phase: "after", args, result });
-    // Data is copied; an unsubscribe function is returned as it is.
-    return typeof result === "function" ? result : copy(result);
+    return result;
   }
 
   listAccounts(): Promise<HostAccount[]> {
@@ -309,8 +312,10 @@ export class FakeHost implements HostPort {
   listActivities(accountId: string): Promise<HostActivity[]> {
     return this.around("listActivities", [accountId], () => {
       const visible = new Set(this.accounts.filter((a) => !a.isArchived).map((a) => a.id));
+      // Newest first, as 3.13.1's repository orders them (activity date, then creation, descending).
       return this.rows
         .filter((r) => visible.has(r.accountId) && (accountId === "" || r.accountId === accountId))
+        .sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : b.seq - a.seq))
         .map(({ seq: _, ...r }) => ({ ...r, assetId: r.assetId ?? "" }) as HostActivity);
     });
   }
@@ -366,8 +371,11 @@ export class FakeHost implements HostPort {
 
   holdings(accountId: string): Promise<HostHolding[]> {
     return this.around("holdings", [accountId], () => {
-      if (this.holdingsPending) throw new Error("HoldingsPending");
-      return this.computeHoldings(this.calculated.get(accountId) ?? []);
+      // 3.13.1 (holdings_read.rs, `require_complete`): an account with nothing calculated yet is
+      // withheld (HoldingsPending, CALCULATION_REQUIRED); one pending with a calculation shows that.
+      const calculated = this.calculated.get(accountId);
+      if (this.holdingsPending || calculated === undefined) throw new Error("HoldingsPending");
+      return this.computeHoldings(calculated);
     });
   }
 
