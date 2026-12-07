@@ -712,6 +712,8 @@ test("checks: s10's recoveries pass as s01 does, with C11 comparing the stored r
   expectChecks("s10 a", recovered, reportOf(a, d.files));
   const b = emptyFake();
   importInto(b, analyse(b, statementOf(d.files), LISTINGS, TZ).analysis, storedRows(d, () => true), { crashInStep4: 2 });
+  // The fixture's wrong uncommitted 17/11 key, [0, 0] (round 15), as the step 5 test stages it.
+  setKey(b, b.record!.generation, "2026-11-17", { lo: D("0"), hi: D("0") });
   expectChecks("s10 b", recovered, reportOf(b, d.files));
   // d, h, f after an interrupted Forget.
   const f = afterForget();
