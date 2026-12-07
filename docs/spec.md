@@ -278,15 +278,15 @@ penultimate balance) about a minute, as a 16,011-row case did in a review.
 That benchmark is skipped by `pnpm test` and CI; run it alone with `PMS_WORST=1`, under the
 memory-cap wrapper (`systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax=0`, with
 `timeout 120`), as the file's header shows. Moving
-the analysis off the UI thread is step 8's; the budget isn't retuned here. If it runs out first, the first complete
-matching found (or, before any, the complete matching the initial maximum matching gave) is taken
-as not eligible, and the drop is refused (`pairing-budget`); its walk is that fallback matching's, so
-an empty interval on it isn't reported (`interval-empty` would claim what the search never
-established). A search that finished and found no eligible matching reports `interval-empty`. When C5's matching-independent parts
+the analysis off the UI thread is step 8's; the budget isn't retuned here. If either cap stops the
+search first (the 20,000 matchings or the work budget), the first complete matching found (or,
+before any, the complete matching the initial maximum matching gave) is taken as not eligible, and
+the drop is refused (`pairing-budget`): an eligible matching may lie past the cap. Its walk is that
+fallback matching's, so an empty interval on it isn't reported (`interval-empty` would claim what
+the search never established). Only a search that ran through every candidate matching without an
+eligible one reports `interval-empty`, a C5 failure. When C5's matching-independent parts
 already fail (the footers, a missing key, the opening, or the stored walk of §3.4), no matching can
-be eligible, and the search stops at the first. If none of those is eligible, the
-first complete matching is taken as if none were, so C5 fails and the drop is refused rather than
-searched for longer. A leg and a row are candidates for each other when:
+be eligible, and the search stops at the first. A leg and a row are candidates for each other when:
 
 - Buy/Sell row ↔ trade: name (carry-ins by nameHash), side (sign of Buy/Sell Amount), Tran Date =
   trade date, Set Date = settlement date, |Buy/Sell Amount| within ₹0.005 of amount (either
