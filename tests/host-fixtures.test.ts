@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { accountKey, intervalKey, parseRecord, recordId } from "../src/core/index.ts";
 import { readDrop } from "../src/wealthspectrum/index.ts";
-import { type Evaluation, RECORD_PREFIX, accountChoices, evaluateDrop, firstRunState, forgetAccount, importDrop, parseInterval } from "../src/host/index.ts";
+import { type Evaluation, IMPORT_SETTLED_MS, RECORD_PREFIX, accountChoices, evaluateDrop, firstRunState, forgetAccount, importDrop, parseInterval } from "../src/host/index.ts";
 import { TZ, type World, answerFirstRun, drop, read, statementOf, world } from "./support/host-world.ts";
 import { type Act, type Securities, type TradeRow, expectedId, kolkataInstant, tupleTable } from "./support/stored-fake.ts";
 
@@ -228,7 +228,9 @@ test("host fixtures s10 a–c: a crash mid-import recovers with the same drop, s
   assert.ok(staged.batch && staged.to === null);
   // c: another drop while the batch is open.
   await refused(w, accountId, S03(), "s10 c", step("s10-interrupted", "c").checks);
-  // a: the same drop again sends the 10 missing rows.
+  // a: the same drop again sends the 10 missing rows, once the crashed submission can't land (it
+  // never answered, so it's uncertain for ten minutes).
+  w.clock.advance(IMPORT_SETTLED_MS);
   const mark = w.host.calls.length;
   const { outcome } = await imports(w, accountId, "s10-interrupted", "a", { files: S01(), checks: RECOVERED() });
   assert.ok(outcome.kind === "imported" && outcome.sent === 10 && outcome.holdingsChecked);

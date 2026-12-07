@@ -10,7 +10,7 @@ import { type CallEvent, FakeHost, contractMultiplier, fakeClock } from "../src/
 import {
   type HostDeps, type ImportRow, HOLDINGS_TIMEOUT_MS, IMPORT_SETTLED_MS, KeyedQueue, PendingHolds, accountChoices, assetOwnerKey, changeBlock, chooseAccount, confirmListing,
   createAccount, evaluateDrop, forgetAccount, importDrop, isOne, listingKey, listingOwnerKey, multiplierIsOne, parseAccounting, rankResults, readListing,
-  readSalt, recordAssetIdHeld, rustDecimalFromF64, rustDecimalFromPlain, sdkPort, secureUuid, serdeJsonValue, suggestListings,
+  readSalt, recordAssetIdHeld, rustDecimalFromF64, rustDecimalFromStr, sdkPort, secureUuid, serdeJsonValue, suggestListings,
 } from "../src/host/index.ts";
 import { csvDrop } from "./support/csv-drop.ts";
 import { IND, POW, TEX, TZ, type World, answerFirstRun, restart, statementOf, world } from "./support/host-world.ts";
@@ -451,9 +451,11 @@ test("C14: the multiplier as rust_decimal 1.43.0 reads it, in the guard and the 
   for (const v of [1.0000000000000002, 1e30, 1, -2, 0]) assert.equal(multiplierIsOne(p(v)), true, String(v));
   for (const v of [1.000000000000001, 2, 0.5]) assert.equal(multiplierIsOne(p(v)), false, String(v));
   // Text through Decimal::from_str: rounded on the 29th fractional digit; anything it refuses is the default 1.
-  assert.equal(rustDecimalFromPlain("1.00000000000000000000000000004") !== "error" && isOne(rustDecimalFromPlain("1.00000000000000000000000000004") as never), true);
+  assert.equal(rustDecimalFromStr("1.00000000000000000000000000004") !== "error" && isOne(rustDecimalFromStr("1.00000000000000000000000000004") as never), true);
   for (const v of ["1.00000000000000000000000000004", "0.99999999999999999999999999995", "1.", "+1", " 2", "2 ", "abc", "-5", "0", ""]) assert.equal(multiplierIsOne(p(v)), true, v);
-  for (const v of ["1.0000000000000000000000000001", "2", ".5", "1e0", "1_0", "10E-1"]) assert.equal(multiplierIsOne(p(v)), false, v);
+  for (const v of ["1.0000000000000000000000000001", "2", ".5", "1_0", "2e0"]) assert.equal(multiplierIsOne(p(v)), false, v);
+  // An exponent as the crate reads it (from_scientific_lossy): 1e0 and 10E-1 are 1.
+  for (const v of ["1e0", "10E-1", "1E+0"]) assert.equal(multiplierIsOne(p(v)), true, v);
   // The fake reads it the same way.
   const asset = (v: unknown) => ({ id: "a", symbol: "S", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY", metadata: { contractMultiplier: v } });
   assert.equal(contractMultiplier(asset(1.0000000000000002)).toString(), "1");
@@ -785,8 +787,8 @@ test("C14 (RD3, RD8): from_f64 rounds each excess digit on 5 or more; from_str r
   assert.equal(show(rustDecimalFromF64(8.428571701049805)), "842857170104981e-14");
   assert.equal(show(rustDecimalFromF64(10.571428298950195)), "105714282989502e-13");
   assert.equal(show(rustDecimalFromF64(0.0045000000000000005)), "4500000000000001e-18");
-  assert.deepEqual(rustDecimalFromPlain("0.10000000000000000000000000006"), { mantissa: 1000000000000000000000000001n, scale: 28, negative: false });
-  assert.deepEqual(rustDecimalFromPlain("0.10000000000000000000000000004"), { mantissa: 1000000000000000000000000000n, scale: 28, negative: false });
+  assert.deepEqual(rustDecimalFromStr("0.10000000000000000000000000006"), { mantissa: 1000000000000000000000000001n, scale: 28, negative: false });
+  assert.deepEqual(rustDecimalFromStr("0.10000000000000000000000000004"), { mantissa: 1000000000000000000000000000n, scale: 28, negative: false });
 });
 
 test("C7 (K1, K2): bindings are read back only with a mark and only for valid ISINs", () => {

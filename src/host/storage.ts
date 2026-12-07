@@ -18,6 +18,7 @@ import {
 import { Decimal } from "../wealthspectrum/decimal.ts";
 import type { LocalDate } from "../wealthspectrum/types.ts";
 import { HostError, asHostError } from "./errors.ts";
+import { validAssetId } from "./ids.ts";
 import type { HostPort, Random } from "./port.ts";
 import type { KeyedQueue } from "./lock.ts";
 
@@ -111,6 +112,9 @@ export function reachableRecord(r: AccountRecord): boolean {
   if (r.batch && r.to !== null && r.batch.from > addDays(r.to, 1)) return false;
   const uncommitted = r.intervalDates.filter((d) => r.to === null || d > r.to);
   if (uncommitted.some((d) => !r.batch || d < r.batch.from || d > r.batch.to)) return false;
+  // Bindings only as the mark writes them: at least one, each a storable asset ID, no asset twice.
+  const bound = r.batch?.assets === undefined ? undefined : Object.values(r.batch.assets);
+  if (bound !== undefined && (bound.length === 0 || new Set(bound).size !== bound.length || !bound.every(validAssetId))) return false;
   return true;
 }
 

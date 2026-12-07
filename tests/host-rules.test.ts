@@ -13,6 +13,7 @@ import {
   confirmListing, createAccount, ensureSalt, evaluateDrop, firstRunState, forgetAccount, hasImportedActivities, importDrop, readAccounts, listingKey,
   listingOf, listingOwner, listingOwnerKey, rankResults, recordAssetId, rememberedAccount, searchListings, serializeListing, storageDelete, storageRead, suggestListings,
   PendingHolds,
+  IMPORT_SETTLED_MS,
 } from "../src/host/index.ts";
 import { IND, POW, TZ, type World, answerFirstRun, restart, statementOf, world } from "./support/host-world.ts";
 
@@ -68,14 +69,16 @@ test("accounts: a reply that isn't a list is a host error, an entry the add-on c
   for (const reply of [{ name: "PMS" }, { id: "" }, { id: "a b" }, null]) {
     const host = new FakeHost();
     host.createAccount = async () => reply as never;
-    assert.deepEqual(await createAccount(host, new KeyedQueue(), "f".repeat(64)), { ok: false, reason: "uncertain" });
+    const r = await createAccount(host, new KeyedQueue(), "f".repeat(64));
+    assert.ok(!r.ok && r.reason === "uncertain");
     assert.equal(host.storage.size, 0);
   }
   const host = new FakeHost();
   host.createAccount = async () => {
     throw new Error("lost reply");
   };
-  assert.deepEqual(await createAccount(host, new KeyedQueue(), "f".repeat(64)), { ok: false, reason: "uncertain" });
+  const r = await createAccount(host, new KeyedQueue(), "f".repeat(64));
+  assert.ok(!r.ok && r.reason === "uncertain");
 });
 
 test("accounts: a remembered account Wealthfolio no longer lists is asked for again", async () => {
@@ -346,6 +349,8 @@ test("protocol: saved rows moved a minute after the screen retime the missing on
   });
   await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)));
   w.host.hooks = [];
+  // The crash came before import answered: that submission waits out its ten minutes first.
+  w.clock.advance(IMPORT_SETTLED_MS);
   const screen = await evaluateDrop(w.deps, accountId, statementOf(S01));
   assert.ok(screen.importable && screen.analysis!.batch.kind === "recovery");
   // Both saved rows a minute later: the same date and order, so the checks still pass, but the

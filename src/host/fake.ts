@@ -395,7 +395,7 @@ export class FakeHost implements HostPort {
       const local = (a: FakeAsset): SearchResult => ({
         symbol: `${a.symbol}${a.exchangeMic === "XNSE" ? ".NS" : a.exchangeMic === "XBOM" ? ".BO" : ""}`, canonicalSymbol: a.symbol, canonicalExchangeMic: a.exchangeMic,
         exchangeMic: a.exchangeMic, exchange: a.exchangeMic === "XNSE" ? "NSE" : a.exchangeMic, currency: a.quoteCcy, quoteType: a.instrumentType,
-        shortName: a.name ?? a.symbol, longName: a.name ?? a.symbol, isExisting: true, existingAssetId: a.id, score: 100,
+        shortName: a.name ?? a.symbol, longName: a.name ?? a.symbol, isExisting: true, existingAssetId: a.id, score: 100, quoteMode: a.quoteMode ?? "MARKET",
       });
       const existing: SearchResult[] = [];
       const seen = new Set<string>();
@@ -501,6 +501,8 @@ export class FakeHost implements HostPort {
       const asset = r.assetId !== undefined ? this.assets.find((a) => a.id === r.assetId) : this.assetByKey(r.instrumentType, r.symbol, r.exchangeMic);
       if (r.assetId === undefined && asset) out.assetId = asset.id;
       if (asset) out.symbolName = asset.name ?? null;
+      // The resolved asset's own quote mode (an existing one may be priced manually).
+      if (asset) out.quoteMode = asset.quoteMode ?? "MARKET";
     }
     if (!account) {
       out.isValid = false;

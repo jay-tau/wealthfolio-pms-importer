@@ -99,6 +99,8 @@ export interface SearchResult {
   isExisting?: boolean | null;
   existingAssetId?: string | null;
   score?: number | null;
+  /** An existing asset's quote mode ("MARKET" or "MANUAL"), as 3.13.1's summary of it carries. */
+  quoteMode?: string | null;
 }
 
 /** `assets.getProfile(assetId)`: the fields compared with a confirmed listing (spec §5). */

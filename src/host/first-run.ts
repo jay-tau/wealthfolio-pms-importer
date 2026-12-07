@@ -7,7 +7,7 @@ import { fingerprintOf } from "../core/index.ts";
 import type { Statement } from "../wealthspectrum/types.ts";
 import { type AccountChoices, accountChoices, rememberedAccount } from "./accounts.ts";
 import type { HostDeps } from "./deps.ts";
-import { readListings, tradedIsins } from "./listings.ts";
+import { listingOwner, readListings, tradedIsins } from "./listings.ts";
 import type { HostAccount } from "./port.ts";
 import { ensureSalt } from "./storage.ts";
 
@@ -26,7 +26,7 @@ export interface FirstRunState {
   accountQuestion?: AccountChoices;
   /** Shown with the account question (spec §7.2: one device). */
   oneDeviceNote: boolean;
-  /** One card per traded ISIN without a confirmed listing, in ISIN order. */
+  /** One card per traded ISIN without a confirmed listing (or whose listing's owner key is missing), in ISIN order. */
   listingQuestions: ListingQuestion[];
   /** Nothing left to ask. */
   done: boolean;
@@ -39,7 +39,14 @@ export async function firstRunState(deps: HostDeps, statement: Pick<Statement, "
   const accountQuestion = account ? undefined : await accountChoices(deps.host, fingerprint);
   const isins = tradedIsins(statement);
   const listings = await readListings(deps.host, isins);
-  const listingQuestions = isins.filter((isin) => listings[isin] === undefined).map((isin) => ({
+  // A card for each ISIN without a mapping, and for one whose listing nobody owns (its owner key
+  // missing or stale): confirming the same listing again claims it, which the import needs (§5).
+  const asked: string[] = [];
+  for (const isin of isins) {
+    const l = listings[isin];
+    if (l === undefined || (await listingOwner(deps.host, l)) === undefined) asked.push(isin);
+  }
+  const listingQuestions = asked.map((isin) => ({
     isin, name: statement.trades.find((t) => statement.isinByName.get(t.name) === isin)!.name,
   }));
   return {

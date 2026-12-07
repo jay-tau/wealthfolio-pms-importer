@@ -34,6 +34,7 @@ const TEXTS = {
   "listing-changed": "A security's confirmed listing or its owner changed while the add-on was working on it, perhaps in another tab; drop the files again",
   "asset-manual": "A security's Wealthfolio asset is priced manually, so importing would write the trade prices into its quotes: switch it to market pricing in Wealthfolio, then drop the files again",
   "asset-binding": "The import can't record which asset a security's trades were sent with",
+  "asset-appeared": "A Wealthfolio asset for a security appeared while the add-on was importing (perhaps one priced manually); drop the files again",
 } as const;
 
 export type HostErrorCode = keyof typeof TEXTS;

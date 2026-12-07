@@ -3,10 +3,10 @@
 //
 // - `Decimal::from_f64` (decimal.rs `from_f64` and `base2_to_decimal`, with `remove_excess_bits`):
 //   3.13.1 reads a numeric `metadata.contractMultiplier` this way;
-// - `Decimal::from_str` for plain decimal text (str.rs `parse_str_radix_10`): an optional sign, digits
-//   with an optional point; digits past what 96 bits and 28 places hold are rounded on the next digit
-//   alone (5 or more rounds up). Text with underscores or an exponent, which the crate also reads,
-//   isn't handled here: callers treat it as unknown;
+// - `Decimal::from_str` (str.rs `parse_str_radix_10`, then decimal.rs `from_scientific_lossy` for text
+//   with an exponent): a sign, digits, one point and underscores after the first digit; digits past
+//   what 96 bits and 28 places hold rounded on the next digit alone (5 or more rounds up); exponents
+//   exactly, but for the two cases the crate itself rounds, which are reported as not known;
 // - `to_f64` (decimal.rs `as_f64`): how every holdings value is sent as a float.
 
 /** A rust_decimal value: an unsigned 96-bit mantissa, a scale of 0 to 28, and a sign. */
@@ -95,33 +95,46 @@ function base2ToDecimal(start: bigint, exponent2: number, positive: boolean): Ru
 }
 
 /**
- * `Decimal::from_str` for plain decimal text (`-1.5`, `+2`, `.5`, `1.`); "unsupported" for text
- * with an exponent or underscores, whose reading this module doesn't reproduce; "error" for text
- * the crate refuses (no digit, too many integer digits, any other character, surrounding spaces
- * included: it doesn't trim).
+ * `parse_str_radix_10` (str.rs): an optional sign first, digits with at most one point, and
+ * underscores anywhere after the first digit (separators, skipped); digits past what 96 bits and
+ * 28 places hold are rounded on the next digit alone (5 or more rounds up). "error" for anything
+ * else (no digit, a second point, any other character, surrounding spaces included: it doesn't
+ * trim), and for an integer part past 96 bits.
  */
-export function rustDecimalFromPlain(text: string): RustDecimal | "unsupported" | "error" {
-  // An exponent goes to the crate's scientific reader, and underscores are separators to it.
-  if (/[eE_]/.test(text)) return "unsupported";
-  // Anything else that isn't plain decimal text (a space, a letter, two points) the crate refuses.
-  const m = /^([+-]?)(\d*)(?:\.(\d*))?$/.exec(text);
-  if (!m) return "error";
-  const [, sign, int, frac = ""] = m;
-  if (int === "" && frac === "") return "error";
-  const negative = sign === "-";
+function parseRadix10(text: string): RustDecimal | "error" {
+  let i = 0;
+  let negative = false;
+  if (text[0] === "-" || text[0] === "+") {
+    negative = text[0] === "-";
+    i = 1;
+  }
+  let int = "";
+  let frac = "";
+  let point = false;
+  let seen = false;
+  for (; i < text.length; i++) {
+    const c = text[i];
+    if (c >= "0" && c <= "9") {
+      seen = true;
+      if (point) frac += c;
+      else int += c;
+    } else if (c === "." && !point) point = true;
+    else if (c === "_" && seen) continue;
+    else return "error";
+  }
+  if (!seen) return "error";
   let data = 0n;
   let scale = 0;
-  const digits = [...int].map(Number);
-  for (const d of digits) {
+  for (const d of int) {
     data = data * 10n + BigInt(d);
     if (data >= TWO_96) return "error";
   }
   const fraction = [...frac].map(Number);
-  for (let i = 0; i < fraction.length; i++) {
-    const next = data * 10n + BigInt(fraction[i]);
+  for (let k = 0; k < fraction.length; k++) {
+    const next = data * 10n + BigInt(fraction[k]);
     // Past 28 places, or past 96 bits: the crate rounds on this digit alone and stops.
     if (scale >= MAX_SCALE || next >= TWO_96) {
-      if (fraction[i] >= 5) {
+      if (fraction[k] >= 5) {
         data += 1n;
         if (data >= TWO_96) {
           if (scale === 0) return "error";
@@ -137,14 +150,48 @@ export function rustDecimalFromPlain(text: string): RustDecimal | "unsupported" 
   return { mantissa: data, scale, negative };
 }
 
+/**
+ * `Decimal::from_str` (decimal.rs): parse_str_radix_10, and, when that fails and the text has an
+ * `e` or `E`, `from_scientific_lossy`: split at the first one, the base read by parse_str_radix_10,
+ * the exponent an optional `-` then a `u32` as Rust reads one (an optional `+`, digits). "error"
+ * where the crate refuses; "unsupported" for the two cases whose rounding this module doesn't
+ * reproduce (a negative exponent pushing the scale past 28, which rescales; a positive one pushing
+ * the mantissa past 96 bits, which `checked_mul` may round), counted as not known.
+ */
+export function rustDecimalFromStr(text: string): RustDecimal | "unsupported" | "error" {
+  const plain = parseRadix10(text);
+  if (plain !== "error") return plain;
+  const at = text.search(/[eE]/);
+  if (at < 0) return "error";
+  const base = parseRadix10(text.slice(0, at));
+  if (base === "error") return "error";
+  let exp = text.slice(at + 1);
+  const negativeExp = exp.startsWith("-");
+  if (negativeExp) exp = exp.slice(1);
+  if (!/^\+?\d+$/.test(exp)) return "error";
+  const n = BigInt(exp.replace("+", ""));
+  if (n > 4_294_967_295n) return "error";
+  const e = Number(n);
+  if (negativeExp) {
+    if (e > MAX_SCALE) return "error";
+    if (base.scale + e > MAX_SCALE) return "unsupported";
+    return { ...base, scale: base.scale + e };
+  }
+  if (e <= base.scale) return { ...base, scale: base.scale - e };
+  if (e > MAX_SCALE) return "error";
+  const mantissa = base.mantissa * 10n ** n;
+  if (mantissa >= TWO_96) return "unsupported";
+  return { mantissa, scale: base.scale, negative: base.negative };
+}
+
 const ONE: RustDecimal = { mantissa: 1n, scale: 0, negative: false };
 
 /**
  * 3.13.1's contract multiplier for a non-option asset (assets_model.rs,
  * `explicit_contract_multiplier_from_asset_metadata`): `metadata.contractMultiplier` as a JSON number
  * through `Decimal::from_f64`, or as text through `Decimal::from_str`, kept when above zero; anything
- * else (absent, not a number or text, unreadable, zero or less) is the default, 1. Undefined when
- * the text is a form this module doesn't reproduce (an exponent, underscores): not known.
+ * else (absent, not a number or text, text the crate refuses, zero or less) is the default, 1.
+ * Undefined only for the two scientific cases whose rounding isn't reproduced: not known.
  */
 export function effectiveContractMultiplier(metadata: unknown): RustDecimal | undefined {
   if (typeof metadata !== "object" || metadata === null || Array.isArray(metadata)) return ONE;
@@ -154,7 +201,7 @@ export function effectiveContractMultiplier(metadata: unknown): RustDecimal | un
     return d && isPositive(d) ? d : ONE;
   }
   if (typeof v === "string") {
-    const d = rustDecimalFromPlain(v);
+    const d = rustDecimalFromStr(v);
     if (d === "unsupported") return undefined;
     return d !== "error" && isPositive(d) ? d : ONE;
   }

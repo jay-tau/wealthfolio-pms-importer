@@ -302,7 +302,8 @@ const machine: hegel.stateful.StateMachine<Model> = {
       // A submitted batch whose rows are gone may still be landing them: each session (a reload
       // starts a new one) waits ten minutes from when it first sees it, writing nothing.
       const waitOut = async (deps: typeof w.deps) => {
-        if (recordOf(m)?.batch?.submittedAt === undefined) return;
+        const b = recordOf(m)?.batch;
+        if (b?.submittedAt === undefined || b.settled === true) return;
         const before = w.host.snapshot();
         assert.equal((await forgetAccount(deps, m.accountId)).kind, "import-pending");
         assert.equal(w.host.snapshot(), before, "a waiting Forget changes nothing");

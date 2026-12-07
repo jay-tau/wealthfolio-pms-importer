@@ -98,7 +98,11 @@ export type ImportOutcome =
 
 interface Run {
   stage: ImportStage;
-  /** Completion events counted when `import` was called: a read after a later one is fresh (§6). */
+  /**
+   * Completion events counted when this run called `import`: a read after a later one is fresh
+   * (§6). Infinity until then: a run that sends nothing (a recovery) has no event of its own, so it
+   * always needs two matching reads a poll apart.
+   */
   baseline: number;
   /** The record text this run expects in storage before its next write of it: step 1's, then its own. */
   expected: string | null;
@@ -109,7 +113,7 @@ interface Run {
 /** Runs §7.2 steps 1–4 for the drop the screen evaluated, under the account's lock. */
 export function importDrop(deps: HostDeps, screen: Evaluation): Promise<ImportOutcome> {
   return deps.locks.run(accountLockKey(screen.accountId), async () => {
-    const run: Run = { stage: "rerun", baseline: 0, expected: null, recalc: new Recalculation(), unsubscribe: [] };
+    const run: Run = { stage: "rerun", baseline: Number.POSITIVE_INFINITY, expected: null, recalc: new Recalculation(), unsubscribe: [] };
     try {
       const planned = await deps.locks.run(LISTINGS_LOCK, () => planAndSend(deps, screen, run));
       if ("kind" in planned) return planned;
@@ -147,6 +151,7 @@ async function failed(deps: HostDeps, accountId: string, run: Run, e: unknown): 
 }
 
 interface Planned {
+  statement: Evaluation["statement"];
   analysis: DropAnalysis;
   staged: AccountRecord;
   facts: AccountFacts;
@@ -192,16 +197,21 @@ async function planAndSend(deps: HostDeps, screen: Evaluation, run: Run): Promis
     // Every concrete asset re-read (profile, quote mode, multiplier, owner), no asset under two ISINs.
     await verifyAssets(host, analysis, fresh.listings, fresh.stored.activities, payload, staged.batch!.assets);
     for (const r of payload) if (isTrade(r) && r.assetId !== undefined) sentAssets.set(r.sourceRecordId, r.assetId);
-    // Just before submitting (spec §7.2's tab rule, as far as `import` allows): every storage key
-    // step 1 read (mappings, owners, the index, the salt, intervals), the account's activities, and
-    // its C3 facts (3.13.1's import doesn't apply the add-on's account rules).
+    // The final guard, just before submitting (spec §7.2's tab rule, as far as `import` allows):
+    // the trades going out without an asset resolved again (an asset that appeared since, 3.13.1
+    // would put them on, perhaps one priced manually), every concrete asset's profile and owner,
+    // every storage key step 1 read (mappings, owners, the salt, intervals), the account's
+    // activities, and its C3 facts (3.13.1's import doesn't apply the add-on's account rules).
+    await expectUnresolved(host, payload);
+    await expectConcreteAssets(host, payload, analysis, fresh.listings);
     await expectReads(host, accountId, fresh);
     await expectActivities(host, accountId, fresh);
     await expectAccount(host, accountId, fresh.facts);
     // The submitted mark, with the asset each ISIN's trades go out with, then the last moment
     // before anything is sent: the zone must still be the pinned one, read right before `import`.
     const submittedAt = deps.clock.now();
-    current = { ...staged, batch: { ...staged.batch!, submittedAt, ...withBindings(staged.batch!.assets, payload, analysis) } };
+    const { settled: _, ...unsettled } = staged.batch!;
+    current = { ...staged, batch: { ...unsettled, submittedAt, ...withBindings(staged.batch!.assets, payload, analysis) } };
     deps.holds.marked(PendingHolds.key(accountId, staged.batch!.planHash, submittedAt), deps.clock.monotonic());
     await writeOwnRecord(host, accountId, run, current);
     await expectPinnedZone(host, staged);
@@ -210,8 +220,12 @@ async function planAndSend(deps: HostDeps, screen: Evaluation, run: Run): Promis
     try {
       result = await host.importActivities(payload);
     } catch {
+      // No answer to trust (a timeout, a lost reply): the submission stays uncertain.
       throw new HostError("import-rejected", { call: "activities.import" });
     }
+    // `import` returned, whatever its summary says: none of this submission's rows can land later.
+    current = { ...current, batch: { ...current.batch!, settled: true } };
+    await writeOwnRecord(host, accountId, run, current);
     checkSummary(result, rows.length);
   }
   run.stage = "read-back";
@@ -221,7 +235,7 @@ async function planAndSend(deps: HostDeps, screen: Evaluation, run: Run): Promis
   // trades are the ones planned (a row Wealthfolio flagged for review, say, records nothing).
   verified(commit(analysis, current, afterImport, { timezoneNow: staged.timezone, resolved }));
   for (const { isin, assetId, planned } of toRecord) resolved[isin] = coreListing(await recordAssetIdHeld(host, isin, assetId, planned));
-  return { analysis, staged: current, facts: fresh.facts, resolved, listings: fresh.listings, sent: rows.length };
+  return { statement: screen.statement, analysis, staged: current, facts: fresh.facts, resolved, listings: fresh.listings, sent: rows.length };
 }
 
 /** Step 3's wait and step 4, under the account's lock only. */
@@ -232,7 +246,10 @@ async function waitAndPublish(deps: HostDeps, accountId: string, p: Planned, run
     run.stage = "wait";
     await waitForHoldings(deps, accountId, expectedHoldings(analysis, { ...toCoreListings(p.listings), ...resolved }), run.recalc, run.baseline);
   }
-  // Step 4: the read-back verified (`commit`, with the zone re-read for it) and C3 re-read.
+  // Step 4. Each write comes right after its validation group (spec §7.2's tab rule): the
+  // activities read back and verified (`commit`, and no foreign row), the zone, C3's facts, then
+  // the record, with no other call between; each group must give the same checkpoint as the first
+  // (an instant moved within its day during the writes changes the digest, and stops it).
   run.stage = "read-back";
   const validate = async () => {
     const storedAfter = await readBack(host, accountId, staged.timezone);
@@ -242,24 +259,71 @@ async function waitAndPublish(deps: HostDeps, accountId: string, p: Planned, run
     return ok;
   };
   const result = await validate();
+  const same = (v: { record: AccountRecord; intervals: unknown }) => {
+    if (canonical({ record: v.record, intervals: v.intervals }) !== canonical({ record: result.record, intervals: result.intervals })) {
+      throw new HostError("read-back", { readBack: { changedDuringPublish: true } });
+    }
+  };
   run.stage = "publish";
-  // The tab rule: the record re-read right before each interval key's write.
   for (const [date, interval] of Object.entries(result.intervals).sort(([a], [b]) => (a < b ? -1 : 1))) {
+    same(await validate());
     await expectRecord(host, accountId, run);
     await writeInterval(host, accountId, staged.generation, date as LocalDate, interval);
   }
-  // The final validation, after the interval writes: the same read-back, zone and C3, giving the
-  // same checkpoint; then the record re-read right before the checkpoint is written.
-  const last = await validate();
-  // (Equivalent mutant, step 7 round 4 sweep X15: `commit` builds the checkpoint from the plan and
-  // the rows it has just verified to be the planned ones, so two that pass give the same one; this
-  // repeats that.)
-  if (canonical({ record: last.record, intervals: last.intervals }) !== canonical({ record: result.record, intervals: result.intervals })) {
-    throw new HostError("read-back", { readBack: { changedDuringPublish: true } });
-  }
+  // Before the checkpoint, the whole of step 1 again: a fresh run started now (a recovery with
+  // nothing left to send) must be importable, the same batch, and give the same checkpoint; it
+  // re-reads the record, listings, owners, assets, activities, the zone and C3. Then the record,
+  // right before it's written.
+  same(await reEvaluate(deps, accountId, p, run));
   await expectRecord(host, accountId, run);
   await writeRecordText(host, accountId, run, result.record);
   return { kind: "imported", record: result.record, sent: p.sent, holdingsChecked: analysis.holdingsCheck };
+}
+
+/**
+ * Step 1 again, before the checkpoint: the drop evaluated afresh (every read a new run would make)
+ * must be importable, this very batch with nothing left to send, its record the one this run wrote
+ * last; its checkpoint is what publishing would write.
+ */
+async function reEvaluate(deps: HostDeps, accountId: string, p: Planned, run: Run): Promise<Extract<ReturnType<typeof commit>, { ok: true }>> {
+  const again = await evaluateDrop(deps, accountId, p.statement);
+  const a = again.analysis;
+  if (!again.importable || !a || a.toSend.length || a.planHash !== p.staged.batch!.planHash) throw new HostError("read-back", { readBack: { changedDuringPublish: true } });
+  if (again.record.kind !== "ok" || again.record.text !== run.expected) throw new HostError("record-changed");
+  return verified(commit(a, p.staged, again.stored.activities, { timezoneNow: again.timezoneNow, resolved: toCoreListings(again.listings) }));
+}
+
+/**
+ * The trades going out without an asset, resolved again by `checkImport` right before the final
+ * guard: an asset with their instrument key that appeared since (3.13.1 would put them on it at
+ * `import`, and write quotes into it if it's priced manually) stops the import.
+ */
+async function expectUnresolved(host: HostPort, payload: readonly ImportRow[]): Promise<void> {
+  const open = payload.filter((r) => isTrade(r) && r.assetId === undefined);
+  if (!open.length) return;
+  const again = importPayload(open, await call("activities.checkImport", () => host.checkImport(open)));
+  const appeared = again.filter((r) => r.assetId !== undefined).map((r) => r.sourceRecordId);
+  if (appeared.length) throw new HostError("asset-appeared", { recordIds: appeared });
+}
+
+/** Every concrete asset sent, its profile (quote mode and multiplier included) and owner re-read in the final guard. */
+async function expectConcreteAssets(host: HostPort, payload: readonly ImportRow[], analysis: DropAnalysis, listings: Readonly<Record<string, StoredListing>>): Promise<void> {
+  const byAsset = new Map<string, { isin: string; rows: string[] }>();
+  for (const r of payload) {
+    if (!isTrade(r) || r.assetId === undefined) continue;
+    const isin = analysis.isinOf[r.sourceRecordId];
+    const e = byAsset.get(r.assetId) ?? { isin, rows: [] };
+    e.rows.push(r.sourceRecordId);
+    byAsset.set(r.assetId, e);
+  }
+  for (const [assetId, { isin, rows }] of [...byAsset].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const listing = listings[isin];
+    const issue = listing ? await assetIssue(host, assetId, listing) : "missing";
+    if (issue === "manual") throw new HostError("asset-manual", { recordIds: rows });
+    if (issue) throw new HostError("check-import-asset", { recordIds: rows });
+    const owner = await assetOwner(host, assetId);
+    if (owner !== undefined && owner !== isin) throw new HostError("check-import-asset", { recordIds: rows });
+  }
 }
 
 /** A `commit` that passed, or the read-back error naming what didn't. */

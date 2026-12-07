@@ -5,8 +5,9 @@
 // remembered under `client:<fingerprint>`, so the question appears once per client.
 
 import { type AccountFacts, accountFindings, accountKey } from "../core/index.ts";
+import { canonical } from "./canonical.ts";
 import { HostError, asHostError } from "./errors.ts";
-import { NEW_ACCOUNT, type HostAccount, type HostPort } from "./port.ts";
+import { type Clock, NEW_ACCOUNT, type HostAccount, type HostPort, realClock } from "./port.ts";
 import { clientKey, readRecord, storageRead, storageWrite } from "./storage.ts";
 import type { KeyedQueue } from "./lock.ts";
 
@@ -42,14 +43,71 @@ const RUST_TRIM = /^\p{White_Space}+|\p{White_Space}+$/gu;
 
 /** serde_json's recursion limit (1.0.154, the version 3.13.1 pins): the 128th nested array or object is an error. */
 const SERDE_MAX_DEPTH = 128;
-/** A UTF-16 surrogate without its pair. */
-const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+/**
+ * Whether JSON text, already valid to `JSON.parse`, passes what serde_json 1.0.154 also refuses,
+ * checked on the raw tokens, so a value a duplicate key later overwrites (`{"x":1e999,"x":0}`,
+ * which serde parses, and refuses, before keeping the last) counts too: a number out of a double's
+ * range, a lone surrogate (an escaped high surrogate not followed by an escaped low one, or a low
+ * one alone), and the 128th nested array or object.
+ */
+function serdeTokensOk(text: string): boolean {
+  let depth = 0;
+  const NUMBER = /-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      /** An escaped high surrogate waiting for its escaped low one; a raw one for its raw low one. */
+      let escHigh = false;
+      let rawHigh = false;
+      for (i++; i < text.length && text[i] !== '"'; i++) {
+        if (text[i] === "\\") {
+          if (rawHigh) return false;
+          if (text[i + 1] !== "u") {
+            if (escHigh) return false;
+            i++;
+            continue;
+          }
+          const code = parseInt(text.slice(i + 2, i + 6), 16);
+          i += 5;
+          if (code >= 0xd800 && code <= 0xdbff) {
+            if (escHigh) return false;
+            escHigh = true;
+          } else if (code >= 0xdc00 && code <= 0xdfff) {
+            if (!escHigh) return false;
+            escHigh = false;
+          } else if (escHigh) return false;
+          continue;
+        }
+        if (escHigh) return false;
+        const c = text.charCodeAt(i);
+        if (c >= 0xd800 && c <= 0xdbff) {
+          if (rawHigh) return false;
+          rawHigh = true;
+        } else if (c >= 0xdc00 && c <= 0xdfff) {
+          if (!rawHigh) return false;
+          rawHigh = false;
+        } else if (rawHigh) return false;
+      }
+      if (escHigh || rawHigh) return false;
+      continue;
+    }
+    if (ch === "[" || ch === "{") {
+      if (++depth >= SERDE_MAX_DEPTH) return false;
+    } else if (ch === "]" || ch === "}") depth--;
+    else if (ch === "-" || (ch >= "0" && ch <= "9")) {
+      NUMBER.lastIndex = i;
+      const m = NUMBER.exec(text)!;
+      if (!Number.isFinite(Number(m[0]))) return false;
+      i += m[0].length - 1;
+    }
+  }
+  return true;
+}
 
 /**
  * JSON text as `serde_json::from_str::<Value>` reads it in 3.13.1, or undefined where it refuses:
- * what `JSON.parse` refuses, and also a number out of a double's range (`1e999`, which `JSON.parse`
- * reads as Infinity), a lone surrogate (an unpaired `\uD800` escape, in a key or a value), and
- * nesting 128 arrays or objects deep. Duplicate keys keep the last, in both.
+ * what `JSON.parse` refuses, and what serdeTokensOk finds. Duplicate keys keep the last, in both.
  */
 export function serdeJsonValue(text: string): { value: unknown } | undefined {
   let value: unknown;
@@ -58,24 +116,7 @@ export function serdeJsonValue(text: string): { value: unknown } | undefined {
   } catch {
     return undefined;
   }
-  // Iteratively, so a deep document can't exhaust the stack here.
-  const stack: [unknown, number][] = [[value, 0]];
-  while (stack.length) {
-    const [v, depth] = stack.pop()!;
-    if (typeof v === "number" && !Number.isFinite(v)) return undefined;
-    if (typeof v === "string" && LONE_SURROGATE.test(v)) return undefined;
-    if (typeof v === "object" && v !== null) {
-      if (depth + 1 >= SERDE_MAX_DEPTH) return undefined;
-      if (Array.isArray(v)) for (const x of v) stack.push([x, depth + 1]);
-      else {
-        for (const [k, x] of Object.entries(v)) {
-          if (LONE_SURROGATE.test(k)) return undefined;
-          stack.push([x, depth + 1]);
-        }
-      }
-    }
-  }
-  return { value };
+  return serdeTokensOk(text) ? { value } : undefined;
 }
 
 export type Accounting =
@@ -249,7 +290,13 @@ async function choiceOf(host: HostPort, account: HostAccount, fingerprint: strin
     if (e instanceof HostError && e.code === "activity-malformed") return { reason: "unreadable-account" };
     throw e;
   }
-  return rows.length > 0 ? { reason: "not-empty" } : { offered: "empty" };
+  if (rows.length > 0) return { reason: "not-empty" };
+  // An empty read proves emptiness only for an account still listed, active and not archived (3.13.1
+  // hides an archived account's rows) with the facts C3 passed: archived while the rows were read,
+  // it would read as empty.
+  const again = (await readAccounts(host)).accounts.find((a) => a.id === account.id);
+  if (!again || canonical(accountFacts(again, 0)) !== canonical(facts)) return { reason: "account-rules" };
+  return { offered: "empty" };
 }
 
 /**
@@ -303,7 +350,12 @@ export function chooseAccount(host: HostPort, locks: KeyedQueue, fingerprint: st
       const not = choices.notOffered.find((c) => c.account.id === accountId);
       return { ok: false, reason: not ? not.reason : "not-listed" };
     }
-    // The tab rule (spec §7.2): the account's record re-read right before the write it decided.
+    // The final validation (spec §7.2's tab rule): the account read again and judged again (its
+    // record, facts, emptiness and the re-check after an empty read), then its record re-read right
+    // before the write it decided.
+    const now = (await readAccounts(host)).accounts.find((a) => a.id === accountId);
+    const again = now ? await choiceOf(host, now, fingerprint) : undefined;
+    if (!again || !("offered" in again) || again.offered !== offered.kind) return { ok: false, reason: "changed" };
     if ((await storageRead(host, accountKey(accountId))) !== record) return { ok: false, reason: "changed" };
     await storageWrite(host, clientKey(fingerprint), accountId);
     return { ok: true, account: offered.account };
@@ -312,8 +364,13 @@ export function chooseAccount(host: HostPort, locks: KeyedQueue, fingerprint: st
 
 export type CreateResult =
   | { ok: true; account: HostAccount }
-  /** Wealthfolio didn't confirm the account (no reply, or not a well-formed account): it may exist. Refresh the choices first. */
-  | { ok: false; reason: "uncertain" }
+  /**
+   * Wealthfolio didn't confirm the account (no reply, or not a well-formed account): it may exist,
+   * and may still appear (3.13.1's client gives up after 60 s without cancelling). `dispatchedAt`:
+   * when the create was sent (monotonic); `before`: the accounts listed just before it, to tell a new
+   * one from those.
+   */
+  | { ok: false; reason: "uncertain"; dispatchedAt: number; before: string[] }
   /** Created, but the choice couldn't be saved (tried twice): it's listed as an empty account to pick. */
   | { ok: false; reason: "not-remembered"; account: HostAccount };
 
@@ -324,22 +381,29 @@ export type CreateResult =
  * (where it's offered as empty) before another create; when saving the choice fails, it's retried
  * once with the known ID.
  */
-export function createAccount(host: HostPort, locks: KeyedQueue, fingerprint: string): Promise<CreateResult> {
+export function createAccount(host: HostPort, locks: KeyedQueue, fingerprint: string, clock: Pick<Clock, "monotonic"> = realClock): Promise<CreateResult> {
   return locks.run(clientKey(fingerprint), async () => {
     const choice = await storageRead(host, clientKey(fingerprint));
     const remembered = await rememberedAccount(host, fingerprint);
     if (remembered) return { ok: true, account: remembered };
+    // The accounts listed just before the create, so a later read can tell one it made.
+    const before = (await readAccounts(host)).accounts.map((a) => a.id);
+    const dispatchedAt = clock.monotonic();
     let account: HostAccount;
     try {
       account = await host.createAccount({ ...NEW_ACCOUNT });
     } catch {
-      return { ok: false, reason: "uncertain" };
+      return { ok: false, reason: "uncertain", dispatchedAt, before };
     }
-    if (!wellFormedAccount(account)) return { ok: false, reason: "uncertain" };
+    if (!wellFormedAccount(account)) return { ok: false, reason: "uncertain", dispatchedAt, before };
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        // The tab rule: a choice saved meanwhile (another tab) isn't overwritten; the account is offered to pick.
-        if ((await storageRead(host, clientKey(fingerprint))) !== choice) return { ok: false, reason: "not-remembered", account };
+        // The tab rule: a choice saved meanwhile (another tab) isn't overwritten; the account is
+        // offered to pick. A choice that already names this account is this create's own write,
+        // which landed and lost its reply.
+        const now = await storageRead(host, clientKey(fingerprint));
+        if (now === account.id) return { ok: true, account };
+        if (now !== choice) return { ok: false, reason: "not-remembered", account };
         await storageWrite(host, clientKey(fingerprint), account.id);
         return { ok: true, account };
       } catch {

@@ -11,6 +11,7 @@ import { Decimal } from "../wealthspectrum/decimal.ts";
 import type { LocalDate, Statement } from "../wealthspectrum/types.ts";
 import { accountFacts, findAccount, listActivitiesOf, validAccountId } from "./accounts.ts";
 import { type HostDeps, PendingHolds } from "./deps.ts";
+import { canonical } from "./canonical.ts";
 import { HostError, asHostError } from "./errors.ts";
 import {
   type AssetIssue, type StoredListing, assetIssue, assetOwner, listingOwner, readListing, readListings, toCoreListings, tradedIsins, validAssetId,
@@ -87,24 +88,7 @@ export interface Evaluation {
   digest: string;
 }
 
-const isPlain = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v) && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
-
-/**
- * Canonical JSON of a computed value: plain objects with their keys sorted (so two objects that
- * differ only in key order are one text), Decimals and Fractions by their exact text, Maps and Sets
- * as sorted entries.
- */
-export function canonical(value: unknown): string {
-  return JSON.stringify(value, (_k, v: unknown) => {
-    if (typeof v === "bigint") return `${v}n`;
-    if (v instanceof Map) return { "@map": [...v.entries()].map(([k, x]) => [canonical(k), x]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)) };
-    if (v instanceof Set) return { "@set": [...v].map((x) => canonical(x)).sort() };
-    if (v === undefined) return null;
-    if (isPlain(v)) return Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]]));
-    return v;
-  });
-}
+export { canonical } from "./canonical.ts";
 
 /** The asset an ISIN's already-stored trades in the plan carry, when they agree on one. */
 function storedAssetOf(built: BuildResult, stored: StoredState, isin: string): { assetId?: string; ambiguous: boolean } {
@@ -276,18 +260,14 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
   Object.assign(listings, traded);
   // A trade with no asset can't be placed on a listing, and recovery can't send it again.
   if (unbound.length) blockers.push({ code: "asset-unbound", recordIds: unbound.sort() });
-  // An import handed to Wealthfolio may still land (spec §7.2): while none of its rows shows, the
-  // batch waits ten minutes of wall-clock time after the mark and ten minutes on this session's
-  // monotonic clock since it marked or first saw it (PendingHolds); once a row shows, it landed.
+  // An import handed to Wealthfolio may still land (spec §7.2): while the latest submission is
+  // uncertain (not settled: its `import` never answered; ten minutes of wall-clock time after its
+  // mark and ten on this session's monotonic clock since it marked or first saw it, PendingHolds),
+  // the batch's missing rows wait, whatever an earlier attempt left visible; with none missing, the
+  // batch landed. Decided below, once the plan says what's missing.
   const batch = coreRecord?.batch;
-  if (batch?.submittedAt !== undefined) {
-    const to = coreRecord!.to;
-    if (!stored.activities.some((a) => to === null || a.localDate > to)) {
-      if (deps.holds.remaining(PendingHolds.key(accountId, batch.planHash, batch.submittedAt), batch.submittedAt, clock) !== undefined) {
-        blockers.push({ code: "import-pending" });
-      }
-    }
-  }
+  const held = batch?.submittedAt !== undefined && batch.settled !== true
+    && deps.holds.remaining(PendingHolds.key(accountId, batch.planHash, batch.submittedAt), batch.submittedAt, clock) !== undefined;
 
   let built = build(statement, toCoreListings(listings), pinned);
   let analysis: DropAnalysis | undefined;
@@ -333,11 +313,17 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
     if (Object.keys(recovered).some((isin) => recovered[isin].assetId !== known[isin].assetId)) built = build(statement, recovered, pinned);
     analysis = analyseDrop({ statement, built, stored, listings: recovered, salt, timezoneNow, accountId });
     report = checkDrop({ statement, built, analysis, account: facts });
+    if (held && analysis.toSend.length > 0) blockers.push({ code: "import-pending" });
     // Wealthfolio's holdings count only activities dated up to today in its zone, and are floats.
     const future = analysis.plan.filter((p) => today === undefined || p.localDate > today).map((p) => p.row.sourceRecordId);
     if (future.length) blockers.push({ code: "future-dated", recordIds: future });
     if (analysis.holdingsCheck && !holdingsVerifiable(fifoReplay(analysis.replay))) blockers.push({ code: "holdings-unverifiable" });
-  } else report = problemReport([], built.problems);
+  } else {
+    report = problemReport([], built.problems);
+    // No plan to say what's missing: while held, the batch waits unless its rows show.
+    const to = coreRecord?.to ?? null;
+    if (held && !stored.activities.some((a) => to === null || a.localDate > to)) blockers.push({ code: "import-pending" });
+  }
   blockers.push(...(await assetBlockers(host, isins, listings, tradesOn, owners, checked, checkKey)));
   // No asset under two ISINs' listings (as recorded, or as recovered for this drop).
   const claims = new Map<string, number[]>();

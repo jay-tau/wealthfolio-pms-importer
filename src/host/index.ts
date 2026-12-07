@@ -6,7 +6,7 @@ export * from "./port.ts";
 export { sdkPort } from "./sdk.ts";
 export { type HostDeps, IMPORT_SETTLED_MS, PendingHolds, hostDeps, pendingHolds } from "./deps.ts";
 export {
-  type RustDecimal, effectiveContractMultiplier, isOne, isPositive, rustDecimalF64, rustDecimalFromF64, rustDecimalFromPlain,
+  type RustDecimal, effectiveContractMultiplier, isOne, isPositive, rustDecimalF64, rustDecimalFromF64, rustDecimalFromStr,
 } from "./rust-decimal.ts";
 export { HostError, type HostErrorCode, type HostErrorWhere, asHostError, hostErrorTexts } from "./errors.ts";
 export { ADDON_ID, KeyedQueue, type LockManagerLike, accountLockKey, accountLocks, pageLocks, webLockName } from "./lock.ts";

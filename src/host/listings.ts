@@ -27,6 +27,7 @@ import { type Listing, type Listings, accountKey } from "../core/index.ts";
 import { isIsin } from "../wealthspectrum/csv.ts";
 import { type AccountList, listActivitiesOf, readAccounts, validAccountId } from "./accounts.ts";
 import { HostError, asHostError } from "./errors.ts";
+import { utf8, validAssetId } from "./ids.ts";
 import type { KeyedQueue } from "./lock.ts";
 import { isAddonRow } from "./normalise.ts";
 import { effectiveContractMultiplier, isOne } from "./rust-decimal.ts";
@@ -54,7 +55,7 @@ export interface StoredListing {
   assetId?: string;
 }
 
-const utf8 = (s: string) => new TextEncoder().encode(s);
+export { validAssetId };
 const hex = (s: string) => [...utf8(s)].map((b) => b.toString(16).padStart(2, "0")).join("");
 export const listingKey = (isin: string) => `isin:${isin}`;
 export const listingOwnerKey = (exchangeMic: string, symbol: string) => `listing:${hex(exchangeMic)}:${hex(symbol)}`;
@@ -64,8 +65,6 @@ export const assetOwnerKey = (assetId: string) => `asset:${hex(assetId)}`;
 const tidy = (v: unknown): v is string => typeof v === "string" && v !== "" && v.trim() === v;
 /** At most this many UTF-8 bytes, so the owner keys stay within 128 characters. */
 const MAX_SYMBOL_BYTES = 55;
-const MAX_ASSET_ID_BYTES = 61;
-export const validAssetId = (id: unknown): id is string => tidy(id) && utf8(id).length <= MAX_ASSET_ID_BYTES;
 
 /**
  * Whether a listing is one the add-on may store or accept back (spec §5): a tidy symbol short enough
@@ -275,8 +274,9 @@ export async function recordAssetIdHeld(host: HostPort, isin: string, assetId: s
   const owner = await assetOwner(host, assetId);
   if (owner !== undefined && owner !== isin) throw new HostError("asset-taken");
   await storageWrite(host, assetOwnerKey(assetId), isin);
-  // The tab rule (spec §7.2): the mapping re-read right before it's written.
+  // The tab rule (spec §7.2): the mapping, then the raw owner, re-read right before the mapping's write.
   if ((await storageRead(host, listingKey(isin))) !== serializeListing(mapping)) throw new HostError("listing-changed");
+  if ((await storageRead(host, assetOwnerKey(assetId))) !== isin) throw new HostError("listing-changed");
   const updated = { ...mapping, assetId };
   await storageWrite(host, listingKey(isin), serializeListing(updated));
   return updated;
@@ -595,8 +595,10 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     if (ownerNow !== undefined && ownerNow !== isin) return { ok: false, reason: "listing-taken" };
     await storageWrite(host, ownerKey, isin);
     if (snapshot && !(await unchangedAccounts(host, snapshot))) return { ok: false, reason: "changed" };
-    if ((await storageRead(host, ownerKey)) !== isin) return { ok: false, reason: "changed" };
     if ((await storageRead(host, listingKey(isin))) !== (existing ? serializeListing(existing) : null)) return { ok: false, reason: "changed" };
+    // The raw owner last, immediately before the mapping's write: another tab replacing it while
+    // the mapping was read is seen.
+    if ((await storageRead(host, ownerKey)) !== isin) return { ok: false, reason: "changed" };
     await storageWrite(host, listingKey(isin), serializeListing(listing));
     if (existing && (existing.symbol !== listing.symbol || existing.exchangeMic !== listing.exchangeMic)) {
       const old = await storageRead(host, listingOwnerKey(existing.exchangeMic, existing.symbol));

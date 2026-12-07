@@ -143,7 +143,9 @@ test("protocol: a timezone change before any call is caught at a re-read, nothin
   const clean = await cleanRun(after(), S03);
   const zoneReads = clean.calls.flatMap((c, i) => (c === "timezone" ? [i + 1] : []));
   const importCall = clean.calls.indexOf("importActivities") + 1;
-  assert.equal(zoneReads.length, 5, "step 1, after staging, just before import, for the read-back, before the record");
+  // Step 1, after staging, just before import, then each validation group of step 4 (the first, one
+  // before each interval key, and the re-evaluation before the checkpoint).
+  assert.ok(zoneReads.length >= 6, String(zoneReads.length));
   assert.equal(zoneReads[2], importCall - 1, "the read just before import is the call right before it");
   for (let k = 1; k <= clean.calls.length; k++) {
     const { w, accountId } = await after()();
@@ -159,9 +161,10 @@ test("protocol: a timezone change before any call is caught at a re-read, nothin
     const calls = w.host.calls.slice(base + k - 1);
     const lastRead = zoneReads[zoneReads.length - 1];
     if (k <= zoneReads[0]) assert.equal(outcome.kind, "changed", label);
-    else if (k > lastRead) assert.equal(outcome.kind, "imported", `${label}: after the last read, it's published as checked`);
+    else if (k > lastRead) assert.equal(outcome.kind, "imported", `${label}: after the last read (in the final validation group), it's published as checked`);
     else {
-      assert.ok(outcome.kind === "failed" && outcome.error.code === "timezone-changed" && outcome.batchOpen === true, label);
+      // Caught at a zone re-read, or by the re-evaluation before the checkpoint, whose drop C2 refuses.
+      assert.ok(outcome.kind === "failed" && (outcome.error.code === "timezone-changed" || outcome.error.code === "read-back") && outcome.batchOpen === true, label);
       assert.ok(recordOf(w, accountId)!.batch, `${label}: the batch stays open`);
       // A change visible at any read before import (checkImport's included) sends nothing: no row written.
       if (k <= zoneReads[2]) {

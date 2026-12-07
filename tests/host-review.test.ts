@@ -205,7 +205,9 @@ test("review: recovered rows of a partly stored security go out with its stored 
   await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)));
   w.host.hooks = [];
   const exind = w.host.assets.find((a) => a.symbol === "EXIND")!;
-  const screen = await evaluateDrop(restart(w).deps, accountId, statementOf(S01));
+  // The crash came before import's reply: that submission is uncertain, so its missing rows wait.
+  w.clock.advance(IMPORT_SETTLED_MS);
+  const screen = await evaluateDrop(w.deps, accountId, statementOf(S01));
   const missing = screen.analysis!.toSend.map((i) => screen.analysis!.plan[i].row).filter((r) => r.symbol === "EXIND");
   assert.ok(missing.length > 0 && missing.every((r) => r.assetId === exind.id), "sent with the stored trades' asset");
   const twin = w.host.addAsset({ symbol: "EXIND", name: "twin" });
@@ -352,11 +354,9 @@ test("review: a holdings read that never returns doesn't hold the lock past an e
     const o = await run;
     assert.ok(o.kind === "failed" && o.error.code === (ending === "error" ? "recalculation-error" : "holdings-timeout"), JSON.stringify(o));
     assert.equal(clock.sleepers(), 0);
-    // The lock is free: Forget gets its turn. With the rows gone, the submitted batch might still be
-    // landing them, so Forget waits until ten minutes after its mark.
+    // The lock is free: Forget gets its turn. The import answered, so its submission settled and
+    // nothing of it can still land: no wait.
     w.host.rows = w.host.rows.filter((r) => r.accountId !== accountId);
-    assert.equal((await forgetAccount(deps, accountId)).kind, "import-pending");
-    clock.advance(IMPORT_SETTLED_MS);
     assert.equal((await forgetAccount(deps, accountId)).kind, "forgotten");
   }
 });
@@ -537,7 +537,8 @@ test("review: batchOpen is read back after a write lands and its reply is lost",
     const { w, accountId } = await inception();
     let writes = 0;
     w.host.hooks.push((e) => {
-      if (e.name === "storageSet" && e.phase === "after" && e.args[0] === accountKey(accountId) && ++writes === 3) throw new Error("lost reply");
+      // Staged, marked, settled, then the checkpoint.
+      if (e.name === "storageSet" && e.phase === "after" && e.args[0] === accountKey(accountId) && ++writes === 4) throw new Error("lost reply");
     });
     const o = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)));
     assert.ok(o.kind === "failed" && o.stage === "publish" && o.batchOpen === false, JSON.stringify(o));
