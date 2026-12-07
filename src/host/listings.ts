@@ -261,11 +261,17 @@ export async function listingOwner(host: HostPort, listing: StoredListing): Prom
 /**
  * Records an ISIN's asset with LISTINGS_LOCK already held (the import's own hold): only while the
  * mapping is still `expected` (the listing the import was planned with), and the asset no other
- * ISIN's. The asset's owner key first (its owner re-read right before), then the mapping (re-read
- * right before; another tab's change stops it with `listing-changed`).
+ * ISIN's. The asset's owner key first, then the mapping, each after its own validation group (spec
+ * §7.2's tab rule): `proof` (the import's: its trades read back and checked, the asset's profile
+ * read again), then the mapping and the asset's owner (another tab's change stops it with
+ * `listing-changed` or `asset-taken`).
  */
-export async function recordAssetIdHeld(host: HostPort, isin: string, assetId: string, expected: StoredListing): Promise<StoredListing> {
+export async function recordAssetIdHeld(
+  host: HostPort, isin: string, assetId: string, expected: StoredListing, proof: () => Promise<void> = async () => {},
+): Promise<StoredListing> {
   if (!validAssetId(assetId)) throw new HostError("asset-unresolved");
+  groupStarts("asset-owner");
+  await proof();
   const mapping = await readListing(host, isin);
   if (!mapping || !sameListing(mapping, expected)) throw new HostError("asset-unresolved");
   if (mapping.assetId === assetId) return mapping;
@@ -273,7 +279,10 @@ export async function recordAssetIdHeld(host: HostPort, isin: string, assetId: s
   const owner = await assetOwner(host, assetId);
   if (owner !== undefined && owner !== isin) throw new HostError("asset-taken");
   await storageWrite(host, assetOwnerKey(assetId), isin);
-  // The tab rule (spec §7.2): the mapping, then the raw owner, re-read right before the mapping's write.
+  // The tab rule (spec §7.2): the proof again, then the mapping, then the raw owner, right before the
+  // mapping's write.
+  groupStarts("asset-mapping");
+  await proof();
   if ((await storageRead(host, listingKey(isin))) !== serializeListing(mapping)) throw new HostError("listing-changed");
   if ((await storageRead(host, assetOwnerKey(assetId))) !== isin) throw new HostError("listing-changed");
   const updated = { ...mapping, assetId };
@@ -529,23 +538,6 @@ export async function changeBlock(host: HostPort, mapping: StoredListing): Promi
   return "block" in scan ? scan.block : undefined;
 }
 
-/**
- * The tab rule for a mapping change (spec §7.2): the accounts listed (and whether each is
- * archived) and every record read again, right before the mapping write, must be what the guard saw
- * (another tab staging a batch since would be planned with the old listing; an account archived
- * since hides rows the guard counted on seeing).
- */
-async function unchangedAccounts(host: HostPort, snapshot: AccountSnapshot): Promise<boolean> {
-  const list = await readAccounts(host);
-  if ([...list.unusableIds].some(validAccountId)) return false;
-  const ids = list.accounts.map((a) => a.id).sort();
-  if (ids.length !== snapshot.ids.length || ids.some((id, i) => id !== snapshot.ids[i])) return false;
-  // Archived since (3.13.1 hides its rows): the guard's proof of absence no longer stands.
-  if (list.accounts.some((a) => a.isArchived !== snapshot.archived.get(a.id))) return false;
-  for (const id of ids) if ((await storageRead(host, accountKey(id))) !== snapshot.records.get(id)) return false;
-  return true;
-}
-
 /** Whether an ISIN has imported activities, or can't be shown not to (changeBlock's reasons). */
 export const hasImportedActivities = async (host: HostPort, mapping: StoredListing) => (await changeBlock(host, mapping)) !== undefined;
 
@@ -560,9 +552,10 @@ export type ConfirmResult =
  * still this ISIN's, is released. Refused when the option can't be confirmed, when the listing or its
  * existing asset is another ISIN's, or when the mapping can't change (changeScan). Every write comes
  * right after a re-read of what it depends on (spec §7.2's tab rule): the index before the index
- * write; the listing's owner before the owner key's; before the mapping's, on a change the accounts
- * and their records as the guard saw them, then the owner key, then the mapping itself; the old
- * owner key before its delete. "changed" when one of them isn't what it was.
+ * write (a confirmation of the same listing repairs a missing entry too); the listing's owner before
+ * the owner key's; before the mapping's, on a change the whole guard again, then the existing
+ * asset's owner, the index, the mapping itself and the owner key; the old owner key before its
+ * delete. "changed" when one of them isn't what it was.
  */
 export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, option: ListingOption): Promise<ConfirmResult> {
   return locks.run(LISTINGS_LOCK, async () => {
@@ -573,17 +566,18 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     if (fixed || !listing) return { ok: false, reason: fixed ?? "no-canonical" };
     const existing = await readListing(host, isin);
     if (existing && sameListing(existing, listing)) {
-      // The same listing again: it's this ISIN's, so its owner key is written if it's missing.
+      // The same listing again: it's this ISIN's, so what an interrupted confirmation left out is
+      // written again: the index entry, and the owner key if it's missing.
+      await addToIndex(host, isin);
+      groupStarts("listing-owner");
       const owner = await listingOwner(host, existing);
       if (owner !== undefined && owner !== isin) return { ok: false, reason: "listing-taken" };
       if (owner === undefined) await storageWrite(host, listingOwnerKey(existing.exchangeMic, existing.symbol), isin);
       return { ok: true, listing: existing };
     }
-    let snapshot: AccountSnapshot | undefined;
     if (existing) {
       const scan = await changeScan(host, existing);
       if ("block" in scan) return { ok: false, reason: scan.block };
-      snapshot = scan.snapshot;
     }
     const owner = await listingOwner(host, listing);
     if (owner !== undefined && owner !== isin) return { ok: false, reason: "listing-taken" };
@@ -592,16 +586,27 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
       if (assetHolder !== undefined && assetHolder !== isin) return { ok: false, reason: "asset-taken" };
     }
     // The tab rule (spec §7.2): each write right after a re-read of what it depends on.
-    if (!existing) await addToIndex(host, isin);
+    await addToIndex(host, isin);
     const ownerKey = listingOwnerKey(listing.exchangeMic, listing.symbol);
+    groupStarts("listing-owner");
     const ownerNow = await listingOwner(host, listing);
     if (ownerNow !== undefined && ownerNow !== isin) return { ok: false, reason: "listing-taken" };
     await storageWrite(host, ownerKey, isin);
+    // The mapping's own validation group: on a change, the whole guard again (accounts, records,
+    // activities, asset profiles: the proof that nothing was imported on the old listing); the
+    // chosen existing asset's owner; the index, which must still list the ISIN; the mapping itself;
+    // and last, immediately before the write, the raw owner key.
     groupStarts("mapping");
-    if (snapshot && !(await unchangedAccounts(host, snapshot))) return { ok: false, reason: "changed" };
+    if (existing) {
+      const scan = await changeScan(host, existing);
+      if ("block" in scan) return { ok: false, reason: scan.block };
+    }
+    if (option.result.existingAssetId) {
+      const assetHolder = await assetOwner(host, option.result.existingAssetId);
+      if (assetHolder !== undefined && assetHolder !== isin) return { ok: false, reason: "asset-taken" };
+    }
+    if (!(await readIndex(host)).includes(isin)) return { ok: false, reason: "changed" };
     if ((await storageRead(host, listingKey(isin))) !== (existing ? serializeListing(existing) : null)) return { ok: false, reason: "changed" };
-    // The raw owner last, immediately before the mapping's write: another tab replacing it while
-    // the mapping was read is seen.
     if ((await storageRead(host, ownerKey)) !== isin) return { ok: false, reason: "changed" };
     await storageWrite(host, listingKey(isin), serializeListing(listing));
     if (existing && (existing.symbol !== listing.symbol || existing.exchangeMic !== listing.exchangeMic)) {

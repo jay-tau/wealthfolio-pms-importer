@@ -26,7 +26,7 @@ export interface FirstRunState {
   accountQuestion?: AccountChoices;
   /** Shown with the account question (spec §7.2: one device). */
   oneDeviceNote: boolean;
-  /** One card per traded ISIN without a confirmed listing (or whose listing's owner key is missing), in ISIN order. */
+  /** One card per traded ISIN without a confirmed listing (or whose listing isn't its own by its owner key), in ISIN order. */
   listingQuestions: ListingQuestion[];
   /** Nothing left to ask. */
   done: boolean;
@@ -39,12 +39,13 @@ export async function firstRunState(deps: HostDeps, statement: Pick<Statement, "
   const accountQuestion = account ? undefined : await accountChoices(deps.host, fingerprint);
   const isins = tradedIsins(statement);
   const listings = await readListings(deps.host, isins);
-  // A card for each ISIN without a mapping, and for one whose listing nobody owns (its owner key
-  // missing or stale): confirming the same listing again claims it, which the import needs (§5).
+  // A card for each ISIN without a mapping, and for one whose listing isn't its own (its owner key
+  // missing or stale, which confirming the same listing again claims, or another ISIN's, which only a
+  // listing change can settle, as far as the change guard allows): the import needs it (§5).
   const asked: string[] = [];
   for (const isin of isins) {
     const l = listings[isin];
-    if (l === undefined || (await listingOwner(deps.host, l)) === undefined) asked.push(isin);
+    if (l === undefined || (await listingOwner(deps.host, l)) !== isin) asked.push(isin);
   }
   const listingQuestions = asked.map((isin) => ({
     isin, name: statement.trades.find((t) => statement.isinByName.get(t.name) === isin)!.name,
