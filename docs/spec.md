@@ -468,8 +468,9 @@ the screen).
 
 The core gives one report of C1–C11. Each check passes, fails, doesn't apply (C6 with no pending
 trade and no Appraisal, C9 with no sale in the period and no gains rows, C10 without a Capital
-Register, C11 with no committed day in [from, to], no stored row after the record's `to` and no
-add-on record ID stored twice, which fails C11 wherever it is; even then, C11 fails if a row this
+Register, C11 with no committed day in [from, to], no stored row after the record's `to`, no
+add-on record ID stored twice, which fails C11 wherever it is, and no committed row before `from`
+sharing a record ID with one this drop builds, which fails C11 too; even then, C11 fails if a row this
 drop adds would come before committed history in instant order, §3.7), or
 isn't evaluated because an earlier stage refused the drop. A failing check lists findings: a fixed
 description and where (file, report, record, line and, for a footer, column; rebuilt trades by
