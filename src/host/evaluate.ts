@@ -10,7 +10,7 @@ import { Fraction } from "../core/fraction.ts";
 import { Decimal } from "../wealthspectrum/decimal.ts";
 import type { LocalDate, Statement } from "../wealthspectrum/types.ts";
 import { accountFacts, findAccount, listActivitiesOf, validAccountId } from "./accounts.ts";
-import type { HostDeps } from "./deps.ts";
+import { type HostDeps, PendingHolds } from "./deps.ts";
 import { HostError, asHostError } from "./errors.ts";
 import {
   type AssetIssue, type StoredListing, assetIssue, assetOwner, listingOwner, readListing, readListings, toCoreListings, tradedIsins, validAssetId,
@@ -24,7 +24,9 @@ import { type RecordRead, UNREADABLE_RECORD, readIntervals, readRecord, readSalt
  * - spec §5: a traded ISIN without a confirmed listing (`listing-needed`), or whose listing isn't
  *   its own (`listing-taken`: the listing's owner key names another ISIN, or none); an asset that
  *   isn't its confirmed listing any more (`asset-missing`; `asset-deleted` when Wealthfolio says for
- *   certain it's gone, which clearDeletedAsset can clear; `asset-changed`), that no mapping owns
+ *   certain it's gone, which clearDeletedAsset can clear; `asset-changed`), that's priced manually
+ *   (`asset-manual`: 3.13.1 would write the trade prices into its quotes), that isn't the one an
+ *   earlier attempt of this batch sent the ISIN's trades with (`asset-substituted`), that no mapping owns
  *   (`asset-unmapped`), that another ISIN owns (`asset-taken`), that two ISINs' listings name
  *   (`asset-shared`), or two assets under one ISIN's stored trades (`asset-ambiguous`); a stored
  *   add-on trade with no usable asset ID (`asset-unbound`: Wealthfolio clears it when the asset is
@@ -38,7 +40,7 @@ import { type RecordRead, UNREADABLE_RECORD, readIntervals, readRecord, readSalt
  */
 export interface Blocker {
   code:
-    | "listing-needed" | "listing-taken" | "asset-missing" | "asset-deleted" | "asset-changed" | "asset-unmapped" | "asset-ambiguous" | "asset-taken" | "asset-shared"
+    | "listing-needed" | "listing-taken" | "asset-missing" | "asset-deleted" | "asset-changed" | "asset-manual" | "asset-substituted" | "asset-unmapped" | "asset-ambiguous" | "asset-taken" | "asset-shared"
     | "asset-unbound" | "import-pending" | "future-dated" | "holdings-unverifiable";
   security?: number;
   recordIds?: string[];
@@ -64,6 +66,11 @@ export interface Evaluation {
   built: BuildResult;
   /** Undefined when the build refused the drop (a missing listing, a time the zone skips, …). */
   analysis?: DropAnalysis;
+  /**
+   * Every storage key read, with the value first read (null: not set). The import re-reads them
+   * right before it submits (spec §7.2's tab rule): mappings, owners, the index, the salt, intervals.
+   */
+  reads: ReadonlyMap<string, unknown>;
   report: CheckReport;
   blockers: Blocker[];
   /** The report is importable and nothing of the host's refuses the drop. */
@@ -107,11 +114,7 @@ function storedAssetOf(built: BuildResult, stored: StoredState, isin: string): {
   return assets.size === 1 ? { assetId: [...assets][0], ambiguous: false } : { ambiguous: false };
 }
 
-/**
- * How long after a batch's submitted mark its rows may still land (spec §7.2): twice the 300 s that
- * Wealthfolio 3.13.1's client gives `import` (its config/timeouts.json).
- */
-export const IMPORT_SETTLED_MS = 600_000;
+export { IMPORT_SETTLED_MS } from "./deps.ts";
 
 /**
  * The largest magnitude the holdings check can verify (spec §6): 2^36 (₹68,71,94,76,736, about
@@ -149,9 +152,26 @@ export function holdingsVerifiable(fifo: FifoResult): boolean {
 }
 
 /** The blocker for each way an asset isn't its listing any more. */
-const issueBlocker = { missing: "asset-missing", deleted: "asset-deleted", changed: "asset-changed" } as const satisfies Record<AssetIssue, Blocker["code"]>;
+const issueBlocker = { missing: "asset-missing", deleted: "asset-deleted", changed: "asset-changed", manual: "asset-manual" } as const satisfies Record<AssetIssue, Blocker["code"]>;
 
 const NO_FACTS: AccountFacts = { isActive: false, isArchived: false, currency: "", accountType: "", trackingMode: "", foreignActivities: 0 };
+
+/** The port with every storage read recorded (the first value read of each key). */
+function recording(host: HostPort, reads: Map<string, unknown>): HostPort {
+  return new Proxy(host, {
+    get(target, prop) {
+      if (prop === "storageGet") {
+        return async (key: string) => {
+          const value = await target.storageGet(key);
+          if (!reads.has(key)) reads.set(key, value);
+          return value;
+        };
+      }
+      const v = Reflect.get(target, prop, target) as unknown;
+      return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+    },
+  });
+}
 
 function finish(e: Omit<Evaluation, "importable" | "digest">): Evaluation {
   const importable = e.report.importable && e.blockers.length === 0 && e.analysis !== undefined;
@@ -171,24 +191,26 @@ function finish(e: Omit<Evaluation, "importable" | "digest">): Evaluation {
  * an unreadable record or an unfinished Forget (after reading only the record). No activity, account
  * or interval key is read for these, so nothing unrelated can stand in for the refusal.
  */
-function early(accountId: string, statement: Statement, isins: string[], record: RecordRead | { kind: "not-read" }, salt: string): Evaluation {
+function early(accountId: string, statement: Statement, isins: string[], record: RecordRead | { kind: "not-read" }, salt: string, reads: ReadonlyMap<string, unknown>): Evaluation {
   const coreRecord = record.kind === "ok" ? record.record : record.kind === "unreadable" ? UNREADABLE_RECORD : undefined;
   const built: BuildResult = { activities: [], trades: [], dayCounts: {}, timezone: effectiveTimezone(coreRecord?.timezone), problems: [] };
   const stored: StoredState = { activities: [], ...(coreRecord ? { record: coreRecord } : {}), intervals: {} };
   const analysis = analyseDrop({ statement, built, stored, listings: {}, salt, timezoneNow: undefined, accountId });
   const report = checkDrop({ statement, built, analysis, account: NO_FACTS });
-  return finish({ accountId, statement, timezoneNow: undefined, record, stored, isins, listings: {}, built, analysis, report, blockers: [] });
+  return finish({ accountId, statement, timezoneNow: undefined, record, stored, isins, listings: {}, built, analysis, report, blockers: [], reads });
 }
 
-export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock">, accountId: string, statement: Statement): Promise<Evaluation> {
-  const { host, clock } = deps;
+export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "holds">, accountId: string, statement: Statement): Promise<Evaluation> {
+  const { clock } = deps;
+  const reads = new Map<string, unknown>();
+  const host = recording(deps.host, reads);
   const isins = tradedIsins(statement);
-  if (periodRefusal(statement)) return early(accountId, statement, isins, { kind: "not-read" }, "");
+  if (periodRefusal(statement)) return early(accountId, statement, isins, { kind: "not-read" }, "", reads);
   const salt = await readSalt(host);
   if (salt === undefined) throw new HostError("salt-malformed", { field: "missing" });
   if (!validAccountId(accountId)) throw new HostError("account-malformed", { field: "id" });
   const record = await readRecord(host, accountId);
-  if (record.kind === "unreadable" || (record.kind === "ok" && record.record.forgetting === true)) return early(accountId, statement, isins, record, salt);
+  if (record.kind === "unreadable" || (record.kind === "ok" && record.record.forgetting === true)) return early(accountId, statement, isins, record, salt, reads);
 
   let timezoneNow: string | undefined;
   try {
@@ -251,12 +273,17 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock">, accou
   Object.assign(listings, traded);
   // A trade with no asset can't be placed on a listing, and recovery can't send it again.
   if (unbound.length) blockers.push({ code: "asset-unbound", recordIds: unbound.sort() });
-  // An import handed to Wealthfolio may still land (spec §7.2): until none of its rows can, the
-  // batch waits, unless some already show (then it landed).
+  // An import handed to Wealthfolio may still land (spec §7.2): while none of its rows shows, the
+  // batch waits ten minutes of wall-clock time after the mark and ten minutes on this session's
+  // monotonic clock since it marked or first saw it (PendingHolds); once a row shows, it landed.
   const batch = coreRecord?.batch;
-  if (batch?.submittedAt !== undefined && clock.now() < batch.submittedAt + IMPORT_SETTLED_MS) {
+  if (batch?.submittedAt !== undefined) {
     const to = coreRecord!.to;
-    if (!stored.activities.some((a) => to === null || a.localDate > to)) blockers.push({ code: "import-pending" });
+    if (!stored.activities.some((a) => to === null || a.localDate > to)) {
+      if (deps.holds.remaining(PendingHolds.key(accountId, batch.planHash, batch.submittedAt), batch.submittedAt, clock) !== undefined) {
+        blockers.push({ code: "import-pending" });
+      }
+    }
   }
 
   let built = build(statement, toCoreListings(listings), pinned);
@@ -268,23 +295,36 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock">, accou
     // no other ISIN owns it. The plan is then built with it, so the missing rows go out with it.
     const known = toCoreListings(listings);
     const recovered: Record<string, Listing> = { ...known };
+    // An earlier attempt of this batch sent an ISIN's trades with an explicit asset (the batch's
+    // bindings, spec §7.2): its trades must be found on exactly that one, and the missing rows go
+    // out with it; 3.13.1 can store them on a substitute with the same profile, never adopted.
     for (const [security, isin] of isins.entries()) {
       const l = listings[isin];
-      if (!l || l.assetId !== undefined) continue;
+      if (!l) continue;
+      const bound = batch?.assets?.[isin];
+      if (l.assetId !== undefined) {
+        if (bound !== undefined && l.assetId !== bound) blockers.push({ code: "asset-substituted", security });
+        continue;
+      }
       const found = storedAssetOf(built, stored, isin);
       if (found.ambiguous) blockers.push({ code: "asset-ambiguous", security });
-      if (found.assetId === undefined) continue;
-      const owner = owners.get(found.assetId);
+      if (bound !== undefined && found.assetId !== undefined && found.assetId !== bound) {
+        blockers.push({ code: "asset-substituted", security });
+        continue;
+      }
+      const candidate = found.assetId ?? bound;
+      if (candidate === undefined) continue;
+      const owner = owners.has(candidate) ? owners.get(candidate) : await assetOwner(host, candidate);
       if (owner !== undefined && owner !== isin) {
         blockers.push({ code: "asset-taken", security });
         continue;
       }
-      const issue = await assetIssue(host, found.assetId, l);
-      checked.set(checkKey(found.assetId, isin), issue);
+      const issue = await assetIssue(host, candidate, l);
+      checked.set(checkKey(candidate, isin), issue);
       if (issue) blockers.push({ code: issueBlocker[issue], security });
       else {
-        listings[isin] = { ...l, assetId: found.assetId };
-        recovered[isin] = { ...known[isin], assetId: found.assetId };
+        listings[isin] = { ...l, assetId: candidate };
+        recovered[isin] = { ...known[isin], assetId: candidate };
       }
     }
     if (Object.keys(recovered).some((isin) => recovered[isin].assetId !== known[isin].assetId)) built = build(statement, recovered, pinned);
@@ -305,6 +345,7 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock">, accou
   for (const securities of claims.values()) if (securities.length > 1) for (const security of securities) blockers.push({ code: "asset-shared", security });
   return finish({
     accountId, statement, timezoneNow, account, facts, record, ...(today ? { today } : {}), stored, isins, listings, built, ...(analysis ? { analysis } : {}), report, blockers,
+    reads,
   });
 }
 

@@ -12,6 +12,7 @@ import {
   type HostAsset, type HostPort, HOLDINGS_POLL_MS, HOLDINGS_TIMEOUT_MS, HostError, KeyedQueue, RECORD_PREFIX, accountFacts, assetIssue, assetOwner, assetOwnerKey,
   confirmListing, createAccount, ensureSalt, evaluateDrop, firstRunState, forgetAccount, hasImportedActivities, importDrop, readAccounts, listingKey,
   listingOf, listingOwner, listingOwnerKey, rankResults, recordAssetId, rememberedAccount, searchListings, serializeListing, storageDelete, storageRead, suggestListings,
+  PendingHolds,
 } from "../src/host/index.ts";
 import { IND, POW, TZ, type World, answerFirstRun, restart, statementOf, world } from "./support/host-world.ts";
 
@@ -493,7 +494,7 @@ test("protocol: a recovery that sends nothing still listens: an error event duri
 test("forget: no record is nothing to do, and writes nothing; foreign rows don't count as left", async () => {
   const host = new FakeHost();
   const acct = host.addAccount();
-  const deps = { host, clock: { now: () => 0, monotonic: () => 0, sleep: async () => {} }, random: fakeRandom(), locks: new KeyedQueue() };
+  const deps = { host, clock: { now: () => 0, monotonic: () => 0, sleep: async () => {} }, random: fakeRandom(), locks: new KeyedQueue(), holds: new PendingHolds() };
   assert.deepEqual(await forgetAccount(deps, acct.id), { kind: "nothing" });
   assert.equal(host.calls.filter((c) => c === "storageSet" || c === "storageDelete").length, 0);
   const record: AccountRecord = { fingerprint: "f".repeat(64), timezone: TZ, generation: "g", to: "2026-11-19", digest: "d".repeat(64), intervalDates: ["2026-11-16"] };
@@ -507,7 +508,7 @@ test("forget: an unreadable record is deleted once nothing is left, unless it ch
   for (const change of ["none", "changed", "gone"] as const) {
     const host = new FakeHost();
     const acct = host.addAccount();
-    const deps = { host, clock: { now: () => 0, monotonic: () => 0, sleep: async () => {} }, random: fakeRandom(), locks: new KeyedQueue() };
+    const deps = { host, clock: { now: () => 0, monotonic: () => 0, sleep: async () => {} }, random: fakeRandom(), locks: new KeyedQueue(), holds: new PendingHolds() };
     host.storage.set(accountKey(acct.id), "{not a record");
     let reads = 0;
     host.hooks.push((e) => {
@@ -521,7 +522,7 @@ test("forget: an unreadable record is deleted once nothing is left, unless it ch
       assert.deepEqual(o, { kind: "forgotten" });
       assert.equal(host.storage.has(accountKey(acct.id)), false);
     } else {
-      assert.deepEqual(o, { kind: "stopped", reason: change === "gone" ? "record-gone" : "generation-changed" });
+      assert.deepEqual(o, { kind: "stopped", reason: change === "gone" ? "record-gone" : "record-changed" });
       if (change === "changed") assert.equal(host.storage.get(accountKey(acct.id)), "{another}");
     }
   }

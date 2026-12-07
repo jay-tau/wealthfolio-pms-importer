@@ -221,7 +221,8 @@ test("review: a manual activity added before the final read-back isn't published
   const { w, accountId } = await afterS01();
   let lists = 0;
   w.host.hooks.push((e) => {
-    if (e.name === "listActivities" && e.phase === "before" && ++lists === 3) w.host.addForeignRow(accountId, { status: "DRAFT" });
+    // The screen's read, the rerun's, the check before submitting, then the read-back after import.
+    if (e.name === "listActivities" && e.phase === "before" && ++lists === 4) w.host.addForeignRow(accountId, { status: "DRAFT" });
   });
   const o = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S03)));
   assert.ok(o.kind === "failed" && o.error.code === "foreign-activity" && o.batchOpen === true, JSON.stringify(o));

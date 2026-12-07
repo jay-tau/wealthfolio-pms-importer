@@ -108,6 +108,10 @@ export interface HostAsset {
   instrumentExchangeMic?: string | null;
   quoteCcy?: string | null;
   instrumentType?: string | null;
+  /** "MARKET" or "MANUAL": a manual asset gets a quote written from every trade's price (spec §5). */
+  quoteMode?: string | null;
+  /** The asset's metadata (`contractMultiplier` among it). */
+  metadata?: Record<string, unknown> | null;
 }
 
 /** Each method is one SDK call (its name in the comment), and nothing else. */
@@ -184,7 +188,22 @@ export const realClock: Clock = {
   }),
 };
 
+/**
+ * A version 4 UUID from secure random bytes: `crypto.randomUUID` when the page has it (it needs a
+ * secure context, which a plain-HTTP LAN install of Wealthfolio isn't), otherwise built from
+ * `getRandomValues`, as Wealthfolio's own `generateSecureUuid` does (apps/frontend/src/lib/id.ts);
+ * never from Math.random.
+ */
+export function secureUuid(c: Pick<Crypto, "getRandomValues"> & { randomUUID?: () => string } = crypto): string {
+  if (typeof c.randomUUID === "function") return c.randomUUID();
+  const bytes = c.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 export const realRandom: Random = {
   salt: () => [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join(""),
-  generation: () => crypto.randomUUID(),
+  generation: () => secureUuid(),
 };

@@ -14,6 +14,7 @@ import {
   type HostDeps, type ImportRow, type ListingOption, HOLDINGS_TIMEOUT_MS, HOLDINGS_VERIFIABLE, IMPORT_SETTLED_MS, KeyedQueue, accountChoices, assetOwnerKey,
   changeBlock, clearDeletedAsset, confirmListing, createAccount, evaluateDrop, floatDecimal, forgetAccount, holdingsMatch, importDrop, importPayload, listingKey,
   listingOf, multiplierIsOne, rankResults, readIndex, readListing, readRecord, rememberedAccount, releaseBatch, sdkPort, suggestListings, webLockName,
+  PendingHolds,
 } from "../src/host/index.ts";
 import { csvDrop } from "./support/csv-drop.ts";
 import { ETF, IND, POW, TZ, type World, answerFirstRun, restart, statementOf, world } from "./support/host-world.ts";
@@ -59,7 +60,7 @@ function staleBatch() {
   const host = new FakeHost();
   host.timezoneSetting = TZ;
   const acct = host.addAccount();
-  const deps: HostDeps = { host, clock: fakeClock(0), random: { salt: () => "0".repeat(64), generation: () => "g" }, locks: new KeyedQueue() };
+  const deps: HostDeps = { host, clock: fakeClock(0), random: { salt: () => "0".repeat(64), generation: () => "g" }, locks: new KeyedQueue(), holds: new PendingHolds() };
   const record: AccountRecord = {
     fingerprint: "a".repeat(64), timezone: TZ, generation: "g", to: "2026-11-19", digest: digestOf([], "2026-11-19"),
     intervalDates: ["2026-11-16", "2026-11-19", "2026-11-20", "2026-11-23"], batch: { from: "2026-11-20", to: "2026-11-25", planHash: "c".repeat(64) },
@@ -188,7 +189,7 @@ test("C2: Forget waits for a submitted batch whose rows are gone, and a crash af
     w.host.importMode = "normal";
     const before = w.host.snapshot();
     const o = await forgetAccount(w.deps, accountId);
-    assert.deepEqual(o, { kind: "import-pending", until: recordOf(w, accountId)!.batch!.submittedAt! + IMPORT_SETTLED_MS });
+    assert.deepEqual(o, { kind: "import-pending", waitMs: IMPORT_SETTLED_MS });
     assert.equal(w.host.snapshot(), before, "Forget wrote nothing");
     w.host.abandon();
     w.clock.advance(IMPORT_SETTLED_MS);
@@ -692,7 +693,7 @@ test("C15: a record whose dates no write could have left is unreadable, and Forg
   }
   host.storage.set(accountKey(acct.id), serializeRecord(bad[1]));
   host.storage.set(intervalKey(acct.id, "g", "2026-11-20"), '["1","1"]');
-  const deps = { host, clock: fakeClock(0), random: { salt: () => "0".repeat(64), generation: () => "g" }, locks: new KeyedQueue() };
+  const deps = { host, clock: fakeClock(0), random: { salt: () => "0".repeat(64), generation: () => "g" }, locks: new KeyedQueue(), holds: new PendingHolds() };
   assert.deepEqual(await forgetAccount(deps, acct.id), { kind: "forgotten" });
   assert.equal(host.storage.has(accountKey(acct.id)), false);
   assert.equal(host.storage.has(intervalKey(acct.id, "g", "2026-11-20")), true, "a date the record can't be trusted for isn't deleted");

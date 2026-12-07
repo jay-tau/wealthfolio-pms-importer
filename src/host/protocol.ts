@@ -3,26 +3,33 @@
 //
 // Locks: the account's, then, inside it and always in that order, LISTINGS_LOCK from the rerun to
 // the recording of the assets, so no mapping changes between the plan and the assets it records.
-// Both are taken through the Web Locks API when the host page has it (lock.ts), so two tabs of one
-// Wealthfolio take turns; and the record is re-read immediately before every write of it, so a run
-// that finds it changed (by a tab or device the locks don't reach) stops with `record-changed`.
+// Both are taken through the Web Locks API when the host page has it (lock.ts); 3.13.1's add-on
+// iframe has none that work, so another tab is kept out by the tab rule instead (spec §7.2): every
+// write comes right after a re-read of everything it depends on, with no other awaited call between;
+// a change found stops the run (`record-changed`, `listing-changed`, `activities-changed`,
+// `account-changed`). A tab writing inside that one call isn't seen: storage has no compare-and-swap.
 //
 // 1. Rerun: everything re-read and recomputed (evaluate.ts), compared exactly with what the screen
 //    computed, and admitted only when the check report is importable (`checkDrop(…).importable`, not
 //    just an empty refusal list) and no host blocker stands.
-// 2. Stage: the record with the batch, and the drop's ledger dates in `intervalDates`.
+// 2. Stage: the record re-read (step 1's text), then written with the batch, and the drop's ledger
+//    dates in `intervalDates`.
 // 3. Import: the timezone re-read; `checkImport`, its rows checked by record ID, for invalid rows,
-//    duplicates and changed fields, and each security's resolved asset checked (its profile, its
-//    owner, one asset per ISIN, no asset under two ISINs) before anything is sent; the payload is the
-//    planned rows with only those verified asset IDs added; the account's C3 settings re-read; the
-//    batch marked submitted, with the instant; the timezone re-read again just before `import`;
-//    `import` and its summary; the read-back (no foreign row; a trade sent with an asset ID still on
-//    it) resolves each traded ISIN's asset, the rows are checked (`commit`), and only then are the
-//    assets recorded; Wealthfolio's holdings checked against the replay when the analysis says so
-//    (`holdingsCheck`, a recovery that sends nothing included); then the activities read back again.
-// 4. Publish: the read-back verified (`commit`, and no foreign row) and the account's C3 settings
-//    re-read; the interval keys written; the record re-read, the timezone re-read once more; then the
-//    record, with `to` advanced and no batch.
+//    duplicates and changed fields; every concrete asset sent re-read (its profile, quote mode and
+//    multiplier, its owner, one asset per ISIN, no asset under two ISINs counting every listing's
+//    own, an earlier attempt's binding kept); the payload is the planned rows with only those
+//    verified asset IDs added. Then, just before submitting: every storage key step 1 read
+//    (mappings, owners, the index, the salt, intervals), the account's activities and its C3 settings
+//    re-read; the record re-read and the batch marked submitted, with the instant and the asset each
+//    ISIN's trades go out with; the timezone re-read again right before `import`; `import` and its
+//    summary; the read-back (no foreign row; a trade sent with an asset ID still on it) resolves each
+//    traded ISIN's asset, the rows are checked (`commit`), and only then are the assets recorded;
+//    Wealthfolio's holdings checked against the replay when the analysis says so (`holdingsCheck`, a
+//    recovery that sends nothing included).
+// 4. Publish: the read-back verified (`commit`, with the timezone re-read, and no foreign row) and
+//    the account's C3 settings re-read; each interval key written right after a re-read of the
+//    record; the same validation once more, which must give the same checkpoint; then the record
+//    re-read right before it's written, with `to` advanced and no batch.
 //
 // Recovery is the core's: a drop matching the open batch sends only the missing rows (retimed as the
 // stored ones imply), and nothing at all, with no `import` call, when none are missing.
@@ -30,8 +37,10 @@
 // The submitted mark: Wealthfolio 3.13.1's client stops waiting for `import` after 300 s, but the
 // command isn't cancelled, so rows can land after the add-on saw a failure. A batch whose rows were
 // handed to `import` is never released (forget.ts), and while none of its rows is visible, a recovery
-// or Forget waits until IMPORT_SETTLED_MS after the mark (evaluate.ts's `import-pending`, forget.ts).
-// This assumes 3.13.1 finishes or abandons an import within its own budget (spec §7.2).
+// or Forget waits until both ten minutes after the mark (wall clock) and ten minutes on the
+// session's monotonic clock since it marked or first saw it have passed (PendingHolds; a reload
+// starts the wait again). This assumes 3.13.1 finishes or abandons an import within its own budget
+// (spec §7.2).
 //
 // Any error leaves whatever was written as it is: after step 2 the batch stays open, and nothing is
 // published unless every step passed. A failure is returned, typed, never thrown; whether the batch
@@ -39,14 +48,16 @@
 //
 // The wait (§6): the host subscribes to `onUpdateComplete` and `onUpdateError` before `import`. An
 // event is only a prompt to read the holdings (events aren't scoped to an account); they're also read
-// on a 2-second poll. Every read and every pause races the two-minute deadline (on the monotonic
-// clock) and the error event, and a reply that comes after the deadline isn't accepted. If
-// `onUpdateComplete` never fires, the poll still sees the holdings once Wealthfolio has recalculated
-// them; if they don't match the replay within two minutes, or an error event arrives, the import
-// fails with the batch open, and dropping the same files again recovers it (nothing is sent, and the
-// holdings are checked again). Rows are only ever sent when the drop extends the account's history,
-// which makes `holdingsCheck` true, so every import that inserts rows waits this way; one that sends
-// nothing and completes no batch doesn't wait.
+// on a 2-second poll. A read begun after a completion event that came after this run's `import`
+// decides; without one, a match counts once a read a poll later matches too, since 3.13.1 can return
+// its last calculated holdings while a recalculation is pending (a drop that changes no compared
+// value can't be told from a stale snapshot, the documented limit). Every read and every pause races
+// the two-minute deadline (on the monotonic clock) and the error event, and a reply that comes after
+// the deadline isn't accepted. If they don't match the replay within two minutes, or an error event
+// arrives, the import fails with the batch open, and dropping the same files again recovers it
+// (nothing is sent, and the holdings are checked again). Rows are only ever sent when the drop
+// extends the account's history, which makes `holdingsCheck` true, so every import that inserts rows
+// waits this way; one that sends nothing and completes no batch doesn't wait.
 
 import {
   type AccountFacts, type AccountRecord, type DropAnalysis, type Listing, type Listings, accountKey, commit, fifoReplay, instantSeconds, recordWithBatch, serializeRecord,
@@ -56,10 +67,9 @@ import { Fraction } from "../core/fraction.ts";
 import { Decimal } from "../wealthspectrum/decimal.ts";
 import type { LocalDate } from "../wealthspectrum/types.ts";
 import { accountFacts, findAccount, listActivitiesOf, validAccountId } from "./accounts.ts";
-import type { HostDeps } from "./deps.ts";
+import { type HostDeps, PendingHolds } from "./deps.ts";
 import { HostError, asHostError } from "./errors.ts";
 import { type Evaluation, canonical, evaluateDrop } from "./evaluate.ts";
-export { IMPORT_SETTLED_MS } from "./evaluate.ts";
 import { LISTINGS_LOCK, type StoredListing, assetIssue, assetOwner, coreListing, recordAssetIdHeld, toCoreListings, validAssetId } from "./listings.ts";
 import { accountLockKey } from "./lock.ts";
 import { normaliseActivities } from "./normalise.ts";
@@ -88,6 +98,8 @@ export type ImportOutcome =
 
 interface Run {
   stage: ImportStage;
+  /** Completion events counted when `import` was called: a read after a later one is fresh (§6). */
+  baseline: number;
   /** The record text this run expects in storage before its next write of it: step 1's, then its own. */
   expected: string | null;
   recalc: Recalculation;
@@ -97,7 +109,7 @@ interface Run {
 /** Runs §7.2 steps 1–4 for the drop the screen evaluated, under the account's lock. */
 export function importDrop(deps: HostDeps, screen: Evaluation): Promise<ImportOutcome> {
   return deps.locks.run(accountLockKey(screen.accountId), async () => {
-    const run: Run = { stage: "rerun", expected: null, recalc: new Recalculation(), unsubscribe: [] };
+    const run: Run = { stage: "rerun", baseline: 0, expected: null, recalc: new Recalculation(), unsubscribe: [] };
     try {
       const planned = await deps.locks.run(LISTINGS_LOCK, () => planAndSend(deps, screen, run));
       if ("kind" in planned) return planned;
@@ -177,15 +189,23 @@ async function planAndSend(deps: HostDeps, screen: Evaluation, run: Run): Promis
   if (rows.length) {
     const checked = await call("activities.checkImport", () => host.checkImport(rows));
     const payload = importPayload(rows, checked);
-    await verifyAssets(host, analysis, fresh.listings, fresh.stored.activities, payload);
+    // Every concrete asset re-read (profile, quote mode, multiplier, owner), no asset under two ISINs.
+    await verifyAssets(host, analysis, fresh.listings, fresh.stored.activities, payload, staged.batch!.assets);
     for (const r of payload) if (isTrade(r) && r.assetId !== undefined) sentAssets.set(r.sourceRecordId, r.assetId);
-    // Wealthfolio's import doesn't apply C3's rules: the account is re-read just before sending.
+    // Just before submitting (spec §7.2's tab rule, as far as `import` allows): every storage key
+    // step 1 read (mappings, owners, the index, the salt, intervals), the account's activities, and
+    // its C3 facts (3.13.1's import doesn't apply the add-on's account rules).
+    await expectReads(host, accountId, fresh);
+    await expectActivities(host, accountId, fresh);
     await expectAccount(host, accountId, fresh.facts);
-    // The submitted mark, then the last moment before anything is sent: the zone must still be the
-    // pinned one, read right before `import`.
-    current = { ...staged, batch: { ...staged.batch!, submittedAt: deps.clock.now() } };
+    // The submitted mark, with the asset each ISIN's trades go out with, then the last moment
+    // before anything is sent: the zone must still be the pinned one, read right before `import`.
+    const submittedAt = deps.clock.now();
+    current = { ...staged, batch: { ...staged.batch!, submittedAt, ...withBindings(staged.batch!.assets, payload, analysis) } };
+    deps.holds.marked(PendingHolds.key(accountId, staged.batch!.planHash, submittedAt), deps.clock.monotonic());
     await writeOwnRecord(host, accountId, run, current);
     await expectPinnedZone(host, staged);
+    run.baseline = run.recalc.completions;
     let result: unknown;
     try {
       result = await host.importActivities(payload);
@@ -210,20 +230,31 @@ async function waitAndPublish(deps: HostDeps, accountId: string, p: Planned, run
   const { analysis, staged, resolved } = p;
   if (analysis.holdingsCheck) {
     run.stage = "wait";
-    await waitForHoldings(deps, accountId, expectedHoldings(analysis, { ...toCoreListings(p.listings), ...resolved }), run.recalc);
+    await waitForHoldings(deps, accountId, expectedHoldings(analysis, { ...toCoreListings(p.listings), ...resolved }), run.recalc, run.baseline);
   }
+  // Step 4: the read-back verified (`commit`, with the zone re-read for it) and C3 re-read.
   run.stage = "read-back";
-  const storedAfter = await readBack(host, accountId, staged.timezone);
-  // Step 4.
-  const zone = await expectPinnedZone(host, staged);
-  const result = verified(commit(analysis, staged, storedAfter, { timezoneNow: zone, resolved }));
-  await expectAccount(host, accountId, p.facts);
+  const validate = async () => {
+    const storedAfter = await readBack(host, accountId, staged.timezone);
+    const zone = await expectPinnedZone(host, staged);
+    const ok = verified(commit(analysis, staged, storedAfter, { timezoneNow: zone, resolved }));
+    await expectAccount(host, accountId, p.facts);
+    return ok;
+  };
+  const result = await validate();
   run.stage = "publish";
+  // The tab rule: the record re-read right before each interval key's write.
   for (const [date, interval] of Object.entries(result.intervals).sort(([a], [b]) => (a < b ? -1 : 1))) {
+    await expectRecord(host, accountId, run);
     await writeInterval(host, accountId, staged.generation, date as LocalDate, interval);
   }
+  // The final validation, after the interval writes: the same read-back, zone and C3, giving the
+  // same checkpoint; then the record re-read right before the checkpoint is written.
+  const last = await validate();
+  if (canonical({ record: last.record, intervals: last.intervals }) !== canonical({ record: result.record, intervals: result.intervals })) {
+    throw new HostError("read-back", { readBack: { changedDuringPublish: true } });
+  }
   await expectRecord(host, accountId, run);
-  await expectPinnedZone(host, staged);
   await writeRecordText(host, accountId, run, result.record);
   return { kind: "imported", record: result.record, sent: p.sent, holdingsChecked: analysis.holdingsCheck };
 }
@@ -255,16 +286,42 @@ async function writeOwnRecord(host: HostPort, accountId: string, run: Run, recor
   await writeRecordText(host, accountId, run, record);
 }
 
-/** The account re-read: listed, and its C3 facts what step 1 saw. */
+/** The account re-read: listed, and its C3 facts what step 1 saw (findAccount returns only well-formed accounts). */
 async function expectAccount(host: HostPort, accountId: string, facts: AccountFacts): Promise<void> {
   const account = await findAccount(host, accountId);
-  let now: AccountFacts;
-  try {
-    now = accountFacts(account, facts.foreignActivities);
-  } catch {
-    throw new HostError("account-changed");
+  if (canonical(accountFacts(account, facts.foreignActivities)) !== canonical(facts)) throw new HostError("account-changed");
+}
+
+/** Every storage key step 1 read, but the account record (expectRecord's), re-read: each must be what it was. */
+async function expectReads(host: HostPort, accountId: string, fresh: Evaluation): Promise<void> {
+  for (const [key, value] of fresh.reads) {
+    if (key === accountKey(accountId)) continue;
+    if ((await storageRead(host, key)) !== value) throw new HostError("listing-changed");
   }
-  if (canonical(now) !== canonical(facts)) throw new HostError("account-changed");
+}
+
+/** The account's activities re-read: no other row than step 1 saw (a manual activity, an edit, another tab's import). */
+async function expectActivities(host: HostPort, accountId: string, fresh: Evaluation): Promise<void> {
+  const now = normaliseActivities(await listActivitiesOf(host, accountId), accountId, fresh.built.timezone);
+  if (now.foreign !== (fresh.facts?.foreignActivities ?? 0) || canonical(now.activities) !== canonical(fresh.stored.activities)) {
+    throw new HostError("activities-changed");
+  }
+}
+
+/**
+ * The batch's asset bindings with the mark (spec §7.2): the earlier attempts' and, per ISIN, the
+ * asset its trades now go out with explicitly. verifyAssets has refused a payload that disagrees
+ * with a binding already made; a guard repeats it.
+ */
+function withBindings(earlier: Readonly<Record<string, string>> | undefined, payload: readonly ImportRow[], analysis: DropAnalysis): { assets?: Record<string, string> } {
+  const bindings: Record<string, string> = { ...(earlier ?? {}) };
+  for (const r of payload) {
+    if (!isTrade(r) || r.assetId === undefined) continue;
+    const isin = analysis.isinOf[r.sourceRecordId];
+    if (isin === undefined || (bindings[isin] !== undefined && bindings[isin] !== r.assetId)) throw new HostError("asset-binding", { recordIds: [r.sourceRecordId] });
+    bindings[isin] = r.assetId;
+  }
+  return Object.keys(bindings).length ? { assets: bindings } : {};
 }
 
 async function call<T>(name: string, f: () => Promise<T>): Promise<T> {
@@ -377,13 +434,16 @@ export function importPayload(sent: readonly ImportRow[], checked: unknown): Imp
 
 /**
  * Before `import` (spec §5): each traded ISIN's rows to send, and its trades in this plan already
- * stored, must be on one asset, or all unresolved (a new asset `import` creates); an asset newly
- * resolved by `checkImport` must be the confirmed listing (Wealthfolio 3.13.1 resolves an equity by
- * its instrument key whatever its quote currency) and no other ISIN's.
+ * stored, must be on one asset, or all unresolved (a new asset `import` creates); no asset may be
+ * under two ISINs, counting every listing's own asset (recorded, or recovered for this drop) as its
+ * ISIN's claim; and every concrete asset sent, a mapping's own included, is re-read right after
+ * `checkImport`: still the confirmed listing (Wealthfolio 3.13.1 resolves an equity by its instrument
+ * key whatever its quote currency), its multiplier 1, priced by the market, and no other ISIN's. An
+ * ISIN an earlier attempt of this batch bound to an asset goes out with exactly that one.
  */
 async function verifyAssets(
   host: HostPort, analysis: DropAnalysis, listings: Readonly<Record<string, StoredListing>>, stored: readonly { recordId: string; assetId?: string }[],
-  payload: readonly ImportRow[],
+  payload: readonly ImportRow[], bindings: Readonly<Record<string, string>> | undefined,
 ): Promise<void> {
   const NEW = "\u0000new";
   const perIsin = new Map<string, { ids: Set<string>; rows: string[] }>();
@@ -396,28 +456,34 @@ async function verifyAssets(
   for (const row of payload) {
     if (!isTrade(row)) continue;
     const isin = analysis.isinOf[row.sourceRecordId];
-    // (Equivalent mutant, step 7 round 2 sweep P47: every planned trade has its ISIN in `isinOf`;
-    // a guard.)
+    // (Equivalent mutant, step 7 sweeps P47: the core builds `isinOf` from every planned trade, and
+    // the payload's rows are planned rows; this repeats that invariant.)
     if (isin === undefined) throw new HostError("check-import-asset", { recordIds: [row.sourceRecordId] });
     add(isin, row.assetId ?? NEW, row.sourceRecordId);
   }
-  // The ISIN's trades already stored count too. (Equivalent mutant, step 7 round 3 sweep P48: since
-  // step 1 refuses stored trades without a usable asset (`asset-unbound`), the ones here are on the
-  // asset the evaluation recovered or recorded, which the rows go out with; a guard.)
+  // The ISIN's trades already stored count too. (Equivalent mutant, step 7 sweeps P48: step 1
+  // refuses a stored trade without a usable asset (`asset-unbound`) and one of an ISIN's trades on
+  // two assets (`asset-ambiguous`), and builds the plan with the asset its stored trades agree on,
+  // so a stored trade here is on the asset its ISIN's rows go out with; this repeats that.)
   const storedById = new Map(stored.map((a) => [a.recordId, a]));
   for (const [recordId, isin] of Object.entries(analysis.isinOf)) {
     const s = storedById.get(recordId);
     if (s && perIsin.has(isin)) add(isin, s.assetId ?? NEW, recordId);
   }
-  // No asset under two ISINs, whoever's records say so. (Equivalent mutant, step 7 round 3 sweep
-  // R20: two ISINs reach one asset only through two listings that are one listing, which step 1
-  // refuses (`listing-taken`), or an asset checked against the other's listing below; a guard.)
+  // No asset under two ISINs: every listing's own asset claims it for its ISIN first (an ISIN whose
+  // trades are all stored sends nothing, yet its asset is its own), then each ISIN's rows.
   const claimedBy = new Map<string, string>();
+  for (const [isin, l] of Object.entries(listings).sort(([a], [b]) => (a < b ? -1 : 1))) {
+    if (l.assetId === undefined) continue;
+    const other = claimedBy.get(l.assetId);
+    if (other !== undefined && other !== isin) throw new HostError("check-import-asset", { recordIds: perIsin.get(isin)?.rows ?? [] });
+    claimedBy.set(l.assetId, isin);
+  }
   for (const [isin, { ids, rows }] of [...perIsin].sort(([a], [b]) => (a < b ? -1 : 1))) {
     for (const id of ids) {
       if (id === NEW) continue;
       const other = claimedBy.get(id);
-      if (other !== undefined) throw new HostError("check-import-asset", { recordIds: [...perIsin.get(other)!.rows, ...rows] });
+      if (other !== undefined && other !== isin) throw new HostError("check-import-asset", { recordIds: [...(perIsin.get(other)?.rows ?? []), ...rows] });
       claimedBy.set(id, isin);
     }
   }
@@ -425,8 +491,13 @@ async function verifyAssets(
     const listing = listings[isin];
     if (!listing || ids.size !== 1) throw new HostError("check-import-asset", { recordIds: rows });
     const id = [...ids][0];
-    if (id === NEW || id === listing.assetId) continue;
-    if (!validAssetId(id) || (await assetIssue(host, id, listing))) throw new HostError("check-import-asset", { recordIds: rows });
+    const bound = bindings?.[isin];
+    if (bound !== undefined && id !== bound) throw new HostError("check-import-asset", { recordIds: rows });
+    if (id === NEW) continue;
+    if (!validAssetId(id)) throw new HostError("check-import-asset", { recordIds: rows });
+    const issue = await assetIssue(host, id, listing);
+    if (issue === "manual") throw new HostError("asset-manual", { recordIds: rows });
+    if (issue) throw new HostError("check-import-asset", { recordIds: rows });
     const owner = await assetOwner(host, id);
     if (owner !== undefined && owner !== isin) throw new HostError("check-import-asset", { recordIds: rows });
   }
@@ -575,9 +646,12 @@ export function holdingsMatch(holdings: unknown, expected: ExpectedHoldings): bo
 /** The portfolio events: each completion wakes the next waiter; an error wakes everything, for good. */
 class Recalculation {
   failed = false;
+  /** Completion events so far. */
+  completions = 0;
   private waiters = new Set<() => void>();
   private failures = new Set<() => void>();
   readonly complete = () => {
+    this.completions += 1;
     const w = [...this.waiters];
     this.waiters.clear();
     for (const f of w) f();
@@ -613,9 +687,11 @@ class Recalculation {
  * read while an error event came in (it can arrive after the read settles and before this resumes).
  * A `getHoldings` that fails (pending, or not available yet) is read again.
  */
-async function waitForHoldings(deps: HostDeps, accountId: string, expected: ExpectedHoldings, recalc: Recalculation): Promise<void> {
+async function waitForHoldings(deps: HostDeps, accountId: string, expected: ExpectedHoldings, recalc: Recalculation, baseline: number): Promise<void> {
   const { host, clock } = deps;
   const deadline = clock.monotonic() + HOLDINGS_TIMEOUT_MS;
+  /** When a matching read was first seen, with no completion event since `import` before it. */
+  let matchedAt: number | undefined;
   const left = () => deadline - clock.monotonic();
   const failure = recalc.failure();
   const failed = failure.promise.then(() => "error" as const);
@@ -627,11 +703,19 @@ async function waitForHoldings(deps: HostDeps, accountId: string, expected: Expe
       try {
         const timer = new AbortController();
         try {
+          // A read begun after a completion event that came after this run's `import` reads what
+          // that recalculation left: it decides. Without one, 3.13.1 may still return its last
+          // calculated holdings while a recalculation is pending (they can match when the drop
+          // changes no compared value, §6), so a match counts once a read a poll later matches too.
+          const fresh = recalc.completions > baseline;
           const read = host.holdings(accountId).then((h) => ({ holdings: h as unknown }), () => ({ holdings: undefined as unknown }));
           const first = await Promise.race([read, clock.sleep(left(), timer.signal).then(() => "deadline" as const), failed]);
           if (first === "error" || recalc.failed) throw new HostError("recalculation-error");
           if (first === "deadline" || left() < 0) throw new HostError("holdings-timeout");
-          if (first.holdings !== undefined && holdingsMatch(first.holdings, expected)) return;
+          if (first.holdings !== undefined && holdingsMatch(first.holdings, expected)) {
+            if (fresh || (matchedAt !== undefined && clock.monotonic() - matchedAt >= HOLDINGS_POLL_MS)) return;
+            matchedAt ??= clock.monotonic();
+          } else matchedAt = undefined;
         } finally {
           timer.abort();
         }
@@ -642,8 +726,9 @@ async function waitForHoldings(deps: HostDeps, accountId: string, expected: Expe
           pause.abort();
         }
       } finally {
-        // (Equivalent mutant, step 7 round 3 sweep R24: a waiter left behind only wakes on a later
-        // event of this run's own Recalculation, which nothing reads after the run; kept tidy.)
+        // (Equivalent mutant, step 7 round 3 sweep R24: the Recalculation is this run's own and is
+        // dropped with it, and a waiter only resolves a promise nothing awaits once this pause ends;
+        // this repeats that nothing reads it after the run.)
         woken.cancel();
       }
     }

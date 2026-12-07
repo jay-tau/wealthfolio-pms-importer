@@ -9,8 +9,9 @@
 // `request` reject with a SecurityError (and would give each instance a lock scope of its own
 // anyway), so there the in-memory queue is all there is: a lock manager that's missing, or that
 // refuses a request before running it, is set aside for the queue alone. What keeps two instances
-// apart then is the record re-read before every record write (protocol.ts): a run that finds the
-// record changed stops. Nothing coordinates two devices.
+// apart then is the tab rule (spec §7.2): every write comes right after a re-read of everything it
+// depends on, with no other awaited call between, and a run that finds a change stops; a change
+// inside that one call isn't seen (storage has no compare-and-swap). Nothing coordinates two devices.
 //
 // A task runs only after every earlier task on its key has settled, whether it resolved or threw, and
 // a failure never blocks the next one.

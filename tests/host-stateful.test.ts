@@ -299,16 +299,17 @@ const machine: hegel.stateful.StateMachine<Model> = {
       // The user deletes the account's activities once any late import has landed (or won't).
       if (w.host.late.length) settleLateImport(tc, m);
       w.host.rows = w.host.rows.filter((r) => r.accountId !== m.accountId);
-      // A submitted batch whose rows are gone may still be landing them: Forget waits for its mark,
-      // writing nothing.
-      const mark = recordOf(m)?.batch?.submittedAt;
-      if (mark !== undefined && w.clock.now() < mark + IMPORT_SETTLED_MS) {
+      // A submitted batch whose rows are gone may still be landing them: each session (a reload
+      // starts a new one) waits ten minutes from when it first sees it, writing nothing.
+      const waitOut = async (deps: typeof w.deps) => {
+        if (recordOf(m)?.batch?.submittedAt === undefined) return;
         const before = w.host.snapshot();
-        assert.equal((await forgetAccount(w.deps, m.accountId)).kind, "import-pending");
+        assert.equal((await forgetAccount(deps, m.accountId)).kind, "import-pending");
         assert.equal(w.host.snapshot(), before, "a waiting Forget changes nothing");
         count("forget import-pending");
         w.clock.advance(IMPORT_SETTLED_MS);
-      }
+      };
+      await waitOut(w.deps);
       const call = pick(tc, 0, 12);
       const base = w.host.calls.length;
       if (call > 0) {
@@ -326,8 +327,12 @@ const machine: hegel.stateful.StateMachine<Model> = {
         const refused = await evaluateDrop(w.deps, m.accountId, statementOf(m, m.h.inception, m.h.days[0]));
         assert.deepEqual(refused.analysis?.refusals.map((r) => r.code), ["forgetting"], "drops are refused while the forgotten record remains");
       }
-      // Stopped before it wrote anything, or part-way: pressing Forget again finishes.
-      if (left) assert.deepEqual(await forgetAccount(restart(w).deps, m.accountId), { kind: "forgotten" });
+      // Stopped before it wrote anything, or part-way: pressing Forget again (after a reload) finishes.
+      if (left) {
+        const again = restart(w).deps;
+        await waitOut(again);
+        assert.deepEqual(await forgetAccount(again, m.accountId), { kind: "forgotten" });
+      }
       assert.equal(recordOf(m), undefined);
       m.batch = undefined;
       m.expectedTo = null;

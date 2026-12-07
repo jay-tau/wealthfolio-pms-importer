@@ -4,7 +4,7 @@
 // recover, §7.2), or creates one with the exact payload the spike confirmed. The chosen account is
 // remembered under `client:<fingerprint>`, so the question appears once per client.
 
-import { type AccountFacts, accountFindings } from "../core/index.ts";
+import { type AccountFacts, accountFindings, accountKey } from "../core/index.ts";
 import { HostError, asHostError } from "./errors.ts";
 import { NEW_ACCOUNT, type HostAccount, type HostPort } from "./port.ts";
 import { clientKey, readRecord, storageRead, storageWrite } from "./storage.ts";
@@ -40,13 +40,52 @@ const OTHER_FIELDS = [
 /** Rust's `str::trim`: Unicode White_Space (JavaScript's `trim` differs: it trims U+FEFF, not U+0085). */
 const RUST_TRIM = /^\p{White_Space}+|\p{White_Space}+$/gu;
 
+/** serde_json's recursion limit (1.0.154, the version 3.13.1 pins): the 128th nested array or object is an error. */
+const SERDE_MAX_DEPTH = 128;
+/** A UTF-16 surrogate without its pair. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+/**
+ * JSON text as `serde_json::from_str::<Value>` reads it in 3.13.1, or undefined where it refuses:
+ * what `JSON.parse` refuses, and also a number out of a double's range (`1e999`, which `JSON.parse`
+ * reads as Infinity), a lone surrogate (an unpaired `\uD800` escape, in a key or a value), and
+ * nesting 128 arrays or objects deep. Duplicate keys keep the last, in both.
+ */
+export function serdeJsonValue(text: string): { value: unknown } | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  // Iteratively, so a deep document can't exhaust the stack here.
+  const stack: [unknown, number][] = [[value, 0]];
+  while (stack.length) {
+    const [v, depth] = stack.pop()!;
+    if (typeof v === "number" && !Number.isFinite(v)) return undefined;
+    if (typeof v === "string" && LONE_SURROGATE.test(v)) return undefined;
+    if (typeof v === "object" && v !== null) {
+      if (depth + 1 >= SERDE_MAX_DEPTH) return undefined;
+      if (Array.isArray(v)) for (const x of v) stack.push([x, depth + 1]);
+      else {
+        for (const [k, x] of Object.entries(v)) {
+          if (LONE_SURROGATE.test(k)) return undefined;
+          stack.push([x, depth + 1]);
+        }
+      }
+    }
+  }
+  return { value };
+}
+
 export type Accounting =
   | { ok: true; costBasisMethod: string; costBasisProfile: string; poolingScope: string; lotSelectionStrategy: string | null }
   | { ok: false };
 
 /**
  * `meta.accounting` with 3.13.1's rules. `meta` is text: absent, null or blank (after Rust's trim) is
- * the defaults (FIFO, GENERIC, ACCOUNT, no lot selection); text that isn't JSON is an error; JSON
+ * the defaults (FIFO, GENERIC, ACCOUNT, no lot selection); text that isn't JSON as serde_json reads
+ * it (serdeJsonValue: the whole document, before any default applies) is an error; JSON
  * with no `accounting` member (an object without one, or `[]`, `null`, a number or a string, where
  * serde's `get` finds nothing) is the defaults; an `accounting` that's null or not an object is an
  * error. Inside it, each field is camelCase or its snake_case alias (both at once is an error, for
@@ -61,12 +100,9 @@ export function parseAccounting(meta: unknown): Accounting {
   if (typeof meta !== "string") return { ok: false };
   const raw = meta.replace(RUST_TRIM, "");
   if (raw === "") return defaults;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return { ok: false };
-  }
+  const json = serdeJsonValue(raw);
+  if (!json) return { ok: false };
+  const parsed = json.value;
   if (!isObject(parsed) || !Object.prototype.hasOwnProperty.call(parsed, "accounting")) return defaults;
   const a = parsed.accounting;
   if (!isObject(a)) return { ok: false };
@@ -107,11 +143,13 @@ export function accountFacts(account: HostAccount, foreignActivities: number): A
 }
 
 /**
- * An account entry the add-on can use: an object with a usable ID, a name to show, the two flags as
+ * An account entry the add-on can use: an object with a usable ID, a name to show (not blank), the two flags as
  * booleans, and its currency, type and tracking mode as text. Whether it passes C3 is another matter.
  */
 export function wellFormedAccount(a: unknown): a is HostAccount {
-  return isObject(a) && validAccountId(a.id) && typeof a.name === "string" && typeof a.isActive === "boolean" && typeof a.isArchived === "boolean"
+  // A name blank under Rust's trim (Wealthfolio's) labels nothing.
+  return isObject(a) && validAccountId(a.id) && typeof a.name === "string" && a.name.replace(RUST_TRIM, "") !== "" && typeof a.isActive === "boolean"
+    && typeof a.isArchived === "boolean"
     && typeof a.currency === "string" && typeof a.accountType === "string" && typeof a.trackingMode === "string";
 }
 
@@ -249,7 +287,7 @@ export async function rememberedAccount(host: HostPort, fingerprint: string): Pr
   return account;
 }
 
-export type ChooseResult = { ok: true; account: HostAccount } | { ok: false; reason: NotOfferedReason | "not-listed" };
+export type ChooseResult = { ok: true; account: HostAccount } | { ok: false; reason: NotOfferedReason | "not-listed" | "changed" };
 
 /**
  * Remembers the user's pick for this client, once it's checked to be offered now. Serialised on the
@@ -257,12 +295,16 @@ export type ChooseResult = { ok: true; account: HostAccount } | { ok: false; rea
  */
 export function chooseAccount(host: HostPort, locks: KeyedQueue, fingerprint: string, accountId: string): Promise<ChooseResult> {
   return locks.run(clientKey(fingerprint), async () => {
+    if (!validAccountId(accountId)) return { ok: false, reason: "not-listed" };
+    const record = await storageRead(host, accountKey(accountId));
     const choices = await accountChoices(host, fingerprint);
     const offered = choices.offered.find((c) => c.account.id === accountId);
     if (!offered) {
       const not = choices.notOffered.find((c) => c.account.id === accountId);
       return { ok: false, reason: not ? not.reason : "not-listed" };
     }
+    // The tab rule (spec §7.2): the account's record re-read right before the write it decided.
+    if ((await storageRead(host, accountKey(accountId))) !== record) return { ok: false, reason: "changed" };
     await storageWrite(host, clientKey(fingerprint), accountId);
     return { ok: true, account: offered.account };
   });
@@ -284,6 +326,7 @@ export type CreateResult =
  */
 export function createAccount(host: HostPort, locks: KeyedQueue, fingerprint: string): Promise<CreateResult> {
   return locks.run(clientKey(fingerprint), async () => {
+    const choice = await storageRead(host, clientKey(fingerprint));
     const remembered = await rememberedAccount(host, fingerprint);
     if (remembered) return { ok: true, account: remembered };
     let account: HostAccount;
@@ -295,6 +338,8 @@ export function createAccount(host: HostPort, locks: KeyedQueue, fingerprint: st
     if (!wellFormedAccount(account)) return { ok: false, reason: "uncertain" };
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
+        // The tab rule: a choice saved meanwhile (another tab) isn't overwritten; the account is offered to pick.
+        if ((await storageRead(host, clientKey(fingerprint))) !== choice) return { ok: false, reason: "not-remembered", account };
         await storageWrite(host, clientKey(fingerprint), account.id);
         return { ok: true, account };
       } catch {

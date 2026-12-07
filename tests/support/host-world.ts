@@ -7,6 +7,7 @@ import { type Statement, readDrop } from "../../src/wealthspectrum/index.ts";
 import { FakeHost, type FakeTicker, fakeClock, fakeRandom } from "../../src/host/fake.ts";
 import {
   type Evaluation, type HostDeps, type ImportOutcome, KeyedQueue, confirmListing, createAccount, evaluateDrop, firstRunState, importDrop, suggestListings,
+  PendingHolds,
 } from "../../src/host/index.ts";
 
 export const TZ = "Asia/Kolkata";
@@ -43,7 +44,7 @@ export function world(): World {
   // Today is after every fixture and generated date: nothing is future-dated unless a test says so.
   const clock = fakeClock(Date.parse("2027-06-01T00:00:00Z"));
   host.now = () => clock.now();
-  return { host, clock, deps: { host, clock, random: fakeRandom(), locks: new KeyedQueue() } };
+  return { host, clock, deps: { host, clock, random: fakeRandom(), locks: new KeyedQueue(), holds: new PendingHolds() } };
 }
 
 /**
@@ -52,7 +53,7 @@ export function world(): World {
  */
 export const restart = (w: World): World => {
   w.host.restart();
-  return { ...w, deps: { ...w.deps, locks: new KeyedQueue() } };
+  return { ...w, deps: { ...w.deps, locks: new KeyedQueue(), holds: new PendingHolds() } };
 };
 
 const FIX = "tests/fixtures/";

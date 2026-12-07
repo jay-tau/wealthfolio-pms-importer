@@ -23,12 +23,13 @@
 // import has stored them, so a mapping with an asset ID has had activities imported, and can't be
 // changed, unless Wealthfolio says for certain that its asset was deleted (clearDeletedAsset).
 
-import type { Listing, Listings } from "../core/index.ts";
+import { type Listing, type Listings, accountKey } from "../core/index.ts";
 import { isIsin } from "../wealthspectrum/csv.ts";
 import { type AccountList, listActivitiesOf, readAccounts, validAccountId } from "./accounts.ts";
 import { HostError, asHostError } from "./errors.ts";
 import type { KeyedQueue } from "./lock.ts";
 import { isAddonRow } from "./normalise.ts";
+import { effectiveContractMultiplier, isOne } from "./rust-decimal.ts";
 import type { HostAsset, HostPort, SearchResult } from "./port.ts";
 import { readRecord, storageDelete, storageRead, storageWrite } from "./storage.ts";
 
@@ -186,9 +187,11 @@ export async function listMappings(host: HostPort): Promise<{ isin: string; list
  * Why an asset isn't its ISIN's confirmed listing any more: "deleted" when Wealthfolio says for
  * certain it doesn't exist (its web build's `not_found`), "missing" when its profile can't be read
  * for any other reason (the desktop build reports every error alike), "changed" when it's another
- * listing now.
+ * listing now (or its contract multiplier isn't 1, or it has no quote mode 3.13.1 gives), "manual"
+ * when it's priced manually: 3.13.1 writes a quote from every trade's price into a MANUAL asset
+ * (activities_service.rs, "Create a quote from the activity price … for MANUAL-mode assets").
  */
-export type AssetIssue = "missing" | "deleted" | "changed";
+export type AssetIssue = "missing" | "deleted" | "changed" | "manual";
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -210,29 +213,23 @@ export async function readProfile(host: HostPort, assetId: string): Promise<Prof
 }
 
 /**
- * 3.13.1's contract multiplier for a non-option asset is its `metadata.contractMultiplier` when that's
- * a positive number or decimal text, else 1; it scales a trade's cash, so an asset whose multiplier
- * isn't 1 stores the add-on's trades flagged for review. Whether it's 1: text that isn't a plain
- * decimal, which 3.13.1's parser might still read, counts as not 1.
+ * Whether an asset's contract multiplier is 1, as 3.13.1 reads it (rust-decimal.ts,
+ * effectiveContractMultiplier: a number through `Decimal::from_f64`, which rounds 1.0000000000000002
+ * to 1; text through `Decimal::from_str`, which rounds past 28 places; anything unreadable is the
+ * default 1). A multiplier other than 1 scales a trade's cash, so 3.13.1 stores the add-on's trades
+ * flagged for review. Text whose reading isn't reproduced here (an exponent, underscores) counts as
+ * not 1.
  */
 export function multiplierIsOne(profile: HostAsset): boolean {
-  const meta = (profile as unknown as { metadata?: unknown }).metadata;
-  if (!isObject(meta)) return true;
-  const v = meta.contractMultiplier;
-  if (typeof v === "number") return !(v > 0) || v === 1;
-  if (typeof v === "string") {
-    const m = /^[+-]?(\d+)(?:\.(\d+))?$/.exec(v.trim());
-    if (!m) return false;
-    const positive = !v.trim().startsWith("-") && /[1-9]/.test(m[1] + (m[2] ?? ""));
-    return !positive || (/^0*1$/.test(m[1]) && /^0*$/.test(m[2] ?? ""));
-  }
-  return true;
+  const m = effectiveContractMultiplier(profile.metadata);
+  return m !== undefined && isOne(m);
 }
 
 /**
  * An asset re-read (spec §5): it must still be the confirmed listing: the same canonical symbol,
- * exchange XNSE, quote currency INR and instrument type, with a contract multiplier of 1. A profile
- * Wealthfolio can't give is "missing", or "deleted" when it says so for certain.
+ * exchange XNSE, quote currency INR and instrument type, with a contract multiplier of 1, priced by
+ * the market (quote mode MARKET). A profile Wealthfolio can't give is "missing", or "deleted" when it
+ * says so for certain.
  */
 export async function assetIssue(host: HostPort, assetId: string, listing: StoredListing): Promise<AssetIssue | undefined> {
   const read = await readProfile(host, assetId);
@@ -241,7 +238,9 @@ export async function assetIssue(host: HostPort, assetId: string, listing: Store
   const profile = read.profile;
   const fits = profile.instrumentSymbol === listing.symbol && profile.instrumentExchangeMic === NSE_MIC && listing.exchangeMic === NSE_MIC
     && profile.quoteCcy === INR && listing.quoteCcy === INR && profile.instrumentType === listing.instrumentType && multiplierIsOne(profile);
-  return fits ? undefined : "changed";
+  if (!fits) return "changed";
+  if (profile.quoteMode === "MANUAL") return "manual";
+  return profile.quoteMode === "MARKET" ? undefined : "changed";
 }
 
 /** The ISIN whose mapping records this asset, believed only while that valid ISIN's mapping still names it. */
@@ -264,7 +263,8 @@ export async function listingOwner(host: HostPort, listing: StoredListing): Prom
 /**
  * Records an ISIN's asset with LISTINGS_LOCK already held (the import's own hold): only while the
  * mapping is still `expected` (the listing the import was planned with), and the asset no other
- * ISIN's. The asset's owner key first, then the mapping.
+ * ISIN's. The asset's owner key first (its owner re-read right before), then the mapping (re-read
+ * right before; another tab's change stops it with `listing-changed`).
  */
 export async function recordAssetIdHeld(host: HostPort, isin: string, assetId: string, expected: StoredListing): Promise<StoredListing> {
   if (!validAssetId(assetId)) throw new HostError("asset-unresolved");
@@ -275,6 +275,8 @@ export async function recordAssetIdHeld(host: HostPort, isin: string, assetId: s
   const owner = await assetOwner(host, assetId);
   if (owner !== undefined && owner !== isin) throw new HostError("asset-taken");
   await storageWrite(host, assetOwnerKey(assetId), isin);
+  // The tab rule (spec §7.2): the mapping re-read right before it's written.
+  if ((await storageRead(host, listingKey(isin))) !== serializeListing(mapping)) throw new HostError("listing-changed");
   const updated = { ...mapping, assetId };
   await storageWrite(host, listingKey(isin), serializeListing(updated));
   return updated;
@@ -463,34 +465,45 @@ export type ChangeBlock =
    */
   | "unprovable";
 
+/** What the mapping guard read: every account it listed and each one's record text (null: none). */
+export interface AccountSnapshot {
+  ids: string[];
+  records: Map<string, string | null>;
+}
+
+/** Tidy identity text: non-empty, no surrounding whitespace. An empty or blank symbol establishes nothing. */
+const identity = (v: unknown): v is string => tidy(v);
+
 /**
  * Whether an ISIN's mapping can change (spec §5): not when it has imported activities, not while any
  * import is unfinished (its batch's plan hash names the listings it was planned with, across
  * restarts), and not when absence can't be proven (ChangeBlock's "unprovable"). A stored add-on trade
- * on an asset whose profile can't be read counts as this listing's.
+ * on an asset whose profile can't be read counts as this listing's. With no block, the accounts and
+ * records read, for confirmListing to re-read right before it writes.
  */
-export async function changeBlock(host: HostPort, mapping: StoredListing): Promise<ChangeBlock | undefined> {
-  if (mapping.assetId !== undefined) return "imported";
+export async function changeScan(host: HostPort, mapping: StoredListing): Promise<{ block: ChangeBlock } | { snapshot: AccountSnapshot }> {
+  if (mapping.assetId !== undefined) return { block: "imported" };
   const list = await readAccounts(host);
   // An entry the add-on can't read blocks only if it could have a record: one whose ID could name
-  // storage keys (the add-on never imports into any other).
+  // storage keys (the add-on never imports into any other). Needed here, not only after the reads:
+  // such an entry can be gone from the list by then, its activities never read.
   const unreadable = (l: AccountList) => [...l.unusableIds].some(validAccountId);
-  // (Equivalent mutant, step 7 round 3 sweep L36: the re-read after the activity reads refuses the
-  // same entry, still unreadable or newly listed; this only stops early.)
-  if (unreadable(list)) return "unprovable";
+  if (unreadable(list)) return { block: "unprovable" };
   const assets = new Set<string>();
   const read: string[] = [];
+  const records = new Map<string, string | null>();
   for (const account of list.accounts) {
     const record = await readRecord(host, account.id);
+    records.set(account.id, record.kind === "none" ? null : record.text);
     if (record.kind === "none") continue;
-    if (record.kind === "unreadable") return "unprovable";
-    if (record.record.batch) return "open-batch";
-    if (account.isArchived !== false) return "unprovable";
+    if (record.kind === "unreadable") return { block: "unprovable" };
+    if (record.record.batch) return { block: "open-batch" };
+    if (account.isArchived !== false) return { block: "unprovable" };
     for (const row of await listActivitiesOf(host, account.id)) {
       if (!isAddonRow(row)) continue;
       const r = row as Record<string, unknown>;
       if (r.activityType !== "BUY" && r.activityType !== "SELL") continue;
-      if (!validAssetId(r.assetId)) return "unprovable";
+      if (!validAssetId(r.assetId)) return { block: "unprovable" };
       assets.add(r.assetId);
     }
     read.push(account.id);
@@ -498,16 +511,36 @@ export async function changeBlock(host: HostPort, mapping: StoredListing): Promi
   // Archived while its activities were read, the account's rows would have been hidden; one listed
   // (or readable) only now had none of its activities read.
   const again = await readAccounts(host);
-  if (unreadable(again) || read.some((id) => again.accounts.find((a) => a.id === id)?.isArchived !== false)) return "unprovable";
-  if (again.accounts.some((a) => !list.accounts.some((b) => b.id === a.id))) return "unprovable";
+  if (unreadable(again) || read.some((id) => again.accounts.find((a) => a.id === id)?.isArchived !== false)) return { block: "unprovable" };
+  if (again.accounts.some((a) => !list.accounts.some((b) => b.id === a.id))) return { block: "unprovable" };
   for (const id of [...assets].sort()) {
     const profile = await readProfile(host, id);
-    if (profile.kind !== "ok") return "imported";
+    if (profile.kind !== "ok") return { block: "imported" };
     const { instrumentSymbol: symbol, instrumentExchangeMic: mic } = profile.profile;
-    if (typeof symbol !== "string" || typeof mic !== "string") return "unprovable";
-    if (symbol === mapping.symbol && mic === mapping.exchangeMic) return "imported";
+    if (!identity(symbol) || !identity(mic)) return { block: "unprovable" };
+    if (symbol === mapping.symbol && mic === mapping.exchangeMic) return { block: "imported" };
   }
-  return undefined;
+  return { snapshot: { ids: list.accounts.map((a) => a.id).sort(), records } };
+}
+
+/** changeScan's verdict alone. */
+export async function changeBlock(host: HostPort, mapping: StoredListing): Promise<ChangeBlock | undefined> {
+  const scan = await changeScan(host, mapping);
+  return "block" in scan ? scan.block : undefined;
+}
+
+/**
+ * The tab rule for a mapping change (spec §7.2): the accounts listed and every record read again,
+ * right before the mapping write, must be what the guard saw (another tab staging a batch since
+ * would be planned with the old listing).
+ */
+async function unchangedAccounts(host: HostPort, snapshot: AccountSnapshot): Promise<boolean> {
+  const list = await readAccounts(host);
+  if ([...list.unusableIds].some(validAccountId)) return false;
+  const ids = list.accounts.map((a) => a.id).sort();
+  if (ids.length !== snapshot.ids.length || ids.some((id, i) => id !== snapshot.ids[i])) return false;
+  for (const id of ids) if ((await storageRead(host, accountKey(id))) !== snapshot.records.get(id)) return false;
+  return true;
 }
 
 /** Whether an ISIN has imported activities, or can't be shown not to (changeBlock's reasons). */
@@ -515,13 +548,18 @@ export const hasImportedActivities = async (host: HostPort, mapping: StoredListi
 
 export type ConfirmResult =
   | { ok: true; listing: StoredListing }
-  | { ok: false; reason: OptionIssue | ChangeBlock | "not-isin" };
+  /** "changed": what the confirmation depends on changed while it ran (another tab, say): nothing more was written; try again. */
+  | { ok: false; reason: OptionIssue | ChangeBlock | "not-isin" | "changed" };
 
 /**
  * Confirms (or changes) an ISIN's listing on LISTINGS_LOCK: the index (for a new ISIN), the
  * listing's owner key, then the mapping, then (on a change) the old listing's owner key, if it's
  * still this ISIN's, is released. Refused when the option can't be confirmed, when the listing or its
- * existing asset is another ISIN's, or when the mapping can't change (changeBlock).
+ * existing asset is another ISIN's, or when the mapping can't change (changeScan). Every write comes
+ * right after a re-read of what it depends on (spec §7.2's tab rule): the index before the index
+ * write; the listing's owner before the owner key's; before the mapping's, on a change the accounts
+ * and their records as the guard saw them, then the owner key, then the mapping itself; the old
+ * owner key before its delete. "changed" when one of them isn't what it was.
  */
 export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, option: ListingOption): Promise<ConfirmResult> {
   return locks.run(LISTINGS_LOCK, async () => {
@@ -538,9 +576,11 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
       if (owner === undefined) await storageWrite(host, listingOwnerKey(existing.exchangeMic, existing.symbol), isin);
       return { ok: true, listing: existing };
     }
+    let snapshot: AccountSnapshot | undefined;
     if (existing) {
-      const block = await changeBlock(host, existing);
-      if (block) return { ok: false, reason: block };
+      const scan = await changeScan(host, existing);
+      if ("block" in scan) return { ok: false, reason: scan.block };
+      snapshot = scan.snapshot;
     }
     const owner = await listingOwner(host, listing);
     if (owner !== undefined && owner !== isin) return { ok: false, reason: "listing-taken" };
@@ -548,8 +588,15 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
       const assetHolder = await assetOwner(host, option.result.existingAssetId);
       if (assetHolder !== undefined && assetHolder !== isin) return { ok: false, reason: "asset-taken" };
     }
+    // The tab rule (spec §7.2): each write right after a re-read of what it depends on.
     if (!existing) await addToIndex(host, isin);
-    await storageWrite(host, listingOwnerKey(listing.exchangeMic, listing.symbol), isin);
+    const ownerKey = listingOwnerKey(listing.exchangeMic, listing.symbol);
+    const ownerNow = await listingOwner(host, listing);
+    if (ownerNow !== undefined && ownerNow !== isin) return { ok: false, reason: "listing-taken" };
+    await storageWrite(host, ownerKey, isin);
+    if (snapshot && !(await unchangedAccounts(host, snapshot))) return { ok: false, reason: "changed" };
+    if ((await storageRead(host, ownerKey)) !== isin) return { ok: false, reason: "changed" };
+    if ((await storageRead(host, listingKey(isin))) !== (existing ? serializeListing(existing) : null)) return { ok: false, reason: "changed" };
     await storageWrite(host, listingKey(isin), serializeListing(listing));
     if (existing && (existing.symbol !== listing.symbol || existing.exchangeMic !== listing.exchangeMic)) {
       const old = await storageRead(host, listingOwnerKey(existing.exchangeMic, existing.symbol));
@@ -578,6 +625,8 @@ export function clearDeletedAsset(host: HostPort, locks: KeyedQueue, isin: strin
     if (!mapping || mapping.assetId === undefined) return { ok: false, reason: "no-asset" };
     if ((await readProfile(host, mapping.assetId)).kind !== "not-found") return { ok: false, reason: "not-deleted" };
     const { assetId, ...listing } = mapping;
+    // The tab rule: the mapping re-read right before it's written.
+    if ((await storageRead(host, listingKey(isin))) !== serializeListing(mapping)) return { ok: false, reason: "not-deleted" };
     await storageWrite(host, listingKey(isin), serializeListing(listing));
     if ((await storageRead(host, assetOwnerKey(assetId))) === isin) await storageDelete(host, assetOwnerKey(assetId));
     return { ok: true };

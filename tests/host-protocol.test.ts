@@ -423,7 +423,7 @@ test("forget: a crash before or after any of its calls leaves drops refused whil
   }
 });
 
-test("forget: a new generation or a vanished record between any two of its calls stops it, never touching the new history", async () => {
+test("forget: a replaced or vanished record between any two of its calls stops it, never touching the new history", async () => {
   const { w: cw, accountId: ca } = await forgettable();
   const base0 = cw.host.calls.length;
   const events: { name: string; key: string }[] = [];
@@ -466,7 +466,7 @@ test("forget: a new generation or a vanished record between any two of its calls
         assert.equal(w.host.storage.get(newKey), '["1","2"]', `${label}: the new history's key stays`);
         assert.equal(recordOf(w, accountId)?.generation, "new-gen", `${label}: the new record stays`);
       } else assert.equal(w.host.storage.has(accountKey(accountId)), false, `${label}: no record is written back`);
-      assert.deepEqual(outcome, { kind: "stopped", reason: change === "gone" ? "record-gone" : "generation-changed" }, label);
+      assert.deepEqual(outcome, { kind: "stopped", reason: change === "gone" ? "record-gone" : "record-changed" }, label);
       // After the change, at most the call it came before (an old generation's key) is a write.
       const writes = w.host.calls.slice(base + k).filter((c) => c === "storageDelete" || c === "storageSet");
       assert.deepEqual(writes, [], `${label}: nothing more is written or deleted`);

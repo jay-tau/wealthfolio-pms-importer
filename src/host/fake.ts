@@ -26,10 +26,15 @@
 //   aren't listed, and floats are returned; tests can hold the recalculation or its event back, or
 //   make the read reject as pending;
 // - `checkImport` also flags a row repeating an earlier row's record ID in the same submission
-//   (`_duplicate` and `duplicateOfLineNumber`, the earlier row's 1-based line); `import` checks a
-//   trade's amount against quantity × unit price × the asset's contract multiplier (its
-//   `metadata.contractMultiplier`, 1 by default) and stores it flagged `needsReview` when it's more
-//   than half a paisa off;
+//   (`_duplicate` and `duplicateOfLineNumber`, the earlier row's 1-based line), and `import` skips
+//   such a row as a duplicate unless forced; `import` checks a trade's amount against quantity ×
+//   unit price × the asset's contract multiplier (its `metadata.contractMultiplier` as rust_decimal
+//   reads it, 1 by default) and stores it flagged `needsReview` when it's more than half a paisa off;
+//   a sent asset ID that's gone, or isn't the row's identity any more, is dropped and the row
+//   resolved by its instrument key (3.13.1's `resolved_submitted_asset_id`); a trade on a manually
+//   priced asset (`quoteMode: "MANUAL"`) writes a quote from its price (`quotes`);
+// - `createMode: "late"`: `create` throws as the client gives up, and the account lands at
+//   `landCreates()`;
 // - `searchTicker` answers existing assets first (a substring of their symbol or name, a query with
 //   an exchange suffix such as `.NS` naming their symbol and exchange, or one of their provider
 //   aliases), then a table of made-up provider results (none while `searchFails`), sorted by score,
@@ -51,6 +56,7 @@
 import { ADDON_ID, STORAGE_PAYLOAD_LIMIT, canonicalSeconds, effectiveTimezone, floorMs, instantSeconds, localDateOf, storagePayloadBytes } from "../core/index.ts";
 import { Fraction } from "../core/fraction.ts";
 import { Decimal } from "../wealthspectrum/decimal.ts";
+import { type RustDecimal, effectiveContractMultiplier, rustDecimalF64 } from "./rust-decimal.ts";
 import type {
   CheckedRow, HostAccount, HostActivity, HostAsset, HostHolding, HostPort, ImportResult, ImportRow, NewAccount, SearchResult,
 } from "./port.ts";
@@ -80,6 +86,15 @@ export interface FakeAsset {
   metadata?: Record<string, unknown>;
   /** Provider symbols the asset is known by (3.13.1's provider aliases), matched exactly by search. */
   aliases?: string[];
+  /** "MANUAL": every trade's price is written into its quotes (`quotes`), as 3.13.1 does. Default MARKET. */
+  quoteMode?: "MARKET" | "MANUAL";
+}
+
+/** A quote 3.13.1 wrote into a manually priced asset from a trade. */
+export interface FakeQuote {
+  assetId: string;
+  date: string;
+  price: string;
 }
 
 /** A row as Wealthfolio stores it. */
@@ -149,6 +164,12 @@ export class FakeHost implements HostPort {
   importMode: "normal" | "reject" | "short" | "late" = "normal";
   /** Imports the client gave up on that haven't landed yet. */
   late: ImportRow[][] = [];
+  /** "late": `create` throws as the client gives up, and the account lands at `landCreates()`. */
+  createMode: "normal" | "late" = "normal";
+  /** Creates the client gave up on that haven't landed yet. */
+  lateCreates: NewAccount[] = [];
+  /** Quotes written into manually priced assets from trades (3.13.1, for MANUAL assets only). */
+  quotes: FakeQuote[] = [];
   /** An import that inserts rows recalculates the holdings; false leaves them as they were. */
   autoRecalculate = true;
   /** After a recalculation, `onUpdateComplete` fires; false: it never does. */
@@ -272,6 +293,11 @@ export class FakeHost implements HostPort {
 
   createAccount(payload: NewAccount): Promise<HostAccount> {
     return this.around("createAccount", [payload], () => {
+      if (this.createMode === "late") {
+        // The client gives up (60 s, 3.13.1's interactive budget); the command lands later.
+        this.lateCreates.push({ ...payload });
+        throw new Error("Command create_account timed out");
+      }
       const a = this.addAccount({ ...payload });
       queueMicrotask(() => {
         if (this.emitEvents) this.emitComplete();
@@ -317,6 +343,13 @@ export class FakeHost implements HostPort {
       }
       return this.doImport(rows as unknown as readonly Record<string, unknown>[]);
     });
+  }
+
+  /** The creates the client gave up on land now. */
+  landCreates(): void {
+    const pending = this.lateCreates;
+    this.lateCreates = [];
+    for (const payload of pending) this.addAccount({ ...payload });
   }
 
   /** The imports the client gave up on land now, in order (their rows stored, their events fired). */
@@ -401,7 +434,7 @@ export class FakeHost implements HostPort {
       if (!a) throw Object.assign(new Error("Record not found"), { code: this.build === "web" ? "not_found" : "internal_error" });
       return {
         id: a.id, kind: "INVESTMENT", name: a.name ?? null, displayCode: a.symbol, instrumentSymbol: a.symbol, instrumentExchangeMic: a.exchangeMic,
-        instrumentKey: instrumentKey(a.instrumentType, a.symbol, a.exchangeMic), quoteCcy: a.quoteCcy, instrumentType: a.instrumentType, quoteMode: "MARKET",
+        instrumentKey: instrumentKey(a.instrumentType, a.symbol, a.exchangeMic), quoteCcy: a.quoteCcy, instrumentType: a.instrumentType, quoteMode: a.quoteMode ?? "MARKET",
         metadata: a.metadata ?? null,
       } as HostAsset;
     });
@@ -498,7 +531,15 @@ export class FakeHost implements HostPort {
       if (instantSeconds(String(r.date)) === undefined || typeof r.isDraft !== "boolean") return failed("Validation errors found");
       if (TRADES.has(String(r.activityType)) && (!r.quoteCcy || !r.instrumentType)) return failed("Validation errors found");
     }
-    const fresh = rows.filter((r) => r.forceImport === true || !this.storedId(r.accountId as string, r.sourceRecordId));
+    // A row already stored, or repeating an earlier row's record ID in this call, is a duplicate,
+    // unless forced.
+    const seen = new Set<string>();
+    const fresh = rows.filter((r) => {
+      const key = `${String(r.accountId)}\u0000${typeof r.sourceRecordId === "string" ? r.sourceRecordId.trim() : ""}`;
+      const repeat = typeof r.sourceRecordId === "string" && r.sourceRecordId.trim() !== "" && seen.has(key);
+      seen.add(key);
+      return r.forceImport === true || (!repeat && !this.storedId(r.accountId as string, r.sourceRecordId));
+    });
     const stored = this.importMode === "short" && fresh.length > 0 ? fresh.slice(0, -1) : fresh;
     let assetsCreated = 0;
     const persisted: { index: number; activityId: string }[] = [];
@@ -507,9 +548,13 @@ export class FakeHost implements HostPort {
       const trade = TRADES.has(String(r.activityType));
       let assetId: string | null = null;
       if (trade) {
+        // 3.13.1 (resolved_submitted_asset_id): a sent asset ID that's gone, or that isn't the row's
+        // identity (symbol, exchange, type, quote currency) any more, is dropped, and the row is
+        // resolved by its instrument key, as one sent without an ID.
         const given = typeof r.assetId === "string" && r.assetId !== "" ? this.assets.find((a) => a.id === r.assetId) : undefined;
-        if (typeof r.assetId === "string" && r.assetId !== "" && !given) throw new Error("asset not found");
-        let asset = given ?? this.assetByKey(r.instrumentType, r.symbol, r.exchangeMic);
+        const same = given !== undefined && given.symbol === r.symbol && given.exchangeMic === r.exchangeMic && given.instrumentType === r.instrumentType
+          && given.quoteCcy === r.quoteCcy;
+        let asset = (same ? given : undefined) ?? this.assetByKey(r.instrumentType, r.symbol, r.exchangeMic);
         if (!asset) {
           asset = this.addAsset({
             symbol: String(r.symbol), exchangeMic: String(r.exchangeMic), quoteCcy: String(r.quoteCcy), instrumentType: String(r.instrumentType),
@@ -544,6 +589,9 @@ export class FakeHost implements HostPort {
         sourceRecordId: typeof r.sourceRecordId === "string" && r.sourceRecordId.trim() ? PREFIX + r.sourceRecordId.trim() : null, metadata, seq: ++this.seq,
       };
       this.rows.push(row);
+      // A manually priced asset gets a quote from the trade's price (3.13.1, activities_service.rs).
+      const priced = trade ? this.assets.find((a) => a.id === assetId) : undefined;
+      if (priced?.quoteMode === "MANUAL" && row.unitPrice !== null) this.quotes.push({ assetId: priced.id, date: row.date.slice(0, 10), price: row.unitPrice });
       persisted.push({ index: rows.indexOf(r), activityId: row.id });
       touched.add(row.accountId);
     }
@@ -637,28 +685,15 @@ export class FakeHost implements HostPort {
   }
 }
 
-/** 3.13.1's effective contract multiplier for a non-option asset: `metadata.contractMultiplier` when it's a positive number or decimal text, else 1. */
+/**
+ * 3.13.1's effective contract multiplier for a non-option asset (rust-decimal.ts's reading of
+ * `metadata.contractMultiplier`, the guard's too). A text form that module doesn't reproduce is a
+ * test error here.
+ */
 export function contractMultiplier(a: FakeAsset): Decimal {
-  const v = a.metadata?.contractMultiplier;
-  const d = typeof v === "number" && Number.isFinite(v) ? floatToDecimal(v) : typeof v === "string" ? Decimal.tryParse(v.trim()) : undefined;
-  return d !== undefined && d.sign() > 0 ? d : Decimal.parse("1");
-}
-
-function floatToDecimal(x: number): Decimal {
-  let m = x;
-  let e = 0;
-  while (!Number.isInteger(m)) {
-    m *= 2;
-    e++;
-  }
-  return Decimal.of(BigInt(m) * 5n ** BigInt(e), e);
-}
-
-/** A rust_decimal value: an unsigned 96-bit mantissa, a scale of 0 to 28, and a sign. */
-export interface RustDecimal {
-  mantissa: bigint;
-  scale: number;
-  negative: boolean;
+  const m = effectiveContractMultiplier(a.metadata);
+  if (!m) throw new Error("the fake doesn't model this multiplier text");
+  return Decimal.of(m.negative ? -m.mantissa : m.mantissa, m.scale);
 }
 
 const MAX_MANTISSA = (1n << 96n) - 1n;
@@ -684,24 +719,7 @@ export function rustDecimalOf(f: Fraction): RustDecimal {
   throw new RangeError("too large for a Decimal");
 }
 
-/**
- * rust_decimal 1.43.0's `to_f64` (decimal.rs, `as_f64`), which Wealthfolio's serde-float serializer
- * uses for every holdings value: scale 0 converts the integer once; otherwise the integral part and
- * the fraction (fraction mantissa / 10^scale) are converted separately and added, then that sum is
- * scaled by 10^scale, rounded half away from zero, and divided back. `Number(bigint)` and
- * `Number("1e" + scale)` round to nearest as Rust's `as f64` and `10f64.powi(scale)` do here.
- */
-export function rustDecimalF64(d: RustDecimal): number {
-  const sign = (x: number) => (d.negative ? -x : x);
-  if (d.scale === 0) return sign(Number(d.mantissa));
-  const precision = 10n ** BigInt(d.scale);
-  const integral = Number(d.mantissa / precision);
-  const frac = Number(d.mantissa % precision) / Number(precision);
-  if (frac === 0) return sign(integral);
-  const value = integral + frac;
-  const roundTo = Number(`1e${d.scale}`);
-  return sign(Math.round(value * roundTo) / roundTo);
-}
+export { type RustDecimal, rustDecimalF64 } from "./rust-decimal.ts";
 
 /** A Web Locks stand-in: exclusive locks by name, shared by every session given the same manager. */
 export class FakeLockManager {

@@ -65,7 +65,8 @@ export async function storageDelete(host: HostPort, key: string): Promise<void> 
 export async function readSalt(host: HostPort): Promise<string | undefined> {
   const text = await storageRead(host, SALT_KEY);
   if (text === null) return undefined;
-  if (!SALT.test(text)) throw new HostError("salt-malformed");
+  // A value that isn't text (`RegExp.test` would coerce `["…"]` to its hex) is malformed.
+  if (typeof text !== "string" || !SALT.test(text)) throw new HostError("salt-malformed");
   return text;
 }
 

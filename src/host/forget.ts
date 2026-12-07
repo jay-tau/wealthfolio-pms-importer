@@ -7,17 +7,19 @@
 //    account Wealthfolio lists, active and not archived, before and after the activities are read
 //    (archiving it in between would hide them); otherwise Forget refuses and the screen says to
 //    unarchive it (or make it active) first. A result that isn't a list of activity objects is a
-//    host error, never "none left". A batch marked submitted less than IMPORT_SETTLED_MS ago may
-//    still land its rows (protocol.ts), so Forget waits for it.
+//    host error, never "none left". A batch marked submitted may still land its rows (protocol.ts),
+//    so Forget waits as a recovery does (PendingHolds: ten minutes after the mark, and ten on this
+//    session's monotonic clock since it was first seen).
 // 2. Write the record with `forgetting: true`.
 // 3. Delete `interval:<accountId>:<generation>:<date>` for each date in the record's `intervalDates`,
 //    under the record's own generation (deleting a key never written is harmless).
 // 4. Delete the `account:` record last.
 //
-// Before each write or delete the record is re-read: if it's gone, or has another generation than the
-// one noted (a new import's fresh record), Forget stops without deleting anything more. Storage has no
-// compare-and-swap, so between that re-read and the write right after it a change can't be seen; the
-// account's lock keeps every writer in this add-on out of that one call. Interrupted with the record
+// Before each write or delete the record is re-read (spec §7.2's tab rule): before the `forgetting`
+// write it must be exactly the text whose activities were seen gone, and before each delete exactly
+// the `forgetting` text written; anything else (gone, a new import's record, another tab's mark)
+// stops Forget without deleting anything more. Storage has no compare-and-swap, so a change inside
+// the one call between that re-read and the write right after it can't be seen. Interrupted with the record
 // still there (`forgetting` set), drops are refused until Forget is pressed again, which repeats the
 // deletions from the same `intervalDates` and finishes. Interrupted after the record's deletion, the
 // old generation's keys are never read again.
@@ -39,15 +41,15 @@
 // them; then the record is written without the batch and without those dates in one write (or,
 // before the first checkpoint, deleted: nothing was committed).
 
-import { type AccountRecord, accountKey, digestOf, intervalKey } from "../core/index.ts";
+import { accountKey, digestOf, intervalKey, serializeRecord } from "../core/index.ts";
 import { listActivitiesOf, readAccounts, validAccountId } from "./accounts.ts";
 import type { HostDeps } from "./deps.ts";
 import { HostError, asHostError } from "./errors.ts";
-import { IMPORT_SETTLED_MS } from "./evaluate.ts";
+import { PendingHolds } from "./deps.ts";
 import { accountLockKey } from "./lock.ts";
 import { isAddonRow, normaliseActivities } from "./normalise.ts";
 import type { HostPort } from "./port.ts";
-import { type RecordRead, readRecord, storageDelete, writeRecord } from "./storage.ts";
+import { readRecord, storageDelete, storageRead, storageWrite, writeRecord } from "./storage.ts";
 
 export type ForgetOutcome =
   | { kind: "forgotten" }
@@ -57,10 +59,14 @@ export type ForgetOutcome =
   | { kind: "activities-remain"; count: number }
   /** Wealthfolio doesn't list the account as active and not archived, so its activities can't be shown to be gone. */
   | { kind: "account-hidden" }
-  /** An import was handed to Wealthfolio less than ten minutes ago and may still land: try again after `until` (epoch ms). */
-  | { kind: "import-pending"; until: number }
-  /** The record went away, or a new one replaced it, while Forget ran: it stopped there. */
-  | { kind: "stopped"; reason: "record-gone" | "generation-changed" }
+  /**
+   * An import was handed to Wealthfolio and may still land: try again in `waitMs` (ten minutes of
+   * wall-clock time after its mark, and ten on this session's monotonic clock since it was first
+   * seen; a reload starts that again).
+   */
+  | { kind: "import-pending"; waitMs: number }
+  /** The record went away, or changed (another tab, a new import), while Forget ran: it stopped there. */
+  | { kind: "stopped"; reason: "record-gone" | "record-changed" }
   | { kind: "failed"; error: HostError };
 
 /** Whether the account's activities can be listed in full: Wealthfolio lists it, active and not archived. */
@@ -98,34 +104,36 @@ async function forget(deps: HostDeps, accountId: string): Promise<ForgetOutcome>
   if (!rows) return { kind: "account-hidden" };
   const left = rows.filter(isAddonRow).length;
   if (left > 0) return { kind: "activities-remain", count: left };
-  const mark = first.kind === "ok" ? first.record.batch?.submittedAt : undefined;
-  if (mark !== undefined && deps.clock.now() < mark + IMPORT_SETTLED_MS) return { kind: "import-pending", until: mark + IMPORT_SETTLED_MS };
+  const batch = first.kind === "ok" ? first.record.batch : undefined;
+  if (batch?.submittedAt !== undefined) {
+    const wait = deps.holds.remaining(PendingHolds.key(accountId, batch.planHash, batch.submittedAt), batch.submittedAt, deps.clock);
+    if (wait !== undefined) return { kind: "import-pending", waitMs: wait };
+  }
+  /** The tab rule (spec §7.2): the record re-read right before each write or delete must be exactly `text`. */
+  const still = async (text: string): Promise<ForgetOutcome | undefined> => {
+    const now = await storageRead(host, accountKey(accountId));
+    if (now === null) return { kind: "stopped", reason: "record-gone" };
+    return now === text ? undefined : { kind: "stopped", reason: "record-changed" };
+  };
   if (first.kind === "unreadable") {
-    const again = await readRecord(host, accountId);
-    if (again.kind === "none") return { kind: "stopped", reason: "record-gone" };
-    if (again.kind !== "unreadable" || again.text !== first.text) return { kind: "stopped", reason: "generation-changed" };
+    const stop = await still(first.text);
+    if (stop) return stop;
     await storageDelete(host, accountKey(accountId));
     return { kind: "forgotten" };
   }
-  const generation = first.record.generation;
-  /** The record re-read before a write or delete: stop unless it's still this generation's. */
-  const still = async (): Promise<ForgetOutcome | AccountRecord> => {
-    const now: RecordRead = await readRecord(host, accountId);
-    if (now.kind === "none") return { kind: "stopped", reason: "record-gone" };
-    if (now.kind !== "ok" || now.record.generation !== generation) return { kind: "stopped", reason: "generation-changed" };
-    return now.record;
-  };
-  const before = await still();
-  if (!("generation" in before)) return before;
-  const forgetting: AccountRecord = { ...before, forgetting: true };
-  await writeRecord(host, accountId, forgetting);
-  for (const date of forgetting.intervalDates) {
-    const current = await still();
-    if (!("generation" in current)) return current;
-    await storageDelete(host, intervalKey(accountId, generation, date));
+  // Exactly the record whose activities were seen gone: another tab marking its batch submitted
+  // since (its rows may land) stops Forget here.
+  const before = await still(first.text);
+  if (before) return before;
+  const forgetting = serializeRecord({ ...first.record, forgetting: true });
+  await storageWrite(host, accountKey(accountId), forgetting);
+  for (const date of first.record.intervalDates) {
+    const stop = await still(forgetting);
+    if (stop) return stop;
+    await storageDelete(host, intervalKey(accountId, first.record.generation, date));
   }
-  const last = await still();
-  if (!("generation" in last)) return last;
+  const last = await still(forgetting);
+  if (last) return last;
   await storageDelete(host, accountKey(accountId));
   return { kind: "forgotten" };
 }
