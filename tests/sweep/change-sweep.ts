@@ -64,6 +64,8 @@ interface Targets {
   deleted?: string;
   /** An interval key the drop writes (its last new date's), which another tab's release could delete. */
   written?: string;
+  /** The evaluated drop's batch (an import's): what a staged record must name. */
+  plan?: { from: string; to: string; planHash: string };
 }
 
 interface Ctx {
@@ -119,7 +121,11 @@ async function freshImport(ctx: Ctx): Promise<boolean> {
   const r = restart(ctx.w);
   let screen = await evaluateDrop(r.deps, ctx.accountId, ctx.statement!);
   if (pending(screen)) {
-    r.clock.advance(IMPORT_SETTLED_MS);
+    // Ten minutes from the mark: a batch marked again in the same millisecond is marked a millisecond
+    // on (its own hold key), ahead of the clock.
+    const text = r.host.storage.get(accountKey(ctx.accountId));
+    const mark = (text === undefined ? undefined : parseRecord(text))?.batch?.submittedAt ?? Number.NEGATIVE_INFINITY;
+    r.clock.advance(IMPORT_SETTLED_MS + Math.max(0, mark - r.clock.now()));
     screen = await evaluateDrop(r.deps, ctx.accountId, ctx.statement!);
   }
   return (await importDrop(r.deps, screen)).kind === "imported";
@@ -151,6 +157,12 @@ const committedKey = (h: FakeHost, accountId: string) => {
 };
 
 /** The interval key of the drop's last date, under the account record's generation (once there is one). */
+/** The batch the evaluated drop stages. */
+const planOf = (c: Ctx) => {
+  const a = c.screen?.analysis;
+  return a && { from: a.from, to: a.to, planHash: a.planHash };
+};
+
 const writtenKey = (c: Ctx) => {
   const t = c.w.host.storage.get(accountKey(c.accountId));
   const r = t === undefined ? undefined : parseRecord(t);
@@ -158,13 +170,26 @@ const writtenKey = (c: Ctx) => {
   return r && last ? intervalKey(c.accountId, r.generation, last) : undefined;
 };
 
-/** What a failed import may leave: staging and its mark (no checkpoint), uncommitted interval keys, asset recording. */
+/**
+ * What a failed import may leave: staging and its mark (no checkpoint), uncommitted interval keys,
+ * asset recording. The staged batch is the evaluated drop's (its dates and plan hash), and an earlier
+ * attempt's mark stays: as it was (settled once `import` answers, never unsettled again), or a new
+ * mark after it.
+ */
 function importResidual(key: string, before: string | undefined, after: string | undefined, t: Targets): boolean {
   if (after === undefined) return false;
   if (key === accountKey(t.account!)) {
     const a = parseRecord(after);
     const b = before === undefined ? undefined : parseRecord(before);
-    return !!a && !!a.batch && (b ? a.to === b.to && a.digest === b.digest && a.generation === b.generation : a.to === null);
+    if (!a?.batch || !t.plan) return false;
+    if (a.batch.from !== t.plan.from || a.batch.to !== t.plan.to || a.batch.planHash !== t.plan.planHash) return false;
+    const was = b?.batch?.planHash === a.batch.planHash ? b.batch : undefined;
+    if (was?.submittedAt !== undefined) {
+      const now = a.batch.submittedAt;
+      if (now === undefined || now < was.submittedAt) return false;
+      if (now === was.submittedAt && was.settled === true && a.batch.settled !== true) return false;
+    }
+    return b ? a.to === b.to && a.digest === b.digest && a.generation === b.generation : a.to === null;
   }
   // Only past the committed `to` (failedWrites checks the date): uncommitted, ignored until the checkpoint.
   if (key.startsWith(`interval:${t.account}:`)) return true;
@@ -196,7 +221,7 @@ const OPS: Op[] = [
     targets: (c) => ({
       account: c.accountId, isin: IND, listing: listingOfIsin(c.w.host, IND), unresolved: listingOfIsin(c.w.host, POW)?.symbol, other: POW,
       asset: mappingOf(c.w.host, IND)?.assetId ?? c.w.host.assets.find((a) => a.symbol === listingOfIsin(c.w.host, IND)?.symbol)?.id,
-      fingerprint: choiceOf(c.w.host), written: writtenKey(c),
+      fingerprint: choiceOf(c.w.host), written: writtenKey(c), plan: planOf(c),
     }),
     run: async (c) => (await importDrop(c.w.deps, c.screen!)).kind === "imported",
     fresh: freshImport,
@@ -220,6 +245,7 @@ const OPS: Op[] = [
       account: c.accountId, isin: POW, listing: listingOfIsin(c.w.host, POW), asset: mappingOf(c.w.host, POW)?.assetId, other: IND,
       // The other asset a trade goes out on (the ETF's), read before POW's in the final guard.
       asset2: mappingOf(c.w.host, ETF)?.assetId, committed: committedKey(c.w.host, c.accountId), written: writtenKey(c), fingerprint: choiceOf(c.w.host),
+      plan: planOf(c),
     }),
     run: async (c) => (await importDrop(c.w.deps, c.screen!)).kind === "imported",
     fresh: freshImport,
@@ -766,6 +792,8 @@ interface Result {
   over: number;
   /** Changes after the operation's last write: nothing more is written, so nothing stale can be. */
   after: number;
+  /** Changes after the clean run's last write that the run wrote after all (a repair): checked like the rest. */
+  rewritten: number;
   /** Changes inside a validation group's gap. */
   excused: number;
   found: string[];
@@ -775,7 +803,7 @@ interface Result {
 async function sweep(op: Op): Promise<Result & { clean: Clean }> {
   const base = await op.setup();
   const clean = await cleanRun(op, base);
-  const res: Result = { pairs: 0, effective: 0, noop: 0, over: 0, after: 0, excused: 0, found: [...clean.broken], windowed: [] };
+  const res: Result = { pairs: 0, effective: 0, noop: 0, over: 0, after: 0, rewritten: 0, excused: 0, found: [...clean.broken], windowed: [] };
   const lastWrite = clean.calls.reduce((at, call, i) => (WRITES.has(call.name) ? i + 1 : at), 0);
   for (let k = 1; k <= clean.calls.length; k++) {
     for (const change of CHANGES) {
@@ -785,8 +813,12 @@ async function sweep(op: Op): Promise<Result & { clean: Clean }> {
       let ref: Ctx | undefined;
       let effective = false;
       let calls = 0;
+      /** The live run's writes from the change on (its own trace: a repair the clean run never made counts). */
+      let writesAfter = 0;
       c.w.host.hooks.push((e) => {
-        if (e.phase !== "before" || ++calls !== k) return;
+        if (e.phase !== "before") return;
+        if (++calls >= k && WRITES.has(e.name)) writesAfter++;
+        if (calls !== k) return;
         // The reference: the state as it is here, before the change; then the change, in both.
         ref = forkCtx(c);
         const was = c.w.host.snapshot();
@@ -808,9 +840,12 @@ async function sweep(op: Op): Promise<Result & { clean: Clean }> {
       }
       res.effective++;
       if (k > lastWrite) {
-        res.after++;
-        invariants(c, label, res.found);
-        continue;
+        if (writesAfter === 0) {
+          res.after++;
+          invariants(c, label, res.found);
+          continue;
+        }
+        res.rewritten++;
       }
       if (later(op, clean, k, change)) {
         // Another writer's later write over the operation's own: the operation's cleanup must still
@@ -822,9 +857,10 @@ async function sweep(op: Op): Promise<Result & { clean: Clean }> {
       if (excused(clean, k, change)) {
         // Inside an accepted gap: what the change does there isn't the run's to see. Counted.
         res.excused++;
-        // A quote written is a finding unless the change came inside the stated import exception.
+        // A quote or an FX asset written is a finding unless the change came inside the stated import
+        // exception; an add-on row left uncovered always is.
         const stated = clean.exception !== undefined && k > clean.exception.after && k <= clean.exception.through;
-        invariants(c, label, res.windowed, stated ? res.windowed : res.found, res.found);
+        invariants(c, label, res.found, stated ? res.windowed : res.found, res.found);
         continue;
       }
       invariants(c, label, res.found);
@@ -849,13 +885,13 @@ async function sweep(op: Op): Promise<Result & { clean: Clean }> {
 export function sweepTests(pick: (name: string) => boolean): void {
   for (const op of OPS.filter((o) => pick(o.name))) {
     test(`change sweep: ${op.name}`, { timeout: 110_000 }, async () => {
-      const { pairs, effective, noop, over, after, excused: gap, found, windowed, clean } = await sweep(op);
+      const { pairs, effective, noop, over, after, rewritten, excused: gap, found, windowed, clean } = await sweep(op);
       if (process.env.PMS_SWEEP === "calls") {
         console.log(`${op.name}: ${clean.calls.map((c, i) => `${i + 1} ${c.name}`).join(", ")}`);
         console.log(`  groups: ${clean.groups.map((g) => `${g.first}-${g.write}`).join(" ")}`);
       }
       if (process.env.PMS_SWEEP) {
-        console.log(`${op.name}: ${pairs} (call, change) pairs: ${effective} effective, ${noop} no-op; ${found.length} found; ${gap} in a group's gap (${windowed.length} breaking an invariant there); ${over} over its published key; ${after} after its last write`);
+        console.log(`${op.name}: ${pairs} (call, change) pairs: ${effective} effective, ${noop} no-op; ${found.length} found; ${gap} in a group's gap (${windowed.length} breaking an invariant there); ${over} over its published key; ${after} after its last write (${rewritten} more the run wrote after, checked)`);
         for (const x of windowed) console.log(`  window: ${x}`);
       }
       assert.deepEqual(found, [], `${op.name}: ${pairs} pairs`);
