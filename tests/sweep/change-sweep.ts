@@ -152,13 +152,13 @@ const committedKey = (h: FakeHost, accountId: string) => {
   return dates.length ? intervalKey(accountId, r.generation, dates.at(-1)!) : undefined;
 };
 
-/** The interval key of the drop's last date, under the account record's generation (once there is one). */
 /** The batch the evaluated drop stages. */
 const planOf = (c: Ctx) => {
   const a = c.screen?.analysis;
   return a && { from: a.from, to: a.to, planHash: a.planHash };
 };
 
+/** The interval key of the drop's last date, under the account record's generation (once there is one). */
 const writtenKey = (c: Ctx) => {
   const t = c.w.host.storage.get(accountKey(c.accountId));
   const r = t === undefined ? undefined : parseRecord(t);
