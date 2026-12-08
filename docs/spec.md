@@ -1016,7 +1016,7 @@ the `isins` index for the mapped ISINs).
   budgets every one. `submittedAt` (whole epoch milliseconds) is the submitted mark, `submissionId`
   that submission's own identity (a random UUID; as a generation, 1 to 64 ASCII letters, digits,
   `_`, `.` or `-`, exactly with the mark), `assets` its bindings and `settled` says its `import`
-  answered (below); restaging the same batch in a recovery keeps all four.
+  resolved with a summary (below); restaging the same batch in a recovery keeps all four.
 - **The submitted mark** (step 7 addition). Wealthfolio 3.13.1's client gives `import_activities`
   300 seconds (its config/timeouts.json) and then rejects, but the Rust command isn't cancelled, so
   rows can land after the add-on saw the import fail (on the web build the server's own 270-second
@@ -1052,37 +1052,40 @@ the `isins` index for the mapped ISINs).
   activities-changed event, emitted after the insert and before the command returns, queues an
   asynchronous recalculation the command doesn't await). Were a write still pending when the hold
   ends, its rows could land after another session's wait had ended and a recovery or Forget had gone
-  ahead. The next drop's evaluation then refuses what they leave wrong: an add-on row past the
-  checkpoint that no open batch's plan explains, rows left after a completed Forget included (C11,
-  `overlap-after-to`), and a record ID stored twice (C11, `overlap-duplicate`); while the batch is
-  still open (its hold over, its recovery failed), late rows that match its plan are its own, and
-  accepted as such; a change to committed history fails C3's digest before C11 runs. Once `import`
-  resolves with a summary, whatever it says, the record is re-read and written again with `settled:
-  true`: none of that submission's writes is still pending (the second stated assumption, below); a
-  rejection leaves it unsettled. A marked batch is never released (below); only the same drop
-  recovers it. While the latest submission isn't settled (its `import` never resolved with a
-  summary: a rejection, a lost reply, the client's timeout, or a failure between the mark and
-  `import`), it may still land, whatever rows an earlier attempt of the batch left visible: a
-  recovery that still has rows to send (the plan's missing rows; with none missing, everything
-  planned is stored, and the batch goes on to its checks), and Forget, refuse with a fixed text ("An
-  earlier import of these files was handed to Wealthfolio and never answered, and rows it was sent
-  don't show yet: it may still finish. Wait ten minutes from when the add-on first saw it (reloading
-  the add-on starts the ten minutes again), then drop the same files again") until both have passed:
-  10 minutes of wall-clock time after the mark, twice the client's budget, and 10 minutes on the
-  session's monotonic clock since the session marked the batch, or first read the mark (as soon as
-  any of its reads of the record sees it: the picker's, the listing guard's, a release's, Forget's,
-  an import's or its failure handler's, and the re-reads that compare the record's exact text before
-  a write, Forget's, a choice's and the import's before its mark among them, before any other read
-  can fail and send it back to read again; whether it still holds is decided after all the
-  evaluation's reads) (a forward wall-clock correction can't end the wait early; a later session
-  can't tell how long ago the mark really was, so it waits the full ten minutes from its first
-  sight; a reload is a new session, so it starts again). A drop the build refuses sends nothing, so
-  nothing waits for it. **Stated assumptions:** no write of an import is still pending ten minutes
-  after its mark (above: the command is normally done far sooner, but nothing in 3.13.1 bounds it);
-  and once `import` resolves with a summary, whatever it says, none of that submission's writes is
-  pending (the command has returned; a rejected call proves nothing, so its batch stays unsettled).
-  Step 8's real-host test checks both (§11). A failure after the mark but before `import` (the
-  timezone re-read) waits the ten minutes too: the add-on can't tell it from a lost reply.
+  ahead. When C11 runs on the next drop, a row past the checkpoint is accepted only as this drop's
+  recovery of the open batch, equal to its planned row: one outside that recovery (another drop's,
+  or with no batch at all, as after a completed Forget) or whose record ID the recovery's plan
+  doesn't name is refused (`overlap-after-to`), a planned one whose stored fields differ is refused
+  (`overlap-differs`), and a record ID stored twice is refused (`overlap-duplicate`); late rows that
+  match the open batch's plan are its own, and accepted as such. A change to committed history stops
+  the drop at C3's digest, before C11 runs. Once `import` resolves with a summary, whatever it says,
+  the record is re-read and written again with `settled: true`: none of that submission's writes is
+  still pending (the second stated assumption, below); a rejection leaves it unsettled. A marked
+  batch is never released (below); only the same drop recovers it. While the latest submission isn't
+  settled (its `import` never resolved with a summary: a rejection, a lost reply, the client's
+  timeout, or a failure between the mark and `import`), it may still land, whatever rows an earlier
+  attempt of the batch left visible: a recovery that still has rows to send (the plan's missing
+  rows; with none missing, everything planned is stored, and the batch goes on to its checks), and
+  Forget, refuse with a fixed text ("An earlier import of these files was handed to Wealthfolio and
+  never answered, and rows it was sent don't show yet: it may still finish. Wait ten minutes from
+  when the add-on first saw it (reloading the add-on starts the ten minutes again), then drop the
+  same files again") until both have passed: 10 minutes of wall-clock time after the mark, twice the
+  client's budget, and 10 minutes on the session's monotonic clock since the session marked the
+  batch, or first read the mark (as soon as any of its reads of the record sees it: the picker's,
+  the listing guard's, a release's, Forget's, an import's or its failure handler's, and the re-reads
+  that compare the record's exact text before a write, Forget's, a choice's and the import's before
+  its mark among them, before any other read can fail and send it back to read again; whether it
+  still holds is decided after all the evaluation's reads) (a forward wall-clock correction can't
+  end the wait early; a later session can't tell how long ago the mark really was, so it waits the
+  full ten minutes from its first sight; a reload is a new session, so it starts again). A drop the
+  build refuses sends nothing, so nothing waits for it. **Stated assumptions:** no write of an
+  import is still pending ten minutes after its mark (above: the command is normally done far
+  sooner, but nothing in 3.13.1 bounds it); and once `import` resolves with a summary, whatever it
+  says, none of that submission's writes is pending (the command has returned; a rejected call
+  proves nothing, so its batch stays unsettled). Step 8's real-host test records the first's
+  mark-to-resolution time for a representative full first drop, and checks the second (§11). A
+  failure after the mark but before `import` (the timezone re-read) waits the ten minutes too: the
+  add-on can't tell it from a lost reply.
 - **Asset bindings** (`batch.assets`). 3.13.1 drops a sent asset ID whose asset is gone, or no longer
   the row's identity, and resolves the row by its instrument key to another asset, possibly a new
   one with the same profile (activities_service.rs, `resolved_submitted_asset_id`). The attempt
@@ -1235,15 +1238,17 @@ the `isins` index for the mapped ISINs).
      Re-read the record, then mark the batch submitted, with its submission ID and its bindings
      (above). Re-read Wealthfolio's effective timezone just before `import`: if it isn't the pinned
      one (the user changed it during the import), stop, sending nothing, and leave the batch open;
-     so too when more than four minutes have passed since the mark (above). Import; once it answers,
-     re-read the record and write it with the submission settled (above); read back, resolve the
-     assets and check the rows (`commit`) before any asset is recorded (§5); wait (§6); re-read.
-     Every planned row must be stored once and POSTED, not flagged for review, with the planned
-     fields (compared as C11 compares them); a trade sent without an asset ID must be stored with
-     the asset the host resolved for its ISIN. No other add-on row may exist after the record's
-     `to`, no add-on row may be other than POSTED, and the committed rows (dated ≤ the record's
-     `to`) must still give the record's digest, so an edit made during the wait can't become part of
-     the new checkpoint. Otherwise nothing is written and the batch stays open.
+     so too when more than four minutes have passed since the mark (above). Import; once it resolves
+     with a summary (whatever the summary says: it's checked after this write; a rejection, a
+     timeout included, skips the write and leaves the batch under the hold), re-read the record and
+     write it with the submission settled (above); read back, resolve the assets and check the rows
+     (`commit`) before any asset is recorded (§5); wait (§6); re-read. Every planned row must be
+     stored once and POSTED, not flagged for review, with the planned fields (compared as C11
+     compares them); a trade sent without an asset ID must be stored with the asset the host
+     resolved for its ISIN. No other add-on row may exist after the record's `to`, no add-on row may
+     be other than POSTED, and the committed rows (dated ≤ the record's `to`) must still give the
+     record's digest, so an edit made during the wait can't become part of the new checkpoint.
+     Otherwise nothing is written and the batch stays open.
   4. Validate: read the activities back (verified as in step 3), re-read the account's C3 facts as
      in step 3 (a change that leaves rows and holdings as they were is still a change) and, last,
      Wealthfolio's effective timezone: if it isn't the pinned one, Wealthfolio now books the rows on
