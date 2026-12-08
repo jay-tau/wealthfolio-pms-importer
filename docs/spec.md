@@ -1524,7 +1524,15 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   only as a salted hash.
 - Record IDs and name hashes are hashes; comments are fixed strings; a created account is named
   "PMS".
-- The check screen shows the user's own statement values locally. Logs, error messages, parser
+- The page shows positions, days and counts with fixed text only (step 8's reading): the files'
+  positions, reports, records, lines and columns; days (a period's ends, the days to download, an
+  unfinished import's period, a stored balance's date, the days activities are added on, each
+  `DD/MM/YYYY`, a day being a position in time); counts the add-on computes; and Wealthfolio's own
+  account names. Never a figure from the files (an amount, quantity, price or balance), a name, an
+  ISIN, a client code or any other text from them, and never a file name: so nothing a screenshot
+  of the page, or a test's failure dump, shows can carry them. The one exception is a listing card
+  of the first-run questions (§5), which shows the security's printed name and ISIN, without which
+  the user couldn't confirm its listing. Logs, error messages, parser
   problems and host errors carry only file positions, rows, columns and fixed labels, never cell
   values or file names. A host error (step 7) is a fixed description with, at most, the position of
   a row in what Wealthfolio returned, a fixed field label, a stored interval key's date, record IDs
