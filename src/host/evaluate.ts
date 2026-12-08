@@ -26,7 +26,8 @@ import { type RecordRead, UNREADABLE_RECORD, clientKey, readIntervals, readRecor
  *   its own (`listing-taken`: the listing's owner key names another ISIN, or none); an asset that
  *   isn't its confirmed listing any more (`asset-missing`; `asset-deleted` when Wealthfolio says for
  *   certain it's gone, which clearDeletedAsset can clear; `asset-bound-deleted` when only an earlier
- *   attempt of this batch names it, which nothing can clear; `asset-changed`), that's priced manually
+ *   attempt of this batch's mark binds it, which nothing can clear; `asset-deleted-meanwhile` when
+ *   only a stored trade read before it and the trade were deleted named it, which a new read clears; `asset-changed`), that's priced manually
  *   (`asset-manual`: 3.13.1 would write the trade prices into its quotes), that isn't the one an
  *   earlier attempt of this batch sent the ISIN's trades with (`asset-substituted`), that no mapping owns
  *   (`asset-unmapped`), that another ISIN owns (`asset-taken`), that two ISINs' listings name
@@ -44,7 +45,7 @@ import { type RecordRead, UNREADABLE_RECORD, clientKey, readIntervals, readRecor
  */
 export interface Blocker {
   code:
-    | "listing-needed" | "listing-taken" | "asset-missing" | "asset-deleted" | "asset-bound-deleted" | "asset-changed" | "asset-manual" | "asset-substituted" | "asset-unmapped" | "asset-ambiguous" | "asset-taken" | "asset-shared"
+    | "listing-needed" | "listing-taken" | "asset-missing" | "asset-deleted" | "asset-bound-deleted" | "asset-deleted-meanwhile" | "asset-changed" | "asset-manual" | "asset-substituted" | "asset-unmapped" | "asset-ambiguous" | "asset-taken" | "asset-shared"
     | "asset-unbound" | "import-pending" | "future-dated" | "holdings-unverifiable" | "chosen-elsewhere";
   security?: number;
   recordIds?: string[];
@@ -340,8 +341,13 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
       checked.set(checkKey(candidate, isin), issue);
       recoveredIds.add(candidate);
       // The listing names no asset here, so there's no binding for clearDeletedAsset to clear: an
-      // asset the batch went out with, deleted since, leaves it unfinishable.
-      if (issue) blockers.push({ code: issue === "deleted" ? "asset-bound-deleted" : issueBlocker[issue], security });
+      // asset the batch's mark binds, deleted since, leaves it unfinishable. One only a stored trade
+      // named was deleted with that trade after the activities were read (3.13.1 deletes no asset
+      // an activity is on): read again, it's gone.
+      if (issue) {
+        const deleted = candidate === bound ? "asset-bound-deleted" : "asset-deleted-meanwhile";
+        blockers.push({ code: issue === "deleted" ? deleted : issueBlocker[issue], security });
+      }
       else {
         listings[isin] = { ...l, assetId: candidate };
         recovered[isin] = { ...known[isin], assetId: candidate };

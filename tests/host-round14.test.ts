@@ -5,9 +5,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type AccountRecord, accountKey, parseRecord, serializeRecord } from "../src/core/index.ts";
 import {
-  type HostDeps, IMPORT_SETTLED_MS, KeyedQueue, PendingHolds, evaluateDrop, forgetAccount, importDrop,
+  BLOCKER_TEXTS, type HostDeps, IMPORT_SETTLED_MS, KeyedQueue, PendingHolds, evaluateDrop, forgetAccount, importDrop, listingKey, readListing, serializeListing,
 } from "../src/host/index.ts";
-import { type World, answerFirstRun, statementOf, world } from "./support/host-world.ts";
+import { IND, type World, answerFirstRun, statementOf, world } from "./support/host-world.ts";
 
 const S01 = ["s01-inception/transaction-statement.csv", "s01-inception/bank-book.csv", "s01-inception/open-lots.csv", "s01-inception/capital-gain-loss.csv", "s01-inception/portfolio-appraisal.csv", "s01-inception/capital-register.csv"];
 const DAY = 86_400_000;
@@ -149,4 +149,33 @@ test("Codex 1: a mark's submission ID is read back exactly with the mark, and on
   }
   assert.equal(parseRecord(serializeRecord(base).replace('"submissionId":"sub-1"', '"submissionId":7')), undefined, "not text");
   assert.ok(parseRecord(serializeRecord({ ...base, batch: { ...base.batch!, submissionId: "s".repeat(64) } })), "64 characters");
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Codex 3: asset-bound-deleted only for an asset the mark binds
+
+test("Codex 3: an asset only a stored trade named, deleted with that trade after the activities were read, asks for a new drop, not Forget", async () => {
+  const w = world();
+  w.host.build = "web";
+  const accountId = await answerFirstRun(w, statementOf(S01));
+  assert.equal((await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)))).kind, "imported");
+  // IND's asset not recorded on its listing (an interrupted recording): its stored trades name it.
+  const { assetId, ...unrecorded } = (await readListing(w.host, IND))!;
+  w.host.storage.set(listingKey(IND), serializeListing(unrecorded));
+  // Once the evaluation has read the activities, the user deletes IND's trades, then the asset.
+  let done = false;
+  w.host.hooks.push((e) => {
+    if (done || e.name !== "listActivities" || e.phase !== "after") return;
+    done = true;
+    w.host.rows = w.host.rows.filter((r) => r.assetId !== assetId);
+    w.host.deleteAsset(assetId!);
+  });
+  const e = await evaluateDrop(w.deps, accountId, statementOf(S01));
+  assert.ok(done);
+  assert.equal(recordOf(w, accountId)!.batch, undefined, "no batch: nothing bound");
+  assert.deepEqual(e.blockers.filter((b) => b.code.startsWith("asset-")), [{ code: "asset-deleted-meanwhile", security: e.isins.indexOf(IND) }]);
+  assert.doesNotMatch(BLOCKER_TEXTS["asset-deleted-meanwhile"], /forget/i);
+  // Read again, the trades and the asset are gone: nothing about them stands.
+  const again = await evaluateDrop(w.deps, accountId, statementOf(S01));
+  assert.ok(!again.blockers.some((b) => b.code === "asset-deleted-meanwhile" || b.code === "asset-bound-deleted"), JSON.stringify(again.blockers));
 });
