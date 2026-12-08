@@ -50,12 +50,13 @@ export const CREATE_TAKEN =
   "The account named PMS was created, but another client's statements were imported into it meanwhile, so it can't be used here. Choose another account, or create one.";
 export const READ_AGAIN = "Read Wealthfolio again";
 export const OUT_OF_RANGE = "These files cover dates before 1 January 1990 or after 31 December 2099, outside the dates this add-on handles. Nothing was read or written.";
+export const CREATE_CHANGED = "This client's account choice changed while Create ran (perhaps in another tab), so nothing was created. Choose an account, or create one.";
 export const CREATE_PENDING =
   "A new account may still appear: Wealthfolio didn't confirm the last one. If an empty account named PMS is listed, choose it; Create comes back two minutes after that attempt.";
 export { CREATE_SETTLED_MS } from "../../host/index.ts";
 export const STALE = "Wealthfolio couldn't be read after the last answer, so nothing else can be answered until it is.";
 /** The notices that ask for a choice in the picker: once a read finds a choice saved elsewhere, the picker is gone. */
-const ASKS_TO_CHOOSE = new Set([CHOOSE_REFUSED, CREATE_UNCERTAIN, CREATE_NOT_REMEMBERED, CREATE_UNUSABLE, CREATE_TAKEN, CREATE_PENDING]);
+const ASKS_TO_CHOOSE = new Set([CHOOSE_REFUSED, CREATE_CHANGED, CREATE_UNCERTAIN, CREATE_NOT_REMEMBERED, CREATE_UNUSABLE, CREATE_TAKEN, CREATE_PENDING]);
 
 interface CardState {
   suggestions?: ListingSuggestions;
@@ -340,7 +341,11 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
                     // (createAccount registered it when it was sent) until a read settles it.
                     setNotice(r.reason === "uncertain" ? CREATE_UNCERTAIN : CREATE_PENDING);
                     setCreateHeld(true);
-                  } else if (r.reason === "changed") setNotice(undefined);
+                  } else if (r.reason === "changed") {
+                    // Nothing was sent: another tab's choice, saved meanwhile, is the likely cause; the
+                    // read after this shows it as standing once it finds it.
+                    setNotice(CREATE_CHANGED);
+                  }
                   else setNotice(r.reason === "other-client" ? CREATE_TAKEN : r.reason === "unusable" ? CREATE_UNUSABLE : CREATE_NOT_REMEMBERED);
                 } catch (e) {
                   // A failure before anything was sent: nothing to hold.

@@ -915,6 +915,31 @@ test("mounted: a choice another tab saves while Create runs: the read after it s
   await p.close();
 });
 
+test("mounted: a choice another tab saves before Create dispatches: nothing is created, and the read after it says that choice stands", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  const theirs = await p.evaluate(() => window.harness.host.addAccount({ name: "Made-up theirs" }).id);
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor();
+  const accounts = await p.evaluate(() => window.harness.host.accounts.length);
+  // Another tab saves its choice during Create's preflight: after its first look for a remembered
+  // account (the choice it read, none), before the re-reads right before the create.
+  await p.evaluate(([c, id]) => {
+    let reads = 0;
+    window.harness.host.hooks.push((e) => {
+      if (e.name === "storageGet" && e.phase === "after" && String(e.args[0]).startsWith("client:") && ++reads === 2) window.harness.saveChoice(c, id);
+    });
+  }, [CLIENT, theirs]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText("Another tab has already chosen an account for these statements, and that choice stands.").waitFor();
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor({ state: "detached" });
+  assert.equal(await p.evaluate(() => window.harness.host.calls.filter((c) => c === "createAccount").length), 0, "nothing was sent");
+  assert.equal(await p.evaluate(() => window.harness.host.accounts.length), accounts);
+  await p.getByText("ISIN INE000X01014").waitFor();
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
 test("mounted: a refused confirmation keeps its message through the read and the ranking after it", { skip }, async () => {
   const { p, errors, quiet } = await page();
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
