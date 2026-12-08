@@ -13,7 +13,7 @@
 
 import {
   type AccountRecord, type Interval, MAX_STORAGE_KEY_LENGTH, STORAGE_PAYLOAD_LIMIT, accountKey, addDays, digestOf, intervalKey, parseRecord, serializeRecord,
-  storagePayloadBytes,
+  isKnownTimezone, storagePayloadBytes,
 } from "../core/index.ts";
 import { Decimal } from "../wealthspectrum/decimal.ts";
 import type { LocalDate } from "../wealthspectrum/types.ts";
@@ -100,11 +100,13 @@ const HASH = /^[0-9a-f]{64}$/;
 
 /**
  * Whether a parsed record is one the write protocol or Forget can have written (spec §7.2): SHA-256
- * fingerprint, digest and plan hash; a timezone; and `to: null` only with a batch (step 2 writes the
- * first record with its batch, and only the checkpoint sets `to`), its digest then the empty one.
+ * fingerprint, digest and plan hash; a timezone this runtime's timezone database knows (staging only
+ * ever pins one it could book dates in: one `Intl.DateTimeFormat` refuses isn't); and `to: null` only
+ * with a batch (step 2 writes the first record with its batch, and only the checkpoint sets `to`),
+ * its digest then the empty one.
  */
 export function reachableRecord(r: AccountRecord): boolean {
-  if (!HASH.test(r.fingerprint) || !HASH.test(r.digest) || r.timezone === "" || r.timezone.trim() !== r.timezone) return false;
+  if (!HASH.test(r.fingerprint) || !HASH.test(r.digest) || r.timezone === "" || r.timezone.trim() !== r.timezone || !isKnownTimezone(r.timezone)) return false;
   if (r.batch && !HASH.test(r.batch.planHash)) return false;
   if (r.to === null && (!r.batch || r.digest !== digestOf([], null))) return false;
   // Dates: a batch starts no later than the day after the checkpoint (C2's gap rule), and every

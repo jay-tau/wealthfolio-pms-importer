@@ -265,12 +265,13 @@ test("evaluate: a traded ISIN without a confirmed listing is the host's refusal,
   assert.ok(e.report.other.some((f) => f.code === "no-listing"));
 });
 
-test("evaluate: a record pinned to a zone this device doesn't know is the build's refusal, not a crash", async () => {
+test("evaluate: a record pinned to a zone this device doesn't know is an unreadable record (round 8), refused, not a crash", async () => {
   const { w, accountId } = await afterS01();
   const text = w.host.storage.get(accountKey(accountId))!;
   w.host.storage.set(accountKey(accountId), text.replace('"Asia/Kolkata"', '"Made/Up_Zone"'));
   const e = await evaluateDrop(w.deps, accountId, statementOf(S03));
-  assert.deepEqual(e.report.other.map((f) => f.code), ["unknown-timezone"]);
+  assert.equal(e.record.kind, "unreadable");
+  assert.ok(e.report.checks.find((c) => c.check === "C3")!.findings.some((f) => f.code === "generation"));
   assert.equal(e.importable, false);
 });
 
