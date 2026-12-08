@@ -348,19 +348,17 @@ async function expectCheckedAgain(host: HostPort, payload: readonly ImportRow[])
   const checked = await call("activities.checkImport", () => host.checkImport(trades));
   const again = importPayload(trades, checked);
   const byId = new Map((checked as CheckedRow[]).map((c) => [c.sourceRecordId, c]));
+  // (A trade sent with an asset that comes back on another is refused by importPayload already, as
+  // a changed field: `check-import-changed`.)
   const appeared: string[] = [];
-  const moved: string[] = [];
   const manual: string[] = [];
   trades.forEach((own, i) => {
     const c = byId.get(own.sourceRecordId)!;
-    if (own.assetId === undefined) {
-      if (again[i].assetId !== undefined) appeared.push(own.sourceRecordId);
-    } else if (c.assetId !== own.assetId) moved.push(own.sourceRecordId);
+    if (own.assetId === undefined && again[i].assetId !== undefined) appeared.push(own.sourceRecordId);
     if (typeof c.quoteMode === "string" && c.quoteMode.toUpperCase() === "MANUAL") manual.push(own.sourceRecordId);
   });
   if (manual.length) throw new HostError("asset-manual", { recordIds: manual });
   if (appeared.length) throw new HostError("asset-appeared", { recordIds: appeared });
-  if (moved.length) throw new HostError("check-import-asset", { recordIds: moved });
 }
 
 /**

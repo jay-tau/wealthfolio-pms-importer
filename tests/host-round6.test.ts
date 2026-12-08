@@ -217,23 +217,27 @@ test("C12 (CHECK-UNSENT-EXTERNAL): an unsolicited external flag on a returned de
 // ---------------------------------------------------------------------------------------------------
 // C11, C16
 
-test("C11: an interval key the run wrote, deleted before the checkpoint (a release in another tab), stops the checkpoint", async () => {
-  const { w, accountId } = await afterS01();
-  const to = recordOf(w, accountId)!.to;
-  const screen = await evaluateDrop(w.deps, accountId, statementOf(S03));
-  const last = Object.keys(screen.analysis!.intervals).sort().at(-1)!;
-  const key = intervalKey(accountId, recordOf(w, accountId)!.generation, last);
-  probe.group = (name) => {
-    if (name === "checkpoint") w.host.storage.delete(key);
-  };
-  let o;
-  try {
-    o = await importDrop(w.deps, screen);
-  } finally {
-    probe.group = undefined;
+test("C11: an interval key the run wrote, deleted or changed before the checkpoint (a release in another tab), stops the checkpoint", async () => {
+  for (const what of ["deleted", "changed"] as const) {
+    const { w, accountId } = await afterS01();
+    const to = recordOf(w, accountId)!.to;
+    const screen = await evaluateDrop(w.deps, accountId, statementOf(S03));
+    const last = Object.keys(screen.analysis!.intervals).sort().at(-1)!;
+    const key = intervalKey(accountId, recordOf(w, accountId)!.generation, last);
+    probe.group = (name) => {
+      if (name !== "checkpoint") return;
+      if (what === "deleted") w.host.storage.delete(key);
+      else w.host.storage.set(key, '["0","0.01"]');
+    };
+    let o;
+    try {
+      o = await importDrop(w.deps, screen);
+    } finally {
+      probe.group = undefined;
+    }
+    assert.equal(o.kind, "failed", what);
+    assert.equal(recordOf(w, accountId)!.to, to, `${what}: not published`);
   }
-  assert.equal(o.kind, "failed");
-  assert.equal(recordOf(w, accountId)!.to, to, "not published");
 });
 
 test("C16: the fake leaves out cash dust, a balance that rounds to zero at 8 places, as 3.13.1 does", async () => {
@@ -244,4 +248,29 @@ test("C16: the fake leaves out cash dust, a balance that rounds to zero at 8 pla
     host.recalculate(a.id);
     assert.equal((await host.holdings(a.id)).some((h) => h.holdingType === "cash"), shown, amount);
   }
+});
+
+test("C1: an asset priced by the market that appears for a trade going out without one, before the final checkImport: nothing sent", async () => {
+  const w = world();
+  const accountId = await answerFirstRun(w, statementOf(S01));
+  const screen = await evaluateDrop(w.deps, accountId, statementOf(S01));
+  const ind = (await readListing(w.host, IND))!;
+  let checks = 0;
+  w.host.hooks.push((e) => {
+    if (e.name === "checkImport" && e.phase === "before" && ++checks === 2) w.host.addAsset({ symbol: ind.symbol, name: "MADE-UP NEW" });
+  });
+  const base = w.host.calls.length;
+  const o = await importDrop(w.deps, screen);
+  assert.ok(o.kind === "failed" && o.error.code === "asset-appeared", JSON.stringify(o));
+  assert.equal(imports(w, base), 0);
+});
+
+test("C3: a release's read of a marked record starts its hold, though it refuses the release", async () => {
+  const { w, accountId } = await lateS03();
+  const r = restart(w);
+  const { releaseBatch } = await import("../src/host/index.ts");
+  assert.equal((await releaseBatch(r.deps, accountId)).kind, "submitted");
+  r.clock.advance(IMPORT_SETTLED_MS);
+  const screen = await evaluateDrop(r.deps, accountId, statementOf(S03));
+  assert.equal(screen.blockers.some((b) => b.code === "import-pending"), false, "ten minutes since the release read the mark");
 });
