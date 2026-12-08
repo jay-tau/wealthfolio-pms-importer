@@ -662,6 +662,32 @@ test("C9: an event from before this run's import (another account's recalculatio
   assert.equal(w.clock.now() - start, 2_000, "it waited for the second look");
 });
 
+test("C9, Codex r14 1: a completion during the last zone read before `import` doesn't make a read fresh: one stale match publishes nothing", async () => {
+  const { w, accountId, second } = await afterFirst();
+  w.host.autoRecalculate = false;
+  w.host.emitEvents = false;
+  const to = parseRecord(w.host.storage.get(accountKey(accountId))!)!.to;
+  // An earlier recalculation completes as each zone read before `import` returns, the last one
+  // (right before `import`) included.
+  let imported = false;
+  let emitted = 0;
+  w.host.hooks.push((e) => {
+    if (e.name === "importActivities" && e.phase === "before") imported = true;
+    if (!imported && e.name === "timezone" && e.phase === "after") {
+      w.host.emitComplete();
+      emitted++;
+    }
+  });
+  // The stale holdings match once, then never again.
+  const real = w.host.holdings.bind(w.host);
+  let reads = 0;
+  w.host.holdings = async (id: string) => (++reads === 1 ? real(id) : []);
+  const o = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, second));
+  assert.ok(emitted >= 2, "a completion during the last zone read too");
+  assert.ok(o.kind === "failed" && o.stage === "wait" && o.error.code === "holdings-timeout", JSON.stringify(o));
+  assert.equal(parseRecord(w.host.storage.get(accountKey(accountId))!)!.to, to, "the checkpoint stays where it was");
+});
+
 test("C9: a mismatch between two matches starts the second look over", async () => {
   const { w, accountId, second } = await afterFirst();
   w.host.autoRecalculate = false;
