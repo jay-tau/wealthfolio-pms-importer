@@ -1359,57 +1359,58 @@ Forget the account.
    accounts each importing the same statements otherwise; the screen says so ("Another tab has
    already chosen an account for these statements, and that choice stands.") and reads again, which
    finds that choice. A read that finds a choice saved elsewhere while this screen's Create or pick
-   ran shows that text in place of the one that asked to choose below, the picker being gone. One it
-   can't use any more is replaced. Accounts not offered are counted with the reasons, not named; an
-   entry Wealthfolio returns in a form the add-on can't use (not an object, an ID that isn't
-   storage-safe, no name or one blank under Rust's whitespace rule, flags that aren't booleans, a
-   currency, type or tracking mode that isn't text) is only counted, isn't offered even with this
-   client's record, and doesn't stop the others. A created account is remembered only when
-   Wealthfolio's reply is such an account (otherwise the create is uncertain), and only while it's
-   still one the first run would offer, listed again and judged as a choice is (another client's
-   record on it: that client picked it, empty, meanwhile, and keeps it; archived, its facts changed
-   or given activities meanwhile: it can't be used; the screen says which). Creating is serialised
-   per client on the page's queue, so a second click returns the account the first one made; and a
-   create is pending from the moment it's sent: while it is, no other create for this client is
-   sent, from these questions or a new drop's, until a read settles it (below). When Wealthfolio's
-   reply to a create is lost, the account may exist: the screen refreshes the choices (where it's
-   offered as an empty account) before another create, saying so; when the choice can't be saved,
-   it's retried once with the known ID (a re-read that already names the created account is the
-   first write, which landed and lost its reply: remembered), then the account is offered to pick.
-   The note is shown with the account question. Each listing card appears until its ISIN has a
-   stored mapping whose listing's owner key names it (a missing one or another ISIN's, which the
-   import refuses, reopens the card: confirming the same listing claims a missing one again; another
-   listing is a mapping change, §5); a confirmation's refusal is the card's own, apart from its
-   searches' errors: it stays through the refresh and every ranking after it, until the user
-   searches or confirms again; only a card's latest search is shown (a failed one clears the card's
-   results, leaving its fixed error and the search box); after each read, every open card's results
-   are ranked again against the owners storage shows (another card's confirmation can take a listing
-   it preselected), without asking the provider again, and a search or ranking a read lands during
-   is ranked again before it shows, so its owner reads never predate the latest read; a card's
-   settled results are kept as they settle, not at the next render, so a read landing in the same
-   batch as a search's results ranks them again too, and a retired screen's search applies and ranks
-   nothing. A pick is a result of one search: ranked again it stays, wherever its result is ranked
-   now (and, taken meanwhile, shown taken, with Confirm off); a new search brings its own
-   preselection. Every answer is a write that can land and lose its reply, so after each one the
-   state is read again and what storage says wins (an answer whose write landed is retired; a
-   question storage reopens is asked again, over the answer just given). Until a read succeeds after
-   a write, nothing else can be answered (a lost create can't become two accounts), the questions
-   can't finish, the answers this screen saw succeed are shown as answered, and a "Read Wealthfolio
-   again" button retries the read without writing (also when the very first read fails); a screen a
-   new drop's questions retire starts no read (one queued behind another, or an answer's follow-up)
-   and drops one still in flight, so an older picture can't settle the page's create hold, and it's
-   retired in the commit that unmounts it (a layout cleanup), so a search its replacement's own
-   layout effects settle finds it retired too; one read runs at a time (an answer's read waits for
-   one in flight, whose reply is then dropped), a reply older than a later answer or read is
-   dropped, and a second click before the screen redraws does nothing. A create whose reply is lost
-   may still land (3.13.1's client gives `create_account` 60 seconds, the default "interactive"
-   budget, and doesn't cancel it), so Create stays off across reads, with a fixed text, until this
-   client's choice is saved or a read begins at least two minutes after the create was sent, on the
-   monotonic clock. A new account named PMS proves nothing (another client may have made it, and
-   3.13.1 picks an account's ID itself, so none can be matched to the create): it's offered to pick
-   like any empty account, while Create stays off. The hold is kept for the page (a new drop's
-   questions keep it); a reload forgets it (in-memory only). A create that fails before it's sent
-   holds nothing. A new drop starts the questions afresh, that hold aside.
+   ran shows that text in place of the one that asked to choose below, the picker being gone; a
+   Create its preflight stopped (the choice changed before anything was sent) says so, a notice the
+   read after it replaces the same way. One it can't use any more is replaced. Accounts not offered
+   are counted with the reasons, not named; an entry Wealthfolio returns in a form the add-on can't
+   use (not an object, an ID that isn't storage-safe, no name or one blank under Rust's whitespace
+   rule, flags that aren't booleans, a currency, type or tracking mode that isn't text) is only
+   counted, isn't offered even with this client's record, and doesn't stop the others. A created
+   account is remembered only when Wealthfolio's reply is such an account (otherwise the create is
+   uncertain), and only while it's still one the first run would offer, listed again and judged as a
+   choice is (another client's record on it: that client picked it, empty, meanwhile, and keeps it;
+   archived, its facts changed or given activities meanwhile: it can't be used; the screen says
+   which). Creating is serialised per client on the page's queue, so a second click returns the
+   account the first one made; and a create is pending from the moment it's sent: while it is, no
+   other create for this client is sent, from these questions or a new drop's, until a read settles
+   it (below). When Wealthfolio's reply to a create is lost, the account may exist: the screen
+   refreshes the choices (where it's offered as an empty account) before another create, saying so;
+   when the choice can't be saved, it's retried once with the known ID (a re-read that already names
+   the created account is the first write, which landed and lost its reply: remembered), then the
+   account is offered to pick. The note is shown with the account question. Each listing card
+   appears until its ISIN has a stored mapping whose listing's owner key names it (a missing one or
+   another ISIN's, which the import refuses, reopens the card: confirming the same listing claims a
+   missing one again; another listing is a mapping change, §5); a confirmation's refusal is the
+   card's own, apart from its searches' errors: it stays through the refresh and every ranking after
+   it, until the user searches or confirms again; only a card's latest search is shown (a failed one
+   clears the card's results, leaving its fixed error and the search box); after each read, every
+   open card's results are ranked again against the owners storage shows (another card's
+   confirmation can take a listing it preselected), without asking the provider again, and a search
+   or ranking a read lands during is ranked again before it shows, so its owner reads never predate
+   the latest read; a card's settled results are kept as they settle, not at the next render, so a
+   read landing in the same batch as a search's results ranks them again too, and a retired screen's
+   search applies and ranks nothing. A pick is a result of one search: ranked again it stays,
+   wherever its result is ranked now (and, taken meanwhile, shown taken, with Confirm off); a new
+   search brings its own preselection. Every answer is a write that can land and lose its reply, so
+   after each one the state is read again and what storage says wins (an answer whose write landed
+   is retired; a question storage reopens is asked again, over the answer just given). Until a read
+   succeeds after a write, nothing else can be answered (a lost create can't become two accounts),
+   the questions can't finish, the answers this screen saw succeed are shown as answered, and a
+   "Read Wealthfolio again" button retries the read without writing (also when the very first read
+   fails); a screen a new drop's questions retire starts no read (one queued behind another, or an
+   answer's follow-up) and drops one still in flight, so an older picture can't settle the page's
+   create hold, and it's retired in the commit that unmounts it (a layout cleanup), so a search its
+   replacement's own layout effects settle finds it retired too; one read runs at a time (an
+   answer's read waits for one in flight, whose reply is then dropped), a reply older than a later
+   answer or read is dropped, and a second click before the screen redraws does nothing. A create
+   whose reply is lost may still land (3.13.1's client gives `create_account` 60 seconds, the
+   default "interactive" budget, and doesn't cancel it), so Create stays off across reads, with a
+   fixed text, until this client's choice is saved or a read begins at least two minutes after the
+   create was sent, on the monotonic clock. A new account named PMS proves nothing (another client
+   may have made it, and 3.13.1 picks an account's ID itself, so none can be matched to the create):
+   it's offered to pick like any empty account, while Create stays off. The hold is kept for the
+   page (a new drop's questions keep it); a reload forgets it (in-memory only). A create that fails
+   before it's sent holds nothing. A new drop starts the questions afresh, that hold aside.
 3. **Check screen.** A verdict line ("Matches the statement up to 19/11" or "Doesn't match: 2
    problems"), the checks with ticks or crosses, activities to add grouped by day, and counts of
    already-imported rows and settlements of earlier trades. A totals block compares cash, cost and
