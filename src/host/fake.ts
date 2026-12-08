@@ -659,12 +659,17 @@ export class FakeHost implements HostPort {
   }
 
   private checkRow(r: ImportRow, row: number): CheckedRow {
-    // 3.13.1 reads decimal text into rust_decimal (`Decimal::from_str`) and replies with its float
-    // (`to_f64`, the serde-float feature), which isn't one correctly rounded conversion.
+    // 3.13.1 reads a decimal (activities_model.rs, decimal_input_format): text trimmed by Rust's
+    // rule, blank text absent, a number by its text, into rust_decimal (`Decimal::from_str`); one it
+    // can't read fails the whole request. It replies with the decimal's float (`to_f64`, the
+    // serde-float feature), which isn't one correctly rounded conversion.
     const num = (v: unknown) => {
       if (v === undefined || v === null) return null;
-      const d = typeof v === "string" ? rustDecimalFromStr(v) : "error";
-      return d === "error" ? Number(v) : rustDecimalF64(d);
+      const text = rustTrim(String(v));
+      if (typeof v === "string" && text === "") return null;
+      const d = rustDecimalFromStr(text);
+      if (d === "error") throw new Error(`Invalid decimal value '${String(v)}'`);
+      return rustDecimalF64(d);
     };
     const trade = TRADES.has(r.activityType);
     const account = this.accounts.find((a) => a.id === r.accountId);

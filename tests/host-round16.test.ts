@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { FakeHost } from "../src/host/fake.ts";
+import type { ImportRow } from "../src/host/port.ts";
 
 test("Codex 4: the fake's search matches and orders by display code, and caps the suffix pass's lookup at 50 too", async () => {
   const host = new FakeHost();
@@ -17,4 +18,20 @@ test("Codex 4: the fake's search matches and orders by display code, and caps th
   for (let i = 0; i < 55; i++) suffixed.addAsset({ symbol: `EXQ-${i}`, displayCode: `A${String(i).padStart(2, "0")}`, name: "MADE-UP Q" });
   suffixed.addAsset({ symbol: "EXQ", displayCode: "ZZZ", name: "MADE-UP NAMED" });
   assert.ok(!(await suffixed.searchTicker("EXQ.NS")).some((r) => r.canonicalSymbol === "EXQ"));
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Codex 5: the fake's check reads decimals as 3.13.1 deserializes them
+
+const trade = (accountId: string, over: Record<string, unknown>) => ({
+  accountId, activityType: "BUY", date: "2026-11-16T04:00:00Z", symbol: "EXIND", exchangeMic: "XNSE", instrumentType: "EQUITY", quantity: "1", unitPrice: "10",
+  amount: "10", fee: "0", tax: "0", currency: "INR", quoteCcy: "INR", isDraft: false, isValid: true, sourceRecordId: "d", ...over,
+}) as unknown as ImportRow;
+
+test("Codex 5: the fake's check trims decimal text by Rust's rule, reads blank text as absent, and fails the request on text no decimal reads", async () => {
+  const host = new FakeHost();
+  const a = host.addAccount();
+  const [c] = await host.checkImport([trade(a.id, { fee: "\u0085 2.5 ", tax: "   " })]);
+  assert.deepEqual([c.fee, c.tax], [2.5, null]);
+  await assert.rejects(host.checkImport([trade(a.id, { fee: "x" })]), /Invalid decimal value 'x'/);
 });
