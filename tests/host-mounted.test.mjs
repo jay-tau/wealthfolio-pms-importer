@@ -770,3 +770,35 @@ test("mounted: a created account given activities before its choice is saved isn
   await quiet();
   await p.close();
 });
+
+test("mounted: a listing another card confirms is ranked again on the cards that offered it, without searching again", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => {
+    const t = (symbol, name) => ({
+      symbol: `${symbol}.NS`, canonicalSymbol: symbol, canonicalExchangeMic: "XNSE", exchangeMic: "XNSE", exchange: "NSE", currency: "INR",
+      quoteType: "EQUITY", shortName: name, longName: name, score: 1,
+    });
+    // Both ISINs' searches find the shared listing first; the second also finds one of its own.
+    window.harness.host.tickers = [
+      { isins: ["INE000X01014", "INE000Y01012"], result: t("EXSHR", "SHARED MADE-UP LTD") },
+      { isins: ["INE000Y01012"], result: t("EXPOW", "EXAMPLE POWER LTD") },
+    ];
+  });
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  const radios = () => p.evaluate(() => {
+    const card = [...document.querySelectorAll("div")].filter((d) => d.textContent?.includes("ISIN INE000Y01012") && d.querySelector("fieldset")).at(-1);
+    return [...card.querySelectorAll("label")].map((l) => ({ text: l.textContent.slice(0, 5), checked: l.querySelector("input").checked, disabled: l.querySelector("input").disabled }));
+  });
+  await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
+  assert.deepEqual((await radios()).map((r) => [r.text, r.checked]), [["EXSHR", true], ["EXPOW", false]], "both cards start on the shared listing");
+  const searches = await p.evaluate(() => window.harness.host.calls.filter((c) => c === "searchTicker").length);
+  await p.getByRole("button", { name: "Confirm this listing" }).first().click();
+  await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 1);
+  await p.waitForTimeout(100);
+  assert.deepEqual(await radios(), [{ text: "EXSHR", checked: false, disabled: true }, { text: "EXPOW", checked: true, disabled: false }], "taken now: its own listing preselected");
+  assert.equal(await p.evaluate(() => window.harness.host.calls.filter((c) => c === "searchTicker").length), searches, "no new search");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});

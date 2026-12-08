@@ -16,7 +16,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type FirstRunState, type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, HostError, chooseAccount, confirmListing,
-  createAccount, firstRunState, reconcileCreate, searchListings, suggestListings,
+  createAccount, firstRunState, rankResults, reconcileCreate, searchListings, suggestListings,
 } from "../../host/index.ts";
 import type { Statement } from "../../wealthspectrum/types.ts";
 import { AccountPicker } from "./account-picker.tsx";
@@ -99,6 +99,9 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   const inflight = useRef<Promise<void> | undefined>(undefined);
   /** An answer in progress (set synchronously, before React re-renders): a second click waits for nothing. */
   const acting = useRef(false);
+  /** The cards as last rendered, for a read to re-rank their results. */
+  const cardsNow = useRef(cards);
+  cardsNow.current = cards;
 
   const readOnce = useCallback(async () => {
     const mine = ++epoch.current;
@@ -114,6 +117,14 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       setAnswered(new Set());
       setChosen(undefined);
       setCreateHeld(reconcileCreate(deps.locks, fresh.fingerprint, fresh, startedAt));
+      // Each open card's results ranked again against what storage says now (another card's
+      // confirmation may have taken a listing it preselected), without asking the provider again.
+      for (const q of fresh.listingQuestions) {
+        const card = cardsNow.current[q.isin];
+        const cached = card?.suggestions;
+        if (!cached || card.searching || cached.options.length === 0) continue;
+        searchFor(q.isin, () => rankResults(deps.host, q.isin, cached.options.map((o) => o.result)));
+      }
     } catch (e) {
       if (epoch.current === mine) setLoadProblem(problemText(e));
     } finally {
