@@ -1122,20 +1122,21 @@ the `isins` index for the mapped ISINs).
   outside change before every call of every writing operation (§11). The writes, and what each
   re-reads right before it:
   - the import: the stage write (the record, step 1's text); the submitted mark (the record; before
-    it, the final guard, §4.1: every storage key step 1 read, the statements' saved choice among
-    them, the account's activities, its C3 facts, every asset step 1 checked or the payload names,
-    owners first and profiles last, and last a `checkImport` of check-only rows, every trade going
-    out without its asset ID, every planned asset by its ID and a cash row whose blank currency the
-    account fills, so the submission itself rests on fresh reads; then the timezone, and the four
-    minutes since the mark, right before `import`); the settled write (the record, this run's mark);
-    an asset's owner key and the mapping that records it (each: the rows read back and checked and
-    the asset's profile, then the mapping, which must still be the planned listing, and the asset's
-    owner); each interval key of a date after the record's `to` (a committed date's key is never
-    written; its validation group: the activities read back and verified, C3's facts, the timezone,
-    then the record, this run's last write; it must give the same checkpoint as the first); the
-    checkpoint (step 1 again in full, which must be importable, this batch with nothing left to
-    send, and give the same checkpoint; then the validation group again, every interval key this run
-    wrote, whose text must be what it wrote, then the record right before it);
+    it, the final guard, §4.1: the account's activities, its C3 facts, the owner of every asset step
+    1 checked or the payload names, every storage key step 1 read (the statements' saved choice
+    among them), those assets' profiles, and last a `checkImport` of check-only rows, every trade
+    going out without its asset ID, every planned asset by its ID and a cash row whose blank
+    currency the account fills, so the submission itself rests on fresh reads; then the timezone,
+    and the four minutes since the mark, right before `import`); the settled write (the record, this
+    run's mark); an asset's owner key and the mapping that records it (each: the rows read back and
+    checked and the asset's profile, then the mapping, which must still be the planned listing, and
+    the asset's owner); each interval key of a date after the record's `to` (a committed date's key
+    is never written; its validation group: the activities read back and verified, C3's facts, the
+    timezone, then the record, this run's last write; it must give the same checkpoint as the
+    first); the checkpoint (step 1 again in full, which must be importable, this batch with nothing
+    left to send, and give the same checkpoint; every storage key that fresh evaluation read,
+    compared whole with what it first read; then the validation group again, every interval key this
+    run wrote, whose text must be what it wrote, then the record right before it);
   - Forget: the `forgetting` write (the account visible with no add-on activity left, read only once
     no unsettled submission can still land, then the record, exactly the text whose activities were
     seen gone); each interval key's delete and the record's delete (the same proof, then the record,
@@ -1233,13 +1234,16 @@ the `isins` index for the mapped ISINs).
      instant moved within its day, which changes the digest, stops it), then the record (this run's
      last write). Before the account record: step 1 again in full (a fresh evaluation, which must be
      importable, this very batch with nothing left to send, its record this run's last write, and
-     give the same checkpoint), then the validation group once more, then every interval key this
-     run wrote (step 1 reads only committed ones: another tab's release could have deleted one),
-     then the record, immediately before writing the account record: on a mismatch the record isn't
-     written and the batch stays open (new keys after the old `to` stay uncommitted and are
-     ignored). Otherwise publish the checkpoint: one write of the record with `to` = max(stored
-     `to`, new `to`), the new `digest`, and `batch` cleared. Interval keys after the old `to` count
-     only once that write lands. An unset setting (undefined or "") means UTC throughout.
+     give the same checkpoint), every storage key that fresh evaluation read, compared whole with
+     what it first read (mappings, owners, the client's choice, the salt, intervals: it reads some
+     more than once, and only the first read decides the plan), then the validation group once more,
+     then every interval key this run wrote (step 1 reads only committed ones: another tab's release
+     could have deleted one), then the record, immediately before writing the account record: on a
+     mismatch the record isn't written and the batch stays open (new keys after the old `to` stay
+     uncommitted and are ignored). Otherwise publish the checkpoint: one write of the record with
+     `to` = max(stored `to`, new `to`), the new `digest`, and `batch` cleared. Interval keys after
+     the old `to` count only once that write lands. An unset setting (undefined or "") means UTC
+     throughout.
 - **Recovery**: while a record has a `batch`, only a drop with the same `from`, `to` and planHash is
   accepted; the screen says which period to drop again. Rows already stored are checked against the
   plan, extras refuse the drop, the missing rows are sent (if none are missing, `import` isn't
