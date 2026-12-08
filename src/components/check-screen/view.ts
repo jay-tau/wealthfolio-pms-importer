@@ -8,7 +8,8 @@
 // (spec §5), where the user confirms its NSE listing.
 
 import type { CheckId, CheckStatus, Finding } from "../../core/index.ts";
-import { type Blocker, type Evaluation, type ForgetOutcome, type HostDeps, type ReleaseOutcome, PendingHolds, blockerText } from "../../host/index.ts";
+import { type Blocker, type ChangeBlock, type ConfirmResult, type Evaluation, type ForgetOutcome, type HostDeps, type ReleaseOutcome, PendingHolds, blockerText } from "../../host/index.ts";
+import { CONFIRM_REFUSED } from "../first-run/texts.ts";
 import { type Drop, REPORT_NAMES, type ReportKind } from "../../wealthspectrum/index.ts";
 import { CHECK_HINTS, FINDING_HINTS, FORGET_OUTCOMES, RELEASE_OUTCOMES, STATUS_LABELS, TEXT, plural } from "./texts.ts";
 
@@ -245,5 +246,11 @@ export function releaseText(o: ReleaseOutcome): string {
     case "failed": return o.error.message;
   }
 }
+
+/** Why a listing can't change now (changeBlock, spec §5), in the confirmation's own fixed words. */
+export const changeBlockText = (block: ChangeBlock): string => CONFIRM_REFUSED[block];
+
+/** What a listing change's confirmation says: changed, or its refusal's fixed text. */
+export const changeText = (r: ConfirmResult): string => (r.ok ? TEXT.listingChanged : CONFIRM_REFUSED[r.reason]);
 
 export { plural };

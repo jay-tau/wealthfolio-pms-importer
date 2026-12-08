@@ -162,10 +162,10 @@ const screen = () => h(() => ({
   text: document.body.innerText,
 }));
 
-/** On-screen text outside the listing cards (whose printed name and ISIN are spec §5's). */
+/** On-screen text outside the listing cards and Settings' confirmed listings (spec §10's exceptions). */
 const screenText = () => h(() => {
   const copy = document.body.cloneNode(true);
-  for (const card of copy.querySelectorAll("[data-listing-card], script, style")) card.remove();
+  for (const card of copy.querySelectorAll("[data-listing-card], [data-mapping], script, style")) card.remove();
   // innerText needs layout: the copy is measured once attached and hidden.
   copy.style.display = "none";
   document.documentElement.appendChild(copy);
@@ -480,6 +480,148 @@ test("browser s11 a, b: prices that don't reproduce the ledger and a fabricated 
     const s = step("s11-ledger-precision", name);
     await refused(s.files, `s11 ${name}`, s.checks);
   }
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Settings' confirmed listings
+
+const ISIN = { IND: "INE000X01014", POW: "INE000Y01012", ETF: "INF000Z01018" };
+const card = (isin) => frame.locator("[data-listing-card]").filter({ hasText: isin });
+const mappingRow = (isin) => frame.locator(`[data-mapping="${isin}"]`);
+
+/**
+ * The first run, each card's preselected listing but for the ISINs `picks` names: those are searched
+ * for (when `search` is given) and the option whose label starts with `pick` is confirmed.
+ */
+async function firstRunPicking(picks) {
+  const end = Date.now() + 60_000;
+  const act = async () => {
+    const createButton = button("Create an account named PMS");
+    if ((await createButton.count()) && (await createButton.isEnabled())) return createButton.click();
+    for (const c of await frame.locator("[data-listing-card]").all()) {
+      if (await c.getByText("Searching…").count()) continue;
+      const text = (await c.textContent()) ?? "";
+      const isin = Object.keys(picks).find((i) => text.includes(i));
+      const confirm = c.getByRole("button", { name: "Confirm this listing" });
+      if (isin === undefined) {
+        if (await confirm.isEnabled()) return confirm.click();
+        continue;
+      }
+      const { search, pick } = picks[isin];
+      const radio = c.getByRole("radio", { name: pick });
+      if (!(await radio.count())) {
+        if (search && (await c.getByRole("textbox").isEnabled())) {
+          // Enter searches (there's no form to submit in Wealthfolio's sandbox).
+          await c.getByRole("textbox").fill(search);
+          return c.getByRole("textbox").press("Enter");
+        }
+        continue;
+      }
+      if (!(await radio.first().isChecked())) {
+        if (await radio.first().isEnabled()) return radio.first().check();
+        continue;
+      }
+      if (await confirm.isEnabled()) return confirm.click();
+    }
+  };
+  while (Date.now() < end) {
+    if (await frame.locator("[data-verdict]").count()) return;
+    await act();
+    await sleep(80);
+  }
+  throw new Error(`the first run didn't finish${process.env.PMS_DEBUG ? `: ${JSON.stringify(await frame.locator("[data-listing-card]").allTextContents())}` : ""}`);
+}
+
+/** Settings: "Change listing…" on the ISIN's row; the reason it can't, or the open card. */
+async function changeListing(isin) {
+  await mappingRow(isin).getByRole("button", { name: "Change listing…" }).click();
+  await frame.waitForFunction((i) => {
+    const row = document.querySelector(`[data-mapping="${i}"]`);
+    return row && (row.querySelector("[data-listing-card]") || (row.querySelector('[role="status"]') && !/Checking/.test(row.textContent ?? "")));
+  }, isin);
+}
+
+test("browser listings: a wrong listing confirmed in the first run is changed in Settings before the import, which then uses it", { skip }, async () => {
+  await reset();
+  await dropFiles(S01());
+  assert.equal(await settle(), "first-run");
+  // The ETF confirmed as its asset manager's share: a listing whose kind differs, confirmable.
+  await firstRunPicking({ [ISIN.ETF]: { pick: /^EXAMC\b/ } });
+  await settleChecked();
+  assert.equal((await h((i) => window.harness.mapping(i), ISIN.ETF)).symbol, "EXAMC");
+  // Settings lists the ISIN and its listing; changing it searches by the ISIN, and the right one is confirmed.
+  assert.match(await mappingRow(ISIN.ETF).textContent(), /ISIN INF000Z01018: EXAMC on NSE/);
+  await changeListing(ISIN.ETF);
+  const c = mappingRow(ISIN.ETF).locator("[data-listing-card]");
+  // A typed search, by its button, in the sandboxed frame.
+  await c.getByRole("radio").first().waitFor();
+  await c.getByRole("textbox").fill("EXETF");
+  await c.getByRole("button", { name: "Search" }).click();
+  await c.getByRole("radio", { name: /^EXETF\b/ }).waitFor();
+  assert.equal(await c.getByRole("radio").count(), 1, "the typed search's results only");
+  await c.getByRole("radio", { name: /^EXETF\b/ }).check();
+  await c.getByRole("button", { name: "Confirm this listing" }).click();
+  await mappingRow(ISIN.ETF).getByText("Listing changed. Drop the files again to check them with it.").waitFor();
+  assert.equal((await h((i) => window.harness.mapping(i), ISIN.ETF)).symbol, "EXETF");
+  // The page checked its drop again with the new listing; the import puts the ETF's trades on it.
+  await settleChecked();
+  const scr = await properties(S01(), "after a listing change");
+  assert.equal(scr.importEnabled, true);
+  const o = await pressImport("listing changed");
+  assert.equal(o.kind, "imported", o.text);
+  const symbols = await h((id) => window.harness.tradeSymbols(id), await accountOf());
+  assert.ok(symbols.includes("EXETF") && !symbols.includes("EXAMC"), JSON.stringify(symbols));
+});
+
+test("browser listings: after the import, a listing change is blocked with its fixed reason, writing nothing", { skip }, async () => {
+  await reset();
+  await imports("s01-inception", "s01");
+  const before = await h(() => window.harness.snapshot());
+  await changeListing(ISIN.IND);
+  assert.equal(await mappingRow(ISIN.IND).locator("[data-listing-card]").count(), 0, "no card");
+  assert.match(await mappingRow(ISIN.IND).textContent(), /This security has imported activities, so its listing can't be changed\./);
+  assert.equal(await h(() => window.harness.snapshot()), before, "nothing written");
+});
+
+test("browser listings: listing-spelling's way out: release the unsent import, change the listing in Settings, drop again", { skip }, async () => {
+  await reset();
+  // A migrated asset whose symbol Wealthfolio would respell (lower case), confirmed by a typed search.
+  const migrated = await h(() => window.harness.addAsset({ symbol: "exind", name: "EXAMPLE INDUSTRIES LTD" }));
+  await dropFiles(S01());
+  assert.equal(await settle(), "first-run");
+  await firstRunPicking({ [ISIN.IND]: { search: "exind", pick: /^exind\b/ } });
+  await settleChecked();
+  assert.equal((await h((i) => window.harness.mapping(i), ISIN.IND)).symbol, "exind");
+  // The asset goes before the import: Wealthfolio would make EXIND, which isn't the listing.
+  await h((id) => window.harness.deleteAsset(id), migrated);
+  const failed = await pressImport("listing-spelling");
+  assert.equal(failed.kind, "failed");
+  assert.equal(await frame.locator("[data-outcome]").getAttribute("data-error"), "listing-spelling");
+  assert.match(failed.text, /change the security's listing in settings/);
+  // The way out is on the page: the unsent import's release, and the listing's change.
+  const accountId = await accountOf();
+  const account = frame.locator(`[data-account="${accountId}"]`);
+  await account.getByRole("button", { name: "Release the unfinished import" }).waitFor();
+  assert.equal(await mappingRow(ISIN.IND).getByRole("button", { name: "Change listing…" }).isEnabled(), true);
+  // Before the release, the change says why it can't.
+  await changeListing(ISIN.IND);
+  assert.match(await mappingRow(ISIN.IND).textContent(), /An import is unfinished, so listings can't be changed until it's finished or released\./);
+  await account.getByRole("button", { name: "Release the unfinished import" }).click();
+  // Before the first checkpoint the release deletes the record: the account leaves the list, and
+  // the outcome is said below it.
+  await frame.locator('section[aria-label="Settings"]').getByText("Released: the unfinished import is cleared.").waitFor();
+  await changeListing(ISIN.IND);
+  const c = mappingRow(ISIN.IND).locator("[data-listing-card]");
+  await c.getByRole("radio", { name: /^EXIND\b/ }).waitFor();
+  await c.getByRole("button", { name: "Confirm this listing" }).click();
+  await mappingRow(ISIN.IND).getByText("Listing changed. Drop the files again to check them with it.").waitFor();
+  assert.equal((await h((i) => window.harness.mapping(i), ISIN.IND)).symbol, "EXIND");
+  // The files again: checked and imported on the new listing.
+  const again = await check(S01(), "after the change", { firstRun: false });
+  assert.equal(again.importEnabled, true);
+  const o = await pressImport("after the change");
+  assert.equal(o.kind, "imported", o.text);
+  assert.ok((await h((id) => window.harness.tradeSymbols(id), accountId)).includes("EXIND"));
 });
 
 test("browser: a drop that takes a minute to refuse leaves the page responsive and cancellable; a new drop cancels the running one", { skip }, async () => {

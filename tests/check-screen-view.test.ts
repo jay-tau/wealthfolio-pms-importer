@@ -10,8 +10,10 @@ import { type Evaluation, type ForgetOutcome, IMPORT_SETTLED_MS, type ReleaseOut
 import { readDrop } from "../src/wealthspectrum/index.ts";
 import { CHECK_HINTS, FINDING_HINTS, FORGET_OUTCOMES, IMPORT_STAGES, RELEASE_OUTCOMES, STATUS_LABELS, TEXT } from "../src/components/check-screen/texts.ts";
 import {
-  blockerViews, checkViews, checklist, day, duration, forgetText, holdLeft, otherViews, releaseText, summary, totals, unrecognisedFiles, verdict,
+  blockerViews, changeBlockText, changeText, checkViews, checklist, day, duration, forgetText, holdLeft, otherViews, releaseText, summary, totals, unrecognisedFiles,
+  verdict,
 } from "../src/components/check-screen/view.ts";
+import { CONFIRM_REFUSED } from "../src/components/first-run/texts.ts";
 import { answerFirstRun, read, statementOf, world } from "./support/host-world.ts";
 
 const json = (p: string) => JSON.parse(read(p));
@@ -194,4 +196,15 @@ test("texts: durations, days, and every outcome of Forget and release in fixed w
   const fixed = [...Object.values(CHECK_HINTS), ...Object.values(FINDING_HINTS), ...Object.values(IMPORT_STAGES), ...Object.values(STATUS_LABELS),
     ...Object.values(TEXT).filter((t): t is string => typeof t === "string")];
   for (const t of fixed) assert.ok(!/\d\.\d|IN[EF]\d|ZZ\d/.test(t!), t);
+});
+
+test("listing changes: a block's fixed reason, a change's outcome, in the confirmation's own words", () => {
+  assert.equal(changeBlockText("imported"), "This security has imported activities, so its listing can't be changed.");
+  assert.equal(changeBlockText("open-batch"), CONFIRM_REFUSED["open-batch"]);
+  assert.equal(changeBlockText("unprovable"), CONFIRM_REFUSED.unprovable);
+  const listing = { symbol: "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" };
+  assert.equal(changeText({ ok: true, listing }), TEXT.listingChanged);
+  for (const reason of ["listing-taken", "changed", "imported", "not-nse"] as const) assert.equal(changeText({ ok: false, reason }), CONFIRM_REFUSED[reason]);
+  assert.equal(TEXT.mapping("INE000X01014", "EXIND"), "ISIN INE000X01014: EXIND on NSE");
+  for (const t of Object.values(CONFIRM_REFUSED)) assert.ok(!/\d\.\d|IN[EF]\d|ZZ\d/.test(t), t);
 });

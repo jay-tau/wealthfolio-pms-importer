@@ -102,6 +102,8 @@ export function ImportPage({ deps, spawn }: {
       const e = await evaluateDrop({ ...deps, compute: tracked }, account, statementDrop.statement!);
       if (!current(mine.id)) return;
       setEvaluation(e);
+      // What Settings lists may have changed (the first run's answers, another tab's): it reads again.
+      setRefresh((r) => r + 1);
     } catch (e) {
       if (!current(mine.id) || e instanceof Cancelled) return;
       setProblem(errorText(e));
@@ -254,7 +256,7 @@ function Outcome({ outcome, onCheckAgain }: { outcome: ImportOutcome; onCheckAga
   }
   if (outcome.kind !== "failed") return null;
   return (
-    <div role="alert" data-outcome="failed" data-batch-open={String(outcome.batchOpen)} className="flex flex-col gap-2 text-sm">
+    <div role="alert" data-outcome="failed" data-error={outcome.error.code} data-batch-open={String(outcome.batchOpen)} className="flex flex-col gap-2 text-sm">
       <p className="font-medium text-destructive">{TEXT.failedTitle}</p>
       <p>{outcome.error.message}</p>
       <p>{outcome.batchOpen === true ? TEXT.batchOpen : outcome.batchOpen === false ? TEXT.batchClosed : TEXT.batchUnknown}</p>

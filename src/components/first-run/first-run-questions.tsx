@@ -22,23 +22,12 @@ import type { Statement } from "../../wealthspectrum/types.ts";
 import { AccountPicker } from "./account-picker.tsx";
 import { ListingCard } from "./listing-card.tsx";
 import { OneDeviceNote } from "./one-device-note.tsx";
+import { CONFIRM_REFUSED } from "./texts.ts";
 
 /** An error as the screen says it: a host error's fixed text, or a fixed sentence; never a thrown value's text. */
 export const problemText = (e: unknown) => (e instanceof HostError ? e.message : "Wealthfolio couldn't be reached. Try again.");
 
-const CONFIRM_REFUSED: Record<string, string> = {
-  imported: "This security has imported activities, so its listing can't be changed.",
-  "open-batch": "An import is unfinished, so listings can't be changed until it's finished or released.",
-  unprovable: "An archived account, or one whose record can't be read, may hold this security's trades, so its listing can't be changed.",
-  "listing-taken": "That listing is already confirmed for another security.",
-  "asset-taken": "That Wealthfolio asset is already another security's.",
-  "not-nse": "That isn't an NSE listing.",
-  "not-inr": "That listing isn't quoted in INR.",
-  "no-canonical": "Wealthfolio didn't give that result's listing.",
-  "unsupported-type": "That listing isn't a share or ETF this add-on imports.",
-  "not-isin": "That security's ISIN isn't valid.",
-  changed: "Something this confirmation depends on changed while it ran (perhaps in another tab). Try again.",
-};
+export { CONFIRM_REFUSED };
 
 export const CHOOSE_REFUSED = "That account can't be used any more. Choose again.";
 export const CHOSEN_ELSEWHERE = "Another tab has already chosen an account for these statements, and that choice stands.";

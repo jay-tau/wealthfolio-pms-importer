@@ -1,13 +1,21 @@
 // The settings panel (spec §7.3, §5): the accounts this add-on keeps a saved history for, each with
 // "Release the unfinished import" (spec §7.2's release of a batch that provably wrote nothing) and
-// "Forget this account" behind a confirmation. Accounts are named as Wealthfolio names them; what the
-// panel says of each is fixed text. Every outcome is read back by reading the panel again.
+// "Forget this account" behind a confirmation; and the confirmed listings, each ISIN with its NSE
+// listing and "Change listing…", which says why when the listing can't change (changeBlock), and
+// otherwise opens the first run's listing card for a search and a confirmation. Accounts are named as
+// Wealthfolio names them; a listing shows its ISIN and Wealthfolio's symbol (spec §10's exception,
+// as the card's); what the panel says of each is fixed text. Every outcome is read back by reading
+// the panel again, and the page checks its drop again.
 
 import { Button } from "@wealthfolio/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type HostAccount, type HostDeps, HostError, forgetAccount, readAccounts, readRecord, releaseBatch, validAccountId } from "../../host/index.ts";
+import {
+  type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, type StoredListing, HostError, changeBlock, confirmListing, forgetAccount,
+  listMappings, readAccounts, readRecord, releaseBatch, searchListings, suggestListings, validAccountId,
+} from "../../host/index.ts";
+import { ListingCard } from "../first-run/listing-card.tsx";
 import { TEXT } from "./texts.ts";
-import { forgetText, releaseText } from "./view.ts";
+import { changeBlockText, changeText, forgetText, releaseText } from "./view.ts";
 
 interface Row {
   account: HostAccount;
@@ -19,6 +27,110 @@ interface Row {
 
 /** A fixed text: a host error's own, or a fixed sentence (never a thrown value's text). */
 const errorText = (e: unknown) => (e instanceof HostError ? e.message : "Wealthfolio couldn't be reached. Try again.");
+
+interface Mapping {
+  isin: string;
+  listing: StoredListing;
+}
+
+/**
+ * One confirmed listing and its change: "Change listing…" first asks whether it can change; when it
+ * can't, the fixed reason shows; when it can, the listing card searches by the ISIN, and the user may
+ * search too; only the card's latest search shows. A confirmation's refusal stays on the card until
+ * the next search or confirmation; a change closes it.
+ */
+function MappingRow({ deps, isin, listing, off, onBusy, onChanged }: {
+  deps: HostDeps;
+  isin: string;
+  listing: StoredListing;
+  off: boolean;
+  onBusy: (busy: boolean) => void;
+  onChanged: () => void;
+}) {
+  const [phase, setPhase] = useState<"idle" | "checking" | "open">("idle");
+  const [said, setSaid] = useState<string | undefined>(undefined);
+  const [card, setCard] = useState<{ suggestions?: ListingSuggestions; searching: boolean; search: number; problem?: string }>({ searching: false, search: 0 });
+  const [busy, setBusy] = useState(false);
+  const latest = useRef(0);
+
+  const search = (run: () => Promise<ListingSuggestions>) => {
+    const id = ++latest.current;
+    setCard((c) => ({ ...c, searching: true, search: c.search + 1, problem: undefined }));
+    run().then(
+      (suggestions) => latest.current === id && setCard((c) => ({ ...c, suggestions, searching: false })),
+      (e) => latest.current === id && setCard((c) => ({ ...c, suggestions: { options: [], searched: true }, searching: false, problem: errorText(e) })),
+    );
+  };
+  const open = async () => {
+    setSaid(undefined);
+    setPhase("checking");
+    try {
+      const block = await changeBlock(deps.host, listing, deps);
+      if (block) {
+        setSaid(changeBlockText(block));
+        setPhase("idle");
+        return;
+      }
+      setPhase("open");
+      search(() => suggestListings(deps.host, isin));
+    } catch (e) {
+      setSaid(errorText(e));
+      setPhase("idle");
+    }
+  };
+  const confirm = async (option: ListingOption) => {
+    if (busy) return;
+    setBusy(true);
+    onBusy(true);
+    setCard((c) => ({ ...c, problem: undefined }));
+    try {
+      const r = await confirmListing(deps.host, deps.locks, isin, option, deps);
+      if (r.ok) {
+        setPhase("idle");
+        setSaid(changeText(r));
+      } else setCard((c) => ({ ...c, problem: changeText(r) }));
+    } catch (e) {
+      setCard((c) => ({ ...c, problem: errorText(e) }));
+    } finally {
+      setBusy(false);
+      onBusy(false);
+      onChanged();
+    }
+  };
+
+  return (
+    <li data-mapping={isin} className="flex flex-col gap-2">
+      <span>{TEXT.mapping(isin, listing.symbol)}</span>
+      {phase !== "open" && (
+        <div>
+          <Button type="button" variant="outline" data-change-listing disabled={off || phase === "checking"} onClick={() => void open()}>
+            {TEXT.changeListing}
+          </Button>
+        </div>
+      )}
+      {phase === "checking" && <p role="status" className="text-sm text-muted-foreground">{TEXT.checkingChange}</p>}
+      {phase === "open" && (
+        <div className="flex flex-col gap-2">
+          <ListingCard
+            isin={isin}
+            name={listing.symbol}
+            suggestions={card.suggestions}
+            searching={card.searching}
+            searchId={card.search}
+            busy={off || busy}
+            {...(card.problem ? { problem: card.problem } : {})}
+            onSearch={(text) => search(() => searchListings(deps.host, isin, text))}
+            onConfirm={(option) => void confirm(option)}
+          />
+          <div>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => setPhase("idle")}>{TEXT.closeChange}</Button>
+          </div>
+        </div>
+      )}
+      {said && <p role="status" className="text-sm">{said}</p>}
+    </li>
+  );
+}
 
 /** The accounts Wealthfolio lists that have a record of this add-on, read afresh. */
 async function readRows(deps: HostDeps): Promise<Row[]> {
@@ -48,6 +160,9 @@ export function SettingsPanel({ deps, disabled, refresh, onChanged }: {
   onChanged: () => void;
 }) {
   const [rows, setRows] = useState<Row[] | undefined>(undefined);
+  const [mappings, setMappings] = useState<Mapping[] | undefined>(undefined);
+  /** A listing change is being confirmed: the panel is busy (it writes). */
+  const [changing, setChanging] = useState(false);
   const [problem, setProblem] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState<string | undefined>(undefined);
@@ -58,8 +173,10 @@ export function SettingsPanel({ deps, disabled, refresh, onChanged }: {
     const mine = ++latest.current;
     try {
       const fresh = await readRows(deps);
+      const listed = await listMappings(deps.host);
       if (latest.current !== mine) return;
       setRows(fresh);
+      setMappings(listed);
       setProblem(undefined);
     } catch (e) {
       if (latest.current === mine) setProblem(errorText(e));
@@ -85,9 +202,9 @@ export function SettingsPanel({ deps, disabled, refresh, onChanged }: {
     }
   };
 
-  const off = disabled || busy;
+  const off = disabled || busy || changing;
   return (
-    <section aria-label={TEXT.settingsTitle} aria-busy={busy} className="flex flex-col gap-3 border-t pt-4">
+    <section aria-label={TEXT.settingsTitle} aria-busy={busy || changing} className="flex flex-col gap-3 border-t pt-4">
       <h2 className="font-medium">{TEXT.settingsTitle}</h2>
       <p className="text-sm text-muted-foreground">{TEXT.settingsIntro}</p>
       {problem && (
@@ -134,6 +251,17 @@ export function SettingsPanel({ deps, disabled, refresh, onChanged }: {
       </ul>
       {/* An outcome for an account the panel no longer lists (forgotten): still said. */}
       {outcome && !(rows ?? []).some((r) => r.account.id === outcome.account) && <p role="status" className="text-sm">{outcome.text}</p>}
+      <h3 className="font-medium">{TEXT.listingsTitle}</h3>
+      <p className="text-sm text-muted-foreground">{TEXT.listingsIntro}</p>
+      {mappings && mappings.length === 0 && <p className="text-sm">{TEXT.noListings}</p>}
+      <ul className="flex flex-col gap-3" aria-label={TEXT.listingsTitle}>
+        {(mappings ?? []).map(({ isin, listing }) => (
+          <MappingRow key={isin} deps={deps} isin={isin} listing={listing} off={off} onBusy={setChanging} onChanged={() => {
+            void read();
+            onChanged();
+          }} />
+        ))}
+      </ul>
     </section>
   );
 }

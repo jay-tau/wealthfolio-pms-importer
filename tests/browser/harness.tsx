@@ -97,6 +97,31 @@ const harness = {
     const r = parseRecord(text);
     return r ? { to: r.to, batch: r.batch ? { from: r.batch.from, to: r.batch.to, marked: r.batch.submittedAt !== undefined } : null, forgetting: r.forgetting === true, generation: r.generation } : "unreadable";
   },
+  /** An asset already in Wealthfolio (a migrated one, say), as the fake makes it. */
+  addAsset(over: { symbol: string; name?: string }) {
+    return host.addAsset(over).id;
+  },
+  /** The user deletes every asset no activity is on (Wealthfolio refuses the rest). */
+  deleteUnusedAssets() {
+    for (const a of [...host.assets]) if (a.instrumentType !== "FX" && !host.rows.some((r) => r.assetId === a.id)) host.deleteAsset(a.id);
+  },
+  /** The user deletes an asset in Wealthfolio (refused while an activity is on it). */
+  deleteAsset(assetId: string) {
+    host.deleteAsset(assetId);
+  },
+  /** An ISIN's confirmed listing as stored: its symbol and recorded asset, or null. */
+  mapping(isin: string) {
+    const text = host.storage.get(`isin:${isin}`);
+    if (text === undefined) return null;
+    const l = JSON.parse(text) as { symbol: string; assetId?: string };
+    return { symbol: l.symbol, assetId: l.assetId ?? null };
+  },
+  /** The symbols of the assets the account's trades are on. */
+  tradeSymbols(accountId: string) {
+    const symbols = host.rows.filter((r) => r.accountId === accountId && (r.activityType === "BUY" || r.activityType === "SELL"))
+      .map((r) => host.assets.find((a) => a.id === r.assetId)?.symbol ?? "?");
+    return [...new Set(symbols)].sort();
+  },
   addForeignRow(accountId: string) {
     host.addForeignRow(accountId);
   },

@@ -33,12 +33,16 @@ const hintless = extract((s) => [...s.document.querySelectorAll('[data-check][da
 const dropOn = extract((s) => !(s.document.querySelector('input[type="file"]') as HTMLInputElement | null)?.disabled);
 /** Writes Wealthfolio saw while a refusal showed and no settings action ran (the harness counts them). */
 const refusedWrites = extract((s) => (s.window as unknown as { harness: { refusedWrites(): number } }).harness.refusedWrites());
-/** The visible text, the listing cards' aside (their printed name and ISIN are spec §5's). */
+/** The visible text, the listing cards and Settings' confirmed listings aside (spec §10's exceptions). */
 const text = extract((s) => {
   const copy = s.document.body.cloneNode(true) as HTMLElement;
-  for (const e of copy.querySelectorAll("[data-listing-card], script, style")) e.remove();
+  for (const e of copy.querySelectorAll("[data-listing-card], [data-mapping], script, style")) e.remove();
   return copy.textContent ?? "";
 });
+/** An import refused for the listing's spelling, and what Settings offers then. */
+const spellingRefused = extract((s) => s.document.querySelector('[data-outcome="failed"][data-error="listing-spelling"]') !== null);
+const releaseOffered = extract((s) => [...s.document.querySelectorAll('section[aria-label="Settings"] button')].some((b) => /Release the unfinished import/.test(b.textContent ?? "")));
+const changeOffered = extract((s) => s.document.querySelectorAll("[data-change-listing]").length > 0);
 const consoleText = extract((s) => s.console.map((c) => JSON.stringify(c.args)).join("\n"));
 
 // ---------------------------------------------------------------------------------------------------
@@ -62,6 +66,12 @@ export const noValueInConsole = always(() => !FORBIDDEN.some((v) => consoleText.
 /** Every refusal has a way out: each failing check says what to do, and new files can be dropped. */
 export const everyRefusalHasAWayOut = always(() => verdict.current !== "differs" || importing.current || (hintless.current === 0 && dropOn.current));
 
+/**
+ * listing-spelling's way out (spec §8, Settings): while that refusal shows, Settings offers the unsent
+ * import's release and a listing change.
+ */
+export const listingSpellingHasAWayOut = always(() => !spellingRefused.current || (releaseOffered.current && changeOffered.current));
+
 /** An import that starts always ends: its stage gives way to an outcome. */
 export const importsEnd = always(now(() => importing.current).implies(eventually(() => !importing.current).within(150, "seconds")));
 
@@ -81,10 +91,30 @@ const setTimezone = registerCustomAction("timezone", async (_document, window, t
 /** Drops one of the fixture sets through the page's file input. */
 const dropFiles = actions(() => DROPS.map((files) => ({ SetFileInputFiles: { selector: 'input[type="file"]', files } })));
 
+/** A migrated asset Wealthfolio would respell (lower case), and the user deleting unused assets: listing-spelling's way in. */
+const migrated = registerCustomAction("migrated", async (_document, window) => {
+  (window as unknown as { harness: { addAsset(a: { symbol: string; name: string }): string } }).harness.addAsset({ symbol: "exind", name: "EXAMPLE INDUSTRIES LTD" });
+});
+const deleteUnused = registerCustomAction("deleteUnused", async (_document, window) => {
+  (window as unknown as { harness: { deleteUnusedAssets(): void } }).harness.deleteUnusedAssets();
+});
+
+/** A typed search for that migrated asset on the first open listing card (Enter searches). */
+const searchExind = registerCustomAction("searchExind", async (document) => {
+  const input = document.querySelector("[data-listing-card] input:not([type=radio])") as HTMLInputElement | null;
+  if (!input || input.disabled) return;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  setter.call(input, "exind");
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+});
+
 const harnessActions = weighted([
   [1, actions(() => [reset()])],
   [1, actions(() => [advance(10 * 60_000 + 1_000)])],
   [1, actions(() => [setTimezone("UTC"), setTimezone("Asia/Kolkata")])],
+  [1, actions(() => [migrated(), deleteUnused()])],
+  [1, actions(() => [searchExind()])],
 ]);
 
 /** The one generator Bombadil registers: the defaults and the harness's own, weighted. */
