@@ -770,10 +770,24 @@ export function floatDecimal(x: unknown): Decimal | undefined {
 }
 
 /**
+ * A cash row's currency: its instrument's, or its local currency when it has no instrument (absent
+ * or null) or the instrument's currency is absent, null or empty; undefined (refused) for an
+ * instrument or a currency of another type.
+ */
+function cashCurrency(h: Record<string, unknown>): unknown {
+  const instrument = h.instrument;
+  if (instrument === undefined || instrument === null) return h.localCurrency;
+  if (!isObject(instrument)) return undefined;
+  const own = instrument.currency;
+  if (own === undefined || own === null || own === "") return h.localCurrency;
+  return typeof own === "string" ? own : undefined;
+}
+
+/**
  * Whether `getHoldings` shows the replay: INR cash (an absent cash row is 0; a cash row's currency is
- * its instrument's, or its local currency when the instrument has none), and per asset the quantity
- * and cost basis, each within ₹0.0001; a position of exactly zero is closed and skipped, and every
- * other position must be expected and carry a cost basis.
+ * cashCurrency's), and per asset the quantity and cost basis, each within ₹0.0001; a position of
+ * exactly zero is closed and skipped, and every other position must be expected and carry a cost
+ * basis.
  */
 export function holdingsMatch(holdings: unknown, expected: ExpectedHoldings): boolean {
   if (!Array.isArray(holdings)) return false;
@@ -784,8 +798,7 @@ export function holdingsMatch(holdings: unknown, expected: ExpectedHoldings): bo
     const quantity = floatDecimal(h.quantity);
     if (quantity === undefined) return false;
     if (h.holdingType === "cash") {
-      const own = isObject(h.instrument) && typeof h.instrument.currency === "string" && h.instrument.currency !== "" ? h.instrument.currency : h.localCurrency;
-      if (own !== "INR") return false;
+      if (cashCurrency(h) !== INR) return false;
       cash = cash.add(quantity);
       continue;
     }
