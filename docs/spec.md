@@ -59,6 +59,24 @@ CSV files ─▶ detect + parse (WealthSpectrum) ─▶ Statement
   answers. Output: a plan.
 - **Host layer** (`src/host/`): reads Wealthfolio, normalises what it reads, calls `checkImport` and
   `import`, waits for recalculation, reads back.
+- **Analysis worker** (`src/analysis/`, step 8): the parser, and `analyseDrop` with `checkDrop`
+  after it, run in a Web Worker, so a drop that takes long to refuse (a minute for a pathological
+  pairing, §3.6, or seconds for a contrived C9 shape, §6, the budgets unchanged) leaves the page
+  responsive. The split: everything that calls Wealthfolio stays in the add-on's frame, where the
+  SDK works (its bridge posts to Wealthfolio's window), and so do the locks and the session's holds
+  (§7.2), which must be one per session; the worker gets only what the host layer read and returns
+  only typed data. `evaluateDrop` makes its reads in the frame, hands the worker the statement,
+  the built activities, the stored state, the listings, the salt, the zone and the account's facts,
+  and gets the analysis and the report back; `build`, the asset and blocker reads, the holdings
+  limit and the evaluation's canonical text stay in the frame (each linear in the drop). Each job
+  runs in a worker of its own, started for it and ended when it settles: a new drop, or Cancel,
+  ends the job's worker wherever its work is, and the job's result is never used. Values cross by
+  structured clone, Decimals and Fractions given their prototypes back on arrival, so a worker's
+  evaluation is the frame's, canonical text and all. The worker is a classic one started from a blob
+  URL (3.13.1's add-on frame allows `blob:` scripts, and Chromium won't start a module worker from a
+  blob URL in an opaque-origin frame); one that can't start leaves the job to the frame. The import
+  (§7.2) runs its step 1 and its re-evaluation through a worker too, but can't be cancelled: it
+  holds the account's lock and writes.
 
 ### 2.1 Statement
 
