@@ -908,26 +908,32 @@ the `isins` index for the mapped ISINs).
   limit leaves the outcome uncertain the same way). So immediately before the last timezone re-read
   and `import` (step 3), the record is written with the batch marked submitted, with the instant,
   and with the asset each ISIN's trades go out with explicitly (`assets`, ISIN → asset ID; below); a
-  new mark clears `settled`. Once `import` answers, whatever its summary says, the record is re-read
-  and written again with `settled: true`: none of that submission's rows can land later. A marked
-  batch is never released (below); only the same drop recovers it. While the latest submission isn't
-  settled (its `import` never answered: a lost reply, the client's timeout, or a failure between the
-  mark and `import`), it may still land, whatever rows an earlier attempt of the batch left visible:
-  a recovery that still has rows to send (the plan's missing rows; with none missing, everything
-  planned is stored, and the batch goes on to its checks), and Forget, refuse with a fixed text ("An
-  earlier import of these files was handed to Wealthfolio and never answered, and rows it was sent
-  don't show yet: it may still finish. Wait ten minutes from when the add-on first saw it (reloading
-  the add-on starts the ten minutes again), then drop the same files again") until both have passed:
-  10 minutes of wall-clock time after the mark, twice the client's budget, and 10 minutes on the
-  session's monotonic clock since the session marked the batch, or first saw it pending (a forward
-  wall-clock correction can't end the wait early; a later session can't tell how long ago the mark
-  really was, so it waits the full ten minutes from its first sight; a reload is a new session, so
-  it starts again). A drop the build refuses sends nothing, so nothing waits for it. **Stated
-  assumptions:** 3.13.1 finishes or abandons an import within its own budget, so ten minutes after
-  the mark no row of it can still land; and once its `import` has answered, whatever it says, no row
-  of that submission lands later (the command has returned). Step 8's real-host test confirms both
-  (§11). A failure after the mark but before `import` (the timezone re-read) waits the ten minutes
-  too: the add-on can't tell it from a lost reply.
+  new mark clears `settled`. The run then hands the rows to `import` only if, checked synchronously
+  right before it, no more than five minutes have passed since its mark on the monotonic clock: the
+  client's 300-second budget must still fit inside the ten-minute hold, or another session could
+  wait the hold out, recover and forget the account while these rows can still land. Too late, it
+  sends nothing; the batch stays marked, held like any unsettled one. Once `import` answers,
+  whatever its summary says, the record is re-read and written again with `settled: true`: none of
+  that submission's rows can land later. A marked batch is never released (below); only the same
+  drop recovers it. While the latest submission isn't settled (its `import` never answered: a lost
+  reply, the client's timeout, or a failure between the mark and `import`), it may still land,
+  whatever rows an earlier attempt of the batch left visible: a recovery that still has rows to send
+  (the plan's missing rows; with none missing, everything planned is stored, and the batch goes on
+  to its checks), and Forget, refuse with a fixed text ("An earlier import of these files was handed
+  to Wealthfolio and never answered, and rows it was sent don't show yet: it may still finish. Wait
+  ten minutes from when the add-on first saw it (reloading the add-on starts the ten minutes again),
+  then drop the same files again") until both have passed: 10 minutes of wall-clock time after the
+  mark, twice the client's budget, and 10 minutes on the session's monotonic clock since the session
+  marked the batch, or first read the mark (as soon as it reads the record, before any other read
+  can fail and send it back to read again) (a forward wall-clock correction can't end the wait
+  early; a later session can't tell how long ago the mark really was, so it waits the full ten
+  minutes from its first sight; a reload is a new session, so it starts again). A drop the build
+  refuses sends nothing, so nothing waits for it. **Stated assumptions:** 3.13.1 finishes or
+  abandons an import within its own budget, so ten minutes after the mark no row of it can still
+  land; and once its `import` has answered, whatever it says, no row of that submission lands later
+  (the command has returned). Step 8's real-host test confirms both (§11). A failure after the mark
+  but before `import` (the timezone re-read) waits the ten minutes too: the add-on can't tell it
+  from a lost reply.
 - **Asset bindings** (`batch.assets`). 3.13.1 drops a sent asset ID whose asset is gone, or no longer
   the row's identity, and resolves the row by its instrument key to another asset, possibly a new
   one with the same profile (activities_service.rs, `resolved_submitted_asset_id`). The attempt
@@ -989,15 +995,17 @@ the `isins` index for the mapped ISINs).
   (§11). The writes, and what each re-reads right before it:
   - the import: the stage write (the record, step 1's text); the submitted mark (the record; before
     it, the final guard, §4.1: every storage key step 1 read, the account's activities, its C3
-    facts, every concrete asset sent and the trades sent without one, so the submission itself rests
-    on fresh reads; then the timezone, right before `import`); the settled write (the record, this
-    run's mark); an asset's owner key (its owner, and the owner's mapping); the mapping that records
-    an asset (the mapping, which must still be the planned listing, then the asset's owner key,
-    which must name this ISIN); each interval key (its validation group: the activities read back
-    and verified, C3's facts, the timezone, then the record, this run's last write; it must give the
-    same checkpoint as the first); the checkpoint (step 1 again in full, which must be importable,
-    this batch with nothing left to send, and give the same checkpoint; then the validation group
-    again, then the record right before it);
+    facts, every asset step 1 checked or the payload names, owners first and profiles last, and the
+    trades sent without one, so the submission itself rests on fresh reads; then the timezone, and
+    the five minutes since the mark, right before `import`); the settled write (the record, this
+    run's mark); an asset's owner key and the mapping that records it (each: the rows read back and
+    checked and the asset's profile, then the mapping, which must still be the planned listing, and
+    the asset's owner); each interval key of a date after the record's `to` (a committed date's key
+    is never written; its validation group: the activities read back and verified, C3's facts, the
+    timezone, then the record, this run's last write; it must give the same checkpoint as the
+    first); the checkpoint (step 1 again in full, which must be importable, this batch with nothing
+    left to send, and give the same checkpoint; then the validation group again, then the record
+    right before it);
   - Forget: the `forgetting` write (the account visible with no add-on activity left, read only once
     no unsettled submission can still land, then the record, exactly the text whose activities were
     seen gone); each interval key's delete and the record's delete (the same proof, then the record,
@@ -1007,16 +1015,18 @@ the `isins` index for the mapped ISINs).
       nothing: the account visible, no add-on row after `to`, the committed digest; then the
       record's exact text);
   - confirming a listing: the index (the index); the listing's owner key (the listing's owner,
-    after the index write); the mapping (on a change, the accounts, their archived flags and their
-    records as the guard saw them; then the mapping, then the owner key as stored); the old owner
-    key's delete (the old owner key); clearing a deleted asset: the mapping (the mapping, after the
-    profile read), then the owner key's delete (the owner key);
+    after the index write); the mapping (on a change, the whole guard again; the chosen existing
+    asset's owner; the index; the mapping; the owner key as stored); the old owner key's delete (the
+    old owner key); then what a confirmation of the same listing repairs (the index; the owner key);
+    clearing a deleted asset: the mapping (the mapping, after the profile read), then the owner
+    key's delete (the owner key);
   - the first run: remembering a chosen account (the account read again and judged again, its
-    emptiness included, then its record); remembering a created one (the new account's record, which
-    mustn't be another client's, then the saved choice; another tab's isn't overwritten, and one
-    already naming the created account is this create's own write); creating an account (the
-    accounts, listed just before the create, so a later read can tell an account it made); the salt
-    (the salt).
+    emptiness included, then its record); remembering a created one (the new account listed again
+    and judged as a choice is: its record, which mustn't be another client's, its facts and its
+    emptiness; then the saved choice; another tab's isn't overwritten, and one already naming the
+    created account is this create's own write); creating an account (this client's choice and the
+    accounts, read just before the create, so a choice saved meanwhile stops it and a later read can
+    tell an account it made); the salt (the salt).
 - **Write protocol**, one import at a time per account, under the lock:
   1. Re-read the account's activities, the record, and the committed interval keys it needs
      (under the freshly read record's generation and `to`), never reusing values cached for the
@@ -1047,36 +1057,38 @@ the `isins` index for the mapped ISINs).
      (exactly what step 1 saw, every field: a manual activity, another tab's import or an edit to a
      committed row stops it), and the account: it must still be listed with the C3 facts step 1 saw
      (active, not archived, its currency, type, tracking mode and cost basis), since 3.13.1's import
-     doesn't apply the add-on's account rules; then, last, every concrete asset sent and the trades
-     sent without one (§4.1); otherwise stop with a fixed text, sending nothing. Re-read the record,
-     then mark the batch submitted, with its bindings (above). Re-read Wealthfolio's effective
-     timezone just before `import`: if it isn't the pinned one (the user changed it during the
-     import), stop, sending nothing, and leave the batch open. Import; once it answers, re-read the
-     record and write it with the submission settled (above); read back, resolve the assets and
-     check the rows (`commit`) before any asset is recorded (§5); wait (§6); re-read. Every planned
-     row must be stored once and POSTED, not flagged for review, with the planned fields (compared
-     as C11 compares them); a trade sent without an asset ID must be stored with the asset the host
-     resolved for its ISIN. No other add-on row may exist after the record's `to`, no add-on row may
-     be other than POSTED, and the committed rows (dated ≤ the record's `to`) must still give the
-     record's digest, so an edit made during the wait can't become part of the new checkpoint.
-     Otherwise nothing is written and the batch stays open.
+     doesn't apply the add-on's account rules; then, last, every asset step 1 checked or the payload
+     names, owners first and profiles last, and the trades sent without one (§4.1); otherwise stop
+     with a fixed text, sending nothing. Re-read the record, then mark the batch submitted, with its
+     bindings (above). Re-read Wealthfolio's effective timezone just before `import`: if it isn't
+     the pinned one (the user changed it during the import), stop, sending nothing, and leave the
+     batch open; so too when more than five minutes have passed since the mark (above). Import; once
+     it answers, re-read the record and write it with the submission settled (above); read back,
+     resolve the assets and check the rows (`commit`) before any asset is recorded (§5); wait (§6);
+     re-read. Every planned row must be stored once and POSTED, not flagged for review, with the
+     planned fields (compared as C11 compares them); a trade sent without an asset ID must be stored
+     with the asset the host resolved for its ISIN. No other add-on row may exist after the record's
+     `to`, no add-on row may be other than POSTED, and the committed rows (dated ≤ the record's
+     `to`) must still give the record's digest, so an edit made during the wait can't become part of
+     the new checkpoint. Otherwise nothing is written and the batch stays open.
   4. Validate: read the activities back (verified as in step 3), re-read the account's C3 facts as
      in step 3 (a change that leaves rows and holdings as they were is still a change) and, last,
      Wealthfolio's effective timezone: if it isn't the pinned one, Wealthfolio now books the rows on
      other dates (16/11 at 09:00 in Kolkata is 15/11 in Los Angeles), so nothing is written and the
-     batch stays open (`commit` takes the current zone and refuses). Then write the drop's interval
-     keys under the record's generation, each right after its own validation group: the same
-     validation, which must give the same checkpoint (a row edited during the writes, even an
+     batch stays open (`commit` takes the current zone and refuses). Then write the interval keys of
+     the drop's dates after the record's `to` under the record's generation (a committed date's key
+     is never written: one deleted or changed meanwhile stays as C5 will find it, and the
+     re-evaluation before the checkpoint refuses), each right after its own validation group: the
+     same validation, which must give the same checkpoint (a row edited during the writes, even an
      instant moved within its day, which changes the digest, stops it), then the record (this run's
      last write). Before the account record: step 1 again in full (a fresh evaluation, which must be
      importable, this very batch with nothing left to send, its record this run's last write, and
      give the same checkpoint), then the validation group once more, then the record, immediately
      before writing the account record: on a mismatch the record isn't written and the batch stays
-     open (keys on committed dates were rewritten unchanged, since C5 proved them equal to the
-     stored ones; new keys after the old `to` stay uncommitted and are ignored). Otherwise publish
-     the checkpoint: one write of the record with `to` = max(stored `to`, new `to`), the new
-     `digest`, and `batch` cleared. Interval keys after the old `to` count only once that write
-     lands. An unset setting (undefined or "") means UTC throughout.
+     open (new keys after the old `to` stay uncommitted and are ignored). Otherwise publish the
+     checkpoint: one write of the record with `to` = max(stored `to`, new `to`), the new `digest`,
+     and `batch` cleared. Interval keys after the old `to` count only once that write lands. An
+     unset setting (undefined or "") means UTC throughout.
 - **Recovery**: while a record has a `batch`, only a drop with the same `from`, `to` and planHash is
   accepted; the screen says which period to drop again. Rows already stored are checked against the
   plan, extras refuse the drop, the missing rows are sent (if none are missing, `import` isn't
