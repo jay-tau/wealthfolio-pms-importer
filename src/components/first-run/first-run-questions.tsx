@@ -115,51 +115,6 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   /** Reads that landed: a ranking that a read landed during is ranked again before it shows. */
   const readsLanded = useRef(0);
 
-  const readOnce = useCallback(async () => {
-    const mine = ++epoch.current;
-    setReading(true);
-    try {
-      const startedAt = deps.clock.monotonic();
-      const fresh = await firstRunState(deps, statement);
-      if (epoch.current !== mine) return;
-      setState(fresh);
-      setLoadProblem(undefined);
-      // Storage is the truth now: local answers no longer stand in for it.
-      setStale(false);
-      setAnswered(new Set());
-      setChosen(undefined);
-      setCreateHeld(reconcileCreate(deps.locks, fresh.fingerprint, fresh, startedAt));
-      readsLanded.current += 1;
-      // Each open card's results ranked again against what storage says now (another card's
-      // confirmation may have taken a listing it preselected), without asking the provider again.
-      // A card still searching ranks its results again when they come (searchFor).
-      for (const q of fresh.listingQuestions) {
-        const card = cardsNow.current[q.isin];
-        const cached = card?.suggestions;
-        if (!cached || card.searching || cached.options.length === 0) continue;
-        searchFor(q.isin, () => rankResults(deps.host, q.isin, cached.options.map((o) => o.result)), false);
-      }
-    } catch (e) {
-      if (epoch.current === mine) setLoadProblem(problemText(e));
-    } finally {
-      if (epoch.current === mine) setReading(false);
-    }
-  }, [deps, statement]);
-
-  /** A read, queued behind any read in flight. */
-  const reload = useCallback(() => {
-    const next = (inflight.current ?? Promise.resolve()).then(readOnce);
-    inflight.current = next;
-    void next.finally(() => {
-      if (inflight.current === next) inflight.current = undefined;
-    });
-    return next;
-  }, [readOnce]);
-
-  useEffect(() => {
-    void reload();
-  }, [reload]);
-
   /**
    * Runs a search for a card (`fresh`: a new result set, which clears the last refusal), or ranks its
    * results again (not fresh: the set, its pick and the refusal stay); only the card's latest lands.
@@ -192,6 +147,51 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
     };
     start(run, fresh);
   }, [deps]);
+
+  const readOnce = useCallback(async () => {
+    const mine = ++epoch.current;
+    setReading(true);
+    try {
+      const startedAt = deps.clock.monotonic();
+      const fresh = await firstRunState(deps, statement);
+      if (epoch.current !== mine) return;
+      setState(fresh);
+      setLoadProblem(undefined);
+      // Storage is the truth now: local answers no longer stand in for it.
+      setStale(false);
+      setAnswered(new Set());
+      setChosen(undefined);
+      setCreateHeld(reconcileCreate(deps.locks, fresh.fingerprint, fresh, startedAt));
+      readsLanded.current += 1;
+      // Each open card's results ranked again against what storage says now (another card's
+      // confirmation may have taken a listing it preselected), without asking the provider again.
+      // A card still searching ranks its results again when they come (searchFor).
+      for (const q of fresh.listingQuestions) {
+        const card = cardsNow.current[q.isin];
+        const cached = card?.suggestions;
+        if (!cached || card.searching || cached.options.length === 0) continue;
+        searchFor(q.isin, () => rankResults(deps.host, q.isin, cached.options.map((o) => o.result)), false);
+      }
+    } catch (e) {
+      if (epoch.current === mine) setLoadProblem(problemText(e));
+    } finally {
+      if (epoch.current === mine) setReading(false);
+    }
+  }, [deps, statement, searchFor]);
+
+  /** A read, queued behind any read in flight. */
+  const reload = useCallback(() => {
+    const next = (inflight.current ?? Promise.resolve()).then(readOnce);
+    inflight.current = next;
+    void next.finally(() => {
+      if (inflight.current === next) inflight.current = undefined;
+    });
+    return next;
+  }, [readOnce]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
 
   // Each card's automatic search runs once.
   useEffect(() => {
