@@ -75,7 +75,7 @@
 import { ADDON_ID, STORAGE_PAYLOAD_LIMIT, canonicalSeconds, effectiveTimezone, floorMs, instantSeconds, localDateOf, storagePayloadBytes } from "../core/index.ts";
 import { Fraction } from "../core/fraction.ts";
 import { Decimal } from "../wealthspectrum/decimal.ts";
-import { type RustDecimal, effectiveContractMultiplier, rustDecimalF64 } from "./rust-decimal.ts";
+import { type RustDecimal, effectiveContractMultiplier, rustDecimalF64, rustDecimalFromStr } from "./rust-decimal.ts";
 import { checkedSymbol, createdSymbol, rustTrim } from "./identity.ts";
 import type {
   CheckedRow, HostAccount, HostActivity, HostAsset, HostHolding, HostPort, ImportResult, ImportRow, NewAccount, SearchResult,
@@ -645,7 +645,13 @@ export class FakeHost implements HostPort {
   }
 
   private checkRow(r: ImportRow, row: number): CheckedRow {
-    const num = (v: unknown) => (v === undefined || v === null ? null : Number(v));
+    // 3.13.1 reads decimal text into rust_decimal (`Decimal::from_str`) and replies with its float
+    // (`to_f64`, the serde-float feature), which isn't one correctly rounded conversion.
+    const num = (v: unknown) => {
+      if (v === undefined || v === null) return null;
+      const d = typeof v === "string" ? rustDecimalFromStr(v) : "error";
+      return d === "error" ? Number(v) : rustDecimalF64(d);
+    };
     const trade = TRADES.has(r.activityType);
     const account = this.accounts.find((a) => a.id === r.accountId);
     const subtype = typeof r.subtype === "string" && r.subtype.trim() !== "" && r.subtype.toUpperCase() !== r.activityType ? r.subtype.toUpperCase() : null;

@@ -135,3 +135,16 @@ test("Codex 8: an existing asset whose ID 3.13.1 would trim to another's is refu
   assert.equal(recordOf(w, accountId)!.batch!.submittedAt, undefined);
   assert.equal(w.host.quotes.length, 0);
 });
+
+// ---------------------------------------------------------------------------------------------------
+// Codex 9: the fake's check replies with rust_decimal's floats
+
+test("Codex 9: the fake's check replies with each decimal as rust_decimal reads the text and turns it into a float", async () => {
+  const host = new FakeHost();
+  const a = host.addAccount();
+  const [c] = await host.checkImport([trade(a.id, "EXIND", "d", { quantity: "1", unitPrice: "1099511627000.1473", amount: "1099511627000.1473" })]);
+  assert.equal(c.unitPrice, 1099511627000.1474609375);
+  assert.notEqual(c.unitPrice, Number("1099511627000.1473"));
+  assert.equal(c.amount, 1099511627000.1474609375);
+  assert.equal(c.quantity, 1);
+});
