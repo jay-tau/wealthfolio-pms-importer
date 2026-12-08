@@ -201,16 +201,18 @@ async function planAndSend(deps: HostDeps, screen: Evaluation, run: Run): Promis
     for (const r of payload) if (isTrade(r) && r.assetId !== undefined) sentAssets.set(r.sourceRecordId, r.assetId);
     // The final guard, just before submitting (spec §7.2's tab rule, as far as `import` allows):
     // every storage key step 1 read (mappings, owners, the salt, intervals), the account's
-    // activities, its C3 facts (3.13.1's import doesn't apply the add-on's account rules), then,
-    // last so the fewest calls follow them, every concrete asset's profile and owner (a switch to
-    // manual pricing while the rest was read is seen) and the trades going out without an asset
-    // resolved again (an asset that appeared since, which 3.13.1 would put them on).
+    // activities, its C3 facts (3.13.1's import doesn't apply the add-on's account rules), every
+    // concrete asset's owner and profile, and last, so only the mark and the zone come between it
+    // and `import`, one more `checkImport` of every trade going out: each must resolve where it
+    // goes (its own asset, or still none: an asset that appeared since, which 3.13.1 would put it
+    // on), and none on an asset priced manually (3.13.1 reports each asset's quote mode with it), so
+    // a switch to manual pricing anywhere in the guard is seen.
     groupStarts("import");
     await expectReads(host, accountId, fresh);
     await expectActivities(host, accountId, fresh);
     await expectAccount(host, accountId, fresh.facts);
     await expectConcreteAssets(host, payload, analysis, fresh.listings);
-    await expectUnresolved(host, payload);
+    await expectCheckedAgain(host, payload);
     // The submitted mark, with the asset each ISIN's trades go out with, then the last moment
     // before anything is sent: the zone must still be the pinned one, read right before `import`.
     const submittedAt = deps.clock.now();
@@ -324,16 +326,32 @@ async function reEvaluate(deps: HostDeps, accountId: string, p: Planned, run: Ru
 }
 
 /**
- * The trades going out without an asset, resolved again by `checkImport` right before the final
- * guard: an asset with their instrument key that appeared since (3.13.1 would put them on it at
- * `import`, and write quotes into it if it's priced manually) stops the import.
+ * Every trade going out, checked by `checkImport` once more, last in the final guard: it must still
+ * be accepted unchanged (importPayload's checks), resolve to the asset it goes out with, or to none
+ * when it goes out without one (an asset with its instrument key that appeared since, which 3.13.1
+ * would put it on at `import`, stops the import), and not to an asset priced manually: 3.13.1
+ * fills each row's quote mode from its asset (activities_service.rs,
+ * `hydrate_import_activity_from_asset_id`), and would write the trade's price into a MANUAL one.
  */
-async function expectUnresolved(host: HostPort, payload: readonly ImportRow[]): Promise<void> {
-  const open = payload.filter((r) => isTrade(r) && r.assetId === undefined);
-  if (!open.length) return;
-  const again = importPayload(open, await call("activities.checkImport", () => host.checkImport(open)));
-  const appeared = again.filter((r) => r.assetId !== undefined).map((r) => r.sourceRecordId);
+async function expectCheckedAgain(host: HostPort, payload: readonly ImportRow[]): Promise<void> {
+  const trades = payload.filter(isTrade);
+  if (!trades.length) return;
+  const checked = await call("activities.checkImport", () => host.checkImport(trades));
+  const again = importPayload(trades, checked);
+  const byId = new Map((checked as CheckedRow[]).map((c) => [c.sourceRecordId, c]));
+  const appeared: string[] = [];
+  const moved: string[] = [];
+  const manual: string[] = [];
+  trades.forEach((own, i) => {
+    const c = byId.get(own.sourceRecordId)!;
+    if (own.assetId === undefined) {
+      if (again[i].assetId !== undefined) appeared.push(own.sourceRecordId);
+    } else if (c.assetId !== own.assetId) moved.push(own.sourceRecordId);
+    if (typeof c.quoteMode === "string" && c.quoteMode.toUpperCase() === "MANUAL") manual.push(own.sourceRecordId);
+  });
+  if (manual.length) throw new HostError("asset-manual", { recordIds: manual });
   if (appeared.length) throw new HostError("asset-appeared", { recordIds: appeared });
+  if (moved.length) throw new HostError("check-import-asset", { recordIds: moved });
 }
 
 /**
