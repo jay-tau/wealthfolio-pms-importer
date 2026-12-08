@@ -207,7 +207,7 @@ async function planAndSend(deps: HostDeps, screen: Evaluation, run: Run): Promis
     // rules), every concrete asset's owner, then every storage key step 1 read, compared whole
     // (mappings, owners, the salt, intervals: last of all the storage reads, so none of these keys
     // is read again unchecked after it), every concrete asset's profile, and last, so only the mark
-    // and the zone come between it and `import`, one more `checkImport` of every trade going out
+    // and the zone come between it and `import`, one more `checkImport`, of check-only rows
     // (expectCheckedAgain).
     groupStarts("import");
     await expectActivities(host, accountId, fresh);
@@ -216,7 +216,7 @@ async function planAndSend(deps: HostDeps, screen: Evaluation, run: Run): Promis
     await expectAssetOwners(host, concrete);
     await expectReads(host, accountId, fresh);
     await expectAssetProfiles(host, concrete, fresh.listings);
-    await expectCheckedAgain(host, payload);
+    await expectCheckedAgain(host, accountId, payload);
     // The submitted mark, with the asset each ISIN's trades go out with, then the last moment
     // before anything is sent: the zone must still be the pinned one, read right before `import`.
     const submittedAt = deps.clock.now();
@@ -341,43 +341,76 @@ async function reEvaluate(deps: HostDeps, accountId: string, p: Planned, run: Ru
   return { ...verified(commit(a, p.staged, again.stored.activities, { timezoneNow: again.timezoneNow, resolved: toCoreListings(again.listings) })), again };
 }
 
+/** A check-only row's record ID: never a planned row's (those are hashes), each once per call. */
+const checkOnlyId = (n: number) => `check-only:${n}`;
+
 /**
- * Every trade going out, checked once more, last in the final guard, as a check-only copy with no
- * asset ID and no quote currency: 3.13.1 then resolves each by its instrument key, the way `import`
- * resolves a sent ID it drops (a deleted asset's, `resolved_submitted_asset_id`), and reports the
- * asset's own quote mode and quote currency (activities_service.rs, `check_activities_import_for_
- * account`), not an echo of what was sent. Each must be accepted unchanged (importPayload's checks),
- * resolve to the asset it goes out with, or to none when it goes out without one (an asset that
- * appeared since, which `import` would put it on, stops it), and each resolved asset must come back
- * priced by the market (`quoteMode` exactly MARKET: MANUAL would get quotes from the trades; none or
- * anything else isn't known) and quoted in INR (another currency would have 3.13.1 create an FX
- * asset before storing the rows). The payload `import` gets keeps its asset IDs and quote currency.
+ * The final guard's last call (spec §4.1): one `checkImport` of check-only rows, built so that 3.13.1
+ * (activities_service.rs, `check_activities_import_for_account`) asks no market data provider
+ * anything, whatever has changed:
+ * - every trade going out, without its asset ID and with its quote currency, as `import` resolves a
+ *   trade whose sent ID it drops (`resolved_submitted_asset_id` → `find_existing_asset_id`): its
+ *   reviewed metadata (instrument type, INR, XNSE) is enough to skip the resolver
+ *   (`reviewed_metadata_is_sufficient`), whose share-class rewrite and provider search could
+ *   otherwise pick another listing, and the quote currency it carries skips the provider lookup
+ *   for one (`fetch_provider_quote_ccy`). It must resolve, by its instrument key, to exactly the
+ *   asset it goes out with (to none, when it goes out without one: `asset-appeared`), and an asset
+ *   it resolves to must be priced by the market (MANUAL: `asset-manual`), the quote mode 3.13.1
+ *   fills from the asset;
+ * - every trade going out with an asset, again with that asset's ID and a check-only record ID, its
+ *   quote currency kept but its currency left blank: 3.13.1 fills the blank from the asset itself
+ *   (`hydrate_import_activity_from_asset_id`, which also fills the quote mode), so the asset's own
+ *   quote currency shows, and an asset that's gone fills nothing (no quote mode). It must come back
+ *   with its ID, priced by the market and in INR: an asset re-quoted in another currency would have
+ *   `import` create an FX asset, `ensure_fx_pairs`, before storing the trades;
+ * - one cash row with a check-only record ID and a blank currency, which 3.13.1 fills with the
+ *   account's own: it must be INR (`account-changed`), or `import` would create an FX asset for the
+ *   account's new currency. Cash-only submissions are checked so too.
+ * Every row's verdict must be clean and no field the add-on sent may come back changed (importPayload's
+ * checks), but for the currencies left blank to be filled. The payload `import` gets is untouched.
  * 3.13.1's instrument keys are unique (idx_assets_instrument_key), so a correct plan resolves to its
- * own asset; only a listing with a second asset without a key, which `import` itself might not
- * choose, is refused here.
+ * own asset.
  */
-async function expectCheckedAgain(host: HostPort, payload: readonly ImportRow[]): Promise<void> {
+async function expectCheckedAgain(host: HostPort, accountId: string, payload: readonly ImportRow[]): Promise<void> {
+  if (!payload.length) return;
   const trades = payload.filter(isTrade);
-  if (!trades.length) return;
-  const copies = trades.map(({ assetId: _a, quoteCcy: _q, ...rest }) => rest as ImportRow);
-  const checked = await call("activities.checkImport", () => host.checkImport(copies));
-  const resolved = importPayload(copies, checked);
-  const byId = new Map((checked as CheckedRow[]).map((c) => [c.sourceRecordId, c]));
+  const resolving = trades.map(({ assetId: _a, ...rest }) => rest as ImportRow);
+  const planned = trades.filter((t) => t.assetId !== undefined);
+  const byAsset = planned.map((t, i) => ({ ...t, sourceRecordId: checkOnlyId(i), currency: "" }) as unknown as ImportRow);
+  const cash = {
+    accountId, activityType: "DEPOSIT", symbol: "", amount: "1", fee: "0", tax: "0", currency: "", date: payload[0].date, comment: "WealthSpectrum import",
+    sourceRecordId: checkOnlyId(planned.length), isDraft: false, isValid: true,
+  } as unknown as ImportRow;
+  const sent = [...resolving, ...byAsset, cash];
+  const checked = await call("activities.checkImport", () => host.checkImport(sent));
+  const back = cleanChecked(sent, checked);
+  // A currency left blank is filled: compared as filled, so only the add-on's own fields count.
+  const changed = sent.filter((r) => {
+    const c = back.get(r.sourceRecordId)!;
+    return changedFields(r.currency === ("" as never) ? { ...r, currency: c.currency as never } : r, c);
+  }).map((r) => r.sourceRecordId);
+  if (changed.length) throw new HostError("check-import-changed", { recordIds: changed });
   const manual: string[] = [];
   const appeared: string[] = [];
   const other: string[] = [];
   trades.forEach((own, i) => {
     const id = own.sourceRecordId;
-    const c = byId.get(id)!;
-    const got = resolved[i].assetId;
+    const c = back.get(resolving[i].sourceRecordId)!;
+    const got = resolvedAsset(c.assetId);
     if (got !== undefined && c.quoteMode === "MANUAL") manual.push(id);
     else if (own.assetId === undefined) {
       if (got !== undefined) appeared.push(id);
-    } else if (got !== own.assetId || c.quoteMode !== "MARKET" || c.quoteCcy !== INR) other.push(id);
+    } else if (got !== own.assetId || c.quoteMode !== "MARKET") other.push(id);
   });
-  if (manual.length) throw new HostError("asset-manual", { recordIds: manual });
+  planned.forEach((own, i) => {
+    const c = back.get(byAsset[i].sourceRecordId)!;
+    if (c.quoteMode === "MANUAL") manual.push(own.sourceRecordId);
+    else if (c.quoteMode !== "MARKET" || c.currency !== INR) other.push(own.sourceRecordId);
+  });
+  if (manual.length) throw new HostError("asset-manual", { recordIds: [...new Set(manual)] });
   if (appeared.length) throw new HostError("asset-appeared", { recordIds: appeared });
-  if (other.length) throw new HostError("check-import-asset", { recordIds: other });
+  if (other.length) throw new HostError("check-import-asset", { recordIds: [...new Set(other)] });
+  if (back.get(cash.sourceRecordId)!.currency !== INR) throw new HostError("account-changed");
 }
 
 /**
@@ -556,6 +589,24 @@ function changedFields(sent: ImportRow, back: CheckedRow): boolean {
  * flagged a duplicate, or when a field the add-on sent came back changed.
  */
 export function importPayload(sent: readonly ImportRow[], checked: unknown): ImportRow[] {
+  const back = cleanChecked(sent, checked);
+  const changed = sent.filter((r) => changedFields(r, back.get(r.sourceRecordId)!)).map((r) => r.sourceRecordId);
+  if (changed.length) throw new HostError("check-import-changed", { recordIds: changed });
+  return sent.map((own) => {
+    const resolved = resolvedAsset(back.get(own.sourceRecordId)!.assetId);
+    return isTrade(own) && own.assetId === undefined && resolved !== undefined ? { ...own, assetId: resolved } : { ...own };
+  });
+}
+
+/** A returned asset ID that resolves the row: text, not empty (an empty one is none). */
+const resolvedAsset = (id: unknown): string | undefined => (typeof id === "string" && id !== "" ? id : undefined);
+
+/**
+ * `checkImport`'s rows by record ID, once its reply is exactly the record IDs sent (none missing, none
+ * that wasn't sent, none twice) and every verdict is clean: valid, no error, verdict fields of the
+ * shapes 3.13.1 returns, a resolved asset ID absent, empty or text, and no duplicate marker.
+ */
+function cleanChecked(sent: readonly ImportRow[], checked: unknown): Map<string, CheckedRow> {
   if (!Array.isArray(checked)) throw new HostError("check-import-ids", { call: "activities.checkImport" });
   const byId = new Map(sent.map((r) => [r.sourceRecordId, r]));
   const back = new Map<string, CheckedRow>();
@@ -585,12 +636,7 @@ export function importPayload(sent: readonly ImportRow[], checked: unknown): Imp
     return !none(r.duplicateOfId) || (r.duplicateOfLineNumber !== undefined && r.duplicateOfLineNumber !== null) || messages(c.warnings)!.keys.includes("_duplicate");
   }).map(([id]) => id);
   if (duplicate.length) throw new HostError("check-import-duplicate", { recordIds: duplicate });
-  const changed = rows.filter(([id, c]) => changedFields(byId.get(id)!, c)).map(([id]) => id);
-  if (changed.length) throw new HostError("check-import-changed", { recordIds: changed });
-  return sent.map((own) => {
-    const resolved = back.get(own.sourceRecordId)!.assetId;
-    return isTrade(own) && own.assetId === undefined && typeof resolved === "string" && resolved !== "" ? { ...own, assetId: resolved } : { ...own };
-  });
+  return back;
 }
 
 /**

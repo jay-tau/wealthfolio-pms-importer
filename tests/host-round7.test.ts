@@ -46,13 +46,18 @@ function beforeFinalCheck(w: World, change: (rows: readonly ImportRow[]) => void
 // ---------------------------------------------------------------------------------------------------
 // C1, C2: the final checkImport, a check-only copy without asset IDs or quote currency
 
-test("C1: the final checkImport is sent each trade without its asset ID or quote currency", async () => {
+test("C1 (as round 8 has it): the final checkImport sends each trade without its asset ID, quote currency kept, each planned asset again by its ID, and a cash row", async () => {
   const { w, accountId, screen } = await withUnusedAsset();
   let seen: readonly ImportRow[] = [];
   beforeFinalCheck(w, (rows) => (seen = rows));
   assert.equal((await importDrop(w.deps, screen)).kind, "imported");
-  assert.ok(seen.length > 0, "trades only");
-  assert.ok(seen.every((r) => (r.activityType === "BUY" || r.activityType === "SELL") && !("assetId" in r) && !("quoteCcy" in r)));
+  const trade = (r: ImportRow) => r.activityType === "BUY" || r.activityType === "SELL";
+  const resolving = seen.filter((r) => trade(r) && !("assetId" in r));
+  const byAsset = seen.filter((r) => trade(r) && "assetId" in r);
+  assert.ok(resolving.length > 0 && resolving.every((r) => r.quoteCcy === "INR" && r.currency === "INR"));
+  assert.ok(byAsset.length > 0 && byAsset.every((r) => r.quoteCcy === "INR" && (r.currency as string) === "" && r.sourceRecordId.startsWith("check-only:")));
+  assert.deepEqual(seen.filter((r) => !trade(r)).map((r) => [r.activityType, r.currency]), [["DEPOSIT", ""]]);
+  assert.deepEqual(w.host.providerRequests, []);
   assert.ok(w.host.rows.filter((r) => r.accountId === accountId).length > 0);
 });
 
@@ -196,7 +201,7 @@ test("C3: an evaluation for an account the statements' saved choice doesn't name
   const screen = await evaluateDrop(w.deps, accountId, statementOf(S01));
   assert.ok(screen.blockers.some((b) => b.code === "chosen-elsewhere"));
   assert.equal(screen.importable, false);
-  // Forget cleared it.
+  // No saved choice at all (no Wealthfolio path clears one; storage edited by hand).
   w.host.storage.delete(key);
   assert.ok((await evaluateDrop(w.deps, accountId, statementOf(S01))).blockers.some((b) => b.code === "chosen-elsewhere"));
   w.host.storage.set(key, accountId);
