@@ -623,19 +623,31 @@ test("C6: another tab's add-on rows appearing during checkImport stop the import
   assert.equal(w.host.calls.slice(base).includes("importActivities"), false);
 });
 
-test("C3: the session that submitted measures its hold from the mark, not from when it next looks", async () => {
+test("C3, Codex r14 3: the session that submitted measures its hold from the mark, not from when it next looks, however long `import` took to fail", async () => {
   const { w, accountId } = await inception();
   const { c, clock } = splitClock(w.clock.now());
   const deps: HostDeps = { ...w.deps, clock };
   w.host.importMode = "late";
+  // The lost reply takes a minute to come back as a failure.
+  w.host.hooks.push((e) => {
+    if (e.name === "importActivities" && e.phase === "before") {
+      c.mono += 60_000;
+      c.wall += 60_000;
+    }
+  });
   await importDrop(deps, await evaluateDrop(deps, accountId, statementOf(S01)));
+  w.host.hooks = [];
   w.host.importMode = "normal";
-  c.mono += IMPORT_SETTLED_MS - 60_000;
-  c.wall += IMPORT_SETTLED_MS - 60_000;
+  w.host.abandon();
+  // Nine minutes after the mark: still held.
+  c.mono += IMPORT_SETTLED_MS - 120_000;
+  c.wall += IMPORT_SETTLED_MS - 120_000;
   assert.deepEqual((await evaluateDrop(deps, accountId, statementOf(S01))).blockers, [{ code: "import-pending" }]);
+  // Ten minutes after the mark, on both clocks: recovery and Forget both go ahead.
   c.mono += 60_000;
   c.wall += 60_000;
   assert.deepEqual((await evaluateDrop(deps, accountId, statementOf(S01))).blockers, [], "ten minutes after the mark, on both clocks");
+  assert.equal((await forgetAccount(deps, accountId)).kind, "forgotten");
 });
 
 test("C9: an event from before this run's import (another account's recalculation) doesn't make a read fresh", async () => {
