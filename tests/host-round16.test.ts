@@ -4,7 +4,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { FakeHost } from "../src/host/fake.ts";
+import { confirmListing, rankResults, readListing } from "../src/host/index.ts";
 import type { ImportRow } from "../src/host/port.ts";
+import { IND, world } from "./support/host-world.ts";
 
 test("Codex 4: the fake's search matches and orders by display code, and caps the suffix pass's lookup at 50 too", async () => {
   const host = new FakeHost();
@@ -50,4 +52,17 @@ test("Codex 6: the fake's holdings of an account with nothing to calculate are n
   assert.equal((await host.holdings(a.id)).filter((h) => h.holdingType === "security").length, 1);
   host.holdingsPending = true;
   await assert.rejects(host.holdings(a.id), /HoldingsPending/, "the test's own pending switch");
+});
+
+// ---------------------------------------------------------------------------------------------------
+// agy 1: a listing symbol 3.13.1 would trim is refused when it's confirmed
+
+test("agy 1: a listing whose symbol has U+0085 around it is refused at confirmation, not at checkImport", async () => {
+  const w = world();
+  const s = await rankResults(w.host, IND, [{
+    symbol: "\u0085EXIND.NS", canonicalSymbol: "\u0085EXIND", canonicalExchangeMic: "XNSE", exchangeMic: "XNSE", currency: "INR", quoteType: "EQUITY", longName: "MADE-UP LTD",
+  }]);
+  assert.ok(s.options[0].blocked.includes("no-canonical"), JSON.stringify(s.options[0].blocked));
+  assert.deepEqual(await confirmListing(w.host, w.deps.locks, IND, s.options[0]), { ok: false, reason: "no-canonical" });
+  assert.equal(await readListing(w.host, IND), undefined);
 });

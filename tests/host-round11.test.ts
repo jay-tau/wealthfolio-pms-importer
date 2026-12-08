@@ -53,8 +53,9 @@ async function migratedThenGone(symbol: string, replacement?: "MARKET" | "MANUAL
   return { w, accountId };
 }
 
-test("agy 1: a migrated listing 3.13.1 would respell (a suffix, U+0085 around it), its asset gone, is refused before the mark: no row, no asset, no quote", async () => {
-  for (const symbol of ["EXIND.NS", "exind.ns", "EXIND.BO", "\u0085EXIND\u0085", "exind"]) {
+test("agy 1: a migrated listing 3.13.1 would respell (a suffix, a case), its asset gone, is refused before the mark: no row, no asset, no quote", async () => {
+  // (U+0085 around a symbol is refused when the listing is confirmed: round 15, agy 1.)
+  for (const symbol of ["EXIND.NS", "exind.ns", "EXIND.BO", "exind"]) {
     const { w, accountId } = await migratedThenGone(symbol);
     const screen = await evaluateDrop(w.deps, accountId, statementOf(S01));
     const assets = w.host.assets.length;

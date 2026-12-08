@@ -27,6 +27,7 @@ import type { Listing, Listings } from "../core/index.ts";
 import { isIsin } from "../wealthspectrum/csv.ts";
 import { type AccountList, listActivitiesOf, readAccounts, validAccountId } from "./accounts.ts";
 import { HostError, asHostError } from "./errors.ts";
+import { rustTrim } from "./identity.ts";
 import { utf8, validAssetId } from "./ids.ts";
 import type { KeyedQueue } from "./lock.ts";
 import { isAddonRow } from "./normalise.ts";
@@ -62,8 +63,12 @@ export const listingKey = (isin: string) => `isin:${isin}`;
 export const listingOwnerKey = (exchangeMic: string, symbol: string) => `listing:${hex(exchangeMic)}:${hex(symbol)}`;
 export const assetOwnerKey = (assetId: string) => `asset:${hex(assetId)}`;
 
-/** Text a field may hold: non-empty, no surrounding whitespace. */
-const tidy = (v: unknown): v is string => typeof v === "string" && v !== "" && v.trim() === v;
+/**
+ * Text a field may hold: non-empty, no surrounding whitespace by JavaScript's rule or Rust's (3.13.1
+ * trims a symbol with `str::trim`, U+0085 included, so a symbol it would trim is refused when it's
+ * confirmed rather than at `checkImport`).
+ */
+const tidy = (v: unknown): v is string => typeof v === "string" && v !== "" && v.trim() === v && rustTrim(v) === v;
 /** At most this many UTF-8 bytes, so the owner keys stay within 128 characters. */
 const MAX_SYMBOL_BYTES = 55;
 
