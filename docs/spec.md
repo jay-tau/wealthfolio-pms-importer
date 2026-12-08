@@ -1521,7 +1521,11 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   returns an account's activities newest first (by date, then creation); once `import` has answered,
   whatever it says, no row of that submission lands later (§7.2's second stated assumption);
   `checkImport` fills a resolved row's quote mode from its asset, and the ticker search reports an
-  existing asset's; `navigator.locks` in the add-on's iframe is missing or refuses with a
+  existing asset's; `checkImport` fills a blank currency from the asset a row's ID names and a cash
+  row's from the account, and makes no provider request for the final check's rows (a trade without
+  an asset ID but with its instrument type, INR and XNSE; one by an asset ID, its asset gone or not,
+  with a quote currency), while one without a quote currency does; `import` makes an inactive asset
+  a row is on active again; `navigator.locks` in the add-on's iframe is missing or refuses with a
   SecurityError; an event unsubscribe returns a promise; a trade on a MANUAL asset writes a quote
   from its price (so the add-on's refusal is needed); a sent asset ID whose asset is gone is dropped
   and the row resolved by its instrument key; `create_account` gives up after 60 seconds while the
