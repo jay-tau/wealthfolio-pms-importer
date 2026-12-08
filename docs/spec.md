@@ -1572,43 +1572,43 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   what the protocol leaves on purpose (staging, uncommitted interval keys, asset recording, a
   confirmation's index entry and owner key; a staged batch must be the evaluated drop's, its dates
   and plan hash, and keep an earlier attempt's mark: as it was, its time and submission ID, settled
-  once `import` answers and never unsettled again, or a new submission's), and rows only if the
-  reference sends the very same ones, and then the same operation, run afresh after the failure,
-  must finish the drop; and no add-on row may be left that its record doesn't cover (wherever the
-  change falls, inside a group's gap too), nor a quote written for a MANUAL asset, nor an FX asset
-  an import writes (Create's own pair is the user's, allowed: the create op runs on a USD base), nor
-  any provider request made by `checkImport` (that last in any run, wherever the change falls; the
-  clean run too). A change is excused only inside a validation group (marked in the code; a write
-  with one read right before it is a group of that read) that read the changed dependency before it,
-  won't read it again, and whose write is still to come: the import's runs from its final guard to
-  `import`. Wherever a change falls, a quote written for a MANUAL asset, or an FX asset written,
-  fails the sweep unless the change came inside the stated exception: before the mark's record
-  re-read, the mark, the zone read or `import` itself, the last four calls, checked by structure on
-  each clean run. A `checkImport` counts as reading an asset's profile only when it has a trade (a
-  cash-only recovery's final check reads the account alone). (Run against the previous final guard,
-  this rule finds the case it was written for: a second traded asset switched to manual pricing
-  while the guard read a later profile. Against round 7's final `checkImport`, which sent the asset
-  IDs, the sweep finds the two cases Codex reproduced: an unused asset deleted before it, after
-  which the run fails having sent rows the same drop can't finish, and one deleted and made again
-  priced manually, which gets a quote. Against the next one (the design reviewed in round 8), which
-  also dropped the quote currency, every run of the three imports makes provider requests, 4 to 18 a
-  run, and an account's currency changed between the guard's account read and its final check leaves
-  an FX asset behind, with rows sent: 11 pairs of the first import, 24 of the next.) Changes after
-  an operation's last write, or to the very key it has just published, are counted apart, the
-  invariants still checked; the last write is the live run's own, from its trace, so a change after
-  the clean run's last write that the run answers with a write of its own (a repair) is checked like
-  any other: 10 pairs of the two confirmations. Its findings are fixed: in round 4, an account
-  archived while a mapping change's guard read asset profiles, a manual asset appearing after the
-  final guard's re-resolution, an account hidden or a committed row edited between Forget's or a
-  release's writes, another client's record on an account just created; in round 5, a created
-  account changed before its choice was saved, a confirmation that left an index entry or owner key
-  a reconfirmation repairs, and a recovery sending only cash without re-reading the assets step 1
-  checked; in round 6, an interval key the drop wrote deleted before its checkpoint; in round 7, a
-  trade's asset deleted, alone or replaced by a manually priced one, before the final `checkImport`
-  (and, run against a mutant without the final guard's owner reads, an ISIN outside the drop
-  claiming the asset), and the final guard's own reads of owners after the storage keys, and the
-  checkpoint's re-evaluation, whose reads the group didn't compare again; in round 8, the final
-  check's provider requests and the account re-currencied under it.
+  once `import` resolves with a summary and never unsettled again, or a new submission's), and rows
+  only if the reference sends the very same ones, and then the same operation, run afresh after the
+  failure, must finish the drop; and no add-on row may be left that its record doesn't cover
+  (wherever the change falls, inside a group's gap too), nor a quote written for a MANUAL asset, nor
+  an FX asset an import writes (Create's own pair is the user's, allowed: the create op runs on a
+  USD base), nor any provider request made by `checkImport` (that last in any run, wherever the
+  change falls; the clean run too). A change is excused only inside a validation group (marked in
+  the code; a write with one read right before it is a group of that read) that read the changed
+  dependency before it, won't read it again, and whose write is still to come: the import's runs
+  from its final guard to `import`. Wherever a change falls, a quote written for a MANUAL asset, or
+  an FX asset written, fails the sweep unless the change came inside the stated exception: before
+  the mark's record re-read, the mark, the zone read or `import` itself, the last four calls,
+  checked by structure on each clean run. A `checkImport` counts as reading an asset's profile only
+  when it has a trade (a cash-only recovery's final check reads the account alone). (Run against the
+  previous final guard, this rule finds the case it was written for: a second traded asset switched
+  to manual pricing while the guard read a later profile. Against round 7's final `checkImport`,
+  which sent the asset IDs, the sweep finds the two cases Codex reproduced: an unused asset deleted
+  before it, after which the run fails having sent rows the same drop can't finish, and one deleted
+  and made again priced manually, which gets a quote. Against the next one (the design reviewed in
+  round 8), which also dropped the quote currency, every run of the three imports makes provider
+  requests, 4 to 18 a run, and an account's currency changed between the guard's account read and
+  its final check leaves an FX asset behind, with rows sent: 11 pairs of the first import, 24 of the
+  next.) Changes after an operation's last write, or to the very key it has just published, are
+  counted apart, the invariants still checked; the last write is the live run's own, from its trace,
+  so a change after the clean run's last write that the run answers with a write of its own (a
+  repair) is checked like any other: 10 pairs of the two confirmations. Its findings are fixed: in
+  round 4, an account archived while a mapping change's guard read asset profiles, a manual asset
+  appearing after the final guard's re-resolution, an account hidden or a committed row edited
+  between Forget's or a release's writes, another client's record on an account just created; in
+  round 5, a created account changed before its choice was saved, a confirmation that left an index
+  entry or owner key a reconfirmation repairs, and a recovery sending only cash without re-reading
+  the assets step 1 checked; in round 6, an interval key the drop wrote deleted before its
+  checkpoint; in round 7, a trade's asset deleted, alone or replaced by a manually priced one,
+  before the final `checkImport` (and, run against a mutant without the final guard's owner reads,
+  an ISIN outside the drop claiming the asset), and the final guard's own reads of owners after the
+  storage keys, and the checkpoint's re-evaluation, whose reads the group didn't compare again; in
+  round 8, the final check's provider requests and the account re-currencied under it.
 - **Property tests with [Hegel](https://hegel.dev/)** (TypeScript):
   - A generator of made-up, internally consistent periods (deposits, buys with and without STT,
     sales across lots, pending trades, sub-paisa precision, half-paisa ties) that renders them in the
@@ -1673,37 +1673,37 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   Docker image, pinned by digest, on the local Docker daemon, with a throwaway run folder under /var/tmp, headless browser, then the profile's
   database read directly). It imports the fixtures through the add-on and compares Wealthfolio's
   stored lots, disposals (including fully sold positions), cash and holdings with the expected values.
-  It also confirms what step 7 took from 3.13.1's source and models in the fake: an import's command
-  ends far inside the ten-minute hold (§7.2's stated assumption: `import` timed for a full first
-  drop, and an import made to outlast the client's 300-second budget, then the database watched for
-  ten minutes after the mark); `accounts.getAll` with `includeArchived` true lists archived
-  accounts, and `activities.getAll` leaves their activities out; `getHoldings` while a recalculation
-  is pending returns the account's last calculated holdings, with no freshness signal to the add-on
-  (it rejects only when nothing is calculated yet or the inputs are unavailable: holdings_read.rs,
-  so the in-app check's limit of §6 stands), and every rejection reaches the add-on as
-  `internal_error` on desktop (`assets.getProfile` of a deleted asset too, and `not_found` on the
-  web build); holdings floats are rust_decimal 1.43.0's `to_f64`; an ETF's trades resolve to an
-  existing EQUITY asset at `checkImport`; an unset timezone setting ("") books activities and
-  holdings on UTC days; `checkImport` flags a repeated record ID within one submission with
-  `duplicateOfLineNumber`; a trade on an asset with a contract multiplier other than 1 is stored
-  flagged for review; an asset with activities can't be deleted; `activities.getAll` returns an
-  account's activities newest first (by date, then creation); once `import` has answered, whatever
-  it says, no row of that submission lands later (§7.2's second stated assumption); `checkImport`
-  fills a resolved row's quote mode from its asset, and the ticker search reports an existing
-  asset's; `checkImport` fills a blank currency from the asset a row's ID names and a cash row's
-  from the account, and makes no provider request for the final check's rows (a trade without an
-  asset ID but with its instrument type, INR and XNSE; one by an asset ID, its asset gone or not,
-  with a quote currency), while one without a quote currency does; `import` makes an inactive asset
-  a row is on active again; `navigator.locks` in the add-on's iframe is missing or refuses with a
-  SecurityError; an event unsubscribe returns a promise; a trade on a MANUAL asset writes a quote
-  from its price (so the add-on's refusal is needed); a sent asset ID whose asset is gone is dropped
-  and the row resolved by its instrument key; `create_account` gives up after 60 seconds while the
-  account can still land; serde_json refuses account metadata with `1e999` (also where a duplicate
-  key overwrites it), a lone surrogate or nesting 128 deep, so the account can't be calculated; a
-  numeric `contractMultiplier` such as 1.0000000000000002 is read as 1, and text such as `1e0` or
-  `1_0e-1` as 1, `none` or `1e` as the default 1; on a plain-HTTP install `crypto.randomUUID` is
-  missing and the generation comes from `getRandomValues`; and how soon `onUpdateComplete` follows
-  an import whose holdings it reflects.
+  It also checks what step 7 took from 3.13.1's source and models in the fake, timing and
+  persistence apart: how long `import` takes for a representative full first drop, from the mark to
+  its resolved result, which must end far inside the ten-minute hold (§7.2's first stated
+  assumption); `accounts.getAll` with `includeArchived` true lists archived accounts, and
+  `activities.getAll` leaves their activities out; `getHoldings` while a recalculation is pending
+  returns the account's last calculated holdings, with no freshness signal to the add-on (it rejects
+  only when nothing is calculated yet or the inputs are unavailable: holdings_read.rs, so the in-app
+  check's limit of §6 stands), and every rejection reaches the add-on as `internal_error` on desktop
+  (`assets.getProfile` of a deleted asset too, and `not_found` on the web build); holdings floats
+  are rust_decimal 1.43.0's `to_f64`; an ETF's trades resolve to an existing EQUITY asset at
+  `checkImport`; an unset timezone setting ("") books activities and holdings on UTC days;
+  `checkImport` flags a repeated record ID within one submission with `duplicateOfLineNumber`; a
+  trade on an asset with a contract multiplier other than 1 is stored flagged for review; an asset
+  with activities can't be deleted; `activities.getAll` returns an account's activities newest first
+  (by date, then creation); once `import` resolves with a summary, no row of that submission is
+  stored later (the database read when it resolves and again a minute on; §7.2's second stated
+  assumption); `checkImport` fills a resolved row's quote mode from its asset, and the ticker search
+  reports an existing asset's; `checkImport` fills a blank currency from the asset a row's ID names
+  and a cash row's from the account, and makes no provider request for the final check's rows (a
+  trade without an asset ID but with its instrument type, INR and XNSE; one by an asset ID, its
+  asset gone or not, with a quote currency), while one without a quote currency does; `import` makes
+  an inactive asset a row is on active again; `navigator.locks` in the add-on's iframe is missing or
+  refuses with a SecurityError; an event unsubscribe returns a promise; a trade on a MANUAL asset
+  writes a quote from its price (so the add-on's refusal is needed); a sent asset ID whose asset is
+  gone is dropped and the row resolved by its instrument key; `create_account` gives up after 60
+  seconds while the account can still land; serde_json refuses account metadata with `1e999` (also
+  where a duplicate key overwrites it), a lone surrogate or nesting 128 deep, so the account can't
+  be calculated; a numeric `contractMultiplier` such as 1.0000000000000002 is read as 1, and text
+  such as `1e0` or `1_0e-1` as 1, `none` or `1e` as the default 1; on a plain-HTTP install
+  `crypto.randomUUID` is missing and the generation comes from `getRandomValues`; and how soon
+  `onUpdateComplete` follows an import whose holdings it reflects.
 - **Private proof run** (manual): the user's real exports in a throwaway, unpaired Wealthfolio
   profile, never the live one. Real files, the profile and notes stay outside the repo;
   `.gitignore` covers `*.db`, `*.sqlite*` and `proof*/`.
