@@ -9,23 +9,20 @@ import { type Clock, type HostPort, type Random, realClock, realRandom } from ".
  * `import` (its config/timeouts.json). An assumption, not a bound: that budget applies to the
  * request, the native client timer doesn't cancel the Rust command, and aborting a web request
  * doesn't prove the server stopped (3.13.1's docs/self-host/timeouts.md), and `import_activities`
- * has no deadline of its own. For the add-on's rows the command is normally far shorter: every
- * trade carries its exchange, instrument type and quote currency, so `import` asks no market-data
+ * has no deadline of its own. For the add-on's rows the command's work is local: every trade
+ * carries its exchange, instrument type and quote currency, so `import` asks no market-data
  * provider anything (no symbol-to-exchange resolution, no quote-currency lookup:
  * activities_service.rs, apply_import_writer_policy and build_asset_spec; assets_service.rs,
- * resolve_quote_ccy); its work is local, reading accounts and assets, making any new asset and FX
- * pair, and inserting the rows in one transaction; and the portfolio's recalculation isn't
- * something it waits for (after the insert it emits an activities-changed event, which queues an
- * asynchronous recalculation the command doesn't await). Were a write still pending past the hold,
+ * resolve_quote_ccy); it reads accounts and assets, makes any new asset and FX pair, and inserts the
+ * rows in one transaction; and it doesn't await the portfolio's recalculation (after the insert it
+ * emits an activities-changed event, which queues an asynchronous recalculation). Were a write still pending past the hold,
  * its rows could land after another session's wait had ended and a recovery or Forget had gone
- * ahead. When C11 runs on the next drop, a row past the checkpoint is accepted only as this drop's
- * recovery of the open batch, equal to its planned row: one outside that recovery (another drop's,
- * or with no batch at all, as after a completed Forget) or whose record ID the recovery's plan
- * doesn't name is refused (`overlap-after-to`), a planned one whose stored fields differ is refused
- * (`overlap-differs`), and a record ID stored twice is refused (`overlap-duplicate`); late rows that
- * match the open batch's plan are its own, and accepted as such. A change to committed history stops
- * the drop at C3's digest, before C11 runs. Step 8's real-host test records a representative full
- * first drop's time from the mark to `import`'s resolution.
+ * ahead. The next drop evaluates what is stored: if the committed digest changed, C3 stops it;
+ * otherwise C11 refuses an add-on row past the checkpoint that the drop's recovery doesn't explain
+ * (`overlap-after-to`), a planned row whose fields differ (`overlap-differs`), and a record ID stored
+ * twice (`overlap-duplicate`); a late row that matches the open batch's plan passes as part of that
+ * recovery. Step 8's real-host test records a representative full first drop's time from the mark
+ * to `import`'s resolution.
  */
 export const IMPORT_SETTLED_MS = 600_000;
 
@@ -44,7 +41,7 @@ export const SEND_TRANSIT_MARGIN_MS = 60_000;
  * and the client's whole budget must still fit inside the hold, so that, on IMPORT_SETTLED_MS's
  * assumption (no write still pending when the hold ends), the rows have landed or will never land by
  * the time any session's wait for the mark is over. Neither the bridge, the client nor the host
- * enforces that; see IMPORT_SETTLED_MS for why it normally holds and what happens if it doesn't.
+ * enforces that; see IMPORT_SETTLED_MS for what the command does and what happens if it runs longer.
  */
 export const SEND_WINDOW_MS = IMPORT_SETTLED_MS - IMPORT_CLIENT_BUDGET_MS - SEND_TRANSIT_MARGIN_MS;
 

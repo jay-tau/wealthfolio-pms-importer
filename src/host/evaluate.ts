@@ -301,8 +301,8 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
   // uncertain (not settled: its `import` never resolved with a summary; ten minutes of wall-clock
   // time after its mark and ten on this session's monotonic clock since it marked or first saw it,
   // PendingHolds), the batch's missing rows wait, whatever an earlier attempt left visible; with
-  // none missing, the batch landed. Decided below, once the plan says what's missing (a drop the build refuses sends
-  // nothing, so nothing waits).
+  // none missing, the batch landed. Decided below, once the plan says what's missing (a drop the
+  // build refuses sends nothing, so nothing waits).
   const batch = coreRecord?.batch;
 
   let built = build(statement, toCoreListings(listings), pinned);
