@@ -103,7 +103,7 @@ export function forgetAccount(deps: HostDeps, accountId: string): Promise<Forget
 async function forget(deps: HostDeps, accountId: string): Promise<ForgetOutcome> {
   const { host } = deps;
   if (!validAccountId(accountId)) throw new HostError("account-malformed", { field: "id" });
-  const first = await readRecord(host, accountId);
+  const first = await readRecord(host, accountId, deps);
   if (first.kind === "none") return { kind: "nothing" };
   // The hold first: the activities that prove nothing is left are read only once no submitted
   // import can still land (a snapshot taken before that couldn't show its rows).
@@ -186,7 +186,7 @@ export function releaseBatch(deps: HostDeps, accountId: string): Promise<Release
 async function release(deps: HostDeps, accountId: string): Promise<ReleaseOutcome> {
   const { host } = deps;
   if (!validAccountId(accountId)) throw new HostError("account-malformed", { field: "id" });
-  const first = await readRecord(host, accountId);
+  const first = await readRecord(host, accountId, deps);
   if (first.kind !== "ok" || !first.record.batch || first.record.forgetting) return { kind: "nothing" };
   const record = first.record;
   if (record.batch!.submittedAt !== undefined) return { kind: "submitted" };
@@ -205,7 +205,7 @@ async function release(deps: HostDeps, accountId: string): Promise<ReleaseOutcom
     const written = rows.filter((a) => to === null || a.localDate > to).length;
     if (written > 0) return { kind: "rows-written", count: written };
     if (digestOf(rows, to) !== record.digest) return { kind: "history-changed" };
-    const again = await readRecord(host, accountId);
+    const again = await readRecord(host, accountId, deps);
     return again.kind === "ok" && again.text === first.text ? undefined : { kind: "stopped" };
   };
   const uncommitted = record.intervalDates.filter((d) => to === null || d > to);

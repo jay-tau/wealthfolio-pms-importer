@@ -197,7 +197,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   const confirm = (isin: string, option: ListingOption) =>
     act(async () => {
       try {
-        const r = await confirmListing(deps.host, deps.locks, isin, option);
+        const r = await confirmListing(deps.host, deps.locks, isin, option, deps);
         if (!r.ok) setCards((c) => ({ ...c, [isin]: { ...c[isin], searching: false, problem: CONFIRM_REFUSED[r.reason] } }));
         else setAnswered((a) => new Set([...a, isin]));
       } catch (e) {
@@ -225,7 +225,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
             onChoose={(id) =>
               act(async () => {
                 try {
-                  const r = await chooseAccount(deps.host, deps.locks, state.fingerprint, id);
+                  const r = await chooseAccount(deps.host, deps.locks, state.fingerprint, id, deps);
                   setNotice(r.ok ? undefined : CHOOSE_REFUSED);
                   if (r.ok) setChosen(r.account);
                 } catch (e) {
@@ -236,7 +236,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
             onCreate={() =>
               act(async () => {
                 try {
-                  const r = await createAccount(deps.host, deps.locks, state.fingerprint, deps.clock);
+                  const r = await createAccount(deps.host, deps.locks, state.fingerprint, deps.clock, deps);
                   if (r.ok) {
                     setChosen(r.account);
                     setNotice(undefined);

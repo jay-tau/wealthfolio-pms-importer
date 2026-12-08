@@ -17,6 +17,7 @@ import {
 } from "../core/index.ts";
 import { Decimal } from "../wealthspectrum/decimal.ts";
 import type { LocalDate } from "../wealthspectrum/types.ts";
+import { type HostDeps, PendingHolds } from "./deps.ts";
 import { HostError, asHostError } from "./errors.ts";
 import { validAssetId } from "./ids.ts";
 import type { HostPort, Random } from "./port.ts";
@@ -122,12 +123,24 @@ export function reachableRecord(r: AccountRecord): boolean {
  * The record, read back only in the exact text serializeRecord writes (as every stored form here),
  * and only in a state the add-on can have written; anything else is unreadable.
  */
-export async function readRecord(host: HostPort, accountId: string): Promise<RecordRead> {
+export async function readRecord(host: HostPort, accountId: string, session?: Session): Promise<RecordRead> {
   const text = await storageRead(host, accountKey(accountId));
   if (text === null) return { kind: "none" };
   const record = parseRecord(text);
-  return record && serializeRecord(record) === text && reachableRecord(record) ? { kind: "ok", record, text } : { kind: "unreadable", text };
+  const read: RecordRead = record && serializeRecord(record) === text && reachableRecord(record) ? { kind: "ok", record, text } : { kind: "unreadable", text };
+  // Whoever reads the record first in a session starts its holds (spec §7.2, §7.3): an unsettled
+  // mark's, and an unreadable text's (whether that holds a submission can't be known).
+  if (session) {
+    if (read.kind === "ok") {
+      const b = read.record.batch;
+      if (b?.submittedAt !== undefined && b.settled !== true) session.holds.seen(PendingHolds.key(accountId, b.planHash, b.submittedAt), session.clock);
+    } else session.holds.seen(PendingHolds.unreadableKey(accountId, read.text), session.clock);
+  }
+  return read;
 }
+
+/** A session's holds and clock: what a record read registers a hold with. */
+export type Session = Pick<HostDeps, "holds" | "clock">;
 
 /**
  * The stand-in the core gets for an unreadable record: its generation is one no key can carry, so

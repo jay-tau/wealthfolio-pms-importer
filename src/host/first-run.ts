@@ -35,8 +35,8 @@ export interface FirstRunState {
 export async function firstRunState(deps: HostDeps, statement: Pick<Statement, "clientCode" | "trades" | "isinByName">): Promise<FirstRunState> {
   const salt = await ensureSalt(deps.host, deps.random, deps.locks);
   const fingerprint = fingerprintOf(salt, statement.clientCode);
-  const account = await rememberedAccount(deps.host, fingerprint);
-  const accountQuestion = account ? undefined : await accountChoices(deps.host, fingerprint);
+  const account = await rememberedAccount(deps.host, fingerprint, deps);
+  const accountQuestion = account ? undefined : await accountChoices(deps.host, fingerprint, deps);
   const isins = tradedIsins(statement);
   const listings = await readListings(deps.host, isins);
   // A card for each ISIN without a mapping, and for one whose listing isn't its own (its owner key

@@ -9,7 +9,7 @@ import { canonical } from "./canonical.ts";
 import { HostError, asHostError } from "./errors.ts";
 import { groupStarts } from "./probe.ts";
 import { type Clock, NEW_ACCOUNT, type HostAccount, type HostPort, realClock } from "./port.ts";
-import { clientKey, readRecord, storageRead, storageWrite } from "./storage.ts";
+import { type Session, clientKey, readRecord, storageRead, storageWrite } from "./storage.ts";
 import type { KeyedQueue } from "./lock.ts";
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -277,8 +277,8 @@ export interface AccountChoices {
 }
 
 /** One account's place on the first-run screen. */
-async function choiceOf(host: HostPort, account: HostAccount, fingerprint: string): Promise<{ offered: "empty" | "this-client" } | { reason: NotOfferedReason }> {
-  const record = await readRecord(host, account.id);
+async function choiceOf(host: HostPort, account: HostAccount, fingerprint: string, session?: Session): Promise<{ offered: "empty" | "this-client" } | { reason: NotOfferedReason }> {
+  const record = await readRecord(host, account.id, session);
   if (record.kind === "unreadable") return { reason: "unreadable-record" };
   if (record.kind === "ok") return record.record.fingerprint === fingerprint ? { offered: "this-client" } : { reason: "other-client" };
   const facts = accountFacts(account, 0);
@@ -307,11 +307,11 @@ async function choiceOf(host: HostPort, account: HostAccount, fingerprint: strin
  * An entry Wealthfolio returns in a form the add-on can't use (wellFormedAccount) is only counted,
  * and doesn't stop the others.
  */
-export async function accountChoices(host: HostPort, fingerprint: string): Promise<AccountChoices> {
+export async function accountChoices(host: HostPort, fingerprint: string, session?: Session): Promise<AccountChoices> {
   const list = await readAccounts(host);
   const out: AccountChoices = { offered: [], notOffered: [], unreadable: list.unusable };
   for (const account of list.accounts) {
-    const c = await choiceOf(host, account, fingerprint);
+    const c = await choiceOf(host, account, fingerprint, session);
     if ("offered" in c) out.offered.push({ account, kind: c.offered });
     else out.notOffered.push({ account, reason: c.reason });
   }
@@ -323,14 +323,14 @@ export async function accountChoices(host: HostPort, fingerprint: string): Promi
  * two clients can pick one empty account before either imports, and once the other client's record
  * is there, this one's choice is asked again (spec §8 step 2).
  */
-export async function rememberedAccount(host: HostPort, fingerprint: string): Promise<HostAccount | undefined> {
+export async function rememberedAccount(host: HostPort, fingerprint: string, session?: Session): Promise<HostAccount | undefined> {
   const id = await storageRead(host, clientKey(fingerprint));
   // (Equivalent mutant, step 7 round 2 sweep A26: only well-formed accounts, whose IDs are valid,
   // are looked through below; this only saves listing the accounts.)
   if (id === null || !validAccountId(id)) return undefined;
   const account = (await readAccounts(host)).accounts.find((a) => a.id === id);
   if (!account) return undefined;
-  const record = await readRecord(host, id);
+  const record = await readRecord(host, id, session);
   if (record.kind === "ok" && record.record.fingerprint !== fingerprint) return undefined;
   return account;
 }
@@ -341,11 +341,11 @@ export type ChooseResult = { ok: true; account: HostAccount } | { ok: false; rea
  * Remembers the user's pick for this client, once it's checked to be offered now. Serialised on the
  * client's key, so two clicks can't race.
  */
-export function chooseAccount(host: HostPort, locks: KeyedQueue, fingerprint: string, accountId: string): Promise<ChooseResult> {
+export function chooseAccount(host: HostPort, locks: KeyedQueue, fingerprint: string, accountId: string, session?: Session): Promise<ChooseResult> {
   return locks.run(clientKey(fingerprint), async () => {
     if (!validAccountId(accountId)) return { ok: false, reason: "not-listed" };
     const record = await storageRead(host, accountKey(accountId));
-    const choices = await accountChoices(host, fingerprint);
+    const choices = await accountChoices(host, fingerprint, session);
     const offered = choices.offered.find((c) => c.account.id === accountId);
     if (!offered) {
       const not = choices.notOffered.find((c) => c.account.id === accountId);
@@ -356,7 +356,7 @@ export function chooseAccount(host: HostPort, locks: KeyedQueue, fingerprint: st
     // before the write it decided.
     groupStarts("choice");
     const now = (await readAccounts(host)).accounts.find((a) => a.id === accountId);
-    const again = now ? await choiceOf(host, now, fingerprint) : undefined;
+    const again = now ? await choiceOf(host, now, fingerprint, session) : undefined;
     // Either offer still allows the choice (an empty account that became this client's, or this
     // client's that was forgotten and is empty now): only one no longer offered stops it.
     if (!again || !("offered" in again)) return { ok: false, reason: "changed" };
@@ -440,10 +440,12 @@ export function reconcileCreate(
  * settles it: until then no other create for this client is sent (`pending`). When saving the choice
  * fails, it's retried once with the known ID.
  */
-export function createAccount(host: HostPort, locks: KeyedQueue, fingerprint: string, clock: Pick<Clock, "monotonic"> = realClock): Promise<CreateResult> {
+export function createAccount(
+  host: HostPort, locks: KeyedQueue, fingerprint: string, clock: Pick<Clock, "monotonic"> = realClock, session?: Session,
+): Promise<CreateResult> {
   return locks.run(clientKey(fingerprint), async () => {
     const choice = await storageRead(host, clientKey(fingerprint));
-    const remembered = await rememberedAccount(host, fingerprint);
+    const remembered = await rememberedAccount(host, fingerprint, session);
     if (remembered) return { ok: true, account: remembered };
     // An earlier create that may still land (a new drop's questions share the queue): no second one.
     if (createPending(locks, fingerprint)) return { ok: false, reason: "pending" };
@@ -474,7 +476,7 @@ export function createAccount(host: HostPort, locks: KeyedQueue, fingerprint: st
         // its reply.
         groupStarts("remember");
         const listed = (await readAccounts(host)).accounts.find((a) => a.id === account.id);
-        const judged = listed ? await choiceOf(host, listed, fingerprint) : undefined;
+        const judged = listed ? await choiceOf(host, listed, fingerprint, session) : undefined;
         if (judged && "reason" in judged && judged.reason === "other-client") return { ok: false, reason: "other-client", account };
         if (!judged || !("offered" in judged)) return { ok: false, reason: "unusable", account };
         const now = await storageRead(host, clientKey(fingerprint));

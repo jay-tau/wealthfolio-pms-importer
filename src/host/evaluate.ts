@@ -197,13 +197,9 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
   const salt = await readSalt(host);
   if (salt === undefined) throw new HostError("salt-malformed", { field: "missing" });
   if (!validAccountId(accountId)) throw new HostError("account-malformed", { field: "id" });
-  const record = await readRecord(host, accountId);
-  // A hold starts when the session first reads the mark (spec §7.2), before any read that could fail
-  // and send the session back to read it again; whether it still holds is decided below, afresh.
-  if (record.kind === "ok") {
-    const b = record.record.batch;
-    if (b?.submittedAt !== undefined && b.settled !== true) deps.holds.seen(PendingHolds.key(accountId, b.planHash, b.submittedAt), clock);
-  } else if (record.kind === "unreadable") deps.holds.seen(PendingHolds.unreadableKey(accountId, record.text), clock);
+  // A hold starts when the session first reads the mark (spec §7.2), whoever reads it (the record
+  // reader registers it); whether it still holds is decided at the end, after every other read.
+  const record = await readRecord(host, accountId, deps);
   if (record.kind === "unreadable" || (record.kind === "ok" && record.record.forgetting === true)) return early(accountId, statement, isins, record, salt, reads);
 
   let timezoneNow: string | undefined;
@@ -278,8 +274,6 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
   // batch landed. Decided below, once the plan says what's missing (a drop the build refuses sends
   // nothing, so nothing waits).
   const batch = coreRecord?.batch;
-  const held = batch?.submittedAt !== undefined && batch.settled !== true
-    && deps.holds.remaining(PendingHolds.key(accountId, batch.planHash, batch.submittedAt), batch.submittedAt, clock) !== undefined;
 
   let built = build(statement, toCoreListings(listings), pinned);
   let analysis: DropAnalysis | undefined;
@@ -326,7 +320,6 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
     if (Object.keys(recovered).some((isin) => recovered[isin].assetId !== known[isin].assetId)) built = build(statement, recovered, pinned);
     analysis = analyseDrop({ statement, built, stored, listings: recovered, salt, timezoneNow, accountId });
     report = checkDrop({ statement, built, analysis, account: facts });
-    if (held && analysis.toSend.length > 0) blockers.push({ code: "import-pending" });
     // Wealthfolio's holdings count only activities dated up to today in its zone, and are floats.
     const future = analysis.plan.filter((p) => today === undefined || p.localDate > today).map((p) => p.row.sourceRecordId);
     if (future.length) blockers.push({ code: "future-dated", recordIds: future });
@@ -340,6 +333,11 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
     if (id !== undefined) claims.set(id, [...(claims.get(id) ?? []), security]);
   }
   for (const securities of claims.values()) if (securities.length > 1) for (const security of securities) blockers.push({ code: "asset-shared", security });
+  // The hold, checked last, after every awaited read: a wait that ended meanwhile doesn't refuse.
+  if (analysis && analysis.toSend.length > 0 && batch?.submittedAt !== undefined && batch.settled !== true
+    && deps.holds.remaining(PendingHolds.key(accountId, batch.planHash, batch.submittedAt), batch.submittedAt, clock) !== undefined) {
+    blockers.push({ code: "import-pending" });
+  }
   return finish({
     accountId, statement, timezoneNow, account, facts, record, ...(today ? { today } : {}), stored, isins, listings, built, ...(analysis ? { analysis } : {}), report, blockers,
     reads,

@@ -143,7 +143,7 @@ async function failed(deps: HostDeps, accountId: string, run: Run, e: unknown): 
   if (!validAccountId(accountId)) batchOpen = false;
   else {
     try {
-      const now = await readRecord(deps.host, accountId);
+      const now = await readRecord(deps.host, accountId, deps);
       batchOpen = now.kind === "ok" ? now.record.batch !== undefined : now.kind === "none" ? false : "unknown";
     } catch {
       batchOpen = "unknown";
