@@ -117,6 +117,8 @@ function parseRadix10(text: string): RustDecimal | "error" {
   const bytes = new TextEncoder().encode(text);
   const len = bytes.length;
   if (len === 0) return "error";
+  // (Equivalent mutant, step 7 round 6 sweep RD1: an 18-byte text can't reach 28 places, or a
+  // mantissa near 64 bits, so the path it takes is the same either way; this follows the crate.)
   const big = len >= BYTES_TO_OVERFLOW_U64;
   let point = false;
   let negative = false;
@@ -193,6 +195,8 @@ function maybeRound(data: bigint, next: number, rest: Uint8Array, scale: number,
       scale -= 1;
     }
   }
+  // (Equivalent mutant, step 7 round 6 sweep RD10: the crate only rounds past the point, so `point`
+  // is always set here; this follows the crate.)
   let seenDot = point || next === DOT;
   for (const b of rest) {
     if (isDigit(b) || b === UNDERSCORE) continue;
