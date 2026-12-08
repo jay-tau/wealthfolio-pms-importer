@@ -18,7 +18,7 @@ const TEXTS = {
   "check-import-invalid": "Wealthfolio's check found rows it can't import",
   "check-import-duplicate": "Wealthfolio's check found rows it already has",
   "check-import-changed": "Wealthfolio's check changed fields of rows it was sent",
-  "check-import-asset": "Wealthfolio's check put a security's trades on an asset that isn't its confirmed listing",
+  "check-import-asset": "Wealthfolio's check didn't place a security's trades on its confirmed listing's asset",
   "import-rejected": "Wealthfolio refused the import",
   "import-late": "Too long passed between marking the import and handing it to Wealthfolio, so nothing was sent; wait ten minutes, then drop the same files again",
   "import-summary": "Wealthfolio's import didn't store every row sent",
