@@ -393,11 +393,12 @@ Every row: `isDraft: false`, `isValid: true`, decimals as strings. `checkImport`
 and nothing is imported unless it returns exactly the record IDs sent (none missing, none that
 wasn't sent, none twice) and every row's verdict is one 3.13.1 gives a clean row: `isValid: true`;
 `errors` and `warnings` absent, null, or maps of field to lists of messages, with no error; a
-resolved `assetId` absent, empty or text; and no duplicate marker of any kind (`duplicateOfId` for a
-row already stored, `duplicateOfLineNumber` for one repeating an earlier record ID of the same
-submission, or a `_duplicate` warning). Otherwise nothing is sent and the screen says why.
-`checkImport` returns amounts as JS numbers, which can lose digits for large values, so nothing
-numeric it returns is ever used: what's sent is the rule below.
+resolved `assetId` absent, empty or text (an empty one is none: the trade goes out without the
+field); and no duplicate marker of any kind (`duplicateOfId` for a row already stored,
+`duplicateOfLineNumber` for one repeating an earlier record ID of the same submission, or a
+`_duplicate` warning). Otherwise nothing is sent and the screen says why. `checkImport` returns
+amounts as JS numbers, which can lose digits for large values, so nothing numeric it returns is ever
+used: what's sent is the rule below.
 
 Before anything is sent, every row `checkImport` returns must still carry what the add-on sent: the
 type, account, currency, subtype, symbol and exchange (absent, null and `""` alike), the asset ID
@@ -428,17 +429,28 @@ add-on's account rules); then, last, so the fewest calls follow them, every asse
 (each listing's own, whether a trade goes out on it or not: a recovery that sends only a cash row
 still rests on them) and every one a trade goes out with is read again, all their owners first and
 then all their profiles (quote mode and multiplier included), and last, every trade going out is
-checked with `checkImport` once more: each must resolve to the asset it goes out with, or to none
-when it goes out without one (one that now resolves to an asset, made since by hand or by another
-tab, which 3.13.1 would put it on at `import`, stops the import: `asset-appeared`), and none to an
-asset priced manually (3.13.1 fills each row's quote mode from its asset, activities_service.rs,
-`hydrate_import_activity_from_asset_id`, so a switch to manual pricing anywhere in the guard is
-seen: `asset-manual`); nothing is sent. Then the batch is marked submitted with the asset each
-ISIN's trades go out with, Wealthfolio's timezone is read once more immediately before `import`, and
-once `import` answers, whatever its summary says, the record is written again with the submission
-settled (§7.2). The asset IDs actually sent are carried into the read-back: a trade sent with one
-must be stored on it (3.13.1 can drop a sent ID whose asset went away, and resolve another), and
-only a trade sent without one takes the asset the read-back shows.
+checked with `checkImport` once more, as a check-only copy without its asset ID or quote currency
+(the rows sent to `import` keep both). 3.13.1's `checkImport` echoes an explicit asset ID even when
+its asset is gone, where `import` then drops the ID and resolves the listing again
+(`resolved_submitted_asset_id`), and echoes a quote currency sent; a copy without them resolves as
+`import` will. Each trade must resolve to exactly the asset it goes out with, or to none when it
+goes out without one (one that now resolves to an asset, made since by hand or by another tab, which
+3.13.1 would put it on at `import`, stops the import: `asset-appeared`; an asset deleted resolves to
+none, or to whatever was made in its place: `check-import-asset`), and every asset a trade resolves
+to must come back priced by the market, its quote mode exactly MARKET, and quoted in INR, both
+filled from the asset (activities_service.rs, `hydrate_import_activity_from_asset_id`): a switch to
+manual pricing anywhere in the guard is seen (`asset-manual`), as is a missing or other quote mode,
+or an asset re-quoted in another currency, for which `import` would first create an FX asset
+(`ensure_fx_pairs`) and then store the trades on it (`check-import-asset`); nothing is sent. Leaving
+the IDs out can't make a correct plan fail to resolve: 3.13.1 resolves a row without one by its
+instrument key, a column it generates from the asset's type, symbol and MIC and keeps unique
+(`idx_assets_instrument_key`), and every asset a trade goes out on is the confirmed listing's
+symbol, MIC and type (§5). Then the batch is marked submitted with the asset each ISIN's trades go
+out with, Wealthfolio's timezone is read once more immediately before `import`, and once `import`
+answers, whatever its summary says, the record is written again with the submission settled (§7.2).
+The asset IDs actually sent are carried into the read-back: a trade sent with one must be stored on
+it (3.13.1 can drop a sent ID whose asset went away, and resolve another), and only a trade sent
+without one takes the asset the read-back shows.
 
 `import` can fail in two ways, and the host layer handles both after every call:
 
