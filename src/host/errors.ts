@@ -34,6 +34,7 @@ const TEXTS = {
   "activities-changed": "The account's activities changed while the add-on was working on it (a manual activity, an edit, or another tab's import); drop the files again",
   "listing-changed": "A security's confirmed listing or its owner changed while the add-on was working on it, perhaps in another tab; drop the files again",
   "listing-spelling": "Wealthfolio would make this security's new asset under its own spelling of the confirmed listing (trimmed, without an exchange suffix such as .NS, in capitals), which the add-on couldn't match to the listing: release this drop's unsubmitted import, change the security's listing in settings (search for it again), then drop the files again",
+  "storage-changed": "The add-on's saved history of this account, or its saved salt, changed while it was working on it, perhaps in another tab; drop the files again",
   "choice-changed": "The account chosen for these statements changed while the add-on was working on it, perhaps in another tab; drop the files again",
   "asset-manual": "A security's Wealthfolio asset is priced manually, so importing would write the trade prices into its quotes: switch it to market pricing in Wealthfolio, then drop the files again",
   "asset-binding": "The import can't record which asset a security's trades were sent with",

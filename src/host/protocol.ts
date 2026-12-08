@@ -78,7 +78,7 @@ import { accountLockKey } from "./lock.ts";
 import { normaliseActivities } from "./normalise.ts";
 import { groupStarts } from "./probe.ts";
 import type { CheckedRow, HostPort, ImportRow } from "./port.ts";
-import { type Session, clientKey, readRecord, readRecordText, serializeInterval, storageRead, storageWrite, writeInterval } from "./storage.ts";
+import { SALT_KEY, type Session, clientKey, readRecord, readRecordText, serializeInterval, storageRead, storageWrite, writeInterval } from "./storage.ts";
 
 export const HOLDINGS_TIMEOUT_MS = 120_000;
 export const HOLDINGS_POLL_MS = 2_000;
@@ -518,11 +518,16 @@ async function expectAccount(host: HostPort, accountId: string, facts: AccountFa
   if (canonical(accountFacts(account, facts.foreignActivities)) !== canonical(facts)) throw new HostError("account-changed");
 }
 
-/** Every storage key step 1 read, but the account record (expectRecord's), re-read: each must be what it was. */
+/**
+ * Every storage key step 1 read, but the account record (expectRecord's), re-read: each must be what
+ * it was. A change is named by what changed: the client's choice, the salt or a committed interval,
+ * or else a listing (a mapping or an owner key).
+ */
 async function expectReads(host: HostPort, accountId: string, fresh: Evaluation): Promise<void> {
   for (const [key, value] of fresh.reads) {
     if (key === accountKey(accountId)) continue;
-    if ((await storageRead(host, key)) !== value) throw new HostError(key.startsWith(clientKey("")) ? "choice-changed" : "listing-changed");
+    if ((await storageRead(host, key)) === value) continue;
+    throw new HostError(key.startsWith(clientKey("")) ? "choice-changed" : key === SALT_KEY || key.startsWith("interval:") ? "storage-changed" : "listing-changed");
   }
 }
 

@@ -9,9 +9,11 @@ import {
   BLOCKER_TEXTS, type HostDeps, IMPORT_SETTLED_MS, KeyedQueue, PendingHolds, evaluateDrop, forgetAccount, importDrop, listingKey, readListing, serializeListing,
 } from "../src/host/index.ts";
 import type { ImportRow } from "../src/host/port.ts";
+import { probe } from "../src/host/probe.ts";
 import { IND, type World, answerFirstRun, statementOf, world } from "./support/host-world.ts";
 
 const S01 = ["s01-inception/transaction-statement.csv", "s01-inception/bank-book.csv", "s01-inception/open-lots.csv", "s01-inception/capital-gain-loss.csv", "s01-inception/portfolio-appraisal.csv", "s01-inception/capital-register.csv"];
+const S03 = ["s03-next-day/transaction-statement.csv", "s03-next-day/bank-book.csv", "s03-next-day/open-lots.csv", "s03-next-day/capital-gain-loss.csv"];
 const DAY = 86_400_000;
 
 const recordOf = (w: World, accountId: string): AccountRecord | undefined => {
@@ -227,4 +229,39 @@ test("Codex 7: a create that lands late fires the completion event a create fire
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(host.accounts.length, 1);
   assert.equal(completions, 1);
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Codex 10: the final guard names a salt or interval change as a storage change
+
+test("Codex 10: the salt or a committed interval key changed before the final guard re-reads it: storage-changed, not listing-changed; nothing sent", async () => {
+  for (const what of ["salt", "interval"] as const) {
+    const w = world();
+    const accountId = await answerFirstRun(w, statementOf(S01));
+    assert.equal((await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)))).kind, "imported");
+    const screen = await evaluateDrop(w.deps, accountId, statementOf(S03));
+    let guard = false;
+    probe.group = (name) => {
+      if (name === "import") guard = true;
+    };
+    let changed = false;
+    w.host.hooks.push((e) => {
+      if (!guard || changed || e.name !== "storageGet" || e.phase !== "before") return;
+      const key = String(e.args[0]);
+      if (what === "salt" ? key === "salt" : key.startsWith("interval:")) {
+        w.host.storage.set(key, what === "salt" ? "f".repeat(64) : `${w.host.storage.get(key)} `);
+        changed = true;
+      }
+    });
+    const base = w.host.calls.length;
+    let o;
+    try {
+      o = await importDrop(w.deps, screen);
+    } finally {
+      probe.group = undefined;
+    }
+    assert.ok(changed, what);
+    assert.ok(o.kind === "failed" && o.error.code === "storage-changed", `${what}: ${JSON.stringify(o)}`);
+    assert.equal(w.host.calls.slice(base).filter((c) => c === "importActivities").length, 0, what);
+  }
 });
