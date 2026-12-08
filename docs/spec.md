@@ -509,9 +509,17 @@ first, and drops a sent ID whose asset went away), and only a trade sent without
 the read-back shows. (3.13.1's `import` prepares every row before it sets duplicates apart,
 `apply_import_writer_policy`: each trade's asset found or made, an inactive one made active again,
 an FX asset for a row's currency, or an asset's quote currency, other than the account's, and a
-quote from each trade on a manually priced asset. The add-on never sends a stored row. Reactivating
-a matched asset it expects: an asset the add-on trades on is one it means to hold, active. The final
-check rules out the rest: an FX asset, a manual quote.)
+quote from each trade on a manually priced asset. The add-on sends only the rows missing from the
+activities it checked last, the final guard's read. An earlier import that commits after that read
+(its hold over, its rows late) can land one of them first, and 3.13.1 then still stores each record
+ID once: a row whose record ID is stored by the time `import` sets duplicates apart is set aside as
+a duplicate, so the summary comes up short and the add-on refuses it (the batch stays open, settled,
+and the same drop finds every row stored); one that commits between that and the insert fails the
+insert's unique key (`ux_activities_idempotency_key`, one per account and record ID), so the whole
+transaction rolls back and the call rejects (`import-rejected`, the batch unsettled, under the
+hold). A record ID stored twice by any other path would refuse the next drop (C11,
+`overlap-duplicate`). Reactivating a matched asset it expects: an asset the add-on trades on is one
+it means to hold, active. The final check rules out the rest: an FX asset, a manual quote.)
 
 `import` can fail in two ways, and the host layer handles both after every call:
 
@@ -525,7 +533,8 @@ check rules out the rest: an FX asset, a manual quote.)
   rows sent; anything else is a failure. Two cases are known from the spike: an empty `import([])`
   resolves with `success: false` ("Account is required for all activities."), and rows that are all
   duplicates resolve with `success: true` and `imported: 0`. The add-on never calls `import([])`
-  and never sends known rows (§7.1), so a short count is a failure too.
+  and never sends a row it saw stored (§7.1), so a short count is a failure too (one an earlier
+  import landed after the final guard's read, above, among them).
 
 ### 4.2 Reading back
 
