@@ -27,7 +27,7 @@ const describe = (o: ListingOption) => {
 };
 
 export function ListingCard({
-  isin, name, suggestions, searching, busy, problem, onSearch, onConfirm,
+  isin, name, suggestions, searching, searchId, busy, problem, onSearch, onConfirm,
 }: {
   isin: string;
   /** The name the reports print. */
@@ -35,6 +35,8 @@ export function ListingCard({
   /** Undefined while the first search runs. */
   suggestions: ListingSuggestions | undefined;
   searching: boolean;
+  /** The search the results came from: results ranked again keep it (and the pick); a new search has another. */
+  searchId: number;
   busy: boolean;
   /** Why the last confirmation or search didn't work, as fixed text. */
   problem?: string;
@@ -42,12 +44,15 @@ export function ListingCard({
   onConfirm: (option: ListingOption) => void;
 }) {
   const group = useId();
-  // A pick belongs to the result set it was made in: a new set brings its own preselection, and a
-  // pick from an older set (hidden while a search runs) is never confirmed.
-  const [pick, setPick] = useState<{ from: ListingSuggestions | undefined; index: number } | undefined>(undefined);
+  // A pick is a result of one search: the same results ranked again (after a read, with other
+  // ownership) keep it, wherever it's ranked now, and blocked now if it's been taken; a new search
+  // brings its own preselection, and a pick from an older one (hidden while a search runs) is never
+  // confirmed.
+  const [pick, setPick] = useState<{ search: number; result: ListingOption["result"] } | undefined>(undefined);
   const [text, setText] = useState("");
-  const picked = pick && pick.from === suggestions ? pick.index : suggestions?.preselected;
   const options = suggestions?.options ?? [];
+  const kept = pick && pick.search === searchId ? options.findIndex((o) => o.result === pick.result) : -1;
+  const picked = kept >= 0 ? kept : suggestions?.preselected;
   const chosen = searching || picked === undefined ? undefined : options[picked];
   return (
     <Card>
@@ -71,7 +76,7 @@ export function ListingCard({
               const notes = [...o.blocked.map((b) => OPTION_ISSUES[b]), ...(o.kind === "differs" ? [KIND_MISMATCH] : o.kind === "unknown" ? [existing(o) ? KIND_UNKNOWN : KIND_UNKNOWN_RESULT] : [])];
               return (
                 <label key={i} className="flex items-start gap-2">
-                  <input type="radio" name={group} checked={picked === i} disabled={busy || o.blocked.length > 0} onChange={() => setPick({ from: suggestions, index: i })} />
+                  <input type="radio" name={group} checked={picked === i} disabled={busy || o.blocked.length > 0} onChange={() => setPick({ search: searchId, result: o.result })} />
                   <span className="flex flex-col">
                     <span>{describe(o)}</span>
                     {notes.length > 0 && <span className="text-muted-foreground text-sm">{notes.join("; ")}</span>}
