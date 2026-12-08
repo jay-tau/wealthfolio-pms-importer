@@ -1210,15 +1210,16 @@ more. If it's interrupted:
   [0, 0], and its fresh record gets a new generation. Nothing needs deleting first. The old keys
   stay in storage, unread (a few small values).
 
-Step 7 readings. A record the add-on can't read (§7.2: not one it wrote) names no generation or
-dates, and whether it holds a submission that may still land can't be known (a marked record
-reformatted reads as unreadable): so Forget waits the full ten minutes on the session's monotonic
-clock from its first sight of that text (the same fixed text, how long is left), then, once no
-add-on activity is left, re-reads it and deletes it only if it's still the same text; whatever keys
-it named stay, unread, since the next record gets a new generation. Without it every drop would stay
-refused (`generation`). Storage has no compare-and-swap, so between the re-read and the write or
-delete right after it there's one call in which a change can't be seen; the per-account lock keeps
-every writer of this add-on instance out of it (§7.2 for other tabs), and v1 supports one device.
+Step 7 readings. A record the add-on can't read (§7.2: not one it wrote, a timezone this runtime
+doesn't know included) names no generation or dates, and whether it holds a submission that may
+still land can't be known (a marked record reformatted reads as unreadable): so Forget waits the
+full ten minutes on the session's monotonic clock from its first sight of that text (the same fixed
+text, how long is left), then, once no add-on activity is left, re-reads it and deletes it only if
+it's still the same text; whatever keys it named stay, unread, since the next record gets a new
+generation. Without it every drop would stay refused (`generation`). Storage has no
+compare-and-swap, so between the re-read and the write or delete right after it there's one call in
+which a change can't be seen; the per-account lock keeps every writer of this add-on instance out of
+it (§7.2 for other tabs), and v1 supports one device.
 
 Forget's "no add-on activities left" can only be shown for an account Wealthfolio lists, active and
 not archived, before and after its activities are read: 3.13.1's `getAll` leaves out an archived
