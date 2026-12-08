@@ -447,13 +447,20 @@ provider anything on any path (activities_service.rs, `check_activities_import_f
   asset it resolves to must be priced by the market, the quote mode 3.13.1 fills from the asset
   (MANUAL: `asset-manual`; none or any other: `check-import-asset`). A trade that resolves to none,
   for `import` to make its asset, must have a confirmed listing 3.13.1 would make the asset under:
-  it makes a new equity under its canonical identity, its symbol and exchange in capitals
-  (assets_model.rs, `canonicalize_market_identity`, used by assets_service.rs,
-  `new_asset_from_spec`), so a listing confirmed as a migrated lower-case symbol (`exind`, which a
-  search can return) whose asset is gone would get `EXIND`, and the read-back couldn't match its
-  trades. It's refused before the mark ("Wealthfolio would make this security's new asset under its
-  own spelling of the confirmed listing …: confirm the security's listing again",
-  `listing-spelling`);
+  it makes a new equity under its canonical identity (assets_model.rs,
+  `canonicalize_market_identity`, used by assets_service.rs, `new_asset_from_spec`): the symbol
+  trimmed (Rust's rule: U+0085 too) and in capitals, then on XNSE a Yahoo exchange suffix stripped
+  when its venue trades in INR or names XNSE (`parse_symbol_with_known_exchange`: from 3.13.1's
+  exchanges.json, `.NS` and `.BO`; and Yahoo's `=X` and `=F`), then in capitals again (identity.ts
+  ports it, with the suffix list). A listing confirmed as a migrated existing asset whose symbol
+  isn't that (`exind`, `EXIND.NS`, which a search can return) and whose asset is gone would get
+  another asset (`EXIND`), and the read-back couldn't match its trades. It's refused before the mark
+  (`listing-spelling`: "… release this drop's unsubmitted import, change the security's listing in
+  settings, then drop the files again": the staged batch, an open batch, blocks a listing change).
+  3.13.1's `checkImport` already trims a trade's symbol and strips such a suffix, though it keeps
+  its case (activities_service.rs, `check_activities_import_for_account`, which then looks the
+  stripped symbol up), so a listing with a suffix or padding is refused at the plan's `checkImport`
+  as a changed field, and the case alone reaches this rule;
 - every trade going out with an asset, again with that asset's ID under a check-only record ID, its
   quote currency kept and its currency left blank: 3.13.1 fills the blank currency from the asset
   the ID names (`hydrate_import_activity_from_asset_id`), so the asset's own quote currency shows,
