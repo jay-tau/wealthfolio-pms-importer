@@ -32,7 +32,8 @@ It refuses to import when cash, share counts or costs don't match the statements
 pnpm install
 pnpm lint       # type-check
 pnpm test       # node --test: the unit and interaction tests, then the change sweep
-                # (pnpm test:unit, which is test:core then test:host, and pnpm test:sweep)
+                # (pnpm test:unit, which is test:core then test:host, itself test:host:replay,
+                # the crash and stateful replays, then test:host:rest; and pnpm test:sweep)
 pnpm bundle     # build dist/wealthfolio-pms-importer-<version>.zip and check it
 pnpm changelog  # refresh CHANGELOG.md's generated lists (see Releasing)
 ```
