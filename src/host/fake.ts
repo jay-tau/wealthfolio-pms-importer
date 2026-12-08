@@ -662,12 +662,13 @@ export class FakeHost implements HostPort {
     const empty = (v: unknown) => v === undefined || v === null || v === "";
     const accountCcy = this.accountCurrency(account);
     if (trade) {
-      const sentId = typeof r.assetId === "string" && r.assetId.trim() !== "" ? r.assetId.trim() : undefined;
+      // 3.13.1 trims a sent ID with Rust's `str::trim` (U+0085 included) before it reads the asset.
+      const sentId = typeof r.assetId === "string" && rustTrim(r.assetId) !== "" ? rustTrim(r.assetId) : undefined;
       // hydrate_import_activity_from_asset_id: what the row leaves out, from the asset its ID names,
       // when that asset exists (a sent ID whose asset is gone hydrates nothing).
       const named = sentId === undefined ? undefined : this.assets.find((a) => a.id === sentId);
       if (named) {
-        if (blank(out.symbol)) out.symbol = named.symbol;
+        if (rustTrim(String(out.symbol ?? "")) === "") out.symbol = named.symbol;
         if (out.exchangeMic === null) out.exchangeMic = named.exchangeMic;
         if (out.quoteCcy === null) out.quoteCcy = named.quoteCcy;
         if (out.instrumentType === null) out.instrumentType = named.instrumentType;

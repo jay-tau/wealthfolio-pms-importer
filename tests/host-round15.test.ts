@@ -109,3 +109,29 @@ test("Codex 6, agy 1: a submission ID or a mark time the record reader would ref
     assert.ok(r?.batch !== undefined && r.batch.submittedAt === undefined, `${bad}: staged, readable, never marked`);
   }
 });
+
+// ---------------------------------------------------------------------------------------------------
+// Codex 8: an asset ID 3.13.1 would trim to another
+
+test("Codex 8: the fake reads a sent asset ID trimmed by Rust's rule (U+0085 too)", async () => {
+  const host = new FakeHost();
+  const a = host.addAccount();
+  const asset = host.addAsset({ symbol: "EXIND", name: "MADE-UP INDUSTRIES" });
+  const [c] = await host.checkImport([trade(a.id, "", "x", { assetId: `\u0085${asset.id}\u0085`, symbol: "" })]);
+  assert.equal(c.symbol, "EXIND", "hydrated from the asset the trimmed ID names");
+});
+
+test("Codex 8: an existing asset whose ID 3.13.1 would trim to another's is refused before the mark, not read as the other's manual pricing", async () => {
+  const w = world();
+  const accountId = await answerFirstRun(w, statementOf(S01));
+  const ind = (await readListing(w.host, IND))!;
+  w.host.addAsset({ id: "\u0085asset-m", symbol: ind.symbol, name: "MADE-UP INDUSTRIES" });
+  w.host.addAsset({ id: "asset-m", symbol: "EXOTHER", name: "MADE-UP OTHER", quoteMode: "MANUAL" });
+  const screen = await evaluateDrop(w.deps, accountId, statementOf(S01));
+  const base = w.host.calls.length;
+  const o = await importDrop(w.deps, screen);
+  assert.ok(o.kind === "failed" && o.error.code === "check-import-asset", JSON.stringify(o));
+  assert.equal(imports(w, base), 0);
+  assert.equal(recordOf(w, accountId)!.batch!.submittedAt, undefined);
+  assert.equal(w.host.quotes.length, 0);
+});
