@@ -359,9 +359,9 @@ const checkOnlyId = (n: number) => `check-only:${n}`;
  *   fills from the asset;
  * - every trade going out with an asset, again with that asset's ID and a check-only record ID, its
  *   quote currency kept but its currency left blank: 3.13.1 fills the blank from the asset itself
- *   (`hydrate_import_activity_from_asset_id`, which also fills the quote mode), so the asset's own
- *   quote currency shows, and an asset that's gone fills nothing (no quote mode). It must come back
- *   with its ID, priced by the market and in INR: an asset re-quoted in another currency would have
+ *   (`hydrate_import_activity_from_asset_id`), so the asset's own quote currency shows (an asset
+ *   that's gone fills nothing, and the account's currency is used: the resolving copy refuses it).
+ *   It must come back with its ID and in INR: an asset re-quoted in another currency would have
  *   `import` create an FX asset, `ensure_fx_pairs`, before storing the trades;
  * - one cash row with a check-only record ID and a blank currency, which 3.13.1 fills with the
  *   account's own: it must be INR (`account-changed`), or `import` would create an FX asset for the
@@ -402,12 +402,12 @@ async function expectCheckedAgain(host: HostPort, accountId: string, payload: re
       if (got !== undefined) appeared.push(id);
     } else if (got !== own.assetId || c.quoteMode !== "MARKET") other.push(id);
   });
+  // (Its quote mode is the resolving copy's asset's, already checked: the two name one asset, or
+  // the resolving copy is refused.)
   planned.forEach((own, i) => {
-    const c = back.get(byAsset[i].sourceRecordId)!;
-    if (c.quoteMode === "MANUAL") manual.push(own.sourceRecordId);
-    else if (c.quoteMode !== "MARKET" || c.currency !== INR) other.push(own.sourceRecordId);
+    if (back.get(byAsset[i].sourceRecordId)!.currency !== INR) other.push(own.sourceRecordId);
   });
-  if (manual.length) throw new HostError("asset-manual", { recordIds: [...new Set(manual)] });
+  if (manual.length) throw new HostError("asset-manual", { recordIds: manual });
   if (appeared.length) throw new HostError("asset-appeared", { recordIds: appeared });
   if (other.length) throw new HostError("check-import-asset", { recordIds: [...new Set(other)] });
   if (back.get(cash.sourceRecordId)!.currency !== INR) throw new HostError("account-changed");
