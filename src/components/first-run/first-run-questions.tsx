@@ -242,6 +242,8 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
     try {
       await f();
     } finally {
+      // (Equivalent mutant, step 7 round 10 sweep Q3: a read a retired screen queues returns at once;
+      // not queuing it at all is the plainer rule.)
       if (!retired.current) await reload();
       setBusy(false);
       acting.current = false;
