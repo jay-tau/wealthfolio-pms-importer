@@ -714,49 +714,50 @@ quantity; partial relief prorates cost by quantity; SELL proceeds = SELL amount 
 relieved lots.
 
 **After import**, the host layer has subscribed to `events.portfolio.onUpdateComplete` and
-`onUpdateError` before calling `import` (these events aren't scoped to an account, and creating an account fires one too, so an event only
-triggers a read). If any row was
-inserted now, or the drop completes an open batch (a recovery: a crashed attempt may have saved
-every row before its check ran, so the retry sends nothing and must still check), it reads
-`portfolio.getHoldings(accountId)` after each completion event and on a short
-poll, retrying while holdings are pending or don't yet reflect the import, until cash, per-asset
-quantities and cost basis equal the **replay's** values at `to` (an absent cash row counts as 0;
-Wealthfolio returns floats, compared within ₹0.0001), or until two minutes pass or an error event
-arrives, which is shown as a failure. This runs only when `to` is the account's latest imported
-date. The core's analysis says whether it runs (`holdingsCheck`), so the host can't skip it.
-In step 7's reading, the order after `import` is: read back the activities, resolve each traded
-ISIN's asset from them (§5), check the rows (`commit`, before anything is recorded), record the
-assets, wait for the holdings, read the activities back again, then verify (§7.2 steps 3–4), so an
-edit during the wait is in what's verified. An event is only a prompt
-to read: the holdings are also read every 2 seconds, and a `getHoldings` that fails is read again
-(Wealthfolio may be mid-recalculation). If `onUpdateComplete` never fires, the poll still sees the
-holdings once they're recalculated; if they never match within the two minutes, the import fails
-with the batch open, and dropping the same files again recovers it: nothing is sent, and the
-holdings are checked again. Rows are only sent when the drop extends the account's history (rows on
-committed days must already be stored, C11), which makes `holdingsCheck` true, so every import that
-inserts rows waits. Which read decides: one begun after a completion event that came after this
-run's own `import` reads what that recalculation left; an event counts only when this run sent rows.
-Without one (a recovery that sends nothing, always, whatever events come, or events that never
-come), a matching read counts once a read begun at least one poll after that match was seen matches
-too (a reply that only arrives late proves nothing), the first match kept however many events wake
-reads in between, an error event in between failing it. That is the most the add-on API allows:
-3.13.1's `getHoldings` returns a pending account's last calculated holdings (holdings_read.rs,
-`require_complete`: it refuses only an account with nothing calculated yet or with unavailable
-inputs) and gives the add-on no freshness signal, so **a drop that leaves every compared value
-unchanged (a fee-free round trip within the drop, say) can't be told from a stale snapshot**, and
-passes against it; the read-back checks and the real-host test (§11) cover what this check can't.
-Every read and every pause races the two-minute deadline and the error event (a read that never
-returns can't hold the account's lock past either), the deadline is kept on a monotonic clock
-(setting the wall clock back doesn't extend it), the pause before the last read ends at the
-deadline, unused timers and waiters are cancelled on every exit, and a matching reply that arrives
-after the deadline isn't accepted, nor one read while an error event came in (it can arrive after
-the read settles and before the wait resumes). Unsubscribing is awaited, since the host's
-unsubscribe returns a promise though the SDK types it as returning nothing. The comparison: each
-float is converted to the exact decimal it is; cash is the INR cash rows (a row's currency is its
-instrument's, or its local currency when the instrument has none; any other currency fails), an
-absent cash row counting as 0; a security position whose float is exactly zero is closed and skipped
-(3.13.1 doesn't list closed positions), and any other, however small, must be one the replay holds
-and carry a cost basis.
+`onUpdateError` before calling `import` (a completion event is global, for every account, and
+creating an account fires one too, so it only triggers a read, and counts as fresh only after this
+run's own `import`; an error event can name an account, but the add-on's adapter doesn't read which:
+any error event during the wait, for any account or none, fails it, the cautious reading). If any
+row was inserted now, or the drop completes an open batch (a recovery: a crashed attempt may have
+saved every row before its check ran, so the retry sends nothing and must still check), it reads
+`portfolio.getHoldings(accountId)` after each completion event and on a short poll, retrying while
+holdings are pending or don't yet reflect the import, until cash, per-asset quantities and cost
+basis equal the **replay's** values at `to` (an absent cash row counts as 0; Wealthfolio returns
+floats, compared within ₹0.0001), or until two minutes pass or an error event arrives, which is
+shown as a failure. This runs only when `to` is the account's latest imported date. The core's
+analysis says whether it runs (`holdingsCheck`), so the host can't skip it. In step 7's reading, the
+order after `import` is: read back the activities, resolve each traded ISIN's asset from them (§5),
+check the rows (`commit`, before anything is recorded), record the assets, wait for the holdings,
+read the activities back again, then verify (§7.2 steps 3–4), so an edit during the wait is in
+what's verified. An event is only a prompt to read: the holdings are also read every 2 seconds, and
+a `getHoldings` that fails is read again (Wealthfolio may be mid-recalculation). If
+`onUpdateComplete` never fires, the poll still sees the holdings once they're recalculated; if they
+never match within the two minutes, the import fails with the batch open, and dropping the same
+files again recovers it: nothing is sent, and the holdings are checked again. Rows are only sent
+when the drop extends the account's history (rows on committed days must already be stored, C11),
+which makes `holdingsCheck` true, so every import that inserts rows waits. Which read decides: one
+begun after a completion event that came after this run's own `import` reads what that recalculation
+left; an event counts only when this run sent rows. Without one (a recovery that sends nothing,
+always, whatever events come, or events that never come), a matching read counts once a read begun
+at least one poll after that match was seen matches too (a reply that only arrives late proves
+nothing), the first match kept however many events wake reads in between, an error event in between
+failing it. That is the most the add-on API allows: 3.13.1's `getHoldings` returns a pending
+account's last calculated holdings (holdings_read.rs, `require_complete`: it refuses only an account
+with nothing calculated yet or with unavailable inputs) and gives the add-on no freshness signal, so
+**a drop that leaves every compared value unchanged (a fee-free round trip within the drop, say)
+can't be told from a stale snapshot**, and passes against it; the read-back checks and the real-host
+test (§11) cover what this check can't. Every read and every pause races the two-minute deadline and
+the error event (a read that never returns can't hold the account's lock past either), the deadline
+is kept on a monotonic clock (setting the wall clock back doesn't extend it), the pause before the
+last read ends at the deadline, unused timers and waiters are cancelled on every exit, and a
+matching reply that arrives after the deadline isn't accepted, nor one read while an error event
+came in (it can arrive after the read settles and before the wait resumes). Unsubscribing is
+awaited, since the host's unsubscribe returns a promise though the SDK types it as returning
+nothing. The comparison: each float is converted to the exact decimal it is; cash is the INR cash
+rows (a row's currency is its instrument's, or its local currency when the instrument has none or an
+empty one; any other currency fails), an absent cash row counting as 0; a security position whose
+float is exactly zero is closed and skipped (3.13.1 doesn't list closed positions), and any other,
+however small, must be one the replay holds and carry a cost basis.
 
 Two drops are refused before anything is staged, because their holdings check couldn't pass
 (3.13.1 counts in holdings only activities dated up to today in its timezone, and returns floats):
