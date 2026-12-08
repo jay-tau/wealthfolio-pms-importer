@@ -993,26 +993,28 @@ the `isins` index for the mapped ISINs).
   unlike C11 it needs no allowance for them, and any edit to a committed row (even one that keeps
   its date and order) fails C3. Each drop recomputes it from stored add-on activities dated ≤ `to`
   and must match (C3). With `to` null it's the digest of nothing.
-- `batch` = `{ from, to, planHash, submittedAt?, assets?, settled? }`, planHash = SHA-256 of the
-  full normalised plan (every row the drop stores or finds already stored, in record-ID order, with
-  each row's local date and same-day order rather than its instant, §3.7; a trade's asset hashed as
-  its listing's symbol, exchange and instrument type, so it doesn't change when the host learns the
-  asset ID but does when the listing sent with the rows changes). Without bindings it's small and
-  fixed-size; `assets` grows with the ISINs bound, and the size gate (above) budgets every one.
-  `submittedAt` (whole epoch milliseconds) is the submitted mark, `assets` its bindings and
-  `settled` says its `import` answered (below); restaging the same batch in a recovery keeps all
-  three.
+- `batch` = `{ from, to, planHash, submittedAt?, submissionId?, assets?, settled? }`, planHash =
+  SHA-256 of the full normalised plan (every row the drop stores or finds already stored, in
+  record-ID order, with each row's local date and same-day order rather than its instant, §3.7; a
+  trade's asset hashed as its listing's symbol, exchange and instrument type, so it doesn't change
+  when the host learns the asset ID but does when the listing sent with the rows changes). Without
+  bindings it's small and fixed-size; `assets` grows with the ISINs bound, and the size gate (above)
+  budgets every one. `submittedAt` (whole epoch milliseconds) is the submitted mark, `submissionId`
+  that submission's own identity (a random UUID; as a generation, 1 to 64 ASCII letters, digits,
+  `_`, `.` or `-`, exactly with the mark), `assets` its bindings and `settled` says its `import`
+  answered (below); restaging the same batch in a recovery keeps all four.
 - **The submitted mark** (step 7 addition). Wealthfolio 3.13.1's client gives `import_activities`
   300 seconds (its config/timeouts.json) and then rejects, but the Rust command isn't cancelled, so
   rows can land after the add-on saw the import fail (on the web build the server's own 270-second
   limit leaves the outcome uncertain the same way). So immediately before the last timezone re-read
   and `import` (step 3), the record is written with the batch marked submitted, with the instant,
   and with the asset each ISIN's trades go out with explicitly (`assets`, ISIN → asset ID; below); a
-  new mark clears `settled`. A new mark gets a new instant: the wall clock's, or a millisecond after
-  the batch's last mark when that's later (a retry in the same millisecond, or with the clock set
-  back), so each submission's hold key is its own (a session that saw the last mark doesn't count
-  the new one's ten minutes from then); a mark ahead of the clock only lengthens the wall-clock half
-  of the hold, which a clock set back already did for the last mark. The run then hands the rows to
+  new mark clears `settled`. The mark holds the wall clock's time, as it reads then, and a
+  submission ID drawn for it: a session's hold is keyed by the ID, never by the time, which two
+  submissions can share (a retry in the same millisecond; one after the clock is set back, or
+  corrected after a mark made while it ran ahead; the same drop in a new generation after Forget),
+  so a session that saw an earlier submission doesn't count a new one's ten minutes from then, and a
+  retry's hold runs from its own time, not an earlier attempt's. The run then hands the rows to
   `import` only if, checked synchronously right before it, no more than four minutes have passed
   since its mark on the monotonic clock: the client's 300-second budget, and a minute for the
   request's transit (the check runs in the add-on's frame before the call is posted, and neither the
@@ -1111,7 +1113,7 @@ the `isins` index for the mapped ISINs).
     them, the account's activities, its C3 facts, every asset step 1 checked or the payload names,
     owners first and profiles last, and last a `checkImport` of check-only rows, every trade going
     out without its asset ID, every planned asset by its ID and a cash row whose blank currency the
-    account fills, so the submission itself rests on fresh reads; then the timezone, and the five
+    account fills, so the submission itself rests on fresh reads; then the timezone, and the four
     minutes since the mark, right before `import`); the settled write (the record, this run's mark);
     an asset's owner key and the mapping that records it (each: the rows read back and checked and
     the asset's profile, then the mapping, which must still be the planned listing, and the asset's
@@ -1182,28 +1184,29 @@ the `isins` index for the mapped ISINs).
   3. Check the rows with `checkImport` and the assets (§4.1, §5). Then, just before submitting,
      the final guard: re-read every storage key step 1 read (mappings, owners, the salt, intervals,
      the statements' saved choice, which must still name this account, `choice-changed`; not the
-     `isins` index, which only the settings panel and confirmations read; a change, such as another
-     tab confirming a listing, stops it with a fixed text), the account's activities (exactly what
-     step 1 saw, every field: a manual activity, another tab's import or an edit to a committed row
-     stops it), and the account: it must still be listed with the C3 facts step 1 saw (active, not
-     archived, its currency, type, tracking mode and cost basis), since 3.13.1's import doesn't
-     apply the add-on's account rules; then every asset step 1 checked or the payload names, owners
-     first and profiles last, and last a `checkImport` of check-only rows (§4.1): every trade going
-     out without its asset ID, every planned asset by its ID with a blank currency, and a cash row
-     whose blank currency the account fills (another currency than INR: `account-changed`);
-     otherwise stop with a fixed text, sending nothing. Re-read the record, then mark the batch
-     submitted, with its bindings (above). Re-read Wealthfolio's effective timezone just before
-     `import`: if it isn't the pinned one (the user changed it during the import), stop, sending
-     nothing, and leave the batch open; so too when more than four minutes have passed since the
-     mark (above). Import; once it answers, re-read the record and write it with the submission
-     settled (above); read back, resolve the assets and check the rows (`commit`) before any asset
-     is recorded (§5); wait (§6); re-read. Every planned row must be stored once and POSTED, not
-     flagged for review, with the planned fields (compared as C11 compares them); a trade sent
-     without an asset ID must be stored with the asset the host resolved for its ISIN. No other
-     add-on row may exist after the record's `to`, no add-on row may be other than POSTED, and the
-     committed rows (dated ≤ the record's `to`) must still give the record's digest, so an edit made
-     during the wait can't become part of the new checkpoint. Otherwise nothing is written and the
-     batch stays open.
+     `isins` index, which only the settings panel and confirmations read; a change stops it with a
+     fixed text naming what changed: the salt or a committed interval, `storage-changed`, a mapping
+     or owner key, such as another tab confirming a listing, `listing-changed`), the account's
+     activities (exactly what step 1 saw, every field: a manual activity, another tab's import or an
+     edit to a committed row stops it), and the account: it must still be listed with the C3 facts
+     step 1 saw (active, not archived, its currency, type, tracking mode and cost basis), since
+     3.13.1's import doesn't apply the add-on's account rules; then every asset step 1 checked or
+     the payload names, owners first and profiles last, and last a `checkImport` of check-only rows
+     (§4.1): every trade going out without its asset ID, every planned asset by its ID with a blank
+     currency, and a cash row whose blank currency the account fills (another currency than INR:
+     `account-changed`); otherwise stop with a fixed text, sending nothing. Re-read the record, then
+     mark the batch submitted, with its submission ID and its bindings (above). Re-read
+     Wealthfolio's effective timezone just before `import`: if it isn't the pinned one (the user
+     changed it during the import), stop, sending nothing, and leave the batch open; so too when
+     more than four minutes have passed since the mark (above). Import; once it answers, re-read the
+     record and write it with the submission settled (above); read back, resolve the assets and
+     check the rows (`commit`) before any asset is recorded (§5); wait (§6); re-read. Every planned
+     row must be stored once and POSTED, not flagged for review, with the planned fields (compared
+     as C11 compares them); a trade sent without an asset ID must be stored with the asset the host
+     resolved for its ISIN. No other add-on row may exist after the record's `to`, no add-on row may
+     be other than POSTED, and the committed rows (dated ≤ the record's `to`) must still give the
+     record's digest, so an edit made during the wait can't become part of the new checkpoint.
+     Otherwise nothing is written and the batch stays open.
   4. Validate: read the activities back (verified as in step 3), re-read the account's C3 facts as
      in step 3 (a change that leaves rows and holdings as they were is still a change) and, last,
      Wealthfolio's effective timezone: if it isn't the pinned one, Wealthfolio now books the rows on
