@@ -4,8 +4,22 @@ import { type KeyedQueue, accountLocks } from "./lock.ts";
 import { type Clock, type HostPort, type Random, realClock, realRandom } from "./port.ts";
 
 /**
- * How long after a batch's submitted mark its rows may still land (spec §7.2): twice the 300 s that
- * Wealthfolio 3.13.1's client gives `import` (its config/timeouts.json).
+ * How long after a batch's submitted mark its rows are assumed to have landed or never to land
+ * (spec §7.2): twice the 300 s that Wealthfolio 3.13.1's client gives `import` (its
+ * config/timeouts.json). An assumption, not a bound: that budget applies to the request, the native
+ * client timer doesn't cancel the Rust command, and aborting a web request doesn't prove the server
+ * stopped (3.13.1's docs/self-host/timeouts.md), and `import_activities` has no deadline of its own.
+ * For the add-on's rows it's normally far shorter: every trade carries its exchange, instrument type
+ * and quote currency, so `import` asks no market-data provider anything (no symbol-to-exchange
+ * resolution, no quote-currency lookup: activities_service.rs, apply_import_writer_policy and
+ * build_asset_spec; assets_service.rs, resolve_quote_ccy); its work is local, reading accounts and
+ * assets, making any new asset and FX pair, and inserting the rows in one transaction; and the
+ * portfolio's recalculation isn't part of it (it emits an activities-changed event, which a queue
+ * worker turns into a recalculation job after the command). Were a command to run past the hold
+ * anyway, its rows could land after another session's wait had ended and a recovery or Forget had
+ * treated the batch as settled; the next drop then refuses on them (C11: an add-on row its record and batch
+ * don't account for, or a record ID stored twice), so it isn't silent. Step 8's real-host test
+ * times a full first drop's `import`.
  */
 export const IMPORT_SETTLED_MS = 600_000;
 
@@ -21,8 +35,10 @@ export const SEND_TRANSIT_MARGIN_MS = 60_000;
 
 /**
  * How long after its mark a run may still hand rows to `import` (spec §7.2): the request's transit
- * and the client's whole budget must still fit inside the hold, so the rows have landed or been
- * abandoned by the time any session's wait for the mark is over.
+ * and the client's whole budget must still fit inside the hold, so that, on IMPORT_SETTLED_MS's
+ * assumption (the command ends within the hold), the rows have landed or been abandoned by the
+ * time any session's wait for the mark is over. Neither the bridge, the client nor the host
+ * enforces that; see IMPORT_SETTLED_MS for why it normally holds and what happens if it doesn't.
  */
 export const SEND_WINDOW_MS = IMPORT_SETTLED_MS - IMPORT_CLIENT_BUDGET_MS - SEND_TRANSIT_MARGIN_MS;
 
