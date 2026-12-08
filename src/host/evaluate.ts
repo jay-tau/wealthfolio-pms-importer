@@ -133,10 +133,12 @@ export { IMPORT_SETTLED_MS } from "./deps.ts";
  * Write R = 10^s(1 + r): r = 0 up to s = 22, where 10^s is exact; |r| ≤ u above it, `powi` being
  * correctly rounded; and, were it two units off in its last place, |r| ≤ 5u (two units at 10^25 are
  * about 4.68u). q is the integer nearest P, so |q − P| ≤ |m − P| (m is an integer), and
- * q/R = P/R + (q − P)/R with |(q − P)/R| ≤ |m/R − P/R| = |x/(1 + r) − v(1 + ε)| ≤ E + |r|·x + u·v to
- * first order. With P/R = v(1 + ε) and the last division's u·x, the result is within
- * |v − x| + u·v + (E + |r|·x + u·v) + u·x ≤ 2E + 3u·x + |r|·x ≤ (5u + |r|)·x + 6.0002u of x: R's error
- * enters once, the same factor in the multiply and the divide. (Past 2^53, q = P and the same holds.)
+ * q/R = P/R + (q − P)/R with P/R = v(1 + ε) and |(q − P)/R| ≤ |m/R − P/R| = |x/(1 + r) − v(1 + ε)|
+ * ≤ E + |r|·x/(1 − |r|) + u·v, since |x − x/(1 + r)| = |r|·x/|1 + r|. So |q/R − x| ≤ D :=
+ * 2E + 2u·v + |r|·x/(1 − |r|), and the last division, fl(q/R) = (q/R)(1 + δ), adds u·|q/R| ≤ u·(x + D):
+ * the result is within (1 + u)·D + u·x ≤ (5u + |r|/(1 − |r|))·x + 6.0004u of x below 2^36 (v ≤ x + E;
+ * the u·E and u·D terms are under 0.0002u there). R's error enters once, the same factor in the
+ * multiply and the divide. (Past 2^53, q = P and the same holds.)
  * For s = 0 it's one rounding of an integer below 2^53: exact. Below 2^36 the error is under
  * ₹0.0000382 up to scale 22 (a margin of over 2.6 times on the ₹0.0001 tolerance), under ₹0.0000458
  * above it (a cost basis's scale can be 28), and under ₹0.0000763 even with |r| ≤ 5u. At 2^40 the
