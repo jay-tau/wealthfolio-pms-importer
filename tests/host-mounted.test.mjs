@@ -75,6 +75,10 @@ window.harness = {
   createHeld(code) {
     return createPending(deps.locks, fingerprintOf(host.storage.get("salt"), code));
   },
+  /** The screen unmounted, nothing in its place. */
+  clear() {
+    root.render(null);
+  },
   /** Moves both clocks on. */
   advance(ms) {
     skew += ms;
@@ -1063,6 +1067,79 @@ test("mounted: a retired screen's read that comes back late doesn't settle the n
   await p.evaluate(() => window.letGo());
   await p.waitForTimeout(200);
   assert.equal(await p.evaluate(([c]) => window.harness.createHeld(c), [CLIENT]), true, "the hold stands");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+/** Counts the reads of the salt (each first-run read starts with one) from now on. */
+const countSaltReads = (p) => p.evaluate(() => {
+  window.saltReads = 0;
+  window.harness.host.hooks.push((e) => {
+    if (e.name === "storageGet" && e.phase === "before" && e.args[0] === "salt") window.saltReads++;
+  });
+});
+
+test("mounted: a confirmation's follow-up read doesn't start once its screen is retired", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.evaluate(() => {
+    window.gate = new Promise((r) => (window.letGo = r));
+    // The mapping write waits for the test.
+    window.harness.host.hooks.push(async (e) => {
+      if (e.name === "storageSet" && e.phase === "before" && String(e.args[0]).startsWith("isin:") && !window.held) {
+        window.held = true;
+        await window.gate;
+      }
+    });
+  });
+  await p.getByRole("button", { name: "Confirm this listing" }).click();
+  await p.waitForFunction(() => window.held === true);
+  await p.evaluate(() => window.harness.clear());
+  // React unmounts on its own schedule: the screen is gone once its card is.
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await countSaltReads(p);
+  await p.evaluate(() => window.letGo());
+  await p.waitForTimeout(200);
+  assert.equal(await p.evaluate(() => window.saltReads), 0, "no read after the screen was retired");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a read queued behind one in flight doesn't start once its screen is retired", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => window.harness.host.addAccount({ name: "Made-up empty" }));
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  // A create whose reply is lost: Create stays off, and the screen offers to read again.
+  await p.evaluate(() => (window.harness.host.createMode = "late"));
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
+  await p.evaluate(() => {
+    window.gate = new Promise((r) => (window.letGo = r));
+    // The next read waits for the test, after its salt read.
+    window.harness.host.hooks.push(async (e) => {
+      if (e.name === "listAccounts" && e.phase === "before" && !window.held) {
+        window.held = true;
+        await window.gate;
+      }
+    });
+  });
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.waitForFunction(() => window.held === true);
+  // An answer meanwhile: its follow-up read queues behind the one in flight.
+  await p.getByLabel(/Made-up empty/).check();
+  await p.getByRole("button", { name: "Use this account" }).click();
+  await p.waitForTimeout(100);
+  await p.evaluate(() => window.harness.clear());
+  // React unmounts on its own schedule: the screen is gone once its card is.
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await countSaltReads(p);
+  await p.evaluate(() => window.letGo());
+  await p.waitForTimeout(200);
+  assert.equal(await p.evaluate(() => window.saltReads), 0, "the queued read never started");
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();
