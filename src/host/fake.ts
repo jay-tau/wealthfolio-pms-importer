@@ -565,6 +565,8 @@ export class FakeHost implements HostPort {
    */
   private importAsset(r: Record<string, unknown>): FakeAsset | undefined {
     const given = typeof r.assetId === "string" && r.assetId !== "" ? this.assets.find((a) => a.id === r.assetId) : undefined;
+    // (Equivalent mutant, step 7 round 8 sweep K7: with the quote currency part of the identity, the
+    // instrument key, which leaves it out, finds the same asset.)
     const same = given !== undefined && given.symbol === r.symbol && given.exchangeMic === r.exchangeMic && given.instrumentType === r.instrumentType;
     return (same ? given : undefined) ?? this.assetByKey(r.instrumentType, r.symbol, r.exchangeMic);
   }
@@ -608,7 +610,8 @@ export class FakeHost implements HostPort {
         if (out.quoteCcy === null) out.quoteCcy = named.quoteCcy;
         if (out.instrumentType === null) out.instrumentType = named.instrumentType;
         out.quoteMode = named.quoteMode ?? "MARKET";
-        if (blank(out.currency)) out.currency = named.quoteCcy;
+        // (A blank currency is filled from this asset here too, in 3.13.1; the fill below, from the
+        // existing asset, gives the same.)
       }
       // A trade without an ID: metadata enough to skip the resolver (reviewed_metadata_is_sufficient)
       // is looked up by its instrument key (find_existing_asset_id); otherwise the resolver rewrites
