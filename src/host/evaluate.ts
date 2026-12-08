@@ -73,7 +73,8 @@ export interface Evaluation {
   analysis?: DropAnalysis;
   /**
    * Every storage key read, with the value first read (null: not set). The import re-reads them
-   * right before it submits (spec §7.2's tab rule): mappings, owners, the index, the salt, intervals.
+   * right before it submits (spec §7.2's tab rule): mappings, owners, the client's choice, the salt,
+   * intervals.
    */
   reads: ReadonlyMap<string, unknown>;
   report: CheckReport;

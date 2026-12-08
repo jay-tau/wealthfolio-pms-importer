@@ -19,11 +19,12 @@
 //    multiplier, its owner, one asset per ISIN, no asset under two ISINs counting every listing's
 //    own, an earlier attempt's binding kept); the payload is the planned rows with only those
 //    verified asset IDs added. Then, just before submitting: every storage key step 1 read
-//    (mappings, owners, the index, the salt, intervals), the account's activities and its C3 settings
-//    re-read; the record re-read and the batch marked submitted, with the instant and the asset each
-//    ISIN's trades go out with; the timezone re-read again right before `import`; `import` and its
-//    summary; the read-back (no foreign row; a trade sent with an asset ID still on it) resolves each
-//    traded ISIN's asset, the rows are checked (`commit`), and only then are the assets recorded;
+//    (mappings, owners, the client's choice, the salt, intervals), the account's activities and its
+//    C3 settings re-read; the record re-read and the batch marked submitted, with the instant, a
+//    submission ID of its own and the asset each ISIN's trades go out with; the timezone re-read
+//    again right before `import`; `import` and its summary; the read-back (no foreign row; a trade
+//    sent with an asset ID still on it) resolves each traded ISIN's asset, the rows are checked
+//    (`commit`), and only then are the assets recorded;
 //    Wealthfolio's holdings checked against the replay when the analysis says so (`holdingsCheck`, a
 //    recovery that sends nothing included).
 // 4. Publish: the read-back verified (`commit`, with the timezone re-read, and no foreign row) and
