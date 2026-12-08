@@ -102,6 +102,8 @@ export interface FakeAsset {
   quoteCcy: string;
   instrumentType: string;
   name?: string;
+  /** The ticker it's shown with (3.13.1's `display_code`); the symbol when absent. */
+  displayCode?: string;
   /** The asset's metadata as 3.13.1 stores it (`contractMultiplier` among it). */
   metadata?: Record<string, unknown>;
   /** Provider symbols the asset is known by (3.13.1's provider aliases), matched exactly by search. */
@@ -539,16 +541,14 @@ export class FakeHost implements HostPort {
         seen.add(a.id);
         existing.push(local(a));
       };
-      // Existing assets: a substring of the symbol or name, in display-code order, the first 50 (3.13.1's
-      // search_by_symbol: ORDER BY display_code, LIMIT 50); an exchange suffix naming the symbol and
-      // exchange exactly; a provider alias, exactly.
-      const byCode = (x: FakeAsset, y: FakeAsset) => (x.symbol < y.symbol ? -1 : x.symbol > y.symbol ? 1 : 0);
-      const hits = q ? this.assets.filter((a) => [a.symbol, a.name ?? ""].some((x) => x.toUpperCase().includes(q))) : [];
-      for (const a of hits.sort(byCode).slice(0, 50)) addLocal(a);
+      // Existing assets: the repository's lookup of the query (searchBySymbol); then, for an exchange
+      // suffix, the same lookup of the symbol before it, kept where it names the symbol and exchange
+      // exactly; a provider alias, exactly.
+      if (q) for (const a of this.searchBySymbol(q)) addLocal(a);
       const suffix = /^(.+)\.(NS|BO)$/.exec(q);
       if (suffix) {
         const mic = suffix[2] === "NS" ? "XNSE" : "XBOM";
-        for (const a of this.assets) if (a.symbol.toUpperCase() === suffix[1] && a.exchangeMic === mic) addLocal(a);
+        for (const a of this.searchBySymbol(suffix[1])) if (a.symbol.toUpperCase() === suffix[1] && a.exchangeMic.toUpperCase() === mic) addLocal(a);
       }
       for (const a of this.assets) if (q && (a.aliases ?? []).some((x) => x.toUpperCase() === q)) addLocal(a);
       const provider: SearchResult[] = [];
@@ -564,6 +564,17 @@ export class FakeHost implements HostPort {
       const score = (r: SearchResult) => (typeof r.score === "number" ? r.score : 0);
       return [...existing, ...kept].sort((a, b) => Number(b.isExisting === true) - Number(a.isExisting === true) || score(b) - score(a));
     });
+  }
+
+  /**
+   * 3.13.1's search_by_symbol (assets repository): a display code, symbol or name containing the
+   * query in capitals, ordered by display code, the first 50.
+   */
+  private searchBySymbol(q: string): FakeAsset[] {
+    const code = (a: FakeAsset) => a.displayCode ?? a.symbol;
+    return this.assets.filter((a) => [code(a), a.symbol, a.name ?? ""].some((x) => x.toUpperCase().includes(q)))
+      .sort((x, y) => (code(x) < code(y) ? -1 : code(x) > code(y) ? 1 : 0))
+      .slice(0, 50);
   }
 
   assetProfile(assetId: string): Promise<HostAsset> {
