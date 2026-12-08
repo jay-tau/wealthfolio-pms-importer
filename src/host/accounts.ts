@@ -125,6 +125,19 @@ export type Accounting =
   | { ok: false };
 
 /**
+ * A unit variant's name as serde_json 1.0.154's `Value` deserializer reads one (value/de.rs's
+ * deserialize_enum and unit_variant): a string, or the externally tagged form, an object with one
+ * key and a null payload (`{"FIFO":null}`); undefined for anything else (an empty object, two keys, a
+ * payload that isn't null).
+ */
+function unitVariant(v: unknown): string | undefined {
+  if (typeof v === "string") return v;
+  if (!isObject(v)) return undefined;
+  const keys = Object.keys(v);
+  return keys.length === 1 && v[keys[0]] === null ? keys[0] : undefined;
+}
+
+/**
  * `meta.accounting` with 3.13.1's rules. `meta` is text: absent, null or blank (after Rust's trim) is
  * the defaults (FIFO, GENERIC, ACCOUNT, no lot selection); text that isn't JSON as serde_json reads
  * it (serdeJsonValue: the whole document, before any default applies) is an error; JSON
@@ -132,8 +145,8 @@ export type Accounting =
  * serde's `get` finds nothing) is the defaults; an `accounting` that's null or not an object is an
  * error. Inside it, each field is camelCase or its snake_case alias (both at once is an error, for
  * every field the struct has); a null or absent field is its default; the enums take their exact
- * names; `settingsJson` may be any value and `createdAt`/`updatedAt` must be text; other members
- * are ignored. An error means Wealthfolio can't calculate the account: unreadable here. A `meta`
+ * names, as text or externally tagged (unitVariant: `{"FIFO":null}`); `settingsJson` may be any
+ * value and `createdAt`/`updatedAt` must be text; other members are ignored. An error means Wealthfolio can't calculate the account: unreadable here. A `meta`
  * that isn't text isn't one 3.13.1 returns: unreadable too.
  */
 export function parseAccounting(meta: unknown): Accounting {
@@ -158,8 +171,9 @@ export function parseAccounting(meta: unknown): Accounting {
   for (const [camel, snake, values, fallback] of ACCOUNTING_FIELDS) {
     if (has(camel) && has(snake)) return { ok: false };
     const v = has(camel) ? a[camel] : a[snake];
+    const name = unitVariant(v);
     if (v === undefined || v === null) out[camel] = fallback;
-    else if (typeof v === "string" && (values as readonly string[]).includes(v)) out[camel] = v;
+    else if (name !== undefined && (values as readonly string[]).includes(name)) out[camel] = name;
     else return { ok: false };
   }
   return { ok: true, ...(out as Omit<Extract<Accounting, { ok: true }>, "ok">) };
