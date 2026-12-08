@@ -600,10 +600,14 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   old listing's identity is found), then the chosen existing asset's owner, then the index, which
   must still list the ISIN, then the mapping itself, then, last, the owner key as stored, which must
   name this ISIN (another tab that found this one's owner key unbelieved, its mapping not yet
-  written, and took the listing while the mapping was read is seen); the old owner key before its
-  delete; and last, what a confirmation of the same listing repairs, should it have gone since it
-  was written: the index entry, and the owner key. A confirmation of the same listing repairs both
-  too. A change found refuses the confirmation ("changed", or the guard's reason; try again).
+  written, and took the listing while the mapping was read is seen); the old owner key, then the
+  mapping, which must still be the new listing, before the old key's delete (a tab that has set the
+  mapping back to the old listing meanwhile keeps its key); and last, what a confirmation of the
+  same listing repairs, should it have gone since it was written: the index entry, and the owner
+  key, written again only after the listing's owner, then the mapping, which must still name the
+  listing, are read (another tab's change meanwhile: "changed", nothing written). A confirmation of
+  the same listing repairs both too, the owner key the same way. A change found refuses the
+  confirmation ("changed", or the guard's reason; try again).
 - Ownership spans ISINs, so every read-then-write of owner keys and mappings runs on one lock shared
   by all ISINs (the listings lock, §7.2's locks): confirmations, asset recording, clearing a deleted
   asset, and an import from its step 1 rerun to its assets' recording, so no mapping changes
@@ -663,7 +667,13 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   profile read again, the mapping is written without its asset ID (the confirmed listing stays),
   then the asset's owner key is deleted if it's still this ISIN's (a crash between leaves an owner
   key no mapping names, which isn't believed); the mapping is re-read right before its write. The
-  next import resolves a new asset.
+  next import resolves a new asset. An asset only an unfinished batch's mark names (its bindings,
+  §7.2: the mark was written, and the last zone read stopped the send, say, before the import could
+  record it on the mapping) has no binding to clear: once deleted, the drop is refused with
+  `asset-bound-deleted` ("An earlier import of these files sent, or was about to send, a security's
+  trades with a Wealthfolio asset that has since been deleted, so it can't be finished: delete the
+  account's activities from this add-on in Wealthfolio, then forget the account and import again"),
+  since a marked batch is finished only by the same drop, whose trades must go out on that asset.
 - Before each import, every stored asset is re-read and must still be the confirmed listing: same
   canonical symbol, exchange XNSE, quote currency INR and instrument type, a contract multiplier of
   1, and priced by the market. 3.13.1 reads an asset's multiplier from its
