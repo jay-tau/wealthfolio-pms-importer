@@ -193,7 +193,7 @@ test("Codex 5: the fake's check fills a by-ID trade's blank currency, whitespace
   const a = host.addAccount({ currency: "EUR" });
   const asset = host.addAsset({ symbol: "EXIND", name: "MADE-UP INDUSTRIES" });
   const byId = (currency: string, id: string) => ({
-    accountId: a.id, activityType: "BUY", date: "2026-11-16T04:00:00Z", assetId: asset.id, quantity: "1", unitPrice: "10", amount: "10", fee: "0", tax: "0",
+    accountId: a.id, activityType: "BUY", date: "2026-11-16T04:00:00Z", symbol: "EXIND", assetId: asset.id, quantity: "1", unitPrice: "10", amount: "10", fee: "0", tax: "0",
     currency, isDraft: false, isValid: true, sourceRecordId: id,
   }) as unknown as ImportRow;
   const checked = await host.checkImport([byId("", "a"), byId(" ", "b"), byId("\u0085", "c"), byId("\uFEFF", "d")]);
