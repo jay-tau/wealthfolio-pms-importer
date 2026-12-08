@@ -55,8 +55,9 @@ export interface Batch {
   planHash: string;
   /**
    * When the host last handed this batch's rows to `import` (epoch milliseconds), written just
-   * before the call: Wealthfolio may still write them after its client gives up waiting, so until
-   * the host can show that can't happen, the batch isn't released or forgotten (spec §7.2, §7.3).
+   * before the call: Wealthfolio may still write them after its client gives up waiting, so a marked
+   * batch is never released, and Forget reads the account's activities only once the mark's hold has
+   * expired (spec §7.2, §7.3).
    */
   submittedAt?: number;
   /**
@@ -73,9 +74,10 @@ export interface Batch {
    */
   assets?: Record<string, string>;
   /**
-   * The latest submission settled: `import` returned (whatever its summary said), so none of its
-   * rows can still land. Absent while it's uncertain (a lost reply, a crash): its missing rows wait
-   * (spec §7.2). Only with `submittedAt`; a new submission's mark clears it.
+   * The latest submission settled: `import` resolved with a summary (whatever it said), so none of
+   * its writes is still pending (spec §7.2's second stated assumption). Absent while it's uncertain
+   * (a rejection, a lost reply, a crash): its missing rows wait (spec §7.2). Only with
+   * `submittedAt`; a new submission's mark clears it.
    */
   settled?: true;
 }
