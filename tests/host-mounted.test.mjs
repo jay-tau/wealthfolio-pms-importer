@@ -726,3 +726,29 @@ test("mounted: a created account another client took meanwhile isn't remembered,
   await quiet();
   await p.close();
 });
+
+test("mounted: a new drop while a create is still in flight can't send a second one", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    h.createMode = "late";
+    // The create's reply is held: it's in flight when the new drop comes.
+    h.hooks.push((e) => {
+      if (e.name === "createAccount" && e.phase === "before") return new Promise((resolve) => (window.releaseCreate = resolve));
+    });
+  });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => window.releaseCreate !== undefined);
+  const before = await p.evaluate(() => window.harness.host.calls.length);
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.waitForFunction((n) => window.harness.host.calls.length > n, before);
+  await p.waitForTimeout(100);
+  assert.ok(await p.getByRole("button", { name: "Create an account named PMS" }).isDisabled(), "pending from its dispatch");
+  await p.evaluate(() => window.releaseCreate());
+  await p.waitForTimeout(100);
+  assert.equal(await p.evaluate(() => window.harness.host.calls.filter((c) => c === "createAccount").length), 1);
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
