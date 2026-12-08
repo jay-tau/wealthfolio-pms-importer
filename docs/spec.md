@@ -646,27 +646,29 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   exponent goes through `from_scientific_lossy` (a negative one that takes the scale past 28
   rescales, rounding on the most significant dropped digit alone; a positive one past the scale
   multiplies exactly, or is an error once the value passes 96 bits, as `9e28` does, and then
-  normalises, stripping trailing zeros, so `1.2e2` is 120 at scale 0; a zero read or rounded to has
-  no sign); `1e0` and `1_0e-1` are 1, and text the crate refuses (`none`, `1e`, `9e28`) is the
-  default 1. A corpus of 7,808 texts answered by the crate itself checks it, each answer's
-  representation (mantissa, scale and sign) and not only its value (§11). And 3.13.1 writes a quote
-  from every trade's price into an asset priced manually (activities_service.rs: "Create a quote
-  from the activity price … for MANUAL-mode assets", replacing that day's quote, and logging the
-  date and price at debug level), which would import prices the add-on doesn't import and put
-  statement values in Wealthfolio's log: an asset whose quote mode is MANUAL is refused wherever it
-  comes from (recorded, recovered, an earlier attempt's binding, or newly resolved by
-  `checkImport`), before anything is sent, and the final guard (§4.1) reads every concrete asset's
-  profile again, then checks a copy of every trade going out, without its asset ID or quote
-  currency, with `checkImport` once more, last, refusing one that resolves to an asset not priced by
-  the market (a manual one, or none said), not in INR, or other than the one it goes out with (any,
-  for one sent without) (3.13.1's `checkImport` fills each row's quote mode and quote currency from
-  its asset, activities_service.rs, and its ticker search reports an existing asset's quote mode;
-  the fake does all three) ("A security's Wealthfolio asset is priced manually …: switch it to
-  market pricing in Wealthfolio, then drop the files again"). Otherwise the user is asked to fix the
-  asset in Wealthfolio. "Every stored asset" is each traded listing's asset and each asset the
-  account's stored add-on trades are on; a profile that can't be read is a missing asset, and a
-  stored trade's asset no mapping owns refuses the drop too. These refusals are the host's, beside
-  the check report, and disable Import as a failed check does.
+  normalises, stripping trailing zeros, so `1.2e2` is 120 at scale 0; a zero the parse reads or
+  rounds to has no sign, and normalising keeps it so, while a negative exponent's rescale that
+  rounds a value to zero keeps its sign, as the crate's does); `1e0` and `1_0e-1` are 1, and text
+  the crate refuses (`none`, `1e`, `9e28`) is the default 1. A corpus of 7,808 texts answered by the
+  crate itself checks it, each answer's representation (mantissa, scale and sign) and not only its
+  value (§11). And 3.13.1 writes a quote from every trade's price into an asset priced manually
+  (activities_service.rs: "Create a quote from the activity price … for MANUAL-mode assets",
+  replacing that day's quote, and logging the date and price at debug level), which would import
+  prices the add-on doesn't import and put statement values in Wealthfolio's log: an asset whose
+  quote mode is MANUAL is refused wherever it comes from (recorded, recovered, an earlier attempt's
+  binding, or newly resolved by `checkImport`), before anything is sent, and the final guard (§4.1)
+  reads every concrete asset's profile again, then checks its check-only rows with `checkImport`
+  once more, last (§4.1), refusing a trade that resolves, without its asset ID, to an asset not
+  priced by the market (a manual one, or none said) or other than the one it goes out with (any, for
+  one sent without), or whose asset, read by its ID, isn't quoted in INR (3.13.1's `checkImport`
+  fills a resolved row's quote mode, and a blank currency, from its asset, activities_service.rs,
+  and its ticker search reports an existing asset's quote mode; the fake does all three) ("A
+  security's Wealthfolio asset is priced manually …: switch it to market pricing in Wealthfolio,
+  then drop the files again"). Otherwise the user is asked to fix the asset in Wealthfolio. "Every
+  stored asset" is each traded listing's asset and each asset the account's stored add-on trades are
+  on; a profile that can't be read is a missing asset, and a stored trade's asset no mapping owns
+  refuses the drop too. These refusals are the host's, beside the check report, and disable Import
+  as a failed check does.
 - Stored listing fields are Wealthfolio's canonical ones from the search result (`canonicalSymbol`,
   `canonicalExchangeMic`), not the provider's `.NS` symbol. The instrument type is Wealthfolio's
   canonical one (an ETF or a fund's quote type is EQUITY, as Wealthfolio stores it); a result
