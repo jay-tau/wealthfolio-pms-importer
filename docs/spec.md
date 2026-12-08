@@ -1206,16 +1206,17 @@ Forget the account.
 
 1. **Drop.** One drop zone and a checklist of the reports needed, ticked as recognised.
    Unrecognised files are listed by position ("file 3") and kind of problem, without quoting them.
-2. **First time only.**
+2. **First time only.** Not for files whose period is outside 1 January 1990 … 31 December 2099
+   (C2's period gate comes first, as in evaluation): they're refused, with C2's description, before
+   anything is read or written, the salt included.
    - Account: pick an empty account that passes C3, or one matching §7.2 recovery, or create one with
      `{ name: "PMS", accountType: "SECURITIES", currency: "INR", trackingMode: "TRANSACTIONS",
      isDefault: false, isActive: true, isArchived: false }` (exact payload confirmed by the spike).
    - Listings: one card per ISIN (§5).
    - A note: "Import into this account from one device only." Step 7's wording adds that two
      devices importing at once can add the same activities twice, which sync can't merge, and that
-     on one device the add-on re-reads what it's about to change right before every write and stops
-     if another tab changed it, only a change made at that same moment slipping past (§7.2's tab
-     rule; not "safe").
+     on one device the add-on re-reads what it's about to change right before every write, and stops
+     when it detects that another tab changed it (§7.2's tab rule; not "safe").
 
    Step 7's reading: the account question is asked once per client (its fingerprint): the answer
    is remembered under `client:<fingerprint>` (§7.2) and used while Wealthfolio lists the account;
@@ -1248,22 +1249,25 @@ Forget the account.
    owner key names it (a missing one or another ISIN's, which the import refuses, reopens the card:
    confirming the same listing claims a missing one again; another listing is a mapping change, §5);
    a refusal's message stays through the refresh, and only a card's latest search is shown (a failed
-   one clears the card's results, leaving its fixed error and the search box). Every answer is a
-   write that can land and lose its reply, so after each one the state is read again and what
+   one clears the card's results, leaving its fixed error and the search box); after each read,
+   every open card's results are ranked again against the owners storage shows (another card's
+   confirmation can take a listing it preselected), without asking the provider again. Every answer
+   is a write that can land and lose its reply, so after each one the state is read again and what
    storage says wins (an answer whose write landed is retired; a question storage reopens is asked
    again, over the answer just given). Until a read succeeds after a write, nothing else can be
    answered (a lost create can't become two accounts), the questions can't finish, the answers this
    screen saw succeed are shown as answered, and a "Read Wealthfolio again" button retries the read
-   without writing; one read runs at a time (an answer's read waits for one in flight, whose reply
-   is then dropped), a reply older than a later answer or read is dropped, and a second click before
-   the screen redraws does nothing. A create whose reply is lost may still land (3.13.1's client
-   gives `create_account` 60 seconds, the default "interactive" budget, and doesn't cancel it), so
-   Create stays off across reads, with a fixed text, until a read shows a new account named PMS
-   offered to pick (one not in the list read just before the create; a new one that isn't offered,
-   another client's or not empty, proves nothing), or this client's choice saved, or a read begun at
-   least two minutes after the create was sent, on the monotonic clock. The hold is kept for the
-   page (a new drop's questions keep it); a reload forgets it (in-memory only). A create that fails
-   before it's sent holds nothing. A new drop starts the questions afresh, that hold aside.
+   without writing (also when the very first read fails); one read runs at a time (an answer's read
+   waits for one in flight, whose reply is then dropped), a reply older than a later answer or read
+   is dropped, and a second click before the screen redraws does nothing. A create whose reply is
+   lost may still land (3.13.1's client gives `create_account` 60 seconds, the default "interactive"
+   budget, and doesn't cancel it), so Create stays off across reads, with a fixed text, until this
+   client's choice is saved or a read begins at least two minutes after the create was sent, on the
+   monotonic clock. A new account named PMS proves nothing (another client may have made it, and
+   3.13.1 picks an account's ID itself, so none can be matched to the create): it's offered to pick
+   like any empty account, while Create stays off. The hold is kept for the page (a new drop's
+   questions keep it); a reload forgets it (in-memory only). A create that fails before it's sent
+   holds nothing. A new drop starts the questions afresh, that hold aside.
 3. **Check screen.** A verdict line ("Matches the statement up to 19/11" or "Doesn't match: 2
    problems"), the checks with ticks or crosses, activities to add grouped by day, and counts of
    already-imported rows and settlements of earlier trades. A totals block compares cash, cost and
