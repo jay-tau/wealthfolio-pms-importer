@@ -397,10 +397,9 @@ export type CreateResult =
   /**
    * Wealthfolio didn't confirm the account (no reply, or not a well-formed account): it may exist,
    * and may still appear (3.13.1's client gives up after 60 s without cancelling). `dispatchedAt`:
-   * when the create was sent (monotonic); `before`: the accounts listed just before it, to tell a new
-   * one from those.
+   * when the create was sent (monotonic).
    */
-  | { ok: false; reason: "uncertain"; dispatchedAt: number; before: string[] }
+  | { ok: false; reason: "uncertain"; dispatchedAt: number }
   /** Created, but the choice couldn't be saved (tried twice): it's listed as an empty account to pick. */
   | { ok: false; reason: "not-remembered"; account: HostAccount }
   /** Created, but another client's record is on it already (that client picked it, empty, meanwhile): not remembered. */
@@ -475,11 +474,10 @@ export function createAccount(
     if (remembered) return { ok: true, account: remembered };
     // An earlier create that may still land (a new drop's questions share the queue): no second one.
     if (createPending(locks, fingerprint)) return { ok: false, reason: "pending" };
-    // The accounts listed just before the create, so a later read can tell one it made; this
-    // client's choice read again with them, so one saved meanwhile (another tab) stops the create.
+    // This client's choice read again right before the create, so one saved meanwhile (another tab)
+    // stops it.
     groupStarts("create");
     if ((await storageRead(host, clientKey(fingerprint))) !== choice) return { ok: false, reason: "changed" };
-    const before = (await readAccounts(host)).accounts.map((a) => a.id);
     const dispatchedAt = clock.monotonic();
     // Pending from the moment it's sent, before anything can await.
     pendingOf(locks).set(fingerprint, { at: dispatchedAt });
@@ -487,9 +485,9 @@ export function createAccount(
     try {
       account = await host.createAccount({ ...NEW_ACCOUNT });
     } catch {
-      return { ok: false, reason: "uncertain", dispatchedAt, before };
+      return { ok: false, reason: "uncertain", dispatchedAt };
     }
-    if (!wellFormedAccount(account)) return { ok: false, reason: "uncertain", dispatchedAt, before };
+    if (!wellFormedAccount(account)) return { ok: false, reason: "uncertain", dispatchedAt };
     // Its reply is the account: nothing more can land.
     pendingOf(locks).delete(fingerprint);
     for (let attempt = 0; attempt < 2; attempt++) {
