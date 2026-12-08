@@ -808,7 +808,8 @@ can't be told from a stale snapshot**, and passes against it; the read-back chec
 test (§11) cover what this check can't. Every read and every pause races the two-minute deadline and
 the error event (a read that never returns can't hold the account's lock past either), the deadline
 is kept on a monotonic clock (setting the wall clock back doesn't extend it), the pause before the
-last read ends at the deadline, unused timers and waiters are cancelled on every exit, and a
+last read ends at the deadline, unused timers and waiters are cancelled on every exit (a read in
+flight is left to finish, its late reply ignored: Wealthfolio's bridge can't cancel a call), and a
 matching reply that arrives after the deadline isn't accepted, nor one read while an error event
 came in (it can arrive after the read settles and before the wait resumes). Unsubscribing is
 awaited, since the host's unsubscribe returns a promise though the SDK types it as returning
@@ -831,27 +832,34 @@ The bound comes from how 3.13.1 sends a holdings value, not from one correctly r
 Wealthfolio holds it as a rust_decimal Decimal x (a 96-bit mantissa m, a scale s of 0 to 28) and
 serialises it with rust_decimal 1.43.0's `to_f64` (its serde-float feature, the workspace's pinned
 version), which for s > 0 converts the integral part and the fraction separately and adds them,
-then scales the sum by 10^s, rounds it, and divides back. With u = 2^-53 and x below 2^36: the
-integral part converts exactly (it's below 2^53); the fraction F = fl(fl(m mod 10^s) / fl(10^s))
-is within 3u of the true one; their sum v = fl(I + F) is within E = u·(x + 3.0001) of x. If the
-scaled sum P = fl(v·10^s) is within ½ of m, the rounding recovers m and the result is fl(m/10^s),
-within 2u·x of x; otherwise the rounding moves it at most ½ + |P − m| ≤ 2|P − m|, so the result is
-within 2(E + u·v) + u·x of x; past 2^53 the rounding does nothing and the result is within E + 2u·v.
-That holds as written up to scale 22, where 10^s is exact. Above it R = fl(10^s) carries its own
-rounding, R = 10^s(1 + r) with |r| ≤ u, so |P − m| ≤ 10^s(2u·x + E) (R's error and the multiply's,
-then E). If that's under ½, q = m and the result fl(m/R) is within 2u·x of x (R's error, then the
-division's). Otherwise |q − m| ≤ 2|P − m|, and q/R is within 2(2u·x + E) + u·x of x, the final
-division adding u·x: about 8u·x + 6u in all, which below 2^36 is under ₹0.0000611, still inside
-the tolerance (a margin of about 1.6 times).
-For s = 0 it's one rounding of an integer below 2^53: exact. So up to scale 22 the error is at most
-about 5u·x + 6u, which below 2^36 is under ₹0.0000381, a margin of over 2.6 times; at the larger
-scales a cost basis can have (up to 28), under ₹0.0000611, as above. At 2^40 the first bound is ₹0.00061, and a real
-value fails: a one-share buy at ₹10,99,51,16,27,000.1473 comes back as …000.1474609375. It proves Wealthfolio agrees with the replay; C5–C9 already proved the replay agrees with the
-statement. `getHoldings` returns `lots: null`. `portfolio.getHolding` (singular) returns an asset's
-open lots, but the manifest doesn't declare it (§12), and no SDK call returns disposals or closed
-lots, so this in-app
-check covers cash, quantities and cost totals only. Release is gated on the real-host test (§11),
-which reads Wealthfolio's database directly to prove its stored lots and disposals equal the replay.
+then scales the sum by a computed 10^s (`10f64.powi(s)`), rounds it, and divides back by that same
+factor. With u = 2^-53 and x below 2^36: the integral part converts exactly (it's below 2^53); the
+fraction F = fl(fl(m mod 10^s) / fl(10^s)) is within 3u of the true one; their sum v = fl(I + F) is
+within E = u·(x + 3.0001) of x. If the scaled sum P = fl(v·10^s) is within ½ of m, the rounding
+recovers m and the result is fl(m/10^s), within 2u·x of x; otherwise the rounding moves it at most ½
++ |P − m| ≤ 2|P − m|, so the result is within 2(E + u·v) + u·x of x; past 2^53 the rounding does
+nothing and the result is within E + 2u·v. That holds as written up to scale 22, where 10^s is
+exact. Above it R = fl(10^s) carries its own rounding, R = 10^s(1 + r) with |r| ≤ u, so |P − m| ≤
+10^s(2u·x + E) (R's error and the multiply's, then E). If that's under ½, q = m and the result
+fl(m/R) is within 2u·x of x (R's error, then the division's). Otherwise |q − m| ≤ 2|P − m|, and q/R
+is within 2(2u·x + E) + u·x of x, the final division adding u·x: about 8u·x + 6u in all, which below
+2^36 is under ₹0.0000611, still inside the tolerance (a margin of about 1.6 times). (This takes
+`powi` to return fl(10^s). Rust leaves its precision unspecified; the standard binary
+exponentiation, compiler-rt's `__powidf2`, does return fl(10^s) for every s ≤ 28: its partial
+products below 10^22 are exact, and its last multiply rounds once. Were it off by up to two units in
+its last place, R = 10^s(1 + r) with |r| ≤ 2u, the bound still holds: the factor is the same in the
+multiply and the divide, so a q that isn't m gives back v with R's error cancelling, within 2(E +
+3u·v) + 3u·x, and q = m gives fl(m/R), within 3u·x; at most 11u·x + 6u, under ₹0.0000840 below
+2^36.) For s = 0 it's one rounding of an integer below 2^53: exact. So up to scale 22 the error is
+at most about 5u·x + 6u, which below 2^36 is under ₹0.0000381, a margin of over 2.6 times; at the
+larger scales a cost basis can have (up to 28), under ₹0.0000611, as above. At 2^40 the first bound
+is ₹0.00061, and a real value fails: a one-share buy at ₹10,99,51,16,27,000.1473 comes back as
+…000.1474609375. It proves Wealthfolio agrees with the replay; C5–C9 already proved the replay
+agrees with the statement. `getHoldings` returns `lots: null`. `portfolio.getHolding` (singular)
+returns an asset's open lots, but the manifest doesn't declare it (§12), and no SDK call returns
+disposals or closed lots, so this in-app check covers cash, quantities and cost totals only. Release
+is gated on the real-host test (§11), which reads Wealthfolio's database directly to prove its
+stored lots and disposals equal the replay.
 
 ## 7. Duplicates, periods and recovery
 
