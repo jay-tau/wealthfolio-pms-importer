@@ -516,7 +516,8 @@ means to hold, active. The final check rules out the rest: an FX asset, a manual
 - **It rejects** (throws), e.g. when an account lookup fails, or when 3.13.1's client stops waiting
   after its 300-second budget (config/timeouts.json), whose Rust command isn't cancelled and may
   still store the rows. The import failed; the screen says why, and the batch's submitted mark
-  (§7.2) keeps it from being released or forgotten while its rows may still land.
+  (§7.2) keeps it from being released, and Forget reads the account's activities only after the
+  mark's hold has expired.
 - **It resolves with a summary that isn't a full success.** The host layer needs
   `summary.success: true` with `summary.imported` and `persistedRows` both equal to the number of
   rows sent; anything else is a failure. Two cases are known from the spike: an empty `import([])`
