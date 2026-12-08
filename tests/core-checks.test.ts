@@ -955,16 +955,19 @@ test("step 7, PR #7 follow-up: a distinctive Sale Ref never appears in a C9 gain
   ]);
   const base = { ...r.st.realised[0], saleDate: "2026-11-19", purchaseDate: "2026-11-18", saleAmount: D("15"), purchaseAmount: D("10"), gain: D("5") };
   const refs = ["SR-ZQX7-UNIQUE-4419", "zz~sale ref~qq", "SALEREF-ONLY-HERE-0"];
-  // One group of another security (no sale matches it), one on the wrong date, one a share too many.
+  // One group of another security (no sale matches it), one on the wrong date, one a share too many,
+  // each on a row of its own.
+  const own = (i: number) => ({ source: { ...base.source, record: base.source.record + 100 + i, line: base.source.line + 100 + i } });
   const groups = [
-    gainsRow(base, { saleRef: refs[0], isin: Q2 }),
-    gainsRow(base, { saleRef: refs[1], isin: Q, saleDate: "2026-11-18" }),
-    gainsRow(base, { saleRef: refs[2], isin: Q, saleQuantity: D("2"), purchaseQuantity: D("2") }),
+    gainsRow(base, { saleRef: refs[0], isin: Q2, ...own(0) }),
+    gainsRow(base, { saleRef: refs[1], isin: Q, saleDate: "2026-11-18", ...own(1) }),
+    gainsRow(base, { saleRef: refs[2], isin: Q, saleQuantity: D("2"), purchaseQuantity: D("2"), ...own(2) }),
   ];
   const report = check(r, { st: { ...r.st, realised: [...r.st.realised, ...groups] }, analysis: { ...r.analysis, replay } });
   const unmatched = result(report, "C9").findings.filter((f) => f.code === "gains-group-unmatched");
-  assert.equal(unmatched.length, 3, "each group is reported");
-  for (const f of unmatched) assert.ok(f.at.length > 0, "by its rows");
+  // Each group is reported by its own row, in whatever order.
+  const rowOf = (g: (typeof groups)[number]) => JSON.stringify([{ file: g.source.file, report: "capitalGainLoss", ...pick(g.source) }]);
+  assert.deepEqual(unmatched.map((f) => JSON.stringify(f.at)).sort(), groups.map(rowOf).sort());
   const text = JSON.stringify(report);
   for (const ref of refs) assert.ok(!text.includes(ref), "the Sale Ref isn't in the report");
 });

@@ -1116,40 +1116,49 @@ test("mounted: a confirmation's follow-up read doesn't start once its screen is 
   await p.close();
 });
 
-test("mounted: a read queued behind one in flight doesn't start once its screen is retired", { skip }, async () => {
-  const { p, errors, quiet } = await page();
-  await p.evaluate(() => window.harness.host.addAccount({ name: "Made-up empty" }));
-  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
-  // A create whose reply is lost: Create stays off, and the screen offers to read again.
-  await p.evaluate(() => (window.harness.host.createMode = "late"));
-  await p.getByRole("button", { name: "Create an account named PMS" }).click();
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
-  await p.evaluate(() => {
-    window.gate = new Promise((r) => (window.letGo = r));
-    // The next read waits for the test, after its salt read.
-    window.harness.host.hooks.push(async (e) => {
-      if (e.name === "listAccounts" && e.phase === "before" && !window.held) {
-        window.held = true;
-        await window.gate;
-      }
+test("mounted: a read queued behind one in flight doesn't start once its screen is retired; kept mounted, it starts when the gate opens", { skip }, async () => {
+  for (const retire of [true, false]) {
+    const { p, errors, quiet } = await page();
+    await p.evaluate(() => window.harness.host.addAccount({ name: "Made-up empty" }));
+    await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+    // A create whose reply is lost: Create stays off, and the screen offers to read again.
+    await p.evaluate(() => (window.harness.host.createMode = "late"));
+    await p.getByRole("button", { name: "Create an account named PMS" }).click();
+    await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
+    await p.evaluate(() => {
+      window.gate = new Promise((r) => (window.letGo = r));
+      // The next read waits for the test, after its salt read.
+      window.harness.host.hooks.push(async (e) => {
+        if (e.name === "listAccounts" && e.phase === "before" && !window.held) {
+          window.held = true;
+          await window.gate;
+        }
+      });
     });
-  });
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
-  await p.waitForFunction(() => window.held === true);
-  // An answer meanwhile: its follow-up read queues behind the one in flight.
-  await p.getByLabel(/Made-up empty/).check();
-  await p.getByRole("button", { name: "Use this account" }).click();
-  await p.waitForTimeout(100);
-  await p.evaluate(() => window.harness.clear());
-  // React unmounts on its own schedule: the screen is gone once its card is.
-  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
-  await countSaltReads(p);
-  await p.evaluate(() => window.letGo());
-  await p.waitForTimeout(200);
-  assert.equal(await p.evaluate(() => window.saltReads), 0, "the queued read never started");
-  assert.deepEqual(errors, []);
-  await quiet();
-  await p.close();
+    await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+    await p.waitForFunction(() => window.held === true);
+    // An answer meanwhile: its write lands, and its follow-up read queues behind the one in flight.
+    await p.getByLabel(/Made-up empty/).check();
+    await p.getByRole("button", { name: "Use this account" }).click();
+    await p.waitForFunction(() => [...window.harness.host.storage.keys()].some((k) => k.startsWith("client:")));
+    if (retire) {
+      await p.evaluate(() => window.harness.clear());
+      // React unmounts on its own schedule: the screen is gone once its card is.
+      await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+    }
+    await countSaltReads(p);
+    await p.evaluate(() => window.letGo());
+    if (retire) {
+      await p.waitForTimeout(200);
+      assert.equal(await p.evaluate(() => window.saltReads), 0, "the queued read never started");
+    } else {
+      // The control: the same answer's follow-up, its screen kept, starts once the read before it settles.
+      await p.waitForFunction(() => window.saltReads > 0);
+    }
+    assert.deepEqual(errors, []);
+    await quiet();
+    await p.close();
+  }
 });
 
 /** Made-up results: IND's search finds a listing a typed search on POW's card finds too, beside one of its own. */

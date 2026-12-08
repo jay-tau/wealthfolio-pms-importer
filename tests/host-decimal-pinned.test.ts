@@ -62,17 +62,25 @@ test("pinned (C3, C8): an underscore at the 64-bit stage's rounding place reads 
   assert.equal(multiplierIsOne(asset("9e28")), true);
 });
 
-test("pinned (C3): an asset whose multiplier text the crate reads as 0.9 is refused before anything is sent", async () => {
-  const w = world();
-  const s01 = ["s01-inception/transaction-statement.csv", "s01-inception/bank-book.csv", "s01-inception/open-lots.csv", "s01-inception/capital-gain-loss.csv", "s01-inception/portfolio-appraisal.csv", "s01-inception/capital-register.csv"];
-  const accountId = await answerFirstRun(w, statementOf(s01));
-  // An existing asset for IND's listing, its multiplier given as text the crate reads as 0.9.
-  const listing = (await readListing(w.host, IND))!;
-  w.host.addAsset({ symbol: listing.symbol, name: "MADE-UP INDUSTRIES", metadata: { contractMultiplier: "0." + "0".repeat(27) + "9_5e27" } });
-  const screen = await evaluateDrop(w.deps, accountId, statementOf(s01));
-  const base = w.host.calls.length;
-  const o = await importDrop(w.deps, screen);
-  assert.notEqual(o.kind, "imported");
-  assert.equal(w.host.calls.slice(base).includes("importActivities"), false);
-  assert.equal(w.host.rows.filter((r) => r.accountId === accountId).length, 0);
+test("pinned (C3): an import whose asset's multiplier text the crate reads as 0.9 stops at the asset check before importActivities; at 1 it's sent", async () => {
+  for (const multiplier of ["0." + "0".repeat(27) + "9_5e27", "1"]) {
+    const w = world();
+    const s01 = ["s01-inception/transaction-statement.csv", "s01-inception/bank-book.csv", "s01-inception/open-lots.csv", "s01-inception/capital-gain-loss.csv", "s01-inception/portfolio-appraisal.csv", "s01-inception/capital-register.csv"];
+    const accountId = await answerFirstRun(w, statementOf(s01));
+    // An existing asset for IND's listing, its multiplier given as text.
+    const listing = (await readListing(w.host, IND))!;
+    w.host.addAsset({ symbol: listing.symbol, name: "MADE-UP INDUSTRIES", metadata: { contractMultiplier: multiplier } });
+    const screen = await evaluateDrop(w.deps, accountId, statementOf(s01));
+    const base = w.host.calls.length;
+    const o = await importDrop(w.deps, screen);
+    const sent = w.host.calls.slice(base).includes("importActivities");
+    if (multiplier === "1") {
+      assert.equal(o.kind, "imported", "the control: the same asset at 1");
+      assert.ok(sent);
+      continue;
+    }
+    assert.ok(o.kind === "failed" && o.error.code === "check-import-asset", JSON.stringify(o));
+    assert.equal(sent, false);
+    assert.equal(w.host.rows.filter((r) => r.accountId === accountId).length, 0);
+  }
 });
