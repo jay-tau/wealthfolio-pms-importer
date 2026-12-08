@@ -54,6 +54,8 @@ export const CREATE_PENDING =
   "A new account may still appear: Wealthfolio didn't confirm the last one. If an empty account named PMS is listed, choose it; Create comes back two minutes after that attempt.";
 export { CREATE_SETTLED_MS } from "../../host/index.ts";
 export const STALE = "Wealthfolio couldn't be read after the last answer, so nothing else can be answered until it is.";
+/** The notices that ask for a choice in the picker: once a read finds a choice saved elsewhere, the picker is gone. */
+const ASKS_TO_CHOOSE = new Set([CHOOSE_REFUSED, CREATE_UNCERTAIN, CREATE_NOT_REMEMBERED, CREATE_UNUSABLE, CREATE_TAKEN, CREATE_PENDING]);
 
 interface CardState {
   suggestions?: ListingSuggestions;
@@ -293,10 +295,14 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       }
     });
 
+  // A read that finds a choice this screen didn't make (another tab's, saved while Create or a pick
+  // ran) says so in place of a notice that asks to choose below.
+  const shownNotice = state.account && !chosen && notice !== undefined && ASKS_TO_CHOOSE.has(notice) ? CHOSEN_ELSEWHERE : notice;
+
   return (
     <div className="flex flex-col gap-4">
       {loadProblem && <p role="alert" className="text-destructive text-sm">{loadProblem}</p>}
-      {notice && <p role="status" className="text-sm">{notice}</p>}
+      {shownNotice && <p role="status" className="text-sm">{shownNotice}</p>}
       {(stale || createHeld) && !busy && (
         <p className="flex flex-wrap items-center gap-2 text-sm">
           {stale ? STALE : CREATE_PENDING}

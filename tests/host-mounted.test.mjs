@@ -893,6 +893,28 @@ test("mounted: a pick made stale by another tab's choice isn't saved over it; th
   await p.close();
 });
 
+test("mounted: a choice another tab saves while Create runs: the read after it says that choice stands, not to choose below", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  const theirs = await p.evaluate(() => window.harness.host.addAccount({ name: "Made-up theirs" }).id);
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor();
+  // Another tab saves its choice while the create is on its way.
+  await p.evaluate(([c, id]) => {
+    window.harness.host.hooks.push((e) => {
+      if (e.name === "createAccount" && e.phase === "after") window.harness.saveChoice(c, id);
+    });
+  }, [CLIENT, theirs]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  // The read after the create finds the other tab's choice: no picker, and the notice says why.
+  await p.getByText("Another tab has already chosen an account for these statements, and that choice stands.").waitFor();
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor({ state: "detached" });
+  assert.equal(await p.getByText(/Choose it below/).count(), 0);
+  await p.getByText("ISIN INE000X01014").waitFor();
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
 test("mounted: a refused confirmation keeps its message through the read and the ranking after it", { skip }, async () => {
   const { p, errors, quiet } = await page();
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
