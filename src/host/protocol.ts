@@ -106,6 +106,8 @@ export type ImportOutcome =
 
 interface Run {
   stage: ImportStage;
+  /** Told of each stage as the run enters it (the page shows it). */
+  onStage?: (stage: ImportStage) => void;
   /**
    * Completion events counted when this run called `import`: a read after a later one is fresh
    * (§6). Infinity until then: a run that sends nothing (a recovery) has no event of its own, so it
@@ -120,10 +122,20 @@ interface Run {
   unsubscribe: (() => unknown)[];
 }
 
-/** Runs §7.2 steps 1–4 for the drop the screen evaluated, under the account's lock. */
-export function importDrop(deps: HostDeps, screen: Evaluation): Promise<ImportOutcome> {
+/** The run enters a stage: recorded (a failure names it) and told to the page. */
+function enter(run: Run, stage: ImportStage): void {
+  run.stage = stage;
+  run.onStage?.(stage);
+}
+
+/**
+ * Runs §7.2 steps 1–4 for the drop the screen evaluated, under the account's lock. `onStage` hears
+ * each stage as the run enters it, "rerun" first, once the lock is taken.
+ */
+export function importDrop(deps: HostDeps, screen: Evaluation, onStage?: (stage: ImportStage) => void): Promise<ImportOutcome> {
   return deps.locks.run(accountLockKey(screen.accountId), async () => {
-    const run: Run = { stage: "rerun", baseline: Number.POSITIVE_INFINITY, expected: null, session: deps, recalc: new Recalculation(), unsubscribe: [] };
+    const run: Run = { stage: "rerun", baseline: Number.POSITIVE_INFINITY, expected: null, session: deps, recalc: new Recalculation(), unsubscribe: [], ...(onStage ? { onStage } : {}) };
+    onStage?.("rerun");
     try {
       const planned = await deps.locks.run(LISTINGS_LOCK, () => planAndSend(deps, screen, run));
       if ("kind" in planned) return planned;
@@ -185,13 +197,13 @@ async function planAndSend(deps: HostDeps, screen: Evaluation, run: Run): Promis
   run.expected = fresh.record.kind === "ok" ? fresh.record.text : null;
 
   // Step 2.
-  run.stage = "stage";
+  enter(run, "stage");
   const prior = fresh.record.kind === "ok" ? fresh.record.record : undefined;
   const staged = recordWithBatch(analysis, prior, prior ? prior.generation : deps.random.generation());
   await writeOwnRecord(host, accountId, run, staged);
 
   // Step 3.
-  run.stage = "import";
+  enter(run, "import");
   await expectPinnedZone(host, staged);
   const rows: ImportRow[] = analysis.toSend.map((i) => ({ ...analysis.plan[i].row, accountId }));
   if (rows.length || analysis.holdingsCheck) {
@@ -260,7 +272,7 @@ async function planAndSend(deps: HostDeps, screen: Evaluation, run: Run): Promis
     await writeOwnRecord(host, accountId, run, current);
     checkSummary(result, rows.length);
   }
-  run.stage = "read-back";
+  enter(run, "read-back");
   const afterImport = await readBack(host, accountId, staged.timezone);
   const { resolved, toRecord } = await resolveAssets(host, analysis, fresh.listings, afterImport, sentAssets);
   // The rows are checked before any asset is recorded: a mapping records an asset only once its
@@ -283,14 +295,14 @@ async function waitAndPublish(deps: HostDeps, accountId: string, p: Planned, run
   const { host } = deps;
   const { analysis, staged, resolved } = p;
   if (analysis.holdingsCheck) {
-    run.stage = "wait";
+    enter(run, "wait");
     await waitForHoldings(deps, accountId, expectedHoldings(analysis, { ...toCoreListings(p.listings), ...resolved }), run.recalc, run.baseline);
   }
   // Step 4. Each write comes right after its validation group (spec §7.2's tab rule): the
   // activities read back and verified (`commit`, and no foreign row), the zone, C3's facts, then
   // the record, with no other call between; each group must give the same checkpoint as the first
   // (an instant moved within its day during the writes changes the digest, and stops it).
-  run.stage = "read-back";
+  enter(run, "read-back");
   // The activities, C3, then the zone last (so a change to it while the others are read is seen),
   // and `commit` on what they say.
   const validate = async () => {
@@ -305,7 +317,7 @@ async function waitAndPublish(deps: HostDeps, accountId: string, p: Planned, run
       throw new HostError("read-back", { readBack: { changedDuringPublish: true } });
     }
   };
-  run.stage = "publish";
+  enter(run, "publish");
   // Only the drop's new dates: a committed date's key (on or before the record's `to`) is never
   // written, so one deleted or changed meanwhile stays as C5 will find it, and the re-evaluation
   // before the checkpoint refuses.

@@ -55,7 +55,7 @@ export function ListingCard({
   const picked = kept >= 0 ? kept : suggestions?.preselected;
   const chosen = searching || picked === undefined ? undefined : options[picked];
   return (
-    <Card>
+    <Card data-listing-card="">
       <CardHeader>
         <CardTitle>{name}</CardTitle>
         <CardDescription>

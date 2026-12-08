@@ -1,0 +1,175 @@
+// The page's fixed texts (spec §10): each is fixed, or built only from positions (files, records,
+// lines, columns, days) and counts. Tests read every one of them to check that nothing else ever
+// reaches the screen.
+
+import type { CheckId, CheckStatus } from "../../core/index.ts";
+import type { ImportStage } from "../../host/index.ts";
+import { REPORT_NAMES, type Source } from "../../wealthspectrum/index.ts";
+
+export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+export const STATUS_LABELS: Record<CheckStatus, string> = {
+  pass: "Passes",
+  fail: "Fails",
+  "not-applicable": "Nothing to check",
+  "not-evaluated": "Not checked",
+};
+
+/** What to compare, or what to do, when a check fails (the finding's positions say where). */
+export const CHECK_HINTS: Record<CheckId, string> = {
+  C1: "Export the named report again from the portal, unchanged, and drop all the files again.",
+  C2: "Drop the reports of one client for one period, all exported for the same dates.",
+  C3: "Use an active, unarchived INR securities account that tracks transactions, uses FIFO cost basis and holds only this add-on's activities, or fix this one in Wealthfolio.",
+  C4: "Compare the named Bank Book rows with the trades, STT and deposits they should settle, in the files.",
+  C5: "Compare the named Bank Book rows' Balance with the rows before them, and the footers with the rows' sums.",
+  C6: "Compare the Portfolio Appraisal's Cash and Cash Rec/Payable with the Bank Book's closing balance and the trades pending at the period's end.",
+  C7: "Compare Open Lots' quantity of each security with the trades in these and earlier imports.",
+  C8: "Compare the named Open Lots rows with the buys they came from.",
+  C9: "Compare the named Statement of Capital Gain/Loss rows with the sales and the lots they relieve.",
+  C10: "Compare the Capital Register's credits with the Bank Book's Cash Deposits rows.",
+  C11: "These files give different activities for days already imported, or imported activities were changed or deleted in Wealthfolio. To start over: delete this account's activities from this add-on in Wealthfolio, forget the account in Settings below, then drop files from the account's inception.",
+};
+
+/** Hints for findings that need their own (others take their check's). */
+export const FINDING_HINTS: Partial<Record<string, string>> = {
+  "period-out-of-range": "The add-on handles dates from 1 January 1990 to 31 December 2099.",
+  timezone: "Set Wealthfolio's timezone back to the one this account's first import was made in, then drop the files again.",
+  "client-code": "These files are another client's: drop them for the account chosen for that client.",
+  "first-import-opening": "This is the account's first import: drop reports that start at the account's inception.",
+  "first-import-lot": "This is the account's first import: drop reports that start at the account's inception.",
+  "first-import-purchase": "This is the account's first import: drop reports that start at the account's inception.",
+  digest: "Activities this add-on imported were changed or deleted in Wealthfolio. Undo the change, or start over: delete this account's activities from this add-on, forget the account in Settings below, and drop files from its inception.",
+  generation: "The add-on's saved record of this account can't be read. Delete this account's activities from this add-on in Wealthfolio, forget the account in Settings below, then drop files from its inception.",
+  "not-posted": "Post or delete this add-on's draft activities in Wealthfolio, then drop the files again.",
+  "foreign-activity": "Use an account that only this add-on imports into.",
+  forgetting: "Press Forget this account in Settings below again; it finishes what it started.",
+  "record-size": "This account's history is too long for the add-on's saved record.",
+  "pairing-budget": "Too many settlement rows are interchangeable for the add-on to check within its work budget.",
+  "matching-budget": "Too many sales or lots are interchangeable for the add-on to check within its work budget.",
+  "printed-prices": "This PMS's printed prices don't reproduce its cash, so the add-on can't import it exactly.",
+};
+
+/** Each stage of an import (spec §7.2 steps 1–4), as the page shows it while it runs. */
+export const IMPORT_STAGES: Record<ImportStage, string> = {
+  rerun: "Checking everything again against Wealthfolio",
+  stage: "Saving the import's plan",
+  import: "Sending the activities to Wealthfolio",
+  wait: "Waiting for Wealthfolio's holdings to match the statement (up to two minutes)",
+  "read-back": "Reading the stored activities back and checking them",
+  publish: "Saving the checkpoint",
+};
+
+const KIND_WORDS: Record<string, [string, string]> = {
+  DEPOSIT: ["deposit", "deposits"],
+  BUY: ["buy", "buys"],
+  SELL: ["sale", "sales"],
+  FEE: ["charge", "charges"],
+  CREDIT: ["credit", "credits"],
+  STT: ["STT charge", "STT charges"],
+  ROUNDING: ["rounding", "roundings"],
+};
+
+/** A source row, as the screen names it. */
+export const rowText = (file: number | undefined, report: keyof typeof REPORT_NAMES, source: Source): string =>
+  `${file !== undefined ? `File ${file} (${REPORT_NAMES[report]})` : REPORT_NAMES[report]}, record ${source.record} (line ${source.line})`;
+
+export const TEXT = {
+  title: "PMS Importer",
+  dropHere: "Drop all the reports of one period here, or choose them",
+  choose: "Choose files",
+  dropDisabled: "An import is running; drop more files once it's done.",
+  checklistTitle: "Reports",
+  required: "required",
+  sale: "needed when the period has a sale",
+  pending: "needed when trades are pending at the period's end",
+  optional: "optional",
+  recognised: (file: number) => `file ${file}`,
+  notDropped: "not dropped",
+  unrecognisedTitle: "Files not recognised",
+  reading: "Reading the files…",
+  readingWealthfolio: "Reading Wealthfolio…",
+  analysing: "Pairing the Bank Book with the trades and replaying the lots…",
+  checking: "Checking the reports against each other…",
+  elapsed: (s: number) => `${s} s`,
+  cancel: "Cancel",
+  cancelled: "Stopped. Drop the files again to check them.",
+  filesRefused: "These files can't be read as they are, so nothing else was checked:",
+  notChecked: "The checks after these weren't run, because the files didn't read. Fix what's named above and drop all the files again.",
+  checksTitle: "Checks",
+  otherTitle: "Other problems",
+  hostTitle: "Wealthfolio",
+  storedRows: (n: number) => `concerns ${plural(n, "activity", "activities")} this add-on imported earlier`,
+  storedDays: (days: string[]) => `the stored balance of ${days.join(", ")}`,
+  securityAt: (file: number | undefined, source: Source) => `the security first traded at ${rowText(file, "transactionStatement", source)}`,
+  matches: (to: string) => `Matches the statement up to ${to}`,
+  doesNotMatch: (n: number) => `Doesn't match: ${plural(n, "problem")}`,
+  period: (from: string, to: string) => `These files cover ${from} to ${to}.`,
+  recovery: "These files finish an import of the same files that didn't finish: only what's missing is sent.",
+  toAdd: (n: number) => (n === 0 ? "Nothing new to add: every activity of these files is already imported." : `${plural(n, "activity", "activities")} to add:`),
+  dayLine: (d: string, n: number, kinds: string) => `${d}: ${plural(n, "activity", "activities")} (${kinds})`,
+  kindCount: (kind: string, n: number) => `${n} ${KIND_WORDS[kind]?.[n === 1 ? 0 : 1] ?? kind.toLowerCase()}`,
+  alreadyImported: (n: number) => `${plural(n, "activity", "activities")} already imported.`,
+  settlements: (n: number) => `${plural(n, "earlier trade")} settle in this period.`,
+  pendingAtTo: (n: number) => `${plural(n, "trade")} still pending at the period's end.`,
+  totalsTitle: "Against the statement",
+  totalCash: "Cash",
+  totalHoldings: "Holdings and their cost",
+  totalRealised: "Realised gains",
+  totalStatus: { match: "matches", differ: "differs", unchecked: "not checked", none: "nothing to compare" },
+  holdingsAfter: "After the import, the add-on waits for Wealthfolio's holdings to match the statement.",
+  noHoldingsCheck: "These files end before the account's latest import, so Wealthfolio's holdings aren't compared after it.",
+  gap: (lastTo: string, from: string, downloadFrom: string) => `Your last import ended ${lastTo}. These files start ${from}. Download them from ${downloadFrom}.`,
+  openBatch: (from: string, to: string) => `An import of ${from} to ${to} didn't finish: drop those files again to finish it, or release it in Settings below if it sent nothing.`,
+  importButton: "Import",
+  finishButton: "Finish the import",
+  importDisabled: "Import is off while any check fails.",
+  heldTitle: "Waiting for an earlier import",
+  heldLeft: (left: string) => `About ${left} left. Reloading the add-on starts the ten minutes again.`,
+  heldOver: "The wait is over: check again.",
+  checkAgain: "Check again",
+  readAgain: "Read Wealthfolio again",
+  imported: (n: number) => (n === 0 ? "Done. Nothing new was sent; the checkpoint is saved." : `Imported ${plural(n, "activity", "activities")}. The checkpoint is saved.`),
+  holdingsMatched: "Wealthfolio's holdings match the statement.",
+  changed: "Something changed in Wealthfolio since the check, so nothing was imported. These are the new results.",
+  refusedOnRerun: "The check found a problem when it ran again under the import's lock, so nothing was imported.",
+  failedTitle: "The import didn't finish",
+  batchOpen: "The import is unfinished: drop the same files again to finish it.",
+  batchClosed: "Nothing was left unfinished.",
+  batchUnknown: "The add-on couldn't read whether the import is unfinished.",
+  evaluationFailed: "Wealthfolio couldn't be read for this check.",
+  settingsTitle: "Settings",
+  settingsIntro: "The accounts this add-on keeps a saved history for.",
+  noAccounts: "No account has a saved history yet.",
+  unfinished: "an import is unfinished",
+  forgetting: "Forget didn't finish",
+  unreadableRecord: "its saved record can't be read",
+  release: "Release the unfinished import",
+  forget: "Forget this account…",
+  forgetConfirmTitle: "Forget this account?",
+  forgetConfirm: "The add-on deletes its saved history of this account (not Wealthfolio's activities, which must already be deleted). The next drop into it is a first import, from the account's inception.",
+  forgetYes: "Forget it",
+  forgetNo: "Keep it",
+  clearAsset: "Clear the deleted asset from this security's listing",
+  cleared: "Cleared. Drop the files again.",
+  notCleared: "Wealthfolio doesn't say for certain that the asset is gone, so nothing was cleared.",
+};
+
+export const FORGET_OUTCOMES = {
+  forgotten: "Forgotten: the add-on's saved history of this account is gone. Drop files from the account's inception to import into it again.",
+  nothing: "There's nothing to forget for this account.",
+  activitiesRemain: (n: number) => `The account still has ${plural(n, "activity", "activities")} from this add-on. Delete this add-on's activities in Wealthfolio first, then forget it.`,
+  accountHidden: "Wealthfolio doesn't list this account as active and not archived, so the add-on can't see that its activities are gone. Unarchive it, or make it active, first.",
+  pending: (left: string) => `An import into this account may still finish. Try again in about ${left} (reloading the add-on starts the ten minutes again).`,
+  stopped: "The account's saved record changed while Forget ran (perhaps in another tab), so it stopped. Try again.",
+  failed: "Forget didn't finish: press Forget this account again.",
+};
+
+export const RELEASE_OUTCOMES = {
+  released: "Released: the unfinished import is cleared.",
+  nothing: "There's no unfinished import to release.",
+  submitted: "This import was handed to Wealthfolio, so it can't be released: drop the same files again to finish it.",
+  rowsWritten: (n: number) => `This import already stored ${plural(n, "activity", "activities")}, so it can't be released: drop the same files again to finish it, or forget the account.`,
+  historyChanged: "This account's imported activities changed, so what the import did can't be shown: it can't be released.",
+  accountHidden: FORGET_OUTCOMES.accountHidden,
+  stopped: "The account's saved record changed while the release ran (perhaps in another tab). Try again.",
+};

@@ -1,0 +1,168 @@
+// The check screen's view model (src/components/check-screen/view.ts): what the page shows, from the
+// parser's drop and the host's evaluation, against the fixtures' hand-calculated results. Every text
+// is fixed or built from positions, days and counts: no figure, name, ISIN or client code from the
+// files ever reaches it. Made-up fixtures only.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { problemReport } from "../src/core/index.ts";
+import { type Evaluation, type ForgetOutcome, IMPORT_SETTLED_MS, type ReleaseOutcome, HostError, evaluateDrop, importDrop } from "../src/host/index.ts";
+import { readDrop } from "../src/wealthspectrum/index.ts";
+import { CHECK_HINTS, FINDING_HINTS, FORGET_OUTCOMES, IMPORT_STAGES, RELEASE_OUTCOMES, STATUS_LABELS, TEXT } from "../src/components/check-screen/texts.ts";
+import {
+  blockerViews, checkViews, checklist, day, duration, forgetText, holdLeft, otherViews, releaseText, summary, totals, unrecognisedFiles, verdict,
+} from "../src/components/check-screen/view.ts";
+import { answerFirstRun, read, statementOf, world } from "./support/host-world.ts";
+
+const json = (p: string) => JSON.parse(read(p));
+const filesOf = (dir: string, name: string): Record<string, string> =>
+  json(`${dir}/expected.json`).steps.find((s: { drop: string }) => s.drop === name || s.drop.startsWith(`${name}:`) || s.drop.startsWith(`${name} `)).files;
+const S01 = () => filesOf("s01-inception", "s01");
+
+/** Every text a view gives, flattened. */
+function texts(e: Evaluation): string[] {
+  const checks = checkViews(e.report, e);
+  const s = summary(e);
+  return [
+    verdict(e).text, ...checks.flatMap((c) => [c.title, c.statusLabel, c.hint ?? "", ...c.findings.flatMap((f) => [f.message, ...f.days])]),
+    ...otherViews(e.report, e).flatMap((o) => [o.finding.message, o.hint ?? ""]), ...blockerViews(e).flatMap((b) => [b.text, b.where ?? ""]),
+    ...(s ? [s.period.from, s.period.to, ...s.days.flatMap((d) => [d.day, d.kinds])] : []), ...totals(e.report).map((t) => t.label),
+  ];
+}
+
+/** The files' values that must never be shown: names, ISINs, the client code and any figure with a decimal point. */
+function forbidden(paths: string[]): string[] {
+  const out = new Set<string>();
+  for (const p of paths) {
+    for (const cell of read(p).split(/[,\n"]/)) {
+      const c = cell.trim();
+      if ((/EXAMPLE|^IN[EF]000[A-Z0-9]{5}\d$|^ZZ\d{4}$/.test(c) && c.length >= 6) || (/^-?\d[\d,]*\.\d+$/.test(c) && Number(c.replace(/,/g, "")) !== 0)) out.add(c);
+    }
+  }
+  return [...out];
+}
+
+const clean = (label: string, e: Evaluation, paths: string[]) => {
+  const all = texts(e).join("\n");
+  for (const v of forbidden(paths)) assert.ok(!all.includes(v), `${label}: a value from the files is shown`);
+};
+
+test("checklist: each report ticked with its file's position once recognised; unrecognised files by position and problem only", () => {
+  const drop = readDrop([read("s01-inception/bank-book.csv"), "not,a,report\n", read("s01-inception/transaction-statement.csv")]);
+  const items = checklist(drop);
+  assert.deepEqual(items.map((i) => [i.kind, i.file ?? null, i.need]), [
+    ["transactionStatement", 3, "required"], ["bankBook", 1, "required"], ["openLots", null, "required"], ["capitalGainLoss", null, "sale"],
+    ["portfolioAppraisal", null, "pending"], ["capitalRegister", null, "optional"],
+  ]);
+  assert.deepEqual(checklist(undefined).every((i) => i.file === undefined), true);
+  const un = unrecognisedFiles(drop);
+  assert.deepEqual(un.map((u) => u.file), [2]);
+  assert.match(un[0].problems[0], /^File 2 isn't a recognised WealthSpectrum report\./);
+});
+
+test("a parser refusal: C1 fails with its findings and hint, the later checks aren't checked, and no value is shown", () => {
+  const s06 = json("s06-each-check/expected.json").steps.find((s: { drop: string }) => s.drop === "C1 tampered");
+  const files = Object.values({ ...S01(), ...s06.files }) as string[];
+  const drop = readDrop(files.map(read));
+  assert.equal(drop.statement, undefined);
+  const report = problemReport(drop.problems);
+  const views = checkViews(report);
+  assert.equal(views[0].status, "fail");
+  assert.equal(views[0].hint, CHECK_HINTS.C1);
+  assert.ok(views.slice(2).every((c) => c.status === "not-evaluated" && c.statusLabel === STATUS_LABELS["not-evaluated"] && c.hint === undefined));
+  const shown = views.flatMap((c) => c.findings.map((f) => f.message)).join("\n");
+  for (const v of forbidden(files)) assert.ok(!shown.includes(v));
+});
+
+test("an importable drop: the verdict names the period's end, the summary counts by day and kind, the totals match", async () => {
+  const w = world();
+  const accountId = await answerFirstRun(w, statementOf(S01()));
+  const e = await evaluateDrop(w.deps, accountId, statementOf(S01()));
+  assert.deepEqual(verdict(e), { ok: true, text: "Matches the statement up to 19/11/2026" });
+  const s = summary(e)!;
+  assert.deepEqual(s.period, { from: "16/11/2026", to: "19/11/2026" });
+  assert.equal(s.toAdd, 20);
+  assert.deepEqual(s.days.map((d) => [d.day, d.count]), [["16/11/2026", 5], ["17/11/2026", 5], ["18/11/2026", 3], ["19/11/2026", 7]]);
+  assert.equal(s.days[0].kinds, "1 deposit, 2 buys, 1 STT charge, 1 rounding");
+  assert.equal(s.days[3].kinds, "1 buy, 2 sales, 3 STT charges, 1 rounding");
+  assert.deepEqual([s.alreadyImported, s.settlements, s.pending, s.recovery, s.holdingsCheck], [0, 0, 2, false, true]);
+  assert.deepEqual(totals(e.report).map((t) => t.status), ["match", "match", "match"]);
+  assert.ok(checkViews(e.report, e).every((c) => c.hint === undefined));
+  clean("s01", e, Object.values(S01()));
+  // After the import, the next day's drop settles the pending trades: carry-ins counted.
+  await importDrop(w.deps, e);
+  const next = await evaluateDrop(w.deps, accountId, statementOf(filesOf("s03-next-day", "s03")));
+  assert.equal(summary(next)!.settlements, 2);
+});
+
+test("refusals: the gap names the days to download, an open batch its period, each failing check says what to do", async () => {
+  const w = world();
+  const accountId = await answerFirstRun(w, statementOf(S01()));
+  await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01())));
+  const gapFiles = filesOf("s05-refusals", "gap");
+  const gap = await evaluateDrop(w.deps, accountId, statementOf(gapFiles));
+  const c2 = checkViews(gap.report, gap).find((c) => c.check === "C2")!;
+  assert.match(c2.hint!, /^Your last import ended 19\/11\/2026\. These files start \d\d\/11\/2026\. Download them from 20\/11\/2026\.$/);
+  assert.equal(verdict(gap).ok, false);
+  assert.match(verdict(gap).text, /^Doesn't match: \d+ problems?$/);
+  clean("gap", gap, Object.values(gapFiles));
+  // An open batch of another period: its period, and the way out.
+  w.host.hooks.push((ev) => {
+    if (ev.name === "importActivities" && ev.phase === "before") throw new Error("crash");
+  });
+  const s03 = statementOf(filesOf("s03-next-day", "s03"));
+  const failed = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, s03));
+  assert.ok(failed.kind === "failed" && failed.batchOpen === true);
+  w.host.hooks = [];
+  const other = await evaluateDrop(w.deps, accountId, statementOf(filesOf("s12-pending-across", "a")));
+  const c3 = checkViews(other.report, other).find((c) => c.check === "C3")!;
+  assert.equal(c3.status, "fail");
+  assert.match(c3.hint!, /^An import of 20\/11\/2026 to 25\/11\/2026 didn't finish: drop those files again to finish it, or release it in Settings below if it sent nothing\.$/);
+  // The same files again: held until the crashed submission can't land, with the time left.
+  const held = await evaluateDrop(w.deps, accountId, s03);
+  assert.deepEqual(held.blockers.map((b) => b.code), ["import-pending"]);
+  const left = holdLeft(held, w.deps)!;
+  assert.ok(left > 0 && left <= IMPORT_SETTLED_MS, `${left}`);
+  w.clock.advance(IMPORT_SETTLED_MS);
+  assert.equal(holdLeft(held, w.deps), 0, "the wait is over: check again");
+  const recovered = await evaluateDrop(w.deps, accountId, s03);
+  assert.equal(holdLeft(recovered, w.deps), undefined);
+  assert.equal(summary(recovered)!.recovery, true);
+});
+
+test("host refusals name a security by its first trade's row, and stored rows by count, never by name or ISIN", async () => {
+  const w = world();
+  const st = statementOf(S01());
+  const accountId = await answerFirstRun(w, st);
+  // A confirmed listing taken away: its card would reopen, and the drop is refused for it.
+  w.host.storage.delete("isin:INE000Y01012");
+  const e = await evaluateDrop(w.deps, accountId, st);
+  const views = blockerViews(e);
+  assert.deepEqual(views.map((b) => b.code), ["listing-needed"]);
+  assert.match(views[0].where!, /^the security first traded at File \d \(Transaction Statement\), record \d+ \(line \d+\)$/);
+  clean("listing-needed", e, Object.values(S01()));
+});
+
+test("texts: durations, days, and every outcome of Forget and release in fixed words", () => {
+  assert.equal(day("2026-11-05"), "05/11/2026");
+  assert.deepEqual([duration(0), duration(1), duration(61_000), duration(600_000)], ["0 min 00 s", "0 min 01 s", "1 min 01 s", "10 min 00 s"]);
+  const error = new HostError("host-call", { call: "storage.set" });
+  const forget: [ForgetOutcome, string][] = [
+    [{ kind: "forgotten" }, FORGET_OUTCOMES.forgotten], [{ kind: "nothing" }, FORGET_OUTCOMES.nothing],
+    [{ kind: "activities-remain", count: 2 }, FORGET_OUTCOMES.activitiesRemain(2)], [{ kind: "account-hidden" }, FORGET_OUTCOMES.accountHidden],
+    [{ kind: "import-pending", waitMs: 90_000 }, FORGET_OUTCOMES.pending("1 min 30 s")], [{ kind: "stopped", reason: "record-gone" }, FORGET_OUTCOMES.stopped],
+    [{ kind: "failed", error }, `${error.message} ${FORGET_OUTCOMES.failed}`],
+  ];
+  for (const [o, want] of forget) assert.equal(forgetText(o), want);
+  const release: [ReleaseOutcome, string][] = [
+    [{ kind: "released" }, RELEASE_OUTCOMES.released], [{ kind: "nothing" }, RELEASE_OUTCOMES.nothing], [{ kind: "submitted" }, RELEASE_OUTCOMES.submitted],
+    [{ kind: "rows-written", count: 1 }, RELEASE_OUTCOMES.rowsWritten(1)], [{ kind: "history-changed" }, RELEASE_OUTCOMES.historyChanged],
+    [{ kind: "account-hidden" }, RELEASE_OUTCOMES.accountHidden], [{ kind: "stopped" }, RELEASE_OUTCOMES.stopped], [{ kind: "failed", error }, error.message],
+  ];
+  for (const [o, want] of release) assert.equal(releaseText(o), want);
+  assert.equal(FORGET_OUTCOMES.activitiesRemain(1), "The account still has 1 activity from this add-on. Delete this add-on's activities in Wealthfolio first, then forget it.");
+  // Every fixed text: no figure with a decimal point, no ISIN, no client code.
+  const fixed = [...Object.values(CHECK_HINTS), ...Object.values(FINDING_HINTS), ...Object.values(IMPORT_STAGES), ...Object.values(STATUS_LABELS),
+    ...Object.values(TEXT).filter((t): t is string => typeof t === "string")];
+  for (const t of fixed) assert.ok(!/\d\.\d|IN[EF]\d|ZZ\d/.test(t!), t);
+});
