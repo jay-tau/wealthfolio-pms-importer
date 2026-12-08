@@ -863,18 +863,19 @@ checked against Wealthfolio's key charset and payload limit before they're sent.
 
 The account record is read back only in a state the add-on can have written: its fingerprint,
 digest and any plan hash SHA-256 (64 lowercase hex digits), a timezone with no surrounding
-whitespace, and `to: null` only with a batch and the empty digest (step 2 writes the first record
-with its batch, and only the checkpoint sets `to`); a batch starting no later than the day after
-`to` (C2's gap rule); every listed date after `to` (every one, when `to` is null) inside the batch's
-period (only step 2 lists such dates, and the checkpoint or a release takes them off again); a
-submitted mark that's a safe, non-negative integer; bindings only with a mark, never empty, each a
-valid ISIN bound to an asset ID the add-on stores (text, non-empty, no surrounding whitespace, at
-most 61 UTF-8 bytes) and no asset bound twice; and `settled` only `true`, only with a mark. Any
-other record is unreadable, refused as `generation`, and goes the exact-text way through Forget
-(§7.3), which deletes only the record, never the dates it claims. An account ID the add-on works
-with is 1 to 43 of A–Z, a–z, 0–9, `_`, `.` and `-` (a UUID is 36), so every key it names stays
-within 128 characters with any generation the add-on makes; any other is a host error, and
-`getAll("")`, which 3.13.1 reads as every account, is never called.
+whitespace that this runtime's timezone database knows (staging only pins a zone it could book dates
+in; one `Intl.DateTimeFormat` refuses, `Not/A_Zone` say, isn't), and `to: null` only with a batch
+and the empty digest (step 2 writes the first record with its batch, and only the checkpoint sets
+`to`); a batch starting no later than the day after `to` (C2's gap rule); every listed date after
+`to` (every one, when `to` is null) inside the batch's period (only step 2 lists such dates, and the
+checkpoint or a release takes them off again); a submitted mark that's a safe, non-negative integer;
+bindings only with a mark, never empty, each a valid ISIN bound to an asset ID the add-on stores
+(text, non-empty, no surrounding whitespace, at most 61 UTF-8 bytes) and no asset bound twice; and
+`settled` only `true`, only with a mark. Any other record is unreadable, refused as `generation`,
+and goes the exact-text way through Forget (§7.3), which deletes only the record, never the dates it
+claims. An account ID the add-on works with is 1 to 43 of A–Z, a–z, 0–9, `_`, `.` and `-` (a UUID is
+36), so every key it names stays within 128 characters with any generation the add-on makes; any
+other is a host error, and `getAll("")`, which 3.13.1 reads as every account, is never called.
 
 Add-on storage can only get, set and delete a key it names exactly; it can't list keys. So nothing
 relies on finding keys by prefix: every interval key the add-on reads or deletes is named by its
@@ -1031,27 +1032,28 @@ the `isins` index for the mapped ISINs).
   account). A change another tab makes inside the group, after the read of what it changes, is the
   accepted gap: storage has no compare-and-swap. A stale value carried across any other awaited call
   is a bug. One exception is stated: the import. Between the final guard's last call (its
-  `checkImport` of every trade going out, §4.1) and `import` come only the mark (the record's
-  re-read and the mark's write) and the timezone's re-read, three calls in which a change to what
-  the guard read isn't seen before the rows go out; the read-back and step 4 find most such changes
-  afterwards (a foreign or edited row, another zone, the account's facts), but an asset switched to
-  manual pricing in those calls still gets quotes from the trades sent. A generated test makes every
-  kind of outside change before every call of every writing operation (§11). The writes, and what
-  each re-reads right before it:
+  `checkImport` of check-only rows, §4.1) and `import` come only the mark (the record's re-read and
+  the mark's write) and the timezone's re-read, three calls in which a change to what the guard read
+  isn't seen before the rows go out; the read-back and step 4 find most such changes afterwards (a
+  foreign or edited row, another zone, the account's facts), but an asset switched to manual pricing
+  in those calls still gets quotes from the trades sent. A generated test makes every kind of
+  outside change before every call of every writing operation (§11). The writes, and what each
+  re-reads right before it:
   - the import: the stage write (the record, step 1's text); the submitted mark (the record; before
     it, the final guard, §4.1: every storage key step 1 read, the statements' saved choice among
     them, the account's activities, its C3 facts, every asset step 1 checked or the payload names,
-    owners first and profiles last, and last a `checkImport` of every trade going out, so the
-    submission itself rests on fresh reads; then the timezone, and the five minutes since the mark,
-    right before `import`); the settled write (the record, this run's mark); an asset's owner key
-    and the mapping that records it (each: the rows read back and checked and the asset's profile,
-    then the mapping, which must still be the planned listing, and the asset's owner); each interval
-    key of a date after the record's `to` (a committed date's key is never written; its validation
-    group: the activities read back and verified, C3's facts, the timezone, then the record, this
-    run's last write; it must give the same checkpoint as the first); the checkpoint (step 1 again
-    in full, which must be importable, this batch with nothing left to send, and give the same
-    checkpoint; then the validation group again, every interval key this run wrote, whose text must
-    be what it wrote, then the record right before it);
+    owners first and profiles last, and last a `checkImport` of check-only rows, every trade going
+    out without its asset ID, every planned asset by its ID and a cash row whose blank currency the
+    account fills, so the submission itself rests on fresh reads; then the timezone, and the five
+    minutes since the mark, right before `import`); the settled write (the record, this run's mark);
+    an asset's owner key and the mapping that records it (each: the rows read back and checked and
+    the asset's profile, then the mapping, which must still be the planned listing, and the asset's
+    owner); each interval key of a date after the record's `to` (a committed date's key is never
+    written; its validation group: the activities read back and verified, C3's facts, the timezone,
+    then the record, this run's last write; it must give the same checkpoint as the first); the
+    checkpoint (step 1 again in full, which must be importable, this batch with nothing left to
+    send, and give the same checkpoint; then the validation group again, every interval key this run
+    wrote, whose text must be what it wrote, then the record right before it);
   - Forget: the `forgetting` write (the account visible with no add-on activity left, read only once
     no unsettled submission can still land, then the record, exactly the text whose activities were
     seen gone); each interval key's delete and the record's delete (the same proof, then the record,
@@ -1068,12 +1070,13 @@ the `isins` index for the mapped ISINs).
     key's delete (the owner key);
   - the first run: remembering a chosen account (the account read again and judged again, its
     emptiness included, then its record, then this client's saved choice: another account this
-    client can still use, saved meanwhile by another tab, isn't replaced); remembering a created one
-    (the new account listed again and judged as a choice is: its record, which mustn't be another
-    client's, its facts and its emptiness; then the saved choice; another tab's isn't overwritten,
-    and one already naming the created account is this create's own write); creating an account
-    (this client's choice, read just before the create, so a choice saved meanwhile stops it); the
-    salt (the salt).
+    client can still use, saved meanwhile by another tab, isn't replaced; judging an old choice
+    reads other things, so then the record and the choice are read again, right before the write);
+    remembering a created one (the new account listed again and judged as a choice is: its record,
+    which mustn't be another client's, its facts and its emptiness; then the saved choice; another
+    tab's isn't overwritten, and one already naming the created account is this create's own write);
+    creating an account (this client's choice, read just before the create, so a choice saved
+    meanwhile stops it); the salt (the salt).
 - **Write protocol**, one import at a time per account, under the lock:
   1. Re-read the account's activities, the record, and the committed interval keys it needs
      (under the freshly read record's generation and `to`), never reusing values cached for the
@@ -1095,7 +1098,7 @@ the `isins` index for the mapped ISINs).
      goes on only when the check report is importable (`checkDrop(…).importable`, not just an empty
      refusal list) and no host refusal (§5's assets and listings, the submitted mark's wait, a saved
      choice naming another account or none, `chosen-elsewhere`: another tab chose another account
-     for the statements, or Forget cleared it) stands.
+     for the statements, perhaps; Forget keeps a saved choice) stands.
   2. Re-read the record (it must be step 1's), then write it with `batch`, and the drop's ledger
      dates added to `intervalDates`, before calling `import` (so every key step 4 writes is listed
      before it exists). On the first import
@@ -1110,20 +1113,22 @@ the `isins` index for the mapped ISINs).
      stops it), and the account: it must still be listed with the C3 facts step 1 saw (active, not
      archived, its currency, type, tracking mode and cost basis), since 3.13.1's import doesn't
      apply the add-on's account rules; then every asset step 1 checked or the payload names, owners
-     first and profiles last, and last a `checkImport` of a check-only copy of every trade going
-     out, without asset IDs or quote currency (§4.1); otherwise stop with a fixed text, sending
-     nothing. Re-read the record, then mark the batch submitted, with its bindings (above). Re-read
-     Wealthfolio's effective timezone just before `import`: if it isn't the pinned one (the user
-     changed it during the import), stop, sending nothing, and leave the batch open; so too when
-     more than five minutes have passed since the mark (above). Import; once it answers, re-read the
-     record and write it with the submission settled (above); read back, resolve the assets and
-     check the rows (`commit`) before any asset is recorded (§5); wait (§6); re-read. Every planned
-     row must be stored once and POSTED, not flagged for review, with the planned fields (compared
-     as C11 compares them); a trade sent without an asset ID must be stored with the asset the host
-     resolved for its ISIN. No other add-on row may exist after the record's `to`, no add-on row may
-     be other than POSTED, and the committed rows (dated ≤ the record's `to`) must still give the
-     record's digest, so an edit made during the wait can't become part of the new checkpoint.
-     Otherwise nothing is written and the batch stays open.
+     first and profiles last, and last a `checkImport` of check-only rows (§4.1): every trade going
+     out without its asset ID, every planned asset by its ID with a blank currency, and a cash row
+     whose blank currency the account fills (another currency than INR: `account-changed`);
+     otherwise stop with a fixed text, sending nothing. Re-read the record, then mark the batch
+     submitted, with its bindings (above). Re-read Wealthfolio's effective timezone just before
+     `import`: if it isn't the pinned one (the user changed it during the import), stop, sending
+     nothing, and leave the batch open; so too when more than five minutes have passed since the
+     mark (above). Import; once it answers, re-read the record and write it with the submission
+     settled (above); read back, resolve the assets and check the rows (`commit`) before any asset
+     is recorded (§5); wait (§6); re-read. Every planned row must be stored once and POSTED, not
+     flagged for review, with the planned fields (compared as C11 compares them); a trade sent
+     without an asset ID must be stored with the asset the host resolved for its ISIN. No other
+     add-on row may exist after the record's `to`, no add-on row may be other than POSTED, and the
+     committed rows (dated ≤ the record's `to`) must still give the record's digest, so an edit made
+     during the wait can't become part of the new checkpoint. Otherwise nothing is written and the
+     batch stays open.
   4. Validate: read the activities back (verified as in step 3), re-read the account's C3 facts as
      in step 3 (a change that leaves rows and holdings as they were is still a change) and, last,
      Wealthfolio's effective timezone: if it isn't the pinned one, Wealthfolio now books the rows on
