@@ -61,6 +61,14 @@ const recordOf = (m: Model): AccountRecord | undefined => {
   return t === undefined ? undefined : parseRecord(t);
 };
 const recordTo = (m: Model) => recordOf(m)?.to ?? null;
+/**
+ * Ten minutes from the batch's mark pass: a batch marked again in the same millisecond is marked a
+ * millisecond on (its own hold key), ahead of the clock.
+ */
+const tenMinutesFromTheMark = (m: Model) => {
+  const mark = recordOf(m)?.batch?.submittedAt ?? Number.NEGATIVE_INFINITY;
+  m.w.clock.advance(IMPORT_SETTLED_MS + Math.max(0, mark - m.w.clock.now()));
+};
 const toIndex = (m: Model) => {
   const to = recordTo(m);
   return to ? m.h.days.indexOf(to) : -1;
@@ -105,7 +113,7 @@ function settleLateImport(tc: TestCase, m: Model): void {
     count("late import landed");
   } else {
     m.w.host.abandon();
-    m.w.clock.advance(IMPORT_SETTLED_MS);
+    tenMinutesFromTheMark(m);
   }
 }
 
@@ -327,7 +335,7 @@ const machine: hegel.stateful.StateMachine<Model> = {
         assert.equal((await forgetAccount(deps, m.accountId)).kind, "import-pending");
         assert.equal(w.host.snapshot(), before, "a waiting Forget changes nothing");
         count("forget import-pending");
-        w.clock.advance(IMPORT_SETTLED_MS);
+        tenMinutesFromTheMark(m);
       };
       await waitOut(w.deps);
       // A crash at any of the calls Forget makes (counted on a copy of the world), or none.
@@ -447,14 +455,19 @@ async function property(tc: TestCase): Promise<void> {
 
 /**
  * A fixed seed whose 150 cases hit every path the test asserts happened below. Random cases find
- * what they find; with this batch beside them, a rare path (`forget forgotten`) that a random
- * batch happened to miss can't fail the check. A change that stops these cases reaching a path
+ * what they find, and only this batch's paths are counted: a rare path (`forget forgotten`) that a
+ * random batch happens to miss can't fail the check, and one this batch stops reaching can't be
+ * masked by a random batch that happens to hit it. A change that stops these cases reaching a path
  * fails every run, never now and then.
  */
 const COVERAGE_SEED = 1n;
 
 test("host stateful: drops, overlaps, gaps and Forget, interrupted at any call, keep cash, lots, record IDs and the checkpoint right", () =>
-  hegel.testAsync(property, { testCases: 150 }).then(() => hegel.testAsync(property, { testCases: 150, seed: COVERAGE_SEED })).then(() => {
+  hegel.testAsync(property, { testCases: 150 }).then(() => {
+    stats.clear();
+    return hegel.testAsync(property, { testCases: 150, seed: COVERAGE_SEED });
+  }).then(() => {
+    // The seeded batch's paths alone.
     const seen = Object.fromEntries([...stats].sort());
     if (process.env.PMS_STATS) console.log(JSON.stringify(seen, null, 1));
     // The broad paths happened (every stage's failures are swept call by call in host-protocol.test.ts).
