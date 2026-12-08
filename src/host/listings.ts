@@ -539,8 +539,9 @@ export type ConfirmResult =
  * right after a re-read of what it depends on (spec §7.2's tab rule): the index before the index
  * write (a confirmation of the same listing repairs a missing entry too); the listing's owner before
  * the owner key's; before the mapping's, on a change the whole guard again, then the existing
- * asset's owner, the index, the mapping itself and the owner key; the old owner key before its
- * delete. "changed" when one of them isn't what it was.
+ * asset's owner, the index, the mapping itself and the owner key; the old owner key, then the
+ * mapping (still the new listing), before the old key's delete; and the listing's owner, then the
+ * mapping, before an owner key's repair. "changed" when one of them isn't what it was.
  */
 export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, option: ListingOption, session?: Session): Promise<ConfirmResult> {
   return locks.run(LISTINGS_LOCK, async () => {
@@ -554,11 +555,8 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
       // The same listing again: it's this ISIN's, so what an interrupted confirmation left out is
       // written again: the index entry, and the owner key if it's missing.
       await addToIndex(host, isin);
-      groupStarts("listing-owner");
-      const owner = await listingOwner(host, existing);
-      if (owner !== undefined && owner !== isin) return { ok: false, reason: "listing-taken" };
-      if (owner === undefined) await storageWrite(host, listingOwnerKey(existing.exchangeMic, existing.symbol), isin);
-      return { ok: true, listing: existing };
+      const repaired = await repairListingOwner(host, isin, existing);
+      return repaired === "ok" ? { ok: true, listing: existing } : { ok: false, reason: repaired };
     }
     if (existing) {
       const block = await changeBlock(host, existing, session);
@@ -595,16 +593,39 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     if ((await storageRead(host, ownerKey)) !== isin) return { ok: false, reason: "changed" };
     await storageWrite(host, listingKey(isin), serializeListing(listing));
     if (existing && (existing.symbol !== listing.symbol || existing.exchangeMic !== listing.exchangeMic)) {
-      const old = await storageRead(host, listingOwnerKey(existing.exchangeMic, existing.symbol));
-      if (old === isin) await storageDelete(host, listingOwnerKey(existing.exchangeMic, existing.symbol));
+      // The old key goes only while it's this ISIN's and the mapping is still the new listing: a tab
+      // that has since set the mapping back to the old one keeps its key.
+      const oldKey = listingOwnerKey(existing.exchangeMic, existing.symbol);
+      groupStarts("old-owner");
+      if ((await storageRead(host, oldKey)) === isin && (await mapsTo(host, isin, listing))) await storageDelete(host, oldKey);
     }
     // Last, what a confirmation of the same listing would repair: the index entry and the listing's
     // owner key, should either have gone since they were written.
     await addToIndex(host, isin);
-    groupStarts("listing-owner");
-    if ((await listingOwner(host, listing)) === undefined) await storageWrite(host, ownerKey, isin);
-    return { ok: true, listing };
+    return (await repairListingOwner(host, isin, listing)) === "ok" ? { ok: true, listing } : { ok: false, reason: "changed" };
   });
+}
+
+/** Whether the ISIN's mapping is (still) this listing, the asset ID aside. */
+async function mapsTo(host: HostPort, isin: string, listing: StoredListing): Promise<boolean> {
+  const mapping = await readListing(host, isin);
+  return mapping !== undefined && sameListing(mapping, listing);
+}
+
+/**
+ * The listing's owner key, written again should it be missing (or name an ISIN whose mapping isn't
+ * this listing), on LISTINGS_LOCK: its own validation group the owner, then the ISIN's mapping,
+ * right before the write (spec §7.2's tab rule). "listing-taken" when another ISIN owns the listing;
+ * "changed" when the mapping no longer names it (another tab changed it): nothing is written then.
+ */
+async function repairListingOwner(host: HostPort, isin: string, listing: StoredListing): Promise<"ok" | "listing-taken" | "changed"> {
+  groupStarts("listing-owner");
+  const owner = await listingOwner(host, listing);
+  if (owner === isin) return "ok";
+  if (owner !== undefined) return "listing-taken";
+  if (!(await mapsTo(host, isin, listing))) return "changed";
+  await storageWrite(host, listingOwnerKey(listing.exchangeMic, listing.symbol), isin);
+  return "ok";
 }
 
 export type ClearResult = { ok: true } | { ok: false; reason: "no-asset" | "not-deleted" };
