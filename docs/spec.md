@@ -1505,7 +1505,7 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   only a read of the owner sees); a new asset for an unresolved listing; a deleted asset back, and
   an unused one deleted, alone or with a manually priced one made in its place; its client's choice
   (the imports' too, whose final guard re-reads it); a committed interval key, and one the drop
-  writes; a second traded asset's quote mode; and the timezone (13,320 pairs, 8,706 of them changing
+  writes; a second traded asset's quote mode; and the timezone (13,344 pairs, 8,722 of them changing
   the state; the rest, a change with nothing to act on at that point, are counted as no-ops). Each
   pair runs from a fork of the operation's set-up state, and its reference is forked at the change:
   the change applied, then the operation started afresh there in a new session, the old run's later
