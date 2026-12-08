@@ -38,6 +38,17 @@ const spawn = (): WorkerLike => {
   return w;
 };
 
+/**
+ * Writes Wealthfolio saw while the page showed a refusal, outside a settings action (Forget and
+ * release write on purpose) and outside an import (whose own screen matched): Bombadil's
+ * "nothing is written while a refusal shows" (tests/bombadil/spec.ts).
+ */
+let refusedWrites = 0;
+const WRITES = new Set(["storageSet", "storageDelete", "importActivities", "createAccount"]);
+const refusalShows = () =>
+  document.querySelector('[data-verdict="differs"]') !== null && document.querySelector("[data-stage]") === null
+  && document.querySelector('section[aria-busy="true"]') === null;
+
 let host: FakeHost;
 let deps: HostDeps;
 let generation = 0;
@@ -49,6 +60,9 @@ function reset(): void {
   host.timezoneSetting = TZ;
   host.tickers = TICKERS.map((t) => ({ ...t, result: { ...t.result } }));
   host.now = clock.now;
+  host.hooks.push((e) => {
+    if (e.phase === "before" && WRITES.has(e.name) && refusalShows()) refusedWrites++;
+  });
   deps = { host, clock, random: fakeRandom(), locks: new KeyedQueue(), holds: new PendingHolds() };
   generation++;
   root.render(<ImportPage key={generation} deps={deps} spawn={spawn} />);
@@ -121,9 +135,11 @@ const harness = {
       if (e.name === "storageDelete" && e.phase === "before" && ++n === nth) throw new Error("crash");
     });
   },
+  /** Drops every test hook but the write watch. */
   clearHooks() {
-    host.hooks = [];
+    host.hooks = host.hooks.slice(0, 1);
   },
+  refusedWrites: () => refusedWrites,
   /** Each call to Wealthfolio takes this long (as a real one does), so each stage shows. */
   setLatency(ms: number) {
     host.hooks.push(async (e) => {

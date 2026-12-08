@@ -526,4 +526,6 @@ test("browser: no console message carries a value or a file name; every analysis
   const joined = consoleLines.join("\n");
   for (const v of all) assert.ok(!joined.includes(v), "a value or file name reached the console");
   assert.equal((await h(() => window.harness.workers())).live, 0);
+  // Bombadil's write watch (tests/bombadil/spec.ts) saw nothing written while a refusal showed.
+  assert.equal(await h(() => window.harness.refusedWrites()), 0);
 });

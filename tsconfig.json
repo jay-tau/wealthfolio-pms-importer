@@ -12,5 +12,7 @@
     "noEmit": true,
     "types": ["node", "react", "react-dom"]
   },
-  "include": ["src", "tests", "spike"]
+  "include": ["src", "tests", "spike"],
+  // Bombadil's specification: its types come from @antithesishq/bombadil, not installed yet (tests/bombadil/run.mjs).
+  "exclude": ["tests/bombadil"]
 }

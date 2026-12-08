@@ -87,7 +87,7 @@ export function SettingsPanel({ deps, disabled, refresh, onChanged }: {
 
   const off = disabled || busy;
   return (
-    <section aria-label={TEXT.settingsTitle} className="flex flex-col gap-3 border-t pt-4">
+    <section aria-label={TEXT.settingsTitle} aria-busy={busy} className="flex flex-col gap-3 border-t pt-4">
       <h2 className="font-medium">{TEXT.settingsTitle}</h2>
       <p className="text-sm text-muted-foreground">{TEXT.settingsIntro}</p>
       {problem && (
