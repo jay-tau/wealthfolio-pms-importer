@@ -18,9 +18,11 @@
 //    duplicates and changed fields; every concrete asset sent re-read (its profile, quote mode and
 //    multiplier, its owner, one asset per ISIN, no asset under two ISINs counting every listing's
 //    own, an earlier attempt's binding kept); the payload is the planned rows with only those
-//    verified asset IDs added. Then, just before submitting: every storage key step 1 read
-//    (mappings, owners, the client's choice, the salt, intervals), the account's activities and its
-//    C3 settings re-read; the record re-read and the batch marked submitted, with the instant, a
+//    verified asset IDs added, no two ISINs sharing 3.13.1's preparation key. Then, just before
+//    submitting: the account's activities and its C3 settings, every concrete asset's owner, every
+//    storage key step 1 read (mappings, owners, the client's choice, the salt, intervals) and every
+//    concrete asset's profile re-read, and the check-only `checkImport`; the record re-read and the
+//    batch marked submitted, with the instant, a
 //    submission ID of its own and the asset each ISIN's trades go out with; the timezone re-read
 //    again right before `import`; `import` and its summary; the read-back (no foreign row; a trade
 //    sent with an asset ID still on it) resolves each traded ISIN's asset, the rows are checked
