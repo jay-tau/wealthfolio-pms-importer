@@ -1506,12 +1506,46 @@ Forget the account.
    like any empty account, while Create stays off. The hold is kept for the page (a new drop's
    questions keep it); a reload forgets it (in-memory only). A create that fails before it's sent
    holds nothing. A new drop starts the questions afresh, that hold aside.
-3. **Check screen.** A verdict line ("Matches the statement up to 19/11" or "Doesn't match: 2
+3. **Check screen.** A verdict line ("Matches the statement up to 19/11/2026" or "Doesn't match: 2
    problems"), the checks with ticks or crosses, activities to add grouped by day, and counts of
    already-imported rows and settlements of earlier trades. A totals block compares cash, cost and
    realised gain with the statement.
 4. **Import.** One button, disabled while any check fails. Then §7.2 steps 3–4, the host check (§6)
    and a result line.
+
+Step 8's reading of the page:
+- **Drop.** The drop zone takes files by drag or a file chooser; the checklist names each report,
+  whether it's required, needed only with a sale (Capital Gain/Loss) or with trades pending at `to`
+  (Portfolio Appraisal), or optional (Capital Register), and ticks it with the position of the file
+  recognised as it. A file is read as UTF-8 with any byte-order mark kept (the parser refuses one),
+  and only up to a byte past the parser's size limit, so a large file is refused without being held
+  whole; a drop of more files than the parser takes isn't read at all.
+- **Reading and checking** run in the analysis worker (§2) and show their stage (reading the files,
+  reading Wealthfolio, pairing and replaying, checking), the seconds taken and Cancel. A new drop
+  cancels a running one; a cancelled check shows nothing of its result and offers to check again.
+  A host error while checking shows its fixed text and "Read Wealthfolio again".
+- **First run.** Step 7's questions come between reading the files and checking them; when nothing
+  is left to ask (a remembered account, every listing confirmed), the check starts at once. The
+  account the questions settle is the one checked and imported into.
+- **Check screen.** As in step 3 above and §6: every check C1–C11, the refusals of no check, and
+  the host's refusals (a deleted asset's with a button that clears it, §5, then the files are
+  dropped again). A drop the import would recover (§7.2) says it finishes an unfinished import, and
+  its button reads "Finish the import". A drop held by an unsettled submission (§7.2) shows the
+  time left on the session's clocks, counting down, and "Check again".
+- **Import.** Shown with every check screen, disabled unless the evaluation is importable. While
+  it runs, its stage shows (checking everything again, saving the plan, sending, reading back,
+  waiting for the holdings, saving the checkpoint), and nothing else can be dropped or pressed: it
+  can't be cancelled, since it holds the account's lock and writes. Its outcome: imported (how many
+  activities, or that nothing new was sent; that the holdings match when they were checked); changed
+  or refused on step 1's rerun (the new evaluation shown, with why nothing was imported); failed
+  (the host error's fixed text, and whether the batch is open, closed or unknown, with "Check again"
+  or "Read Wealthfolio again"). Checking the same files again is what dropping them again does.
+- **Settings.** A panel lists the accounts Wealthfolio lists that have a record of this add-on, by
+  Wealthfolio's name, each noting an unfinished import, an unfinished Forget or an unreadable record.
+  Each offers "Forget this account…", behind a confirmation ("Forget it" or "Keep it"), and, for an
+  open batch never handed to `import`, "Release the unfinished import"; each outcome is said in
+  fixed words, the panel is read again, and the page checks its drop again. The panel is off while
+  an import runs.
 
 ## 9. Unsupported rows
 
