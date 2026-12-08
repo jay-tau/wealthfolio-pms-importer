@@ -116,7 +116,9 @@ export interface FakeRow {
   comment: string | null;
   sourceRecordId: string | null;
   metadata: Record<string, unknown> | null;
-  /** Insertion order: Wealthfolio's tie-break after the instant. */
+  /** When it was stored (3.13.1: `Utc::now().to_rfc3339()` per row, as text): the listing's tie-break after the date, then the ID. */
+  createdAt: string;
+  /** Insertion order: the holdings' tie-break after the instant. */
   seq: number;
 }
 
@@ -193,6 +195,11 @@ export class FakeHost implements HostPort {
   // -------------------------------------------------------------------------------------------------
   // Test helpers (not calls)
 
+  /** A row's creation time as 3.13.1 writes it (RFC 3339, UTC as +00:00), from the fake's clock. */
+  private createdAt(): string {
+    return new Date(this.now()).toISOString().replace(/Z$/, "+00:00");
+  }
+
   /** IDs numbered per kind, so an asset's ID doesn't depend on how many rows were checked first. */
   newId(kind: string): string {
     const n = (this.ids.get(kind) ?? 0) + 1;
@@ -231,7 +238,7 @@ export class FakeHost implements HostPort {
     const r: FakeRow = {
       id: this.newId("row"), accountId, assetId: null, activityType: "DEPOSIT", subtype: null, status: "POSTED", date: "2026-11-10T03:30:00+00:00",
       quantity: null, unitPrice: null, amount: "100", fee: "0", tax: "0", currency: "INR", needsReview: false, comment: null,
-      sourceRecordId: null, metadata: null, seq: ++this.seq, ...over,
+      sourceRecordId: null, metadata: null, createdAt: this.createdAt(), seq: ++this.seq, ...over,
     };
     this.rows.push(r);
     return r;
@@ -334,10 +341,13 @@ export class FakeHost implements HostPort {
   listActivities(accountId: string): Promise<HostActivity[]> {
     return this.around("listActivities", [accountId], () => {
       const visible = new Set(this.accounts.filter((a) => !a.isArchived).map((a) => a.id));
-      // Newest first, as 3.13.1's repository orders them (activity date, then creation, descending).
+      // Newest first, as 3.13.1's repository orders them (repository.rs: activity date, creation
+      // time, ID, each descending, as text). Rows stored in one call share the fake's clock time, so
+      // their IDs decide.
+      const desc = (x: string, y: string) => (x === y ? 0 : x < y ? 1 : -1);
       return this.rows
         .filter((r) => visible.has(r.accountId) && (accountId === "" || r.accountId === accountId))
-        .sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : b.seq - a.seq))
+        .sort((a, b) => desc(a.date, b.date) || desc(a.createdAt, b.createdAt) || desc(a.id, b.id))
         .map(({ seq: _, ...r }) => ({ ...r, assetId: r.assetId ?? "" }) as HostActivity);
     });
   }
@@ -625,7 +635,7 @@ export class FakeHost implements HostPort {
         date: canonicalSeconds(seconds).replace(/Z$/, "+00:00"), quantity: trade ? text(r.quantity) : null, unitPrice: trade ? text(r.unitPrice) : null,
         amount: text(r.amount), fee: text(r.fee) ?? "0", tax: text(r.tax) ?? "0", currency: String(r.currency), needsReview,
         comment: typeof r.comment === "string" ? r.comment : null,
-        sourceRecordId: typeof r.sourceRecordId === "string" && r.sourceRecordId.trim() ? PREFIX + r.sourceRecordId.trim() : null, metadata, seq: ++this.seq,
+        sourceRecordId: typeof r.sourceRecordId === "string" && r.sourceRecordId.trim() ? PREFIX + r.sourceRecordId.trim() : null, metadata, createdAt: this.createdAt(), seq: ++this.seq,
       };
       this.rows.push(row);
       // A manually priced asset gets a quote from the trade's price (3.13.1, activities_service.rs).
