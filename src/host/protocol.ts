@@ -361,8 +361,10 @@ const checkOnlyId = (n: number) => `check-only:${n}`;
  *   quote currency kept but its currency left blank: 3.13.1 fills the blank from the asset itself
  *   (`hydrate_import_activity_from_asset_id`), so the asset's own quote currency shows (an asset
  *   that's gone fills nothing, and the account's currency is used: the resolving copy refuses it).
- *   It must come back with its ID and in INR: an asset re-quoted in another currency would have
- *   `import` create an FX asset, `ensure_fx_pairs`, before storing the trades;
+ *   It must come back with its ID, priced by the market (the quote mode hydrated too: 3.13.1 reads
+ *   the asset apart for each row, so the two copies can differ) and in INR: an asset re-quoted in
+ *   another currency would have `import` create an FX asset, `ensure_fx_pairs`, before storing the
+ *   trades;
  * - one cash row with a check-only record ID and a blank currency, which 3.13.1 fills with the
  *   account's own: it must be INR (`account-changed`), or `import` would create an FX asset for the
  *   account's new currency. Cash-only submissions are checked so too.
@@ -382,14 +384,30 @@ async function expectCheckedAgain(host: HostPort, accountId: string, payload: re
     sourceRecordId: checkOnlyId(planned.length), isDraft: false, isValid: true,
   } as unknown as ImportRow;
   const sent = [...resolving, ...byAsset, cash];
+  // A host error names rows by their record IDs (hashes): a by-ID copy's is its trade's, and the
+  // cash row has none, only a fixed label.
+  const origin = new Map<string, string | undefined>(byAsset.map((r, i) => [r.sourceRecordId, planned[i].sourceRecordId]));
+  origin.set(cash.sourceRecordId, undefined);
+  const told = (e: unknown): unknown => {
+    const ids = e instanceof HostError ? e.where.recordIds : undefined;
+    if (!(e instanceof HostError) || !ids || !ids.some((id) => origin.has(id))) return e;
+    const recordIds = [...new Set(ids.flatMap((id) => (!origin.has(id) ? [id] : origin.get(id) === undefined ? [] : [origin.get(id)!])))];
+    const cashRow = ids.some((id) => origin.has(id) && origin.get(id) === undefined);
+    return new HostError(e.code, { ...e.where, recordIds, ...(cashRow ? { field: "final check cash row" } : {}) });
+  };
   const checked = await call("activities.checkImport", () => host.checkImport(sent));
-  const back = cleanChecked(sent, checked);
+  let back: Map<string, CheckedRow>;
+  try {
+    back = cleanChecked(sent, checked);
+  } catch (e) {
+    throw told(e);
+  }
   // A currency left blank is filled: compared as filled, so only the add-on's own fields count.
   const changed = sent.filter((r) => {
     const c = back.get(r.sourceRecordId)!;
     return changedFields(r.currency === ("" as never) ? { ...r, currency: c.currency as never } : r, c);
   }).map((r) => r.sourceRecordId);
-  if (changed.length) throw new HostError("check-import-changed", { recordIds: changed });
+  if (changed.length) throw told(new HostError("check-import-changed", { recordIds: changed }));
   const manual: string[] = [];
   const appeared: string[] = [];
   const other: string[] = [];
@@ -402,15 +420,17 @@ async function expectCheckedAgain(host: HostPort, accountId: string, payload: re
       if (got !== undefined) appeared.push(id);
     } else if (got !== own.assetId || c.quoteMode !== "MARKET") other.push(id);
   });
-  // (Its quote mode is the resolving copy's asset's, already checked: the two name one asset, or
-  // the resolving copy is refused.)
+  // The by-ID copy names the same asset, but 3.13.1 reads it apart (one call, two reads): its quote
+  // mode must be MARKET too.
   planned.forEach((own, i) => {
-    if (back.get(byAsset[i].sourceRecordId)!.currency !== INR) other.push(own.sourceRecordId);
+    const c = back.get(byAsset[i].sourceRecordId)!;
+    if (c.quoteMode === "MANUAL") manual.push(own.sourceRecordId);
+    else if (c.quoteMode !== "MARKET" || c.currency !== INR) other.push(own.sourceRecordId);
   });
-  if (manual.length) throw new HostError("asset-manual", { recordIds: manual });
+  if (manual.length) throw new HostError("asset-manual", { recordIds: [...new Set(manual)] });
   if (appeared.length) throw new HostError("asset-appeared", { recordIds: appeared });
   if (other.length) throw new HostError("check-import-asset", { recordIds: [...new Set(other)] });
-  if (back.get(cash.sourceRecordId)!.currency !== INR) throw new HostError("account-changed");
+  if (back.get(cash.sourceRecordId)!.currency !== INR) throw new HostError("account-changed", { field: "final check cash row" });
 }
 
 /**
