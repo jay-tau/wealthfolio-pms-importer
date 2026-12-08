@@ -1551,7 +1551,9 @@ Each is added only with a real export, a made-up fixture in the same layout, and
     scale, where 3.13.1 keeps the scale its arithmetic gives, which can move the float a unit in its
     last place, well inside the check's ₹0.0001). After every step: settled cash equals the Bank
     Book, lots equal Open Lots, no record ID is stored twice, nothing is imported while a check
-    fails, and the checkpoint never moves backwards.
+    fails, and the checkpoint never moves backwards. Random cases run beside a fixed-seed batch that
+    reaches every path the test asserts it reached (Forget succeeding among them, the rarest), so
+    that check doesn't depend on what a random batch happened to draw.
   - Shrunk failures are saved as fixtures. Hand-calculated fixtures stay as the independent
     expected answers.
 - **UI properties with [Bombadil](https://github.com/antithesishq/bombadil)**: it explores the page in
