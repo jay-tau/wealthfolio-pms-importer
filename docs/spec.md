@@ -1350,7 +1350,10 @@ Each is added only with a real export, a made-up fixture in the same layout, and
 ## 10. Privacy
 
 - Everything runs inside Wealthfolio. Outside requests: Wealthfolio's ticker search (ISINs, or text
-  the user types on a listing card) and Wealthfolio's own quote updates for confirmed listings.
+  the user types on a listing card) and Wealthfolio's own quote updates for confirmed listings. No
+  `checkImport` the add-on makes sends one: its rows carry an asset ID, or an instrument type, INR
+  and XNSE, which 3.13.1 takes as enough to skip its resolver's provider search, and a quote
+  currency, which skips its provider lookup for one (§4.1).
 - Parsers keep only allowlisted columns (§2.1). The client code is kept in memory for C2 and stored
   only as a salted hash.
 - Record IDs and name hashes are hashes; comments are fixed strings; a created account is named
