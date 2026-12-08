@@ -1334,18 +1334,19 @@ Forget the account.
    question storage reopens is asked again, over the answer just given). Until a read succeeds after
    a write, nothing else can be answered (a lost create can't become two accounts), the questions
    can't finish, the answers this screen saw succeed are shown as answered, and a "Read Wealthfolio
-   again" button retries the read without writing (also when the very first read fails); one read
-   runs at a time (an answer's read waits for one in flight, whose reply is then dropped), a reply
-   older than a later answer or read is dropped, and a second click before the screen redraws does
-   nothing. A create whose reply is lost may still land (3.13.1's client gives `create_account` 60
-   seconds, the default "interactive" budget, and doesn't cancel it), so Create stays off across
-   reads, with a fixed text, until this client's choice is saved or a read begins at least two
-   minutes after the create was sent, on the monotonic clock. A new account named PMS proves nothing
-   (another client may have made it, and 3.13.1 picks an account's ID itself, so none can be matched
-   to the create): it's offered to pick like any empty account, while Create stays off. The hold is
-   kept for the page (a new drop's questions keep it); a reload forgets it (in-memory only). A
-   create that fails before it's sent holds nothing. A new drop starts the questions afresh, that
-   hold aside.
+   again" button retries the read without writing (also when the very first read fails); a screen a
+   new drop's questions retire drops its read still in flight, so an older picture can't settle the
+   page's create hold; one read runs at a time (an answer's read waits for one in flight, whose
+   reply is then dropped), a reply older than a later answer or read is dropped, and a second click
+   before the screen redraws does nothing. A create whose reply is lost may still land (3.13.1's
+   client gives `create_account` 60 seconds, the default "interactive" budget, and doesn't cancel
+   it), so Create stays off across reads, with a fixed text, until this client's choice is saved or
+   a read begins at least two minutes after the create was sent, on the monotonic clock. A new
+   account named PMS proves nothing (another client may have made it, and 3.13.1 picks an account's
+   ID itself, so none can be matched to the create): it's offered to pick like any empty account,
+   while Create stays off. The hold is kept for the page (a new drop's questions keep it); a reload
+   forgets it (in-memory only). A create that fails before it's sent holds nothing. A new drop
+   starts the questions afresh, that hold aside.
 3. **Check screen.** A verdict line ("Matches the statement up to 19/11" or "Doesn't match: 2
    problems"), the checks with ticks or crosses, activities to add grouped by day, and counts of
    already-imported rows and settlements of earlier trades. A totals block compares cash, cost and
