@@ -124,9 +124,10 @@ export { IMPORT_SETTLED_MS } from "./deps.ts";
  * scale s ≤ 28) and sends it as the float rust_decimal 1.43.0's `to_f64` gives, which isn't one
  * correctly rounded conversion. With u = 2^-53, for s > 0 it computes:
  *   I = ⌊m / 10^s⌋ as f64 (exact: I < 2^36 < 2^53);
- *   F = fl(fl(m mod 10^s) / fl(10^s)), within 3u·F < 3u of the true fraction f (three roundings;
- *       fl(10^s) is exact up to s = 22);
- *   v = fl(I + F), so |v − x| ≤ 3u + u·(x + 3u) =: E ≤ u·(x + 3.0001);
+ *   F = fl(fl(m mod 10^s) / fl(10^s)), within 3.00001u of the true fraction f < 1 (three roundings,
+ *       f·((1 + u)²/(1 − u) − 1) at most; fl(10^s) is exact up to s = 22; F itself can round to 1:
+ *       at scale 28, 10^28 − 1 and 10^28 are the same double, so the bound is absolute, not 3u·F);
+ *   v = fl(I + F), so |v − x| ≤ 3.00001u + u·(x + 3.00001u) =: E ≤ u·(x + 3.0001);
  *   P = fl(v · R) with R = `10f64.powi(s)`, q = round(P), result fl(q / R): one computed factor R
  *   in the multiply and the divide. Rust leaves `powi`'s precision unspecified; the standard binary
  *   exponentiation (compiler-rt's `__powidf2`) gives fl(10^s) for every s ≤ 28, its partial products
