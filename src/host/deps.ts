@@ -18,12 +18,14 @@ import { type Clock, type HostPort, type Random, realClock, realRandom } from ".
  * something it waits for (after the insert it emits an activities-changed event, which queues an
  * asynchronous recalculation the command doesn't await). Were a write still pending past the hold,
  * its rows could land after another session's wait had ended and a recovery or Forget had gone
- * ahead. The next drop's evaluation then refuses what they leave wrong: an add-on row past the
- * checkpoint that no open batch's plan explains, rows left after a completed Forget included (C11,
- * `overlap-after-to`), and a record ID stored twice (C11, `overlap-duplicate`); while the batch is
- * still open (its hold over, its recovery failed), late rows that match its plan are its own, and
- * accepted as such; a change to committed history fails C3's digest before C11 runs. Step 8's
- * real-host test times a full first drop's `import`.
+ * ahead. When C11 runs on the next drop, a row past the checkpoint is accepted only as this drop's
+ * recovery of the open batch, equal to its planned row: one outside that recovery (another drop's,
+ * or with no batch at all, as after a completed Forget) or whose record ID the recovery's plan
+ * doesn't name is refused (`overlap-after-to`), a planned one whose stored fields differ is refused
+ * (`overlap-differs`), and a record ID stored twice is refused (`overlap-duplicate`); late rows that
+ * match the open batch's plan are its own, and accepted as such. A change to committed history stops
+ * the drop at C3's digest, before C11 runs. Step 8's real-host test records a representative full
+ * first drop's time from the mark to `import`'s resolution.
  */
 export const IMPORT_SETTLED_MS = 600_000;
 
@@ -87,10 +89,11 @@ export class PendingHolds {
   }
 
   /**
-   * Whether an unsettled submission (its `import` never answered) must still wait: until both ten minutes
-   * of wall-clock time after its mark and ten minutes on this session's monotonic clock since it
-   * marked or first saw it have passed. Undefined when it needn't; else the milliseconds left. An
-   * unreadable record's hold has no mark to count from: `submittedAt` minus infinity.
+   * Whether an unsettled submission (its `import` never resolved with a summary) must still wait:
+   * until both ten minutes of wall-clock time after its mark and ten minutes on this session's
+   * monotonic clock since it marked or first saw it have passed. Undefined when it needn't; else the
+   * milliseconds left. An unreadable record's hold has no mark to count from: `submittedAt` minus
+   * infinity.
    */
   remaining(key: string, submittedAt: number, clock: Clock): number | undefined {
     const now = clock.monotonic();

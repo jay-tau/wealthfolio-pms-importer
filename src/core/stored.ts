@@ -56,8 +56,9 @@ export interface Batch {
   /**
    * When the host last handed this batch's rows to `import` (epoch milliseconds), written just
    * before the call: Wealthfolio may still write them after its client gives up waiting, so a marked
-   * batch is never released, and Forget reads the account's activities only once the mark's hold has
-   * expired (spec §7.2, §7.3).
+   * batch is never released, and while the mark is unsettled, Forget reads the account's activities
+   * only once its hold has expired (an earlier snapshot could miss rows still to land; spec §7.2,
+   * §7.3).
    */
   submittedAt?: number;
   /**

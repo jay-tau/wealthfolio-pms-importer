@@ -35,9 +35,9 @@ import { type RecordRead, UNREADABLE_RECORD, clientKey, readIntervals, readRecor
  *   add-on trade with no usable asset ID (`asset-unbound`: Wealthfolio clears it when the asset is
  *   deleted);
  * - spec §7.2: the latest import of this batch was handed to Wealthfolio less than ten minutes ago
- *   and never answered (not settled), and the drop still has rows to send, so it may still land
- *   (`import-pending`); the statements' saved choice doesn't name this account (`chosen-elsewhere`:
- *   another tab chose another, or the choice is gone);
+ *   and never resolved with a summary (not settled), and the drop still has rows to send, so it may
+ *   still land (`import-pending`); the statements' saved choice doesn't name this account
+ *   (`chosen-elsewhere`: another tab chose another, or the choice is gone);
  * - spec §6, after import: a planned activity dated after today in Wealthfolio's zone, which its
  *   holdings don't count yet (`future-dated`), or a value the holdings check can't verify to ₹0.0001
  *   through Wealthfolio's floats (`holdings-unverifiable`).
@@ -298,10 +298,10 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
   // A trade with no asset can't be placed on a listing, and recovery can't send it again.
   if (unbound.length) blockers.push({ code: "asset-unbound", recordIds: unbound.sort() });
   // An import handed to Wealthfolio may still land (spec §7.2): while the latest submission is
-  // uncertain (not settled: its `import` never answered; ten minutes of wall-clock time after its
-  // mark and ten on this session's monotonic clock since it marked or first saw it, PendingHolds),
-  // the batch's missing rows wait, whatever an earlier attempt left visible; with none missing, the
-  // batch landed. Decided below, once the plan says what's missing (a drop the build refuses sends
+  // uncertain (not settled: its `import` never resolved with a summary; ten minutes of wall-clock
+  // time after its mark and ten on this session's monotonic clock since it marked or first saw it,
+  // PendingHolds), the batch's missing rows wait, whatever an earlier attempt left visible; with
+  // none missing, the batch landed. Decided below, once the plan says what's missing (a drop the build refuses sends
   // nothing, so nothing waits).
   const batch = coreRecord?.batch;
 

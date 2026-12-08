@@ -250,10 +250,12 @@ async function planAndSend(deps: HostDeps, screen: Evaluation, run: Run): Promis
     try {
       result = await host.importActivities(payload);
     } catch {
-      // No answer to trust (a timeout, a lost reply): the submission stays uncertain.
+      // No summary to trust (a rejection, a timeout included, or a lost reply): the submission stays
+      // unsettled, under the hold.
       throw new HostError("import-rejected", { call: "activities.import" });
     }
-    // `import` returned, whatever its summary says: none of this submission's rows can land later.
+    // `import` resolved with a summary, whatever it says (checked below, after this write): none of
+    // this submission's writes is assumed still pending (spec §7.2's second stated assumption).
     current = { ...current, batch: { ...current.batch!, settled: true } };
     await writeOwnRecord(host, accountId, run, current);
     checkSummary(result, rows.length);
