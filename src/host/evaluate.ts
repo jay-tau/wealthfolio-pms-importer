@@ -7,6 +7,7 @@ import {
   analyseDrop, build, checkDrop, effectiveTimezone, fifoReplay, fingerprintOf, isKnownTimezone, localDateOf, periodRefusal, problemReport,
 } from "../core/index.ts";
 import { Fraction } from "../core/fraction.ts";
+import { inlineCompute } from "../analysis/compute.ts";
 import { Decimal } from "../wealthspectrum/decimal.ts";
 import type { LocalDate, Statement } from "../wealthspectrum/types.ts";
 import { accountFacts, findAccount, listActivitiesOf, validAccountId } from "./accounts.ts";
@@ -214,7 +215,7 @@ function early(accountId: string, statement: Statement, isins: string[], record:
   return finish({ accountId, statement, timezoneNow: undefined, record, stored, isins, listings: {}, built, analysis, report, blockers: [], reads });
 }
 
-export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "holds">, accountId: string, statement: Statement): Promise<Evaluation> {
+export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "holds" | "compute">, accountId: string, statement: Statement): Promise<Evaluation> {
   const { clock } = deps;
   const reads = new Map<string, unknown>();
   const host = recording(deps.host, reads);
@@ -356,8 +357,10 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
       }
     }
     if (Object.keys(recovered).some((isin) => recovered[isin].assetId !== known[isin].assetId)) built = build(statement, recovered, pinned);
-    analysis = analyseDrop({ statement, built, stored, listings: recovered, salt, timezoneNow, accountId });
-    report = checkDrop({ statement, built, analysis, account: facts });
+    // analyseDrop, then checkDrop: the drop's long work, in the analysis worker when the page gives
+    // one (deps.compute), so the page stays responsive; with nothing read or awaited from the host
+    // between them.
+    ({ analysis, report } = await (deps.compute ?? inlineCompute).analyse({ statement, built, stored, listings: recovered, salt, timezoneNow, accountId, account: facts }));
     // Wealthfolio's holdings count only activities dated up to today in its zone, and are floats.
     const future = analysis.plan.filter((p) => today === undefined || p.localDate > today).map((p) => p.row.sourceRecordId);
     if (future.length) blockers.push({ code: "future-dated", recordIds: future });

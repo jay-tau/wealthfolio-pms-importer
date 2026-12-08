@@ -1,5 +1,6 @@
 // What every host function takes: the port and the injectable parts.
 
+import type { Compute } from "../analysis/compute.ts";
 import { type KeyedQueue, accountLocks } from "./lock.ts";
 import { type Clock, type HostPort, type Random, realClock, realRandom } from "./port.ts";
 
@@ -113,6 +114,11 @@ export interface HostDeps {
   locks: KeyedQueue;
   /** This session's submitted-batch waits (spec §7.2). */
   holds: PendingHolds;
+  /**
+   * Where a drop's analysis and checks run (src/analysis): the page's analysis worker, so a drop that
+   * takes long to refuse leaves the page responsive and cancellable; in this thread when absent.
+   */
+  compute?: Compute;
 }
 
 /** The add-on's one record of submitted batches seen in this session. */

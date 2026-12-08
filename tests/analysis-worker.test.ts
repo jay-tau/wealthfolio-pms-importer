@@ -1,0 +1,138 @@
+// The analysis off the page's thread (step 8): values that cross to and from the worker come back
+// whole, the worker's replies carry fixed text only, and the client cancels, falls back and fails as
+// worker-client.ts says. The worker here runs in this process: each message crosses by
+// structuredClone, as postMessage copies it. Made-up fixtures only.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { inlineCompute } from "../src/analysis/compute.ts";
+import { revive } from "../src/analysis/revive.ts";
+import { type WorkerReply, type WorkerRequest, handleRequest } from "../src/analysis/worker-core.ts";
+import { AnalysisFailed, Cancelled, type WorkerLike, workerCompute } from "../src/analysis/worker-client.ts";
+import { Fraction } from "../src/core/fraction.ts";
+import { canonical, evaluateDrop } from "../src/host/index.ts";
+import { Decimal, readDrop } from "../src/wealthspectrum/index.ts";
+import { answerFirstRun, read, statementOf, world } from "./support/host-world.ts";
+
+const S01 = ["transaction-statement", "bank-book", "open-lots", "capital-gain-loss", "portfolio-appraisal", "capital-register"].map((f) => `s01-inception/${f}.csv`);
+
+test("revive: Decimals and Fractions come back from a structured clone whole, in place, shared references and Maps included", () => {
+  const d = Decimal.parse("-12.345");
+  const f = Fraction.from(Decimal.parse("1.5")).div(Fraction.from(Decimal.parse("3")));
+  const shared = { d };
+  const value = { a: shared, b: shared, list: [d, f, null, undefined, 3n], map: new Map([["k", { f }]]), set: new Set([d]), plain: { coefficient: 1n, scale: -1 } };
+  const back = revive(structuredClone(value));
+  assert.ok(back.a.d instanceof Decimal && back.list[1] instanceof Fraction && back.map.get("k")!.f instanceof Fraction && [...back.set][0] instanceof Decimal);
+  assert.equal(back.a, back.b, "a shared reference stays shared");
+  assert.equal(back.a.d.add(Decimal.parse("0.345")).toString(), "-12");
+  assert.equal(back.list[1].toString(), f.toString());
+  assert.equal(Object.getPrototypeOf(back.plain), Object.prototype, "a negative scale isn't a Decimal's");
+  assert.equal(canonical(back), canonical(value));
+});
+
+/** A worker in this process: each message crosses by structuredClone, each reply on a later task. */
+class LocalWorker implements WorkerLike {
+  onmessage: WorkerLike["onmessage"] = null;
+  onerror: WorkerLike["onerror"] = null;
+  terminated = false;
+  readonly mode: "ok" | "no-start" | "crash" | "hang";
+  constructor(mode: "ok" | "no-start" | "crash" | "hang" = "ok") {
+    this.mode = mode;
+  }
+  postMessage(message: unknown): void {
+    const request = structuredClone(message) as WorkerRequest;
+    setTimeout(() => {
+      if (this.terminated) return;
+      if (this.mode === "no-start") return this.onerror?.({ preventDefault: () => {} });
+      const post = (reply: WorkerReply) => {
+        if (!this.terminated) this.onmessage?.({ data: structuredClone(reply) });
+      };
+      if (this.mode === "hang" || this.mode === "crash") {
+        post({ id: request.id, stage: "start" });
+        if (this.mode === "crash") setTimeout(() => !this.terminated && this.onerror?.({ preventDefault: () => {} }), 0);
+        return;
+      }
+      handleRequest(request, post);
+    }, 0);
+  }
+  terminate(): void {
+    this.terminated = true;
+  }
+}
+
+test("the worker's replies: its stages, then the result; a job that throws gives a fixed failure, never its error's text", () => {
+  const replies: WorkerReply[] = [];
+  handleRequest({ id: 7, kind: "parse", texts: S01.map(read) }, (r) => replies.push(r));
+  assert.deepEqual(replies.slice(0, 2), [{ id: 7, stage: "start" }, { id: 7, stage: "read" }]);
+  assert.ok("result" in replies[2] && (replies[2].result as { statement?: unknown }).statement);
+  const failed: WorkerReply[] = [];
+  handleRequest({ id: 8, kind: "analyse", input: null as never }, (r) => failed.push(r));
+  assert.deepEqual(failed.at(-1), { id: 8, failed: true });
+  assert.ok(failed.every((r) => !("result" in r)) && JSON.stringify(failed).length < 200, "stages and a fixed failure only");
+});
+
+test("worker compute: a drop read and evaluated through the worker is the one read and evaluated in this thread, digest and all", async () => {
+  const stages: string[] = [];
+  const workers: LocalWorker[] = [];
+  const compute = workerCompute(() => {
+    const w = new LocalWorker();
+    workers.push(w);
+    return w;
+  }, { onStage: (s) => stages.push(s) });
+  const drop = await compute.parse(S01.map(read));
+  assert.equal(canonical(drop), canonical(readDrop(S01.map(read))));
+  assert.ok(drop.statement!.trades[0].quantity instanceof Decimal);
+  const w = world();
+  const statement = statementOf(S01);
+  const accountId = await answerFirstRun(w, statement);
+  const viaWorker = await evaluateDrop({ ...w.deps, compute }, accountId, drop.statement!);
+  const inline = await evaluateDrop({ ...w.deps, compute: inlineCompute }, accountId, statement);
+  assert.equal(viaWorker.digest, inline.digest);
+  assert.equal(viaWorker.importable, true);
+  assert.deepEqual(stages, ["start", "read", "start", "analyse", "check"]);
+  assert.ok(workers.length === 2 && workers.every((x) => x.terminated), "a worker per job, each ended when it settles");
+});
+
+test("worker compute: cancelling ends the job's worker at once and rejects; a cancelled compute starts nothing more", async () => {
+  const controller = new AbortController();
+  const workers: LocalWorker[] = [];
+  const compute = workerCompute(() => {
+    const w = new LocalWorker("hang");
+    workers.push(w);
+    return w;
+  }, { signal: controller.signal });
+  const job = compute.parse(["x"]);
+  await new Promise((r) => setTimeout(r, 5));
+  controller.abort();
+  await assert.rejects(job, Cancelled);
+  assert.equal(workers[0].terminated, true);
+  await assert.rejects(compute.parse(["x"]), Cancelled);
+  assert.equal(workers.length, 1, "no worker for a job cancelled before it starts");
+});
+
+test("worker compute: a worker that can't start leaves the job to this thread; one that fails once it has the job, or can't take it, fails it", async () => {
+  // The constructor throws (a policy that refuses workers): inline.
+  const thrown = workerCompute(() => {
+    throw new Error("refused");
+  });
+  assert.ok((await thrown.parse(S01.map(read))).statement);
+  // It errors before it has the job (a script that never loaded): inline.
+  const noStart = new LocalWorker("no-start");
+  assert.ok((await workerCompute(() => noStart).parse(S01.map(read))).statement);
+  assert.equal(noStart.terminated, true);
+  // It errors after it had the job (out of memory, say): a fixed failure.
+  const crash = new LocalWorker("crash");
+  await assert.rejects(workerCompute(() => crash).parse(["x"]), AnalysisFailed);
+  assert.equal(crash.terminated, true);
+  // A message it can't take (a value no structured clone copies): a fixed failure.
+  const clone: WorkerLike = { onmessage: null, onerror: null, terminate() {}, postMessage: () => structuredClone(() => {}) };
+  await assert.rejects(workerCompute(() => clone).parse(["x"]), AnalysisFailed);
+  // A reply for another job is ignored.
+  const stray = new LocalWorker();
+  const original = stray.postMessage.bind(stray);
+  stray.postMessage = (m) => {
+    setTimeout(() => stray.onmessage?.({ data: { id: -1, failed: true } }), 0);
+    original(m);
+  };
+  assert.ok((await workerCompute(() => stray).parse(S01.map(read))).statement);
+});
