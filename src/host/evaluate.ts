@@ -98,15 +98,15 @@ export { canonical } from "./canonical.ts";
  * trades and the stored activities each read once.
  */
 function storedAssets(built: BuildResult, stored: StoredState): (isin: string) => { assetId?: string; ambiguous: boolean } {
-  const isinsOf = new Map<string, string[]>();
-  for (const t of built.trades) {
-    const id = built.activities[t.activity].row.sourceRecordId;
-    isinsOf.set(id, [...(isinsOf.get(id) ?? []), t.isin]);
-  }
+  // A trade's record ID hashes its ISIN (spec §4.3), so it names one ISIN.
+  const isinOf = new Map<string, string>();
+  for (const t of built.trades) isinOf.set(built.activities[t.activity].row.sourceRecordId, t.isin);
   const assets = new Map<string, Set<string>>();
   for (const a of stored.activities) {
-    if (a.assetId === undefined) continue;
-    for (const isin of isinsOf.get(a.recordId) ?? []) assets.set(isin, (assets.get(isin) ?? new Set()).add(a.assetId));
+    const isin = isinOf.get(a.recordId);
+    // A stored trade without an asset (asset-unbound's) agrees with no asset, and makes none ambiguous.
+    if (isin === undefined || a.assetId === undefined) continue;
+    assets.set(isin, (assets.get(isin) ?? new Set()).add(a.assetId));
   }
   return (isin) => {
     const found = assets.get(isin);

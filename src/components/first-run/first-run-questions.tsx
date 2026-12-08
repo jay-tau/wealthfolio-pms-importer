@@ -296,8 +296,9 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
     });
 
   // A read that finds a choice this screen didn't make (another tab's, saved while Create or a pick
-  // ran) says so in place of a notice that asks to choose below.
-  const shownNotice = state.account && !chosen && notice !== undefined && ASKS_TO_CHOOSE.has(notice) ? CHOSEN_ELSEWHERE : notice;
+  // ran) says so in place of a notice that asks to choose below. (This screen's own choice clears the
+  // notice as it's made, and hides the picker until the read after it: no notice to replace then.)
+  const shownNotice = state.account && notice !== undefined && ASKS_TO_CHOOSE.has(notice) ? CHOSEN_ELSEWHERE : notice;
 
   return (
     <div className="flex flex-col gap-4">
