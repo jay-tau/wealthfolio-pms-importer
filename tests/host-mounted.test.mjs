@@ -27,7 +27,7 @@ await writeFile(entry, `
 import { createRoot } from "react-dom/client";
 import { FirstRunQuestions, ListingCard } from ${src("src/components/first-run/index.ts")};
 import { FakeHost, fakeRandom } from ${src("src/host/fake.ts")};
-import { accountKey, digestOf, serializeRecord } from ${src("src/core/index.ts")};
+import { accountKey, digestOf, fingerprintOf, serializeRecord } from ${src("src/core/index.ts")};
 import { KeyedQueue } from ${src("src/host/lock.ts")};
 import { PendingHolds } from ${src("src/host/deps.ts")};
 
@@ -54,6 +54,7 @@ const deps = {
   locks: new KeyedQueue(), holds: new PendingHolds(),
 };
 const root = createRoot(document.getElementById("root"));
+let lastSuggestions;
 const searches = [];
 window.done = [];
 window.harness = {
@@ -64,6 +65,10 @@ window.harness = {
       fingerprint: "e".repeat(64), timezone: "Asia/Kolkata", generation: "other-tab", to: null, digest: digestOf([], null), intervalDates: [],
       batch: { from: "2026-11-01", to: "2026-12-31", planHash: "e".repeat(64) },
     }));
+  },
+  /** Another tab's saved choice of an account for a client. */
+  saveChoice(code, accountId) {
+    host.storage.set("client:" + fingerprintOf(host.storage.get("salt"), code), accountId);
   },
   /** Moves both clocks on. */
   advance(ms) {
@@ -83,8 +88,11 @@ window.harness = {
     const st = statement(code, names, period);
     root.render(<FirstRunQuestions deps={deps} statement={st} onDone={(id) => window.done.push(id)} />);
   },
+  /** A card on its own; \`suggestions: "same"\` ranks the last set's results again (a new set object, the same results). */
   card(props) {
-    root.render(<ListingCard searching={false} busy={false} onSearch={() => {}} onConfirm={(o) => (window.confirmed = o)} {...props} />);
+    if (props.suggestions === "same") props = { ...props, suggestions: { ...lastSuggestions } };
+    else lastSuggestions = props.suggestions;
+    root.render(<ListingCard searching={false} searchId={0} busy={false} onSearch={() => {}} onConfirm={(o) => (window.confirmed = o)} {...props} />);
   },
 };
 `);
@@ -828,6 +836,155 @@ test("mounted: a first read that fails can be retried without dropping the files
   });
   await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
   await p.getByRole("button", { name: "Create an account named PMS" }).waitFor();
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a pick made stale by another tab's choice isn't saved over it; the screen says so and reads again", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  const [mine, theirs] = await p.evaluate(() => {
+    const h = window.harness.host;
+    return [h.addAccount({ name: "Made-up first" }).id, h.addAccount({ name: "Made-up second" }).id];
+  });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByLabel(/Made-up first/).check();
+  // Another tab saves the other account for the same statements before the click.
+  await p.evaluate(([c, id]) => window.harness.saveChoice(c, id), [CLIENT, theirs]);
+  await p.getByRole("button", { name: "Use this account" }).click();
+  await p.getByText("Another tab has already chosen an account for these statements, and that choice stands.").waitFor();
+  // The read after the refusal finds the saved choice: no account question any more.
+  await p.getByLabel(/Made-up first/).waitFor({ state: "detached" });
+  await p.waitForTimeout(100);
+  assert.equal(await p.getByText("Another tab has already chosen an account for these statements, and that choice stands.").count(), 1, "kept through the read");
+  const saved = await p.evaluate(() => [...window.harness.host.storage].filter(([k]) => k.startsWith("client:")).map(([, v]) => v));
+  assert.deepEqual(saved, [theirs], "the other tab's choice stands");
+  assert.notEqual(mine, theirs);
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a refused confirmation keeps its message through the read and the ranking after it", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    // The mapping's write fails once, before anything is written.
+    h.hooks.push((e) => {
+      if (e.name === "storageSet" && e.phase === "before" && String(e.args[0]).startsWith("isin:")) {
+        h.hooks = [];
+        throw new Error("unreachable");
+      }
+    });
+  });
+  await p.getByRole("button", { name: "Confirm this listing" }).click();
+  await p.getByText("A call to Wealthfolio failed").waitFor();
+  // The read after the answer (the button comes back after it), then the card's ranking against it.
+  await p.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Confirm this listing" && !b.disabled));
+  await p.waitForTimeout(200);
+  assert.equal(await p.getByText("A call to Wealthfolio failed").count(), 1, "still shown after the read and the ranking");
+  assert.equal(await p.getByText("ISIN INE000X01014").count(), 1, "the card is still open");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a pick stays through the ranking after another card's answer; a new search brings its own preselection", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => {
+    const t = (symbol, name) => ({
+      symbol: `${symbol}.NS`, canonicalSymbol: symbol, canonicalExchangeMic: "XNSE", exchangeMic: "XNSE", exchange: "NSE", currency: "INR",
+      quoteType: "EQUITY", shortName: name, longName: name, score: 1,
+    });
+    window.harness.host.tickers = [
+      { isins: ["INE000X01014"], result: t("EXIND", "EXAMPLE INDUSTRIES LTD") },
+      { isins: ["INE000Y01012"], result: t("EXPOW", "EXAMPLE POWER LTD") },
+      { isins: ["INE000Y01012"], result: t("EXPWA", "EXAMPLE POWER ALT LTD") },
+    ];
+  });
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
+  await p.getByLabel(/EXPWA/).check();
+  await p.getByRole("button", { name: "Confirm this listing" }).first().click();
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await p.waitForTimeout(200);
+  assert.equal(await p.getByLabel(/EXPWA/).isChecked(), true, "the user's pick, not the preselection");
+  assert.equal(await p.getByLabel(/EXPOW/).isChecked(), false);
+  // The same results by a new search: the pick was the older search's.
+  await p.getByLabel("Search for EXAMPLE POWER ZQXV LTD's listing").fill("EXAMPLE POWER");
+  await p.getByRole("button", { name: "Search" }).click();
+  await p.waitForTimeout(200);
+  assert.equal(await p.getByLabel(/EXPOW/).isChecked(), true, "the new search's preselection");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a card's pick is a result of its search: ranked again it stays, a new search resets it", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  const option = (symbol) => ({
+    result: { symbol: `${symbol}.NS`, canonicalSymbol: symbol, canonicalExchangeMic: "XNSE", exchangeName: "NSE", longName: `${symbol} LTD`, currency: "INR", quoteType: "EQUITY" },
+    listing: { symbol, exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" }, blocked: [], kind: "fits",
+  });
+  await p.evaluate((s) => window.harness.card({ isin: "INE000X01014", name: "X", searchId: 1, suggestions: s }), { options: [option("ONE"), option("TWO")], preselected: 1, searched: true });
+  await p.getByLabel(/ONE/).check();
+  // Each render's title says it has landed.
+  await p.evaluate(() => window.harness.card({ isin: "INE000X01014", name: "Ranked again", searchId: 1, suggestions: "same" }));
+  await p.getByText("Ranked again").waitFor();
+  assert.equal(await p.getByLabel(/ONE/).isChecked(), true, "ranked again: the pick stays");
+  await p.evaluate(() => window.harness.card({ isin: "INE000X01014", name: "Searched again", searchId: 2, suggestions: "same" }));
+  await p.getByText("Searched again").waitFor();
+  assert.equal(await p.getByLabel(/TWO/).isChecked(), true, "a new search: its preselection");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a search whose ranking read ownership before another card's answer is ranked again before it shows", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => {
+    const t = (symbol, name) => ({
+      symbol: `${symbol}.NS`, canonicalSymbol: symbol, canonicalExchangeMic: "XNSE", exchangeMic: "XNSE", exchange: "NSE", currency: "INR",
+      quoteType: "EQUITY", shortName: name, longName: name, score: 1,
+    });
+    window.harness.host.tickers = [
+      { isins: ["INE000X01014"], result: t("EXSHR", "SHARED MADE-UP LTD") },
+      { result: t("EXSLW", "SLOW MADE-UP LTD") },
+      { isins: ["INE000Y01012"], result: t("EXPOW", "EXAMPLE POWER LTD") },
+    ];
+  });
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    const hex = (s) => [...new TextEncoder().encode(s)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const slow = `listing:${hex("XNSE")}:${hex("EXSLW")}`;
+    // The typed search's ranking waits on its second result's owner, once: by then it has read the
+    // first's as free.
+    window.gate = new Promise((r) => (window.letGo = r));
+    h.hooks.push(async (e) => {
+      if (e.name === "storageGet" && e.phase === "before" && e.args[0] === slow && !window.held) {
+        window.held = true;
+        await window.gate;
+      }
+    });
+  });
+  await p.getByLabel("Search for EXAMPLE POWER ZQXV LTD's listing").fill("MADE-UP");
+  await p.getByRole("button", { name: "Search" }).nth(1).click();
+  await p.waitForFunction(() => window.held === true);
+  // The other card takes the shared listing meanwhile; the read after it lands.
+  await p.getByRole("button", { name: "Confirm this listing" }).first().click();
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await p.evaluate(() => window.letGo());
+  await p.getByText("SLOW MADE-UP LTD", { exact: false }).waitFor();
+  await p.waitForTimeout(200);
+  const radios = await p.evaluate(() => [...document.querySelectorAll("fieldset label")].map((l) => ({ text: l.textContent.slice(0, 5), checked: l.querySelector("input").checked, disabled: l.querySelector("input").disabled })));
+  assert.deepEqual(radios, [{ text: "EXSHR", checked: false, disabled: true }, { text: "EXSLW", checked: true, disabled: false }], "taken meanwhile: shown taken");
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();
