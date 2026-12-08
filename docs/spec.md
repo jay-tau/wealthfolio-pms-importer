@@ -862,9 +862,11 @@ unspecified; the standard binary exponentiation, compiler-rt's `__powidf2`, does
 every s ≤ 28: its partial products below 10^22 are exact, and its last multiply rounds once); and,
 were it two units off in its last place, |r| ≤ 5u (two units at 10^25 are about 4.68u). The scaled
 sum is P = fl(v·R), q the integer nearest it, so |q − P| ≤ |m − P|, and the result is fl(q/R). Then
-q/R = P/R + (q − P)/R, where P/R = v(1 + ε) and |(q − P)/R| ≤ |m/R − P/R| ≤ E + |r|·x + u·v; with
-the final division's u·x, the result is within 2E + 3u·x + |r|·x ≤ (5u + |r|)·x + 6.0002u of x. R's
-error enters once, being the same factor in the multiply and the divide; past 2^53 the rounding does
+q/R = P/R + (q − P)/R, where P/R = v(1 + ε) and |(q − P)/R| ≤ |m/R − P/R| = |x/(1 + r) − v(1 + ε)| ≤
+E + |r|·x/(1 − |r|) + u·v (as |x − x/(1 + r)| = |r|·x/|1 + r|), so the distance |q/R − x| is at most
+D = 2E + 2u·v + |r|·x/(1 − |r|); the final division adds u·|q/R| ≤ u·(x + D), so the result is
+within (1 + u)·D + u·x ≤ (5u + |r|/(1 − |r|))·x + 6.0004u of x below 2^36 (with v ≤ x + E). R's error
+enters once, being the same factor in the multiply and the divide; past 2^53 the rounding does
 nothing and the same holds. For s = 0 it's one rounding of an integer below 2^53: exact. So below
 2^36 the error is under ₹0.0000382 up to scale 22, a margin of over 2.6 times on the ₹0.0001
 tolerance; under ₹0.0000458 at the larger scales a cost basis can have (up to 28); and under
