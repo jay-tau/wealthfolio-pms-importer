@@ -109,6 +109,25 @@ test("C1: an asset appearing for a trade going out without one stops the import,
   assert.deepEqual(w.host.providerRequests, []);
 });
 
+test("C1: a check-only row that comes back changed (a by-ID copy's symbol, the cash row's type) stops the import", async () => {
+  for (const what of ["by-ID copy", "cash row"] as const) {
+    const { w, screen } = await withUnusedAsset();
+    let checks = 0;
+    w.host.tamperCheck = (rows) => (++checks === 2
+      ? rows.map((r) => {
+        const checkOnly = String(r.sourceRecordId).startsWith("check-only:");
+        if (what === "by-ID copy" && checkOnly && r.activityType === "BUY") return { ...r, symbol: "EXOTHER" };
+        if (what === "cash row" && checkOnly && r.activityType === "DEPOSIT") return { ...r, activityType: "CREDIT" };
+        return r;
+      })
+      : rows);
+    const base = w.host.calls.length;
+    const o = await importDrop(w.deps, screen);
+    assert.ok(o.kind === "failed" && o.error.code === "check-import-changed", `${what}: ${JSON.stringify(o)}`);
+    assert.equal(imports(w, base), 0, what);
+  }
+});
+
 // ---------------------------------------------------------------------------------------------------
 // C1 point 5: the fake's model of 3.13.1's checkImport paths
 
