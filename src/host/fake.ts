@@ -76,6 +76,7 @@ import { ADDON_ID, STORAGE_PAYLOAD_LIMIT, canonicalSeconds, effectiveTimezone, f
 import { Fraction } from "../core/fraction.ts";
 import { Decimal } from "../wealthspectrum/decimal.ts";
 import { type RustDecimal, effectiveContractMultiplier, rustDecimalF64 } from "./rust-decimal.ts";
+import { checkedSymbol, createdSymbol, rustTrim } from "./identity.ts";
 import type {
   CheckedRow, HostAccount, HostActivity, HostAsset, HostHolding, HostPort, ImportResult, ImportRow, NewAccount, SearchResult,
 } from "./port.ts";
@@ -588,12 +589,14 @@ export class FakeHost implements HostPort {
    * lookup always finds such an asset itself, so the fallback is left out.
    */
   private importAsset(r: Record<string, unknown>): FakeAsset | undefined {
-    return this.assetByKey(r.instrumentType, r.symbol, r.exchangeMic);
+    // The symbol as build_asset_spec reads it: on XNSE, a matching suffix stripped.
+    const symbol = r.exchangeMic === "XNSE" && typeof r.symbol === "string" ? checkedSymbol(r.symbol) : r.symbol;
+    return this.assetByKey(r.instrumentType, symbol, r.exchangeMic);
   }
 
   /** An account's currency, or the base currency for an account without one, USD the last fallback (3.13.1's `resolve_currency`). */
   private accountCurrency(account: { currency?: unknown } | undefined): string {
-    for (const c of [account?.currency, this.baseCurrency]) if (typeof c === "string" && c.trim() !== "") return c;
+    for (const c of [account?.currency, this.baseCurrency]) if (typeof c === "string" && rustTrim(c) !== "") return c;
     return "USD";
   }
 
@@ -645,6 +648,9 @@ export class FakeHost implements HostPort {
         // (A blank currency is filled from this asset here too, in 3.13.1; the fill below, from the
         // existing asset, gives the same.)
       }
+      // The symbol as 3.13.1's check reads it (activities_service.rs: trimmed, then
+      // parse_symbol_with_known_exchange): on XNSE, a matching suffix stripped (identity.ts).
+      if (out.exchangeMic === "XNSE" && typeof out.symbol === "string") out.symbol = checkedSymbol(out.symbol);
       // A trade without an ID: metadata enough to skip the resolver (reviewed_metadata_is_sufficient)
       // is looked up by its instrument key (find_existing_asset_id); otherwise the resolver rewrites
       // the symbol as Yahoo's share class, looks it up locally, and on a miss asks a provider.
@@ -718,17 +724,20 @@ export class FakeHost implements HostPort {
     // each trade on a manually priced asset. All stay, even when no row lands.
     let assetsCreated = 0;
     const assetOf = new Map<Record<string, unknown>, FakeAsset>();
+    const currencyOf = new Map<Record<string, unknown>, string>();
     for (const r of rows) {
       const accountCcy = this.accountCurrency(this.accounts.find((a) => a.id === r.accountId));
-      const rowCcy = String(r.currency ?? "") || accountCcy;
+      const sent = String(r.currency ?? "");
       let asset: FakeAsset | undefined;
       if (TRADES.has(String(r.activityType))) {
         asset = this.importAsset(r);
         if (!asset) {
-          // Made under its canonical identity (assets_model.rs, canonicalize_market_identity): an
-          // equity's symbol and exchange in capitals.
+          // Made under its canonical identity (assets_model.rs, canonicalize_market_identity): the
+          // symbol trimmed and in capitals, on XNSE a matching suffix stripped (identity.ts); the
+          // exchange in capitals.
+          const mic = rustTrim(String(r.exchangeMic)).toUpperCase();
           asset = this.addAsset({
-            symbol: String(r.symbol).trim().toUpperCase(), exchangeMic: String(r.exchangeMic).trim().toUpperCase(), quoteCcy: String(r.quoteCcy),
+            symbol: mic === "XNSE" ? createdSymbol(String(r.symbol)) : rustTrim(String(r.symbol)).toUpperCase(), exchangeMic: mic, quoteCcy: String(r.quoteCcy),
             instrumentType: String(r.instrumentType), ...(typeof r.symbolName === "string" ? { name: r.symbolName } : {}),
           });
           assetsCreated++;
@@ -736,6 +745,9 @@ export class FakeHost implements HostPort {
         if (asset.isActive === false) asset.isActive = true;
         assetOf.set(r, asset);
       }
+      // A blank currency is the asset's quote currency, or the account's (prepare_activities_internal).
+      const rowCcy = rustTrim(sent) !== "" ? sent : (asset?.quoteCcy ?? accountCcy);
+      currencyOf.set(r, rowCcy);
       if (rowCcy !== accountCcy) this.ensureFx(rowCcy, accountCcy, "import");
       if (asset && asset.quoteCcy !== accountCcy && asset.quoteCcy !== rowCcy) this.ensureFx(asset.quoteCcy, accountCcy, "import");
       if (asset?.quoteMode === "MANUAL" && r.unitPrice !== undefined && r.unitPrice !== null) {
@@ -778,7 +790,7 @@ export class FakeHost implements HostPort {
         id: this.newId("row"), accountId: String(r.accountId), assetId, activityType: String(r.activityType), subtype: typeof r.subtype === "string" ? r.subtype : null,
         status: r.isDraft === true ? "DRAFT" : "POSTED",
         date: canonicalSeconds(seconds).replace(/Z$/, "+00:00"), quantity: trade ? text(r.quantity) : null, unitPrice: trade ? text(r.unitPrice) : null,
-        amount: text(r.amount), fee: text(r.fee) ?? "0", tax: text(r.tax) ?? "0", currency: String(r.currency), needsReview,
+        amount: text(r.amount), fee: text(r.fee) ?? "0", tax: text(r.tax) ?? "0", currency: currencyOf.get(r)!, needsReview,
         comment: typeof r.comment === "string" ? r.comment : null,
         sourceRecordId: typeof r.sourceRecordId === "string" && r.sourceRecordId.trim() ? PREFIX + r.sourceRecordId.trim() : null, metadata, createdAt: this.createdAt(), seq: ++this.seq,
       };
