@@ -411,6 +411,7 @@ async function expectCheckedAgain(host: HostPort, accountId: string, payload: re
   const manual: string[] = [];
   const appeared: string[] = [];
   const other: string[] = [];
+  const respelled: string[] = [];
   trades.forEach((own, i) => {
     const id = own.sourceRecordId;
     const c = back.get(resolving[i].sourceRecordId)!;
@@ -418,6 +419,10 @@ async function expectCheckedAgain(host: HostPort, accountId: string, payload: re
     if (got !== undefined && c.quoteMode === "MANUAL") manual.push(id);
     else if (own.assetId === undefined) {
       if (got !== undefined) appeared.push(id);
+      // Going out to a new asset: 3.13.1 makes it under its canonical identity (assets_model.rs,
+      // canonicalize_market_identity: an equity's symbol in capitals), which must be the confirmed
+      // listing, or the read-back couldn't match its trades (a migrated `exind` would become `EXIND`).
+      else if (own.symbol !== own.symbol.trim().toUpperCase() || own.exchangeMic !== own.exchangeMic?.trim().toUpperCase()) respelled.push(id);
     } else if (got !== own.assetId || c.quoteMode !== "MARKET") other.push(id);
   });
   // The by-ID copy names the same asset, but 3.13.1 reads it apart (one call, two reads): its quote
@@ -429,6 +434,7 @@ async function expectCheckedAgain(host: HostPort, accountId: string, payload: re
   });
   if (manual.length) throw new HostError("asset-manual", { recordIds: [...new Set(manual)] });
   if (appeared.length) throw new HostError("asset-appeared", { recordIds: appeared });
+  if (respelled.length) throw new HostError("listing-spelling", { recordIds: respelled });
   if (other.length) throw new HostError("check-import-asset", { recordIds: [...new Set(other)] });
   if (back.get(cash.sourceRecordId)!.currency !== INR) throw new HostError("account-changed", { field: "final check cash row" });
 }
@@ -926,10 +932,12 @@ class Recalculation {
 
 /**
  * Reads the holdings after each completion event and on a poll until they match the replay. Every
- * read and every pause races the two-minute deadline, on the monotonic clock, and the error event,
- * and is cancelled when something else wins; a reply after the deadline isn't accepted, nor one
- * read while an error event came in (it can arrive after the read settles and before this resumes).
- * A `getHoldings` that fails (pending, or not available yet) is read again.
+ * read and every pause races the two-minute deadline, on the monotonic clock, and the error event;
+ * when something else wins, its timers and waiters are cancelled and a read still in flight is left
+ * to finish, its late reply ignored (Wealthfolio's bridge can't cancel a call): a reply after the
+ * deadline isn't accepted, nor one read while an error event came in (it can arrive after the read
+ * settles and before this resumes). A `getHoldings` that fails (pending, or not available yet) is
+ * read again.
  */
 async function waitForHoldings(deps: HostDeps, accountId: string, expected: ExpectedHoldings, recalc: Recalculation, baseline: number): Promise<void> {
   const { host, clock } = deps;
