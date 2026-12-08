@@ -1666,25 +1666,26 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   Docker image, pinned by digest, on the local Docker daemon, with a throwaway run folder under /var/tmp, headless browser, then the profile's
   database read directly). It imports the fixtures through the add-on and compares Wealthfolio's
   stored lots, disposals (including fully sold positions), cash and holdings with the expected values.
-  It also confirms what step 7 took from 3.13.1's source and models in the fake: an import finishes
-  or is abandoned within the client's 300-second budget (§7.2's stated assumption; an import made to
-  outlast the budget, then the database watched for ten minutes after the mark); `accounts.getAll`
-  with `includeArchived` true lists archived accounts, and `activities.getAll` leaves their
-  activities out; `getHoldings` while a recalculation is pending returns the account's last
-  calculated holdings, with no freshness signal to the add-on (it rejects only when nothing is
-  calculated yet or the inputs are unavailable: holdings_read.rs, so the in-app check's limit of §6
-  stands), and every rejection reaches the add-on as `internal_error` on desktop (`assets.getProfile` of a deleted asset too, and
-  `not_found` on the web build); holdings floats are rust_decimal 1.43.0's `to_f64`; an ETF's trades
-  resolve to an existing EQUITY asset at `checkImport`; an unset timezone setting ("") books
-  activities and holdings on UTC days; `checkImport` flags a repeated record ID within one
-  submission with `duplicateOfLineNumber`; a trade on an asset with a contract multiplier other than
-  1 is stored flagged for review; an asset with activities can't be deleted; `activities.getAll`
-  returns an account's activities newest first (by date, then creation); once `import` has answered,
-  whatever it says, no row of that submission lands later (§7.2's second stated assumption);
-  `checkImport` fills a resolved row's quote mode from its asset, and the ticker search reports an
-  existing asset's; `checkImport` fills a blank currency from the asset a row's ID names and a cash
-  row's from the account, and makes no provider request for the final check's rows (a trade without
-  an asset ID but with its instrument type, INR and XNSE; one by an asset ID, its asset gone or not,
+  It also confirms what step 7 took from 3.13.1's source and models in the fake: an import's command
+  ends far inside the ten-minute hold (§7.2's stated assumption: `import` timed for a full first
+  drop, and an import made to outlast the client's 300-second budget, then the database watched for
+  ten minutes after the mark); `accounts.getAll` with `includeArchived` true lists archived
+  accounts, and `activities.getAll` leaves their activities out; `getHoldings` while a recalculation
+  is pending returns the account's last calculated holdings, with no freshness signal to the add-on
+  (it rejects only when nothing is calculated yet or the inputs are unavailable: holdings_read.rs,
+  so the in-app check's limit of §6 stands), and every rejection reaches the add-on as
+  `internal_error` on desktop (`assets.getProfile` of a deleted asset too, and `not_found` on the
+  web build); holdings floats are rust_decimal 1.43.0's `to_f64`; an ETF's trades resolve to an
+  existing EQUITY asset at `checkImport`; an unset timezone setting ("") books activities and
+  holdings on UTC days; `checkImport` flags a repeated record ID within one submission with
+  `duplicateOfLineNumber`; a trade on an asset with a contract multiplier other than 1 is stored
+  flagged for review; an asset with activities can't be deleted; `activities.getAll` returns an
+  account's activities newest first (by date, then creation); once `import` has answered, whatever
+  it says, no row of that submission lands later (§7.2's second stated assumption); `checkImport`
+  fills a resolved row's quote mode from its asset, and the ticker search reports an existing
+  asset's; `checkImport` fills a blank currency from the asset a row's ID names and a cash row's
+  from the account, and makes no provider request for the final check's rows (a trade without an
+  asset ID but with its instrument type, INR and XNSE; one by an asset ID, its asset gone or not,
   with a quote currency), while one without a quote currency does; `import` makes an inactive asset
   a row is on active again; `navigator.locks` in the add-on's iframe is missing or refuses with a
   SecurityError; an event unsubscribe returns a promise; a trade on a MANUAL asset writes a quote
