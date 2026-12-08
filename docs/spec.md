@@ -1591,37 +1591,42 @@ Each is added only with a real export, a made-up fixture in the same layout, and
     holdings withheld until calculated, cash dust left out, activities newest first, by date, then
     creation time, then ID, a reply copied as it's given, before anything yields, the caller's own
     changes before it awaits included; `checkImport` fills a row's quote mode and quote currency
-    from its asset, and a blank currency (whitespace by Rust's trim too) from the asset its ID names
-    or, for a cash row, the account, and gives no quote mode for an explicit ID whose asset is gone;
-    a trade without an asset ID and without the metadata to skip the resolver goes through it (the
-    share-class rewrite, local lookups, and on a miss a provider search, recorded), and a trade
-    still without a quote currency asks a provider for one (recorded: tests assert none ever is);
-    `import` puts a trade on what its instrument finds (the upper-cased key, then each asset's
-    stored symbol upper-cased and its exchange compared ignoring ASCII case, neither stored field
-    trimmed; 3.13.1's fallback to a sent ID still naming the row's identity never applies in the
-    fake, its lookup finding any such asset), reads an XNSE trade's symbol in `checkImport`, and in
-    its lookups, as 3.13.1 does (trimmed, an INR venue's suffix stripped), makes a new asset under
-    the canonical identity of that symbol (in capitals, a suffix stripped again: `EXIND.NS.NS` makes
-    `EXIND`), fills only an empty row currency in `checkImport` (a whitespace one is invalid there)
-    and a blank one, whitespace-only too, from the account in `import`, before the row is prepared,
-    reads a blank account currency (by Rust's whitespace rule) as the base currency's (USD the last
-    fallback), in `checkImport` too, and prepares every row before setting duplicates apart: its
-    asset found or made, an inactive one made active again, an FX asset for a row's currency other
-    than the account's (cash rows too) or an asset's quote currency other than both, and a quote
-    from each trade on a manually priced asset, all kept whatever happens next; duplicates are found
-    by record ID alone (3.13.1 also matches a row with an ID against stored rows without one by
-    their fields, which C3 keeps out of an admitted account); each persisted row names its own index
-    in the call; imports the client gave up on land each on its own, one failing not stopping the
-    rest; `create` registers a currency pair with the base currency before the account, kept when
-    the create fails, and a create that lands late fires the completion event a create fires;
-    `fxWrites` says which call wrote each FX asset; holdings floats are converted at each value's
-    least decimal scale, where 3.13.1 keeps the scale its arithmetic gives, which can move the float
-    a unit in its last place, well inside the check's ₹0.0001). After every step: settled cash
-    equals the Bank Book, lots equal Open Lots, no record ID is stored twice, nothing is imported
-    while a check fails, and the checkpoint never moves backwards. Random cases run beside a
-    fixed-seed batch that reaches every path the test asserts it reached (Forget succeeding among
-    them, the rarest), and only that batch's paths are counted, so the check neither depends on what
-    a random batch happened to draw nor lets one stand in for a path the seeded batch lost.
+    from its asset, and, hydrating by an explicit asset ID (trimmed by Rust's rule), a blank symbol
+    and a blank currency, whitespace by Rust's trim too, from the asset that ID names, while the
+    other fills (a cash row's from the account, a trade's from its asset or the account) take only
+    an empty currency, a whitespace one being invalid there; it replies with each decimal as
+    rust_decimal reads the text and converts it to a float; and gives no quote mode for an explicit
+    ID whose asset is gone; a trade without an asset ID and without the metadata to skip the
+    resolver goes through it (the share-class rewrite, local lookups, and on a miss a provider
+    search, recorded), and a trade still without a quote currency asks a provider for one (recorded:
+    tests assert none ever is); `import` puts a trade on what its instrument finds (the upper-cased
+    key, then each asset's stored symbol upper-cased and its exchange compared ignoring ASCII case,
+    neither stored field trimmed; 3.13.1's fallback to a sent ID still naming the row's identity
+    never applies in the fake, its lookup finding any such asset), reads an XNSE trade's symbol in
+    `checkImport`, and in its lookups, as 3.13.1 does (trimmed, an INR venue's suffix stripped),
+    makes a new asset under the canonical identity of that symbol (in capitals, a suffix stripped
+    again: `EXIND.NS.NS` makes `EXIND`), fills a blank row currency, whitespace-only too, from the
+    account in `import`, before the row is prepared, keeps one asset spec per preparation key (the
+    asset found's ID, or a new asset's instrument key) as 3.13.1 does, so an existing asset whose ID
+    is another listing's new key takes both listings' trades, reads a blank account currency (by
+    Rust's whitespace rule) as the base currency's (USD the last fallback), in `checkImport` too,
+    and prepares every row before setting duplicates apart: its asset found or made, an inactive one
+    made active again, an FX asset for a row's currency other than the account's (cash rows too) or
+    an asset's quote currency other than both, and a quote from each trade on a manually priced
+    asset, all kept whatever happens next; duplicates are found by record ID alone (3.13.1 also
+    matches a row with an ID against stored rows without one by their fields, which C3 keeps out of
+    an admitted account); each persisted row names its own index in the call; imports the client
+    gave up on land each on its own, one failing not stopping the rest; `create` registers a
+    currency pair with the base currency before the account, kept when the create fails, and a
+    create that lands late fires the completion event a create fires; `fxWrites` says which call
+    wrote each FX asset; holdings floats are converted at each value's least decimal scale, where
+    3.13.1 keeps the scale its arithmetic gives, which can move the float a unit in its last place,
+    well inside the check's ₹0.0001). After every step: settled cash equals the Bank Book, lots
+    equal Open Lots, no record ID is stored twice, nothing is imported while a check fails, and the
+    checkpoint never moves backwards. Random cases run beside a fixed-seed batch that reaches every
+    path the test asserts it reached (Forget succeeding among them, the rarest), and only that
+    batch's paths are counted, so the check neither depends on what a random batch happened to draw
+    nor lets one stand in for a path the seeded batch lost.
   - Shrunk failures are saved as fixtures. Hand-calculated fixtures stay as the independent
     expected answers.
 - **UI properties with [Bombadil](https://github.com/antithesishq/bombadil)**: it explores the page in
