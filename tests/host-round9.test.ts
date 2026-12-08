@@ -94,6 +94,38 @@ test("C10: a check-only row's failure names the trade it stands for, or the cash
   }
 });
 
+test("C10: a check-only row that comes back changed is named by its trade, or the cash row by its label", async () => {
+  for (const what of ["by-ID copy", "cash row"] as const) {
+    const { w, screen } = await withUnusedAsset();
+    tamperFinalCheck(w, (r) => {
+      if (what === "by-ID copy" && checkOnly(r) && isTrade(r)) return { ...r, symbol: "EXOTHER" };
+      if (what === "cash row" && checkOnly(r) && r.activityType === "DEPOSIT") return { ...r, activityType: "CREDIT" };
+      return r;
+    });
+    const o = await importDrop(w.deps, screen);
+    assert.ok(o.kind === "failed" && o.error.code === "check-import-changed", `${what}: ${JSON.stringify(o)}`);
+    if (o.kind !== "failed") continue;
+    const ids = o.error.where.recordIds ?? [];
+    assert.ok(ids.every((id) => !id.startsWith("check-only:")), what);
+    if (what === "by-ID copy") assert.ok(ids.length > 0);
+    else assert.equal(o.error.where.field, "final check cash row");
+  }
+});
+
+test("C1: an asset switched to manual pricing right before the final check names each trade on it once, though both its copies say MANUAL", async () => {
+  const { w, asset, screen } = await withUnusedAsset();
+  let checks = 0;
+  w.host.hooks.push((e) => {
+    if (e.name === "checkImport" && e.phase === "before" && ++checks === 2) w.host.assets.find((a) => a.id === asset.id)!.quoteMode = "MANUAL";
+  });
+  const o = await importDrop(w.deps, screen);
+  assert.ok(o.kind === "failed" && o.error.code === "asset-manual", JSON.stringify(o));
+  if (o.kind !== "failed") return;
+  const ids = o.error.where.recordIds ?? [];
+  assert.ok(ids.length > 0);
+  assert.equal(new Set(ids).size, ids.length, "each trade once");
+});
+
 // ---------------------------------------------------------------------------------------------------
 // C6: two planned assets, the later re-quoted
 
