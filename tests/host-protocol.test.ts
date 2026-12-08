@@ -112,12 +112,19 @@ async function crashSweep(name: string, setup: Setup, files: string[]) {
       const screen = await evaluateDrop(w.deps, accountId, st(files));
       const base = w.host.calls.length;
       const label = `${name}: crash ${phase} call ${k} (${clean.calls[k - 1]})`;
+      // The crash lands on the clean run's k-th call, checked by name too: a run that strays from the
+      // clean one's calls doesn't crash somewhere else unnoticed.
+      let crashed = false;
       w.host.hooks.push((e: CallEvent) => {
-        if (e.index === base + k && e.phase === phase) throw new Error("crash");
+        if (e.index !== base + k || e.phase !== phase) return;
+        assert.equal(e.name, clean.calls[k - 1], `${label}: the call`);
+        crashed = true;
+        throw new Error("crash");
       });
       const snapshot = w.host.snapshot();
       const outcome = await importDrop(w.deps, screen);
       w.host.hooks = [];
+      assert.ok(crashed, `${label}: the crash was made`);
       // A crash in step 1's reads can only make it see something different (a profile it couldn't
       // read is an asset it can't confirm): it then writes nothing.
       if (outcome.kind === "changed") assert.equal(w.host.snapshot(), snapshot, `${label}: nothing written`);

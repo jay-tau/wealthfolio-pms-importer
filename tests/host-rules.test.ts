@@ -506,9 +506,15 @@ test("forget: no record is nothing to do, and writes nothing; foreign rows don't
   assert.equal(host.calls.filter((c) => c === "storageSet" || c === "storageDelete").length, 0);
   const record: AccountRecord = { fingerprint: "f".repeat(64), timezone: TZ, generation: "g", to: "2026-11-19", digest: "d".repeat(64), intervalDates: ["2026-11-16"] };
   host.storage.set(accountKey(acct.id), serializeRecord(record));
+  // The interval key the record names, as its import wrote it.
+  host.storage.set(intervalKey(acct.id, "g", "2026-11-16"), "made-up interval");
   host.addForeignRow(acct.id);
+  const foreign = JSON.stringify(host.rows);
   assert.deepEqual(await forgetAccount(deps, acct.id), { kind: "forgotten" });
-  assert.equal(host.storage.has(intervalKey(acct.id, "g", "2026-11-16")), false);
+  assert.equal(host.storage.has(intervalKey(acct.id, "g", "2026-11-16")), false, "the named interval key is deleted");
+  assert.equal(host.storage.has(accountKey(acct.id)), false);
+  assert.equal(JSON.stringify(host.rows), foreign, "the foreign row stays");
+  assert.equal(host.rows.length, 1);
 });
 
 test("forget: an unreadable record is deleted once nothing is left, unless it changes or goes while Forget reads it", async () => {

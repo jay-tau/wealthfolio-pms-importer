@@ -291,12 +291,21 @@ test("C7: a cash row's currency falls back to its local currency only when its i
 test("C7: a cash row whose instrument currency is a number isn't taken as INR: the import isn't confirmed", async () => {
   const w = world();
   const accountId = await answerFirstRun(w, statementOf(S01));
+  let changed = 0;
   w.host.hooks.push((e) => {
     if (e.name !== "holdings" || e.phase !== "after") return;
-    for (const h of e.result as { holdingType: string; instrument: { currency: unknown } }[]) if (h.holdingType === "cash") h.instrument.currency = 42;
+    for (const h of e.result as { holdingType: string; instrument: { currency: unknown } }[]) {
+      if (h.holdingType !== "cash") continue;
+      h.instrument.currency = 42;
+      changed++;
+    }
   });
   const o = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)));
-  assert.notEqual(o.kind, "imported");
+  assert.ok(changed > 0, "a cash row's currency was made a number");
+  // The rows went in; the holdings never match, so the wait runs out and nothing is published.
+  assert.ok(o.kind === "failed" && o.stage === "wait" && o.error.code === "holdings-timeout", JSON.stringify(o));
+  const r = parseRecord(w.host.storage.get(accountKey(accountId))!);
+  assert.ok(r !== undefined && r.to === null && r.batch !== undefined, "no checkpoint: the batch stays open");
 });
 
 // ---------------------------------------------------------------------------------------------------

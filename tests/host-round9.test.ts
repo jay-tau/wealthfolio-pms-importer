@@ -122,8 +122,12 @@ test("C1: an asset switched to manual pricing right before the final check names
   assert.ok(o.kind === "failed" && o.error.code === "asset-manual", JSON.stringify(o));
   if (o.kind !== "failed") return;
   const ids = o.error.where.recordIds ?? [];
-  assert.ok(ids.length > 0);
   assert.equal(new Set(ids).size, ids.length, "each trade once");
+  // Every trade going out on it: S01's three EXIND trades.
+  const a = screen.analysis!;
+  const onIt = a.toSend.map((i) => a.plan[i].row).filter((r) => (r.activityType === "BUY" || r.activityType === "SELL") && r.symbol === asset.symbol).map((r) => r.sourceRecordId);
+  assert.equal(onIt.length, 3);
+  assert.deepEqual([...ids].sort(), onIt.sort());
 });
 
 // ---------------------------------------------------------------------------------------------------

@@ -504,21 +504,30 @@ test("sweep: a recovery that sends only a cash row still re-reads the assets ste
   w.host.importMode = "normal";
   const screen = await evaluateDrop(w.deps, accountId, statementOf(S03));
   const sent = screen.analysis!.toSend.map((i) => screen.analysis!.plan[i].row.activityType);
+  assert.ok(sent.length > 0, "a row goes out");
   assert.ok(sent.every((t) => t !== "BUY" && t !== "SELL"), "only cash goes out");
   const powAsset = (await readListing(w.host, POW))!.assetId!;
   let guard = false;
   probe.group = (name) => {
     if (name === "import") guard = true;
   };
+  let changed = false;
   w.host.hooks.push((e) => {
-    if (guard && e.name === "listAccounts" && e.phase === "before") w.host.assets.find((a) => a.id === powAsset)!.symbol = "EXPOWZ";
+    if (guard && !changed && e.name === "listAccounts" && e.phase === "before") {
+      w.host.assets.find((a) => a.id === powAsset)!.symbol = "EXPOWZ";
+      changed = true;
+    }
   });
   const base = w.host.calls.length;
+  let o;
   try {
-    assert.equal((await importDrop(w.deps, screen)).kind, "failed");
+    o = await importDrop(w.deps, screen);
   } finally {
     probe.group = undefined;
   }
+  assert.ok(changed, "the asset changed inside the final guard");
+  // The guard's profile re-read refuses it (no trade of this drop is on it).
+  assert.ok(o.kind === "failed" && o.stage === "import" && o.error.code === "check-import-asset", JSON.stringify(o));
   assert.equal(imports(w, base), 0, "the asset changed since step 1: nothing sent");
 });
 

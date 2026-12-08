@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { accountKey, parseRecord } from "../src/core/index.ts";
 import { Fraction } from "../src/core/fraction.ts";
 import { FakeHost } from "../src/host/fake.ts";
 import { checkedSymbol, createdSymbol } from "../src/host/identity.ts";
@@ -62,6 +63,9 @@ test("agy 1: a migrated listing 3.13.1 would respell (a suffix, U+0085 around it
     const code = symbol === "exind" ? "listing-spelling" : "check-import-changed";
     assert.ok(o.kind === "failed" && o.error.code === code, `${JSON.stringify(symbol)}: ${JSON.stringify(o)}`);
     assert.equal(imports(w, base), 0, symbol);
+    // Staged, never marked: the refusal came before the mark.
+    const staged = parseRecord(w.host.storage.get(accountKey(accountId))!);
+    assert.ok(staged?.batch !== undefined && staged.batch.submittedAt === undefined, `${JSON.stringify(symbol)}: not marked`);
     assert.equal(w.host.addonRows(accountId).length, 0, symbol);
     assert.equal(w.host.assets.length, assets, `${symbol}: no asset made`);
     assert.equal(w.host.quotes.length, 0, symbol);
