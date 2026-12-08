@@ -58,6 +58,11 @@ for (let i = 0; i < 1000; i++) {
   for (let k = 0; k < n; k++) s += R[Math.floor(rand() * R.length)];
   add(s);
 }
+// The positive exponent past the scale, which ends in normalize_assign: trailing zeros stripped
+// down to scale 0 (1.2e2 is 120 at scale 0), and a zero made 0 at scale 0 with no sign.
+for (const b of ["1.2", "1.20", "-1.2", "12.340", "0.0", "-0.0", "-0", "0.00", "1.05", "2.500", "-2.500", "0.10", "7.9228162514264337593543950335"]) {
+  for (const e of ["e1", "e2", "e3", "e5", "e28"]) add(b + e);
+}
 // Text outside ASCII, and surrounding spaces.
 for (const s of [" 1", "1 ", "\t1", "1\n", "\u00a01", "\uff11", "1\u0301"]) add(s);
 

@@ -25,14 +25,14 @@ const same = (a: RustDecimal, b: RustDecimal) =>
   a.mantissa * 10n ** BigInt(b.scale) === b.mantissa * 10n ** BigInt(a.scale) && (a.mantissa === 0n || a.negative === b.negative);
 const one = (d: RustDecimal | undefined) => d === undefined || d.negative || d.mantissa === 0n || d.mantissa === 10n ** BigInt(d.scale);
 
-test("pinned: Decimal::from_str agrees with rust_decimal 1.43.0 on every case of the corpus", () => {
+test("pinned: Decimal::from_str agrees with rust_decimal 1.43.0 on every case of the corpus, in its representation (mantissa, scale, sign)", () => {
   assert.equal(pinned.crate, "rust_decimal 1.43.0, Decimal::from_str");
   assert.ok(pinned.cases.length > 5000);
   const wrong: string[] = [];
   for (const [text, line] of pinned.cases) {
     const want = answer(line);
     const got = rustDecimalFromStr(text);
-    if (want === undefined ? got !== "error" : got === "error" || !same(got, want)) wrong.push(`${JSON.stringify(text)}: ${line}, not ${got === "error" ? "err" : `${got.mantissa} ${got.scale} ${got.negative}`}`);
+    if (want === undefined ? got !== "error" : got === "error" || got.mantissa !== want.mantissa || got.scale !== want.scale || got.negative !== want.negative) wrong.push(`${JSON.stringify(text)}: ${line}, not ${got === "error" ? "err" : `${got.mantissa} ${got.scale} ${got.negative}`}`);
   }
   assert.deepEqual(wrong.slice(0, 20), [], `${wrong.length} of ${pinned.cases.length}`);
 });
