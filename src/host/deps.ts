@@ -13,11 +13,18 @@ export const IMPORT_SETTLED_MS = 600_000;
 export const IMPORT_CLIENT_BUDGET_MS = 300_000;
 
 /**
- * How long after its mark a run may still hand rows to `import` (spec §7.2): the client's whole
- * budget must still fit inside the hold, so the rows have landed or been abandoned by the time any
- * session's wait for the mark is over.
+ * Room for the request's transit (spec §7.2): the guard runs in the add-on's iframe before the call
+ * is posted, and neither the bridge nor the host bounds how long a request takes to reach the
+ * command, so a minute of the hold is kept for it.
  */
-export const SEND_WINDOW_MS = IMPORT_SETTLED_MS - IMPORT_CLIENT_BUDGET_MS;
+export const SEND_TRANSIT_MARGIN_MS = 60_000;
+
+/**
+ * How long after its mark a run may still hand rows to `import` (spec §7.2): the request's transit
+ * and the client's whole budget must still fit inside the hold, so the rows have landed or been
+ * abandoned by the time any session's wait for the mark is over.
+ */
+export const SEND_WINDOW_MS = IMPORT_SETTLED_MS - IMPORT_CLIENT_BUDGET_MS - SEND_TRANSIT_MARGIN_MS;
 
 /**
  * This session's view of submitted batches (spec §7.2): when, on the monotonic clock, the session

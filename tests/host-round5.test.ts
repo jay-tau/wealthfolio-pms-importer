@@ -41,18 +41,18 @@ const isMark = (w: World, accountId: string, e: { name: string; phase: string; a
 // ---------------------------------------------------------------------------------------------------
 // C1: nothing is sent once the client's budget no longer fits the hold
 
-test("C1: a run that reaches `import` more than five minutes after its mark sends nothing, and the batch stays marked", async () => {
-  // The client's 300 s budget inside the ten-minute hold: five minutes.
-  assert.equal(SEND_WINDOW_MS, 300_000);
-  for (const delay of [300_000, 300_001]) {
+test("C1: a run that reaches `import` more than four minutes after its mark sends nothing, and the batch stays marked", async () => {
+  // The client's 300 s budget and a minute's transit inside the ten-minute hold: four minutes.
+  assert.equal(SEND_WINDOW_MS, 240_000);
+  for (const delay of [240_000, 240_001]) {
     const { w, accountId } = await inception();
     w.host.hooks.push((e) => {
       if (e.phase === "after" && isMark(w, accountId, e)) w.clock.advance(delay);
     });
     const base = w.host.calls.length;
     const o = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)));
-    if (delay === 300_000) {
-      assert.equal(o.kind, "imported", "five minutes exactly: the budget still fits");
+    if (delay === 240_000) {
+      assert.equal(o.kind, "imported", "four minutes exactly: the budget still fits");
       continue;
     }
     assert.ok(o.kind === "failed" && o.error.code === "import-late", JSON.stringify(o));
