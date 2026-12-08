@@ -7,7 +7,7 @@ import { fingerprintOf, inDateRange } from "../core/index.ts";
 import type { Statement } from "../wealthspectrum/types.ts";
 import { type AccountChoices, accountChoices, rememberedAccount } from "./accounts.ts";
 import type { HostDeps } from "./deps.ts";
-import { listingOwner, readListings, tradedIsins } from "./listings.ts";
+import { listingOwner, readListings } from "./listings.ts";
 import type { HostAccount } from "./port.ts";
 import { ensureSalt } from "./storage.ts";
 
@@ -46,19 +46,22 @@ export async function firstRunState(deps: HostDeps, statement: Pick<Statement, "
   const fingerprint = fingerprintOf(salt, statement.clientCode);
   const account = await rememberedAccount(deps.host, fingerprint, deps);
   const accountQuestion = account ? undefined : await accountChoices(deps.host, fingerprint, deps);
-  const isins = tradedIsins(statement);
-  const listings = await readListings(deps.host, isins);
+  // Each traded ISIN with its first trade's name (the name its card shows), in one pass, in ISIN order.
+  const firstName = new Map<string, string>();
+  for (const t of statement.trades) {
+    const isin = statement.isinByName.get(t.name);
+    if (isin !== undefined && !firstName.has(isin)) firstName.set(isin, t.name);
+  }
+  const traded = [...firstName].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const listings = await readListings(deps.host, traded.map(([isin]) => isin));
   // A card for each ISIN without a mapping, and for one whose listing isn't its own (its owner key
   // missing or stale, which confirming the same listing again claims, or another ISIN's, which only a
   // listing change can settle, as far as the change guard allows): the import needs it (§5).
-  const asked: string[] = [];
-  for (const isin of isins) {
+  const listingQuestions: ListingQuestion[] = [];
+  for (const [isin, name] of traded) {
     const l = listings[isin];
-    if (l === undefined || (await listingOwner(deps.host, l)) !== isin) asked.push(isin);
+    if (l === undefined || (await listingOwner(deps.host, l)) !== isin) listingQuestions.push({ isin, name });
   }
-  const listingQuestions = asked.map((isin) => ({
-    isin, name: statement.trades.find((t) => statement.isinByName.get(t.name) === isin)!.name,
-  }));
   return {
     fingerprint, ...(account ? { account } : {}), ...(accountQuestion ? { accountQuestion } : {}),
     oneDeviceNote: accountQuestion !== undefined, listingQuestions, done: account !== undefined && listingQuestions.length === 0,
