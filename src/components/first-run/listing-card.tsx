@@ -96,7 +96,8 @@ export function ListingCard({
             onKeyDown={(e) => {
               if (e.key !== "Enter") return;
               e.preventDefault();
-              if (!busy && text.trim()) onSearch(text);
+              // (A disabled box, while busy, gets no keys.)
+              if (text.trim()) onSearch(text);
             }}
             disabled={busy}
           />

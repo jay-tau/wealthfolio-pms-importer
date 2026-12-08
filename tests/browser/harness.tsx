@@ -171,6 +171,16 @@ const harness = {
       if (e.phase === "before") await new Promise((r) => setTimeout(r, ms));
     });
   },
+  /** The next call of this name rejects, as Wealthfolio unreachable would. */
+  failNext(name: string) {
+    let done = false;
+    host.hooks.push((e) => {
+      if (!done && e.phase === "before" && e.name === name) {
+        done = true;
+        throw new Error("unreachable");
+      }
+    });
+  },
   /** Analysis workers alive now, and started so far. */
   workers: () => ({ live: live.size, started }),
   /**

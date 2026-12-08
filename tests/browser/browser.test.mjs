@@ -551,17 +551,34 @@ test("browser listings: a wrong listing confirmed in the first run is changed in
   assert.equal((await h((i) => window.harness.mapping(i), ISIN.ETF)).symbol, "EXAMC");
   // Settings lists the ISIN and its listing; changing it searches by the ISIN, and the right one is confirmed.
   assert.match(await mappingRow(ISIN.ETF).textContent(), /ISIN INF000Z01018: EXAMC on NSE/);
+  // Wealthfolio unreachable while it asks whether the listing can change: a fixed error, and the
+  // button to ask again.
+  await h(() => window.harness.failNext("listAccounts"));
+  await changeListing(ISIN.ETF);
+  assert.match(await mappingRow(ISIN.ETF).textContent(), /A call to Wealthfolio failed \(accounts\.getAll\)\./);
   await changeListing(ISIN.ETF);
   const c = mappingRow(ISIN.ETF).locator("[data-listing-card]");
-  // A typed search, by its button, in the sandboxed frame.
+  // A typed search, by its button, in the sandboxed frame; a failed one leaves its fixed error.
   await c.getByRole("radio").first().waitFor();
+  await h(() => window.harness.failNext("searchTicker"));
   await c.getByRole("textbox").fill("EXETF");
+  await c.getByRole("button", { name: "Search" }).click();
+  await c.getByText("A call to Wealthfolio failed (market.searchTicker).").waitFor();
+  assert.equal(await c.getByRole("radio").count(), 0);
   await c.getByRole("button", { name: "Search" }).click();
   await c.getByRole("radio", { name: /^EXETF\b/ }).waitFor();
   assert.equal(await c.getByRole("radio").count(), 1, "the typed search's results only");
   await c.getByRole("radio", { name: /^EXETF\b/ }).check();
+  // While the change is confirmed, the panel is busy and nothing else in it can be pressed.
+  await h(() => window.harness.setLatency(150));
   await c.getByRole("button", { name: "Confirm this listing" }).click();
+  await frame.waitForFunction(() => document.querySelector('section[aria-label="Settings"]')?.getAttribute("aria-busy") === "true", null, { timeout: 2_000 });
+  assert.equal(await mappingRow(ISIN.IND).getByRole("button", { name: "Change listing…" }).isDisabled(), true);
   await mappingRow(ISIN.ETF).getByText("Listing changed. Drop the files again to check them with it.").waitFor();
+  await h(() => window.harness.clearHooks());
+  assert.equal(await mappingRow(ISIN.ETF).locator("[data-listing-card]").count(), 0, "a change closes its card");
+  // The panel is read again: it shows the new listing.
+  await mappingRow(ISIN.ETF).getByText("ISIN INF000Z01018: EXETF on NSE").waitFor({ timeout: 5_000 });
   assert.equal((await h((i) => window.harness.mapping(i), ISIN.ETF)).symbol, "EXETF");
   // The page checked its drop again with the new listing; the import puts the ETF's trades on it.
   await settleChecked();
