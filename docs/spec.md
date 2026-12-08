@@ -501,15 +501,17 @@ ID made by hand) would take both securities' trades; two securities sharing a ke
 the mark ("Wealthfolio would store two securities' trades on one asset …", `asset-key-shared`,
 naming every trade of the key). Then the batch is marked submitted with the asset each ISIN's trades
 go out with, Wealthfolio's timezone is read once more immediately before `import`, and once `import`
-answers, whatever its summary says, the record is written again with the submission settled (§7.2).
-The asset IDs actually sent are carried into the read-back: a trade sent with one must be stored on
-it (3.13.1 takes what the instrument finds first, and drops a sent ID whose asset went away), and
-only a trade sent without one takes the asset the read-back shows. (3.13.1's `import` prepares every
-row before it sets duplicates apart, `apply_import_writer_policy`: each trade's asset found or made,
-an inactive one made active again, an FX asset for a row's currency, or an asset's quote currency,
-other than the account's, and a quote from each trade on a manually priced asset. The add-on never
-sends a stored row. Reactivating a matched asset it expects: an asset the add-on trades on is one it
-means to hold, active. The final check rules out the rest: an FX asset, a manual quote.)
+resolves with a summary, whatever it says (the summary is checked after this write), the record is
+written again with the submission settled (§7.2); a rejected call, a timeout included, skips that
+write and leaves the batch unsettled, under the hold. The asset IDs actually sent are carried into
+the read-back: a trade sent with one must be stored on it (3.13.1 takes what the instrument finds
+first, and drops a sent ID whose asset went away), and only a trade sent without one takes the asset
+the read-back shows. (3.13.1's `import` prepares every row before it sets duplicates apart,
+`apply_import_writer_policy`: each trade's asset found or made, an inactive one made active again,
+an FX asset for a row's currency, or an asset's quote currency, other than the account's, and a
+quote from each trade on a manually priced asset. The add-on never sends a stored row. Reactivating
+a matched asset it expects: an asset the add-on trades on is one it means to hold, active. The final
+check rules out the rest: an FX asset, a manual quote.)
 
 `import` can fail in two ways, and the host layer handles both after every call:
 
