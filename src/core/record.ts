@@ -33,7 +33,7 @@ export const MAX_SUBMISSION_ID_LENGTH = 64;
  * crates/core/src/addons/service.rs), less `:`, which separates the key's parts: 1 to 64 ASCII
  * letters, digits, `_`, `.` or `-`. A UUID qualifies; padded base64 (`=`, `+`, `/`) doesn't.
  */
-export const isValidGeneration = (g: string): boolean => /^[A-Za-z0-9_.-]{1,64}$/.test(g);
+export const isValidGeneration = (g: unknown): g is string => typeof g === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(g);
 /** A submission ID (spec §7.2): as a generation is, 1 to 64 ASCII letters, digits, `_`, `.` or `-` (a UUID). */
 export const isValidSubmissionId = isValidGeneration;
 

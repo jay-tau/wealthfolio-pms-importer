@@ -94,12 +94,14 @@ test("Codex 4: with an open, marked batch that binds no asset, an asset only sta
 // Codex 6, agy 1: a mark's values checked before it's written
 
 test("Codex 6, agy 1: a submission ID or a mark time the record reader would refuse is never written: nothing is marked or sent", async () => {
-  for (const bad of ["id", "time"] as const) {
+  for (const bad of ["id", "null id", "time"] as const) {
     const w = world();
     const accountId = await answerFirstRun(w, statementOf(S01));
     const deps = bad === "id"
       ? { ...w.deps, random: { ...w.deps.random, submission: () => "not a:valid id" } }
-      : { ...w.deps, clock: { ...w.deps.clock, now: () => w.clock.now() + 0.5 } };
+      : bad === "null id"
+        ? { ...w.deps, random: { ...w.deps.random, submission: () => null as unknown as string } }
+        : { ...w.deps, clock: { ...w.deps.clock, now: () => w.clock.now() + 0.5 } };
     const screen = await evaluateDrop(deps, accountId, statementOf(S01));
     const base = w.host.calls.length;
     const o = await importDrop(deps, screen);
