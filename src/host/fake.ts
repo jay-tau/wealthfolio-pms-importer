@@ -3,7 +3,9 @@
 // host does:
 //
 // - accounts: `getAll(true)`, archived accounts included; `create` stores the payload with the
-//   default `meta.accounting` (as JSON text) and fires one `onUpdateComplete` (spike items 6, 8, 9);
+//   default `meta.accounting` (as JSON text) and fires one `onUpdateComplete` (spike items 6, 8, 9),
+//   after registering the pair of a currency other than the base currency (an FX asset that stays,
+//   the create failing or not: accounts_service.rs, `create_account`);
 // - activities: `getAll(accountId)` gives the stored rows with `sourceRecordId` prefixed
 //   `addon:<id>:` and the add-on's metadata still wrapped under `metadata.addons[<id>]` (the bridge
 //   unwraps it only for `checkImport` and `import`), a CREDIT's external flag at
@@ -40,12 +42,14 @@
 //   such a row as a duplicate unless forced; `import` checks a trade's amount against quantity ×
 //   unit price × the asset's contract multiplier (its `metadata.contractMultiplier` as rust_decimal
 //   reads it, 1 by default) and stores it flagged `needsReview` when it's more than half a paisa off;
-//   a sent asset ID that's gone, or isn't the row's identity any more (symbol, exchange, type; an
-//   equity's quote currency isn't part of it), is dropped and the row resolved by its instrument key
-//   (3.13.1's `resolved_submitted_asset_id`); before any row is stored, an inactive asset a row is
-//   on is made active again (assets_service.rs, "Reactivating previously deactivated asset"), and
-//   stays so whatever happens next; a trade on a manually priced asset (`quoteMode: "MANUAL"`)
-//   writes a quote from its price (`quotes`);
+//   a trade goes on the asset its instrument finds (the upper-cased key, then a case-insensitive
+//   match), and only when none does on a sent asset ID still naming the row's identity (symbol,
+//   exchange, type; an equity's quote currency isn't part of it: `resolved_submitted_asset_id`);
+//   every row is prepared before duplicates are set apart (`apply_import_writer_policy`): its asset
+//   found or made, an inactive one made active again, an FX asset for a row's currency other than
+//   the account's (cash rows too) or an asset's quote currency other than both, and a quote from
+//   each trade on a manually priced asset (`quoteMode: "MANUAL"`, into `quotes`), all of which stay
+//   whatever happens next; `fxWrites` says which call made each FX asset;
 // - `createMode: "late"`: `create` throws as the client gives up, and the account lands at
 //   `landCreates()`;
 // - `searchTicker` answers existing assets first (a substring of their symbol or name, a query with
@@ -103,6 +107,13 @@ export interface FakeAsset {
   quoteMode?: "MARKET" | "MANUAL";
   /** False: deactivated; an import of a row on it makes it active again, as 3.13.1 does. Default active. */
   isActive?: boolean;
+}
+
+/** An FX asset Wealthfolio made (3.13.1's `ensure_fx_pairs` or `register_currency_pair`), and which call made it. */
+export interface FxWrite {
+  by: "import" | "createAccount";
+  from: string;
+  to: string;
 }
 
 /** A request `checkImport` would have made to a market data provider (3.13.1), recorded instead. */
@@ -212,14 +223,18 @@ export class FakeHost implements HostPort {
   importMode: "normal" | "reject" | "short" | "late" = "normal";
   /** Imports the client gave up on that haven't landed yet. */
   late: ImportRow[][] = [];
-  /** "late": `create` throws as the client gives up, and the account lands at `landCreates()`. */
-  createMode: "normal" | "late" = "normal";
+  /** "late": `create` throws as the client gives up, and the account lands at `landCreates()`; "reject": it fails, no account made. */
+  createMode: "normal" | "late" | "reject" = "normal";
   /** Creates the client gave up on that haven't landed yet. */
   lateCreates: NewAccount[] = [];
   /** Quotes written into manually priced assets from trades (3.13.1, for MANUAL assets only). */
   quotes: FakeQuote[] = [];
   /** Requests `checkImport` would have sent to a market data provider (none is expected of the add-on). */
   providerRequests: ProviderRequest[] = [];
+  /** FX assets made, by the call that made them. */
+  fxWrites: FxWrite[] = [];
+  /** Wealthfolio's base currency setting. */
+  baseCurrency = "INR";
   /** An import that inserts rows recalculates the holdings; false leaves them as they were. */
   autoRecalculate = true;
   /** After a recalculation, `onUpdateComplete` fires; false: it never does. */
@@ -321,15 +336,17 @@ export class FakeHost implements HostPort {
       invalid: this.invalid, importMode: this.importMode, late: this.late, createMode: this.createMode, lateCreates: this.lateCreates, quotes: this.quotes,
       autoRecalculate: this.autoRecalculate, emitEvents: this.emitEvents, failRecalculation: this.failRecalculation, holdingsPending: this.holdingsPending,
       build: this.build, searchFails: this.searchFails, seq: this.seq, ids: this.ids, calculated: this.calculated, providerRequests: this.providerRequests,
+      fxWrites: this.fxWrites, baseCurrency: this.baseCurrency,
     };
     Object.assign(f, structuredClone(data), { now: this.now, tamperCheck: this.tamperCheck });
     return f;
   }
 
   /** An FX asset for a currency pair, made once (3.13.1's `ensure_fx_pairs`). */
-  private ensureFx(from: string, to: string): void {
+  private ensureFx(from: string, to: string, by: FxWrite["by"]): void {
     if (this.assets.some((a) => a.instrumentType === "FX" && a.symbol === from && a.quoteCcy === to)) return;
     this.addAsset({ symbol: from, quoteCcy: to, instrumentType: "FX", exchangeMic: "", name: `${from}/${to}` });
+    this.fxWrites.push({ by, from, to });
   }
 
   /** A page reload: every event listener is gone. */
@@ -373,6 +390,10 @@ export class FakeHost implements HostPort {
 
   createAccount(payload: NewAccount): Promise<HostAccount> {
     return this.around("createAccount", [payload], () => {
+      // 3.13.1 (accounts_service.rs, create_account): an account in another currency than the base
+      // has its pair registered first, an FX asset that stays whatever happens to the create.
+      if (payload.currency !== this.baseCurrency) this.ensureFx(payload.currency, this.baseCurrency, "createAccount");
+      if (this.createMode === "reject") throw new Error("Failed to create account");
       if (this.createMode === "late") {
         // The client gives up (60 s, 3.13.1's interactive budget); the command lands later.
         this.lateCreates.push({ ...payload });
@@ -559,21 +580,29 @@ export class FakeHost implements HostPort {
   // Wealthfolio's behaviour
 
   /**
-   * The existing asset `import` puts a trade on (3.13.1, resolved_submitted_asset_id): a sent asset ID
-   * while its asset exists and is still the row's identity (symbol, exchange and type: an equity's
-   * quote currency isn't part of it, asset_matches_submitted_identity), otherwise the instrument key's.
+   * The existing asset `import` puts a trade on (3.13.1, build_asset_spec): the instrument first
+   * (find_existing_asset_id, assetByKey), and only when that finds nothing a sent asset ID while its
+   * asset exists and is still the row's identity (symbol, exchange and type: an equity's quote
+   * currency isn't part of it, asset_matches_submitted_identity: resolved_submitted_asset_id).
    */
   private importAsset(r: Record<string, unknown>): FakeAsset | undefined {
     const given = typeof r.assetId === "string" && r.assetId !== "" ? this.assets.find((a) => a.id === r.assetId) : undefined;
     // (Equivalent mutant, step 7 round 8 sweep K7: with the quote currency part of the identity, the
     // instrument key, which leaves it out, finds the same asset.)
     const same = given !== undefined && given.symbol === r.symbol && given.exchangeMic === r.exchangeMic && given.instrumentType === r.instrumentType;
-    return (same ? given : undefined) ?? this.assetByKey(r.instrumentType, r.symbol, r.exchangeMic);
+    return this.assetByKey(r.instrumentType, r.symbol, r.exchangeMic) ?? (same ? given : undefined);
   }
 
+  /**
+   * 3.13.1's find_existing_asset_id for an equity: the instrument key with the symbol and exchange
+   * upper-cased, matched exactly against each asset's stored key (which keeps its asset's own case);
+   * then a case-insensitive match of symbol and exchange, the type equal.
+   */
   private assetByKey(type: unknown, symbol: unknown, mic: unknown): FakeAsset | undefined {
-    const key = instrumentKey(type, symbol, mic);
-    return this.assets.find((a) => instrumentKey(a.instrumentType, a.symbol, a.exchangeMic) === key);
+    const upper = (v: unknown) => String(v ?? "").trim().toUpperCase();
+    const key = instrumentKey(type, upper(symbol), upper(mic));
+    return this.assets.find((a) => instrumentKey(a.instrumentType, a.symbol, a.exchangeMic) === key)
+      ?? this.assets.find((a) => a.instrumentType === type && upper(a.symbol) === upper(symbol) && upper(a.exchangeMic) === upper(mic));
   }
 
   private storedId(accountId: string, sourceRecordId: unknown): FakeRow | undefined {
@@ -679,6 +708,36 @@ export class FakeHost implements HostPort {
       if (instantSeconds(String(r.date)) === undefined || typeof r.isDraft !== "boolean") return failed("Validation errors found");
       if (TRADES.has(String(r.activityType)) && (!r.quoteCcy || !r.instrumentType)) return failed("Validation errors found");
     }
+    // 3.13.1's preparation (activities_service.rs, apply_import_writer_policy), on every row before
+    // duplicates are set apart: each trade's asset found (the instrument first, a sent ID after) or
+    // made, an inactive one made active again; an FX asset for each row's currency other than the
+    // account's, cash rows included, and for an asset's quote currency other than both; a quote from
+    // each trade on a manually priced asset. All stay, even when no row lands.
+    let assetsCreated = 0;
+    const assetOf = new Map<Record<string, unknown>, FakeAsset>();
+    for (const r of rows) {
+      const accountCcy = this.accounts.find((a) => a.id === r.accountId)?.currency ?? "INR";
+      const rowCcy = String(r.currency ?? "") || accountCcy;
+      let asset: FakeAsset | undefined;
+      if (TRADES.has(String(r.activityType))) {
+        asset = this.importAsset(r);
+        if (!asset) {
+          asset = this.addAsset({
+            symbol: String(r.symbol), exchangeMic: String(r.exchangeMic), quoteCcy: String(r.quoteCcy), instrumentType: String(r.instrumentType),
+            ...(typeof r.symbolName === "string" ? { name: r.symbolName } : {}),
+          });
+          assetsCreated++;
+        }
+        if (asset.isActive === false) asset.isActive = true;
+        assetOf.set(r, asset);
+      }
+      if (rowCcy !== accountCcy) this.ensureFx(rowCcy, accountCcy, "import");
+      if (asset && asset.quoteCcy !== accountCcy && asset.quoteCcy !== rowCcy) this.ensureFx(asset.quoteCcy, accountCcy, "import");
+      if (asset?.quoteMode === "MANUAL" && r.unitPrice !== undefined && r.unitPrice !== null) {
+        const day = canonicalSeconds(instantSeconds(String(r.date))!).slice(0, 10);
+        this.quotes.push({ assetId: asset.id, date: day, price: String(r.unitPrice).replace(/^-/, "") });
+      }
+    }
     // A row already stored, or repeating an earlier row's record ID in this call, is a duplicate,
     // unless forced.
     const seen = new Set<string>();
@@ -689,33 +748,11 @@ export class FakeHost implements HostPort {
       return r.forceImport === true || (!repeat && !this.storedId(r.accountId as string, r.sourceRecordId));
     });
     const stored = this.importMode === "short" && fresh.length > 0 ? fresh.slice(0, -1) : fresh;
-    // 3.13.1 prepares every row's asset before storing any (assets_service.rs): an inactive one is
-    // made active again then, and stays so even when no row lands.
-    for (const r of fresh) {
-      const asset = TRADES.has(String(r.activityType)) ? this.importAsset(r) : undefined;
-      if (asset && asset.isActive === false) asset.isActive = true;
-    }
-    let assetsCreated = 0;
     const persisted: { index: number; activityId: string }[] = [];
     const touched = new Set<string>();
     for (const r of stored) {
       const trade = TRADES.has(String(r.activityType));
-      let assetId: string | null = null;
-      if (trade) {
-        let asset = this.importAsset(r);
-        if (!asset) {
-          asset = this.addAsset({
-            symbol: String(r.symbol), exchangeMic: String(r.exchangeMic), quoteCcy: String(r.quoteCcy), instrumentType: String(r.instrumentType),
-            ...(typeof r.symbolName === "string" ? { name: r.symbolName } : {}),
-          });
-          assetsCreated++;
-        }
-        assetId = asset.id;
-        // 3.13.1 (activities_service.rs, step 6, `ensure_fx_pairs`): before the rows are stored, an FX
-        // asset for each quote currency other than the account's, a side effect that stays.
-        const accountCcy = this.accounts.find((a) => a.id === r.accountId)?.currency ?? "INR";
-        if (asset.quoteCcy !== accountCcy) this.ensureFx(asset.quoteCcy, accountCcy);
-      }
+      const assetId = trade ? assetOf.get(r)!.id : null;
       // 3.13.1 checks a supplied trade amount against quantity × unit price × the asset's contract
       // multiplier, with the charges (the add-on sends none): over half a paisa off, it's flagged.
       let needsReview = false;
@@ -741,9 +778,6 @@ export class FakeHost implements HostPort {
         sourceRecordId: typeof r.sourceRecordId === "string" && r.sourceRecordId.trim() ? PREFIX + r.sourceRecordId.trim() : null, metadata, createdAt: this.createdAt(), seq: ++this.seq,
       };
       this.rows.push(row);
-      // A manually priced asset gets a quote from the trade's price (3.13.1, activities_service.rs).
-      const priced = trade ? this.assets.find((a) => a.id === assetId) : undefined;
-      if (priced?.quoteMode === "MANUAL" && row.unitPrice !== null) this.quotes.push({ assetId: priced.id, date: row.date.slice(0, 10), price: row.unitPrice });
       persisted.push({ index: rows.indexOf(r), activityId: row.id });
       touched.add(row.accountId);
     }
