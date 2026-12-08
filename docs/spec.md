@@ -736,12 +736,12 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   unknown. A result's class is the one decision above (a share, or an ETF, which is a fund), and
   unknown for anything else, and for a result for an existing asset: 3.13.1 gives it the asset's
   stored type (an ETF reads EQUITY) and drops the provider's result for the same listing. 3.13.1
-  lists existing assets first (a substring of their symbol or name, a query whose exchange suffix
-  such as `.NS` names their symbol and exchange, or one of their provider aliases), then provider
-  results by score, highest first. So neither a BSE listing nor an XNSE listing in another
-  currency ranked first, nor a look-alike of the other class (an asset manager's share for its ETF),
-  nor an existing asset of unknown class is preselected; without a fitting result, nothing is, and
-  the card shows why for each result.
+  lists existing assets first (a substring of their symbol or name, by display code, the first 50; a
+  query whose exchange suffix such as `.NS` names their symbol and exchange, or one of their
+  provider aliases), then provider results by score, highest first. So neither a BSE listing nor an
+  XNSE listing in another currency ranked first, nor a look-alike of the other class (an asset
+  manager's share for its ETF), nor an existing asset of unknown class is preselected; without a
+  fitting result, nothing is, and the card shows why for each result.
 
 ## 6. Checks
 
