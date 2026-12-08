@@ -170,7 +170,8 @@ const writtenKey = (c: Ctx) => {
  * What a failed import may leave: staging and its mark (no checkpoint), uncommitted interval keys,
  * asset recording. The staged batch is the evaluated drop's (its dates and plan hash), and an earlier
  * attempt's mark stays: as it was (its time and submission ID; settled once `import` answers, never
- * unsettled again), or a new mark, a submission of its own.
+ * unsettled again), or a new mark, a submission of its own. A stage write keeps the prior ID; a fresh
+ * one comes only with a mark made since (the recovery's set-up moves the clock on after its mark).
  */
 function importResidual(key: string, before: string | undefined, after: string | undefined, t: Targets): boolean {
   if (after === undefined) return false;
@@ -184,6 +185,7 @@ function importResidual(key: string, before: string | undefined, after: string |
       if (a.batch.submittedAt === undefined || a.batch.submissionId === undefined) return false;
       const same = a.batch.submissionId === was.submissionId;
       if (same && (a.batch.submittedAt !== was.submittedAt || (was.settled === true && a.batch.settled !== true))) return false;
+      if (!same && a.batch.submittedAt <= was.submittedAt) return false;
     }
     return b ? a.to === b.to && a.digest === b.digest && a.generation === b.generation : a.to === null;
   }
@@ -232,6 +234,8 @@ const OPS: Op[] = [
         c.w.host.importMode = "short";
         await importDrop(c.w.deps, await evaluateDrop(c.w.deps, c.accountId, c.statement));
         c.w.host.importMode = "normal";
+        // A second on: the recovery's own mark, if it makes one, is later than this one.
+        c.w.clock.advance(1_000);
       }
       c.screen = await evaluateDrop(c.w.deps, c.accountId, c.statement);
       assert.ok(c.screen.importable);

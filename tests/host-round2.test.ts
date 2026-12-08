@@ -212,17 +212,37 @@ test("C2: Forget waits for a submitted batch whose rows are gone, and a crash af
   }
 });
 
-test("C2: restaging a recovered batch keeps its submitted mark", async () => {
+test("C2: restaging a recovered batch keeps its submitted mark whole: its time, submission ID, settled flag and bindings", async () => {
   const { w, accountId } = await inception();
   w.host.importMode = "short";
   await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)));
   w.host.importMode = "normal";
-  const mark = recordOf(w, accountId)!.batch!.submittedAt!;
+  const batch = recordOf(w, accountId)!.batch!;
+  assert.ok(batch.submittedAt !== undefined && batch.submissionId !== undefined && batch.settled === true);
   // The recovery's checkImport fails: it restaged the batch and sent nothing; the mark stays.
   w.clock.advance(1_000);
   failCheckImport(w.host);
   assert.equal((await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)))).kind, "failed");
-  assert.equal(recordOf(w, accountId)!.batch!.submittedAt, mark);
+  assert.deepEqual(recordOf(w, accountId)!.batch, batch);
+});
+
+test("C2, Codex r14 2: a restage that sends nothing leaves an unsettled mark's expired hold expired", async () => {
+  const { w, accountId } = await inception();
+  w.host.importMode = "late";
+  await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)));
+  w.host.importMode = "normal";
+  w.host.abandon();
+  const batch = recordOf(w, accountId)!.batch!;
+  assert.ok(batch.submissionId !== undefined && batch.settled === undefined);
+  // Ten minutes on, the hold is over; a retry restages the batch and stops at checkImport.
+  w.clock.advance(IMPORT_SETTLED_MS);
+  failCheckImport(w.host);
+  assert.equal((await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)))).kind, "failed");
+  w.host.hooks = [];
+  assert.deepEqual(recordOf(w, accountId)!.batch, batch, "the same submission");
+  // No new submission, so no new hold: the drop goes ahead now, in this session and in a new one.
+  assert.ok(!(await evaluateDrop(w.deps, accountId, statementOf(S01))).blockers.some((b) => b.code === "import-pending"));
+  assert.equal((await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)))).kind, "imported");
 });
 
 // ---------------------------------------------------------------------------------------------------
