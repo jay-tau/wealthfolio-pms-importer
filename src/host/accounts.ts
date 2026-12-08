@@ -491,9 +491,11 @@ export function createAccount(
     if (remembered) return { ok: true, account: remembered };
     // An earlier create that may still land (a new drop's questions share the queue): no second one.
     if (createPending(locks, fingerprint)) return { ok: false, reason: "pending" };
-    // This client's choice read again right before the create, so one saved meanwhile (another tab)
-    // stops it.
+    // This client's choice judged again (one usable again meanwhile, another client's batch on it
+    // released, is this client's account) and read again last, right before the create, so one saved
+    // meanwhile (another tab) stops it.
     groupStarts("create");
+    if (await rememberedAccount(host, fingerprint, session)) return { ok: false, reason: "changed" };
     if ((await storageRead(host, clientKey(fingerprint))) !== choice) return { ok: false, reason: "changed" };
     const dispatchedAt = clock.monotonic();
     // Pending from the moment it's sent, before anything can await.
@@ -520,6 +522,8 @@ export function createAccount(
         const judged = listed ? await choiceOf(host, listed, fingerprint, session) : undefined;
         if (judged && "reason" in judged && judged.reason === "other-client") return { ok: false, reason: "other-client", account };
         if (!judged || !("offered" in judged)) return { ok: false, reason: "unusable", account };
+        // An old choice usable again meanwhile isn't replaced; the new account is offered to pick.
+        if (choice !== null && (await rememberedAccount(host, fingerprint, session))?.id === choice) return { ok: false, reason: "not-remembered", account };
         const now = await storageRead(host, clientKey(fingerprint));
         if (now === account.id) return { ok: true, account };
         if (now !== choice) return { ok: false, reason: "not-remembered", account };
