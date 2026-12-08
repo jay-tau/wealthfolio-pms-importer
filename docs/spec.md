@@ -1540,8 +1540,8 @@ Each is added only with a real export, a made-up fixture in the same layout, and
     match; 3.13.1's fallback to a sent ID still naming the row's identity never applies in the fake,
     its lookup finding any such asset), reads an XNSE trade's symbol in `checkImport`, and in its
     lookups, as 3.13.1 does (trimmed, an INR venue's suffix stripped), makes a new asset under its
-    canonical identity (that, in capitals), stores a blank currency as the one it resolves, reads a
-    blank account currency (by Rust's whitespace rule) as the base currency's (USD the last
+    canonical identity (that, in capitals), stores an empty row currency as the one it resolves,
+    reads a blank account currency (by Rust's whitespace rule) as the base currency's (USD the last
     fallback), in `checkImport` too, and prepares every row before setting duplicates apart: its
     asset found or made, an inactive one made active again, an FX asset for a row's currency other
     than the account's (cash rows too) or an asset's quote currency other than both, and a quote
