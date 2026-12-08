@@ -616,15 +616,18 @@ export class FakeHost implements HostPort {
   }
 
   /**
-   * 3.13.1's find_existing_asset_id for an equity: the instrument key with the symbol and exchange
-   * upper-cased, matched exactly against each asset's stored key (which keeps its asset's own case);
-   * then a case-insensitive match of symbol and exchange, the type equal.
+   * 3.13.1's find_existing_asset_id for an equity: the instrument key with the symbol upper-cased and
+   * the exchange trimmed and upper-cased, matched exactly against each asset's stored key (which
+   * keeps its asset's own case); then each asset's stored symbol upper-cased against the symbol, and
+   * its exchange against the exchange ignoring ASCII case, neither stored field trimmed, the type
+   * equal.
    */
   private assetByKey(type: unknown, symbol: unknown, mic: unknown): FakeAsset | undefined {
-    const upper = (v: unknown) => String(v ?? "").trim().toUpperCase();
-    const key = instrumentKey(type, upper(symbol), upper(mic));
+    const upperSymbol = String(symbol ?? "").toUpperCase();
+    const key = instrumentKey(type, upperSymbol, String(mic ?? "").trim().toUpperCase());
+    const ascii = (v: unknown) => String(v ?? "").replace(/[A-Z]/g, (c) => c.toLowerCase());
     return this.assets.find((a) => instrumentKey(a.instrumentType, a.symbol, a.exchangeMic) === key)
-      ?? this.assets.find((a) => a.instrumentType === type && upper(a.symbol) === upper(symbol) && upper(a.exchangeMic) === upper(mic));
+      ?? this.assets.find((a) => a.instrumentType === type && a.symbol.toUpperCase() === upperSymbol && ascii(a.exchangeMic) === ascii(mic));
   }
 
   private storedId(accountId: string, sourceRecordId: unknown): FakeRow | undefined {
@@ -648,6 +651,7 @@ export class FakeHost implements HostPort {
       errors: null, warnings: null, isValid: true, lineNumber: null, fxRate: null,
     };
     const blank = (v: unknown) => v === undefined || v === null || String(v).trim() === "";
+    const empty = (v: unknown) => v === undefined || v === null || v === "";
     const accountCcy = this.accountCurrency(account);
     if (trade) {
       const sentId = typeof r.assetId === "string" && r.assetId.trim() !== "" ? r.assetId.trim() : undefined;
@@ -696,12 +700,19 @@ export class FakeHost implements HostPort {
           out.quoteCcy = out.exchangeMic === "XNSE" || out.exchangeMic === "XBOM" ? "INR" : blank(out.currency) ? accountCcy : out.currency;
         }
       }
-      if (blank(out.currency)) out.currency = existing?.quoteCcy ?? accountCcy;
-    } else if (blank(out.currency)) out.currency = accountCcy;
-    // validate_currency: a row still without a currency is an error.
-    if (blank(out.currency)) {
+      // An empty currency (`is_empty`: whitespace isn't) is the asset's quote currency, or the
+      // account's (resolve_activity_currency).
+      if (empty(out.currency)) out.currency = existing && !blank(existing.quoteCcy) ? existing.quoteCcy : accountCcy;
+    } else if (empty(out.currency)) out.currency = accountCcy;
+    // validate_currency: a row still without a currency is an error, and so is one other than the
+    // account's unless both are three letters (a whitespace-only currency, say).
+    const code = (c: string) => new TextEncoder().encode(c).length === 3 && /^\p{Alphabetic}+$/u.test(c);
+    if (empty(out.currency)) {
       out.isValid = false;
       out.errors = { currency: ["Activity currency is missing in the import data."] };
+    } else if (out.currency !== accountCcy && (!code(accountCcy) || !code(String(out.currency)))) {
+      out.isValid = false;
+      out.errors = { currency: [`Invalid currency code: ${accountCcy} or ${String(out.currency)}`] };
     }
     if (!account) {
       out.isValid = false;
@@ -748,11 +759,12 @@ export class FakeHost implements HostPort {
         asset = this.importAsset(r);
         if (!asset) {
           // Made under its canonical identity (assets_model.rs, canonicalize_market_identity): the
-          // symbol trimmed and in capitals, on XNSE a matching suffix stripped (identity.ts); the
+          // symbol trimmed and in capitals, on XNSE a matching suffix stripped (identity.ts), from
+          // the symbol build_asset_spec already parsed once (so `EXIND.NS.NS` makes `EXIND`); the
           // exchange in capitals.
           const mic = rustTrim(String(r.exchangeMic)).toUpperCase();
           asset = this.addAsset({
-            symbol: mic === "XNSE" ? createdSymbol(String(r.symbol)) : rustTrim(String(r.symbol)).toUpperCase(), exchangeMic: mic, quoteCcy: String(r.quoteCcy),
+            symbol: mic === "XNSE" ? createdSymbol(checkedSymbol(String(r.symbol))) : rustTrim(String(r.symbol)).toUpperCase(), exchangeMic: mic, quoteCcy: String(r.quoteCcy),
             instrumentType: String(r.instrumentType), ...(typeof r.symbolName === "string" ? { name: r.symbolName } : {}),
           });
           assetsCreated++;
@@ -760,9 +772,10 @@ export class FakeHost implements HostPort {
         if (asset.isActive === false) asset.isActive = true;
         assetOf.set(r, asset);
       }
-      // An empty currency is the asset's quote currency, or the account's (prepare_activities_internal:
-      // `is_empty`, not trimmed, unlike the account's own, resolve_currency).
-      const rowCcy = sent !== "" ? sent : (asset?.quoteCcy ?? accountCcy);
+      // A blank currency, whitespace-only too, is the account's: normalize_for_insert fills it
+      // (`trim().is_empty()`) before anything is prepared, so prepare_activities_internal's own
+      // fill from the asset (`is_empty`) never applies.
+      const rowCcy = rustTrim(sent) !== "" ? sent : accountCcy;
       currencyOf.set(r, rowCcy);
       if (rowCcy !== accountCcy) this.ensureFx(rowCcy, accountCcy, "import");
       if (asset && asset.quoteCcy !== accountCcy && asset.quoteCcy !== rowCcy) this.ensureFx(asset.quoteCcy, accountCcy, "import");

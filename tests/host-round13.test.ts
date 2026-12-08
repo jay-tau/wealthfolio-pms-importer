@@ -184,3 +184,50 @@ test("CodeRabbit 7: the fake's persisted rows carry each row's own index in the 
   const s = await host.importActivities([trade(a.id, "b"), row, trade(a.id, "c")]);
   assert.deepEqual((s.persistedRows ?? []).map((p) => p.index), [0, 1], "short: the last row is the one left out");
 });
+
+// ---------------------------------------------------------------------------------------------------
+// Codex r12 NITs 2, 3, 4: the fake's check and import currencies, its lookup, its new asset's symbol
+
+const row = (accountId: string, over: Record<string, unknown>) => ({ ...trade(accountId, "x"), ...over }) as unknown as ImportRow;
+const cashRow = (accountId: string, currency: string) => ({
+  accountId, activityType: "DEPOSIT", symbol: "", amount: "1", fee: "0", tax: "0", currency, date: "2026-11-16T04:00:00Z", isDraft: false, isValid: true, sourceRecordId: `c${currency.length}`,
+}) as unknown as ImportRow;
+
+test("Codex r12 NIT 2: the fake's check fills only an empty currency and refuses a whitespace one; its import fills either from the account", async () => {
+  const host = new FakeHost();
+  host.baseCurrency = "EUR";
+  const a = host.addAccount({ currency: "EUR" });
+  host.addAsset({ symbol: "EXIND", name: "MADE-UP INDUSTRIES" });
+  // The check: a cash row's empty currency is the account's; a trade's, its asset's quote currency.
+  const [cashEmpty, cashBlank, tradeEmpty, tradeBlank] = await host.checkImport([
+    cashRow(a.id, ""), cashRow(a.id, " "), row(a.id, { currency: "", sourceRecordId: "t0" }), row(a.id, { currency: " ", sourceRecordId: "t1" }),
+  ]);
+  assert.deepEqual([cashEmpty.currency, cashEmpty.isValid], ["EUR", true]);
+  assert.deepEqual([cashBlank.currency, cashBlank.isValid], [" ", false]);
+  assert.deepEqual([tradeEmpty.currency, tradeEmpty.isValid], ["INR", true]);
+  assert.deepEqual([tradeBlank.currency, tradeBlank.isValid], [" ", false]);
+  // The import: either blank currency is the account's, before the trade is prepared.
+  await host.importActivities([row(a.id, { currency: "", sourceRecordId: "i0" }), row(a.id, { currency: " ", sourceRecordId: "i1" }), cashRow(a.id, " ")]);
+  assert.deepEqual(host.rows.map((r) => r.currency), ["EUR", "EUR", "EUR"]);
+});
+
+test("Codex r12 NIT 3: the fake's lookup keeps a stored symbol's padding: an EXIND trade doesn't resolve to ' EXIND '", async () => {
+  const host = new FakeHost();
+  const a = host.addAccount();
+  const padded = host.addAsset({ symbol: " EXIND ", name: "MADE-UP PADDED" });
+  const [checked] = await host.checkImport([row(a.id, { sourceRecordId: "p" })]);
+  assert.notEqual(checked.assetId, padded.id);
+  await host.importActivities([row(a.id, { sourceRecordId: "q" })]);
+  assert.notEqual(host.rows[0].assetId, padded.id);
+  assert.deepEqual(host.assets.map((x) => x.symbol), [" EXIND ", "EXIND"], "a new asset beside it");
+  // A case difference in the exchange is still the same asset.
+  await host.importActivities([row(a.id, { sourceRecordId: "r", exchangeMic: "xnse" })]);
+  assert.equal(host.assets.length, 2);
+});
+
+test("Codex r12 NIT 4: the fake makes a new asset from the symbol parsed once, then made canonical: EXIND.NS.NS makes EXIND", async () => {
+  const host = new FakeHost();
+  const a = host.addAccount();
+  await host.importActivities([row(a.id, { symbol: "EXIND.NS.NS", sourceRecordId: "n" })]);
+  assert.deepEqual(host.assets.map((x) => x.symbol), ["EXIND"]);
+});

@@ -110,7 +110,7 @@ test("C7: the fake stores a blank cash currency as the one it resolves, and trea
     const host = new FakeHost();
     host.baseCurrency = "EUR";
     const a = host.addAccount({ currency: blank });
-    const cash = { accountId: a.id, activityType: "DEPOSIT", symbol: "", amount: "1", fee: "0", tax: "0", currency: "", date: "2026-11-16T04:00:00Z", isDraft: false, sourceRecordId: "c" };
+    const cash = { accountId: a.id, activityType: "DEPOSIT", symbol: "", amount: "1", fee: "0", tax: "0", currency: "", date: "2026-11-16T04:00:00Z", isDraft: false, isValid: true, sourceRecordId: "c" };
     const [c] = await host.checkImport([cash as unknown as ImportRow]);
     assert.equal(c.currency, "EUR", JSON.stringify(blank));
     await host.importActivities([cash as unknown as ImportRow]);
