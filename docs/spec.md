@@ -1333,24 +1333,42 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   13. A re-drop that starts after inception but before the first ledger row: no committed ledger
       date before `from`, so C5 starts at [0, 0]; its Opening Balance is 0.00.
 - **Unit tests** with `node --test`, as in the CAS importer.
-- **Change sweep** (step 7, `pnpm test:sweep`, its own run, in two files): generated from the host
-  calls each writing operation makes against the fake (the import: a first, a next and a recovery;
-  Forget; release; confirming a new listing and changing one; clearing a deleted asset; choosing an
-  account and creating one). Before every awaited call of each, one outside change is made: the
-  record's text, an owner key, an `isin:` mapping, a foreign activity, an edit to an add-on row, the
-  timezone, the account's C3 facts and its archived flag, an asset profile's quote mode, multiplier
-  and identity, and a new asset matching an unresolved instrument key (5,244 pairs). Each run must
-  refuse, or write what a fresh run started after the change writes (storage and activities alike;
-  the fresh run is the operation crashed at the same call, the change, then run again in a new
-  session, and an owner key no mapping backs counts as absent, since it isn't believed); no add-on
-  row may exist that the record doesn't cover (by its `to` or its batch); and no quote may be
-  written for a MANUAL asset. A change inside a write's validation group (after the group's first
-  read, up to the write; a write with no re-read right before it has no such window), or inside the
-  import's stated exception (§7.2's tab rule), is the accepted gap: counted and reported, not
-  failed. It found the stale reads its round fixed: an account archived while a mapping change's
-  guard read asset profiles, a manual asset appearing after the final guard's re-resolution, an
-  account hidden or a committed row edited between Forget's or a release's writes, and another
-  client's record on an account just created.
+  - **Pinned decimal corpus** (step 7): rust-decimal.ts's `Decimal::from_str` against rust_decimal
+    1.43.0 itself, on 7,747 texts (both stages' rounding positions with every kind of byte after
+    them, mantissas around 96 bits with the point at every place, exponents of every kind, every
+    text of up to three bytes over a small alphabet, seeded random ones):
+    tests/support/pinned-decimal is a small Rust program on the crate that answers them, run once to
+    write the corpus, not in CI. The guard's multiplier and the fake's are checked against every
+    answer.
+- **Change sweep** (step 7, `pnpm test:sweep`, its own run, a file for each import and one for the
+  rest): generated from the host calls each writing operation makes against the fake (the import: a
+  first, a next and a recovery; Forget; release; confirming a new listing and changing one; clearing
+  a deleted asset; choosing an account and creating one). Before every call of each, one outside
+  change is made to the operation's own dependencies: its account's record, activities (a foreign
+  row, an edit), C3 facts and archived flag; its ISIN's mapping; its listing's owner key (gone, or
+  another ISIN's) and a change's old one; the `isins` index; its asset's profile (quote mode,
+  multiplier, identity) and owner (another ISIN's claim); a new asset for an unresolved listing; a
+  deleted asset back; its client's choice; a committed interval key; and the timezone (9,310 pairs,
+  6,259 of them changing the state; the rest, a change with nothing to act on at that point, are
+  counted as no-ops). Each pair runs from a fork of the operation's set-up state, and its reference
+  is forked at the change: the change applied, then the operation started afresh there in a new
+  session, the old run's later effects never in it. A run that succeeded must write what the
+  reference writes (an owner key no mapping backs, and an interval key under a generation no record
+  names, are never read, so they count as absent, and a generation, being random, is compared as
+  one); a run that failed may leave, after the change, only what the protocol leaves on purpose
+  (staging, uncommitted interval keys, asset recording, a confirmation's index entry and owner key),
+  and rows only if the reference sends the very same ones; and no add-on row may be left that its
+  record doesn't cover, nor a quote written for a MANUAL asset. A change is excused only inside a
+  validation group (marked in the code; a write with one read right before it is a group of that
+  read) that read the changed dependency before it and whose write is still to come: the import's
+  runs from its final guard to `import`, the stated exception. Changes after an operation's last
+  write, or to the very key it has just published, are counted apart, the invariants still checked.
+  Its findings are fixed: in round 4, an account archived while a mapping change's guard read asset
+  profiles, a manual asset appearing after the final guard's re-resolution, an account hidden or a
+  committed row edited between Forget's or a release's writes, another client's record on an account
+  just created; in round 5, a created account changed before its choice was saved, a confirmation
+  that left an index entry or owner key a reconfirmation repairs, and a recovery sending only cash
+  without re-reading the assets step 1 checked.
 - **Property tests with [Hegel](https://hegel.dev/)** (TypeScript):
   - A generator of made-up, internally consistent periods (deposits, buys with and without STT,
     sales across lots, pending trades, sub-paisa precision, half-paisa ties) that renders them in the
@@ -1358,9 +1376,10 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   - Parser and core properties: parse(render(x)) = x; a consistent period passes every check; each
     tampering fails its check and no other, except that a holdings change (C7) also fails C8.
   - Stateful tests over sequences of drops (overlap, re-drop, gap, a crash between import and
-    checkpoint, recovery) against an in-memory fake of the host. After every step: settled cash equals
-    the Bank Book, lots equal Open Lots, no record ID is stored twice, nothing is imported while a
-    check fails, and the checkpoint never moves backwards.
+    checkpoint, recovery; each interruption drawn from every call the run makes, counted first on a
+    copy of the world, and asserted to land) against an in-memory fake of the host. After every
+    step: settled cash equals the Bank Book, lots equal Open Lots, no record ID is stored twice,
+    nothing is imported while a check fails, and the checkpoint never moves backwards.
   - Shrunk failures are saved as fixtures. Hand-calculated fixtures stay as the independent
     expected answers.
 - **UI properties with [Bombadil](https://github.com/antithesishq/bombadil)**: it explores the page in
@@ -1384,10 +1403,11 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   resolve to an existing EQUITY asset at `checkImport`; an unset timezone setting ("") books
   activities and holdings on UTC days; `checkImport` flags a repeated record ID within one
   submission with `duplicateOfLineNumber`; a trade on an asset with a contract multiplier other than
-  1 is stored flagged for review; an asset with activities can't be deleted; once `import` has
-  answered, whatever it says, no row of that submission lands later (§7.2's second stated
-  assumption); `checkImport` fills a resolved row's quote mode from its asset, and the ticker search
-  reports an existing asset's; `navigator.locks` in the add-on's iframe is missing or refuses with a
+  1 is stored flagged for review; an asset with activities can't be deleted; `activities.getAll`
+  returns an account's activities newest first (by date, then creation); once `import` has answered,
+  whatever it says, no row of that submission lands later (§7.2's second stated assumption);
+  `checkImport` fills a resolved row's quote mode from its asset, and the ticker search reports an
+  existing asset's; `navigator.locks` in the add-on's iframe is missing or refuses with a
   SecurityError; an event unsubscribe returns a promise; a trade on a MANUAL asset writes a quote
   from its price (so the add-on's refusal is needed); a sent asset ID whose asset is gone is dropped
   and the row resolved by its instrument key; `create_account` gives up after 60 seconds while the
