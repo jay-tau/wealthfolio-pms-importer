@@ -780,11 +780,24 @@ order, starting at 0; a day is always complete in any export that covers it, so 
 
 Order: build → rounding (§3.4) → match existing (§7.1) → checks. **Replay** = stored POSTED add-on
 activities dated before `from` + all rebuilt activities in [from, to]; stored rows in [from, to]
-aren't replayed but compared (C11). Any failed check disables Import; the screen gives the two
-numbers, the difference and the rows involved, by report and row number. It reads the numbers at
-display time from the parsed files and the replay, at the positions the report names; they're shown
-only, never logged or stored. The report itself carries positions and fixed text only (step 8 builds
-the screen).
+aren't replayed but compared (C11). Any failed check disables Import; the screen gives the rows
+involved, by report and row number. The report itself carries positions and fixed text only, and
+so does the screen (step 8's reading, §10): it shows no figure from the files or the replay, so the
+user compares the figures in the files, at the rows named. Beside a failing check's findings, the
+screen shows what to compare or what to do: a fixed text per check (C4: the named Bank Book rows
+against the trades, STT and deposits they should settle; C5: the named rows' Balance against the
+rows before them, and the footers against the rows' sums; C6: the Appraisal's Cash and Cash
+Rec/Payable against the Bank Book's close and the pending trades; C8: the named Open Lots rows
+against the buys they came from; C9: the named gains rows against the sales and the lots they
+relieve; C10: the Capital Register's credits against the Cash Deposits rows; C11: how to start
+over), or a finding's own where its code has one (the gap: "Your last import ended 17/11/2026.
+These files start 20/11/2026. Download them from 18/11/2026.", formatted from the analysis; another
+period's open batch: its period, and that it can be dropped again or released; the timezone, the
+committed digest, an unreadable record, an unfinished Forget, the work budgets). A finding's stored
+days are shown as days, and the stored rows it names by record ID as a count ("concerns 2
+activities this add-on imported earlier"): record IDs are hashes no screen of Wealthfolio shows. A
+host refusal naming a security by its index among the drop's traded ISINs is shown with the row of
+that security's first trade in the Transaction Statement (its name and ISIN aren't).
 
 The core gives one report of C1–C11. Each check passes, fails, doesn't apply (C6 with no pending
 trade and no Appraisal, C9 with no sale in the period and no gains rows, C10 without a Capital
