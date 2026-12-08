@@ -132,6 +132,8 @@ const listingOfIsin = (h: FakeHost, isin: string) => {
   const m = mappingOf(h, isin);
   return m && { mic: m.exchangeMic, symbol: m.symbol };
 };
+/** The fingerprint of the one client whose choice is saved (the drops' only client). */
+const choiceOf = (h: FakeHost) => [...h.storage.keys()].find((k) => k.startsWith(clientKey("")))?.slice(clientKey("").length);
 /** The last committed date's interval key of an account's record. */
 const committedKey = (h: FakeHost, accountId: string) => {
   const t = h.storage.get(accountKey(accountId));
@@ -187,7 +189,7 @@ const OPS: Op[] = [
     targets: (c) => ({
       account: c.accountId, isin: IND, listing: listingOfIsin(c.w.host, IND), unresolved: listingOfIsin(c.w.host, POW)?.symbol, other: POW,
       asset: mappingOf(c.w.host, IND)?.assetId ?? c.w.host.assets.find((a) => a.symbol === listingOfIsin(c.w.host, IND)?.symbol)?.id,
-      fingerprint: undefined, written: writtenKey(c),
+      fingerprint: choiceOf(c.w.host), written: writtenKey(c),
     }),
     run: async (c) => (await importDrop(c.w.deps, c.screen!)).kind === "imported",
     fresh: freshImport,
@@ -210,7 +212,7 @@ const OPS: Op[] = [
     targets: (c) => ({
       account: c.accountId, isin: POW, listing: listingOfIsin(c.w.host, POW), asset: mappingOf(c.w.host, POW)?.assetId, other: IND,
       // The other asset a trade goes out on (the ETF's), read before POW's in the final guard.
-      asset2: mappingOf(c.w.host, ETF)?.assetId, committed: committedKey(c.w.host, c.accountId), written: writtenKey(c),
+      asset2: mappingOf(c.w.host, ETF)?.assetId, committed: committedKey(c.w.host, c.accountId), written: writtenKey(c), fingerprint: choiceOf(c.w.host),
     }),
     run: async (c) => (await importDrop(c.w.deps, c.screen!)).kind === "imported",
     fresh: freshImport,
@@ -625,7 +627,10 @@ function excused(clean: Clean, k: number, change: (typeof CHANGES)[number]): boo
  * so one left behind counts as absent.
  */
 function believed(h: FakeHost): string {
-  const snap = JSON.parse(h.snapshot()) as { storage: [string, string][] };
+  const snap = JSON.parse(h.snapshot()) as { storage: [string, string][]; rows: { createdAt?: string }[] };
+  // When a row was stored is the clock's, not the run's to decide: a fresh run started later (after a
+  // hold's wait, say) stores the same rows later.
+  snap.rows = snap.rows.map(({ createdAt: _, ...r }) => r);
   const backed = new Set<string>();
   for (const [key, value] of snap.storage) {
     if (!key.startsWith(listingKey(""))) continue;
@@ -669,7 +674,7 @@ function believed(h: FakeHost): string {
 }
 
 /** The add-on's rows, without the fake's own numbering, as a fresh run would make them. */
-const rowsOf = (h: FakeHost) => JSON.stringify(h.rows.map(({ seq: _, id: _id, ...r }) => r));
+const rowsOf = (h: FakeHost) => JSON.stringify(h.rows.map(({ seq: _, id: _id, createdAt: _at, ...r }) => r));
 
 /** What must hold after any run: no add-on row outside a record's history or batch, no quote written. */
 function invariants(c: Ctx, label: string, found: string[], quotes: string[] = found): void {
