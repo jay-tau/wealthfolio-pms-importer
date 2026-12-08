@@ -293,8 +293,9 @@ test("mounted: a create whose reply is lost keeps Create off across a successful
   // The create lands; the next read offers it, and Create comes back.
   await p.evaluate(() => window.harness.host.landCreates());
   await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  // Offered to pick, but Create stays off: a new account proves nothing about this create.
   await p.getByLabel(/PMS/).check();
-  assert.ok(await p.getByRole("button", { name: "Create an account named PMS" }).isEnabled());
+  assert.ok(await p.getByRole("button", { name: "Create an account named PMS" }).isDisabled());
   await p.getByRole("button", { name: "Use this account" }).click();
   await p.getByText("ISIN INE000X01014").waitFor();
   assert.equal(await p.evaluate(() => window.harness.host.accounts.length), 1, "one account");

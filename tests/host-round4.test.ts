@@ -102,7 +102,8 @@ test("C2: a manually priced asset created for an unresolved listing during the f
     if (e.name === "listActivities" && e.phase === "before" && ++lists === 3) w.host.addAsset({ symbol: "EXIND", quoteMode: "MANUAL" });
   });
   const o = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)));
-  assert.ok(o.kind === "failed" && o.error.code === "asset-appeared", JSON.stringify(o));
+  // The final checkImport resolves the trade to it and reports it manual.
+  assert.ok(o.kind === "failed" && (o.error.code === "asset-manual" || o.error.code === "asset-appeared"), JSON.stringify(o));
   assert.equal(w.host.calls.includes("importActivities"), false);
   assert.deepEqual(w.host.quotes, []);
 });

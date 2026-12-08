@@ -394,7 +394,7 @@ test("C14: a second create queued behind one whose reply is lost sends nothing",
   assert.equal(createPending(locks, fp), true);
 });
 
-test("C14: a pending create is settled by an offered new account, a saved choice or expiry, not by one that isn't offered", async () => {
+test("C14: a pending create is settled only by a saved choice or expiry: no new account, offered or not, proves it landed", async () => {
   const host = new FakeHost();
   host.createMode = "late";
   const locks = new KeyedQueue();
@@ -404,8 +404,7 @@ test("C14: a pending create is settled by an offered new account, a saved choice
   const pms = { id: "acct-late", name: "PMS" } as never;
   const offered = (o: unknown[], n: unknown[]) => ({ accountQuestion: { offered: o.map((account) => ({ account, kind: "empty" })), notOffered: n.map((account) => ({ account, reason: "not-empty" })) } }) as never;
   assert.equal(reconcileCreate(locks, fp, offered([], [pms]), 1), true, "a new PMS account not offered proves nothing");
-  assert.equal(reconcileCreate(locks, fp, offered([pms], []), 1), false, "offered: settled");
-  await createAccount(host, locks, fp, clock);
+  assert.equal(reconcileCreate(locks, fp, offered([pms], []), 1), true, "nor one offered: another client may have made it");
   assert.equal(reconcileCreate(locks, fp, { account: {} }, 1), false, "a saved choice: settled");
   await createAccount(host, locks, fp, clock);
   assert.equal(reconcileCreate(locks, fp, {}, 120_000 - 1), true);
@@ -454,7 +453,7 @@ test("C23: a manually priced asset made for a later unresolved security before t
   });
   const base = w.host.calls.length;
   const o = await importDrop(w.deps, screen);
-  assert.ok(o.kind === "failed" && o.error.code === "asset-appeared", JSON.stringify(o));
+  assert.ok(o.kind === "failed" && (o.error.code === "asset-manual" || o.error.code === "asset-appeared"), JSON.stringify(o));
   assert.equal(imports(w, base), 0);
   assert.equal(w.host.quotes.length, 0);
 });
