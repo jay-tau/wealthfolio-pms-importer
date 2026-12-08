@@ -539,7 +539,10 @@ test("round 5 (P10): the checkpoint's last group reads the zone after C3: a zone
   assert.equal((await importDrop(clean.w.deps, await evaluateDrop(clean.w.deps, clean.accountId, statementOf(S03)))).kind, "imported");
   const calls = clean.w.host.calls.slice(cleanBase);
   const at = calls.lastIndexOf("listAccounts");
-  assert.deepEqual(calls.slice(at + 1), ["timezone", "storageGet", "storageSet"], "C3, then the zone, then the record, then the checkpoint");
+  const tail = calls.slice(at + 1);
+  // C3, then the zone, then the interval keys this run wrote and the record, then the checkpoint.
+  assert.equal(tail[0], "timezone");
+  assert.ok(tail.slice(1, -1).every((c) => c === "storageGet") && tail.at(-1) === "storageSet", tail.join(","));
   const { w, accountId } = await afterS01();
   const base = w.host.calls.length;
   w.host.hooks.push((e) => {

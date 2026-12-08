@@ -38,7 +38,7 @@ test("the one-device note says to import from one device only", () => {
   // The markup escapes apostrophes.
   assert.ok(ui.note().includes(ui.OTHER_TABS.replaceAll("'", "&#x27;")));
   // Another tab is stopped, not promised safety: the re-read before each write leaves one call's window.
-  assert.ok(ui.OTHER_TABS.includes("stops") && ui.OTHER_TABS.includes("same moment") && !/safe/i.test(ui.note()));
+  assert.ok(ui.OTHER_TABS.includes("stops when it detects") && !/same moment|safe/i.test(ui.note()));
 });
 
 test("the account picker offers the offered accounts, says why others aren't, and can create one named PMS", () => {

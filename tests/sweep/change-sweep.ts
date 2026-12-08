@@ -62,6 +62,8 @@ interface Targets {
   committed?: string;
   /** An asset deleted in Wealthfolio, which a change can bring back. */
   deleted?: string;
+  /** An interval key the drop writes (its last new date's), which another tab's release could delete. */
+  written?: string;
 }
 
 interface Ctx {
@@ -139,6 +141,14 @@ const committedKey = (h: FakeHost, accountId: string) => {
   return dates.length ? intervalKey(accountId, r.generation, dates.at(-1)!) : undefined;
 };
 
+/** The interval key of the drop's last date, under the account record's generation (once there is one). */
+const writtenKey = (c: Ctx) => {
+  const t = c.w.host.storage.get(accountKey(c.accountId));
+  const r = t === undefined ? undefined : parseRecord(t);
+  const last = Object.keys(c.screen?.analysis?.intervals ?? {}).sort().at(-1);
+  return r && last ? intervalKey(c.accountId, r.generation, last) : undefined;
+};
+
 /** What a failed import may leave: staging and its mark (no checkpoint), uncommitted interval keys, asset recording. */
 function importResidual(key: string, before: string | undefined, after: string | undefined, t: Targets): boolean {
   if (after === undefined) return false;
@@ -173,7 +183,7 @@ const OPS: Op[] = [
     targets: (c) => ({
       account: c.accountId, isin: IND, listing: listingOfIsin(c.w.host, IND), unresolved: listingOfIsin(c.w.host, IND)?.symbol, other: POW,
       asset: mappingOf(c.w.host, IND)?.assetId ?? c.w.host.assets.find((a) => a.symbol === listingOfIsin(c.w.host, IND)?.symbol)?.id,
-      fingerprint: undefined,
+      fingerprint: undefined, written: writtenKey(c),
     }),
     run: async (c) => (await importDrop(c.w.deps, c.screen!)).kind === "imported",
     fresh: freshImport,
@@ -196,7 +206,7 @@ const OPS: Op[] = [
     targets: (c) => ({
       account: c.accountId, isin: POW, listing: listingOfIsin(c.w.host, POW), asset: mappingOf(c.w.host, POW)?.assetId, other: IND,
       // The other asset a trade goes out on (the ETF's), read before POW's in the final guard.
-      asset2: mappingOf(c.w.host, ETF)?.assetId, committed: committedKey(c.w.host, c.accountId),
+      asset2: mappingOf(c.w.host, ETF)?.assetId, committed: committedKey(c.w.host, c.accountId), written: writtenKey(c),
     }),
     run: async (c) => (await importDrop(c.w.deps, c.screen!)).kind === "imported",
     fresh: freshImport,
@@ -420,6 +430,11 @@ const CHANGES: { name: string; apply(c: Ctx, t: Targets): void; reads(call: Call
     name: "a committed interval key",
     apply: (c, t) => void (t.committed && c.w.host.storage.set(t.committed, '["0","0.01"]')),
     reads: (call, t) => call.name === "storageGet" && !!t.committed && call.args[0] === t.committed,
+  },
+  {
+    name: "an interval key the drop writes, deleted",
+    apply: (c, t) => void (t.written && c.w.host.storage.delete(t.written)),
+    reads: (call, t) => call.name === "storageGet" && !!t.written && call.args[0] === t.written,
   },
   {
     name: "a foreign activity",
