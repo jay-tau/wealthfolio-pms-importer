@@ -193,6 +193,12 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
     void reload();
   }, [reload]);
 
+  // A retired screen (a new drop's questions replaced it) ends here: a read still in flight is
+  // dropped when it comes back, so its older picture can't settle the page's create hold.
+  useEffect(() => () => {
+    epoch.current += 1;
+  }, []);
+
   // Each card's automatic search runs once.
   useEffect(() => {
     for (const q of state?.listingQuestions ?? []) {
