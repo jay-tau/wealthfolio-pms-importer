@@ -752,3 +752,20 @@ test("mounted: a new drop while a create is still in flight can't send a second 
   await quiet();
   await p.close();
 });
+
+test("mounted: a created account given activities before its choice is saved isn't remembered, and the screen says why", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    h.hooks.push((e) => {
+      if (e.name === "createAccount" && e.phase === "after") h.addForeignRow(e.result.id);
+    });
+  });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText(/it changed in Wealthfolio meanwhile/).waitFor();
+  assert.equal(await p.evaluate(() => [...window.harness.host.storage.keys()].some((k) => k.startsWith("client:"))), false, "no choice saved");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});

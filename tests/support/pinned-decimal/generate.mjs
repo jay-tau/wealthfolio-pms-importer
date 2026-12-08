@@ -31,6 +31,11 @@ for (const m of M) {
     for (const e of ["e1", "e28", "e-1", "e-28", "e29"]) add(base + e);
   }
 }
+// The 64-bit stage's way out (WILL_OVERFLOW_U64 = u64::MAX / 10 - 255): a mantissa either side of
+// it, the next digit reaching 28 places, then an underscore and a rounding digit.
+for (const v of ["1844674407370954905", "1844674407370954906", "1844674407370955000", "1844674407370955160", "1844674407370955161"]) {
+  for (const tail of ["0_5", "0_4", "05", "0_", "0__5", "9_9"]) add("0." + "0".repeat(8) + v + tail);
+}
 // Exponents on ordinary bases.
 for (const b of ["0", "1", "-1", "1.5", "0.5", "12.34", "1_0", "9", "8", "1.2", "0.0001", "100", "7.9228162514264337593543950335", "7.9228162514264337593543950336", "1.00000000000000000000000000004", "_1", "1_", "", ".", "-", "+"]) {
   for (const e of EXPS) add(b + e);

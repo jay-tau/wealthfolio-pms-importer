@@ -42,14 +42,16 @@ const isMark = (w: World, accountId: string, e: { name: string; phase: string; a
 // C1: nothing is sent once the client's budget no longer fits the hold
 
 test("C1: a run that reaches `import` more than five minutes after its mark sends nothing, and the batch stays marked", async () => {
-  for (const delay of [SEND_WINDOW_MS, SEND_WINDOW_MS + 1]) {
+  // The client's 300 s budget inside the ten-minute hold: five minutes.
+  assert.equal(SEND_WINDOW_MS, 300_000);
+  for (const delay of [300_000, 300_001]) {
     const { w, accountId } = await inception();
     w.host.hooks.push((e) => {
       if (e.phase === "after" && isMark(w, accountId, e)) w.clock.advance(delay);
     });
     const base = w.host.calls.length;
     const o = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)));
-    if (delay === SEND_WINDOW_MS) {
+    if (delay === 300_000) {
       assert.equal(o.kind, "imported", "five minutes exactly: the budget still fits");
       continue;
     }
@@ -124,6 +126,34 @@ test("C5: a trade flagged for review while the assets are resolved records no as
   assert.ok(flagged);
   assert.equal(o.kind, "failed");
   assert.equal((await readListing(w.host, IND))!.assetId, undefined, "no binding on a flagged trade's word");
+  const listing = (await readListing(w.host, IND))!;
+  const asset = w.host.assets.find((a) => a.symbol === listing.symbol)!;
+  assert.equal(w.host.storage.has(assetOwnerKey(asset.id)), false, "not even the owner key: its group read the rows first");
+});
+
+test("C5: a trade flagged for review between the owner key's write and the mapping's records no asset", async () => {
+  const { w, accountId } = await inception();
+  w.host.hooks.push((e) => {
+    if (e.name === "storageSet" && e.phase === "after" && String(e.args[0]).startsWith("asset:")) {
+      for (const r of w.host.rows) if (r.accountId === accountId && (r.activityType === "BUY" || r.activityType === "SELL")) r.needsReview = true;
+    }
+  });
+  assert.equal((await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)))).kind, "failed");
+  assert.equal((await readListing(w.host, IND))!.assetId, undefined);
+});
+
+test("C5: an asset no longer the listing when its recording's group reads it records nothing", async () => {
+  const { w, accountId } = await inception();
+  let reads = 0;
+  w.host.hooks.push((e) => {
+    // The recording's own read-back (the second after import) runs just before its profile read.
+    if (e.name === "listActivities" && e.phase === "before" && w.host.calls.includes("importActivities") && ++reads === 2) {
+      const listing = JSON.parse(w.host.storage.get(listingKey(IND))!) as { symbol: string };
+      w.host.assets.find((a) => a.symbol === listing.symbol)!.symbol = `${listing.symbol}Z`;
+    }
+  });
+  assert.equal((await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)))).kind, "failed");
+  assert.equal((await readListing(w.host, IND))!.assetId, undefined);
 });
 
 // ---------------------------------------------------------------------------------------------------
@@ -172,6 +202,41 @@ test("C22 (X11): events a second apart don't move the first match on: a read beg
 
 // ---------------------------------------------------------------------------------------------------
 // C7: a hold starts at the first read of the mark
+
+test("sweep: the final guard reads the profiles after the owners: manual pricing set while it reads the owners is seen", async () => {
+  const { w, accountId } = await afterS01();
+  const screen = await evaluateDrop(w.deps, accountId, statementOf(S03));
+  const powAsset = (await readListing(w.host, POW))!.assetId!;
+  let guard = false;
+  probe.group = (name) => {
+    if (name === "import") guard = true;
+  };
+  // After the guard's account read come the asset checks: the switch lands on their owner reads.
+  let checks = false;
+  w.host.hooks.push((e) => {
+    if (guard && e.name === "listAccounts" && e.phase === "after") checks = true;
+    if (checks && e.name === "storageGet" && e.phase === "before" && String(e.args[0]).startsWith("asset:")) w.host.assets.find((a) => a.id === powAsset)!.quoteMode = "MANUAL";
+  });
+  const base = w.host.calls.length;
+  try {
+    assert.equal((await importDrop(w.deps, screen)).kind, "failed");
+  } finally {
+    probe.group = undefined;
+  }
+  assert.equal(imports(w, base), 0);
+  assert.equal(w.host.quotes.length, 0);
+});
+
+test("C2: an unreadable record's ten minutes start at the session's first sight of it, an evaluation's too", async () => {
+  const { w, accountId } = await afterS01();
+  w.host.storage.set(accountKey(accountId), JSON.stringify(JSON.parse(w.host.storage.get(accountKey(accountId))!), null, 1));
+  w.host.rows = w.host.rows.filter((r) => r.accountId !== accountId);
+  const r = restart(w);
+  const screen = await evaluateDrop(r.deps, accountId, statementOf(S03));
+  assert.equal(screen.importable, false);
+  r.clock.advance(IMPORT_SETTLED_MS);
+  assert.deepEqual(await forgetAccount(r.deps, accountId), { kind: "forgotten" }, "ten minutes since the evaluation saw it");
+});
 
 test("C7: a recovery's hold runs from the session's first read of the mark, even when that evaluation fails later", async () => {
   const { w, accountId } = await afterS01();
@@ -297,9 +362,20 @@ test("C13: a listing whose owner key names another ISIN gets its card", async ()
   await answerFirstRun(w, statementOf(S01));
   const ind = (await readListing(w.host, IND))!;
   w.host.storage.set(listingOwnerKey(ind.exchangeMic, ind.symbol), POW);
+  // Believed: POW's mapping names IND's listing too (two mappings with one listing, by hand).
+  const pow = (await readListing(w.host, POW))!;
+  w.host.storage.set(listingKey(POW), serializeListing({ ...ind, assetId: pow.assetId }));
   const st = await firstRunState(w.deps, statementOf(S01));
   assert.ok(st.listingQuestions.some((q) => q.isin === IND));
   assert.equal(st.done, false);
+});
+
+test("C12: a change of an ISIN whose index entry went missing adds it back, and the mapping changes", async () => {
+  const { w, second } = await changeSetup();
+  w.host.storage.set(INDEX_KEY, JSON.stringify((await readIndex(w.host)).filter((x) => x !== TEX)));
+  assert.equal((await confirmListing(w.host, w.deps.locks, TEX, second)).ok, true);
+  assert.ok((await readIndex(w.host)).includes(TEX));
+  assert.equal((await readListing(w.host, TEX))!.symbol, "EXTEXB");
 });
 
 // ---------------------------------------------------------------------------------------------------
@@ -333,6 +409,8 @@ test("C14: a pending create is settled by an offered new account, a saved choice
   assert.equal(reconcileCreate(locks, fp, { account: {} }, 1), false, "a saved choice: settled");
   await createAccount(host, locks, fp, clock);
   assert.equal(reconcileCreate(locks, fp, {}, 120_000 - 1), true);
+  assert.equal(reconcileCreate(locks, fp, {}, 120_000), false, "exactly two minutes: settled");
+  await createAccount(host, locks, fp, clock);
   assert.equal(reconcileCreate(locks, fp, {}, 120_000 + 1), false, "a read begun two minutes after: settled");
 });
 
