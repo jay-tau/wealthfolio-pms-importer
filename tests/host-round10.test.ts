@@ -65,7 +65,7 @@ test("C3: the fake reads a blank account currency as the base currency's, in che
     const host = new FakeHost();
     host.baseCurrency = base;
     const a = host.addAccount({ currency: "" });
-    const cash = { accountId: a.id, activityType: "DEPOSIT", symbol: "", amount: "1", fee: "0", tax: "0", currency: "", date: "2026-11-16T04:00:00Z", isDraft: false, sourceRecordId: "c" };
+    const cash = { accountId: a.id, activityType: "DEPOSIT", symbol: "", amount: "1", fee: "0", tax: "0", currency: "", date: "2026-11-16T04:00:00Z", isDraft: false, isValid: true, sourceRecordId: "c" };
     const [c] = await host.checkImport([cash as unknown as ImportRow]);
     assert.equal(c.currency, want, `base ${JSON.stringify(base)}`);
     await host.importActivities([{ ...cash, currency: "INR", sourceRecordId: "d" } as unknown as ImportRow]);

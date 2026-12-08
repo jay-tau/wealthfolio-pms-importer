@@ -187,7 +187,7 @@ test("C1, C2: the fake fills a blank currency from the asset an ID names, and a 
   assert.equal(byId.quoteCcy, "INR", "the one sent");
   assert.equal(byId.quoteMode, "MARKET");
   a.currency = "EUR";
-  const cash = { accountId: a.id, activityType: "DEPOSIT", symbol: "", amount: "1", fee: "0", tax: "0", currency: "", date: "2026-11-16T04:00:00Z", isDraft: false, sourceRecordId: "c" };
+  const cash = { accountId: a.id, activityType: "DEPOSIT", symbol: "", amount: "1", fee: "0", tax: "0", currency: "", date: "2026-11-16T04:00:00Z", isDraft: false, isValid: true, sourceRecordId: "c" };
   const [c] = await host.checkImport([cash as unknown as ImportRow]);
   assert.equal(c.currency, "EUR");
   assert.deepEqual(host.providerRequests, []);

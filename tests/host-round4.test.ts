@@ -112,7 +112,7 @@ test("C2: the fake reports an existing asset's quote mode in checkImport and in 
   const host = new FakeHost();
   const a = host.addAsset({ symbol: "EXIND", quoteMode: "MANUAL" });
   host.addAccount({ id: "acct-x" });
-  const [checked] = await host.checkImport([{ accountId: "acct-x", activityType: "BUY", symbol: "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY", sourceRecordId: "r", date: "2026-11-16T03:30:01Z", isDraft: false, isValid: true } as never]);
+  const [checked] = await host.checkImport([{ accountId: "acct-x", activityType: "BUY", symbol: "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY", currency: "INR", sourceRecordId: "r", date: "2026-11-16T03:30:01Z", isDraft: false, isValid: true } as never]);
   assert.deepEqual([checked.assetId, checked.quoteMode], [a.id, "MANUAL"]);
   assert.equal((await host.searchTicker("EXIND"))[0].quoteMode, "MANUAL");
 });

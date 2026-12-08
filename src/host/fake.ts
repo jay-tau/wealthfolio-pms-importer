@@ -15,8 +15,9 @@
 //   their keys' order (3.13.1 builds serde_json with `preserve_order`);
 // - `checkImport` returns the rows with decimals as numbers, a new `id`, the subtype canonicalised,
 //   cash rows' symbol, exchange, quote currency and type cleared and a blank currency filled with
-//   the account's, a sent asset ID kept (and its asset's quote currency, quote mode and a blank
-//   currency filled from it when it exists: `hydrate_import_activity_from_asset_id`), and a trade
+//   the account's, a sent asset ID kept as sent, a blank one too (and what the row leaves out filled
+//   from its asset when one exists: a blank symbol from the display code, the quote currency and
+//   mode, a blank currency: `hydrate_import_activity_from_asset_id`), and a trade
 //   without one resolved by its instrument key (`TYPE:SYMBOL@MIC`), whatever the existing asset's
 //   quote currency. A trade without an asset ID whose metadata isn't enough to skip resolution (no
 //   valid quote currency, or an equity with neither an exchange nor a known suffix:
@@ -35,8 +36,9 @@
 // - an import that inserts rows recalculates the account's holdings, then fires `onUpdateComplete`;
 //   `getHoldings` reads that calculation as of today in Wealthfolio's zone (UTC when the setting is
 //   ""): only POSTED rows dated today or earlier count, closed positions and a zero cash balance
-//   aren't listed, and floats are returned; tests can hold the recalculation or its event back, or
-//   make the read reject as pending;
+//   aren't listed, and floats are returned; with nothing calculated yet, it rejects as pending only
+//   when the account has an effective activity (POSTED, dated today or earlier), and otherwise has
+//   none; tests can hold the recalculation or its event back, or make the read reject as pending;
 // - `checkImport` also flags a row repeating an earlier row's record ID in the same submission
 //   (`_duplicate` and `duplicateOfLineNumber`, the earlier row's 1-based line), and `import` skips
 //   such a row as a duplicate unless forced; `import` checks a trade's amount against quantity ×
@@ -54,14 +56,25 @@
 //   whatever happens next; `fxWrites` says which call made each FX asset;
 // - `createMode: "late"`: `create` throws as the client gives up, and the account lands at
 //   `landCreates()`;
-// - `searchTicker` answers existing assets first (a substring of their symbol or name, a query with
-//   an exchange suffix such as `.NS` naming their symbol and exchange, or one of their provider
-//   aliases), then a table of made-up provider results (none while `searchFails`), sorted by score,
-//   highest first, as 3.13.1 sorts them; a provider result whose instrument key is an existing
-//   asset's is replaced by that asset's own summary (its stored type, so an ETF reads EQUITY), as
-//   are provider results with the same symbol and exchange. `getProfile` rejects an unknown ID: with
-//   `code: "not_found"` on the web build, and `code: "internal_error"` on desktop, where 3.13.1's
-//   Tauri commands turn every error into text (the default);
+// - `searchTicker` answers existing assets first (FX pairs left out), as 3.13.1's
+//   search_symbol_with_currency does: the repository's lookup of the query (a SQLite `LIKE` on the
+//   display code, symbol and name, the query's own `%` and `_` acting as wildcards, ordered by
+//   display code, a NULL one first, the first 50); then, when the query's local identity differs
+//   from it (trimmed, a `.NS` or `.BO` suffix split off, Yahoo's share class `ABC-A` read as
+//   `ABC.A`), the same lookup of that symbol, its own first 50, keeping assets with exactly that
+//   symbol and exchange; then provider aliases equal to the query; then a table of made-up provider
+//   results (none while `searchFails`), sorted by score, highest first, as 3.13.1 sorts them. A
+//   provider result whose instrument key is an existing asset's is replaced by that asset's own
+//   summary (its stored type, so an ETF reads EQUITY; its symbol suffixed when its display code is
+//   its symbol, else the display code; the registry's exchange name), and one with an existing
+//   result's exact symbol and exchange is left out. `getProfile` returns the display code as stored
+//   and rejects an unknown ID: with `code: "not_found"` on the web build, and `code:
+//   "internal_error"` on desktop, where 3.13.1's Tauri commands turn every error into text (the
+//   default);
+// - `checkImport` and `import` decode the whole request first, as 3.13.1's commands do
+//   (decodeRequest): a row of the wrong shape, a field of the wrong type or a decimal no decimal
+//   reads refuses the whole call before anything is done; decimals are read as rust_decimal reads
+//   them (scientific notation included) and stored at their own scale;
 // - holdings floats are what rust_decimal 1.43.0's Decimal-to-f64 conversion gives (`rustDecimalF64`);
 // - storage refuses a key outside `[A-Za-z0-9_.:-]{1,128}` and a write whose {addon_id, key, value}
 //   payload is over 250,000 bytes; a missing key reads null and deletes quietly; the timezone
@@ -102,8 +115,11 @@ export interface FakeAsset {
   quoteCcy: string;
   instrumentType: string;
   name?: string;
-  /** The ticker it's shown with (3.13.1's `display_code`); the symbol when absent. */
-  displayCode?: string;
+  /**
+   * The ticker it's shown with (3.13.1's `display_code`): the symbol when absent, as `import` makes an
+   * asset (build_asset_spec sets it to the symbol); `null` for a NULL column (an asset made another way).
+   */
+  displayCode?: string | null;
   /** The asset's metadata as 3.13.1 stores it (`contractMultiplier` among it). */
   metadata?: Record<string, unknown>;
   /** Provider symbols the asset is known by (3.13.1's provider aliases), matched exactly by search. */
@@ -201,6 +217,128 @@ function shareClassSymbol(symbol: string): string {
   if (at <= 0) return s;
   const cls = s.slice(at + 1);
   return /^[A-Za-z]$/.test(cls) ? `${s.slice(0, at)}.${cls}` : s;
+}
+
+/** ASCII letters in capitals, others as they are (SQLite's UPPER, and Rust's `eq_ignore_ascii_case`). */
+const asciiUpper = (v: string) => v.replace(/[a-z]/g, (c) => c.toUpperCase());
+
+/**
+ * SQLite's LIKE on text already in capitals: `%` any run of characters, `_` any one, every other
+ * character itself (ASCII letters compare without case, which the capitals settle).
+ */
+function sqliteLike(pattern: string): (value: string) => boolean {
+  const body = [...pattern].map((c) => (c === "%" ? "[\\s\\S]*" : c === "_" ? "[\\s\\S]" : c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))).join("");
+  const re = new RegExp(`^${body}$`, "u");
+  return (value) => re.test(value);
+}
+
+/** The display code as stored: the symbol when the fake gives none (import's own), null for NULL. */
+const displayCodeOf = (a: FakeAsset): string | null => (a.displayCode === undefined ? a.symbol : a.displayCode);
+
+/** The exchanges 3.13.1's registry names, with their Yahoo suffix (the ones the add-on meets). */
+const EXCHANGES: Record<string, { name: string; suffix: string }> = { XNSE: { name: "NSE", suffix: ".NS" }, XBOM: { name: "BSE", suffix: ".BO" } };
+
+/** An asset the search lists: not an FX pair (3.13.1 leaves FX and alternative assets out). */
+const searchable = (a: FakeAsset) => a.instrumentType !== "FX";
+
+/**
+ * 3.13.1's local_search_identity: a known exchange suffix split off (`.NS`, `.BO`, either case), and
+ * Yahoo's single-letter share class read as a dot (yahoo_equity_provider_symbol_to_canonical).
+ */
+function localSearchIdentity(trimmed: string): { symbol: string; mic?: string } {
+  const m = /^(.+)\.(NS|BO)$/i.exec(trimmed);
+  const base = m ? m[1] : trimmed;
+  const mic = m ? (m[2].toUpperCase() === "NS" ? "XNSE" : "XBOM") : undefined;
+  return { symbol: shareClassSymbol(base), ...(mic ? { mic } : {}) };
+}
+
+/**
+ * An existing asset as 3.13.1's search lists it (asset_to_quote_summary): an equity whose stored
+ * display (its display code, else its symbol) is its symbol (trimmed, ignoring ASCII case) shows the
+ * symbol with its exchange's suffix; any other shows that display as stored. The exchange's name
+ * comes from the registry ("" when unknown); the names are the asset's, else the display.
+ */
+function localResult(a: FakeAsset): SearchResult {
+  const display = displayCodeOf(a) ?? a.symbol;
+  const exchange = EXCHANGES[a.exchangeMic];
+  const suffixed = a.instrumentType === "EQUITY" && exchange !== undefined && asciiUpper(rustTrim(display)) === asciiUpper(a.symbol);
+  return {
+    symbol: suffixed ? `${rustTrim(a.symbol)}${exchange.suffix}` : display, canonicalSymbol: a.symbol, canonicalExchangeMic: a.exchangeMic,
+    exchangeMic: a.exchangeMic, exchange: exchange?.name ?? "", ...(exchange ? { exchangeName: exchange.name } : {}), currency: a.quoteCcy, quoteType: a.instrumentType,
+    shortName: a.name ?? display, longName: a.name ?? display, isExisting: true, existingAssetId: a.id, score: 100, quoteMode: a.quoteMode ?? "MARKET",
+  };
+}
+
+/** The decimal fields of 3.13.1's ActivityImport (`deserialize_option_decimal`). */
+const DECIMAL_FIELDS = ["quantity", "unitPrice", "amount", "fee", "tax", "fxRate"] as const;
+type DecimalField = (typeof DECIMAL_FIELDS)[number];
+/** Its required text fields, and the optional ones (`Option<String>`): null or absent is none. */
+const REQUIRED_TEXT = ["date", "symbol", "activityType", "currency"] as const;
+const OPTIONAL_TEXT = ["id", "accountId", "accountName", "assetId", "subtype", "comment", "sourceRecordId", "sourceSystem", "exchangeMic", "quoteCcy", "instrumentType", "quoteMode", "symbolName", "isin"] as const;
+
+/** A row of a request as 3.13.1 decodes it: the row as sent, and each decimal as rust_decimal reads it (null when absent). */
+interface DecodedRow {
+  row: Record<string, unknown>;
+  decimals: Record<DecimalField, RustDecimal | null>;
+}
+
+/** The request failed to decode: 3.13.1 refuses the whole call before its command runs. */
+const invalidRequest = (what: string) => new Error(`invalid args \`activities\`: ${what}`);
+
+/**
+ * A decimal as `deserialize_option_decimal` reads it: absent or null is none; text trimmed by Rust's
+ * rule, blank text none, else `Decimal::from_str` (scientific notation included, read losslessly as
+ * far as it can be: rust_decimal's own fallback); a JSON number by its text (an integer's digits, a
+ * float's shortest form; NaN and the infinities reach the host as null); anything else refuses.
+ */
+function decodeDecimal(v: unknown): RustDecimal | null {
+  if (v === undefined || v === null) return null;
+  let text: string;
+  if (typeof v === "string") {
+    text = rustTrim(v);
+    if (text === "") return null;
+  } else if (typeof v === "number") {
+    if (!Number.isFinite(v)) return null;
+    text = Number.isInteger(v) && Math.abs(v) < 2 ** 64 ? BigInt(v).toString() : String(v);
+  } else throw invalidRequest("data did not match any variant of untagged enum DecimalInput");
+  const d = rustDecimalFromStr(text);
+  if (d === "error") throw new Error(`Invalid decimal value '${text}'`);
+  return d;
+}
+
+/** A decimal's digits at its own scale, without its sign: how Wealthfolio stores one. */
+export function decimalText(d: RustDecimal): string {
+  const digits = d.mantissa.toString().padStart(d.scale + 1, "0");
+  return d.scale === 0 ? digits : `${digits.slice(0, digits.length - d.scale)}.${digits.slice(digits.length - d.scale)}`;
+}
+
+/**
+ * The whole request decoded as 3.13.1's commands take it (`Vec<ActivityImport>`, camelCase), before
+ * anything runs: every row an object; `date`, `symbol`, `activityType` and `currency` text;
+ * `isDraft` and `isValid` booleans; `forceImport` a boolean when present (absent is false; null
+ * refuses); `isExternal` a boolean or null; the optional text fields text or null; `lineNumber` a
+ * whole number or null; `metadata` an object or null; each decimal as decodeDecimal reads it. Any
+ * failure refuses the whole call, with nothing done (types are checked before any value is read).
+ */
+function decodeRequest(rows: unknown): DecodedRow[] {
+  if (!Array.isArray(rows)) throw invalidRequest("invalid type: expected a sequence");
+  const typed = rows.map((r, i) => {
+    if (typeof r !== "object" || r === null || Array.isArray(r)) throw invalidRequest(`row ${i}: invalid type: expected struct ActivityImport`);
+    const row = r as Record<string, unknown>;
+    for (const k of REQUIRED_TEXT) if (typeof row[k] !== "string") throw invalidRequest(`row ${i}: ${k in row ? "invalid type" : "missing field"} \`${k}\``);
+    for (const k of ["isDraft", "isValid"] as const) if (typeof row[k] !== "boolean") throw invalidRequest(`row ${i}: ${k in row ? "invalid type" : "missing field"} \`${k}\``);
+    if ("forceImport" in row && typeof row.forceImport !== "boolean") throw invalidRequest(`row ${i}: invalid type \`forceImport\``);
+    if (row.isExternal !== undefined && row.isExternal !== null && typeof row.isExternal !== "boolean") throw invalidRequest(`row ${i}: invalid type \`isExternal\``);
+    for (const k of OPTIONAL_TEXT) if (row[k] !== undefined && row[k] !== null && typeof row[k] !== "string") throw invalidRequest(`row ${i}: invalid type \`${k}\``);
+    if (row.lineNumber !== undefined && row.lineNumber !== null && !Number.isInteger(row.lineNumber)) throw invalidRequest(`row ${i}: invalid type \`lineNumber\``);
+    if (row.metadata !== undefined && row.metadata !== null && (typeof row.metadata !== "object" || Array.isArray(row.metadata))) throw invalidRequest(`row ${i}: invalid type \`metadata\``);
+    for (const k of DECIMAL_FIELDS) {
+      const v = row[k];
+      if (v !== undefined && v !== null && typeof v !== "string" && typeof v !== "number") throw invalidRequest(`row ${i}: data did not match any variant of untagged enum DecimalInput`);
+    }
+    return row;
+  });
+  return typed.map((row) => ({ row, decimals: Object.fromEntries(DECIMAL_FIELDS.map((k) => [k, decodeDecimal(row[k])])) as Record<DecimalField, RustDecimal | null> }));
 }
 
 export class FakeHost implements HostPort {
@@ -438,9 +576,12 @@ export class FakeHost implements HostPort {
 
   checkImport(rows: readonly ImportRow[]): Promise<CheckedRow[]> {
     return this.around("checkImport", [rows], () => {
+      // The whole request is decoded first: a row that doesn't decode refuses the call, nothing done.
+      const decoded = decodeRequest(rows);
       const first = new Map<string, number>();
-      const out = rows.map((r, i) => {
-        const c = this.checkRow(r, i);
+      const out = decoded.map((d, i) => {
+        const r = d.row as unknown as ImportRow;
+        const c = this.checkRow(d, i);
         // A record ID an earlier row of this submission (same account) has: a duplicate of that line,
         // unless the row is already stored (that marker wins).
         const key = `${r.accountId}\u0000${String(r.sourceRecordId ?? "").trim()}`;
@@ -458,11 +599,13 @@ export class FakeHost implements HostPort {
 
   importActivities(rows: readonly ImportRow[]): Promise<ImportResult> {
     return this.around("importActivities", [rows], () => {
+      // A request that doesn't decode is refused before the command runs, late or not.
+      const decoded = decodeRequest(rows);
       if (this.importMode === "late" && rows.length > 0) {
         this.late.push(copy([...rows]));
         throw new Error("Command import_activities timed out");
       }
-      return this.doImport(rows as unknown as readonly Record<string, unknown>[]);
+      return this.doImport(decoded);
     });
   }
 
@@ -484,7 +627,7 @@ export class FakeHost implements HostPort {
     const failures: unknown[] = [];
     for (const rows of pending) {
       try {
-        this.doImport(rows as unknown as readonly Record<string, unknown>[]);
+        this.doImport(decodeRequest(rows));
       } catch (e) {
         failures.push(e);
       }
@@ -507,7 +650,12 @@ export class FakeHost implements HostPort {
       if (this.holdingsPending) throw new Error("HoldingsPending");
       const calculated = this.calculated.get(accountId);
       if (calculated === undefined) {
-        if (!this.rows.some((r) => r.accountId === accountId && r.status === "POSTED")) return [];
+        // An effective activity (holdings_read.rs, `has_effective_activities`): POSTED and dated
+        // today or earlier in Wealthfolio's zone. A future-dated one alone leaves nothing to calculate.
+        const zone = effectiveTimezone(this.timezoneSetting);
+        const today = localDateOf(this.now(), zone);
+        const effective = this.rows.some((r) => r.accountId === accountId && r.status === "POSTED" && localDateOf(floorMs(instantSeconds(r.date)!), zone) <= today);
+        if (!effective) return [];
         throw new Error("HoldingsPending");
       }
       return this.computeHoldings(calculated);
@@ -534,38 +682,42 @@ export class FakeHost implements HostPort {
 
   searchTicker(query: string): Promise<SearchResult[]> {
     return this.around("searchTicker", [query], () => {
-      const q = query.trim().toUpperCase();
-      const local = (a: FakeAsset): SearchResult => ({
-        symbol: `${a.symbol}${a.exchangeMic === "XNSE" ? ".NS" : a.exchangeMic === "XBOM" ? ".BO" : ""}`, canonicalSymbol: a.symbol, canonicalExchangeMic: a.exchangeMic,
-        exchangeMic: a.exchangeMic, exchange: a.exchangeMic === "XNSE" ? "NSE" : a.exchangeMic, currency: a.quoteCcy, quoteType: a.instrumentType,
-        shortName: a.name ?? a.symbol, longName: a.name ?? a.symbol, isExisting: true, existingAssetId: a.id, score: 100, quoteMode: a.quoteMode ?? "MARKET",
-      });
+      // 3.13.1's search_symbol_with_currency (quotes/service.rs): existing assets first, from up to
+      // four passes, then the provider's results.
       const existing: SearchResult[] = [];
       const seen = new Set<string>();
       const addLocal = (a: FakeAsset) => {
-        if (seen.has(a.id)) return;
+        if (seen.has(a.id) || !searchable(a)) return;
         seen.add(a.id);
-        existing.push(local(a));
+        existing.push(localResult(a));
       };
-      // Existing assets: the repository's lookup of the query (searchBySymbol); then, for an exchange
-      // suffix, the same lookup of the symbol before it, kept where it names the symbol and exchange
-      // exactly; a provider alias, exactly.
-      if (q) for (const a of this.searchBySymbol(q)) addLocal(a);
-      const suffix = /^(.+)\.(NS|BO)$/.exec(q);
-      if (suffix) {
-        const mic = suffix[2] === "NS" ? "XNSE" : "XBOM";
-        for (const a of this.searchBySymbol(suffix[1])) if (a.symbol.toUpperCase() === suffix[1] && a.exchangeMic.toUpperCase() === mic) addLocal(a);
+      // 1. The repository's lookup of the query as given (search_by_symbol, the first 50).
+      for (const a of this.searchBySymbol(query)) addLocal(a);
+      // 2. The query's local identity (local_search_identity): trimmed, a known exchange suffix split
+      //    off, and Yahoo's share class read as a dot (`EXIND-A.NS` is EXIND.A on XNSE). Looked up
+      //    again (its own first 50) when that changed the symbol or named an exchange, keeping the
+      //    assets with exactly that symbol (ignoring ASCII case) and, given a suffix, that exchange.
+      const trimmed = rustTrim(query);
+      const identity = localSearchIdentity(trimmed);
+      if (asciiUpper(identity.symbol) !== asciiUpper(trimmed) || identity.mic !== undefined) {
+        for (const a of this.searchBySymbol(identity.symbol)) {
+          if (asciiUpper(a.symbol) === asciiUpper(identity.symbol) && (identity.mic === undefined || a.exchangeMic === identity.mic)) addLocal(a);
+        }
       }
-      for (const a of this.assets) if (q && (a.aliases ?? []).some((x) => x.toUpperCase() === q)) addLocal(a);
+      // 3. A provider alias equal to the trimmed query, ignoring ASCII case (no cap).
+      for (const a of this.assets) if (trimmed !== "" && (a.aliases ?? []).some((x) => asciiUpper(x) === asciiUpper(trimmed))) addLocal(a);
+      // 4. The provider's results; one whose instrument key is an existing asset's is that asset.
+      const q = trimmed.toUpperCase();
       const provider: SearchResult[] = [];
       for (const t of this.searchFails ? [] : this.tickers) {
         if (!(t.isins?.includes(q) || [t.result.symbol, t.result.shortName, t.result.longName].some((x) => (x ?? "").toUpperCase().includes(q)))) continue;
         const key = instrumentKey(instrumentTypeOf(t.result.quoteType), t.result.canonicalSymbol, t.result.canonicalExchangeMic);
         const asset = this.assets.find((a) => instrumentKey(a.instrumentType, a.symbol, a.exchangeMic) === key);
-        if (asset) addLocal(asset);
+        if (asset && searchable(asset)) addLocal(asset);
         else provider.push(t.result);
       }
-      const kept = provider.filter((p) => !existing.some((e) => e.canonicalSymbol === p.canonicalSymbol && e.canonicalExchangeMic === p.canonicalExchangeMic));
+      // A provider result with an existing result's exact symbol and exchange is left out.
+      const kept = provider.filter((p) => !existing.some((e) => e.symbol === p.symbol && e.exchangeMic === p.exchangeMic));
       // 3.13.1: existing first, then by score, highest first (a stable sort).
       const score = (r: SearchResult) => (typeof r.score === "number" ? r.score : 0);
       return [...existing, ...kept].sort((a, b) => Number(b.isExisting === true) - Number(a.isExisting === true) || score(b) - score(a));
@@ -573,13 +725,22 @@ export class FakeHost implements HostPort {
   }
 
   /**
-   * 3.13.1's search_by_symbol (assets repository): a display code, symbol or name containing the
-   * query in capitals, ordered by display code, the first 50.
+   * 3.13.1's search_by_symbol (storage-sqlite assets repository): `UPPER(display_code) LIKE p OR
+   * UPPER(instrument_symbol) LIKE p OR UPPER(name) LIKE p` with p = `%` + the query in capitals
+   * (Unicode's rule, untrimmed) + `%`, its own `%` and `_` left as wildcards (only `'` is escaped);
+   * SQLite folds ASCII letters only. Ordered by display code, a NULL one first, the first 50.
    */
-  private searchBySymbol(q: string): FakeAsset[] {
-    const code = (a: FakeAsset) => a.displayCode ?? a.symbol;
-    return this.assets.filter((a) => [code(a), a.symbol, a.name ?? ""].some((x) => x.toUpperCase().includes(q)))
-      .sort((x, y) => (code(x) < code(y) ? -1 : code(x) > code(y) ? 1 : 0))
+  private searchBySymbol(query: string): FakeAsset[] {
+    const like = sqliteLike(`%${query.toUpperCase()}%`);
+    const code = (a: FakeAsset) => displayCodeOf(a);
+    const order = (x: FakeAsset, y: FakeAsset) => {
+      const a = code(x);
+      const b = code(y);
+      if (a === null || b === null) return a === b ? 0 : a === null ? -1 : 1;
+      return a < b ? -1 : a > b ? 1 : 0;
+    };
+    return this.assets.filter((a) => [code(a), a.symbol, a.name].some((x) => typeof x === "string" && like(asciiUpper(x))))
+      .sort(order)
       .slice(0, 50);
   }
 
@@ -588,7 +749,7 @@ export class FakeHost implements HostPort {
       const a = this.assets.find((x) => x.id === assetId);
       if (!a) throw Object.assign(new Error("Record not found"), { code: this.build === "web" ? "not_found" : "internal_error" });
       return {
-        id: a.id, kind: "INVESTMENT", name: a.name ?? null, displayCode: a.symbol, instrumentSymbol: a.symbol, instrumentExchangeMic: a.exchangeMic,
+        id: a.id, kind: "INVESTMENT", name: a.name ?? null, displayCode: displayCodeOf(a), instrumentSymbol: a.symbol, instrumentExchangeMic: a.exchangeMic,
         instrumentKey: instrumentKey(a.instrumentType, a.symbol, a.exchangeMic), quoteCcy: a.quoteCcy, instrumentType: a.instrumentType, quoteMode: a.quoteMode ?? "MARKET",
         metadata: a.metadata ?? null,
       } as HostAsset;
@@ -664,28 +825,23 @@ export class FakeHost implements HostPort {
     return this.rows.find((r) => r.accountId === accountId && r.sourceRecordId === id);
   }
 
-  private checkRow(r: ImportRow, row: number): CheckedRow {
-    // 3.13.1 reads a decimal (activities_model.rs, decimal_input_format): text trimmed by Rust's
-    // rule, blank text absent, a number by its text, into rust_decimal (`Decimal::from_str`); one it
-    // can't read fails the whole request. It replies with the decimal's float (`to_f64`, the
-    // serde-float feature), which isn't one correctly rounded conversion.
-    const num = (v: unknown) => {
-      if (v === undefined || v === null) return null;
-      const text = rustTrim(String(v));
-      if (typeof v === "string" && text === "") return null;
-      const d = rustDecimalFromStr(text);
-      if (d === "error") throw new Error(`Invalid decimal value '${String(v)}'`);
-      return rustDecimalF64(d);
+  private checkRow(decoded: DecodedRow, row: number): CheckedRow {
+    const r = decoded.row as unknown as ImportRow & { quoteMode?: string | null; symbolName?: string | null };
+    // 3.13.1 reads a decimal as decodeDecimal does, and replies with the decimal's float (`to_f64`,
+    // the serde-float feature), which isn't one correctly rounded conversion.
+    const num = (k: DecimalField) => {
+      const d = decoded.decimals[k];
+      return d === null ? null : rustDecimalF64(d);
     };
     const trade = TRADES.has(r.activityType);
     const account = this.accounts.find((a) => a.id === r.accountId);
     const subtype = typeof r.subtype === "string" && r.subtype.trim() !== "" && r.subtype.toUpperCase() !== r.activityType ? r.subtype.toUpperCase() : null;
     const out: CheckedRow = {
       ...copy(r) as unknown as Record<string, unknown>,
-      id: this.newId("check"), accountName: account?.name ?? null, symbolName: null, subtype, date: String(r.date).trim(),
+      id: this.newId("check"), accountName: account?.name ?? null, subtype, date: String(r.date).trim(),
       symbol: trade ? r.symbol : "", exchangeMic: trade ? (r.exchangeMic ?? null) : null, quoteCcy: trade ? (r.quoteCcy ?? null) : null,
-      instrumentType: trade ? (r.instrumentType ?? null) : null, quoteMode: null,
-      quantity: num(r.quantity), unitPrice: num(r.unitPrice), amount: num(r.amount), fee: num(r.fee), tax: num(r.tax),
+      instrumentType: trade ? (r.instrumentType ?? null) : null, quoteMode: trade ? (r.quoteMode ?? null) : null, symbolName: r.symbolName ?? null,
+      quantity: num("quantity"), unitPrice: num("unitPrice"), amount: num("amount"), fee: num("fee"), tax: num("tax"),
       forceImport: (r as { forceImport?: boolean }).forceImport ?? false,
       errors: null, warnings: null, isValid: true, lineNumber: null, fxRate: null,
     };
@@ -693,18 +849,22 @@ export class FakeHost implements HostPort {
     const empty = (v: unknown) => v === undefined || v === null || v === "";
     const accountCcy = this.accountCurrency(account);
     if (trade) {
-      // A sent ID as sent: 3.13.1 keeps and returns it so. Only its hydration reads the asset by the
-      // ID trimmed with Rust's `str::trim` (U+0085 included).
-      const sentId = typeof r.assetId === "string" && rustTrim(r.assetId) !== "" ? r.assetId : undefined;
-      // hydrate_import_activity_from_asset_id: what the row leaves out, from the asset its ID names,
-      // when that asset exists (a sent ID whose asset is gone hydrates nothing).
-      const named = sentId === undefined ? undefined : this.assets.find((a) => a.id === rustTrim(sentId));
+      // A sent ID as sent, a blank one too: 3.13.1 keeps and returns it so (`existing_id` is the
+      // sent ID first, so a blank one is neither resolved nor looked up by instrument key). Only its
+      // hydration reads the asset, by the ID trimmed with Rust's `str::trim` (U+0085 included), and
+      // returns early on a blank one.
+      const sentId = typeof r.assetId === "string" ? r.assetId : undefined;
+      // hydrate_import_activity_from_asset_id: what the row leaves out (none), from the asset its ID
+      // names, when that asset exists (a sent ID whose asset is gone hydrates nothing); a blank
+      // symbol from its display code, else its symbol.
+      const named = sentId === undefined || rustTrim(sentId) === "" ? undefined : this.assets.find((a) => a.id === rustTrim(sentId));
       if (named) {
-        if (rustTrim(String(out.symbol ?? "")) === "") out.symbol = named.symbol;
+        if (rustTrim(String(out.symbol ?? "")) === "") out.symbol = displayCodeOf(named) ?? named.symbol;
+        if (out.symbolName === null && named.name !== undefined) out.symbolName = named.name;
         if (out.exchangeMic === null) out.exchangeMic = named.exchangeMic;
         if (out.quoteCcy === null) out.quoteCcy = named.quoteCcy;
         if (out.instrumentType === null) out.instrumentType = named.instrumentType;
-        out.quoteMode = named.quoteMode ?? "MARKET";
+        if (out.quoteMode === null) out.quoteMode = named.quoteMode ?? "MARKET";
         // A blank currency, whitespace-only by Rust's trim too, is this asset's quote currency.
         if (rustTrim(String(out.currency ?? "")) === "") out.currency = named.quoteCcy;
       }
@@ -732,6 +892,9 @@ export class FakeHost implements HostPort {
       if (existing) {
         out.symbolName = existing.name ?? null;
         if (out.quoteMode === null) out.quoteMode = existing.quoteMode ?? "MARKET";
+      } else if (existingId !== undefined) {
+        // An ID no asset has (a blank one included): kept as sent, named by its symbol.
+        out.symbolName = out.symbol;
       }
       // A quote currency still missing: the asset's, or else a provider's (with the exchange's as a fallback).
       if (out.quoteCcy === null) {
@@ -771,7 +934,9 @@ export class FakeHost implements HostPort {
     return out;
   }
 
-  private doImport(rows: readonly Record<string, unknown>[]): ImportResult {
+  private doImport(request: readonly DecodedRow[]): ImportResult {
+    const rows = request.map((d) => d.row);
+    const decimalsOf = new Map(request.map((d) => [d.row, d.decimals]));
     const failed = (errorMessage: string): ImportResult => ({
       persistedRows: [], activities: [], importRunId: "",
       summary: { total: rows.length, imported: 0, skipped: 0, duplicates: 0, assetsCreated: 0, success: false, errorMessage },
@@ -781,7 +946,7 @@ export class FakeHost implements HostPort {
     for (const r of rows) if (!this.accounts.some((a) => a.id === r.accountId)) throw new Error("account lookup failed");
     // Validation errors write nothing.
     for (const r of rows) {
-      if (instantSeconds(String(r.date)) === undefined || typeof r.isDraft !== "boolean") return failed("Validation errors found");
+      if (instantSeconds(String(r.date)) === undefined) return failed("Validation errors found");
       if (TRADES.has(String(r.activityType)) && (!r.quoteCcy || !r.instrumentType)) return failed("Validation errors found");
     }
     // 3.13.1's preparation (activities_service.rs, apply_import_writer_policy), on every row before
@@ -829,9 +994,10 @@ export class FakeHost implements HostPort {
       currencyOf.set(r, rowCcy);
       if (rowCcy !== accountCcy) this.ensureFx(rowCcy, accountCcy, "import");
       if (asset && asset.quoteCcy !== accountCcy && asset.quoteCcy !== rowCcy) this.ensureFx(asset.quoteCcy, accountCcy, "import");
-      if (asset?.quoteMode === "MANUAL" && r.unitPrice !== undefined && r.unitPrice !== null) {
+      const price = decimalsOf.get(r)!.unitPrice;
+      if (asset?.quoteMode === "MANUAL" && price !== null) {
         const day = canonicalSeconds(instantSeconds(String(r.date))!).slice(0, 10);
-        this.quotes.push({ assetId: asset.id, date: day, price: String(r.unitPrice).replace(/^-/, "") });
+        this.quotes.push({ assetId: asset.id, date: day, price: decimalText(price) });
       }
     }
     // A row already stored, or repeating an earlier row's record ID in this call, is a duplicate,
@@ -852,25 +1018,29 @@ export class FakeHost implements HostPort {
       const assetId = trade ? assetOf.get(r)!.id : null;
       // 3.13.1 checks a supplied trade amount against quantity × unit price × the asset's contract
       // multiplier, with the charges (the add-on sends none): over half a paisa off, it's flagged.
+      const dec = decimalsOf.get(r)!;
+      // Each decimal as decoded, its sign dropped (Wealthfolio stores magnitudes), at its own scale.
+      const exact = (d: RustDecimal | null) => (d === null ? undefined : Decimal.parse(decimalText(d)));
       let needsReview = false;
-      if (trade && r.quantity !== undefined && r.unitPrice !== undefined && r.amount !== undefined) {
+      const [quantity, unitPrice, amount] = [exact(dec.quantity), exact(dec.unitPrice), exact(dec.amount)];
+      if (trade && quantity && unitPrice && amount) {
         const multiplier = contractMultiplier(this.assets.find((a) => a.id === assetId)!);
-        const gross = Decimal.parse(String(r.quantity).replace(/^-/, "")).mul(Decimal.parse(String(r.unitPrice).replace(/^-/, ""))).mul(multiplier);
-        const charges = Decimal.parse(String(r.fee ?? "0").replace(/^-/, "")).add(Decimal.parse(String(r.tax ?? "0").replace(/^-/, "")));
+        const gross = quantity.mul(unitPrice).mul(multiplier);
+        const charges = (exact(dec.fee) ?? Decimal.ZERO).add(exact(dec.tax) ?? Decimal.ZERO);
         const final = r.activityType === "BUY" ? gross.add(charges) : gross.sub(charges);
-        needsReview = Decimal.parse(String(r.amount).replace(/^-/, "")).sub(final).abs().gt(Decimal.parse("0.005"));
+        needsReview = amount.sub(final).abs().gt(Decimal.parse("0.005"));
       }
       const seconds = instantSeconds(String(r.date))!;
-      // Decimal text keeps its scale; numbers are what f64 gives; the sign is dropped either way.
-      const text = (v: unknown) => (v === undefined || v === null ? null : typeof v === "number" ? String(Math.abs(v)) : String(v).replace(/^-/, ""));
+      // Decimal text keeps its scale (a scientific one as rust_decimal reads it); the sign is dropped.
+      const text = (d: RustDecimal | null) => (d === null ? null : decimalText(d));
       const own = r.metadata && typeof r.metadata === "object" ? { addons: { [ADDON_ID]: copy(r.metadata) } } : {};
       const flow = r.activityType === "CREDIT" && typeof r.isExternal === "boolean" ? { flow: { is_external: r.isExternal } } : {};
       const metadata = Object.keys(own).length || Object.keys(flow).length ? { ...own, ...flow } : null;
       const row: FakeRow = {
         id: this.newId("row"), accountId: String(r.accountId), assetId, activityType: String(r.activityType), subtype: typeof r.subtype === "string" ? r.subtype : null,
         status: r.isDraft === true ? "DRAFT" : "POSTED",
-        date: canonicalSeconds(seconds).replace(/Z$/, "+00:00"), quantity: trade ? text(r.quantity) : null, unitPrice: trade ? text(r.unitPrice) : null,
-        amount: text(r.amount), fee: text(r.fee) ?? "0", tax: text(r.tax) ?? "0", currency: currencyOf.get(r)!, needsReview,
+        date: canonicalSeconds(seconds).replace(/Z$/, "+00:00"), quantity: trade ? text(dec.quantity) : null, unitPrice: trade ? text(dec.unitPrice) : null,
+        amount: text(dec.amount), fee: text(dec.fee) ?? "0", tax: text(dec.tax) ?? "0", currency: currencyOf.get(r)!, needsReview,
         comment: typeof r.comment === "string" ? r.comment : null,
         sourceRecordId: typeof r.sourceRecordId === "string" && r.sourceRecordId.trim() ? PREFIX + r.sourceRecordId.trim() : null, metadata, createdAt: this.createdAt(), seq: ++this.seq,
       };

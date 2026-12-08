@@ -104,7 +104,7 @@ test("C2: the fake makes the FX asset 3.13.1 makes for a trade on an asset quote
   const asset = host.addAsset({ symbol: "EXUSD", quoteCcy: "USD" });
   const row = {
     accountId: a.id, activityType: "BUY", date: "2026-11-16T04:00:00Z", quantity: "1", unitPrice: "10", amount: "10", currency: "INR", assetId: asset.id, symbol: "EXUSD",
-    exchangeMic: "XNSE", instrumentType: "EQUITY", quoteCcy: "USD", isDraft: false, sourceRecordId: "made-up-1",
+    exchangeMic: "XNSE", instrumentType: "EQUITY", quoteCcy: "USD", isDraft: false, isValid: true, sourceRecordId: "made-up-1",
   } as unknown as ImportRow;
   await host.importActivities([row]);
   await host.importActivities([{ ...row, sourceRecordId: "made-up-2" }]);
@@ -116,7 +116,7 @@ test("C1: the fake's checkImport reports no quote mode for a sent asset ID whose
   const a = host.addAccount();
   const row = {
     accountId: a.id, activityType: "BUY", date: "2026-11-16T04:00:00Z", quantity: "1", unitPrice: "10", amount: "10", currency: "INR", assetId: "asset-9999", symbol: "EXIND",
-    exchangeMic: "XNSE", instrumentType: "EQUITY", isDraft: false, sourceRecordId: "made-up-1",
+    exchangeMic: "XNSE", instrumentType: "EQUITY", isDraft: false, isValid: true, sourceRecordId: "made-up-1",
   } as unknown as ImportRow;
   const [checked] = await host.checkImport([row]);
   assert.equal(checked.quoteMode, null);
