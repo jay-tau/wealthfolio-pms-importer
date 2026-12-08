@@ -33,7 +33,8 @@ pnpm install
 pnpm lint       # type-check
 pnpm test       # node --test: the unit and interaction tests, then the change sweep
                 # (pnpm test:unit, which is test:core then test:host, itself test:host:replay,
-                # the crash and stateful replays, then test:host:rest; and pnpm test:sweep)
+                # the crash and stateful replays, then test:host:rest; and pnpm test:sweep, three
+                # scripts each under two minutes: test:sweep:first, :next and :rest)
 pnpm bundle     # build dist/wealthfolio-pms-importer-<version>.zip and check it
 pnpm changelog  # refresh CHANGELOG.md's generated lists (see Releasing)
 ```
