@@ -263,8 +263,9 @@ export function rustDecimalFromStr(text: string): RustDecimal | "error" {
   if (mantissa < TWO_96) return normalize({ mantissa, scale: base.scale, negative: base.negative });
   // Past 96 bits at this scale: the scale comes down over the zeros just multiplied in, as far as
   // 0; the value, an integer here, must fit.
+  // At scale 0 already, as normalize_assign leaves it (no zero can pass 96 bits).
   const value = mantissa / 10n ** BigInt(base.scale);
-  return value < TWO_96 ? normalize({ mantissa: value, scale: 0, negative: base.negative }) : "error";
+  return value < TWO_96 ? { mantissa: value, scale: 0, negative: base.negative } : "error";
 }
 
 /**
@@ -273,6 +274,8 @@ export function rustDecimalFromStr(text: string): RustDecimal | "error" {
  * made 0 at scale 0 with no sign.
  */
 function normalize(d: RustDecimal): RustDecimal {
+  // (Equivalent mutant, step 7 round 7 sweep R2: a zero only reaches here from parseRadix10, which
+  // leaves it unsigned, and the loop strips its scale to 0; kept to follow the crate.)
   if (d.mantissa === 0n) return { mantissa: 0n, scale: 0, negative: false };
   let { mantissa, scale } = d;
   while (scale > 0 && mantissa % 10n === 0n) {
