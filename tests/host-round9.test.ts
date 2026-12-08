@@ -238,7 +238,7 @@ test("agy 1: a cash row in another currency than the account's registers the pai
 // ---------------------------------------------------------------------------------------------------
 // C9: the fake's lookup order
 
-test("C9: import puts a trade on what its instrument finds, the upper-cased key before a case-insensitive match, a sent ID last", async () => {
+test("C9: import puts a trade on what its instrument finds, the upper-cased key before a case-insensitive match, whatever ID was sent", async () => {
   const host = new FakeHost();
   const a = host.addAccount();
   const lower = host.addAsset({ symbol: "exind" });
@@ -251,11 +251,6 @@ test("C9: import puts a trade on what its instrument finds, the upper-cased key 
   assert.equal(host.rows.at(-1)!.assetId, upper.id);
   const [checked] = await host.checkImport([row(a.id, { symbol: "exind", sourceRecordId: "made-up-3" })]);
   assert.equal(checked.assetId, upper.id, "checkImport's lookup the same");
-  // A sent ID is kept when the instrument finds nothing.
-  const other = host.addAsset({ symbol: "EXOTHER" });
-  host.assets = host.assets.filter((x) => x.id !== upper.id && x.id !== lower.id);
-  await host.importActivities([row(a.id, { symbol: "EXOTHER", assetId: other.id, sourceRecordId: "made-up-4" })]);
-  assert.equal(host.rows.at(-1)!.assetId, other.id);
 });
 
 // ---------------------------------------------------------------------------------------------------

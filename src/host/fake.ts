@@ -43,8 +43,10 @@
 //   unit price × the asset's contract multiplier (its `metadata.contractMultiplier` as rust_decimal
 //   reads it, 1 by default) and stores it flagged `needsReview` when it's more than half a paisa off;
 //   a trade goes on the asset its instrument finds (the upper-cased key, then a case-insensitive
-//   match), and only when none does on a sent asset ID still naming the row's identity (symbol,
-//   exchange, type; an equity's quote currency isn't part of it: `resolved_submitted_asset_id`);
+//   match; 3.13.1's fallback to a sent asset ID still naming the row's identity, symbol, exchange
+//   and type, never applies here, the lookup finding any such asset itself), and a new asset is
+//   made under its canonical identity (an equity's symbol and exchange in capitals); a blank
+//   account currency is the base currency's, USD the last fallback;
 //   every row is prepared before duplicates are set apart (`apply_import_writer_policy`): its asset
 //   found or made, an inactive one made active again, an FX asset for a row's currency other than
 //   the account's (cash rows too) or an asset's quote currency other than both, and a quote from
@@ -580,17 +582,19 @@ export class FakeHost implements HostPort {
   // Wealthfolio's behaviour
 
   /**
-   * The existing asset `import` puts a trade on (3.13.1, build_asset_spec): the instrument first
-   * (find_existing_asset_id, assetByKey), and only when that finds nothing a sent asset ID while its
-   * asset exists and is still the row's identity (symbol, exchange and type: an equity's quote
-   * currency isn't part of it, asset_matches_submitted_identity: resolved_submitted_asset_id).
+   * The existing asset `import` puts a trade on (3.13.1, build_asset_spec): what the instrument finds
+   * (find_existing_asset_id, assetByKey). 3.13.1 falls back to a sent asset ID still naming the
+   * row's identity (symbol, exchange and type: resolved_submitted_asset_id), but in this fake the
+   * lookup always finds such an asset itself, so the fallback is left out.
    */
   private importAsset(r: Record<string, unknown>): FakeAsset | undefined {
-    const given = typeof r.assetId === "string" && r.assetId !== "" ? this.assets.find((a) => a.id === r.assetId) : undefined;
-    // (Equivalent mutant, step 7 round 8 sweep K7: with the quote currency part of the identity, the
-    // instrument key, which leaves it out, finds the same asset.)
-    const same = given !== undefined && given.symbol === r.symbol && given.exchangeMic === r.exchangeMic && given.instrumentType === r.instrumentType;
-    return this.assetByKey(r.instrumentType, r.symbol, r.exchangeMic) ?? (same ? given : undefined);
+    return this.assetByKey(r.instrumentType, r.symbol, r.exchangeMic);
+  }
+
+  /** An account's currency, or the base currency for an account without one, USD the last fallback (3.13.1's `resolve_currency`). */
+  private accountCurrency(account: { currency?: unknown } | undefined): string {
+    for (const c of [account?.currency, this.baseCurrency]) if (typeof c === "string" && c.trim() !== "") return c;
+    return "USD";
   }
 
   /**
@@ -626,8 +630,7 @@ export class FakeHost implements HostPort {
       errors: null, warnings: null, isValid: true, lineNumber: null, fxRate: null,
     };
     const blank = (v: unknown) => v === undefined || v === null || String(v).trim() === "";
-    // The account's currency, or the base currency for an account without one (`resolve_currency`).
-    const accountCcy = account && !blank(account.currency) ? account.currency : "INR";
+    const accountCcy = this.accountCurrency(account);
     if (trade) {
       const sentId = typeof r.assetId === "string" && r.assetId.trim() !== "" ? r.assetId.trim() : undefined;
       // hydrate_import_activity_from_asset_id: what the row leaves out, from the asset its ID names,
@@ -716,15 +719,17 @@ export class FakeHost implements HostPort {
     let assetsCreated = 0;
     const assetOf = new Map<Record<string, unknown>, FakeAsset>();
     for (const r of rows) {
-      const accountCcy = this.accounts.find((a) => a.id === r.accountId)?.currency ?? "INR";
+      const accountCcy = this.accountCurrency(this.accounts.find((a) => a.id === r.accountId));
       const rowCcy = String(r.currency ?? "") || accountCcy;
       let asset: FakeAsset | undefined;
       if (TRADES.has(String(r.activityType))) {
         asset = this.importAsset(r);
         if (!asset) {
+          // Made under its canonical identity (assets_model.rs, canonicalize_market_identity): an
+          // equity's symbol and exchange in capitals.
           asset = this.addAsset({
-            symbol: String(r.symbol), exchangeMic: String(r.exchangeMic), quoteCcy: String(r.quoteCcy), instrumentType: String(r.instrumentType),
-            ...(typeof r.symbolName === "string" ? { name: r.symbolName } : {}),
+            symbol: String(r.symbol).trim().toUpperCase(), exchangeMic: String(r.exchangeMic).trim().toUpperCase(), quoteCcy: String(r.quoteCcy),
+            instrumentType: String(r.instrumentType), ...(typeof r.symbolName === "string" ? { name: r.symbolName } : {}),
           });
           assetsCreated++;
         }
