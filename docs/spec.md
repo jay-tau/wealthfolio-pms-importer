@@ -481,24 +481,28 @@ Every row's verdict must be clean and none may come back with a field the add-on
 blank currencies aside (filled); a refusal names a by-ID copy by its trade's record ID, and the cash
 row by a fixed label (`final check cash row`), never by a check-only ID; the check-only record IDs
 are distinct, so no copy is flagged a duplicate of another (3.13.1 keys a row with a record ID by it
-alone). Nothing is sent otherwise. A correct plan resolves to its own asset: 3.13.1's instrument
-keys are unique (`idx_assets_instrument_key`, a column it generates from type, symbol and MIC),
-every asset a trade goes out on is the confirmed listing's symbol, MIC and type (§5), and the lookup
-reads the key, so `ABC-A` resolves to its own asset beside an `ABC.A`. A key keeps its asset's own
-case, though: a mixed-case key (a migrated `exind`) and an upper-case twin (`EXIND`) can both exist,
-and the lookup prefers the upper-case one, so a plan on the mixed-case asset resolves to its twin,
-which is what `import` would store the trades on; the guard refuses that substitution
-(`check-import-asset`). Then the batch is marked submitted with the asset each ISIN's trades go out
-with, Wealthfolio's timezone is read once more immediately before `import`, and once `import`
-answers, whatever its summary says, the record is written again with the submission settled (§7.2).
-The asset IDs actually sent are carried into the read-back: a trade sent with one must be stored on
-it (3.13.1 takes what the instrument finds first, and drops a sent ID whose asset went away), and
-only a trade sent without one takes the asset the read-back shows. (3.13.1's `import` prepares every
-row before it sets duplicates apart, `apply_import_writer_policy`: each trade's asset found or made,
-an inactive one made active again, an FX asset for a row's currency, or an asset's quote currency,
-other than the account's, and a quote from each trade on a manually priced asset. The add-on never
-sends a stored row. Reactivating a matched asset it expects: an asset the add-on trades on is one it
-means to hold, active. The final check rules out the rest: an FX asset, a manual quote.)
+among the submission's rows and the stored rows with IDs; it also matches such a row by its fields
+against a stored activity imported without a record ID,
+`find_duplicates_imported_without_source_ids`, which an admitted account can't hold: C3 refuses any
+activity without the add-on's record ID). Nothing is sent otherwise. A correct plan resolves to its
+own asset: 3.13.1's instrument keys are unique (`idx_assets_instrument_key`, a column it generates
+from type, symbol and MIC), every asset a trade goes out on is the confirmed listing's symbol, MIC
+and type (§5), and the lookup reads the key, so `ABC-A` resolves to its own asset beside an `ABC.A`.
+A key keeps its asset's own case, though: a mixed-case key (a migrated `exind`) and an upper-case
+twin (`EXIND`) can both exist, and the lookup prefers the upper-case one, so a plan on the
+mixed-case asset resolves to its twin, which is what `import` would store the trades on; the guard
+refuses that substitution (`check-import-asset`). Then the batch is marked submitted with the asset
+each ISIN's trades go out with, Wealthfolio's timezone is read once more immediately before
+`import`, and once `import` answers, whatever its summary says, the record is written again with the
+submission settled (§7.2). The asset IDs actually sent are carried into the read-back: a trade sent
+with one must be stored on it (3.13.1 takes what the instrument finds first, and drops a sent ID
+whose asset went away), and only a trade sent without one takes the asset the read-back shows.
+(3.13.1's `import` prepares every row before it sets duplicates apart, `apply_import_writer_policy`:
+each trade's asset found or made, an inactive one made active again, an FX asset for a row's
+currency, or an asset's quote currency, other than the account's, and a quote from each trade on a
+manually priced asset. The add-on never sends a stored row. Reactivating a matched asset it expects:
+an asset the add-on trades on is one it means to hold, active. The final check rules out the rest:
+an FX asset, a manual quote.)
 
 `import` can fail in two ways, and the host layer handles both after every call:
 
