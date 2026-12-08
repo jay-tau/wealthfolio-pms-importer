@@ -1428,7 +1428,7 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   only a read of the owner sees); a new asset for an unresolved listing; a deleted asset back, and
   an unused one deleted, alone or with a manually priced one made in its place; its client's choice
   (the imports' too, whose final guard re-reads it); a committed interval key, and one the drop
-  writes; a second traded asset's quote mode; and the timezone (13,272 pairs, 8,685 of them changing
+  writes; a second traded asset's quote mode; and the timezone (13,296 pairs, 8,703 of them changing
   the state; the rest, a change with nothing to act on at that point, are counted as no-ops). Each
   pair runs from a fork of the operation's set-up state, and its reference is forked at the change:
   the change applied, then the operation started afresh there in a new session, the old run's later
@@ -1439,29 +1439,37 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   on purpose (staging, uncommitted interval keys, asset recording, a confirmation's index entry and
   owner key), and rows only if the reference sends the very same ones, and then the same operation,
   run afresh after the failure, must finish the drop; and no add-on row may be left that its record
-  doesn't cover, nor a quote written for a MANUAL asset. A change is excused only inside a
-  validation group (marked in the code; a write with one read right before it is a group of that
-  read) that read the changed dependency before it, won't read it again, and whose write is still to
-  come: the import's runs from its final guard to `import`. Wherever a change falls, a quote written
-  for a MANUAL asset fails the sweep unless the change came inside the stated exception: before the
-  mark's record re-read, the mark, the zone read or `import` itself, the last four calls, checked by
-  structure on each clean run. (Run against the previous final guard, this rule finds the case it
-  was written for: a second traded asset switched to manual pricing while the guard read a later
-  profile. Against round 7's final `checkImport`, which sent the asset IDs, the sweep finds the two
-  cases Codex reproduced: an unused asset deleted before it, after which the run fails having sent
-  rows the same drop can't finish, and one deleted and made again priced manually, which gets a
-  quote.) Changes after an operation's last write, or to the very key it has just published, are
-  counted apart, the invariants still checked. Its findings are fixed: in round 4, an account
-  archived while a mapping change's guard read asset profiles, a manual asset appearing after the
-  final guard's re-resolution, an account hidden or a committed row edited between Forget's or a
-  release's writes, another client's record on an account just created; in round 5, a created
-  account changed before its choice was saved, a confirmation that left an index entry or owner key
-  a reconfirmation repairs, and a recovery sending only cash without re-reading the assets step 1
-  checked; in round 6, an interval key the drop wrote deleted before its checkpoint; in round 7, a
-  trade's asset deleted, alone or replaced by a manually priced one, before the final `checkImport`
-  (and, run against a mutant without the final guard's owner reads, an ISIN outside the drop
-  claiming the asset), and the final guard's own reads of owners after the storage keys, and the
-  checkpoint's re-evaluation, whose reads the group didn't compare again.
+  doesn't cover, nor a quote written for a MANUAL asset, nor an FX asset written, nor any provider
+  request made by `checkImport` (that last in any run, wherever the change falls; the clean run
+  too). A change is excused only inside a validation group (marked in the code; a write with one
+  read right before it is a group of that read) that read the changed dependency before it, won't
+  read it again, and whose write is still to come: the import's runs from its final guard to
+  `import`. Wherever a change falls, a quote written for a MANUAL asset, or an FX asset written,
+  fails the sweep unless the change came inside the stated exception: before the mark's record
+  re-read, the mark, the zone read or `import` itself, the last four calls, checked by structure on
+  each clean run. A `checkImport` counts as reading an asset's profile only when it has a trade (a
+  cash-only recovery's final check reads the account alone). (Run against the previous final guard,
+  this rule finds the case it was written for: a second traded asset switched to manual pricing
+  while the guard read a later profile. Against round 7's final `checkImport`, which sent the asset
+  IDs, the sweep finds the two cases Codex reproduced: an unused asset deleted before it, after
+  which the run fails having sent rows the same drop can't finish, and one deleted and made again
+  priced manually, which gets a quote. Against the next one (the design reviewed in round 8), which
+  also dropped the quote currency, every run of the three imports makes provider requests, 4 to 18 a
+  run, and an account's currency changed between the guard's account read and its final check leaves
+  an FX asset behind, with rows sent: 11 pairs of the first import, 24 of the next.) Changes after
+  an operation's last write, or to the very key it has just published, are counted apart, the
+  invariants still checked. Its findings are fixed: in round 4, an account archived while a mapping
+  change's guard read asset profiles, a manual asset appearing after the final guard's
+  re-resolution, an account hidden or a committed row edited between Forget's or a release's writes,
+  another client's record on an account just created; in round 5, a created account changed before
+  its choice was saved, a confirmation that left an index entry or owner key a reconfirmation
+  repairs, and a recovery sending only cash without re-reading the assets step 1 checked; in round
+  6, an interval key the drop wrote deleted before its checkpoint; in round 7, a trade's asset
+  deleted, alone or replaced by a manually priced one, before the final `checkImport` (and, run
+  against a mutant without the final guard's owner reads, an ISIN outside the drop claiming the
+  asset), and the final guard's own reads of owners after the storage keys, and the checkpoint's
+  re-evaluation, whose reads the group didn't compare again; in round 8, the final check's provider
+  requests and the account re-currencied under it.
 - **Property tests with [Hegel](https://hegel.dev/)** (TypeScript):
   - A generator of made-up, internally consistent periods (deposits, buys with and without STT,
     sales across lots, pending trades, sub-paisa precision, half-paisa ties) that renders them in the
@@ -1473,13 +1481,19 @@ Each is added only with a real export, a made-up fixture in the same layout, and
     copy of the world, and asserted to land) against an in-memory fake of the host (as 3.13.1 does:
     holdings withheld until calculated, cash dust left out, activities newest first, by date, then
     creation time, then ID, replies copied before after-hooks; `checkImport` fills a row's quote
-    mode and quote currency from its asset, and gives no quote mode for an explicit ID whose asset
-    is gone; `import` makes an FX asset for a trade on an asset quoted in another currency than the
-    account's, kept whatever happens next; holdings floats are converted at each value's least
-    decimal scale, where 3.13.1 keeps the scale its arithmetic gives, which can move the float a
-    unit in its last place, well inside the check's ₹0.0001). After every step: settled cash equals
-    the Bank Book, lots equal Open Lots, no record ID is stored twice, nothing is imported while a
-    check fails, and the checkpoint never moves backwards.
+    mode and quote currency from its asset, and a blank currency from the asset its ID names or, for
+    a cash row, the account, and gives no quote mode for an explicit ID whose asset is gone; a trade
+    without an asset ID and without the metadata to skip the resolver goes through it (the
+    share-class rewrite, local lookups, and on a miss a provider search, recorded), and a trade
+    still without a quote currency asks a provider for one (recorded: tests assert none ever is);
+    `import` keeps an equity's sent ID across a quote-currency change (its identity is symbol, MIC
+    and type), makes an FX asset for a trade on an asset quoted in another currency than the
+    account's, kept whatever happens next, and makes an inactive asset a row is on active again
+    before storing any row, even when that row then doesn't land; holdings floats are converted at
+    each value's least decimal scale, where 3.13.1 keeps the scale its arithmetic gives, which can
+    move the float a unit in its last place, well inside the check's ₹0.0001). After every step:
+    settled cash equals the Bank Book, lots equal Open Lots, no record ID is stored twice, nothing
+    is imported while a check fails, and the checkpoint never moves backwards.
   - Shrunk failures are saved as fixtures. Hand-calculated fixtures stay as the independent
     expected answers.
 - **UI properties with [Bombadil](https://github.com/antithesishq/bombadil)**: it explores the page in
