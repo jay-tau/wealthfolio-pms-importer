@@ -271,6 +271,12 @@ export class FakeHost implements HostPort {
     return f;
   }
 
+  /** An FX asset for a currency pair, made once (3.13.1's `ensure_fx_pairs`). */
+  private ensureFx(from: string, to: string): void {
+    if (this.assets.some((a) => a.instrumentType === "FX" && a.symbol === from && a.quoteCcy === to)) return;
+    this.addAsset({ symbol: from, quoteCcy: to, instrumentType: "FX", exchangeMic: "", name: `${from}/${to}` });
+  }
+
   /** A page reload: every event listener is gone. */
   restart(): void {
     this.complete = [];
@@ -514,7 +520,7 @@ export class FakeHost implements HostPort {
       ...copy(r) as unknown as Record<string, unknown>,
       id: this.newId("check"), accountName: account?.name ?? null, symbolName: null, subtype, date: String(r.date).trim(),
       symbol: trade ? r.symbol : "", exchangeMic: trade ? (r.exchangeMic ?? null) : null, quoteCcy: trade ? (r.quoteCcy ?? null) : null,
-      instrumentType: trade ? (r.instrumentType ?? null) : null, quoteMode: trade ? "MARKET" : null,
+      instrumentType: trade ? (r.instrumentType ?? null) : null, quoteMode: null,
       quantity: num(r.quantity), unitPrice: num(r.unitPrice), amount: num(r.amount), fee: num(r.fee), tax: num(r.tax),
       forceImport: (r as { forceImport?: boolean }).forceImport ?? false,
       errors: null, warnings: null, isValid: true, lineNumber: null, fxRate: null,
@@ -525,8 +531,11 @@ export class FakeHost implements HostPort {
       const asset = r.assetId !== undefined ? this.assets.find((a) => a.id === r.assetId) : this.assetByKey(r.instrumentType, r.symbol, r.exchangeMic);
       if (r.assetId === undefined && asset) out.assetId = asset.id;
       if (asset) out.symbolName = asset.name ?? null;
-      // The resolved asset's own quote mode (an existing one may be priced manually).
+      // The resolved asset's own quote mode (an existing one may be priced manually); a sent ID whose
+      // asset is gone hydrates nothing, so none is reported (3.13.1, hydrate_import_activity_from_asset_id).
       if (asset) out.quoteMode = asset.quoteMode ?? "MARKET";
+      // A quote currency not sent is the resolved asset's (3.13.1 resolves it from the asset first).
+      if ((r.quoteCcy === undefined || r.quoteCcy === null) && asset) out.quoteCcy = asset.quoteCcy;
     }
     if (!account) {
       out.isValid = false;
@@ -589,6 +598,10 @@ export class FakeHost implements HostPort {
           assetsCreated++;
         }
         assetId = asset.id;
+        // 3.13.1 (activities_service.rs, step 6, `ensure_fx_pairs`): before the rows are stored, an FX
+        // asset for each quote currency other than the account's, a side effect that stays.
+        const accountCcy = this.accounts.find((a) => a.id === r.accountId)?.currency ?? "INR";
+        if (asset.quoteCcy !== accountCcy) this.ensureFx(asset.quoteCcy, accountCcy);
       }
       // 3.13.1 checks a supplied trade amount against quantity × unit price × the asset's contract
       // multiplier, with the charges (the add-on sends none): over half a paisa off, it's flagged.

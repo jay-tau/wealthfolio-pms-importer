@@ -72,7 +72,7 @@ import { accountFacts, findAccount, listActivitiesOf, validAccountId } from "./a
 import { type HostDeps, PendingHolds, SEND_WINDOW_MS } from "./deps.ts";
 import { HostError, asHostError } from "./errors.ts";
 import { type Evaluation, canonical, evaluateDrop } from "./evaluate.ts";
-import { LISTINGS_LOCK, type StoredListing, assetIssue, assetOwner, coreListing, recordAssetIdHeld, toCoreListings, validAssetId } from "./listings.ts";
+import { INR, LISTINGS_LOCK, type StoredListing, assetIssue, assetOwner, coreListing, recordAssetIdHeld, toCoreListings, validAssetId } from "./listings.ts";
 import { accountLockKey } from "./lock.ts";
 import { normaliseActivities } from "./normalise.ts";
 import { groupStarts } from "./probe.ts";
@@ -201,18 +201,19 @@ async function planAndSend(deps: HostDeps, screen: Evaluation, run: Run): Promis
     await verifyAssets(host, analysis, fresh.listings, fresh.stored.activities, payload, staged.batch!.assets);
     for (const r of payload) if (isTrade(r) && r.assetId !== undefined) sentAssets.set(r.sourceRecordId, r.assetId);
     // The final guard, just before submitting (spec §7.2's tab rule, as far as `import` allows):
-    // every storage key step 1 read (mappings, owners, the salt, intervals), the account's
-    // activities, its C3 facts (3.13.1's import doesn't apply the add-on's account rules), every
-    // concrete asset's owner and profile, and last, so only the mark and the zone come between it
-    // and `import`, one more `checkImport` of every trade going out: each must resolve where it
-    // goes (its own asset, or still none: an asset that appeared since, which 3.13.1 would put it
-    // on), and none on an asset priced manually (3.13.1 reports each asset's quote mode with it), so
-    // a switch to manual pricing anywhere in the guard is seen.
+    // the account's activities, its C3 facts (3.13.1's import doesn't apply the add-on's account
+    // rules), every concrete asset's owner, then every storage key step 1 read, compared whole
+    // (mappings, owners, the salt, intervals: last of all the storage reads, so none of these keys
+    // is read again unchecked after it), every concrete asset's profile, and last, so only the mark
+    // and the zone come between it and `import`, one more `checkImport` of every trade going out
+    // (expectCheckedAgain).
     groupStarts("import");
-    await expectReads(host, accountId, fresh);
     await expectActivities(host, accountId, fresh);
     await expectAccount(host, accountId, fresh.facts);
-    await expectConcreteAssets(host, payload, analysis, fresh.listings);
+    const concrete = concreteAssets(payload, analysis, fresh.listings);
+    await expectAssetOwners(host, concrete);
+    await expectReads(host, accountId, fresh);
+    await expectAssetProfiles(host, concrete, fresh.listings);
     await expectCheckedAgain(host, payload);
     // The submitted mark, with the asset each ISIN's trades go out with, then the last moment
     // before anything is sent: the zone must still be the pinned one, read right before `import`.
@@ -305,7 +306,11 @@ async function waitAndPublish(deps: HostDeps, accountId: string, p: Planned, run
   // committed ones, so another tab's release deleting one would otherwise go unseen until the next
   // drop), then the record, right before it's written.
   groupStarts("checkpoint");
-  same(await reEvaluate(deps, accountId, p, run));
+  const re = await reEvaluate(deps, accountId, p, run);
+  same(re);
+  // Every storage key the re-evaluation read, compared whole: it reads some more than once (a
+  // mapping, then its owner's), and only the first read decides the plan.
+  await expectReads(host, accountId, re.again);
   same(await validate());
   for (const [date, interval] of fresh) {
     if ((await storageRead(host, intervalKey(accountId, staged.generation, date as LocalDate))) !== serializeInterval(interval)) {
@@ -322,7 +327,7 @@ async function waitAndPublish(deps: HostDeps, accountId: string, p: Planned, run
  * must be importable, this very batch with nothing left to send, its record the one this run wrote
  * last; its checkpoint is what publishing would write.
  */
-async function reEvaluate(deps: HostDeps, accountId: string, p: Planned, run: Run): Promise<Extract<ReturnType<typeof commit>, { ok: true }>> {
+async function reEvaluate(deps: HostDeps, accountId: string, p: Planned, run: Run): Promise<Extract<ReturnType<typeof commit>, { ok: true }> & { again: Evaluation }> {
   const again = await evaluateDrop(deps, accountId, p.statement);
   const a = again.analysis;
   // (Equivalent mutants, step 7 round 5 sweep P15–P17: rows left to send mean a planned row isn't
@@ -331,44 +336,56 @@ async function reEvaluate(deps: HostDeps, accountId: string, p: Planned, run: Ru
   // refused here first, by name.)
   if (!again.importable || !a || a.toSend.length || a.planHash !== p.staged.batch!.planHash) throw new HostError("read-back", { readBack: { changedDuringPublish: true } });
   if (again.record.kind !== "ok" || again.record.text !== run.expected) throw new HostError("record-changed");
-  return verified(commit(a, p.staged, again.stored.activities, { timezoneNow: again.timezoneNow, resolved: toCoreListings(again.listings) }));
+  return { ...verified(commit(a, p.staged, again.stored.activities, { timezoneNow: again.timezoneNow, resolved: toCoreListings(again.listings) })), again };
 }
 
 /**
- * Every trade going out, checked by `checkImport` once more, last in the final guard: it must still
- * be accepted unchanged (importPayload's checks), resolve to the asset it goes out with, or to none
- * when it goes out without one (an asset with its instrument key that appeared since, which 3.13.1
- * would put it on at `import`, stops the import), and not to an asset priced manually: 3.13.1
- * fills each row's quote mode from its asset (activities_service.rs,
- * `hydrate_import_activity_from_asset_id`), and would write the trade's price into a MANUAL one.
+ * Every trade going out, checked once more, last in the final guard, as a check-only copy with no
+ * asset ID and no quote currency: 3.13.1 then resolves each by its instrument key, the way `import`
+ * resolves a sent ID it drops (a deleted asset's, `resolved_submitted_asset_id`), and reports the
+ * asset's own quote mode and quote currency (activities_service.rs, `check_activities_import_for_
+ * account`), not an echo of what was sent. Each must be accepted unchanged (importPayload's checks),
+ * resolve to the asset it goes out with, or to none when it goes out without one (an asset that
+ * appeared since, which `import` would put it on, stops it), and each resolved asset must come back
+ * priced by the market (`quoteMode` exactly MARKET: MANUAL would get quotes from the trades; none or
+ * anything else isn't known) and quoted in INR (another currency would have 3.13.1 create an FX
+ * asset before storing the rows). The payload `import` gets keeps its asset IDs and quote currency.
+ * 3.13.1's instrument keys are unique (idx_assets_instrument_key), so a correct plan resolves to its
+ * own asset; only a listing with a second asset without a key, which `import` itself might not
+ * choose, is refused here.
  */
 async function expectCheckedAgain(host: HostPort, payload: readonly ImportRow[]): Promise<void> {
   const trades = payload.filter(isTrade);
   if (!trades.length) return;
-  const checked = await call("activities.checkImport", () => host.checkImport(trades));
-  const again = importPayload(trades, checked);
+  const copies = trades.map(({ assetId: _a, quoteCcy: _q, ...rest }) => rest as ImportRow);
+  const checked = await call("activities.checkImport", () => host.checkImport(copies));
+  const resolved = importPayload(copies, checked);
   const byId = new Map((checked as CheckedRow[]).map((c) => [c.sourceRecordId, c]));
-  // (A trade sent with an asset that comes back on another is refused by importPayload already, as
-  // a changed field: `check-import-changed`.)
-  const appeared: string[] = [];
   const manual: string[] = [];
+  const appeared: string[] = [];
+  const other: string[] = [];
   trades.forEach((own, i) => {
-    const c = byId.get(own.sourceRecordId)!;
-    if (own.assetId === undefined && again[i].assetId !== undefined) appeared.push(own.sourceRecordId);
-    if (typeof c.quoteMode === "string" && c.quoteMode.toUpperCase() === "MANUAL") manual.push(own.sourceRecordId);
+    const id = own.sourceRecordId;
+    const c = byId.get(id)!;
+    const got = resolved[i].assetId;
+    if (got !== undefined && c.quoteMode === "MANUAL") manual.push(id);
+    else if (own.assetId === undefined) {
+      if (got !== undefined) appeared.push(id);
+    } else if (got !== own.assetId || c.quoteMode !== "MARKET" || c.quoteCcy !== INR) other.push(id);
   });
   if (manual.length) throw new HostError("asset-manual", { recordIds: manual });
   if (appeared.length) throw new HostError("asset-appeared", { recordIds: appeared });
+  if (other.length) throw new HostError("check-import-asset", { recordIds: other });
 }
 
 /**
- * Every concrete asset step 1 checked, and every one sent, re-read in the final guard: its profile
- * (quote mode and multiplier included) and its owner. That is each listing's own asset (recorded, or
+ * Every concrete asset step 1 checked, and every one sent, re-read in the final guard: its owner and
+ * its profile (quote mode and multiplier included). That is each listing's own asset (recorded, or
  * recovered from the stored trades, for the traded ISINs and for the owners of the stored trades'
  * assets), whether or not this submission sends a trade on it: a recovery that sends only a cash row
  * still rests on them.
  */
-async function expectConcreteAssets(host: HostPort, payload: readonly ImportRow[], analysis: DropAnalysis, listings: Readonly<Record<string, StoredListing>>): Promise<void> {
+function concreteAssets(payload: readonly ImportRow[], analysis: DropAnalysis, listings: Readonly<Record<string, StoredListing>>): [string, { isin: string; rows: string[] }][] {
   const byAsset = new Map<string, { isin: string; rows: string[] }>();
   for (const [isin, l] of Object.entries(listings)) if (l.assetId !== undefined) byAsset.set(l.assetId, { isin, rows: [] });
   for (const r of payload) {
@@ -378,13 +395,21 @@ async function expectConcreteAssets(host: HostPort, payload: readonly ImportRow[
     e.rows.push(r.sourceRecordId);
     byAsset.set(r.assetId, e);
   }
-  const all = [...byAsset].sort(([a], [b]) => (a < b ? -1 : 1));
-  // The owners first, then every profile: the profiles (a switch to manual pricing) are what the
-  // stated import exception is about, so the fewest calls follow them.
+  return [...byAsset].sort(([a], [b]) => (a < b ? -1 : 1));
+}
+
+/** Each concrete asset's owner: none, or its ISIN. */
+async function expectAssetOwners(host: HostPort, all: readonly [string, { isin: string; rows: string[] }][]): Promise<void> {
   for (const [assetId, { isin, rows }] of all) {
     const owner = await assetOwner(host, assetId);
     if (owner !== undefined && owner !== isin) throw new HostError("check-import-asset", { recordIds: rows });
   }
+}
+
+/** Each concrete asset's profile: still the listing, its multiplier 1, priced by the market. */
+async function expectAssetProfiles(
+  host: HostPort, all: readonly [string, { isin: string; rows: string[] }][], listings: Readonly<Record<string, StoredListing>>,
+): Promise<void> {
   for (const [assetId, { isin, rows }] of all) {
     const listing = listings[isin];
     const issue = listing ? await assetIssue(host, assetId, listing) : "missing";
