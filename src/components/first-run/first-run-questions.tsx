@@ -13,7 +13,7 @@
 // can't become two accounts), the session can't finish, and a "Read Wealthfolio again" button retries
 // the read; meanwhile only the answers this screen saw succeed are hidden.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type FirstRunState, type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, HostError, chooseAccount, confirmListing,
   createAccount, firstRunState, rankResults, reconcileCreate, searchListings, suggestListings,
@@ -211,9 +211,10 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
 
   // A retired screen (a new drop's questions replaced it) ends here: a read still in flight is
   // dropped when it comes back, and none starts after (a queued one, an answer's follow-up), so no
-  // older picture can settle the page's create hold. Set again on every mount (React's development
-  // mode mounts twice).
-  useEffect(() => {
+  // older picture can settle the page's create hold. A layout effect, so it's retired in the commit
+  // that unmounts it, before anything the replacement's layout effects settle can reach it (a passive
+  // cleanup runs later). Set again on every mount (React's development mode mounts twice).
+  useLayoutEffect(() => {
     retired.current = false;
     return () => {
       retired.current = true;

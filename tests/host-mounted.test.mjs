@@ -24,6 +24,7 @@ const temporary = await mkdtemp(resolve(".cache/pms-mounted-test-"));
 const entry = join(temporary, "entry.tsx");
 const src = (p) => JSON.stringify(resolve(p));
 await writeFile(entry, `
+import { useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { FirstRunQuestions, ListingCard } from ${src("src/components/first-run/index.ts")};
 import { FakeHost, fakeRandom } from ${src("src/host/fake.ts")};
@@ -61,6 +62,10 @@ const deps = {
   locks: new KeyedQueue(), holds: new PendingHolds(),
 };
 const root = createRoot(document.getElementById("root"));
+function Releaser({ q }) {
+  useLayoutEffect(() => window.harness.release(q), [q]);
+  return null;
+}
 let lastSuggestions;
 const searches = [];
 window.done = [];
@@ -84,6 +89,13 @@ window.harness = {
   /** The screen unmounted, nothing in its place. */
   clear() {
     root.render(null);
+  },
+  /**
+   * The screen replaced by one whose layout effect releases a held search: in the commit that
+   * unmounts the screen, before its passive cleanups run.
+   */
+  replaceReleasing(q) {
+    root.render(<Releaser q={q} />);
   },
   /** Moves both clocks on. */
   advance(ms) {
@@ -1243,6 +1255,38 @@ test("mounted: a retired screen's search that comes back after a read ranks noth
     });
   });
   await p.evaluate(() => window.harness.release("MADE-UP"));
+  await p.waitForTimeout(300);
+  // The search's own ranking (it was in flight, one owner read per result) finishes; no second one starts.
+  assert.equal(await p.evaluate(() => window.ownerReads), 2, "no ranking again after the screen was retired");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a retired screen's search released by its replacement's layout effect, in the commit that unmounts it, ranks nothing again", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await sharedTickers(p);
+  await p.evaluate(() => window.harness.holdSearches());
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
+  await p.getByLabel("Search for EXAMPLE POWER ZQXV LTD's listing").fill("MADE-UP");
+  await p.getByRole("button", { name: "Search" }).nth(1).click();
+  await p.waitForFunction(() => window.harness.pending().length === 1);
+  // The other card's answer, and the read after it, land while the search waits.
+  await p.getByRole("button", { name: "Confirm this listing" }).first().click();
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await p.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Search" && !b.disabled));
+  await p.evaluate(() => {
+    window.ownerReads = 0;
+    window.harness.host.hooks.push((e) => {
+      if (e.name === "storageGet" && e.phase === "before" && String(e.args[0]).startsWith("listing:")) window.ownerReads++;
+    });
+    // The replacement's layout effect releases the search: it settles before the old screen's
+    // passive cleanups would run.
+    window.harness.replaceReleasing("MADE-UP");
+  });
+  await p.getByText("ISIN INE000Y01012").waitFor({ state: "detached" });
   await p.waitForTimeout(300);
   // The search's own ranking (it was in flight, one owner read per result) finishes; no second one starts.
   assert.equal(await p.evaluate(() => window.ownerReads), 2, "no ranking again after the screen was retired");
