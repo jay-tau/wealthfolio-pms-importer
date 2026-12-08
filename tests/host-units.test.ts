@@ -130,6 +130,9 @@ test("normalise: anything malformed in an add-on row is a host error naming its 
       for (const v of Object.values(over)) if (typeof v === "string" && v.length > 2) assert.ok(!(e as Error).message.includes(v), `${field}: ${(e as Error).message}`);
     }
   }
+  // MISSING-REVIEW-FALSE (round 8): a needsReview left out is malformed too, not read as false.
+  const { needsReview: _omitted, ...withoutReview } = raw();
+  hostError(() => norm([raw(), withoutReview]), "activity-malformed", { row: 2, field: "needsReview" });
   hostError(() => norm([raw(), "row"]), "activity-malformed", { row: 2, field: "row" });
 });
 

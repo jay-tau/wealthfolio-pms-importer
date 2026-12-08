@@ -984,6 +984,9 @@ test("mounted: a search whose ranking read ownership before another card's answe
   // The other card takes the shared listing meanwhile; the read after it lands.
   await p.getByRole("button", { name: "Confirm this listing" }).first().click();
   await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  // The answer retires its card at once; the read after it lands when the remaining card's Search
+  // comes back (the answer and its read hold every control).
+  await p.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Search" && !b.disabled));
   await p.evaluate(() => window.letGo());
   await p.getByText("SLOW MADE-UP LTD", { exact: false }).waitFor();
   await p.waitForTimeout(200);
