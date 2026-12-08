@@ -1,0 +1,152 @@
+// Step 7, round 13 review (Codex 1–11, agy 1): a test for each fix, each failing before it. Made-up
+// accounts, listings and amounts only.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { type AccountRecord, accountKey, parseRecord, serializeRecord } from "../src/core/index.ts";
+import {
+  type HostDeps, IMPORT_SETTLED_MS, KeyedQueue, PendingHolds, evaluateDrop, forgetAccount, importDrop,
+} from "../src/host/index.ts";
+import { type World, answerFirstRun, statementOf, world } from "./support/host-world.ts";
+
+const S01 = ["s01-inception/transaction-statement.csv", "s01-inception/bank-book.csv", "s01-inception/open-lots.csv", "s01-inception/capital-gain-loss.csv", "s01-inception/portfolio-appraisal.csv", "s01-inception/capital-register.csv"];
+const DAY = 86_400_000;
+
+const recordOf = (w: World, accountId: string): AccountRecord | undefined => {
+  const t = w.host.storage.get(accountKey(accountId));
+  return t === undefined ? undefined : parseRecord(t);
+};
+const pending = async (deps: HostDeps, accountId: string) =>
+  (await evaluateDrop(deps, accountId, statementOf(S01))).blockers.some((b) => b.code === "import-pending");
+
+/** A wall clock the test sets (ahead, back, corrected) beside a monotonic one that only runs forward. */
+function clocks(start: number) {
+  let wall = start;
+  let mono = 0;
+  return {
+    now: () => wall,
+    monotonic: () => mono,
+    sleep: async (ms: number, signal?: AbortSignal) => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      if (signal?.aborted) return;
+      wall += ms;
+      mono += ms;
+    },
+    advance(ms: number) {
+      wall += ms;
+      mono += ms;
+    },
+    setWall(t: number) {
+      wall = t;
+    },
+  };
+}
+
+/** S01's first run, then two sessions (tabs) on its host and on one pair of clocks from `start`. */
+async function twoTabs(start?: number) {
+  const w = world();
+  const accountId = await answerFirstRun(w, statementOf(S01));
+  const clock = clocks(start ?? w.clock.now());
+  w.host.now = () => clock.now();
+  const a: HostDeps = { ...w.deps, clock };
+  const b: HostDeps = { ...w.deps, clock, locks: new KeyedQueue(), holds: new PendingHolds() };
+  return { w, accountId, clock, a, b, t: w.clock.now() };
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Codex 1, 2: a mark's time is the wall clock's; its hold is its own submission ID's
+
+test("Codex 1: a settled attempt made with the clock a day ahead, then a retry after the clock is corrected: the retry's hold ends ten minutes on", async () => {
+  const { w, accountId, clock, a, t } = await twoTabs();
+  clock.setWall(t + DAY);
+  w.host.importMode = "short";
+  assert.equal((await importDrop(a, await evaluateDrop(a, accountId, statementOf(S01)))).kind, "failed");
+  const settled = recordOf(w, accountId)!.batch!;
+  assert.ok(settled.settled === true && settled.submittedAt === t + DAY);
+  // The clock is corrected; the retry's reply is lost.
+  clock.setWall(t);
+  w.host.importMode = "late";
+  assert.equal((await importDrop(a, await evaluateDrop(a, accountId, statementOf(S01)))).kind, "failed");
+  const retry = recordOf(w, accountId)!.batch!;
+  assert.equal(retry.submittedAt, t, "the corrected wall clock's time");
+  assert.ok(retry.settled === undefined && retry.submissionId !== undefined && retry.submissionId !== settled.submissionId);
+  // Ten minutes on, the retry may no longer land: recovery and Forget go ahead.
+  clock.advance(IMPORT_SETTLED_MS);
+  w.host.abandon();
+  w.host.importMode = "normal";
+  assert.equal(await pending(a, accountId), false);
+  assert.notEqual((await forgetAccount(a, accountId)).kind, "import-pending");
+  assert.equal((await importDrop(a, await evaluateDrop(a, accountId, statementOf(S01)))).kind, "imported");
+});
+
+test("Codex 1: two submissions in the same millisecond keep holds of their own: another tab that saw the first waits ten minutes for the second", async () => {
+  const { w, accountId, clock, a, b, t } = await twoTabs();
+  // The first submission: the other tab sees its mark while `import` runs; then it answers, short.
+  w.host.importMode = "short";
+  let seen = false;
+  w.host.hooks.push(async (e) => {
+    if (seen || e.name !== "importActivities" || e.phase !== "before") return;
+    seen = true;
+    assert.equal(await pending(b, accountId), true, "the other tab holds for the first submission");
+  });
+  assert.equal((await importDrop(a, await evaluateDrop(a, accountId, statementOf(S01)))).kind, "failed");
+  w.host.hooks = [];
+  const first = recordOf(w, accountId)!.batch!;
+  assert.ok(seen && first.settled === true);
+  // Ten minutes pass on the monotonic clock while the wall clock stands (set back): the retry, its
+  // reply lost, is marked in the first mark's millisecond.
+  clock.advance(IMPORT_SETTLED_MS);
+  clock.setWall(t);
+  w.host.importMode = "late";
+  assert.equal((await importDrop(a, await evaluateDrop(a, accountId, statementOf(S01)))).kind, "failed");
+  const second = recordOf(w, accountId)!.batch!;
+  assert.equal(second.submittedAt, first.submittedAt);
+  assert.notEqual(second.submissionId, first.submissionId);
+  // The clock corrected: the other tab first sees this submission now, and waits ten minutes for it.
+  clock.setWall(t + IMPORT_SETTLED_MS);
+  assert.equal(await pending(b, accountId), true);
+  assert.equal((await forgetAccount(b, accountId)).kind, "import-pending");
+  clock.advance(IMPORT_SETTLED_MS);
+  w.host.abandon();
+  assert.equal(await pending(b, accountId), false);
+});
+
+test("Codex 2: after Forget, the same drop marked in the same millisecond in a new generation keeps a hold of its own: the other tab doesn't forget it", async () => {
+  const { w, accountId, clock, a, b, t } = await twoTabs();
+  w.host.importMode = "late";
+  assert.equal((await importDrop(a, await evaluateDrop(a, accountId, statementOf(S01)))).kind, "failed");
+  const first = recordOf(w, accountId)!;
+  assert.equal(await pending(b, accountId), true);
+  // Ten minutes on, nothing landed: the other tab forgets the account.
+  clock.advance(IMPORT_SETTLED_MS);
+  w.host.abandon();
+  assert.equal((await forgetAccount(b, accountId)).kind, "forgotten");
+  // The clock set back: the same drop, a new generation, marked in the first mark's millisecond.
+  clock.setWall(t);
+  assert.equal((await importDrop(a, await evaluateDrop(a, accountId, statementOf(S01)))).kind, "failed");
+  const second = recordOf(w, accountId)!;
+  assert.notEqual(second.generation, first.generation);
+  assert.equal(second.batch!.planHash, first.batch!.planHash);
+  assert.equal(second.batch!.submittedAt, first.batch!.submittedAt);
+  // The clock corrected: the other tab waits for this submission, and its record stays.
+  clock.setWall(t + IMPORT_SETTLED_MS);
+  assert.equal((await forgetAccount(b, accountId)).kind, "import-pending");
+  assert.equal(recordOf(w, accountId)?.generation, second.generation);
+});
+
+test("Codex 1: a mark's submission ID is read back exactly with the mark, and only as a generation's characters", () => {
+  const base: AccountRecord = {
+    fingerprint: "a".repeat(64), timezone: "Asia/Kolkata", generation: "g", to: null, digest: "b".repeat(64), intervalDates: [],
+    batch: { from: "2026-11-16", to: "2026-11-19", planHash: "c".repeat(64), submittedAt: 5, submissionId: "sub-1" },
+  };
+  assert.deepEqual(parseRecord(serializeRecord(base)), base);
+  const { submissionId: _i, ...noId } = base.batch!;
+  assert.equal(parseRecord(serializeRecord({ ...base, batch: noId })), undefined, "a mark without its ID");
+  const { submittedAt: _t, ...noMark } = base.batch!;
+  assert.equal(parseRecord(serializeRecord({ ...base, batch: noMark })), undefined, "an ID without a mark");
+  for (const bad of ["", "a:b", "s".repeat(65), " sub-1"]) {
+    assert.equal(parseRecord(serializeRecord({ ...base, batch: { ...base.batch!, submissionId: bad } })), undefined, JSON.stringify(bad));
+  }
+  assert.equal(parseRecord(serializeRecord(base).replace('"submissionId":"sub-1"', '"submissionId":7')), undefined, "not text");
+  assert.ok(parseRecord(serializeRecord({ ...base, batch: { ...base.batch!, submissionId: "s".repeat(64) } })), "64 characters");
+});
