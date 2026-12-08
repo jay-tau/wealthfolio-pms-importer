@@ -113,11 +113,11 @@ test("Codex 6, agy 1: a submission ID or a mark time the record reader would ref
 // ---------------------------------------------------------------------------------------------------
 // Codex 8: an asset ID 3.13.1 would trim to another
 
-test("Codex 8: the fake reads a sent asset ID trimmed by Rust's rule (U+0085 too)", async () => {
+test("Codex 8: the fake reads a sent asset ID, and a blank symbol, trimmed by Rust's rule (U+0085 too)", async () => {
   const host = new FakeHost();
   const a = host.addAccount();
   const asset = host.addAsset({ symbol: "EXIND", name: "MADE-UP INDUSTRIES" });
-  const [c] = await host.checkImport([trade(a.id, "", "x", { assetId: `\u0085${asset.id}\u0085`, symbol: "" })]);
+  const [c] = await host.checkImport([trade(a.id, "\u0085", "x", { assetId: `\u0085${asset.id}\u0085` })]);
   assert.equal(c.symbol, "EXIND", "hydrated from the asset the trimmed ID names");
 });
 
