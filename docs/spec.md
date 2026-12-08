@@ -1350,12 +1350,12 @@ account's activities, so an empty list proves nothing there, and an account arch
 read would pass as empty. Otherwise Forget refuses, deleting nothing, and the screen says to
 unarchive the account (or make it active) first. An activity list that isn't a list of activity
 objects is a host error, never "none left". A record whose latest submission hasn't settled (§7.2:
-marked, and its `import` never answered) is a batch whose rows may still land: Forget checks that
-first, before it reads the activities that must show none left (a list read before the wait is over
-can't show rows still to land), and refuses with the same fixed text and how long is left, deleting
-nothing, until the wait of §7.2 is over (ten minutes after the mark by the wall clock, and ten on
-the session's monotonic clock since it first saw it; a reload starts it again; the stated
-assumptions of §7.2).
+marked, and its `import` never resolved with a summary) is a batch whose rows may still land: Forget
+checks that first, before it reads the activities that must show none left (a list read before the
+wait is over can't show rows still to land), and refuses with the same fixed text and how long is
+left, deleting nothing, until the wait of §7.2 is over (ten minutes after the mark by the wall
+clock, and ten on the session's monotonic clock since it first saw it; a reload starts it again; the
+stated assumptions of §7.2).
 
 Releasing an unfinished import (step 7 addition): an open batch whose plan hash names the listings
 it was planned with blocks every mapping change (§5). One that provably wrote nothing can be
