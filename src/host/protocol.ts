@@ -77,7 +77,7 @@ import { accountLockKey } from "./lock.ts";
 import { normaliseActivities } from "./normalise.ts";
 import { groupStarts } from "./probe.ts";
 import type { CheckedRow, HostPort, ImportRow } from "./port.ts";
-import { readRecord, serializeInterval, storageRead, storageWrite, writeInterval } from "./storage.ts";
+import { type Session, clientKey, readRecord, readRecordText, serializeInterval, storageRead, storageWrite, writeInterval } from "./storage.ts";
 
 export const HOLDINGS_TIMEOUT_MS = 120_000;
 export const HOLDINGS_POLL_MS = 2_000;
@@ -109,6 +109,8 @@ interface Run {
   baseline: number;
   /** The record text this run expects in storage before its next write of it: step 1's, then its own. */
   expected: string | null;
+  /** Whose reads of the record start its holds (readRecordText). */
+  session: Session;
   recalc: Recalculation;
   unsubscribe: (() => unknown)[];
 }
@@ -116,7 +118,7 @@ interface Run {
 /** Runs §7.2 steps 1–4 for the drop the screen evaluated, under the account's lock. */
 export function importDrop(deps: HostDeps, screen: Evaluation): Promise<ImportOutcome> {
   return deps.locks.run(accountLockKey(screen.accountId), async () => {
-    const run: Run = { stage: "rerun", baseline: Number.POSITIVE_INFINITY, expected: null, recalc: new Recalculation(), unsubscribe: [] };
+    const run: Run = { stage: "rerun", baseline: Number.POSITIVE_INFINITY, expected: null, session: deps, recalc: new Recalculation(), unsubscribe: [] };
     try {
       const planned = await deps.locks.run(LISTINGS_LOCK, () => planAndSend(deps, screen, run));
       if ("kind" in planned) return planned;
@@ -429,7 +431,7 @@ function verified(result: ReturnType<typeof commit>): Extract<ReturnType<typeof 
 
 /** The record must still be the text this run expects (step 1's, or its own last write). */
 async function expectRecord(host: HostPort, accountId: string, run: Run): Promise<void> {
-  if ((await storageRead(host, accountKey(accountId))) !== run.expected) throw new HostError("record-changed");
+  if ((await readRecordText(host, accountId, run.session)) !== run.expected) throw new HostError("record-changed");
 }
 
 /** Writes the record as this run's own; the caller has just re-read it. */

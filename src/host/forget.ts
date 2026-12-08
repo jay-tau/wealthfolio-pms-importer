@@ -53,7 +53,7 @@ import { accountLockKey } from "./lock.ts";
 import { isAddonRow, normaliseActivities } from "./normalise.ts";
 import type { HostPort } from "./port.ts";
 import { groupStarts } from "./probe.ts";
-import { readRecord, storageDelete, storageRead, storageWrite, writeRecord } from "./storage.ts";
+import { readRecord, readRecordText, storageDelete, storageWrite, writeRecord } from "./storage.ts";
 
 export type ForgetOutcome =
   | { kind: "forgotten" }
@@ -131,7 +131,7 @@ async function forget(deps: HostDeps, accountId: string): Promise<ForgetOutcome>
     if (!rows) return { kind: "account-hidden" };
     const left = rows.filter(isAddonRow).length;
     if (left > 0) return { kind: "activities-remain", count: left };
-    const now = await storageRead(host, accountKey(accountId));
+    const now = await readRecordText(host, accountId, deps);
     if (now === null) return { kind: "stopped", reason: "record-gone" };
     return now === text ? undefined : { kind: "stopped", reason: "record-changed" };
   };

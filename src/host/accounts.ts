@@ -4,12 +4,12 @@
 // recover, §7.2), or creates one with the exact payload the spike confirmed. The chosen account is
 // remembered under `client:<fingerprint>`, so the question appears once per client.
 
-import { type AccountFacts, accountFindings, accountKey } from "../core/index.ts";
+import { type AccountFacts, accountFindings } from "../core/index.ts";
 import { canonical } from "./canonical.ts";
 import { HostError, asHostError } from "./errors.ts";
 import { groupStarts } from "./probe.ts";
 import { type Clock, NEW_ACCOUNT, type HostAccount, type HostPort, realClock } from "./port.ts";
-import { type Session, clientKey, readRecord, storageRead, storageWrite } from "./storage.ts";
+import { type Session, clientKey, readRecord, readRecordText, storageRead, storageWrite } from "./storage.ts";
 import type { KeyedQueue } from "./lock.ts";
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -344,7 +344,7 @@ export type ChooseResult = { ok: true; account: HostAccount } | { ok: false; rea
 export function chooseAccount(host: HostPort, locks: KeyedQueue, fingerprint: string, accountId: string, session?: Session): Promise<ChooseResult> {
   return locks.run(clientKey(fingerprint), async () => {
     if (!validAccountId(accountId)) return { ok: false, reason: "not-listed" };
-    const record = await storageRead(host, accountKey(accountId));
+    const record = await readRecordText(host, accountId, session);
     const choices = await accountChoices(host, fingerprint, session);
     const offered = choices.offered.find((c) => c.account.id === accountId);
     if (!offered) {
@@ -360,7 +360,7 @@ export function chooseAccount(host: HostPort, locks: KeyedQueue, fingerprint: st
     // Either offer still allows the choice (an empty account that became this client's, or this
     // client's that was forgotten and is empty now): only one no longer offered stops it.
     if (!again || !("offered" in again)) return { ok: false, reason: "changed" };
-    if ((await storageRead(host, accountKey(accountId))) !== record) return { ok: false, reason: "changed" };
+    if ((await readRecordText(host, accountId, session)) !== record) return { ok: false, reason: "changed" };
     await storageWrite(host, clientKey(fingerprint), accountId);
     return { ok: true, account: offered.account };
   });

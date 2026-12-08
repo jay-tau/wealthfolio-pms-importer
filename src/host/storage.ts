@@ -123,6 +123,15 @@ export function reachableRecord(r: AccountRecord): boolean {
  * The record, read back only in the exact text serializeRecord writes (as every stored form here),
  * and only in a state the add-on can have written; anything else is unreadable.
  */
+/**
+ * The record's exact text (null: none), for a read that compares it with what an earlier one saw:
+ * its holds start as readRecord starts them, so a mark first seen here starts its ten minutes too.
+ */
+export async function readRecordText(host: HostPort, accountId: string, session?: Session): Promise<string | null> {
+  const read = await readRecord(host, accountId, session);
+  return read.kind === "none" ? null : read.text;
+}
+
 export async function readRecord(host: HostPort, accountId: string, session?: Session): Promise<RecordRead> {
   const text = await storageRead(host, accountKey(accountId));
   if (text === null) return { kind: "none" };
