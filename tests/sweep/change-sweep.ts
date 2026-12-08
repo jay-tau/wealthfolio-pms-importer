@@ -133,6 +133,8 @@ const listingOfIsin = (h: FakeHost, isin: string) => {
   return m && { mic: m.exchangeMic, symbol: m.symbol };
 };
 /** The fingerprint of the one client whose choice is saved (the drops' only client). */
+/** A made-up ISIN no drop here trades: a claim by it is seen only by reading the asset's owner. */
+const OUTSIDE = "INE000V01018";
 const choiceOf = (h: FakeHost) => [...h.storage.keys()].find((k) => k.startsWith(clientKey("")))?.slice(clientKey("").length);
 /** The last committed date's interval key of an account's record. */
 const committedKey = (h: FakeHost, accountId: string) => {
@@ -422,6 +424,17 @@ const CHANGES: { name: string; apply(c: Ctx, t: Targets): void; reads(call: Call
       if (m) c.w.host.storage.set(listingKey(t.other), serializeListing({ ...m, assetId: t.asset }));
     },
     reads: (call, t) => call.name === "storageGet" && ((!!t.asset && call.args[0] === assetOwnerKey(t.asset)) || (!!t.other && call.args[0] === listingKey(t.other))),
+  },
+  {
+    name: "the asset's owner, an ISIN outside the drop",
+    // Its mapping isn't one the operation's evaluation read (no drop here trades it): only a
+    // read of the asset's owner can see the claim.
+    apply: (c, t) => {
+      if (!t.asset) return;
+      c.w.host.storage.set(listingKey(OUTSIDE), serializeListing({ symbol: "EXOUT", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY", assetId: t.asset }));
+      c.w.host.storage.set(assetOwnerKey(t.asset), OUTSIDE);
+    },
+    reads: (call, t) => call.name === "storageGet" && ((!!t.asset && call.args[0] === assetOwnerKey(t.asset)) || call.args[0] === listingKey(OUTSIDE)),
   },
   {
     name: "the client's choice",
