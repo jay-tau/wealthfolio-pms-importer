@@ -173,6 +173,8 @@ export interface Random {
   salt(): string;
   /** A new record generation: 1 to 64 of A–Z a–z 0–9 _ . - (a UUID). */
   generation(): string;
+  /** A new submission ID, a mark's own identity (spec §7.2): 1 to 64 of A–Z a–z 0–9 _ . - (a UUID). */
+  submission(): string;
 }
 
 export const realClock: Clock = {
@@ -208,4 +210,5 @@ export function secureUuid(c: Pick<Crypto, "getRandomValues"> & { randomUUID?: (
 export const realRandom: Random = {
   salt: () => [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join(""),
   generation: () => secureUuid(),
+  submission: () => secureUuid(),
 };

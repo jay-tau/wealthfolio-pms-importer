@@ -20,30 +20,6 @@ const recordOf = (w: World, accountId: string): AccountRecord | undefined => {
 const madeUp = (symbol: string) => ({ symbol: `${symbol}.NS`, canonicalSymbol: symbol, canonicalExchangeMic: "XNSE", exchangeMic: "XNSE", currency: "INR", quoteType: "EQUITY", longName: "MADE-UP LTD" });
 
 // ---------------------------------------------------------------------------------------------------
-// CodeRabbit 4: a new mark, a new instant
-
-test("CodeRabbit 4: a batch marked again in the same wall-clock millisecond, or with the clock set back, is marked a millisecond after its last mark", async () => {
-  for (const back of [0, 5_000]) {
-    const w = world();
-    const accountId = await answerFirstRun(w, statementOf(S01));
-    w.host.importMode = "short";
-    await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)));
-    w.host.importMode = "normal";
-    const mark = recordOf(w, accountId)!.batch!.submittedAt!;
-    const marks: number[] = [];
-    w.host.hooks.push((e) => {
-      if (e.name !== "storageSet" || e.phase !== "after" || e.args[0] !== accountKey(accountId)) return;
-      const b = parseRecord(String(e.args[1]))?.batch;
-      if (b?.submittedAt !== undefined && b.settled !== true) marks.push(b.submittedAt);
-    });
-    // The recovery runs at once, the wall clock where it was (or set back).
-    const deps = { ...w.deps, clock: { ...w.clock, now: () => w.clock.now() - back } };
-    assert.equal((await importDrop(deps, await evaluateDrop(deps, accountId, statementOf(S01)))).kind, "imported", `${back}`);
-    assert.deepEqual(marks, [mark + 1], `${back}`);
-  }
-});
-
-// ---------------------------------------------------------------------------------------------------
 // CodeRabbit 9, 10: an owner key's repair and the old key's release read the mapping right before
 
 const sameAgain = async () => {

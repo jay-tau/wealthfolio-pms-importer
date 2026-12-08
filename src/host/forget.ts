@@ -108,8 +108,8 @@ async function forget(deps: HostDeps, accountId: string): Promise<ForgetOutcome>
   // The hold first: the activities that prove nothing is left are read only once no submitted
   // import can still land (a snapshot taken before that couldn't show its rows).
   const batch = first.kind === "ok" ? first.record.batch : undefined;
-  if (batch?.submittedAt !== undefined && batch.settled !== true) {
-    const wait = deps.holds.remaining(PendingHolds.key(accountId, batch.planHash, batch.submittedAt), batch.submittedAt, deps.clock);
+  if (batch?.submittedAt !== undefined && batch.submissionId !== undefined && batch.settled !== true) {
+    const wait = deps.holds.remaining(PendingHolds.key(accountId, batch.submissionId), batch.submittedAt, deps.clock);
     if (wait !== undefined) return { kind: "import-pending", waitMs: wait };
   }
   // A record the add-on can't read may hold a submission it can't see (a marked record reformatted,

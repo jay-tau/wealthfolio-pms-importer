@@ -30,8 +30,8 @@ export {
 export { canonicalSeconds, compareInstants, instantSeconds } from "./instant.ts";
 export { MAX_OFFSET, RETIMED_WINDOW, floorMs, inMargin, localDateOf, localSecondsOf, offsetText, recoveryTimes, wallMs, type RecoveryTimes } from "./recovery.ts";
 export {
-  ADDON_ID, MAX_GENERATION_LENGTH, MAX_STORAGE_KEY_LENGTH, RANGE_DAYS, STORAGE_PAYLOAD_LIMIT,
-  decodeDays, encodeDays, isValidGeneration, parseRecord, recordPayloadBytes, serializeRecord, storagePayloadBytes,
+  ADDON_ID, MAX_GENERATION_LENGTH, MAX_STORAGE_KEY_LENGTH, MAX_SUBMISSION_ID_LENGTH, RANGE_DAYS, STORAGE_PAYLOAD_LIMIT,
+  decodeDays, encodeDays, isValidGeneration, isValidSubmissionId, parseRecord, recordPayloadBytes, serializeRecord, storagePayloadBytes,
 } from "./record.ts";
 export { replaySet, type ReplayItem } from "./replay.ts";
 export { Fraction } from "./fraction.ts";

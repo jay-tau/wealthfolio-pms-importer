@@ -121,11 +121,7 @@ async function freshImport(ctx: Ctx): Promise<boolean> {
   const r = restart(ctx.w);
   let screen = await evaluateDrop(r.deps, ctx.accountId, ctx.statement!);
   if (pending(screen)) {
-    // Ten minutes from the mark: a batch marked again in the same millisecond is marked a millisecond
-    // on (its own hold key), ahead of the clock.
-    const text = r.host.storage.get(accountKey(ctx.accountId));
-    const mark = (text === undefined ? undefined : parseRecord(text))?.batch?.submittedAt ?? Number.NEGATIVE_INFINITY;
-    r.clock.advance(IMPORT_SETTLED_MS + Math.max(0, mark - r.clock.now()));
+    r.clock.advance(IMPORT_SETTLED_MS);
     screen = await evaluateDrop(r.deps, ctx.accountId, ctx.statement!);
   }
   return (await importDrop(r.deps, screen)).kind === "imported";
@@ -173,8 +169,8 @@ const writtenKey = (c: Ctx) => {
 /**
  * What a failed import may leave: staging and its mark (no checkpoint), uncommitted interval keys,
  * asset recording. The staged batch is the evaluated drop's (its dates and plan hash), and an earlier
- * attempt's mark stays: as it was (settled once `import` answers, never unsettled again), or a new
- * mark after it.
+ * attempt's mark stays: as it was (its time and submission ID; settled once `import` answers, never
+ * unsettled again), or a new mark, a submission of its own.
  */
 function importResidual(key: string, before: string | undefined, after: string | undefined, t: Targets): boolean {
   if (after === undefined) return false;
@@ -185,9 +181,9 @@ function importResidual(key: string, before: string | undefined, after: string |
     if (a.batch.from !== t.plan.from || a.batch.to !== t.plan.to || a.batch.planHash !== t.plan.planHash) return false;
     const was = b?.batch?.planHash === a.batch.planHash ? b.batch : undefined;
     if (was?.submittedAt !== undefined) {
-      const now = a.batch.submittedAt;
-      if (now === undefined || now < was.submittedAt) return false;
-      if (now === was.submittedAt && was.settled === true && a.batch.settled !== true) return false;
+      if (a.batch.submittedAt === undefined || a.batch.submissionId === undefined) return false;
+      const same = a.batch.submissionId === was.submissionId;
+      if (same && (a.batch.submittedAt !== was.submittedAt || (was.settled === true && a.batch.settled !== true))) return false;
     }
     return b ? a.to === b.to && a.digest === b.digest && a.generation === b.generation : a.to === null;
   }
@@ -717,7 +713,9 @@ function believed(h: FakeHost): string {
       return [`interval:${account}:<generation>:${date}`, value];
     }
     if (key.startsWith("account:") && generation.has(key.slice("account:".length))) {
-      return [key, value.replace(`"generation":${JSON.stringify(generation.get(key.slice("account:".length)))}`, '"generation":"<generation>"')];
+      // A submission ID is random too: compared as one.
+      return [key, value.replace(`"generation":${JSON.stringify(generation.get(key.slice("account:".length)))}`, '"generation":"<generation>"')
+        .replace(/"submissionId":"[^"]*"/, '"submissionId":"<submission>"')];
     }
     return [key, value];
   });

@@ -359,7 +359,7 @@ test("C10: Forget's re-read of the record starts a mark's hold: ten minutes afte
   host.hooks.push((e) => {
     // Another tab marks the batch submitted between Forget's first read and its re-read.
     if (e.name === "storageGet" && e.phase === "before" && e.args[0] === accountKey(acct.id) && ++reads === 2) {
-      host.storage.set(accountKey(acct.id), serializeRecord({ ...base, batch: { ...base.batch!, submittedAt: clock.now() } }));
+      host.storage.set(accountKey(acct.id), serializeRecord({ ...base, batch: { ...base.batch!, submittedAt: clock.now(), submissionId: "sub-other" } }));
     }
   });
   assert.deepEqual(await forgetAccount(deps, acct.id), { kind: "stopped", reason: "record-changed" });
@@ -386,7 +386,7 @@ test("C10: the import's re-read of the record before its mark starts a mark anot
       const record = parseRecord(w.host.storage.get(accountKey(accountId))!)!;
       assert.ok(record.batch && record.batch.submittedAt === undefined, "staged, not marked");
       // A second before this run's own mark would be stamped: a hold of its own.
-      w.host.storage.set(accountKey(accountId), serializeRecord({ ...record, batch: { ...record.batch, submittedAt: w.clock.now() - 1_000 } }));
+      w.host.storage.set(accountKey(accountId), serializeRecord({ ...record, batch: { ...record.batch, submittedAt: w.clock.now() - 1_000, submissionId: "sub-other" } }));
     } else if (marked && e.name === "storageGet" && e.phase === "before" && e.args[0] === accountKey(accountId)) {
       // A minute passes before the record's next read (the failure's own).
       marked = false;
@@ -409,7 +409,7 @@ test("C10: the import's re-read of the record before its mark starts a mark anot
 function markedRecord(w: World, fingerprint: string): string {
   return serializeRecord({
     fingerprint, timezone: TZ, generation: "g", to: null, digest: digestOf([], null), intervalDates: [],
-    batch: { from: "2026-11-16", to: "2026-11-19", planHash: "c".repeat(64), submittedAt: w.clock.now() - 1_000 },
+    batch: { from: "2026-11-16", to: "2026-11-19", planHash: "c".repeat(64), submittedAt: w.clock.now() - 1_000, submissionId: "sub-other" },
   });
 }
 

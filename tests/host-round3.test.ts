@@ -46,7 +46,7 @@ const failCheckImport = (h: FakeHost) => h.hooks.push((e) => {
 /** A record as another tab would leave it: the same generation, its batch marked submitted. */
 const markedByAnotherTab = (w: World, accountId: string) => {
   const r = recordOf(w, accountId)!;
-  const text = serializeRecord({ ...r, batch: { ...r.batch!, submittedAt: 1 } });
+  const text = serializeRecord({ ...r, batch: { ...r.batch!, submittedAt: 1, submissionId: "sub-other" } });
   w.host.storage.set(accountKey(accountId), text);
   return text;
 };
@@ -596,7 +596,7 @@ test("C25: rows flagged for review record nothing; once deleted and the account 
 test("deps: a fresh session's holds start empty; the add-on's default deps share one record", async () => {
   const holds = new PendingHolds();
   const clock = fakeClock(1_000_000);
-  const key = PendingHolds.key("a", "p", 1_000_000);
+  const key = PendingHolds.key("a", "sub-1");
   assert.equal(holds.remaining(key, 1_000_000, clock), IMPORT_SETTLED_MS);
   clock.advance(IMPORT_SETTLED_MS);
   assert.equal(holds.remaining(key, 1_000_000, clock), undefined);
@@ -798,10 +798,10 @@ test("C14 (RD3, RD8): from_f64 rounds each excess digit on 5 or more; from_str r
 test("C7 (K1, K2): bindings are read back only with a mark and only for valid ISINs", () => {
   const base: AccountRecord = {
     fingerprint: "a".repeat(64), timezone: TZ, generation: "g", to: null, digest: "b".repeat(64), intervalDates: [],
-    batch: { from: "2026-11-16", to: "2026-11-19", planHash: "c".repeat(64), submittedAt: 5, assets: { [IND]: "asset-1" } },
+    batch: { from: "2026-11-16", to: "2026-11-19", planHash: "c".repeat(64), submittedAt: 5, submissionId: "sub-1", assets: { [IND]: "asset-1" } },
   };
   assert.deepEqual(parseRecord(serializeRecord(base)), base);
-  const { submittedAt: _, ...unmarked } = base.batch!;
+  const { submittedAt: _, submissionId: _i, ...unmarked } = base.batch!;
   assert.equal(parseRecord(serializeRecord({ ...base, batch: unmarked })), undefined, "bindings without a mark");
   assert.equal(parseRecord(serializeRecord({ ...base, batch: { ...base.batch!, assets: { NOTANISIN: "asset-1" } } })), undefined, "a key that isn't an ISIN");
   assert.equal(parseRecord(serializeRecord({ ...base, batch: { ...base.batch!, assets: { [IND]: " asset-1" } } })), undefined, "an untidy asset ID");

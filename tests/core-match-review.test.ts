@@ -2713,7 +2713,7 @@ const markedBatch = (a: { from: string; to: string; planHash: string; isinOf: Re
   const isins = [...new Set(Object.values(a.isinOf))].sort();
   assert.ok(isins.length > 0);
   return {
-    from: a.from, to: a.to, planHash: a.planHash, submittedAt: 9007199254740991,
+    from: a.from, to: a.to, planHash: a.planHash, submittedAt: 9007199254740991, submissionId: "s".repeat(64),
     assets: Object.fromEntries(isins.map((isin) => [isin, "\u0001".repeat(61)])), settled: true,
   };
 };

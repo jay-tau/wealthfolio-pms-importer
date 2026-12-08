@@ -24,6 +24,8 @@ export const STORAGE_PAYLOAD_LIMIT = 250_000;
 export const MAX_STORAGE_KEY_LENGTH = 128;
 /** The longest generation the host makes (spec §7.2; a UUID is 36). */
 export const MAX_GENERATION_LENGTH = 64;
+/** The longest submission ID a mark can hold (spec §7.2; a UUID is 36). */
+export const MAX_SUBMISSION_ID_LENGTH = 64;
 
 /**
  * A generation goes into every interval key, so it may use only what Wealthfolio allows in a
@@ -32,6 +34,8 @@ export const MAX_GENERATION_LENGTH = 64;
  * letters, digits, `_`, `.` or `-`. A UUID qualifies; padded base64 (`=`, `+`, `/`) doesn't.
  */
 export const isValidGeneration = (g: string): boolean => /^[A-Za-z0-9_.-]{1,64}$/.test(g);
+/** A submission ID (spec §7.2): as a generation is, 1 to 64 ASCII letters, digits, `_`, `.` or `-` (a UUID). */
+export const isValidSubmissionId = isValidGeneration;
 
 const DAY_MS = 86_400_000;
 const FLOOR_MS = Date.parse(`${DATE_FLOOR}T00:00:00Z`);
@@ -103,6 +107,7 @@ export function serializeRecord(r: AccountRecord): string {
 function serializeBatch(b: Batch): Record<string, unknown> {
   return {
     from: b.from, to: b.to, planHash: b.planHash, ...(b.submittedAt !== undefined ? { submittedAt: b.submittedAt } : {}),
+    ...(b.submissionId !== undefined ? { submissionId: b.submissionId } : {}),
     ...(b.assets !== undefined ? { assets: Object.fromEntries(Object.keys(b.assets).sort().map((isin) => [isin, b.assets![isin]])) } : {}),
     ...(b.settled ? { settled: true } : {}),
   };
@@ -137,11 +142,14 @@ export function parseRecord(text: string): AccountRecord | undefined {
     if (!batch || typeof batch !== "object" || Array.isArray(batch)) return undefined;
     const b = batch as Record<string, unknown>;
     const keys = Object.keys(b);
-    if (keys.some((k) => !["from", "to", "planHash", "submittedAt", "assets", "settled"].includes(k)) || !isDate(b.from) || !isDate(b.to) || typeof b.planHash !== "string") return undefined;
+    if (keys.some((k) => !["from", "to", "planHash", "submittedAt", "submissionId", "assets", "settled"].includes(k)) || !isDate(b.from) || !isDate(b.to) || typeof b.planHash !== "string") return undefined;
     // Settled, only as `true`, and only after a mark.
     if (b.settled !== undefined && (b.settled !== true || b.submittedAt === undefined)) return undefined;
     // The submitted mark, when present: a whole, non-negative millisecond count.
     if (b.submittedAt !== undefined && (typeof b.submittedAt !== "number" || !Number.isSafeInteger(b.submittedAt) || b.submittedAt < 0)) return undefined;
+    // Its submission ID, exactly with the mark.
+    if ((b.submissionId === undefined) !== (b.submittedAt === undefined)) return undefined;
+    if (b.submissionId !== undefined && (typeof b.submissionId !== "string" || !isValidSubmissionId(b.submissionId))) return undefined;
     // A batch is a drop's period: `from` after `to` isn't one any drop could have staged.
     if (b.from > b.to) return undefined;
     // Asset bindings, when present: valid ISINs to asset IDs, written only with the mark.
@@ -153,7 +161,8 @@ export function parseRecord(text: string): AccountRecord | undefined {
       assets = Object.fromEntries(entries) as Record<string, string>;
     }
     out.batch = {
-      from: b.from, to: b.to, planHash: b.planHash, ...(b.submittedAt !== undefined ? { submittedAt: b.submittedAt as number } : {}), ...(assets ? { assets } : {}),
+      from: b.from, to: b.to, planHash: b.planHash,
+      ...(b.submittedAt !== undefined ? { submittedAt: b.submittedAt as number, submissionId: b.submissionId as string } : {}), ...(assets ? { assets } : {}),
       ...(b.settled === true ? { settled: true as const } : {}),
     } satisfies Batch;
   }

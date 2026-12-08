@@ -33,9 +33,12 @@ export const SEND_WINDOW_MS = IMPORT_SETTLED_MS - IMPORT_CLIENT_BUDGET_MS - SEND
 export class PendingHolds {
   private readonly started = new Map<string, number>();
 
-  /** A submitted batch's hold. */
-  static key(accountId: string, planHash: string, submittedAt: number): string {
-    return JSON.stringify(["mark", accountId, planHash, submittedAt]);
+  /**
+   * A submission's hold, by its submission ID (spec §7.2): not by its time, which two submissions
+   * can share (the same millisecond, a clock set back, or a new generation after Forget).
+   */
+  static key(accountId: string, submissionId: string): string {
+    return JSON.stringify(["mark", accountId, submissionId]);
   }
 
   /**

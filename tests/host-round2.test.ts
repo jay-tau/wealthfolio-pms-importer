@@ -60,7 +60,7 @@ function staleBatch() {
   const host = new FakeHost();
   host.timezoneSetting = TZ;
   const acct = host.addAccount();
-  const deps: HostDeps = { host, clock: fakeClock(0), random: { salt: () => "0".repeat(64), generation: () => "g" }, locks: new KeyedQueue(), holds: new PendingHolds() };
+  const deps: HostDeps = { host, clock: fakeClock(0), random: { salt: () => "0".repeat(64), generation: () => "g", submission: () => "s" }, locks: new KeyedQueue(), holds: new PendingHolds() };
   const record: AccountRecord = {
     fingerprint: "a".repeat(64), timezone: TZ, generation: "g", to: "2026-11-19", digest: digestOf([], "2026-11-19"),
     intervalDates: ["2026-11-16", "2026-11-19", "2026-11-20", "2026-11-23"], batch: { from: "2026-11-20", to: "2026-11-25", planHash: "c".repeat(64) },
@@ -696,7 +696,7 @@ test("C15: a record whose dates no write could have left is unreadable, and Forg
   host.storage.set(accountKey(acct.id), serializeRecord(bad[1]));
   host.storage.set(intervalKey(acct.id, "g", "2026-11-20"), '["1","1"]');
   const clock = manualClock(0);
-  const deps = { host, clock, random: { salt: () => "0".repeat(64), generation: () => "g" }, locks: new KeyedQueue(), holds: new PendingHolds() };
+  const deps = { host, clock, random: { salt: () => "0".repeat(64), generation: () => "g", submission: () => "s" }, locks: new KeyedQueue(), holds: new PendingHolds() };
   assert.equal((await forgetAccount(deps, acct.id)).kind, "import-pending", "unreadable: it waits");
   clock.advance(IMPORT_SETTLED_MS);
   assert.deepEqual(await forgetAccount(deps, acct.id), { kind: "forgotten" });

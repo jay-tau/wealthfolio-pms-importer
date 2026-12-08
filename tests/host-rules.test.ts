@@ -45,7 +45,7 @@ test("storage: reads and deletes check the key before the host sees it", async (
 
 test("storage: a salt that isn't 64 hex characters is never written", async () => {
   const host = new FakeHost();
-  await assert.rejects(ensureSalt(host, { salt: () => "short", generation: () => "g" }, new KeyedQueue()), RangeError);
+  await assert.rejects(ensureSalt(host, { salt: () => "short", generation: () => "g", submission: () => "s" }, new KeyedQueue()), RangeError);
   assert.equal(host.storage.has("salt"), false);
 });
 

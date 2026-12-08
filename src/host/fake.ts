@@ -1036,18 +1036,20 @@ export function manualClock(start = 0) {
   };
 }
 
-/** Deterministic randomness for tests: salts and generations numbered from 1. */
+/** Deterministic randomness for tests: salts, generations and submission IDs numbered from 1. */
 export interface FakeRandom {
   salt(): string;
   generation(): string;
+  submission(): string;
   /** The same sequence from here on, in a randomness of its own. */
   fork(): FakeRandom;
 }
 
-export function fakeRandom(salts = 0, generations = 0): FakeRandom {
+export function fakeRandom(salts = 0, generations = 0, submissions = 0): FakeRandom {
   return {
     salt: () => (++salts).toString(16).padStart(64, "0"),
     generation: () => `gen-${++generations}`,
-    fork: () => fakeRandom(salts, generations),
+    submission: () => `sub-${++submissions}`,
+    fork: () => fakeRandom(salts, generations, submissions),
   };
 }

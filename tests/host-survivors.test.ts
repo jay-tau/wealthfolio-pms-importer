@@ -217,7 +217,7 @@ test("survivors: when reads take time, the last pause ends at the deadline, not 
 test("survivors: a batch isn't released while Forget is unfinished, for an archived account, or when the record changes meanwhile", async () => {
   const host = new FakeHost();
   const acct = host.addAccount();
-  const deps = { host, clock: fakeClock(0), random: { salt: () => "0".repeat(64), generation: () => "g" }, locks: new KeyedQueue(), holds: new PendingHolds() };
+  const deps = { host, clock: fakeClock(0), random: { salt: () => "0".repeat(64), generation: () => "g", submission: () => "s" }, locks: new KeyedQueue(), holds: new PendingHolds() };
   const batch = { from: "2026-11-20", to: "2026-11-25", planHash: "c".repeat(64) };
   // The account has no row, so its committed digest is the empty one.
   const record = (over: Partial<AccountRecord> = {}) => record0({ digest: digestOf([], "2026-11-19"), ...over });

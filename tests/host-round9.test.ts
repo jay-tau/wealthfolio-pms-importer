@@ -181,7 +181,7 @@ async function forgetsConservatively(record: AccountRecord, label: string) {
 test("C7 (BAD-ZONE-WITH-BATCH): a record with an open batch and a timezone the runtime doesn't know is unreadable: Forget holds in full and keeps its interval", async () => {
   await forgetsConservatively({
     fingerprint: "a".repeat(64), timezone: "Not/A_Zone", generation: "g", to: "2026-11-19", digest: digestOf([], "2026-11-19"), intervalDates: ["2026-11-16"],
-    batch: { from: "2026-11-20", to: "2026-11-21", planHash: "c".repeat(64), submittedAt: Date.parse("2026-11-29T00:00:00Z") },
+    batch: { from: "2026-11-20", to: "2026-11-21", planHash: "c".repeat(64), submittedAt: Date.parse("2026-11-29T00:00:00Z"), submissionId: "sub-1" },
   }, "a marked batch");
   await forgetsConservatively({
     fingerprint: "a".repeat(64), timezone: "Not/A_Zone", generation: "g", to: "2026-11-19", digest: digestOf([], "2026-11-19"), intervalDates: ["2026-11-16"],
@@ -192,7 +192,7 @@ test("C7 (BAD-ZONE-WITH-BATCH): a record with an open batch and a timezone the r
 test("C5: a submitted mark on a batch inside committed history is unreadable (step 3 never marks one), and Forget keeps its interval", async () => {
   const record: AccountRecord = {
     fingerprint: "a".repeat(64), timezone: TZ, generation: "g", to: "2026-11-19", digest: digestOf([], "2026-11-19"), intervalDates: ["2026-11-16"],
-    batch: { from: "2026-11-17", to: "2026-11-19", planHash: "c".repeat(64), submittedAt: Date.parse("2026-11-29T00:00:00Z"), settled: true },
+    batch: { from: "2026-11-17", to: "2026-11-19", planHash: "c".repeat(64), submittedAt: Date.parse("2026-11-29T00:00:00Z"), submissionId: "sub-1", settled: true },
   };
   await forgetsConservatively(record, "a settled mark");
   const { settled: _s, ...unsettled } = record.batch!;
@@ -200,7 +200,7 @@ test("C5: a submitted mark on a batch inside committed history is unreadable (st
   // Staged, never marked (a re-drop of committed history): readable.
   const host = new FakeHost();
   const acct = host.addAccount();
-  const { submittedAt: _m, settled: _t, ...staged } = record.batch!;
+  const { submittedAt: _m, submissionId: _i, settled: _t, ...staged } = record.batch!;
   host.storage.set(accountKey(acct.id), serializeRecord({ ...record, batch: staged }));
   assert.equal((await readRecord(host, acct.id)).kind, "ok");
 });

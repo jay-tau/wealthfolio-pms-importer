@@ -364,8 +364,8 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
   }
   for (const securities of claims.values()) if (securities.length > 1) for (const security of securities) blockers.push({ code: "asset-shared", security });
   // The hold, checked last, after every awaited read: a wait that ended meanwhile doesn't refuse.
-  if (analysis && analysis.toSend.length > 0 && batch?.submittedAt !== undefined && batch.settled !== true
-    && deps.holds.remaining(PendingHolds.key(accountId, batch.planHash, batch.submittedAt), batch.submittedAt, clock) !== undefined) {
+  if (analysis && analysis.toSend.length > 0 && batch?.submittedAt !== undefined && batch.submissionId !== undefined && batch.settled !== true
+    && deps.holds.remaining(PendingHolds.key(accountId, batch.submissionId), batch.submittedAt, clock) !== undefined) {
     blockers.push({ code: "import-pending" });
   }
   return finish({

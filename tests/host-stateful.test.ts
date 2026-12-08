@@ -61,14 +61,7 @@ const recordOf = (m: Model): AccountRecord | undefined => {
   return t === undefined ? undefined : parseRecord(t);
 };
 const recordTo = (m: Model) => recordOf(m)?.to ?? null;
-/**
- * Ten minutes from the batch's mark pass: a batch marked again in the same millisecond is marked a
- * millisecond on (its own hold key), ahead of the clock.
- */
-const tenMinutesFromTheMark = (m: Model) => {
-  const mark = recordOf(m)?.batch?.submittedAt ?? Number.NEGATIVE_INFINITY;
-  m.w.clock.advance(IMPORT_SETTLED_MS + Math.max(0, mark - m.w.clock.now()));
-};
+
 const toIndex = (m: Model) => {
   const to = recordTo(m);
   return to ? m.h.days.indexOf(to) : -1;
@@ -113,7 +106,7 @@ function settleLateImport(tc: TestCase, m: Model): void {
     count("late import landed");
   } else {
     m.w.host.abandon();
-    tenMinutesFromTheMark(m);
+    m.w.clock.advance(IMPORT_SETTLED_MS);
   }
 }
 
@@ -335,7 +328,7 @@ const machine: hegel.stateful.StateMachine<Model> = {
         assert.equal((await forgetAccount(deps, m.accountId)).kind, "import-pending");
         assert.equal(w.host.snapshot(), before, "a waiting Forget changes nothing");
         count("forget import-pending");
-        tenMinutesFromTheMark(m);
+        w.clock.advance(IMPORT_SETTLED_MS);
       };
       await waitOut(w.deps);
       // A crash at any of the calls Forget makes (counted on a copy of the world), or none.

@@ -220,15 +220,15 @@ async function planAndSend(deps: HostDeps, screen: Evaluation, run: Run): Promis
     await expectCheckedAgain(host, accountId, payload);
     // The submitted mark, with the asset each ISIN's trades go out with, then the last moment
     // before anything is sent: the zone must still be the pinned one, read right before `import`.
-    // A new mark gets a new instant: a batch marked before (a retry) is marked after it, even when the
-    // wall clock reads the same millisecond or has been set back, so each submission's hold key is
-    // its own (PendingHolds.key).
-    const previous = staged.batch!.submittedAt;
-    const submittedAt = previous === undefined ? deps.clock.now() : Math.max(deps.clock.now(), previous + 1);
+    // The mark holds the wall clock's time and a submission ID of its own, drawn now: the hold is
+    // keyed by the ID (PendingHolds.key), so a retry in the same millisecond, or after the clock is
+    // set back or corrected, or in a new generation, never shares an earlier submission's hold.
+    const submittedAt = deps.clock.now();
+    const submissionId = deps.random.submission();
     const { settled: _, ...unsettled } = staged.batch!;
-    current = { ...staged, batch: { ...unsettled, submittedAt, ...withBindings(staged.batch!.assets, payload, analysis) } };
+    current = { ...staged, batch: { ...unsettled, submittedAt, submissionId, ...withBindings(staged.batch!.assets, payload, analysis) } };
     const markedAt = deps.clock.monotonic();
-    deps.holds.marked(PendingHolds.key(accountId, staged.batch!.planHash, submittedAt), markedAt);
+    deps.holds.marked(PendingHolds.key(accountId, submissionId), markedAt);
     await writeOwnRecord(host, accountId, run, current);
     await expectPinnedZone(host, staged);
     // Checked synchronously, right before `import`: the client's whole budget must still fit inside

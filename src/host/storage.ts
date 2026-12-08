@@ -147,7 +147,7 @@ export async function readRecord(host: HostPort, accountId: string, session?: Se
   if (session) {
     if (read.kind === "ok") {
       const b = read.record.batch;
-      if (b?.submittedAt !== undefined && b.settled !== true) session.holds.seen(PendingHolds.key(accountId, b.planHash, b.submittedAt), session.clock);
+      if (b?.submissionId !== undefined && b.settled !== true) session.holds.seen(PendingHolds.key(accountId, b.submissionId), session.clock);
     } else session.holds.seen(PendingHolds.unreadableKey(accountId, read.text), session.clock);
   }
   return read;

@@ -60,6 +60,12 @@ export interface Batch {
    */
   submittedAt?: number;
   /**
+   * That submission's own identity, drawn at random as the mark is written: what a session's hold
+   * on it is keyed by (spec §7.2). The time can't be: two submissions can share a millisecond, or
+   * repeat one across a clock correction or across generations. Exactly with `submittedAt`.
+   */
+  submissionId?: string;
+  /**
    * The asset each ISIN's trades were handed to `import` with explicitly (ISIN → asset ID), written
    * with the submitted mark: 3.13.1 drops a sent ID whose asset is gone or no longer that identity
    * and resolves another, so a recovery must find the batch's trades on exactly these assets, never

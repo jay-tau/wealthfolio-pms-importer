@@ -229,7 +229,7 @@ test("C7: the size budget covers the marked record, with a binding for every tra
 test("C8, C22: a record whose bindings or mark the writer can't make is unreadable, and Forget deletes only it", async () => {
   const base: AccountRecord = {
     fingerprint: "a".repeat(64), timezone: TZ, generation: "g", to: "2026-11-19", digest: digestOf([], "2026-11-19"), intervalDates: ["2026-11-16"],
-    batch: { from: "2026-11-20", to: "2026-11-25", planHash: "c".repeat(64), submittedAt: 5, assets: { [IND]: "asset-1" } },
+    batch: { from: "2026-11-20", to: "2026-11-25", planHash: "c".repeat(64), submittedAt: 5, submissionId: "sub-1", assets: { [IND]: "asset-1" } },
   };
   const bad: AccountRecord[] = [
     { ...base, batch: { ...base.batch!, assets: {} } },
@@ -253,7 +253,7 @@ test("C8, C22: a record whose bindings or mark the writer can't make is unreadab
   host.storage.set(accountKey(acct.id), serializeRecord(bad[0]));
   host.storage.set(intervalKey(acct.id, "g", "2026-11-16"), '["1","1"]');
   const clock = manualClock(0);
-  const deps: HostDeps = { host, clock, random: { salt: () => "0".repeat(64), generation: () => "g" }, locks: new KeyedQueue(), holds: new PendingHolds() };
+  const deps: HostDeps = { host, clock, random: { salt: () => "0".repeat(64), generation: () => "g", submission: () => "s" }, locks: new KeyedQueue(), holds: new PendingHolds() };
   assert.equal((await forgetAccount(deps, acct.id)).kind, "import-pending", "unreadable: it waits");
   clock.advance(IMPORT_SETTLED_MS);
   assert.deepEqual(await forgetAccount(deps, acct.id), { kind: "forgotten" });
@@ -606,15 +606,15 @@ test("round 5 (CD5): a recovery's restage keeps a settled submission settled", a
 test("round 5 (CR1, CR2): `settled` is read back only as true, and only with a mark", async () => {
   const marked: AccountRecord = {
     fingerprint: "a".repeat(64), timezone: TZ, generation: "g", to: "2026-11-19", digest: digestOf([], "2026-11-19"), intervalDates: ["2026-11-16"],
-    batch: { from: "2026-11-20", to: "2026-11-25", planHash: "c".repeat(64), submittedAt: 5, settled: true },
+    batch: { from: "2026-11-20", to: "2026-11-25", planHash: "c".repeat(64), submittedAt: 5, submissionId: "sub-1", settled: true },
   };
   const text = serializeRecord(marked);
   assert.ok(parseRecord(text)?.batch?.settled);
-  assert.equal(parseRecord(text.replace('"submittedAt":5,', "")), undefined, "settled without a mark");
+  assert.equal(parseRecord(text.replace('"submittedAt":5,"submissionId":"sub-1",', "")), undefined, "settled without a mark");
   assert.equal(parseRecord(text.replace('"settled":true', '"settled":false')), undefined, "settled false");
   const host = new FakeHost();
   const acct = host.addAccount();
-  host.storage.set(accountKey(acct.id), text.replace('"submittedAt":5,', ""));
+  host.storage.set(accountKey(acct.id), text.replace('"submittedAt":5,"submissionId":"sub-1",', ""));
   assert.equal((await readRecord(host, acct.id)).kind, "unreadable");
 });
 

@@ -177,7 +177,7 @@ test("C9 (UTF8-ASSET-ID): a 31-character asset ID of two-byte characters (62 byt
   const acct = host.addAccount();
   const record: AccountRecord = {
     fingerprint: "a".repeat(64), timezone: TZ, generation: "g", to: "2026-11-19", digest: digestOf([], "2026-11-19"), intervalDates: ["2026-11-16"],
-    batch: { from: "2026-11-20", to: "2026-11-25", planHash: "c".repeat(64), submittedAt: 5, settled: true, assets: { [IND]: "é".repeat(31) } },
+    batch: { from: "2026-11-20", to: "2026-11-25", planHash: "c".repeat(64), submittedAt: 5, submissionId: "s".repeat(64), settled: true, assets: { [IND]: "é".repeat(31) } },
   };
   host.storage.set(accountKey(acct.id), serializeRecord(record));
   host.storage.set(intervalKey(acct.id, "g", "2026-11-16"), '["1","1"]');
