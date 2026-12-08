@@ -35,3 +35,19 @@ test("Codex 5: the fake's check trims decimal text by Rust's rule, reads blank t
   assert.deepEqual([c.fee, c.tax], [2.5, null]);
   await assert.rejects(host.checkImport([trade(a.id, { fee: "x" })]), /Invalid decimal value 'x'/);
 });
+
+// ---------------------------------------------------------------------------------------------------
+// Codex 6: an empty account's holdings are none, not pending
+
+test("Codex 6: the fake's holdings of an account with nothing to calculate are none; with activities and nothing calculated, pending", async () => {
+  const host = new FakeHost();
+  host.autoRecalculate = false;
+  const a = host.addAccount();
+  assert.deepEqual(await host.holdings(a.id), [], "no snapshot, no activity: no holdings");
+  await host.importActivities([trade(a.id, {})]);
+  await assert.rejects(host.holdings(a.id), /HoldingsPending/, "an activity, nothing calculated: withheld");
+  host.recalculate(a.id);
+  assert.equal((await host.holdings(a.id)).filter((h) => h.holdingType === "security").length, 1);
+  host.holdingsPending = true;
+  await assert.rejects(host.holdings(a.id), /HoldingsPending/, "the test's own pending switch");
+});

@@ -502,8 +502,14 @@ export class FakeHost implements HostPort {
     return this.around("holdings", [accountId], () => {
       // 3.13.1 (holdings_read.rs, `require_complete`): an account with nothing calculated yet is
       // withheld (HoldingsPending, CALCULATION_REQUIRED); one pending with a calculation shows that.
+      // An account with nothing to calculate (no snapshot, no effective activity, no open lot) has
+      // no holdings: an empty list, not a pending one.
+      if (this.holdingsPending) throw new Error("HoldingsPending");
       const calculated = this.calculated.get(accountId);
-      if (this.holdingsPending || calculated === undefined) throw new Error("HoldingsPending");
+      if (calculated === undefined) {
+        if (!this.rows.some((r) => r.accountId === accountId && r.status === "POSTED")) return [];
+        throw new Error("HoldingsPending");
+      }
       return this.computeHoldings(calculated);
     });
   }

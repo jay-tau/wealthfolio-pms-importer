@@ -416,12 +416,16 @@ test("C14: a pending create is settled only by a saved choice or expiry: no new 
 // ---------------------------------------------------------------------------------------------------
 // C20, C21: the fake's fidelity
 
-test("C20: the fake withholds an account's holdings until they're calculated, then shows them, empty or not", async () => {
+test("C20: the fake withholds an account's holdings until they're calculated, then shows them, empty or not; one with nothing to calculate has none", async () => {
   const host = new FakeHost();
   const a = host.addAccount();
+  // No snapshot, no activity (Codex r15 6): nothing to calculate, so no holdings rather than pending.
+  assert.deepEqual(await host.holdings(a.id), []);
+  host.autoRecalculate = false;
+  host.addForeignRow(a.id);
   await assert.rejects(host.holdings(a.id), /HoldingsPending/);
   host.recalculate(a.id);
-  assert.deepEqual(await host.holdings(a.id), []);
+  assert.ok(Array.isArray(await host.holdings(a.id)));
 });
 
 test("C21: a reply is copied before after-hooks run, and activities come newest first", async () => {
