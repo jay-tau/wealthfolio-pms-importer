@@ -1375,7 +1375,9 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   the user types on a listing card) and Wealthfolio's own quote updates for confirmed listings. No
   `checkImport` the add-on makes sends one: its rows carry an asset ID, or an instrument type, INR
   and XNSE, which 3.13.1 takes as enough to skip its resolver's provider search, and a quote
-  currency, which skips its provider lookup for one (§4.1).
+  currency, which skips its provider lookup for one (§4.1). Creating the PMS account in a profile
+  whose base currency isn't INR has 3.13.1 register the INR pair (an FX asset, §7.2), as its own Add
+  Account does; no import of the add-on's writes one.
 - Parsers keep only allowlisted columns (§2.1). The client code is kept in memory for C2 and stored
   only as a salted hash.
 - Record IDs and name hashes are hashes; comments are fixed strings; a created account is named
