@@ -624,15 +624,16 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   import prices the add-on doesn't import and put statement values in Wealthfolio's log: an asset
   whose quote mode is MANUAL is refused wherever it comes from (recorded, recovered, an earlier
   attempt's binding, or newly resolved by `checkImport`), before anything is sent, and the final
-  guard (§4.1) reads every concrete asset's quote mode again, last, and refuses a trade going out
-  without an asset that now resolves to one (3.13.1's `checkImport` fills a resolved row's quote
-  mode from its asset, activities_service.rs, and its ticker search reports an existing asset's; the
-  fake does both) ("A security's Wealthfolio asset is priced manually …: switch it to market pricing
-  in Wealthfolio, then drop the files again"). Otherwise the user is asked to fix the asset in
-  Wealthfolio. "Every stored asset" is each traded listing's asset and each asset the account's
-  stored add-on trades are on; a profile that can't be read is a missing asset, and a stored trade's
-  asset no mapping owns refuses the drop too. These refusals are the host's, beside the check
-  report, and disable Import as a failed check does.
+  guard (§4.1) reads every concrete asset's profile again, then checks every trade going out with
+  `checkImport` once more, last, refusing one that resolves to a manually priced asset or, sent
+  without one, to any asset (3.13.1's `checkImport` fills each row's quote mode from its asset,
+  activities_service.rs, and its ticker search reports an existing asset's; the fake does both) ("A
+  security's Wealthfolio asset is priced manually …: switch it to market pricing in Wealthfolio,
+  then drop the files again"). Otherwise the user is asked to fix the asset in Wealthfolio. "Every
+  stored asset" is each traded listing's asset and each asset the account's stored add-on trades are
+  on; a profile that can't be read is a missing asset, and a stored trade's asset no mapping owns
+  refuses the drop too. These refusals are the host's, beside the check report, and disable Import
+  as a failed check does.
 - Stored listing fields are Wealthfolio's canonical ones from the search result (`canonicalSymbol`,
   `canonicalExchangeMic`), not the provider's `.NS` symbol. The instrument type is Wealthfolio's
   canonical one (an ETF or a fund's quote type is EQUITY, as Wealthfolio stores it); a result
