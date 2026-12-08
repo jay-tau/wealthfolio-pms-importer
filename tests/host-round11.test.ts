@@ -124,3 +124,14 @@ test("Codex 2, C5 (COST-, QUANTITY-TOLERANCE-EXCLUDES-BOUNDARY): a holding's cos
   assert.ok(!holdingsMatch([sec(1, 1)], expected("1", "1.00010000001")));
   assert.ok(!holdingsMatch([sec(1, 1)], expected("1.00010000001", "1")));
 });
+
+test("agy 1: were 3.13.1's check to keep a suffix (agy's reading), the final check's rule still refuses the new asset it would respell", async () => {
+  const { w, accountId } = await migratedThenGone("EXIND.NS");
+  // Every check echoes the symbol as sent.
+  w.host.tamperCheck = (rows) => rows.map((r) => (r.symbol === "EXIND" ? { ...r, symbol: "EXIND.NS" } : r));
+  const screen = await evaluateDrop(w.deps, accountId, statementOf(S01));
+  const base = w.host.calls.length;
+  const o = await importDrop(w.deps, screen);
+  assert.ok(o.kind === "failed" && o.error.code === "listing-spelling", JSON.stringify(o));
+  assert.equal(imports(w, base), 0);
+});
