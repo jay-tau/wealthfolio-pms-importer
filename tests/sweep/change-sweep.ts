@@ -339,6 +339,8 @@ const OPS: Op[] = [
     name: "create an account",
     setup: async () => {
       const w = world();
+      // A base currency other than INR: Create registers the INR pair, its own effect, allowed.
+      w.host.baseCurrency = "USD";
       w.host.addAccount({ name: "Made-up other" });
       const st = await firstRunState(w.deps, statementOf(S01));
       return { w, accountId: "", fingerprint: st.fingerprint };
@@ -706,8 +708,9 @@ const rowsOf = (h: FakeHost) => JSON.stringify(h.rows.map(({ seq: _, id: _id, cr
 function invariants(c: Ctx, label: string, found: string[], quotes: string[] = found, always: string[] = found): void {
   if (c.w.host.quotes.length) quotes.push(`${label}: a quote written into a manually priced asset`);
   // Wealthfolio's own side effects of an import: an FX asset for a currency other than the account's
-  // (none here is ever right), and checkImport's provider requests (none of the add-on's needs one).
-  if (c.w.host.assets.some((a) => a.instrumentType === "FX")) quotes.push(`${label}: an FX asset written`);
+  // (none here is ever right; Create's own pair for an account in another currency than the base is
+  // the user's create, and allowed), and checkImport's provider requests (none of the add-on's needs one).
+  if (c.w.host.fxWrites.some((x) => x.by === "import")) quotes.push(`${label}: an FX asset written`);
   if (c.w.host.providerRequests.length) always.push(`${label}: ${c.w.host.providerRequests.length} provider request(s) from checkImport`);
   for (const a of c.w.host.accounts) {
     const rows = c.w.host.addonRows(a.id);
