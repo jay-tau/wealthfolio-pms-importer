@@ -1514,40 +1514,45 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   count as absent; a generation, being random, is compared as one; and a row's creation time is the
   clock's, left out); a run that failed may leave, after the change, only what the protocol leaves
   on purpose (staging, uncommitted interval keys, asset recording, a confirmation's index entry and
-  owner key), and rows only if the reference sends the very same ones, and then the same operation,
-  run afresh after the failure, must finish the drop; and no add-on row may be left that its record
-  doesn't cover, nor a quote written for a MANUAL asset, nor an FX asset an import writes (Create's
-  own pair is the user's, allowed: the create op runs on a USD base), nor any provider request made
-  by `checkImport` (that last in any run, wherever the change falls; the clean run too). A change is
-  excused only inside a validation group (marked in the code; a write with one read right before it
-  is a group of that read) that read the changed dependency before it, won't read it again, and
-  whose write is still to come: the import's runs from its final guard to `import`. Wherever a
-  change falls, a quote written for a MANUAL asset, or an FX asset written, fails the sweep unless
-  the change came inside the stated exception: before the mark's record re-read, the mark, the zone
-  read or `import` itself, the last four calls, checked by structure on each clean run. A
-  `checkImport` counts as reading an asset's profile only when it has a trade (a cash-only
-  recovery's final check reads the account alone). (Run against the previous final guard, this rule
-  finds the case it was written for: a second traded asset switched to manual pricing while the
-  guard read a later profile. Against round 7's final `checkImport`, which sent the asset IDs, the
-  sweep finds the two cases Codex reproduced: an unused asset deleted before it, after which the run
-  fails having sent rows the same drop can't finish, and one deleted and made again priced manually,
-  which gets a quote. Against the next one (the design reviewed in round 8), which also dropped the
-  quote currency, every run of the three imports makes provider requests, 4 to 18 a run, and an
-  account's currency changed between the guard's account read and its final check leaves an FX asset
-  behind, with rows sent: 11 pairs of the first import, 24 of the next.) Changes after an
-  operation's last write, or to the very key it has just published, are counted apart, the
-  invariants still checked. Its findings are fixed: in round 4, an account archived while a mapping
-  change's guard read asset profiles, a manual asset appearing after the final guard's
-  re-resolution, an account hidden or a committed row edited between Forget's or a release's writes,
-  another client's record on an account just created; in round 5, a created account changed before
-  its choice was saved, a confirmation that left an index entry or owner key a reconfirmation
-  repairs, and a recovery sending only cash without re-reading the assets step 1 checked; in round
-  6, an interval key the drop wrote deleted before its checkpoint; in round 7, a trade's asset
-  deleted, alone or replaced by a manually priced one, before the final `checkImport` (and, run
-  against a mutant without the final guard's owner reads, an ISIN outside the drop claiming the
-  asset), and the final guard's own reads of owners after the storage keys, and the checkpoint's
-  re-evaluation, whose reads the group didn't compare again; in round 8, the final check's provider
-  requests and the account re-currencied under it.
+  owner key; a staged batch must be the evaluated drop's, its dates and plan hash, and keep an
+  earlier attempt's mark: as it was, settled once `import` answers and never unsettled again, or a
+  new mark after it), and rows only if the reference sends the very same ones, and then the same
+  operation, run afresh after the failure, must finish the drop (a fresh import waits out a hold ten
+  minutes from the mark); and no add-on row may be left that its record doesn't cover (wherever the
+  change falls, inside a group's gap too), nor a quote written for a MANUAL asset, nor an FX asset
+  an import writes (Create's own pair is the user's, allowed: the create op runs on a USD base), nor
+  any provider request made by `checkImport` (that last in any run, wherever the change falls; the
+  clean run too). A change is excused only inside a validation group (marked in the code; a write
+  with one read right before it is a group of that read) that read the changed dependency before it,
+  won't read it again, and whose write is still to come: the import's runs from its final guard to
+  `import`. Wherever a change falls, a quote written for a MANUAL asset, or an FX asset written,
+  fails the sweep unless the change came inside the stated exception: before the mark's record
+  re-read, the mark, the zone read or `import` itself, the last four calls, checked by structure on
+  each clean run. A `checkImport` counts as reading an asset's profile only when it has a trade (a
+  cash-only recovery's final check reads the account alone). (Run against the previous final guard,
+  this rule finds the case it was written for: a second traded asset switched to manual pricing
+  while the guard read a later profile. Against round 7's final `checkImport`, which sent the asset
+  IDs, the sweep finds the two cases Codex reproduced: an unused asset deleted before it, after
+  which the run fails having sent rows the same drop can't finish, and one deleted and made again
+  priced manually, which gets a quote. Against the next one (the design reviewed in round 8), which
+  also dropped the quote currency, every run of the three imports makes provider requests, 4 to 18 a
+  run, and an account's currency changed between the guard's account read and its final check leaves
+  an FX asset behind, with rows sent: 11 pairs of the first import, 24 of the next.) Changes after
+  an operation's last write, or to the very key it has just published, are counted apart, the
+  invariants still checked; the last write is the live run's own, from its trace, so a change after
+  the clean run's last write that the run answers with a write of its own (a repair) is checked like
+  any other: 10 pairs of the two confirmations. Its findings are fixed: in round 4, an account
+  archived while a mapping change's guard read asset profiles, a manual asset appearing after the
+  final guard's re-resolution, an account hidden or a committed row edited between Forget's or a
+  release's writes, another client's record on an account just created; in round 5, a created
+  account changed before its choice was saved, a confirmation that left an index entry or owner key
+  a reconfirmation repairs, and a recovery sending only cash without re-reading the assets step 1
+  checked; in round 6, an interval key the drop wrote deleted before its checkpoint; in round 7, a
+  trade's asset deleted, alone or replaced by a manually priced one, before the final `checkImport`
+  (and, run against a mutant without the final guard's owner reads, an ISIN outside the drop
+  claiming the asset), and the final guard's own reads of owners after the storage keys, and the
+  checkpoint's re-evaluation, whose reads the group didn't compare again; in round 8, the final
+  check's provider requests and the account re-currencied under it.
 - **Property tests with [Hegel](https://hegel.dev/)** (TypeScript):
   - A generator of made-up, internally consistent periods (deposits, buys with and without STT,
     sales across lots, pending trades, sub-paisa precision, half-paisa ties) that renders them in the
@@ -1558,30 +1563,38 @@ Each is added only with a real export, a made-up fixture in the same layout, and
     checkpoint, recovery; each interruption drawn from every call the run makes, counted first on a
     copy of the world, and asserted to land) against an in-memory fake of the host (as 3.13.1 does:
     holdings withheld until calculated, cash dust left out, activities newest first, by date, then
-    creation time, then ID, replies copied before after-hooks; `checkImport` fills a row's quote
-    mode and quote currency from its asset, and a blank currency from the asset its ID names or, for
-    a cash row, the account, and gives no quote mode for an explicit ID whose asset is gone; a trade
-    without an asset ID and without the metadata to skip the resolver goes through it (the
-    share-class rewrite, local lookups, and on a miss a provider search, recorded), and a trade
-    still without a quote currency asks a provider for one (recorded: tests assert none ever is);
-    `import` puts a trade on what its instrument finds (the upper-cased key, then a case-insensitive
-    match; 3.13.1's fallback to a sent ID still naming the row's identity never applies in the fake,
-    its lookup finding any such asset), reads an XNSE trade's symbol in `checkImport`, and in its
-    lookups, as 3.13.1 does (trimmed, an INR venue's suffix stripped), makes a new asset under its
-    canonical identity (that, in capitals), stores an empty row currency as the one it resolves,
-    reads a blank account currency (by Rust's whitespace rule) as the base currency's (USD the last
-    fallback), in `checkImport` too, and prepares every row before setting duplicates apart: its
-    asset found or made, an inactive one made active again, an FX asset for a row's currency other
-    than the account's (cash rows too) or an asset's quote currency other than both, and a quote
-    from each trade on a manually priced asset, all kept whatever happens next; `create` registers a
-    currency pair with the base currency before the account, kept when the create fails; `fxWrites`
-    says which call wrote each FX asset; holdings floats are converted at each value's least decimal
-    scale, where 3.13.1 keeps the scale its arithmetic gives, which can move the float a unit in its
-    last place, well inside the check's ₹0.0001). After every step: settled cash equals the Bank
-    Book, lots equal Open Lots, no record ID is stored twice, nothing is imported while a check
-    fails, and the checkpoint never moves backwards. Random cases run beside a fixed-seed batch that
-    reaches every path the test asserts it reached (Forget succeeding among them, the rarest), so
-    that check doesn't depend on what a random batch happened to draw.
+    creation time, then ID, a reply copied as it's given, before anything yields, the caller's own
+    changes before it awaits included; `checkImport` fills a row's quote mode and quote currency
+    from its asset, and a blank currency from the asset its ID names or, for a cash row, the
+    account, and gives no quote mode for an explicit ID whose asset is gone; a trade without an
+    asset ID and without the metadata to skip the resolver goes through it (the share-class rewrite,
+    local lookups, and on a miss a provider search, recorded), and a trade still without a quote
+    currency asks a provider for one (recorded: tests assert none ever is); `import` puts a trade on
+    what its instrument finds (the upper-cased key, then each asset's stored symbol upper-cased and
+    its exchange compared ignoring ASCII case, neither stored field trimmed; 3.13.1's fallback to a
+    sent ID still naming the row's identity never applies in the fake, its lookup finding any such
+    asset), reads an XNSE trade's symbol in `checkImport`, and in its lookups, as 3.13.1 does
+    (trimmed, an INR venue's suffix stripped), makes a new asset under the canonical identity of
+    that symbol (in capitals, a suffix stripped again: `EXIND.NS.NS` makes `EXIND`), fills only an
+    empty row currency in `checkImport` (a whitespace one is invalid there) and a blank one,
+    whitespace-only too, from the account in `import`, before the row is prepared, reads a blank
+    account currency (by Rust's whitespace rule) as the base currency's (USD the last fallback), in
+    `checkImport` too, and prepares every row before setting duplicates apart: its asset found or
+    made, an inactive one made active again, an FX asset for a row's currency other than the
+    account's (cash rows too) or an asset's quote currency other than both, and a quote from each
+    trade on a manually priced asset, all kept whatever happens next; duplicates are found by record
+    ID alone (3.13.1 also matches a row with an ID against stored rows without one by their fields,
+    which C3 keeps out of an admitted account); each persisted row names its own index in the call;
+    imports the client gave up on land each on its own, one failing not stopping the rest; `create`
+    registers a currency pair with the base currency before the account, kept when the create fails;
+    `fxWrites` says which call wrote each FX asset; holdings floats are converted at each value's
+    least decimal scale, where 3.13.1 keeps the scale its arithmetic gives, which can move the float
+    a unit in its last place, well inside the check's ₹0.0001). After every step: settled cash
+    equals the Bank Book, lots equal Open Lots, no record ID is stored twice, nothing is imported
+    while a check fails, and the checkpoint never moves backwards. Random cases run beside a
+    fixed-seed batch that reaches every path the test asserts it reached (Forget succeeding among
+    them, the rarest), and only that batch's paths are counted, so the check neither depends on what
+    a random batch happened to draw nor lets one stand in for a path the seeded batch lost.
   - Shrunk failures are saved as fixtures. Hand-calculated fixtures stay as the independent
     expected answers.
 - **UI properties with [Bombadil](https://github.com/antithesishq/bombadil)**: it explores the page in
