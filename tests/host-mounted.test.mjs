@@ -1030,6 +1030,36 @@ test("mounted: a create whose choice write landed though its reply was lost, its
   await p.close();
 });
 
+test("mounted: a choice found saved when Create looks, the read after it failing: the notice stands beside the stale text until a read succeeds", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  const theirs = await p.evaluate(() => window.harness.host.addAccount({ name: "Made-up theirs" }).id);
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor();
+  // Another tab saves its choice right after Create's first read of it; the read after the answer
+  // fails at its first call.
+  await p.evaluate(([c, id]) => {
+    let reads = 0;
+    window.harness.host.hooks.push((e) => {
+      if (e.name === "storageGet" && e.phase === "after" && String(e.args[0]).startsWith("client:") && ++reads === 1) window.harness.saveChoice(c, id);
+      if (reads > 0 && !window.failed && e.name === "storageGet" && e.phase === "before" && e.args[0] === "salt") {
+        window.failed = true;
+        throw new Error("unreachable");
+      }
+    });
+  }, [CLIENT, theirs]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => window.failed === true);
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
+  assert.equal(await p.getByText("Another tab has already chosen an account for these statements, and that choice stands.").count(), 1, "shown while the read can't confirm it");
+  // A read that succeeds shows the choice: the notice stands.
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor({ state: "detached" });
+  assert.equal(await p.getByText("Another tab has already chosen an account for these statements, and that choice stands.").count(), 1);
+  assert.deepEqual(errors.filter((x) => !/unreachable/.test(x)), []);
+  await quiet();
+  await p.close();
+});
+
 test("mounted: a refused confirmation keeps its message through the read and the ranking after it", { skip }, async () => {
   const { p, errors, quiet } = await page();
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
