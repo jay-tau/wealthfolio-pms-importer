@@ -1,0 +1,529 @@
+// The add-on's page in a browser, the way Wealthfolio 3.13.1 runs it, driven through every fixture
+// scenario of spec §11 as a user would: the drop, the first-run questions, the check screen, Import
+// and its stages, the read-back and checkpoint, refusals, recovery after an interrupted import, and
+// Forget. The page runs in a sandbox="allow-scripts" srcdoc iframe under 3.13.1's add-on CSP (the
+// CAS importer's harness approach), with its real analysis worker, on step 7's fake host
+// (tests/browser/harness.tsx); the page is set from a string (no server, no port) in Playwright's
+// headless Chromium. Made-up fixtures only. Skipped where Playwright's Chromium isn't installed
+// (`pnpm exec playwright-core install chromium`).
+//
+// After every check screen, the UI properties hold (Bombadil's, spec §11, checked here as
+// invariants; tests/bombadil/spec.ts states them for Bombadil):
+// - Import is enabled only when the drop is importable: the verdict matches, no check fails, no
+//   refusal stands;
+// - nothing is written while a refusal shows;
+// - no on-screen text carries a cell value or a file name (the listing cards' printed name and ISIN
+//   aside, spec §5);
+// - every refusal has a way out: each failing check says what to compare or do, and the drop zone
+//   takes new files.
+
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { after, before, test } from "node:test";
+import react from "@vitejs/plugin-react";
+import { build } from "vite";
+
+const { chromium } = await import("playwright-core");
+const skip = existsSync(chromium.executablePath()) ? false : "Playwright's Chromium isn't installed";
+
+// Wealthfolio 3.13.1's add-on CSP (apps/frontend/addon-sandbox.html), its bootstrap script's hash
+// replaced by the harness's.
+const csp = (hash) =>
+  `default-src 'none'; script-src 'sha256-${hash}' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; ` +
+  "media-src data: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+
+const FIX = "tests/fixtures/";
+const read = (p) => readFileSync(FIX + p, "utf8");
+const json = (p) => JSON.parse(read(p));
+const step = (dir, name) => {
+  const s = json(`${dir}/expected.json`).steps.find((x) => x.drop === name || x.drop.startsWith(name + ":") || x.drop.startsWith(name + " "));
+  assert.ok(s, `${dir}: ${name}`);
+  return s;
+};
+const S01 = () => step("s01-inception", "s01").files;
+const S02 = () => step("s02-overlap", "s02").files;
+const S03 = () => step("s03-next-day", "s03").files;
+
+let browser;
+let tab;
+let frame;
+/** Every console message of every level, from the page and its frames: none may carry a value. */
+const consoleLines = [];
+/** Every file name a test dropped: none may reach the screen or the console. */
+const droppedNames = new Set();
+let drops = 0;
+
+before(async () => {
+  if (skip) return;
+  const output = await build({
+    configFile: false, logLevel: "silent", cacheDir: ".cache/vite-browser-test", plugins: [react()],
+    define: { "process.env.NODE_ENV": JSON.stringify("production") },
+    build: { write: false, minify: false, lib: { entry: "tests/browser/harness.tsx", formats: ["iife"], name: "harness" } },
+  });
+  const script = (Array.isArray(output) ? output[0] : output).output[0].code.replace(/<\/script/gi, "<\\/script");
+  const hash = createHash("sha256").update(script).digest("base64");
+  const doc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp(hash)}"><div id="root"></div><script>${script}</script>`;
+  const page = `<!doctype html><meta charset="utf-8"><iframe sandbox="allow-scripts" style="width:100%;height:100vh;border:0"></iframe><script>
+addEventListener("message", ({ data }) => { if (data && data.ready) window.ready = true; });
+document.querySelector("iframe").srcdoc = ${JSON.stringify(doc).replace(/<\//g, "<\\/")};
+</script>`;
+  browser = await chromium.launch();
+  tab = await browser.newPage();
+  tab.setDefaultTimeout(30_000);
+  tab.on("console", (m) => consoleLines.push(m.text()));
+  tab.on("pageerror", (e) => consoleLines.push(`pageerror ${e.message}`));
+  await tab.route("http://sandbox.test/**", (route) => route.fulfill({ contentType: "text/html; charset=utf-8", body: page }));
+  await tab.goto("http://sandbox.test/");
+  await tab.waitForFunction(() => window.ready === true);
+  frame = tab.frames()[1];
+  assert.ok(frame, "the add-on's frame");
+});
+
+after(async () => {
+  await browser?.close();
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Driving the page
+
+const h = (fn, arg) => frame.evaluate(fn, arg);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const reset = () => h(() => window.harness.reset());
+const button = (name) => frame.getByRole("button", { name, exact: true });
+
+/** Drops the files (by kind → fixture path) through the page's file input, each under a made-up name. */
+async function dropFiles(files) {
+  const paths = Array.isArray(files) ? files : Object.values(files);
+  const payload = paths.map((p, i) => {
+    const name = `private-statement-${++drops}-${i}.csv`;
+    droppedNames.add(name);
+    return { name, mimeType: "text/csv", buffer: Buffer.from(typeof p === "string" && p.endsWith(".csv") ? read(p) : p) };
+  });
+  await frame.locator('input[type="file"]').setInputFiles(payload);
+}
+
+/** Waits for one of: the check screen, the first-run questions, or an alert, and says which. */
+async function settle(timeout = 60_000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    const state = await h(() => {
+      if (document.querySelector('[role="status"][aria-busy="true"]')) return "busy";
+      if (document.querySelector("[data-verdict]")) return "checked";
+      if ([...document.querySelectorAll("button")].some((b) => /^(Create an account named PMS|Confirm this listing|Use this account)$/.test(b.textContent ?? ""))) return "first-run";
+      if (document.querySelector('[role="alert"]')) return "alert";
+      return "busy";
+    });
+    if (state !== "busy") return state;
+    await sleep(50);
+  }
+  throw new Error("the page didn't settle");
+}
+
+/** Answers the first-run questions as a user would: a new account, then each card's preselected listing. */
+async function answerFirstRun({ create = true, until = "[data-verdict]" } = {}) {
+  const end = Date.now() + 60_000;
+  while (Date.now() < end) {
+    if (await frame.locator(until).count()) return;
+    const createButton = button("Create an account named PMS");
+    if (create && (await createButton.count()) && (await createButton.isEnabled())) {
+      await createButton.click();
+      await sleep(30);
+      continue;
+    }
+    let clicked = false;
+    for (const b of await button("Confirm this listing").all()) {
+      if (await b.isEnabled()) {
+        await b.click();
+        clicked = true;
+        break;
+      }
+    }
+    await sleep(clicked ? 30 : 50);
+  }
+  throw new Error("the first run didn't finish");
+}
+
+/** The check screen as data: each check's status, the verdict, Import's state, the refusals. */
+const screen = () => h(() => ({
+  verdict: document.querySelector("[data-verdict]")?.getAttribute("data-verdict") ?? null,
+  verdictText: document.querySelector("[data-verdict]")?.textContent ?? null,
+  checks: Object.fromEntries([...document.querySelectorAll("[data-check]")].map((e) => [e.getAttribute("data-check"), e.getAttribute("data-status")])),
+  hints: [...document.querySelectorAll("[data-check]")].filter((e) => e.getAttribute("data-status") === "fail").map((e) => !!e.querySelector("[data-hint]")),
+  blockers: [...document.querySelectorAll("[data-blocker]")].map((e) => e.getAttribute("data-blocker")),
+  importEnabled: (() => {
+    const b = document.querySelector("[data-import]");
+    return b ? !b.disabled : null;
+  })(),
+  importText: document.querySelector("[data-import]")?.textContent ?? null,
+  dropEnabled: !document.querySelector('input[type="file"]').disabled,
+  hold: document.querySelector("[data-hold]")?.textContent ?? null,
+  summary: document.querySelector("[data-summary]")?.textContent ?? null,
+  text: document.body.innerText,
+}));
+
+/** On-screen text outside the listing cards (whose printed name and ISIN are spec §5's). */
+const screenText = () => h(() => {
+  const copy = document.body.cloneNode(true);
+  for (const card of copy.querySelectorAll("[data-listing-card], script, style")) card.remove();
+  // innerText needs layout: the copy is measured once attached and hidden.
+  copy.style.display = "none";
+  document.documentElement.appendChild(copy);
+  const text = copy.textContent ?? "";
+  copy.remove();
+  return text;
+});
+
+/** Values the dropped files hold that must never reach the screen or the console. */
+function forbidden(paths) {
+  const out = new Set(droppedNames);
+  for (const p of paths) {
+    const text = p.endsWith(".csv") ? read(p) : p;
+    for (const cell of text.split(/[,\n"]/)) {
+      const c = cell.trim();
+      if (/EXAMPLE|^IN[EF]000[A-Z0-9]{5}\d$|^ZZ\d{4}$/.test(c) && c.length >= 6) out.add(c);
+      // Amounts, prices and balances: any figure with a decimal point (the page shows none).
+      if (/^-?\d[\d,]*\.\d+$/.test(c) && Number(c.replace(/,/g, "")) !== 0) out.add(c);
+    }
+  }
+  return [...out];
+}
+
+/**
+ * The UI properties, after every check screen (see the header). `writes` runs the clicks a user
+ * might make on a refused screen; nothing they do may write.
+ */
+async function properties(files, label) {
+  const s = await screen();
+  const fail = Object.values(s.checks).includes("fail");
+  // Import is enabled only when the drop is importable.
+  if (s.importEnabled) {
+    assert.equal(s.verdict, "matches", `${label}: Import on with a verdict that doesn't match`);
+    assert.equal(fail, false, `${label}: Import on with a failing check`);
+    assert.deepEqual(s.blockers, [], `${label}: Import on with a refusal`);
+  }
+  if (s.verdict === "matches") assert.equal(fail, false, `${label}: "Matches" beside a cross`);
+  // Every refusal has a way out.
+  if (s.verdict === "differs") {
+    assert.ok(s.hints.every(Boolean), `${label}: a failing check without a way out`);
+    assert.equal(s.dropEnabled, true, `${label}: the drop zone is off`);
+    // Nothing is written while it shows: pressing Import (off) and waiting writes nothing.
+    const before = await h(() => window.harness.snapshot());
+    await frame.locator("[data-import]").click({ force: true, timeout: 2_000 }).catch(() => {});
+    await sleep(100);
+    assert.equal(await h(() => window.harness.snapshot()), before, `${label}: written while a refusal shows`);
+  }
+  // No cell value or file name on screen.
+  const text = await screenText();
+  for (const v of forbidden(Object.values(files))) assert.ok(!text.includes(v), `${label}: the screen shows a value or file name${process.env.PMS_DEBUG ? ` ${JSON.stringify(v)} in ${JSON.stringify(text)}` : ""}`);
+  return s;
+}
+
+/** Drops the files, answers what's asked, and waits for the check screen. */
+async function check(files, label, { firstRun = true } = {}) {
+  await dropFiles(files);
+  const state = await settle();
+  if (state === "first-run") {
+    assert.ok(firstRun, `${label}: asked the first-run questions again`);
+    await answerFirstRun();
+  }
+  await frame.locator("[data-verdict]").waitFor();
+  await settleChecked();
+  return properties(files, label);
+}
+
+/** Waits until nothing is busy and the check screen is shown. */
+async function settleChecked() {
+  await frame.waitForFunction(() => !document.querySelector('[role="status"][aria-busy="true"]') && document.querySelector("[data-verdict]"), null, { timeout: 60_000 });
+}
+
+/** The statuses expected.json lists for a step. */
+function expectChecks(label, want, got) {
+  if (!want || typeof want === "string") return;
+  const expected = Object.fromEntries(Object.entries(want).map(([k, v]) => [k, typeof v === "string" ? v : v.result]));
+  assert.deepEqual(Object.fromEntries(Object.keys(expected).map((k) => [k, got[k]])), expected, `${label}: checks`);
+}
+
+/** Presses Import and waits for its outcome. */
+async function pressImport(label) {
+  await h(() => window.harness.stages());
+  await frame.locator("[data-import]").click();
+  await frame.locator("[data-outcome]").waitFor({ timeout: 150_000 });
+  const outcome = await h(() => ({
+    kind: document.querySelector("[data-outcome]").getAttribute("data-outcome"),
+    batchOpen: document.querySelector("[data-outcome]").getAttribute("data-batch-open"),
+    text: document.querySelector("[data-outcome]").textContent,
+  }));
+  const stages = await h(() => window.harness.stages());
+  return { ...outcome, stages, label };
+}
+
+/** An admitted drop, imported: its checks as expected, its outcome, its checkpoint. */
+async function imports(dir, name, { files, firstRun = true, sent, checks, checkpoint = true } = {}) {
+  const s = step(dir, name);
+  const label = `${dir} ${name}`;
+  const scr = await check(files ?? s.files, label, { firstRun });
+  expectChecks(label, checks ?? s.checks, scr.checks);
+  assert.equal(scr.verdict, "matches", `${label}: ${scr.verdictText}`);
+  assert.equal(scr.importEnabled, true, `${label}: Import on`);
+  const o = await pressImport(label);
+  assert.equal(o.kind, "imported", `${label}: ${o.text}`);
+  if (sent !== undefined) assert.ok(o.text.includes(sent === 0 ? "Nothing new was sent" : `Imported ${sent} activit`), `${label}: ${o.text}`);
+  const accountId = (await h(() => window.harness.accounts()))[0].id;
+  if (s.checkpoint && checkpoint) {
+    const r = await h((id) => window.harness.record(id), accountId);
+    assert.equal(r.to, s.checkpoint.to, `${label}: checkpoint`);
+    assert.equal(r.batch, null, `${label}: no batch left open`);
+  }
+  return { o, accountId, scr };
+}
+
+/** A refused drop: its checks as expected, Import off, and (properties) nothing written. */
+async function refused(files, label, want, opts = {}) {
+  const scr = await check(files, label, opts);
+  expectChecks(label, want, scr.checks);
+  assert.equal(scr.verdict, "differs", `${label}: refused`);
+  assert.equal(scr.importEnabled, false, `${label}: Import off`);
+  return scr;
+}
+
+const accountOf = async () => (await h(() => window.harness.accounts()))[0].id;
+
+// ---------------------------------------------------------------------------------------------------
+// The scenarios
+
+test("browser s01, s09, s11c–d, s13: inception, first run, check screen, import with each stage, read-back and checkpoint", { skip }, async () => {
+  await reset();
+  // Each call takes a few milliseconds, as a real one does, so every stage is drawn.
+  await h(() => window.harness.setLatency(5));
+  const { o, scr } = await imports("s01-inception", "s01", { sent: 20 });
+  await h(() => window.harness.clearHooks());
+  assert.ok(o.text.includes("Wealthfolio's holdings match the statement"), o.text);
+  // Each stage shown, in order: step 1 again, staging, the send, the read-back, the holdings wait, step 4.
+  const order = ["rerun", "stage", "import", "read-back", "wait", "publish"];
+  assert.deepEqual(o.stages.filter((x, i, a) => a.indexOf(x) === i), order, JSON.stringify(o.stages));
+  assert.match(scr.verdictText, /^Matches the statement up to \d\d\/\d\d\/\d{4}$/);
+  assert.match(scr.summary, /20 activities to add/);
+  const accountId = await accountOf();
+  assert.equal(await h((id) => window.harness.addonRows(id), accountId), 20);
+  // Re-dropping asks nothing again: straight to the check screen, nothing new (the checkpoint stays).
+  await imports("s04-redrop", "s01 again", { files: S01(), firstRun: false, sent: 0, checkpoint: false });
+  assert.equal((await h((id) => window.harness.record(id), accountId)).to, "2026-11-19");
+
+  for (const [dir, names] of [["s09-same-day-lots", ["s09"]], ["s11-ledger-precision", ["c", "d"]], ["s13-start-before-ledger", ["a", "b", "c"]]]) {
+    await reset();
+    for (const [i, name] of names.entries()) await imports(dir, name, { firstRun: i === 0 });
+  }
+});
+
+test("browser s02, s03, s04, s12: overlaps and carry-ins import only what's new; re-drops send nothing", { skip }, async () => {
+  await reset();
+  await imports("s01-inception", "s01");
+  await imports("s02-overlap", "s02", { firstRun: false, sent: 6 });
+  await reset();
+  await imports("s01-inception", "s01");
+  await imports("s03-next-day", "s03", { firstRun: false });
+  await imports("s04-redrop", "s01 again", { files: S01(), firstRun: false, sent: 0 });
+  await imports("s04-redrop", "s02 again", { files: S02(), firstRun: false, sent: 0 });
+  for (const name of ["a", "b", "c"]) await imports("s12-pending-across", name, { firstRun: false });
+});
+
+test("browser s05: a gap and a changed timezone are refused with a way out; another client's files ask for their own account", { skip }, async () => {
+  await reset();
+  await imports("s01-inception", "s01");
+  const gap = await refused(step("s05-refusals", "gap").files, "gap", step("s05-refusals", "gap").checks, { firstRun: false });
+  assert.match(gap.text, /Your last import ended \d\d\/\d\d\/\d{4}\. These files start \d\d\/\d\d\/\d{4}\. Download them from \d\d\/\d\d\/\d{4}\./);
+  // Another client's files: the first run asks again, and doesn't offer this client's account.
+  await dropFiles(step("s05-refusals", "different client code").files);
+  assert.equal(await settle(), "first-run");
+  const text = (await screen()).text;
+  assert.match(text, /One account isn't offered: another client's statements were imported into it/);
+  await h(() => window.harness.setTimezone("UTC"));
+  const zone = await refused(S03(), "timezone", step("s05-refusals", "changed timezone").checks, { firstRun: false });
+  assert.match(zone.text, /Set Wealthfolio's timezone back/);
+  await h(() => window.harness.setTimezone("Asia/Kolkata"));
+  await imports("s03-next-day", "s03", { firstRun: false });
+});
+
+test("browser s06, s07: each tampering refuses with its check; the parser's refusals show C1 and C2 only, the rest not checked", { skip }, async () => {
+  for (const s of json("s06-each-check/expected.json").steps) {
+    if (!s.checks || !s.files) continue;
+    await reset();
+    const files = { ...S01(), ...s.files };
+    if (s.drop === "C3 tampered") {
+      // A manual activity in the account: the first run is answered on the untampered files first.
+      await check(S01(), "C3 setup");
+      await h((id) => window.harness.addForeignRow(id), await accountOf());
+      // Dropping the same files again: the evaluation sees the foreign row.
+    }
+    const parserRefusal = /^C[12] /.test(s.drop);
+    const scr = await refused(files, s.drop, s.checks, { firstRun: true });
+    if (parserRefusal) {
+      // Every check after the refusing one is listed as not checked, with one explanation.
+      const later = Object.entries(scr.checks).filter(([c]) => !["C1", "C2"].includes(c));
+      assert.ok(later.length === 9 && later.every(([, st]) => st === "not-evaluated"), `${s.drop}: later checks not checked`);
+      assert.match(scr.text, /The checks after these weren't run/);
+    }
+  }
+  for (const s of json("s07-unknown-rows/expected.json").steps) {
+    await reset();
+    const scr = await refused(s.files, s.drop, undefined);
+    assert.equal(scr.checks.C1, "fail", s.drop);
+    assert.match(scr.text, /This add-on doesn't handle this yet/);
+  }
+});
+
+test("browser s08: a restated overlap fails C11 and a deleted earlier activity fails C3, each saying how to start over", { skip }, async () => {
+  await reset();
+  await imports("s01-inception", "s01");
+  const restated = await refused(step("s08-restated", "restated overlap").files, "restated", step("s08-restated", "restated overlap").checks, { firstRun: false });
+  assert.match(restated.text, /forget the account in Settings below/);
+  // The user deletes T1's STT FEE in Wealthfolio.
+  const t1 = ["trade", "INE000X01014", "2026-11-16", "2026-11-16", "BUY", "NSE", "7", "100.125", "0.0633", 0];
+  const id = `ws1:${createHash("sha256").update(JSON.stringify(["stt", ...t1])).digest("hex")}`;
+  await h((x) => window.harness.deleteRow(x), id);
+  const deleted = await refused(step("s08-restated", "deleted earlier activity").files, "deleted", step("s08-restated", "deleted earlier activity").checks, { firstRun: false });
+  assert.match(deleted.text, /changed or deleted/);
+});
+
+test("browser s10 a–c: an interrupted import is held, then recovered by the same files; another drop is refused meanwhile", { skip }, async () => {
+  await reset();
+  await check(S01(), "s10 first run");
+  await h(() => window.harness.crashImportAfterPart("2026-11-18"));
+  const first = await pressImport("s10 crash");
+  assert.equal(first.kind, "failed");
+  assert.equal(first.batchOpen, "true");
+  assert.match(first.text, /drop the same files again to finish it/);
+  await h(() => window.harness.clearHooks());
+  const accountId = await accountOf();
+  assert.equal(await h((x) => window.harness.addonRows(x), accountId), 10);
+  // c: another drop while the batch is open.
+  const c = await refused(S03(), "s10 c", step("s10-interrupted", "c").checks, { firstRun: false });
+  assert.match(c.text, /An import of \d\d\/\d\d\/\d{4} to \d\d\/\d\d\/\d{4} didn't finish/);
+  // a: the same files again: held, with the time left, until the crashed submission can't land.
+  const held = await refused(S01(), "s10 held", undefined, { firstRun: false });
+  assert.deepEqual(held.blockers, ["import-pending"]);
+  assert.match(held.hold, /About \d+ min \d\d s left/);
+  await h(() => window.harness.advance(10 * 60_000 + 1_000));
+  await button("Check again").click();
+  await settleChecked();
+  const recovery = await properties(S01(), "s10 recovery");
+  assert.equal(recovery.importEnabled, true);
+  assert.equal(recovery.importText, "Finish the import");
+  assert.match(recovery.summary, /finish an import of the same files/);
+  const o = await pressImport("s10 a");
+  assert.equal(o.kind, "imported", o.text);
+  assert.match(o.text, /Imported 10 activities/);
+  assert.equal(await h((x) => window.harness.addonRows(x), accountId), 20);
+});
+
+test("browser s10 b: a crash in step 4 is recovered by the same files sending nothing, the holdings checked again", { skip }, async () => {
+  await reset();
+  await check(S01(), "s10 b first run");
+  await h(() => window.harness.crashAfterSet("interval:", 2));
+  const first = await pressImport("s10 b crash");
+  assert.equal(first.kind, "failed");
+  assert.equal(first.batchOpen, "true");
+  await h(() => window.harness.clearHooks());
+  const scr = await check(S01(), "s10 b again", { firstRun: false });
+  assert.equal(scr.importText, "Finish the import");
+  const o = await pressImport("s10 b");
+  assert.match(o.text, /Nothing new was sent/);
+  assert.match(o.text, /holdings match/);
+  assert.ok(o.stages.includes("wait"), JSON.stringify(o.stages));
+});
+
+test("browser s10 d–h: Forget, behind a confirmation; an interrupted Forget refuses drops until it's pressed again; then a fresh inception", { skip }, async () => {
+  await reset();
+  await imports("s01-inception", "s01");
+  const accountId = await accountOf();
+  const oldGeneration = (await h((x) => window.harness.record(x), accountId)).generation;
+  const forget = async () => {
+    await frame.locator(`[data-account="${accountId}"]`).getByRole("button", { name: "Forget this account…" }).click();
+    const dialog = frame.getByRole("alertdialog", { name: "Forget this account?" });
+    await dialog.waitFor();
+    await dialog.getByRole("button", { name: "Forget it" }).click();
+    await frame.waitForFunction(() => [...document.querySelectorAll('section[aria-label="Settings"] [role="status"]')].length > 0);
+    const text = await frame.locator('section[aria-label="Settings"] [role="status"]').first().textContent();
+    return text;
+  };
+  // "Keep it" closes the confirmation, writing nothing.
+  const before = await h(() => window.harness.snapshot());
+  await frame.locator(`[data-account="${accountId}"]`).getByRole("button", { name: "Forget this account…" }).click();
+  await frame.getByRole("button", { name: "Keep it" }).click();
+  assert.equal(await h(() => window.harness.snapshot()), before);
+  assert.match(await forget(), /still has 20 activities from this add-on/);
+  // g: the user deletes the activities; Forget is interrupted after deleting two keys.
+  await h((x) => window.harness.deleteRows(x), accountId);
+  await h(() => window.harness.crashBeforeDelete(3));
+  assert.match(await forget(), /Forget didn't finish: press Forget this account again/);
+  await h(() => window.harness.clearHooks());
+  assert.equal((await h((x) => window.harness.record(x), accountId)).forgetting, true);
+  const g = await refused(S01(), "s10 g", step("s10-interrupted", "g").checks, { firstRun: false });
+  assert.match(g.text, /Press Forget this account in Settings below again/);
+  assert.match(await forget(), /^Forgotten/);
+  assert.equal(await h((x) => window.harness.record(x), accountId), null);
+  // d: a fresh inception into the same account (Forget keeps the statements' account choice, so
+  // nothing is asked), under a new generation.
+  const d = await check(S01(), "s10 d", { firstRun: false });
+  assert.equal(d.importEnabled, true);
+  const o = await pressImport("s10 d");
+  assert.equal(o.kind, "imported", o.text);
+  const fresh = await h((x) => window.harness.record(x), accountId);
+  assert.notEqual(fresh.generation, oldGeneration, "a new generation");
+  await imports("s10-interrupted", "h", { files: S02(), firstRun: false });
+});
+
+test("browser s11 a, b: prices that don't reproduce the ledger and a fabricated balance are refused", { skip }, async () => {
+  for (const name of ["a", "b"]) {
+    await reset();
+    const s = step("s11-ledger-precision", name);
+    await refused(s.files, `s11 ${name}`, s.checks);
+  }
+});
+
+test("browser: a drop that takes a minute to refuse leaves the page responsive and cancellable; a new drop cancels the running one", { skip }, async () => {
+  const { pathologicalDrop } = await import("../support/pathological.ts");
+  const texts = pathologicalDrop();
+  const long = async () => {
+    await dropFiles(texts);
+    if ((await settle()) === "first-run") await answerFirstRun({ until: "[data-elapsed]" });
+    // The pairing search is running in the worker.
+    await frame.getByText("Pairing the Bank Book with the trades and replaying the lots…").waitFor({ timeout: 30_000 });
+  };
+  await reset();
+  await long();
+  // The page's thread stays free while the worker works: no timer tick is held up for long.
+  const worst = await h((ms) => window.harness.probe(ms), 3_000);
+  assert.ok(worst < 250, `the page's thread was blocked for ${worst} ms`);
+  console.log(`responsiveness: the longest gap between 20 ms ticks during the analysis was ${worst} ms`);
+  assert.equal((await h(() => window.harness.workers())).live, 1);
+  // The elapsed seconds keep counting.
+  const elapsed = await frame.locator("[data-elapsed]").textContent();
+  await sleep(1_100);
+  assert.notEqual(await frame.locator("[data-elapsed]").textContent(), elapsed);
+  // Cancel ends the worker at once, and the page says so.
+  const t0 = Date.now();
+  await button("Cancel").click();
+  await frame.getByText("Stopped. Drop the files again to check them.").waitFor({ timeout: 2_000 });
+  assert.ok(Date.now() - t0 < 2_000);
+  assert.equal((await h(() => window.harness.workers())).live, 0);
+  assert.equal(await frame.locator("[data-verdict]").count(), 0, "a cancelled check shows no result");
+  // Check again restarts it; a new drop then cancels it and checks the new files instead.
+  await button("Check again").click();
+  await frame.getByText("Pairing the Bank Book with the trades and replaying the lots…").waitFor({ timeout: 30_000 });
+  await dropFiles(S01());
+  assert.equal(await settle(), "first-run");
+  assert.equal((await h(() => window.harness.workers())).live, 0, "the running job's worker ended");
+  await answerFirstRun();
+  await settleChecked();
+  const scr = await properties(S01(), "after a cancelled drop");
+  assert.equal(scr.verdict, "matches", "the new drop's result, not the cancelled one's");
+});
+
+test("browser: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, async () => {
+  const all = forbidden(Object.values(S01()).concat(Object.values(S02()), Object.values(S03())));
+  const joined = consoleLines.join("\n");
+  for (const v of all) assert.ok(!joined.includes(v), "a value or file name reached the console");
+  assert.equal((await h(() => window.harness.workers())).live, 0);
+});

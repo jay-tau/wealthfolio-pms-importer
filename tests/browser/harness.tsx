@@ -1,0 +1,174 @@
+// Runs inside the sandboxed iframe that tests/browser/browser.test.mjs builds (sandbox="allow-scripts",
+// srcdoc, Wealthfolio 3.13.1's add-on CSP): the add-on's real page, with its real analysis worker
+// (Vite's inline classic worker from a blob URL, as the add-on ships it), on step 7's fake host
+// (src/host/fake.ts) with the fixtures' made-up securities. No second fake: everything a test needs
+// to change or inspect goes through `window.harness`, which the test drives with frame.evaluate.
+
+import { createRoot } from "react-dom/client";
+import { spawnAnalysisWorker } from "../../src/analysis/spawn.ts";
+import type { WorkerLike } from "../../src/analysis/worker-client.ts";
+import { accountKey, parseRecord } from "../../src/core/index.ts";
+import { FakeHost, fakeRandom } from "../../src/host/fake.ts";
+import { type HostDeps, KeyedQueue, PendingHolds, realClock } from "../../src/host/index.ts";
+import { ImportPage } from "../../src/pages/import-page.tsx";
+import { TICKERS, TZ } from "../support/tickers.ts";
+
+/** Today, for the fake and the evaluation: after every fixture date, so nothing is future-dated. */
+const BASE = Date.parse("2027-06-01T00:00:00Z");
+/** Time the test moved on by hand (harness.advance): both clocks run on from it. */
+let skew = 0;
+const clock = {
+  now: () => BASE + Math.floor(performance.now()) + skew,
+  monotonic: () => performance.now() + skew,
+  sleep: realClock.sleep,
+};
+
+/** The analysis workers alive now, and how many were started: each must end when its job does. */
+const live = new Set<WorkerLike>();
+let started = 0;
+const spawn = (): WorkerLike => {
+  const w = spawnAnalysisWorker();
+  started++;
+  live.add(w);
+  const terminate = w.terminate.bind(w);
+  w.terminate = () => {
+    live.delete(w);
+    terminate();
+  };
+  return w;
+};
+
+let host: FakeHost;
+let deps: HostDeps;
+let generation = 0;
+const root = createRoot(document.getElementById("root")!);
+
+/** A fresh Wealthfolio and a fresh page (a reload, with a new profile). */
+function reset(): void {
+  host = new FakeHost();
+  host.timezoneSetting = TZ;
+  host.tickers = TICKERS.map((t) => ({ ...t, result: { ...t.result } }));
+  host.now = clock.now;
+  deps = { host, clock, random: fakeRandom(), locks: new KeyedQueue(), holds: new PendingHolds() };
+  generation++;
+  root.render(<ImportPage key={generation} deps={deps} spawn={spawn} />);
+}
+
+/** The page reloaded on the same Wealthfolio: a new lock queue and holds, the listeners gone. */
+function reload(): void {
+  host.restart();
+  deps = { ...deps, locks: new KeyedQueue(), holds: new PendingHolds() };
+  generation++;
+  root.render(<ImportPage key={generation} deps={deps} spawn={spawn} />);
+}
+
+const harness = {
+  reset,
+  reload,
+  advance(ms: number) {
+    skew += ms;
+  },
+  setTimezone(tz: string) {
+    host.timezoneSetting = tz;
+  },
+  /** What Wealthfolio's state is, as text: "nothing written" checks compare two of these. */
+  snapshot: () => host.snapshot(),
+  calls: () => [...host.calls],
+  accounts: () => host.accounts.map((a) => ({ id: a.id, name: a.name })),
+  addonRows: (accountId: string) => host.addonRows(accountId).length,
+  /** The account's stored record (to, batch, forgetting, generation), read straight from storage. */
+  record(accountId: string) {
+    const text = host.storage.get(accountKey(accountId));
+    if (text === undefined) return null;
+    const r = parseRecord(text);
+    return r ? { to: r.to, batch: r.batch ? { from: r.batch.from, to: r.batch.to, marked: r.batch.submittedAt !== undefined } : null, forgetting: r.forgetting === true, generation: r.generation } : "unreadable";
+  },
+  addForeignRow(accountId: string) {
+    host.addForeignRow(accountId);
+  },
+  /** The user deletes every activity of the account in Wealthfolio. */
+  deleteRows(accountId: string) {
+    host.rows = host.rows.filter((r) => r.accountId !== accountId);
+  },
+  /** The user deletes one of the add-on's activities (by its record ID as sent). */
+  deleteRow(recordId: string) {
+    host.rows = host.rows.filter((r) => r.sourceRecordId !== `addon:pms-importer:${recordId}`);
+  },
+  /** The next import stores only the rows dated before `before`, then the add-on crashes. */
+  crashImportAfterPart(before: string) {
+    let crashed = false;
+    host.hooks.push((e) => {
+      if (e.name !== "importActivities" || crashed) return;
+      const rows = e.args[0] as { date: string }[];
+      if (e.phase === "before") rows.splice(0, rows.length, ...rows.filter((r) => r.date < before));
+      else {
+        crashed = true;
+        throw new Error("crash");
+      }
+    });
+  },
+  /** The add-on crashes after the nth storage write of a key starting `prefix`. */
+  crashAfterSet(prefix: string, nth: number) {
+    let n = 0;
+    host.hooks.push((e) => {
+      if (e.name === "storageSet" && e.phase === "after" && String(e.args[0]).startsWith(prefix) && ++n === nth) throw new Error("crash");
+    });
+  },
+  /** The add-on crashes before the nth storage delete. */
+  crashBeforeDelete(nth: number) {
+    let n = 0;
+    host.hooks.push((e) => {
+      if (e.name === "storageDelete" && e.phase === "before" && ++n === nth) throw new Error("crash");
+    });
+  },
+  clearHooks() {
+    host.hooks = [];
+  },
+  /** Each call to Wealthfolio takes this long (as a real one does), so each stage shows. */
+  setLatency(ms: number) {
+    host.hooks.push(async (e) => {
+      if (e.phase === "before") await new Promise((r) => setTimeout(r, ms));
+    });
+  },
+  /** Analysis workers alive now, and started so far. */
+  workers: () => ({ live: live.size, started }),
+  /**
+   * The page's thread, watched for `ms`: the longest gap between 20 ms timer ticks. A blocked thread
+   * (the analysis running here) shows as one long gap.
+   */
+  probe(ms: number): Promise<number> {
+    return new Promise((resolve) => {
+      let last = performance.now();
+      let worst = 0;
+      const timer = setInterval(() => {
+        const now = performance.now();
+        worst = Math.max(worst, now - last);
+        last = now;
+      }, 20);
+      setTimeout(() => {
+        clearInterval(timer);
+        resolve(Math.round(worst));
+      }, ms);
+    });
+  },
+};
+
+/** Each import stage the page showed, in order (a MutationObserver sees every commit). */
+const stagesSeen: string[] = [];
+new MutationObserver(() => {
+  const v = document.querySelector("[data-stage]")?.getAttribute("data-stage");
+  if (v && stagesSeen.at(-1) !== v) stagesSeen.push(v);
+}).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-stage"] });
+const withStages = Object.assign(harness, {
+  /** The stages seen since the last call. */
+  stages: () => stagesSeen.splice(0),
+});
+
+declare global {
+  interface Window {
+    harness: typeof withStages;
+  }
+}
+window.harness = withStages;
+reset();
+parent.postMessage({ ready: true }, "*");
