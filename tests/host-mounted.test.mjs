@@ -887,6 +887,10 @@ test("mounted: a refused confirmation keeps its message through the read and the
   await p.waitForTimeout(200);
   assert.equal(await p.getByText("A call to Wealthfolio failed").count(), 1, "still shown after the read and the ranking");
   assert.equal(await p.getByText("ISIN INE000X01014").count(), 1, "the card is still open");
+  // A new search the user starts is a new result set: the refusal goes with the old one.
+  await p.getByLabel("Search for EXAMPLE INDUSTRIES ZQXV LTD's listing").fill("EXAMPLE");
+  await p.getByRole("button", { name: "Search" }).click();
+  await p.getByText("A call to Wealthfolio failed").waitFor({ state: "detached" });
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();
@@ -985,6 +989,34 @@ test("mounted: a search whose ranking read ownership before another card's answe
   await p.waitForTimeout(200);
   const radios = await p.evaluate(() => [...document.querySelectorAll("fieldset label")].map((l) => ({ text: l.textContent.slice(0, 5), checked: l.querySelector("input").checked, disabled: l.querySelector("input").disabled })));
   assert.deepEqual(radios, [{ text: "EXSHR", checked: false, disabled: true }, { text: "EXSLW", checked: true, disabled: false }], "taken meanwhile: shown taken");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a second confirmation clears the card's last refusal while it runs", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    let writes = 0;
+    window.gate = new Promise((r) => (window.letGo = r));
+    h.hooks.push(async (e) => {
+      if (e.name !== "storageSet" || e.phase !== "before" || !String(e.args[0]).startsWith("isin:")) return;
+      // The first mapping write fails; the second waits for the test.
+      if (++writes === 1) throw new Error("unreachable");
+      if (writes === 2) await window.gate;
+    });
+  });
+  await p.getByRole("button", { name: "Confirm this listing" }).click();
+  await p.getByText("A call to Wealthfolio failed").waitFor();
+  await p.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Confirm this listing" && !b.disabled));
+  await p.getByRole("button", { name: "Confirm this listing" }).click();
+  await p.getByText("A call to Wealthfolio failed").waitFor({ state: "detached" });
+  await p.evaluate(() => window.letGo());
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();

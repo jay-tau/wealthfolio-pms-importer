@@ -6,8 +6,8 @@ import { test } from "node:test";
 import { type AccountRecord, accountKey, digestOf, parseRecord, serializeRecord } from "../src/core/index.ts";
 import { FakeHost, fakeClock, fakeRandom } from "../src/host/fake.ts";
 import {
-  IMPORT_SETTLED_MS, KeyedQueue, PendingHolds, chooseAccount, clientKey, evaluateDrop, firstRunState, forgetAccount, holdingsMatch, importDrop, parseAccounting,
-  readListing, rustDecimalFromStr,
+  IMPORT_SETTLED_MS, KeyedQueue, PendingHolds, assetOwnerKey, chooseAccount, clientKey, evaluateDrop, firstRunState, forgetAccount, holdingsMatch, importDrop, listingKey,
+  parseAccounting, readListing, rustDecimalFromStr, serializeListing,
 } from "../src/host/index.ts";
 import type { ImportRow } from "../src/host/port.ts";
 import { probe } from "../src/host/probe.ts";
@@ -17,6 +17,8 @@ import { IND, TZ, type World, answerFirstRun, statementOf, world } from "./suppo
 const S01 = ["s01-inception/transaction-statement.csv", "s01-inception/bank-book.csv", "s01-inception/open-lots.csv", "s01-inception/capital-gain-loss.csv", "s01-inception/portfolio-appraisal.csv", "s01-inception/capital-register.csv"];
 const S03 = ["s03-next-day/transaction-statement.csv", "s03-next-day/bank-book.csv", "s03-next-day/open-lots.csv", "s03-next-day/capital-gain-loss.csv"];
 
+/** A made-up ISIN no drop here trades. */
+const OUTSIDE = "INE000V01018";
 const imports = (w: World, base: number) => w.host.calls.slice(base).filter((c) => c === "importActivities").length;
 const fingerprintOf = (w: World) => [...w.host.storage.keys()].find((k) => k.startsWith("client:"))!.slice("client:".length);
 
@@ -104,6 +106,61 @@ test("C2: the fake makes the FX asset 3.13.1 makes for a trade on an asset quote
   assert.deepEqual(host.assets.filter((x) => x.instrumentType === "FX").map((x) => [x.symbol, x.quoteCcy]), [["USD", "INR"]], "one, kept");
 });
 
+test("C1: the fake's checkImport reports no quote mode for a sent asset ID whose asset is gone, and echoes the ID", async () => {
+  const host = new FakeHost();
+  const a = host.addAccount();
+  const row = {
+    accountId: a.id, activityType: "BUY", date: "2026-11-16T04:00:00Z", quantity: "1", unitPrice: "10", amount: "10", currency: "INR", assetId: "asset-9999", symbol: "EXIND",
+    exchangeMic: "XNSE", instrumentType: "EQUITY", isDraft: false, sourceRecordId: "made-up-1",
+  } as unknown as ImportRow;
+  const [checked] = await host.checkImport([row]);
+  assert.equal(checked.quoteMode, null);
+  assert.equal(checked.assetId, "asset-9999");
+});
+
+test("C1: the trades' asset deleted and a market-priced one made in its place: the copy resolves to the new one, and nothing is sent", async () => {
+  const { w, asset, screen } = await withUnusedAsset();
+  beforeFinalCheck(w, () => {
+    w.host.deleteAsset(asset.id);
+    w.host.addAsset({ symbol: asset.symbol, name: "MADE-UP REPLACEMENT" });
+  });
+  const base = w.host.calls.length;
+  const o = await importDrop(w.deps, screen);
+  assert.ok(o.kind === "failed" && o.error.code === "check-import-asset", JSON.stringify(o));
+  assert.equal(imports(w, base), 0);
+});
+
+test("C1: a trade's asset the final checkImport reports with no quote mode, or one other than MARKET, stops the import", async () => {
+  for (const mode of [null, "PROVIDER"]) {
+    const { w, screen } = await withUnusedAsset();
+    let checks = 0;
+    w.host.tamperCheck = (rows) => (++checks === 2 ? rows.map((r) => (r.activityType === "BUY" && r.assetId ? { ...r, quoteMode: mode } : r)) : rows);
+    const base = w.host.calls.length;
+    const o = await importDrop(w.deps, screen);
+    assert.ok(o.kind === "failed" && o.error.code === "check-import-asset", `${mode}: ${JSON.stringify(o)}`);
+    assert.equal(imports(w, base), 0);
+  }
+});
+
+test("C1: an ISIN outside the drop claiming the trades' asset while the final guard runs stops the import before anything is sent", async () => {
+  const { w, asset, screen } = await withUnusedAsset();
+  // Its mapping isn't one step 1 read (OUTSIDE is traded by no drop here): only the guard's owner reads can see it.
+  probe.group = (name) => {
+    if (name !== "import") return;
+    w.host.storage.set(listingKey(OUTSIDE), serializeListing({ symbol: "EXOUT", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY", assetId: asset.id }));
+    w.host.storage.set(assetOwnerKey(asset.id), OUTSIDE);
+  };
+  const base = w.host.calls.length;
+  let o;
+  try {
+    o = await importDrop(w.deps, screen);
+  } finally {
+    probe.group = undefined;
+  }
+  assert.ok(o.kind === "failed" && o.error.code === "check-import-asset", JSON.stringify(o));
+  assert.equal(imports(w, base), 0);
+});
+
 // ---------------------------------------------------------------------------------------------------
 // C3: a stale picker
 
@@ -130,14 +187,38 @@ test("C3: a saved choice this client can't use any more (its account gone) is re
   assert.equal(w.host.storage.get(clientKey(state.fingerprint)), mine.id);
 });
 
-test("C3: an evaluation for an account the statements' saved choice doesn't name is refused", async () => {
+test("C3: an evaluation for an account the statements' saved choice doesn't name, or with no saved choice, is refused", async () => {
   const w = world();
   const accountId = await answerFirstRun(w, statementOf(S01));
+  const key = clientKey(fingerprintOf(w));
   const other = w.host.addAccount({ name: "Made-up other" });
-  w.host.storage.set(clientKey(fingerprintOf(w)), other.id);
+  w.host.storage.set(key, other.id);
   const screen = await evaluateDrop(w.deps, accountId, statementOf(S01));
   assert.ok(screen.blockers.some((b) => b.code === "chosen-elsewhere"));
   assert.equal(screen.importable, false);
+  // Forget cleared it.
+  w.host.storage.delete(key);
+  assert.ok((await evaluateDrop(w.deps, accountId, statementOf(S01))).blockers.some((b) => b.code === "chosen-elsewhere"));
+  w.host.storage.set(key, accountId);
+  assert.equal((await evaluateDrop(w.deps, accountId, statementOf(S01))).blockers.some((b) => b.code === "chosen-elsewhere"), false);
+});
+
+test("C3: a choice another tab saves while a pick checks the saved one it found unusable isn't overwritten", async () => {
+  const w = world();
+  const state = await firstRunState(w.deps, statementOf(S01));
+  const key = clientKey(state.fingerprint);
+  const mine = w.host.addAccount({ name: "Made-up first" });
+  const theirs = w.host.addAccount({ name: "Made-up second" });
+  // A saved choice naming an account that's gone: replaceable.
+  w.host.storage.set(key, "acct-9999");
+  let reads = 0;
+  w.host.hooks.push((e) => {
+    // The pick reads the saved choice, then judges it (its own read of it, the accounts, the
+    // record): another tab saves its pick after that read.
+    if (e.name === "storageGet" && e.phase === "after" && e.args[0] === key && ++reads === 2) w.host.storage.set(key, theirs.id);
+  });
+  assert.deepEqual(await chooseAccount(w.host, w.deps.locks, state.fingerprint, mine.id, w.deps), { ok: false, reason: "changed" });
+  assert.equal(w.host.storage.get(key), theirs.id);
 });
 
 test("C3: another tab choosing another account for the statements while the final guard runs stops the import", async () => {
@@ -308,6 +389,57 @@ test("C10: the import's re-read of the record before its mark starts a mark anot
   w.clock.advance(IMPORT_SETTLED_MS - 60_000);
   const again = await evaluateDrop(w.deps, accountId, statementOf(S03));
   assert.equal(again.blockers.some((b) => b.code === "import-pending"), false, "ten minutes since the import saw the mark");
+});
+
+/** A record of this client's on an account, its batch marked submitted a second ago and never settled. */
+function markedRecord(w: World, fingerprint: string): string {
+  return serializeRecord({
+    fingerprint, timezone: TZ, generation: "g", to: null, digest: digestOf([], null), intervalDates: [],
+    batch: { from: "2026-11-16", to: "2026-11-19", planHash: "c".repeat(64), submittedAt: w.clock.now() - 1_000 },
+  });
+}
+
+test("C10: a choice's first read of the record starts a mark's hold: ten minutes on, Forget goes ahead", async () => {
+  const w = world();
+  const state = await firstRunState(w.deps, statementOf(S01));
+  const acct = w.host.addAccount({ name: "Made-up marked" });
+  w.host.storage.set(accountKey(acct.id), markedRecord(w, state.fingerprint));
+  let reads = 0;
+  w.host.hooks.push((e) => {
+    // A minute passes after the choice's first read of the record, before its next read.
+    if (e.name === "storageGet" && e.phase === "before" && e.args[0] === accountKey(acct.id) && ++reads === 2) w.clock.advance(60_000);
+  });
+  assert.ok((await chooseAccount(w.host, w.deps.locks, state.fingerprint, acct.id, w.deps)).ok);
+  w.host.hooks = [];
+  w.clock.advance(IMPORT_SETTLED_MS - 60_000);
+  assert.deepEqual(await forgetAccount(w.deps, acct.id), { kind: "forgotten" });
+});
+
+test("C10: a choice's re-read of the record before its write starts a mark another tab wrote: ten minutes on, Forget goes ahead", async () => {
+  const w = world();
+  const state = await firstRunState(w.deps, statementOf(S01));
+  const acct = w.host.addAccount({ name: "Made-up empty" });
+  let group = false;
+  probe.group = (name) => {
+    if (name === "choice") group = true;
+  };
+  w.host.hooks.push((e) => {
+    // Another tab marks a batch on it right after the choice's group judged it, before the re-read.
+    if (group && e.name === "storageGet" && e.phase === "after" && e.args[0] === accountKey(acct.id)) {
+      group = false;
+      w.host.storage.set(accountKey(acct.id), markedRecord(w, state.fingerprint));
+    }
+  });
+  let r;
+  try {
+    r = await chooseAccount(w.host, w.deps.locks, state.fingerprint, acct.id, w.deps);
+  } finally {
+    probe.group = undefined;
+  }
+  assert.deepEqual(r, { ok: false, reason: "changed" });
+  w.host.hooks = [];
+  w.clock.advance(IMPORT_SETTLED_MS);
+  assert.deepEqual(await forgetAccount(w.deps, acct.id), { kind: "forgotten" });
 });
 
 // ---------------------------------------------------------------------------------------------------
