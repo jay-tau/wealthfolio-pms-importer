@@ -4,11 +4,11 @@ Import the reports a portfolio management service (PMS) gives its clients into
 [Wealthfolio](https://wealthfolio.app), so that Wealthfolio shows the same cash, share counts, lot
 costs and realised gains as the PMS's own statements.
 
-**Early work.** This add-on doesn't import anything yet: the page shows a drop zone that does
-nothing. The design is in [docs/spec.md](docs/spec.md) and the build order in
-[docs/plan.md](docs/plan.md).
+**Not released yet.** The add-on reads the reports, checks them and imports them; it hasn't been
+released, and it hasn't yet been run on a PMS's real exports. The design is in
+[docs/spec.md](docs/spec.md) and the build order in [docs/plan.md](docs/plan.md).
 
-## What it will do
+## What it does
 
 You drop a period's report CSVs on the add-on's page. It recognises each report, builds Wealthfolio
 activities (trades, deposits, STT and small rounding entries), checks them against the statements
@@ -26,15 +26,44 @@ It refuses to import when cash, share counts or costs don't match the statements
 - Everything runs inside Wealthfolio. Like any Wealthfolio data, the imported activities and the
   add-on's saved settings sync to your paired devices.
 
+## Using it
+
+1. **Export the reports** for one period from the PMS's WealthSpectrum portal, as CSV: the
+   Transaction Statement (Regular), the Bank Book (Detail Report) and Open Lots (With Gain / Load)
+   always; the Statement of Capital Gain/Loss when the period has a sale; the Portfolio Appraisal when
+   trades are still pending at the period's end; the Capital Register if you have it. The first
+   import starts at the account's inception; each later one starts no later than the day after the
+   last.
+2. **Drop them all at once** on the add-on's page (or choose them). The checklist ticks each report
+   as it's recognised; a file it doesn't recognise is named by its position only.
+3. **The first time**, answer the questions: which Wealthfolio account the statements go to (an
+   empty INR securities account, or a new one named PMS), and each security's NSE listing (search for
+   it if the right one isn't found). Each question is asked once.
+4. **Read the check screen.** Every check (files, period, account, ledger, cash, pending trades,
+   holdings, lots, realised gains, deposits, overlap) passes, fails or doesn't apply. A failing check
+   names the rows to compare, by file, record and line, and says what to do. The page never shows
+   your figures, names or file names: compare them in the files at the rows it names.
+5. **Import.** The button is on only when every check passes. The page shows each stage, then waits
+   for Wealthfolio's holdings to match the statement (up to two minutes) before it saves its
+   checkpoint. Large drops are checked off the page's thread: you can cancel, or drop other files.
+6. **If an import doesn't finish**, drop the same files again: it finishes what's missing. If
+   Wealthfolio didn't answer, it waits ten minutes first, and says how long is left.
+7. **Starting over** (a restated period, or an imported activity changed in Wealthfolio): delete the
+   account's activities from this add-on in Wealthfolio, press **Forget this account…** under
+   Settings on the add-on's page and confirm, then drop the files from the account's inception. An
+   unfinished import that sent nothing can be released there too.
+
 ## Development
 
 ```sh
 pnpm install
 pnpm lint       # type-check
-pnpm test       # node --test: the unit and interaction tests, then the change sweep
+pnpm test       # node --test: the unit and interaction tests, the browser test, then the change sweep
                 # (pnpm test:unit, which is test:core then test:host, itself test:host:replay,
-                # the crash and stateful replays, then test:host:rest; and pnpm test:sweep, three
-                # scripts each under two minutes: test:sweep:first, :next and :rest)
+                # the crash and stateful replays, then test:host:rest; pnpm test:browser, every
+                # fixture scenario through the page in headless Chromium, skipped without it; and
+                # pnpm test:sweep, three scripts each under two minutes: test:sweep:first, :next
+                # and :rest)
 pnpm bundle     # build dist/wealthfolio-pms-importer-<version>.zip and check it
 pnpm changelog  # refresh CHANGELOG.md's generated lists (see Releasing)
 ```
@@ -64,7 +93,21 @@ docker --host unix:///var/run/docker.sock stop <container ID>
 ```
 
 (with the Docker endpoint and container ID from the spike's output). A run that fails always
-removes its container.
+removes its container. Each container is capped at 2 GB of memory, swap included.
+
+`pnpm realhost` is the real-host test of spec §11, with the same needs and guards: on one throwaway
+server it imports fixture drops through the built add-on's own page and compares Wealthfolio's stored
+lots, disposals, cash and holdings with the core's replay; on a second it runs a probe built from the
+add-on's host layer, which times a full first drop from its submitted mark to `import`'s resolution,
+checks that no row of that submission lands later, and checks the other items of §11's list it can
+show on the web build. It writes under a new `/var/tmp/pms-realhost-XXXXXX` and removes both
+containers. Not in CI.
+
+`pnpm bombadil` runs [Bombadil](https://github.com/antithesishq/bombadil)'s UI properties
+(`tests/bombadil/spec.ts`) on the browser test's harness, made-up fixtures only. Bombadil isn't a
+dependency yet: it needs `pnpm add -D @antithesishq/bombadil@0.8.1` (its npm package carries
+prebuilt native binaries) and Playwright's Chromium. `pnpm test:browser` checks the same properties
+after every check screen.
 
 ## Contributing
 
