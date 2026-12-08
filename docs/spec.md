@@ -626,14 +626,16 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   back only in that exact form; the settings panel lists mappings from it, leaving out an indexed
   ISIN whose mapping was never written (a confirmation interrupted after the index).
 - One validator decides what's a listing, for what's confirmed and what's read back: a symbol,
-  exchange, quote currency and type that are non-empty with no surrounding whitespace, exchange
-  XNSE, quote currency INR, type EQUITY (Wealthfolio's canonical type for NSE shares and ETFs), and
-  tidy optional fields. A stored mapping that fails it is a host error; a search result that fails
-  it can't be confirmed. One decision says what a provider result is: its quote type (upper case,
-  spaces and hyphens as underscores) EQUITY, STOCK, COMMON_STOCK or SHARE is a share, ETF an ETF;
-  anything else (an index, a future, a mutual fund, a fund of no known kind, a quote type that isn't
-  text) is unsupported and keeps its own type, so it can't be confirmed, though 3.13.1 would file
-  several of those as EQUITY. A result for an existing asset carries the asset's stored type.
+  exchange, quote currency and type that are non-empty with no surrounding whitespace (by Rust's
+  rule too: 3.13.1 trims a symbol with `str::trim`, so one with U+0085 around it is refused when
+  it's confirmed, not at `checkImport`), exchange XNSE, quote currency INR, type EQUITY
+  (Wealthfolio's canonical type for NSE shares and ETFs), and tidy optional fields. A stored mapping
+  that fails it is a host error; a search result that fails it can't be confirmed. One decision says
+  what a provider result is: its quote type (upper case, spaces and hyphens as underscores) EQUITY,
+  STOCK, COMMON_STOCK or SHARE is a share, ETF an ETF; anything else (an index, a future, a mutual
+  fund, a fund of no known kind, a quote type that isn't text) is unsupported and keeps its own
+  type, so it can't be confirmed, though 3.13.1 would file several of those as EQUITY. A result for
+  an existing asset carries the asset's stored type.
 - Stored per ISIN (`isin:<ISIN>`): `{ symbol, exchangeMic, quoteCcy, instrumentType, providerId?,
   providerSymbol?, assetId? }`. New assets are created by the import; afterwards the add-on records
   each `assetId` from the stored trades. A stored `assetId` is checked with `assets.getProfile`, and
