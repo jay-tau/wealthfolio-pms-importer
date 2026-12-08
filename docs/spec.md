@@ -684,15 +684,15 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   reads every concrete asset's profile again, then checks its check-only rows with `checkImport`
   once more, last (§4.1), refusing a trade that resolves, without its asset ID, to an asset not
   priced by the market (a manual one, or none said) or other than the one it goes out with (any, for
-  one sent without), or whose asset, read by its ID, isn't quoted in INR (3.13.1's `checkImport`
-  fills a resolved row's quote mode, and a blank currency, from its asset, activities_service.rs,
-  and its ticker search reports an existing asset's quote mode; the fake does all three) ("A
-  security's Wealthfolio asset is priced manually …: switch it to market pricing in Wealthfolio,
-  then drop the files again"). Otherwise the user is asked to fix the asset in Wealthfolio. "Every
-  stored asset" is each traded listing's asset and each asset the account's stored add-on trades are
-  on; a profile that can't be read is a missing asset, and a stored trade's asset no mapping owns
-  refuses the drop too. These refusals are the host's, beside the check report, and disable Import
-  as a failed check does.
+  one sent without), or whose asset, read by its ID, isn't priced by the market or isn't quoted in
+  INR (3.13.1's `checkImport` fills a resolved row's quote mode, and a blank currency, from its
+  asset, activities_service.rs, and its ticker search reports an existing asset's quote mode; the
+  fake does all three) ("A security's Wealthfolio asset is priced manually …: switch it to market
+  pricing in Wealthfolio, then drop the files again"). Otherwise the user is asked to fix the asset
+  in Wealthfolio. "Every stored asset" is each traded listing's asset and each asset the account's
+  stored add-on trades are on; a profile that can't be read is a missing asset, and a stored trade's
+  asset no mapping owns refuses the drop too. These refusals are the host's, beside the check
+  report, and disable Import as a failed check does.
 - Stored listing fields are Wealthfolio's canonical ones from the search result (`canonicalSymbol`,
   `canonicalExchangeMic`), not the provider's `.NS` symbol. The instrument type is Wealthfolio's
   canonical one (an ETF or a fund's quote type is EQUITY, as Wealthfolio stores it); a result
