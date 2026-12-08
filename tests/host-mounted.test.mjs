@@ -940,6 +940,32 @@ test("mounted: a choice another tab saves before Create dispatches: nothing is c
   await p.close();
 });
 
+test("mounted: a choice another tab saves before Create's first look for one: nothing is created, and the screen says that choice stands", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  const theirs = await p.evaluate(() => window.harness.host.addAccount({ name: "Made-up theirs" }).id);
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor();
+  const accounts = await p.evaluate(() => window.harness.host.accounts.length);
+  // Another tab saves its choice right after Create's first read of this client's choice, before
+  // its first look for a remembered account.
+  await p.evaluate(([c, id]) => {
+    let reads = 0;
+    window.harness.host.hooks.push((e) => {
+      if (e.name === "storageGet" && e.phase === "after" && String(e.args[0]).startsWith("client:") && ++reads === 1) window.harness.saveChoice(c, id);
+    });
+  }, [CLIENT, theirs]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText("Another tab has already chosen an account for these statements, and that choice stands.").waitFor();
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor({ state: "detached" });
+  await p.waitForTimeout(100);
+  assert.equal(await p.getByText("Another tab has already chosen an account for these statements, and that choice stands.").count(), 1, "kept through the read");
+  assert.equal(await p.evaluate(() => window.harness.host.calls.filter((c) => c === "createAccount").length), 0, "nothing was sent");
+  assert.equal(await p.evaluate(() => window.harness.host.accounts.length), accounts);
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
 test("mounted: a refused confirmation keeps its message through the read and the ranking after it", { skip }, async () => {
   const { p, errors, quiet } = await page();
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);

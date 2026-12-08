@@ -409,7 +409,8 @@ export function chooseAccount(host: HostPort, locks: KeyedQueue, fingerprint: st
 }
 
 export type CreateResult =
-  | { ok: true; account: HostAccount }
+  /** The account created and remembered; `chosenBefore`: a choice saved before this create (another tab's), which stands: nothing was created. */
+  | { ok: true; account: HostAccount; chosenBefore?: true }
   /**
    * Wealthfolio didn't confirm the account (no reply, or not a well-formed account): it may exist,
    * and may still appear (3.13.1's client gives up after 60 s without cancelling). `dispatchedAt`:
@@ -487,7 +488,7 @@ export function createAccount(
   return locks.run(clientKey(fingerprint), async () => {
     const choice = await storageRead(host, clientKey(fingerprint));
     const remembered = await rememberedAccount(host, fingerprint, session);
-    if (remembered) return { ok: true, account: remembered };
+    if (remembered) return { ok: true, account: remembered, chosenBefore: true };
     // An earlier create that may still land (a new drop's questions share the queue): no second one.
     if (createPending(locks, fingerprint)) return { ok: false, reason: "pending" };
     // This client's choice judged again (one usable again meanwhile, another client's batch on it

@@ -335,7 +335,8 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
                   const r = await createAccount(deps.host, deps.locks, state.fingerprint, deps.clock, deps);
                   if (r.ok) {
                     setChosen(r.account);
-                    setNotice(undefined);
+                    // A choice saved before this create stands (another tab's): nothing was created.
+                    setNotice(r.chosenBefore ? CHOSEN_ELSEWHERE : undefined);
                   } else if (r.reason === "uncertain" || r.reason === "pending") {
                     // Sent (now, or earlier) and unconfirmed: it may still land, and stays pending
                     // (createAccount registered it when it was sent) until a read settles it.
