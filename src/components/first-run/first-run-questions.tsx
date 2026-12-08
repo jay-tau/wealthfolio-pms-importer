@@ -49,7 +49,7 @@ export const CREATE_TAKEN =
   "The account named PMS was created, but another client's statements were imported into it meanwhile, so it can't be used here. Choose another account, or create one.";
 export const READ_AGAIN = "Read Wealthfolio again";
 export const CREATE_PENDING =
-  "A new account may still appear: Wealthfolio didn't confirm the last one. Create comes back once a read two minutes after that attempt shows no new account named PMS; if one appears, choose it.";
+  "A new account may still appear: Wealthfolio didn't confirm the last one. If an empty account named PMS is listed, choose it; Create comes back two minutes after that attempt.";
 export { CREATE_SETTLED_MS } from "../../host/index.ts";
 export const STALE = "Wealthfolio couldn't be read after the last answer, so nothing else can be answered until it is.";
 

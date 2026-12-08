@@ -395,8 +395,6 @@ export const CREATE_SETTLED_MS = 120_000;
 interface PendingCreate {
   /** When it was sent, on the monotonic clock. */
   at: number;
-  /** The accounts listed just before it. */
-  before: ReadonlySet<string>;
 }
 
 /**
@@ -416,19 +414,18 @@ export const createPending = (locks: KeyedQueue, fingerprint: string): boolean =
 
 /**
  * After a read of the first-run state begun at `startedAt` (monotonic): a pending create is settled
- * only by this client's saved choice, by a new account named PMS offered to pick (one not listed
- * just before the create; one that isn't offered, another client's say, proves nothing), or by
- * expiry: the read began CREATE_SETTLED_MS or more after the create was sent. Returns whether it's
- * still pending.
+ * only by this client's saved choice, or by expiry: the read began CREATE_SETTLED_MS or more after
+ * the create was sent. A new account named PMS proves nothing (another client may have made it, and
+ * 3.13.1 picks an account's ID itself, so none can be matched to this create): it's offered to pick
+ * like any empty account, while Create stays off. Returns whether it's still pending.
  */
 export function reconcileCreate(
-  locks: KeyedQueue, fingerprint: string, state: { account?: unknown; accountQuestion?: AccountChoices }, startedAt: number,
+  locks: KeyedQueue, fingerprint: string, state: { account?: unknown }, startedAt: number,
 ): boolean {
   const m = pendingOf(locks);
   const p = m.get(fingerprint);
   if (!p) return false;
-  const offeredNew = state.accountQuestion?.offered.some((c) => !p.before.has(c.account.id) && c.account.name === NEW_ACCOUNT.name) ?? false;
-  if (state.account !== undefined || offeredNew || startedAt - p.at >= CREATE_SETTLED_MS) {
+  if (state.account !== undefined || startedAt - p.at >= CREATE_SETTLED_MS) {
     m.delete(fingerprint);
     return false;
   }
@@ -457,7 +454,7 @@ export function createAccount(host: HostPort, locks: KeyedQueue, fingerprint: st
     const before = (await readAccounts(host)).accounts.map((a) => a.id);
     const dispatchedAt = clock.monotonic();
     // Pending from the moment it's sent, before anything can await.
-    pendingOf(locks).set(fingerprint, { at: dispatchedAt, before: new Set(before) });
+    pendingOf(locks).set(fingerprint, { at: dispatchedAt });
     let account: HostAccount;
     try {
       account = await host.createAccount({ ...NEW_ACCOUNT });
