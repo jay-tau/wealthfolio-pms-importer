@@ -133,6 +133,11 @@ const listingOfIsin = (h: FakeHost, isin: string) => {
   return m && { mic: m.exchangeMic, symbol: m.symbol };
 };
 /** The fingerprint of the one client whose choice is saved (the drops' only client). */
+/**
+ * A `checkImport` that reads assets: one with a trade (3.13.1 resolves and hydrates a trade's asset;
+ * a cash row reads none, so a cash-only recovery's final check reads the account alone).
+ */
+const tradesChecked = (call: Call) => call.name === "checkImport" && (call.args[0] as { activityType?: string }[]).some((r) => r.activityType === "BUY" || r.activityType === "SELL");
 /** A made-up ISIN no drop here trades: a claim by it is seen only by reading the asset's owner. */
 const OUTSIDE = "INE000V01018";
 const choiceOf = (h: FakeHost) => [...h.storage.keys()].find((k) => k.startsWith(clientKey("")))?.slice(clientKey("").length);
@@ -475,7 +480,8 @@ const CHANGES: { name: string; apply(c: Ctx, t: Targets): void; reads(call: Call
       const a = c.w.host.accounts.find((x) => x.id === t.account);
       if (a) a.currency = "USD";
     },
-    reads: (call) => call.name === "listAccounts",
+    // checkImport reads the account's currency too (a cash row's blank one is filled from it).
+    reads: (call) => call.name === "listAccounts" || call.name === "checkImport",
   },
   {
     name: "the archived flag",
@@ -492,7 +498,7 @@ const CHANGES: { name: string; apply(c: Ctx, t: Targets): void; reads(call: Call
       if (a) a.quoteMode = "MANUAL";
     },
     // A profile read, or a `checkImport`, which reports each row's asset's quote mode.
-    reads: (call, t) => (call.name === "assetProfile" && call.args[0] === t.asset) || call.name === "checkImport",
+    reads: (call, t) => (call.name === "assetProfile" && call.args[0] === t.asset) || tradesChecked(call),
   },
   {
     name: "another asset's quote mode",
@@ -500,7 +506,7 @@ const CHANGES: { name: string; apply(c: Ctx, t: Targets): void; reads(call: Call
       const a = c.w.host.assets.find((x) => x.id === t.asset2);
       if (a) a.quoteMode = "MANUAL";
     },
-    reads: (call, t) => (call.name === "assetProfile" && call.args[0] === t.asset2) || call.name === "checkImport",
+    reads: (call, t) => (call.name === "assetProfile" && call.args[0] === t.asset2) || tradesChecked(call),
   },
   {
     name: "the asset's multiplier",
@@ -523,7 +529,7 @@ const CHANGES: { name: string; apply(c: Ctx, t: Targets): void; reads(call: Call
     apply: (c, t) => {
       if (t.unresolved && !c.w.host.assets.some((a) => a.symbol === t.unresolved)) c.w.host.addAsset({ symbol: t.unresolved, name: "MADE-UP NEW", quoteMode: "MANUAL" });
     },
-    reads: (call) => call.name === "checkImport",
+    reads: (call) => tradesChecked(call),
   },
   {
     name: "the asset deleted",
@@ -535,7 +541,7 @@ const CHANGES: { name: string; apply(c: Ctx, t: Targets): void; reads(call: Call
         // An asset with activities can't be deleted (3.13.1's repository refuses): nothing changes.
       }
     },
-    reads: (call, t) => (call.name === "assetProfile" && call.args[0] === t.asset) || call.name === "checkImport",
+    reads: (call, t) => (call.name === "assetProfile" && call.args[0] === t.asset) || tradesChecked(call),
   },
   {
     name: "the asset deleted, a manual one in its place",
@@ -549,7 +555,7 @@ const CHANGES: { name: string; apply(c: Ctx, t: Targets): void; reads(call: Call
       }
       c.w.host.addAsset({ symbol: a.symbol, name: "MADE-UP REPLACEMENT", quoteMode: "MANUAL" });
     },
-    reads: (call, t) => (call.name === "assetProfile" && call.args[0] === t.asset) || call.name === "checkImport",
+    reads: (call, t) => (call.name === "assetProfile" && call.args[0] === t.asset) || tradesChecked(call),
   },
   {
     name: "the deleted asset back",
@@ -571,9 +577,11 @@ interface Clean {
   /**
    * The stated import exception, 1-based (after, through]: a change before the mark's record
    * re-read, the mark, the zone read or `import` itself, the calls after the final guard, can't be
-   * seen before the rows go out. Anything else that writes a quote is a finding.
+   * seen before the rows go out. Anything else that writes a quote or an FX asset is a finding.
    */
   exception?: { after: number; through: number };
+  /** What the clean run itself broke of the invariants: a provider request, a quote or an FX asset. */
+  broken: string[];
 }
 
 /** One clean run from the set-up state: its calls, with their arguments, and its validation groups. */
@@ -616,7 +624,9 @@ async function cleanRun(op: Op, base: Ctx): Promise<Clean> {
     assert.deepEqual(calls.slice(imp - 3, imp).map((call) => call.name), ["storageGet", "storageSet", "timezone"], `${op.name}: the mark and the zone, then import`);
     exception = { after: imp - 3, through: imp + 1 };
   }
-  return { calls, groups, targets: targets as Targets, exception };
+  const broken: string[] = [];
+  invariants(c, `${op.name}: the clean run`, broken);
+  return { calls, groups, targets: targets as Targets, exception, broken };
 }
 
 /** Whether a change before call `k` comes after the operation published its result to the very key it changes. */
@@ -689,9 +699,16 @@ function believed(h: FakeHost): string {
 /** The add-on's rows, without the fake's own numbering, as a fresh run would make them. */
 const rowsOf = (h: FakeHost) => JSON.stringify(h.rows.map(({ seq: _, id: _id, createdAt: _at, ...r }) => r));
 
-/** What must hold after any run: no add-on row outside a record's history or batch, no quote written. */
-function invariants(c: Ctx, label: string, found: string[], quotes: string[] = found): void {
+/**
+ * After any run: no add-on row outside a record's history or batch (into `found`), no quote and no FX
+ * asset written (into `quotes`), and never a provider request from checkImport (into `always`).
+ */
+function invariants(c: Ctx, label: string, found: string[], quotes: string[] = found, always: string[] = found): void {
   if (c.w.host.quotes.length) quotes.push(`${label}: a quote written into a manually priced asset`);
+  // Wealthfolio's own side effects of an import: an FX asset for a currency other than the account's
+  // (none here is ever right), and checkImport's provider requests (none of the add-on's needs one).
+  if (c.w.host.assets.some((a) => a.instrumentType === "FX")) quotes.push(`${label}: an FX asset written`);
+  if (c.w.host.providerRequests.length) always.push(`${label}: ${c.w.host.providerRequests.length} provider request(s) from checkImport`);
   for (const a of c.w.host.accounts) {
     const rows = c.w.host.addonRows(a.id);
     if (!rows.length) continue;
@@ -755,7 +772,7 @@ interface Result {
 async function sweep(op: Op): Promise<Result & { clean: Clean }> {
   const base = await op.setup();
   const clean = await cleanRun(op, base);
-  const res: Result = { pairs: 0, effective: 0, noop: 0, over: 0, after: 0, excused: 0, found: [], windowed: [] };
+  const res: Result = { pairs: 0, effective: 0, noop: 0, over: 0, after: 0, excused: 0, found: [...clean.broken], windowed: [] };
   const lastWrite = clean.calls.reduce((at, call, i) => (WRITES.has(call.name) ? i + 1 : at), 0);
   for (let k = 1; k <= clean.calls.length; k++) {
     for (const change of CHANGES) {
@@ -804,7 +821,7 @@ async function sweep(op: Op): Promise<Result & { clean: Clean }> {
         res.excused++;
         // A quote written is a finding unless the change came inside the stated import exception.
         const stated = clean.exception !== undefined && k > clean.exception.after && k <= clean.exception.through;
-        invariants(c, label, res.windowed, stated ? res.windowed : res.found);
+        invariants(c, label, res.windowed, stated ? res.windowed : res.found, res.found);
         continue;
       }
       invariants(c, label, res.found);
