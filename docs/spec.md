@@ -1681,36 +1681,38 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   database read directly). It imports the fixtures through the add-on and compares Wealthfolio's
   stored lots, disposals (including fully sold positions), cash and holdings with the expected values.
   It also checks what step 7 took from 3.13.1's source and models in the fake, timing and
-  persistence apart: how long `import` takes for a representative full first drop, from the mark to
-  its resolved result, which must end far inside the ten-minute hold (§7.2's first stated
-  assumption); `accounts.getAll` with `includeArchived` true lists archived accounts, and
-  `activities.getAll` leaves their activities out; `getHoldings` while a recalculation is pending
-  returns the account's last calculated holdings, with no freshness signal to the add-on (it rejects
-  only when nothing is calculated yet or the inputs are unavailable: holdings_read.rs, so the in-app
-  check's limit of §6 stands), and every rejection reaches the add-on as `internal_error` on desktop
-  (`assets.getProfile` of a deleted asset too, and `not_found` on the web build); holdings floats
-  are rust_decimal 1.43.0's `to_f64`; an ETF's trades resolve to an existing EQUITY asset at
-  `checkImport`; an unset timezone setting ("") books activities and holdings on UTC days;
-  `checkImport` flags a repeated record ID within one submission with `duplicateOfLineNumber`; a
-  trade on an asset with a contract multiplier other than 1 is stored flagged for review; an asset
-  with activities can't be deleted; `activities.getAll` returns an account's activities newest first
-  (by date, then creation); once `import` resolves with a summary, no row of that submission is
-  stored later (the database read when it resolves and again a minute on; §7.2's second stated
-  assumption); `checkImport` fills a resolved row's quote mode from its asset, and the ticker search
-  reports an existing asset's; `checkImport` fills a blank currency from the asset a row's ID names
-  and a cash row's from the account, and makes no provider request for the final check's rows (a
-  trade without an asset ID but with its instrument type, INR and XNSE; one by an asset ID, its
-  asset gone or not, with a quote currency), while one without a quote currency does; `import` makes
-  an inactive asset a row is on active again; `navigator.locks` in the add-on's iframe is missing or
-  refuses with a SecurityError; an event unsubscribe returns a promise; a trade on a MANUAL asset
-  writes a quote from its price (so the add-on's refusal is needed); a sent asset ID whose asset is
-  gone is dropped and the row resolved by its instrument key; `create_account` gives up after 60
-  seconds while the account can still land; serde_json refuses account metadata with `1e999` (also
-  where a duplicate key overwrites it), a lone surrogate or nesting 128 deep, so the account can't
-  be calculated; a numeric `contractMultiplier` such as 1.0000000000000002 is read as 1, and text
-  such as `1e0` or `1_0e-1` as 1, `none` or `1e` as the default 1; on a plain-HTTP install
-  `crypto.randomUUID` is missing and the generation comes from `getRandomValues`; and how soon
-  `onUpdateComplete` follows an import whose holdings it reflects.
+  persistence apart: the time from the mark to `import`'s resolution for a representative full first
+  drop, recorded (§7.2's first stated assumption); `accounts.getAll` with `includeArchived` true
+  lists archived accounts, and `activities.getAll` leaves their activities out; `getHoldings` while
+  a recalculation is pending returns the account's last calculated holdings, with no freshness
+  signal to the add-on (it rejects only when nothing is calculated yet or the inputs are
+  unavailable: holdings_read.rs, so the in-app check's limit of §6 stands), and every rejection
+  reaches the add-on as `internal_error` on desktop (`assets.getProfile` of a deleted asset too, and
+  `not_found` on the web build); holdings floats are rust_decimal 1.43.0's `to_f64`; an ETF's trades
+  resolve to an existing EQUITY asset at `checkImport`; an unset timezone setting ("") books
+  activities and holdings on UTC days; `checkImport` flags a repeated record ID within one
+  submission with `duplicateOfLineNumber`; a trade on an asset with a contract multiplier other than
+  1 is stored flagged for review; an asset with activities can't be deleted; `activities.getAll`
+  returns an account's activities newest first (by date, then creation); once `import` resolves with
+  a summary, no row of that submission is stored later (§7.2's second stated assumption): the
+  browser scenario signals the moment `import` resolves (the spike otherwise reads the database only
+  after the scenario ends), a fresh database read then finds exactly the returned `persistedRows`
+  IDs, and the query for the submission's source record IDs, repeated once a minute later without
+  retrying, finds the same rows; `checkImport` fills a resolved row's quote mode from its asset, and
+  the ticker search reports an existing asset's; `checkImport` fills a blank currency from the asset
+  a row's ID names and a cash row's from the account, and makes no provider request for the final
+  check's rows (a trade without an asset ID but with its instrument type, INR and XNSE; one by an
+  asset ID, its asset gone or not, with a quote currency), while one without a quote currency does;
+  `import` makes an inactive asset a row is on active again; `navigator.locks` in the add-on's
+  iframe is missing or refuses with a SecurityError; an event unsubscribe returns a promise; a trade
+  on a MANUAL asset writes a quote from its price (so the add-on's refusal is needed); a sent asset
+  ID whose asset is gone is dropped and the row resolved by its instrument key; `create_account`
+  gives up after 60 seconds while the account can still land; serde_json refuses account metadata
+  with `1e999` (also where a duplicate key overwrites it), a lone surrogate or nesting 128 deep, so
+  the account can't be calculated; a numeric `contractMultiplier` such as 1.0000000000000002 is read
+  as 1, and text such as `1e0` or `1_0e-1` as 1, `none` or `1e` as the default 1; on a plain-HTTP
+  install `crypto.randomUUID` is missing and the generation comes from `getRandomValues`; and how
+  soon `onUpdateComplete` follows an import whose holdings it reflects.
 - **Private proof run** (manual): the user's real exports in a throwaway, unpaired Wealthfolio
   profile, never the live one. Real files, the profile and notes stay outside the repo;
   `.gitignore` covers `*.db`, `*.sqlite*` and `proof*/`.
