@@ -424,17 +424,18 @@ exactly that one (§7.2's bindings).
 asset's quote currency, so a USD asset with the confirmed symbol is caught here, before any row is
 written. Then, just before submitting (§7.2 step 3), the final guard: every storage key step 1 read,
 the account's activities and its C3 settings are read again (3.13.1's import doesn't apply the
-add-on's account rules); then, last, so the fewest calls follow them, every asset a trade goes out
-with is read again (its profile, quote mode and multiplier included, and its owner key), and the
-trades going out without one are checked with `checkImport` again: one that now resolves to an asset
-(made since, by hand or by another tab; 3.13.1 would put the trade on it at `import`, and write
-quotes into it if it's priced manually) stops the import (`asset-appeared`), nothing sent. Then the
-batch is marked submitted with the asset each ISIN's trades go out with, Wealthfolio's timezone is
-read once more immediately before `import`, and once `import` answers, whatever its summary says,
-the record is written again with the submission settled (§7.2). The asset IDs actually sent are
-carried into the read-back: a trade sent with one must be stored on it (3.13.1 can drop a sent ID
-whose asset went away, and resolve another), and only a trade sent without one takes the asset the
-read-back shows.
+add-on's account rules); then, last, so the fewest calls follow them, every asset step 1 checked
+(each listing's own, whether a trade goes out on it or not: a recovery that sends only a cash row
+still rests on them) and every one a trade goes out with is read again, all their owners first and
+then all their profiles (quote mode and multiplier included), and the trades going out without one
+are checked with `checkImport` again: one that now resolves to an asset (made since, by hand or by
+another tab; 3.13.1 would put the trade on it at `import`, and write quotes into it if it's priced
+manually) stops the import (`asset-appeared`), nothing sent. Then the batch is marked submitted with
+the asset each ISIN's trades go out with, Wealthfolio's timezone is read once more immediately
+before `import`, and once `import` answers, whatever its summary says, the record is written again
+with the submission settled (§7.2). The asset IDs actually sent are carried into the read-back: a
+trade sent with one must be stored on it (3.13.1 can drop a sent ID whose asset went away, and
+resolve another), and only a trade sent without one takes the asset the read-back shows.
 
 `import` can fail in two ways, and the host layer handles both after every call:
 
