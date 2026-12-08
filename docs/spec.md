@@ -1046,35 +1046,41 @@ the `isins` index for the mapped ISINs).
   anything (no symbol-to-exchange resolution, no quote-currency lookup: activities_service.rs,
   `apply_import_writer_policy` and `build_asset_spec`; assets_service.rs, `resolve_quote_ccy`); its
   work is local (accounts and assets read, any new asset and FX pair made, the rows inserted in one
-  transaction); and the portfolio's recalculation isn't part of it (an activities-changed event,
-  emitted after the insert, queues it for a worker after the command). Rows that land after the
-  hold, once another session's wait has ended and a recovery or Forget has treated the batch as
-  settled, aren't silent: the next drop refuses on them (C11: an add-on row its record and batch
-  don't account for, or a record ID stored twice). Once `import` answers, whatever its summary says,
-  the record is re-read and written again with `settled: true`: none of that submission's rows can
-  land later. A marked batch is never released (below); only the same drop recovers it. While the
-  latest submission isn't settled (its `import` never answered: a lost reply, the client's timeout,
-  or a failure between the mark and `import`), it may still land, whatever rows an earlier attempt
-  of the batch left visible: a recovery that still has rows to send (the plan's missing rows; with
-  none missing, everything planned is stored, and the batch goes on to its checks), and Forget,
-  refuse with a fixed text ("An earlier import of these files was handed to Wealthfolio and never
-  answered, and rows it was sent don't show yet: it may still finish. Wait ten minutes from when the
-  add-on first saw it (reloading the add-on starts the ten minutes again), then drop the same files
-  again") until both have passed: 10 minutes of wall-clock time after the mark, twice the client's
-  budget, and 10 minutes on the session's monotonic clock since the session marked the batch, or
-  first read the mark (as soon as any of its reads of the record sees it: the picker's, the listing
-  guard's, a release's, Forget's, an import's or its failure handler's, and the re-reads that
-  compare the record's exact text before a write, Forget's, a choice's and the import's before its
-  mark among them, before any other read can fail and send it back to read again; whether it still
-  holds is decided after all the evaluation's reads) (a forward wall-clock correction can't end the
-  wait early; a later session can't tell how long ago the mark really was, so it waits the full ten
-  minutes from its first sight; a reload is a new session, so it starts again). A drop the build
-  refuses sends nothing, so nothing waits for it. **Stated assumptions:** an import's command ends
-  within ten minutes of its mark (above: normally far sooner, but nothing in 3.13.1 bounds it), so
-  no row of it lands after that; and once its `import` has answered, whatever it says, no row of
-  that submission lands later (the command has returned). Step 8's real-host test checks both (§11).
-  A failure after the mark but before `import` (the timezone re-read) waits the ten minutes too: the
-  add-on can't tell it from a lost reply.
+  transaction); and the portfolio's recalculation isn't something it waits for (an
+  activities-changed event, emitted after the insert and before the command returns, queues an
+  asynchronous recalculation the command doesn't await). Were a write still pending when the hold
+  ends, its rows could land after another session's wait had ended and a recovery or Forget had gone
+  ahead. The next drop's evaluation then refuses what they leave wrong: an add-on row past the
+  checkpoint that no open batch's plan explains, rows left after a completed Forget included (C11,
+  `overlap-after-to`), and a record ID stored twice (C11, `overlap-duplicate`); while the batch is
+  still open (its hold over, its recovery failed), late rows that match its plan are its own, and
+  accepted as such; a change to committed history fails C3's digest before C11 runs. Once `import`
+  resolves with a summary, whatever it says, the record is re-read and written again with `settled:
+  true`: none of that submission's writes is still pending (the second stated assumption, below); a
+  rejection leaves it unsettled. A marked batch is never released (below); only the same drop
+  recovers it. While the latest submission isn't settled (its `import` never resolved with a
+  summary: a rejection, a lost reply, the client's timeout, or a failure between the mark and
+  `import`), it may still land, whatever rows an earlier attempt of the batch left visible: a
+  recovery that still has rows to send (the plan's missing rows; with none missing, everything
+  planned is stored, and the batch goes on to its checks), and Forget, refuse with a fixed text ("An
+  earlier import of these files was handed to Wealthfolio and never answered, and rows it was sent
+  don't show yet: it may still finish. Wait ten minutes from when the add-on first saw it (reloading
+  the add-on starts the ten minutes again), then drop the same files again") until both have passed:
+  10 minutes of wall-clock time after the mark, twice the client's budget, and 10 minutes on the
+  session's monotonic clock since the session marked the batch, or first read the mark (as soon as
+  any of its reads of the record sees it: the picker's, the listing guard's, a release's, Forget's,
+  an import's or its failure handler's, and the re-reads that compare the record's exact text before
+  a write, Forget's, a choice's and the import's before its mark among them, before any other read
+  can fail and send it back to read again; whether it still holds is decided after all the
+  evaluation's reads) (a forward wall-clock correction can't end the wait early; a later session
+  can't tell how long ago the mark really was, so it waits the full ten minutes from its first
+  sight; a reload is a new session, so it starts again). A drop the build refuses sends nothing, so
+  nothing waits for it. **Stated assumptions:** no write of an import is still pending ten minutes
+  after its mark (above: the command is normally done far sooner, but nothing in 3.13.1 bounds it);
+  and once `import` resolves with a summary, whatever it says, none of that submission's writes is
+  pending (the command has returned; a rejected call proves nothing, so its batch stays unsettled).
+  Step 8's real-host test checks both (§11). A failure after the mark but before `import` (the
+  timezone re-read) waits the ten minutes too: the add-on can't tell it from a lost reply.
 - **Asset bindings** (`batch.assets`). 3.13.1 drops a sent asset ID whose asset is gone, or no longer
   the row's identity, and resolves the row by its instrument key to another asset, possibly a new
   one with the same profile (activities_service.rs, `resolved_submitted_asset_id`). The attempt
@@ -1151,11 +1157,11 @@ the `isins` index for the mapped ISINs).
     left to send, and give the same checkpoint; every storage key that fresh evaluation read,
     compared whole with what it first read; then the validation group again, every interval key this
     run wrote, whose text must be what it wrote, then the record right before it);
-  - Forget: the `forgetting` write (the account visible with no add-on activity left, read only once
-    no unsettled submission can still land, then the record, exactly the text whose activities were
-    seen gone); each interval key's delete and the record's delete (the same proof, then the record,
-    exactly the `forgetting` text); an unreadable record's delete (the same proof, then its exact
-    text);
+  - Forget: the `forgetting` write (the account visible with no add-on activity left, read only
+    after any unsettled submission's hold has expired, then the record, exactly the text whose
+    activities were seen gone); each interval key's delete and the record's delete (the same proof,
+    then the record, exactly the `forgetting` text); an unreadable record's delete (the same proof,
+    then its exact text);
     - release: each interval key's delete and the record's write or delete (that the batch wrote
       nothing: the account visible, no add-on row after `to`, the committed digest; then the
       record's exact text);
