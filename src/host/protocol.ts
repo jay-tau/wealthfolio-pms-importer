@@ -61,7 +61,8 @@
 // waits this way; one that sends nothing and completes no batch doesn't wait.
 
 import {
-  type AccountFacts, type AccountRecord, type DropAnalysis, type Listing, type Listings, accountKey, commit, fifoReplay, instantSeconds, recordWithBatch, serializeRecord,
+  type AccountFacts, type AccountRecord, type DropAnalysis, type Listing, type Listings, accountKey, commit, fifoReplay, instantSeconds, intervalKey, recordWithBatch,
+  serializeRecord,
   timezoneMatches,
 } from "../core/index.ts";
 import { Fraction } from "../core/fraction.ts";
@@ -76,7 +77,7 @@ import { accountLockKey } from "./lock.ts";
 import { normaliseActivities } from "./normalise.ts";
 import { groupStarts } from "./probe.ts";
 import type { CheckedRow, HostPort, ImportRow } from "./port.ts";
-import { readRecord, storageRead, storageWrite, writeInterval } from "./storage.ts";
+import { readRecord, serializeInterval, storageRead, storageWrite, writeInterval } from "./storage.ts";
 
 export const HOLDINGS_TIMEOUT_MS = 120_000;
 export const HOLDINGS_POLL_MS = 2_000;
@@ -290,7 +291,8 @@ async function waitAndPublish(deps: HostDeps, accountId: string, p: Planned, run
   // written, so one deleted or changed meanwhile stays as C5 will find it, and the re-evaluation
   // before the checkpoint refuses.
   const committedTo = staged.to;
-  for (const [date, interval] of Object.entries(result.intervals).filter(([d]) => committedTo === null || d > committedTo).sort(([a], [b]) => (a < b ? -1 : 1))) {
+  const fresh = Object.entries(result.intervals).filter(([d]) => committedTo === null || d > committedTo).sort(([a], [b]) => (a < b ? -1 : 1));
+  for (const [date, interval] of fresh) {
     groupStarts("interval");
     same(await validate());
     await expectRecord(host, accountId, run);
@@ -299,10 +301,17 @@ async function waitAndPublish(deps: HostDeps, accountId: string, p: Planned, run
   // Before the checkpoint, the whole of step 1 again: a fresh run started now (a recovery with
   // nothing left to send) must be importable, the same batch, and give the same checkpoint; it
   // re-reads the record, listings, owners, assets, activities, the zone and C3. Then the tight
-  // group again (activities, C3, zone), then the record, right before it's written.
+  // group again (activities, C3, zone), every interval key this run wrote (step 1 reads only
+  // committed ones, so another tab's release deleting one would otherwise go unseen until the next
+  // drop), then the record, right before it's written.
   groupStarts("checkpoint");
   same(await reEvaluate(deps, accountId, p, run));
   same(await validate());
+  for (const [date, interval] of fresh) {
+    if ((await storageRead(host, intervalKey(accountId, staged.generation, date as LocalDate))) !== serializeInterval(interval)) {
+      throw new HostError("read-back", { readBack: { changedDuringPublish: true } });
+    }
+  }
   await expectRecord(host, accountId, run);
   await writeRecordText(host, accountId, run, result.record);
   return { kind: "imported", record: result.record, sent: p.sent, holdingsChecked: analysis.holdingsCheck };
