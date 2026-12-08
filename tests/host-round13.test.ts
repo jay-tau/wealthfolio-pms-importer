@@ -6,10 +6,10 @@ import { test } from "node:test";
 import { type AccountRecord, accountKey, parseRecord } from "../src/core/index.ts";
 import { FakeHost } from "../src/host/fake.ts";
 import {
-  BLOCKER_TEXTS, IMPORT_SETTLED_MS, clearDeletedAsset, confirmListing, evaluateDrop, importDrop, listingKey, listingOwnerKey, rankResults, readListing, serializeListing,
+  BLOCKER_TEXTS, IMPORT_SETTLED_MS, clearDeletedAsset, confirmListing, evaluateDrop, firstRunState, importDrop, listingKey, listingOwnerKey, rankResults, readListing, serializeListing,
 } from "../src/host/index.ts";
 import type { ImportRow } from "../src/host/port.ts";
-import { IND, TEX, TZ, type World, answerFirstRun, statementOf, world } from "./support/host-world.ts";
+import { IND, POW, TEX, TZ, type World, answerFirstRun, statementOf, world } from "./support/host-world.ts";
 
 const S01 = ["s01-inception/transaction-statement.csv", "s01-inception/bank-book.csv", "s01-inception/open-lots.csv", "s01-inception/capital-gain-loss.csv", "s01-inception/portfolio-appraisal.csv", "s01-inception/capital-register.csv"];
 
@@ -223,6 +223,14 @@ test("Codex r12 NIT 3: the fake's lookup keeps a stored symbol's padding: an EXI
   // A case difference in the exchange is still the same asset.
   await host.importActivities([row(a.id, { sourceRecordId: "r", exchangeMic: "xnse" })]);
   assert.equal(host.assets.length, 2);
+  // An asset stored with its exchange in lower case: its key doesn't match, and the fallback finds it,
+  // the exchange compared ignoring ASCII case.
+  const other = new FakeHost();
+  const b = other.addAccount();
+  const lower = other.addAsset({ symbol: "EXIND", name: "MADE-UP LOWER-CASE EXCHANGE", exchangeMic: "xnse" });
+  await other.importActivities([row(b.id, { sourceRecordId: "s" })]);
+  assert.equal(other.rows[0].assetId, lower.id);
+  assert.equal(other.assets.length, 1);
 });
 
 test("Codex r12 NIT 4: the fake makes a new asset from the symbol parsed once, then made canonical: EXIND.NS.NS makes EXIND", async () => {
@@ -230,4 +238,34 @@ test("Codex r12 NIT 4: the fake makes a new asset from the symbol parsed once, t
   const a = host.addAccount();
   await host.importActivities([row(a.id, { symbol: "EXIND.NS.NS", sourceRecordId: "n" })]);
   assert.deepEqual(host.assets.map((x) => x.symbol), ["EXIND"]);
+});
+
+// ---------------------------------------------------------------------------------------------------
+// The round's mutation sweep: survivors given a test
+
+test("sweep E3: a stored trade without an asset is asset-unbound's, and makes its ISIN's other stored trades no less agreed", async () => {
+  const w = world();
+  const accountId = await answerFirstRun(w, statementOf(S01));
+  assert.equal((await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)))).kind, "imported");
+  // IND's asset not yet recorded on its listing (an interrupted recording), and one of its stored
+  // trades without an asset.
+  const { assetId, ...unrecorded } = (await readListing(w.host, IND))!;
+  w.host.storage.set(listingKey(IND), serializeListing(unrecorded));
+  const onIt = w.host.rows.filter((r) => r.accountId === accountId && r.assetId === assetId);
+  assert.ok(onIt.length >= 2);
+  onIt[0].assetId = null;
+  const codes = (await evaluateDrop(w.deps, accountId, statementOf(S01))).blockers.map((b) => b.code);
+  assert.ok(codes.includes("asset-unbound"), JSON.stringify(codes));
+  assert.ok(!codes.includes("asset-ambiguous"), JSON.stringify(codes));
+});
+
+test("sweep F1, F2: first run's cards come in ISIN order, each named by its ISIN's first trade", async () => {
+  const w = world();
+  const st = {
+    clientCode: "ZZ0001", period: { from: "2026-11-16", to: "2026-11-19" },
+    trades: [{ name: "MADE-UP POWER" }, { name: "MADE-UP INDUSTRIES" }, { name: "MADE-UP INDUSTRIES RENAMED" }],
+    isinByName: new Map([["MADE-UP POWER", POW], ["MADE-UP INDUSTRIES", IND], ["MADE-UP INDUSTRIES RENAMED", IND]]),
+  } as unknown as Parameters<typeof firstRunState>[1];
+  const state = await firstRunState(w.deps, st);
+  assert.deepEqual(state.listingQuestions, [{ isin: IND, name: "MADE-UP INDUSTRIES" }, { isin: POW, name: "MADE-UP POWER" }]);
 });
