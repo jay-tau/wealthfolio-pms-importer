@@ -1220,32 +1220,37 @@ Forget the account.
    blank under Rust's whitespace rule, flags that aren't booleans, a currency, type or tracking mode
    that isn't text) is only counted, isn't offered even with this client's record, and doesn't stop
    the others. A created account is remembered only when Wealthfolio's reply is such an account
-   (otherwise the create is uncertain), and only while no other client's record is on it (one that
-   picked it, empty, meanwhile keeps it; the screen says so). Creating is serialised per client, so
-   a second click returns the account the first one made. When Wealthfolio's reply to a create is
-   lost, the account may exist: the screen refreshes the choices (where it's offered as an empty
-   account) before another create, saying so; when the choice can't be saved, it's retried once with
-   the known ID (a re-read that already names the created account is the first write, which landed
-   and lost its reply: remembered), then the account is offered to pick. The note is shown with the
+   (otherwise the create is uncertain), and only while it's still one the first run would offer,
+   listed again and judged as a choice is (another client's record on it: that client picked it,
+   empty, meanwhile, and keeps it; archived, its facts changed or given activities meanwhile: it
+   can't be used; the screen says which). Creating is serialised per client on the page's queue, so
+   a second click returns the account the first one made; and a create is pending from the moment
+   it's sent: while it is, no other create for this client is sent, from these questions or a new
+   drop's, until a read settles it (below). When Wealthfolio's reply to a create is lost, the
+   account may exist: the screen refreshes the choices (where it's offered as an empty account)
+   before another create, saying so; when the choice can't be saved, it's retried once with the
+   known ID (a re-read that already names the created account is the first write, which landed and
+   lost its reply: remembered), then the account is offered to pick. The note is shown with the
    account question. Each listing card appears until its ISIN has a stored mapping whose listing's
-   owner key names it (a missing one, which the import refuses, reopens the card: confirming the
-   same listing claims it again, §5); a refusal's message stays through the refresh, and only a
-   card's latest search is shown (a failed one clears the card's results, leaving its fixed error
-   and the search box). Every answer is a write that can land and lose its reply, so after each one
-   the state is read again and what storage says wins (an answer whose write landed is retired; a
-   question storage reopens is asked again, over the answer just given). Until a read succeeds after
-   a write, nothing else can be answered (a lost create can't become two accounts), the questions
-   can't finish, the answers this screen saw succeed are shown as answered, and a "Read Wealthfolio
-   again" button retries the read without writing; one read runs at a time (an answer's read waits
-   for one in flight, whose reply is then dropped), a reply older than a later answer or read is
-   dropped, and a second click before the screen redraws does nothing. A create whose reply is lost
-   may still land (3.13.1's client gives `create_account` 60 seconds, the default "interactive"
-   budget, and doesn't cancel it), so Create stays off across reads, with a fixed text, until a read
-   shows a new account named PMS (one not in the list read just before the create; it's offered to
-   pick), or this client's choice saved, or a read begun at least two minutes after the create was
-   sent, on the monotonic clock, shows none. The hold is kept for the page (a new drop's questions
-   keep it); a reload forgets it (in-memory only). A create that fails before it's sent holds
-   nothing. A new drop starts the questions afresh, that hold aside.
+   owner key names it (a missing one or another ISIN's, which the import refuses, reopens the card:
+   confirming the same listing claims a missing one again; another listing is a mapping change, §5);
+   a refusal's message stays through the refresh, and only a card's latest search is shown (a failed
+   one clears the card's results, leaving its fixed error and the search box). Every answer is a
+   write that can land and lose its reply, so after each one the state is read again and what
+   storage says wins (an answer whose write landed is retired; a question storage reopens is asked
+   again, over the answer just given). Until a read succeeds after a write, nothing else can be
+   answered (a lost create can't become two accounts), the questions can't finish, the answers this
+   screen saw succeed are shown as answered, and a "Read Wealthfolio again" button retries the read
+   without writing; one read runs at a time (an answer's read waits for one in flight, whose reply
+   is then dropped), a reply older than a later answer or read is dropped, and a second click before
+   the screen redraws does nothing. A create whose reply is lost may still land (3.13.1's client
+   gives `create_account` 60 seconds, the default "interactive" budget, and doesn't cancel it), so
+   Create stays off across reads, with a fixed text, until a read shows a new account named PMS
+   offered to pick (one not in the list read just before the create; a new one that isn't offered,
+   another client's or not empty, proves nothing), or this client's choice saved, or a read begun at
+   least two minutes after the create was sent, on the monotonic clock. The hold is kept for the
+   page (a new drop's questions keep it); a reload forgets it (in-memory only). A create that fails
+   before it's sent holds nothing. A new drop starts the questions afresh, that hold aside.
 3. **Check screen.** A verdict line ("Matches the statement up to 19/11" or "Doesn't match: 2
    problems"), the checks with ticks or crosses, activities to add grouped by day, and counts of
    already-imported rows and settlements of earlier trades. A totals block compares cash, cost and
