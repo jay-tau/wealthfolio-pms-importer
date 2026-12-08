@@ -511,14 +511,15 @@ the read-back shows. (3.13.1's `import` prepares every row before it sets duplic
 an FX asset for a row's currency, or an asset's quote currency, other than the account's, and a
 quote from each trade on a manually priced asset. The add-on sends the rows missing from the
 activities its final guard read. An earlier import that commits after that read can land one of them
-first. Wealthfolio stores each record ID once: a row already stored when `import` looks up
-duplicates is skipped, so the summary comes up short; a row that commits after that lookup fails the
-insert's unique key, so the insert rolls back and the call rejects. Either way the add-on refuses.
+first. Wealthfolio stores each record ID once (for ordinary imports into one account): a row already
+stored when the retry's `import` looks up duplicates is skipped, so the summary comes up short; a row
+that commits after that lookup makes the retry's own insert fail its unique key, so the retry's insert
+rolls back and its call rejects. Either way the add-on refuses.
 The next drop evaluates what is stored: if the committed digest changed, C3 stops it; otherwise C11
 refuses an add-on row past the checkpoint that the drop's recovery doesn't explain
 (`overlap-after-to`), a planned row whose fields differ (`overlap-differs`), and a record ID stored
-twice (`overlap-duplicate`); a late row that matches the open batch's plan passes as part of that
-recovery. Reactivating a matched asset it expects: an asset the add-on trades on is one it means to
+twice (`overlap-duplicate`); a late row that matches the open batch's plan passes C11's overlap
+comparison (the recovery's other checks still apply). Reactivating a matched asset it expects: an asset the add-on trades on is one it means to
 hold, active. The final check rules out the rest: an FX asset, a manual quote.)
 
 `import` can fail in two ways, and the host layer handles both after every call:
@@ -531,8 +532,8 @@ hold, active. The final check rules out the rest: an FX asset, a manual quote.)
 - **It resolves with a summary that isn't a full success.** The host layer needs
   `summary.success: true` with `summary.imported` and `persistedRows` both equal to the number of
   rows sent; anything else is a failure. Two cases are known from the spike: an empty `import([])`
-  resolves with `success: false` ("Account is required for all activities."), and rows that are all
-  duplicates resolve with `success: true` and `imported: 0`. The add-on never calls `import([])`
+  resolves with `success: false` ("Account is required for all activities."), and a call whose rows
+  are all duplicates resolves with `success: true` and `imported: 0`. The add-on never calls `import([])`
   and never sends a row it saw stored (§7.1), so a short count is a failure too (one an earlier
   import landed after the final guard's read, above, among them).
 
@@ -1065,7 +1066,7 @@ the `isins` index for the mapped ISINs).
   changed, C3 stops it; otherwise C11 refuses an add-on row past the checkpoint that the drop's
   recovery doesn't explain (`overlap-after-to`), a planned row whose fields differ
   (`overlap-differs`), and a record ID stored twice (`overlap-duplicate`); a late row that matches
-  the open batch's plan passes as part of that recovery. Once `import` resolves with a summary,
+  the open batch's plan passes C11's overlap comparison (the recovery's other checks still apply). Once `import` resolves with a summary,
   whatever it says, the record is re-read and written again with `settled: true`: none of that
   submission's writes is still pending (the second stated assumption, below); a rejection leaves it
   unsettled. A marked batch is never released (below); only the same drop recovers it. While the
@@ -1642,9 +1643,16 @@ Each is added only with a real export, a made-up fixture in the same layout, and
     cash row's from the account, a trade's from its asset or the account) take only an empty
     currency, a whitespace one being invalid there; it reads each decimal as 3.13.1's import
     deserializes one (text trimmed by Rust's rule, blank text absent, text no decimal reads failing
-    the whole request) and replies with it as rust_decimal converts it to a float; its search looks
-    existing assets up by display code (the symbol unless one is set), symbol or name, in
-    display-code order, the first 50, for the query and for a suffixed query's symbol alike; and
+    the whole request) and replies with it as rust_decimal converts it to a float, `checkImport`
+    and `import` alike decoding the whole request before anything is done (a field of the wrong
+    type, or a bool or list for a decimal, refuses the call; scientific decimals are read as
+    rust_decimal reads them); a blank explicit asset ID is kept as sent and resolves nothing; a
+    blank symbol hydrated by ID takes the asset's display code; an account whose only activities
+    are dated after today has no holdings; its search looks existing assets up as SQLite's `LIKE`
+    does (the query's `%` and `_` are wildcards) by display code, symbol or name, in display-code
+    order with a NULL one first, the first 50, then again for the query's local identity (a `.NS`
+    or `.BO` suffix split off, a share class `ABC-A` read as `ABC.A`), its own first 50, then by
+    provider alias, never listing an FX pair; and
     gives no quote mode for an explicit ID whose asset is gone; a trade without an asset ID and
     without the metadata to skip the resolver goes through it (the share-class rewrite, local
     lookups, and on a miss a provider search, recorded), and a trade still without a quote currency
@@ -1697,8 +1705,9 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   stands), `assets.getProfile` of a deleted asset rejects with `not_found` on the web build (checked
   in Docker) and `internal_error` on desktop (a pinned-source check:
   apps/tauri/src/commands/asset.rs, apps/frontend/src/adapters/tauri/core.ts,
-  apps/frontend/src/lib/backend-error.ts); a native call that times out rejects with no code (a
-  pinned-source check); this is the only code the add-on reads; holdings floats are rust_decimal
+  apps/frontend/src/lib/backend-error.ts); a native call that times out rejects with no code, the
+  error coming from the native client's own timer (a pinned-source check); the add-on handles only
+  `not_found` specially; holdings floats are rust_decimal
   1.43.0's `to_f64`; an ETF's trades resolve to an existing EQUITY asset at `checkImport`; an unset
   timezone setting ("") books activities and holdings on UTC days; `checkImport` flags a repeated
   record ID within one submission with `duplicateOfLineNumber`; a trade on an asset with a contract
