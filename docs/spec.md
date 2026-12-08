@@ -914,9 +914,10 @@ After rounding is built, each built activity is looked up by record ID among the
 add-on activities. Found: "already imported", not sent. If none are new, `import` isn't called:
 `import([])` specifically resolves with `success: false` ("Account is required for all
 activities."), which would read as a failed import. The drop still runs every check and can advance
-the checkpoint. Known rows are never sent: Wealthfolio would skip them as duplicates and resolve with
-`success: true` and `imported: 0`. Whenever `import` is called, a rejected call and an unsuccessful
-summary are both import failures (§4.1).
+the checkpoint. Rows seen stored are never sent (one an earlier import lands after the final guard's
+read can be, §4.1): Wealthfolio would skip them as duplicates and resolve with `success: true` and
+`imported: 0`. Whenever `import` is called, a rejected call and an unsuccessful summary are both
+import failures (§4.1).
 
 ### 7.2 Stored state
 
