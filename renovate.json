@@ -35,6 +35,13 @@
       "enabled": false
     },
     {
+      "description": "The pinned rust_decimal program must stay at the version Wealthfolio 3.13.1 locks, so its answers match the host",
+      "matchFileNames": [
+        "tests/support/pinned-decimal/**"
+      ],
+      "enabled": false
+    },
+    {
       "description": "One pull request a week for the build and test tools, the GitHub Actions digests, Node (.node-version), pnpm (packageManager) and the spike's Docker image digest",
       "matchPackageNames": [
         "*"

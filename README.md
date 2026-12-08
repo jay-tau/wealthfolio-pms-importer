@@ -21,7 +21,8 @@ It refuses to import when cash, share counts or costs don't match the statements
 - It needs a fresh INR account, imported from the PMS account's inception. Starting part-way
   through an account's life isn't supported.
 - Import into an account from one device only. Two devices importing into the same account can
-  create the same activities twice.
+  create the same activities twice. On one device, the add-on re-reads what it's about to change
+  right before every write, and stops when it detects that another tab changed it.
 - Everything runs inside Wealthfolio. Like any Wealthfolio data, the imported activities and the
   add-on's saved settings sync to your paired devices.
 
@@ -30,7 +31,9 @@ It refuses to import when cash, share counts or costs don't match the statements
 ```sh
 pnpm install
 pnpm lint       # type-check
-pnpm test       # node --test
+pnpm test       # node --test: the unit and interaction tests, then the change sweep
+                # (pnpm test:unit, which is test:core then test:host, itself test:host:replay,
+                # the crash and stateful replays, then test:host:rest; and pnpm test:sweep)
 pnpm bundle     # build dist/wealthfolio-pms-importer-<version>.zip and check it
 pnpm changelog  # refresh CHANGELOG.md's generated lists (see Releasing)
 ```

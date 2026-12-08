@@ -1,0 +1,69 @@
+// First-run questions (spec §8 step 2): which account, each traded ISIN's NSE listing, and the
+// one-device note. Each question appears once per client and listing: the account is remembered
+// under `client:<fingerprint>` and each listing under `isin:<ISIN>`, so a later drop of the same
+// client with the same securities asks nothing.
+
+import { fingerprintOf, inDateRange } from "../core/index.ts";
+import type { Statement } from "../wealthspectrum/types.ts";
+import { type AccountChoices, accountChoices, rememberedAccount } from "./accounts.ts";
+import type { HostDeps } from "./deps.ts";
+import { listingOwner, readListings } from "./listings.ts";
+import type { HostAccount } from "./port.ts";
+import { ensureSalt } from "./storage.ts";
+
+export interface ListingQuestion {
+  isin: string;
+  /** The name the reports print for it (shown on the card with the ISIN). */
+  name: string;
+}
+
+export interface FirstRunState {
+  /** The client's salted fingerprint: the key its account choice is remembered under. */
+  fingerprint: string;
+  /** The account remembered for this client, while Wealthfolio still lists it. */
+  account?: HostAccount;
+  /** Asked when no account is remembered: the accounts offered, and those that aren't. */
+  accountQuestion?: AccountChoices;
+  /** Shown with the account question (spec §7.2: one device). */
+  oneDeviceNote: boolean;
+  /** One card per traded ISIN without a confirmed listing (or whose listing isn't its own by its owner key), in ISIN order. */
+  listingQuestions: ListingQuestion[];
+  /** Nothing left to ask. */
+  done: boolean;
+  /**
+   * The drop's period is outside 1 January 1990 … 31 December 2099 (C2's period gate, spec §3.7):
+   * refused before anything is asked, and before any call to Wealthfolio, the salt's included.
+   */
+  outOfRange?: true;
+}
+
+export async function firstRunState(deps: HostDeps, statement: Pick<Statement, "clientCode" | "trades" | "isinByName" | "period">): Promise<FirstRunState> {
+  // C2's period gate first, as evaluateDrop has it: nothing is read or written for such a drop.
+  if (!inDateRange(statement.period.from) || !inDateRange(statement.period.to)) {
+    return { fingerprint: "", oneDeviceNote: false, listingQuestions: [], done: false, outOfRange: true };
+  }
+  const salt = await ensureSalt(deps.host, deps.random, deps.locks);
+  const fingerprint = fingerprintOf(salt, statement.clientCode);
+  const account = await rememberedAccount(deps.host, fingerprint, deps);
+  const accountQuestion = account ? undefined : await accountChoices(deps.host, fingerprint, deps);
+  // Each traded ISIN with its first trade's name (the name its card shows), in one pass, in ISIN order.
+  const firstName = new Map<string, string>();
+  for (const t of statement.trades) {
+    const isin = statement.isinByName.get(t.name);
+    if (isin !== undefined && !firstName.has(isin)) firstName.set(isin, t.name);
+  }
+  const traded = [...firstName].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const listings = await readListings(deps.host, traded.map(([isin]) => isin));
+  // A card for each ISIN without a mapping, and for one whose listing isn't its own (its owner key
+  // missing or stale, which confirming the same listing again claims, or another ISIN's, which only a
+  // listing change can settle, as far as the change guard allows): the import needs it (§5).
+  const listingQuestions: ListingQuestion[] = [];
+  for (const [isin, name] of traded) {
+    const l = listings[isin];
+    if (l === undefined || (await listingOwner(deps.host, l)) !== isin) listingQuestions.push({ isin, name });
+  }
+  return {
+    fingerprint, ...(account ? { account } : {}), ...(accountQuestion ? { accountQuestion } : {}),
+    oneDeviceNote: accountQuestion !== undefined, listingQuestions, done: account !== undefined && listingQuestions.length === 0,
+  };
+}

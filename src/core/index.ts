@@ -10,7 +10,7 @@ export {
   type DepositTuple, type RecordTuple, type RoundingTuple, type SttTuple, type TradeTuple,
 } from "./record-id.ts";
 export { sha256Hex } from "./sha256.ts";
-export { DATE_CEILING, DATE_FLOOR, MAX_ORDER, activityTime, effectiveTimezone, inDateRange, wallTime, type ActivityTime } from "./time.ts";
+export { DATE_CEILING, DATE_FLOOR, MAX_ORDER, activityTime, effectiveTimezone, inDateRange, isKnownTimezone, wallTime, type ActivityTime } from "./time.ts";
 export {
   analyseDrop, commit, periodRefusal, recordWithBatch,
   type CommitResult, type DropAnalysis, type DropInput, type PendingTrade, type Refusal,
@@ -30,8 +30,8 @@ export {
 export { canonicalSeconds, compareInstants, instantSeconds } from "./instant.ts";
 export { MAX_OFFSET, RETIMED_WINDOW, floorMs, inMargin, localDateOf, localSecondsOf, offsetText, recoveryTimes, wallMs, type RecoveryTimes } from "./recovery.ts";
 export {
-  ADDON_ID, MAX_GENERATION_LENGTH, MAX_STORAGE_KEY_LENGTH, RANGE_DAYS, STORAGE_PAYLOAD_LIMIT,
-  decodeDays, encodeDays, isValidGeneration, parseRecord, recordPayloadBytes, serializeRecord, storagePayloadBytes,
+  ADDON_ID, MAX_GENERATION_LENGTH, MAX_STORAGE_KEY_LENGTH, MAX_SUBMISSION_ID_LENGTH, RANGE_DAYS, STORAGE_PAYLOAD_LIMIT,
+  decodeDays, encodeDays, isValidGeneration, isValidSubmissionId, parseRecord, recordPayloadBytes, serializeRecord, storagePayloadBytes,
 } from "./record.ts";
 export { replaySet, type ReplayItem } from "./replay.ts";
 export { Fraction } from "./fraction.ts";
@@ -39,7 +39,7 @@ export { Work, around, assign, assignToIntervals, type Assignment, type Matching
 export { fifoQueuesForTests, fifoReplay, holdingOf, type Disposal, type FifoResult, type ReplayLot, type TradeRef } from "./fifo.ts";
 export { footerMismatches, type FooterColumn, type FooterMismatch } from "./footers.ts";
 export {
-  CHECK_IDS, CHECK_TITLES, MATCHING_BUDGET, ORDER_SENSITIVE_NOTE, checkDrop, finding, findingDescriptions, matchingsForTests, problemReport,
+  CHECK_IDS, CHECK_TITLES, MATCHING_BUDGET, ORDER_SENSITIVE_NOTE, accountFindings, checkDrop, finding, findingDescriptions, matchingsForTests, problemReport,
   type AccountFacts, type CheckId, type CheckInput, type CheckReport, type CheckResult, type CheckStatus, type Finding, type FindingCode,
 } from "./checks.ts";
 export { computeRounding, roundingActivity, type RoundingDay, type RoundingResult } from "./rounding.ts";

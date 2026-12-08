@@ -17,7 +17,7 @@ import {
 import { type FooterMismatch, footerMismatches } from "./footers.ts";
 import { type BuildProblem, buildProblem } from "./problems.ts";
 import { inMargin, recoveryTimes } from "./recovery.ts";
-import { MAX_GENERATION_LENGTH, MAX_STORAGE_KEY_LENGTH, STORAGE_PAYLOAD_LIMIT, isValidGeneration, recordPayloadBytes } from "./record.ts";
+import { MAX_GENERATION_LENGTH, MAX_STORAGE_KEY_LENGTH, MAX_SUBMISSION_ID_LENGTH, STORAGE_PAYLOAD_LIMIT, isValidGeneration, recordPayloadBytes } from "./record.ts";
 import { type ReplayItem, replaySet } from "./replay.ts";
 import { type RoundingResult, computeRounding } from "./rounding.ts";
 import {
@@ -25,6 +25,13 @@ import {
   accountKey, digestOf, isPosted, planHash, tradeMetadata,
 } from "./stored.ts";
 import { effectiveTimezone, inDateRange } from "./time.ts";
+
+/**
+ * A batch's bindings are budgeted at the largest asset ID the host stores (host/ids.ts: 61 UTF-8
+ * bytes) as the payload counts it: each byte a control character, which is `\u0001` in the record's
+ * JSON and has its backslash escaped again in the payload's, 7 bytes each.
+ */
+export const LARGEST_ASSET_ID = "\u0001".repeat(61);
 
 export interface DropInput {
   statement: Statement;
@@ -375,12 +382,20 @@ export function analyseDrop(input: DropInput): DropAnalysis {
     if (order.late.length) refusals.push({ code: "history-order", check: "C11", recordIds: order.late, committed: order.committed! });
   }
   const intervals = interval && !interval.empty && relaxed && !relaxed.empty ? relaxed.byDate : {};
-  // The record step 2 writes, at its largest (a first import's generation at the longest the host
-  // makes, and `forgetting` set as Forget would write it), must fit the host's storage limit.
+  // The record this drop can make, at its largest, must fit the host's storage limit: step 2's,
+  // with a first import's generation at the longest the host makes, marked submitted (the latest
+  // instant the mark can hold, the longest submission ID) with every traded ISIN bound to the largest asset ID the host stores
+  // (LARGEST_ASSET_ID), and `forgetting` set as Forget would write it.
   let recordBytes: number;
   {
+    const body = recordBody(fingerprint, pinned, record, intervals, from, to, hash, "g".repeat(MAX_GENERATION_LENGTH));
+    const isins = [...new Set(Object.values(isinOf))];
     const largest: AccountRecord = {
-      ...recordBody(fingerprint, pinned, record, intervals, from, to, hash, "g".repeat(MAX_GENERATION_LENGTH)), forgetting: true,
+      ...body, forgetting: true,
+      batch: {
+        ...body.batch!, submittedAt: Number.MAX_SAFE_INTEGER, submissionId: "s".repeat(MAX_SUBMISSION_ID_LENGTH), settled: true,
+        ...(isins.length ? { assets: Object.fromEntries(isins.map((isin) => [isin, LARGEST_ASSET_ID])) } : {}),
+      },
     };
     const bytes = recordPayloadBytes(input.accountId ?? "a".repeat(MAX_STORAGE_KEY_LENGTH - accountKey("").length), largest);
     if (bytes > STORAGE_PAYLOAD_LIMIT) refusals.push({ code: "record-size", check: "storage", bytes, limit: STORAGE_PAYLOAD_LIMIT });
@@ -467,8 +482,17 @@ function recordBody(
   // storage path dropping the sort changes nothing (round 12: an equivalent mutant).
   const intervalDates = [...new Set([...base.intervalDates, ...Object.keys(intervals)])].sort();
   // On recovery the record already holds this very batch (same from, to and plan hash: that's what
-  // made it a recovery), so writing it again leaves it as it was.
-  return { ...base, intervalDates, batch: { from, to, planHash } };
+  // made it a recovery), so writing it again leaves it as it was, its submitted mark and asset
+  // bindings included: rows handed to `import` before may still land (spec §7.2).
+  const same = base.batch && base.batch.from === from && base.batch.to === to && base.batch.planHash === planHash ? base.batch : undefined;
+  return {
+    ...base, intervalDates,
+    batch: {
+      from, to, planHash, ...(same?.submittedAt !== undefined ? { submittedAt: same.submittedAt } : {}),
+      ...(same?.submissionId !== undefined ? { submissionId: same.submissionId } : {}), ...(same?.assets !== undefined ? { assets: same.assets } : {}),
+      ...(same?.settled ? { settled: true as const } : {}),
+    },
+  };
 }
 
 export type CommitResult =

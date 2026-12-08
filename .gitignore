@@ -6,3 +6,6 @@ dist/
 *.sqlite*
 proof*/
 .hegel/
+
+# The pinned rust_decimal program's build (tests/support/pinned-decimal)
+tests/support/pinned-decimal/target/

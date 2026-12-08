@@ -53,6 +53,34 @@ export interface Batch {
   from: LocalDate;
   to: LocalDate;
   planHash: string;
+  /**
+   * When the batch's latest mark was made (epoch milliseconds): written just before its rows are
+   * handed to `import`, so a failure between the two leaves a mark with no call behind it.
+   * Wealthfolio may still write the rows after its client gives up waiting, so a marked batch is
+   * never released, and while the mark is unsettled, Forget reads the account's activities only once
+   * its hold has expired (an earlier snapshot could miss rows still to land; spec §7.2, §7.3).
+   */
+  submittedAt?: number;
+  /**
+   * That submission's own identity, drawn at random as the mark is written: what a session's hold
+   * on it is keyed by (spec §7.2). The time can't be: two submissions can share a millisecond, or
+   * repeat one across a clock correction or across generations. Exactly with `submittedAt`.
+   */
+  submissionId?: string;
+  /**
+   * The asset each ISIN's trades were handed to `import` with explicitly (ISIN → asset ID), written
+   * with the submitted mark: 3.13.1 drops a sent ID whose asset is gone or no longer that identity
+   * and resolves another, so a recovery must find the batch's trades on exactly these assets, never
+   * adopt the substitute (spec §7.2). Only with `submittedAt`.
+   */
+  assets?: Record<string, string>;
+  /**
+   * The latest submission settled: `import` resolved with a summary (whatever it said), so none of
+   * its writes is still pending (spec §7.2's second stated assumption). Absent while it's uncertain
+   * (a rejection, a lost reply, a crash): its missing rows wait (spec §7.2). Only with
+   * `submittedAt`; a new submission's mark clears it.
+   */
+  settled?: true;
 }
 
 /** `account:<accountId>` (spec §7.2). */

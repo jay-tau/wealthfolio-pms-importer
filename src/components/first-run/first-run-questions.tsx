@@ -1,0 +1,392 @@
+// The first-run questions (spec §8 step 2) for a parsed drop: the account (with the one-device note)
+// and one card per traded ISIN without a confirmed listing. Answers are saved as they're given, so
+// each question appears once per client and listing; when nothing is left to ask, `onDone` gets the
+// account. The check screen comes after it (step 8).
+//
+// Everything is one session of one drop on one host: a new drop or host starts a new session, so no
+// answer, search or completion of the old one reaches it. Within a session only each card's latest
+// search counts, and a refusal's message stays through the refresh.
+//
+// Every answer is a write that can land and lose its reply, so after each one the state is read
+// again, and what storage says wins: a question whose write landed is gone, one storage reopened is
+// asked again. Until a read succeeds after a write, no other answer can be given (a lost create
+// can't become two accounts), the session can't finish, and a "Read Wealthfolio again" button retries
+// the read; meanwhile only the answers this screen saw succeed are hidden.
+
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type FirstRunState, type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, HostError, chooseAccount, confirmListing,
+  createAccount, firstRunState, rankResults, reconcileCreate, searchListings, suggestListings,
+} from "../../host/index.ts";
+import type { Statement } from "../../wealthspectrum/types.ts";
+import { AccountPicker } from "./account-picker.tsx";
+import { ListingCard } from "./listing-card.tsx";
+import { OneDeviceNote } from "./one-device-note.tsx";
+
+/** An error as the screen says it: a host error's fixed text, or a fixed sentence; never a thrown value's text. */
+export const problemText = (e: unknown) => (e instanceof HostError ? e.message : "Wealthfolio couldn't be reached. Try again.");
+
+const CONFIRM_REFUSED: Record<string, string> = {
+  imported: "This security has imported activities, so its listing can't be changed.",
+  "open-batch": "An import is unfinished, so listings can't be changed until it's finished or released.",
+  unprovable: "An archived account, or one whose record can't be read, may hold this security's trades, so its listing can't be changed.",
+  "listing-taken": "That listing is already confirmed for another security.",
+  "asset-taken": "That Wealthfolio asset is already another security's.",
+  "not-nse": "That isn't an NSE listing.",
+  "not-inr": "That listing isn't quoted in INR.",
+  "no-canonical": "Wealthfolio didn't give that result's listing.",
+  "unsupported-type": "That listing isn't a share or ETF this add-on imports.",
+  "not-isin": "That security's ISIN isn't valid.",
+  changed: "Something this confirmation depends on changed while it ran (perhaps in another tab). Try again.",
+};
+
+export const CHOOSE_REFUSED = "That account can't be used any more. Choose again.";
+export const CHOSEN_ELSEWHERE = "Another tab has already chosen an account for these statements, and that choice stands.";
+export const CREATE_UNCERTAIN = "Wealthfolio didn't confirm the new account. If an empty account named PMS is listed now, choose it.";
+export const CREATE_NOT_REMEMBERED = "The account named PMS was created, but the choice couldn't be saved. Choose it below.";
+export const CREATE_UNUSABLE =
+  "The account named PMS was created, but it changed in Wealthfolio meanwhile (archived, its settings, or activities added), so it can't be used here. Choose another account, or create one.";
+export const CREATE_TAKEN =
+  "The account named PMS was created, but another client's statements were imported into it meanwhile, so it can't be used here. Choose another account, or create one.";
+export const READ_AGAIN = "Read Wealthfolio again";
+export const OUT_OF_RANGE = "These files cover dates before 1 January 1990 or after 31 December 2099, outside the dates this add-on handles. Nothing was read or written.";
+export const CREATE_CHANGED = "This client's account choice changed while Create ran (perhaps in another tab), so nothing was created. Choose an account, or create one.";
+export const CREATE_PENDING =
+  "A new account may still appear: Wealthfolio didn't confirm the last one. If an empty account named PMS is listed, choose it; Create comes back two minutes after that attempt.";
+export { CREATE_SETTLED_MS } from "../../host/index.ts";
+export const STALE = "Wealthfolio couldn't be read after the last answer, so nothing else can be answered until it is.";
+/** The notices that ask for a choice in the picker: once a read finds a choice saved elsewhere, the picker is gone. */
+const ASKS_TO_CHOOSE = new Set([CHOOSE_REFUSED, CREATE_CHANGED, CREATE_UNCERTAIN, CREATE_NOT_REMEMBERED, CREATE_UNUSABLE, CREATE_TAKEN, CREATE_PENDING]);
+
+interface CardState {
+  suggestions?: ListingSuggestions;
+  searching: boolean;
+  /**
+   * The result set's search: each search the card or the user starts bumps it; ranking the same
+   * results again (after a read) keeps it, and with it the user's pick (ListingCard).
+   */
+  search: number;
+  /** Why the last search or ranking failed, as fixed text: the next one clears it. */
+  searchProblem?: string;
+  /** Why the last confirmation was refused, as fixed text: kept through rankings and reads, until the user searches or confirms again. */
+  refusal?: string;
+}
+
+const ids = new WeakMap<object, number>();
+let nextId = 0;
+const idOf = (o: object) => {
+  let id = ids.get(o);
+  if (id === undefined) ids.set(o, (id = ++nextId));
+  return id;
+};
+
+export function FirstRunQuestions(props: { deps: HostDeps; statement: Statement; onDone: (accountId: string) => void }) {
+  return <Session key={`${idOf(props.deps)}:${idOf(props.statement)}`} {...props} />;
+}
+
+function Session({ deps, statement, onDone }: { deps: HostDeps; statement: Statement; onDone: (accountId: string) => void }) {
+  const [state, setState] = useState<FirstRunState | undefined>(undefined);
+  const [loadProblem, setLoadProblem] = useState<string | undefined>(undefined);
+  /** A refusal or caution about the last answer: kept through the refresh that follows it. */
+  /** The notice, and the account it's about (a create's account, or a choice found saved), if any. */
+  const [noticeState, setNoticeState] = useState<{ text: string; account?: string } | undefined>(undefined);
+  const setNotice = (text: string | undefined, account?: string) => setNoticeState(text === undefined ? undefined : { text, ...(account !== undefined ? { account } : {}) });
+  const [busy, setBusy] = useState(false);
+  const [cards, setCards] = useState<Record<string, CardState>>({});
+  /** Answers seen to succeed since the last successful read: shown as answered only until a read succeeds. */
+  const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set());
+  const [chosen, setChosen] = useState<HostAccount | undefined>(undefined);
+  /** A write was attempted since the last successful read: nothing else can be answered, and the session can't finish. */
+  const [stale, setStale] = useState(false);
+  /** A read in flight: one at a time. */
+  const [reading, setReading] = useState(false);
+  /**
+   * A create for this client that may still land (the host layer's createPending, kept with the
+   * page's lock queue): Create stays off across reads until reconcileCreate settles it.
+   */
+  const [createHeld, setCreateHeld] = useState(false);
+  const searched = useRef(new Set<string>());
+  const latest = useRef(new Map<string, number>());
+  const done = useRef(false);
+  /** Bumped by every answer and every read as it begins: a read's reply lands only if nothing newer began after it. */
+  const epoch = useRef(0);
+  /** The screen was retired (a new drop's questions replaced it): it starts no read and lands none. */
+  const retired = useRef(false);
+  /** The read in flight, which the next one waits for: one read at a time. */
+  const inflight = useRef<Promise<void> | undefined>(undefined);
+  /** An answer in progress (set synchronously, before React re-renders): a second click waits for nothing. */
+  const acting = useRef(false);
+  /**
+   * Each card's latest settled results, or "searching" while a search or ranking runs, set as they
+   * settle (not at the next render): a read landing in the same batch as a search's results ranks
+   * them again, as §8 requires.
+   */
+  const settledNow = useRef(new Map<string, ListingSuggestions | "searching">());
+  /** Reads that landed: a ranking that a read landed during is ranked again before it shows. */
+  const readsLanded = useRef(0);
+
+  /**
+   * Runs a search for a card (`fresh`: a new result set, which clears the last refusal), or ranks its
+   * results again (not fresh: the set, its pick and the refusal stay); only the card's latest lands.
+   * A ranking whose ownership reads a read landed during is ranked again before it shows, so a
+   * listing another card took meanwhile never shows as free.
+   */
+  const searchFor = useCallback((isin: string, run: () => Promise<ListingSuggestions>, fresh: boolean) => {
+    const start = (run: () => Promise<ListingSuggestions>, fresh: boolean) => {
+      const id = (latest.current.get(isin) ?? 0) + 1;
+      latest.current.set(isin, id);
+      settledNow.current.set(isin, "searching");
+      const since = readsLanded.current;
+      setCards((c) => {
+        const was = c[isin] ?? { searching: true, search: 0 };
+        return { ...c, [isin]: { ...was, searching: true, searchProblem: undefined, search: was.search + (fresh ? 1 : 0), ...(fresh ? { refusal: undefined } : {}) } };
+      });
+      run().then(
+        (suggestions) => {
+          // A retired screen applies nothing and ranks nothing again.
+          if (retired.current || latest.current.get(isin) !== id) return;
+          if (readsLanded.current !== since && suggestions.options.length > 0) {
+            const results = suggestions.options.map((o) => o.result);
+            start(() => rankResults(deps.host, isin, results), false);
+          } else {
+            settledNow.current.set(isin, suggestions);
+            setCards((c) => ({ ...c, [isin]: { ...c[isin], suggestions, searching: false } }));
+          }
+        },
+        (e) => {
+          // A failed search leaves no result set to confirm from (not the older one): its fixed
+          // error, and the search controls.
+          // (Equivalent mutant, step 7 round 11 sweep Q4: a failure ranks nothing, and a retired
+          // screen's state goes nowhere; checked as the result is.)
+          if (retired.current || latest.current.get(isin) !== id) return;
+          const none: ListingSuggestions = { options: [], searched: true };
+          settledNow.current.set(isin, none);
+          setCards((c) => ({ ...c, [isin]: { ...c[isin], suggestions: none, searching: false, searchProblem: problemText(e) } }));
+        },
+      );
+    };
+    start(run, fresh);
+  }, [deps]);
+
+  const readOnce = useCallback(async () => {
+    // A read queued before the screen was retired doesn't start.
+    if (retired.current) return;
+    const mine = ++epoch.current;
+    setReading(true);
+    try {
+      const startedAt = deps.clock.monotonic();
+      const fresh = await firstRunState(deps, statement);
+      if (retired.current || epoch.current !== mine) return;
+      setState(fresh);
+      setLoadProblem(undefined);
+      // Storage is the truth now: local answers no longer stand in for it.
+      setStale(false);
+      setAnswered(new Set());
+      setChosen(undefined);
+      setCreateHeld(reconcileCreate(deps.locks, fresh.fingerprint, fresh, startedAt));
+      readsLanded.current += 1;
+      // Each open card's results ranked again against what storage says now (another card's
+      // confirmation may have taken a listing it preselected), without asking the provider again.
+      // A card still searching ranks its results again when they come (searchFor).
+      for (const q of fresh.listingQuestions) {
+        const cached = settledNow.current.get(q.isin);
+        if (cached === undefined || cached === "searching" || cached.options.length === 0) continue;
+        searchFor(q.isin, () => rankResults(deps.host, q.isin, cached.options.map((o) => o.result)), false);
+      }
+    } catch (e) {
+      if (epoch.current === mine) setLoadProblem(problemText(e));
+    } finally {
+      if (epoch.current === mine) setReading(false);
+    }
+  }, [deps, statement, searchFor]);
+
+  /** A read, queued behind any read in flight. */
+  const reload = useCallback(() => {
+    const next = (inflight.current ?? Promise.resolve()).then(readOnce);
+    inflight.current = next;
+    void next.finally(() => {
+      if (inflight.current === next) inflight.current = undefined;
+    });
+    return next;
+  }, [readOnce]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  // A retired screen (a new drop's questions replaced it) ends here: a read still in flight is
+  // dropped when it comes back, and none starts after (a queued one, an answer's follow-up), so no
+  // older picture can settle the page's create hold. A layout effect, so it's retired in the commit
+  // that unmounts it, before anything the replacement's layout effects settle can reach it (a passive
+  // cleanup runs later). Set again on every mount (React's development mode mounts twice).
+  useLayoutEffect(() => {
+    retired.current = false;
+    return () => {
+      retired.current = true;
+    };
+  }, []);
+
+  // Each card's automatic search runs once.
+  useEffect(() => {
+    for (const q of state?.listingQuestions ?? []) {
+      if (searched.current.has(q.isin)) continue;
+      searched.current.add(q.isin);
+      searchFor(q.isin, () => suggestListings(deps.host, q.isin), true);
+    }
+  }, [deps, state, searchFor]);
+
+  const account = state?.account;
+  // Local answers are set only during a write and cleared by the read after it: they stand in for
+  // storage only while that read fails.
+  const listingQuestions = (state?.listingQuestions ?? []).filter((q) => !answered.has(q.isin));
+  const finished = state !== undefined && !stale && account !== undefined && listingQuestions.length === 0;
+  useEffect(() => {
+    if (finished && account && !done.current) {
+      done.current = true;
+      onDone(account.id);
+    }
+  }, [finished, account, onDone]);
+
+  /** An answer: a write, then the state read again whatever happened. */
+  const act = async (f: () => Promise<void>) => {
+    if (acting.current) return;
+    acting.current = true;
+    // A read still in flight began before this answer: its reply is dropped, and the read after the
+    // answer waits for it to settle (one at a time).
+    epoch.current += 1;
+    setReading(false);
+    setBusy(true);
+    setStale(true);
+    try {
+      await f();
+    } finally {
+      // (Equivalent mutant, step 7 round 10 sweep Q3: a read a retired screen queues returns at once;
+      // not queuing it at all is the plainer rule.)
+      if (!retired.current) await reload();
+      setBusy(false);
+      acting.current = false;
+    }
+  };
+  const locked = busy || stale;
+
+  if (!state) {
+    if (!loadProblem) return <p className="text-muted-foreground text-sm">Reading Wealthfolio…</p>;
+    // The first read failed: its fixed text, and a way to read again without dropping the files again.
+    return (
+      <div className="flex flex-col gap-2">
+        <p role="alert" className="text-destructive text-sm">{loadProblem}</p>
+        <div>
+          <button type="button" className="underline text-sm" disabled={reading} onClick={() => void reload()}>
+            {READ_AGAIN}
+          </button>
+        </div>
+      </div>
+    );
+  }
+  // C2's period gate: nothing is asked for files outside the dates the add-on handles.
+  if (state.outOfRange) return <p role="alert" className="text-destructive text-sm">{OUT_OF_RANGE}</p>;
+  // A refusal is the card's own (not a search's): rankings and reads after it keep it.
+  const confirm = (isin: string, option: ListingOption) =>
+    act(async () => {
+      setCards((c) => ({ ...c, [isin]: { ...c[isin], refusal: undefined } }));
+      try {
+        const r = await confirmListing(deps.host, deps.locks, isin, option, deps);
+        if (!r.ok) setCards((c) => ({ ...c, [isin]: { ...c[isin], refusal: CONFIRM_REFUSED[r.reason] } }));
+        else setAnswered((a) => new Set([...a, isin]));
+      } catch (e) {
+        setCards((c) => ({ ...c, [isin]: { ...c[isin], refusal: problemText(e) } }));
+      }
+    });
+
+  // The notice reconciled with the choice storage shows now. "That choice stands" only while a choice
+  // does (one gone unusable since reopens the picker). A notice asking to choose below gives way,
+  // once a read finds a choice, to "that choice stands" when the choice is another account than the
+  // one the notice is about (another tab's, saved while Create or a pick ran), and to nothing when
+  // it's that very account (this screen's create, whose choice write landed though its reply was
+  // lost). This screen's own successful choice clears the notice as it's made. Until the read after
+  // the answer succeeds (stale), the notice shows as it was set.
+  const chosenId = state.account?.id;
+  const shownNotice = noticeState === undefined ? undefined
+    : stale ? noticeState.text
+    : noticeState.text === CHOSEN_ELSEWHERE ? (chosenId !== undefined ? CHOSEN_ELSEWHERE : undefined)
+    : chosenId !== undefined && ASKS_TO_CHOOSE.has(noticeState.text) ? (chosenId === noticeState.account ? undefined : CHOSEN_ELSEWHERE)
+    : noticeState.text;
+
+  return (
+    <div className="flex flex-col gap-4">
+      {loadProblem && <p role="alert" className="text-destructive text-sm">{loadProblem}</p>}
+      {shownNotice && <p role="status" className="text-sm">{shownNotice}</p>}
+      {(stale || createHeld) && !busy && (
+        <p className="flex flex-wrap items-center gap-2 text-sm">
+          {stale ? STALE : CREATE_PENDING}
+          <button type="button" className="underline" disabled={reading} onClick={() => void reload()}>
+            {READ_AGAIN}
+          </button>
+        </p>
+      )}
+      {state.accountQuestion && !chosen && (
+        <>
+          <AccountPicker
+            choices={state.accountQuestion}
+            busy={locked}
+            onChoose={(id) =>
+              act(async () => {
+                try {
+                  const r = await chooseAccount(deps.host, deps.locks, state.fingerprint, id, deps);
+                  setNotice(r.ok ? undefined : r.reason === "chosen-elsewhere" ? CHOSEN_ELSEWHERE : CHOOSE_REFUSED);
+                  if (r.ok) setChosen(r.account);
+                } catch (e) {
+                  setNotice(problemText(e));
+                }
+              })}
+            createHeld={createHeld}
+            onCreate={() =>
+              act(async () => {
+                try {
+                  const r = await createAccount(deps.host, deps.locks, state.fingerprint, deps.clock, deps);
+                  if (r.ok) {
+                    setChosen(r.account);
+                    // A choice saved before this create stands (another tab's): nothing was created.
+                    setNotice(r.chosenBefore ? CHOSEN_ELSEWHERE : undefined, r.account.id);
+                  } else if (r.reason === "uncertain" || r.reason === "pending") {
+                    // Sent (now, or earlier) and unconfirmed: it may still land, and stays pending
+                    // (createAccount registered it when it was sent) until a read settles it.
+                    setNotice(r.reason === "uncertain" ? CREATE_UNCERTAIN : CREATE_PENDING);
+                    setCreateHeld(true);
+                  } else if (r.reason === "changed") {
+                    // Nothing was sent: another tab's choice, saved meanwhile, is the likely cause; the
+                    // read after this shows it as standing once it finds it.
+                    setNotice(CREATE_CHANGED);
+                  }
+                  else setNotice(r.reason === "other-client" ? CREATE_TAKEN : r.reason === "unusable" ? CREATE_UNUSABLE : CREATE_NOT_REMEMBERED, r.account.id);
+                } catch (e) {
+                  // A failure before anything was sent: nothing to hold.
+                  setNotice(problemText(e));
+                }
+                // The choices are read again (act) before anything else: a lost reply's account is listed then.
+              })}
+          />
+          {state.oneDeviceNote && <OneDeviceNote />}
+        </>
+      )}
+      {listingQuestions.map((q) => {
+        const card = cards[q.isin] ?? { searching: true, search: 0 };
+        const problem = [card.refusal, card.searchProblem].filter(Boolean).join(" ");
+        return (
+          <ListingCard
+            key={q.isin}
+            isin={q.isin}
+            name={q.name}
+            suggestions={card.suggestions}
+            searching={card.searching}
+            busy={locked}
+            searchId={card.search}
+            {...(problem ? { problem } : {})}
+            onSearch={(text) => searchFor(q.isin, () => searchListings(deps.host, q.isin, text), true)}
+            onConfirm={(option) => void confirm(q.isin, option)}
+          />
+        );
+      })}
+    </div>
+  );
+}

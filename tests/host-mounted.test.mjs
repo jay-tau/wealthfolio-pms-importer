@@ -1,0 +1,1463 @@
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { join, resolve } from "node:path";
+import { after, before, test } from "node:test";
+
+// The first-run components mounted in headless Chromium (playwright-core), driven as a user would:
+// clicks, typing and searches that answer out of order, against the fake host (src/host/fake.ts)
+// bundled into the page with esbuild (Vite's own). Made-up accounts and listings only. No server and
+// no port: the page is set from a string. Skipped where Playwright's Chromium isn't installed
+// (`pnpm exec playwright-core install chromium`). The bundle is built in the repository's gitignored
+// `.cache/` (never in node_modules, which may be shared or read-only); esbuild resolves the
+// dependencies from the repository's node_modules above it. Every console message, of every level,
+// is kept, and none may carry the drops' distinctive made-up values.
+
+const { chromium } = await import("playwright-core");
+const browserPath = chromium.executablePath();
+const skip = existsSync(browserPath) ? false : "Playwright's Chromium isn't installed";
+
+const esbuild = createRequire(createRequire(import.meta.url).resolve("vite"))("esbuild");
+await mkdir(resolve(".cache"), { recursive: true });
+const temporary = await mkdtemp(resolve(".cache/pms-mounted-test-"));
+const entry = join(temporary, "entry.tsx");
+const src = (p) => JSON.stringify(resolve(p));
+await writeFile(entry, `
+import { useLayoutEffect } from "react";
+import { createRoot } from "react-dom/client";
+import { FirstRunQuestions, ListingCard } from ${src("src/components/first-run/index.ts")};
+import { FakeHost, fakeRandom } from ${src("src/host/fake.ts")};
+import { accountKey, digestOf, fingerprintOf, serializeRecord } from ${src("src/core/index.ts")};
+import { KeyedQueue } from ${src("src/host/lock.ts")};
+import { PendingHolds } from ${src("src/host/deps.ts")};
+import { createPending } from ${src("src/host/accounts.ts")};
+
+const ticker = (symbol, quoteType, name, mic = "XNSE") => ({
+  symbol: symbol + (mic === "XNSE" ? ".NS" : ".BO"), canonicalSymbol: symbol, canonicalExchangeMic: mic, exchangeMic: mic,
+  exchange: mic === "XNSE" ? "NSE" : "BSE", currency: "INR", quoteType, shortName: name, longName: name, score: 1,
+});
+const statement = (code, names, period = { from: "2026-11-16", to: "2026-11-19" }) => ({
+  clientCode: code, trades: names.map(([name]) => ({ name })), isinByName: new Map(names), period,
+});
+const host = new FakeHost();
+host.timezoneSetting = "Asia/Kolkata";
+host.tickers = [
+  { isins: ["INE000X01014"], result: ticker("EXIND", "EQUITY", "EXAMPLE INDUSTRIES LTD") },
+  { isins: ["INE000Y01012"], result: ticker("EXPOW", "EQUITY", "EXAMPLE POWER LTD", "XBOM") },
+  { isins: ["INE000Y01012"], result: ticker("EXPOW", "EQUITY", "EXAMPLE POWER LTD") },
+  { result: ticker("ALPHA", "EQUITY", "ALPHA MADE-UP LTD") },
+  { result: ticker("BETA", "EQUITY", "BETA MADE-UP LTD") },
+];
+/** Time the test moved on by hand (harness.advance): the wall clock runs on from it. */
+let skew = 0;
+/**
+ * The monotonic clock moves only when the test moves it, so a step's timing (a read begun at 1:59 of
+ * a create's two minutes) doesn't depend on how fast the browser and the driver are. No mounted
+ * test waits on it: nothing here sleeps until a monotonic deadline.
+ */
+let ticks = performance.now();
+const deps = {
+  host, clock: { now: () => Date.now() + skew, monotonic: () => ticks, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) }, random: fakeRandom(),
+  locks: new KeyedQueue(), holds: new PendingHolds(),
+};
+const root = createRoot(document.getElementById("root"));
+function Releaser({ q }) {
+  useLayoutEffect(() => window.harness.release(q), [q]);
+  return null;
+}
+let lastSuggestions;
+const searches = [];
+window.done = [];
+window.harness = {
+  host, deps, statement,
+  /** Another client's record on an account, as its first import stages it. */
+  otherClientRecord(accountId) {
+    host.storage.set(accountKey(accountId), serializeRecord({
+      fingerprint: "e".repeat(64), timezone: "Asia/Kolkata", generation: "other-tab", to: null, digest: digestOf([], null), intervalDates: [],
+      batch: { from: "2026-11-01", to: "2026-12-31", planHash: "e".repeat(64) },
+    }));
+  },
+  /** Another tab's saved choice of an account for a client. */
+  saveChoice(code, accountId) {
+    host.storage.set("client:" + fingerprintOf(host.storage.get("salt"), code), accountId);
+  },
+  /** Whether a create for a client may still land, as the page's lock queue holds it. */
+  createHeld(code) {
+    return createPending(deps.locks, fingerprintOf(host.storage.get("salt"), code));
+  },
+  /** The screen unmounted, nothing in its place. */
+  clear() {
+    root.render(null);
+  },
+  /**
+   * The screen replaced by one whose layout effect releases a held search: in the commit that
+   * unmounts the screen, before its passive cleanups run.
+   */
+  replaceReleasing(q) {
+    root.render(<Releaser q={q} />);
+  },
+  /** Moves both clocks on. */
+  advance(ms) {
+    skew += ms;
+    ticks += ms;
+  },
+  /** Typed searches wait for the test to answer them, in any order. */
+  holdSearches() {
+    const real = host.searchTicker.bind(host);
+    host.searchTicker = (q) => /^IN[A-Z0-9]{10}$/.test(q) ? real(q) : new Promise((resolve) => searches.push({ q, release: () => resolve(real(q)) }));
+  },
+  pending: () => searches.map((s) => s.q),
+  release(q) {
+    const i = searches.findIndex((s) => s.q === q);
+    searches.splice(i, 1)[0].release();
+  },
+  firstRun(code, names, period) {
+    const st = statement(code, names, period);
+    root.render(<FirstRunQuestions deps={deps} statement={st} onDone={(id) => window.done.push(id)} />);
+  },
+  /** A card on its own; \`suggestions: "same"\` ranks the last set's results again (a new set object, the same results). */
+  card(props) {
+    if (props.suggestions === "same") props = { ...props, suggestions: { ...lastSuggestions } };
+    else lastSuggestions = props.suggestions;
+    root.render(<ListingCard searching={false} searchId={0} busy={false} onSearch={() => {}} onConfirm={(o) => (window.confirmed = o)} {...props} />);
+  },
+};
+`);
+const bundle = join(temporary, "bundle.js");
+await esbuild.build({
+  entryPoints: [entry], outfile: bundle, bundle: true, format: "iife", platform: "browser", jsx: "automatic", logLevel: "silent",
+  define: { "process.env.NODE_ENV": '"production"' },
+});
+const script = (await import("node:fs/promises")).readFile(bundle, "utf8");
+
+let browser;
+before(async () => {
+  if (!skip) browser = await chromium.launch({ executablePath: browserPath });
+});
+after(async () => {
+  await browser?.close();
+  await rm(temporary, { recursive: true, force: true });
+});
+
+/** The drops' distinctive made-up values: no console message, of any level, may carry one. */
+const CLIENT = "ZZ0001";
+const DISTINCTIVE = [CLIENT, "ZQXV", "unreachable", "lost reply"];
+
+async function page() {
+  const p = await browser.newPage();
+  // A wait that fails, fails in seconds (a mutant then fails the file well inside its 120 s).
+  p.setDefaultTimeout(5_000);
+  const errors = [];
+  /** Every console message, whatever its level, and each of its arguments' values (an object's nested fields too). */
+  const logs = [];
+  const pending = [];
+  p.on("pageerror", (e) => errors.push(String(e)));
+  p.on("console", (m) => {
+    logs.push(`${m.type()}: ${m.text()}`);
+    if (m.type() === "error") errors.push(m.text());
+    for (const a of m.args()) {
+      pending.push(a.jsonValue().then((v) => logs.push(JSON.stringify(v)), () => logs.push("(an argument that can't be read)")));
+    }
+  });
+  await p.setContent(`<!doctype html><html><body><div id="root"></div><script>${await script}</script></body></html>`);
+  const quiet = async () => {
+    await Promise.all(pending);
+    for (const v of DISTINCTIVE) assert.ok(logs.every((l) => !l.includes(v)), `no console message carries ${v}`);
+  };
+  return { p, errors, logs, quiet };
+}
+// Made-up securities; ZQXV marks a name no console message may show.
+const IND = ["EXAMPLE INDUSTRIES ZQXV LTD", "INE000X01014"];
+const POW = ["EXAMPLE POWER ZQXV LTD", "INE000Y01012"];
+
+test("mounted: the first run asks for the account with the note, then each listing; answered, it's done once", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+  await p.getByText("Import into this account from one device only.").waitFor();
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText("ISIN INE000X01014").waitFor();
+  assert.equal(await p.getByText("Import into this account from one device only.").count(), 0, "the note goes with the question");
+  // Each card preselects its NSE listing (POW's BSE listing, ranked first by the search, isn't).
+  const confirm = p.getByRole("button", { name: "Confirm this listing" });
+  await assert.rejects(p.waitForFunction(() => window.done.length > 0, null, { timeout: 200 }));
+  await confirm.first().click();
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await confirm.first().click();
+  await p.waitForFunction(() => window.done.length === 1);
+  assert.deepEqual(await p.evaluate(() => window.done), ["acct-0001"]);
+  // A new drop is a new session: its completion is reported too, though nothing is left to ask.
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.waitForFunction(() => window.done.length === 2);
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: only a card's latest search lands, and Confirm waits while one runs", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => window.harness.holdSearches());
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  const box = p.getByLabel("Search for EXAMPLE INDUSTRIES ZQXV LTD's listing");
+  await box.fill("ALPHA");
+  await p.getByRole("button", { name: "Search" }).click();
+  await box.fill("BETA");
+  await p.getByRole("button", { name: "Search" }).click();
+  await p.waitForFunction(() => window.harness.pending().length === 2);
+  await p.getByText("Searching…").waitFor();
+  assert.ok(await p.getByRole("button", { name: "Confirm this listing" }).isDisabled(), "no confirming a hidden pick while searching");
+  await p.evaluate(() => window.harness.release("BETA"));
+  await p.getByText("BETA · BETA MADE-UP LTD · NSE").waitFor();
+  await p.evaluate(() => window.harness.release("ALPHA"));
+  await p.waitForTimeout(100);
+  assert.equal(await p.getByText("ALPHA · ALPHA MADE-UP LTD · NSE").count(), 0, "the older search doesn't overwrite the newer");
+  assert.equal(await p.getByText("BETA · BETA MADE-UP LTD · NSE").count(), 1);
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a refused account choice keeps its message through the refresh, and the pick is cleared", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    h.addAccount({ name: "Made-up empty" });
+  });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByLabel(/Made-up empty/).check();
+  // The account gets an activity before the click: no longer offered.
+  await p.evaluate(() => window.harness.host.addForeignRow("acct-0001"));
+  await p.getByRole("button", { name: "Use this account" }).click();
+  await p.getByText("That account can't be used any more. Choose again.").waitFor();
+  await p.waitForTimeout(100);
+  assert.equal(await p.getByText("That account can't be used any more. Choose again.").count(), 1, "still shown after the refresh");
+  assert.equal(await p.getByRole("button", { name: "Use this account" }).count(), 0, "nothing offered, nothing picked");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: an answered listing is retired even when the refresh after it fails, and nothing else is answered until a read succeeds", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText("ISIN INE000X01014").waitFor();
+  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.evaluate(() => {
+    window.harness.host.listAccounts = () => Promise.reject(new Error("unreachable"));
+  });
+  await p.getByRole("button", { name: "Confirm this listing" }).first().click();
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await p.getByText("ISIN INE000Y01012").waitFor();
+  await p.getByRole("alert").first().waitFor();
+  assert.ok(errors.every((e) => !e.includes("unreachable")), "the thrown text isn't shown or logged");
+  // Until a read succeeds, nothing else can be answered; a read-only retry is offered.
+  await p.getByText("EXPOW · EXAMPLE POWER LTD · NSE").waitFor();
+  assert.ok(await p.getByRole("button", { name: "Confirm this listing" }).isDisabled(), "no answer on a stale screen");
+  await p.evaluate(() => {
+    delete window.harness.host.listAccounts;
+  });
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor({ state: "detached" });
+  assert.ok(await p.getByRole("button", { name: "Confirm this listing" }).isEnabled(), "a successful read lets answers go on");
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a read that asks for a listing again wins over the answer just given", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  // The mapping is saved, then gone again (another tab, say) before the screen reads.
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    h.hooks.push((e) => {
+      if (e.name === "storageSet" && e.phase === "after" && String(e.args[0]).startsWith("isin:")) {
+        h.hooks = [];
+        h.storage.delete(String(e.args[0]));
+      }
+    });
+  });
+  await p.getByRole("button", { name: "Confirm this listing" }).click();
+  await p.waitForFunction(() => window.harness.host.calls.filter((c) => c === "listAccounts").length >= 3);
+  await p.waitForTimeout(100);
+  assert.equal(await p.getByText("ISIN INE000X01014").count(), 1, "the question is asked again");
+  assert.deepEqual(await p.evaluate(() => window.done), [], "not finished");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: the last answer doesn't finish the questions until a read after it succeeds", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.evaluate(() => {
+    window.harness.host.listAccounts = () => Promise.reject(new Error("unreachable"));
+  });
+  await p.getByRole("button", { name: "Confirm this listing" }).click();
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
+  await p.waitForTimeout(50);
+  assert.deepEqual(await p.evaluate(() => window.done), [], "not finished on a failed read");
+  await p.evaluate(() => {
+    delete window.harness.host.listAccounts;
+  });
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.waitForFunction(() => window.done.length === 1);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a create whose reply is lost keeps Create off across a successful read until its account lands, and offers that one", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => {
+    window.harness.host.createMode = "late";
+  });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText(/Wealthfolio didn't confirm the new account/).waitFor();
+  // The read after it succeeded, before the account landed: Create stays off.
+  await p.getByText(/A new account may still appear/).waitFor();
+  assert.ok(await p.getByRole("button", { name: "Create an account named PMS" }).isDisabled());
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.waitForTimeout(50);
+  assert.ok(await p.getByRole("button", { name: "Create an account named PMS" }).isDisabled(), "still off: under two minutes, nothing new");
+  // The create lands; the next read offers it, and Create comes back.
+  await p.evaluate(() => window.harness.host.landCreates());
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  // Offered to pick, but Create stays off: a new account proves nothing about this create.
+  await p.getByLabel(/PMS/).check();
+  assert.ok(await p.getByRole("button", { name: "Create an account named PMS" }).isDisabled());
+  await p.getByRole("button", { name: "Use this account" }).click();
+  await p.getByText("ISIN INE000X01014").waitFor();
+  assert.equal(await p.evaluate(() => window.harness.host.accounts.length), 1, "one account");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: after a lost create, Create comes back only with a read two minutes after it that shows no new account", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => {
+    window.harness.host.createMode = "late";
+  });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText(/A new account may still appear/).waitFor();
+  await p.evaluate(() => {
+    window.harness.host.createMode = "normal";
+    window.harness.host.lateCreates = [];
+    window.harness.advance(119_000);
+  });
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.waitForTimeout(50);
+  assert.ok(await p.getByRole("button", { name: "Create an account named PMS" }).isDisabled(), "a read under two minutes after it");
+  await p.evaluate(() => window.harness.advance(1_000));
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.getByText(/A new account may still appear/).waitFor({ state: "detached" });
+  assert.ok(await p.getByRole("button", { name: "Create an account named PMS" }).isEnabled());
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a read's reply that comes after a later answer is dropped", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => {
+    window.harness.host.addAccount({ name: "Made-up empty" });
+    window.harness.host.createMode = "late";
+  });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText(/A new account may still appear/).waitFor();
+  // The retry's read is held; meanwhile the user picks the empty account.
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    let first = true;
+    h.listAccounts = () => {
+      if (!first) return Object.getPrototypeOf(h).listAccounts.call(h);
+      first = false;
+      const answer = Object.getPrototypeOf(h).listAccounts.call(h);
+      return new Promise((resolve) => (window.releaseRead = () => resolve(answer)));
+    };
+  });
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.waitForFunction(() => window.releaseRead !== undefined);
+  await p.getByLabel(/Made-up empty/).check();
+  const reads = () => p.evaluate(() => window.harness.host.calls.filter((c) => c === "listAccounts").length);
+  await p.getByRole("button", { name: "Use this account" }).click();
+  await p.getByText("ISIN INE000X01014").waitFor();
+  await p.waitForFunction(() => window.harness.host.calls.includes("storageSet"));
+  await p.waitForTimeout(100);
+  // The answer's own read waits behind the held one: one read at a time, so nothing is called after
+  // the choice's write while the old read is held.
+  const during = await reads();
+  assert.deepEqual(await p.evaluate(() => {
+    const c = window.harness.host.calls;
+    return c.slice(c.lastIndexOf("storageSet") + 1);
+  }), [], "the answer's read waits for the one in flight");
+  // The old read, from before the choice, lands now: dropped, the question stays answered; then the answer's read runs.
+  await p.evaluate(() => window.releaseRead());
+  await p.waitForFunction((n) => window.harness.host.calls.filter((c) => c === "listAccounts").length > n, during);
+  await p.waitForTimeout(100);
+  assert.equal(await p.getByRole("button", { name: "Use this account" }).count(), 0, "the account question isn't brought back");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a failed typed search leaves no result set to confirm, only its error and the search", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.evaluate(() => {
+    window.harness.host.searchTicker = () => Promise.reject(new Error("unreachable"));
+  });
+  await p.getByLabel("Search for EXAMPLE INDUSTRIES ZQXV LTD's listing").fill("ALPHA");
+  await p.getByRole("button", { name: "Search" }).click();
+  await p.getByText(/A call to Wealthfolio failed|Wealthfolio couldn't be reached/).waitFor();
+  assert.equal(await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").count(), 0, "the older results are gone");
+  assert.ok(await p.getByRole("button", { name: "Confirm this listing" }).isDisabled(), "nothing to confirm");
+  assert.ok(await p.getByRole("button", { name: "Search" }).isEnabled(), "the search stays");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: two clicks in one tick do exactly what one does", { skip }, async () => {
+  const run = async (clicks) => {
+    const { p, errors, quiet } = await page();
+    await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+    await p.getByRole("button", { name: "Create an account named PMS" }).waitFor();
+    await p.evaluate((n) => {
+      const button = [...document.querySelectorAll("button")].find((b) => b.textContent === "Create an account named PMS");
+      for (let i = 0; i < n; i++) button.click();
+    }, clicks);
+    await p.getByText("ISIN INE000X01014").waitFor();
+    await p.waitForTimeout(100);
+    const calls = await p.evaluate(() => window.harness.host.calls);
+    assert.deepEqual(errors, []);
+    await quiet();
+    await p.close();
+    return calls;
+  };
+  const one = await run(1);
+  assert.equal(one.filter((c) => c === "createAccount").length, 1);
+  assert.deepEqual(await run(2), one, "the second click does nothing at all");
+});
+
+test("mounted: a create that fails before anything is sent doesn't hold Create", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    let thrown = false;
+    h.hooks.push((e) => {
+      if (!thrown && e.name === "storageGet" && e.phase === "before" && String(e.args[0]).startsWith("client:") && h.calls.includes("listAccounts")) {
+        thrown = true;
+        throw new Error("unreachable");
+      }
+    });
+  });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText(/A call to Wealthfolio failed/).waitFor();
+  await p.waitForTimeout(50);
+  assert.equal(await p.getByText(/A new account may still appear/).count(), 0);
+  assert.ok(await p.getByRole("button", { name: "Create an account named PMS" }).isEnabled());
+  assert.equal(await p.evaluate(() => window.harness.host.calls.filter((c) => c === "createAccount").length), 0, "nothing was sent");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a lost create's hold survives a new drop's remount on the same page", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => {
+    window.harness.host.createMode = "late";
+  });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText(/A new account may still appear/).waitFor();
+  // The same client's files dropped again: a new session, the same page. Its own read finishes
+  // before anything is looked at (the old session's text would otherwise still be on screen).
+  const before = await p.evaluate(() => window.harness.host.calls.length);
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.waitForFunction((n) => window.harness.host.calls.length > n, before);
+  await p.waitForTimeout(100);
+  await p.getByText(/A new account may still appear/).waitFor();
+  assert.ok(await p.getByRole("button", { name: "Create an account named PMS" }).isDisabled(), "still held after the remount");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: one read at a time: the retry button waits while a read is in flight", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  // The read after the answer fails; the retry's read is held.
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    h.listAccounts = () => Promise.reject(new Error("unreachable"));
+  });
+  await p.getByRole("button", { name: "Confirm this listing" }).click();
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    window.releaseRead = undefined;
+    h.listAccounts = () => new Promise((resolve) => (window.releaseRead = () => resolve(Object.getPrototypeOf(h).listAccounts.call(h))));
+  });
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.waitForFunction(() => window.releaseRead !== undefined);
+  assert.ok(await p.getByRole("button", { name: "Read Wealthfolio again" }).isDisabled(), "a second read can't start");
+  await p.evaluate(() => {
+    delete window.harness.host.listAccounts;
+    window.releaseRead();
+  });
+  await p.waitForFunction(() => window.done.length === 1);
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a create that lands, loses its reply and can't be refreshed can't create again until a read succeeds", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    h.hooks.push((e) => {
+      if (e.name === "createAccount" && e.phase === "after") {
+        h.hooks = [];
+        h.listAccounts = () => Promise.reject(new Error("unreachable"));
+        throw new Error("lost reply");
+      }
+    });
+  });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText(/Wealthfolio didn't confirm the new account/).waitFor();
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
+  assert.ok(await p.getByRole("button", { name: "Create an account named PMS" }).isDisabled(), "no second create before a read");
+  // The retry only reads; while Wealthfolio is still unreachable it changes nothing.
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.waitForTimeout(50);
+  assert.ok(await p.getByRole("button", { name: "Create an account named PMS" }).isDisabled());
+  assert.equal(await p.evaluate(() => window.harness.host.calls.filter((c) => c === "createAccount").length), 1);
+  await p.evaluate(() => {
+    delete window.harness.host.listAccounts;
+  });
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.getByLabel(/PMS/).check();
+  await p.getByRole("button", { name: "Use this account" }).click();
+  await p.getByText("ISIN INE000X01014").waitFor();
+  assert.equal(await p.evaluate(() => window.harness.host.accounts.length), 1, "one account, not two");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a listing write whose reply is lost is retired once the read shows it landed", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    h.hooks.push((e) => {
+      if (e.name === "storageSet" && e.phase === "after" && String(e.args[0]).startsWith("isin:")) {
+        h.hooks = [];
+        throw new Error("lost reply");
+      }
+    });
+  });
+  await p.getByRole("button", { name: "Confirm this listing" }).first().click();
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await p.getByText("ISIN INE000Y01012").waitFor();
+  assert.equal(await p.getByRole("button", { name: "Read Wealthfolio again" }).count(), 0, "the read succeeded");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a read that asks for the account again wins over the choice just made, and the session doesn't finish", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => window.harness.host.addAccount({ name: "Made-up empty" }));
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  // The choice is saved, then the account leaves Wealthfolio's list before the screen reads again.
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    h.hooks.push((e) => {
+      if (e.name === "storageSet" && e.phase === "after" && String(e.args[0]).startsWith("client:")) {
+        h.hooks = [];
+        h.accounts = [];
+      }
+    });
+  });
+  await p.getByLabel(/Made-up empty/).check();
+  await p.getByRole("button", { name: "Use this account" }).click();
+  await p.getByRole("button", { name: "Use this account" }).waitFor({ state: "detached" });
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor();
+  await p.waitForTimeout(50);
+  assert.ok(await p.getByRole("button", { name: "Create an account named PMS" }).isEnabled(), "the account question is asked again");
+  assert.deepEqual(await p.evaluate(() => window.done), [], "not finished");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a create whose reply is lost refreshes the choices, where the new account is offered to pick", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => {
+    window.harness.host.hooks.push((e) => {
+      if (e.name === "createAccount" && e.phase === "after") throw new Error("lost reply");
+    });
+  });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText(/Wealthfolio didn't confirm the new account/).waitFor();
+  await p.getByLabel(/PMS/).check();
+  await p.evaluate(() => {
+    window.harness.host.hooks = [];
+  });
+  await p.getByRole("button", { name: "Use this account" }).click();
+  await p.getByText("ISIN INE000X01014").waitFor();
+  assert.equal(await p.evaluate(() => window.harness.host.accounts.length), 1, "one account, not two");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a card's pick belongs to its result set; a new set brings its own preselection", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  const option = (symbol) => ({
+    result: { symbol: `${symbol}.NS`, canonicalSymbol: symbol, canonicalExchangeMic: "XNSE", exchangeName: "NSE", longName: `${symbol} LTD`, currency: "INR", quoteType: "EQUITY" },
+    listing: { symbol, exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" }, blocked: [], kind: "fits",
+  });
+  await p.evaluate((s) => window.harness.card({ isin: "INE000X01014", name: "X", suggestions: s }), { options: [option("ONE"), option("TWO")], preselected: 1, searched: true });
+  await p.getByLabel(/ONE/).check();
+  await p.evaluate((s) => window.harness.card({ isin: "INE000X01014", name: "X", suggestions: s }), { options: [option("THREE"), option("FOUR")], preselected: 1, searched: true });
+  await p.getByRole("button", { name: "Confirm this listing" }).click();
+  assert.equal(await p.evaluate(() => window.confirmed.listing.symbol), "FOUR", "not the old pick's index");
+  await p.evaluate((s) => window.harness.card({ isin: "INE000X01014", name: "X", suggestions: s, searching: true }), { options: [option("FIVE")], preselected: 0, searched: true });
+  await p.getByText("Searching…").waitFor();
+  assert.ok(await p.getByRole("button", { name: "Confirm this listing" }).isDisabled());
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a lost create's hold runs from when it was sent, not from its late reply", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    h.createMode = "late";
+    // The reply takes a minute to fail.
+    h.hooks.push((e) => {
+      if (e.name === "createAccount" && e.phase === "before") window.harness.advance(60_000);
+    });
+  });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText(/A new account may still appear/).waitFor();
+  // Two minutes and a second after it was sent, a minute and a second after its reply.
+  await p.evaluate(() => window.harness.advance(61_000));
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.getByText(/A new account may still appear/).waitFor({ state: "detached" });
+  assert.ok(await p.getByRole("button", { name: "Create an account named PMS" }).isEnabled());
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: an account named PMS listed before the create doesn't end its hold", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    const old = h.addAccount({ name: "PMS" });
+    h.addForeignRow(old.id);
+    h.createMode = "late";
+  });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText(/A new account may still appear/).waitFor();
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.waitForTimeout(100);
+  assert.ok(await p.getByRole("button", { name: "Create an account named PMS" }).isDisabled(), "the old PMS account isn't the lost one");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a choice saved after a lost create ends its hold", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => {
+    window.harness.host.addAccount({ name: "Made-up empty" });
+    window.harness.host.createMode = "late";
+  });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText(/A new account may still appear/).waitFor();
+  await p.getByLabel(/Made-up empty/).check();
+  await p.getByRole("button", { name: "Use this account" }).click();
+  await p.getByText("ISIN INE000X01014").waitFor();
+  await p.waitForTimeout(100);
+  assert.equal(await p.getByText(/A new account may still appear/).count(), 0);
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a read begun before the two minutes doesn't end a lost create's hold, however late it finishes", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => {
+    window.harness.host.createMode = "late";
+  });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText(/A new account may still appear/).waitFor();
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    window.harness.advance(119_000);
+    window.releaseRead = undefined;
+    let held = false;
+    h.listAccounts = () => {
+      if (held) return Object.getPrototypeOf(h).listAccounts.call(h);
+      held = true;
+      const answer = Object.getPrototypeOf(h).listAccounts.call(h);
+      return new Promise((resolve) => (window.releaseRead = () => resolve(answer)));
+    };
+  });
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.waitForFunction(() => window.releaseRead !== undefined);
+  await p.evaluate(() => {
+    window.harness.advance(2_000);
+    window.releaseRead();
+  });
+  await p.waitForTimeout(100);
+  assert.ok(await p.getByRole("button", { name: "Create an account named PMS" }).isDisabled(), "begun at 1:59, it proves nothing");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a created account another client took meanwhile isn't remembered, and the screen says so", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    h.hooks.push((e) => {
+      if (e.name === "createAccount" && e.phase === "after") window.harness.otherClientRecord(e.result.id);
+    });
+  });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText(/another client's statements were imported into it meanwhile/).waitFor();
+  await p.waitForTimeout(100);
+  assert.ok(await p.getByRole("button", { name: "Create an account named PMS" }).isEnabled(), "another can be created");
+  assert.equal(await p.evaluate(() => [...window.harness.host.storage.keys()].some((k) => k.startsWith("client:"))), false, "no choice saved");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a new drop while a create is still in flight can't send a second one", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    h.createMode = "late";
+    // The create's reply is held: it's in flight when the new drop comes.
+    h.hooks.push((e) => {
+      if (e.name === "createAccount" && e.phase === "before") return new Promise((resolve) => (window.releaseCreate = resolve));
+    });
+  });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => window.releaseCreate !== undefined);
+  const before = await p.evaluate(() => window.harness.host.calls.length);
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.waitForFunction((n) => window.harness.host.calls.length > n, before);
+  await p.waitForTimeout(100);
+  assert.ok(await p.getByRole("button", { name: "Create an account named PMS" }).isDisabled(), "pending from its dispatch");
+  await p.evaluate(() => window.releaseCreate());
+  await p.waitForTimeout(100);
+  assert.equal(await p.evaluate(() => window.harness.host.calls.filter((c) => c === "createAccount").length), 1);
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a created account given activities before its choice is saved isn't remembered, and the screen says why", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    h.hooks.push((e) => {
+      if (e.name === "createAccount" && e.phase === "after") h.addForeignRow(e.result.id);
+    });
+  });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText(/it changed in Wealthfolio meanwhile/).waitFor();
+  assert.equal(await p.evaluate(() => [...window.harness.host.storage.keys()].some((k) => k.startsWith("client:"))), false, "no choice saved");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a listing another card confirms is ranked again on the cards that offered it, without searching again", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => {
+    const t = (symbol, name) => ({
+      symbol: `${symbol}.NS`, canonicalSymbol: symbol, canonicalExchangeMic: "XNSE", exchangeMic: "XNSE", exchange: "NSE", currency: "INR",
+      quoteType: "EQUITY", shortName: name, longName: name, score: 1,
+    });
+    // Both ISINs' searches find the shared listing first; the second also finds one of its own.
+    window.harness.host.tickers = [
+      { isins: ["INE000X01014", "INE000Y01012"], result: t("EXSHR", "SHARED MADE-UP LTD") },
+      { isins: ["INE000Y01012"], result: t("EXPOW", "EXAMPLE POWER LTD") },
+    ];
+  });
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  const radios = () => p.evaluate(() => {
+    const card = [...document.querySelectorAll("div")].filter((d) => d.textContent?.includes("ISIN INE000Y01012") && d.querySelector("fieldset")).at(-1);
+    return [...card.querySelectorAll("label")].map((l) => ({ text: l.textContent.slice(0, 5), checked: l.querySelector("input").checked, disabled: l.querySelector("input").disabled }));
+  });
+  await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
+  assert.deepEqual((await radios()).map((r) => [r.text, r.checked]), [["EXSHR", true], ["EXPOW", false]], "both cards start on the shared listing");
+  const searches = await p.evaluate(() => window.harness.host.calls.filter((c) => c === "searchTicker").length);
+  await p.getByRole("button", { name: "Confirm this listing" }).first().click();
+  await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 1);
+  await p.waitForTimeout(100);
+  assert.deepEqual(await radios(), [{ text: "EXSHR", checked: false, disabled: true }, { text: "EXPOW", checked: true, disabled: false }], "taken now: its own listing preselected");
+  assert.equal(await p.evaluate(() => window.harness.host.calls.filter((c) => c === "searchTicker").length), searches, "no new search");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a drop outside the dates the add-on handles asks nothing and calls Wealthfolio not at all", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a], { from: "2100-01-01", to: "2100-01-05" }), [CLIENT, IND]);
+  await p.getByText(/outside the dates this add-on handles/).waitFor();
+  await p.waitForTimeout(100);
+  assert.deepEqual(await p.evaluate(() => window.harness.host.calls), []);
+  assert.equal(await p.getByRole("button", { name: "Create an account named PMS" }).count(), 0);
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a first read that fails can be retried without dropping the files again", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    h.listAccounts = () => Promise.reject(new Error("unreachable"));
+  });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
+  await p.evaluate(() => {
+    delete window.harness.host.listAccounts;
+  });
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor();
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a pick made stale by another tab's choice isn't saved over it; the screen says so and reads again", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  const [mine, theirs] = await p.evaluate(() => {
+    const h = window.harness.host;
+    return [h.addAccount({ name: "Made-up first" }).id, h.addAccount({ name: "Made-up second" }).id];
+  });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByLabel(/Made-up first/).check();
+  // Another tab saves the other account for the same statements before the click.
+  await p.evaluate(([c, id]) => window.harness.saveChoice(c, id), [CLIENT, theirs]);
+  await p.getByRole("button", { name: "Use this account" }).click();
+  await p.getByText("Another tab has already chosen an account for these statements, and that choice stands.").waitFor();
+  // The read after the refusal finds the saved choice: no account question any more.
+  await p.getByLabel(/Made-up first/).waitFor({ state: "detached" });
+  await p.waitForTimeout(100);
+  assert.equal(await p.getByText("Another tab has already chosen an account for these statements, and that choice stands.").count(), 1, "kept through the read");
+  const saved = await p.evaluate(() => [...window.harness.host.storage].filter(([k]) => k.startsWith("client:")).map(([, v]) => v));
+  assert.deepEqual(saved, [theirs], "the other tab's choice stands");
+  assert.notEqual(mine, theirs);
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a choice another tab saves while Create runs: the read after it says that choice stands, not to choose below", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  const theirs = await p.evaluate(() => window.harness.host.addAccount({ name: "Made-up theirs" }).id);
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor();
+  // Another tab saves its choice while the create is on its way.
+  await p.evaluate(([c, id]) => {
+    window.harness.host.hooks.push((e) => {
+      if (e.name === "createAccount" && e.phase === "after") window.harness.saveChoice(c, id);
+    });
+  }, [CLIENT, theirs]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  // The read after the create finds the other tab's choice: no picker, and the notice says why.
+  await p.getByText("Another tab has already chosen an account for these statements, and that choice stands.").waitFor();
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor({ state: "detached" });
+  assert.equal(await p.getByText(/Choose it below/).count(), 0);
+  await p.getByText("ISIN INE000X01014").waitFor();
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a choice another tab saves before Create dispatches: nothing is created, and the read after it says that choice stands", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  const theirs = await p.evaluate(() => window.harness.host.addAccount({ name: "Made-up theirs" }).id);
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor();
+  const accounts = await p.evaluate(() => window.harness.host.accounts.length);
+  // Another tab saves its choice during Create's preflight: after its first look for a remembered
+  // account (the choice it read, none), before the re-reads right before the create.
+  await p.evaluate(([c, id]) => {
+    let reads = 0;
+    window.harness.host.hooks.push((e) => {
+      if (e.name === "storageGet" && e.phase === "after" && String(e.args[0]).startsWith("client:") && ++reads === 2) window.harness.saveChoice(c, id);
+    });
+  }, [CLIENT, theirs]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText("Another tab has already chosen an account for these statements, and that choice stands.").waitFor();
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor({ state: "detached" });
+  assert.equal(await p.evaluate(() => window.harness.host.calls.filter((c) => c === "createAccount").length), 0, "nothing was sent");
+  assert.equal(await p.evaluate(() => window.harness.host.accounts.length), accounts);
+  await p.getByText("ISIN INE000X01014").waitFor();
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a choice another tab saves before Create's first look for one: nothing is created, and the screen says that choice stands", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  const theirs = await p.evaluate(() => window.harness.host.addAccount({ name: "Made-up theirs" }).id);
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor();
+  const accounts = await p.evaluate(() => window.harness.host.accounts.length);
+  // Another tab saves its choice right after Create's first read of this client's choice, before
+  // its first look for a remembered account.
+  await p.evaluate(([c, id]) => {
+    let reads = 0;
+    window.harness.host.hooks.push((e) => {
+      if (e.name === "storageGet" && e.phase === "after" && String(e.args[0]).startsWith("client:") && ++reads === 1) window.harness.saveChoice(c, id);
+    });
+  }, [CLIENT, theirs]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText("Another tab has already chosen an account for these statements, and that choice stands.").waitFor();
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor({ state: "detached" });
+  await p.waitForTimeout(100);
+  assert.equal(await p.getByText("Another tab has already chosen an account for these statements, and that choice stands.").count(), 1, "kept through the read");
+  assert.equal(await p.evaluate(() => window.harness.host.calls.filter((c) => c === "createAccount").length), 0, "nothing was sent");
+  assert.equal(await p.evaluate(() => window.harness.host.accounts.length), accounts);
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a choice found saved when Create looks, gone before the read after it: the picker asks again, and no notice says the choice stands", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  const theirs = await p.evaluate(() => window.harness.host.addAccount({ name: "Made-up theirs" }).id);
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor();
+  // Another tab saves its choice right after Create's first read of it; then, before the read after
+  // the answer looks again, that account is deleted in Wealthfolio.
+  await p.evaluate(([c, id]) => {
+    let reads = 0;
+    window.harness.host.hooks.push((e) => {
+      if (e.name !== "storageGet" || !String(e.args[0]).startsWith("client:")) return;
+      if (e.phase === "after" && ++reads === 1) window.harness.saveChoice(c, id);
+      if (e.phase === "before" && reads === 2) {
+        reads++;
+        window.harness.host.accounts = window.harness.host.accounts.filter((a) => a.id !== id);
+      }
+    });
+  }, [CLIENT, theirs]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  // The read finds no usable choice: the account question again.
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor();
+  await p.waitForTimeout(100);
+  assert.equal(await p.getByText("Another tab has already chosen an account for these statements, and that choice stands.").count(), 0);
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a create whose choice write landed though its reply was lost, its retry failing: the read finds this account chosen, and credits no other tab", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor();
+  // The choice write lands and its reply is lost; the retry's account read fails.
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    let created = false;
+    let lost = false;
+    h.hooks.push((e) => {
+      if (e.name === "createAccount" && e.phase === "after") created = true;
+      if (created && !lost && e.name === "storageSet" && e.phase === "after" && String(e.args[0]).startsWith("client:")) {
+        lost = true;
+        throw new Error("lost reply");
+      }
+      if (lost && !window.retried && e.name === "listAccounts" && e.phase === "before") {
+        window.retried = true;
+        throw new Error("unreachable");
+      }
+    });
+  });
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => window.retried === true);
+  // The read after it finds the choice this create wrote: the screen goes on, the picker gone.
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor({ state: "detached" });
+  await p.waitForTimeout(100);
+  assert.equal(await p.getByText("Another tab has already chosen an account for these statements, and that choice stands.").count(), 0);
+  assert.equal(await p.getByText(/Choose it below/).count(), 0);
+  const chosen = await p.evaluate(() => [...window.harness.host.storage].filter(([k]) => k.startsWith("client:")).map(([, v]) => v));
+  const pms = await p.evaluate(() => window.harness.host.accounts.filter((a) => a.name === "PMS").map((a) => a.id));
+  assert.deepEqual(chosen, pms, "the choice is this create's account");
+  assert.deepEqual(errors.filter((x) => !/lost reply|unreachable/.test(x)), []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a choice found saved when Create looks, the read after it failing: the notice stands beside the stale text until a read succeeds", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  const theirs = await p.evaluate(() => window.harness.host.addAccount({ name: "Made-up theirs" }).id);
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor();
+  // Another tab saves its choice right after Create's first read of it; the read after the answer
+  // fails at its first call.
+  await p.evaluate(([c, id]) => {
+    let reads = 0;
+    window.harness.host.hooks.push((e) => {
+      if (e.name === "storageGet" && e.phase === "after" && String(e.args[0]).startsWith("client:") && ++reads === 1) window.harness.saveChoice(c, id);
+      if (reads > 0 && !window.failed && e.name === "storageGet" && e.phase === "before" && e.args[0] === "salt") {
+        window.failed = true;
+        throw new Error("unreachable");
+      }
+    });
+  }, [CLIENT, theirs]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => window.failed === true);
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
+  assert.equal(await p.getByText("Another tab has already chosen an account for these statements, and that choice stands.").count(), 1, "shown while the read can't confirm it");
+  // A read that succeeds shows the choice: the notice stands.
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor({ state: "detached" });
+  assert.equal(await p.getByText("Another tab has already chosen an account for these statements, and that choice stands.").count(), 1);
+  assert.deepEqual(errors.filter((x) => !/unreachable/.test(x)), []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a refused confirmation keeps its message through the read and the ranking after it", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    // The mapping's write fails once, before anything is written.
+    h.hooks.push((e) => {
+      if (e.name === "storageSet" && e.phase === "before" && String(e.args[0]).startsWith("isin:")) {
+        h.hooks = [];
+        throw new Error("unreachable");
+      }
+    });
+  });
+  await p.getByRole("button", { name: "Confirm this listing" }).click();
+  await p.getByText("A call to Wealthfolio failed").waitFor();
+  // The read after the answer (the button comes back after it), then the card's ranking against it.
+  await p.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Confirm this listing" && !b.disabled));
+  await p.waitForTimeout(200);
+  assert.equal(await p.getByText("A call to Wealthfolio failed").count(), 1, "still shown after the read and the ranking");
+  assert.equal(await p.getByText("ISIN INE000X01014").count(), 1, "the card is still open");
+  // A new search the user starts is a new result set: the refusal goes with the old one.
+  await p.getByLabel("Search for EXAMPLE INDUSTRIES ZQXV LTD's listing").fill("EXAMPLE");
+  await p.getByRole("button", { name: "Search" }).click();
+  await p.getByText("A call to Wealthfolio failed").waitFor({ state: "detached" });
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a pick stays through the ranking after another card's answer; a new search brings its own preselection", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => {
+    const t = (symbol, name) => ({
+      symbol: `${symbol}.NS`, canonicalSymbol: symbol, canonicalExchangeMic: "XNSE", exchangeMic: "XNSE", exchange: "NSE", currency: "INR",
+      quoteType: "EQUITY", shortName: name, longName: name, score: 1,
+    });
+    window.harness.host.tickers = [
+      { isins: ["INE000X01014"], result: t("EXIND", "EXAMPLE INDUSTRIES LTD") },
+      { isins: ["INE000Y01012"], result: t("EXPOW", "EXAMPLE POWER LTD") },
+      { isins: ["INE000Y01012"], result: t("EXPWA", "EXAMPLE POWER ALT LTD") },
+    ];
+  });
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
+  await p.getByLabel(/EXPWA/).check();
+  await p.getByRole("button", { name: "Confirm this listing" }).first().click();
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await p.waitForTimeout(200);
+  assert.equal(await p.getByLabel(/EXPWA/).isChecked(), true, "the user's pick, not the preselection");
+  assert.equal(await p.getByLabel(/EXPOW/).isChecked(), false);
+  // The same results by a new search: the pick was the older search's.
+  await p.getByLabel("Search for EXAMPLE POWER ZQXV LTD's listing").fill("EXAMPLE POWER");
+  await p.getByRole("button", { name: "Search" }).click();
+  await p.waitForTimeout(200);
+  assert.equal(await p.getByLabel(/EXPOW/).isChecked(), true, "the new search's preselection");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a card's pick is a result of its search: ranked again it stays, a new search resets it", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  const option = (symbol) => ({
+    result: { symbol: `${symbol}.NS`, canonicalSymbol: symbol, canonicalExchangeMic: "XNSE", exchangeName: "NSE", longName: `${symbol} LTD`, currency: "INR", quoteType: "EQUITY" },
+    listing: { symbol, exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" }, blocked: [], kind: "fits",
+  });
+  await p.evaluate((s) => window.harness.card({ isin: "INE000X01014", name: "X", searchId: 1, suggestions: s }), { options: [option("ONE"), option("TWO")], preselected: 1, searched: true });
+  await p.getByLabel(/ONE/).check();
+  // Each render's title says it has landed.
+  await p.evaluate(() => window.harness.card({ isin: "INE000X01014", name: "Ranked again", searchId: 1, suggestions: "same" }));
+  await p.getByText("Ranked again").waitFor();
+  assert.equal(await p.getByLabel(/ONE/).isChecked(), true, "ranked again: the pick stays");
+  await p.evaluate(() => window.harness.card({ isin: "INE000X01014", name: "Searched again", searchId: 2, suggestions: "same" }));
+  await p.getByText("Searched again").waitFor();
+  assert.equal(await p.getByLabel(/TWO/).isChecked(), true, "a new search: its preselection");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a search whose ranking read ownership before another card's answer is ranked again before it shows", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => {
+    const t = (symbol, name) => ({
+      symbol: `${symbol}.NS`, canonicalSymbol: symbol, canonicalExchangeMic: "XNSE", exchangeMic: "XNSE", exchange: "NSE", currency: "INR",
+      quoteType: "EQUITY", shortName: name, longName: name, score: 1,
+    });
+    window.harness.host.tickers = [
+      { isins: ["INE000X01014"], result: t("EXSHR", "SHARED MADE-UP LTD") },
+      { result: t("EXSLW", "SLOW MADE-UP LTD") },
+      { isins: ["INE000Y01012"], result: t("EXPOW", "EXAMPLE POWER LTD") },
+    ];
+  });
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    const hex = (s) => [...new TextEncoder().encode(s)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const slow = `listing:${hex("XNSE")}:${hex("EXSLW")}`;
+    // The typed search's ranking waits on its second result's owner, once: by then it has read the
+    // first's as free.
+    window.gate = new Promise((r) => (window.letGo = r));
+    h.hooks.push(async (e) => {
+      if (e.name === "storageGet" && e.phase === "before" && e.args[0] === slow && !window.held) {
+        window.held = true;
+        await window.gate;
+      }
+    });
+  });
+  await p.getByLabel("Search for EXAMPLE POWER ZQXV LTD's listing").fill("MADE-UP");
+  await p.getByRole("button", { name: "Search" }).nth(1).click();
+  await p.waitForFunction(() => window.held === true);
+  // The other card takes the shared listing meanwhile; the read after it lands.
+  await p.getByRole("button", { name: "Confirm this listing" }).first().click();
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  // The answer retires its card at once; the read after it lands when the remaining card's Search
+  // comes back (the answer and its read hold every control).
+  await p.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Search" && !b.disabled));
+  await p.evaluate(() => window.letGo());
+  await p.getByText("SLOW MADE-UP LTD", { exact: false }).waitFor();
+  await p.waitForTimeout(200);
+  const radios = await p.evaluate(() => [...document.querySelectorAll("fieldset label")].map((l) => ({ text: l.textContent.slice(0, 5), checked: l.querySelector("input").checked, disabled: l.querySelector("input").disabled })));
+  assert.deepEqual(radios, [{ text: "EXSHR", checked: false, disabled: true }, { text: "EXSLW", checked: true, disabled: false }], "taken meanwhile: shown taken");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a second confirmation clears the card's last refusal while it runs", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    let writes = 0;
+    window.gate = new Promise((r) => (window.letGo = r));
+    h.hooks.push(async (e) => {
+      if (e.name !== "storageSet" || e.phase !== "before" || !String(e.args[0]).startsWith("isin:")) return;
+      // The first mapping write fails; the second waits for the test.
+      if (++writes === 1) throw new Error("unreachable");
+      if (writes === 2) await window.gate;
+    });
+  });
+  await p.getByRole("button", { name: "Confirm this listing" }).click();
+  await p.getByText("A call to Wealthfolio failed").waitFor();
+  await p.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Confirm this listing" && !b.disabled));
+  await p.getByRole("button", { name: "Confirm this listing" }).click();
+  await p.getByText("A call to Wealthfolio failed").waitFor({ state: "detached" });
+  await p.evaluate(() => window.letGo());
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a retired screen's read that comes back late doesn't settle the new screen's create hold", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor();
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    window.chosen = h.addAccount({ name: "Made-up chosen" }).id;
+    window.gate = new Promise((r) => (window.letGo = r));
+    // The next read of the listing waits: the retired screen's, which has already found the choice.
+    h.hooks.push(async (e) => {
+      if (e.name === "storageGet" && e.phase === "before" && e.args[0] === "isin:INE000X01014" && !window.held) {
+        window.held = true;
+        await window.gate;
+      }
+    });
+  });
+  await p.evaluate(([c]) => window.harness.saveChoice(c, window.chosen), [CLIENT]);
+  // A second drop's questions (a screen of their own) read and find the choice; the read waits.
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.waitForFunction(() => window.held === true);
+  // The chosen account goes; a third drop's questions replace that screen, and a create is lost.
+  await p.evaluate(([c, a]) => {
+    const h = window.harness.host;
+    h.accounts = h.accounts.filter((x) => x.id !== window.chosen);
+    h.createMode = "late";
+    window.harness.firstRun(c, [a]);
+  }, [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(([c]) => window.harness.createHeld(c), [CLIENT]);
+  // The retired screen's read comes back, with the choice it saw.
+  await p.evaluate(() => window.letGo());
+  await p.waitForTimeout(200);
+  assert.equal(await p.evaluate(([c]) => window.harness.createHeld(c), [CLIENT]), true, "the hold stands");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+/** Counts the reads of the salt (each first-run read starts with one) from now on. */
+const countSaltReads = (p) => p.evaluate(() => {
+  window.saltReads = 0;
+  window.harness.host.hooks.push((e) => {
+    if (e.name === "storageGet" && e.phase === "before" && e.args[0] === "salt") window.saltReads++;
+  });
+});
+
+test("mounted: a confirmation's follow-up read doesn't start once its screen is retired", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.evaluate(() => {
+    window.gate = new Promise((r) => (window.letGo = r));
+    // The mapping write waits for the test.
+    window.harness.host.hooks.push(async (e) => {
+      if (e.name === "storageSet" && e.phase === "before" && String(e.args[0]).startsWith("isin:") && !window.held) {
+        window.held = true;
+        await window.gate;
+      }
+    });
+  });
+  await p.getByRole("button", { name: "Confirm this listing" }).click();
+  await p.waitForFunction(() => window.held === true);
+  await p.evaluate(() => window.harness.clear());
+  // React unmounts on its own schedule: the screen is gone once its card is.
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await countSaltReads(p);
+  await p.evaluate(() => window.letGo());
+  await p.waitForTimeout(200);
+  assert.equal(await p.evaluate(() => window.saltReads), 0, "no read after the screen was retired");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a read queued behind one in flight doesn't start once its screen is retired; kept mounted, it starts when the gate opens", { skip }, async () => {
+  for (const retire of [true, false]) {
+    const { p, errors, quiet } = await page();
+    await p.evaluate(() => window.harness.host.addAccount({ name: "Made-up empty" }));
+    await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+    // A create whose reply is lost: Create stays off, and the screen offers to read again.
+    await p.evaluate(() => (window.harness.host.createMode = "late"));
+    await p.getByRole("button", { name: "Create an account named PMS" }).click();
+    await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
+    await p.evaluate(() => {
+      window.gate = new Promise((r) => (window.letGo = r));
+      // The next read waits for the test, after its salt read.
+      window.harness.host.hooks.push(async (e) => {
+        if (e.name === "listAccounts" && e.phase === "before" && !window.held) {
+          window.held = true;
+          await window.gate;
+        }
+      });
+    });
+    await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+    await p.waitForFunction(() => window.held === true);
+    // An answer meanwhile: its write lands, and its follow-up read queues behind the one in flight.
+    await p.getByLabel(/Made-up empty/).check();
+    await p.getByRole("button", { name: "Use this account" }).click();
+    await p.waitForFunction(() => [...window.harness.host.storage.keys()].some((k) => k.startsWith("client:")));
+    if (retire) {
+      await p.evaluate(() => window.harness.clear());
+      // React unmounts on its own schedule: the screen is gone once its card is.
+      await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+    }
+    await countSaltReads(p);
+    await p.evaluate(() => window.letGo());
+    if (retire) {
+      await p.waitForTimeout(200);
+      assert.equal(await p.evaluate(() => window.saltReads), 0, "the queued read never started");
+    } else {
+      // The control: the same answer's follow-up, its screen kept, starts once the read before it settles.
+      await p.waitForFunction(() => window.saltReads > 0);
+    }
+    assert.deepEqual(errors, []);
+    await quiet();
+    await p.close();
+  }
+});
+
+/** Made-up results: IND's search finds a listing a typed search on POW's card finds too, beside one of its own. */
+const sharedTickers = (p) => p.evaluate(() => {
+  const t = (symbol, name) => ({
+    symbol: `${symbol}.NS`, canonicalSymbol: symbol, canonicalExchangeMic: "XNSE", exchangeMic: "XNSE", exchange: "NSE", currency: "INR",
+    quoteType: "EQUITY", shortName: name, longName: name, score: 1,
+  });
+  window.harness.host.tickers = [
+    { isins: ["INE000X01014"], result: t("EXSHR", "SHARED MADE-UP LTD") },
+    { result: t("EXSLW", "SLOW MADE-UP LTD") },
+    { isins: ["INE000Y01012"], result: t("EXPOW", "EXAMPLE POWER LTD") },
+  ];
+});
+
+test("mounted: a search that settles in the same batch as the read after another card's answer is ranked again", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await sharedTickers(p);
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    const hex = (s) => [...new TextEncoder().encode(s)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const slow = `listing:${hex("XNSE")}:${hex("EXSLW")}`;
+    window.gateA = new Promise((r) => (window.letGoA = r));
+    window.gateB = new Promise((r) => (window.letGoB = r));
+    h.hooks.push(async (e) => {
+      if (e.name !== "storageGet" || e.phase !== "before") return;
+      // The typed search's ranking waits on its second result's owner, having read the first as free.
+      if (e.args[0] === slow && !window.heldA) {
+        window.heldA = true;
+        await window.gateA;
+      }
+      // The read after the answer waits on POW's mapping, once the answer is in.
+      if (e.args[0] === "isin:INE000Y01012" && window.answered && !window.heldB) {
+        window.heldB = true;
+        await window.gateB;
+      }
+    });
+  });
+  await p.getByLabel("Search for EXAMPLE POWER ZQXV LTD's listing").fill("MADE-UP");
+  await p.getByRole("button", { name: "Search" }).nth(1).click();
+  await p.waitForFunction(() => window.heldA === true);
+  await p.evaluate(() => (window.answered = true));
+  await p.getByRole("button", { name: "Confirm this listing" }).first().click();
+  await p.waitForFunction(() => window.heldB === true);
+  // Both settle in one task: the search's (stale) result first, then the read.
+  await p.evaluate(() => {
+    window.letGoA();
+    window.letGoB();
+  });
+  await p.getByText("SLOW MADE-UP LTD", { exact: false }).waitFor();
+  await p.waitForTimeout(300);
+  const radios = await p.evaluate(() => [...document.querySelectorAll("fieldset label")].map((l) => ({ text: l.textContent.slice(0, 5), checked: l.querySelector("input").checked, disabled: l.querySelector("input").disabled })));
+  assert.deepEqual(radios, [{ text: "EXSHR", checked: false, disabled: true }, { text: "EXSLW", checked: true, disabled: false }], "taken by the other card: shown taken");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a retired screen's search that comes back after a read ranks nothing again", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await sharedTickers(p);
+  await p.evaluate(() => window.harness.holdSearches());
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
+  await p.getByLabel("Search for EXAMPLE POWER ZQXV LTD's listing").fill("MADE-UP");
+  await p.getByRole("button", { name: "Search" }).nth(1).click();
+  await p.waitForFunction(() => window.harness.pending().length === 1);
+  // The other card's answer, and the read after it, land while the search waits.
+  await p.getByRole("button", { name: "Confirm this listing" }).first().click();
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await p.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Search" && !b.disabled));
+  await p.evaluate(() => window.harness.clear());
+  await p.getByText("ISIN INE000Y01012").waitFor({ state: "detached" });
+  await p.evaluate(() => {
+    window.ownerReads = 0;
+    window.harness.host.hooks.push((e) => {
+      if (e.name === "storageGet" && e.phase === "before" && String(e.args[0]).startsWith("listing:")) window.ownerReads++;
+    });
+  });
+  await p.evaluate(() => window.harness.release("MADE-UP"));
+  await p.waitForTimeout(300);
+  // The search's own ranking (it was in flight, one owner read per result) finishes; no second one starts.
+  assert.equal(await p.evaluate(() => window.ownerReads), 2, "no ranking again after the screen was retired");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a retired screen's search released by its replacement's layout effect, in the commit that unmounts it, ranks nothing again", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await sharedTickers(p);
+  await p.evaluate(() => window.harness.holdSearches());
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
+  await p.getByLabel("Search for EXAMPLE POWER ZQXV LTD's listing").fill("MADE-UP");
+  await p.getByRole("button", { name: "Search" }).nth(1).click();
+  await p.waitForFunction(() => window.harness.pending().length === 1);
+  // The other card's answer, and the read after it, land while the search waits.
+  await p.getByRole("button", { name: "Confirm this listing" }).first().click();
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await p.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Search" && !b.disabled));
+  await p.evaluate(() => {
+    window.ownerReads = 0;
+    window.harness.host.hooks.push((e) => {
+      if (e.name === "storageGet" && e.phase === "before" && String(e.args[0]).startsWith("listing:")) window.ownerReads++;
+    });
+    // The replacement's layout effect releases the search: it settles before the old screen's
+    // passive cleanups would run.
+    window.harness.replaceReleasing("MADE-UP");
+  });
+  await p.getByText("ISIN INE000Y01012").waitFor({ state: "detached" });
+  await p.waitForTimeout(300);
+  // The search's own ranking (it was in flight, one owner read per result) finishes; no second one starts.
+  assert.equal(await p.evaluate(() => window.ownerReads), 2, "no ranking again after the screen was retired");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});

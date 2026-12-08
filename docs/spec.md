@@ -389,23 +389,152 @@ check screen says "Matches the statement up to <to>".
 | add-on metadata | `{ settlementDate, stt, settlementAmount, nameHash }` | — | — | — |
 | `sourceRecordId` | §4.3 | §4.3 | §4.3 | §4.3 |
 
-Every row: `isDraft: false`, `isValid: true`, decimals as strings. The rows sent to `import` are the
-ones `checkImport` returned (with Wealthfolio's resolved fields), provided every row is valid and
-none is flagged a duplicate; otherwise nothing is sent and the screen says why. `checkImport` returns
-amounts as JS numbers, which can lose digits for large values, so the add-on always puts its own
-exact decimal strings back into `quantity`, `unitPrice`, `amount`, `fee` and `tax`, matching rows
-by `sourceRecordId`, before importing, and never relies on the returned numbers. If `checkImport`
-returns a record ID that wasn't sent, misses one, or returns one twice, nothing is imported.
+Every row: `isDraft: false`, `isValid: true`, decimals as strings. `checkImport` is called first,
+and nothing is imported unless it returns exactly the record IDs sent (none missing, none that
+wasn't sent, none twice) and every row's verdict is one 3.13.1 gives a clean row: `isValid: true`;
+`errors` and `warnings` absent, null, or maps of field to lists of messages, with no error; a
+resolved `assetId` absent, empty or text (an empty one is none: the trade goes out without the
+field); and no duplicate marker of any kind (`duplicateOfId` for a row already stored,
+`duplicateOfLineNumber` for one repeating an earlier record ID of the same submission, or a
+`_duplicate` warning). Otherwise nothing is sent and the screen says why. `checkImport` returns
+amounts as JS numbers, which can lose digits for large values, so nothing numeric it returns is ever
+used: what's sent is the rule below.
+
+Before anything is sent, every row `checkImport` returns must still carry what the add-on sent: the
+type, account, currency, subtype, symbol and exchange (absent, null and `""` alike), the asset ID
+when one was sent (dropped or changed alike count), the same instant (the `date` text may be
+written another way), the external flag when one was sent, and the add-on's metadata (compared with
+its keys sorted, as the core compares stored metadata: Wealthfolio 3.13.1 keeps JSON keys in the
+order it got them, but nothing here relies on that). A row changed in any of these fails the whole
+import before `import` is called, as an invalid row does: the read-back would only find it after it
+was stored.
+
+The rows sent to `import` are the planned rows themselves, exact decimal strings, `isDraft: false`
+and all, with one resolution of `checkImport`'s added: the asset ID it found for a trade sent
+without one. Nothing else it returns is copied, so a returned draft flag (3.13.1 stores a draft
+DRAFT), `forceImport` (which skips its duplicate check), comment, quote currency or FX rate never
+reaches `import`. That resolved asset is checked first (§5): each traded ISIN's rows to send, and its
+trades in the plan already stored, must be on one asset, or all on none yet (a new asset `import`
+creates), no asset may be under two ISINs (every listing's own asset, recorded or recovered,
+claims it for its ISIN first, so an ISIN whose trades are all stored still holds its asset), and
+every concrete asset sent, a mapping's own included, is re-read right after `checkImport`: still
+the ISIN's confirmed listing, its contract multiplier 1, priced by the market (not MANUAL, §5), and
+no other ISIN's; an ISIN an earlier attempt of this batch sent with an explicit asset goes out with
+exactly that one (§7.2's bindings).
+3.13.1 resolves an equity by its instrument key (`EQUITY:<symbol>@<MIC>`) whatever the existing
+asset's quote currency, so a USD asset with the confirmed symbol is caught here, before any row is
+written. Then, just before submitting (§7.2 step 3), the final guard: the account's activities and
+its C3 settings are read again (3.13.1's import doesn't apply the add-on's account rules); then
+every asset step 1 checked (each listing's own, whether a trade goes out on it or not: a recovery
+that sends only a cash row still rests on them) and every one a trade goes out with, their owners
+first; then every storage key step 1 read, compared whole (last of the storage reads, so none of
+those keys is read again unchecked after it); then all those assets' profiles (quote mode and
+multiplier included), and last, one more `checkImport`, of check-only rows (the rows sent to
+`import` are untouched), built so that 3.13.1 asks no market data provider anything on any path
+(activities_service.rs, `check_activities_import_for_account`):
+- every trade going out, without its asset ID and with its quote currency. That is how `import`
+  resolves every trade, sent ID or not: it looks up the instrument first (`find_existing_asset_id`:
+  the instrument key with symbol and exchange upper-cased, then symbol and exchange matched
+  case-insensitively) and takes a sent ID only when that finds nothing, and while its asset still
+  has the row's identity (`build_asset_spec`, `resolved_submitted_asset_id`); without an ID,
+  `checkImport` looks up the same way. With its instrument type, INR and XNSE, the row's metadata is
+  enough for 3.13.1 to skip its resolver (`reviewed_metadata_is_sufficient`), whose share-class
+  rewrite (`ABC-A` read as `ABC.A`) could pick another listing and whose local miss searches a
+  provider; and with a quote currency it skips the provider lookup for one
+  (`fetch_provider_quote_ccy`). Each must resolve to exactly the asset it goes out with, or to none
+  when it goes out without one (one that now resolves to an asset, made since by hand or by another
+  tab, which 3.13.1 would put it on at `import`, stops the import: `asset-appeared`; an asset
+  deleted resolves to none, or to whatever was made in its place: `check-import-asset`), and an
+  asset it resolves to must be priced by the market, the quote mode 3.13.1 fills from the asset
+  (MANUAL: `asset-manual`; none or any other: `check-import-asset`). A trade that resolves to none,
+  for `import` to make its asset, must have a confirmed listing 3.13.1 would make the asset under:
+  it makes a new equity under its canonical identity (assets_model.rs,
+  `canonicalize_market_identity`, used by assets_service.rs, `new_asset_from_spec`): the symbol
+  trimmed (Rust's rule: U+0085 too) and in capitals, then on XNSE a Yahoo exchange suffix stripped
+  when its venue trades in INR or names XNSE (`parse_symbol_with_known_exchange`: from 3.13.1's
+  exchanges.json, `.NS` and `.BO`; and Yahoo's `=X` and `=F`), then in capitals again (identity.ts
+  ports it, with the suffix list). A listing confirmed as a migrated existing asset whose symbol
+  isn't that (`exind`, `EXIND.NS`, which a search can return) and whose asset is gone would get
+  another asset (`EXIND`), and the read-back couldn't match its trades. It's refused before the mark
+  (`listing-spelling`: "… release this drop's unsubmitted import, change the security's listing in
+  settings, then drop the files again": the staged batch, an open batch, blocks a listing change).
+  3.13.1's `checkImport` already trims a trade's symbol and strips such a suffix, though it keeps
+  its case (activities_service.rs, `check_activities_import_for_account`, which then looks the
+  stripped symbol up), so a listing with a suffix or padding is refused at the plan's `checkImport`
+  as a changed field, and the case alone reaches this rule;
+- every trade going out with an asset, again with that asset's ID under a check-only record ID, its
+  quote currency kept and its currency left blank: 3.13.1 fills the blank currency from the asset
+  the ID names (`hydrate_import_activity_from_asset_id`), so the asset's own quote currency shows,
+  and the quote mode with it (3.13.1 reads the asset apart for each row, so the two copies can
+  disagree): it must be priced by the market (MANUAL: `asset-manual`; none or any other:
+  `check-import-asset`) and be INR (an asset re-quoted in another currency would have `import`
+  create an FX asset, `ensure_fx_pairs`, before storing the trades on it: `check-import-asset`). An
+  ID whose asset is gone fills nothing and the account's currency is used, the quote currency it
+  carries keeping 3.13.1 off the provider lookup it would otherwise make; the resolving copy refuses
+  it. (Without its quote currency, as first designed, such a row would reach
+  `fetch_provider_quote_ccy`.)
+- one cash row under a check-only record ID with a blank currency, which 3.13.1 fills with the
+  account's own (`resolve_currency` of the account's currency, then the base currency): it must be
+  INR (`account-changed`), or `import` would create an FX asset for the account's new currency.
+  Cash-only submissions are checked so too.
+
+Every row's verdict must be clean and none may come back with a field the add-on sent changed, the
+blank currencies aside (filled); a refusal names a by-ID copy by its trade's record ID, and the cash
+row by a fixed label (`final check cash row`), never by a check-only ID; the check-only record IDs
+are distinct, so no copy is flagged a duplicate of another (3.13.1 keys a row with a record ID by it
+among the submission's rows and the stored rows with IDs; it also matches such a row by its fields
+against a stored activity imported without a record ID,
+`find_duplicates_imported_without_source_ids`, which an admitted account can't hold: C3 refuses any
+activity without the add-on's record ID). Nothing is sent otherwise. A correct plan resolves to its
+own asset: 3.13.1's instrument keys are unique (`idx_assets_instrument_key`, a column it generates
+from type, symbol and MIC), every asset a trade goes out on is the confirmed listing's symbol, MIC
+and type (§5), and the lookup reads the key, so `ABC-A` resolves to its own asset beside an `ABC.A`.
+A key keeps its asset's own case, though: a mixed-case key (a migrated `exind`) and an upper-case
+twin (`EXIND`) can both exist, and the lookup prefers the upper-case one, so a plan on the
+mixed-case asset resolves to its twin, which is what `import` would store the trades on; the guard
+refuses that substitution (`check-import-asset`). Before the final guard, the outgoing trades'
+preparation keys are compared: 3.13.1's `import` keeps one asset spec per key before it finds or
+makes any asset (activities_service.rs, the dedupe ahead of `ensure_assets`), the asset ID a trade
+goes with or else the instrument key of the asset it would make (`EQUITY:<symbol as the check reads
+it, in capitals>@XNSE`), so an existing asset whose ID is another security's new instrument key (an
+ID made by hand) would take both securities' trades; two securities sharing a key are refused before
+the mark ("Wealthfolio would store two securities' trades on one asset …", `asset-key-shared`,
+naming every trade of the key). Then the batch is marked submitted with the asset each ISIN's trades
+go out with, Wealthfolio's timezone is read once more immediately before `import`, and once `import`
+resolves with a summary, whatever it says (the summary is checked after this write), the record is
+written again with the submission settled (§7.2); a rejected call, a timeout included, skips that
+write and leaves the batch unsettled, under the hold. The asset IDs actually sent are carried into
+the read-back: a trade sent with one must be stored on it (3.13.1 takes what the instrument finds
+first, and drops a sent ID whose asset went away), and only a trade sent without one takes the asset
+the read-back shows. (3.13.1's `import` prepares every row before it sets duplicates apart,
+`apply_import_writer_policy`: each trade's asset found or made, an inactive one made active again,
+an FX asset for a row's currency, or an asset's quote currency, other than the account's, and a
+quote from each trade on a manually priced asset. The add-on sends the rows missing from the
+activities its final guard read. An earlier import that commits after that read can land one of them
+first. Wealthfolio stores each record ID once: a row already stored when `import` looks up
+duplicates is skipped, so the summary comes up short; a row that commits after that lookup fails the
+insert's unique key, so the insert rolls back and the call rejects. Either way the add-on refuses.
+The next drop evaluates what is stored: if the committed digest changed, C3 stops it; otherwise C11
+refuses an add-on row past the checkpoint that the drop's recovery doesn't explain
+(`overlap-after-to`), a planned row whose fields differ (`overlap-differs`), and a record ID stored
+twice (`overlap-duplicate`); a late row that matches the open batch's plan passes as part of that
+recovery. Reactivating a matched asset it expects: an asset the add-on trades on is one it means to
+hold, active. The final check rules out the rest: an FX asset, a manual quote.)
 
 `import` can fail in two ways, and the host layer handles both after every call:
 
-- **It rejects** (throws), e.g. when an account lookup fails. The import failed; the screen says why.
+- **It rejects** (throws), e.g. when an account lookup fails, or when 3.13.1's client stops waiting
+  after its 300-second budget (config/timeouts.json), whose Rust command isn't cancelled and may
+  still store the rows. The import failed; the screen says why, and the batch's submitted mark
+  (§7.2) keeps it from being released, and Forget reads the account's activities only after the
+  mark's hold has expired.
 - **It resolves with a summary that isn't a full success.** The host layer needs
   `summary.success: true` with `summary.imported` and `persistedRows` both equal to the number of
   rows sent; anything else is a failure. Two cases are known from the spike: an empty `import([])`
   resolves with `success: false` ("Account is required for all activities."), and rows that are all
   duplicates resolve with `success: true` and `imported: 0`. The add-on never calls `import([])`
-  and never sends known rows (§7.1), so a short count is a failure too.
+  and never sends a row it saw stored (§7.1), so a short count is a failure too (one an earlier
+  import landed after the final guard's read, above, among them).
 
 ### 4.2 Reading back
 
@@ -415,6 +544,22 @@ foreign), unwraps the add-on's metadata from `metadata.addons[<add-on id>]`, par
 to an instant, reads the external flag from `metadata.flow.is_external` (CREDIT only; it sits beside
 the add-on's metadata), treats an empty-string `assetId` on cash rows as no asset, and parses
 decimals. Only POSTED rows count.
+
+Exactly, in step 7's reading: what `getAll` returns must be a list of objects (`[null]` is a host
+error, never "no rows"). What follows the prefix must be a record ID the add-on makes (`ws1:` and
+64 lowercase hex digits); a foreign row is counted for C3 and never read further. In the add-on's
+rows, `accountId` is the account read (a row of another account is a host error), and
+`activityType`, `status`, `currency` and `date` are non-empty strings, `date` an RFC 3339 instant
+whose local date is that of the whole second it falls in (floored, so 23:59:59.9999995 stays on its
+day); `amount`, `fee` and `tax` are plain decimal text; `needsReview` a boolean. The optional
+fields read absent, `null` or (for `assetId` and `subtype`) `""` as one thing, absence, as the
+spike's rows give `subtype: null` and `quantity: null` on cash rows: `quantity` and `unitPrice` are
+otherwise plain decimal text, `assetId` and `subtype` non-empty strings, and `metadata`, when
+present, an object whose `addons`, when present, is an object and whose own entry, when present, is
+an object. Only on a CREDIT is `metadata.flow` read: an object when present, its `is_external` a
+boolean when present (absent: no flag); on any other type `flow` is ignored. Anything else is a host
+error naming the row's position in what `getAll` returned and a fixed field label, never the value
+(§10).
 
 ### 4.3 Record IDs
 
@@ -444,22 +589,173 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   says which report to add. The Bank Book's Symbol Code is never used.
 - First time per ISIN: `searchTicker(ISIN)` (only valid ISINs are sent automatically). Results
   don't carry the ISIN, so the user confirms the NSE listing on a card showing the printed name and
-  ISIN, with the top `.NS` result preselected. If the search finds nothing suitable (common for
-  ETFs), the user types a search on the card. Known traps: look-alike names (an AMC versus an ETF it
-  runs) and a BSE listing ranked first.
+  ISIN, with a result preselected by the ranking rule below (never just the top `.NS` result). If the
+  search finds nothing suitable (common for ETFs), the user types a search on the card. Known traps:
+  look-alike names (an AMC versus an ETF it runs) and a BSE listing ranked first.
 - Each listing maps to exactly one ISIN, and each Wealthfolio asset to one ISIN; a second ISIN on
-  the same listing or asset is refused.
+  the same listing or asset is refused. Storage can't list keys, so each has an owner key naming its
+  ISIN: `listing:<hex MIC>:<hex symbol>` and `asset:<hex asset ID>` (hex of the UTF-8 text, since a
+  symbol such as `M&M` has characters a key can't). An owner key is believed only while its ISIN's
+  mapping still names that listing or asset, and only when it names a valid ISIN, so a mapping
+  changed after a crash leaves no stale lock. Confirming writes the mapped-ISIN index (below), the
+  listing's owner key, then the mapping; a change then releases the old listing's owner key if it's
+  still this ISIN's. Recording an asset is two writes, the asset's owner key and then the mapping
+  that names it, each after its own validation group: what the recording rests on, read again (the
+  import's rows read back and checked, so a trade flagged for review since stops it, and the asset's
+  profile, still the listing), then the mapping and the asset's owner as stored (another tab's claim
+  in between is seen). Before staging, each traded ISIN's listing must be its own: its owner key
+  must name it (two mappings can hold one listing's text only if storage was changed by hand, and a
+  missing owner key is claimed again by confirming the same listing; the first-run questions show
+  the ISIN's card whenever its listing's owner key doesn't name it, missing or another ISIN's, and
+  confirming another listing there is a mapping change, as far as the guard allows), and no asset
+  may be under two ISINs' listings, as recorded or as recovered for the drop; otherwise the host
+  refuses the drop (`listing-taken`, `asset-shared`). Confirmation writes only for a valid ISIN, and
+  each of its writes comes right after a re-read of what it depends on (§7.2's tab rule): the index
+  before the index write; the listing's owner, after the index is written, before the owner key's
+  (another tab confirming the same listing meanwhile is found, and this one refused as taken);
+  before the mapping's: on a change, the whole guard again (accounts and their archived flags,
+  records, activities and asset profiles: the proof that nothing was imported on the old listing, so
+  a batch staged meanwhile, an account archived while it was read, or an imported asset taking the
+  old listing's identity is found), then the chosen existing asset's owner, then the index, which
+  must still list the ISIN, then the mapping itself, then, last, the owner key as stored, which must
+  name this ISIN (another tab that found this one's owner key unbelieved, its mapping not yet
+  written, and took the listing while the mapping was read is seen); the old owner key, then the
+  mapping, which must still be the new listing, before the old key's delete (a tab that has set the
+  mapping back to the old listing meanwhile keeps its key); and last, what a confirmation of the
+  same listing repairs, should it have gone since it was written: the index entry, and the owner
+  key, written again only after the listing's owner, then the mapping, which must still name the
+  listing, are read (another tab's change meanwhile: "changed", nothing written). A confirmation of
+  the same listing repairs both too, the owner key the same way. A change found refuses the
+  confirmation ("changed", or the guard's reason; try again).
+- Ownership spans ISINs, so every read-then-write of owner keys and mappings runs on one lock shared
+  by all ISINs (the listings lock, §7.2's locks): confirmations, asset recording, clearing a deleted
+  asset, and an import from its step 1 rerun to its assets' recording, so no mapping changes
+  between the plan and the assets it records. The import takes it inside the account's lock (§7.2),
+  always in that order; nothing takes them the other way round. An asset is recorded only while the
+  ISIN's mapping is still the listing the drop was planned with, and only after the read-back's rows
+  are checked (§7.2 step 3): a row Wealthfolio flagged for review records nothing.
+- `isins` is a durable index of every ISIN with a mapping, a sorted JSON list of valid ISINs, read
+  back only in that exact form; the settings panel lists mappings from it, leaving out an indexed
+  ISIN whose mapping was never written (a confirmation interrupted after the index).
+- One validator decides what's a listing, for what's confirmed and what's read back: a symbol,
+  exchange, quote currency and type that are non-empty with no surrounding whitespace (by Rust's
+  rule too: 3.13.1 trims a symbol with `str::trim`, so one with U+0085 around it is refused when
+  it's confirmed, not at `checkImport`), exchange XNSE, quote currency INR, type EQUITY
+  (Wealthfolio's canonical type for NSE shares and ETFs), and tidy optional fields. A stored mapping
+  that fails it is a host error; a search result that fails it can't be confirmed. One decision says
+  what a provider result is: its quote type (upper case, spaces and hyphens as underscores) EQUITY,
+  STOCK, COMMON_STOCK or SHARE is a share, ETF an ETF; anything else (an index, a future, a mutual
+  fund, a fund of no known kind, a quote type that isn't text) is unsupported and keeps its own
+  type, so it can't be confirmed, though 3.13.1 would file several of those as EQUITY. A result for
+  an existing asset carries the asset's stored type.
 - Stored per ISIN (`isin:<ISIN>`): `{ symbol, exchangeMic, quoteCcy, instrumentType, providerId?,
   providerSymbol?, assetId? }`. New assets are created by the import; afterwards the add-on records
   each `assetId` from the stored trades. A stored `assetId` is checked with `assets.getProfile`, and
-  a missing one is recovered from the account's stored trades before asking.
+  a missing one is recovered from the account's stored trades before asking. A stored add-on trade
+  with no usable asset ID refuses the drop (`asset-unbound`): 3.13.1's `activities.asset_id` is
+  `ON DELETE SET NULL` with foreign keys on, so a delete that skipped its guard leaves such rows,
+  and recovery couldn't place them.
+  In step 7's reading: right after `import`, the read-back gives each traded ISIN's asset: its trades
+  in the plan that are stored must all be on one asset (the planned one when the listing had it),
+  whose profile is the confirmed listing; that asset is recorded before the checkpoint (§7.2 step 4)
+  and is what `commit` checks the trades sent without one against. A listing that has no asset ID
+  while the plan's own stored trades of its ISIN agree on one (an import stopped before recording
+  it) uses that one, once its profile is the confirmed listing; trades of one ISIN on two assets
+  refuse the drop. The listings of securities the drop doesn't trade come from the assets of the
+  account's stored trades, through their owner keys, so the replay knows every stored trade's ISIN.
 - Mappings are listed on a settings panel. Changing a mapping for an ISIN with imported activities
-  is blocked in v1, including when its asset was deleted; the screen explains why.
+  is blocked in v1; the screen explains why. An ISIN has imported activities when its mapping
+  records an asset (only ever recorded from stored trades), or when an add-on trade in an account the
+  add-on keeps a record for is on an asset whose profile is that listing, or whose profile can't be
+  read (it rejects, or returns nothing or another asset). A change is also blocked while it can't be
+  shown safe: while any account with a record has an open batch (its plan hash names the listings
+  it was planned with, across restarts); while an account with a record is archived (3.13.1 doesn't
+  list an archived account's activities), or archived while its activities are read (the list is
+  read again after them; an account listed only then, its activities never read, blocks too), or
+  has a record that can't be read; while an account entry Wealthfolio returns can't be read but has
+  an ID the add-on could have imported into (checked on the first read too: such an entry can be
+  gone by the second); and while an add-on trade can't be placed: no usable asset ID, or a profile
+  whose symbol or exchange isn't tidy, non-empty text (an empty or blank identity proves nothing). A batch that
+  provably wrote nothing can be released (§7.2) to allow a change.
+- A deleted asset (step 7's reading): 3.13.1 deletes an asset only when no activity is on it (its
+  repository refuses otherwise), and `activities.asset_id` is `ON DELETE SET NULL` with foreign keys
+  on, so once Wealthfolio says for certain that a mapping's asset is gone, no activity can carry
+  that ID. "For certain" is `assets.getProfile` rejecting with `code: "not_found"`, which only the
+  web build passes on: 3.13.1's desktop commands turn every error into text, which the frontend
+  reports as `internal_error`, so on desktop a deleted asset reads as one that can't be read
+  (`asset-missing`) and nothing is cleared. On the web build the drop is refused with
+  `asset-deleted`, and the screen offers to clear the binding: under the listings lock, with the
+  profile read again, the mapping is written without its asset ID (the confirmed listing stays),
+  then the asset's owner key is deleted if it's still this ISIN's (a crash between leaves an owner
+  key no mapping names, which isn't believed); the mapping is re-read right before its write. The
+  next import resolves a new asset. An asset only an unfinished batch's mark names (its bindings,
+  §7.2: the mark was written, and the last zone read stopped the send, say, before the import could
+  record it on the mapping) has no binding to clear: once deleted, the drop is refused with
+  `asset-bound-deleted` ("An earlier import of these files sent, or was about to send, a security's
+  trades with a Wealthfolio asset that has since been deleted, so it can't be finished: delete the
+  account's activities from this add-on in Wealthfolio, then forget the account and import again"),
+  since a marked batch is finished only by the same drop, whose trades must go out on that asset.
+  That's only when the mark binds it: an asset only a stored trade named, read before the user
+  deleted that trade and then the asset (3.13.1 deletes no asset an activity is on), asks for the
+  files again (`asset-deleted-meanwhile`: "A security's Wealthfolio asset was deleted, with its
+  activities, while the add-on read them: drop the files again"), and the next read no longer sees
+  either.
 - Before each import, every stored asset is re-read and must still be the confirmed listing: same
-  canonical symbol, exchange XNSE, quote currency INR and instrument type. Otherwise the user is
-  asked to fix the asset in Wealthfolio.
+  canonical symbol, exchange XNSE, quote currency INR and instrument type, a contract multiplier of
+  1, and priced by the market. 3.13.1 reads an asset's multiplier from its
+  `metadata.contractMultiplier` (assets_model.rs: a JSON number through rust_decimal 1.43.0's
+  `Decimal::from_f64`, which rounds a double's excess bits away, so 1.0000000000000002 is 1; text
+  through `Decimal::from_str`, which rounds on the 29th fractional digit, so
+  1.00000000000000000000000000004 is 1; kept when above zero; anything else, text the crate refuses
+  included, is the default 1 for anything but an option) and checks a supplied trade amount against
+  quantity × unit price × multiplier, storing a trade more than half a paisa off flagged for review,
+  which the read-back would refuse with the batch open. The add-on reproduces both conversions byte
+  for byte (rust-decimal.ts), `Decimal::from_str`'s two stages included: a text of 18 bytes or more
+  that reaches 28 places while its mantissa still fits 64 bits rounds on the very next byte, an
+  underscore there counting as 0 (so `0.`, 27 zeros, then `9_5e27` is 0.9, not 1), while later the
+  next digit, past any underscores, decides. Underscores after the first digit are separators; an
+  exponent goes through `from_scientific_lossy` (a negative one that takes the scale past 28
+  rescales, rounding on the most significant dropped digit alone; a positive one past the scale
+  multiplies exactly, or is an error once the value passes 96 bits, as `9e28` does, and then
+  normalises, stripping trailing zeros, so `1.2e2` is 120 at scale 0; a zero the parse reads or
+  rounds to has no sign, and normalising keeps it so, while a negative exponent's rescale that
+  rounds a value to zero keeps its sign, as the crate's does); `1e0` and `1_0e-1` are 1, and text
+  the crate refuses (`none`, `1e`, `9e28`) is the default 1. A corpus of 7,808 texts answered by the
+  crate itself checks it, each answer's representation (mantissa, scale and sign) and not only its
+  value (§11). And 3.13.1 writes a quote from every trade's price into an asset priced manually
+  (activities_service.rs: "Create a quote from the activity price … for MANUAL-mode assets",
+  replacing that day's quote, and logging the date and price at debug level), which would import
+  prices the add-on doesn't import and put statement values in Wealthfolio's log: an asset whose
+  quote mode is MANUAL is refused wherever it comes from (recorded, recovered, an earlier attempt's
+  binding, or newly resolved by `checkImport`), before anything is sent, and the final guard (§4.1)
+  reads every concrete asset's profile again, then checks its check-only rows with `checkImport`
+  once more, last (§4.1), refusing a trade that resolves, without its asset ID, to an asset not
+  priced by the market (a manual one, or none said) or other than the one it goes out with (any, for
+  one sent without), or whose asset, read by its ID, isn't priced by the market or isn't quoted in
+  INR (3.13.1's `checkImport` fills a resolved row's quote mode, and a blank currency, from its
+  asset, activities_service.rs, and its ticker search reports an existing asset's quote mode; the
+  fake does all three) ("A security's Wealthfolio asset is priced manually …: switch it to market
+  pricing in Wealthfolio, then drop the files again"). Otherwise the user is asked to fix the asset
+  in Wealthfolio. "Every stored asset" is each traded listing's asset and each asset the account's
+  stored add-on trades are on; a profile that can't be read is a missing asset, and a stored trade's
+  asset no mapping owns refuses the drop too. These refusals are the host's, beside the check
+  report, and disable Import as a failed check does.
 - Stored listing fields are Wealthfolio's canonical ones from the search result (`canonicalSymbol`,
-  `canonicalExchangeMic`), not the provider's `.NS` symbol.
+  `canonicalExchangeMic`), not the provider's `.NS` symbol. The instrument type is Wealthfolio's
+  canonical one (an ETF or a fund's quote type is EQUITY, as Wealthfolio stores it); a result
+  without tidy canonical fields, not on XNSE, not in INR or of another type can't be confirmed.
+- Ranking on the card: XNSE INR results first, in Wealthfolio's order, then the rest; the
+  preselected one is the first XNSE INR result that can be confirmed and whose class fits the
+  ISIN's. An ISIN's class: `INE…` a company's share, `INF…` a fund (ETFs included), any other
+  unknown. A result's class is the one decision above (a share, or an ETF, which is a fund), and
+  unknown for anything else, and for a result for an existing asset: 3.13.1 gives it the asset's
+  stored type (an ETF reads EQUITY) and drops the provider's result for the same listing. 3.13.1
+  lists existing assets first (a substring of their symbol or name, by display code, the first 50; a
+  query whose exchange suffix such as `.NS` names their symbol and exchange, or one of their
+  provider aliases), then provider results by score, highest first. So neither a BSE listing nor an
+  XNSE listing in another currency ranked first, nor a look-alike of the other class (an asset
+  manager's share for its ETF), nor an existing asset of unknown class is preselected; without a
+  fitting result, nothing is, and the card shows why for each result.
 
 ## 6. Checks
 
@@ -509,7 +805,7 @@ in the analysis; finding texts carry no figures, tolerances or dates.
 | --- | --- | --- |
 | C1 | Files | Required files present, one per kind; every row, total row and field count understood. Row shapes: Buy has Buy/Sell Amount < 0, Sell > 0, Sec. Tran. Tax Expenses > 0, Cash Deposits Dep/With > 0, each with the other three movement columns 0; Opening Balance has all four 0. Trades have Quantity > 0 and unit price > 0. Gains rows have a seen Remarks and Security Type. Open Lots group totals equal their group's lots (quantity exact; Total Cost within ₹0.005 × lots + ₹0.005), and the overall totals equal all lots |
 | C2 | Period and identity | `from` and `to` within 1 January 1990 … 31 December 2099 (§3.7; otherwise refused with the date-out-of-range description before anything else, the build and any interval read included); equal `from`/`to` across range reports; as-of dates = `to`; client code equal across files and to the stored fingerprint (§7.2). Transaction Statement: from ≤ trade date ≤ to, settlement date ≥ trade date, settled section iff settlement date ≤ to. Bank Book detail rows: from ≤ Set Date ≤ to, Tran Date ≤ Set Date. Pinned timezone equals Wealthfolio's (§3.7). First import: no Opening Balance row, no Open Lots Buy Date or Capital Gain/Loss Purchase Date before `from`. Later imports: no gap (§7.2: `from` ≤ the record's `to` + 1 calendar day; otherwise "Download them from <to + 1>", which the screen formats from the analysis) |
-| C3 | Account | No add-on activity that isn't POSTED; active, not archived, INR, SECURITIES, tracking TRANSACTIONS; `meta.accounting` cost-basis method FIFO, profile generic, scope account, and no lot-selection override (absent means Wealthfolio's defaults, which the spike confirmed are these; other `meta` fields such as `settingsJson` and timestamps are ignored); no activity without this add-on's record ID, at any date; the committed-history digest matches (§7.2) |
+| C3 | Account | No add-on activity that isn't POSTED; active, not archived, INR, SECURITIES, tracking TRANSACTIONS; `meta.accounting` cost-basis method FIFO, profile generic, scope account, and no lot-selection override (absent means Wealthfolio's defaults, which the spike confirmed are these; read exactly as 3.13.1's `accounting_settings` reads it: `meta` absent, null or blank after Rust's trim (Unicode White_Space: U+0085 is, U+FEFF isn't) is the defaults; JSON with no `accounting` member, including `[]`, `null`, a number or a string, where serde's `get` finds none, is the defaults; each field camelCase or its snake_case alias, a missing or null field its default, enum values case-sensitive, as text or in serde's externally tagged form, an object with the variant as its one key and a null payload (`{"FIFO":null}` is FIFO, as serde_json's `Value` deserializer reads a unit variant; an empty object, a second key or another payload is an error), then judged as text is; `settingsJson` may be any JSON value and `createdAt`/`updatedAt` must be text when present; other members are ignored; `meta` that isn't JSON as 3.13.1's serde_json 1.0.154 reads it (the whole document, before any default applies: also a number out of a double's range such as `1e999`, which `JSON.parse` reads as Infinity, a lone surrogate escape in a key or a value, or arrays and objects nested 128 deep; checked on the raw text, so a value a duplicate key later overwrites counts too: serde parses `{"x":1e999,"x":0}`, and refuses it, before keeping the last), a key in serde_json's reserved namespace (`$serde_json::private::`) at any depth, even one a later duplicate overwrites (3.13.1's build turns on serde_json's `raw_value`, under which an object led by `$serde_json::private::RawValue` is read as the JSON its string holds; the add-on doesn't decode that, and fails closed; duplicate keys themselves keep their last value, as serde_json's `Value` does, and the add-on's reader doesn't see them otherwise), an `accounting` that's null or not an object, any field given with its alias too, a timestamp that isn't text or an unknown value is one 3.13.1 can't calculate with, so C3 fails, as it does for any lot-selection strategy, which 3.13.1's calculator refuses); no activity without this add-on's record ID, at any date; the committed-history digest matches (§7.2) |
 | C4 | Ledger legs | §3.6 pairing complete both ways; each Cash Deposits row has its DEPOSIT; each trade's Settlement Amount is within ₹0.01 of amount + STT (buy) or amount − STT (sell), and within ₹0.005 when STT is 0. An unpaired trade whose Buy or Sell row is there by name, side and dates, only its amount more than ₹0.005 off, is §3.2's printed-prices case: the finding names both rows (a carry-in's trade by its stored record ID) and gives §3.2's explanation |
 | C5 | Ledger cash | The feasibility interval (§3.4) never empties. Bank Total and Grand Total column sums are within ₹0.005 × rows + ₹0.005 of the rows' sum, and their Balance equals the last row's (the Opening Balance's when there's no detail row: a period whose Bank Book has nothing to settle prints only its Opening Balance and the footers). With no committed ledger date before `from`, the walk starts at [0, 0] and the Opening Balance is absent or 0.00; otherwise the Opening Balance ± ₹0.005 overlaps the stored interval of the last committed ledger date before `from`, and the walk starts from the overlap (§3.4); a drop without an Opening Balance row then fails. On committed ledger dates in [from, to] (≤ the record's `to`), the rebuilt stored-walk keys (§3.4: each date's key from the previous key, the date's total move and its closing band, so neither the matching nor the order of a date's rows changes it) and the stored keys cover the same dates and are equal (both bounds; when the stored walk empties, the dates before the one it empties on are still compared); the chosen matching's own walk must not empty; every committed date the record lists in `intervalDates` has its key. When the last committed ledger date before `from` is listed but its key is missing, only the missing key is reported: the Opening Balance, the walk's emptiness and the stored-key comparison all start from that key, so they'd be judged against an older key or zero, and aren't evaluated. An empty walk is reported only when it's proven: the stored walk (which every matching's walk lies within) is empty, citing the row where it empties, or the search ran through every candidate matching (§3.6). Keys after the record's `to` aren't committed and are ignored |
 | C6 | Pending at `to` | Pending trades at `to` include stored POSTED trades from earlier drops with settlement date > `to`. If any trade is pending, the Appraisal is required. When there is one, its Cash equals the Grand Total Balance and its Cash Rec/Payable is within ₹0.005 × n + ₹0.005 of Σ printed signed Settlement Amounts of the n pending trades (0 when none is pending), each pending entry counting its own (two stored rows sharing a record ID count twice, each its own amount). Replay cash at `to` − Grand Total Balance is within ₹0.01 × n + ₹0.005 of that same sum. A failing comparison names the close it used, its rows' pending trades and, for the Appraisal, its own rows. With no detail row in the Bank Book (only its Opening Balance), the Grand Total Balance may print the last committed day's half-paisa balance the other way from the drop that committed it (C5 allows either): the replay books that drop's print, so its cash is compared with the cash it books as settled at `to` instead, and a failure names that committed close by its ledger date (the checkpoint's last listed committed date before `from`, whether or not its key could be read), with the Opening Balance row as context; the Appraisal's Cash is still compared with the Grand Total Balance. Any other Rec/Payable content fails as unsupported (§9) |
@@ -524,21 +820,91 @@ quantity; partial relief prorates cost by quantity; SELL proceeds = SELL amount 
 relieved lots.
 
 **After import**, the host layer has subscribed to `events.portfolio.onUpdateComplete` and
-`onUpdateError` before calling `import` (these events aren't scoped to an account, and creating an account fires one too, so an event only
-triggers a read). If any row was
-inserted now, or the drop completes an open batch (a recovery: a crashed attempt may have saved
-every row before its check ran, so the retry sends nothing and must still check), it reads
-`portfolio.getHoldings(accountId)` after each completion event and on a short
-poll, retrying while holdings are pending or don't yet reflect the import, until cash, per-asset
-quantities and cost basis equal the **replay's** values at `to` (an absent cash row counts as 0;
-Wealthfolio returns floats, compared within ₹0.0001), or until two minutes pass or an error event
-arrives, which is shown as a failure. This runs only when `to` is the account's latest imported
-date. The core's analysis says whether it runs (`holdingsCheck`), so the host can't skip it. It proves Wealthfolio agrees with the replay; C5–C9 already proved the replay agrees with the
-statement. `getHoldings` returns `lots: null`. `portfolio.getHolding` (singular) returns an asset's
-open lots, but the manifest doesn't declare it (§12), and no SDK call returns disposals or closed
-lots, so this in-app
-check covers cash, quantities and cost totals only. Release is gated on the real-host test (§11),
-which reads Wealthfolio's database directly to prove its stored lots and disposals equal the replay.
+`onUpdateError` before calling `import` (a completion event is global, for every account, and
+creating an account fires one too, so it only triggers a read, and counts as fresh only after this
+run's own `import`; an error event can name an account, but the add-on's adapter doesn't read which:
+any error event during the wait, for any account or none, fails it, the cautious reading). If any
+row was inserted now, or the drop completes an open batch (a recovery: a crashed attempt may have
+saved every row before its check ran, so the retry sends nothing and must still check), it reads
+`portfolio.getHoldings(accountId)` after each completion event and on a short poll, retrying while
+holdings are pending or don't yet reflect the import, until cash, per-asset quantities and cost
+basis equal the **replay's** values at `to` (an absent cash row counts as 0; Wealthfolio returns
+floats, compared within ₹0.0001), or until two minutes pass or an error event arrives, which is
+shown as a failure. This runs only when `to` is the account's latest imported date. The core's
+analysis says whether it runs (`holdingsCheck`), so the host can't skip it. In step 7's reading, the
+order after `import` is: read back the activities, resolve each traded ISIN's asset from them (§5),
+check the rows (`commit`, before anything is recorded), record the assets, wait for the holdings,
+read the activities back again, then verify (§7.2 steps 3–4), so an edit during the wait is in
+what's verified. An event is only a prompt to read: the holdings are also read every 2 seconds, and
+a `getHoldings` that fails is read again (Wealthfolio may be mid-recalculation). If
+`onUpdateComplete` never fires, the poll still sees the holdings once they're recalculated; if they
+never match within the two minutes, the import fails with the batch open, and dropping the same
+files again recovers it: nothing is sent, and the holdings are checked again. Rows are only sent
+when the drop extends the account's history (rows on committed days must already be stored, C11),
+which makes `holdingsCheck` true, so every import that inserts rows waits. Which read decides: one
+begun after a completion event that came after this run's own `import` reads what that recalculation
+left; an event counts only when this run sent rows. Without one (a recovery that sends nothing,
+always, whatever events come, or events that never come), a matching read counts once a read begun
+at least one poll after that match was seen matches too (a reply that only arrives late proves
+nothing), the first match kept however many events wake reads in between, an error event in between
+failing it. That is the most the add-on API allows: 3.13.1's `getHoldings` returns a pending
+account's last calculated holdings (holdings_read.rs, `require_complete`: it refuses only an account
+with nothing calculated yet or with unavailable inputs) and gives the add-on no freshness signal, so
+**a drop that leaves every compared value unchanged (a fee-free round trip within the drop, say)
+can't be told from a stale snapshot**, and passes against it; the read-back checks and the real-host
+test (§11) cover what this check can't. Every read and every pause races the two-minute deadline and
+the error event (a read that never returns can't hold the account's lock past either), the deadline
+is kept on a monotonic clock (setting the wall clock back doesn't extend it), the pause before the
+last read ends at the deadline, unused timers and waiters are cancelled on every exit (a read in
+flight is left to finish, its late reply ignored: Wealthfolio's bridge can't cancel a call), and a
+matching reply that arrives after the deadline isn't accepted, nor one read while an error event
+came in (it can arrive after the read settles and before the wait resumes). Unsubscribing is
+awaited, since the host's unsubscribe returns a promise though the SDK types it as returning
+nothing. The comparison: each float is converted to the exact decimal it is; cash is the INR cash
+rows (a row's currency is its instrument's, or its local currency when it has no instrument or the
+instrument's currency is absent, null or empty; an instrument or a currency of another type, a
+number say, fails, as any other currency does), an absent cash row counting as 0; a security
+position whose float is exactly zero is closed and skipped (3.13.1 doesn't list closed positions),
+and any other, however small, must be one the replay holds and carry a cost basis.
+
+Two drops are refused before anything is staged, because their holdings check couldn't pass
+(3.13.1 counts in holdings only activities dated up to today in its timezone, and returns floats):
+a planned activity dated after today in Wealthfolio's zone ("This drop has activities dated after
+today, which Wealthfolio's holdings don't count yet: import it once they're past"), and, when the
+host check would run, a cash balance, holding quantity or cost basis of 2^36 (₹68,71,94,76,736,
+about ₹6,872 crore) or more in magnitude ("This drop's values are too large for Wealthfolio's
+holdings to be checked to the paisa"). Both are the host's refusals, beside the check report.
+
+The bound comes from how 3.13.1 sends a holdings value, not from one correctly rounded conversion.
+Wealthfolio holds it as a rust_decimal Decimal x (a 96-bit mantissa m, a scale s of 0 to 28) and
+serialises it with rust_decimal 1.43.0's `to_f64` (its serde-float feature, the workspace's pinned
+version), which for s > 0 converts the integral part and the fraction separately and adds them, then
+scales the sum by a computed 10^s (`10f64.powi(s)`), rounds it, and divides back by that same
+factor. With u = 2^-53 and x below 2^36: the integral part converts exactly (it's below 2^53); the
+fraction F = fl(fl(m mod 10^s) / fl(10^s)) is within 3.00001u of the true one (three roundings of
+values below 1; an absolute bound, as F can itself round to 1: at scale 28, 10^28 − 1 and 10^28 are
+the same double); their sum v = fl(I + F) is within E = u·(x + 3.0001) of x. Write the computed
+factor R = 10^s(1 + r): r = 0 up to scale 22, where 10^s is exact; |r| ≤ u above it, with `powi`
+returning fl(10^s) (Rust leaves its precision unspecified; the standard binary exponentiation,
+compiler-rt's `__powidf2`, does return fl(10^s) for every s ≤ 28: its partial products below 10^22
+are exact, and its last multiply rounds once); and, were it two units off in its last place, |r| ≤
+5u (two units at 10^25 are about 4.68u). The scaled sum is P = fl(v·R), q the integer nearest it,
+so |q − P| ≤ |m − P|, and the result is fl(q/R). Then q/R = P/R + (q − P)/R, where P/R = v(1 + ε)
+and |(q − P)/R| ≤ |m/R − P/R| = |x/(1 + r) − v(1 + ε)| ≤ E + |r|·x/(1 − |r|) + u·v (as |x − x/(1 +
+r)| = |r|·x/|1 + r|), so the distance |q/R − x| is at most D = 2E + 2u·v + |r|·x/(1 − |r|); the
+final division adds u·|q/R| ≤ u·(x + D), so the result is within (1 + u)·D + u·x ≤ (5u + |r|/(1
+− |r|))·x + 6.0004u of x below 2^36 (with v ≤ x + E). R's error enters once, being the same factor
+in the multiply and the divide; past 2^53 the rounding does nothing and the same holds. For s = 0
+it's one rounding of an integer below 2^53: exact. So below 2^36 the error is under ₹0.0000382 up to
+scale 22, a margin of over 2.6 times on the ₹0.0001 tolerance; under ₹0.0000458 at the larger scales
+a cost basis can have (up to 28); and under ₹0.0000763 even with |r| ≤ 5u. At 2^40 the first bound
+is ₹0.00061, and a real value fails: a one-share buy at ₹10,99,51,16,27,000.1473 comes back as
+…000.1474609375. It proves Wealthfolio agrees with the replay; C5–C9 already proved the replay
+agrees with the statement. `getHoldings` returns `lots: null`. `portfolio.getHolding` (singular)
+returns an asset's open lots, but the manifest doesn't declare it (§12), and no SDK call returns
+disposals or closed lots, so this in-app check covers cash, quantities and cost totals only. Release
+is gated on the real-host test (§11), which reads Wealthfolio's database directly to prove its
+stored lots and disposals equal the replay.
 
 ## 7. Duplicates, periods and recovery
 
@@ -548,9 +914,10 @@ After rounding is built, each built activity is looked up by record ID among the
 add-on activities. Found: "already imported", not sent. If none are new, `import` isn't called:
 `import([])` specifically resolves with `success: false` ("Account is required for all
 activities."), which would read as a failed import. The drop still runs every check and can advance
-the checkpoint. Known rows are never sent: Wealthfolio would skip them as duplicates and resolve with
-`success: true` and `imported: 0`. Whenever `import` is called, a rejected call and an unsuccessful
-summary are both import failures (§4.1).
+the checkpoint. Rows seen stored are never sent (one an earlier import lands after the final guard's
+read can be, §4.1): Wealthfolio would skip them as duplicates and resolve with `success: true` and
+`imported: 0`. Whenever `import` is called, a rejected call and an unsuccessful summary are both
+import failures (§4.1).
 
 ### 7.2 Stored state
 
@@ -561,10 +928,42 @@ salt                      random, created once
 account:<accountId>       { fingerprint, timezone, generation, to | null, digest, intervalDays,
                             batch?, forgetting? }
 interval:<accountId>:<generation>:<date>   [lo, hi] at the end of each committed ledger date (§3.4)
+client:<fingerprint>      the account chosen for this client on the first run (§8 step 2)
 ```
 
+Exact forms (step 7): `salt` is 64 lowercase hex characters (32 random bytes), made once under the
+add-on's lock so two first runs can't make two; `interval:` values are `["<lo>","<hi>"]`, each bound
+in the shortest decimal text (no trailing zeros), lo ≤ hi; `client:` holds the account ID. Every
+value is read back only in exactly the text the add-on writes, the account record included (a record
+that parses but is re-spaced or reordered is unreadable, and refused as `generation`); a salt,
+interval or listing in any other form is a host error, an interval one naming its date. Writes are
+checked against Wealthfolio's key charset and payload limit before they're sent.
+
+The account record is read back only in a state the add-on can have written: its fingerprint,
+digest and any plan hash SHA-256 (64 lowercase hex digits), a timezone with no surrounding
+whitespace that this runtime's timezone database knows (staging only pins a zone it could book dates
+in; one `Intl.DateTimeFormat` refuses, `Not/A_Zone` say, isn't), and `to: null` only with a batch
+and the empty digest (step 2 writes the first record with its batch, and only the checkpoint sets
+`to`); a batch starting no later than the day after `to` (C2's gap rule); every listed date after
+`to` (every one, when `to` is null) inside the batch's period (only step 2 lists such dates, and the
+checkpoint or a release takes them off again); a submitted mark that's a safe, non-negative integer,
+only on a batch that ends after `to` (one that ends by it has every row stored already, C11, so step
+3 never marks it); bindings only with a mark, never empty, each a valid ISIN bound to an asset ID
+the add-on stores (text, non-empty, no surrounding whitespace by JavaScript's rule or Rust's, at
+most 61 UTF-8 bytes; 3.13.1 trims a sent ID with `str::trim`, U+0085 included, so an ID it would
+trim names another asset, and one `checkImport` resolves to is refused, `check-import-asset`) and no
+asset bound twice; and `settled` only `true`, only with a mark. Any other record is unreadable,
+refused as `generation`, and goes the exact-text way through Forget (§7.3), which deletes only the
+record, never the dates it claims. An account ID the add-on works with is 1 to 43 of A–Z, a–z, 0–9,
+`_`, `.` and `-` (a UUID is 36), so every key it names stays within 128 characters with any
+generation the add-on makes; any other is a host error, and `getAll("")`, which 3.13.1 reads as
+every account, is never called.
+
 Add-on storage can only get, set and delete a key it names exactly; it can't list keys. So nothing
-relies on finding keys by prefix: every key the add-on reads or deletes is named by the record.
+relies on finding keys by prefix: every interval key the add-on reads or deletes is named by its
+record, and every other key by something the add-on holds (the salt's fixed name, an account ID
+Wealthfolio lists, a client's fingerprint, an ISIN in the drop, an owner key's listing or asset, or
+the `isins` index for the mapped ISINs).
 
 - `fingerprint` = SHA-256(salt + client code). `timezone` is pinned at the first import (§3.7).
 - `generation` = a random value created with the record (a fresh one each time a record is created,
@@ -586,13 +985,18 @@ relies on finding keys by prefix: every key the add-on reads or deletes is named
   takes 13 bytes a date, over the limit below at about 19,000 ledger dates.)
 - Size: Wealthfolio refuses a storage write whose serialized sync payload, the JSON text of
   `{addon_id, key, value}` in UTF-8, is over 250,000 bytes (v3.13.1, `set_addon_storage_item`).
-  With the bitmap a record is at most about 7 KB whatever its history (the worst case, every day of
-  the range with the longest key, generation and zone name, a batch and `forgetting`, is under
-  7,500 bytes). Still, before step 2 the drop computes that payload for the record step 2 would
-  write, at its largest (`forgetting` set, as Forget would write it; a first import's generation at
-  64 characters; the record's key for the account, or the longest key the host allows, 128
-  characters, when the account ID isn't given), and refuses the drop (`record-size`) if it's over
-  the limit. An interval key is a few hundred bytes.
+  With the bitmap a record without asset bindings is at most about 7 KB whatever its history (the
+  worst case, every day of the range with the longest key, generation and zone name, a marked and
+  settled batch and `forgetting`, is under 7,500 bytes). The submitted mark's bindings (below) add
+  an entry for each ISIN bound: about 60 bytes with a UUID asset ID, and 449 with the largest one
+  the host stores (61 bytes of control characters, each `\u0001` in the record's JSON and escaped
+  again in the payload's), so even then about 540 ISINs fit. Before step 2 the drop computes that
+  payload for the record at its largest: step 2's record, then marked at the latest instant a mark
+  can hold, settled, with every ISIN the drop trades bound to that largest asset ID, and
+  `forgetting` set, as Forget would write it; a first import's generation at 64 characters; the
+  record's key for the account, or the longest key the host allows, 128 characters, when the account
+  ID isn't given. It refuses the drop (`record-size`) if that's over the limit, so neither the mark
+  nor Forget can fail on size after staging. An interval key is a few hundred bytes.
 - `interval:…` = the stored walk's key (§3.4) for each ledger date, one small key per date: only
   dates with Bank Book detail rows get one, never a date with only the Opening Balance row. A drop
   writes the ledger dates it covers; for committed dates the values must be equal (C5). Only keys
@@ -613,12 +1017,94 @@ relies on finding keys by prefix: every key the add-on reads or deletes is named
   unlike C11 it needs no allowance for them, and any edit to a committed row (even one that keeps
   its date and order) fails C3. Each drop recomputes it from stored add-on activities dated ≤ `to`
   and must match (C3). With `to` null it's the digest of nothing.
-- `batch` = `{ from, to, planHash }`, planHash = SHA-256 of the full normalised plan (every row the
-  drop stores or finds already stored, in record-ID order, with each row's local date and same-day
-  order rather than its instant, §3.7; a trade's asset hashed as its listing's symbol, exchange and
-  instrument type, so it doesn't change when the host learns the asset ID but does when the
-  listing sent with the rows changes). Small and fixed-size, so it stays well under the
-  storage value limit.
+- `batch` = `{ from, to, planHash, submittedAt?, submissionId?, assets?, settled? }`, planHash =
+  SHA-256 of the full normalised plan (every row the drop stores or finds already stored, in
+  record-ID order, with each row's local date and same-day order rather than its instant, §3.7; a
+  trade's asset hashed as its listing's symbol, exchange and instrument type, so it doesn't change
+  when the host learns the asset ID but does when the listing sent with the rows changes). Without
+  bindings it's small and fixed-size; `assets` grows with the ISINs bound, and the size gate (above)
+  budgets every one. `submittedAt` (whole epoch milliseconds) is the submitted mark, `submissionId`
+  that submission's own identity (a random UUID; as a generation, 1 to 64 ASCII letters, digits,
+  `_`, `.` or `-`, exactly with the mark), `assets` its bindings and `settled` says its `import`
+  resolved with a summary (below); restaging the same batch in a recovery keeps all four.
+- **The submitted mark** (step 7 addition). Wealthfolio 3.13.1's client gives `import_activities`
+  300 seconds (its config/timeouts.json) and then rejects, but the Rust command isn't cancelled, so
+  rows can land after the add-on saw the import fail (on the web build the server's own 270-second
+  limit leaves the outcome uncertain the same way). So immediately before the last timezone re-read
+  and `import` (step 3), the record is written with the batch marked submitted, with the instant,
+  and with the asset each ISIN's trades go out with explicitly (`assets`, ISIN → asset ID; below); a
+  new mark clears `settled`. The mark holds the wall clock's time, as it reads then, and a
+  submission ID drawn for it: a session's hold is keyed by the ID, never by the time, which two
+  submissions can share (a retry in the same millisecond; one after the clock is set back, or
+  corrected after a mark made while it ran ahead; the same drop in a new generation after Forget),
+  so a session that saw an earlier submission doesn't count a new one's ten minutes from then, and a
+  retry's hold runs from its own time, not an earlier attempt's. Both are checked before the mark is
+  written (a whole, non-negative millisecond count; an ID of the generation's characters), as a
+  generation is before staging: a mark the reader would refuse is never written. The run then hands
+  the rows to `import` only if, checked synchronously right before it, no more than four minutes
+  have passed since its mark on the monotonic clock: the client's 300-second budget, and a minute
+  for the request's transit (the check runs in the add-on's frame before the call is posted, and
+  neither the bridge nor the host bounds how long the request takes to reach the command), must
+  still fit inside the ten-minute hold, or another session could wait the hold out, recover and
+  forget the account while these rows can still land. Too late, it sends nothing; the batch stays
+  marked, held like any unsettled one. Two cases fall outside the hold, accepted limits: a page
+  paused longer than that between the check and the command starting (a frozen or suspended tab) can
+  still deliver the request after it, and a command still running when it ends can still store rows.
+  The hold is an assumption, not a bound: the client's 300 seconds apply to its request, the native
+  client timer doesn't cancel the Rust command, and aborting a web request doesn't prove the server
+  stopped (3.13.1's docs/self-host/timeouts.md); `import_activities` has no deadline of its own, and
+  the SDK offers none. For the add-on's rows the command's work is local: every trade carries its
+  exchange, instrument type and quote currency, so `import` asks no market-data provider anything
+  (no symbol-to-exchange resolution, no quote-currency lookup: activities_service.rs,
+  `apply_import_writer_policy` and `build_asset_spec`; assets_service.rs, `resolve_quote_ccy`); it
+  reads accounts and assets, makes any new asset and FX pair, and inserts the rows in one
+  transaction; and it doesn't await the portfolio's recalculation (an activities-changed event,
+  emitted after the insert and before the command returns, queues it asynchronously). Were a write
+  still pending when the hold ends, its rows could land after another session's wait had ended and a
+  recovery or Forget had gone ahead. The next drop evaluates what is stored: if the committed digest
+  changed, C3 stops it; otherwise C11 refuses an add-on row past the checkpoint that the drop's
+  recovery doesn't explain (`overlap-after-to`), a planned row whose fields differ
+  (`overlap-differs`), and a record ID stored twice (`overlap-duplicate`); a late row that matches
+  the open batch's plan passes as part of that recovery. Once `import` resolves with a summary,
+  whatever it says, the record is re-read and written again with `settled: true`: none of that
+  submission's writes is still pending (the second stated assumption, below); a rejection leaves it
+  unsettled. A marked batch is never released (below); only the same drop recovers it. While the
+  latest submission isn't settled (its `import` never resolved with a summary: a rejection, a lost
+  reply, the client's timeout, or a failure between the mark and `import`), it may still land,
+  whatever rows an earlier attempt of the batch left visible: a recovery that still has rows to send
+  (the plan's missing rows; with none missing, everything planned is stored, and the batch goes on
+  to its checks), and Forget, refuse with a fixed text ("An earlier import of these files was handed
+  to Wealthfolio and never answered, and rows it was sent don't show yet: it may still finish. Wait
+  ten minutes from when the add-on first saw it (reloading the add-on starts the ten minutes again),
+  then drop the same files again") until both have passed: 10 minutes of wall-clock time after the
+  mark, twice the client's budget, and 10 minutes on the session's monotonic clock since the session
+  marked the batch, or first read the mark (as soon as any of its reads of the record sees it: the
+  picker's, the listing guard's, a release's, Forget's, an import's or its failure handler's, and
+  the re-reads that compare the record's exact text before a write, Forget's, a choice's and the
+  import's before its mark among them, before any other read can fail and send it back to read
+  again; whether it still holds is decided after all the evaluation's reads) (a forward wall-clock
+  correction can't end the wait early; a later session can't tell how long ago the mark really was,
+  so it waits the full ten minutes from its first sight; a reload is a new session, so it starts
+  again). A drop the build refuses sends nothing, so nothing waits for it. **Stated assumptions:**
+  no write of an import is still pending ten minutes after its mark (above: nothing in 3.13.1 bounds
+  the command); and once `import` resolves with a summary, whatever it says, none of that
+  submission's writes is pending (the command has returned; a rejected call proves nothing, so its
+  batch stays unsettled). Step 8's real-host test records the first's mark-to-resolution time for a
+  representative full first drop, and checks the second (§11). A failure after the mark but before
+  `import` (the timezone re-read) waits the ten minutes too: the add-on can't tell it from a lost
+  reply.
+- **Asset bindings** (`batch.assets`). 3.13.1 drops a sent asset ID whose asset is gone, or no longer
+  the row's identity, and resolves the row by its instrument key to another asset, possibly a new
+  one with the same profile (activities_service.rs, `resolved_submitted_asset_id`). The attempt
+  that sent it fails at the read-back, but a retry would find the substitute on the stored trades
+  and adopt it as recovered. So the mark records, per ISIN, the asset its trades were sent with
+  explicitly (a later mark keeps every earlier binding, an ISIN whose trades are all stored by then
+  included), and a recovery holds to it: a recorded or recovered asset other than the binding
+  refuses the drop (`asset-substituted`), and an ISIN with a binding and nothing stored yet goes out
+  with the binding (re-read like any asset). The bindings themselves are stored, not a hash: a
+  recovery must know which ISINs were sent with an explicit asset, and a substitute and an asset
+  `import` created for a row sent without one both look like an unrecorded asset on the stored
+  trades.
 - A drop must start on or before `to` + 1 calendar day, weekends included: after a Friday, the
   next drop starts on Saturday. Bank Book rows can carry weekend dates (a Saturday deposit), and a
   skipped weekend could hide activity that leaves cash and holdings unchanged, so no day is
@@ -626,11 +1112,94 @@ relies on finding keys by prefix: every key the add-on reads or deletes is named
   "Your last import ended 17/11. These files start 20/11. Download them from 18/11." With `to`
   null, C2's first-import rules apply.
 - Without a batch, no add-on activity may be dated after `to` (or exist at all when `to` is null).
-- **Per-account lock.** Import and "Forget this account" (§7.3) for one account are serialised by
-  the same per-account lock (in the add-on's process, a queue keyed by account ID; v1 supports one
-  device, below). It is held from the first read of the record through the final write or delete,
-  so the two operations can't interleave while running. If the record still has `forgetting` set
-  after an interrupted Forget, later drops are refused (§7.3).
+- **What step 1 reads, and in what order.** The period is refused before any host read. Then the
+  salt and the record: an unreadable record or one being forgotten is refused (`generation`,
+  `forgetting`) before the account, its activities or any interval key is read, so a read that would
+  fail can't stand in for those refusals. Accounts are listed with archived ones included (3.13.1's
+  `getAll` leaves them out unless asked), so an archived account is reported as archived (C3), not
+  as missing.
+- **When an import fails**, at any stage, its rerun included (a recovery's rerun can fail with the
+  earlier batch still open), whether its batch is open is read back from storage then, since a write
+  can land and lose its reply (the stage write landed: open; the final record write landed:
+  published); when the record can't be read, it's reported as unknown, and the screen refreshes
+  before it says what to do.
+- **Per-account lock.** Import, release and "Forget this account" (§7.3) for one account are
+  serialised by the same per-account lock. It is held from the first read of the record through the
+  final write or delete, so the operations can't interleave while running. If the record still has
+  `forgetting` set after an interrupted Forget, later drops are refused (§7.3). Step 7's reading of
+  the locks: each is an in-memory queue keyed by name, and the same names (`pms-importer:account:
+  <accountId>`, `pms-importer:listings`, named with the add-on's ID) are also taken through the Web
+  Locks API, `navigator.locks.request(name, { mode: "exclusive" }, …)`, when the page has it, so two
+  tabs of one Wealthfolio take turns; always the account's, then the listings lock, so two holders
+  can't deadlock. When `navigator.locks` is missing, or refuses a request before running it, the
+  add-on falls back to its in-memory queue alone. 3.13.1 runs an add-on in an iframe sandboxed
+  without `allow-same-origin` (addon-iframe-manager.ts), an opaque origin, where `request` rejects
+  with a SecurityError (and each instance would have a lock scope of its own anyway), so on 3.13.1
+  the fallback is what runs, and other tabs are kept apart by the tab rule.
+- **The tab rule** (step 7, rounds 3 and 4). Every write is immediately preceded by a re-read of
+  everything that write depends on (the record's exact text, owner keys, mappings, the index, the
+  account, its activities, the timezone, asset profiles), with no other awaited call between them; a
+  write that depends on several things re-reads them as one validation group, one call after another
+  with nothing else between, the write last. A re-read that finds a change stops the operation with
+  a fixed text, writing nothing more ("This account's record changed while the add-on was working on
+  it, perhaps in another tab; reload and try again", and the like for listings, activities and the
+  account). A change another tab makes inside the group, after the read of what it changes, is the
+  accepted gap: storage has no compare-and-swap. A stale value carried across any other awaited call
+  is a bug. One exception is stated: the import. Between the final guard's last call (its
+  `checkImport` of check-only rows, §4.1) and `import` come only the mark (the record's re-read and
+  the mark's write) and the timezone's re-read, three calls in which a change to what the guard read
+  isn't seen before the rows go out; the read-back and step 4 find most such changes afterwards (a
+  foreign or edited row, another zone, the account's facts), but an asset switched to manual pricing
+  in those calls still gets quotes from the trades sent. A generated test makes every kind of
+  outside change before every call of every writing operation (§11). The writes, and what each
+  re-reads right before it:
+  - the import: the stage write (the record, step 1's text); the submitted mark (the record; before
+    it, the final guard, §4.1: the account's activities, its C3 facts, the owner of every asset step
+    1 checked or the payload names, every storage key step 1 read (the statements' saved choice
+    among them), those assets' profiles, and last a `checkImport` of check-only rows, every trade
+    going out without its asset ID, every planned asset by its ID and a cash row whose blank
+    currency the account fills, so the submission itself rests on fresh reads; then the timezone,
+    and the four minutes since the mark, right before `import`); the settled write (the record, this
+    run's mark); an asset's owner key and the mapping that records it (each: the rows read back and
+    checked and the asset's profile, then the mapping, which must still be the planned listing, and
+    the asset's owner); each interval key of a date after the record's `to` (a committed date's key
+    is never written; its validation group: the activities read back and verified, C3's facts, the
+    timezone, then the record, this run's last write; it must give the same checkpoint as the
+    first); the checkpoint (step 1 again in full, which must be importable, this batch with nothing
+    left to send, and give the same checkpoint; every storage key that fresh evaluation read,
+    compared whole with what it first read; then the validation group again, every interval key this
+    run wrote, whose text must be what it wrote, then the record right before it);
+  - Forget: the `forgetting` write (the account visible with no add-on activity left, read only
+    after any unsettled submission's hold has expired, then the record, exactly the text whose
+    activities were seen gone); each interval key's delete and the record's delete (the same proof,
+    then the record, exactly the `forgetting` text); an unreadable record's delete (the same proof,
+    then its exact text);
+    - release: each interval key's delete and the record's write or delete (that the batch wrote
+      nothing: the account visible, no add-on row after `to`, the committed digest; then the
+      record's exact text);
+  - confirming a listing: the index (the index); the listing's owner key (the listing's owner,
+    after the index write); the mapping (on a change, the whole guard again; the chosen existing
+    asset's owner; the index; the mapping; the owner key as stored); the old owner key's delete (the
+    old owner key, then the mapping); then what a confirmation of the same listing repairs (the
+    index; the owner key: the listing's owner, then the mapping); clearing a deleted asset: the
+    mapping (the mapping, after the profile read), then the owner key's delete (the owner key);
+  - the first run: remembering a chosen account (the account read again and judged again, its
+    emptiness included, then its record, then this client's saved choice: another account this
+    client can still use, saved meanwhile by another tab, isn't replaced; judging an old choice
+    reads other things, so then the record and the choice are read again, right before the write);
+    remembering a created one (the new account listed again and judged as a choice is: its record,
+    which mustn't be another client's, its facts and its emptiness; then the saved choice; another
+    tab's isn't overwritten, and one already naming the created account is this create's own write);
+    creating an account (this client's choice judged again, as remembering it would: one usable
+    again meanwhile, another client's batch on it released, stops the create; then read again last,
+    right before it, so a choice saved meanwhile stops it); remembering a created one judges the old
+    choice again too, and doesn't replace one usable again (the new account is offered to pick). The
+    worst a race left here can do is make the empty account the user asked for, which the choice
+    then names. Create itself, in 3.13.1, registers the new account's currency pair with the base
+    currency when they differ (accounts_service.rs, `create_account`: an FX asset INR/base, before
+    the account is stored, and kept if the create fails), as Wealthfolio's own Add Account does and
+    as valuing the account needs: the user's create, not an import's write (the no-FX rule is the
+    import's); the salt (the salt).
 - **Write protocol**, one import at a time per account, under the lock:
   1. Re-read the account's activities, the record, and the committed interval keys it needs
      (under the freshly read record's generation and `to`), never reusing values cached for the
@@ -639,30 +1208,75 @@ relies on finding keys by prefix: every key the add-on reads or deletes is named
      (every check result and every value the screen displays, compared exactly as computed
      before any rounding for display, including the cash, cost and realised-gain totals; the full normalised plan, rounding activities included; the record IDs
      selected to send; and every interval's exact bounds), nothing is written and the screen
-     refreshes with the new results.
-  2. Write the record with `batch`, and the drop's ledger dates added to `intervalDates`, before
-     calling `import` (so every key step 4 writes is listed before it exists). On the first import
+     refreshes with the new results. (Step 7 compares one canonical text of what step 1 read and
+     computed, not of every raw read (an older committed interval key, outside the drop and before
+     its starting one, changes nothing step 1 computes; the final guard re-reads every storage key
+     step 1 read before anything is sent): the statement itself (every figure the checks compare, so
+     a printed figure changed within a check's tolerance still counts; the client code aside, which
+     the fingerprint stands for), the report, the whole analysis, the replay's totals, the listings,
+     the account's facts, the record as stored, the host's refusals (the statements' saved choice
+     among them: it must name this account, `chosen-elsewhere`), today in Wealthfolio's zone and the
+     timezone setting as read. Any change shows the screen again, also one that leaves every result
+     the same: a new day, another currency that fails C3 too, or "UTC" for an unset zone.) The drop
+     goes on only when the check report is importable (`checkDrop(…).importable`, not just an empty
+     refusal list) and no host refusal (§5's assets and listings, the submitted mark's wait, a saved
+     choice naming another account or none, `chosen-elsewhere`: another tab chose another account
+     for the statements, perhaps; Forget keeps a saved choice) stands.
+  2. Re-read the record (it must be step 1's), then write it with `batch`, and the drop's ledger
+     dates added to `intervalDates`, before calling `import` (so every key step 4 writes is listed
+     before it exists). On the first import
      (no record), the record is created with `fingerprint`, `timezone`, a new `generation`, `to:
      null`, the empty digest, `intervalDates` and `batch`; nothing is deleted first.
-  3. Re-read Wealthfolio's effective timezone just before `import`: if it isn't the pinned one
-     (the user changed it during the import), stop, sending nothing, and leave the batch open.
-     Import, wait (§6), re-read. Every planned row must be stored once and POSTED, not flagged for
-     review, with the planned fields (compared as C11 compares them); a trade sent without an asset
-     ID must be stored with the asset the host resolved for its ISIN. No other add-on row may exist
-     after the record's `to`, no add-on row may be other than POSTED, and the committed rows (dated
-     ≤ the record's `to`) must still give the record's digest, so an edit made during the wait can't
-     become part of the new checkpoint. Otherwise nothing is written and the batch stays open.
-  4. Re-read Wealthfolio's effective timezone for the read-back: if it isn't the pinned one,
-     Wealthfolio now books the rows on other dates (16/11 at 09:00 in Kolkata is 15/11 in Los
-     Angeles), so nothing is written and the batch stays open (`commit` takes the current zone and
-     refuses). Otherwise write the drop's interval keys under the record's generation. Then, at the
-     last moment, re-read the timezone once more, immediately before writing the account record: on
-     a mismatch the record isn't written and the batch stays open (keys on committed dates were
-     rewritten unchanged, since C5 proved them equal to the stored ones; new keys after the old `to`
-     stay uncommitted and are ignored). Otherwise publish the
-     checkpoint: one write of the record with
-     `to` = max(stored `to`, new `to`), the new `digest`, and `batch` cleared. Interval keys after the
-     old `to` count only once that write lands. An unset setting (undefined or "") means UTC
+  3. Check the rows with `checkImport` and the assets (§4.1, §5). Then, just before submitting,
+     no two securities may share a preparation key (§4.1, `asset-key-shared`); then the final guard:
+     re-read the account's activities (exactly what step 1 saw, every field: a manual activity,
+     another tab's import or an edit to a committed row stops it), and the account: it must still be
+     listed with the C3 facts step 1 saw (active, not archived, its currency, type, tracking mode
+     and cost basis), since 3.13.1's import doesn't apply the add-on's account rules; then the owner
+     of every asset step 1 checked or the payload names; then every storage key step 1 read
+     (mappings, owners, the salt, intervals, the statements' saved choice, which must still name
+     this account, `choice-changed`; not the `isins` index, which only the settings panel and
+     confirmations read; a change stops it with a fixed text naming what changed: the salt or a
+     committed interval, `storage-changed`, a mapping or owner key, such as another tab confirming a
+     listing, `listing-changed`); then those assets' profiles; and last a `checkImport` of
+     check-only rows (§4.1): every trade going out without its asset ID, every planned asset by its
+     ID with a blank currency, and a cash row whose blank currency the account fills (another
+     currency than INR: `account-changed`); otherwise stop with a fixed text, sending nothing.
+     Re-read the record, then mark the batch submitted, with its submission ID and its bindings
+     (above). Re-read Wealthfolio's effective timezone just before `import`: if it isn't the pinned
+     one (the user changed it during the import), stop, sending nothing, and leave the batch open;
+     so too when more than four minutes have passed since the mark (above). Import; once it resolves
+     with a summary (whatever the summary says: it's checked after this write; a rejection, a
+     timeout included, skips the write and leaves the batch under the hold), re-read the record and
+     write it with the submission settled (above); read back, resolve the assets and check the rows
+     (`commit`) before any asset is recorded (§5); wait (§6); re-read. Every planned row must be
+     stored once and POSTED, not flagged for review, with the planned fields (compared as C11
+     compares them); a trade sent without an asset ID must be stored with the asset the host
+     resolved for its ISIN. No other add-on row may exist after the record's `to`, no add-on row may
+     be other than POSTED, and the committed rows (dated ≤ the record's `to`) must still give the
+     record's digest, so an edit made during the wait can't become part of the new checkpoint.
+     Otherwise nothing is written and the batch stays open.
+  4. Validate: read the activities back (verified as in step 3), re-read the account's C3 facts as
+     in step 3 (a change that leaves rows and holdings as they were is still a change) and, last,
+     Wealthfolio's effective timezone: if it isn't the pinned one, Wealthfolio now books the rows on
+     other dates (16/11 at 09:00 in Kolkata is 15/11 in Los Angeles), so nothing is written and the
+     batch stays open (`commit` takes the current zone and refuses). Then write the interval keys of
+     the drop's dates after the record's `to` under the record's generation (a committed date's key
+     is never written: one deleted or changed meanwhile stays as C5 will find it, and the
+     re-evaluation before the checkpoint refuses), each right after its own validation group: the
+     same validation, which must give the same checkpoint (a row edited during the writes, even an
+     instant moved within its day, which changes the digest, stops it), then the record (this run's
+     last write). Before the account record: step 1 again in full (a fresh evaluation, which must be
+     importable, this very batch with nothing left to send, its record this run's last write, and
+     give the same checkpoint), every storage key that fresh evaluation read, compared whole with
+     what it first read (mappings, owners, the client's choice, the salt, intervals: it reads some
+     more than once, and only the first read decides the plan), then the validation group once more,
+     then every interval key this run wrote (step 1 reads only committed ones: another tab's release
+     could have deleted one), then the record, immediately before writing the account record: on a
+     mismatch the record isn't written and the batch stays open (new keys after the old `to` stay
+     uncommitted and are ignored). Otherwise publish the checkpoint: one write of the record with
+     `to` = max(stored `to`, new `to`), the new `digest`, and `batch` cleared. Interval keys after
+     the old `to` count only once that write lands. An unset setting (undefined or "") means UTC
      throughout.
 - **Recovery**: while a record has a `batch`, only a drop with the same `from`, `to` and planHash is
   accepted; the screen says which period to drop again. Rows already stored are checked against the
@@ -693,7 +1307,8 @@ relies on finding keys by prefix: every key the add-on reads or deletes is named
   account whose record matches the drop's fingerprint is offered even though it isn't empty.
 - **One device.** Two devices importing into one account offline can create the same rows twice
   under different IDs, which sync can't merge. v1 supports importing from one device only; the README
-  and the first-run screen say so.
+  and the first-run screen say so. Two tabs on one device are kept apart by the locks and the record
+  re-reads above, as far as they reach; nothing coordinates two devices at once.
 
 ### 7.3 Overlaps and restatements
 
@@ -709,9 +1324,13 @@ record with `forgetting: true`, deletes `interval:<accountId>:<generation>:<date
 the record's `intervalDates` under the record's own generation (deleting a key that was never
 written is harmless), and deletes the `account:` record last. It never touches another generation's
 keys, so a repeated Forget, or one racing a new import's fresh record, can't delete the new
-history's keys. Before each write or delete it re-reads the record; if the record has a different
-generation than the one it started with (or is gone), it stops without deleting anything more. If
-it's interrupted:
+history's keys. Before each write or delete, as one validation group (§7.2's tab rule), it shows
+again that no add-on activity is left (the account listed, active and not archived before and after
+they're read), then re-reads the record: before the `forgetting` write it must be exactly the text
+whose activities were seen gone, and before each delete exactly the `forgetting` text written;
+anything else (gone, a new import's record, another tab marking the same batch submitted, whose rows
+may then land, an account hidden or an add-on activity back) stops it without deleting anything
+more. If it's interrupted:
 
 - **The record still exists** (with `forgetting`): every drop for the account is refused until the
   user presses "Forget this account" again, which repeats the deletions from the same
@@ -721,16 +1340,136 @@ it's interrupted:
   [0, 0], and its fresh record gets a new generation. Nothing needs deleting first. The old keys
   stay in storage, unread (a few small values).
 
+Step 7 readings. A record the add-on can't read (§7.2: not one it wrote, a timezone this runtime
+doesn't know included) names no generation or dates, and whether it holds a submission that may
+still land can't be known (a marked record reformatted reads as unreadable): so Forget waits the
+full ten minutes on the session's monotonic clock from its first sight of that text (the same fixed
+text, how long is left), then, once no add-on activity is left, re-reads it and deletes it only if
+it's still the same text; whatever keys it named stay, unread, since the next record gets a new
+generation. Without it every drop would stay refused (`generation`). Storage has no
+compare-and-swap, so between the re-read and the write or delete right after it there's one call in
+which a change can't be seen; the per-account lock keeps every writer of this add-on instance out of
+it (§7.2 for other tabs), and v1 supports one device.
+
+Forget's "no add-on activities left" can only be shown for an account Wealthfolio lists, active and
+not archived, before and after its activities are read: 3.13.1's `getAll` leaves out an archived
+account's activities, so an empty list proves nothing there, and an account archived while they're
+read would pass as empty. Otherwise Forget refuses, deleting nothing, and the screen says to
+unarchive the account (or make it active) first. An activity list that isn't a list of activity
+objects is a host error, never "none left". A record whose latest submission hasn't settled (§7.2:
+marked, and its `import` never resolved with a summary) is a batch whose rows may still land: Forget
+checks that first, before it reads the activities that must show none left (a list read before the
+wait is over can't show rows still to land), and refuses with the same fixed text and how long is
+left, deleting nothing, until the wait of §7.2 is over (ten minutes after the mark by the wall
+clock, and ten on the session's monotonic clock since it first saw it; a reload starts it again; the
+stated assumptions of §7.2).
+
+Releasing an unfinished import (step 7 addition): an open batch whose plan hash names the listings
+it was planned with blocks every mapping change (§5). One that provably wrote nothing can be
+released, under the account's lock: never handed to `import` (no submitted mark, §7.2; a marked one
+is recovered only by the same drop), the account listed, active and not archived before and after
+its activities are read, no add-on row dated after the record's `to` (none at all before the first
+checkpoint), and the committed rows still giving the record's digest (a batch row moved onto a
+committed date doesn't pass as "nothing written"). Then, each step after that proof again and a
+re-read showing the record unchanged, as one validation group, so a crash at any call leaves a
+record the next release finishes from: the batch's interval keys (its dates after `to`, which a
+crash between step 4's key writes and its record write leaves) are deleted while the record still
+names them; then one write takes the batch and those dates off the record (or, before the first
+checkpoint, the record is deleted: nothing was committed, and the next drop is a first import with a
+new generation). A batch that wrote rows can't be released: drop its files again to finish it, or
+Forget the account.
+
 ## 8. User flow and check screen
 
 1. **Drop.** One drop zone and a checklist of the reports needed, ticked as recognised.
    Unrecognised files are listed by position ("file 3") and kind of problem, without quoting them.
-2. **First time only.**
+2. **First time only.** Not for files whose period is outside 1 January 1990 … 31 December 2099
+   (C2's period gate comes first, as in evaluation): they're refused, with C2's description, before
+   anything is read or written, the salt included.
    - Account: pick an empty account that passes C3, or one matching §7.2 recovery, or create one with
      `{ name: "PMS", accountType: "SECURITIES", currency: "INR", trackingMode: "TRANSACTIONS",
      isDefault: false, isActive: true, isArchived: false }` (exact payload confirmed by the spike).
    - Listings: one card per ISIN (§5).
-   - A note: "Import into this account from one device only."
+   - A note: "Import into this account from one device only." Step 7's wording adds that two
+     devices importing at once can add the same activities twice, which sync can't merge, and that
+     on one device the add-on re-reads what it's about to change right before every write, and stops
+     when it detects that another tab changed it (§7.2's tab rule; not "safe").
+
+   Step 7's reading: the account question is asked once per client (its fingerprint): the answer
+   is remembered under `client:<fingerprint>` (§7.2) and used while Wealthfolio lists the account;
+   the check screen's C3 says if it no longer fits. One exception: two clients can pick one empty
+   account before either imports, and once the other client's record is on it, this client's
+   remembered choice is dropped and the question asked again (C2 would refuse every drop). An account whose record is this client's is
+   offered whether or not it's empty or passes C3; any other is offered only with no activities at
+   all, no record, and C3's account rules passing (an empty activity list counts only when the
+   account, listed again right after it, still has the facts C3 passed: 3.13.1 leaves out an
+   archived account's activities, so one archived while they're read would pass as empty).
+   Remembering a choice reads the account again and judges it again (still offered, as empty or as
+   this client's, the emptiness re-check included), then re-reads its record, then this client's
+   saved choice, right before the write: a different account saved meanwhile (another tab's picker)
+   that this client can still use (listed, its record not another client's) isn't replaced, two
+   accounts each importing the same statements otherwise; the screen says so ("Another tab has
+   already chosen an account for these statements, and that choice stands.") and reads again, which
+   finds that choice. A read that finds a choice saved elsewhere while this screen's Create or pick
+   ran shows that text in place of the one that asked to choose below, the picker being gone; a
+   Create its preflight stopped (the choice changed before anything was sent) says so, a notice the
+   read after it replaces the same way. One it can't use any more is replaced. Accounts not offered
+   are counted with the reasons, not named; an entry Wealthfolio returns in a form the add-on can't
+   use (not an object, an ID that isn't storage-safe, no name or one blank under Rust's whitespace
+   rule, flags that aren't booleans, a currency, type or tracking mode that isn't text) is only
+   counted, isn't offered even with this client's record, and doesn't stop the others. A created
+   account is remembered only when Wealthfolio's reply is such an account (otherwise the create is
+   uncertain), and only while it's still one the first run would offer, listed again and judged as a
+   choice is (another client's record on it: that client picked it, empty, meanwhile, and keeps it;
+   archived, its facts changed or given activities meanwhile: it can't be used; the screen says
+   which). Creating is serialised per client on the page's queue, so a second click returns the
+   account the first one made; a choice found saved when a create first looks (another tab's, made
+   since the screen's read) stands, nothing is created, and the screen says so ("Another tab has
+   already chosen an account for these statements, and that choice stands."). Each Create notice is
+   tied to its account and reconciled with the choice every read shows: "that choice stands" only
+   while a choice does (gone since, the picker asks again, unannounced), and a notice asking to
+   choose below gives way to it only for another account than the notice's own (a create whose
+   choice write landed though its reply was lost, its retry failing, finds its own account chosen:
+   no notice); and a create is pending from the moment it's sent: while it is, no other create for
+   this client is sent, from these questions or a new drop's, until a read settles it (below). When
+   Wealthfolio's reply to a create is lost, the account may exist: the screen refreshes the choices
+   (where it's offered as an empty account) before another create, saying so; when the choice can't
+   be saved, it's retried once with the known ID (a re-read that already names the created account
+   is the first write, which landed and lost its reply: remembered), then the account is offered to
+   pick. The note is shown with the account question. Each listing card appears until its ISIN has a
+   stored mapping whose listing's owner key names it (a missing one or another ISIN's, which the
+   import refuses, reopens the card: confirming the same listing claims a missing one again; another
+   listing is a mapping change, §5); a confirmation's refusal is the card's own, apart from its
+   searches' errors: it stays through the refresh and every ranking after it, until the user
+   searches or confirms again; only a card's latest search is shown (a failed one clears the card's
+   results, leaving its fixed error and the search box); after each read, every open card's results
+   are ranked again against the owners storage shows (another card's confirmation can take a listing
+   it preselected), without asking the provider again, and a search or ranking a read lands during
+   is ranked again before it shows, so its owner reads never predate the latest read; a card's
+   settled results are kept as they settle, not at the next render, so a read landing in the same
+   batch as a search's results ranks them again too, and a retired screen's search applies and ranks
+   nothing. A pick is a result of one search: ranked again it stays, wherever its result is ranked
+   now (and, taken meanwhile, shown taken, with Confirm off); a new search brings its own
+   preselection. Every answer is a write that can land and lose its reply, so after each one the
+   state is read again and what storage says wins (an answer whose write landed is retired; a
+   question storage reopens is asked again, over the answer just given). Until a read succeeds after
+   a write, nothing else can be answered (a lost create can't become two accounts), the questions
+   can't finish, the answers this screen saw succeed are shown as answered, and a "Read Wealthfolio
+   again" button retries the read without writing (also when the very first read fails); a screen a
+   new drop's questions retire starts no read (one queued behind another, or an answer's follow-up)
+   and drops one still in flight, so an older picture can't settle the page's create hold, and it's
+   retired in the commit that unmounts it (a layout cleanup), so a search its replacement's own
+   layout effects settle finds it retired too; one read runs at a time (an answer's read waits for
+   one in flight, whose reply is then dropped), a reply older than a later answer or read is
+   dropped, and a second click before the screen redraws does nothing. A create whose reply is lost
+   may still land (3.13.1's client gives `create_account` 60 seconds, the default "interactive"
+   budget, and doesn't cancel it), so Create stays off across reads, with a fixed text, until this
+   client's choice is saved or a read begins at least two minutes after the create was sent, on the
+   monotonic clock. A new account named PMS proves nothing (another client may have made it, and
+   3.13.1 picks an account's ID itself, so none can be matched to the create): it's offered to pick
+   like any empty account, while Create stays off. The hold is kept for the page (a new drop's
+   questions keep it); a reload forgets it (in-memory only). A create that fails before it's sent
+   holds nothing. A new drop starts the questions afresh, that hold aside.
 3. **Check screen.** A verdict line ("Matches the statement up to 19/11" or "Doesn't match: 2
    problems"), the checks with ticks or crosses, activities to add grouped by day, and counts of
    already-imported rows and settlements of earlier trades. A totals block compares cash, cost and
@@ -756,17 +1495,35 @@ Each is added only with a real export, a made-up fixture in the same layout, and
 ## 10. Privacy
 
 - Everything runs inside Wealthfolio. Outside requests: Wealthfolio's ticker search (ISINs, or text
-  the user types on a listing card) and Wealthfolio's own quote updates for confirmed listings.
+  the user types on a listing card) and Wealthfolio's own quote updates for confirmed listings. No
+  `checkImport` the add-on makes sends one: its rows carry an asset ID, or an instrument type, INR
+  and XNSE, which 3.13.1 takes as enough to skip its resolver's provider search, and a quote
+  currency, which skips its provider lookup for one (§4.1). Creating the PMS account in a profile
+  whose base currency isn't INR has 3.13.1 register the INR pair (an FX asset, §7.2), as its own Add
+  Account does; no import of the add-on's writes one.
 - Parsers keep only allowlisted columns (§2.1). The client code is kept in memory for C2 and stored
   only as a salted hash.
 - Record IDs and name hashes are hashes; comments are fixed strings; a created account is named
   "PMS".
 - The check screen shows the user's own statement values locally. Logs, error messages, parser
   problems and host errors carry only file positions, rows, columns and fixed labels, never cell
-  values or file names. Wealthfolio may log its own errors for rejected rows; those contain only the
+  values or file names. A host error (step 7) is a fixed description with, at most, the position of
+  a row in what Wealthfolio returned, a fixed field label, a stored interval key's date, record IDs
+  (hashes) and the name of the SDK call that failed; a rejected SDK call's own text, which can quote
+  values, is never kept. Securities are named in host refusals by their index among the drop's
+  traded ISINs, or by the record IDs of the stored trades concerned. Wealthfolio may log its own errors for rejected rows; those contain only the
   activity fields of §4.1.
 - Activities and add-on storage replicate to the user's paired devices like any Wealthfolio data.
   The README says so.
+- Wealthfolio's own logging of the search (step 7 reading, outside the add-on's control): 3.13.1's
+  quote client logs every search query at debug level (`Searching for '…'`, crates/core quotes
+  client), and its provider registry logs a warning with the query when a provider fails
+  (`Search: provider '…' failed to look up '…'`). These go to Wealthfolio's own local log: the
+  desktop build writes debug lines only in debug builds (release builds log at info, so the first
+  line isn't written there, but the warning is), and the server logs to its standard output at its
+  `info` default unless set lower. The automatic search sends only an ISIN. A typed search sends
+  whatever the user types on a listing card, so any typed text can reach Wealthfolio's own log;
+  the add-on never pre-fills it (it starts empty) and never types anything itself.
 
 ## 11. Tests
 
@@ -800,6 +1557,72 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   13. A re-drop that starts after inception but before the first ledger row: no committed ledger
       date before `from`, so C5 starts at [0, 0]; its Opening Balance is 0.00.
 - **Unit tests** with `node --test`, as in the CAS importer.
+  - **Pinned decimal corpus** (step 7): rust-decimal.ts's `Decimal::from_str` against rust_decimal
+    1.43.0 itself, on 7,808 texts (both stages' rounding positions with every kind of byte after
+    them, mantissas around 96 bits with the point at every place, exponents of every kind, the
+    positive exponent's normalising, every text of up to three bytes over a small alphabet, seeded
+    random ones), each answer compared whole, mantissa, scale and sign: tests/support/pinned-decimal
+    is a small Rust program on the crate that answers them, run once to write the corpus, not in CI.
+    The guard's multiplier and the fake's are checked against every answer.
+- **Change sweep** (step 7, `pnpm test:sweep`, its own run, a file for each import and one for the
+  rest): generated from the host calls each writing operation makes against the fake (the import: a
+  first, a next and a recovery; Forget; release; confirming a new listing and changing one; clearing
+  a deleted asset; choosing an account and creating one). Before every call of each, one outside
+  change is made to the operation's own dependencies: its account's record, activities (a foreign
+  row, an edit), C3 facts and archived flag; its ISIN's mapping; its listing's owner key (gone, or
+  another ISIN's) and a change's old one; the `isins` index; its asset's profile (quote mode,
+  multiplier, identity) and owner (another ISIN's claim, or one by an ISIN outside the drop, which
+  only a read of the owner sees); a new asset for an unresolved listing; a deleted asset back, and
+  an unused one deleted, alone or with a manually priced one made in its place; its client's choice
+  (the imports' too, whose final guard re-reads it); a committed interval key, and one the drop
+  writes; a second traded asset's quote mode; and the timezone (13,344 pairs, 8,722 of them changing
+  the state; the rest, a change with nothing to act on at that point, are counted as no-ops). Each
+  pair runs from a fork of the operation's set-up state, and its reference is forked at the change:
+  the change applied, then the operation started afresh there in a new session, the old run's later
+  effects never in it. A run that succeeded must write what the reference writes (an owner key no
+  mapping backs, and an interval key under a generation no record names, are never read, so they
+  count as absent; a generation, being random, is compared as one, and so is a submission ID; and a
+  row's creation time is the clock's, left out); a run that failed may leave, after the change, only
+  what the protocol leaves on purpose (staging, uncommitted interval keys, asset recording, a
+  confirmation's index entry and owner key; a staged batch must be the evaluated drop's, its dates
+  and plan hash, and keep an earlier attempt's mark: as it was, its time and submission ID, settled
+  once `import` resolves with a summary and never unsettled again, or a new submission's), and rows
+  only if the reference sends the very same ones, and then the same operation, run afresh after the
+  failure, must finish the drop; and no add-on row may be left that its record doesn't cover
+  (wherever the change falls, inside a group's gap too), nor a quote written for a MANUAL asset, nor
+  an FX asset an import writes (Create's own pair is the user's, allowed: the create op runs on a
+  USD base), nor any provider request made by `checkImport` (that last in any run, wherever the
+  change falls; the clean run too). A change is excused only inside a validation group (marked in
+  the code; a write with one read right before it is a group of that read) that read the changed
+  dependency before it, won't read it again, and whose write is still to come: the import's runs
+  from its final guard to `import`. Wherever a change falls, a quote written for a MANUAL asset, or
+  an FX asset written, fails the sweep unless the change came inside the stated exception: before
+  the mark's record re-read, the mark, the zone read or `import` itself, the last four calls,
+  checked by structure on each clean run. A `checkImport` counts as reading an asset's profile only
+  when it has a trade (a cash-only recovery's final check reads the account alone). (Run against the
+  previous final guard, this rule finds the case it was written for: a second traded asset switched
+  to manual pricing while the guard read a later profile. Against round 7's final `checkImport`,
+  which sent the asset IDs, the sweep finds the two cases Codex reproduced: an unused asset deleted
+  before it, after which the run fails having sent rows the same drop can't finish, and one deleted
+  and made again priced manually, which gets a quote. Against the next one (the design reviewed in
+  round 8), which also dropped the quote currency, every run of the three imports makes provider
+  requests, 4 to 18 a run, and an account's currency changed between the guard's account read and
+  its final check leaves an FX asset behind, with rows sent: 11 pairs of the first import, 24 of the
+  next.) Changes after an operation's last write, or to the very key it has just published, are
+  counted apart, the invariants still checked; the last write is the live run's own, from its trace,
+  so a change after the clean run's last write that the run answers with a write of its own (a
+  repair) is checked like any other: 10 pairs of the two confirmations. Its findings are fixed: in
+  round 4, an account archived while a mapping change's guard read asset profiles, a manual asset
+  appearing after the final guard's re-resolution, an account hidden or a committed row edited
+  between Forget's or a release's writes, another client's record on an account just created; in
+  round 5, a created account changed before its choice was saved, a confirmation that left an index
+  entry or owner key a reconfirmation repairs, and a recovery sending only cash without re-reading
+  the assets step 1 checked; in round 6, an interval key the drop wrote deleted before its
+  checkpoint; in round 7, a trade's asset deleted, alone or replaced by a manually priced one,
+  before the final `checkImport` (and, run against a mutant without the final guard's owner reads,
+  an ISIN outside the drop claiming the asset), and the final guard's own reads of owners after the
+  storage keys, and the checkpoint's re-evaluation, whose reads the group didn't compare again; in
+  round 8, the final check's provider requests and the account re-currencied under it.
 - **Property tests with [Hegel](https://hegel.dev/)** (TypeScript):
   - A generator of made-up, internally consistent periods (deposits, buys with and without STT,
     sales across lots, pending trades, sub-paisa precision, half-paisa ties) that renders them in the
@@ -807,9 +1630,52 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   - Parser and core properties: parse(render(x)) = x; a consistent period passes every check; each
     tampering fails its check and no other, except that a holdings change (C7) also fails C8.
   - Stateful tests over sequences of drops (overlap, re-drop, gap, a crash between import and
-    checkpoint, recovery) against an in-memory fake of the host. After every step: settled cash equals
-    the Bank Book, lots equal Open Lots, no record ID is stored twice, nothing is imported while a
-    check fails, and the checkpoint never moves backwards.
+    checkpoint, recovery; each interruption drawn from every call the run makes, counted first on a
+    copy of the world, and asserted to land) against an in-memory fake of the host (as 3.13.1 does:
+    holdings withheld until calculated (an account with nothing to calculate, no snapshot and no
+    effective activity, has none: an empty list), cash dust left out, activities newest first, by
+    date, then creation time, then ID, a reply copied as it's given, before anything yields, the
+    caller's own changes before it awaits included; `checkImport` fills a row's quote mode and quote
+    currency from its asset, and, hydrating by an explicit asset ID (the asset read by the ID
+    trimmed by Rust's rule, the ID itself kept and returned as sent), a blank symbol and a blank
+    currency, whitespace by Rust's trim too, from the asset that ID names, while the other fills (a
+    cash row's from the account, a trade's from its asset or the account) take only an empty
+    currency, a whitespace one being invalid there; it reads each decimal as 3.13.1's import
+    deserializes one (text trimmed by Rust's rule, blank text absent, text no decimal reads failing
+    the whole request) and replies with it as rust_decimal converts it to a float; its search looks
+    existing assets up by display code (the symbol unless one is set), symbol or name, in
+    display-code order, the first 50, for the query and for a suffixed query's symbol alike; and
+    gives no quote mode for an explicit ID whose asset is gone; a trade without an asset ID and
+    without the metadata to skip the resolver goes through it (the share-class rewrite, local
+    lookups, and on a miss a provider search, recorded), and a trade still without a quote currency
+    asks a provider for one (recorded: tests assert none ever is); `import` puts a trade on what its
+    instrument finds (the upper-cased key, then each asset's stored symbol upper-cased and its
+    exchange compared ignoring ASCII case, neither stored field trimmed; 3.13.1's fallback to a sent
+    ID still naming the row's identity never applies in the fake, its lookup finding any such
+    asset), reads an XNSE trade's symbol in `checkImport`, and in its lookups, as 3.13.1 does
+    (trimmed, an INR venue's suffix stripped), makes a new asset under the canonical identity of
+    that symbol (in capitals, a suffix stripped again: `EXIND.NS.NS` makes `EXIND`), fills a blank
+    row currency, whitespace-only too, from the account in `import`, before the row is prepared,
+    keeps one asset spec per preparation key (the asset found's ID, or a new asset's instrument key)
+    as 3.13.1 does, so an existing asset whose ID is another listing's new key takes both listings'
+    trades, reads a blank account currency (by Rust's whitespace rule) as the base currency's (USD
+    the last fallback), in `checkImport` too, and prepares every row before setting duplicates
+    apart: its asset found or made, an inactive one made active again, an FX asset for a row's
+    currency other than the account's (cash rows too) or an asset's quote currency other than both,
+    and a quote from each trade on a manually priced asset, all kept whatever happens next;
+    duplicates are found by record ID alone (3.13.1 also matches a row with an ID against stored
+    rows without one by their fields, which C3 keeps out of an admitted account); each persisted row
+    names its own index in the call; imports the client gave up on land each on its own, one failing
+    not stopping the rest; `create` registers a currency pair with the base currency before the
+    account, kept when the create fails, and a create that lands late fires the completion event a
+    create fires; `fxWrites` says which call wrote each FX asset; holdings floats are converted at
+    each value's least decimal scale, where 3.13.1 keeps the scale its arithmetic gives, which can
+    move the float a unit in its last place, well inside the check's ₹0.0001). After every step:
+    settled cash equals the Bank Book, lots equal Open Lots, no record ID is stored twice, nothing
+    is imported while a check fails, and the checkpoint never moves backwards. Random cases run
+    beside a fixed-seed batch that reaches every path the test asserts it reached (Forget succeeding
+    among them, the rarest), and only that batch's paths are counted, so the check neither depends
+    on what a random batch happened to draw nor lets one stand in for a path the seeded batch lost.
   - Shrunk failures are saved as fixtures. Hand-calculated fixtures stay as the independent
     expected answers.
 - **UI properties with [Bombadil](https://github.com/antithesishq/bombadil)**: it explores the page in
@@ -821,6 +1687,44 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   Docker image, pinned by digest, on the local Docker daemon, with a throwaway run folder under /var/tmp, headless browser, then the profile's
   database read directly). It imports the fixtures through the add-on and compares Wealthfolio's
   stored lots, disposals (including fully sold positions), cash and holdings with the expected values.
+  It also checks what step 7 took from 3.13.1's source and models in the fake, timing and
+  persistence apart: the time from the monotonic mark to the SDK call's resolution for a
+  representative full first drop, recorded as its own measure (§7.2's first stated assumption);
+  `accounts.getAll` with `includeArchived` true lists archived accounts, and `activities.getAll`
+  leaves their activities out; `getHoldings` while a recalculation is pending returns the account's
+  last calculated holdings, with no freshness signal to the add-on (it rejects only when nothing is
+  calculated yet or the inputs are unavailable: holdings_read.rs, so the in-app check's limit of §6
+  stands), `assets.getProfile` of a deleted asset rejects with `not_found` on the web build (checked
+  in Docker) and `internal_error` on desktop (a pinned-source check:
+  apps/tauri/src/commands/asset.rs, apps/frontend/src/adapters/tauri/core.ts,
+  apps/frontend/src/lib/backend-error.ts); a native call that times out rejects with no code (a
+  pinned-source check); this is the only code the add-on reads; holdings floats are rust_decimal
+  1.43.0's `to_f64`; an ETF's trades resolve to an existing EQUITY asset at `checkImport`; an unset
+  timezone setting ("") books activities and holdings on UTC days; `checkImport` flags a repeated
+  record ID within one submission with `duplicateOfLineNumber`; a trade on an asset with a contract
+  multiplier other than 1 is stored flagged for review; an asset with activities can't be deleted;
+  `activities.getAll` returns an account's activities newest first (by date, then creation); on the
+  clean first drop, once `import` resolves with a summary, no row of that submission is stored later
+  (§7.2's second stated assumption): at a signal from the browser scenario when the call resolves
+  (the spike otherwise reads the database only after the scenario ends), and again a minute later
+  without retrying, the test account's activities are queried by the submission's namespaced source
+  record IDs, and the activity IDs found must be the returned `persistedRows`' (the spike's
+  duplicate-only call returns none, so it can't be the probe); `checkImport` fills a resolved row's
+  quote mode from its asset, and the ticker search reports an existing asset's; `checkImport` fills
+  a blank currency from the asset a row's ID names and a cash row's from the account, and makes no
+  provider request for the final check's rows (a trade without an asset ID but with its instrument
+  type, INR and XNSE; one by an asset ID, its asset gone or not, with a quote currency), while one
+  without a quote currency does; `import` makes an inactive asset a row is on active again;
+  `navigator.locks` in the add-on's iframe is missing or refuses with a SecurityError; an event
+  unsubscribe returns a promise; a trade on a MANUAL asset writes a quote from its price (so the
+  add-on's refusal is needed); a sent asset ID whose asset is gone is dropped and the row resolved
+  by its instrument key; `create_account` gives up after 60 seconds while the account can still
+  land; serde_json refuses account metadata with `1e999` (also where a duplicate key overwrites it),
+  a lone surrogate or nesting 128 deep, so the account can't be calculated; a numeric
+  `contractMultiplier` such as 1.0000000000000002 is read as 1, and text such as `1e0` or `1_0e-1`
+  as 1, `none` or `1e` as the default 1; on a plain-HTTP install `crypto.randomUUID` is missing and
+  the generation comes from `getRandomValues`; and how soon `onUpdateComplete` follows an import
+  whose holdings it reflects.
 - **Private proof run** (manual): the user's real exports in a throwaway, unpaired Wealthfolio
   profile, never the live one. Real files, the profile and notes stay outside the repo;
   `.gitignore` covers `*.db`, `*.sqlite*` and `proof*/`.
