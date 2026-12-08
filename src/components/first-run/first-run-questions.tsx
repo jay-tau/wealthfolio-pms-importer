@@ -105,6 +105,8 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   const done = useRef(false);
   /** Bumped by every answer and every read as it begins: a read's reply lands only if nothing newer began after it. */
   const epoch = useRef(0);
+  /** The screen was retired (a new drop's questions replaced it): it starts no read and lands none. */
+  const retired = useRef(false);
   /** The read in flight, which the next one waits for: one read at a time. */
   const inflight = useRef<Promise<void> | undefined>(undefined);
   /** An answer in progress (set synchronously, before React re-renders): a second click waits for nothing. */
@@ -149,12 +151,14 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   }, [deps]);
 
   const readOnce = useCallback(async () => {
+    // A read queued before the screen was retired doesn't start.
+    if (retired.current) return;
     const mine = ++epoch.current;
     setReading(true);
     try {
       const startedAt = deps.clock.monotonic();
       const fresh = await firstRunState(deps, statement);
-      if (epoch.current !== mine) return;
+      if (retired.current || epoch.current !== mine) return;
       setState(fresh);
       setLoadProblem(undefined);
       // Storage is the truth now: local answers no longer stand in for it.
@@ -194,9 +198,15 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   }, [reload]);
 
   // A retired screen (a new drop's questions replaced it) ends here: a read still in flight is
-  // dropped when it comes back, so its older picture can't settle the page's create hold.
-  useEffect(() => () => {
-    epoch.current += 1;
+  // dropped when it comes back, and none starts after (a queued one, an answer's follow-up), so no
+  // older picture can settle the page's create hold. Set again on every mount (React's development
+  // mode mounts twice).
+  useEffect(() => {
+    retired.current = false;
+    return () => {
+      retired.current = true;
+      epoch.current += 1;
+    };
   }, []);
 
   // Each card's automatic search runs once.
@@ -233,7 +243,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
     try {
       await f();
     } finally {
-      await reload();
+      if (!retired.current) await reload();
       setBusy(false);
       acting.current = false;
     }
