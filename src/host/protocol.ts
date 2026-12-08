@@ -73,6 +73,7 @@ import { type HostDeps, PendingHolds, SEND_WINDOW_MS } from "./deps.ts";
 import { HostError, asHostError } from "./errors.ts";
 import { type Evaluation, canonical, evaluateDrop } from "./evaluate.ts";
 import { INR, LISTINGS_LOCK, type StoredListing, assetIssue, assetOwner, coreListing, recordAssetIdHeld, toCoreListings, validAssetId } from "./listings.ts";
+import { createdSymbol } from "./identity.ts";
 import { accountLockKey } from "./lock.ts";
 import { normaliseActivities } from "./normalise.ts";
 import { groupStarts } from "./probe.ts";
@@ -420,10 +421,10 @@ async function expectCheckedAgain(host: HostPort, accountId: string, payload: re
     else if (own.assetId === undefined) {
       if (got !== undefined) appeared.push(id);
       // Going out to a new asset: 3.13.1 makes it under its canonical identity (assets_model.rs,
-      // canonicalize_market_identity: an equity's symbol in capitals), which must be the confirmed
-      // listing, or the read-back couldn't match its trades (a migrated `exind` would become `EXIND`).
-      // A confirmed listing's symbol has no surrounding space and its exchange is XNSE (§5).
-      else if (own.symbol !== own.symbol.toUpperCase()) respelled.push(id);
+      // canonicalize_market_identity: the symbol trimmed, a suffix of an INR venue stripped, in
+      // capitals: identity.ts), which must be the confirmed listing, or the read-back couldn't match
+      // its trades (a migrated `exind` would become `EXIND`). A listing's exchange is XNSE (§5).
+      else if (createdSymbol(own.symbol) !== own.symbol) respelled.push(id);
     } else if (got !== own.assetId || c.quoteMode !== "MARKET") other.push(id);
   });
   // The by-ID copy names the same asset, but 3.13.1 reads it apart (one call, two reads): its quote

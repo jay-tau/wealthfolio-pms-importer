@@ -6,6 +6,7 @@
 
 import { type AccountFacts, accountFindings } from "../core/index.ts";
 import { canonical } from "./canonical.ts";
+import { RUST_TRIM } from "./identity.ts";
 import { HostError, asHostError } from "./errors.ts";
 import { groupStarts } from "./probe.ts";
 import { type Clock, NEW_ACCOUNT, type HostAccount, type HostPort, realClock } from "./port.ts";
@@ -39,8 +40,6 @@ const OTHER_FIELDS = [
   ["updatedAt", "updated_at", "text"],
 ] as const;
 
-/** Rust's `str::trim`: Unicode White_Space (JavaScript's `trim` differs: it trims U+FEFF, not U+0085). */
-const RUST_TRIM = /^\p{White_Space}+|\p{White_Space}+$/gu;
 
 /** serde_json's recursion limit (1.0.154, the version 3.13.1 pins): the 128th nested array or object is an error. */
 const SERDE_MAX_DEPTH = 128;
