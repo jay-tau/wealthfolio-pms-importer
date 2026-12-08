@@ -176,12 +176,16 @@ const OPS: Op[] = [
     name: "import (first)",
     setup: async () => {
       const c = await inception();
+      // An existing asset for IND's listing, with no activity on it yet: IND's trades go out on it,
+      // and it can still be deleted (POW's and the ETF's go out without one).
+      const ind = listingOfIsin(c.w.host, IND)!;
+      c.w.host.addAsset({ symbol: ind.symbol, name: "MADE-UP INDUSTRIES" });
       c.screen = await evaluateDrop(c.w.deps, c.accountId, c.statement!);
       assert.ok(c.screen.importable);
       return c;
     },
     targets: (c) => ({
-      account: c.accountId, isin: IND, listing: listingOfIsin(c.w.host, IND), unresolved: listingOfIsin(c.w.host, IND)?.symbol, other: POW,
+      account: c.accountId, isin: IND, listing: listingOfIsin(c.w.host, IND), unresolved: listingOfIsin(c.w.host, POW)?.symbol, other: POW,
       asset: mappingOf(c.w.host, IND)?.assetId ?? c.w.host.assets.find((a) => a.symbol === listingOfIsin(c.w.host, IND)?.symbol)?.id,
       fingerprint: undefined, written: writtenKey(c),
     }),
@@ -507,6 +511,32 @@ const CHANGES: { name: string; apply(c: Ctx, t: Targets): void; reads(call: Call
     reads: (call) => call.name === "checkImport",
   },
   {
+    name: "the asset deleted",
+    apply: (c, t) => {
+      if (!t.asset) return;
+      try {
+        c.w.host.deleteAsset(t.asset);
+      } catch {
+        // An asset with activities can't be deleted (3.13.1's repository refuses): nothing changes.
+      }
+    },
+    reads: (call, t) => (call.name === "assetProfile" && call.args[0] === t.asset) || call.name === "checkImport",
+  },
+  {
+    name: "the asset deleted, a manual one in its place",
+    apply: (c, t) => {
+      const a = c.w.host.assets.find((x) => x.id === t.asset);
+      if (!a) return;
+      try {
+        c.w.host.deleteAsset(a.id);
+      } catch {
+        return;
+      }
+      c.w.host.addAsset({ symbol: a.symbol, name: "MADE-UP REPLACEMENT", quoteMode: "MANUAL" });
+    },
+    reads: (call, t) => (call.name === "assetProfile" && call.args[0] === t.asset) || call.name === "checkImport",
+  },
+  {
     name: "the deleted asset back",
     apply: (c, t) => {
       if (t.deleted && !c.w.host.assets.some((a) => a.id === t.deleted)) c.w.host.assets.push({ id: t.deleted, symbol: t.listing?.symbol ?? "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" });
@@ -581,9 +611,13 @@ function later(op: Op, clean: Clean, k: number, change: (typeof CHANGES)[number]
   return clean.calls.slice(0, k - 1).some((call) => call.name === "storageSet" && call.args[0] === key);
 }
 
-/** Whether a change before call `k` is in a group's gap: the group read what it changes, before it, and hasn't written yet. */
+/** Whether a change before call `k` is in a group's gap: the group read what it changes, before it, and neither reads it again nor has written yet. */
 function excused(clean: Clean, k: number, change: (typeof CHANGES)[number]): boolean {
-  return clean.groups.some((g) => g.first < k && k <= g.write && clean.calls.slice(g.first - 1, k - 1).some((call) => change.reads(call, clean.targets)));
+  // The group read what the change touches before it, and doesn't read it again before its write
+  // (a later read would see the change: then it's the run's to see, and isn't excused).
+  return clean.groups.some((g) => g.first < k && k <= g.write
+    && clean.calls.slice(g.first - 1, k - 1).some((call) => change.reads(call, clean.targets))
+    && !clean.calls.slice(k - 1, g.write - 1).some((call) => change.reads(call, clean.targets)));
 }
 
 /**
@@ -675,7 +709,14 @@ async function failedWrites(op: Op, live: Ctx, ref: Ctx, t: Targets, label: stri
   }
   if (rowsOf(live.w.host) !== rowsOf(ref.w.host)) {
     const refOk = await op.fresh(ref).catch(() => false);
-    if (!refOk || rowsOf(live.w.host) !== rowsOf(ref.w.host)) found.push(`${label}: it failed, but sent rows a fresh run started at the change doesn't`);
+    if (!refOk || rowsOf(live.w.host) !== rowsOf(ref.w.host)) {
+      found.push(`${label}: it failed, but sent rows a fresh run started at the change doesn't`);
+      return;
+    }
+    // The rows a fresh run would send went out: the same drop, dropped again, must finish what this
+    // one left (a batch it can't recover, an asset substituted under its binding, say, is a finding).
+    const after = forkCtx(live);
+    if (!(await op.fresh(after).catch(() => false))) found.push(`${label}: it failed after sending rows, and the same drop can't finish it`);
   }
 }
 
