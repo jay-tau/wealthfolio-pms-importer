@@ -48,6 +48,7 @@ export const CREATE_UNUSABLE =
 export const CREATE_TAKEN =
   "The account named PMS was created, but another client's statements were imported into it meanwhile, so it can't be used here. Choose another account, or create one.";
 export const READ_AGAIN = "Read Wealthfolio again";
+export const OUT_OF_RANGE = "These files cover dates before 1 January 1990 or after 31 December 2099, outside the dates this add-on handles. Nothing was read or written.";
 export const CREATE_PENDING =
   "A new account may still appear: Wealthfolio didn't confirm the last one. If an empty account named PMS is listed, choose it; Create comes back two minutes after that attempt.";
 export { CREATE_SETTLED_MS } from "../../host/index.ts";
@@ -204,7 +205,22 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   };
   const locked = busy || stale;
 
-  if (!state) return loadProblem ? <p role="alert" className="text-destructive text-sm">{loadProblem}</p> : <p className="text-muted-foreground text-sm">Reading Wealthfolio…</p>;
+  if (!state) {
+    if (!loadProblem) return <p className="text-muted-foreground text-sm">Reading Wealthfolio…</p>;
+    // The first read failed: its fixed text, and a way to read again without dropping the files again.
+    return (
+      <div className="flex flex-col gap-2">
+        <p role="alert" className="text-destructive text-sm">{loadProblem}</p>
+        <div>
+          <button type="button" className="underline text-sm" disabled={reading} onClick={() => void reload()}>
+            {READ_AGAIN}
+          </button>
+        </div>
+      </div>
+    );
+  }
+  // C2's period gate: nothing is asked for files outside the dates the add-on handles.
+  if (state.outOfRange) return <p role="alert" className="text-destructive text-sm">{OUT_OF_RANGE}</p>;
   const confirm = (isin: string, option: ListingOption) =>
     act(async () => {
       try {

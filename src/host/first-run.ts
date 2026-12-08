@@ -3,7 +3,7 @@
 // under `client:<fingerprint>` and each listing under `isin:<ISIN>`, so a later drop of the same
 // client with the same securities asks nothing.
 
-import { fingerprintOf } from "../core/index.ts";
+import { fingerprintOf, inDateRange } from "../core/index.ts";
 import type { Statement } from "../wealthspectrum/types.ts";
 import { type AccountChoices, accountChoices, rememberedAccount } from "./accounts.ts";
 import type { HostDeps } from "./deps.ts";
@@ -30,9 +30,18 @@ export interface FirstRunState {
   listingQuestions: ListingQuestion[];
   /** Nothing left to ask. */
   done: boolean;
+  /**
+   * The drop's period is outside 1 January 1990 … 31 December 2099 (C2's period gate, spec §3.7):
+   * refused before anything is asked, and before any call to Wealthfolio, the salt's included.
+   */
+  outOfRange?: true;
 }
 
-export async function firstRunState(deps: HostDeps, statement: Pick<Statement, "clientCode" | "trades" | "isinByName">): Promise<FirstRunState> {
+export async function firstRunState(deps: HostDeps, statement: Pick<Statement, "clientCode" | "trades" | "isinByName" | "period">): Promise<FirstRunState> {
+  // C2's period gate first, as evaluateDrop has it: nothing is read or written for such a drop.
+  if (!inDateRange(statement.period.from) || !inDateRange(statement.period.to)) {
+    return { fingerprint: "", oneDeviceNote: false, listingQuestions: [], done: false, outOfRange: true };
+  }
   const salt = await ensureSalt(deps.host, deps.random, deps.locks);
   const fingerprint = fingerprintOf(salt, statement.clientCode);
   const account = await rememberedAccount(deps.host, fingerprint, deps);

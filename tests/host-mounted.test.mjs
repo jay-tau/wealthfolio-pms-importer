@@ -35,8 +35,8 @@ const ticker = (symbol, quoteType, name, mic = "XNSE") => ({
   symbol: symbol + (mic === "XNSE" ? ".NS" : ".BO"), canonicalSymbol: symbol, canonicalExchangeMic: mic, exchangeMic: mic,
   exchange: mic === "XNSE" ? "NSE" : "BSE", currency: "INR", quoteType, shortName: name, longName: name, score: 1,
 });
-const statement = (code, names) => ({
-  clientCode: code, trades: names.map(([name]) => ({ name })), isinByName: new Map(names),
+const statement = (code, names, period = { from: "2026-11-16", to: "2026-11-19" }) => ({
+  clientCode: code, trades: names.map(([name]) => ({ name })), isinByName: new Map(names), period,
 });
 const host = new FakeHost();
 host.timezoneSetting = "Asia/Kolkata";
@@ -79,8 +79,8 @@ window.harness = {
     const i = searches.findIndex((s) => s.q === q);
     searches.splice(i, 1)[0].release();
   },
-  firstRun(code, names) {
-    const st = statement(code, names);
+  firstRun(code, names, period) {
+    const st = statement(code, names, period);
     root.render(<FirstRunQuestions deps={deps} statement={st} onDone={(id) => window.done.push(id)} />);
   },
   card(props) {
@@ -798,6 +798,36 @@ test("mounted: a listing another card confirms is ranked again on the cards that
   await p.waitForTimeout(100);
   assert.deepEqual(await radios(), [{ text: "EXSHR", checked: false, disabled: true }, { text: "EXPOW", checked: true, disabled: false }], "taken now: its own listing preselected");
   assert.equal(await p.evaluate(() => window.harness.host.calls.filter((c) => c === "searchTicker").length), searches, "no new search");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a drop outside the dates the add-on handles asks nothing and calls Wealthfolio not at all", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a], { from: "2100-01-01", to: "2100-01-05" }), [CLIENT, IND]);
+  await p.getByText(/outside the dates this add-on handles/).waitFor();
+  await p.waitForTimeout(100);
+  assert.deepEqual(await p.evaluate(() => window.harness.host.calls), []);
+  assert.equal(await p.getByRole("button", { name: "Create an account named PMS" }).count(), 0);
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a first read that fails can be retried without dropping the files again", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    h.listAccounts = () => Promise.reject(new Error("unreachable"));
+  });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
+  await p.evaluate(() => {
+    delete window.harness.host.listAccounts;
+  });
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor();
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();
