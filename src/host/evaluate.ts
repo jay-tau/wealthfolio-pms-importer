@@ -35,7 +35,7 @@ import { type RecordRead, UNREADABLE_RECORD, clientKey, readIntervals, readRecor
  * - spec §7.2: the latest import of this batch was handed to Wealthfolio less than ten minutes ago
  *   and never answered (not settled), and the drop still has rows to send, so it may still land
  *   (`import-pending`); the statements' saved choice doesn't name this account (`chosen-elsewhere`:
- *   another tab chose another, or the account was forgotten);
+ *   another tab chose another, or the choice is gone);
  * - spec §6, after import: a planned activity dated after today in Wealthfolio's zone, which its
  *   holdings don't count yet (`future-dated`), or a value the holdings check can't verify to ₹0.0001
  *   through Wealthfolio's floats (`holdings-unverifiable`).
@@ -215,8 +215,8 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
   const pinned = effectiveTimezone(coreRecord ? coreRecord.timezone : timezoneNow);
   const blockers: Blocker[] = [];
   // The statements' saved choice must still name this account (spec §7.2): another tab may have
-  // chosen another, or Forget cleared it. Read through the recording host, the final guard's
-  // whole comparison of the reads re-checks it.
+  // chosen another, or the choice may be gone (Forget keeps it). Read through the recording host,
+  // the final guard's whole comparison of the reads re-checks it.
   if ((await storageRead(host, clientKey(fingerprintOf(salt, statement.clientCode)))) !== accountId) blockers.push({ code: "chosen-elsewhere" });
   /** Assets re-read so far, by asset and the ISIN whose listing it was compared with: each claim is checked. */
   const checked = new Map<string, AssetIssue | undefined>();
