@@ -423,14 +423,15 @@ no other ISIN's; an ISIN an earlier attempt of this batch sent with an explicit 
 exactly that one (§7.2's bindings).
 3.13.1 resolves an equity by its instrument key (`EQUITY:<symbol>@<MIC>`) whatever the existing
 asset's quote currency, so a USD asset with the confirmed symbol is caught here, before any row is
-written. Then, just before submitting (§7.2 step 3), the final guard: every storage key step 1 read,
-the account's activities and its C3 settings are read again (3.13.1's import doesn't apply the
-add-on's account rules); then, last, so the fewest calls follow them, every asset step 1 checked
-(each listing's own, whether a trade goes out on it or not: a recovery that sends only a cash row
-still rests on them) and every one a trade goes out with is read again, all their owners first and
-then all their profiles (quote mode and multiplier included), and last, one more `checkImport`, of
-check-only rows (the rows sent to `import` are untouched), built so that 3.13.1 asks no market data
-provider anything on any path (activities_service.rs, `check_activities_import_for_account`):
+written. Then, just before submitting (§7.2 step 3), the final guard: the account's activities and
+its C3 settings are read again (3.13.1's import doesn't apply the add-on's account rules); then
+every asset step 1 checked (each listing's own, whether a trade goes out on it or not: a recovery
+that sends only a cash row still rests on them) and every one a trade goes out with, their owners
+first; then every storage key step 1 read, compared whole (last of the storage reads, so none of
+those keys is read again unchecked after it); then all those assets' profiles (quote mode and
+multiplier included), and last, one more `checkImport`, of check-only rows (the rows sent to
+`import` are untouched), built so that 3.13.1 asks no market data provider anything on any path
+(activities_service.rs, `check_activities_import_for_account`):
 - every trade going out, without its asset ID and with its quote currency. That is how `import`
   resolves every trade, sent ID or not: it looks up the instrument first (`find_existing_asset_id`:
   the instrument key with symbol and exchange upper-cased, then symbol and exchange matched
@@ -491,18 +492,24 @@ and type (§5), and the lookup reads the key, so `ABC-A` resolves to its own ass
 A key keeps its asset's own case, though: a mixed-case key (a migrated `exind`) and an upper-case
 twin (`EXIND`) can both exist, and the lookup prefers the upper-case one, so a plan on the
 mixed-case asset resolves to its twin, which is what `import` would store the trades on; the guard
-refuses that substitution (`check-import-asset`). Then the batch is marked submitted with the asset
-each ISIN's trades go out with, Wealthfolio's timezone is read once more immediately before
-`import`, and once `import` answers, whatever its summary says, the record is written again with the
-submission settled (§7.2). The asset IDs actually sent are carried into the read-back: a trade sent
-with one must be stored on it (3.13.1 takes what the instrument finds first, and drops a sent ID
-whose asset went away), and only a trade sent without one takes the asset the read-back shows.
-(3.13.1's `import` prepares every row before it sets duplicates apart, `apply_import_writer_policy`:
-each trade's asset found or made, an inactive one made active again, an FX asset for a row's
-currency, or an asset's quote currency, other than the account's, and a quote from each trade on a
-manually priced asset. The add-on never sends a stored row. Reactivating a matched asset it expects:
-an asset the add-on trades on is one it means to hold, active. The final check rules out the rest:
-an FX asset, a manual quote.)
+refuses that substitution (`check-import-asset`). Before the final guard, the outgoing trades'
+preparation keys are compared: 3.13.1's `import` keeps one asset spec per key before it finds or
+makes any asset (activities_service.rs, the dedupe ahead of `ensure_assets`), the asset ID a trade
+goes with or else the instrument key of the asset it would make (`EQUITY:<symbol as the check reads
+it, in capitals>@XNSE`), so an existing asset whose ID is another security's new instrument key (an
+ID made by hand) would take both securities' trades; two securities sharing a key are refused before
+the mark ("Wealthfolio would store two securities' trades on one asset …", `asset-key-shared`,
+naming every trade of the key). Then the batch is marked submitted with the asset each ISIN's trades
+go out with, Wealthfolio's timezone is read once more immediately before `import`, and once `import`
+answers, whatever its summary says, the record is written again with the submission settled (§7.2).
+The asset IDs actually sent are carried into the read-back: a trade sent with one must be stored on
+it (3.13.1 takes what the instrument finds first, and drops a sent ID whose asset went away), and
+only a trade sent without one takes the asset the read-back shows. (3.13.1's `import` prepares every
+row before it sets duplicates apart, `apply_import_writer_policy`: each trade's asset found or made,
+an inactive one made active again, an FX asset for a row's currency, or an asset's quote currency,
+other than the account's, and a quote from each trade on a manually priced asset. The add-on never
+sends a stored row. Reactivating a matched asset it expects: an asset the add-on trades on is one it
+means to hold, active. The final check rules out the rest: an FX asset, a manual quote.)
 
 `import` can fail in two ways, and the host layer handles both after every call:
 
