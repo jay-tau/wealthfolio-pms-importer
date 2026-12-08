@@ -88,7 +88,9 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   const [state, setState] = useState<FirstRunState | undefined>(undefined);
   const [loadProblem, setLoadProblem] = useState<string | undefined>(undefined);
   /** A refusal or caution about the last answer: kept through the refresh that follows it. */
-  const [notice, setNotice] = useState<string | undefined>(undefined);
+  /** The notice, and the account it's about (a create's account, or a choice found saved), if any. */
+  const [noticeState, setNoticeState] = useState<{ text: string; account?: string } | undefined>(undefined);
+  const setNotice = (text: string | undefined, account?: string) => setNoticeState(text === undefined ? undefined : { text, ...(account !== undefined ? { account } : {}) });
   const [busy, setBusy] = useState(false);
   const [cards, setCards] = useState<Record<string, CardState>>({});
   /** Answers seen to succeed since the last successful read: shown as answered only until a read succeeds. */
@@ -296,10 +298,19 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       }
     });
 
-  // A read that finds a choice this screen didn't make (another tab's, saved while Create or a pick
-  // ran) says so in place of a notice that asks to choose below. (This screen's own choice clears the
-  // notice as it's made, and hides the picker until the read after it: no notice to replace then.)
-  const shownNotice = state.account && notice !== undefined && ASKS_TO_CHOOSE.has(notice) ? CHOSEN_ELSEWHERE : notice;
+  // The notice reconciled with the choice storage shows now. "That choice stands" only while a choice
+  // does (one gone unusable since reopens the picker). A notice asking to choose below gives way,
+  // once a read finds a choice, to "that choice stands" when the choice is another account than the
+  // one the notice is about (another tab's, saved while Create or a pick ran), and to nothing when
+  // it's that very account (this screen's create, whose choice write landed though its reply was
+  // lost). This screen's own successful choice clears the notice as it's made. Until the read after
+  // the answer succeeds (stale), the notice shows as it was set.
+  const chosenId = state.account?.id;
+  const shownNotice = noticeState === undefined ? undefined
+    : stale ? noticeState.text
+    : noticeState.text === CHOSEN_ELSEWHERE ? (chosenId !== undefined ? CHOSEN_ELSEWHERE : undefined)
+    : chosenId !== undefined && ASKS_TO_CHOOSE.has(noticeState.text) ? (chosenId === noticeState.account ? undefined : CHOSEN_ELSEWHERE)
+    : noticeState.text;
 
   return (
     <div className="flex flex-col gap-4">
@@ -336,7 +347,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
                   if (r.ok) {
                     setChosen(r.account);
                     // A choice saved before this create stands (another tab's): nothing was created.
-                    setNotice(r.chosenBefore ? CHOSEN_ELSEWHERE : undefined);
+                    setNotice(r.chosenBefore ? CHOSEN_ELSEWHERE : undefined, r.account.id);
                   } else if (r.reason === "uncertain" || r.reason === "pending") {
                     // Sent (now, or earlier) and unconfirmed: it may still land, and stays pending
                     // (createAccount registered it when it was sent) until a read settles it.
@@ -347,7 +358,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
                     // read after this shows it as standing once it finds it.
                     setNotice(CREATE_CHANGED);
                   }
-                  else setNotice(r.reason === "other-client" ? CREATE_TAKEN : r.reason === "unusable" ? CREATE_UNUSABLE : CREATE_NOT_REMEMBERED);
+                  else setNotice(r.reason === "other-client" ? CREATE_TAKEN : r.reason === "unusable" ? CREATE_UNUSABLE : CREATE_NOT_REMEMBERED, r.account.id);
                 } catch (e) {
                   // A failure before anything was sent: nothing to hold.
                   setNotice(problemText(e));

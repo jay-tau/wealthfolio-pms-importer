@@ -966,6 +966,70 @@ test("mounted: a choice another tab saves before Create's first look for one: no
   await p.close();
 });
 
+test("mounted: a choice found saved when Create looks, gone before the read after it: the picker asks again, and no notice says the choice stands", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  const theirs = await p.evaluate(() => window.harness.host.addAccount({ name: "Made-up theirs" }).id);
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor();
+  // Another tab saves its choice right after Create's first read of it; then, before the read after
+  // the answer looks again, that account is deleted in Wealthfolio.
+  await p.evaluate(([c, id]) => {
+    let reads = 0;
+    window.harness.host.hooks.push((e) => {
+      if (e.name !== "storageGet" || !String(e.args[0]).startsWith("client:")) return;
+      if (e.phase === "after" && ++reads === 1) window.harness.saveChoice(c, id);
+      if (e.phase === "before" && reads === 2) {
+        reads++;
+        window.harness.host.accounts = window.harness.host.accounts.filter((a) => a.id !== id);
+      }
+    });
+  }, [CLIENT, theirs]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  // The read finds no usable choice: the account question again.
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor();
+  await p.waitForTimeout(100);
+  assert.equal(await p.getByText("Another tab has already chosen an account for these statements, and that choice stands.").count(), 0);
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a create whose choice write landed though its reply was lost, its retry failing: the read finds this account chosen, and credits no other tab", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor();
+  // The choice write lands and its reply is lost; the retry's account read fails.
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    let created = false;
+    let lost = false;
+    h.hooks.push((e) => {
+      if (e.name === "createAccount" && e.phase === "after") created = true;
+      if (created && !lost && e.name === "storageSet" && e.phase === "after" && String(e.args[0]).startsWith("client:")) {
+        lost = true;
+        throw new Error("lost reply");
+      }
+      if (lost && !window.retried && e.name === "listAccounts" && e.phase === "before") {
+        window.retried = true;
+        throw new Error("unreachable");
+      }
+    });
+  });
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => window.retried === true);
+  // The read after it finds the choice this create wrote: the screen goes on, the picker gone.
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor({ state: "detached" });
+  await p.waitForTimeout(100);
+  assert.equal(await p.getByText("Another tab has already chosen an account for these statements, and that choice stands.").count(), 0);
+  assert.equal(await p.getByText(/Choose it below/).count(), 0);
+  const chosen = await p.evaluate(() => [...window.harness.host.storage].filter(([k]) => k.startsWith("client:")).map(([, v]) => v));
+  const pms = await p.evaluate(() => window.harness.host.accounts.filter((a) => a.name === "PMS").map((a) => a.id));
+  assert.deepEqual(chosen, pms, "the choice is this create's account");
+  assert.deepEqual(errors.filter((x) => !/lost reply|unreachable/.test(x)), []);
+  await quiet();
+  await p.close();
+});
+
 test("mounted: a refused confirmation keeps its message through the read and the ranking after it", { skip }, async () => {
   const { p, errors, quiet } = await page();
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
