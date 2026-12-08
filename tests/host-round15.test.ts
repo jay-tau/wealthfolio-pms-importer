@@ -119,8 +119,10 @@ test("Codex 8: the fake reads a sent asset ID, and a blank symbol, trimmed by Ru
   const host = new FakeHost();
   const a = host.addAccount();
   const asset = host.addAsset({ symbol: "EXIND", name: "MADE-UP INDUSTRIES" });
-  const [c] = await host.checkImport([trade(a.id, "\u0085", "x", { assetId: `\u0085${asset.id}\u0085` })]);
+  const sent = `\u0085${asset.id}\u0085`;
+  const [c] = await host.checkImport([trade(a.id, "\u0085", "x", { assetId: sent })]);
   assert.equal(c.symbol, "EXIND", "hydrated from the asset the trimmed ID names");
+  assert.equal(c.assetId, sent, "the ID kept and returned as sent");
 });
 
 test("Codex 8: an existing asset whose ID 3.13.1 would trim to another's is refused before the mark, not read as the other's manual pricing", async () => {
