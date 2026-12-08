@@ -22,8 +22,7 @@ It refuses to import when cash, share counts or costs don't match the statements
   through an account's life isn't supported.
 - Import into an account from one device only. Two devices importing into the same account can
   create the same activities twice. On one device, the add-on re-reads what it's about to change
-  right before every write and stops if another tab changed it; only a change made at that same
-  moment can slip past.
+  right before every write, and stops when it detects that another tab changed it.
 - Everything runs inside Wealthfolio. Like any Wealthfolio data, the imported activities and the
   add-on's saved settings sync to your paired devices.
 

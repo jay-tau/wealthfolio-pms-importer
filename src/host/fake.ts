@@ -688,10 +688,15 @@ export class FakeHost implements HostPort {
           break;
       }
     }
-    // Wealthfolio's holdings are Decimals, sent as floats by rust_decimal 1.43.0's conversion.
+    // Wealthfolio's holdings are Decimals, sent as floats by rust_decimal 1.43.0's conversion. The
+    // fake converts each at its least scale (rustDecimalOf); 3.13.1 keeps the scale its arithmetic
+    // gives, and `as_f64` can round two scales of one value a unit in the last place apart: well
+    // inside the ₹0.0001 the holdings check allows.
     const float = (f: Fraction) => rustDecimalF64(rustDecimalOf(f));
     const out: HostHolding[] = [];
-    if (!cash.isZero()) {
+    // 3.13.1 leaves out cash dust: a balance that rounds to zero at 8 places (holdings_service.rs,
+    // `is_cash_dust`, `round_dp(DECIMAL_PRECISION)`, half to even: so up to 0.000000005 either way).
+    if (cash.abs().gt(Decimal.parse("0.000000005"))) {
       out.push({
         holdingType: "cash", instrument: { id: "cash:INR", symbol: "INR", currency: "INR" }, localCurrency: "INR",
         quantity: float(Fraction.from(cash)), costBasis: { local: float(Fraction.from(cash)) },
