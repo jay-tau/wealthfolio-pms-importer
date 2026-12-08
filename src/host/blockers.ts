@@ -8,6 +8,7 @@ export const BLOCKER_TEXTS: Record<Blocker["code"], string> = {
   "listing-needed": "A traded security has no confirmed NSE listing: confirm it first",
   "asset-missing": "A security's Wealthfolio asset can't be found any more: fix it in Wealthfolio",
   "asset-deleted": "A security's Wealthfolio asset was deleted: clear it from the security's listing (the listing stays), then drop the files again",
+  "asset-bound-deleted": "An earlier import of these files sent, or was about to send, a security's trades with a Wealthfolio asset that has since been deleted, so it can't be finished: delete the account's activities from this add-on in Wealthfolio, then forget the account and import again",
   "asset-changed": "A security's Wealthfolio asset isn't its confirmed NSE listing any more (symbol, exchange, currency, type or contract multiplier): fix it in Wealthfolio",
   "asset-manual": "A security's Wealthfolio asset is priced manually, so importing would write the trade prices into its quotes: switch it to market pricing in Wealthfolio, then drop the files again",
   "asset-substituted": "An earlier import of these files sent a security's trades with one Wealthfolio asset, and they're stored on another: fix them in Wealthfolio (delete the activities, then forget the account)",

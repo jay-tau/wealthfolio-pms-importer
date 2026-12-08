@@ -4,8 +4,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type AccountRecord, accountKey, parseRecord } from "../src/core/index.ts";
-import { confirmListing, evaluateDrop, importDrop, listingKey, listingOwnerKey, rankResults, readListing, serializeListing } from "../src/host/index.ts";
-import { IND, TEX, type World, answerFirstRun, statementOf, world } from "./support/host-world.ts";
+import {
+  BLOCKER_TEXTS, IMPORT_SETTLED_MS, clearDeletedAsset, confirmListing, evaluateDrop, importDrop, listingKey, listingOwnerKey, rankResults, readListing, serializeListing,
+} from "../src/host/index.ts";
+import { IND, TEX, TZ, type World, answerFirstRun, statementOf, world } from "./support/host-world.ts";
 
 const S01 = ["s01-inception/transaction-statement.csv", "s01-inception/bank-book.csv", "s01-inception/open-lots.csv", "s01-inception/capital-gain-loss.csv", "s01-inception/portfolio-appraisal.csv", "s01-inception/capital-register.csv"];
 
@@ -98,4 +100,36 @@ test("CodeRabbit 10: a change keeps the old listing's owner key once another tab
   assert.equal(w.host.storage.get(keyA), TEX, "the mapping names EXTEXA: its owner key stays");
   // Another ISIN can't take EXTEXA.
   assert.deepEqual(await confirmListing(w.host, w.deps.locks, IND, first), { ok: false, reason: "listing-taken" });
+});
+
+// ---------------------------------------------------------------------------------------------------
+// CodeRabbit 2: an asset only the batch names, deleted since, has nothing to clear
+
+test("CodeRabbit 2: an asset only an unfinished batch's mark names, deleted since, refuses the drop without the clear instruction; the listing has nothing to clear", async () => {
+  const w = world();
+  // The web build: Wealthfolio says for certain the asset is gone (desktop reads it as missing).
+  w.host.build = "web";
+  const accountId = await answerFirstRun(w, statementOf(S01));
+  assert.equal((await readListing(w.host, IND))!.assetId, undefined);
+  // An asset with the listing's identity, made in Wealthfolio before the import: the check finds it.
+  const existing = w.host.addAsset({ symbol: "EXIND", name: "MADE-UP EXISTING" });
+  // The zone changes right after the mark: the last read stops the send.
+  w.host.hooks.push((e) => {
+    if (e.name !== "storageSet" || e.phase !== "after" || e.args[0] !== accountKey(accountId)) return;
+    const b = parseRecord(String(e.args[1]))?.batch;
+    if (b?.submittedAt !== undefined) w.host.timezoneSetting = "UTC";
+  });
+  const base = w.host.calls.length;
+  assert.equal((await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)))).kind, "failed");
+  assert.equal(w.host.calls.slice(base).filter((c) => c === "importActivities").length, 0);
+  assert.equal(recordOf(w, accountId)!.batch!.assets?.[IND], existing.id, "the mark binds IND's trades to it");
+  assert.equal((await readListing(w.host, IND))!.assetId, undefined, "the listing doesn't");
+  w.host.hooks = [];
+  w.host.timezoneSetting = TZ;
+  w.host.deleteAsset(existing.id);
+  w.clock.advance(IMPORT_SETTLED_MS);
+  const e = await evaluateDrop(w.deps, accountId, statementOf(S01));
+  assert.deepEqual(e.blockers, [{ code: "asset-bound-deleted", security: e.isins.indexOf(IND) }]);
+  assert.ok(!/clear/.test(BLOCKER_TEXTS["asset-bound-deleted"]));
+  assert.deepEqual(await clearDeletedAsset(w.host, w.deps.locks, IND), { ok: false, reason: "no-asset" });
 });
