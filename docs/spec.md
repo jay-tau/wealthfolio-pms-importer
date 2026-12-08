@@ -879,14 +879,16 @@ in; one `Intl.DateTimeFormat` refuses, `Not/A_Zone` say, isn't), and `to: null` 
 and the empty digest (step 2 writes the first record with its batch, and only the checkpoint sets
 `to`); a batch starting no later than the day after `to` (C2's gap rule); every listed date after
 `to` (every one, when `to` is null) inside the batch's period (only step 2 lists such dates, and the
-checkpoint or a release takes them off again); a submitted mark that's a safe, non-negative integer;
-bindings only with a mark, never empty, each a valid ISIN bound to an asset ID the add-on stores
-(text, non-empty, no surrounding whitespace, at most 61 UTF-8 bytes) and no asset bound twice; and
-`settled` only `true`, only with a mark. Any other record is unreadable, refused as `generation`,
-and goes the exact-text way through Forget (§7.3), which deletes only the record, never the dates it
-claims. An account ID the add-on works with is 1 to 43 of A–Z, a–z, 0–9, `_`, `.` and `-` (a UUID is
-36), so every key it names stays within 128 characters with any generation the add-on makes; any
-other is a host error, and `getAll("")`, which 3.13.1 reads as every account, is never called.
+checkpoint or a release takes them off again); a submitted mark that's a safe, non-negative integer,
+only on a batch that ends after `to` (one that ends by it has every row stored already, C11, so step
+3 never marks it); bindings only with a mark, never empty, each a valid ISIN bound to an asset ID
+the add-on stores (text, non-empty, no surrounding whitespace, at most 61 UTF-8 bytes) and no asset
+bound twice; and `settled` only `true`, only with a mark. Any other record is unreadable, refused as
+`generation`, and goes the exact-text way through Forget (§7.3), which deletes only the record,
+never the dates it claims. An account ID the add-on works with is 1 to 43 of A–Z, a–z, 0–9, `_`, `.`
+and `-` (a UUID is 36), so every key it names stays within 128 characters with any generation the
+add-on makes; any other is a host error, and `getAll("")`, which 3.13.1 reads as every account, is
+never called.
 
 Add-on storage can only get, set and delete a key it names exactly; it can't list keys. So nothing
 relies on finding keys by prefix: every interval key the add-on reads or deletes is named by its
@@ -1086,8 +1088,16 @@ the `isins` index for the mapped ISINs).
     remembering a created one (the new account listed again and judged as a choice is: its record,
     which mustn't be another client's, its facts and its emptiness; then the saved choice; another
     tab's isn't overwritten, and one already naming the created account is this create's own write);
-    creating an account (this client's choice, read just before the create, so a choice saved
-    meanwhile stops it); the salt (the salt).
+    creating an account (this client's choice judged again, as remembering it would: one usable
+    again meanwhile, another client's batch on it released, stops the create; then read again last,
+    right before it, so a choice saved meanwhile stops it); remembering a created one judges the old
+    choice again too, and doesn't replace one usable again (the new account is offered to pick). The
+    worst a race left here can do is make the empty account the user asked for, which the choice
+    then names. Create itself, in 3.13.1, registers the new account's currency pair with the base
+    currency when they differ (accounts_service.rs, `create_account`: an FX asset INR/base, before
+    the account is stored, and kept if the create fails), as Wealthfolio's own Add Account does and
+    as valuing the account needs: the user's create, not an import's write (the no-FX rule is the
+    import's); the salt (the salt).
 - **Write protocol**, one import at a time per account, under the lock:
   1. Re-read the account's activities, the record, and the committed interval keys it needs
      (under the freshly read record's generation and `to`), never reusing values cached for the
