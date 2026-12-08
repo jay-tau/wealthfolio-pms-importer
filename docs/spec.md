@@ -674,6 +674,11 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   trades with a Wealthfolio asset that has since been deleted, so it can't be finished: delete the
   account's activities from this add-on in Wealthfolio, then forget the account and import again"),
   since a marked batch is finished only by the same drop, whose trades must go out on that asset.
+  That's only when the mark binds it: an asset only a stored trade named, read before the user
+  deleted that trade and then the asset (3.13.1 deletes no asset an activity is on), asks for the
+  files again (`asset-deleted-meanwhile`: "A security's Wealthfolio asset was deleted, with its
+  activities, while the add-on read them: drop the files again"), and the next read no longer sees
+  either.
 - Before each import, every stored asset is re-read and must still be the confirmed listing: same
   canonical symbol, exchange XNSE, quote currency INR and instrument type, a contract multiplier of
   1, and priced by the market. 3.13.1 reads an asset's multiplier from its
