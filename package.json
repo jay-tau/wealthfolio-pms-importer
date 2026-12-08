@@ -32,6 +32,7 @@
     "test:sweep:next": "node --test --test-concurrency=1 tests/sweep/host-change-import-next.test.ts",
     "test:sweep:rest": "node --test --test-concurrency=1 tests/sweep/host-change-import-recovery.test.ts tests/sweep/host-change-other.test.ts",
     "spike": "node spike/run.mjs",
+    "realhost": "node spike/realhost.mjs",
     "bombadil": "node tests/bombadil/run.mjs",
     "changelog": "node scripts/changelog.mjs"
   },
