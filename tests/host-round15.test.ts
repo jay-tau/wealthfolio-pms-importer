@@ -59,3 +59,33 @@ test("Codex 1: a drop whose existing EXIND asset's ID is EXPOW's new instrument 
     .filter((r) => [IND, POW].includes(a.isinOf[r.sourceRecordId])).map((r) => r.sourceRecordId).sort();
   assert.deepEqual(o.kind === "failed" ? o.error.where.recordIds : [], named);
 });
+
+// ---------------------------------------------------------------------------------------------------
+// Codex 4: an open batch that doesn't bind the deleted asset
+
+test("Codex 4: with an open, marked batch that binds no asset, an asset only stale stored trades named, deleted since, asks for the files again, not Forget", async () => {
+  const w = world();
+  w.host.build = "web";
+  const accountId = await answerFirstRun(w, statementOf(S01));
+  // A short import: IND's new asset made and most of its trades stored, the batch open, marked and
+  // settled, IND's trades sent without an asset ID, so bound to none.
+  w.host.importMode = "short";
+  assert.equal((await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)))).kind, "failed");
+  w.host.importMode = "normal";
+  const batch = recordOf(w, accountId)!.batch!;
+  assert.ok(batch.submissionId !== undefined && batch.assets?.[IND] === undefined, JSON.stringify(batch));
+  assert.equal((await readListing(w.host, IND))!.assetId, undefined);
+  const made = w.host.assets.find((a) => a.symbol === "EXIND")!;
+  assert.ok(w.host.rows.some((r) => r.assetId === made.id));
+  // Once the evaluation has read the activities, the user deletes IND's trades, then the asset.
+  let done = false;
+  w.host.hooks.push((e) => {
+    if (done || e.name !== "listActivities" || e.phase !== "after") return;
+    done = true;
+    w.host.rows = w.host.rows.filter((r) => r.assetId !== made.id);
+    w.host.deleteAsset(made.id);
+  });
+  const e = await evaluateDrop(w.deps, accountId, statementOf(S01));
+  assert.ok(done);
+  assert.deepEqual(e.blockers.filter((b) => b.code.startsWith("asset-")), [{ code: "asset-deleted-meanwhile", security: e.isins.indexOf(IND) }]);
+});
