@@ -1522,14 +1522,14 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   the change applied, then the operation started afresh there in a new session, the old run's later
   effects never in it. A run that succeeded must write what the reference writes (an owner key no
   mapping backs, and an interval key under a generation no record names, are never read, so they
-  count as absent; a generation, being random, is compared as one; and a row's creation time is the
-  clock's, left out); a run that failed may leave, after the change, only what the protocol leaves
-  on purpose (staging, uncommitted interval keys, asset recording, a confirmation's index entry and
-  owner key; a staged batch must be the evaluated drop's, its dates and plan hash, and keep an
-  earlier attempt's mark: as it was, settled once `import` answers and never unsettled again, or a
-  new mark after it), and rows only if the reference sends the very same ones, and then the same
-  operation, run afresh after the failure, must finish the drop (a fresh import waits out a hold ten
-  minutes from the mark); and no add-on row may be left that its record doesn't cover (wherever the
+  count as absent; a generation, being random, is compared as one, and so is a submission ID; and a
+  row's creation time is the clock's, left out); a run that failed may leave, after the change, only
+  what the protocol leaves on purpose (staging, uncommitted interval keys, asset recording, a
+  confirmation's index entry and owner key; a staged batch must be the evaluated drop's, its dates
+  and plan hash, and keep an earlier attempt's mark: as it was, its time and submission ID, settled
+  once `import` answers and never unsettled again, or a new submission's), and rows only if the
+  reference sends the very same ones, and then the same operation, run afresh after the failure,
+  must finish the drop; and no add-on row may be left that its record doesn't cover (wherever the
   change falls, inside a group's gap too), nor a quote written for a MANUAL asset, nor an FX asset
   an import writes (Create's own pair is the user's, allowed: the create op runs on a USD base), nor
   any provider request made by `checkImport` (that last in any run, wherever the change falls; the
@@ -1576,28 +1576,29 @@ Each is added only with a real export, a made-up fixture in the same layout, and
     holdings withheld until calculated, cash dust left out, activities newest first, by date, then
     creation time, then ID, a reply copied as it's given, before anything yields, the caller's own
     changes before it awaits included; `checkImport` fills a row's quote mode and quote currency
-    from its asset, and a blank currency from the asset its ID names or, for a cash row, the
-    account, and gives no quote mode for an explicit ID whose asset is gone; a trade without an
-    asset ID and without the metadata to skip the resolver goes through it (the share-class rewrite,
-    local lookups, and on a miss a provider search, recorded), and a trade still without a quote
-    currency asks a provider for one (recorded: tests assert none ever is); `import` puts a trade on
-    what its instrument finds (the upper-cased key, then each asset's stored symbol upper-cased and
-    its exchange compared ignoring ASCII case, neither stored field trimmed; 3.13.1's fallback to a
-    sent ID still naming the row's identity never applies in the fake, its lookup finding any such
-    asset), reads an XNSE trade's symbol in `checkImport`, and in its lookups, as 3.13.1 does
-    (trimmed, an INR venue's suffix stripped), makes a new asset under the canonical identity of
-    that symbol (in capitals, a suffix stripped again: `EXIND.NS.NS` makes `EXIND`), fills only an
-    empty row currency in `checkImport` (a whitespace one is invalid there) and a blank one,
-    whitespace-only too, from the account in `import`, before the row is prepared, reads a blank
-    account currency (by Rust's whitespace rule) as the base currency's (USD the last fallback), in
-    `checkImport` too, and prepares every row before setting duplicates apart: its asset found or
-    made, an inactive one made active again, an FX asset for a row's currency other than the
-    account's (cash rows too) or an asset's quote currency other than both, and a quote from each
-    trade on a manually priced asset, all kept whatever happens next; duplicates are found by record
-    ID alone (3.13.1 also matches a row with an ID against stored rows without one by their fields,
-    which C3 keeps out of an admitted account); each persisted row names its own index in the call;
-    imports the client gave up on land each on its own, one failing not stopping the rest; `create`
-    registers a currency pair with the base currency before the account, kept when the create fails;
+    from its asset, and a blank currency (whitespace by Rust's trim too) from the asset its ID names
+    or, for a cash row, the account, and gives no quote mode for an explicit ID whose asset is gone;
+    a trade without an asset ID and without the metadata to skip the resolver goes through it (the
+    share-class rewrite, local lookups, and on a miss a provider search, recorded), and a trade
+    still without a quote currency asks a provider for one (recorded: tests assert none ever is);
+    `import` puts a trade on what its instrument finds (the upper-cased key, then each asset's
+    stored symbol upper-cased and its exchange compared ignoring ASCII case, neither stored field
+    trimmed; 3.13.1's fallback to a sent ID still naming the row's identity never applies in the
+    fake, its lookup finding any such asset), reads an XNSE trade's symbol in `checkImport`, and in
+    its lookups, as 3.13.1 does (trimmed, an INR venue's suffix stripped), makes a new asset under
+    the canonical identity of that symbol (in capitals, a suffix stripped again: `EXIND.NS.NS` makes
+    `EXIND`), fills only an empty row currency in `checkImport` (a whitespace one is invalid there)
+    and a blank one, whitespace-only too, from the account in `import`, before the row is prepared,
+    reads a blank account currency (by Rust's whitespace rule) as the base currency's (USD the last
+    fallback), in `checkImport` too, and prepares every row before setting duplicates apart: its
+    asset found or made, an inactive one made active again, an FX asset for a row's currency other
+    than the account's (cash rows too) or an asset's quote currency other than both, and a quote
+    from each trade on a manually priced asset, all kept whatever happens next; duplicates are found
+    by record ID alone (3.13.1 also matches a row with an ID against stored rows without one by
+    their fields, which C3 keeps out of an admitted account); each persisted row names its own index
+    in the call; imports the client gave up on land each on its own, one failing not stopping the
+    rest; `create` registers a currency pair with the base currency before the account, kept when
+    the create fails, and a create that lands late fires the completion event a create fires;
     `fxWrites` says which call wrote each FX asset; holdings floats are converted at each value's
     least decimal scale, where 3.13.1 keeps the scale its arithmetic gives, which can move the float
     a unit in its last place, well inside the check's ₹0.0001). After every step: settled cash
