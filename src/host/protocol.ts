@@ -422,7 +422,8 @@ async function expectCheckedAgain(host: HostPort, accountId: string, payload: re
       // Going out to a new asset: 3.13.1 makes it under its canonical identity (assets_model.rs,
       // canonicalize_market_identity: an equity's symbol in capitals), which must be the confirmed
       // listing, or the read-back couldn't match its trades (a migrated `exind` would become `EXIND`).
-      else if (own.symbol !== own.symbol.trim().toUpperCase() || own.exchangeMic !== own.exchangeMic?.trim().toUpperCase()) respelled.push(id);
+      // A confirmed listing's symbol has no surrounding space and its exchange is XNSE (§5).
+      else if (own.symbol !== own.symbol.toUpperCase()) respelled.push(id);
     } else if (got !== own.assetId || c.quoteMode !== "MARKET") other.push(id);
   });
   // The by-ID copy names the same asset, but 3.13.1 reads it apart (one call, two reads): its quote

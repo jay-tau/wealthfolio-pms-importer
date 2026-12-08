@@ -205,7 +205,6 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
     retired.current = false;
     return () => {
       retired.current = true;
-      epoch.current += 1;
     };
   }, []);
 

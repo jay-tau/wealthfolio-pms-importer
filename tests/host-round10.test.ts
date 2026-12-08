@@ -60,14 +60,14 @@ test("C1: the fake makes a new asset under its canonical identity: symbol and ex
 // C3: a blank account currency is the base currency's
 
 test("C3: the fake reads a blank account currency as the base currency's, in checkImport and import alike, USD the last fallback", async () => {
-  for (const base of ["USD", ""]) {
+  for (const [base, want] of [["EUR", "EUR"], ["", "USD"]]) {
     const host = new FakeHost();
     host.baseCurrency = base;
     const a = host.addAccount({ currency: "" });
     const cash = { accountId: a.id, activityType: "DEPOSIT", symbol: "", amount: "1", fee: "0", tax: "0", currency: "", date: "2026-11-16T04:00:00Z", isDraft: false, sourceRecordId: "c" };
     const [c] = await host.checkImport([cash as unknown as ImportRow]);
-    assert.equal(c.currency, "USD", `base ${JSON.stringify(base)}`);
+    assert.equal(c.currency, want, `base ${JSON.stringify(base)}`);
     await host.importActivities([{ ...cash, currency: "INR", sourceRecordId: "d" } as unknown as ImportRow]);
-    assert.deepEqual(host.fxWrites, [{ by: "import", from: "INR", to: "USD" }], `base ${JSON.stringify(base)}`);
+    assert.deepEqual(host.fxWrites, [{ by: "import", from: "INR", to: want }], `base ${JSON.stringify(base)}`);
   }
 });
