@@ -114,6 +114,8 @@ function stripYahooSuffix(symbol: string): string {
  */
 function parseOnXnse(symbol: string): string {
   const trimmed = rustTrim(symbol);
+  // (Equivalent mutant, step 7 round 11 sweep I2: `.NS` names XNSE in the table below too, so the
+  // general parse strips it just the same; kept as 3.13.1 runs it, strip_yahoo_suffix_for_mic first.)
   const own = stripSuffix(trimmed, ".NS");
   if (own !== undefined) return own;
   const base = stripYahooSuffix(trimmed);

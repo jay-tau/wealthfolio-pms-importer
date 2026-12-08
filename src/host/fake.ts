@@ -745,8 +745,9 @@ export class FakeHost implements HostPort {
         if (asset.isActive === false) asset.isActive = true;
         assetOf.set(r, asset);
       }
-      // A blank currency is the asset's quote currency, or the account's (prepare_activities_internal).
-      const rowCcy = rustTrim(sent) !== "" ? sent : (asset?.quoteCcy ?? accountCcy);
+      // An empty currency is the asset's quote currency, or the account's (prepare_activities_internal:
+      // `is_empty`, not trimmed, unlike the account's own, resolve_currency).
+      const rowCcy = sent !== "" ? sent : (asset?.quoteCcy ?? accountCcy);
       currencyOf.set(r, rowCcy);
       if (rowCcy !== accountCcy) this.ensureFx(rowCcy, accountCcy, "import");
       if (asset && asset.quoteCcy !== accountCcy && asset.quoteCcy !== rowCcy) this.ensureFx(asset.quoteCcy, accountCcy, "import");

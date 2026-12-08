@@ -151,6 +151,8 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
         (e) => {
           // A failed search leaves no result set to confirm from (not the older one): its fixed
           // error, and the search controls.
+          // (Equivalent mutant, step 7 round 11 sweep Q4: a failure ranks nothing, and a retired
+          // screen's state goes nowhere; checked as the result is.)
           if (retired.current || latest.current.get(isin) !== id) return;
           const none: ListingSuggestions = { options: [], searched: true };
           settledNow.current.set(isin, none);
