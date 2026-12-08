@@ -133,3 +133,11 @@ test("CodeRabbit 2: an asset only an unfinished batch's mark names, deleted sinc
   assert.ok(!/clear/.test(BLOCKER_TEXTS["asset-bound-deleted"]));
   assert.deepEqual(await clearDeletedAsset(w.host, w.deps.locks, IND), { ok: false, reason: "no-asset" });
 });
+
+// ---------------------------------------------------------------------------------------------------
+// CodeRabbit 3: asset-taken covers a missing owner too
+
+test("CodeRabbit 3: asset-taken's text says the asset isn't recorded as the security's, which a missing owner key is too", () => {
+  assert.match(BLOCKER_TEXTS["asset-taken"], /isn't recorded as belonging to that security/);
+  assert.doesNotMatch(BLOCKER_TEXTS["asset-taken"], /is another security's/);
+});

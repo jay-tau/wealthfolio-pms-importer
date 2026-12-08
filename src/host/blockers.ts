@@ -14,7 +14,7 @@ export const BLOCKER_TEXTS: Record<Blocker["code"], string> = {
   "asset-substituted": "An earlier import of these files sent a security's trades with one Wealthfolio asset, and they're stored on another: fix them in Wealthfolio (delete the activities, then forget the account)",
   "asset-unmapped": "The account has trades on a Wealthfolio asset no confirmed listing names",
   "asset-ambiguous": "A security's imported trades are on more than one Wealthfolio asset",
-  "asset-taken": "A security's Wealthfolio asset is another security's confirmed listing",
+  "asset-taken": "A security's Wealthfolio asset isn't recorded as belonging to that security (another security's confirmed listing may name it)",
   "asset-shared": "Two securities' confirmed listings name the same Wealthfolio asset",
   "asset-unbound": "The account has imported trades on no Wealthfolio asset (its asset was deleted): delete those activities in Wealthfolio, then forget the account and import again",
   "listing-taken": "A security's confirmed NSE listing is recorded as another security's, or as no one's: confirm its listing again",
