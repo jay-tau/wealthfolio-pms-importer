@@ -857,31 +857,33 @@ holdings to be checked to the paisa"). Both are the host's refusals, beside the 
 The bound comes from how 3.13.1 sends a holdings value, not from one correctly rounded conversion.
 Wealthfolio holds it as a rust_decimal Decimal x (a 96-bit mantissa m, a scale s of 0 to 28) and
 serialises it with rust_decimal 1.43.0's `to_f64` (its serde-float feature, the workspace's pinned
-version), which for s > 0 converts the integral part and the fraction separately and adds them,
-then scales the sum by a computed 10^s (`10f64.powi(s)`), rounds it, and divides back by that same
+version), which for s > 0 converts the integral part and the fraction separately and adds them, then
+scales the sum by a computed 10^s (`10f64.powi(s)`), rounds it, and divides back by that same
 factor. With u = 2^-53 and x below 2^36: the integral part converts exactly (it's below 2^53); the
-fraction F = fl(fl(m mod 10^s) / fl(10^s)) is within 3u of the true one; their sum v = fl(I + F) is
-within E = u·(x + 3.0001) of x. Write the computed factor R = 10^s(1 + r): r = 0 up to scale 22,
-where 10^s is exact; |r| ≤ u above it, with `powi` returning fl(10^s) (Rust leaves its precision
-unspecified; the standard binary exponentiation, compiler-rt's `__powidf2`, does return fl(10^s) for
-every s ≤ 28: its partial products below 10^22 are exact, and its last multiply rounds once); and,
-were it two units off in its last place, |r| ≤ 5u (two units at 10^25 are about 4.68u). The scaled
-sum is P = fl(v·R), q the integer nearest it, so |q − P| ≤ |m − P|, and the result is fl(q/R). Then
-q/R = P/R + (q − P)/R, where P/R = v(1 + ε) and |(q − P)/R| ≤ |m/R − P/R| = |x/(1 + r) − v(1 + ε)| ≤
-E + |r|·x/(1 − |r|) + u·v (as |x − x/(1 + r)| = |r|·x/|1 + r|), so the distance |q/R − x| is at most
-D = 2E + 2u·v + |r|·x/(1 − |r|); the final division adds u·|q/R| ≤ u·(x + D), so the result is
-within (1 + u)·D + u·x ≤ (5u + |r|/(1 − |r|))·x + 6.0004u of x below 2^36 (with v ≤ x + E). R's error
-enters once, being the same factor in the multiply and the divide; past 2^53 the rounding does
-nothing and the same holds. For s = 0 it's one rounding of an integer below 2^53: exact. So below
-2^36 the error is under ₹0.0000382 up to scale 22, a margin of over 2.6 times on the ₹0.0001
-tolerance; under ₹0.0000458 at the larger scales a cost basis can have (up to 28); and under
-₹0.0000763 even with |r| ≤ 5u. At 2^40 the first bound is ₹0.00061, and a real value fails: a
-one-share buy at ₹10,99,51,16,27,000.1473 comes back as …000.1474609375. It proves Wealthfolio
-agrees with the replay; C5–C9 already proved the replay agrees with the statement. `getHoldings`
-returns `lots: null`. `portfolio.getHolding` (singular) returns an asset's open lots, but the
-manifest doesn't declare it (§12), and no SDK call returns disposals or closed lots, so this in-app
-check covers cash, quantities and cost totals only. Release is gated on the real-host test (§11),
-which reads Wealthfolio's database directly to prove its stored lots and disposals equal the replay.
+fraction F = fl(fl(m mod 10^s) / fl(10^s)) is within 3.00001u of the true one (three roundings of
+values below 1; an absolute bound, as F can itself round to 1: at scale 28, 10^28 − 1 and 10^28 are
+the same double); their sum v = fl(I + F) is within E = u·(x + 3.0001) of x. Write the computed
+factor R = 10^s(1 + r): r = 0 up to scale 22, where 10^s is exact; |r| ≤ u above it, with `powi`
+returning fl(10^s) (Rust leaves its precision unspecified; the standard binary exponentiation,
+compiler-rt's `__powidf2`, does return fl(10^s) for every s ≤ 28: its partial products below 10^22
+are exact, and its last multiply rounds once); and, were it two units off in its last place, |r| ≤
+5u (two units at 10^25 are about 4.68u). The scaled sum is P = fl(v·R), q the integer nearest it,
+so |q − P| ≤ |m − P|, and the result is fl(q/R). Then q/R = P/R + (q − P)/R, where P/R = v(1 + ε)
+and |(q − P)/R| ≤ |m/R − P/R| = |x/(1 + r) − v(1 + ε)| ≤ E + |r|·x/(1 − |r|) + u·v (as |x − x/(1 +
+r)| = |r|·x/|1 + r|), so the distance |q/R − x| is at most D = 2E + 2u·v + |r|·x/(1 − |r|); the
+final division adds u·|q/R| ≤ u·(x + D), so the result is within (1 + u)·D + u·x ≤ (5u + |r|/(1
+− |r|))·x + 6.0004u of x below 2^36 (with v ≤ x + E). R's error enters once, being the same factor
+in the multiply and the divide; past 2^53 the rounding does nothing and the same holds. For s = 0
+it's one rounding of an integer below 2^53: exact. So below 2^36 the error is under ₹0.0000382 up to
+scale 22, a margin of over 2.6 times on the ₹0.0001 tolerance; under ₹0.0000458 at the larger scales
+a cost basis can have (up to 28); and under ₹0.0000763 even with |r| ≤ 5u. At 2^40 the first bound
+is ₹0.00061, and a real value fails: a one-share buy at ₹10,99,51,16,27,000.1473 comes back as
+…000.1474609375. It proves Wealthfolio agrees with the replay; C5–C9 already proved the replay
+agrees with the statement. `getHoldings` returns `lots: null`. `portfolio.getHolding` (singular)
+returns an asset's open lots, but the manifest doesn't declare it (§12), and no SDK call returns
+disposals or closed lots, so this in-app check covers cash, quantities and cost totals only. Release
+is gated on the real-host test (§11), which reads Wealthfolio's database directly to prove its
+stored lots and disposals equal the replay.
 
 ## 7. Duplicates, periods and recovery
 
