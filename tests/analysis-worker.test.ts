@@ -30,6 +30,26 @@ test("revive: Decimals and Fractions come back from a structured clone whole, in
   assert.equal(canonical(back), canonical(value));
 });
 
+test("revive: only a Decimal's or a Fraction's exact shape is revived; Map keys, Sets, cycles and null-prototype objects are walked", { timeout: 10_000 }, () => {
+  // Shapes that aren't a Decimal's or a Fraction's stay plain.
+  const lookalikes = revive(structuredClone({
+    extra: { coefficient: 1n, scale: 0, more: 1 }, numeric: { coefficient: 1, scale: 0 }, zeroDen: { num: 1n, den: 0n }, swapped: { scale: 0, coefficient: 1n },
+  }));
+  for (const [k, v] of Object.entries(lookalikes)) assert.equal(Object.getPrototypeOf(v), Object.prototype, k);
+  // A Decimal only a Map key or a Set holds is revived too.
+  const key = structuredClone(Decimal.parse("1.5"));
+  const inSet = structuredClone(Decimal.parse("2.5"));
+  const holder = revive({ map: new Map([[key, "x"]]), set: new Set([inSet]) });
+  assert.ok([...holder.map.keys()][0] instanceof Decimal && [...holder.set][0] instanceof Decimal);
+  // A cycle ends: each object is visited once.
+  const a: Record<string, unknown> = { d: structuredClone(Decimal.parse("3")) };
+  a.self = a;
+  assert.ok((revive(a).d as unknown) instanceof Decimal);
+  // A null-prototype object is walked as a plain one.
+  const bare = Object.assign(Object.create(null) as Record<string, unknown>, { coefficient: 7n, scale: 1 });
+  assert.ok((revive({ bare }).bare as unknown) instanceof Decimal);
+});
+
 /** A worker in this process: each message crosses by structuredClone, each reply on a later task. */
 class LocalWorker implements WorkerLike {
   onmessage: WorkerLike["onmessage"] = null;
@@ -93,7 +113,7 @@ test("worker compute: a drop read and evaluated through the worker is the one re
   assert.ok(workers.length === 2 && workers.every((x) => x.terminated), "a worker per job, each ended when it settles");
 });
 
-test("worker compute: cancelling ends the job's worker at once and rejects; a cancelled compute starts nothing more", async () => {
+test("worker compute: cancelling ends the job's worker at once and rejects; a cancelled compute starts nothing more", { timeout: 10_000 }, async () => {
   const controller = new AbortController();
   const workers: LocalWorker[] = [];
   const compute = workerCompute(() => {
@@ -110,7 +130,7 @@ test("worker compute: cancelling ends the job's worker at once and rejects; a ca
   assert.equal(workers.length, 1, "no worker for a job cancelled before it starts");
 });
 
-test("worker compute: a worker that can't start leaves the job to this thread; one that fails once it has the job, or can't take it, fails it", async () => {
+test("worker compute: a worker that can't start leaves the job to this thread; one that fails once it has the job, or can't take it, fails it", { timeout: 10_000 }, async () => {
   // The constructor throws (a policy that refuses workers): inline.
   const thrown = workerCompute(() => {
     throw new Error("refused");

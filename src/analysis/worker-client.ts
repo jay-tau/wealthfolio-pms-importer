@@ -47,14 +47,16 @@ export interface WorkerComputeOptions {
 
 let nextId = 0;
 
-/** Runs a job in this thread, after letting the page paint its stage. */
+/**
+ * Runs a job in this thread, after letting the page paint its stage. Cancelling can only end it
+ * before it starts: once it runs, it runs to the end in one task (nothing it calls aborts), and
+ * its result is the job's.
+ */
 async function inline<T>(run: (stage: (s: ComputeStage) => void) => T, signal: AbortSignal | undefined, onStage: (s: ComputeStage) => void): Promise<T> {
   await new Promise((resolve) => setTimeout(resolve, 0));
   if (signal?.aborted) throw new Cancelled();
   onStage("start");
-  const result = run(onStage);
-  if (signal?.aborted) throw new Cancelled();
-  return result;
+  return run(onStage);
 }
 
 export function workerCompute(spawn: () => WorkerLike, options: WorkerComputeOptions = {}): Compute {
@@ -80,6 +82,8 @@ export function workerCompute(spawn: () => WorkerLike, options: WorkerComputeOpt
         signal?.removeEventListener("abort", abort);
       };
       const abort = () => {
+        // (Equivalent mutant, step 8 sweep L7: end() removes this listener, so an abort after the
+        // job settles never reaches it; the guard states the rule all the same.)
         if (settled) return;
         end();
         reject(new Cancelled());

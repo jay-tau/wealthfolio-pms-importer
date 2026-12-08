@@ -134,7 +134,8 @@ export function blockerViews(evaluation: Evaluation): BlockerView[] {
 /** The verdict line (spec §8): "Matches the statement up to …" or "Doesn't match: N problems". */
 export function verdict(evaluation: Evaluation): { ok: boolean; text: string } {
   if (evaluation.importable) return { ok: true, text: TEXT.matches(day(evaluation.statement.period.to)) };
-  const problems = evaluation.report.checks.reduce((n, c) => n + (c.status === "fail" ? Math.max(1, c.findings.length) : 0), 0)
+  // A failing check always has a finding (checks.ts: a check fails exactly when it has one).
+  const problems = evaluation.report.checks.reduce((n, c) => n + (c.status === "fail" ? c.findings.length : 0), 0)
     + evaluation.report.other.length + evaluation.blockers.length;
   return { ok: false, text: TEXT.doesNotMatch(Math.max(1, problems)) };
 }

@@ -141,6 +141,35 @@ test("host refusals name a security by its first trade's row, and stored rows by
   assert.deepEqual(views.map((b) => b.code), ["listing-needed"]);
   assert.match(views[0].where!, /^the security first traded at File \d \(Transaction Statement\), record \d+ \(line \d+\)$/);
   clean("listing-needed", e, Object.values(S01()));
+  // The verdict counts the host's refusals with the checks' findings and the other refusals.
+  const findings = e.report.checks.reduce((n, c) => n + (c.status === "fail" ? c.findings.length : 0), 0) + e.report.other.length;
+  assert.equal(verdict(e).text, `Doesn't match: ${findings + 1} problem${findings + 1 === 1 ? "" : "s"}`);
+});
+
+test("totals and the summary follow the checks: a failing ledger reads as a difference; a drop the checks stopped early has no summary", async () => {
+  const b = filesOf("s11-ledger-precision", "b");
+  const w = world();
+  const accountId = await answerFirstRun(w, statementOf(b));
+  const fabricated = await evaluateDrop(w.deps, accountId, statementOf(b));
+  assert.equal(fabricated.report.checks.find((c) => c.check === "C5")!.status, "fail");
+  assert.equal(totals(fabricated.report)[0].status, "differ");
+  // A changed timezone stops the analysis before pairing (scope "identity"): nothing to summarise.
+  const w2 = world();
+  const id2 = await answerFirstRun(w2, statementOf(S01()));
+  await importDrop(w2.deps, await evaluateDrop(w2.deps, id2, statementOf(S01())));
+  w2.host.timezoneSetting = "UTC";
+  const zone = await evaluateDrop(w2.deps, id2, statementOf(filesOf("s03-next-day", "s03")));
+  assert.equal(zone.analysis!.scope, "identity");
+  assert.equal(summary(zone), undefined);
+});
+
+test("the import tells each stage as it enters it, in order, the holdings wait between the read-backs", async () => {
+  const w = world();
+  const accountId = await answerFirstRun(w, statementOf(S01()));
+  const stages: string[] = [];
+  const o = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01())), (s) => stages.push(s));
+  assert.equal(o.kind, "imported");
+  assert.deepEqual(stages, ["rerun", "stage", "import", "read-back", "wait", "read-back", "publish"]);
 });
 
 test("texts: durations, days, and every outcome of Forget and release in fixed words", () => {

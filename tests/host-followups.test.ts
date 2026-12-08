@@ -50,10 +50,12 @@ test("fake search: the query's % and _ are SQLite wildcards, matched against dis
   const a = host.addAsset({ symbol: "EXAB", name: "MADE-UP ALPHA" });
   const b = host.addAsset({ symbol: "EXCD", name: "MADE-UP BETA" });
   host.addAsset({ symbol: "ÉXQ", name: "MADE-UP É" });
+  // `_` is one character: EXAAB has two between X and B.
+  const aab = host.addAsset({ symbol: "EXAAB", name: "MADE-UP GAMMA" });
   assert.deepEqual((await host.searchTicker("EX_B")).map((r) => r.existingAssetId), [a.id]);
   assert.deepEqual((await host.searchTicker("UP%TA")).map((r) => r.existingAssetId), [b.id]);
   // In capitals by Unicode's rule ("ex" is "EX"); "ÉXQ" holds no "EX".
-  assert.deepEqual((await host.searchTicker("ex%")).map((r) => r.existingAssetId), [a.id, b.id]);
+  assert.deepEqual((await host.searchTicker("ex%")).map((r) => r.existingAssetId), [aab.id, a.id, b.id]);
   // SQLite's UPPER folds ASCII only: a stored lower-case non-ASCII letter never matches its capital.
   host.addAsset({ symbol: "EXé", name: "MADE-UP" });
   assert.equal((await host.searchTicker("EXÉ")).some((r) => r.canonicalSymbol === "EXé"), false);
@@ -64,16 +66,22 @@ test("fake search: each pass takes the first 50 by display code, NULL first; FX 
   for (let i = 0; i < 49; i++) host.addAsset({ symbol: `EXW${String(i).padStart(2, "0")}`, displayCode: `B${String(i).padStart(2, "0")}` });
   const nul = host.addAsset({ symbol: "EXNUL", displayCode: null });
   host.addAsset({ symbol: "EXZZZ", displayCode: "ZZZ" });
-  host.addAsset({ symbol: "EX", quoteCcy: "USD", instrumentType: "FX", exchangeMic: "" });
   const found = await host.searchTicker("EX");
   assert.equal(found.length, 50);
   assert.equal(found[0].existingAssetId, nul.id, "a NULL display code sorts first");
   assert.equal(found.some((r) => r.canonicalSymbol === "EXZZZ"), false, "the 51st is cut");
-  assert.equal(found.some((r) => r.quoteType === "FX"), false);
+  // An FX pair the lookup finds isn't listed.
+  const fx = new FakeHost();
+  fx.addAsset({ symbol: "EXFX", quoteCcy: "USD", instrumentType: "FX", exchangeMic: "" });
+  const kept = fx.addAsset({ symbol: "EXFXQ" });
+  assert.deepEqual((await fx.searchTicker("EXFX")).map((r) => r.existingAssetId), [kept.id]);
   // A NULL display code shows the symbol; a display code other than the symbol shows itself, unsuffixed.
   host.addAsset({ symbol: "EXSHOW", displayCode: "SHOWN-CODE", name: "MADE-UP SHOWN" });
   const shown = (await host.searchTicker("EXSHOW"))[0];
   assert.deepEqual([shown.symbol, shown.canonicalSymbol], ["SHOWN-CODE", "EXSHOW"]);
+  // Only an equity is shown with its exchange's suffix.
+  host.addAsset({ symbol: "EXBOND", instrumentType: "BOND" });
+  assert.equal((await host.searchTicker("EXBOND"))[0].symbol, "EXBOND");
 });
 
 test("fake profile and hydration: the display code as stored, and a blank symbol filled from it", async () => {

@@ -699,6 +699,8 @@ export class FakeHost implements HostPort {
       //    assets with exactly that symbol (ignoring ASCII case) and, given a suffix, that exchange.
       const trimmed = rustTrim(query);
       const identity = localSearchIdentity(trimmed);
+      // 3.13.1's own condition, both halves (Equivalent mutant, step 8 sweep F5: a split-off suffix
+      // always changes the symbol too, so the second half never decides alone).
       if (asciiUpper(identity.symbol) !== asciiUpper(trimmed) || identity.mic !== undefined) {
         for (const a of this.searchBySymbol(identity.symbol)) {
           if (asciiUpper(a.symbol) === asciiUpper(identity.symbol) && (identity.mic === undefined || a.exchangeMic === identity.mic)) addLocal(a);
