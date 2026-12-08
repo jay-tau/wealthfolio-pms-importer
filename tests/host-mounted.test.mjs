@@ -30,6 +30,7 @@ import { FakeHost, fakeRandom } from ${src("src/host/fake.ts")};
 import { accountKey, digestOf, fingerprintOf, serializeRecord } from ${src("src/core/index.ts")};
 import { KeyedQueue } from ${src("src/host/lock.ts")};
 import { PendingHolds } from ${src("src/host/deps.ts")};
+import { createPending } from ${src("src/host/accounts.ts")};
 
 const ticker = (symbol, quoteType, name, mic = "XNSE") => ({
   symbol: symbol + (mic === "XNSE" ? ".NS" : ".BO"), canonicalSymbol: symbol, canonicalExchangeMic: mic, exchangeMic: mic,
@@ -69,6 +70,10 @@ window.harness = {
   /** Another tab's saved choice of an account for a client. */
   saveChoice(code, accountId) {
     host.storage.set("client:" + fingerprintOf(host.storage.get("salt"), code), accountId);
+  },
+  /** Whether a create for a client may still land, as the page's lock queue holds it. */
+  createHeld(code) {
+    return createPending(deps.locks, fingerprintOf(host.storage.get("salt"), code));
   },
   /** Moves both clocks on. */
   advance(ms) {
@@ -1020,6 +1025,44 @@ test("mounted: a second confirmation clears the card's last refusal while it run
   await p.getByText("A call to Wealthfolio failed").waitFor({ state: "detached" });
   await p.evaluate(() => window.letGo());
   await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a retired screen's read that comes back late doesn't settle the new screen's create hold", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor();
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    window.chosen = h.addAccount({ name: "Made-up chosen" }).id;
+    window.gate = new Promise((r) => (window.letGo = r));
+    // The next read of the listing waits: the retired screen's, which has already found the choice.
+    h.hooks.push(async (e) => {
+      if (e.name === "storageGet" && e.phase === "before" && e.args[0] === "isin:INE000X01014" && !window.held) {
+        window.held = true;
+        await window.gate;
+      }
+    });
+  });
+  await p.evaluate(([c]) => window.harness.saveChoice(c, window.chosen), [CLIENT]);
+  // A second drop's questions (a screen of their own) read and find the choice; the read waits.
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.waitForFunction(() => window.held === true);
+  // The chosen account goes; a third drop's questions replace that screen, and a create is lost.
+  await p.evaluate(([c, a]) => {
+    const h = window.harness.host;
+    h.accounts = h.accounts.filter((x) => x.id !== window.chosen);
+    h.createMode = "late";
+    window.harness.firstRun(c, [a]);
+  }, [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(([c]) => window.harness.createHeld(c), [CLIENT]);
+  // The retired screen's read comes back, with the choice it saw.
+  await p.evaluate(() => window.letGo());
+  await p.waitForTimeout(200);
+  assert.equal(await p.evaluate(([c]) => window.harness.createHeld(c), [CLIENT]), true, "the hold stands");
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();
