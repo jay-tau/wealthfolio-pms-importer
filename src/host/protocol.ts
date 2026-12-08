@@ -457,7 +457,7 @@ async function expectAccount(host: HostPort, accountId: string, facts: AccountFa
 async function expectReads(host: HostPort, accountId: string, fresh: Evaluation): Promise<void> {
   for (const [key, value] of fresh.reads) {
     if (key === accountKey(accountId)) continue;
-    if ((await storageRead(host, key)) !== value) throw new HostError("listing-changed");
+    if ((await storageRead(host, key)) !== value) throw new HostError(key.startsWith(clientKey("")) ? "choice-changed" : "listing-changed");
   }
 }
 

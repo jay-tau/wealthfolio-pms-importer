@@ -4,7 +4,7 @@
 
 import {
   type AccountFacts, type BuildResult, type CheckReport, type DropAnalysis, type FifoResult, type Interval, type Listing, type StoredState,
-  analyseDrop, build, checkDrop, effectiveTimezone, fifoReplay, isKnownTimezone, localDateOf, periodRefusal, problemReport,
+  analyseDrop, build, checkDrop, effectiveTimezone, fifoReplay, fingerprintOf, isKnownTimezone, localDateOf, periodRefusal, problemReport,
 } from "../core/index.ts";
 import { Fraction } from "../core/fraction.ts";
 import { Decimal } from "../wealthspectrum/decimal.ts";
@@ -18,7 +18,7 @@ import {
 } from "./listings.ts";
 import { normaliseActivities } from "./normalise.ts";
 import type { HostAccount, HostPort } from "./port.ts";
-import { type RecordRead, UNREADABLE_RECORD, readIntervals, readRecord, readSalt } from "./storage.ts";
+import { type RecordRead, UNREADABLE_RECORD, clientKey, readIntervals, readRecord, readSalt, storageRead } from "./storage.ts";
 
 /**
  * A refusal of the host's own, beside the core's report:
@@ -34,7 +34,8 @@ import { type RecordRead, UNREADABLE_RECORD, readIntervals, readRecord, readSalt
  *   deleted);
  * - spec §7.2: the latest import of this batch was handed to Wealthfolio less than ten minutes ago
  *   and never answered (not settled), and the drop still has rows to send, so it may still land
- *   (`import-pending`);
+ *   (`import-pending`); the statements' saved choice doesn't name this account (`chosen-elsewhere`:
+ *   another tab chose another, or the account was forgotten);
  * - spec §6, after import: a planned activity dated after today in Wealthfolio's zone, which its
  *   holdings don't count yet (`future-dated`), or a value the holdings check can't verify to ₹0.0001
  *   through Wealthfolio's floats (`holdings-unverifiable`).
@@ -43,7 +44,7 @@ import { type RecordRead, UNREADABLE_RECORD, readIntervals, readRecord, readSalt
 export interface Blocker {
   code:
     | "listing-needed" | "listing-taken" | "asset-missing" | "asset-deleted" | "asset-changed" | "asset-manual" | "asset-substituted" | "asset-unmapped" | "asset-ambiguous" | "asset-taken" | "asset-shared"
-    | "asset-unbound" | "import-pending" | "future-dated" | "holdings-unverifiable";
+    | "asset-unbound" | "import-pending" | "future-dated" | "holdings-unverifiable" | "chosen-elsewhere";
   security?: number;
   recordIds?: string[];
 }
@@ -213,6 +214,10 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
   const coreRecord = record.kind === "ok" ? record.record : undefined;
   const pinned = effectiveTimezone(coreRecord ? coreRecord.timezone : timezoneNow);
   const blockers: Blocker[] = [];
+  // The statements' saved choice must still name this account (spec §7.2): another tab may have
+  // chosen another, or Forget cleared it. Read through the recording host, the final guard's
+  // whole comparison of the reads re-checks it.
+  if ((await storageRead(host, clientKey(fingerprintOf(salt, statement.clientCode)))) !== accountId) blockers.push({ code: "chosen-elsewhere" });
   /** Assets re-read so far, by asset and the ISIN whose listing it was compared with: each claim is checked. */
   const checked = new Map<string, AssetIssue | undefined>();
   // JSON of the pair: an asset ID is any text Wealthfolio accepts (a NUL included), so no separator

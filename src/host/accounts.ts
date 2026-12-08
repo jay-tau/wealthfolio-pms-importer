@@ -335,7 +335,10 @@ export async function rememberedAccount(host: HostPort, fingerprint: string, ses
   return account;
 }
 
-export type ChooseResult = { ok: true; account: HostAccount } | { ok: false; reason: NotOfferedReason | "not-listed" | "changed" };
+export type ChooseResult =
+  | { ok: true; account: HostAccount }
+  /** "chosen-elsewhere": this client already has another account it can use, saved meanwhile (another tab): it isn't replaced. */
+  | { ok: false; reason: NotOfferedReason | "not-listed" | "changed" | "chosen-elsewhere" };
 
 /**
  * Remembers the user's pick for this client, once it's checked to be offered now. Serialised on the
@@ -361,6 +364,15 @@ export function chooseAccount(host: HostPort, locks: KeyedQueue, fingerprint: st
     // client's that was forgotten and is empty now): only one no longer offered stops it.
     if (!again || !("offered" in again)) return { ok: false, reason: "changed" };
     if ((await readRecordText(host, accountId, session)) !== record) return { ok: false, reason: "changed" };
+    // This client's saved choice: another account it can still use (listed, not another client's),
+    // saved by another tab since this screen read it, isn't replaced; two accounts each importing
+    // the same statements would follow whichever was saved last. Read last, right before the write.
+    const saved = await storageRead(host, clientKey(fingerprint));
+    if (saved !== null && saved !== accountId) {
+      const usable = await rememberedAccount(host, fingerprint, session);
+      if (usable && usable.id !== accountId) return { ok: false, reason: "chosen-elsewhere" };
+      if ((await storageRead(host, clientKey(fingerprint))) !== saved) return { ok: false, reason: "changed" };
+    }
     await storageWrite(host, clientKey(fingerprint), accountId);
     return { ok: true, account: offered.account };
   });

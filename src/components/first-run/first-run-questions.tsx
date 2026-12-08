@@ -41,6 +41,7 @@ const CONFIRM_REFUSED: Record<string, string> = {
 };
 
 export const CHOOSE_REFUSED = "That account can't be used any more. Choose again.";
+export const CHOSEN_ELSEWHERE = "Another tab has already chosen an account for these statements, and that choice stands.";
 export const CREATE_UNCERTAIN = "Wealthfolio didn't confirm the new account. If an empty account named PMS is listed now, choose it.";
 export const CREATE_NOT_REMEMBERED = "The account named PMS was created, but the choice couldn't be saved. Choose it below.";
 export const CREATE_UNUSABLE =
@@ -253,7 +254,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
               act(async () => {
                 try {
                   const r = await chooseAccount(deps.host, deps.locks, state.fingerprint, id, deps);
-                  setNotice(r.ok ? undefined : CHOOSE_REFUSED);
+                  setNotice(r.ok ? undefined : r.reason === "chosen-elsewhere" ? CHOSEN_ELSEWHERE : CHOOSE_REFUSED);
                   if (r.ok) setChosen(r.account);
                 } catch (e) {
                   setNotice(problemText(e));
