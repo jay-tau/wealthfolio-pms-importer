@@ -12,21 +12,24 @@ const S01 = ["s01-inception/transaction-statement.csv", "s01-inception/bank-book
 
 const imports = (w: World, base: number) => w.host.calls.slice(base).filter((c) => c === "importActivities").length;
 
-/** A world whose IND listing is a migrated lower-case symbol, `exind`, as a search can return one. */
-function lowerCaseWorld(): World {
-  const w = world();
-  const t = w.host.tickers.find((x) => x.isins?.includes(IND))!;
-  t.result = { ...t.result, symbol: "exind.NS", canonicalSymbol: "exind", providerSymbol: "exind.NS" };
-  return w;
-}
-
 // ---------------------------------------------------------------------------------------------------
 // C1: a new asset Wealthfolio would make under another spelling than the confirmed listing
 
-test("C1: a confirmed lower-case listing with no asset is refused before the mark: Wealthfolio would make EXIND", async () => {
-  const w = lowerCaseWorld();
-  const accountId = await answerFirstRun(w, statementOf(S01));
+/**
+ * S01's first run with IND confirmed as a migrated existing asset `exind` (its typed search's
+ * result), kept or deleted before the import.
+ */
+async function migratedLowerCase(keep: boolean) {
+  const w = world();
+  const migrated = w.host.addAsset({ symbol: "exind", name: "EXAMPLE INDUSTRIES LTD" });
+  const accountId = await answerFirstRun(w, statementOf(S01), { [IND]: "exind" });
   assert.equal((await readListing(w.host, IND))!.symbol, "exind");
+  if (!keep) w.host.deleteAsset(migrated.id);
+  return { w, accountId, migrated };
+}
+
+test("C1: a confirmed migrated lower-case listing whose asset is gone is refused before the mark: Wealthfolio would make EXIND", async () => {
+  const { w, accountId } = await migratedLowerCase(false);
   const screen = await evaluateDrop(w.deps, accountId, statementOf(S01));
   const base = w.host.calls.length;
   const o = await importDrop(w.deps, screen);
@@ -37,12 +40,10 @@ test("C1: a confirmed lower-case listing with no asset is refused before the mar
   assert.equal(w.host.assets.some((a) => a.symbol.toUpperCase() === "EXIND"), false);
 });
 
-test("C1: a confirmed lower-case listing whose own lower-case asset exists imports on it", async () => {
-  const w = lowerCaseWorld();
-  const accountId = await answerFirstRun(w, statementOf(S01));
-  const own = w.host.addAsset({ symbol: "exind", name: "MADE-UP MIGRATED" });
+test("C1: a confirmed migrated lower-case listing whose asset is kept imports on it", async () => {
+  const { w, accountId, migrated } = await migratedLowerCase(true);
   assert.equal((await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)))).kind, "imported");
-  assert.ok(w.host.addonRows(accountId).some((r) => r.assetId === own.id));
+  assert.ok(w.host.addonRows(accountId).some((r) => r.assetId === migrated.id));
   assert.equal(w.host.assets.filter((a) => a.symbol.toUpperCase() === "EXIND").length, 1, "no second asset made");
 });
 

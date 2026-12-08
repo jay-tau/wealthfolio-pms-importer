@@ -6,8 +6,8 @@ import { readFileSync } from "node:fs";
 import { type Statement, readDrop } from "../../src/wealthspectrum/index.ts";
 import { FakeHost, type FakeTicker, fakeClock, fakeRandom } from "../../src/host/fake.ts";
 import {
-  type Evaluation, type HostDeps, type ImportOutcome, KeyedQueue, confirmListing, createAccount, evaluateDrop, firstRunState, importDrop, suggestListings,
-  PendingHolds,
+  type Evaluation, type HostDeps, type ImportOutcome, KeyedQueue, confirmListing, createAccount, evaluateDrop, firstRunState, importDrop, searchListings,
+  suggestListings, PendingHolds,
 } from "../../src/host/index.ts";
 
 export const TZ = "Asia/Kolkata";
@@ -68,7 +68,11 @@ export function statementOf(files: Record<string, string> | string[]): Statement
  * The first-run questions answered as a user would: a new account (or the remembered one), and each
  * card's preselected listing. Returns the account ID.
  */
-export async function answerFirstRun(w: World, statement: Statement): Promise<string> {
+/**
+ * The first run, each listing its search's preselection, but for the ISINs `typed` names: those take
+ * the existing asset a typed search finds with exactly that symbol (a migrated asset, say).
+ */
+export async function answerFirstRun(w: World, statement: Statement, typed: Record<string, string> = {}): Promise<string> {
   let state = await firstRunState(w.deps, statement);
   let accountId = state.account?.id;
   if (accountId === undefined) {
@@ -77,9 +81,18 @@ export async function answerFirstRun(w: World, statement: Statement): Promise<st
     accountId = created.account.id;
   }
   for (const q of state.listingQuestions) {
-    const s = await suggestListings(w.host, q.isin);
-    if (s.preselected === undefined) throw new Error("no preselected listing");
-    const r = await confirmListing(w.host, w.deps.locks, q.isin, s.options[s.preselected]);
+    const symbol = typed[q.isin];
+    let option;
+    if (symbol !== undefined) {
+      const s = await searchListings(w.host, q.isin, symbol);
+      option = s.options.find((o) => o.result.isExisting === true && o.result.canonicalSymbol === symbol);
+      if (!option) throw new Error("the typed search didn't find the asset");
+    } else {
+      const s = await suggestListings(w.host, q.isin);
+      if (s.preselected === undefined) throw new Error("no preselected listing");
+      option = s.options[s.preselected];
+    }
+    const r = await confirmListing(w.host, w.deps.locks, q.isin, option);
     if (!r.ok) throw new Error(`listing not confirmed: ${r.reason}`);
   }
   state = await firstRunState(w.deps, statement);

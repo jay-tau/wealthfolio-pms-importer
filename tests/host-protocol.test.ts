@@ -275,10 +275,13 @@ test("protocol: the wait: no event (the poll finds the holdings), no recalculati
   {
     const { w, accountId } = await inception();
     w.host.failRecalculation = true;
-    const outcome = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, st(S01)));
-    // The fake fires the error right after `import` stores the rows: the wait sees it, and the
-    // import fails with the checkpoint still open.
+    const screen = await evaluateDrop(w.deps, accountId, st(S01));
+    const base = w.host.calls.length;
+    const outcome = await importDrop(w.deps, screen);
+    // The fake fires the error right after `import` stores the rows: the wait sees it before its
+    // first read, and the import fails with the checkpoint still open.
     assert.ok(outcome.kind === "failed" && outcome.error.code === "recalculation-error" && outcome.batchOpen === true, JSON.stringify(outcome));
+    assert.equal(w.host.calls.slice(base).filter((c) => c === "holdings").length, 0, "no holdings read after the error");
     assert.equal(recordOf(w, accountId)!.to, null, "nothing published");
   }
   {

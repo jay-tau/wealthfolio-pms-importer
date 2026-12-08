@@ -1144,3 +1144,93 @@ test("mounted: a read queued behind one in flight doesn't start once its screen 
   await quiet();
   await p.close();
 });
+
+/** Made-up results: IND's search finds a listing a typed search on POW's card finds too, beside one of its own. */
+const sharedTickers = (p) => p.evaluate(() => {
+  const t = (symbol, name) => ({
+    symbol: `${symbol}.NS`, canonicalSymbol: symbol, canonicalExchangeMic: "XNSE", exchangeMic: "XNSE", exchange: "NSE", currency: "INR",
+    quoteType: "EQUITY", shortName: name, longName: name, score: 1,
+  });
+  window.harness.host.tickers = [
+    { isins: ["INE000X01014"], result: t("EXSHR", "SHARED MADE-UP LTD") },
+    { result: t("EXSLW", "SLOW MADE-UP LTD") },
+    { isins: ["INE000Y01012"], result: t("EXPOW", "EXAMPLE POWER LTD") },
+  ];
+});
+
+test("mounted: a search that settles in the same batch as the read after another card's answer is ranked again", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await sharedTickers(p);
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
+  await p.evaluate(() => {
+    const h = window.harness.host;
+    const hex = (s) => [...new TextEncoder().encode(s)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const slow = `listing:${hex("XNSE")}:${hex("EXSLW")}`;
+    window.gateA = new Promise((r) => (window.letGoA = r));
+    window.gateB = new Promise((r) => (window.letGoB = r));
+    h.hooks.push(async (e) => {
+      if (e.name !== "storageGet" || e.phase !== "before") return;
+      // The typed search's ranking waits on its second result's owner, having read the first as free.
+      if (e.args[0] === slow && !window.heldA) {
+        window.heldA = true;
+        await window.gateA;
+      }
+      // The read after the answer waits on POW's mapping, once the answer is in.
+      if (e.args[0] === "isin:INE000Y01012" && window.answered && !window.heldB) {
+        window.heldB = true;
+        await window.gateB;
+      }
+    });
+  });
+  await p.getByLabel("Search for EXAMPLE POWER ZQXV LTD's listing").fill("MADE-UP");
+  await p.getByRole("button", { name: "Search" }).nth(1).click();
+  await p.waitForFunction(() => window.heldA === true);
+  await p.evaluate(() => (window.answered = true));
+  await p.getByRole("button", { name: "Confirm this listing" }).first().click();
+  await p.waitForFunction(() => window.heldB === true);
+  // Both settle in one task: the search's (stale) result first, then the read.
+  await p.evaluate(() => {
+    window.letGoA();
+    window.letGoB();
+  });
+  await p.getByText("SLOW MADE-UP LTD", { exact: false }).waitFor();
+  await p.waitForTimeout(300);
+  const radios = await p.evaluate(() => [...document.querySelectorAll("fieldset label")].map((l) => ({ text: l.textContent.slice(0, 5), checked: l.querySelector("input").checked, disabled: l.querySelector("input").disabled })));
+  assert.deepEqual(radios, [{ text: "EXSHR", checked: false, disabled: true }, { text: "EXSLW", checked: true, disabled: false }], "taken by the other card: shown taken");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a retired screen's search that comes back after a read ranks nothing again", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await sharedTickers(p);
+  await p.evaluate(() => window.harness.holdSearches());
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
+  await p.getByLabel("Search for EXAMPLE POWER ZQXV LTD's listing").fill("MADE-UP");
+  await p.getByRole("button", { name: "Search" }).nth(1).click();
+  await p.waitForFunction(() => window.harness.pending().length === 1);
+  // The other card's answer, and the read after it, land while the search waits.
+  await p.getByRole("button", { name: "Confirm this listing" }).first().click();
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await p.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Search" && !b.disabled));
+  await p.evaluate(() => window.harness.clear());
+  await p.getByText("ISIN INE000Y01012").waitFor({ state: "detached" });
+  await p.evaluate(() => {
+    window.ownerReads = 0;
+    window.harness.host.hooks.push((e) => {
+      if (e.name === "storageGet" && e.phase === "before" && String(e.args[0]).startsWith("listing:")) window.ownerReads++;
+    });
+  });
+  await p.evaluate(() => window.harness.release("MADE-UP"));
+  await p.waitForTimeout(300);
+  // The search's own ranking (it was in flight, one owner read per result) finishes; no second one starts.
+  assert.equal(await p.evaluate(() => window.ownerReads), 2, "no ranking again after the screen was retired");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
