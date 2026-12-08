@@ -1534,17 +1534,19 @@ Each is added only with a real export, a made-up fixture in the same layout, and
     share-class rewrite, local lookups, and on a miss a provider search, recorded), and a trade
     still without a quote currency asks a provider for one (recorded: tests assert none ever is);
     `import` puts a trade on what its instrument finds (the upper-cased key, then a case-insensitive
-    match), and on a sent ID only when that finds nothing, keeping an equity's ID across a
-    quote-currency change (its identity is symbol, MIC and type), and prepares every row before
-    setting duplicates apart: its asset found or made, an inactive one made active again, an FX
-    asset for a row's currency other than the account's (cash rows too) or an asset's quote currency
-    other than both, and a quote from each trade on a manually priced asset, all kept whatever
-    happens next; `create` registers a currency pair with the base currency before the account, kept
-    when the create fails; `fxWrites` says which call wrote each FX asset; holdings floats are
-    converted at each value's least decimal scale, where 3.13.1 keeps the scale its arithmetic
-    gives, which can move the float a unit in its last place, well inside the check's ₹0.0001).
-    After every step: settled cash equals the Bank Book, lots equal Open Lots, no record ID is
-    stored twice, nothing is imported while a check fails, and the checkpoint never moves backwards.
+    match; 3.13.1's fallback to a sent ID still naming the row's identity never applies in the fake,
+    its lookup finding any such asset), makes a new asset under its canonical identity (symbol and
+    exchange in capitals), reads a blank account currency as the base currency's (USD the last
+    fallback), in `checkImport` too, and prepares every row before setting duplicates apart: its
+    asset found or made, an inactive one made active again, an FX asset for a row's currency other
+    than the account's (cash rows too) or an asset's quote currency other than both, and a quote
+    from each trade on a manually priced asset, all kept whatever happens next; `create` registers a
+    currency pair with the base currency before the account, kept when the create fails; `fxWrites`
+    says which call wrote each FX asset; holdings floats are converted at each value's least decimal
+    scale, where 3.13.1 keeps the scale its arithmetic gives, which can move the float a unit in its
+    last place, well inside the check's ₹0.0001). After every step: settled cash equals the Bank
+    Book, lots equal Open Lots, no record ID is stored twice, nothing is imported while a check
+    fails, and the checkpoint never moves backwards.
   - Shrunk failures are saved as fixtures. Hand-calculated fixtures stay as the independent
     expected answers.
 - **UI properties with [Bombadil](https://github.com/antithesishq/bombadil)**: it explores the page in
