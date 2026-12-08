@@ -12,10 +12,20 @@
 //   (3.13.1 joins accounts and drops archived ones), and `""` reads every account. JSON objects keep
 //   their keys' order (3.13.1 builds serde_json with `preserve_order`);
 // - `checkImport` returns the rows with decimals as numbers, a new `id`, the subtype canonicalised,
-//   cash rows' symbol, exchange, quote currency and type cleared, a sent asset ID kept, and a trade
+//   cash rows' symbol, exchange, quote currency and type cleared and a blank currency filled with
+//   the account's, a sent asset ID kept (and its asset's quote currency, quote mode and a blank
+//   currency filled from it when it exists: `hydrate_import_activity_from_asset_id`), and a trade
 //   without one resolved by its instrument key (`TYPE:SYMBOL@MIC`), whatever the existing asset's
-//   quote currency; `isDraft`, `forceImport`, `isExternal`, `metadata` and `comment` are echoed.
-//   Rows whose record ID is stored are flagged duplicates; tests can mark rows invalid or tamper;
+//   quote currency. A trade without an asset ID whose metadata isn't enough to skip resolution (no
+//   valid quote currency, or an equity with neither an exchange nor a known suffix:
+//   `reviewed_metadata_is_sufficient`) goes through the resolver instead: its symbol rewritten as
+//   Yahoo's share class (`ABC-A` is `ABC.A`), looked up locally, and on a miss searched for at a
+//   provider; and a trade still without a quote currency or an asset to take one from asks a
+//   provider for it (`fetch_provider_quote_ccy`). Both provider requests are recorded in
+//   `providerRequests` (no call the add-on makes should ever need one). A blank currency on a row
+//   that ends without one is an error. `isDraft`, `forceImport`, `isExternal`, `metadata` and
+//   `comment` are echoed. Rows whose record ID is stored are flagged duplicates; tests can mark
+//   rows invalid or tamper;
 // - `import([])` resolves with `success: false` ("Account is required for all activities."); a row
 //   with `isDraft: true` is stored DRAFT; `forceImport: true` skips the duplicate check; decimal
 //   strings are stored as given less any sign; a row for an account that doesn't exist rejects the
@@ -30,9 +40,12 @@
 //   such a row as a duplicate unless forced; `import` checks a trade's amount against quantity ×
 //   unit price × the asset's contract multiplier (its `metadata.contractMultiplier` as rust_decimal
 //   reads it, 1 by default) and stores it flagged `needsReview` when it's more than half a paisa off;
-//   a sent asset ID that's gone, or isn't the row's identity any more, is dropped and the row
-//   resolved by its instrument key (3.13.1's `resolved_submitted_asset_id`); a trade on a manually
-//   priced asset (`quoteMode: "MANUAL"`) writes a quote from its price (`quotes`);
+//   a sent asset ID that's gone, or isn't the row's identity any more (symbol, exchange, type; an
+//   equity's quote currency isn't part of it), is dropped and the row resolved by its instrument key
+//   (3.13.1's `resolved_submitted_asset_id`); before any row is stored, an inactive asset a row is
+//   on is made active again (assets_service.rs, "Reactivating previously deactivated asset"), and
+//   stays so whatever happens next; a trade on a manually priced asset (`quoteMode: "MANUAL"`)
+//   writes a quote from its price (`quotes`);
 // - `createMode: "late"`: `create` throws as the client gives up, and the account lands at
 //   `landCreates()`;
 // - `searchTicker` answers existing assets first (a substring of their symbol or name, a query with
@@ -88,6 +101,16 @@ export interface FakeAsset {
   aliases?: string[];
   /** "MANUAL": every trade's price is written into its quotes (`quotes`), as 3.13.1 does. Default MARKET. */
   quoteMode?: "MARKET" | "MANUAL";
+  /** False: deactivated; an import of a row on it makes it active again, as 3.13.1 does. Default active. */
+  isActive?: boolean;
+}
+
+/** A request `checkImport` would have made to a market data provider (3.13.1), recorded instead. */
+export interface ProviderRequest {
+  /** "symbol-search": the resolver's search after a local miss; "quote-currency": `fetch_provider_quote_ccy`. */
+  kind: "symbol-search" | "quote-currency";
+  /** The row's position in its call. */
+  row: number;
 }
 
 /** A quote 3.13.1 wrote into a manually priced asset from a trade. */
@@ -140,6 +163,29 @@ const TRADES = new Set(["BUY", "SELL"]);
 /** Wealthfolio's instrument type for a provider quote type: ETFs and funds are EQUITY. */
 const instrumentTypeOf = (quoteType: unknown) => (/^(STOCK|ETF|MUTUAL[_ ]?FUND|EQUITY)$/i.test(String(quoteType ?? "")) ? "EQUITY" : String(quoteType ?? "").toUpperCase());
 const instrumentKey = (type: unknown, symbol: unknown, mic: unknown) => `${String(type ?? "")}:${String(symbol ?? "")}@${String(mic ?? "")}`;
+/** The instrument types 3.13.1's import parses (`parse_instrument_type`); anything else is none. */
+const INSTRUMENT_TYPES = new Set(["EQUITY", "CRYPTO", "FX", "OPTION", "METAL", "BOND"]);
+/**
+ * 3.13.1's `reviewed_metadata_is_sufficient` for a row without an asset ID: a known instrument type,
+ * a quote currency of 3 to 5 letters, and then a manual quote mode, or for an equity an exchange or
+ * a known exchange suffix; other types need nothing more.
+ */
+function sufficientMetadata(r: Record<string, unknown>): boolean {
+  const type = String(r.instrumentType ?? "").trim().toUpperCase();
+  if (!INSTRUMENT_TYPES.has(type)) return false;
+  if (!/^[A-Za-z]{3,5}$/.test(String(r.quoteCcy ?? "").trim())) return false;
+  if (String(r.quoteMode ?? "").trim().toUpperCase() === "MANUAL") return true;
+  if (type !== "EQUITY") return true;
+  return String(r.exchangeMic ?? "").trim() !== "" || /\.(NS|BO)$/i.test(String(r.symbol ?? "").trim());
+}
+/** Yahoo's share-class notation as 3.13.1's resolver reads it (`yahoo_equity_provider_base_to_canonical`): `ABC-A` is `ABC.A`. */
+function shareClassSymbol(symbol: string): string {
+  const s = symbol.trim();
+  const at = s.lastIndexOf("-");
+  if (at <= 0) return s;
+  const cls = s.slice(at + 1);
+  return /^[A-Za-z]$/.test(cls) ? `${s.slice(0, at)}.${cls}` : s;
+}
 
 export class FakeHost implements HostPort {
   /** Wealthfolio's timezone setting: "" on a fresh install. */
@@ -172,6 +218,8 @@ export class FakeHost implements HostPort {
   lateCreates: NewAccount[] = [];
   /** Quotes written into manually priced assets from trades (3.13.1, for MANUAL assets only). */
   quotes: FakeQuote[] = [];
+  /** Requests `checkImport` would have sent to a market data provider (none is expected of the add-on). */
+  providerRequests: ProviderRequest[] = [];
   /** An import that inserts rows recalculates the holdings; false leaves them as they were. */
   autoRecalculate = true;
   /** After a recalculation, `onUpdateComplete` fires; false: it never does. */
@@ -272,7 +320,7 @@ export class FakeHost implements HostPort {
       timezoneSetting: this.timezoneSetting, accounts: this.accounts, rows: this.rows, assets: this.assets, storage: this.storage, tickers: this.tickers,
       invalid: this.invalid, importMode: this.importMode, late: this.late, createMode: this.createMode, lateCreates: this.lateCreates, quotes: this.quotes,
       autoRecalculate: this.autoRecalculate, emitEvents: this.emitEvents, failRecalculation: this.failRecalculation, holdingsPending: this.holdingsPending,
-      build: this.build, searchFails: this.searchFails, seq: this.seq, ids: this.ids, calculated: this.calculated,
+      build: this.build, searchFails: this.searchFails, seq: this.seq, ids: this.ids, calculated: this.calculated, providerRequests: this.providerRequests,
     };
     Object.assign(f, structuredClone(data), { now: this.now, tamperCheck: this.tamperCheck });
     return f;
@@ -356,7 +404,7 @@ export class FakeHost implements HostPort {
     return this.around("checkImport", [rows], () => {
       const first = new Map<string, number>();
       const out = rows.map((r, i) => {
-        const c = this.checkRow(r);
+        const c = this.checkRow(r, i);
         // A record ID an earlier row of this submission (same account) has: a duplicate of that line,
         // unless the row is already stored (that marker wins).
         const key = `${r.accountId}\u0000${String(r.sourceRecordId ?? "").trim()}`;
@@ -510,6 +558,17 @@ export class FakeHost implements HostPort {
   // -------------------------------------------------------------------------------------------------
   // Wealthfolio's behaviour
 
+  /**
+   * The existing asset `import` puts a trade on (3.13.1, resolved_submitted_asset_id): a sent asset ID
+   * while its asset exists and is still the row's identity (symbol, exchange and type: an equity's
+   * quote currency isn't part of it, asset_matches_submitted_identity), otherwise the instrument key's.
+   */
+  private importAsset(r: Record<string, unknown>): FakeAsset | undefined {
+    const given = typeof r.assetId === "string" && r.assetId !== "" ? this.assets.find((a) => a.id === r.assetId) : undefined;
+    const same = given !== undefined && given.symbol === r.symbol && given.exchangeMic === r.exchangeMic && given.instrumentType === r.instrumentType;
+    return (same ? given : undefined) ?? this.assetByKey(r.instrumentType, r.symbol, r.exchangeMic);
+  }
+
   private assetByKey(type: unknown, symbol: unknown, mic: unknown): FakeAsset | undefined {
     const key = instrumentKey(type, symbol, mic);
     return this.assets.find((a) => instrumentKey(a.instrumentType, a.symbol, a.exchangeMic) === key);
@@ -521,7 +580,7 @@ export class FakeHost implements HostPort {
     return this.rows.find((r) => r.accountId === accountId && r.sourceRecordId === id);
   }
 
-  private checkRow(r: ImportRow): CheckedRow {
+  private checkRow(r: ImportRow, row: number): CheckedRow {
     const num = (v: unknown) => (v === undefined || v === null ? null : Number(v));
     const trade = TRADES.has(r.activityType);
     const account = this.accounts.find((a) => a.id === r.accountId);
@@ -535,17 +594,58 @@ export class FakeHost implements HostPort {
       forceImport: (r as { forceImport?: boolean }).forceImport ?? false,
       errors: null, warnings: null, isValid: true, lineNumber: null, fxRate: null,
     };
+    const blank = (v: unknown) => v === undefined || v === null || String(v).trim() === "";
+    // The account's currency, or the base currency for an account without one (`resolve_currency`).
+    const accountCcy = account && !blank(account.currency) ? account.currency : "INR";
     if (trade) {
-      // A sent asset ID is kept (an unknown one too); otherwise the instrument key resolves it,
-      // whatever the existing asset's quote currency.
-      const asset = r.assetId !== undefined ? this.assets.find((a) => a.id === r.assetId) : this.assetByKey(r.instrumentType, r.symbol, r.exchangeMic);
-      if (r.assetId === undefined && asset) out.assetId = asset.id;
-      if (asset) out.symbolName = asset.name ?? null;
-      // The resolved asset's own quote mode (an existing one may be priced manually); a sent ID whose
-      // asset is gone hydrates nothing, so none is reported (3.13.1, hydrate_import_activity_from_asset_id).
-      if (asset) out.quoteMode = asset.quoteMode ?? "MARKET";
-      // A quote currency not sent is the resolved asset's (3.13.1 resolves it from the asset first).
-      if ((r.quoteCcy === undefined || r.quoteCcy === null) && asset) out.quoteCcy = asset.quoteCcy;
+      const sentId = typeof r.assetId === "string" && r.assetId.trim() !== "" ? r.assetId.trim() : undefined;
+      // hydrate_import_activity_from_asset_id: what the row leaves out, from the asset its ID names,
+      // when that asset exists (a sent ID whose asset is gone hydrates nothing).
+      const named = sentId === undefined ? undefined : this.assets.find((a) => a.id === sentId);
+      if (named) {
+        if (blank(out.symbol)) out.symbol = named.symbol;
+        if (out.exchangeMic === null) out.exchangeMic = named.exchangeMic;
+        if (out.quoteCcy === null) out.quoteCcy = named.quoteCcy;
+        if (out.instrumentType === null) out.instrumentType = named.instrumentType;
+        out.quoteMode = named.quoteMode ?? "MARKET";
+        if (blank(out.currency)) out.currency = named.quoteCcy;
+      }
+      // A trade without an ID: metadata enough to skip the resolver (reviewed_metadata_is_sufficient)
+      // is looked up by its instrument key (find_existing_asset_id); otherwise the resolver rewrites
+      // the symbol as Yahoo's share class, looks it up locally, and on a miss asks a provider.
+      let resolved: FakeAsset | undefined;
+      if (sentId === undefined) {
+        if (sufficientMetadata(out)) resolved = this.assetByKey(out.instrumentType, out.symbol, out.exchangeMic);
+        else {
+          const canonical = shareClassSymbol(String(out.symbol ?? ""));
+          resolved = this.assetByKey(out.instrumentType ?? "EQUITY", canonical, out.exchangeMic) ?? this.assets.find((a) => (a.aliases ?? []).includes(String(out.symbol ?? "")));
+          if (!resolved) this.providerRequests.push({ kind: "symbol-search", row });
+          out.symbol = resolved?.symbol ?? canonical;
+        }
+      }
+      // A sent asset ID is kept (an unknown one too), and an existing asset's own quote mode reported
+      // (one may be priced manually).
+      const existingId = sentId ?? resolved?.id;
+      if (existingId !== undefined) out.assetId = existingId;
+      const existing = existingId === undefined ? undefined : this.assets.find((a) => a.id === existingId);
+      if (existing) {
+        out.symbolName = existing.name ?? null;
+        if (out.quoteMode === null) out.quoteMode = existing.quoteMode ?? "MARKET";
+      }
+      // A quote currency still missing: the asset's, or else a provider's (with the exchange's as a fallback).
+      if (out.quoteCcy === null) {
+        if (existing) out.quoteCcy = existing.quoteCcy;
+        else {
+          this.providerRequests.push({ kind: "quote-currency", row });
+          out.quoteCcy = out.exchangeMic === "XNSE" || out.exchangeMic === "XBOM" ? "INR" : blank(out.currency) ? accountCcy : out.currency;
+        }
+      }
+      if (blank(out.currency)) out.currency = existing?.quoteCcy ?? accountCcy;
+    } else if (blank(out.currency)) out.currency = accountCcy;
+    // validate_currency: a row still without a currency is an error.
+    if (blank(out.currency)) {
+      out.isValid = false;
+      out.errors = { currency: ["Activity currency is missing in the import data."] };
     }
     if (!account) {
       out.isValid = false;
@@ -586,6 +686,12 @@ export class FakeHost implements HostPort {
       return r.forceImport === true || (!repeat && !this.storedId(r.accountId as string, r.sourceRecordId));
     });
     const stored = this.importMode === "short" && fresh.length > 0 ? fresh.slice(0, -1) : fresh;
+    // 3.13.1 prepares every row's asset before storing any (assets_service.rs): an inactive one is
+    // made active again then, and stays so even when no row lands.
+    for (const r of fresh) {
+      const asset = TRADES.has(String(r.activityType)) ? this.importAsset(r) : undefined;
+      if (asset && asset.isActive === false) asset.isActive = true;
+    }
     let assetsCreated = 0;
     const persisted: { index: number; activityId: string }[] = [];
     const touched = new Set<string>();
@@ -593,13 +699,7 @@ export class FakeHost implements HostPort {
       const trade = TRADES.has(String(r.activityType));
       let assetId: string | null = null;
       if (trade) {
-        // 3.13.1 (resolved_submitted_asset_id): a sent asset ID that's gone, or that isn't the row's
-        // identity (symbol, exchange, type, quote currency) any more, is dropped, and the row is
-        // resolved by its instrument key, as one sent without an ID.
-        const given = typeof r.assetId === "string" && r.assetId !== "" ? this.assets.find((a) => a.id === r.assetId) : undefined;
-        const same = given !== undefined && given.symbol === r.symbol && given.exchangeMic === r.exchangeMic && given.instrumentType === r.instrumentType
-          && given.quoteCcy === r.quoteCcy;
-        let asset = (same ? given : undefined) ?? this.assetByKey(r.instrumentType, r.symbol, r.exchangeMic);
+        let asset = this.importAsset(r);
         if (!asset) {
           asset = this.addAsset({
             symbol: String(r.symbol), exchangeMic: String(r.exchangeMic), quoteCcy: String(r.quoteCcy), instrumentType: String(r.instrumentType),
