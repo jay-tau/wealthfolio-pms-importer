@@ -34,6 +34,7 @@ test("agy 1: an XNSE symbol as 3.13.1's check reads it and as its import names a
     ["EXIND.AE", "EXIND.AE", "EXIND.AE"],
     // Yahoo's FX and futures marks go, whatever the venue.
     ["EXIND=X", "EXIND", "EXIND"],
+    ["EXIND=F", "EXIND", "EXIND"],
   ];
   for (const [symbol, checked, created] of cases) {
     assert.equal(checkedSymbol(symbol), checked, JSON.stringify(symbol));
