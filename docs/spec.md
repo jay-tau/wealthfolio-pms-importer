@@ -1365,27 +1365,33 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   row, an edit), C3 facts and archived flag; its ISIN's mapping; its listing's owner key (gone, or
   another ISIN's) and a change's old one; the `isins` index; its asset's profile (quote mode,
   multiplier, identity) and owner (another ISIN's claim); a new asset for an unresolved listing; a
-  deleted asset back; its client's choice; a committed interval key; and the timezone (9,310 pairs,
-  6,259 of them changing the state; the rest, a change with nothing to act on at that point, are
-  counted as no-ops). Each pair runs from a fork of the operation's set-up state, and its reference
-  is forked at the change: the change applied, then the operation started afresh there in a new
-  session, the old run's later effects never in it. A run that succeeded must write what the
-  reference writes (an owner key no mapping backs, and an interval key under a generation no record
-  names, are never read, so they count as absent, and a generation, being random, is compared as
-  one); a run that failed may leave, after the change, only what the protocol leaves on purpose
-  (staging, uncommitted interval keys, asset recording, a confirmation's index entry and owner key),
-  and rows only if the reference sends the very same ones; and no add-on row may be left that its
-  record doesn't cover, nor a quote written for a MANUAL asset. A change is excused only inside a
-  validation group (marked in the code; a write with one read right before it is a group of that
-  read) that read the changed dependency before it and whose write is still to come: the import's
-  runs from its final guard to `import`, the stated exception. Changes after an operation's last
-  write, or to the very key it has just published, are counted apart, the invariants still checked.
-  Its findings are fixed: in round 4, an account archived while a mapping change's guard read asset
+  deleted asset back; its client's choice; a committed interval key, and one the drop writes; a
+  second traded asset's quote mode; and the timezone (10,521 pairs, 6,769 of them changing the
+  state; the rest, a change with nothing to act on at that point, are counted as no-ops). Each pair
+  runs from a fork of the operation's set-up state, and its reference is forked at the change: the
+  change applied, then the operation started afresh there in a new session, the old run's later
+  effects never in it. A run that succeeded must write what the reference writes (an owner key no
+  mapping backs, and an interval key under a generation no record names, are never read, so they
+  count as absent, and a generation, being random, is compared as one); a run that failed may leave,
+  after the change, only what the protocol leaves on purpose (staging, uncommitted interval keys,
+  asset recording, a confirmation's index entry and owner key), and rows only if the reference sends
+  the very same ones; and no add-on row may be left that its record doesn't cover, nor a quote
+  written for a MANUAL asset. A change is excused only inside a validation group (marked in the
+  code; a write with one read right before it is a group of that read) that read the changed
+  dependency before it and whose write is still to come: the import's runs from its final guard to
+  `import`. Wherever a change falls, a quote written for a MANUAL asset fails the sweep unless the
+  change came inside the stated exception: before the mark's record re-read, the mark, the zone read
+  or `import` itself, the last four calls, checked by structure on each clean run. (Run against the
+  previous final guard, this rule finds the case it was written for: a second traded asset switched
+  to manual pricing while the guard read a later profile.) Changes after an operation's last write,
+  or to the very key it has just published, are counted apart, the invariants still checked. Its
+  findings are fixed: in round 4, an account archived while a mapping change's guard read asset
   profiles, a manual asset appearing after the final guard's re-resolution, an account hidden or a
   committed row edited between Forget's or a release's writes, another client's record on an account
   just created; in round 5, a created account changed before its choice was saved, a confirmation
   that left an index entry or owner key a reconfirmation repairs, and a recovery sending only cash
-  without re-reading the assets step 1 checked.
+  without re-reading the assets step 1 checked; in round 6, an interval key the drop wrote deleted
+  before its checkpoint.
 - **Property tests with [Hegel](https://hegel.dev/)** (TypeScript):
   - A generator of made-up, internally consistent periods (deposits, buys with and without STT,
     sales across lots, pending trades, sub-paisa precision, half-paisa ties) that renders them in the
@@ -1394,9 +1400,13 @@ Each is added only with a real export, a made-up fixture in the same layout, and
     tampering fails its check and no other, except that a holdings change (C7) also fails C8.
   - Stateful tests over sequences of drops (overlap, re-drop, gap, a crash between import and
     checkpoint, recovery; each interruption drawn from every call the run makes, counted first on a
-    copy of the world, and asserted to land) against an in-memory fake of the host. After every
-    step: settled cash equals the Bank Book, lots equal Open Lots, no record ID is stored twice,
-    nothing is imported while a check fails, and the checkpoint never moves backwards.
+    copy of the world, and asserted to land) against an in-memory fake of the host (as 3.13.1 does:
+    holdings withheld until calculated, cash dust left out, activities newest first, replies copied
+    before after-hooks; holdings floats are converted at each value's least decimal scale, where
+    3.13.1 keeps the scale its arithmetic gives, which can move the float a unit in its last place,
+    well inside the check's ₹0.0001). After every step: settled cash equals the Bank Book, lots
+    equal Open Lots, no record ID is stored twice, nothing is imported while a check fails, and the
+    checkpoint never moves backwards.
   - Shrunk failures are saved as fixtures. Hand-calculated fixtures stay as the independent
     expected answers.
 - **UI properties with [Bombadil](https://github.com/antithesishq/bombadil)**: it explores the page in
