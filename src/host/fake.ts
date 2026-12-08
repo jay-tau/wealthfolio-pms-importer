@@ -758,25 +758,34 @@ export class FakeHost implements HostPort {
     // each trade on a manually priced asset. All stay, even when no row lands.
     let assetsCreated = 0;
     const assetOf = new Map<Record<string, unknown>, FakeAsset>();
+    // 3.13.1 keeps one asset spec per key, the asset found's ID or else the new asset's instrument
+    // key (`{TYPE}:{SYMBOL}@{MIC}`, the symbol as parsed, in capitals), and gives every trade of a
+    // key that spec's asset (activities_service.rs, the dedupe before ensure_assets): an existing
+    // asset whose ID is another listing's new instrument key takes both listings' trades.
+    const byKey = new Map<string, FakeAsset>();
     const currencyOf = new Map<Record<string, unknown>, string>();
     for (const r of rows) {
       const accountCcy = this.accountCurrency(this.accounts.find((a) => a.id === r.accountId));
       const sent = String(r.currency ?? "");
       let asset: FakeAsset | undefined;
       if (TRADES.has(String(r.activityType))) {
-        asset = this.importAsset(r);
+        const found = this.importAsset(r);
+        const mic = rustTrim(String(r.exchangeMic)).toUpperCase();
+        const parsed = mic === "XNSE" ? checkedSymbol(String(r.symbol)) : rustTrim(String(r.symbol));
+        const key = found?.id ?? `${String(r.instrumentType)}:${parsed.toUpperCase()}@${mic}`;
+        asset = byKey.get(key) ?? found;
         if (!asset) {
           // Made under its canonical identity (assets_model.rs, canonicalize_market_identity): the
           // symbol trimmed and in capitals, on XNSE a matching suffix stripped (identity.ts), from
           // the symbol build_asset_spec already parsed once (so `EXIND.NS.NS` makes `EXIND`); the
           // exchange in capitals.
-          const mic = rustTrim(String(r.exchangeMic)).toUpperCase();
           asset = this.addAsset({
-            symbol: mic === "XNSE" ? createdSymbol(checkedSymbol(String(r.symbol))) : rustTrim(String(r.symbol)).toUpperCase(), exchangeMic: mic, quoteCcy: String(r.quoteCcy),
+            symbol: mic === "XNSE" ? createdSymbol(parsed) : parsed.toUpperCase(), exchangeMic: mic, quoteCcy: String(r.quoteCcy),
             instrumentType: String(r.instrumentType), ...(typeof r.symbolName === "string" ? { name: r.symbolName } : {}),
           });
           assetsCreated++;
         }
+        if (!byKey.has(key)) byKey.set(key, asset);
         if (asset.isActive === false) asset.isActive = true;
         assetOf.set(r, asset);
       }

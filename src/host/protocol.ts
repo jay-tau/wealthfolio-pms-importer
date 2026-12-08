@@ -74,7 +74,7 @@ import { type HostDeps, PendingHolds, SEND_WINDOW_MS } from "./deps.ts";
 import { HostError, asHostError } from "./errors.ts";
 import { type Evaluation, canonical, evaluateDrop } from "./evaluate.ts";
 import { INR, LISTINGS_LOCK, type StoredListing, assetIssue, assetOwner, coreListing, recordAssetIdHeld, toCoreListings, validAssetId } from "./listings.ts";
-import { createdSymbol } from "./identity.ts";
+import { checkedSymbol, createdSymbol } from "./identity.ts";
 import { accountLockKey } from "./lock.ts";
 import { normaliseActivities } from "./normalise.ts";
 import { groupStarts } from "./probe.ts";
@@ -203,6 +203,7 @@ async function planAndSend(deps: HostDeps, screen: Evaluation, run: Run): Promis
     const payload = importPayload(rows, checked);
     // Every concrete asset re-read (profile, quote mode, multiplier, owner), no asset under two ISINs.
     await verifyAssets(host, analysis, fresh.listings, fresh.stored.activities, payload, staged.batch!.assets);
+    expectOwnPreparationKeys(payload, analysis);
     for (const r of payload) if (isTrade(r) && r.assetId !== undefined) sentAssets.set(r.sourceRecordId, r.assetId);
     // The final guard, just before submitting (spec §7.2's tab rule, as far as `import` allows):
     // the account's activities, its C3 facts (3.13.1's import doesn't apply the add-on's account
@@ -600,6 +601,28 @@ function messages(v: unknown): { any: boolean; keys: string[] } | undefined {
   return { any, keys: Object.keys(v) };
 }
 const isTrade = (r: { activityType: string }) => r.activityType === "BUY" || r.activityType === "SELL";
+
+/**
+ * 3.13.1's `import` keeps one asset spec per key before it finds or makes the assets
+ * (activities_service.rs, the spec dedupe after build_asset_spec): a trade's key is the asset ID it
+ * goes with, or else the instrument key of the asset it would make (AssetSpec::instrument_key,
+ * `{TYPE}:{SYMBOL}@{MIC}`, the symbol as the check reads it, in capitals; the MIC in capitals). Two
+ * securities whose trades share a key land on one asset: an existing asset whose ID is another
+ * security's new instrument key. Refused before the mark, naming every trade of the shared key.
+ */
+function expectOwnPreparationKeys(payload: readonly ImportRow[], analysis: DropAnalysis): void {
+  const byKey = new Map<string, { isins: Set<string>; ids: string[] }>();
+  for (const r of payload) {
+    if (!isTrade(r)) continue;
+    const key = r.assetId ?? `${r.instrumentType}:${checkedSymbol(r.symbol ?? "").toUpperCase()}@${(r.exchangeMic ?? "").trim().toUpperCase()}`;
+    const entry = byKey.get(key) ?? { isins: new Set<string>(), ids: [] };
+    entry.isins.add(analysis.isinOf[r.sourceRecordId] ?? "");
+    entry.ids.push(r.sourceRecordId);
+    byKey.set(key, entry);
+  }
+  const shared = [...byKey.values()].filter((e) => e.isins.size > 1).flatMap((e) => e.ids);
+  if (shared.length) throw new HostError("asset-key-shared", { recordIds: shared.sort() });
+}
 
 /**
  * Whether `checkImport` changed a field the add-on sent (its resolved fields aside): the type, account,
