@@ -1001,20 +1001,29 @@ the `isins` index for the mapped ISINs).
   limit leaves the outcome uncertain the same way). So immediately before the last timezone re-read
   and `import` (step 3), the record is written with the batch marked submitted, with the instant,
   and with the asset each ISIN's trades go out with explicitly (`assets`, ISIN → asset ID; below); a
-  new mark clears `settled`. The run then hands the rows to `import` only if, checked synchronously
-  right before it, no more than five minutes have passed since its mark on the monotonic clock: the
-  client's 300-second budget must still fit inside the ten-minute hold, or another session could
-  wait the hold out, recover and forget the account while these rows can still land. Too late, it
-  sends nothing; the batch stays marked, held like any unsettled one. Once `import` answers,
-  whatever its summary says, the record is re-read and written again with `settled: true`: none of
-  that submission's rows can land later. A marked batch is never released (below); only the same
-  drop recovers it. While the latest submission isn't settled (its `import` never answered: a lost
-  reply, the client's timeout, or a failure between the mark and `import`), it may still land,
-  whatever rows an earlier attempt of the batch left visible: a recovery that still has rows to send
-  (the plan's missing rows; with none missing, everything planned is stored, and the batch goes on
-  to its checks), and Forget, refuse with a fixed text ("An earlier import of these files was handed
-  to Wealthfolio and never answered, and rows it was sent don't show yet: it may still finish. Wait
-  ten minutes from when the add-on first saw it (reloading the add-on starts the ten minutes again),
+  new mark clears `settled`. A new mark gets a new instant: the wall clock's, or a millisecond after
+  the batch's last mark when that's later (a retry in the same millisecond, or with the clock set
+  back), so each submission's hold key is its own (a session that saw the last mark doesn't count
+  the new one's ten minutes from then); a mark ahead of the clock only lengthens the wall-clock half
+  of the hold, which a clock set back already did for the last mark. The run then hands the rows to
+  `import` only if, checked synchronously right before it, no more than four minutes have passed
+  since its mark on the monotonic clock: the client's 300-second budget, and a minute for the
+  request's transit (the check runs in the add-on's frame before the call is posted, and neither the
+  bridge nor the host bounds how long the request takes to reach the command), must still fit inside
+  the ten-minute hold, or another session could wait the hold out, recover and forget the account
+  while these rows can still land. Too late, it sends nothing; the batch stays marked, held like any
+  unsettled one. A page paused longer than that between the check and the command starting (a frozen
+  or suspended tab) can still deliver the request after the hold: an accepted limit, the hold being
+  longer than any pause the host's own budgets allow for. Once `import` answers, whatever its
+  summary says, the record is re-read and written again with `settled: true`: none of that
+  submission's rows can land later. A marked batch is never released (below); only the same drop
+  recovers it. While the latest submission isn't settled (its `import` never answered: a lost reply,
+  the client's timeout, or a failure between the mark and `import`), it may still land, whatever
+  rows an earlier attempt of the batch left visible: a recovery that still has rows to send (the
+  plan's missing rows; with none missing, everything planned is stored, and the batch goes on to its
+  checks), and Forget, refuse with a fixed text ("An earlier import of these files was handed to
+  Wealthfolio and never answered, and rows it was sent don't show yet: it may still finish. Wait ten
+  minutes from when the add-on first saw it (reloading the add-on starts the ten minutes again),
   then drop the same files again") until both have passed: 10 minutes of wall-clock time after the
   mark, twice the client's budget, and 10 minutes on the session's monotonic clock since the session
   marked the batch, or first read the mark (as soon as any of its reads of the record sees it: the
@@ -1116,9 +1125,9 @@ the `isins` index for the mapped ISINs).
   - confirming a listing: the index (the index); the listing's owner key (the listing's owner,
     after the index write); the mapping (on a change, the whole guard again; the chosen existing
     asset's owner; the index; the mapping; the owner key as stored); the old owner key's delete (the
-    old owner key); then what a confirmation of the same listing repairs (the index; the owner key);
-    clearing a deleted asset: the mapping (the mapping, after the profile read), then the owner
-    key's delete (the owner key);
+    old owner key, then the mapping); then what a confirmation of the same listing repairs (the
+    index; the owner key: the listing's owner, then the mapping); clearing a deleted asset: the
+    mapping (the mapping, after the profile read), then the owner key's delete (the owner key);
   - the first run: remembering a chosen account (the account read again and judged again, its
     emptiness included, then its record, then this client's saved choice: another account this
     client can still use, saved meanwhile by another tab, isn't replaced; judging an old choice
@@ -1178,7 +1187,7 @@ the `isins` index for the mapped ISINs).
      otherwise stop with a fixed text, sending nothing. Re-read the record, then mark the batch
      submitted, with its bindings (above). Re-read Wealthfolio's effective timezone just before
      `import`: if it isn't the pinned one (the user changed it during the import), stop, sending
-     nothing, and leave the batch open; so too when more than five minutes have passed since the
+     nothing, and leave the batch open; so too when more than four minutes have passed since the
      mark (above). Import; once it answers, re-read the record and write it with the submission
      settled (above); read back, resolve the assets and check the rows (`commit`) before any asset
      is recorded (§5); wait (§6); re-read. Every planned row must be stored once and POSTED, not
