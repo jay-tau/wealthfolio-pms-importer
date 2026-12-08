@@ -4,17 +4,13 @@
 //
 // Usage: pnpm bombadil [--time-limit 3m]
 //
-// Needs, beside this repository's own dependencies:
-// - Bombadil 0.8.1: `pnpm add -D @antithesishq/bombadil@0.8.1`. Its npm package carries prebuilt
-//   native binaries (Linux x64 and arm64, macOS arm64; about 48 MB unpacked, no install script)
-//   and the TypeScript types the specification uses. Not a dependency yet: the coordinator decides.
-// - A Chromium: Playwright's headless shell, which CI already installs
-//   (`pnpm exec playwright-core install chromium`), passed to Bombadil as CHROME.
+// Needs Bombadil 0.8.1 (a dev dependency: its npm package carries prebuilt native binaries for Linux
+// x64 and arm64 and macOS arm64, with no install script) and a Chromium: Playwright's, which CI
+// already installs (`pnpm exec playwright-core install chromium`), passed to Bombadil as CHROME.
 // Exit codes: 0, no property violated within the time limit; 2, a property violated (Bombadil's
 // own); 1, anything else, Bombadil missing included.
 
 import { existsSync, mkdtempSync, readFileSync, writeFileSync, copyFileSync } from "node:fs";
-import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import react from "@vitejs/plugin-react";
@@ -23,9 +19,8 @@ import { build } from "vite";
 const bin = resolve("node_modules/@antithesishq/bombadil/bin/bombadil.js");
 if (!existsSync(bin)) {
   console.error([
-    "Bombadil isn't installed, so its properties can't run. It needs:",
-    "  pnpm add -D @antithesishq/bombadil@0.8.1   (prebuilt native binaries in the npm package; no install script)",
-    "  pnpm exec playwright-core install chromium  (its Chromium, passed as CHROME; CI installs it already)",
+    "Bombadil isn't installed (pnpm install --frozen-lockfile installs it), or has no binary for this platform.",
+    "  It also needs Playwright's Chromium: pnpm exec playwright-core install chromium",
     "The same properties are checked after every check screen by pnpm test:browser.",
   ].join("\n"));
   process.exit(1);
@@ -67,20 +62,21 @@ const drops = sets.map((files) => Object.values(files).map((p) => {
 writeFileSync(join(dir, "drops.ts"), `// Written by tests/bombadil/run.mjs: made-up fixtures only.\nexport const DROPS: string[][] = ${JSON.stringify(drops)};\nexport const FORBIDDEN: string[] = ${JSON.stringify([...forbidden])};\n`);
 copyFileSync("tests/bombadil/spec.ts", join(dir, "spec.ts"));
 
-// The harness, at top level, under Wealthfolio 3.13.1's add-on CSP with its own hash.
+// The harness, at top level. Without Wealthfolio's add-on CSP: Bombadil instruments the page's
+// scripts for its coverage-guided exploration, which a hash-based CSP would then refuse to run
+// (pnpm test:browser runs the same harness under that CSP, in its sandboxed frame).
 const output = await build({
   configFile: false, logLevel: "silent", cacheDir: join(dir, "vite-cache"), plugins: [react()],
   define: { "process.env.NODE_ENV": JSON.stringify("production") },
   build: { write: false, minify: false, lib: { entry: "tests/browser/harness.tsx", formats: ["iife"], name: "harness" } },
 });
 const script = (Array.isArray(output) ? output[0] : output).output[0].code.replace(/<\/script/gi, "<\\/script");
-const hash = createHash("sha256").update(script).digest("base64");
-const csp = `default-src 'none'; script-src 'sha256-${hash}' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'`;
 // The harness posts to its parent when it's ready; at top level that's itself, which is harmless.
-writeFileSync(join(dir, "harness.html"), `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><div id="root"></div><script>${script}</script>`);
+writeFileSync(join(dir, "harness.html"), `<!doctype html><meta charset="utf-8"><div id="root"></div><script>${script}</script>`);
 
 const run = spawnSync(process.execPath, [bin, "browser", "test", "--headless", "--exit-on-violation", "--time-limit", limit, "--output-path", join(dir, "out"), `file://${join(dir, "harness.html")}`, join(dir, "spec.ts")], {
-  stdio: "inherit", env: { ...process.env, CHROME: chrome },
+  // Bombadil's own temporary files (Chrome's profile among them) go into the run folder, not /tmp.
+  stdio: "inherit", env: { ...process.env, CHROME: chrome, TMPDIR: dir },
 });
 const code = run.status ?? 1;
 console.log(code === 0 ? "Bombadil: no property violated" : code === 2 ? "Bombadil: a property was violated" : `Bombadil failed (exit ${code})`);

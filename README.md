@@ -104,10 +104,10 @@ show on the web build. It writes under a new `/var/tmp/pms-realhost-XXXXXX` and 
 containers. Not in CI.
 
 `pnpm bombadil` runs [Bombadil](https://github.com/antithesishq/bombadil)'s UI properties
-(`tests/bombadil/spec.ts`) on the browser test's harness, made-up fixtures only. Bombadil isn't a
-dependency yet: it needs `pnpm add -D @antithesishq/bombadil@0.8.1` (its npm package carries
-prebuilt native binaries) and Playwright's Chromium. `pnpm test:browser` checks the same properties
-after every check screen.
+(`tests/bombadil/spec.ts`) on the browser test's harness in Playwright's Chromium, made-up fixtures
+only, for three minutes by default (`--time-limit 10m` for longer). Bombadil is a dev dependency;
+its npm package carries prebuilt native binaries (Linux x64 and arm64, macOS arm64), so it doesn't
+run on Windows. `pnpm test:browser` checks the same properties after every check screen.
 
 ## Contributing
 

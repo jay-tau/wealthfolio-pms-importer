@@ -47,6 +47,7 @@
     "recharts": "^3.7.0"
   },
   "devDependencies": {
+    "@antithesishq/bombadil": "0.8.1",
     "@hegeldev/hegel": "0.6.3",
     "@tailwindcss/vite": "^4.1.13",
     "@tanstack/react-query": "^5.90.20",

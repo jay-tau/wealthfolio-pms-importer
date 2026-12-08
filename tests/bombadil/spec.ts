@@ -5,11 +5,10 @@
 // `drops.ts`, which names them, and runs `bombadil browser test` on it. Never against a real
 // Wealthfolio or real data.
 //
-// Not type-checked by `pnpm lint` (tsconfig.json leaves tests/bombadil out): its types come from
-// @antithesishq/bombadil, which isn't a dependency yet (see run.mjs).
+// Type-checked by `pnpm lint` against tests/bombadil/drops.ts, an empty stand-in for the run's own.
 
-import { actions, always, eventually, extract, now, weighted } from "@antithesishq/bombadil";
-import { registerCustomAction } from "@antithesishq/bombadil/browser";
+import { always, eventually, now } from "@antithesishq/bombadil";
+import { actions, extract, registerCustomAction, weighted } from "@antithesishq/bombadil/browser";
 import { clicks, inputs, scroll, waitOnce } from "@antithesishq/bombadil/browser/defaults/actions";
 import { noUncaughtExceptions, noUnhandledPromiseRejections } from "@antithesishq/bombadil/browser/defaults/properties";
 // Written by run.mjs: each drop's file paths, and the values those files hold that must never show.
@@ -118,11 +117,14 @@ const harnessActions = weighted([
 ]);
 
 /** The one generator Bombadil registers: the defaults and the harness's own, weighted. */
+// Drops start a flow over, so they're rarer than clicks and waits, which let a check finish and an
+// import run its course (a first 3-minute run at 4 drops to 6 clicks pressed Import 8 times in 4,390
+// actions, and never confirmed a Forget).
 export const explore = weighted([
-  [6, clicks],
-  [4, dropFiles],
+  [10, clicks],
+  [2, dropFiles],
   [1, inputs],
   [1, scroll],
-  [1, waitOnce],
+  [3, waitOnce],
   [1, harnessActions],
 ]);
