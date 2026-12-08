@@ -438,12 +438,23 @@ async function newModel(h: History, starts: number[]): Promise<Model> {
   return m;
 }
 
+/** One run of the machine on a drawn history and drop starts. */
+async function property(tc: TestCase): Promise<void> {
+  const h = tc.draw(histories({ maxDays: 6 }));
+  const starts = tc.draw(gs.arrays(gs.integers({ minValue: 1, maxValue: Math.max(1, h.days.length - 1) }), { maxSize: 3 })).sort((x: number, y: number) => x - y);
+  await hegel.stateful.runAsync(tc, machine, await newModel(h, starts), { stepCount: 8 });
+}
+
+/**
+ * A fixed seed whose 150 cases hit every path the test asserts happened below. Random cases find
+ * what they find; with this batch beside them, a rare path (`forget forgotten`) that a random
+ * batch happened to miss can't fail the check. A change that stops these cases reaching a path
+ * fails every run, never now and then.
+ */
+const COVERAGE_SEED = 1n;
+
 test("host stateful: drops, overlaps, gaps and Forget, interrupted at any call, keep cash, lots, record IDs and the checkpoint right", () =>
-  hegel.testAsync(async (tc) => {
-    const h = tc.draw(histories({ maxDays: 6 }));
-    const starts = tc.draw(gs.arrays(gs.integers({ minValue: 1, maxValue: Math.max(1, h.days.length - 1) }), { maxSize: 3 })).sort((x: number, y: number) => x - y);
-    await hegel.stateful.runAsync(tc, machine, await newModel(h, starts), { stepCount: 8 });
-  }, { testCases: 150 }).then(() => {
+  hegel.testAsync(property, { testCases: 150 }).then(() => hegel.testAsync(property, { testCases: 150, seed: COVERAGE_SEED })).then(() => {
     const seen = Object.fromEntries([...stats].sort());
     if (process.env.PMS_STATS) console.log(JSON.stringify(seen, null, 1));
     // The broad paths happened (every stage's failures are swept call by call in host-protocol.test.ts).
