@@ -62,7 +62,7 @@
 // waits this way; one that sends nothing and completes no batch doesn't wait.
 
 import {
-  type AccountFacts, type AccountRecord, type DropAnalysis, type Listing, type Listings, accountKey, commit, fifoReplay, instantSeconds, intervalKey, recordWithBatch,
+  type AccountFacts, type AccountRecord, type DropAnalysis, type Listing, type Listings, accountKey, commit, fifoReplay, instantSeconds, intervalKey, isValidSubmissionId, recordWithBatch,
   serializeRecord,
   timezoneMatches,
 } from "../core/index.ts";
@@ -227,6 +227,10 @@ async function planAndSend(deps: HostDeps, screen: Evaluation, run: Run): Promis
     // set back or corrected, or in a new generation, never shares an earlier submission's hold.
     const submittedAt = deps.clock.now();
     const submissionId = deps.random.submission();
+    // Only what the record reader accepts is written (as the stage writer checks a generation): a mark
+    // it couldn't read would leave recovery an unreadable record.
+    if (!Number.isSafeInteger(submittedAt) || submittedAt < 0) throw new RangeError("a mark's time is whole, non-negative epoch milliseconds");
+    if (!isValidSubmissionId(submissionId)) throw new RangeError("a submission ID is 1 to 64 of A–Z a–z 0–9 _ . -");
     const { settled: _, ...unsettled } = staged.batch!;
     current = { ...staged, batch: { ...unsettled, submittedAt, submissionId, ...withBindings(staged.batch!.assets, payload, analysis) } };
     const markedAt = deps.clock.monotonic();

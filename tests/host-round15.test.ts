@@ -89,3 +89,23 @@ test("Codex 4: with an open, marked batch that binds no asset, an asset only sta
   assert.ok(done);
   assert.deepEqual(e.blockers.filter((b) => b.code.startsWith("asset-")), [{ code: "asset-deleted-meanwhile", security: e.isins.indexOf(IND) }]);
 });
+
+// ---------------------------------------------------------------------------------------------------
+// Codex 6, agy 1: a mark's values checked before it's written
+
+test("Codex 6, agy 1: a submission ID or a mark time the record reader would refuse is never written: nothing is marked or sent", async () => {
+  for (const bad of ["id", "time"] as const) {
+    const w = world();
+    const accountId = await answerFirstRun(w, statementOf(S01));
+    const deps = bad === "id"
+      ? { ...w.deps, random: { ...w.deps.random, submission: () => "not a:valid id" } }
+      : { ...w.deps, clock: { ...w.deps.clock, now: () => w.clock.now() + 0.5 } };
+    const screen = await evaluateDrop(deps, accountId, statementOf(S01));
+    const base = w.host.calls.length;
+    const o = await importDrop(deps, screen);
+    assert.equal(o.kind, "failed", bad);
+    assert.equal(imports(w, base), 0, bad);
+    const r = recordOf(w, accountId);
+    assert.ok(r?.batch !== undefined && r.batch.submittedAt === undefined, `${bad}: staged, readable, never marked`);
+  }
+});
