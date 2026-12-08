@@ -34,7 +34,7 @@ import {
   serializeListing, suggestListings,
 } from "../../src/host/index.ts";
 import { probe } from "../../src/host/probe.ts";
-import { IND, POW, TEX, TZ, type World, answerFirstRun, restart, statementOf, world } from "../support/host-world.ts";
+import { ETF, IND, POW, TEX, TZ, type World, answerFirstRun, restart, statementOf, world } from "../support/host-world.ts";
 
 const S01 = ["s01-inception/transaction-statement.csv", "s01-inception/bank-book.csv", "s01-inception/open-lots.csv", "s01-inception/capital-gain-loss.csv", "s01-inception/portfolio-appraisal.csv", "s01-inception/capital-register.csv"];
 const S03 = ["s03-next-day/transaction-statement.csv", "s03-next-day/bank-book.csv", "s03-next-day/open-lots.csv", "s03-next-day/capital-gain-loss.csv"];
@@ -48,9 +48,10 @@ interface Targets {
   listing?: { mic: string; symbol: string };
   /** A listing change's old listing. */
   oldListing?: { mic: string; symbol: string };
-  /** An asset it rests on, and the symbol an identity change gives it. */
+  /** An asset it rests on, and the symbol an identity change gives it; another asset it rests on. */
   asset?: string;
   identity?: string;
+  asset2?: string;
   /** A listing with no asset yet, which a new asset would take. */
   unresolved?: string;
   /** Another ISIN with a mapping: a competing claim's. */
@@ -194,7 +195,8 @@ const OPS: Op[] = [
     },
     targets: (c) => ({
       account: c.accountId, isin: POW, listing: listingOfIsin(c.w.host, POW), asset: mappingOf(c.w.host, POW)?.assetId, other: IND,
-      committed: committedKey(c.w.host, c.accountId),
+      // The other asset a trade goes out on (the ETF's), read before POW's in the final guard.
+      asset2: mappingOf(c.w.host, ETF)?.assetId, committed: committedKey(c.w.host, c.accountId),
     }),
     run: async (c) => (await importDrop(c.w.deps, c.screen!)).kind === "imported",
     fresh: freshImport,
@@ -455,7 +457,16 @@ const CHANGES: { name: string; apply(c: Ctx, t: Targets): void; reads(call: Call
       const a = c.w.host.assets.find((x) => x.id === t.asset);
       if (a) a.quoteMode = "MANUAL";
     },
-    reads: (call, t) => call.name === "assetProfile" && call.args[0] === t.asset,
+    // A profile read, or a `checkImport`, which reports each row's asset's quote mode.
+    reads: (call, t) => (call.name === "assetProfile" && call.args[0] === t.asset) || call.name === "checkImport",
+  },
+  {
+    name: "another asset's quote mode",
+    apply: (c, t) => {
+      const a = c.w.host.assets.find((x) => x.id === t.asset2);
+      if (a) a.quoteMode = "MANUAL";
+    },
+    reads: (call, t) => (call.name === "assetProfile" && call.args[0] === t.asset2) || call.name === "checkImport",
   },
   {
     name: "the asset's multiplier",
@@ -497,6 +508,12 @@ interface Clean {
   /** Validation groups, 1-based [first call, write]: a change before a call after `first`, up to the write, may be one of their gap. */
   groups: { first: number; write: number }[];
   targets: Targets;
+  /**
+   * The stated import exception, 1-based (after, through]: a change before the mark's record
+   * re-read, the mark, the zone read or `import` itself, the calls after the final guard, can't be
+   * seen before the rows go out. Anything else that writes a quote is a finding.
+   */
+  exception?: { after: number; through: number };
 }
 
 /** One clean run from the set-up state: its calls, with their arguments, and its validation groups. */
@@ -531,7 +548,15 @@ async function cleanRun(op: Op, base: Ctx): Promise<Clean> {
   const last = op.targets(c) as Record<string, unknown>;
   const targets = { ...first } as Record<string, unknown>;
   for (const [k, v] of Object.entries(last)) if (targets[k] === undefined) targets[k] = v;
-  return { calls, groups, targets: targets as Targets };
+  const imp = calls.findIndex((call) => call.name === "importActivities");
+  let exception: Clean["exception"];
+  if (imp >= 0) {
+    // By structure, whatever the code: only the mark (its record re-read and its write) and the zone
+    // read come between the final guard and `import`.
+    assert.deepEqual(calls.slice(imp - 3, imp).map((call) => call.name), ["storageGet", "storageSet", "timezone"], `${op.name}: the mark and the zone, then import`);
+    exception = { after: imp - 3, through: imp + 1 };
+  }
+  return { calls, groups, targets: targets as Targets, exception };
 }
 
 /** Whether a change before call `k` comes after the operation published its result to the very key it changes. */
@@ -598,8 +623,8 @@ function believed(h: FakeHost): string {
 const rowsOf = (h: FakeHost) => JSON.stringify(h.rows.map(({ seq: _, id: _id, ...r }) => r));
 
 /** What must hold after any run: no add-on row outside a record's history or batch, no quote written. */
-function invariants(c: Ctx, label: string, found: string[]): void {
-  if (c.w.host.quotes.length) found.push(`${label}: a quote written into a manually priced asset`);
+function invariants(c: Ctx, label: string, found: string[], quotes: string[] = found): void {
+  if (c.w.host.quotes.length) quotes.push(`${label}: a quote written into a manually priced asset`);
   for (const a of c.w.host.accounts) {
     const rows = c.w.host.addonRows(a.id);
     if (!rows.length) continue;
@@ -703,7 +728,9 @@ async function sweep(op: Op): Promise<Result & { clean: Clean }> {
       if (excused(clean, k, change)) {
         // Inside an accepted gap: what the change does there isn't the run's to see. Counted.
         res.excused++;
-        invariants(c, label, res.windowed);
+        // A quote written is a finding unless the change came inside the stated import exception.
+        const stated = clean.exception !== undefined && k > clean.exception.after && k <= clean.exception.through;
+        invariants(c, label, res.windowed, stated ? res.windowed : res.found);
         continue;
       }
       invariants(c, label, res.found);
