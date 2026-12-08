@@ -395,11 +395,13 @@ export function chooseAccount(host: HostPort, locks: KeyedQueue, fingerprint: st
     if ((await readRecordText(host, accountId, session)) !== record) return { ok: false, reason: "changed" };
     // This client's saved choice: another account it can still use (listed, not another client's),
     // saved by another tab since this screen read it, isn't replaced; two accounts each importing
-    // the same statements would follow whichever was saved last. Read last, right before the write.
+    // the same statements would follow whichever was saved last. Read last, right before the write;
+    // judging an old choice reads other things, so then the record and the choice are read again.
     const saved = await storageRead(host, clientKey(fingerprint));
     if (saved !== null && saved !== accountId) {
       const usable = await rememberedAccount(host, fingerprint, session);
       if (usable && usable.id !== accountId) return { ok: false, reason: "chosen-elsewhere" };
+      if ((await readRecordText(host, accountId, session)) !== record) return { ok: false, reason: "changed" };
       if ((await storageRead(host, clientKey(fingerprint))) !== saved) return { ok: false, reason: "changed" };
     }
     await storageWrite(host, clientKey(fingerprint), accountId);
