@@ -54,11 +54,11 @@ export interface Batch {
   to: LocalDate;
   planHash: string;
   /**
-   * When the host last handed this batch's rows to `import` (epoch milliseconds), written just
-   * before the call: Wealthfolio may still write them after its client gives up waiting, so a marked
-   * batch is never released, and while the mark is unsettled, Forget reads the account's activities
-   * only once its hold has expired (an earlier snapshot could miss rows still to land; spec §7.2,
-   * §7.3).
+   * When the batch's latest mark was made (epoch milliseconds): written just before its rows are
+   * handed to `import`, so a failure between the two leaves a mark with no call behind it.
+   * Wealthfolio may still write the rows after its client gives up waiting, so a marked batch is
+   * never released, and while the mark is unsettled, Forget reads the account's activities only once
+   * its hold has expired (an earlier snapshot could miss rows still to land; spec §7.2, §7.3).
    */
   submittedAt?: number;
   /**

@@ -34,9 +34,9 @@ import { type RecordRead, UNREADABLE_RECORD, clientKey, readIntervals, readRecor
  *   (`asset-shared`), or two assets under one ISIN's stored trades (`asset-ambiguous`); a stored
  *   add-on trade with no usable asset ID (`asset-unbound`: Wealthfolio clears it when the asset is
  *   deleted);
- * - spec §7.2: the latest import of this batch was handed to Wealthfolio less than ten minutes ago
- *   and never resolved with a summary (not settled), and the drop still has rows to send, so it may
- *   still land (`import-pending`); the statements' saved choice doesn't name this account
+ * - spec §7.2: the batch's latest mark is unsettled (its `import` never resolved with a summary, or
+ *   was never called after the mark), its hold is still on, and planned rows are still missing, so
+ *   they may still land (`import-pending`); the statements' saved choice doesn't name this account
  *   (`chosen-elsewhere`: another tab chose another, or the choice is gone);
  * - spec §6, after import: a planned activity dated after today in Wealthfolio's zone, which its
  *   holdings don't count yet (`future-dated`), or a value the holdings check can't verify to ₹0.0001

@@ -106,8 +106,8 @@ async function forget(deps: HostDeps, accountId: string): Promise<ForgetOutcome>
   const first = await readRecord(host, accountId, deps);
   if (first.kind === "none") return { kind: "nothing" };
   // The hold first: the activities that prove nothing is left are read only once an unsettled
-  // submission's hold has expired (a snapshot taken before that couldn't show its rows; the hold
-  // assumes its writes are done by then, spec §7.2).
+  // submission's hold has expired (a snapshot taken before that could miss rows still to land; the
+  // hold assumes its writes are done by then, spec §7.2).
   const batch = first.kind === "ok" ? first.record.batch : undefined;
   if (batch?.submittedAt !== undefined && batch.submissionId !== undefined && batch.settled !== true) {
     const wait = deps.holds.remaining(PendingHolds.key(accountId, batch.submissionId), batch.submittedAt, deps.clock);
