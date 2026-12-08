@@ -111,7 +111,10 @@ export { IMPORT_SETTLED_MS } from "./deps.ts";
  *   F = fl(fl(m mod 10^s) / fl(10^s)), within 3u·F < 3u of the true fraction f (three roundings;
  *       fl(10^s) is exact up to s = 22);
  *   v = fl(I + F), so |v − x| ≤ 3u + u·(x + 3u) =: E ≤ u·(x + 3.0001);
- *   P = fl(v · R) with R = fl(10^s), q = round(P), result fl(q / R).
+ *   P = fl(v · R) with R = `10f64.powi(s)`, q = round(P), result fl(q / R): one computed factor R
+ *   in the multiply and the divide. Rust leaves `powi`'s precision unspecified; the standard binary
+ *   exponentiation (compiler-rt's `__powidf2`) gives fl(10^s) for every s ≤ 28, its partial products
+ *   below 10^22 being exact and its last multiply rounding once, and the proof below takes R so.
  * If |P − m| < 1/2, q = m and the result is fl(m / R): within 2u·x of x. Otherwise
  * |q − m| ≤ 1/2 + |P − m| ≤ 2|P − m| ≤ 2R(E + u·v), so the result is within 2(E + u·v) + u·x of x.
  * (When P is past 2^53, q = P and the result is within E + 2u·v.) For s = 0 it's one rounding of an
@@ -120,8 +123,12 @@ export { IMPORT_SETTLED_MS } from "./deps.ts";
  * tolerance with a margin of over 2.6 times. Above scale 22 (the cost basis's can be 28),
  * R = 10^s(1 + r) with |r| ≤ u, so |P − m| ≤ 10^s(2u·x + E); with q = m the result fl(m/R) is within
  * 2u·x, and otherwise q/R is within 2(2u·x + E) + u·x, the last division adding u·x: about
- * 8u·x + 6u, under ₹0.0000611 below 2^36, a margin of about 1.6 times. At 2^40 the bound is 6.1e-4, and a real
- * vector fails: a one-share buy at ₹10,99,51,16,27,000.1473 comes back as …000.1474609375.
+ * 8u·x + 6u, under ₹0.0000611 below 2^36, a margin of about 1.6 times. Even a `powi` two units off
+ * in its last place (R = 10^s(1 + r), |r| ≤ 2u) keeps the bound: as R is the same in the multiply and
+ * the divide, a q that isn't m gives back v, R's error cancelling, within 2(E + 3u·v) + 3u·x, and q = m
+ * gives fl(m / R), within 3u·x; so at most 11u·x + 6u, under ₹0.0000840 below 2^36. At 2^40 the bound
+ * is 6.1e-4, and a real vector fails: a one-share buy at ₹10,99,51,16,27,000.1473 comes back as
+ * …000.1474609375.
  */
 export const HOLDINGS_VERIFIABLE = Decimal.parse("68719476736");
 
