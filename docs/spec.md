@@ -1544,8 +1544,17 @@ Step 8's reading of the page:
   Wealthfolio's name, each noting an unfinished import, an unfinished Forget or an unreadable record.
   Each offers "Forget this account…", behind a confirmation ("Forget it" or "Keep it"), and, for an
   open batch never handed to `import`, "Release the unfinished import"; each outcome is said in
-  fixed words, the panel is read again, and the page checks its drop again. The panel is off while
-  an import runs.
+  fixed words, the panel is read again, and the page checks its drop again. Below them, the
+  confirmed listings (§5, the `isins` index's mappings): each ISIN with its listing's symbol on NSE,
+  and "Change listing…", which first asks whether the listing can change (`changeBlock`: imported
+  activities, an unfinished import, or an account that can't show its trades) and, when it can't,
+  shows that reason's fixed text; when it can, it opens the first run's listing card, searching by
+  the ISIN, with a typed search and Confirm; the change is the confirmation of another listing
+  (§5's change guard again at the write, its refusal shown on the card), then the panel is read
+  again and the page checks its drop again. This is `listing-spelling`'s way out: release the
+  unsent import, change the listing, drop the files again. The panel is off while an import runs,
+  and while a change is being confirmed. A listing card's search runs from its button or Enter, never
+  a form's submission, which an iframe sandboxed without `allow-forms` (3.13.1's) drops.
 
 ## 9. Unsupported rows
 
@@ -1581,9 +1590,11 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   `DD/MM/YYYY`, a day being a position in time); counts the add-on computes; and Wealthfolio's own
   account names. Never a figure from the files (an amount, quantity, price or balance), a name, an
   ISIN, a client code or any other text from them, and never a file name: so nothing a screenshot
-  of the page, or a test's failure dump, shows can carry them. The one exception is a listing card
-  of the first-run questions (§5), which shows the security's printed name and ISIN, without which
-  the user couldn't confirm its listing. Logs, error messages, parser
+  of the page, or a test's failure dump, shows can carry them. The exceptions are a security's
+  listing, where the user must know which security it is: a listing card of the first-run questions
+  (§5) shows the security's printed name and ISIN, without which the user couldn't confirm its
+  listing; and Settings' confirmed listings show each mapping's ISIN and its listing's symbol, and a
+  listing change's card that ISIN and symbol (it has no printed name: no drop is needed). Logs, error messages, parser
   problems and host errors carry only file positions, rows, columns and fixed labels, never cell
   values or file names. A host error (step 7) is a fixed description with, at most, the position of
   a row in what Wealthfolio returned, a fixed field label, a stored interval key's date, record IDs
