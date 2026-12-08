@@ -432,42 +432,53 @@ then all their profiles (quote mode and multiplier included), and last, one more
 check-only rows (the rows sent to `import` are untouched), built so that 3.13.1 asks no market data
 provider anything on any path (activities_service.rs, `check_activities_import_for_account`):
 - every trade going out, without its asset ID and with its quote currency. That is how `import`
-  resolves a trade whose sent ID it drops (a deleted asset's: `resolved_submitted_asset_id`, then
-  `find_existing_asset_id`, a local lookup by instrument key). With its instrument type, INR and
-  XNSE, the row's metadata is enough for 3.13.1 to skip its resolver
-  (`reviewed_metadata_is_sufficient`), whose share-class rewrite (`ABC-A` read as `ABC.A`) could
-  pick another listing and whose local miss searches a provider; and with a quote currency it skips
-  the provider lookup for one (`fetch_provider_quote_ccy`). Each must resolve to exactly the asset
-  it goes out with, or to none when it goes out without one (one that now resolves to an asset, made
-  since by hand or by another tab, which 3.13.1 would put it on at `import`, stops the import:
-  `asset-appeared`; an asset deleted resolves to none, or to whatever was made in its place:
-  `check-import-asset`), and an asset it resolves to must be priced by the market, the quote mode
-  3.13.1 fills from the asset (MANUAL: `asset-manual`; none or any other: `check-import-asset`);
+  resolves every trade, sent ID or not: it looks up the instrument first (`find_existing_asset_id`:
+  the instrument key with symbol and exchange upper-cased, then symbol and exchange matched
+  case-insensitively) and takes a sent ID only when that finds nothing, and while its asset still
+  has the row's identity (`build_asset_spec`, `resolved_submitted_asset_id`); without an ID,
+  `checkImport` looks up the same way. With its instrument type, INR and XNSE, the row's metadata is
+  enough for 3.13.1 to skip its resolver (`reviewed_metadata_is_sufficient`), whose share-class
+  rewrite (`ABC-A` read as `ABC.A`) could pick another listing and whose local miss searches a
+  provider; and with a quote currency it skips the provider lookup for one
+  (`fetch_provider_quote_ccy`). Each must resolve to exactly the asset it goes out with, or to none
+  when it goes out without one (one that now resolves to an asset, made since by hand or by another
+  tab, which 3.13.1 would put it on at `import`, stops the import: `asset-appeared`; an asset
+  deleted resolves to none, or to whatever was made in its place: `check-import-asset`), and an
+  asset it resolves to must be priced by the market, the quote mode 3.13.1 fills from the asset
+  (MANUAL: `asset-manual`; none or any other: `check-import-asset`);
 - every trade going out with an asset, again with that asset's ID under a check-only record ID, its
   quote currency kept and its currency left blank: 3.13.1 fills the blank currency from the asset
   the ID names (`hydrate_import_activity_from_asset_id`), so the asset's own quote currency shows,
-  and it must be INR (an asset re-quoted in another currency would have `import` create an FX asset,
-  `ensure_fx_pairs`, before storing the trades on it: `check-import-asset`). An ID whose asset is
-  gone fills nothing and the account's currency is used, the quote currency it carries keeping
-  3.13.1 off the provider lookup it would otherwise make; the resolving copy refuses it. (Without
-  its quote currency, as first designed, such a row would reach `fetch_provider_quote_ccy`.)
+  and the quote mode with it (3.13.1 reads the asset apart for each row, so the two copies can
+  disagree): it must be priced by the market (MANUAL: `asset-manual`; none or any other:
+  `check-import-asset`) and be INR (an asset re-quoted in another currency would have `import`
+  create an FX asset, `ensure_fx_pairs`, before storing the trades on it: `check-import-asset`). An
+  ID whose asset is gone fills nothing and the account's currency is used, the quote currency it
+  carries keeping 3.13.1 off the provider lookup it would otherwise make; the resolving copy refuses
+  it. (Without its quote currency, as first designed, such a row would reach
+  `fetch_provider_quote_ccy`.)
 - one cash row under a check-only record ID with a blank currency, which 3.13.1 fills with the
   account's own (`resolve_currency` of the account's currency, then the base currency): it must be
   INR (`account-changed`), or `import` would create an FX asset for the account's new currency.
   Cash-only submissions are checked so too.
 
 Every row's verdict must be clean and none may come back with a field the add-on sent changed, the
-blank currencies aside (filled); the check-only record IDs are distinct, so no copy is flagged a
-duplicate of another (3.13.1 keys a row with a record ID by it alone). Nothing is sent otherwise. A
-correct plan can't be refused: 3.13.1's instrument keys are unique (`idx_assets_instrument_key`, a
-column it generates from type, symbol and MIC) and every asset a trade goes out on is the confirmed
-listing's symbol, MIC and type (§5), so `ABC-A` resolves to its own asset beside an `ABC.A`. Then
-the batch is marked submitted with the asset each ISIN's trades go out with, Wealthfolio's timezone
-is read once more immediately before `import`, and once `import` answers, whatever its summary says,
-the record is written again with the submission settled (§7.2). The asset IDs actually sent are
-carried into the read-back: a trade sent with one must be stored on it (3.13.1 can drop a sent ID
-whose asset went away, and resolve another), and only a trade sent without one takes the asset the
-read-back shows.
+blank currencies aside (filled); a refusal names a by-ID copy by its trade's record ID, and the cash
+row by a fixed label (`final check cash row`), never by a check-only ID; the check-only record IDs
+are distinct, so no copy is flagged a duplicate of another (3.13.1 keys a row with a record ID by it
+alone). Nothing is sent otherwise. A correct plan can't be refused: 3.13.1's instrument keys are
+unique (`idx_assets_instrument_key`, a column it generates from type, symbol and MIC) and every
+asset a trade goes out on is the confirmed listing's symbol, MIC and type (§5), so `ABC-A` resolves
+to its own asset beside an `ABC.A`. Then the batch is marked submitted with the asset each ISIN's
+trades go out with, Wealthfolio's timezone is read once more immediately before `import`, and once
+`import` answers, whatever its summary says, the record is written again with the submission settled
+(§7.2). The asset IDs actually sent are carried into the read-back: a trade sent with one must be
+stored on it (3.13.1 takes what the instrument finds first, and drops a sent ID whose asset went
+away), and only a trade sent without one takes the asset the read-back shows. (3.13.1's `import`
+prepares every row before it sets duplicates apart, `apply_import_writer_policy`: each trade's asset
+found or made, an inactive one made active again, an FX asset for a row's currency, or an asset's
+quote currency, other than the account's, and a quote from each trade on a manually priced asset.
+The add-on never sends a stored row, and the final check covers the rest.)
 
 `import` can fail in two ways, and the host layer handles both after every call:
 
