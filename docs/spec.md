@@ -1034,33 +1034,46 @@ the `isins` index for the mapped ISINs).
   neither the bridge nor the host bounds how long the request takes to reach the command), must
   still fit inside the ten-minute hold, or another session could wait the hold out, recover and
   forget the account while these rows can still land. Too late, it sends nothing; the batch stays
-  marked, held like any unsettled one. A page paused longer than that between the check and the
-  command starting (a frozen or suspended tab) can still deliver the request after the hold: an
-  accepted limit, the hold being longer than any pause the host's own budgets allow for. Once
-  `import` answers, whatever its summary says, the record is re-read and written again with
-  `settled: true`: none of that submission's rows can land later. A marked batch is never released
-  (below); only the same drop recovers it. While the latest submission isn't settled (its `import`
-  never answered: a lost reply, the client's timeout, or a failure between the mark and `import`),
-  it may still land, whatever rows an earlier attempt of the batch left visible: a recovery that
-  still has rows to send (the plan's missing rows; with none missing, everything planned is stored,
-  and the batch goes on to its checks), and Forget, refuse with a fixed text ("An earlier import of
-  these files was handed to Wealthfolio and never answered, and rows it was sent don't show yet: it
-  may still finish. Wait ten minutes from when the add-on first saw it (reloading the add-on starts
-  the ten minutes again), then drop the same files again") until both have passed: 10 minutes of
-  wall-clock time after the mark, twice the client's budget, and 10 minutes on the session's
-  monotonic clock since the session marked the batch, or first read the mark (as soon as any of its
-  reads of the record sees it: the picker's, the listing guard's, a release's, Forget's, an import's
-  or its failure handler's, and the re-reads that compare the record's exact text before a write,
-  Forget's, a choice's and the import's before its mark among them, before any other read can fail
-  and send it back to read again; whether it still holds is decided after all the evaluation's
-  reads) (a forward wall-clock correction can't end the wait early; a later session can't tell how
-  long ago the mark really was, so it waits the full ten minutes from its first sight; a reload is a
-  new session, so it starts again). A drop the build refuses sends nothing, so nothing waits for it.
-  **Stated assumptions:** 3.13.1 finishes or abandons an import within its own budget, so ten
-  minutes after the mark no row of it can still land; and once its `import` has answered, whatever
-  it says, no row of that submission lands later (the command has returned). Step 8's real-host test
-  confirms both (§11). A failure after the mark but before `import` (the timezone re-read) waits the
-  ten minutes too: the add-on can't tell it from a lost reply.
+  marked, held like any unsettled one. Two cases fall outside the hold, accepted limits: a page
+  paused longer than that between the check and the command starting (a frozen or suspended tab) can
+  still deliver the request after it, and a command still running when it ends can still store rows.
+  The hold is an assumption, not a bound: the client's 300 seconds apply to its request, the native
+  client timer doesn't cancel the Rust command, and aborting a web request doesn't prove the server
+  stopped (3.13.1's docs/self-host/timeouts.md); `import_activities` has no deadline of its own, and
+  the SDK offers none. For the add-on's rows the command is normally far shorter: every trade
+  carries its exchange, instrument type and quote currency, so `import` asks no market-data provider
+  anything (no symbol-to-exchange resolution, no quote-currency lookup: activities_service.rs,
+  `apply_import_writer_policy` and `build_asset_spec`; assets_service.rs, `resolve_quote_ccy`); its
+  work is local (accounts and assets read, any new asset and FX pair made, the rows inserted in one
+  transaction); and the portfolio's recalculation isn't part of it (an activities-changed event,
+  emitted after the insert, queues it for a worker after the command). Rows that land after the
+  hold, once another session's wait has ended and a recovery or Forget has treated the batch as
+  settled, aren't silent: the next drop refuses on them (C11: an add-on row its record and batch
+  don't account for, or a record ID stored twice). Once `import` answers, whatever its summary says,
+  the record is re-read and written again with `settled: true`: none of that submission's rows can
+  land later. A marked batch is never released (below); only the same drop recovers it. While the
+  latest submission isn't settled (its `import` never answered: a lost reply, the client's timeout,
+  or a failure between the mark and `import`), it may still land, whatever rows an earlier attempt
+  of the batch left visible: a recovery that still has rows to send (the plan's missing rows; with
+  none missing, everything planned is stored, and the batch goes on to its checks), and Forget,
+  refuse with a fixed text ("An earlier import of these files was handed to Wealthfolio and never
+  answered, and rows it was sent don't show yet: it may still finish. Wait ten minutes from when the
+  add-on first saw it (reloading the add-on starts the ten minutes again), then drop the same files
+  again") until both have passed: 10 minutes of wall-clock time after the mark, twice the client's
+  budget, and 10 minutes on the session's monotonic clock since the session marked the batch, or
+  first read the mark (as soon as any of its reads of the record sees it: the picker's, the listing
+  guard's, a release's, Forget's, an import's or its failure handler's, and the re-reads that
+  compare the record's exact text before a write, Forget's, a choice's and the import's before its
+  mark among them, before any other read can fail and send it back to read again; whether it still
+  holds is decided after all the evaluation's reads) (a forward wall-clock correction can't end the
+  wait early; a later session can't tell how long ago the mark really was, so it waits the full ten
+  minutes from its first sight; a reload is a new session, so it starts again). A drop the build
+  refuses sends nothing, so nothing waits for it. **Stated assumptions:** an import's command ends
+  within ten minutes of its mark (above: normally far sooner, but nothing in 3.13.1 bounds it), so
+  no row of it lands after that; and once its `import` has answered, whatever it says, no row of
+  that submission lands later (the command has returned). Step 8's real-host test checks both (§11).
+  A failure after the mark but before `import` (the timezone re-read) waits the ten minutes too: the
+  add-on can't tell it from a lost reply.
 - **Asset bindings** (`batch.assets`). 3.13.1 drops a sent asset ID whose asset is gone, or no longer
   the row's identity, and resolves the row by its instrument key to another asset, possibly a new
   one with the same profile (activities_service.rs, `resolved_submitted_asset_id`). The attempt
