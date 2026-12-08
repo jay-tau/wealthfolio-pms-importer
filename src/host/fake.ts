@@ -539,9 +539,12 @@ export class FakeHost implements HostPort {
         seen.add(a.id);
         existing.push(local(a));
       };
-      // Existing assets: a substring of the symbol or name; an exchange suffix naming the symbol and
+      // Existing assets: a substring of the symbol or name, in display-code order, the first 50 (3.13.1's
+      // search_by_symbol: ORDER BY display_code, LIMIT 50); an exchange suffix naming the symbol and
       // exchange exactly; a provider alias, exactly.
-      for (const a of this.assets) if (q && [a.symbol, a.name ?? ""].some((x) => x.toUpperCase().includes(q))) addLocal(a);
+      const byCode = (x: FakeAsset, y: FakeAsset) => (x.symbol < y.symbol ? -1 : x.symbol > y.symbol ? 1 : 0);
+      const hits = q ? this.assets.filter((a) => [a.symbol, a.name ?? ""].some((x) => x.toUpperCase().includes(q))) : [];
+      for (const a of hits.sort(byCode).slice(0, 50)) addLocal(a);
       const suffix = /^(.+)\.(NS|BO)$/.exec(q);
       if (suffix) {
         const mic = suffix[2] === "NS" ? "XNSE" : "XBOM";

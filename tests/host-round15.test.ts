@@ -148,3 +148,15 @@ test("Codex 9: the fake's check replies with each decimal as rust_decimal reads 
   assert.equal(c.amount, 1099511627000.1474609375);
   assert.equal(c.quantity, 1);
 });
+
+// ---------------------------------------------------------------------------------------------------
+// Codex 10: the fake's local hits in display-code order, the first 50
+
+test("Codex 10: the fake's search lists existing assets' substring hits by display code, the first 50", async () => {
+  const host = new FakeHost();
+  for (let i = 60; i > 0; i--) host.addAsset({ symbol: `EXQ${String(i).padStart(2, "0")}`, name: "MADE-UP Q" });
+  const results = await host.searchTicker("EXQ");
+  assert.equal(results.length, 50);
+  assert.deepEqual(results.slice(0, 3).map((r) => r.canonicalSymbol), ["EXQ01", "EXQ02", "EXQ03"]);
+  assert.equal(results.at(-1)?.canonicalSymbol, "EXQ50");
+});
