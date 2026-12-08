@@ -2,7 +2,8 @@
 // `Decimal::from_str` (Wealthfolio 3.13.1's reading of a text contract multiplier) makes of it:
 // "ok <mantissa> <scale> <negative>" or "err". generate.mjs feeds it the corpus and writes
 // ../rust-decimal-pinned.json, which tests/host-decimal-pinned.test.ts checks rust-decimal.ts
-// against. Not built by CI: run `cargo build --offline --release` here, then `node generate.mjs`.
+// against. Not built by CI: run `cargo build --locked --release` here (the first build fetches the
+// pinned crate; once it's cached, `--offline` builds without the network), then `node generate.mjs`.
 use rust_decimal::Decimal;
 use std::io::{self, BufRead, Write};
 use std::str::FromStr;

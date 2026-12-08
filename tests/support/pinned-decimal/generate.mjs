@@ -1,6 +1,7 @@
 // Writes ../rust-decimal-pinned.json: a corpus of text contract multipliers and what rust_decimal
 // 1.43.0 itself makes of each (the binary built from this directory). Deterministic: a seeded
-// generator. Usage, from this directory: cargo build --offline --release && node generate.mjs
+// generator. Usage, from this directory: cargo build --locked --release && node generate.mjs (the
+// first build fetches the pinned crate; once it's cached, --offline builds without the network)
 import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 
