@@ -114,21 +114,19 @@ export { IMPORT_SETTLED_MS } from "./deps.ts";
  *   P = fl(v · R) with R = `10f64.powi(s)`, q = round(P), result fl(q / R): one computed factor R
  *   in the multiply and the divide. Rust leaves `powi`'s precision unspecified; the standard binary
  *   exponentiation (compiler-rt's `__powidf2`) gives fl(10^s) for every s ≤ 28, its partial products
- *   below 10^22 being exact and its last multiply rounding once, and the proof below takes R so.
- * If |P − m| < 1/2, q = m and the result is fl(m / R): within 2u·x of x. Otherwise
- * |q − m| ≤ 1/2 + |P − m| ≤ 2|P − m| ≤ 2R(E + u·v), so the result is within 2(E + u·v) + u·x of x.
- * (When P is past 2^53, q = P and the result is within E + 2u·v.) For s = 0 it's one rounding of an
- * integer below 2^53: exact. So up to scale 22, where 10^s is exact, the error is at most about
- * 2E + 3u·x ≤ 5u·x + 6.0002u, which for x < 2^36 is under 5·2^-17 + 7u ≈ ₹0.0000381: the ₹0.0001
- * tolerance with a margin of over 2.6 times. Above scale 22 (the cost basis's can be 28),
- * R = 10^s(1 + r) with |r| ≤ u, so |P − m| ≤ 10^s(2u·x + E); with q = m the result fl(m/R) is within
- * 2u·x, and otherwise q/R is within 2(2u·x + E) + u·x, the last division adding u·x: about
- * 8u·x + 6u, under ₹0.0000611 below 2^36, a margin of about 1.6 times. Even a `powi` two units off
- * in its last place (R = 10^s(1 + r), |r| ≤ 2u) keeps the bound: as R is the same in the multiply and
- * the divide, a q that isn't m gives back v, R's error cancelling, within 2(E + 3u·v) + 3u·x, and q = m
- * gives fl(m / R), within 3u·x; so at most 11u·x + 6u, under ₹0.0000840 below 2^36. At 2^40 the bound
- * is 6.1e-4, and a real vector fails: a one-share buy at ₹10,99,51,16,27,000.1473 comes back as
- * …000.1474609375.
+ *   below 10^22 being exact and its last multiply rounding once.
+ * Write R = 10^s(1 + r): r = 0 up to s = 22, where 10^s is exact; |r| ≤ u above it, `powi` being
+ * correctly rounded; and, were it two units off in its last place, |r| ≤ 5u (two units at 10^25 are
+ * about 4.68u). q is the integer nearest P, so |q − P| ≤ |m − P| (m is an integer), and
+ * q/R = P/R + (q − P)/R with |(q − P)/R| ≤ |m/R − P/R| = |x/(1 + r) − v(1 + ε)| ≤ E + |r|·x + u·v to
+ * first order. With P/R = v(1 + ε) and the last division's u·x, the result is within
+ * |v − x| + u·v + (E + |r|·x + u·v) + u·x ≤ 2E + 3u·x + |r|·x ≤ (5u + |r|)·x + 6.0002u of x: R's error
+ * enters once, the same factor in the multiply and the divide. (Past 2^53, q = P and the same holds.)
+ * For s = 0 it's one rounding of an integer below 2^53: exact. Below 2^36 the error is under
+ * ₹0.0000382 up to scale 22 (a margin of over 2.6 times on the ₹0.0001 tolerance), under ₹0.0000458
+ * above it (a cost basis's scale can be 28), and under ₹0.0000763 even with |r| ≤ 5u. At 2^40 the
+ * bound is 6.1e-4 (scale 22), and a real vector fails: a one-share buy at ₹10,99,51,16,27,000.1473
+ * comes back as …000.1474609375.
  */
 export const HOLDINGS_VERIFIABLE = Decimal.parse("68719476736");
 
