@@ -46,11 +46,21 @@ const RUST_TRIM = /^\p{White_Space}+|\p{White_Space}+$/gu;
 const SERDE_MAX_DEPTH = 128;
 
 /**
+ * serde_json's reserved key prefix: with its `raw_value` feature, which 3.13.1's build enables (the
+ * market-data crate asks for it, and Cargo turns it on for every crate), an object whose first key is
+ * `$serde_json::private::RawValue` is read as the JSON its string holds, not as an object.
+ */
+const SERDE_PRIVATE = "$serde_json::private::";
+
+/**
  * Whether JSON text, already valid to `JSON.parse`, passes what serde_json 1.0.154 also refuses,
  * checked on the raw tokens, so a value a duplicate key later overwrites (`{"x":1e999,"x":0}`,
  * which serde parses, and refuses, before keeping the last) counts too: a number out of a double's
  * range, a lone surrogate (an escaped high surrogate not followed by an escaped low one, or a low
- * one alone), and the 128th nested array or object.
+ * one alone), and the 128th nested array or object. Failing closed, it also refuses any key that
+ * starts with serde_json's reserved prefix (SERDE_PRIVATE), at any depth, overwritten or not: such a
+ * document isn't read here as 3.13.1 reads it. (Duplicate keys themselves aren't seen here: both
+ * readers keep a key's last value.)
  */
 function serdeTokensOk(text: string): boolean {
   let depth = 0;
@@ -58,6 +68,7 @@ function serdeTokensOk(text: string): boolean {
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (ch === '"') {
+      const start = i;
       /** An escaped high surrogate waiting for its escaped low one; a raw one for its raw low one. */
       let escHigh = false;
       let rawHigh = false;
@@ -91,6 +102,10 @@ function serdeTokensOk(text: string): boolean {
         } else if (rawHigh) return false;
       }
       if (escHigh || rawHigh) return false;
+      // A key (a string a colon follows) in serde_json's reserved namespace, however it's escaped.
+      let next = i + 1;
+      while (next < text.length && " \t\n\r".includes(text[next])) next++;
+      if (text[next] === ":" && (JSON.parse(text.slice(start, i + 1)) as string).startsWith(SERDE_PRIVATE)) return false;
       continue;
     }
     if (ch === "[" || ch === "{") {
