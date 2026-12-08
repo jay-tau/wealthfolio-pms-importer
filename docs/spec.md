@@ -1396,42 +1396,44 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   change is made to the operation's own dependencies: its account's record, activities (a foreign
   row, an edit), C3 facts and archived flag; its ISIN's mapping; its listing's owner key (gone, or
   another ISIN's) and a change's old one; the `isins` index; its asset's profile (quote mode,
-  multiplier, identity) and owner (another ISIN's claim); a new asset for an unresolved listing; a
-  deleted asset back, and an unused one deleted, alone or with a manually priced one made in its
-  place; its client's choice (the imports' too, whose final guard re-reads it); a committed interval
-  key, and one the drop writes; a second traded asset's quote mode; and the timezone (12,719 pairs,
-  8,222 of them changing the state; the rest, a change with nothing to act on at that point, are
-  counted as no-ops). Each pair runs from a fork of the operation's set-up state, and its reference
-  is forked at the change: the change applied, then the operation started afresh there in a new
-  session, the old run's later effects never in it. A run that succeeded must write what the
-  reference writes (an owner key no mapping backs, and an interval key under a generation no record
-  names, are never read, so they count as absent; a generation, being random, is compared as one;
-  and a row's creation time is the clock's, left out); a run that failed may leave, after the
-  change, only what the protocol leaves on purpose (staging, uncommitted interval keys, asset
-  recording, a confirmation's index entry and owner key), and rows only if the reference sends the
-  very same ones, and then the same operation, run afresh after the failure, must finish the drop;
-  and no add-on row may be left that its record doesn't cover, nor a quote written for a MANUAL
-  asset. A change is excused only inside a validation group (marked in the code; a write with one
-  read right before it is a group of that read) that read the changed dependency before it, won't
-  read it again, and whose write is still to come: the import's runs from its final guard to
-  `import`. Wherever a change falls, a quote written for a MANUAL asset fails the sweep unless the
-  change came inside the stated exception: before the mark's record re-read, the mark, the zone read
-  or `import` itself, the last four calls, checked by structure on each clean run. (Run against the
-  previous final guard, this rule finds the case it was written for: a second traded asset switched
-  to manual pricing while the guard read a later profile. Against round 7's final `checkImport`,
-  which sent the asset IDs, the sweep finds the two cases Codex reproduced: an unused asset deleted
-  before it, after which the run fails having sent rows the same drop can't finish, and one deleted
-  and made again priced manually, which gets a quote.) Changes after an operation's last write, or
-  to the very key it has just published, are counted apart, the invariants still checked. Its
-  findings are fixed: in round 4, an account archived while a mapping change's guard read asset
-  profiles, a manual asset appearing after the final guard's re-resolution, an account hidden or a
-  committed row edited between Forget's or a release's writes, another client's record on an account
-  just created; in round 5, a created account changed before its choice was saved, a confirmation
-  that left an index entry or owner key a reconfirmation repairs, and a recovery sending only cash
-  without re-reading the assets step 1 checked; in round 6, an interval key the drop wrote deleted
-  before its checkpoint; in round 7, a trade's asset deleted, alone or replaced by a manually priced
-  one, before the final `checkImport`, and the final guard's own reads of owners after the storage
-  keys, and the checkpoint's re-evaluation, whose reads the group didn't compare again.
+  multiplier, identity) and owner (another ISIN's claim, or one by an ISIN outside the drop, which
+  only a read of the owner sees); a new asset for an unresolved listing; a deleted asset back, and
+  an unused one deleted, alone or with a manually priced one made in its place; its client's choice
+  (the imports' too, whose final guard re-reads it); a committed interval key, and one the drop
+  writes; a second traded asset's quote mode; and the timezone (13,272 pairs, 8,685 of them changing
+  the state; the rest, a change with nothing to act on at that point, are counted as no-ops). Each
+  pair runs from a fork of the operation's set-up state, and its reference is forked at the change:
+  the change applied, then the operation started afresh there in a new session, the old run's later
+  effects never in it. A run that succeeded must write what the reference writes (an owner key no
+  mapping backs, and an interval key under a generation no record names, are never read, so they
+  count as absent; a generation, being random, is compared as one; and a row's creation time is the
+  clock's, left out); a run that failed may leave, after the change, only what the protocol leaves
+  on purpose (staging, uncommitted interval keys, asset recording, a confirmation's index entry and
+  owner key), and rows only if the reference sends the very same ones, and then the same operation,
+  run afresh after the failure, must finish the drop; and no add-on row may be left that its record
+  doesn't cover, nor a quote written for a MANUAL asset. A change is excused only inside a
+  validation group (marked in the code; a write with one read right before it is a group of that
+  read) that read the changed dependency before it, won't read it again, and whose write is still to
+  come: the import's runs from its final guard to `import`. Wherever a change falls, a quote written
+  for a MANUAL asset fails the sweep unless the change came inside the stated exception: before the
+  mark's record re-read, the mark, the zone read or `import` itself, the last four calls, checked by
+  structure on each clean run. (Run against the previous final guard, this rule finds the case it
+  was written for: a second traded asset switched to manual pricing while the guard read a later
+  profile. Against round 7's final `checkImport`, which sent the asset IDs, the sweep finds the two
+  cases Codex reproduced: an unused asset deleted before it, after which the run fails having sent
+  rows the same drop can't finish, and one deleted and made again priced manually, which gets a
+  quote.) Changes after an operation's last write, or to the very key it has just published, are
+  counted apart, the invariants still checked. Its findings are fixed: in round 4, an account
+  archived while a mapping change's guard read asset profiles, a manual asset appearing after the
+  final guard's re-resolution, an account hidden or a committed row edited between Forget's or a
+  release's writes, another client's record on an account just created; in round 5, a created
+  account changed before its choice was saved, a confirmation that left an index entry or owner key
+  a reconfirmation repairs, and a recovery sending only cash without re-reading the assets step 1
+  checked; in round 6, an interval key the drop wrote deleted before its checkpoint; in round 7, a
+  trade's asset deleted, alone or replaced by a manually priced one, before the final `checkImport`
+  (and, run against a mutant without the final guard's owner reads, an ISIN outside the drop
+  claiming the asset), and the final guard's own reads of owners after the storage keys, and the
+  checkpoint's re-evaluation, whose reads the group didn't compare again.
 - **Property tests with [Hegel](https://hegel.dev/)** (TypeScript):
   - A generator of made-up, internally consistent periods (deposits, buys with and without STT,
     sales across lots, pending trades, sub-paisa precision, half-paisa ties) that renders them in the
