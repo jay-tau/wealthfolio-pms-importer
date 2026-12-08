@@ -4,9 +4,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type AccountRecord, accountKey, parseRecord } from "../src/core/index.ts";
+import { FakeHost } from "../src/host/fake.ts";
 import {
   BLOCKER_TEXTS, IMPORT_SETTLED_MS, clearDeletedAsset, confirmListing, evaluateDrop, importDrop, listingKey, listingOwnerKey, rankResults, readListing, serializeListing,
 } from "../src/host/index.ts";
+import type { ImportRow } from "../src/host/port.ts";
 import { IND, TEX, TZ, type World, answerFirstRun, statementOf, world } from "./support/host-world.ts";
 
 const S01 = ["s01-inception/transaction-statement.csv", "s01-inception/bank-book.csv", "s01-inception/open-lots.csv", "s01-inception/capital-gain-loss.csv", "s01-inception/portfolio-appraisal.csv", "s01-inception/capital-register.csv"];
@@ -140,4 +142,45 @@ test("CodeRabbit 2: an asset only an unfinished batch's mark names, deleted sinc
 test("CodeRabbit 3: asset-taken's text says the asset isn't recorded as the security's, which a missing owner key is too", () => {
   assert.match(BLOCKER_TEXTS["asset-taken"], /isn't recorded as belonging to that security/);
   assert.doesNotMatch(BLOCKER_TEXTS["asset-taken"], /is another security's/);
+});
+
+// ---------------------------------------------------------------------------------------------------
+// CodeRabbit 5, 6, 7: the fake's replies, late imports and persisted indexes
+
+const trade = (accountId: string, id: string) => ({
+  accountId, activityType: "BUY", date: "2026-11-16T04:00:00Z", symbol: "EXIND", exchangeMic: "XNSE", instrumentType: "EQUITY", quantity: "1", unitPrice: "10",
+  amount: "10", fee: "0", tax: "0", currency: "INR", quoteCcy: "INR", isDraft: false, isValid: true, sourceRecordId: id,
+}) as unknown as ImportRow;
+
+test("CodeRabbit 5: a fake read's reply is the state when the call was made, not when the caller awaits it", async () => {
+  const host = new FakeHost();
+  host.addAccount();
+  const reply = host.listAccounts();
+  host.addAccount();
+  assert.equal((await reply).length, 1);
+  assert.equal((await host.listAccounts()).length, 2);
+});
+
+test("CodeRabbit 6: a late import that fails as it lands doesn't keep the others from landing", async () => {
+  const host = new FakeHost();
+  const [a, b] = [host.addAccount(), host.addAccount()];
+  host.importMode = "late";
+  await assert.rejects(host.importActivities([trade(a.id, "a")]));
+  await assert.rejects(host.importActivities([trade(b.id, "b")]));
+  host.importMode = "normal";
+  host.accounts = host.accounts.filter((x) => x.id !== a.id);
+  assert.throws(() => host.land(), /account lookup failed/);
+  assert.deepEqual(host.rows.map((r) => r.accountId), [b.id], "the second landed");
+  assert.doesNotThrow(() => host.land(), "nothing is left to land");
+});
+
+test("CodeRabbit 7: the fake's persisted rows carry each row's own index in the call, a repeated row too", async () => {
+  const host = new FakeHost();
+  const a = host.addAccount();
+  const row = { ...trade(a.id, "a"), forceImport: true } as unknown as ImportRow;
+  const r = await host.importActivities([row, row]);
+  assert.deepEqual((r.persistedRows ?? []).map((p) => p.index), [0, 1]);
+  host.importMode = "short";
+  const s = await host.importActivities([trade(a.id, "b"), row, trade(a.id, "c")]);
+  assert.deepEqual((s.persistedRows ?? []).map((p) => p.index), [0, 1], "short: the last row is the one left out");
 });

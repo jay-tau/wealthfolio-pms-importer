@@ -378,11 +378,13 @@ export class FakeHost implements HostPort {
     this.calls.push(name);
     const index = this.calls.length;
     for (const h of [...this.hooks]) await h({ name, index, phase: "before", args });
-    // The reply is copied before the after-hooks run: a hook that changes the host's state then (as
-    // another tab would, after the call) can't reach back into a reply already given; one that means
-    // to tamper with the reply itself changes this copy. An unsubscribe function is returned as it is.
-    const raw = await body();
-    const result = typeof raw === "function" ? raw : copy(raw);
+    // The reply is copied as it's given, before anything yields: a change to the host's state after
+    // the call (a hook's, as another tab's would be, or the caller's own before it awaits the reply)
+    // can't reach back into a reply already given; a hook that means to tamper with the reply itself
+    // changes this copy. An unsubscribe function is returned as it is.
+    const given = (r: T): T => (typeof r === "function" ? r : copy(r));
+    const raw = body();
+    const result = raw instanceof Promise ? given(await raw) : await given(raw);
     for (const h of [...this.hooks]) await h({ name, index, phase: "after", args, result });
     return result;
   }
@@ -461,11 +463,24 @@ export class FakeHost implements HostPort {
     for (const payload of pending) this.addAccount({ ...payload });
   }
 
-  /** The imports the client gave up on land now, in order (their rows stored, their events fired). */
+  /**
+   * The imports the client gave up on land now, in order (their rows stored, their events fired),
+   * each on its own: one that fails (its account gone, say) doesn't stop the rest, and the failures
+   * are thrown after they've all run.
+   */
   land(): void {
     const pending = this.late;
     this.late = [];
-    for (const rows of pending) this.doImport(rows as unknown as readonly Record<string, unknown>[]);
+    const failures: unknown[] = [];
+    for (const rows of pending) {
+      try {
+        this.doImport(rows as unknown as readonly Record<string, unknown>[]);
+      } catch (e) {
+        failures.push(e);
+      }
+    }
+    if (failures.length === 1) throw failures[0];
+    if (failures.length > 1) throw Object.assign(new Error("late imports failed"), { failures });
   }
 
   /** The imports the client gave up on never land. */
@@ -759,7 +774,8 @@ export class FakeHost implements HostPort {
     // A row already stored, or repeating an earlier row's record ID in this call, is a duplicate,
     // unless forced.
     const seen = new Set<string>();
-    const fresh = rows.filter((r) => {
+    // Each row keeps its index in the call, which the reply's persisted rows name.
+    const fresh = rows.map((r, index) => ({ r, index })).filter(({ r }) => {
       const key = `${String(r.accountId)}\u0000${typeof r.sourceRecordId === "string" ? r.sourceRecordId.trim() : ""}`;
       const repeat = typeof r.sourceRecordId === "string" && r.sourceRecordId.trim() !== "" && seen.has(key);
       seen.add(key);
@@ -768,7 +784,7 @@ export class FakeHost implements HostPort {
     const stored = this.importMode === "short" && fresh.length > 0 ? fresh.slice(0, -1) : fresh;
     const persisted: { index: number; activityId: string }[] = [];
     const touched = new Set<string>();
-    for (const r of stored) {
+    for (const { r, index } of stored) {
       const trade = TRADES.has(String(r.activityType));
       const assetId = trade ? assetOf.get(r)!.id : null;
       // 3.13.1 checks a supplied trade amount against quantity × unit price × the asset's contract
@@ -796,7 +812,7 @@ export class FakeHost implements HostPort {
         sourceRecordId: typeof r.sourceRecordId === "string" && r.sourceRecordId.trim() ? PREFIX + r.sourceRecordId.trim() : null, metadata, createdAt: this.createdAt(), seq: ++this.seq,
       };
       this.rows.push(row);
-      persisted.push({ index: rows.indexOf(r), activityId: row.id });
+      persisted.push({ index, activityId: row.id });
       touched.add(row.accountId);
     }
     if (touched.size) {
