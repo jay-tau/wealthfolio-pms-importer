@@ -4,9 +4,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type AccountRecord, accountKey, parseRecord, serializeRecord } from "../src/core/index.ts";
+import { FakeHost } from "../src/host/fake.ts";
 import {
   BLOCKER_TEXTS, type HostDeps, IMPORT_SETTLED_MS, KeyedQueue, PendingHolds, evaluateDrop, forgetAccount, importDrop, listingKey, readListing, serializeListing,
 } from "../src/host/index.ts";
+import type { ImportRow } from "../src/host/port.ts";
 import { IND, type World, answerFirstRun, statementOf, world } from "./support/host-world.ts";
 
 const S01 = ["s01-inception/transaction-statement.csv", "s01-inception/bank-book.csv", "s01-inception/open-lots.csv", "s01-inception/capital-gain-loss.csv", "s01-inception/portfolio-appraisal.csv", "s01-inception/capital-register.csv"];
@@ -178,4 +180,51 @@ test("Codex 3: an asset only a stored trade named, deleted with that trade after
   // Read again, the trades and the asset are gone: nothing about them stands.
   const again = await evaluateDrop(w.deps, accountId, statementOf(S01));
   assert.ok(!again.blockers.some((b) => b.code === "asset-deleted-meanwhile" || b.code === "asset-bound-deleted"), JSON.stringify(again.blockers));
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Codex 5: by-ID hydration fills a whitespace-only currency
+
+test("Codex 5: the fake's check fills a by-ID trade's blank currency, whitespace by Rust's trim too, from the asset its ID names", async () => {
+  const host = new FakeHost();
+  host.baseCurrency = "EUR";
+  const a = host.addAccount({ currency: "EUR" });
+  const asset = host.addAsset({ symbol: "EXIND", name: "MADE-UP INDUSTRIES" });
+  const byId = (currency: string, id: string) => ({
+    accountId: a.id, activityType: "BUY", date: "2026-11-16T04:00:00Z", assetId: asset.id, quantity: "1", unitPrice: "10", amount: "10", fee: "0", tax: "0",
+    currency, isDraft: false, isValid: true, sourceRecordId: id,
+  }) as unknown as ImportRow;
+  const checked = await host.checkImport([byId("", "a"), byId(" ", "b"), byId("\u0085", "c"), byId("\uFEFF", "d")]);
+  assert.deepEqual(checked.map((c) => [c.currency, c.isValid]), [["INR", true], ["INR", true], ["INR", true], ["\uFEFF", false]]);
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Codex 6, 7: the fake's persisted indexes past a duplicate, a late create's completion event
+
+const trade = (accountId: string, id: string) => ({
+  accountId, activityType: "BUY", date: "2026-11-16T04:00:00Z", symbol: "EXIND", exchangeMic: "XNSE", instrumentType: "EQUITY", quantity: "1", unitPrice: "10",
+  amount: "10", fee: "0", tax: "0", currency: "INR", quoteCcy: "INR", isDraft: false, isValid: true, sourceRecordId: id,
+}) as unknown as ImportRow;
+
+test("Codex 6: a duplicate in the middle of a call leaves the persisted rows naming their own indexes, 0 and 2", async () => {
+  const host = new FakeHost();
+  const a = host.addAccount();
+  await host.importActivities([trade(a.id, "stored")]);
+  const r = await host.importActivities([trade(a.id, "x"), trade(a.id, "stored"), trade(a.id, "y")]);
+  assert.equal(r.summary?.duplicates, 1);
+  assert.deepEqual((r.persistedRows ?? []).map((p) => p.index), [0, 2]);
+});
+
+test("Codex 7: a create that lands late fires the completion event a create fires", async () => {
+  const host = new FakeHost();
+  let completions = 0;
+  await host.onUpdateComplete(() => completions++);
+  host.createMode = "late";
+  await assert.rejects(host.createAccount({ name: "PMS", accountType: "SECURITIES", currency: "INR", isDefault: false, isActive: true, trackingMode: "TRANSACTIONS" } as never));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(completions, 0, "nothing stored yet");
+  host.landCreates();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(host.accounts.length, 1);
+  assert.equal(completions, 1);
 });

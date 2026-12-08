@@ -404,12 +404,20 @@ export class FakeHost implements HostPort {
         this.lateCreates.push({ ...payload });
         throw new Error("Command create_account timed out");
       }
-      const a = this.addAccount({ ...payload });
-      queueMicrotask(() => {
-        if (this.emitEvents) this.emitComplete();
-      });
-      return a;
+      return this.storeCreated(payload);
     });
+  }
+
+  /**
+   * A create's command storing the account, now or late: 3.13.1 emits the account change after
+   * storing it, and the portfolio's completion follows (the spike recorded it).
+   */
+  private storeCreated(payload: NewAccount): HostAccount {
+    const a = this.addAccount({ ...payload });
+    queueMicrotask(() => {
+      if (this.emitEvents) this.emitComplete();
+    });
+    return a;
   }
 
   listActivities(accountId: string): Promise<HostActivity[]> {
@@ -460,7 +468,7 @@ export class FakeHost implements HostPort {
   landCreates(): void {
     const pending = this.lateCreates;
     this.lateCreates = [];
-    for (const payload of pending) this.addAccount({ ...payload });
+    for (const payload of pending) this.storeCreated(payload);
   }
 
   /**
@@ -664,8 +672,8 @@ export class FakeHost implements HostPort {
         if (out.quoteCcy === null) out.quoteCcy = named.quoteCcy;
         if (out.instrumentType === null) out.instrumentType = named.instrumentType;
         out.quoteMode = named.quoteMode ?? "MARKET";
-        // (A blank currency is filled from this asset here too, in 3.13.1; the fill below, from the
-        // existing asset, gives the same.)
+        // A blank currency, whitespace-only by Rust's trim too, is this asset's quote currency.
+        if (rustTrim(String(out.currency ?? "")) === "") out.currency = named.quoteCcy;
       }
       // The symbol as 3.13.1's check reads it (activities_service.rs: trimmed, then
       // parse_symbol_with_known_exchange): on XNSE, a matching suffix stripped (identity.ts).
