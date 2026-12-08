@@ -114,6 +114,13 @@ const WILL_OVERFLOW_U64 = (1n << 64n) / 10n - 255n;
  * spaces included: it doesn't trim).
  */
 function parseRadix10(text: string): RustDecimal | "error" {
+  // handle_data's `Decimal::from_parts` (str.rs, decimal.rs): a zero, read as one or rounded to one,
+  // has no sign.
+  const d = parseRadix10Signed(text);
+  return d !== "error" && d.mantissa === 0n ? { ...d, negative: false } : d;
+}
+
+function parseRadix10Signed(text: string): RustDecimal | "error" {
   const bytes = new TextEncoder().encode(text);
   const len = bytes.length;
   if (len === 0) return "error";
@@ -226,7 +233,8 @@ function rescaleDown(d: RustDecimal, newScale: number): RustDecimal {
  * exponent (rounding as `rescaleDown` does) and then sets the scale to 28. A positive exponent at
  * most the scale lowers it; past 28 it's an error; otherwise the base is multiplied by powers of
  * ten (`checked_mul`, whose scale-down here only ever drops the zeros it multiplied in, so the
- * result is exact), an error when the value itself passes 96 bits.
+ * result is exact), an error when the value itself passes 96 bits, and then normalised (normalize).
+ * The representation (mantissa, scale, sign) is the crate's, not only the value.
  */
 export function rustDecimalFromStr(text: string): RustDecimal | "error" {
   const plain = parseRadix10(text);
@@ -252,11 +260,26 @@ export function rustDecimalFromStr(text: string): RustDecimal | "error" {
   if (e <= base.scale) return { ...base, scale: base.scale - e };
   if (e > MAX_SCALE) return "error";
   const mantissa = base.mantissa * 10n ** n;
-  if (mantissa < TWO_96) return { mantissa, scale: base.scale, negative: base.negative };
+  if (mantissa < TWO_96) return normalize({ mantissa, scale: base.scale, negative: base.negative });
   // Past 96 bits at this scale: the scale comes down over the zeros just multiplied in, as far as
   // 0; the value, an integer here, must fit.
   const value = mantissa / 10n ** BigInt(base.scale);
-  return value < TWO_96 ? { mantissa: value, scale: 0, negative: base.negative } : "error";
+  return value < TWO_96 ? normalize({ mantissa: value, scale: 0, negative: base.negative }) : "error";
+}
+
+/**
+ * `normalize_assign` (decimal.rs), which ends the positive exponent's branch: trailing zeros
+ * stripped while the scale is above 0 (`1.2e2`: 120 at scale 0, not 1200 at scale 1), and a zero
+ * made 0 at scale 0 with no sign.
+ */
+function normalize(d: RustDecimal): RustDecimal {
+  if (d.mantissa === 0n) return { mantissa: 0n, scale: 0, negative: false };
+  let { mantissa, scale } = d;
+  while (scale > 0 && mantissa % 10n === 0n) {
+    mantissa /= 10n;
+    scale -= 1;
+  }
+  return { mantissa, scale, negative: d.negative };
 }
 
 const ONE: RustDecimal = { mantissa: 1n, scale: 0, negative: false };
