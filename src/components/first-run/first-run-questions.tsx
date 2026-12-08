@@ -111,9 +111,12 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   const inflight = useRef<Promise<void> | undefined>(undefined);
   /** An answer in progress (set synchronously, before React re-renders): a second click waits for nothing. */
   const acting = useRef(false);
-  /** The cards as last rendered, for a read to re-rank their results. */
-  const cardsNow = useRef(cards);
-  cardsNow.current = cards;
+  /**
+   * Each card's latest settled results, or "searching" while a search or ranking runs, set as they
+   * settle (not at the next render): a read landing in the same batch as a search's results ranks
+   * them again, as §8 requires.
+   */
+  const settledNow = useRef(new Map<string, ListingSuggestions | "searching">());
   /** Reads that landed: a ranking that a read landed during is ranked again before it shows. */
   const readsLanded = useRef(0);
 
@@ -127,6 +130,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
     const start = (run: () => Promise<ListingSuggestions>, fresh: boolean) => {
       const id = (latest.current.get(isin) ?? 0) + 1;
       latest.current.set(isin, id);
+      settledNow.current.set(isin, "searching");
       const since = readsLanded.current;
       setCards((c) => {
         const was = c[isin] ?? { searching: true, search: 0 };
@@ -134,16 +138,23 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       });
       run().then(
         (suggestions) => {
-          if (latest.current.get(isin) !== id) return;
+          // A retired screen applies nothing and ranks nothing again.
+          if (retired.current || latest.current.get(isin) !== id) return;
           if (readsLanded.current !== since && suggestions.options.length > 0) {
             const results = suggestions.options.map((o) => o.result);
             start(() => rankResults(deps.host, isin, results), false);
-          } else setCards((c) => ({ ...c, [isin]: { ...c[isin], suggestions, searching: false } }));
+          } else {
+            settledNow.current.set(isin, suggestions);
+            setCards((c) => ({ ...c, [isin]: { ...c[isin], suggestions, searching: false } }));
+          }
         },
         (e) => {
           // A failed search leaves no result set to confirm from (not the older one): its fixed
           // error, and the search controls.
-          if (latest.current.get(isin) === id) setCards((c) => ({ ...c, [isin]: { ...c[isin], suggestions: { options: [], searched: true }, searching: false, searchProblem: problemText(e) } }));
+          if (retired.current || latest.current.get(isin) !== id) return;
+          const none: ListingSuggestions = { options: [], searched: true };
+          settledNow.current.set(isin, none);
+          setCards((c) => ({ ...c, [isin]: { ...c[isin], suggestions: none, searching: false, searchProblem: problemText(e) } }));
         },
       );
     };
@@ -171,9 +182,8 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       // confirmation may have taken a listing it preselected), without asking the provider again.
       // A card still searching ranks its results again when they come (searchFor).
       for (const q of fresh.listingQuestions) {
-        const card = cardsNow.current[q.isin];
-        const cached = card?.suggestions;
-        if (!cached || card.searching || cached.options.length === 0) continue;
+        const cached = settledNow.current.get(q.isin);
+        if (cached === undefined || cached === "searching" || cached.options.length === 0) continue;
         searchFor(q.isin, () => rankResults(deps.host, q.isin, cached.options.map((o) => o.result)), false);
       }
     } catch (e) {
