@@ -48,10 +48,16 @@ host.tickers = [
   { result: ticker("ALPHA", "EQUITY", "ALPHA MADE-UP LTD") },
   { result: ticker("BETA", "EQUITY", "BETA MADE-UP LTD") },
 ];
-/** Time the test moved on by hand (harness.advance), on both clocks. */
+/** Time the test moved on by hand (harness.advance): the wall clock runs on from it. */
 let skew = 0;
+/**
+ * The monotonic clock moves only when the test moves it, so a step's timing (a read begun at 1:59 of
+ * a create's two minutes) doesn't depend on how fast the browser and the driver are. No mounted
+ * test waits on it: nothing here sleeps until a monotonic deadline.
+ */
+let ticks = performance.now();
 const deps = {
-  host, clock: { now: () => Date.now() + skew, monotonic: () => performance.now() + skew, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) }, random: fakeRandom(),
+  host, clock: { now: () => Date.now() + skew, monotonic: () => ticks, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) }, random: fakeRandom(),
   locks: new KeyedQueue(), holds: new PendingHolds(),
 };
 const root = createRoot(document.getElementById("root"));
@@ -82,6 +88,7 @@ window.harness = {
   /** Moves both clocks on. */
   advance(ms) {
     skew += ms;
+    ticks += ms;
   },
   /** Typed searches wait for the test to answer them, in any order. */
   holdSearches() {
