@@ -220,7 +220,11 @@ async function planAndSend(deps: HostDeps, screen: Evaluation, run: Run): Promis
     await expectCheckedAgain(host, accountId, payload);
     // The submitted mark, with the asset each ISIN's trades go out with, then the last moment
     // before anything is sent: the zone must still be the pinned one, read right before `import`.
-    const submittedAt = deps.clock.now();
+    // A new mark gets a new instant: a batch marked before (a retry) is marked after it, even when the
+    // wall clock reads the same millisecond or has been set back, so each submission's hold key is
+    // its own (PendingHolds.key).
+    const previous = staged.batch!.submittedAt;
+    const submittedAt = previous === undefined ? deps.clock.now() : Math.max(deps.clock.now(), previous + 1);
     const { settled: _, ...unsettled } = staged.batch!;
     current = { ...staged, batch: { ...unsettled, submittedAt, ...withBindings(staged.batch!.assets, payload, analysis) } };
     const markedAt = deps.clock.monotonic();
