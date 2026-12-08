@@ -93,12 +93,26 @@ export interface Evaluation {
 
 export { canonical } from "./canonical.ts";
 
-/** The asset an ISIN's already-stored trades in the plan carry, when they agree on one. */
-function storedAssetOf(built: BuildResult, stored: StoredState, isin: string): { assetId?: string; ambiguous: boolean } {
-  const ids = new Set(built.trades.filter((t) => t.isin === isin).map((t) => built.activities[t.activity].row.sourceRecordId));
-  const assets = new Set(stored.activities.filter((a) => ids.has(a.recordId) && a.assetId !== undefined).map((a) => a.assetId!));
-  if (assets.size > 1) return { ambiguous: true };
-  return assets.size === 1 ? { assetId: [...assets][0], ambiguous: false } : { ambiguous: false };
+/**
+ * The asset each ISIN's already-stored trades in the plan carry, when they agree on one: the plan's
+ * trades and the stored activities each read once.
+ */
+function storedAssets(built: BuildResult, stored: StoredState): (isin: string) => { assetId?: string; ambiguous: boolean } {
+  const isinsOf = new Map<string, string[]>();
+  for (const t of built.trades) {
+    const id = built.activities[t.activity].row.sourceRecordId;
+    isinsOf.set(id, [...(isinsOf.get(id) ?? []), t.isin]);
+  }
+  const assets = new Map<string, Set<string>>();
+  for (const a of stored.activities) {
+    if (a.assetId === undefined) continue;
+    for (const isin of isinsOf.get(a.recordId) ?? []) assets.set(isin, (assets.get(isin) ?? new Set()).add(a.assetId));
+  }
+  return (isin) => {
+    const found = assets.get(isin);
+    if (found && found.size > 1) return { ambiguous: true };
+    return found?.size === 1 ? { assetId: [...found][0], ambiguous: false } : { ambiguous: false };
+  };
 }
 
 export { IMPORT_SETTLED_MS } from "./deps.ts";
@@ -295,6 +309,7 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
     // no other ISIN owns it. The plan is then built with it, so the missing rows go out with it.
     const known = toCoreListings(listings);
     const recovered: Record<string, Listing> = { ...known };
+    const storedAssetOf = storedAssets(built, stored);
     // An earlier attempt of this batch sent an ISIN's trades with an explicit asset (the batch's
     // bindings, spec §7.2): its trades must be found on exactly that one, and the missing rows go
     // out with it; 3.13.1 can store them on a substitute with the same profile, never adopted.
@@ -306,7 +321,7 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
         if (bound !== undefined && l.assetId !== bound) blockers.push({ code: "asset-substituted", security });
         continue;
       }
-      const found = storedAssetOf(built, stored, isin);
+      const found = storedAssetOf(isin);
       if (found.ambiguous) blockers.push({ code: "asset-ambiguous", security });
       if (bound !== undefined && found.assetId !== undefined && found.assetId !== bound) {
         blockers.push({ code: "asset-substituted", security });
