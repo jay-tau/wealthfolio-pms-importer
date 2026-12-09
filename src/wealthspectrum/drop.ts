@@ -21,13 +21,15 @@ export interface Drop {
 
 type Reports = { [K in ParsedReport["kind"]]?: Extract<ParsedReport, { kind: K }>["data"] };
 
+export type DropText = string | { refused: "file-too-large" | "invalid-utf8" };
+
 const at = (kind: ReportKind, s: Source) => ({ file: s.file, report: kind, record: s.record, line: s.line });
 
 /** Reads a drop of file texts, in the order they were dropped. Within the input budget (limits.ts):
  * more than 12 files are refused before any is read; each file over the per-file limits is refused
  * before it's read; and a second file of a kind, recognised from its first records, is refused
  * without reading the rest of it. */
-export function readDrop(texts: readonly string[]): Drop {
+export function readDrop(texts: readonly DropText[]): Drop {
   if (texts.length > LIMITS.files) return { files: [], problems: [problem("too-many-files")] };
   const setProblems: Problem[] = [];
   const reports: Reports = {};
@@ -36,6 +38,7 @@ export function readDrop(texts: readonly string[]): Drop {
   const asOfDates: Partial<Record<ReportKind, LocalDate>> = {};
   const parsed = texts.map((text, i): ParsedFile => {
     const file = i + 1;
+    if (typeof text !== "string") return { file, problems: [problem(text.refused, { file })] };
     const over = limitProblem(text, file);
     if (over) return { file, problems: [over] };
     const sniffed = sniffKind(text, file);

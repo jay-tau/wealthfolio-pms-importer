@@ -1,5 +1,6 @@
 // What every host function takes: the port and the injectable parts.
 
+import type { Compute } from "../analysis/compute.ts";
 import { type KeyedQueue, accountLocks } from "./lock.ts";
 import { type Clock, type HostPort, type Random, realClock, realRandom } from "./port.ts";
 
@@ -15,13 +16,14 @@ import { type Clock, type HostPort, type Random, realClock, realRandom } from ".
  * activities_service.rs, apply_import_writer_policy and build_asset_spec; assets_service.rs,
  * resolve_quote_ccy); it reads accounts and assets, makes any new asset and FX pair, and inserts the
  * rows in one transaction; and it doesn't await the portfolio's recalculation (after the insert it
- * emits an activities-changed event, which queues an asynchronous recalculation). Were a write still pending past the hold,
- * its rows could land after another session's wait had ended and a recovery or Forget had gone
- * ahead. The next drop evaluates what is stored: if the committed digest changed, C3 stops it;
- * otherwise C11 refuses an add-on row past the checkpoint that the drop's recovery doesn't explain
- * (`overlap-after-to`), a planned row whose fields differ (`overlap-differs`), and a record ID stored
- * twice (`overlap-duplicate`); a late row that matches the open batch's plan passes as part of that
- * recovery. Step 8's real-host test records a representative full first drop's time from the mark
+ * emits an activities-changed event, which queues an asynchronous recalculation). Were a write
+ * still pending past the hold, its rows could land after another session's wait had ended and a
+ * recovery or Forget had gone ahead. The next drop evaluates what is stored: if the committed digest
+ * changed, C3 stops it; otherwise C11 refuses an add-on row past the checkpoint that the drop's
+ * recovery doesn't explain (`overlap-after-to`), a planned row whose fields differ
+ * (`overlap-differs`), and a record ID stored twice (`overlap-duplicate`); a late row that matches
+ * the open batch's plan passes C11's overlap comparison (the recovery's other checks still apply).
+ * Step 8's real-host test records a representative full first drop's time from the mark
  * to `import`'s resolution.
  */
 export const IMPORT_SETTLED_MS = 600_000;
@@ -112,6 +114,11 @@ export interface HostDeps {
   locks: KeyedQueue;
   /** This session's submitted-batch waits (spec §7.2). */
   holds: PendingHolds;
+  /**
+   * Where a drop's analysis and checks run (src/analysis): the page's analysis worker, so a drop that
+   * takes long to refuse leaves the page responsive and cancellable; in this thread when absent.
+   */
+  compute?: Compute;
 }
 
 /** The add-on's one record of submitted batches seen in this session. */

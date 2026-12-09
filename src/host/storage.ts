@@ -63,12 +63,17 @@ export async function storageDelete(host: HostPort, key: string): Promise<void> 
 // ---------------------------------------------------------------------------------------------------
 // Salt
 
+/**
+ * Whether a value is a salt: text (`RegExp.test` would coerce `["…"]` to its hex) of 64 lowercase hex
+ * characters. The reader and the writer share it: only a salt it accepts is written or read back.
+ */
+export const isSalt = (v: unknown): v is string => typeof v === "string" && SALT.test(v);
+
 /** The stored salt, or undefined before it's made. */
 export async function readSalt(host: HostPort): Promise<string | undefined> {
   const text = await storageRead(host, SALT_KEY);
   if (text === null) return undefined;
-  // A value that isn't text (`RegExp.test` would coerce `["…"]` to its hex) is malformed.
-  if (typeof text !== "string" || !SALT.test(text)) throw new HostError("salt-malformed");
+  if (!isSalt(text)) throw new HostError("salt-malformed");
   return text;
 }
 
@@ -80,8 +85,8 @@ export function ensureSalt(host: HostPort, random: Random, locks: KeyedQueue): P
   return locks.run(SALT_KEY, async () => {
     const stored = await readSalt(host);
     if (stored !== undefined) return stored;
-    const salt = random.salt();
-    if (!SALT.test(salt)) throw new RangeError("a salt is 64 lowercase hex characters");
+    const salt: unknown = random.salt();
+    if (!isSalt(salt)) throw new RangeError("a salt is 64 lowercase hex characters");
     await storageWrite(host, SALT_KEY, salt);
     return salt;
   });

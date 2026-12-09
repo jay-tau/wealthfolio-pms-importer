@@ -8,6 +8,9 @@ importers:
 
   .:
     devDependencies:
+      '@antithesishq/bombadil':
+        specifier: 0.8.1
+        version: 0.8.1
       '@hegeldev/hegel':
         specifier: 0.6.3
         version: 0.6.3
@@ -73,6 +76,10 @@ importers:
         version: 7.3.8(@types/node@20.19.43)(jiti@2.7.0)(lightningcss@1.33.0)
 
 packages:
+
+  '@antithesishq/bombadil@0.8.1':
+    resolution: {integrity: sha512-Te7Xa2VfQiZI93yY7trWh76xOzUQZRjOGRGxY38c2lHax0Z0blaf+PQO/0yAEUApv9rGSG0SJKv7rtRxsUVXQg==}
+    hasBin: true
 
   '@babel/code-frame@7.29.17':
     resolution: {integrity: sha512-IdlVpcDeoDATtN2cfmnVk0A4XJKhu7SlpGuSaiOFdko09YC1MD07WokWUSEdw5R2o4o8VObX2LzViQW6VXnzkA==}
@@ -2163,6 +2170,8 @@ packages:
     engines: {node: '>=18'}
 
 snapshots:
+
+  '@antithesishq/bombadil@0.8.1': {}
 
   '@babel/code-frame@7.29.17':
     dependencies:

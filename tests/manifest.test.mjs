@@ -55,3 +55,35 @@ test("package.json and manifest.json agree", () => {
     assert.equal(pkg.peerDependencies[name], range, name);
   }
 });
+
+// The SDK's namespaces on ctx.api, by the permission category the host's guard checks them under
+// (type-bridge.ts); storage and the query client are granted to every add-on.
+const NAMESPACES = { accounts: "accounts", activities: "activities", portfolio: "portfolio", events: "events", market: "market-data", assets: "assets", settings: "settings" };
+const UNGATED = new Set(["storage", "query"]);
+
+test("the calls the add-on makes on ctx.api are exactly the declared permissions (spec §12)", async () => {
+  const { readdir } = await import("node:fs/promises");
+  const files = [];
+  const walk = async (dir) => {
+    for (const e of await readdir(dir, { withFileTypes: true })) {
+      if (e.isDirectory()) await walk(`${dir}/${e.name}`);
+      else if (/\.tsx?$/.test(e.name) && !e.name.startsWith("fake")) files.push(`${dir}/${e.name}`);
+    }
+  };
+  await walk("src");
+  const used = {};
+  for (const file of files) {
+    // Code only: comments name calls too.
+    const code = (await readFile(file, "utf8")).replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+    for (const [, ns, fn, sub] of code.matchAll(/\bapi\.(\w+)\.(\w+)(?:\.(\w+))?/g)) {
+      if (UNGATED.has(ns)) continue;
+      const category = NAMESPACES[ns];
+      assert.ok(category, `${file}: api.${ns} isn't a namespace this test knows`);
+      // events.portfolio.onUpdateComplete: the function is the third name.
+      const name = ns === "events" ? sub : fn;
+      (used[category] ??= new Set()).add(name);
+    }
+  }
+  const declared = Object.fromEntries(manifest.permissions.map((p) => [p.category, [...p.functions].sort()]));
+  assert.deepEqual(Object.fromEntries(Object.entries(used).map(([c, s]) => [c, [...s].sort()])), declared);
+});

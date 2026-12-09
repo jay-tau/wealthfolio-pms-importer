@@ -59,6 +59,26 @@ CSV files ─▶ detect + parse (WealthSpectrum) ─▶ Statement
   answers. Output: a plan.
 - **Host layer** (`src/host/`): reads Wealthfolio, normalises what it reads, calls `checkImport` and
   `import`, waits for recalculation, reads back.
+- **Analysis worker** (`src/analysis/`, step 8): the parser, and `analyseDrop` with `checkDrop`
+  after it, run in a Web Worker, so a drop that takes long to refuse (a minute for a pathological
+  pairing, §3.6, or seconds for a contrived C9 shape, §6, the budgets unchanged) leaves the page
+  responsive. The split: everything that calls Wealthfolio stays in the add-on's frame, where the
+  SDK works (its bridge posts to Wealthfolio's window), and so do the locks and the session's holds
+  (§7.2), which must be one per session; the worker gets only what the host layer read and returns
+  only typed data. `evaluateDrop` makes its reads in the frame, hands the worker the statement,
+  the built activities, the stored state, the listings, the salt, the zone and the account's facts,
+  and gets the analysis and the report back; `build`, the asset and blocker reads, the holdings
+  limit and the evaluation's canonical text stay in the frame (each linear in the drop). Each job
+  runs in a worker of its own, started for it and ended when it settles: a new drop, or Cancel,
+  ends the job's worker wherever its work is, and the job's result is never used. Values cross by
+  structured clone, Decimals and Fractions given their prototypes back on arrival, so a worker's
+  evaluation is the frame's, canonical text and all. The worker is a classic one started from a blob
+  URL (3.13.1's add-on frame allows `blob:` scripts, and Chromium won't start a module worker from a
+  blob URL in an opaque-origin frame); one that can't start leaves the job to the frame. The import
+  (§7.2) runs its step 1 and its re-evaluation through a worker too, but can't be cancelled: it
+  holds the account's lock and writes. Each worker job has five minutes to reply with a result.
+  At the deadline the worker ends and the job fails. During import the failed outcome leaves
+  any unfinished batch for recovery and publishes no checkpoint.
 
 ### 2.1 Statement
 
@@ -511,14 +531,15 @@ the read-back shows. (3.13.1's `import` prepares every row before it sets duplic
 an FX asset for a row's currency, or an asset's quote currency, other than the account's, and a
 quote from each trade on a manually priced asset. The add-on sends the rows missing from the
 activities its final guard read. An earlier import that commits after that read can land one of them
-first. Wealthfolio stores each record ID once: a row already stored when `import` looks up
-duplicates is skipped, so the summary comes up short; a row that commits after that lookup fails the
-insert's unique key, so the insert rolls back and the call rejects. Either way the add-on refuses.
+first. Wealthfolio stores each record ID once (for ordinary imports into one account): a row already
+stored when the retry's `import` looks up duplicates is skipped, so the summary comes up short; a row
+that commits after that lookup makes the retry's own insert fail its unique key, so the retry's insert
+rolls back and its call rejects. Either way the add-on refuses.
 The next drop evaluates what is stored: if the committed digest changed, C3 stops it; otherwise C11
 refuses an add-on row past the checkpoint that the drop's recovery doesn't explain
 (`overlap-after-to`), a planned row whose fields differ (`overlap-differs`), and a record ID stored
-twice (`overlap-duplicate`); a late row that matches the open batch's plan passes as part of that
-recovery. Reactivating a matched asset it expects: an asset the add-on trades on is one it means to
+twice (`overlap-duplicate`); a late row that matches the open batch's plan passes C11's overlap
+comparison (the recovery's other checks still apply). Reactivating a matched asset it expects: an asset the add-on trades on is one it means to
 hold, active. The final check rules out the rest: an FX asset, a manual quote.)
 
 `import` can fail in two ways, and the host layer handles both after every call:
@@ -531,8 +552,8 @@ hold, active. The final check rules out the rest: an FX asset, a manual quote.)
 - **It resolves with a summary that isn't a full success.** The host layer needs
   `summary.success: true` with `summary.imported` and `persistedRows` both equal to the number of
   rows sent; anything else is a failure. Two cases are known from the spike: an empty `import([])`
-  resolves with `success: false` ("Account is required for all activities."), and rows that are all
-  duplicates resolve with `success: true` and `imported: 0`. The add-on never calls `import([])`
+  resolves with `success: false` ("Account is required for all activities."), and a call whose rows
+  are all duplicates resolves with `success: true` and `imported: 0`. The add-on never calls `import([])`
   and never sends a row it saw stored (§7.1), so a short count is a failure too (one an earlier
   import landed after the final guard's read, above, among them).
 
@@ -761,11 +782,24 @@ order, starting at 0; a day is always complete in any export that covers it, so 
 
 Order: build → rounding (§3.4) → match existing (§7.1) → checks. **Replay** = stored POSTED add-on
 activities dated before `from` + all rebuilt activities in [from, to]; stored rows in [from, to]
-aren't replayed but compared (C11). Any failed check disables Import; the screen gives the two
-numbers, the difference and the rows involved, by report and row number. It reads the numbers at
-display time from the parsed files and the replay, at the positions the report names; they're shown
-only, never logged or stored. The report itself carries positions and fixed text only (step 8 builds
-the screen).
+aren't replayed but compared (C11). Any failed check disables Import; the screen gives the rows
+involved, by report and row number. The report itself carries positions and fixed text only, and
+so does the screen (step 8's reading, §10): it shows no figure from the files or the replay, so the
+user compares the figures in the files, at the rows named. Beside a failing check's findings, the
+screen shows what to compare or what to do: a fixed text per check (C4: the named Bank Book rows
+against the trades, STT and deposits they should settle; C5: the named rows' Balance against the
+rows before them, and the footers against the rows' sums; C6: the Appraisal's Cash and Cash
+Rec/Payable against the Bank Book's close and the pending trades; C8: the named Open Lots rows
+against the buys they came from; C9: the named gains rows against the sales and the lots they
+relieve; C10: the Capital Register's credits against the Cash Deposits rows; C11: how to start
+over), or a finding's own where its code has one (the gap: "Your last import ended 17/11/2026.
+These files start 20/11/2026. Download them from 18/11/2026.", formatted from the analysis; another
+period's open batch: its period, and that it can be dropped again or released; the timezone, the
+committed digest, an unreadable record, an unfinished Forget, the work budgets). A finding's stored
+days are shown as days, and the stored rows it names by record ID as a count ("concerns 2
+activities this add-on imported earlier"): record IDs are hashes no screen of Wealthfolio shows. A
+host refusal naming a security by its index among the drop's traded ISINs is shown with the row of
+that security's first trade in the Transaction Statement (its name and ISIN aren't).
 
 The core gives one report of C1–C11. Each check passes, fails, doesn't apply (C6 with no pending
 trade and no Appraisal, C9 with no sale in the period and no gains rows, C10 without a Capital
@@ -786,9 +820,13 @@ stored one's record ID), and one about an unfinished import's rows names each ro
 their row in the files, saved ones by record ID); an order finding names both sides: a row that
 would come before committed history and the committed row it would come before (by record ID), and
 both rows of an inversion across dates in a recovery. The screen formats the days to
-download, an unfinished import's period and the numbers from the analysis and the files. When the
+download and an unfinished import's period from the analysis. When the
 parser refuses a file (C1, or C2's file rules), it returns no statement, so the checks after it
-are "not evaluated", C2 too after a C1 failure; a C1 failure comes first. A drop refused by its
+are "not evaluated", C2 too after a C1 failure; a C1 failure comes first. The screen then shows
+the refusing check's findings and what to do, lists every later check as "Not checked", with one
+line saying they weren't run because the files didn't read (fix what's named, drop all the files
+again), shows Import disabled, and asks no first-run question: with no statement there's no client
+to choose an account for, and no security to confirm (step 8's reading). A drop refused by its
 build or by §5's securities before its analysis has C2 "not evaluated" too: C2's rules on the
 stored record never ran. When the client fingerprint or
 the pinned timezone (C2) or the committed digest (C3) doesn't match, the drop is refused whatever
@@ -1065,7 +1103,7 @@ the `isins` index for the mapped ISINs).
   changed, C3 stops it; otherwise C11 refuses an add-on row past the checkpoint that the drop's
   recovery doesn't explain (`overlap-after-to`), a planned row whose fields differ
   (`overlap-differs`), and a record ID stored twice (`overlap-duplicate`); a late row that matches
-  the open batch's plan passes as part of that recovery. Once `import` resolves with a summary,
+  the open batch's plan passes C11's overlap comparison (the recovery's other checks still apply). Once `import` resolves with a summary,
   whatever it says, the record is re-read and written again with `settled: true`: none of that
   submission's writes is still pending (the second stated assumption, below); a rejection leaves it
   unsettled. A marked batch is never released (below); only the same drop recovers it. While the
@@ -1470,12 +1508,69 @@ Forget the account.
    like any empty account, while Create stays off. The hold is kept for the page (a new drop's
    questions keep it); a reload forgets it (in-memory only). A create that fails before it's sent
    holds nothing. A new drop starts the questions afresh, that hold aside.
-3. **Check screen.** A verdict line ("Matches the statement up to 19/11" or "Doesn't match: 2
-   problems"), the checks with ticks or crosses, activities to add grouped by day, and counts of
+3. **Check screen.** A verdict line ("Matches the statement up to 19/11/2026" or "Doesn't match: 2
+   problems"), the checks with ticks or crosses, activities to add grouped by day when the drop is
+   importable, and counts of
    already-imported rows and settlements of earlier trades. A totals block compares cash, cost and
    realised gain with the statement.
 4. **Import.** One button, disabled while any check fails. Then §7.2 steps 3–4, the host check (§6)
    and a result line.
+
+Step 8's reading of the page:
+- **Drop.** The drop zone takes files by drag or a file chooser; the checklist names each report,
+  whether it's required, needed only with a sale (Capital Gain/Loss) or with trades pending at `to`
+  (Portfolio Appraisal), or optional (Capital Register), and ticks it with the position of the file
+  recognised as it. Invalid UTF-8 and oversized files are each refused by position. The page
+  keeps byte-order marks for the parser to refuse and skips reading oversized files or a drop
+  with more files than the parser takes.
+- **Reading and checking** run in the analysis worker (§2) and show their stage (reading the files,
+  reading Wealthfolio, pairing and replaying, checking), the seconds taken and Cancel. A new drop
+  cancels a running one; a cancelled check shows nothing of its result and offers to check again,
+  and nothing checks that drop again (a Settings change included) until "Check again" or a new drop.
+  A host error while checking shows its fixed text and "Read Wealthfolio again".
+- **First run.** Step 7's questions come between reading the files and checking them; when nothing
+  is left to ask (a remembered account, every listing confirmed), the check starts at once. The
+  account the questions settle is the one checked and imported into.
+- **Check screen.** As in step 3 above and §6: every check C1–C11, the refusals of no check, and
+  the host's refusals (a deleted asset's with a button that clears it, §5, then the files are
+  dropped again). A drop the import would recover (§7.2) says it finishes an unfinished import, and
+  its button reads "Finish the import". A drop held by an unsettled submission (§7.2) shows the
+  time left on the session's clocks, counting down, and "Check again".
+- **Import.** Shown with every check screen, disabled unless the evaluation is importable. While
+  it runs, its stage shows (checking everything again, saving the plan, sending, reading back,
+  waiting for the holdings, saving the checkpoint), and nothing else can be dropped or pressed: it
+  can't be cancelled, since it holds the account's lock and writes. Its outcome: imported (how many
+  activities, or that nothing new was sent; that the holdings match when they were checked); changed
+  or refused on step 1's rerun (the new evaluation shown, with why nothing was imported); failed
+  (the host error's fixed text, and whether the batch is open, closed or unknown, with "Check again"
+  or "Read Wealthfolio again"). Checking the same files again is what dropping them again does.
+- **Settings.** A panel lists the accounts Wealthfolio lists that have a record of this add-on, by
+  Wealthfolio's name, each noting an unfinished import, an unfinished Forget or an unreadable record.
+  Each offers "Forget this account…", behind a confirmation ("Forget it" or "Keep it"), and, for an
+  open batch never handed to `import`, "Release the unfinished import"; each outcome is said in
+  fixed words, the panel is read again, and the page checks its drop again (not a drop whose check
+  was cancelled, nor one just imported, whose outcome stays). A Forget's confirmation belongs to its
+  account, whatever rows a later read adds or drops around it. Account and listing reads publish
+  independently. After 30 seconds without a result, or on a rejected read, the affected section
+  clears its rows and offers "Read Wealthfolio again". A refresh requested during an action's
+  read-back runs after that read-back. Below the accounts are the
+  confirmed listings (§5, the `isins` index's mappings): each ISIN with its listing's symbol on NSE,
+  and "Change listing…", which first asks whether the listing can change (`changeBlock`: imported
+  activities, an unfinished import, or an account that can't show its trades) and, when it can't,
+  shows that reason's fixed text; when it can, it opens the first run's listing card, searching by
+  the ISIN, with a typed search and Confirm; the change is the confirmation of another listing
+  (§5's change guard again at the write, its refusal shown on the card), then the panel is read
+  again and the page checks its drop again. The confirmation message survives those reads,
+  including while its row is unavailable. A search, dismissal, Settings action or new drop
+  clears the message. This is `listing-spelling`'s way out: release the
+  unsent import, change the listing, drop the files again. The panel is off while an import runs,
+  and while a change is being confirmed. A listing card's button or Enter outside input method
+  composition starts a search. The iframe's sandbox omits `allow-forms` in 3.13.1.
+- **Writes take turns.** The page's writes (an import, a Settings action, a deleted asset's clear)
+  run one at a time, each holding the turn to its end: an import until its outcome shows, a Settings
+  action until the panel is read again and the drop's re-check has started, a clear until it says
+  so. While one runs, the others' buttons and the drop zone are off, so no drop is replaced under a
+  write and no write's follow-up lands on another drop.
 
 ## 9. Unsupported rows
 
@@ -1505,7 +1600,17 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   only as a salted hash.
 - Record IDs and name hashes are hashes; comments are fixed strings; a created account is named
   "PMS".
-- The check screen shows the user's own statement values locally. Logs, error messages, parser
+- The page shows positions, days and counts with fixed text only (step 8's reading): the files'
+  positions, reports, records, lines and columns; days (a period's ends, the days to download, an
+  unfinished import's period, a stored balance's date, the days activities are added on, each
+  `DD/MM/YYYY`, a day being a position in time); counts the add-on computes; and Wealthfolio's own
+  account names. Never a figure from the files (an amount, quantity, price or balance), a name, an
+  ISIN, a client code or any other text from them, and never a file name: so nothing a screenshot
+  of the page, or a test's failure dump, shows can carry them. The exceptions are a security's
+  listing, where the user must know which security it is: a listing card of the first-run questions
+  (§5) shows the security's printed name and ISIN, without which the user couldn't confirm its
+  listing; and Settings' confirmed listings show each mapping's ISIN and its listing's symbol, and a
+  listing change's card that ISIN and symbol (it has no printed name: no drop is needed). Logs, error messages, parser
   problems and host errors carry only file positions, rows, columns and fixed labels, never cell
   values or file names. A host error (step 7) is a fixed description with, at most, the position of
   a row in what Wealthfolio returned, a fixed field label, a stored interval key's date, record IDs
@@ -1642,9 +1747,16 @@ Each is added only with a real export, a made-up fixture in the same layout, and
     cash row's from the account, a trade's from its asset or the account) take only an empty
     currency, a whitespace one being invalid there; it reads each decimal as 3.13.1's import
     deserializes one (text trimmed by Rust's rule, blank text absent, text no decimal reads failing
-    the whole request) and replies with it as rust_decimal converts it to a float; its search looks
-    existing assets up by display code (the symbol unless one is set), symbol or name, in
-    display-code order, the first 50, for the query and for a suffixed query's symbol alike; and
+    the whole request) and replies with it as rust_decimal converts it to a float, `checkImport`
+    and `import` alike decoding the whole request before anything is done (a field of the wrong
+    type, or a bool or list for a decimal, refuses the call; scientific decimals are read as
+    rust_decimal reads them); a blank explicit asset ID is kept as sent and resolves nothing; a
+    blank symbol hydrated by ID takes the asset's display code; an account whose only activities
+    are dated after today has no holdings; its search looks existing assets up as SQLite's `LIKE`
+    does (the query's `%` and `_` are wildcards) by display code, symbol or name, in display-code
+    order with a NULL one first, the first 50, then again for the query's local identity (a `.NS`
+    or `.BO` suffix split off, a share class `ABC-A` read as `ABC.A`), its own first 50, then by
+    provider alias, never listing an FX pair; and
     gives no quote mode for an explicit ID whose asset is gone; a trade without an asset ID and
     without the metadata to skip the resolver goes through it (the share-class rewrite, local
     lookups, and on a miss a provider search, recorded), and a trade still without a quote currency
@@ -1693,22 +1805,26 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   `accounts.getAll` with `includeArchived` true lists archived accounts, and `activities.getAll`
   leaves their activities out; `getHoldings` while a recalculation is pending returns the account's
   last calculated holdings, with no freshness signal to the add-on (it rejects only when nothing is
-  calculated yet or the inputs are unavailable: holdings_read.rs, so the in-app check's limit of §6
-  stands), `assets.getProfile` of a deleted asset rejects with `not_found` on the web build (checked
+  calculated yet or the inputs are unavailable: holdings_read.rs, a pinned-source reading, so the
+  in-app check's limit of §6 stands; the run records only a read immediately before and after an
+  import into an account with no position), `assets.getProfile` of a deleted asset rejects with `not_found` on the web build (checked
   in Docker) and `internal_error` on desktop (a pinned-source check:
   apps/tauri/src/commands/asset.rs, apps/frontend/src/adapters/tauri/core.ts,
-  apps/frontend/src/lib/backend-error.ts); a native call that times out rejects with no code (a
-  pinned-source check); this is the only code the add-on reads; holdings floats are rust_decimal
+  apps/frontend/src/lib/backend-error.ts); a native call that times out rejects with no code, the
+  error coming from the native client's own timer (a pinned-source check); the add-on handles only
+  `not_found` specially; holdings floats are rust_decimal
   1.43.0's `to_f64`; an ETF's trades resolve to an existing EQUITY asset at `checkImport`; an unset
-  timezone setting ("") books activities and holdings on UTC days; `checkImport` flags a repeated
+  timezone setting ("") stores an activity at its UTC instant on its UTC day and dates the account's
+  first valuation that day (the holdings on that day aren't compared); `checkImport` flags a repeated
   record ID within one submission with `duplicateOfLineNumber`; a trade on an asset with a contract
   multiplier other than 1 is stored flagged for review; an asset with activities can't be deleted;
   `activities.getAll` returns an account's activities newest first (by date, then creation); on the
-  clean first drop, once `import` resolves with a summary, no row of that submission is stored later
-  (§7.2's second stated assumption): at a signal from the browser scenario when the call resolves
-  (the spike otherwise reads the database only after the scenario ends), and again a minute later
-  without retrying, the test account's activities are queried by the submission's namespaced source
-  record IDs, and the activity IDs found must be the returned `persistedRows`' (the spike's
+  clean first drop, two observations bearing on §7.2's second stated assumption (once `import`
+  resolves with a summary, no row of that submission is stored later), which stays an assumption:
+  at a signal from the probe when the call resolves (the read's delay after it recorded), and again
+  a minute later without retrying, the test account's activities are queried by the submission's
+  namespaced source record IDs, and the activity IDs found must be the returned `persistedRows`' (a
+  row written between the resolution and that first read would pass too; the spike's
   duplicate-only call returns none, so it can't be the probe); `checkImport` fills a resolved row's
   quote mode from its asset, and the ticker search reports an existing asset's; `checkImport` fills
   a blank currency from the asset a row's ID names and a cash row's from the account, and makes no
@@ -1725,6 +1841,17 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   as 1, `none` or `1e` as the default 1; on a plain-HTTP install `crypto.randomUUID` is missing and
   the generation comes from `getRandomValues`; and how soon `onUpdateComplete` follows an import
   whose holdings it reflects.
+  `pnpm realhost` reports each item: PASS only where its check could fail, OBSERVED where it records
+  what it saw, with a line of its own saying what that doesn't prove. Outstanding, with no probe yet
+  (reported NOT RUN): `create_account` giving up after 60 seconds and the account landing late;
+  serde_json's refusal of account metadata; `checkImport`'s provider requests (they need
+  Wealthfolio's debug log); and plain-HTTP random generation (127.0.0.1 is a secure context, so it
+  needs a LAN address). The two desktop items (`internal_error`, a native timeout's missing code)
+  are pinned-source checks, not run. Recorded, not asserted (OBSERVED): `getHoldings` read
+  immediately before and after an import (whether a recalculation was pending isn't measured, and the
+  probe's account has no earlier position, so it doesn't show the last calculated holdings coming
+  back), holdings floats (the cash figure only), how soon `onUpdateComplete` follows an import, and
+  `crypto.randomUUID` on 127.0.0.1 (a secure context: not a plain-HTTP install on a LAN address).
 - **Private proof run** (manual): the user's real exports in a throwaway, unpaired Wealthfolio
   profile, never the live one. Real files, the profile and notes stay outside the repo;
   `.gitignore` covers `*.db`, `*.sqlite*` and `proof*/`.

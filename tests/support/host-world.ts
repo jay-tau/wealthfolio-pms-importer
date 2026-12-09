@@ -4,32 +4,14 @@
 
 import { readFileSync } from "node:fs";
 import { type Statement, readDrop } from "../../src/wealthspectrum/index.ts";
-import { FakeHost, type FakeTicker, fakeClock, fakeRandom } from "../../src/host/fake.ts";
+import { FakeHost, fakeClock, fakeRandom } from "../../src/host/fake.ts";
 import {
   type Evaluation, type HostDeps, type ImportOutcome, KeyedQueue, confirmListing, createAccount, evaluateDrop, firstRunState, importDrop, searchListings,
   suggestListings, PendingHolds,
 } from "../../src/host/index.ts";
 
-export const TZ = "Asia/Kolkata";
-export const IND = "INE000X01014";
-export const POW = "INE000Y01012";
-export const ETF = "INF000Z01018";
-export const TEX = "INE000W01016";
-
-const result = (symbol: string, quoteType: string, name: string, mic = "XNSE", suffix = ".NS", currency = "INR") => ({
-  symbol: `${symbol}${suffix}`, canonicalSymbol: symbol, canonicalExchangeMic: mic, exchangeMic: mic, exchange: mic === "XNSE" ? "NSE" : "BSE",
-  currency, quoteType, shortName: name, longName: name, providerId: "YAHOO", providerSymbol: `${symbol}${suffix}`, score: 1,
-});
-
-/** Made-up search results: each ISIN finds its NSE listing, and a BSE listing ranked above it for one. */
-export const TICKERS: FakeTicker[] = [
-  { isins: [IND], result: result("EXIND", "EQUITY", "EXAMPLE INDUSTRIES LTD") },
-  { isins: [POW], result: result("EXPOW", "EQUITY", "EXAMPLE POWER LTD", "XBOM", ".BO") },
-  { isins: [POW], result: result("EXPOW", "EQUITY", "EXAMPLE POWER LTD") },
-  { isins: [ETF], result: result("EXAMC", "EQUITY", "EXAMPLE ASSET MANAGEMENT LTD") },
-  { isins: [ETF], result: result("EXETF", "ETF", "EXAMPLE NIFTY ETF") },
-  { isins: [TEX], result: result("EXTEX", "EQUITY", "EXAMPLE TEXTILES LTD") },
-];
+export { ETF, IND, POW, TEX, TICKERS, TZ } from "./tickers.ts";
+import { TICKERS, TZ } from "./tickers.ts";
 
 export interface World {
   host: FakeHost;

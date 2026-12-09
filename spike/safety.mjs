@@ -120,6 +120,7 @@ export function containerCleanup({ remove, find = () => [], host }, report = con
   let label;
   let id;
   let result;
+  const reported = new Set();
   return {
     watch(containerLabel) {
       if (!/^[\w.-]+=[\w.-]+$/.test(containerLabel)) throw new Error(`not a label: ${containerLabel}`);
@@ -132,13 +133,19 @@ export function containerCleanup({ remove, find = () => [], host }, report = con
       return id;
     },
     run() {
-      if (result) return result;
+      // A removal that succeeded is remembered; a failed one is tried again on the next run() (the
+      // exit path's, say), each failure reported once.
+      if (result?.ok) return result;
+      const say = (message) => {
+        if (!reported.has(message)) report(message);
+        reported.add(message);
+      };
       let ids;
       try {
         ids = id ? [id] : label ? find(label).map(checkId) : [];
       } catch (error) {
         result = { ok: false, detail: error.message };
-        report(`Couldn't look for the spike's container (${result.detail}). Look for it with: ${docker} ps -a --filter label=${label}`);
+        say(`Couldn't look for the spike's container (${result.detail}). Look for it with: ${docker} ps -a --filter label=${label}`);
         return result;
       }
       // Nothing to remove yet: don't remember that, so a later run() still removes what's tracked.
@@ -153,7 +160,7 @@ export function containerCleanup({ remove, find = () => [], host }, report = con
         }
         if (!removed.ok) {
           result = removed;
-          report(`Couldn't remove the spike's container (${removed.detail}). Remove it with: ${docker} rm --force ${each}`);
+          say(`Couldn't remove the spike's container (${removed.detail}). Remove it with: ${docker} rm --force ${each}`);
         }
       }
       return result;

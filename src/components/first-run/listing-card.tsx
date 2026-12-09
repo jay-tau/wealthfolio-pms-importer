@@ -55,7 +55,7 @@ export function ListingCard({
   const picked = kept >= 0 ? kept : suggestions?.preselected;
   const chosen = searching || picked === undefined ? undefined : options[picked];
   return (
-    <Card>
+    <Card data-listing-card="">
       <CardHeader>
         <CardTitle>{name}</CardTitle>
         <CardDescription>
@@ -86,18 +86,25 @@ export function ListingCard({
             })}
           </fieldset>
         )}
-        <form
-          className="flex gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (text.trim()) onSearch(text);
-          }}
-        >
-          <Input aria-label={`Search for ${name}'s listing`} value={text} onChange={(e) => setText(e.target.value)} disabled={busy} />
-          <Button type="submit" variant="outline" disabled={busy || !text.trim()}>
+        {/* No <form>: Wealthfolio's add-on frame is sandboxed without allow-forms, which blocks a
+            form's submission before its submit event fires. The button and Enter search instead. */}
+        <div role="search" className="flex gap-2">
+          <Input
+            aria-label={`Search for ${name}'s listing`}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter" || e.nativeEvent.isComposing || e.keyCode === 229) return;
+              e.preventDefault();
+              // (A disabled box, while busy, gets no keys.)
+              if (text.trim()) onSearch(text);
+            }}
+            disabled={busy}
+          />
+          <Button type="button" variant="outline" disabled={busy || !text.trim()} onClick={() => text.trim() && onSearch(text)}>
             Search
           </Button>
-        </form>
+        </div>
         {problem && <p role="alert" className="text-destructive text-sm">{problem}</p>}
         <div>
           <Button type="button" disabled={busy || searching || !chosen || chosen.blocked.length > 0} onClick={() => chosen && onConfirm(chosen)}>

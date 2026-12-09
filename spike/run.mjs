@@ -131,6 +131,8 @@ try {
   // client's proxy settings aren't injected.
   cleanup.track(docker([
     "create", "--rm", "--name", `pms-spike-${nonce}`, "--label", `pms-spike=${nonce}`,
+    // At most 2 GB of memory, swap included: the laptop it runs on has 14 GB.
+    "--memory", "2g", "--memory-swap", "2g",
     "--user", `${process.getuid()}:${process.getgid()}`,
     "-p", `127.0.0.1:${PORT}:8088`, "--mount", `type=bind,source=${dirs.data},target=/data`,
     "-e", "WF_LISTEN_ADDR=0.0.0.0:8088", "-e", "WF_AUTH_REQUIRED=false", "-e", `WF_LOGS_DIR=${logsDir}`,
