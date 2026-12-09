@@ -1522,7 +1522,8 @@ Step 8's reading of the page:
   whole; a drop of more files than the parser takes isn't read at all.
 - **Reading and checking** run in the analysis worker (§2) and show their stage (reading the files,
   reading Wealthfolio, pairing and replaying, checking), the seconds taken and Cancel. A new drop
-  cancels a running one; a cancelled check shows nothing of its result and offers to check again.
+  cancels a running one; a cancelled check shows nothing of its result and offers to check again,
+  and nothing checks that drop again (a Settings change included) until "Check again" or a new drop.
   A host error while checking shows its fixed text and "Read Wealthfolio again".
 - **First run.** Step 7's questions come between reading the files and checking them; when nothing
   is left to ask (a remembered account, every listing confirmed), the check starts at once. The
@@ -1544,7 +1545,9 @@ Step 8's reading of the page:
   Wealthfolio's name, each noting an unfinished import, an unfinished Forget or an unreadable record.
   Each offers "Forget this account…", behind a confirmation ("Forget it" or "Keep it"), and, for an
   open batch never handed to `import`, "Release the unfinished import"; each outcome is said in
-  fixed words, the panel is read again, and the page checks its drop again. Below them, the
+  fixed words, the panel is read again, and the page checks its drop again (not a drop whose check
+  was cancelled, nor one just imported, whose outcome stays). A Forget's confirmation belongs to its
+  account, whatever rows a later read adds or drops around it. Below them, the
   confirmed listings (§5, the `isins` index's mappings): each ISIN with its listing's symbol on NSE,
   and "Change listing…", which first asks whether the listing can change (`changeBlock`: imported
   activities, an unfinished import, or an account that can't show its trades) and, when it can't,
@@ -1555,6 +1558,11 @@ Step 8's reading of the page:
   unsent import, change the listing, drop the files again. The panel is off while an import runs,
   and while a change is being confirmed. A listing card's search runs from its button or Enter, never
   a form's submission, which an iframe sandboxed without `allow-forms` (3.13.1's) drops.
+- **Writes take turns.** The page's writes (an import, a Settings action, a deleted asset's clear)
+  run one at a time, each holding the turn to its end: an import until its outcome shows, a Settings
+  action until the panel is read again and the drop's re-check has started, a clear until it says
+  so. While one runs, the others' buttons and the drop zone are off, so no drop is replaced under a
+  write and no write's follow-up lands on another drop.
 
 ## 9. Unsupported rows
 
