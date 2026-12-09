@@ -1822,6 +1822,16 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   as 1, `none` or `1e` as the default 1; on a plain-HTTP install `crypto.randomUUID` is missing and
   the generation comes from `getRandomValues`; and how soon `onUpdateComplete` follows an import
   whose holdings it reflects.
+  `pnpm realhost` reports each item: PASS only where its check could fail, OBSERVED where it records
+  what it saw, with a line of its own saying what that doesn't prove. Outstanding, with no probe yet
+  (reported NOT RUN): `create_account` giving up after 60 seconds and the account landing late;
+  serde_json's refusal of account metadata; `checkImport`'s provider requests (they need
+  Wealthfolio's debug log); and plain-HTTP random generation (127.0.0.1 is a secure context, so it
+  needs a LAN address). The two desktop items (`internal_error`, a native timeout's missing code)
+  are pinned-source checks, not run. Recorded, not asserted (OBSERVED): `getHoldings` while a
+  recalculation is pending (the probe's account has no earlier position, so it doesn't show the last
+  calculated holdings coming back), holdings floats (the cash figure only), and how soon
+  `onUpdateComplete` follows an import.
 - **Private proof run** (manual): the user's real exports in a throwaway, unpaired Wealthfolio
   profile, never the live one. Real files, the profile and notes stay outside the repo;
   `.gitignore` covers `*.db`, `*.sqlite*` and `proof*/`.
