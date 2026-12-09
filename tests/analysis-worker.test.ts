@@ -147,6 +147,24 @@ test("worker compute: a worker that can't start leaves the job to this thread; o
   // A message it can't take (a value no structured clone copies): a fixed failure.
   const clone: WorkerLike = { onmessage: null, onerror: null, terminate() {}, postMessage: () => structuredClone(() => {}) };
   await assert.rejects(workerCompute(() => clone).parse(["x"]), AnalysisFailed);
+  // A reply that can't be copied across (messageerror), or a result that can't be made whole: a
+  // fixed failure, never a job left pending.
+  const unreadable: WorkerLike & { onmessageerror?: ((e: unknown) => void) | null } = {
+    onmessage: null, onerror: null, onmessageerror: null, terminate() {},
+    postMessage() {
+      setTimeout(() => this.onmessageerror?.({}), 0);
+    },
+  };
+  await assert.rejects(workerCompute(() => unreadable).parse(["x"]), AnalysisFailed);
+  const broken: WorkerLike = {
+    onmessage: null, onerror: null, terminate() {},
+    postMessage(m: unknown) {
+      const { id } = m as { id: number };
+      const result = Object.defineProperty({}, "boom", { enumerable: true, get: () => { throw new Error("x"); } });
+      setTimeout(() => this.onmessage?.({ data: { id, result } }), 0);
+    },
+  };
+  await assert.rejects(workerCompute(() => broken).parse(["x"]), AnalysisFailed);
   // A reply for another job is ignored.
   const stray = new LocalWorker();
   const original = stray.postMessage.bind(stray);

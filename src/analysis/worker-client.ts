@@ -20,6 +20,8 @@ export interface WorkerLike {
   terminate(): void;
   onmessage: ((event: { data: unknown }) => void) | null;
   onerror: ((event: { preventDefault?: () => void }) => void) | null;
+  /** A reply that couldn't be copied across (a structured clone that failed on arrival). */
+  onmessageerror?: ((event: unknown) => void) | null;
 }
 
 /** The job was cancelled: a new drop, or the user's Cancel. Nothing it would have returned is used. */
@@ -78,6 +80,7 @@ export function workerCompute(spawn: () => WorkerLike, options: WorkerComputeOpt
         settled = true;
         worker.onmessage = null;
         worker.onerror = null;
+        worker.onmessageerror = null;
         worker.terminate();
         signal?.removeEventListener("abort", abort);
       };
@@ -97,11 +100,21 @@ export function workerCompute(spawn: () => WorkerLike, options: WorkerComputeOpt
           onStage(reply.stage);
         } else if ("result" in reply) {
           end();
-          resolve(revive(reply.result) as T);
+          // A result that can't be made whole is a failed job, never one left pending.
+          try {
+            resolve(revive(reply.result) as T);
+          } catch {
+            reject(new AnalysisFailed());
+          }
         } else {
           end();
           reject(new AnalysisFailed());
         }
+      };
+      worker.onmessageerror = () => {
+        if (settled) return;
+        end();
+        reject(new AnalysisFailed());
       };
       worker.onerror = (event) => {
         event.preventDefault?.();
