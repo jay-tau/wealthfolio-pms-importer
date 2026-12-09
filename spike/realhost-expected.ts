@@ -125,11 +125,13 @@ export function compareStored(stored: { activities: Row[]; lots: Row[]; disposal
     return `cash and ${securities.size} securities match`;
   });
   // Holdings floats as rust_decimal 1.43.0's to_f64 converts the exact values (at their least scale).
-  const cash = Array.isArray(holdings) ? holdings.find((h) => h?.holdingType === "cash") : undefined;
+  const quantity: unknown = Array.isArray(holdings) ? holdings.find((h) => h?.holdingType === "cash")?.quantity : undefined;
   const want = rustDecimalF64(rustDecimalOf(Fraction.from(fifo.cash)));
   out.push({
     required: false, item: "Holdings floats are rust_decimal's to_f64 of the exact value", verdict: "OBSERVED",
-    evidence: cash ? `cash ${cash.quantity === want ? "is exactly" : "differs from"} to_f64 of the replay's exact cash at its least scale (${cash.quantity === want ? "same float" : `${Math.abs(Number(cash.quantity) - want)} apart`})` : "no cash row",
+    evidence: typeof quantity === "number" && Number.isFinite(quantity)
+      ? `cash ${quantity === want ? "is exactly" : "differs from"} to_f64 of the replay's exact cash at its least scale (${quantity === want ? "same float" : `${Math.abs(quantity - want)} apart`})`
+      : "no finite numeric cash quantity",
     limits: "only the cash figure, at the replay's least scale: not each security's figures, nor the stored decimals at the scale Wealthfolio keeps them",
   });
   return out;

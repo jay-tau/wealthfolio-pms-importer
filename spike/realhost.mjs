@@ -313,7 +313,7 @@ async function uiPhase({ request, query, addonFrame, seeded }) {
     }
     const t0 = Date.now();
     await frame.locator("[data-import]").click();
-    const settled = frame.locator("[data-outcome], [data-rerun-notice]");
+    const settled = frame.locator("[data-outcome], [data-rerun-notice], [data-import-error]");
     await settled.waitFor({ timeout: 300_000 });
     const kind = await settled.getAttribute("data-outcome");
     const text = await settled.textContent();
