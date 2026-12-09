@@ -1087,8 +1087,9 @@ test("browser: a drop that takes a minute to refuse leaves the page responsive a
   assert.equal((await h(() => window.harness.workers())).live, 1);
   // The elapsed seconds keep counting.
   const elapsed = await frame.locator("[data-elapsed]").textContent();
-  await sleep(1_100);
-  assert.notEqual(await frame.locator("[data-elapsed]").textContent(), elapsed);
+  // Within a few seconds (the page's one-second tick restarts with each stage, so a fixed wait just
+  // over a second can lose the race on a loaded machine).
+  await frame.waitForFunction((was) => document.querySelector("[data-elapsed]")?.textContent !== was, elapsed, { timeout: 3_000 });
   // Cancel ends the worker at once, and the page says so.
   const t0 = Date.now();
   await button("Cancel").click();
