@@ -94,6 +94,9 @@ test("realhost verdicts: the unset zone passes only with the activity stored at 
   assert.equal(verdict({ ...ZONE, activity: null }), "FAIL", "no stored activity");
   assert.equal(verdict({ ...ZONE, activity: "2026-11-16T01:00:00+05:30" }), "FAIL", "the same instant, not written as UTC");
   assert.equal(verdict({ ...ZONE, activity: "2026-11-15T19:31:00+00:00" }), "FAIL", "another instant");
+  assert.equal(verdict({ ...ZONE, activity: "2026-11-15T19:30:00" }), "FAIL", "no offset: local time wherever it's read");
+  assert.equal(verdict({ ...ZONE, activity: "2026-11-15T19:30:00.0009Z" }), "FAIL", "a fraction of a second past the instant");
+  assert.equal(verdict({ ...ZONE, activity: "2026-11-15T19:30:00.000+00:00" }), "PASS", "zero fractional digits");
   assert.equal(verdict({ ...ZONE, valuation: "2026-11-16" }), "FAIL", "the valuation on the zone's day");
   assert.equal(verdict({ ...ZONE, setting: "Asia/Kolkata" }), "FAIL", "read with a zone set");
 });
