@@ -228,6 +228,15 @@ test("removes the container once, and reports a failed removal with the command"
   cleanup.run();
   assert.deepEqual(reports, [`Couldn't remove the spike's container (Cannot connect). Remove it with: docker rm --force ${id}`]);
 
+  // A failed removal is tried again by the next run() (the exit path's), and one that then succeeds is done.
+  let attempts = 0;
+  cleanup = containerCleanup({ remove: () => (++attempts === 1 ? { ok: false, detail: "Cannot connect" } : { ok: true }) }, () => {});
+  cleanup.track(id);
+  assert.equal(cleanup.run().ok, false);
+  assert.equal(cleanup.run().ok, true);
+  cleanup.run();
+  assert.equal(attempts, 2);
+
   reports.length = 0;
   cleanup = containerCleanup({
     remove: () => {
