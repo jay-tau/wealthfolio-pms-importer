@@ -849,6 +849,60 @@ test("browser turns: a release holds the turn until Settings is read again and t
   assert.equal(await frame.locator("[data-import]").count(), 0, "Import doesn't come back");
 });
 
+test("browser turns: a Cancel that lands after the check's result is set, before it shows, leaves nothing of it", { skip }, async () => {
+  await reset();
+  await check(S01(), "late cancel: first run");
+  // The same files again (their account remembered): the check's result arrives, and React's renders
+  // are held from then, so its verdict is set but not shown when Cancel is pressed.
+  await h(() => window.harness.holdRendersOnResult("analyse"));
+  await dropFiles(S01());
+  await frame.waitForFunction(() => window.harness.rendersHeld(), null, { timeout: 60_000 });
+  await sleep(300);
+  await button("Cancel").click();
+  await h(() => window.harness.releaseRenders());
+  await frame.getByText("Stopped. Drop the files again to check them.").waitFor();
+  await sleep(500);
+  assert.equal(await frame.locator("[data-verdict]").count(), 0, "no verdict beside Stopped");
+  assert.equal(await frame.locator("[data-import]").count(), 0, "no Import");
+  // Check again checks it.
+  await button("Check again").click();
+  await settleChecked();
+  assert.equal((await screen()).verdict, "matches");
+  // A check that fails, its failure set but not shown when Cancel is pressed: no failure shows.
+  await h(() => window.harness.failAnalyses(1));
+  await h(() => window.harness.holdRendersOnResult("analyse"));
+  await dropFiles(S01());
+  await frame.waitForFunction(() => window.harness.rendersHeld(), null, { timeout: 60_000 });
+  await sleep(300);
+  await button("Cancel").click();
+  await h(() => window.harness.releaseRenders());
+  await frame.getByText("Stopped. Drop the files again to check them.").waitFor();
+  await sleep(500);
+  assert.equal(await frame.getByText("The add-on couldn't finish reading these files. Drop them again.").count(), 0, "no failure beside Stopped");
+  assert.equal(await frame.locator("[data-verdict]").count(), 0);
+});
+
+test("browser turns: a Cancel that lands after the files are read, before they show, leaves no drop", { skip }, async () => {
+  await reset();
+  const before = (await h(() => window.harness.workers())).started;
+  // A first drop: its files read, React's renders held from then, so the read drop is set but not
+  // shown when Cancel is pressed.
+  await h(() => window.harness.holdRendersOnResult("parse"));
+  await dropFiles(S01());
+  await frame.waitForFunction(() => window.harness.rendersHeld(), null, { timeout: 60_000 });
+  await sleep(300);
+  await button("Cancel").click();
+  await h(() => window.harness.releaseRenders());
+  await frame.getByText("Stopped. Drop the files again to check them.").waitFor();
+  await sleep(500);
+  assert.equal(await button("Create an account named PMS").count(), 0, "no first-run question for the cancelled read");
+  assert.equal(await frame.locator("[data-verdict]").count(), 0);
+  assert.equal((await h(() => window.harness.workers())).started, before + 1, "only the read's worker ran");
+  // Dropped again, the files are read and asked about as a first drop.
+  await dropFiles(S01());
+  assert.equal(await settle(), "first-run");
+});
+
 test("browser turns: after Cancel, a Settings change checks nothing until Check again", { skip }, async () => {
   await reset();
   await check(S01(), "cancel: first run");

@@ -82,17 +82,17 @@ export function ImportPage({ deps, spawn }: {
   /** A deleted asset is being cleared from its listing (a write, offered by its refusal). */
   const [clearing, setClearing] = useState(false);
   const [, setTick] = useState(0);
-  /** The running job: a new drop or Cancel aborts it, and only its own results land. */
-  const job = useRef<{ id: number; controller: AbortController } | undefined>(undefined);
+  /** The running job, reading a drop's files or checking it: a new drop or Cancel aborts it, and only its own results land. */
+  const job = useRef<{ id: number; kind: "read" | "check"; controller: AbortController } | undefined>(undefined);
   const jobs = useRef(0);
   const shown = useRef<Shown>({ id: 0 });
   const drops = useRef(0);
   /** Who is writing now, set synchronously: Import, Settings' actions and Clear take turns. */
   const writing = useRef<"import" | "settings" | "clear" | undefined>(undefined);
 
-  const newJob = () => {
+  const newJob = (kind: "read" | "check") => {
     job.current?.controller.abort();
-    const next = { id: ++jobs.current, controller: new AbortController() };
+    const next = { id: ++jobs.current, kind, controller: new AbortController() };
     job.current = next;
     return next;
   };
@@ -120,7 +120,7 @@ export function ImportPage({ deps, spawn }: {
     const s = shown.current;
     if (s.id !== dropId || !s.drop?.statement || s.accountId === undefined) return;
     const statement = s.drop.statement;
-    const mine = newJob();
+    const mine = newJob("check");
     const live = () => current(mine.id) && shown.current.id === dropId;
     setEvaluation(undefined);
     setOutcome(undefined);
@@ -171,7 +171,7 @@ export function ImportPage({ deps, spawn }: {
   const onFiles = useCallback(async (files: File[]) => {
     // Nothing is dropped while one of the page's writes runs (the drop zone is off too).
     if (writing.current !== undefined) return;
-    const mine = newJob();
+    const mine = newJob("read");
     const dropId = ++drops.current;
     // From here the old drop's evaluation, outcome and follow-ups are void.
     shown.current = { id: dropId };
@@ -201,8 +201,21 @@ export function ImportPage({ deps, spawn }: {
   }, [compute]);
 
   const cancel = () => {
+    const kind = job.current?.kind;
     job.current?.controller.abort();
     job.current = undefined;
+    // Whatever the cancelled job already set and React hasn't shown yet goes with it: a check's
+    // verdict or problem, and a read's drop (so nothing it read starts a first run or a check).
+    setEvaluation(undefined);
+    setProblem(undefined);
+    if (kind === "read") {
+      // (Equivalent mutant, step 8 sweep round 5 L4: with the drop's state gone, nothing reads the
+      // ref's drop: a check needs the account the first run settles, and the first run never mounts.
+      // The ref is the drop shown, so it goes too.)
+      shown.current = { id: shown.current.id };
+      setDrop(undefined);
+      setAccountId(undefined);
+    }
     shown.current.cancelled = true;
     setBusy(undefined);
     setNotice(TEXT.cancelled);

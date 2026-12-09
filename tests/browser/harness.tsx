@@ -4,6 +4,7 @@
 // (src/host/fake.ts) with the fixtures' made-up securities. No second fake: everything a test needs
 // to change or inspect goes through `window.harness`, which the test drives with frame.evaluate.
 
+import { renderGate } from "./render-gate.ts";
 import { createRoot } from "react-dom/client";
 import { spawnAnalysisWorker } from "../../src/analysis/spawn.ts";
 import type { WorkerLike } from "../../src/analysis/worker-client.ts";
@@ -50,6 +51,8 @@ const RealWorker = globalThis.Worker;
 /** What the page showed each time its write turn ended (watchTurnEnds). */
 const turnEnds: { checking: boolean; importEnabled: boolean | null }[] = [];
 let turnWatch: MutationObserver | undefined;
+/** The job kind ("parse" or "analyse") whose next result holds React's renders (holdRendersOnResult). */
+let holdOnResult: string | undefined;
 const spawn = (): WorkerLike => {
   const w = spawnAnalysisWorker();
   started++;
@@ -59,14 +62,32 @@ const spawn = (): WorkerLike => {
     live.delete(w);
     terminate();
   };
+  const kinds = new Map<number, string>();
+  // Registered before the client's own handler: the hold starts as the result arrives, before the
+  // page sets anything from it.
+  (w as unknown as Worker).addEventListener("message", (e: MessageEvent) => {
+    const d = e.data as { id?: number; result?: unknown } | null;
+    if (holdOnResult !== undefined && d && typeof d === "object" && "result" in d && kinds.get(d.id!) === holdOnResult) {
+      holdOnResult = undefined;
+      renderGate.hold();
+    }
+  });
   const post = w.postMessage.bind(w);
   w.postMessage = (message: unknown) => {
     const m = message as { id: number; kind: string };
+    kinds.set(m.id, m.kind);
     if (failAnalyses > 0 && m.kind === "analyse") {
       failAnalyses--;
-      // The job started in the worker, then failed: its fixed failure, as worker-core sends it.
+      // The job started in the worker, then failed a moment later: its fixed failure, as worker-core
+      // sends it (the render hold, if asked for, starting as it arrives).
       setTimeout(() => w.onmessage?.({ data: { id: m.id, stage: "start" } }), 0);
-      setTimeout(() => w.onmessage?.({ data: { id: m.id, failed: true } }), 0);
+      setTimeout(() => {
+        if (holdOnResult === "analyse") {
+          holdOnResult = undefined;
+          renderGate.hold();
+        }
+        w.onmessage?.({ data: { id: m.id, failed: true } });
+      }, 300);
       return;
     }
     post(message);
@@ -93,6 +114,9 @@ const root = createRoot(document.getElementById("root")!);
 
 /** A fresh Wealthfolio and a fresh page (a reload, with a new profile). */
 function reset(): void {
+  // Renders a failed test left held go first.
+  holdOnResult = undefined;
+  renderGate.release();
   host = new FakeHost();
   host.timezoneSetting = TZ;
   host.tickers = TICKERS.map((t) => ({ ...t, result: { ...t.result } }));
@@ -234,6 +258,18 @@ const harness = {
     turnWatch.observe(document.getElementById("root")!.firstElementChild!, { attributes: true, attributeFilter: ["data-writing"], attributeOldValue: true });
   },
   turnEnds: () => [...turnEnds],
+  /**
+   * React's renders are held from the moment the next result of this job kind ("parse" or
+   * "analyse") reaches the page, until releaseRenders: what the page sets from it waits unshown.
+   */
+  holdRendersOnResult(kind: "parse" | "analyse") {
+    holdOnResult = kind;
+  },
+  rendersHeld: () => renderGate.held(),
+  releaseRenders() {
+    holdOnResult = undefined;
+    renderGate.release();
+  },
   refusedWrites: () => refusedWrites,
   /** Each call to Wealthfolio takes this long (as a real one does), so each stage shows. */
   setLatency(ms: number) {
