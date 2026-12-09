@@ -23,6 +23,7 @@ import { createHash } from "node:crypto";
 import { after, before, test } from "node:test";
 import react from "@vitejs/plugin-react";
 import { build } from "vite";
+import { forbiddenFixtureValues } from "../support/fixture-privacy.mjs";
 
 const { chromium } = await import("playwright-core");
 const skip = existsSync(chromium.executablePath()) ? false : "Playwright's Chromium isn't installed";
@@ -176,17 +177,7 @@ const screenText = () => h(() => {
 
 /** Values the dropped files hold that must never reach the screen or the console. */
 function forbidden(paths) {
-  const out = new Set(droppedNames);
-  for (const p of paths) {
-    const text = p.endsWith(".csv") ? read(p) : p;
-    for (const cell of text.split(/[,\n"]/)) {
-      const c = cell.trim();
-      if (/EXAMPLE|^IN[EF]000[A-Z0-9]{5}\d$|^ZZ\d{4}$/.test(c) && c.length >= 6) out.add(c);
-      // Amounts, prices and balances: any figure with a decimal point (the page shows none).
-      if (/^-?\d[\d,]*\.\d+$/.test(c) && Number(c.replace(/,/g, "")) !== 0) out.add(c);
-    }
-  }
-  return [...out];
+  return forbiddenFixtureValues(paths.map((p) => p.endsWith(".csv") ? read(p) : p), droppedNames);
 }
 
 /**
@@ -365,7 +356,7 @@ test("browser s06, s07: each tampering refuses with its check; the parser's refu
       // Dropping the same files again: the evaluation sees the foreign row.
     }
     const parserRefusal = /^C[12] /.test(s.drop);
-    const scr = await refused(files, s.drop, s.checks, { firstRun: true });
+    const scr = await refused(files, s.drop, s.checks, { firstRun: !parserRefusal });
     if (parserRefusal) {
       // Every check after the refusing one is listed as not checked, with one explanation.
       const later = Object.entries(scr.checks).filter(([c]) => !["C1", "C2"].includes(c));
@@ -375,7 +366,7 @@ test("browser s06, s07: each tampering refuses with its check; the parser's refu
   }
   for (const s of json("s07-unknown-rows/expected.json").steps) {
     await reset();
-    const scr = await refused(s.files, s.drop, undefined);
+    const scr = await refused(s.files, s.drop, undefined, { firstRun: false });
     assert.equal(scr.checks.C1, "fail", s.drop);
     assert.match(scr.text, /This add-on doesn't handle this yet/);
   }
@@ -463,9 +454,11 @@ test("browser s10 d–h: Forget, behind a confirmation; an interrupted Forget re
     const dialog = frame.getByRole("alertdialog", { name: "Forget this account?" });
     await dialog.waitFor();
     await dialog.getByRole("button", { name: "Forget it" }).click();
-    await frame.waitForFunction(() => [...document.querySelectorAll('section[aria-label="Settings"] [role="status"]')].length > 0);
-    const text = await frame.locator('section[aria-label="Settings"] [role="status"]').first().textContent();
-    return text;
+    await dialog.waitFor({ state: "detached" });
+    const status = frame.locator('section[aria-label="Settings"][aria-busy="false"]')
+      .locator(':scope > [role="status"], [aria-label="Accounts with a saved history"] [role="status"]');
+    await status.waitFor();
+    return status.textContent();
   };
   // "Keep it" closes the confirmation, writing nothing.
   const before = await h(() => window.harness.snapshot());
@@ -680,7 +673,13 @@ test("browser race: no drop replaces the one shown while a Settings release runs
   // The release, its panel read held (only the panel reads the listings' index): it holds the turn,
   // so the drop zone is off, and a drop (a file that isn't a report) reads nothing.
   await h(() => window.harness.holdCalls("storageGet", "isins"));
-  await accountRow().getByRole("button", { name: "Release the unfinished import" }).click();
+  // A retry in the same event loop turn also waits, before the disabled buttons reach the DOM.
+  await h(() => {
+    const retry = document.querySelector("[data-outcome] button");
+    const release = [...document.querySelectorAll("button")].find((b) => b.textContent === "Release the unfinished import");
+    release.click();
+    retry.click();
+  });
   await frame.waitForFunction(() => window.harness.heldCalls() > 0, null, { timeout: 30_000 });
   assert.equal(await frame.locator('input[type="file"]').isDisabled(), true, "the drop zone is off");
   const started = (await h(() => window.harness.workers())).started;
@@ -739,6 +738,14 @@ test("browser: Settings shows Release and Forget after a fresh listing read fail
   await settings.getByRole("alert").getByText("Couldn't read the confirmed listings.").waitFor();
   assert.equal(await settings.getByRole("button", { name: "Release the unfinished import" }).isEnabled(), true);
   assert.equal(await settings.getByRole("button", { name: "Forget this account…" }).isEnabled(), true);
+
+  await h(() => {
+    window.harness.clearHooks();
+    window.harness.failNext("listAccounts");
+    window.harness.reload();
+  });
+  await settings.getByRole("alert").getByText("Couldn't read the accounts with a saved history.").waitFor();
+  await settings.getByRole("button", { name: "Change listing…" }).first().waitFor();
 });
 
 test("browser race: a check past its analysis, still reading Wealthfolio when a new drop comes, shows nothing", { skip }, async () => {
@@ -972,7 +979,11 @@ test("browser turns: after Cancel, a Settings change checks nothing until Check 
   const ind = mappingRow(ISIN.IND).locator("[data-listing-card]");
   await ind.getByRole("radio", { name: /^EXIND\b/ }).waitFor();
   await ind.getByRole("radio", { name: /^EXIND\b/ }).check();
+  await h(() => window.harness.holdCalls("storageGet", "isins"));
   await ind.getByRole("button", { name: "Confirm this listing" }).click();
+  await frame.waitForFunction(() => window.harness.heldCalls() > 0);
+  assert.equal(await button("Check again").isDisabled(), true);
+  await h(() => window.harness.releaseCalls());
   await mappingRow(ISIN.IND).getByRole("status").waitFor();
   await frame.locator("[data-writing]").waitFor({ state: "detached", timeout: 30_000 });
   await sleep(500);
@@ -1023,7 +1034,9 @@ test("browser: a change between the check and Import shows the new check, its re
   await h((id) => window.harness.addForeignRow(id), accountId);
   const before = await h(() => window.harness.snapshot());
   await frame.locator("[data-import]").click();
-  await frame.getByText("Something changed in Wealthfolio since the check, so nothing was imported. These are the new results.").waitFor();
+  const notice = frame.locator("[data-rerun-notice]");
+  await notice.waitFor();
+  assert.equal(await notice.textContent(), "Something changed in Wealthfolio since the check, so nothing was imported. These are the new results.");
   await settleChecked();
   const s = await screen();
   assert.equal(s.verdict, "differs");
@@ -1132,6 +1145,18 @@ test("browser: malformed UTF-8 is refused before replacement characters can equa
   }
 });
 
+test("browser: the chooser preserves the parser's BOM and size refusals", { skip }, async () => {
+  const expectRefusal = async (buffer, message) => {
+    await reset();
+    await dropFiles([buffer]);
+    await frame.locator("[data-verdict]").waitFor();
+    assert.equal((await screen()).checks.C1, "fail");
+    assert.match((await screen()).text, message);
+  };
+  await expectRefusal(Buffer.from("\uFEFF" + read(Object.values(S01())[0])), /byte-order mark/i);
+  await expectRefusal(Buffer.alloc(5 * 1024 * 1024 + 1, 0x80), /larger than 5 MiB/);
+});
+
 test("browser: an analysis that fails in its worker says so, not Wealthfolio, and Check again checks again", { skip }, async () => {
   await reset();
   await h(() => window.harness.failAnalyses(1));
@@ -1214,3 +1239,4 @@ async function cleanRun() {
 
 test("browser: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);
 test("browser turns: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);
+test("browser s01–s12: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);
