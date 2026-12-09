@@ -349,6 +349,7 @@ export function ImportPage({ deps, spawn }: {
         deps={deps}
         disabled={importing !== undefined || clearing}
         refresh={refresh}
+        dropId={shownId}
         onBusy={(b) => {
           // Settings' writes and Import take turns: whichever starts first holds the other off.
           // (Equivalent mutant, step 8 sweep round 3 R8: Settings is disabled while an import or a

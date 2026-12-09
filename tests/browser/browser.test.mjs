@@ -103,7 +103,7 @@ async function dropFiles(files) {
     return { name, mimeType: "text/csv", buffer: Buffer.from(typeof p === "string" && p.endsWith(".csv") ? read(p) : p) };
   });
   for (const { name } of payload) droppedNames.add(name);
-  currentDropValues = forbiddenFixtureValues(payload.map(({ buffer }) => buffer.toString("utf8")), droppedNames);
+  currentDropValues = forbiddenFixtureValues(payload.map(({ buffer }) => buffer.toString("utf8")));
   for (const value of currentDropValues) droppedValues.add(value);
   await frame.locator('input[type="file"]').setInputFiles(payload);
 }
@@ -203,7 +203,7 @@ async function properties(label) {
     await sleep(100);
     assert.equal(await h(() => window.harness.snapshot()), before, `${label}: written while a refusal shows`);
   }
-  // No cell value or file name on screen.
+  for (const name of droppedNames) assert.ok(!s.text.includes(name), `${label}: the screen shows a value or file name`);
   const text = await screenText();
   for (const v of currentDropValues) assert.ok(!text.includes(v), `${label}: the screen shows a value or file name`);
   return s;
@@ -347,7 +347,7 @@ test("browser s05: a gap and a changed timezone are refused with a way out; anot
     const leak = document.createElement("p");
     leak.id = "test-filename-leak";
     leak.textContent = name;
-    document.body.append(leak);
+    document.querySelector("[data-mapping]").append(leak);
   }, filename);
   try {
     await assert.rejects(properties("earlier upload"), /the screen shows a value or file name/);
@@ -772,7 +772,7 @@ test("browser turns: unmount aborts the Settings deadline and discards a deferre
   await h(() => window.harness.releaseCalls());
 });
 
-test("browser: a listing confirmation keeps its refusal when the Settings read-back fails", { skip }, async () => {
+for (const retireBy of ["read-back", "new drop"]) test(`browser: a listing confirmation keeps its refusal until ${retireBy}`, { skip }, async () => {
   await reset();
   await check(S01(), "listing confirmation refusal: first run");
   await changeListing(ISIN.IND);
@@ -792,12 +792,67 @@ test("browser: a listing confirmation keeps its refusal when the Settings read-b
   assert.equal(await settings.getByRole("button", { name: "Change listing…" }).count(), 0);
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
   await settleChecked();
+  if (retireBy === "new drop") {
+    await dropFiles(["not,a,report\n"]);
+    await frame.locator('[data-verdict="differs"]').waitFor();
+    assert.equal(await settings.getByText(refusal).count(), 0);
+    await settings.getByText("Couldn't read the confirmed listings.").waitFor();
+    return;
+  }
   await h(() => window.harness.clearHooks());
   // The completed drop check may already have refreshed Settings when the hook was cleared.
   const retry = settings.getByRole("button", { name: "Read Wealthfolio again" });
   await retry.evaluateAll((buttons) => buttons[0]?.click());
   await mappingRow(ISIN.IND).getByRole("button", { name: "Change listing…" }).waitFor();
-  assert.equal(await settings.getByText(refusal).count(), 1);
+  assert.equal(await settings.getByText(refusal).count(), 0);
+  await h(() => window.harness.failListingsIndex());
+  await settings.getByRole("button", { name: "Release the unfinished import" }).click();
+  await settings.getByText("Couldn't read the confirmed listings.").waitFor();
+  assert.equal(await settings.getByText(refusal).count(), 0, "the retired result did not return");
+});
+
+test("browser turns: the old listing row's automatic search leaves the replacement card's refusal alone", { skip }, async () => {
+  await reset();
+  await check(S01(), "listing row race: first run");
+  await h(() => window.harness.holdCalls("timezone", undefined, "check"));
+  await dropFiles(S01());
+  await frame.waitForFunction(() => window.harness.heldCalls("check") > 0);
+  await h(() => window.harness.holdCalls("listAccounts", undefined, "old row"));
+  const row = mappingRow(ISIN.IND);
+  await row.getByRole("button", { name: "Change listing…" }).click();
+  await frame.waitForFunction(() => window.harness.heldCalls("old row") === 1);
+  await h(() => {
+    window.harness.clearHooks();
+    window.harness.failListingsIndex();
+    window.harness.releaseCalls("check");
+  });
+  const settings = frame.getByRole("region", { name: "Settings" });
+  await settings.getByText("Couldn't read the confirmed listings.").waitFor();
+  await h(() => window.harness.clearHooks());
+  await settings.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await changeListing(ISIN.IND);
+  const card = row.locator("[data-listing-card]");
+  await h(() => window.harness.addAsset({ symbol: "EXALTERNATE" }));
+  await card.getByRole("textbox").fill("EXALTERNATE");
+  await card.getByRole("button", { name: "Search", exact: true }).click();
+  await card.getByRole("radio", { name: /^EXALTERNATE\b/ }).check();
+  await h((isin) => window.harness.claimListing(isin, "EXALTERNATE"), ISIN.POW);
+  await h(() => {
+    window.harness.holdCalls("storageGet", "isins", "read-back");
+    window.harness.failListingsIndex();
+  });
+  await card.getByRole("button", { name: "Confirm this listing" }).click();
+  const reason = "That listing is already confirmed for another security.";
+  const refusal = card.getByText(reason);
+  await refusal.waitFor();
+  await frame.waitForFunction(() => window.harness.heldCalls("read-back") === 1);
+  const searches = await h(() => window.harness.calls().filter((name) => name === "searchTicker").length);
+  await h(() => window.harness.releaseCalls("old row"));
+  await frame.waitForFunction((n) => window.harness.calls().filter((name) => name === "searchTicker").length > n, searches);
+  assert.equal(await refusal.count(), 1);
+  await h(() => window.harness.releaseCalls("read-back"));
+  await settings.getByText("Couldn't read the confirmed listings.").waitFor();
+  await row.and(settings.getByRole("alert")).filter({ hasText: reason }).waitFor();
 });
 
 test("browser turns: a release read-back can settle while an older Settings retry is still pending", { skip }, async () => {
@@ -1395,7 +1450,7 @@ test("browser: a drop that takes a minute to refuse leaves the page responsive a
 
 /** What every browser script checks last, over the scenarios it ran. */
 function assertPrivateConsole(text) {
-  for (const value of droppedValues) assert.ok(!text.includes(value), "a value or file name reached the console");
+  for (const value of [...droppedNames, ...droppedValues]) assert.ok(!text.includes(value), "a value or file name reached the console");
 }
 
 async function cleanRun() {

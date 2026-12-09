@@ -10,7 +10,7 @@ import { spawnAnalysisWorker } from "../../src/analysis/spawn.ts";
 import type { WorkerLike } from "../../src/analysis/worker-client.ts";
 import { accountKey, parseRecord } from "../../src/core/index.ts";
 import { FakeHost, fakeRandom } from "../../src/host/fake.ts";
-import { type HostDeps, KeyedQueue, PendingHolds, realClock } from "../../src/host/index.ts";
+import { type HostDeps, KeyedQueue, PendingHolds, listingKey, listingOwnerKey, realClock } from "../../src/host/index.ts";
 import { ImportPage } from "../../src/pages/import-page.tsx";
 import { TICKERS, TZ } from "../support/tickers.ts";
 
@@ -180,6 +180,11 @@ const harness = {
   /** An asset already in Wealthfolio (a migrated one, say), as the fake makes it. */
   addAsset(over: { symbol: string; name?: string }) {
     return host.addAsset(over).id;
+  },
+  claimListing(isin: string, symbol: string) {
+    const key = listingKey(isin);
+    host.storage.set(key, JSON.stringify({ ...JSON.parse(host.storage.get(key)!), symbol }));
+    host.storage.set(listingOwnerKey("XNSE", symbol), isin);
   },
   /** The user deletes every asset no activity is on (Wealthfolio refuses the rest). */
   deleteUnusedAssets() {
