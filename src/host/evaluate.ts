@@ -202,6 +202,18 @@ function finish(e: Omit<Evaluation, "importable" | "digest">): Evaluation {
 }
 
 /**
+ * C2's period gate as a check report (spec §8 step 2, §6), for the page to show before the first-run
+ * questions: undefined when the period is in range. Pure: it reads nothing from Wealthfolio, the
+ * salt included, as the gate requires.
+ */
+export function periodGateReport(statement: Statement): CheckReport | undefined {
+  if (!periodRefusal(statement)) return undefined;
+  const built: BuildResult = { activities: [], trades: [], dayCounts: {}, timezone: effectiveTimezone(undefined), problems: [] };
+  const analysis = analyseDrop({ statement, built, stored: { activities: [], intervals: {} }, listings: {}, salt: "", timezoneNow: undefined });
+  return checkDrop({ statement, built, analysis, account: NO_FACTS });
+}
+
+/**
  * A drop refused before anything else is read (spec §6, §7.3): the period (before any host read),
  * an unreadable record or an unfinished Forget (after reading only the record). No activity, account
  * or interval key is read for these, so nothing unrelated can stand in for the refusal.
