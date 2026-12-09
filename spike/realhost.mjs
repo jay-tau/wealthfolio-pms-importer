@@ -28,6 +28,7 @@ import { copyFile, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/pro
 import { connect } from "node:net";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { forbiddenFixtureValues } from "../tests/support/fixture-privacy.mjs";
 import {
   checkProfileId, clearedProxyArgs, containerCleanup, dataFile, DEFAULT_IMAGE, dockerCommand, dockerEndpoint, fetchLocal, parsePort, profileDatabase, proxyProblem,
 } from "./safety.mjs";
@@ -37,6 +38,12 @@ const IMAGE = process.env.PMS_SPIKE_IMAGE || DEFAULT_IMAGE;
 const PORT = parsePort(process.env.PMS_SPIKE_PORT ?? "18088");
 const run = (cmd, args, options = {}) => execFileSync(cmd, args, { cwd: ROOT, encoding: "utf8", ...options });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const remaining = (end) => Math.max(0, Math.ceil(end - performance.now()));
+const requestSignal = (end, limit = 30_000) => {
+  const ms = Math.min(remaining(end), limit);
+  if (!ms) throw new Error("the HTTP request deadline expired");
+  return AbortSignal.timeout(ms);
+};
 const listening = (port) => new Promise((done) => {
   const socket = connect({ host: "127.0.0.1", port });
   socket.once("connect", () => (socket.destroy(), done(true)));
@@ -110,7 +117,6 @@ for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]
     process.exit(code);
   });
 }
-let removedAll = true;
 /** The image each server ran, as Docker says it is, and whether it's the pinned one. */
 const images = [];
 
@@ -153,19 +159,29 @@ async function withServer(name, zip, phase, { timezone = true } = {}) {
     docker(["start", container]);
     const published = docker(["port", container, "8088/tcp"]).trim().split("\n");
     if (!published.includes(`127.0.0.1:${PORT}`)) throw new Error(`container ${container} publishes ${published.join(", ")}, not 127.0.0.1:${PORT}`);
-    const request = async (method, path, body) => {
-      const response = await fetchLocal(`${BASE}/api/v1${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const request = async (method, path, body, deadline = Infinity) => {
+      const response = await fetchLocal(`${BASE}/api/v1${path}`, {
+        method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body),
+        signal: requestSignal(deadline),
+      });
       const text = await response.text();
       if (!response.ok) throw Object.assign(new Error(`${method} ${path}: ${response.status} ${text.slice(0, 300)}`), { status: response.status });
       return text ? JSON.parse(text) : undefined;
     };
-    for (let i = 0; ; i++) {
+    const startupEnd = performance.now() + 120_000;
+    let healthy = false;
+    while (remaining(startupEnd)) {
       try {
-        if ((await fetchLocal(`${BASE}/api/v1/healthz`)).ok) break;
+        const health = await fetchLocal(`${BASE}/api/v1/healthz`, { signal: requestSignal(startupEnd, 5_000) });
+        await health.arrayBuffer();
+        if (health.ok) {
+          healthy = true;
+          break;
+        }
       } catch {}
-      if (i > 240) throw new Error("Wealthfolio didn't start");
-      await sleep(500);
+      await sleep(Math.min(500, remaining(startupEnd)));
     }
+    if (!healthy) throw new Error("Wealthfolio didn't start");
     const appInfo = await request("GET", "/app/info");
     if (appInfo?.logsDir !== logsDir) throw new Error(`the server on 127.0.0.1:${PORT} isn't this run's`);
     if (!(await dataFile(data, "profiles.json", { optional: true }))) throw new Error(`the server didn't write profiles.json into ${data}`);
@@ -199,6 +215,7 @@ async function withServer(name, zip, phase, { timezone = true } = {}) {
     page.setDefaultTimeout(60_000);
     const consoleLines = [];
     page.on("console", (m) => consoleLines.push(m.text()));
+    page.on("pageerror", (e) => consoleLines.push(e.message));
     await page.goto(`${BASE}/addons/pms-importer`);
     /** The add-on's frame: the one that has `selector`. */
     const addonFrame = async (selector, timeout = 180_000) => {
@@ -209,10 +226,17 @@ async function withServer(name, zip, phase, { timezone = true } = {}) {
       }
       throw new Error(`no frame has ${selector}`);
     };
-    await phase({ request, query, page, addonFrame, seeded, freshTimezone: fresh?.timezone });
-    // No console message carries a dropped file's name or a value from the files.
-    const leaked = consoleLines.filter((l) => /private-|ZZ000\d|EXAMPLE [A-Z]/.test(l)).length;
-    item(true, `${name}: no console message carries a file name or a value from the files`, leaked ? "FAIL" : "PASS", `${consoleLines.length} console messages, ${leaked} with a file name or value`);
+    try {
+      await phase({ request, query, page, addonFrame, seeded, freshTimezone: fresh?.timezone });
+    } finally {
+      const drops = name === "ui" ? expectations.drops : expectations.drops.slice(0, 1);
+      const texts = drops.flatMap((d) => d.files.map((p) => readFileSync(join(FIX, p), "utf8")));
+      const names = name === "ui" ? drops.flatMap((d) => d.files.map((_, i) => fixtureName(d.label, i))) : [];
+      const forbidden = [...forbiddenFixtureValues(texts, names)];
+      const leaked = consoleLines.filter((line) => forbidden.some((value) => line.includes(value))).length;
+      item(true, `${name}: no console message carries a fixture file name or value`, leaked ? "FAIL" : "PASS",
+        `${consoleLines.length} console messages and page errors, ${leaked} with a match; scanned the fixtures' names, ISINs, client codes and nonzero decimal cells, and any generated upload names`);
+    }
   } finally {
     try {
       await browser?.close();
@@ -227,7 +251,6 @@ async function withServer(name, zip, phase, { timezone = true } = {}) {
       await writeFile(join(work, `${name}-server.log`), `${logs.stdout ?? ""}${logs.stderr ?? ""}`).catch((e) => console.error(`Keeping the server log failed: ${e.message}`));
     }
     const removed = cleanup.run();
-    removedAll &&= removed.ok;
     console.log(removed.ok ? `${name}: the container is removed.` : `${name}: the container could NOT be removed: see above.`);
   }
 }
@@ -237,11 +260,12 @@ async function withServer(name, zip, phase, { timezone = true } = {}) {
 
 
 const FIX = join(ROOT, "tests/fixtures");
+const fixtureName = (label, i) => `private-${label}-${i}.csv`;
 async function uiPhase({ request, query, addonFrame, seeded }) {
   const frame = await addonFrame('input[type="file"]');
   const uiDrops = [];
   for (const drop of expectations.drops) {
-    await frame.locator('input[type="file"]').setInputFiles(drop.files.map((p, i) => ({ name: `private-${drop.label}-${i}.csv`, mimeType: "text/csv", buffer: readFileSync(join(FIX, p)) })));
+    await frame.locator('input[type="file"]').setInputFiles(drop.files.map((p, i) => ({ name: fixtureName(drop.label, i), mimeType: "text/csv", buffer: readFileSync(join(FIX, p)) })));
     const end = Date.now() + 240_000;
     while (Date.now() < end) {
       if (await frame.locator("[data-verdict]").count()) break;
@@ -289,8 +313,12 @@ async function uiPhase({ request, query, addonFrame, seeded }) {
     }
     const t0 = Date.now();
     await frame.locator("[data-import]").click();
-    await frame.locator("[data-outcome]").waitFor({ timeout: 300_000 });
-    const outcome = { label: drop.label, outcome: await frame.locator("[data-outcome]").getAttribute("data-outcome"), text: await frame.locator("[data-outcome]").textContent(), ms: Date.now() - t0 };
+    const settled = frame.locator("[data-outcome], [data-rerun-notice]");
+    await settled.waitFor({ timeout: 300_000 });
+    const kind = await settled.getAttribute("data-outcome");
+    const text = await settled.textContent();
+    if (kind === null) throw new Error(`${drop.label}: ${text}`);
+    const outcome = { label: drop.label, outcome: kind, text, ms: Date.now() - t0 };
     uiDrops.push(outcome);
     console.log(`ui ${drop.label}: ${outcome.text} (${outcome.ms} ms)`);
   }
@@ -320,8 +348,10 @@ async function uiPhase({ request, query, addonFrame, seeded }) {
 // ---------------------------------------------------------------------------------------------------
 // 2. The probe: what it asks for (through window.__realhost), answered here.
 
-async function probePhase({ request, query, addonFrame, seeded, freshTimezone }) {
+async function probePhase({ request: http, query, addonFrame, seeded, freshTimezone }) {
   const frame = await addonFrame("#realhost-running, #realhost-result");
+  const end = performance.now() + 900_000;
+  const request = (method, path, body) => http(method, path, body, end);
   const persistence = [];
   const later = [];
   const prepared = {};
@@ -336,7 +366,14 @@ async function probePhase({ request, query, addonFrame, seeded, freshTimezone })
         const found = () => query(`SELECT id FROM activities WHERE account_id = ? AND source_record_id IN (${ids.map(() => "?").join(",")})`, r.accountId, ...ids).map((x) => x.id).sort();
         const persisted = r.persisted.map((p) => p.activityId).sort();
         persistence.push({ when: "at resolution", found: found(), persisted, summary: r.summary });
-        later.push(sleep(60_000).then(() => persistence.push({ when: "a minute later", found: found(), persisted, summary: r.summary })));
+        const observation = { when: "a minute later", persisted, summary: r.summary };
+        later.push(sleep(60_000).then(() => {
+          try {
+            return { ...observation, found: found() };
+          } catch {
+            return { ...observation, failed: true };
+          }
+        }));
         return {};
       }
       case "utc-day": {
@@ -389,8 +426,7 @@ async function probePhase({ request, query, addonFrame, seeded, freshTimezone })
     }
   };
   let probeOut;
-  const end = Date.now() + 900_000;
-  while (Date.now() < end) {
+  while (remaining(end)) {
     const state = await frame.evaluate(() => ({ requests: window.__realhost?.requests ?? [], done: document.querySelector("#realhost-result")?.textContent ?? null }));
     for (const r of state.requests) {
       if (handled.has(r.id)) continue;
@@ -402,11 +438,12 @@ async function probePhase({ request, query, addonFrame, seeded, freshTimezone })
       probeOut = JSON.parse(state.done);
       break;
     }
-    await sleep(100);
+    await sleep(Math.min(100, remaining(end)));
   }
   if (!probeOut) throw new Error("the probe didn't finish");
-  await Promise.all(later);
+  persistence.push(...await Promise.all(later));
   await writeFile(join(work, "probe.json"), JSON.stringify({ probeOut, persistence, prepared, seeded, zone }, null, 2));
+  if ("fatal" in probeOut) throw new Error(`the probe failed: ${JSON.stringify(probeOut.fatal)}`);
   for (const r of probeItems(probeOut, persistence, prepared, seeded, zone, query)) item(r.required, r.item, r.verdict, r.evidence, r.limits);
 }
 
@@ -417,6 +454,7 @@ try {
 } catch (error) {
   item(true, "The run", "ERROR", error.message);
 } finally {
+  const removedAll = cleanups.map((c) => c.run()).every((result) => result.ok);
   for (const i of images) console.log(`image (${i.phase}): ${i.reference}, id ${i.id}, version ${i.version}, app ${i.app}; ${i.pinned ? "the pinned image" : "NOT the pinned image: it lacks the pinned digest"}`);
   await writeFile(join(work, "results.json"), JSON.stringify({ images, results }, null, 2));
   const failed = results.filter((r) => r.required && r.verdict !== "PASS");

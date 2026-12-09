@@ -2,7 +2,7 @@
 // fixtures, from the same drops through the add-on's host layer on the fake, in Node; and each item
 // of spec §11's real-host list as the run's observations show it. Made-up fixtures only.
 
-import { fifoReplay } from "../src/core/index.ts";
+import { fifoReplay, instantSeconds } from "../src/core/index.ts";
 import { Fraction } from "../src/core/fraction.ts";
 import { type ExpectedHoldings, evaluateDrop, holdingsMatch, importDrop, rustDecimalF64 } from "../src/host/index.ts";
 import { rustDecimalOf } from "../src/host/fake.ts";
@@ -39,7 +39,7 @@ async function expect() {
     const o = await importDrop(w.deps, last);
     if (o.kind !== "imported") throw new Error(`the expectation's ${d.label} didn't import on the fake: ${o.kind}`);
   }
-  return { drops: DROPS, fifo: fifoReplay(last!.analysis!.replay), rows: w.host.addonRows(accountId).length };
+  return { drops: DROPS, fifo: fifoReplay(last!.analysis!.replay), sourceRecordIds: w.host.addonRows(accountId).map((row) => row.sourceRecordId!) };
 }
 export const expectations = await expect();
 
@@ -67,10 +67,12 @@ export function compareStored(stored: { activities: Row[]; lots: Row[]; disposal
   const byId = new Map(stored.activities.map((a) => [a.id, a]));
   const recordOf = (activityId: unknown) => String(byId.get(activityId)?.source_record_id ?? "").replace(PREFIX, "");
   check("Every activity stored once, posted and not flagged for review; the ETF's trades on its existing EQUITY asset", () => {
-    if (stored.activities.length !== expectations.rows) throw new Error(`${stored.activities.length} stored, ${expectations.rows} expected`);
+    const expectedIds = expectations.sourceRecordIds;
+    if (stored.activities.length !== expectedIds.length) throw new Error(`${stored.activities.length} stored, ${expectedIds.length} expected`);
     if (stored.activities.some((a) => a.status !== "POSTED" || a.needs_review !== 0)) throw new Error("a row isn't posted, or is flagged");
     const ids = new Set(stored.activities.map((a) => a.source_record_id));
     if (ids.size !== stored.activities.length) throw new Error("a record ID is stored twice");
+    if (!expectedIds.every((id) => ids.has(id))) throw new Error("stored record IDs differ from the expected set");
     const trades = stored.activities.filter((a) => a.activity_type === "BUY" || a.activity_type === "SELL");
     if (!trades.every((t) => Object.values(seeded).includes(String(t.asset_id)))) throw new Error("a trade isn't on a seeded asset");
     const etf = trades.filter((t) => t.asset_id === seeded.EXETF).length;
@@ -123,7 +125,7 @@ export function compareStored(stored: { activities: Row[]; lots: Row[]; disposal
     return `cash and ${securities.size} securities match`;
   });
   // Holdings floats as rust_decimal 1.43.0's to_f64 converts the exact values (at their least scale).
-  const cash = (holdings as Row[]).find((h) => h.holdingType === "cash");
+  const cash = Array.isArray(holdings) ? holdings.find((h) => h?.holdingType === "cash") : undefined;
   const want = rustDecimalF64(rustDecimalOf(Fraction.from(fifo.cash)));
   out.push({
     required: false, item: "Holdings floats are rust_decimal's to_f64 of the exact value", verdict: "OBSERVED",
@@ -194,13 +196,13 @@ export function probeItems(
     imported ? `${mark ?? "no mark"} ms from the submitted mark (the host layer's own monotonic instant) to import's resolution (the call itself ${first!.importCallMs ?? "?"} ms); the hold is 600,000 ms` : why);
   const atResolution = persistence.find((p) => p.when === "at resolution");
   const minuteLater = persistence.find((p) => p.when === "a minute later");
-  const same = (p?: Row) => !!p && JSON.stringify(p.found) === JSON.stringify(p.persisted) && (p.persisted as unknown[]).length > 0;
+  const same = (p?: Row) => !!p && Array.isArray(p.found) && p.found.length > 0 && JSON.stringify(p.found) === JSON.stringify(p.persisted);
   const lag = first?.persistenceLagMs;
   // Two observations, named as such: the persisted rows in the first read after the resolution, and in
   // a read a minute later. That nothing lands after the resolution stays §7.2's stated assumption.
   add(true, "Every row import reports persisted is in the first read after its resolution, and still a minute later (on §7.2's second stated assumption)", imported && same(atResolution) && same(minuteLater) && typeof lag === "number",
     imported
-      ? `in the probe's account: the first read, answered within ${lag ?? "?"} ms of the resolution, found ${(atResolution?.found as unknown[] | undefined)?.length ?? "no read"} rows for ${(atResolution?.persisted as unknown[] | undefined)?.length ?? "?"} persisted; the read a minute later ${(minuteLater?.found as unknown[] | undefined)?.length ?? "no read"}; the IDs ${same(atResolution) && same(minuteLater) ? "equal the persisted rows'" : "differ"}`
+      ? `in the probe's account: the first read, answered within ${lag ?? "?"} ms of the resolution, found ${(atResolution?.found as unknown[] | undefined)?.length ?? "no read"} rows for ${(atResolution?.persisted as unknown[] | undefined)?.length ?? "?"} persisted; the read a minute later ${minuteLater?.failed ? "failed" : `found ${(minuteLater?.found as unknown[] | undefined)?.length ?? "no"} rows`}; persistence ${same(atResolution) && same(minuteLater) ? "matches" : "wasn't verified"}`
       : why,
     imported ? `a row written between the resolution and that first read (up to ${lag ?? "?"} ms) would pass too: that nothing is stored after the resolution stays §7.2's assumption` : undefined);
   add(false, "How soon onUpdateComplete follows an import whose holdings it reflects", "observed",
@@ -218,9 +220,11 @@ export function probeItems(
       : why);
   const tie = ok(probe.tie);
   const tied = (tie?.listed as string[][] | undefined) ?? [];
-  const tieOk = !!tie && tied.length === 2 && tied[0][0] === tie.newer && tied[1][0] === tie.older && tied[0][1] !== "" && tied[0][1] === tied[1][1] && tie.newer !== "";
+  const [firstCreated, secondCreated] = tied.map((t) => instantSeconds(t[2]));
+  const ordered = firstCreated !== undefined && secondCreated !== undefined && firstCreated.cmp(secondCreated) > 0;
+  const tieOk = !!tie && tied.length === 2 && tied[0][0] === tie.newer && tied[1][0] === tie.older && tied[0][1] !== "" && tied[0][1] === tied[1][1] && tie.newer !== "" && ordered;
   add(true, "activities.getAll lists activities on the same instant newest created first", tieOk,
-    tie ? `two deposits on one instant (${tied.every((t) => t[1] !== "") ? "both dated" : "a date missing"}), imported 1.5 s apart: ${tied.length} listed, ${tieOk ? "the later one first" : `in the order ${JSON.stringify(tied.map((t) => (t[0] === tie.newer ? "later" : t[0] === tie.older ? "earlier" : "other")))}`}` : failedStep("tie"));
+    tie ? `two deposits on one instant, imported 1.5 s apart: ${tied.length} listed, ${ordered ? "creation times strictly descending" : "creation times missing, invalid or out of order"}; submission order ${JSON.stringify(tied.map((t) => (t[0] === tie.newer ? "later" : t[0] === tie.older ? "earlier" : "other")))}` : failedStep("tie"));
 
   const ci = ok(probe.checkImport);
   const rows = (ci?.rows as Row[] | undefined) ?? [];

@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { forbiddenFixtureValues } from "./support/fixture-privacy.mjs";
 import {
   checkProfileId, clearedProxyArgs, containerCleanup, dataFile, DEFAULT_IMAGE, dockerCommand, dockerEndpoint,
   dockerEndpointProblem, fetchLocal, parsePort, profileDatabase, PROXY_VARIABLES, proxyProblem,
@@ -14,6 +15,11 @@ const temporary = await realpath(await mkdtemp(join(tmpdir(), "pms-spike-safety-
 after(() => rm(temporary, { recursive: true, force: true }));
 
 const runner = await readFile("spike/run.mjs", "utf8");
+
+test("fixture privacy scans include identifiers, nonzero decimal cells and upload names", () => {
+  const values = forbiddenFixtureValues(['"EXAMPLE ASSET",INE000Q01018,ZZ0123,1.01,-2.50,0.00'], ["private-fixture.csv"]);
+  assert.deepEqual([...values], ["private-fixture.csv", "EXAMPLE ASSET", "INE000Q01018", "ZZ0123", "1.01", "-2.50"]);
+});
 
 test("the default image is pinned by digest", () => {
   assert.match(DEFAULT_IMAGE, /^wealthfolio\/wealthfolio:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/);

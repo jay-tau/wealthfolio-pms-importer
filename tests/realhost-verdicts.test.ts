@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { probeItems } from "../spike/realhost-expected.ts";
+import { compareStored, expectations, probeItems } from "../spike/realhost-expected.ts";
 
 type Row = Record<string, unknown>;
 const ZONE = { fresh: "", setting: "", activity: "2026-11-15T19:30:00+00:00", valuation: "2026-11-15" };
@@ -19,6 +19,8 @@ const PERSIST = "Every row import reports persisted is in the first read after i
 const EVENTS = "How soon onUpdateComplete follows an import whose holdings it reflects";
 const ORDER = "activities.getAll returns an account's activities newest first (by date)";
 const TIE = "activities.getAll lists activities on the same instant newest created first";
+const STORED = "Every activity stored once, posted and not flagged for review; the ETF's trades on its existing EQUITY asset";
+const HOLDINGS = "Cash and holdings (/holdings) equal the replay's within ₹0.0001";
 
 const imported = (over: Row = {}) => ({
   ok: true,
@@ -73,6 +75,9 @@ test("realhost verdicts: an imported first drop passes only with every sent row 
   // No read at the resolution, or one that differs: persistence fails.
   assert.equal(verdicts({ firstDrop: imported() }, persisted.slice(1)).get(PERSIST)!.verdict, "FAIL");
   assert.equal(verdicts({ firstDrop: imported() }, [{ ...persisted[0], found: ["a", "b"] }, persisted[1]]).get(PERSIST)!.verdict, "FAIL");
+  const failedRead = verdicts({ firstDrop: imported() }, [persisted[0], { when: "a minute later", failed: true, persisted: ["a", "b", "c"] }]).get(PERSIST)!;
+  assert.equal(failedRead.verdict, "FAIL");
+  assert.match(failedRead.evidence, /read a minute later failed/);
   // A failed import, with its stage: every item resting on it fails.
   const failed = verdicts({ firstDrop: imported({ outcome: { kind: "failed", stage: "import", error: "import-rejected" } }) }, persisted);
   for (const name of [FIRST, WORKER, MARK, PERSIST, ORDER]) assert.equal(failed.get(name)!.verdict, "FAIL", name);
@@ -80,10 +85,32 @@ test("realhost verdicts: an imported first drop passes only with every sent row 
 
 test("realhost verdicts: the same-instant order passes only with both rows dated alike and the later one first", () => {
   const tie = (listed: string[][]) => verdicts({ tie: { ok: true, value: { older: "o", newer: "n", listed } } }).get(TIE)!.verdict;
-  assert.equal(tie([["n", "2026-11-16T03:30:00+00:00", "x"], ["o", "2026-11-16T03:30:00+00:00", "y"]]), "PASS");
-  assert.equal(tie([["o", "2026-11-16T03:30:00+00:00", "y"], ["n", "2026-11-16T03:30:00+00:00", "x"]]), "FAIL");
-  assert.equal(tie([["n", "", "x"], ["o", "", "y"]]), "FAIL", "no dates can't count as the same instant");
-  assert.equal(tie([["n", "2026-11-16T03:30:00+00:00", "x"]]), "FAIL");
+  const date = "2026-11-16T03:30:00+00:00";
+  const older = ["o", date, "2026-12-09T14:02:27.000001Z"];
+  const newer = ["n", date, "2026-12-09T14:02:27.000002Z"];
+  assert.equal(tie([newer, older]), "PASS");
+  assert.equal(tie([older, newer]), "FAIL");
+  assert.equal(tie([["n", "", newer[2]], ["o", "", older[2]]]), "FAIL", "booking dates missing");
+  assert.equal(tie([newer]), "FAIL");
+  for (const created of ["", "invalid", older[2], "2026-12-09T14:02:27Z"]) {
+    assert.equal(tie([["n", date, created], older]), "FAIL");
+  }
+  assert.equal(tie([newer, ["o", date, "invalid"]]), "FAIL");
+});
+
+test("realhost verdicts: wrong record IDs and invalid holdings each fail their required item", () => {
+  const activities = expectations.sourceRecordIds.map((source_record_id, i) => ({
+    id: i, source_record_id, status: "POSTED", needs_review: 0, activity_type: i === 0 ? "DEPOSIT" : "BUY", asset_id: SEEDED.EXETF,
+  }));
+  const stored = { activities, lots: [], disposals: [] };
+  const compare = (current: typeof activities, holdings: unknown) =>
+    new Map(compareStored({ ...stored, activities: current }, holdings, [], SEEDED).map((row) => [row.item, row]));
+  const missingHoldings = compare(activities, null);
+  assert.equal(missingHoldings.get(STORED)!.verdict, "PASS");
+  assert.equal(missingHoldings.get(HOLDINGS)!.verdict, "FAIL");
+  assert.equal(compare(activities, [null]).get(HOLDINGS)!.verdict, "FAIL");
+  const wrongIds = [{ ...activities[0], source_record_id: "unrelated" }, ...activities.slice(1)];
+  assert.match(compare(wrongIds, null).get(STORED)!.evidence, /record IDs differ/);
 });
 
 test("realhost verdicts: the unset zone passes only with the activity stored at its UTC instant, as UTC, and the valuation on that day", () => {
