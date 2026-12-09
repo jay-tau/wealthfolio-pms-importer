@@ -47,6 +47,9 @@ let failAnalyses = 0;
 /** Calls held by holdCalls until releaseCalls. */
 let gate: { waiting: number; open: () => void } | undefined;
 const RealWorker = globalThis.Worker;
+/** What the page showed each time its write turn ended (watchTurnEnds). */
+const turnEnds: { checking: boolean; importEnabled: boolean | null }[] = [];
+let turnWatch: MutationObserver | undefined;
 const spawn = (): WorkerLike => {
   const w = spawnAnalysisWorker();
   started++;
@@ -213,6 +216,24 @@ const harness = {
   refuseWorkers(on: boolean) {
     globalThis.Worker = on ? (class { constructor() { throw new Error("refused"); } } as unknown as typeof Worker) : RealWorker;
   },
+  /**
+   * From now on, each time the page's write turn ends (its root loses data-writing), what the page
+   * shows at that moment: whether a check is running, and whether Import can be pressed.
+   */
+  watchTurnEnds() {
+    turnEnds.length = 0;
+    turnWatch?.disconnect();
+    turnWatch = new MutationObserver((records) => {
+      for (const r of records) {
+        if (r.oldValue !== null && !(r.target as Element).hasAttribute("data-writing")) {
+          const b = document.querySelector<HTMLButtonElement>("[data-import]");
+          turnEnds.push({ checking: document.querySelector('[role="status"][aria-busy="true"]') !== null, importEnabled: b ? !b.disabled : null });
+        }
+      }
+    });
+    turnWatch.observe(document.getElementById("root")!.firstElementChild!, { attributes: true, attributeFilter: ["data-writing"], attributeOldValue: true });
+  },
+  turnEnds: () => [...turnEnds],
   refusedWrites: () => refusedWrites,
   /** Each call to Wealthfolio takes this long (as a real one does), so each stage shows. */
   setLatency(ms: number) {

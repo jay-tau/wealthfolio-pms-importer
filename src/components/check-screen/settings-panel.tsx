@@ -199,6 +199,11 @@ export function SettingsPanel({ deps, disabled, refresh, onBusy, onChanged }: {
     void read();
   }, [read, refresh]);
 
+  /** After any action here: the panel read again, then the page's re-check started (still in turn). */
+  const followUp = async () => {
+    await read();
+    onChanged();
+  };
   const act = async (accountId: string, run: () => Promise<string>) => {
     if (busy || !onBusy(true)) return;
     setBusy(true);
@@ -208,10 +213,9 @@ export function SettingsPanel({ deps, disabled, refresh, onBusy, onChanged }: {
     } catch (e) {
       setOutcome({ account: accountId, text: errorText(e) });
     } finally {
-      // The turn is held to the end: the panel read again, then the drop's re-check started; only
-      // then can Import, a clear or another action begin (or a drop come).
-      await read();
-      onChanged();
+      // The turn is held to the end: only then can Import, a clear or another action begin (or a
+      // drop come).
+      await followUp();
       setBusy(false);
       onBusy(false);
     }
@@ -278,10 +282,7 @@ export function SettingsPanel({ deps, disabled, refresh, onBusy, onChanged }: {
       {mappings && mappings.length === 0 && <p className="text-sm">{TEXT.noListings}</p>}
       <ul className="flex flex-col gap-3" aria-label={TEXT.listingsTitle}>
         {(mappings ?? []).map(({ isin, listing }) => (
-          <MappingRow key={isin} deps={deps} isin={isin} listing={listing} off={off} onBusy={changeTurn} onChanged={async () => {
-            await read();
-            onChanged();
-          }} />
+          <MappingRow key={isin} deps={deps} isin={isin} listing={listing} off={off} onBusy={changeTurn} onChanged={followUp} />
         ))}
       </ul>
     </section>

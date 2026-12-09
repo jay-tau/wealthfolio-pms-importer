@@ -759,6 +759,9 @@ test("browser turns: Import waits for Settings' writes: off while a listing chan
   await reset();
   await check(S01(), "turns: first run");
   const settings = frame.locator('section[aria-label="Settings"]');
+  // Each Settings write gives the turn back only once the drop's re-check runs: when the page stops
+  // marking a write, a check is already running and Import is off.
+  await h(() => window.harness.watchTurnEnds());
   // A listing change, slowed: Import is off while it writes.
   await changeListing(ISIN.ETF);
   const etf = mappingRow(ISIN.ETF).locator("[data-listing-card]");
@@ -772,10 +775,12 @@ test("browser turns: Import waits for Settings' writes: off while a listing chan
   await h(() => window.harness.clearHooks());
   await settleChecked();
   assert.equal(await frame.locator("[data-import]").isEnabled(), true, "and comes back on after it");
+  assert.deepEqual(await h(() => window.harness.turnEnds()), [{ checking: true, importEnabled: null }], "the listing change's turn ended with its re-check running");
   // Imported; the next drop checked. A Forget, slowed: Import is off while it runs.
   assert.equal((await pressImport("turns: import")).kind, "imported");
   await check(S03(), "turns: next", { firstRun: false });
   assert.equal(await frame.locator("[data-import]").isEnabled(), true);
+  await h(() => window.harness.watchTurnEnds());
   await h(() => window.harness.setLatency(150));
   await accountRow().getByRole("button", { name: "Forget this account…" }).click();
   await settings.getByRole("button", { name: "Forget it" }).click();
@@ -783,6 +788,7 @@ test("browser turns: Import waits for Settings' writes: off while a listing chan
   assert.equal(await frame.locator("[data-import]").isDisabled(), true, "Import waits for Forget");
   await frame.locator("[data-writing]").waitFor({ state: "detached", timeout: 30_000 });
   await h(() => window.harness.clearHooks());
+  assert.deepEqual(await h(() => window.harness.turnEnds()), [{ checking: true, importEnabled: null }], "Forget's turn ended with its re-check running");
 });
 
 /** A row of Settings' saved-history list, by its account's name. */
@@ -873,6 +879,15 @@ test("browser turns: after Cancel, a Settings change checks nothing until Check 
   await button("Check again").click();
   await settleChecked();
   assert.equal((await screen()).verdict, "matches");
+  // And ends the cancellation: the next Settings change checks the drop again.
+  await h(() => window.harness.watchTurnEnds());
+  await changeListing(ISIN.ETF);
+  await etf.getByRole("radio", { name: /^EXETF\b/ }).waitFor();
+  await etf.getByRole("radio", { name: /^EXETF\b/ }).check();
+  await etf.getByRole("button", { name: "Confirm this listing" }).click();
+  await frame.waitForFunction(() => window.harness.turnEnds().length > 0, null, { timeout: 30_000 });
+  assert.deepEqual(await h(() => window.harness.turnEnds()), [{ checking: true, importEnabled: null }], "the change re-checked the drop");
+  await settleChecked();
 });
 
 test("browser: files dated outside 1990–2099 get C2's refusal before the first run, reading nothing from Wealthfolio", { skip }, async () => {

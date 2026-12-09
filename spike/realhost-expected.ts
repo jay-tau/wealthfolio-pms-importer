@@ -152,11 +152,11 @@ export function probeItems(
   const failedStep = (name: string) => JSON.stringify((probe[name] as Row | undefined)?.error ?? null);
 
   // The unset zone, first: read while the profile's zone was still a fresh install's "". The activity
-  // must be stored at its UTC instant, written as UTC (so its date is the UTC day), and the account's
-  // first valuation dated that UTC day.
+  // must be stored at its UTC instant, written as UTC (19:30 on the 15th at that instant: a zero
+  // offset), and the account's first valuation dated that UTC day.
   const unset = ok(probe.unsetZone);
   const activity = typeof zone.activity === "string" ? zone.activity : "";
-  const utcInstant = Date.parse(activity) === Date.parse("2026-11-15T19:30:00Z") && activity.startsWith("2026-11-15T19:30:00") && /(\+00:00|Z)$/.test(activity);
+  const utcInstant = Date.parse(activity) === Date.parse("2026-11-15T19:30:00Z") && activity.startsWith("2026-11-15T19:30:00");
   add(true, "An unset timezone (\"\") stores an activity at its UTC instant on its UTC day, and dates the account's first valuation that UTC day",
     !!unset && zone.fresh === "" && zone.setting === "" && utcInstant && zone.valuation === "2026-11-15",
     unset
