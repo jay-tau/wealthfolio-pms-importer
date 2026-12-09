@@ -6,7 +6,8 @@
 //
 // Vite's wrapper revokes the blob URL once the worker starts (its script does) or on an error; a
 // worker ended before it starts (a job cancelled at once) would keep it. So the URLs the wrapper makes
-// are noted as it makes them, and revoked when the worker ends (a second revoke does nothing).
+// are noted as it makes them, and revoked when the worker ends (a second revoke does nothing), or at
+// once when no worker could be made (the blob URL refused and the wrapper's data: URL fallback too).
 
 import AnalysisWorker from "./worker.ts?worker&inline";
 import type { WorkerLike } from "./worker-client.ts";
@@ -23,6 +24,10 @@ export function spawnAnalysisWorker(): WorkerLike {
   let worker: WorkerLike;
   try {
     worker = new AnalysisWorker() as unknown as WorkerLike;
+  } catch (e) {
+    // No worker to end (its blob URL and its fallback both refused): the URLs made go now.
+    for (const url of made.splice(0)) URL.revokeObjectURL(url);
+    throw e;
   } finally {
     URL.createObjectURL = create;
   }

@@ -46,6 +46,7 @@ URL.revokeObjectURL = (url: string) => {
 let failAnalyses = 0;
 /** Calls held by holdCalls until releaseCalls. */
 let gate: { waiting: number; open: () => void } | undefined;
+const RealWorker = globalThis.Worker;
 const spawn = (): WorkerLike => {
   const w = spawnAnalysisWorker();
   started++;
@@ -197,6 +198,21 @@ const harness = {
   clearHooks() {
     host.hooks = host.hooks.slice(0, 1);
   },
+  /**
+   * Another account with a saved history: `from`'s account and record copied under a new ID and
+   * name, listed at position `at` in Wealthfolio's accounts (so the panel lists it there).
+   */
+  addSavedAccount(from: string, name: string, at: number) {
+    const source = host.accounts.find((a) => a.id === from)!;
+    const id = `saved-${name.toLowerCase()}-${host.accounts.length}`;
+    host.accounts.splice(at, 0, { ...source, id, name });
+    host.storage.set(accountKey(id), host.storage.get(accountKey(from))!);
+    return id;
+  },
+  /** Every Worker constructor refuses (on), as a policy that forbids workers would; or not (off). */
+  refuseWorkers(on: boolean) {
+    globalThis.Worker = on ? (class { constructor() { throw new Error("refused"); } } as unknown as typeof Worker) : RealWorker;
+  },
   refusedWrites: () => refusedWrites,
   /** Each call to Wealthfolio takes this long (as a real one does), so each stage shows. */
   setLatency(ms: number) {
@@ -253,14 +269,14 @@ const harness = {
   failAnalyses(n: number) {
     failAnalyses = n;
   },
-  /** Every call of this name waits (heldCalls counts them) until releaseCalls. */
-  holdCalls(name: string) {
+  /** Every call of this name (and, given one, this first argument) waits until releaseCalls. */
+  holdCalls(name: string, arg?: string) {
     let open!: () => void;
     const opened = new Promise<void>((r) => (open = r));
     const g = { waiting: 0, open };
     gate = g;
     host.hooks.push(async (e) => {
-      if (e.phase === "before" && e.name === name && gate === g) {
+      if (e.phase === "before" && e.name === name && (arg === undefined || e.args[0] === arg) && gate === g) {
         g.waiting++;
         await opened;
       }

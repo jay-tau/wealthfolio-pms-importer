@@ -663,7 +663,7 @@ test("browser listings: listing-spelling's way out: release the unsent import, c
 // ---------------------------------------------------------------------------------------------------
 // Races, refusals and failures (Codex round 1)
 
-test("browser race: a Settings release that ends after a new drop checks nothing old; Import stays off and nothing is imported", { skip }, async () => {
+test("browser race: no drop replaces the one shown while a Settings release runs; its follow-up checks the drop shown, importing nothing", { skip }, async () => {
   await reset();
   await check(S01(), "race: first run");
   // The import fails after staging, before anything is sent: an unsent batch, releasable.
@@ -672,21 +672,22 @@ test("browser race: a Settings release that ends after a new drop checks nothing
   assert.equal(failed.kind, "failed");
   assert.equal(failed.batchOpen, "true");
   const accountId = await accountOf();
-  // A slow release; a new drop (a file that isn't a report) while it runs.
-  await h(() => window.harness.setLatency(120));
+  // The release, its panel read held (only the panel reads the listings' index): it holds the turn,
+  // so the drop zone is off, and a drop (a file that isn't a report) reads nothing.
+  await h(() => window.harness.holdCalls("storageGet", "isins"));
   await accountRow().getByRole("button", { name: "Release the unfinished import" }).click();
-  await dropFiles(["not,a,report\n"]);
-  await frame.locator('[data-verdict="differs"]').waitFor();
-  await frame.locator('section[aria-label="Settings"]').getByText("Released: the unfinished import is cleared.").waitFor({ timeout: 30_000 });
-  // Its follow-up had nothing old to check: the new drop's refusal stays, Import stays off.
-  await sleep(1_500);
+  await frame.waitForFunction(() => window.harness.heldCalls() > 0, null, { timeout: 30_000 });
+  assert.equal(await frame.locator('input[type="file"]').isDisabled(), true, "the drop zone is off");
+  const started = (await h(() => window.harness.workers())).started;
+  await dropFiles(["not,a,report\n"]).catch(() => {});
+  await sleep(500);
+  assert.equal((await h(() => window.harness.workers())).started, started, "the drop wasn't read");
+  assert.equal(await frame.locator('[data-outcome="failed"]').count(), 1, "the failed import's outcome still shows");
+  await h(() => window.harness.releaseCalls());
   await h(() => window.harness.clearHooks());
-  const s = await screen();
-  assert.equal(s.verdict, "differs");
-  assert.equal(await frame.locator('[data-verdict="matches"]').count(), 0, "no old verdict");
-  assert.equal(s.importEnabled, false);
-  await frame.locator("[data-import]").click({ force: true, timeout: 2_000 }).catch(() => {});
-  await sleep(300);
+  // Its follow-up checks the drop shown (S01, its batch released): importable again, nothing imported.
+  await settleChecked();
+  assert.equal((await screen()).importEnabled, true);
   assert.equal(await h((id) => window.harness.addonRows(id), accountId), 0, "nothing imported");
 });
 
@@ -712,7 +713,7 @@ test("browser race: a check past its analysis, still reading Wealthfolio when a 
   assert.equal(await frame.locator("[data-import]").isDisabled(), true);
 });
 
-test("browser: while an import runs, Settings is off: Close, Keep it and Read Wealthfolio again too", { skip }, async () => {
+test("browser turns: while an import runs, Settings is off: Close, Keep it and Read Wealthfolio again too", { skip }, async () => {
   await reset();
   await check(S01(), "off: first run");
   // A listing change whose panel read fails: Read Wealthfolio again shows.
@@ -754,7 +755,7 @@ test("browser: while an import runs, Settings is off: Close, Keep it and Read We
   await h(() => window.harness.clearHooks());
 });
 
-test("browser: Import waits for Settings' writes: off while a listing change or a Forget writes", { skip }, async () => {
+test("browser turns: Import waits for Settings' writes: off while a listing change or a Forget writes", { skip }, async () => {
   await reset();
   await check(S01(), "turns: first run");
   const settings = frame.locator('section[aria-label="Settings"]');
@@ -782,6 +783,96 @@ test("browser: Import waits for Settings' writes: off while a listing change or 
   assert.equal(await frame.locator("[data-import]").isDisabled(), true, "Import waits for Forget");
   await frame.locator("[data-writing]").waitFor({ state: "detached", timeout: 30_000 });
   await h(() => window.harness.clearHooks());
+});
+
+/** A row of Settings' saved-history list, by its account's name. */
+const namedRow = (name) => frame.locator('ul[aria-label="Accounts with a saved history"] > li').filter({ hasText: name });
+
+test("browser turns: a Forget confirmation stays with its account when a row appears above it, and forgets that account", { skip }, async () => {
+  await reset();
+  await imports("s01-inception", "s01");
+  const pms = await accountOf();
+  const beta = await h((id) => window.harness.addSavedAccount(id, "Beta", 1), pms);
+  const gamma = await h((id) => window.harness.addSavedAccount(id, "Gamma", 2), pms);
+  // The next drop's check reads Settings again: PMS, Beta, Gamma. Gamma's confirmation opened.
+  await check(S03(), "forget rows: next", { firstRun: false });
+  await namedRow("Gamma").getByRole("button", { name: "Forget this account…" }).click();
+  await namedRow("Gamma").getByRole("alertdialog", { name: "Forget this account?" }).waitFor();
+  // An account with a saved history appears first (another import, say); the panel reads again.
+  await h((id) => window.harness.addSavedAccount(id, "Alpha", 0), pms);
+  await check(S03(), "forget rows: again", { firstRun: false });
+  await namedRow("Alpha").waitFor();
+  assert.equal(await namedRow("Gamma").getByRole("alertdialog").count(), 1, "the confirmation stays with Gamma");
+  assert.equal(await frame.getByRole("alertdialog").count(), 1, "and only there");
+  await namedRow("Gamma").getByRole("button", { name: "Forget it" }).click();
+  await frame.locator('section[aria-label="Settings"]').getByText(/^Forgotten/).waitFor();
+  assert.equal(await h((id) => window.harness.record(id), gamma), null, "Gamma's record is forgotten");
+  assert.notEqual(await h((id) => window.harness.record(id), beta), null, "Beta's is kept");
+});
+
+test("browser turns: a release holds the turn until Settings is read again and the drop re-checked; the import after it keeps its outcome", { skip }, async () => {
+  await reset();
+  await check(S01(), "release turn: first run");
+  // The import fails after staging: PMS has an unsent batch; Alpha and Beta, listed after it, copies.
+  await h(() => window.harness.failNext("checkImport"));
+  assert.equal((await pressImport("release turn: staged")).batchOpen, "true");
+  const pms = await accountOf();
+  await h((id) => window.harness.addSavedAccount(id, "Alpha", 1), pms);
+  await h((id) => window.harness.addSavedAccount(id, "Beta", 2), pms);
+  // PMS's files again: they finish its unsent batch.
+  await check(S01(), "release turn: finish", { firstRun: false });
+  assert.equal((await screen()).importEnabled, true);
+  // Alpha's release, Settings' read after it held: the turn is still held, so Import and the drop
+  // zone are off.
+  await h(() => window.harness.holdCalls("storageGet", "isins"));
+  await namedRow("Alpha").getByRole("button", { name: "Release the unfinished import" }).click();
+  await frame.waitForFunction(() => window.harness.heldCalls() > 0, null, { timeout: 30_000 });
+  assert.equal(await frame.locator("[data-import]").isDisabled(), true, "Import waits for the release's read");
+  assert.equal(await frame.locator('input[type="file"]').isDisabled(), true, "so does the drop zone");
+  await h(() => window.harness.releaseCalls());
+  await h(() => window.harness.clearHooks());
+  // The re-check it started, then the import: its outcome stays, and a later Settings action (Beta
+  // forgotten; Alpha, released, has no saved history left) doesn't check the imported drop again.
+  await settleChecked();
+  assert.equal((await pressImport("release turn: import")).kind, "imported");
+  await namedRow("Beta").getByRole("button", { name: "Forget this account…" }).click();
+  await namedRow("Beta").getByRole("button", { name: "Forget it" }).click();
+  await frame.locator('section[aria-label="Settings"]').getByText(/^Forgotten/).waitFor();
+  await sleep(500);
+  assert.equal(await frame.locator('[data-outcome="imported"]').count(), 1, "the import's outcome stays");
+  assert.equal(await frame.locator("[data-import]").count(), 0, "Import doesn't come back");
+});
+
+test("browser turns: after Cancel, a Settings change checks nothing until Check again", { skip }, async () => {
+  await reset();
+  await check(S01(), "cancel: first run");
+  // A listing change; the re-check it starts, slowed, cancelled.
+  await changeListing(ISIN.ETF);
+  const etf = mappingRow(ISIN.ETF).locator("[data-listing-card]");
+  await etf.getByRole("radio", { name: /^EXETF\b/ }).waitFor();
+  await etf.getByRole("radio", { name: /^EXETF\b/ }).check();
+  await h(() => window.harness.setLatency(100));
+  await etf.getByRole("button", { name: "Confirm this listing" }).click();
+  await button("Cancel").click({ timeout: 30_000 });
+  await frame.getByText("Stopped. Drop the files again to check them.").waitFor();
+  await h(() => window.harness.clearHooks());
+  await frame.locator("[data-writing]").waitFor({ state: "detached", timeout: 30_000 });
+  // Another listing change: its follow-up leaves the cancelled drop alone.
+  await changeListing(ISIN.IND);
+  const ind = mappingRow(ISIN.IND).locator("[data-listing-card]");
+  await ind.getByRole("radio", { name: /^EXIND\b/ }).waitFor();
+  await ind.getByRole("radio", { name: /^EXIND\b/ }).check();
+  await ind.getByRole("button", { name: "Confirm this listing" }).click();
+  await mappingRow(ISIN.IND).getByRole("status").waitFor();
+  await frame.locator("[data-writing]").waitFor({ state: "detached", timeout: 30_000 });
+  await sleep(500);
+  assert.equal(await frame.getByText("Stopped. Drop the files again to check them.").count(), 1, "Stopped stays");
+  assert.equal(await frame.locator("[data-verdict]").count(), 0, "no check ran");
+  assert.equal(await frame.locator('[role="status"][aria-busy="true"]').count(), 0);
+  // Check again checks it.
+  await button("Check again").click();
+  await settleChecked();
+  assert.equal((await screen()).verdict, "matches");
 });
 
 test("browser: files dated outside 1990–2099 get C2's refusal before the first run, reading nothing from Wealthfolio", { skip }, async () => {
@@ -838,16 +929,35 @@ test("browser: Clear removes the deleted asset of the security its refusal names
   const scr = await check(S01(), "deleted assets", { firstRun: false });
   assert.deepEqual(scr.blockers.filter((b) => b === "asset-deleted").length, 2, JSON.stringify(scr.blockers));
   // The second refusal's button: POW's (the securities in ISIN order). The clear, slowed: while it
-  // writes, the other Clear and Settings are off.
+  // writes, the other Clear, Settings and the drop zone are off (no drop replaces this one under it).
   await h(() => window.harness.setLatency(150));
   await frame.getByRole("button", { name: "Clear the deleted asset from this security's listing" }).nth(1).click();
   await frame.locator("[data-writing]").waitFor();
   assert.equal(await frame.getByRole("button", { name: "Clear the deleted asset from this security's listing" }).nth(0).isDisabled(), true, "the other Clear waits");
   assert.equal(await frame.locator('section[aria-label="Settings"]').getByRole("button", { name: "Change listing…" }).first().isDisabled(), true, "Settings waits");
+  assert.equal(await frame.locator('input[type="file"]').isDisabled(), true, "the drop zone waits");
   await frame.getByText("Cleared. Drop the files again.").waitFor({ timeout: 30_000 });
   await h(() => window.harness.clearHooks());
   assert.equal((await h((i) => window.harness.mapping(i), ISIN.POW)).assetId, null);
   assert.equal((await h((i) => window.harness.mapping(i), ISIN.IND)).assetId, ind, "the other's binding stays");
+  // The files again: only IND's deleted asset is refused now.
+  const again = await check(S01(), "deleted assets: after Clear", { firstRun: false });
+  assert.deepEqual(again.blockers.filter((b) => b === "asset-deleted").length, 1, JSON.stringify(again.blockers));
+});
+
+test("browser: when no worker can be made, the drop is checked in the frame and no blob URL is left", { skip }, async () => {
+  await reset();
+  const before = await h(() => window.harness.workers());
+  await h(() => window.harness.refuseWorkers(true));
+  try {
+    const scr = await check(S01(), "no workers");
+    assert.equal(scr.verdict, "matches");
+    const after = await h(() => window.harness.workers());
+    assert.equal(after.started, before.started, "no worker started");
+    assert.equal(after.blobsLeft, before.blobsLeft, "the refused worker's blob URL revoked");
+  } finally {
+    await h(() => window.harness.refuseWorkers(false));
+  }
 });
 
 test("browser: a failed import says whether its batch is open, closed or unknown, with the way to try again", { skip }, async () => {
@@ -932,7 +1042,8 @@ test("browser: a drop that takes a minute to refuse leaves the page responsive a
   assert.equal(scr.verdict, "matches", "the new drop's result, not the cancelled one's");
 });
 
-test("browser: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, async () => {
+/** What every browser script checks last, over the scenarios it ran. */
+async function cleanRun() {
   const all = forbidden(Object.values(S01()).concat(Object.values(S02()), Object.values(S03())));
   const joined = consoleLines.join("\n");
   for (const v of all) assert.ok(!joined.includes(v), "a value or file name reached the console");
@@ -943,4 +1054,7 @@ test("browser: no console message carries a value or a file name; every analysis
   assert.equal(blobsLeft, 0, "a worker's blob URL left unrevoked");
   // Bombadil's write watch (tests/bombadil/spec.ts) saw nothing written while a refusal showed.
   assert.equal(await h(() => window.harness.refusedWrites()), 0);
-});
+}
+
+test("browser: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);
+test("browser turns: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);

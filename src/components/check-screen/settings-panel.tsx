@@ -46,7 +46,8 @@ function MappingRow({ deps, isin, listing, off, onBusy, onChanged }: {
   off: boolean;
   /** Claims the page's write turn (true when granted), or gives it back. */
   onBusy: (busy: boolean) => boolean;
-  onChanged: () => void;
+  /** The panel read again and the drop's re-check started: the turn is held until it resolves. */
+  onChanged: () => Promise<void>;
 }) {
   const [phase, setPhase] = useState<"idle" | "checking" | "open">("idle");
   const [said, setSaid] = useState<string | undefined>(undefined);
@@ -92,9 +93,10 @@ function MappingRow({ deps, isin, listing, off, onBusy, onChanged }: {
     } catch (e) {
       setCard((c) => ({ ...c, problem: errorText(e) }));
     } finally {
+      // The turn is given back only once the panel is read again and the drop's re-check has started.
+      await onChanged();
       setBusy(false);
       onBusy(false);
-      onChanged();
     }
   };
 
@@ -170,8 +172,11 @@ export function SettingsPanel({ deps, disabled, refresh, onBusy, onChanged }: {
   const [changing, setChanging] = useState(false);
   const [problem, setProblem] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
-  /** The row whose Forget is being confirmed, by its position (no account ID is put in the page). */
-  const [confirming, setConfirming] = useState<number | undefined>(undefined);
+  /**
+   * The account whose Forget is being confirmed, by its ID (kept in this component's state, never put
+   * in the page): a read that adds or drops rows above it can't move the confirmation to another.
+   */
+  const [confirming, setConfirming] = useState<string | undefined>(undefined);
   /** An outcome, and the account it's about (kept here, never in the page). */
   const [outcome, setOutcome] = useState<{ account: string; text: string } | undefined>(undefined);
   const latest = useRef(0);
@@ -203,10 +208,12 @@ export function SettingsPanel({ deps, disabled, refresh, onBusy, onChanged }: {
     } catch (e) {
       setOutcome({ account: accountId, text: errorText(e) });
     } finally {
-      setBusy(false);
-      onBusy(false);
+      // The turn is held to the end: the panel read again, then the drop's re-check started; only
+      // then can Import, a clear or another action begin (or a drop come).
       await read();
       onChanged();
+      setBusy(false);
+      onBusy(false);
     }
   };
   /** A listing change's turn: the page's first, then the panel's own busy state. */
@@ -230,7 +237,7 @@ export function SettingsPanel({ deps, disabled, refresh, onBusy, onChanged }: {
       )}
       {rows && rows.length === 0 && <p className="text-sm">{TEXT.noAccounts}</p>}
       <ul className="flex flex-col gap-3" aria-label={TEXT.accountsList}>
-        {(rows ?? []).map(({ account, state, releasable }, position) => (
+        {(rows ?? []).map(({ account, state, releasable }) => (
           <li key={account.id} className="flex flex-col gap-2">
             <span>
               {account.name}
@@ -242,11 +249,11 @@ export function SettingsPanel({ deps, disabled, refresh, onBusy, onChanged }: {
                   {TEXT.release}
                 </Button>
               )}
-              <Button type="button" variant="outline" disabled={off} onClick={() => setConfirming(position)}>
+              <Button type="button" variant="outline" disabled={off} onClick={() => setConfirming(account.id)}>
                 {TEXT.forget}
               </Button>
             </div>
-            {confirming === position && (
+            {confirming === account.id && (
               <div role="alertdialog" aria-label={TEXT.forgetConfirmTitle} className="flex flex-col gap-2 rounded border p-3">
                 <p className="font-medium">{TEXT.forgetConfirmTitle}</p>
                 <p className="text-sm">{TEXT.forgetConfirm}</p>
@@ -271,8 +278,8 @@ export function SettingsPanel({ deps, disabled, refresh, onBusy, onChanged }: {
       {mappings && mappings.length === 0 && <p className="text-sm">{TEXT.noListings}</p>}
       <ul className="flex flex-col gap-3" aria-label={TEXT.listingsTitle}>
         {(mappings ?? []).map(({ isin, listing }) => (
-          <MappingRow key={isin} deps={deps} isin={isin} listing={listing} off={off} onBusy={changeTurn} onChanged={() => {
-            void read();
+          <MappingRow key={isin} deps={deps} isin={isin} listing={listing} off={off} onBusy={changeTurn} onChanged={async () => {
+            await read();
             onChanged();
           }} />
         ))}

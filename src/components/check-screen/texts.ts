@@ -77,7 +77,7 @@ export const TEXT = {
   title: "PMS Importer",
   dropHere: "Drop all the reports of one period here, or choose them",
   choose: "Choose files",
-  dropDisabled: "An import is running; drop more files once it's done.",
+  dropDisabled: "Wealthfolio is being written to; drop files once that's done.",
   checklistTitle: "Reports",
   required: "required",
   sale: "needed when the period has a sale",

@@ -3,10 +3,13 @@
 // worker (src/analysis), with their stage, the seconds they've taken, and Cancel; a new drop cancels
 // the running one, whose results are then never shown. Everything asynchronous is bound to the drop
 // it started for: a check, an import's outcome, a cleared asset or a Settings change lands only while
-// that drop is still the one shown, and a new drop voids the old one's evaluation. The import itself
-// can't be cancelled (it holds the account's lock and writes), so while it runs nothing else can be
-// dropped or pressed; Settings' writes and Import take turns. The page shows positions, counts and
-// fixed text only (components/check-screen/view.ts).
+// that drop is still the one shown, and a new drop voids the old one's evaluation. The page's writes
+// (an import, a Settings action, a clear) take turns, each holding the turn to its end: an import
+// until its outcome is set, a Settings action until the panel is read again and the drop's re-check
+// has started, a clear until it says so. While one runs, nothing else that writes can be pressed and
+// nothing can be dropped, so no drop is replaced under a write. A Settings change checks the drop
+// again unless its check was cancelled (until Check again or a new drop) or it was imported. The page
+// shows positions, counts and fixed text only (components/check-screen/view.ts).
 
 import { Button } from "@wealthfolio/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -50,6 +53,10 @@ interface Shown {
   drop?: Drop;
   /** The account the first run settled, once it has. */
   accountId?: string;
+  /** Its check was cancelled: nothing checks it again until Check again (or a new drop). */
+  cancelled?: boolean;
+  /** It was imported: its outcome stays; a Settings change doesn't check it again. */
+  imported?: boolean;
 }
 
 /** What went wrong with the last read or check, and how to try again. */
@@ -147,11 +154,23 @@ export function ImportPage({ deps, spawn }: {
     }
   }, [deps, compute]);
 
-  /** The shown drop checked again (Check again, a Settings change): never another drop. */
-  const checkAgain = () => void check(shown.current.id);
+  /** The shown drop checked again at the user's word (Check again): never another drop. */
+  const checkAgain = () => {
+    shown.current.cancelled = false;
+    void check(shown.current.id);
+  };
+  /**
+   * The shown drop checked again after a Settings change: not once its check was cancelled (until the
+   * user asks), and not once it was imported (its outcome stays).
+   */
+  const recheckAfterSettings = () => {
+    const s = shown.current;
+    if (!s.cancelled && !s.imported) void check(s.id);
+  };
 
   const onFiles = useCallback(async (files: File[]) => {
-    if (writing.current === "import") return;
+    // Nothing is dropped while one of the page's writes runs (the drop zone is off too).
+    if (writing.current !== undefined) return;
     const mine = newJob();
     const dropId = ++drops.current;
     // From here the old drop's evaluation, outcome and follow-ups are void.
@@ -184,6 +203,7 @@ export function ImportPage({ deps, spawn }: {
   const cancel = () => {
     job.current?.controller.abort();
     job.current = undefined;
+    shown.current.cancelled = true;
     setBusy(undefined);
     setNotice(TEXT.cancelled);
   };
@@ -196,11 +216,16 @@ export function ImportPage({ deps, spawn }: {
     setNotice(undefined);
     try {
       const o = await importDrop({ ...deps, compute: compute(undefined, () => {}) }, evaluation, setImporting);
+      // (Equivalent mutant, step 8 sweep round 4: no drop can replace this one while the import
+      // holds the turn, the drop zone being off; the guard states the rule all the same.)
       if (shown.current.id !== dropId) return;
       if (o.kind === "changed" || o.kind === "refused") {
         setEvaluation(o.evaluation);
         setNotice(o.kind === "changed" ? TEXT.changed : TEXT.refusedOnRerun);
-      } else setOutcome(o);
+      } else {
+        if (o.kind === "imported") shown.current.imported = true;
+        setOutcome(o);
+      }
     } finally {
       writing.current = undefined;
       setImporting(undefined);
@@ -242,7 +267,7 @@ export function ImportPage({ deps, spawn }: {
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-6 p-6" data-writing={writingNow ? "" : undefined}>
       <h1 className="text-2xl font-semibold">{TEXT.title}</h1>
-      <DropZone disabled={importing !== undefined} onFiles={(f) => void onFiles(f)} />
+      <DropZone disabled={writingNow} onFiles={(f) => void onFiles(f)} />
       <ReportChecklist drop={drop} />
       {busy && (
         <div role="status" aria-busy="true" className="flex items-center gap-3 text-sm">
@@ -310,7 +335,7 @@ export function ImportPage({ deps, spawn }: {
           setSettingsBusy(b);
           return true;
         }}
-        onChanged={checkAgain}
+        onChanged={recheckAfterSettings}
       />
     </div>
   );
