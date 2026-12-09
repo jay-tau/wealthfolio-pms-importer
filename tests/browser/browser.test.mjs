@@ -51,8 +51,9 @@ let tab;
 let frame;
 /** Every console message of every level, from the page and its frames: none may carry a value. */
 const consoleLines = [];
-/** Every file name a test dropped: none may reach the screen or the console. */
-const droppedNames = new Set();
+/** Forbidden names and values from every payload this process drops. */
+const droppedValues = new Set();
+let currentDropValues = new Set();
 let drops = 0;
 
 before(async () => {
@@ -98,9 +99,10 @@ async function dropFiles(files) {
   const paths = Array.isArray(files) ? files : Object.values(files);
   const payload = paths.map((p, i) => {
     const name = `private-statement-${++drops}-${i}.csv`;
-    droppedNames.add(name);
     return { name, mimeType: "text/csv", buffer: Buffer.from(typeof p === "string" && p.endsWith(".csv") ? read(p) : p) };
   });
+  currentDropValues = forbiddenFixtureValues(payload.map(({ buffer }) => buffer.toString("utf8")), payload.map(({ name }) => name));
+  for (const value of currentDropValues) droppedValues.add(value);
   await frame.locator('input[type="file"]').setInputFiles(payload);
 }
 
@@ -175,16 +177,11 @@ const screenText = () => h(() => {
   return text;
 });
 
-/** Values the dropped files hold that must never reach the screen or the console. */
-function forbidden(paths) {
-  return forbiddenFixtureValues(paths.map((p) => p.endsWith(".csv") ? read(p) : p), droppedNames);
-}
-
 /**
  * The UI properties, after every check screen (see the header). `writes` runs the clicks a user
  * might make on a refused screen; nothing they do may write.
  */
-async function properties(files, label) {
+async function properties(label) {
   const s = await screen();
   const fail = Object.values(s.checks).includes("fail");
   // Import is enabled only when the drop is importable.
@@ -206,7 +203,7 @@ async function properties(files, label) {
   }
   // No cell value or file name on screen.
   const text = await screenText();
-  for (const v of forbidden(Object.values(files))) assert.ok(!text.includes(v), `${label}: the screen shows a value or file name${process.env.PMS_DEBUG ? ` ${JSON.stringify(v)} in ${JSON.stringify(text)}` : ""}`);
+  for (const v of currentDropValues) assert.ok(!text.includes(v), `${label}: the screen shows a value or file name`);
   return s;
 }
 
@@ -220,7 +217,7 @@ async function check(files, label, { firstRun = true } = {}) {
   }
   await frame.locator("[data-verdict]").waitFor();
   await settleChecked();
-  return properties(files, label);
+  return properties(label);
 }
 
 /** Waits until nothing is busy and the check screen is shown. */
@@ -342,6 +339,7 @@ test("browser s05: a gap and a changed timezone are refused with a way out; anot
   assert.match(zone.text, /Set Wealthfolio's timezone back/);
   await h(() => window.harness.setTimezone("Asia/Kolkata"));
   await imports("s03-next-day", "s03", { firstRun: false });
+  assert.throws(() => assertPrivateConsole("ZZ0002"), /a value or file name reached the console/);
 });
 
 test("browser s06, s07: each tampering refuses with its check; the parser's refusals show C1 and C2 only, the rest not checked", { skip }, async () => {
@@ -418,7 +416,7 @@ test("browser s10 a–c: an interrupted import is held, then recovered by the sa
   await frame.locator("[data-hold]").getByText("The wait is over: check again.").waitFor({ timeout: 3_000 });
   await button("Check again").click();
   await settleChecked();
-  const recovery = await properties(S01(), "s10 recovery");
+  const recovery = await properties("s10 recovery");
   assert.equal(recovery.importEnabled, true);
   assert.equal(recovery.importText, "Finish the import");
   assert.match(recovery.summary, /finish an import of the same files/);
@@ -526,10 +524,12 @@ async function firstRunPicking(picks) {
         if (search && (await c.getByRole("textbox").isEnabled())) {
           // Enter searches (there's no form to submit in Wealthfolio's sandbox).
           await c.getByRole("textbox").fill(search);
-          const accepted = await c.getByRole("textbox").evaluate((input) => input.dispatchEvent(
-            new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true }),
-          ));
-          assert.equal(accepted, true, "Enter can confirm an IME candidate without starting a search");
+          for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+            const accepted = await c.getByRole("textbox").evaluate((input, init) => input.dispatchEvent(
+              new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init }),
+            ), init);
+            assert.equal(accepted, true, "Enter can confirm an IME candidate without starting a search");
+          }
           return c.getByRole("textbox").press("Enter");
         }
         continue;
@@ -599,7 +599,7 @@ test("browser listings: a wrong listing confirmed in the first run is changed in
   assert.equal((await h((i) => window.harness.mapping(i), ISIN.ETF)).symbol, "EXETF");
   // The page checked its drop again with the new listing; the import puts the ETF's trades on it.
   await settleChecked();
-  const scr = await properties(S01(), "after a listing change");
+  const scr = await properties("after a listing change");
   assert.equal(scr.importEnabled, true);
   const o = await pressImport("listing changed");
   assert.equal(o.kind, "imported", o.text);
@@ -696,7 +696,7 @@ test("browser race: no drop replaces the one shown while a Settings release runs
   assert.equal(await h((id) => window.harness.addonRows(id), accountId), 0, "nothing imported");
 });
 
-test("browser turns: release waits for the Settings read started by a finishing check", { skip }, async () => {
+test("browser turns: release defers the Settings read triggered by a finishing check", { skip }, async () => {
   await reset();
   await check(S01(), "post-release refresh: first run");
   await h(() => window.harness.failNext("checkImport"));
@@ -713,16 +713,89 @@ test("browser turns: release waits for the Settings read started by a finishing 
   await release.click();
   await frame.waitForFunction(() => window.harness.heldCalls() === 1);
   await h(() => window.harness.releaseCalls("check"));
-  await frame.waitForFunction(() => window.harness.heldCalls() === 2);
-  await h(() => window.harness.releaseFirstCall());
-  // The superseded read can now complete, while the current read is still blocked.
-  await sleep(100);
+  await settleChecked();
+  assert.equal(await h(() => window.harness.heldCalls()), 1, "the finishing check defers its refresh");
   assert.equal(await frame.locator('input[type="file"]').isDisabled(), true);
   assert.equal(await frame.locator("[data-import]").isDisabled(), true);
-  await h(() => window.harness.releaseCalls());
+  await h(() => {
+    window.harness.clearHooks();
+    window.harness.releaseCalls();
+    window.harness.holdCalls("storageGet", "isins", "deferred");
+    window.harness.holdCalls("timezone", undefined, "follow-up check");
+  });
+  await frame.waitForFunction(() => window.harness.heldCalls("deferred") > 0, null, { timeout: 4_000 });
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  await h(() => {
+    window.harness.releaseCalls("deferred");
+    window.harness.releaseCalls("follow-up check");
+  });
   await settleChecked();
   assert.equal(await namedRow("Alpha").count(), 0);
+});
+
+test("browser turns: a release read-back can settle while an older Settings retry is still pending", { skip }, async () => {
+  await reset();
+  await check(S01(), "superseded retry setup");
+  await h(() => window.harness.failNext("checkImport"));
+  assert.equal((await pressImport("superseded retry: staged")).batchOpen, "true");
+  await h(() => window.harness.failListingsIndex());
+  await h(() => window.harness.reload());
+  const settings = frame.getByRole("region", { name: "Settings" });
+  const retry = settings.getByRole("button", { name: "Read Wealthfolio again" });
+  const release = settings.getByRole("button", { name: "Release the unfinished import" });
+  await release.waitFor();
+  await h(() => {
+    window.harness.clearHooks();
+    window.harness.holdCalls("storageGet", "isins", "old retry");
+    window.harness.failListingsIndex();
+  });
+  await retry.click();
+  await frame.waitForFunction(() => window.harness.heldCalls("old retry") === 1);
+  await h(() => window.harness.clearHooks());
+  await release.click();
+  await release.waitFor({ state: "detached" });
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  const listing = settings.getByRole("button", { name: "Change listing…" }).first();
+  assert.equal(await listing.isEnabled(), true);
+  assert.equal(await h(() => window.harness.heldCalls("old retry")), 1);
+  await h(() => window.harness.releaseCalls("old retry"));
+  await sleep(100);
+  assert.equal(await listing.isEnabled(), true, "the superseded failure did not erase the listings");
+  assert.equal(await retry.count(), 0);
+});
+
+test("browser turns: a missing Settings reply expires and late data cannot restore the failed section", { skip }, async () => {
+  await reset();
+  await check(S01(), "missing Settings reply setup");
+  await h(() => window.harness.failNext("checkImport"));
+  assert.equal((await pressImport("missing Settings reply: staged")).batchOpen, "true");
+  const settings = frame.getByRole("region", { name: "Settings" });
+  const release = settings.getByRole("button", { name: "Release the unfinished import" });
+  const mapping = settings.getByRole("button", { name: "Change listing…" });
+  await release.waitFor();
+  await mapping.first().waitFor();
+  await h(() => {
+    // Reload so the release has no drop to recheck, leaving the failed section visible.
+    window.harness.reload();
+  });
+  await frame.locator("[data-outcome]").waitFor({ state: "detached" });
+  await release.waitFor();
+  await h(() => {
+    window.harness.speedUpSettingsDeadline();
+    window.harness.holdCalls("storageGet", "isins");
+  });
+  await release.click();
+  await frame.waitForFunction(() => window.harness.heldCalls() === 1);
+  await settings.getByText("Couldn't read the confirmed listings.").waitFor({ timeout: 4_000 });
+  assert.equal(await settings.getByRole("button", { name: "Read Wealthfolio again" }).isEnabled(), true);
+  assert.equal(await mapping.count(), 0);
+  assert.equal(await release.count(), 0);
+  assert.equal(await frame.locator('input[type="file"]').isEnabled(), true);
+  await h(() => window.harness.releaseCalls());
+  await sleep(100);
+  assert.equal(await mapping.count(), 0, "the timed-out reply was ignored");
+  await settings.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await mapping.first().waitFor();
 });
 
 test("browser: Settings shows Release and Forget after a fresh listing read fails", { skip }, async () => {
@@ -746,6 +819,28 @@ test("browser: Settings shows Release and Forget after a fresh listing read fail
   });
   await settings.getByRole("alert").getByText("Couldn't read the accounts with a saved history.").waitFor();
   await settings.getByRole("button", { name: "Change listing…" }).first().waitFor();
+});
+
+test("browser turns: a failed release read-back can clear stale account rows and keep listings usable", { skip }, async () => {
+  await reset();
+  await check(S01(), "stale accounts setup");
+  await h(() => window.harness.failNext("checkImport"));
+  assert.equal((await pressImport("stale accounts: staged")).batchOpen, "true");
+  const other = await h((id) => {
+    const copy = window.harness.addSavedAccount(id, "Alpha", 1);
+    window.harness.reload();
+    return copy;
+  }, await accountOf());
+  await frame.locator("[data-outcome]").waitFor({ state: "detached" });
+  const release = namedRow("Alpha").getByRole("button", { name: "Release the unfinished import" });
+  await release.waitFor();
+  await h((id) => window.harness.failAccountsReadAfterRelease(id), other);
+  await release.click();
+  const settings = frame.getByRole("region", { name: "Settings" });
+  await settings.getByText("Couldn't read the accounts with a saved history.").waitFor({ timeout: 4_000 });
+  assert.equal(await settings.getByRole("button", { name: "Release the unfinished import" }).count(), 0);
+  assert.equal(await settings.getByRole("button", { name: "Forget this account…" }).count(), 0);
+  assert.equal(await settings.getByRole("button", { name: "Change listing…" }).first().isEnabled(), true);
 });
 
 test("browser race: a check past its analysis, still reading Wealthfolio when a new drop comes, shows nothing", { skip }, async () => {
@@ -773,21 +868,21 @@ test("browser race: a check past its analysis, still reading Wealthfolio when a 
 test("browser turns: while an import runs, Settings is off: Close, Keep it and Read Wealthfolio again too", { skip }, async () => {
   await reset();
   await check(S01(), "off: first run");
-  // A listing change whose panel read fails: Read Wealthfolio again shows.
+  await changeListing(ISIN.IND);
+  await mappingRow(ISIN.IND).getByRole("button", { name: "Close" }).waitFor();
+  // A listing change whose panel account read fails: Read Wealthfolio again shows.
   await changeListing(ISIN.ETF);
   const etf = mappingRow(ISIN.ETF).locator("[data-listing-card]");
   await etf.getByRole("radio", { name: /^EXETF\b/ }).waitFor();
   await etf.getByRole("radio", { name: /^EXETF\b/ }).check();
-  await h(() => window.harness.failNext("listAccounts"));
+  await h((id) => {
+    const other = window.harness.addSavedAccount(id, "Alpha", 1);
+    window.harness.failAccountRecord(other);
+  }, await accountOf());
   await etf.getByRole("button", { name: "Confirm this listing" }).click();
   const settings = frame.locator('section[aria-label="Settings"]');
   await settings.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
-  // Settings' reads keep failing (its listings index), so the button is still there at the import.
-  await h(() => window.harness.failListingsIndex());
   await settleChecked();
-  // Another listing's card open, Close showing.
-  await changeListing(ISIN.IND);
-  await mappingRow(ISIN.IND).getByRole("button", { name: "Close" }).waitFor();
   // The import, slowed: everything in Settings is off while it runs.
   await h(() => window.harness.setLatency(40));
   await frame.locator("[data-import]").click();
@@ -1014,7 +1109,7 @@ test("browser: files dated outside 1990–2099 get C2's refusal before the first
   const calls = (await h(() => window.harness.calls())).length;
   await dropFiles(texts);
   await frame.locator("[data-verdict]").waitFor();
-  const s = await properties(texts, "out of range");
+  const s = await properties("out of range");
   assert.equal(s.checks.C1, "pass");
   assert.equal(s.checks.C2, "fail");
   assert.ok(["C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10", "C11"].every((c) => s.checks[c] === "not-evaluated"), JSON.stringify(s.checks));
@@ -1119,7 +1214,7 @@ test("browser: an import whose lock request rejects shows a fixed retry error", 
   const before = await h(() => window.harness.snapshot());
   await h(() => window.harness.failNextLock());
   await frame.locator("[data-import]").click();
-  const alert = frame.getByRole("alert");
+  const alert = frame.locator("[data-import-error]");
   await alert.getByText("Wealthfolio couldn't be reached. Try again.").waitFor();
   assert.equal(await h(() => window.harness.snapshot()), before);
   await alert.getByRole("button", { name: "Read Wealthfolio again" }).click();
@@ -1140,8 +1235,8 @@ test("browser: malformed UTF-8 is refused before replacement characters can equa
   ]) {
     await reset();
     await dropFiles(payload);
-    assert.equal(await settle(), "alert");
-    assert.equal(await frame.getByRole("alert").textContent(), `File ${position} isn't valid UTF-8. Download the reports again.`);
+    assert.equal(await settle(), "checked");
+    assert.match((await screen()).text, new RegExp(`File ${position} isn't valid UTF-8`));
   }
 });
 
@@ -1155,6 +1250,14 @@ test("browser: the chooser preserves the parser's BOM and size refusals", { skip
   };
   await expectRefusal(Buffer.from("\uFEFF" + read(Object.values(S01())[0])), /byte-order mark/i);
   await expectRefusal(Buffer.alloc(5 * 1024 * 1024 + 1, 0x80), /larger than 5 MiB/);
+  await reset();
+  await h(() => window.harness.refuseOversizedReads());
+  await dropFiles([Buffer.alloc(5 * 1024 * 1024 + 1), Buffer.from([0x80]), Buffer.from([0x81])]);
+  assert.equal(await settle(), "checked");
+  const { text } = await screen();
+  assert.match(text, /File 1 is larger than 5 MiB/);
+  assert.match(text, /File 2 isn't valid UTF-8/);
+  assert.match(text, /File 3 isn't valid UTF-8/);
 });
 
 test("browser: an analysis that fails in its worker says so, not Wealthfolio, and Check again checks again", { skip }, async () => {
@@ -1219,15 +1322,17 @@ test("browser: a drop that takes a minute to refuse leaves the page responsive a
   assert.equal((await h(() => window.harness.workers())).live, 0, "the running job's worker ended");
   await answerFirstRun();
   await settleChecked();
-  const scr = await properties(S01(), "after a cancelled drop");
+  const scr = await properties("after a cancelled drop");
   assert.equal(scr.verdict, "matches", "the new drop's result, not the cancelled one's");
 });
 
 /** What every browser script checks last, over the scenarios it ran. */
+function assertPrivateConsole(text) {
+  for (const value of droppedValues) assert.ok(!text.includes(value), "a value or file name reached the console");
+}
+
 async function cleanRun() {
-  const all = forbidden(Object.values(S01()).concat(Object.values(S02()), Object.values(S03())));
-  const joined = consoleLines.join("\n");
-  for (const v of all) assert.ok(!joined.includes(v), "a value or file name reached the console");
+  assertPrivateConsole(consoleLines.join("\n"));
   assert.equal((await h(() => window.harness.workers())).live, 0);
   // Each worker's blob URL was revoked by the page when the worker ended, started or not.
   const { started, blobsLeft } = await h(() => window.harness.workers());

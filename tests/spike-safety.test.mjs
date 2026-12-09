@@ -17,8 +17,8 @@ after(() => rm(temporary, { recursive: true, force: true }));
 const runner = await readFile("spike/run.mjs", "utf8");
 
 test("fixture privacy scans include identifiers, nonzero decimal cells and upload names", () => {
-  const values = forbiddenFixtureValues(['"EXAMPLE ASSET",INE000Q01018,ZZ0123,1.01,-2.50,0.00'], ["private-fixture.csv"]);
-  assert.deepEqual([...values], ["private-fixture.csv", "EXAMPLE ASSET", "INE000Q01018", "ZZ0123", "1.01", "-2.50"]);
+  const values = forbiddenFixtureValues(['"EXAMPLE ""TEST"" ASSET",INE000Q01018,ZZ0123,1.01,-2.50,0.00\r\n"10,000.00","0,000.00"'], ["private-fixture.csv"]);
+  assert.deepEqual([...values], ["private-fixture.csv", 'EXAMPLE "TEST" ASSET', "INE000Q01018", "ZZ0123", "1.01", "-2.50", "10,000.00"]);
 });
 
 test("the default image is pinned by digest", () => {

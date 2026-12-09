@@ -18,11 +18,13 @@ import { TICKERS, TZ } from "../support/tickers.ts";
 const BASE = Date.parse("2027-06-01T00:00:00Z");
 /** Time the test moved on by hand (harness.advance): both clocks run on from it. */
 let skew = 0;
+let fastSettingsDeadline = false;
 const clock = {
   now: () => BASE + Math.floor(performance.now()) + skew,
   monotonic: () => performance.now() + skew,
-  sleep: realClock.sleep,
+  sleep: (ms: number, signal?: AbortSignal) => realClock.sleep(fastSettingsDeadline && ms === 30_000 ? 250 : ms, signal),
 };
+const readFileBytes = File.prototype.arrayBuffer;
 
 /** The analysis workers alive now, and how many were started: each must end when its job does. */
 const live = new Set<WorkerLike>();
@@ -118,6 +120,8 @@ const root = createRoot(document.getElementById("root")!);
 function reset(): void {
   // Renders a failed test left held go first.
   holdOnResult = undefined;
+  fastSettingsDeadline = false;
+  File.prototype.arrayBuffer = readFileBytes;
   renderGate.release();
   for (const waiting of gates.values()) for (const open of waiting) open();
   gates.clear();
@@ -309,6 +313,17 @@ const harness = {
       if (e.phase === "before" && e.name === "storageGet" && e.args[0] === "isins") throw new Error("unreachable");
     });
   },
+  failAccountRecord(id: string) {
+    host.hooks.push((e) => {
+      if (e.phase === "before" && e.name === "storageGet" && e.args[0] === accountKey(id)) throw new Error("unreachable");
+    });
+  },
+  failAccountsReadAfterRelease(id: string) {
+    const key = accountKey(id);
+    host.hooks.push((e) => {
+      if (e.phase === "after" && e.name === "storageDelete" && e.args[0] === key) harness.failNext("listAccounts");
+    });
+  },
   /**
    * The next checkImport rejects (after the import's staging), and so does the record read after it:
    * the failed import can't tell whether its batch is open.
@@ -339,6 +354,15 @@ const harness = {
   failAnalyses(n: number) {
     failAnalyses = n;
   },
+  speedUpSettingsDeadline() {
+    fastSettingsDeadline = true;
+  },
+  refuseOversizedReads() {
+    File.prototype.arrayBuffer = function () {
+      if (this.size > 5 * 1024 * 1024) throw new Error("oversized file was read");
+      return readFileBytes.call(this);
+    };
+  },
   /** Every call of this name (and, given one, this first argument) waits until releaseCalls. */
   holdCalls(name: string, arg?: string, label = "") {
     const waiting: (() => void)[] = [];
@@ -353,9 +377,6 @@ const harness = {
   releaseCalls(label = "") {
     for (const open of gates.get(label) ?? []) open();
     gates.delete(label);
-  },
-  releaseFirstCall() {
-    gates.get("")?.shift()?.();
   },
   /**
    * The page's thread, watched for `ms`: the longest gap between 20 ms timer ticks. A blocked thread

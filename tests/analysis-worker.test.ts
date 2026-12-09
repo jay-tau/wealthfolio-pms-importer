@@ -113,6 +113,16 @@ test("worker compute: a drop read and evaluated through the worker is the one re
   assert.ok(workers.length === 2 && workers.every((x) => x.terminated), "a worker per job, each ended when it settles");
 });
 
+test("worker compute: file preflight refusals keep their original positions", async () => {
+  const compute = workerCompute(() => new LocalWorker());
+  const drop = await compute.parse([{ refused: "file-too-large" }, { refused: "invalid-utf8" }]);
+  assert.equal(drop.statement, undefined);
+  assert.deepEqual(drop.files.map((file) => file.problems.map(({ code, file }) => [code, file])), [
+    [["file-too-large", 1]], [["invalid-utf8", 2]],
+  ]);
+  assert.match(drop.problems[1].message, /File 2 isn't valid UTF-8/);
+});
+
 test("worker compute: cancelling ends the job's worker at once and rejects; a cancelled compute starts nothing more", { timeout: 10_000 }, async () => {
   const controller = new AbortController();
   const workers: LocalWorker[] = [];

@@ -109,6 +109,13 @@ test("realhost verdicts: wrong record IDs and invalid holdings each fail their r
   assert.equal(missingHoldings.get(STORED)!.verdict, "PASS");
   assert.equal(missingHoldings.get(HOLDINGS)!.verdict, "FAIL");
   assert.equal(compare(activities, [null]).get(HOLDINGS)!.verdict, "FAIL");
+  const cashItem = "Holdings floats are rust_decimal's to_f64 of the exact value";
+  for (const quantity of [{ toString: null }, "10", Infinity, NaN]) {
+    const invalidCash = compare(activities, [{ holdingType: "cash", quantity }]);
+    assert.equal(invalidCash.get(HOLDINGS)!.verdict, "FAIL");
+    assert.equal(invalidCash.get(cashItem)!.evidence, "no finite numeric cash quantity");
+  }
+  assert.match(compare(activities, [{ holdingType: "cash", quantity: 10 }]).get(cashItem)!.evidence, /to_f64/);
   const wrongIds = [{ ...activities[0], source_record_id: "unrelated" }, ...activities.slice(1)];
   assert.match(compare(wrongIds, null).get(STORED)!.evidence, /record IDs differ/);
 });
