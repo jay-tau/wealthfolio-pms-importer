@@ -88,9 +88,9 @@ const { expectations, compareStored, probeItems } = await import("./realhost-exp
 
 const BASE = `http://127.0.0.1:${PORT}`;
 const results = [];
-const item = (required, name, verdict, evidence) => {
-  results.push({ required, item: name, verdict, evidence });
-  console.log(`${verdict.padEnd(9)} ${name}\n          ${evidence}`);
+const item = (required, name, verdict, evidence, limits) => {
+  results.push({ required, item: name, verdict, evidence, ...(limits ? { limits } : {}) });
+  console.log(`${verdict.padEnd(9)} ${name}\n          ${evidence}${limits ? `\n          doesn't prove: ${limits}` : ""}`);
 };
 /** A made-up market asset on XNSE in INR, for POST /assets. */
 const newAsset = (symbol, over = {}) => ({
@@ -98,10 +98,12 @@ const newAsset = (symbol, over = {}) => ({
   instrumentSymbol: symbol, instrumentExchangeMic: "XNSE", ...over,
 });
 
-// Every container this run starts, removed however the run ends.
+// Every container this run starts, removed however the run ends (a removal that fails is tried
+// again on exit). An uncatchable end (SIGKILL, a power cut) leaves it: remove it by hand with
+// `docker ps -a --filter label=pms-realhost` and `docker rm --force <ID>`.
 const cleanups = [];
 process.on("exit", () => cleanups.forEach((c) => c.run()));
-for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
   process.once(signal, () => {
     console.error(`${signal}: removing the container`);
     cleanups.forEach((c) => c.run());
@@ -109,13 +111,17 @@ for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
   });
 }
 let removedAll = true;
+/** The image each server ran, as Docker says it is, and whether it's the pinned one. */
+const images = [];
 
 /**
  * A throwaway Wealthfolio server for one phase, in a container of its own (a fresh profile), with
  * the three made-up securities as market-priced assets and `zip` installed; `phase` gets what it
- * needs to drive it. The container is removed when the phase ends, however it ends.
+ * needs to drive it. The container is removed when the phase ends, however it ends. `timezone`
+ * false leaves the profile's timezone unset (""), as a fresh install has it: 3.13.1 can't set it
+ * back to "" once set ("Timezone cannot be empty").
  */
-async function withServer(name, zip, phase) {
+async function withServer(name, zip, phase, { timezone = true } = {}) {
   const data = dirs[`data-${name}`];
   const cleanup = containerCleanup({
     host: DOCKER,
@@ -164,7 +170,11 @@ async function withServer(name, zip, phase) {
     if (appInfo?.logsDir !== logsDir) throw new Error(`the server on 127.0.0.1:${PORT} isn't this run's`);
     if (!(await dataFile(data, "profiles.json", { optional: true }))) throw new Error(`the server didn't write profiles.json into ${data}`);
     console.log(`\n${name}: Wealthfolio ${appInfo.version ?? "?"} in container ${container.slice(0, 12)}`);
-    await request("PUT", "/settings", { baseCurrency: "INR", timezone: "Asia/Kolkata", onboardingCompleted: true });
+    const image = JSON.parse(docker(["image", "inspect", IMAGE, "--format",
+      '{"id":{{json .Id}},"repoDigests":{{json .RepoDigests}},"version":{{json (index .Config.Labels "org.opencontainers.image.version")}}}']));
+    images.push({ phase: name, reference: IMAGE, pinned: IMAGE === DEFAULT_IMAGE || image.repoDigests.some((d) => DEFAULT_IMAGE.endsWith(d.slice(d.indexOf("@")))), ...image, app: appInfo.version ?? null });
+    const fresh = await request("GET", "/settings");
+    await request("PUT", "/settings", { baseCurrency: "INR", ...(timezone ? { timezone: "Asia/Kolkata" } : {}), onboardingCompleted: true });
     const seeded = {};
     for (const symbol of ["EXIND", "EXPOW", "EXETF"]) seeded[symbol] = (await request("POST", "/assets", newAsset(symbol))).id;
     const profiles = JSON.parse(await readFile(await dataFile(data, "profiles.json"), "utf8"));
@@ -194,7 +204,7 @@ async function withServer(name, zip, phase) {
       }
       throw new Error(`no frame has ${selector}`);
     };
-    await phase({ request, query, page, addonFrame, seeded });
+    await phase({ request, query, page, addonFrame, seeded, freshTimezone: fresh?.timezone });
     // No console message carries a dropped file's name or a value from the files.
     const leaked = consoleLines.filter((l) => /private-|ZZ000\d|EXAMPLE [A-Z]/.test(l)).length;
     item(true, `${name}: no console message carries a file name or a value from the files`, leaked ? "FAIL" : "PASS", `${consoleLines.length} console messages, ${leaked} with a file name or value`);
@@ -213,6 +223,7 @@ async function withServer(name, zip, phase) {
 // ---------------------------------------------------------------------------------------------------
 // 1. The add-on itself, through its page.
 
+
 const FIX = join(ROOT, "tests/fixtures");
 async function uiPhase({ request, query, addonFrame, seeded }) {
   const frame = await addonFrame('input[type="file"]');
@@ -228,27 +239,32 @@ async function uiPhase({ request, query, addonFrame, seeded }) {
         await sleep(500);
         continue;
       }
-      // Each open listing card: a typed search for its symbol, its existing asset picked, confirmed.
+      // Each open listing card, by its ISIN: a typed search for its seeded asset's symbol, that
+      // result picked explicitly (existing assets come first), and only then confirmed: never a
+      // provider's preselection.
       for (const card of await frame.locator("[data-listing-card]").all()) {
+        if (await card.getByText("Searching…").count()) continue;
+        const text = (await card.textContent()) ?? "";
+        const symbol = text.includes("INE000X01014") ? "EXIND" : text.includes("INE000Y01012") ? "EXPOW" : "EXETF";
+        const radio = card.getByRole("radio", { name: new RegExp(`^${symbol}\\b`) }).first();
+        if (!(await radio.count())) {
+          const input = card.getByRole("textbox");
+          if ((await input.count()) && (await input.isEnabled())) {
+            await input.fill(symbol);
+            await card.getByRole("button", { name: "Search" }).click();
+            await sleep(1_000);
+          }
+          continue;
+        }
+        if (!(await radio.isChecked())) {
+          if (await radio.isEnabled()) await radio.check();
+          continue;
+        }
         const confirm = card.getByRole("button", { name: "Confirm this listing" });
-        if (!(await confirm.count())) continue;
         if (await confirm.isEnabled()) {
           await confirm.click();
           await sleep(500);
           break;
-        }
-        const text = (await card.textContent()) ?? "";
-        const symbol = /INDUSTRIES/.test(text) ? "EXIND" : /POWER/.test(text) ? "EXPOW" : "EXETF";
-        const radio = card.getByRole("radio", { name: new RegExp(`^${symbol}\\b`) });
-        if ((await radio.count()) && (await radio.first().isEnabled())) {
-          await radio.first().check();
-          continue;
-        }
-        const input = card.getByRole("textbox");
-        if ((await input.count()) && (await input.isEnabled()) && !(await card.getByText("Searching…").count())) {
-          await input.fill(symbol);
-          await card.getByRole("button", { name: "Search" }).click();
-          await sleep(1_000);
         }
       }
       await sleep(250);
@@ -274,35 +290,57 @@ async function uiPhase({ request, query, addonFrame, seeded }) {
   };
   const holdings = await request("GET", `/holdings?accountId=${encodeURIComponent(account)}`);
   await writeFile(join(work, "ui.json"), JSON.stringify({ uiDrops, stored, holdings, seeded }, null, 2));
-  for (const r of compareStored(stored, holdings, uiDrops, seeded)) item(true, r.item, r.verdict, r.evidence);
-  // An asset with activities can't be deleted.
+  for (const r of compareStored(stored, holdings, uiDrops, seeded)) item(r.required, r.item, r.verdict, r.evidence, r.limits);
+  // An asset with activities can't be deleted: 409, and the asset and its activities stay.
+  const onIt = () => Number(query("SELECT COUNT(*) AS n FROM activities WHERE asset_id = ?", seeded.EXIND)[0]?.n ?? 0);
+  const before = onIt();
+  let status = 0;
   try {
     await request("DELETE", `/assets/${encodeURIComponent(seeded.EXIND)}`);
-    item(true, "An asset with activities can't be deleted", "FAIL", "DELETE /assets of EXIND, which has trades, succeeded");
+    status = 200;
   } catch (e) {
-    item(true, "An asset with activities can't be deleted", "PASS", `DELETE /assets of EXIND, which has trades, was refused (HTTP ${e.status})`);
+    status = e.status ?? -1;
   }
+  const kept = query("SELECT COUNT(*) AS n FROM assets WHERE id = ?", seeded.EXIND)[0]?.n === 1 && onIt() === before && before > 0;
+  item(true, "An asset with activities can't be deleted", status === 409 && kept ? "PASS" : "FAIL", `DELETE /assets of EXIND, with ${before} activities on it: HTTP ${status}; the asset and its activities ${kept ? "stay" : "don't all stay"}`);
 }
 
 // ---------------------------------------------------------------------------------------------------
 // 2. The probe: what it asks for (through window.__realhost), answered here.
 
-async function probePhase({ request, query, addonFrame, seeded }) {
+async function probePhase({ request, query, addonFrame, seeded, freshTimezone }) {
   const frame = await addonFrame("#realhost-running, #realhost-result");
   const persistence = [];
   const later = [];
   const prepared = {};
+  const zone = { fresh: freshTimezone ?? null };
   const handled = new Set();
   const reply = async (r) => {
     switch (r.kind) {
       case "persistence": {
+        // Answered as soon as it's seen, and the probe waits for the answer before its import goes
+        // on: the read is the database at the call's resolution (its lag recorded by the probe).
         const ids = r.sourceRecordIds;
-        const found = () => query(`SELECT id FROM activities WHERE source_record_id IN (${ids.map(() => "?").join(",")})`, ...ids).map((x) => x.id).sort();
+        const found = () => query(`SELECT id FROM activities WHERE account_id = ? AND source_record_id IN (${ids.map(() => "?").join(",")})`, r.accountId, ...ids).map((x) => x.id).sort();
         const persisted = r.persisted.map((p) => p.activityId).sort();
         persistence.push({ when: "at resolution", found: found(), persisted, summary: r.summary });
         later.push(sleep(60_000).then(() => persistence.push({ when: "a minute later", found: found(), persisted, summary: r.summary })));
-        return undefined;
+        return {};
       }
+      case "utc-day": {
+        // The unset zone's booking, read while the profile's zone is still unset.
+        const settings = await request("GET", "/settings");
+        const activity = query("SELECT activity_date FROM activities WHERE account_id = ?", r.accountId)[0]?.activity_date ?? null;
+        const valuation = query("SELECT MIN(valuation_date) AS d FROM daily_account_valuation WHERE account_id = ?", r.accountId)[0]?.d ?? null;
+        Object.assign(zone, { setting: settings?.timezone ?? null, activity, valuation });
+        return { ...zone };
+      }
+      case "set-timezone":
+        await request("PUT", "/settings", { timezone: "Asia/Kolkata" });
+        return {};
+      case "currency-asset":
+        // An asset quoted in USD: a blank currency filled from it reads USD, not the INR account's.
+        return { assetId: (prepared.EXUSD = (await request("POST", "/assets", newAsset("EXUSD", { quoteCcy: "USD" }))).id) };
       case "deleted-asset": {
         const a = await request("POST", "/assets", newAsset("EXDEL"));
         await request("DELETE", `/assets/${encodeURIComponent(a.id)}`);
@@ -325,14 +363,14 @@ async function probePhase({ request, query, addonFrame, seeded }) {
         await mk("EXMAN", { quoteMode: "MANUAL" });
         await mk("EXGONE");
         await request("DELETE", `/assets/${encodeURIComponent(prepared.EXGONE)}`);
+        // The manual asset's quotes before any trade: the baseline the trade's quote is told from.
+        try {
+          prepared.manualQuotesBefore = Number(query("SELECT COUNT(*) AS n FROM quotes WHERE asset_id = ?", prepared.EXMAN)[0]?.n ?? 0);
+        } catch {
+          prepared.manualQuotesBefore = -1;
+        }
         return { ...prepared };
       }
-      case "unset-timezone":
-        await request("PUT", "/settings", { timezone: "" });
-        return {};
-      case "restore-timezone":
-        await request("PUT", "/settings", { timezone: "Asia/Kolkata" });
-        return {};
       default:
         return { error: "unknown request" };
     }
@@ -345,27 +383,29 @@ async function probePhase({ request, query, addonFrame, seeded }) {
       if (handled.has(r.id)) continue;
       handled.add(r.id);
       const value = await reply(r);
-      if (value !== undefined) await frame.evaluate(([id, v]) => (window.__realhost.replies[id] = v), [r.id, value]);
+      await frame.evaluate(([id, v]) => (window.__realhost.replies[id] = v), [r.id, value ?? {}]);
     }
     if (state.done) {
       probeOut = JSON.parse(state.done);
       break;
     }
-    await sleep(200);
+    await sleep(100);
   }
   if (!probeOut) throw new Error("the probe didn't finish");
   await Promise.all(later);
-  await writeFile(join(work, "probe.json"), JSON.stringify({ probeOut, persistence, prepared, seeded }, null, 2));
-  for (const r of probeItems(probeOut, persistence, prepared, seeded, query)) item(r.required, r.item, r.verdict, r.evidence);
+  await writeFile(join(work, "probe.json"), JSON.stringify({ probeOut, persistence, prepared, seeded, zone }, null, 2));
+  for (const r of probeItems(probeOut, persistence, prepared, seeded, zone, query)) item(r.required, r.item, r.verdict, r.evidence, r.limits);
 }
 
 try {
   await withServer("ui", addonZip, uiPhase);
-  await withServer("probe", probeZip, probePhase);
+  // The probe's server keeps a fresh install's unset zone until its first item has read it.
+  await withServer("probe", probeZip, probePhase, { timezone: false });
 } catch (error) {
   item(true, "The run", "ERROR", error.message);
 } finally {
-  await writeFile(join(work, "results.json"), JSON.stringify(results, null, 2));
+  for (const i of images) console.log(`image (${i.phase}): ${i.reference}, id ${i.id}, version ${i.version}, app ${i.app}; ${i.pinned ? "the pinned image" : "NOT the pinned image (PMS_SPIKE_IMAGE override)"}`);
+  await writeFile(join(work, "results.json"), JSON.stringify({ images, results }, null, 2));
   const failed = results.filter((r) => r.required && r.verdict !== "PASS");
   console.log(`\n${results.filter((r) => r.verdict === "PASS").length} passed, ${failed.length} required not passed, ${results.length} items; containers ${removedAll ? "removed" : "NOT all removed"}. Run folder: ${work}`);
   process.exitCode = failed.length || !removedAll ? 1 : 0;

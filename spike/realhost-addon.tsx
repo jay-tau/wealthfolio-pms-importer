@@ -2,9 +2,9 @@
 // with exactly the permissions of spec §12), that runs the add-on's own host layer, core, parser and
 // analysis worker through the real SDK on a throwaway Wealthfolio, and prints what it saw as JSON in
 // <pre id="realhost-result">. spike/realhost.mjs installs it, answers its requests (setup the SDK
-// can't make: assets made, deleted or deactivated, an account archived, the timezone unset) through
-// `window.__realhost`, reads the database, and checks both. Every value is made up: the fixtures are
-// the repository's (tests/fixtures/).
+// can't make: assets made, deleted or deactivated, an account archived, the timezone set once the
+// unset zone's booking is read; and database reads) through `window.__realhost`, reads the database,
+// and checks both. Every value is made up: the fixtures are the repository's (tests/fixtures/).
 
 import type { AddonContext, AddonEnableFunction } from "@wealthfolio/addon-sdk";
 import { useEffect, useState } from "react";
@@ -31,10 +31,9 @@ const channel = ((window as unknown as { __realhost?: unknown }).__realhost = { 
   requests: Log[]; replies: Record<number, unknown>;
 };
 let nextRequest = 0;
-async function ask(kind: string, args: Log = {}, wait = true): Promise<unknown> {
+async function ask(kind: string, args: Log = {}): Promise<unknown> {
   const id = ++nextRequest;
   channel.requests.push({ id, kind, ...args });
-  if (!wait) return undefined;
   for (;;) {
     if (id in channel.replies) return channel.replies[id];
     await new Promise((r) => setTimeout(r, 100));
@@ -51,6 +50,7 @@ const cashRow = (accountId: string, over: Log) => ({
   accountId, activityType: "DEPOSIT", symbol: "", date: at("2026-11-16", 0), amount: "1000", fee: "0", tax: "0", currency: "INR", isDraft: false, isValid: true,
   comment: "realhost probe", ...over,
 });
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function probe(api: AddonContext["api"]): Promise<Log> {
   const out: Log = {};
@@ -62,6 +62,27 @@ async function probe(api: AddonContext["api"]): Promise<Log> {
     }
   };
   const raw = api as unknown as Record<string, Record<string, (...a: unknown[]) => Promise<unknown>>>;
+  const newAccount = async (name: string) => (await api.accounts.create({
+    name, accountType: "SECURITIES", currency: "INR", trackingMode: "TRANSACTIONS", isDefault: false, isActive: true, isArchived: false,
+  } as never)) as unknown as { id: string };
+
+  // First, while the profile's timezone is still a fresh install's unset "": a deposit at 01:00 on
+  // 16/11 in Kolkata (19:30 UTC on 15/11). The activity's stored date and the account's first
+  // valuation are read (the valuation once the recalculation the import starts has written it, up to
+  // a minute), and only then is the zone set to Kolkata for the rest of the probe.
+  await step("unsetZone", async () => {
+    const a = await newAccount("Probe zone");
+    const r = (await api.activities.import([cashRow(a.id, { sourceRecordId: "probe-zone", date: "2026-11-16T01:00:00+05:30" })] as never)) as unknown as Log;
+    let seen: Log = {};
+    const end = performance.now() + 60_000;
+    while (performance.now() < end) {
+      seen = (await ask("utc-day", { accountId: a.id })) as Log;
+      if (seen.valuation) break;
+      await pause(1_000);
+    }
+    return { accountId: a.id, imported: (r.summary as Log | undefined)?.imported ?? null, ...seen };
+  });
+  await ask("set-timezone");
 
   // The frame: Web Locks, randomUUID, a secure context.
   await step("frame", async () => {
@@ -80,48 +101,63 @@ async function probe(api: AddonContext["api"]): Promise<Log> {
     return { returnsPromise: promise };
   });
 
-  // The full first drop (s01), through the add-on's own host layer: first run, check, import. The
-  // port is timed: the mark's write, `import`'s resolution, completion events and holdings reads.
+  // The full first drop (s01), through the add-on's own host layer: first run, check, import. Timed:
+  // the mark (the monotonic instant the host layer takes for it), `import`'s resolution, completion
+  // events and holdings reads, all on performance.now(), the host layer's monotonic clock.
   const port = sdkPort(api);
-  const times: Log = { events: [] as number[], holdings: [] as { at: number; matched: boolean | null }[] };
+  const times: { mark?: number; importCalled?: number; importResolved?: number; persistenceLagMs?: number; events: number[]; holdings: { at: number; matched: boolean | null }[] } = {
+    events: [], holdings: [],
+  };
   let expected: ReturnType<typeof expectedHoldings> | undefined;
+  class TimedHolds extends PendingHolds {
+    override marked(key: string, monotonic: number): void {
+      times.mark = monotonic;
+      super.marked(key, monotonic);
+    }
+  }
   const timed: HostPort = {
     ...port,
-    storageSet: async (k, v) => {
-      if (k.startsWith("account:") && v.includes('"submittedAt"') && !v.includes('"settled"')) times.mark = performance.now();
-      return port.storageSet(k, v);
-    },
     importActivities: async (rows) => {
       times.importCalled = performance.now();
       const result = await port.importActivities(rows);
-      times.importResolved = performance.now();
-      // The persistence probe (§11): at resolution, and a minute later, the database is read for the
-      // submission's record IDs; the activity IDs found must be the persisted rows'.
-      void ask("persistence", { sourceRecordIds: rows.map((r) => `addon:pms-importer:${r.sourceRecordId}`), persisted: result.persistedRows ?? [], summary: result.summary ?? null }, false);
+      const resolved = (times.importResolved = performance.now());
+      // The persistence probe (§11): before anything else happens here, the database is read for the
+      // submission's record IDs in the probe's account (and again a minute later); the activity IDs
+      // found must be the persisted rows'. The read happened within the recorded lag of the resolution.
+      await ask("persistence", {
+        accountId: rows[0]?.accountId ?? "", sourceRecordIds: rows.map((r) => `addon:pms-importer:${r.sourceRecordId}`), persisted: result.persistedRows ?? [],
+        summary: result.summary ?? null,
+      });
+      times.persistenceLagMs = Math.round(performance.now() - resolved);
       return result;
     },
     onUpdateComplete: (h) => port.onUpdateComplete(() => {
-      (times.events as number[]).push(performance.now());
+      times.events.push(performance.now());
       h();
     }),
     holdings: async (id) => {
       const t = performance.now();
       const reply = await port.holdings(id);
-      (times.holdings as { at: number; matched: boolean | null }[]).push({ at: t, matched: expected ? holdingsMatch(reply, expected) : null });
+      times.holdings.push({ at: t, matched: expected ? holdingsMatch(reply, expected) : null });
       return reply;
     },
   };
-  const worker = { spawned: 0, answered: 0 };
+  // Each job's worker, counted once it delivers its job's result: not a stage, and not a job that
+  // fell back to this frame.
+  const worker = { spawned: 0, results: 0 };
   const spawn = (): WorkerLike => {
     const w = spawnAnalysisWorker();
     worker.spawned++;
-    // The worker answers with its stages: count the workers that did (not a fallback to the frame).
-    (w as unknown as Worker).addEventListener("message", () => {
-      worker.answered++;
-    }, { once: true });
+    let delivered = false;
+    (w as unknown as Worker).addEventListener("message", (e: MessageEvent) => {
+      if (!delivered && e.data !== null && typeof e.data === "object" && "result" in e.data) {
+        delivered = true;
+        worker.results++;
+      }
+    });
     return w;
   };
-  const deps = { ...hostDeps(timed), locks: new KeyedQueue(), holds: new PendingHolds(), compute: workerCompute(spawn) };
+  const deps = { ...hostDeps(timed), locks: new KeyedQueue(), holds: new TimedHolds(), compute: workerCompute(spawn) };
   let accountId = "";
   await step("firstDrop", async () => {
     const drop = await workerCompute(spawn).parse([ts1, bb1, ol1, cg1, pa1, cr1]);
@@ -146,41 +182,61 @@ async function probe(api: AddonContext["api"]): Promise<Log> {
     const outcome = await importDrop(deps, screen);
     const t1 = performance.now();
     const listed = (await port.listActivities(accountId)) as unknown as { date: string; createdAt?: string; id: string }[];
+    const resolved = times.importResolved;
     return {
       accountId, confirmed, outcome: outcome.kind === "failed" ? { kind: "failed", stage: outcome.stage, error: outcome.error.code } : { kind: outcome.kind },
       sent: outcome.kind === "imported" ? outcome.sent : null, importMs: Math.round(t1 - t0),
-      markToResolveMs: typeof times.mark === "number" && typeof times.importResolved === "number" ? Math.round((times.importResolved as number) - (times.mark as number)) : null,
-      importCallMs: typeof times.importCalled === "number" && typeof times.importResolved === "number" ? Math.round((times.importResolved as number) - (times.importCalled as number)) : null,
+      markToResolveMs: times.mark !== undefined && resolved !== undefined ? Math.round(resolved - times.mark) : null,
+      importCallMs: times.importCalled !== undefined && resolved !== undefined ? Math.round(resolved - times.importCalled) : null,
+      persistenceLagMs: times.persistenceLagMs ?? null,
       firstEventAfterImportMs: (() => {
-        const e = (times.events as number[]).find((x) => x >= (times.importResolved as number));
-        return e === undefined ? null : Math.round(e - (times.importResolved as number));
+        const e = resolved === undefined ? undefined : times.events.find((x) => x >= resolved);
+        return e === undefined || resolved === undefined ? null : Math.round(e - resolved);
       })(),
       firstMatchingHoldingsReadMs: (() => {
-        const h = (times.holdings as { at: number; matched: boolean | null }[]).find((x) => x.matched === true);
-        return h === undefined ? null : Math.round(h.at - (times.importResolved as number));
+        const h = times.holdings.find((x) => x.matched === true);
+        return h === undefined || resolved === undefined ? null : Math.round(h.at - resolved);
       })(),
-      holdingsReads: (times.holdings as unknown[]).length,
+      holdingsReads: times.holdings.length,
       newestFirst: listed.map((a) => [a.date, a.createdAt ?? "", a.id]),
       worker,
     };
   });
 
-  // checkImport: a repeated record ID, a resolved row's quote mode, blank currencies filled.
+  // checkImport: a repeated record ID, a resolved row's quote mode, blank currencies filled (by ID from
+  // an asset quoted in USD, in an INR account, so the account's currency can't pass for the asset's),
+  // and an ETF's row, sent without an asset ID, resolved to its existing EQUITY asset.
   await step("checkImport", async () => {
     if (!accountId) throw new Error("no account");
     const search = (await api.market.searchTicker("EXIND")) as unknown as { canonicalSymbol?: string; isExisting?: boolean; quoteMode?: string; existingAssetId?: string }[];
     const exind = search.find((r) => r.isExisting && r.canonicalSymbol === "EXIND");
+    const { assetId: usd } = (await ask("currency-asset")) as { assetId: string };
     const rows = [
       cashRow(accountId, { sourceRecordId: "probe-dup" }), cashRow(accountId, { sourceRecordId: "probe-dup" }),
       tradeRow(accountId, { symbol: "EXIND", sourceRecordId: "probe-resolve" }),
-      tradeRow(accountId, { symbol: "", assetId: exind?.existingAssetId, currency: "", quoteCcy: undefined, sourceRecordId: "probe-by-id" }),
+      tradeRow(accountId, { symbol: "", assetId: usd, currency: "", quoteCcy: undefined, sourceRecordId: "probe-by-id" }),
       cashRow(accountId, { currency: "", sourceRecordId: "probe-cash-blank" }),
+      tradeRow(accountId, { symbol: "EXETF", sourceRecordId: "probe-etf" }),
     ];
     const checked = (await api.activities.checkImport(rows as never)) as unknown as Log[];
     return {
       searchQuoteMode: exind?.quoteMode ?? null,
       rows: checked.map((c) => ({ duplicateOfLineNumber: c.duplicateOfLineNumber ?? null, quoteMode: c.quoteMode ?? null, currency: c.currency ?? null, assetId: c.assetId ?? null, isValid: c.isValid ?? null })),
     };
+  });
+
+  // getAll's order on a tie: two deposits at the same instant, imported a second and a half apart.
+  // Newest first by date, then by creation, lists the later one first.
+  await step("tie", async () => {
+    const a = await newAccount("Probe tie");
+    const ids: string[] = [];
+    for (const n of [1, 2]) {
+      if (n === 2) await pause(1_500);
+      const r = (await api.activities.import([cashRow(a.id, { sourceRecordId: `probe-tie-${n}` })] as never)) as unknown as { persistedRows?: { activityId: string }[] };
+      ids.push(r.persistedRows?.[0]?.activityId ?? "");
+    }
+    const listed = (await api.activities.getAll(a.id)) as unknown as { id: string; date: string; createdAt?: string }[];
+    return { older: ids[0], newer: ids[1], listed: listed.map((x) => [x.id, String(x.date), x.createdAt ?? ""]) };
   });
 
   // A deleted asset's profile: its rejection's code (web build).
@@ -196,7 +252,7 @@ async function probe(api: AddonContext["api"]): Promise<Log> {
 
   // Archived accounts: listed with includeArchived, their activities left out.
   await step("archived", async () => {
-    const a = (await api.accounts.create({ name: "Probe archived", accountType: "SECURITIES", currency: "INR", trackingMode: "TRANSACTIONS", isDefault: false, isActive: true, isArchived: false } as never)) as unknown as { id: string };
+    const a = await newAccount("Probe archived");
     const r = (await api.activities.import([cashRow(a.id, { sourceRecordId: "probe-archived" })] as never)) as unknown as Log;
     const before = ((await api.activities.getAll(a.id)) as unknown[]).length;
     await ask("archive-account", { accountId: a.id });
@@ -208,7 +264,7 @@ async function probe(api: AddonContext["api"]): Promise<Log> {
   // Trades on assets the node side prepared: multipliers, inactive, manual, deleted (by its ID).
   await step("assetTrades", async () => {
     const assets = (await ask("prepared-assets")) as Record<string, string>;
-    const a = (await api.accounts.create({ name: "Probe assets", accountType: "SECURITIES", currency: "INR", trackingMode: "TRANSACTIONS", isDefault: false, isActive: true, isArchived: false } as never)) as unknown as { id: string };
+    const a = await newAccount("Probe assets");
     const rows = [cashRow(a.id, { sourceRecordId: "probe-assets-cash", amount: "100000" })];
     let k = 2;
     for (const [symbol, assetId] of Object.entries(assets)) rows.push(tradeRow(a.id, { symbol, assetId, sourceRecordId: `probe-asset-${symbol}`, date: at("2026-11-16", k++) }) as never);
@@ -217,16 +273,6 @@ async function probe(api: AddonContext["api"]): Promise<Log> {
     // Straight after the import, before any recalculation is known to have run.
     const right = await api.portfolio.getHoldings(a.id).then((h) => ({ ok: true, n: (h as unknown[]).length, keys: [...new Set((h as unknown as Log[]).flatMap((x) => Object.keys(x)))].sort() }), (e) => ({ ok: false, error: errorOf(e) }));
     return { accountId: a.id, summary: result.summary ?? null, persisted: (result.persistedRows as unknown[] | undefined)?.length ?? null, holdingsBefore: before, holdingsRightAfter: right };
-  });
-
-  // An unset timezone: an activity booked on its UTC day.
-  await step("unsetZone", async () => {
-    await ask("unset-timezone");
-    const a = (await api.accounts.create({ name: "Probe zone", accountType: "SECURITIES", currency: "INR", trackingMode: "TRANSACTIONS", isDefault: false, isActive: true, isArchived: false } as never)) as unknown as { id: string };
-    // 01:00 in Kolkata on 16/11 is 19:30 UTC on 15/11.
-    const r = (await api.activities.import([cashRow(a.id, { sourceRecordId: "probe-zone", date: "2026-11-16T01:00:00+05:30" })] as never)) as unknown as Log;
-    await ask("restore-timezone");
-    return { accountId: a.id, imported: (r.summary as Log | undefined)?.imported ?? null };
   });
   return out;
 }

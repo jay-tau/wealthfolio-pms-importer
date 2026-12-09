@@ -10,7 +10,11 @@ import { Decimal } from "../src/wealthspectrum/index.ts";
 import { answerFirstRun, read, statementOf, world } from "../tests/support/host-world.ts";
 
 type Row = Record<string, unknown>;
-export interface Item { required: boolean; item: string; verdict: "PASS" | "FAIL" | "OBSERVED" | "NOT RUN"; evidence: string }
+/**
+ * One item of §11's list: PASS only where the check could fail; OBSERVED where the run records what
+ * it saw without a verdict. `limits` says, on a line of its own, what the item doesn't prove.
+ */
+export interface Item { required: boolean; item: string; verdict: "PASS" | "FAIL" | "OBSERVED" | "NOT RUN"; evidence: string; limits?: string }
 
 const steps = (dir: string) => (JSON.parse(read(`${dir}/expected.json`)) as { steps: { drop: string; files?: Record<string, string> }[] }).steps;
 const filesOf = (dir: string, name: string) => Object.values(steps(dir).find((s) => s.drop === name || s.drop.startsWith(`${name}:`) || s.drop.startsWith(`${name} `))!.files!);
@@ -124,6 +128,7 @@ export function compareStored(stored: { activities: Row[]; lots: Row[]; disposal
   out.push({
     required: false, item: "Holdings floats are rust_decimal's to_f64 of the exact value", verdict: "OBSERVED",
     evidence: cash ? `cash ${cash.quantity === want ? "is exactly" : "differs from"} to_f64 of the replay's exact cash at its least scale (${cash.quantity === want ? "same float" : `${Math.abs(Number(cash.quantity) - want)} apart`})` : "no cash row",
+    limits: "only the cash figure, at the replay's least scale: not each security's figures, nor the stored decimals at the scale Wealthfolio keeps them",
   });
   return out;
 }
@@ -133,12 +138,27 @@ const ok = (step: unknown): Row | undefined => {
   return s?.ok ? s.value : undefined;
 };
 
-/** Each item of §11's list the probe can show on this build, from its observations and the database. */
-export function probeItems(probe: Row, persistence: Row[], prepared: Record<string, string>, seeded: Record<string, string>, query: (sql: string, ...p: unknown[]) => Row[]): Item[] {
+/**
+ * Each item of §11's list the probe can show on this build, from its observations and the database.
+ * `zone` is the runner's reading of the unset zone's booking: the fresh install's setting, the setting
+ * when read, the activity's stored date and the account's first valuation date.
+ */
+export function probeItems(
+  probe: Row, persistence: Row[], prepared: Record<string, unknown>, seeded: Record<string, string>, zone: Row, query: (sql: string, ...p: unknown[]) => Row[],
+): Item[] {
   const out: Item[] = [];
-  const add = (required: boolean, item: string, pass: boolean | "observed", evidence: string) =>
-    out.push({ required, item, verdict: pass === "observed" ? "OBSERVED" : pass ? "PASS" : "FAIL", evidence });
+  const add = (required: boolean, item: string, pass: boolean | "observed", evidence: string, limits?: string) =>
+    out.push({ required, item, verdict: pass === "observed" ? "OBSERVED" : pass ? "PASS" : "FAIL", evidence, ...(limits ? { limits } : {}) });
   const failedStep = (name: string) => JSON.stringify((probe[name] as Row | undefined)?.error ?? null);
+
+  // The unset zone, first: read while the profile's zone was still a fresh install's "".
+  const unset = ok(probe.unsetZone);
+  add(true, "An unset timezone (\"\") books activities and holdings on UTC days",
+    !!unset && zone.fresh === "" && zone.setting === "" && zone.valuation === "2026-11-15",
+    unset
+      ? `a deposit at 01:00 on 16/11 in Kolkata (19:30 UTC on 15/11), with the zone ${JSON.stringify(zone.setting)} (a fresh install's ${JSON.stringify(zone.fresh)}): stored as ${JSON.stringify(zone.activity)}, the account's first valuation dated ${zone.valuation ?? "never (none within a minute)"}`
+      : failedStep("unsetZone"),
+    "the valuation's day only: the holdings read on that day aren't compared");
 
   const frame = ok(probe.frame);
   const request = frame?.request as Row | string | undefined;
@@ -151,32 +171,42 @@ export function probeItems(probe: Row, persistence: Row[], prepared: Record<stri
   const first = ok(probe.firstDrop);
   add(true, "The full first drop (s01) imports through the host layer on the real SDK", (first?.outcome as Row | undefined)?.kind === "imported",
     first ? `outcome ${JSON.stringify(first.outcome)}, ${first.sent} rows sent, ${first.importMs} ms from Import to the checkpoint` : failedStep("firstDrop"));
-  add(true, "The analysis worker runs in Wealthfolio's add-on frame", !!first && ((first.worker as Row).answered as number) > 0,
-    first ? `workers started ${(first.worker as Row).spawned}, answered ${(first.worker as Row).answered}` : failedStep("firstDrop"));
+  // The parse, the screen's analysis and the import's two (its rerun, and the one before publication):
+  // four jobs, each delivered by its own worker, none run in the frame instead.
+  const worker = first?.worker as { spawned?: number; results?: number } | undefined;
+  add(true, "The analysis worker runs in Wealthfolio's add-on frame", !!worker && (worker.results ?? 0) >= 4 && worker.results === worker.spawned,
+    worker ? `${worker.spawned} workers started, ${worker.results} delivered their job's result (the parse, the screen's analysis and the import's two need 4)` : failedStep("firstDrop"));
   const mark = first?.markToResolveMs;
   add(true, "The mark-to-resolution time of a representative full first drop (§7.2's first stated assumption)", typeof mark === "number" && mark < 300_000,
-    `${mark ?? "?"} ms from the submitted mark to import's resolution (the call itself ${first?.importCallMs ?? "?"} ms); the hold is 600,000 ms`);
+    `${mark ?? "?"} ms from the submitted mark (the host layer's own monotonic instant) to import's resolution (the call itself ${first?.importCallMs ?? "?"} ms); the hold is 600,000 ms`);
   const atResolution = persistence.find((p) => p.when === "at resolution");
   const minuteLater = persistence.find((p) => p.when === "a minute later");
   const same = (p?: Row) => !!p && JSON.stringify(p.found) === JSON.stringify(p.persisted) && (p.persisted as unknown[]).length > 0;
-  add(true, "Once import resolves with a summary, no row of that submission is stored later (§7.2's second stated assumption)", same(atResolution) && same(minuteLater),
-    `at resolution ${(atResolution?.found as unknown[] | undefined)?.length ?? "?"} rows found for ${(atResolution?.persisted as unknown[] | undefined)?.length ?? "?"} persisted; a minute later ${(minuteLater?.found as unknown[] | undefined)?.length ?? "?"}; the IDs ${same(atResolution) && same(minuteLater) ? "equal the persisted rows'" : "differ"}`);
+  const lag = first?.persistenceLagMs;
+  add(true, "Once import resolves with a summary, no row of that submission is stored later (§7.2's second stated assumption)", same(atResolution) && same(minuteLater) && typeof lag === "number",
+    `in the probe's account, read within ${lag ?? "?"} ms of the resolution: ${(atResolution?.found as unknown[] | undefined)?.length ?? "?"} rows found for ${(atResolution?.persisted as unknown[] | undefined)?.length ?? "?"} persisted; a minute later ${(minuteLater?.found as unknown[] | undefined)?.length ?? "?"}; the IDs ${same(atResolution) && same(minuteLater) ? "equal the persisted rows'" : "differ"}`,
+    `a row stored within those ${lag ?? "?"} ms after the resolution would count as stored at it`);
   add(false, "How soon onUpdateComplete follows an import whose holdings it reflects", "observed",
-    first ? `first completion event ${first.firstEventAfterImportMs ?? "never"} ms after import resolved; first holdings read matching the replay began ${first.firstMatchingHoldingsReadMs ?? "never"} ms after; ${first.holdingsReads} holdings reads in all` : failedStep("firstDrop"));
+    first ? `first completion event ${first.firstEventAfterImportMs ?? "never"} ms after import resolved; first holdings read matching the replay began ${first.firstMatchingHoldingsReadMs ?? "never"} ms after; ${first.holdingsReads} holdings reads in all` : failedStep("firstDrop"),
+    "the event and the matching read are found apart: it doesn't show that the read matched because of that event's recalculation");
   const listed = (first?.newestFirst as string[][] | undefined) ?? [];
   const desc = listed.every((x, i) => i === 0 || listed[i - 1][0] > x[0] || (listed[i - 1][0] === x[0] && listed[i - 1][1] >= x[1]));
-  add(true, "activities.getAll returns an account's activities newest first (by date, then creation)", listed.length > 1 && desc, `${listed.length} activities, ${desc ? "in that order" : "out of order"}`);
-  const account = first?.accountId as string | undefined;
-  const etf = account ? query("SELECT COUNT(*) AS n FROM activities WHERE account_id = ? AND asset_id = ?", account, seeded.EXETF)[0]?.n : 0;
-  add(true, "An ETF's trades resolve to an existing EQUITY asset at checkImport", Number(etf) > 0, `${etf} of the ETF's trades are on its existing EQUITY asset`);
+  add(true, "activities.getAll returns an account's activities newest first (by date)", listed.length > 1 && desc, `${listed.length} activities, ${desc ? "in that order" : "out of order"}`);
+  const tie = ok(probe.tie);
+  const tied = (tie?.listed as string[][] | undefined) ?? [];
+  const tieOk = !!tie && tied.length === 2 && tied[0][0] === tie.newer && tied[1][0] === tie.older && tied[0][1] === tied[1][1] && tie.newer !== "";
+  add(true, "activities.getAll lists activities on the same instant newest created first", tieOk,
+    tie ? `two deposits on one instant, imported 1.5 s apart: ${tied.length} listed, ${tieOk ? "the later one first" : `in the order ${JSON.stringify(tied.map((t) => (t[0] === tie.newer ? "later" : t[0] === tie.older ? "earlier" : "other")))}`}` : failedStep("tie"));
 
   const ci = ok(probe.checkImport);
   const rows = (ci?.rows as Row[] | undefined) ?? [];
   add(true, "checkImport flags a repeated record ID within one submission with duplicateOfLineNumber", rows[1]?.duplicateOfLineNumber === 1, `the second row: duplicateOfLineNumber ${JSON.stringify(rows[1]?.duplicateOfLineNumber)}`);
   add(true, "checkImport fills a resolved row's quote mode from its asset, and the ticker search reports an existing asset's", rows[2]?.quoteMode === "MARKET" && ci?.searchQuoteMode === "MARKET",
     `checkImport ${JSON.stringify(rows[2]?.quoteMode)}, search ${JSON.stringify(ci?.searchQuoteMode)}`);
-  add(true, "checkImport fills a blank currency from the asset a row's ID names, and a cash row's from the account", rows[3]?.currency === "INR" && rows[4]?.currency === "INR",
-    `by ID ${JSON.stringify(rows[3]?.currency)}, cash ${JSON.stringify(rows[4]?.currency)}`);
+  add(true, "checkImport fills a blank currency from the asset a row's ID names, and a cash row's from the account", rows[3]?.currency === "USD" && rows[4]?.currency === "INR",
+    `by the ID of an asset quoted in USD (in an INR account) ${JSON.stringify(rows[3]?.currency)}, cash ${JSON.stringify(rows[4]?.currency)}`);
+  add(true, "An ETF's trades resolve to an existing EQUITY asset at checkImport", !!seeded.EXETF && rows[5]?.assetId === seeded.EXETF,
+    `the ETF's row, sent without an asset ID: checked ${rows[5]?.assetId === seeded.EXETF ? "on its seeded EQUITY asset" : rows[5]?.assetId ? "on another asset" : "with no asset"}`);
 
   const del = ok(probe.deletedProfile);
   add(true, "assets.getProfile of a deleted asset rejects with not_found on the web build", del?.rejected === true && del.code === "not_found", del ? `rejected: ${del.rejected}, code ${JSON.stringify(del.code)}` : failedStep("deletedProfile"));
@@ -195,32 +225,31 @@ export function probeItems(probe: Row, persistence: Row[], prepared: Record<stri
       ones.map(([s, r]) => `${s} needs_review ${r}`).join(", "));
     const inactive = query("SELECT is_active FROM assets WHERE id = ?", prepared.EXINAC)[0]?.is_active;
     add(true, "import makes an inactive asset a row is on active again", inactive === 1, `is_active ${inactive}`);
+    // From none before the trade to the one its price makes: MANUAL, closing at 10, on 16/11.
     let quotes: Row[] = [];
     try {
-      quotes = query("SELECT * FROM quotes WHERE asset_id = ?", prepared.EXMAN);
+      quotes = query("SELECT source, close, day FROM quotes WHERE asset_id = ?", prepared.EXMAN);
     } catch (e) {
       quotes = [{ error: (e as Error).message }];
     }
-    add(true, "A trade on a MANUAL asset writes a quote from its price", quotes.length > 0 && !("error" in quotes[0]), `${quotes.length} quote rows for the manual asset`);
+    const q = quotes[0];
+    const quoteOk = prepared.manualQuotesBefore === 0 && quotes.length === 1 && q.source === "MANUAL" && Number(q.close) === 10 && q.day === "2026-11-16";
+    add(true, "A trade on a MANUAL asset writes a quote from its price", quoteOk,
+      `${prepared.manualQuotesBefore} quotes before the trade, ${quotes.length} after${q && !("error" in q) ? `: source ${JSON.stringify(q.source)}, close ${JSON.stringify(q.close)}, day ${JSON.stringify(q.day)}` : ""} (a trade at 10 on 16/11)`);
     const gone = query("SELECT a.asset_id, s.instrument_symbol FROM activities a LEFT JOIN assets s ON s.id = a.asset_id WHERE a.account_id = ? AND a.source_record_id = ?", acct, `${PREFIX}probe-asset-EXGONE`)[0];
     add(true, "A sent asset ID whose asset is gone is dropped and the row resolved by its instrument key", !!gone && gone.asset_id !== prepared.EXGONE && gone.instrument_symbol === "EXGONE",
       gone ? `stored on ${gone.asset_id === prepared.EXGONE ? "the deleted ID" : "another asset"} with symbol ${gone.instrument_symbol}` : "no row stored");
-    add(false, "getHoldings right after an import (a recalculation pending)", "observed", `before the import ${JSON.stringify(at.holdingsBefore)}; right after it ${JSON.stringify(at.holdingsRightAfter)}`);
+    add(false, "getHoldings right after an import (a recalculation pending)", "observed", `before the import ${JSON.stringify(at.holdingsBefore)}; right after it ${JSON.stringify(at.holdingsRightAfter)}`,
+      "a fresh account with no position before: it doesn't show that a pending recalculation returns the previous holdings rather than none");
   } else add(true, "Trades on prepared assets (multipliers, inactive, manual, deleted)", false, failedStep("assetTrades"));
 
-  const zone = ok(probe.unsetZone);
-  if (zone) {
-    const v = query("SELECT MIN(valuation_date) AS d FROM daily_account_valuation WHERE account_id = ?", zone.accountId)[0]?.d;
-    add(true, "An unset timezone (\"\") books activities and holdings on UTC days", v === "2026-11-15", `a deposit at 01:00 on 16/11 in Kolkata (19:30 UTC on 15/11): the account's first valuation is dated ${v}`);
-  } else add(true, "An unset timezone (\"\") books activities and holdings on UTC days", false, failedStep("unsetZone"));
-
   for (const [name, why] of [
-    ["create_account gives up after 60 seconds while the account can still land", "the desktop client's own timeout: a pinned-source check, not run on the web build"],
+    ["create_account gives up after 60 seconds while the account can still land", "outstanding: no probe yet (the desktop client's own timer, which the web build hasn't, and the late landing)"],
     ["assets.getProfile of a deleted asset rejects with internal_error on desktop", "a pinned-source check (desktop build)"],
     ["A native call that times out rejects with no code", "a pinned-source check (desktop build)"],
-    ["serde_json refuses account metadata with 1e999, a lone surrogate or nesting 128 deep, so the account can't be calculated", "not run here"],
-    ["checkImport makes no provider request for the final check's rows, while one without a quote currency does", "needs Wealthfolio's debug log of provider requests: not run here"],
-    ["On a plain-HTTP install crypto.randomUUID is missing and the generation comes from getRandomValues", "127.0.0.1 is a secure context: a LAN address is needed"],
+    ["serde_json refuses account metadata with 1e999, a lone surrogate or nesting 128 deep, so the account can't be calculated", "outstanding: no probe yet"],
+    ["checkImport makes no provider request for the final check's rows, while one without a quote currency does", "outstanding: needs Wealthfolio's debug log of provider requests"],
+    ["On a plain-HTTP install crypto.randomUUID is missing and the generation comes from getRandomValues", "outstanding: 127.0.0.1 is a secure context, so a LAN address is needed"],
   ]) out.push({ required: false, item: name, verdict: "NOT RUN", evidence: why });
   return out;
 }
