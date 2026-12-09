@@ -236,10 +236,11 @@ export function ImportPage({ deps, spawn }: {
   const showImport = (parserReport !== undefined || periodReport !== undefined || evaluation !== undefined) && outcome === undefined;
   const importable = evaluation?.importable === true;
   const shownId = shown.current.id;
+  // One of the page's writes is running (an import, a Settings action, a clear): the others wait.
+  const writingNow = importing !== undefined || settingsBusy || clearing;
 
   return (
-    // data-writing: one of the page's writes is running (an import, a Settings action, a clear).
-    <div className="mx-auto flex max-w-3xl flex-col gap-6 p-6" data-writing={importing !== undefined || settingsBusy || clearing ? "" : undefined}>
+    <div className="mx-auto flex max-w-3xl flex-col gap-6 p-6" data-writing={writingNow ? "" : undefined}>
       <h1 className="text-2xl font-semibold">{TEXT.title}</h1>
       <DropZone disabled={importing !== undefined} onFiles={(f) => void onFiles(f)} />
       <ReportChecklist drop={drop} />
@@ -273,7 +274,7 @@ export function ImportPage({ deps, spawn }: {
           void check(shownId);
         }} />
       )}
-      {evaluation && <CheckScreen report={evaluation.report} evaluation={evaluation} onClearAsset={(s) => void onClearAsset(s)} />}
+      {evaluation && <CheckScreen report={evaluation.report} evaluation={evaluation} onClearAsset={(s) => void onClearAsset(s)} writing={writingNow} />}
       {clearText && <p role="status" className="text-sm">{clearText}</p>}
       {evaluation && left !== undefined && (
         <div className="flex flex-col gap-2 text-sm" data-hold>
@@ -285,7 +286,7 @@ export function ImportPage({ deps, spawn }: {
       {showImport && (
         <div className="flex flex-col gap-2">
           <div>
-            <Button type="button" data-import disabled={!importable || importing !== undefined || busy !== undefined || settingsBusy || clearing} onClick={() => void onImport()}>
+            <Button type="button" data-import disabled={!importable || busy !== undefined || writingNow} onClick={() => void onImport()}>
               {recovery ? TEXT.finishButton : TEXT.importButton}
             </Button>
           </div>
@@ -298,7 +299,7 @@ export function ImportPage({ deps, spawn }: {
       {outcome && <Outcome outcome={outcome} onCheckAgain={checkAgain} />}
       <SettingsPanel
         deps={deps}
-        disabled={importing !== undefined}
+        disabled={importing !== undefined || clearing}
         refresh={refresh}
         onBusy={(b) => {
           // Settings' writes and Import take turns: whichever starts first holds the other off.

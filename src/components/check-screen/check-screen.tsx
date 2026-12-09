@@ -45,13 +45,15 @@ function CheckItem({ c }: { c: CheckView }) {
  * "period", C2's period gate refused them before anything was read), the checks after them say they
  * weren't run; with an `evaluation`, the host's refusals and the drop's summary too.
  */
-export function CheckScreen({ report, evaluation, reason = "files", onClearAsset }: {
+export function CheckScreen({ report, evaluation, reason = "files", onClearAsset, writing = false }: {
   report: CheckReport;
   evaluation?: Evaluation;
   /** Why only the report shows: the files didn't read, or their period is out of range. */
   reason?: "files" | "period";
   /** Offered beside an `asset-deleted` refusal: clear that security's deleted asset. */
   onClearAsset?: (security: number) => void;
+  /** Another of the page's writes is running: Clear waits for it. */
+  writing?: boolean;
 }) {
   const checks = checkViews(report, evaluation);
   const other = otherViews(report, evaluation);
@@ -96,7 +98,7 @@ export function CheckScreen({ report, evaluation, reason = "files", onClearAsset
                   {b.text}
                   {b.where && <span className="text-muted-foreground"> ({b.where})</span>}
                   {b.code === "asset-deleted" && security !== undefined && onClearAsset && (
-                    <button type="button" className="ml-2 underline" onClick={() => onClearAsset(security)}>
+                    <button type="button" className="ml-2 underline" disabled={writing} onClick={() => onClearAsset(security)}>
                       {TEXT.clearAsset}
                     </button>
                   )}

@@ -728,6 +728,36 @@ test("browser: while an import runs, Settings is off: Close, Keep it and Read We
   await h(() => window.harness.clearHooks());
 });
 
+test("browser: Import waits for Settings' writes: off while a listing change or a Forget writes", { skip }, async () => {
+  await reset();
+  await check(S01(), "turns: first run");
+  const settings = frame.locator('section[aria-label="Settings"]');
+  // A listing change, slowed: Import is off while it writes.
+  await changeListing(ISIN.ETF);
+  const etf = mappingRow(ISIN.ETF).locator("[data-listing-card]");
+  await etf.getByRole("radio", { name: /^EXETF\b/ }).waitFor();
+  await etf.getByRole("radio", { name: /^EXETF\b/ }).check();
+  await h(() => window.harness.setLatency(150));
+  await etf.getByRole("button", { name: "Confirm this listing" }).click();
+  await frame.locator("[data-writing]").waitFor();
+  assert.equal(await frame.locator("[data-import]").isDisabled(), true, "Import waits for the listing change");
+  await frame.locator("[data-writing]").waitFor({ state: "detached", timeout: 30_000 });
+  await h(() => window.harness.clearHooks());
+  await settleChecked();
+  assert.equal(await frame.locator("[data-import]").isEnabled(), true, "and comes back on after it");
+  // Imported; the next drop checked. A Forget, slowed: Import is off while it runs.
+  assert.equal((await pressImport("turns: import")).kind, "imported");
+  await check(S03(), "turns: next", { firstRun: false });
+  assert.equal(await frame.locator("[data-import]").isEnabled(), true);
+  await h(() => window.harness.setLatency(150));
+  await accountRow().getByRole("button", { name: "Forget this account…" }).click();
+  await settings.getByRole("button", { name: "Forget it" }).click();
+  await frame.locator("[data-writing]").waitFor();
+  assert.equal(await frame.locator("[data-import]").isDisabled(), true, "Import waits for Forget");
+  await frame.locator("[data-writing]").waitFor({ state: "detached", timeout: 30_000 });
+  await h(() => window.harness.clearHooks());
+});
+
 test("browser: files dated outside 1990–2099 get C2's refusal before the first run, reading nothing from Wealthfolio", { skip }, async () => {
   await reset();
   const texts = Object.values(S01()).map((p) => read(p).replaceAll("/2026", "/1989"));
@@ -777,9 +807,15 @@ test("browser: Clear removes the deleted asset of the security its refusal names
   assert.ok(ind);
   const scr = await check(S01(), "deleted assets", { firstRun: false });
   assert.deepEqual(scr.blockers.filter((b) => b === "asset-deleted").length, 2, JSON.stringify(scr.blockers));
-  // The second refusal's button: POW's (the securities in ISIN order).
+  // The second refusal's button: POW's (the securities in ISIN order). The clear, slowed: while it
+  // writes, the other Clear and Settings are off.
+  await h(() => window.harness.setLatency(150));
   await frame.getByRole("button", { name: "Clear the deleted asset from this security's listing" }).nth(1).click();
-  await frame.getByText("Cleared. Drop the files again.").waitFor();
+  await frame.locator("[data-writing]").waitFor();
+  assert.equal(await frame.getByRole("button", { name: "Clear the deleted asset from this security's listing" }).nth(0).isDisabled(), true, "the other Clear waits");
+  assert.equal(await frame.locator('section[aria-label="Settings"]').getByRole("button", { name: "Change listing…" }).first().isDisabled(), true, "Settings waits");
+  await frame.getByText("Cleared. Drop the files again.").waitFor({ timeout: 30_000 });
+  await h(() => window.harness.clearHooks());
   assert.equal((await h((i) => window.harness.mapping(i), ISIN.POW)).assetId, null);
   assert.equal((await h((i) => window.harness.mapping(i), ISIN.IND)).assetId, ind, "the other's binding stays");
 });
@@ -834,6 +870,9 @@ test("browser: a drop that takes a minute to refuse leaves the page responsive a
   // Check again restarts it; a new drop then cancels it and checks the new files instead.
   await button("Check again").click();
   await frame.getByText("Pairing the Bank Book with the trades and replaying the lots…").waitFor({ timeout: 30_000 });
+  // The check, started again, takes the notice and its button away: no second restart meanwhile.
+  assert.equal(await frame.getByText("Stopped. Drop the files again to check them.").count(), 0, "the notice goes once the check starts again");
+  assert.equal(await button("Check again").count(), 0, "and its button with it");
   await dropFiles(S01());
   assert.equal(await settle(), "first-run");
   assert.equal((await h(() => window.harness.workers())).live, 0, "the running job's worker ended");
@@ -848,6 +887,10 @@ test("browser: no console message carries a value or a file name; every analysis
   const joined = consoleLines.join("\n");
   for (const v of all) assert.ok(!joined.includes(v), "a value or file name reached the console");
   assert.equal((await h(() => window.harness.workers())).live, 0);
+  // Each worker's blob URL was revoked by the page when the worker ended, started or not.
+  const { started, blobsLeft } = await h(() => window.harness.workers());
+  assert.ok(started > 0);
+  assert.equal(blobsLeft, 0, "a worker's blob URL left unrevoked");
   // Bombadil's write watch (tests/bombadil/spec.ts) saw nothing written while a refusal showed.
   assert.equal(await h(() => window.harness.refusedWrites()), 0);
 });

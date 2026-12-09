@@ -26,6 +26,22 @@ const clock = {
 /** The analysis workers alive now, and how many were started: each must end when its job does. */
 const live = new Set<WorkerLike>();
 let started = 0;
+/**
+ * Blob URLs this frame made and hasn't revoked. A worker revokes its own URL from inside it, which
+ * this frame doesn't see: so each URL left here is one the page didn't revoke when its worker ended.
+ */
+const blobs = new Set<string>();
+const createURL = URL.createObjectURL.bind(URL);
+const revokeURL = URL.revokeObjectURL.bind(URL);
+URL.createObjectURL = (o: Blob | MediaSource) => {
+  const url = createURL(o);
+  blobs.add(url);
+  return url;
+};
+URL.revokeObjectURL = (url: string) => {
+  blobs.delete(url);
+  revokeURL(url);
+};
 const spawn = (): WorkerLike => {
   const w = spawnAnalysisWorker();
   started++;
@@ -206,8 +222,8 @@ const harness = {
   },
   /** An asset's ID by its symbol (the first). */
   assetIdOf: (symbol: string) => host.assets.find((a) => a.symbol === symbol)?.id ?? null,
-  /** Analysis workers alive now, and started so far. */
-  workers: () => ({ live: live.size, started }),
+  /** Analysis workers alive now, and started so far; blob URLs made and not revoked from this frame. */
+  workers: () => ({ live: live.size, started, blobsLeft: blobs.size }),
   /**
    * The page's thread, watched for `ms`: the longest gap between 20 ms timer ticks. A blocked thread
    * (the analysis running here) shows as one long gap.
