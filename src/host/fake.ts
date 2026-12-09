@@ -227,9 +227,22 @@ const asciiUpper = (v: string) => v.replace(/[a-z]/g, (c) => c.toUpperCase());
  * character itself (ASCII letters compare without case, which the capitals settle).
  */
 function sqliteLike(pattern: string): (value: string) => boolean {
-  const body = [...pattern].map((c) => (c === "%" ? "[\\s\\S]*" : c === "_" ? "[\\s\\S]" : c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))).join("");
-  const re = new RegExp(`^${body}$`, "u");
-  return (value) => re.test(value);
+  return (value) => {
+    const chars = [...value];
+    // Each cell says whether the pattern so far matches that prefix of the value.
+    const matches = new Array<boolean>(chars.length + 1).fill(false);
+    matches[0] = true;
+    for (const token of pattern) {
+      if (token === "%") {
+        for (let i = 1; i <= chars.length; i++) matches[i] = matches[i] || matches[i - 1];
+      } else {
+        for (let i = chars.length; i > 0; i--) matches[i] = matches[i - 1] && (token === "_" || token === chars[i - 1]);
+        matches[0] = false;
+      }
+    }
+    // searchBySymbol always appends %, so accepting a matched prefix would give the same result.
+    return matches[chars.length];
+  };
 }
 
 /** The display code as stored: the symbol when the fake gives none (import's own), null for NULL. */

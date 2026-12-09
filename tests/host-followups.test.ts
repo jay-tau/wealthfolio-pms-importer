@@ -58,6 +58,10 @@ test("fake search: the query's % and _ are SQLite wildcards, matched against dis
   // SQLite's UPPER folds ASCII only: a stored lower-case non-ASCII letter never matches its capital.
   host.addAsset({ symbol: "EXé", name: "MADE-UP" });
   assert.equal((await host.searchTicker("EXÉ")).some((r) => r.canonicalSymbol === "EXé"), false);
+  host.addAsset({ symbol: "EXLONG", name: "SYNTHETIC INDUSTRIES LTD" });
+  const started = performance.now();
+  assert.deepEqual(await host.searchTicker("%".repeat(15) + "Z"), []);
+  assert.ok(performance.now() - started < 1_000, "LIKE search stays bounded with consecutive wildcards");
 });
 
 test("fake search: each pass takes the first 50 by display code, NULL first; FX pairs are never listed", async () => {
