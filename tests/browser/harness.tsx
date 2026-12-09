@@ -46,7 +46,7 @@ URL.revokeObjectURL = (url: string) => {
 /** Analysis jobs ("analyse", not "parse") still to fail, as a worker that runs out of memory would. */
 let failAnalyses = 0;
 /** Calls held by holdCalls until releaseCalls. */
-let gate: { waiting: number; open: () => void } | undefined;
+const gates = new Map<string, (() => void)[]>();
 const RealWorker = globalThis.Worker;
 /** What the page showed each time its write turn ended (watchTurnEnds). */
 const turnEnds: { checking: boolean; importEnabled: boolean | null }[] = [];
@@ -119,6 +119,8 @@ function reset(): void {
   // Renders a failed test left held go first.
   holdOnResult = undefined;
   renderGate.release();
+  for (const waiting of gates.values()) for (const open of waiting) open();
+  gates.clear();
   host = new FakeHost();
   host.timezoneSetting = TZ;
   host.tickers = TICKERS.map((t) => ({ ...t, result: { ...t.result } }));
@@ -289,6 +291,15 @@ const harness = {
       }
     });
   },
+  /** The next lock request rejects before entering the write. */
+  failNextLock() {
+    const locks = deps.locks;
+    const run = locks.run;
+    locks.run = async () => {
+      locks.run = run;
+      throw new Error("unreachable");
+    };
+  },
   /**
    * Every read of the confirmed listings' index rejects, until clearHooks: Settings' own read
    * (its listings list) fails, and nothing a check or an import does reads it.
@@ -329,22 +340,22 @@ const harness = {
     failAnalyses = n;
   },
   /** Every call of this name (and, given one, this first argument) waits until releaseCalls. */
-  holdCalls(name: string, arg?: string) {
-    let open!: () => void;
-    const opened = new Promise<void>((r) => (open = r));
-    const g = { waiting: 0, open };
-    gate = g;
+  holdCalls(name: string, arg?: string, label = "") {
+    const waiting: (() => void)[] = [];
+    gates.set(label, waiting);
     host.hooks.push(async (e) => {
-      if (e.phase === "before" && e.name === name && (arg === undefined || e.args[0] === arg) && gate === g) {
-        g.waiting++;
-        await opened;
+      if (e.phase === "before" && e.name === name && (arg === undefined || e.args[0] === arg) && gates.get(label) === waiting) {
+        await new Promise<void>((open) => waiting.push(open));
       }
     });
   },
-  heldCalls: () => gate?.waiting ?? 0,
-  releaseCalls() {
-    gate?.open();
-    gate = undefined;
+  heldCalls: (label = "") => gates.get(label)?.length ?? 0,
+  releaseCalls(label = "") {
+    for (const open of gates.get(label) ?? []) open();
+    gates.delete(label);
+  },
+  releaseFirstCall() {
+    gates.get("")?.shift()?.();
   },
   /**
    * The page's thread, watched for `ms`: the longest gap between 20 ms timer ticks. A blocked thread

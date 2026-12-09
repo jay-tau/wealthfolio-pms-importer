@@ -33,12 +33,16 @@ const errorText = (e: unknown) => (e instanceof HostError ? e.message : "Wealthf
 
 /**
  * A dropped file's text, read as the portal's UTF-8 with any byte-order mark kept (the parser refuses
- * one). A file over the parser's byte limit is read only that far and a byte more, so the parser
- * refuses it for its size without the page holding all of it.
+ * one). The parser gets a size-only placeholder for an oversized file.
  */
-async function fileText(file: File): Promise<string> {
-  const bytes = await file.slice(0, LIMITS.bytes + 1).arrayBuffer();
-  return new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
+async function fileText(file: File): Promise<string | undefined> {
+  if (file.size > LIMITS.bytes) return " ".repeat(LIMITS.bytes + 1);
+  const bytes = await file.arrayBuffer();
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return undefined;
+  }
 }
 
 type Busy = { kind: "reading" | "checking"; stage: ComputeStage | "host"; since: number };
@@ -156,6 +160,7 @@ export function ImportPage({ deps, spawn }: {
 
   /** The shown drop checked again at the user's word (Check again): never another drop. */
   const checkAgain = () => {
+    if (writing.current !== undefined) return;
     shown.current.cancelled = false;
     void check(shown.current.id);
   };
@@ -188,7 +193,12 @@ export function ImportPage({ deps, spawn }: {
       // More files than the parser takes aren't read at all: it refuses them by their count.
       const texts = files.length > LIMITS.files ? files.map(() => "") : await Promise.all(files.map(fileText));
       if (!live()) return;
-      const read = await compute(mine.controller.signal, (stage) => live() && setBusy((b) => (b ? { ...b, stage } : b))).parse(texts);
+      const bad = texts.indexOf(undefined);
+      if (bad !== -1) {
+        setProblem({ text: `File ${bad + 1} isn't valid UTF-8. Download the reports again.`, retry: "check" });
+        return;
+      }
+      const read = await compute(mine.controller.signal, (stage) => live() && setBusy((b) => (b ? { ...b, stage } : b))).parse(texts.map((text) => text ?? ""));
       if (!live()) return;
       shown.current = { id: dropId, drop: read };
       setDrop(read);
@@ -238,6 +248,11 @@ export function ImportPage({ deps, spawn }: {
       } else {
         if (o.kind === "imported") shown.current.imported = true;
         setOutcome(o);
+      }
+    } catch (e) {
+      if (shown.current.id === dropId) {
+        setEvaluation(undefined);
+        setProblem({ text: errorText(e), retry: "read" });
       }
     } finally {
       writing.current = undefined;
@@ -289,15 +304,15 @@ export function ImportPage({ deps, spawn }: {
           <Button type="button" variant="outline" onClick={cancel}>{TEXT.cancel}</Button>
         </div>
       )}
-      {notice && <p role="status" className="text-sm">{notice}</p>}
+      {notice && <p role="status" className="text-sm" data-rerun-notice={notice === TEXT.changed || notice === TEXT.refusedOnRerun ? "" : undefined}>{notice}</p>}
       {notice === TEXT.cancelled && statement && accountId !== undefined && (
-        <div><Button type="button" variant="outline" onClick={checkAgain}>{TEXT.checkAgain}</Button></div>
+        <div><Button type="button" variant="outline" disabled={writingNow} onClick={checkAgain}>{TEXT.checkAgain}</Button></div>
       )}
       {problem && (
         <div role="alert" className="flex flex-col gap-2 text-sm text-destructive">
           <p>{problem.text}</p>
           {statement && accountId !== undefined && !busy && (
-            <div><Button type="button" variant="outline" onClick={checkAgain}>{problem.retry === "read" ? TEXT.readAgain : TEXT.checkAgain}</Button></div>
+            <div><Button type="button" variant="outline" disabled={writingNow} onClick={checkAgain}>{problem.retry === "read" ? TEXT.readAgain : TEXT.checkAgain}</Button></div>
           )}
         </div>
       )}
@@ -318,7 +333,7 @@ export function ImportPage({ deps, spawn }: {
         <div className="flex flex-col gap-2 text-sm" data-hold>
           <p className="font-medium">{TEXT.heldTitle}</p>
           <p>{left > 0 ? TEXT.heldLeft(duration(left)) : TEXT.heldOver}</p>
-          <div><Button type="button" variant="outline" disabled={importing !== undefined || busy !== undefined} onClick={checkAgain}>{TEXT.checkAgain}</Button></div>
+          <div><Button type="button" variant="outline" disabled={writingNow || busy !== undefined} onClick={checkAgain}>{TEXT.checkAgain}</Button></div>
         </div>
       )}
       {showImport && (
@@ -334,7 +349,7 @@ export function ImportPage({ deps, spawn }: {
       {importing && (
         <p role="status" aria-busy="true" data-stage={importing} className="text-sm">{IMPORT_STAGES[importing]}…</p>
       )}
-      {outcome && <Outcome outcome={outcome} onCheckAgain={checkAgain} />}
+      {outcome && <Outcome outcome={outcome} onCheckAgain={checkAgain} writing={writingNow} />}
       <SettingsPanel
         deps={deps}
         disabled={importing !== undefined || clearing}
@@ -354,7 +369,7 @@ export function ImportPage({ deps, spawn }: {
   );
 }
 
-function Outcome({ outcome, onCheckAgain }: { outcome: ImportOutcome; onCheckAgain: () => void }) {
+function Outcome({ outcome, onCheckAgain, writing }: { outcome: ImportOutcome; onCheckAgain: () => void; writing: boolean }) {
   if (outcome.kind === "imported") {
     return (
       <div role="status" data-outcome="imported" className="flex flex-col gap-1 text-sm">
@@ -369,7 +384,7 @@ function Outcome({ outcome, onCheckAgain }: { outcome: ImportOutcome; onCheckAga
       <p className="font-medium text-destructive">{TEXT.failedTitle}</p>
       <p>{outcome.error.message}</p>
       <p>{outcome.batchOpen === true ? TEXT.batchOpen : outcome.batchOpen === false ? TEXT.batchClosed : TEXT.batchUnknown}</p>
-      <div><Button type="button" variant="outline" onClick={onCheckAgain}>{outcome.batchOpen === "unknown" ? TEXT.readAgain : TEXT.checkAgain}</Button></div>
+      <div><Button type="button" variant="outline" disabled={writing} onClick={onCheckAgain}>{outcome.batchOpen === "unknown" ? TEXT.readAgain : TEXT.checkAgain}</Button></div>
     </div>
   );
 }

@@ -94,7 +94,7 @@ export function ListingCard({
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key !== "Enter") return;
+              if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
               e.preventDefault();
               // (A disabled box, while busy, gets no keys.)
               if (text.trim()) onSearch(text);

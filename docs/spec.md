@@ -1507,7 +1507,8 @@ Forget the account.
    questions keep it); a reload forgets it (in-memory only). A create that fails before it's sent
    holds nothing. A new drop starts the questions afresh, that hold aside.
 3. **Check screen.** A verdict line ("Matches the statement up to 19/11/2026" or "Doesn't match: 2
-   problems"), the checks with ticks or crosses, activities to add grouped by day, and counts of
+   problems"), the checks with ticks or crosses, activities to add grouped by day when the drop is
+   importable, and counts of
    already-imported rows and settlements of earlier trades. A totals block compares cash, cost and
    realised gain with the statement.
 4. **Import.** One button, disabled while any check fails. Then §7.2 steps 3–4, the host check (§6)
@@ -1517,9 +1518,9 @@ Step 8's reading of the page:
 - **Drop.** The drop zone takes files by drag or a file chooser; the checklist names each report,
   whether it's required, needed only with a sale (Capital Gain/Loss) or with trades pending at `to`
   (Portfolio Appraisal), or optional (Capital Register), and ticks it with the position of the file
-  recognised as it. A file is read as UTF-8 with any byte-order mark kept (the parser refuses one),
-  and only up to a byte past the parser's size limit, so a large file is refused without being held
-  whole; a drop of more files than the parser takes isn't read at all.
+  recognised as it. A file with invalid UTF-8 is refused by position, and any byte-order mark is
+  kept for the parser to refuse. Oversized files are refused by size without being read; a drop
+  of more files than the parser takes isn't read at all.
 - **Reading and checking** run in the analysis worker (§2) and show their stage (reading the files,
   reading Wealthfolio, pairing and replaying, checking), the seconds taken and Cancel. A new drop
   cancels a running one; a cancelled check shows nothing of its result and offers to check again,

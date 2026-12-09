@@ -123,8 +123,8 @@ export function CheckScreen({ report, evaluation, reason = "files", onClearAsset
       {s && (
         <div className="flex flex-col gap-1 text-sm" data-summary>
           {s.recovery && <p>{TEXT.recovery}</p>}
-          <p>{TEXT.toAdd(s.toAdd)}</p>
-          {s.days.length > 0 && (
+          {evaluation?.importable && <p>{TEXT.toAdd(s.toAdd)}</p>}
+          {evaluation?.importable && s.days.length > 0 && (
             <ul className="ml-6 list-disc">
               {s.days.map((d) => (
                 <li key={d.day}>{TEXT.dayLine(d.day, d.count, d.kinds)}</li>

@@ -44,6 +44,7 @@ export function DropZone({ disabled, onFiles }: { disabled: boolean; onFiles: (f
         multiple
         accept=".csv,text/csv"
         className="sr-only"
+        tabIndex={-1}
         aria-label={TEXT.choose}
         disabled={disabled}
         onChange={(event) => {

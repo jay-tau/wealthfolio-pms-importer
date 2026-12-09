@@ -386,6 +386,7 @@ test("browser s08: a restated overlap fails C11 and a deleted earlier activity f
   await imports("s01-inception", "s01");
   const restated = await refused(step("s08-restated", "restated overlap").files, "restated", step("s08-restated", "restated overlap").checks, { firstRun: false });
   assert.match(restated.text, /forget the account in Settings below/);
+  assert.doesNotMatch(restated.summary ?? "", /activit(?:y|ies) to add|\d{2}\/\d{2}\/\d{4}:/);
   // The user deletes T1's STT FEE in Wealthfolio.
   const t1 = ["trade", "INE000X01014", "2026-11-16", "2026-11-16", "BUY", "NSE", "7", "100.125", "0.0633", 0];
   const id = `ws1:${createHash("sha256").update(JSON.stringify(["stt", ...t1])).digest("hex")}`;
@@ -532,6 +533,10 @@ async function firstRunPicking(picks) {
         if (search && (await c.getByRole("textbox").isEnabled())) {
           // Enter searches (there's no form to submit in Wealthfolio's sandbox).
           await c.getByRole("textbox").fill(search);
+          const accepted = await c.getByRole("textbox").evaluate((input) => input.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true }),
+          ));
+          assert.equal(accepted, true, "Enter can confirm an IME candidate without starting a search");
           return c.getByRole("textbox").press("Enter");
         }
         continue;
@@ -683,12 +688,57 @@ test("browser race: no drop replaces the one shown while a Settings release runs
   await sleep(500);
   assert.equal((await h(() => window.harness.workers())).started, started, "the drop wasn't read");
   assert.equal(await frame.locator('[data-outcome="failed"]').count(), 1, "the failed import's outcome still shows");
+  assert.equal(await frame.locator('[data-outcome="failed"]').getByRole("button", { name: "Check again" }).isDisabled(), true);
   await h(() => window.harness.releaseCalls());
   await h(() => window.harness.clearHooks());
   // Its follow-up checks the drop shown (S01, its batch released): importable again, nothing imported.
   await settleChecked();
   assert.equal((await screen()).importEnabled, true);
   assert.equal(await h((id) => window.harness.addonRows(id), accountId), 0, "nothing imported");
+});
+
+test("browser turns: release waits for the Settings read started by a finishing check", { skip }, async () => {
+  await reset();
+  await check(S01(), "post-release refresh: first run");
+  await h(() => window.harness.failNext("checkImport"));
+  assert.equal((await pressImport("post-release refresh: staged")).batchOpen, "true");
+  await h((id) => window.harness.addSavedAccount(id, "Alpha", 1), await accountOf());
+  await check(S01(), "post-release refresh: show Alpha", { firstRun: false });
+  const release = namedRow("Alpha").getByRole("button", { name: "Release the unfinished import" });
+  await release.waitFor();
+
+  await h(() => window.harness.holdCalls("timezone", undefined, "check"));
+  await dropFiles(S01());
+  await frame.waitForFunction(() => window.harness.heldCalls("check") > 0);
+  await h(() => window.harness.holdCalls("storageGet", "isins"));
+  await release.click();
+  await frame.waitForFunction(() => window.harness.heldCalls() === 1);
+  await h(() => window.harness.releaseCalls("check"));
+  await frame.waitForFunction(() => window.harness.heldCalls() === 2);
+  await h(() => window.harness.releaseFirstCall());
+  // The superseded read can now complete, while the current read is still blocked.
+  await sleep(100);
+  assert.equal(await frame.locator('input[type="file"]').isDisabled(), true);
+  assert.equal(await frame.locator("[data-import]").isDisabled(), true);
+  await h(() => window.harness.releaseCalls());
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  await settleChecked();
+  assert.equal(await namedRow("Alpha").count(), 0);
+});
+
+test("browser: Settings shows Release and Forget after a fresh listing read fails", { skip }, async () => {
+  await reset();
+  await check(S01(), "listing read failure: first run");
+  await h(() => window.harness.failNext("checkImport"));
+  assert.equal((await pressImport("listing read failure: staged")).batchOpen, "true");
+  await h(() => {
+    window.harness.failListingsIndex();
+    window.harness.reload();
+  });
+  const settings = frame.getByRole("region", { name: "Settings" });
+  await settings.getByRole("alert").getByText("Couldn't read the confirmed listings.").waitFor();
+  assert.equal(await settings.getByRole("button", { name: "Release the unfinished import" }).isEnabled(), true);
+  assert.equal(await settings.getByRole("button", { name: "Forget this account…" }).isEnabled(), true);
 });
 
 test("browser race: a check past its analysis, still reading Wealthfolio when a new drop comes, shows nothing", { skip }, async () => {
@@ -1047,6 +1097,39 @@ test("browser: a failed import says whether its batch is open, closed or unknown
   assert.match(unknown.text, /The add-on couldn't read whether the import is unfinished\./);
   assert.equal(await frame.locator("[data-outcome]").getByRole("button", { name: "Read Wealthfolio again" }).count(), 1);
   await h(() => window.harness.clearHooks());
+});
+
+test("browser: an import whose lock request rejects shows a fixed retry error", { skip }, async () => {
+  await reset();
+  await check(S01(), "import lock failure: first run");
+  assert.equal(await frame.locator('input[type="file"]').getAttribute("tabindex"), "-1");
+  const before = await h(() => window.harness.snapshot());
+  await h(() => window.harness.failNextLock());
+  await frame.locator("[data-import]").click();
+  const alert = frame.getByRole("alert");
+  await alert.getByText("Wealthfolio couldn't be reached. Try again.").waitFor();
+  assert.equal(await h(() => window.harness.snapshot()), before);
+  await alert.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await settleChecked();
+  assert.equal((await screen()).importEnabled, true);
+});
+
+test("browser: malformed UTF-8 is refused before replacement characters can equalize client codes", { skip }, async () => {
+  const files = Object.values(S01());
+  const encoded = (path, byte) => Buffer.from(read(path).replaceAll("ZZ0001", "ZZ000~")).map((b) => b === 0x7e ? byte : b);
+  const [first, second, ...rest] = files;
+  const invalidFirst = encoded(first, 0x80);
+  const invalidSecond = encoded(second, 0x81);
+  assert.ok(invalidFirst.includes(0x80) && invalidSecond.includes(0x81));
+  for (const [payload, position] of [
+    [[invalidFirst, invalidSecond, ...rest], 1],
+    [[first, invalidSecond, ...rest], 2],
+  ]) {
+    await reset();
+    await dropFiles(payload);
+    assert.equal(await settle(), "alert");
+    assert.equal(await frame.getByRole("alert").textContent(), `File ${position} isn't valid UTF-8. Download the reports again.`);
+  }
 });
 
 test("browser: an analysis that fails in its worker says so, not Wealthfolio, and Check again checks again", { skip }, async () => {

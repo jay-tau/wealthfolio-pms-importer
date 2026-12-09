@@ -170,7 +170,8 @@ export function SettingsPanel({ deps, disabled, refresh, onBusy, onChanged }: {
   const [mappings, setMappings] = useState<Mapping[] | undefined>(undefined);
   /** A listing change is being confirmed: the panel is busy (it writes). */
   const [changing, setChanging] = useState(false);
-  const [problem, setProblem] = useState<string | undefined>(undefined);
+  const [accountsFailed, setAccountsFailed] = useState(false);
+  const [listingsFailed, setListingsFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   /**
    * The account whose Forget is being confirmed, by its ID (kept in this component's state, never put
@@ -179,20 +180,27 @@ export function SettingsPanel({ deps, disabled, refresh, onBusy, onChanged }: {
   const [confirming, setConfirming] = useState<string | undefined>(undefined);
   /** An outcome, and the account it's about (kept here, never in the page). */
   const [outcome, setOutcome] = useState<{ account: string; text: string } | undefined>(undefined);
-  const latest = useRef(0);
+  const latest = useRef<Promise<[void, void]> | undefined>(undefined);
 
-  const read = useCallback(async () => {
-    const mine = ++latest.current;
-    try {
-      const fresh = await readRows(deps);
-      const listed = await listMappings(deps.host);
-      if (latest.current !== mine) return;
-      setRows(fresh);
-      setMappings(listed);
-      setProblem(undefined);
-    } catch (e) {
-      if (latest.current === mine) setProblem(errorText(e));
-    }
+  const read = useCallback(() => {
+    const reading = Promise.all([
+      readRows(deps).then((fresh) => {
+        if (latest.current !== reading) return;
+        setRows(fresh);
+        setAccountsFailed(false);
+      }, () => {
+        if (latest.current === reading) setAccountsFailed(true);
+      }),
+      listMappings(deps.host).then((listed) => {
+        if (latest.current !== reading) return;
+        setMappings(listed);
+        setListingsFailed(false);
+      }, () => {
+        if (latest.current === reading) setListingsFailed(true);
+      }),
+    ]);
+    latest.current = reading;
+    return reading;
   }, [deps]);
 
   useEffect(() => {
@@ -201,7 +209,13 @@ export function SettingsPanel({ deps, disabled, refresh, onBusy, onChanged }: {
 
   /** After any action here: the panel read again, then the page's re-check started (still in turn). */
   const followUp = async () => {
-    await read();
+    let reading = read();
+    await reading;
+    // A check can refresh the panel while the action's own read is still pending.
+    while (latest.current && latest.current !== reading) {
+      reading = latest.current;
+      await reading;
+    }
     onChanged();
   };
   const act = async (accountId: string, run: () => Promise<string>) => {
@@ -233,12 +247,10 @@ export function SettingsPanel({ deps, disabled, refresh, onBusy, onChanged }: {
     <section aria-label={TEXT.settingsTitle} aria-busy={busy || changing} className="flex flex-col gap-3 border-t pt-4">
       <h2 className="font-medium">{TEXT.settingsTitle}</h2>
       <p className="text-sm text-muted-foreground">{TEXT.settingsIntro}</p>
-      {problem && (
-        <p role="alert" className="text-destructive text-sm">
-          {problem}{" "}
-          <button type="button" className="underline" disabled={off} onClick={() => void read()}>{TEXT.readAgain}</button>
-        </p>
+      {(accountsFailed || listingsFailed) && (
+        <div><button type="button" className="underline" disabled={off} onClick={() => void read()}>{TEXT.readAgain}</button></div>
       )}
+      {accountsFailed && <p role="alert" className="text-destructive text-sm">{TEXT.accountsReadFailed}</p>}
       {rows && rows.length === 0 && <p className="text-sm">{TEXT.noAccounts}</p>}
       <ul className="flex flex-col gap-3" aria-label={TEXT.accountsList}>
         {(rows ?? []).map(({ account, state, releasable }) => (
@@ -279,6 +291,7 @@ export function SettingsPanel({ deps, disabled, refresh, onBusy, onChanged }: {
       {outcome && !(rows ?? []).some((r) => r.account.id === outcome.account) && <p role="status" className="text-sm">{outcome.text}</p>}
       <h3 className="font-medium">{TEXT.listingsTitle}</h3>
       <p className="text-sm text-muted-foreground">{TEXT.listingsIntro}</p>
+      {listingsFailed && <p role="alert" className="text-destructive text-sm">{TEXT.listingsReadFailed}</p>}
       {mappings && mappings.length === 0 && <p className="text-sm">{TEXT.noListings}</p>}
       <ul className="flex flex-col gap-3" aria-label={TEXT.listingsTitle}>
         {(mappings ?? []).map(({ isin, listing }) => (
