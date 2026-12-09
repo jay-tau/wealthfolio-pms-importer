@@ -1089,7 +1089,10 @@ test("browser: a drop that takes a minute to refuse leaves the page responsive a
   const elapsed = await frame.locator("[data-elapsed]").textContent();
   // Within a few seconds (the page's one-second tick restarts with each stage, so a fixed wait just
   // over a second can lose the race on a loaded machine).
-  await frame.waitForFunction((was) => document.querySelector("[data-elapsed]")?.textContent !== was, elapsed, { timeout: 3_000 });
+  await frame.waitForFunction((was) => {
+    const text = document.querySelector("[data-elapsed]")?.textContent;
+    return text != null && text !== was;
+  }, elapsed, { timeout: 3_000 });
   // Cancel ends the worker at once, and the page says so.
   const t0 = Date.now();
   await button("Cancel").click();

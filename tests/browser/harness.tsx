@@ -82,6 +82,8 @@ const spawn = (): WorkerLike => {
       // sends it (the render hold, if asked for, starting as it arrives).
       setTimeout(() => w.onmessage?.({ data: { id: m.id, stage: "start" } }), 0);
       setTimeout(() => {
+        // A cancelled job's worker has no handler left: its late failure neither holds renders nor lands.
+        if (!w.onmessage) return;
         if (holdOnResult === "analyse") {
           holdOnResult = undefined;
           renderGate.hold();
