@@ -53,6 +53,7 @@ let frame;
 const consoleLines = [];
 /** Forbidden names and values from every payload this process drops. */
 const droppedValues = new Set();
+const droppedNames = new Set();
 let currentDropValues = new Set();
 let drops = 0;
 
@@ -101,7 +102,8 @@ async function dropFiles(files) {
     const name = `private-statement-${++drops}-${i}.csv`;
     return { name, mimeType: "text/csv", buffer: Buffer.from(typeof p === "string" && p.endsWith(".csv") ? read(p) : p) };
   });
-  currentDropValues = forbiddenFixtureValues(payload.map(({ buffer }) => buffer.toString("utf8")), payload.map(({ name }) => name));
+  for (const { name } of payload) droppedNames.add(name);
+  currentDropValues = forbiddenFixtureValues(payload.map(({ buffer }) => buffer.toString("utf8")), droppedNames);
   for (const value of currentDropValues) droppedValues.add(value);
   await frame.locator('input[type="file"]').setInputFiles(payload);
 }
@@ -340,6 +342,18 @@ test("browser s05: a gap and a changed timezone are refused with a way out; anot
   await h(() => window.harness.setTimezone("Asia/Kolkata"));
   await imports("s03-next-day", "s03", { firstRun: false });
   assert.throws(() => assertPrivateConsole("ZZ0002"), /a value or file name reached the console/);
+  const filename = droppedNames.values().next().value;
+  await h((name) => {
+    const leak = document.createElement("p");
+    leak.id = "test-filename-leak";
+    leak.textContent = name;
+    document.body.append(leak);
+  }, filename);
+  try {
+    await assert.rejects(properties("earlier upload"), /the screen shows a value or file name/);
+  } finally {
+    await h(() => document.getElementById("test-filename-leak").remove());
+  }
 });
 
 test("browser s06, s07: each tampering refuses with its check; the parser's refusals show C1 and C2 only, the rest not checked", { skip }, async () => {
@@ -731,6 +745,59 @@ test("browser turns: release defers the Settings read triggered by a finishing c
   });
   await settleChecked();
   assert.equal(await namedRow("Alpha").count(), 0);
+});
+
+test("browser turns: unmount aborts the Settings deadline and discards a deferred refresh", { skip }, async () => {
+  await reset();
+  await check(S01(), "unmount: first run");
+  await h(() => window.harness.failNext("checkImport"));
+  assert.equal((await pressImport("unmount: staged")).batchOpen, "true");
+  await h((id) => window.harness.addSavedAccount(id, "Alpha", 1), await accountOf());
+  await check(S01(), "unmount: show Alpha", { firstRun: false });
+  const release = namedRow("Alpha").getByRole("button", { name: "Release the unfinished import" });
+  await release.waitFor();
+  await h(() => window.harness.holdCalls("timezone", undefined, "check"));
+  await dropFiles(S01());
+  await frame.waitForFunction(() => window.harness.heldCalls("check") > 0);
+  await h(() => window.harness.holdCalls("storageGet", "isins"));
+  await release.click();
+  await frame.waitForFunction(() => window.harness.heldCalls() === 1);
+  await h(() => window.harness.releaseCalls("check"));
+  await settleChecked();
+  assert.equal(await h(() => window.harness.settingsDeadlines()), 1);
+  await h(() => window.harness.unmount());
+  await frame.getByRole("region", { name: "Settings" }).waitFor({ state: "detached" });
+  await frame.waitForFunction(() => window.harness.settingsDeadlines() === 0, null, { timeout: 4_000 });
+  assert.equal(await h(() => window.harness.heldCalls()), 1, "the unmounted panel did not start another read");
+  await h(() => window.harness.releaseCalls());
+});
+
+test("browser: a listing confirmation keeps its refusal when the Settings read-back fails", { skip }, async () => {
+  await reset();
+  await check(S01(), "listing confirmation refusal: first run");
+  await changeListing(ISIN.IND);
+  const card = mappingRow(ISIN.IND).locator("[data-listing-card]");
+  await card.getByRole("textbox").fill("EXALTERNATE");
+  await h(() => window.harness.addAsset({ symbol: "EXALTERNATE" }));
+  await card.getByRole("button", { name: "Search", exact: true }).click();
+  await card.getByRole("radio", { name: /^EXALTERNATE\b/ }).check();
+  await h(() => window.harness.failNext("checkImport"));
+  assert.equal((await pressImport("listing confirmation refusal: staged")).batchOpen, "true");
+  await h(() => window.harness.failListingsIndex());
+  await card.getByRole("button", { name: "Confirm this listing" }).click();
+  const settings = frame.getByRole("region", { name: "Settings" });
+  await settings.getByText("Couldn't read the confirmed listings.").waitFor();
+  const refusal = /An import is unfinished, so listings can't be changed until it's finished or released/;
+  await mappingRow(ISIN.IND).and(settings.getByRole("alert")).filter({ hasText: refusal }).waitFor();
+  assert.equal(await settings.getByRole("button", { name: "Change listing…" }).count(), 0);
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  await settleChecked();
+  await h(() => window.harness.clearHooks());
+  // The completed drop check may already have refreshed Settings when the hook was cleared.
+  const retry = settings.getByRole("button", { name: "Read Wealthfolio again" });
+  await retry.evaluateAll((buttons) => buttons[0]?.click());
+  await mappingRow(ISIN.IND).getByRole("button", { name: "Change listing…" }).waitFor();
+  assert.equal(await settings.getByText(refusal).count(), 1);
 });
 
 test("browser turns: a release read-back can settle while an older Settings retry is still pending", { skip }, async () => {

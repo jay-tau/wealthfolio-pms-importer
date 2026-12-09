@@ -19,10 +19,19 @@ const BASE = Date.parse("2027-06-01T00:00:00Z");
 /** Time the test moved on by hand (harness.advance): both clocks run on from it. */
 let skew = 0;
 let fastSettingsDeadline = false;
+let settingsDeadlines = 0;
 const clock = {
   now: () => BASE + Math.floor(performance.now()) + skew,
   monotonic: () => performance.now() + skew,
-  sleep: (ms: number, signal?: AbortSignal) => realClock.sleep(fastSettingsDeadline && ms === 30_000 ? 250 : ms, signal),
+  sleep: async (ms: number, signal?: AbortSignal) => {
+    if (ms !== 30_000) return realClock.sleep(ms, signal);
+    settingsDeadlines++;
+    try {
+      await realClock.sleep(fastSettingsDeadline ? 250 : ms, signal);
+    } finally {
+      settingsDeadlines--;
+    }
+  },
 };
 const readFileBytes = File.prototype.arrayBuffer;
 
@@ -148,6 +157,8 @@ function reload(): void {
 const harness = {
   reset,
   reload,
+  unmount: () => root.render(null),
+  settingsDeadlines: () => settingsDeadlines,
   advance(ms: number) {
     skew += ms;
   },
