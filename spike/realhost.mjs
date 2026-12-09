@@ -214,6 +214,13 @@ async function withServer(name, zip, phase, { timezone = true } = {}) {
     } catch (error) {
       console.error(`Closing Chromium failed: ${error.message}`);
     }
+    // The server's own log, kept in the run folder before the container goes (made-up data only): a
+    // failure the API reports only as internal_error is explained there.
+    if (cleanup.id) {
+      const command = dockerCommand(DOCKER, ["logs", cleanup.id]);
+      const logs = spawnSync("docker", command.args, { encoding: "utf8", env: command.env, maxBuffer: 64 * 1024 * 1024 });
+      await writeFile(join(work, `${name}-server.log`), `${logs.stdout ?? ""}${logs.stderr ?? ""}`).catch((e) => console.error(`Keeping the server log failed: ${e.message}`));
+    }
     const removed = cleanup.run();
     removedAll &&= removed.ok;
     console.log(removed.ok ? `${name}: the container is removed.` : `${name}: the container could NOT be removed: see above.`);
@@ -369,7 +376,8 @@ async function probePhase({ request, query, addonFrame, seeded, freshTimezone })
         } catch {
           prepared.manualQuotesBefore = -1;
         }
-        return { ...prepared };
+        // The assets only (the quote count stays here): the probe trades on each of them.
+        return Object.fromEntries(["EXMULT", "EXMONE", "EXMTXT", "EXMUND", "EXMNON", "EXMBAD", "EXINAC", "EXMAN", "EXGONE"].map((s) => [s, prepared[s]]));
       }
       default:
         return { error: "unknown request" };

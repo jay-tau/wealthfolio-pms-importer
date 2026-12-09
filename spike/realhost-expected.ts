@@ -168,35 +168,51 @@ export function probeItems(
   const unsub = ok(probe.unsubscribe);
   add(true, "An event unsubscribe returns a promise", unsub?.returnsPromise === true, unsub ? `returns a promise: ${unsub.returnsPromise}` : failedStep("unsubscribe"));
 
+  // The first drop, and every item that rests on it: when it didn't import, each says why, not "?".
   const first = ok(probe.firstDrop);
-  add(true, "The full first drop (s01) imports through the host layer on the real SDK", (first?.outcome as Row | undefined)?.kind === "imported",
-    first ? `outcome ${JSON.stringify(first.outcome)}, ${first.sent} rows sent, ${first.importMs} ms from Import to the checkpoint` : failedStep("firstDrop"));
+  const imported = (first?.outcome as Row | undefined)?.kind === "imported";
+  const why = !first
+    ? `the first drop failed: ${failedStep("firstDrop")}`
+    : first.importable === false
+      ? `the first drop wasn't importable: blockers ${JSON.stringify(first.blockers)}, checks ${JSON.stringify((first.report as [string, string][]).filter(([, s]) => s !== "pass"))}`
+      : `the first drop's outcome: ${JSON.stringify(first.outcome)}`;
+  add(true, "The full first drop (s01) imports through the host layer on the real SDK", imported,
+    imported ? `${first!.sent} rows sent, ${first!.importMs} ms from Import to the checkpoint` : why);
   // The parse, the screen's analysis and the import's two (its rerun, and the one before publication):
   // four jobs, each delivered by its own worker, none run in the frame instead.
   const worker = first?.worker as { spawned?: number; results?: number } | undefined;
-  add(true, "The analysis worker runs in Wealthfolio's add-on frame", !!worker && (worker.results ?? 0) >= 4 && worker.results === worker.spawned,
-    worker ? `${worker.spawned} workers started, ${worker.results} delivered their job's result (the parse, the screen's analysis and the import's two need 4)` : failedStep("firstDrop"));
+  add(true, "The analysis worker runs in Wealthfolio's add-on frame", imported && !!worker && (worker.results ?? 0) >= 4 && worker.results === worker.spawned,
+    imported && worker ? `${worker.spawned} workers started, ${worker.results} delivered their job's result (the parse, the screen's analysis and the import's two need 4)` : why);
   const mark = first?.markToResolveMs;
-  add(true, "The mark-to-resolution time of a representative full first drop (§7.2's first stated assumption)", typeof mark === "number" && mark < 300_000,
-    `${mark ?? "?"} ms from the submitted mark (the host layer's own monotonic instant) to import's resolution (the call itself ${first?.importCallMs ?? "?"} ms); the hold is 600,000 ms`);
+  add(true, "The mark-to-resolution time of a representative full first drop (§7.2's first stated assumption)", imported && typeof mark === "number" && mark < 300_000,
+    imported ? `${mark ?? "no mark"} ms from the submitted mark (the host layer's own monotonic instant) to import's resolution (the call itself ${first!.importCallMs ?? "?"} ms); the hold is 600,000 ms` : why);
   const atResolution = persistence.find((p) => p.when === "at resolution");
   const minuteLater = persistence.find((p) => p.when === "a minute later");
   const same = (p?: Row) => !!p && JSON.stringify(p.found) === JSON.stringify(p.persisted) && (p.persisted as unknown[]).length > 0;
   const lag = first?.persistenceLagMs;
-  add(true, "Once import resolves with a summary, no row of that submission is stored later (§7.2's second stated assumption)", same(atResolution) && same(minuteLater) && typeof lag === "number",
-    `in the probe's account, read within ${lag ?? "?"} ms of the resolution: ${(atResolution?.found as unknown[] | undefined)?.length ?? "?"} rows found for ${(atResolution?.persisted as unknown[] | undefined)?.length ?? "?"} persisted; a minute later ${(minuteLater?.found as unknown[] | undefined)?.length ?? "?"}; the IDs ${same(atResolution) && same(minuteLater) ? "equal the persisted rows'" : "differ"}`,
-    `a row stored within those ${lag ?? "?"} ms after the resolution would count as stored at it`);
+  add(true, "Once import resolves with a summary, no row of that submission is stored later (§7.2's second stated assumption)", imported && same(atResolution) && same(minuteLater) && typeof lag === "number",
+    imported
+      ? `in the probe's account, read within ${lag ?? "?"} ms of the resolution: ${(atResolution?.found as unknown[] | undefined)?.length ?? "no read"} rows found for ${(atResolution?.persisted as unknown[] | undefined)?.length ?? "?"} persisted; a minute later ${(minuteLater?.found as unknown[] | undefined)?.length ?? "no read"}; the IDs ${same(atResolution) && same(minuteLater) ? "equal the persisted rows'" : "differ"}`
+      : why,
+    imported ? `a row stored within those ${lag ?? "?"} ms after the resolution would count as stored at it` : undefined);
   add(false, "How soon onUpdateComplete follows an import whose holdings it reflects", "observed",
-    first ? `first completion event ${first.firstEventAfterImportMs ?? "never"} ms after import resolved; first holdings read matching the replay began ${first.firstMatchingHoldingsReadMs ?? "never"} ms after; ${first.holdingsReads} holdings reads in all` : failedStep("firstDrop"),
-    "the event and the matching read are found apart: it doesn't show that the read matched because of that event's recalculation");
+    imported
+      ? `first completion event ${first!.firstEventAfterImportMs ?? "never"} ms after import resolved; first holdings read matching the replay began ${first!.firstMatchingHoldingsReadMs ?? "never"} ms after; ${first!.holdingsReads} holdings reads in all${first!.expectedError ? `; the replay's holdings couldn't be named by asset (${JSON.stringify(first!.expectedError)})` : ""}`
+      : why,
+    imported ? "the event and the matching read are found apart: it doesn't show that the read matched because of that event's recalculation" : undefined);
+  // Every row the first drop sent, listed with a date and a creation time, newest first.
   const listed = (first?.newestFirst as string[][] | undefined) ?? [];
+  const dated = listed.length > 0 && listed.every(([date, created]) => date !== "" && created !== "");
   const desc = listed.every((x, i) => i === 0 || listed[i - 1][0] > x[0] || (listed[i - 1][0] === x[0] && listed[i - 1][1] >= x[1]));
-  add(true, "activities.getAll returns an account's activities newest first (by date)", listed.length > 1 && desc, `${listed.length} activities, ${desc ? "in that order" : "out of order"}`);
+  add(true, "activities.getAll returns an account's activities newest first (by date)", imported && listed.length === first!.sent && listed.length > 1 && dated && desc,
+    imported
+      ? `${listed.length} activities listed for ${first!.sent} sent; ${dated ? "each with a date and a creation time" : "some without a date or a creation time"}; ${desc ? "newest first" : "out of order"}`
+      : why);
   const tie = ok(probe.tie);
   const tied = (tie?.listed as string[][] | undefined) ?? [];
-  const tieOk = !!tie && tied.length === 2 && tied[0][0] === tie.newer && tied[1][0] === tie.older && tied[0][1] === tied[1][1] && tie.newer !== "";
+  const tieOk = !!tie && tied.length === 2 && tied[0][0] === tie.newer && tied[1][0] === tie.older && tied[0][1] !== "" && tied[0][1] === tied[1][1] && tie.newer !== "";
   add(true, "activities.getAll lists activities on the same instant newest created first", tieOk,
-    tie ? `two deposits on one instant, imported 1.5 s apart: ${tied.length} listed, ${tieOk ? "the later one first" : `in the order ${JSON.stringify(tied.map((t) => (t[0] === tie.newer ? "later" : t[0] === tie.older ? "earlier" : "other")))}`}` : failedStep("tie"));
+    tie ? `two deposits on one instant (${tied.every((t) => t[1] !== "") ? "both dated" : "a date missing"}), imported 1.5 s apart: ${tied.length} listed, ${tieOk ? "the later one first" : `in the order ${JSON.stringify(tied.map((t) => (t[0] === tie.newer ? "later" : t[0] === tie.older ? "earlier" : "other")))}`}` : failedStep("tie"));
 
   const ci = ok(probe.checkImport);
   const rows = (ci?.rows as Row[] | undefined) ?? [];
@@ -218,6 +234,9 @@ export function probeItems(
   const at = ok(probe.assetTrades);
   if (at) {
     const acct = at.accountId as string;
+    // The deposit and the nine trades, each its own row: the items below read what they stored.
+    add(true, "The prepared-asset trades import (the deposit and nine trades)", at.persisted === 10,
+      `${at.persisted ?? "no"} rows persisted of 10; summary ${JSON.stringify(at.summary)}; rows refused (position, fields) ${JSON.stringify(at.rowErrors ?? [])}`);
     const review = (symbol: string) => query("SELECT needs_review FROM activities WHERE account_id = ? AND source_record_id = ?", acct, `${PREFIX}probe-asset-${symbol}`)[0]?.needs_review;
     add(true, "A trade on an asset with a contract multiplier other than 1 is stored flagged for review", review("EXMULT") === 1, `multiplier 10: needs_review ${review("EXMULT")}`);
     const ones = ["EXMONE", "EXMTXT", "EXMUND", "EXMNON", "EXMBAD"].map((s) => [s, review(s)]);

@@ -11,8 +11,8 @@ import { useEffect, useState } from "react";
 import { spawnAnalysisWorker } from "../src/analysis/spawn";
 import { workerCompute, type WorkerLike } from "../src/analysis/worker-client";
 import {
-  type HostPort, KeyedQueue, PendingHolds, confirmListing, createAccount, evaluateDrop, expectedHoldings, firstRunState, holdingsMatch,
-  hostDeps, importDrop, searchListings, sdkPort, toCoreListings,
+  type HostHolding, type HostPort, KeyedQueue, PendingHolds, confirmListing, createAccount, evaluateDrop, expectedHoldings, firstRunState, holdingsMatch,
+  hostDeps, importDrop, readListings, searchListings, sdkPort, toCoreListings,
 } from "../src/host/index";
 import { readDrop } from "../src/wealthspectrum/index";
 import ts1 from "../tests/fixtures/s01-inception/transaction-statement.csv?raw";
@@ -40,7 +40,11 @@ async function ask(kind: string, args: Log = {}): Promise<unknown> {
   }
 }
 
-const errorOf = (e: unknown) => (e && typeof e === "object" ? { name: (e as Error).name, code: (e as { code?: unknown }).code ?? null } : { name: typeof e, code: null });
+const errorOf = (e: unknown) => (e && typeof e === "object"
+  ? { name: (e as Error).name, code: (e as { code?: unknown }).code ?? null, httpStatus: (e as { httpStatus?: unknown }).httpStatus ?? null }
+  : { name: typeof e, code: null, httpStatus: null });
+/** A date the SDK gives as text (web) or a Date; "" when it's neither, so a missing one can't compare equal. */
+const text = (v: unknown) => (typeof v === "string" ? v : v instanceof Date ? v.toISOString() : "");
 const at = (date: string, s: number) => `${date}T09:00:${String(s).padStart(2, "0")}+05:30`;
 const tradeRow = (accountId: string, over: Log) => ({
   accountId, activityType: "BUY", date: at("2026-11-16", 1), quantity: "2", unitPrice: "10", amount: "20", fee: "0", tax: "0", currency: "INR",
@@ -51,6 +55,8 @@ const cashRow = (accountId: string, over: Log) => ({
   comment: "realhost probe", ...over,
 });
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** The assets spike/realhost.mjs prepares for the asset-trade items (its "prepared-assets" reply). */
+const PREPARED = ["EXMULT", "EXMONE", "EXMTXT", "EXMUND", "EXMNON", "EXMBAD", "EXINAC", "EXMAN", "EXGONE"] as const;
 
 async function probe(api: AddonContext["api"]): Promise<Log> {
   const out: Log = {};
@@ -105,10 +111,12 @@ async function probe(api: AddonContext["api"]): Promise<Log> {
   // the mark (the monotonic instant the host layer takes for it), `import`'s resolution, completion
   // events and holdings reads, all on performance.now(), the host layer's monotonic clock.
   const port = sdkPort(api);
-  const times: { mark?: number; importCalled?: number; importResolved?: number; persistenceLagMs?: number; events: number[]; holdings: { at: number; matched: boolean | null }[] } = {
+  // Each holdings read is kept with its time and compared with the replay after the import: the
+  // expected holdings name assets by ID, and a listing confirmed against an existing asset gets its
+  // ID recorded only once the import's trades are read back (spec §5).
+  const times: { mark?: number; importCalled?: number; importResolved?: number; persistenceLagMs?: number; events: number[]; holdings: { at: number; reply: HostHolding[] }[] } = {
     events: [], holdings: [],
   };
-  let expected: ReturnType<typeof expectedHoldings> | undefined;
   class TimedHolds extends PendingHolds {
     override marked(key: string, monotonic: number): void {
       times.mark = monotonic;
@@ -138,7 +146,7 @@ async function probe(api: AddonContext["api"]): Promise<Log> {
     holdings: async (id) => {
       const t = performance.now();
       const reply = await port.holdings(id);
-      times.holdings.push({ at: t, matched: expected ? holdingsMatch(reply, expected) : null });
+      times.holdings.push({ at: t, reply });
       return reply;
     },
   };
@@ -177,11 +185,19 @@ async function probe(api: AddonContext["api"]): Promise<Log> {
     }
     const screen = await evaluateDrop(deps, accountId, statement);
     if (!screen.importable) return { importable: false, report: screen.report.checks.map((c) => [c.check, c.status]), blockers: screen.blockers.map((b) => b.code) };
-    expected = expectedHoldings(screen.analysis!, toCoreListings(screen.listings));
     const t0 = performance.now();
     const outcome = await importDrop(deps, screen);
     const t1 = performance.now();
-    const listed = (await port.listActivities(accountId)) as unknown as { date: string; createdAt?: string; id: string }[];
+    // The replay's holdings on the assets the import recorded, then each read taken during it compared.
+    const recorded = toCoreListings(await readListings(timed, Object.keys(screen.listings)));
+    let expected: ReturnType<typeof expectedHoldings> | undefined;
+    let expectedError: Log | null = null;
+    try {
+      if (outcome.kind === "imported") expected = expectedHoldings(screen.analysis!, recorded);
+    } catch (e) {
+      expectedError = errorOf(e);
+    }
+    const listed = (await port.listActivities(accountId)) as unknown as { date?: unknown; createdAt?: unknown; id: string }[];
     const resolved = times.importResolved;
     return {
       accountId, confirmed, outcome: outcome.kind === "failed" ? { kind: "failed", stage: outcome.stage, error: outcome.error.code } : { kind: outcome.kind },
@@ -194,11 +210,12 @@ async function probe(api: AddonContext["api"]): Promise<Log> {
         return e === undefined || resolved === undefined ? null : Math.round(e - resolved);
       })(),
       firstMatchingHoldingsReadMs: (() => {
-        const h = times.holdings.find((x) => x.matched === true);
-        return h === undefined || resolved === undefined ? null : Math.round(h.at - resolved);
+        const h = expected && times.holdings.find((x) => holdingsMatch(x.reply, expected));
+        return !h || resolved === undefined ? null : Math.round(h.at - resolved);
       })(),
       holdingsReads: times.holdings.length,
-      newestFirst: listed.map((a) => [a.date, a.createdAt ?? "", a.id]),
+      expectedError,
+      newestFirst: listed.map((a) => [text(a.date), text(a.createdAt), a.id]),
       worker,
     };
   });
@@ -235,8 +252,8 @@ async function probe(api: AddonContext["api"]): Promise<Log> {
       const r = (await api.activities.import([cashRow(a.id, { sourceRecordId: `probe-tie-${n}` })] as never)) as unknown as { persistedRows?: { activityId: string }[] };
       ids.push(r.persistedRows?.[0]?.activityId ?? "");
     }
-    const listed = (await api.activities.getAll(a.id)) as unknown as { id: string; date: string; createdAt?: string }[];
-    return { older: ids[0], newer: ids[1], listed: listed.map((x) => [x.id, String(x.date), x.createdAt ?? ""]) };
+    const listed = (await api.activities.getAll(a.id)) as unknown as { id: string; date?: unknown; createdAt?: unknown }[];
+    return { older: ids[0], newer: ids[1], listed: listed.map((x) => [x.id, text(x.date), text(x.createdAt)]) };
   });
 
   // A deleted asset's profile: its rejection's code (web build).
@@ -261,18 +278,29 @@ async function probe(api: AddonContext["api"]): Promise<Log> {
     return { imported: (r.summary as Log | undefined)?.imported ?? null, before, listed: listed ? { isArchived: listed.isArchived } : null, after };
   });
 
-  // Trades on assets the node side prepared: multipliers, inactive, manual, deleted (by its ID).
+  // Trades on assets the node side prepared: multipliers, inactive, manual, deleted (by its ID). Only
+  // these symbols' assets: the reply also carries the runner's own notes (the manual asset's quote
+  // count), which aren't assets.
   await step("assetTrades", async () => {
-    const assets = (await ask("prepared-assets")) as Record<string, string>;
+    const assets = (await ask("prepared-assets")) as Record<string, unknown>;
     const a = await newAccount("Probe assets");
     const rows = [cashRow(a.id, { sourceRecordId: "probe-assets-cash", amount: "100000" })];
     let k = 2;
-    for (const [symbol, assetId] of Object.entries(assets)) rows.push(tradeRow(a.id, { symbol, assetId, sourceRecordId: `probe-asset-${symbol}`, date: at("2026-11-16", k++) }) as never);
+    for (const symbol of PREPARED) {
+      const assetId = assets[symbol];
+      if (typeof assetId !== "string" || !assetId) throw new Error(`the runner prepared no ${symbol}`);
+      rows.push(tradeRow(a.id, { symbol, assetId, sourceRecordId: `probe-asset-${symbol}`, date: at("2026-11-16", k++) }) as never);
+    }
     const before = (await api.portfolio.getHoldings(a.id).then((h) => ({ ok: true, n: (h as unknown[]).length }), (e) => ({ ok: false, error: errorOf(e) }))) as Log;
     const result = (await api.activities.import(rows as never)) as unknown as Log;
     // Straight after the import, before any recalculation is known to have run.
     const right = await api.portfolio.getHoldings(a.id).then((h) => ({ ok: true, n: (h as unknown[]).length, keys: [...new Set((h as unknown as Log[]).flatMap((x) => Object.keys(x)))].sort() }), (e) => ({ ok: false, error: errorOf(e) }));
-    return { accountId: a.id, summary: result.summary ?? null, persisted: (result.persistedRows as unknown[] | undefined)?.length ?? null, holdingsBefore: before, holdingsRightAfter: right };
+    return {
+      accountId: a.id, summary: result.summary ?? null, persisted: (result.persistedRows as unknown[] | undefined)?.length ?? null,
+      // Which rows Wealthfolio refused, and on which fields (the fields' names only).
+      rowErrors: ((result.activities as Log[] | undefined) ?? []).map((r, i) => [i, Object.keys((r.errors as Log | null | undefined) ?? {})]).filter(([, f]) => (f as string[]).length),
+      holdingsBefore: before, holdingsRightAfter: right,
+    };
   });
   return out;
 }

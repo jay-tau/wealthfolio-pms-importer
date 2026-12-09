@@ -1,0 +1,86 @@
+// The real-host verdicts (spike/realhost-expected.ts's probeItems), offline: each item that rests on
+// the probe's first drop fails with that drop's own failure when it didn't import, and the order items
+// can't pass or fail on an empty or undated list. Made-up observations only; no Docker.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { probeItems } from "../spike/realhost-expected.ts";
+
+type Row = Record<string, unknown>;
+const ZONE = { fresh: "", setting: "", activity: "2026-11-15T19:30:00+00:00", valuation: "2026-11-15" };
+const SEEDED = { EXIND: "a1", EXPOW: "a2", EXETF: "a3" };
+const noQuery = () => [];
+const verdicts = (probe: Row, persistence: Row[] = []) => new Map(probeItems(probe, persistence, {}, SEEDED, ZONE, noQuery).map((i) => [i.item, i]));
+
+const FIRST = "The full first drop (s01) imports through the host layer on the real SDK";
+const WORKER = "The analysis worker runs in Wealthfolio's add-on frame";
+const MARK = "The mark-to-resolution time of a representative full first drop (§7.2's first stated assumption)";
+const PERSIST = "Once import resolves with a summary, no row of that submission is stored later (§7.2's second stated assumption)";
+const EVENTS = "How soon onUpdateComplete follows an import whose holdings it reflects";
+const ORDER = "activities.getAll returns an account's activities newest first (by date)";
+const TIE = "activities.getAll lists activities on the same instant newest created first";
+
+const imported = (over: Row = {}) => ({
+  ok: true,
+  value: {
+    outcome: { kind: "imported" }, sent: 3, importMs: 5, worker: { spawned: 4, results: 4 }, markToResolveMs: 100, importCallMs: 50, persistenceLagMs: 20,
+    firstEventAfterImportMs: 10, firstMatchingHoldingsReadMs: 30, holdingsReads: 2, expectedError: null,
+    newestFirst: [
+      ["2026-11-17T03:30:02+00:00", "2026-12-09T14:02:27.3Z", "c"],
+      ["2026-11-16T03:30:01+00:00", "2026-12-09T14:02:27.2Z", "b"],
+      ["2026-11-16T03:30:01+00:00", "2026-12-09T14:02:27.1Z", "a"],
+    ],
+    ...over,
+  },
+});
+const persisted = [
+  { when: "at resolution", found: ["a", "b", "c"], persisted: ["a", "b", "c"] },
+  { when: "a minute later", found: ["a", "b", "c"], persisted: ["a", "b", "c"] },
+];
+
+test("realhost verdicts: a first drop that failed fails every item resting on it, each naming that failure", () => {
+  const v = verdicts({ firstDrop: { ok: false, error: { name: "HostError", code: "asset-unresolved", httpStatus: null } } });
+  for (const name of [FIRST, WORKER, MARK, PERSIST, ORDER]) {
+    assert.equal(v.get(name)!.verdict, "FAIL", name);
+    assert.match(v.get(name)!.evidence, /the first drop failed: .*asset-unresolved/, name);
+  }
+  assert.equal(v.get(EVENTS)!.verdict, "OBSERVED");
+  assert.match(v.get(EVENTS)!.evidence, /the first drop failed/);
+  assert.equal(v.get(PERSIST)!.limits, undefined, "no limits line for a check that didn't run");
+  // A drop that wasn't importable says which checks and blockers stopped it.
+  const blocked = verdicts({ firstDrop: { ok: true, value: { importable: false, blockers: ["future-dated"], report: [["C1", "pass"], ["C6", "fail"]] } } });
+  assert.equal(blocked.get(ORDER)!.verdict, "FAIL");
+  assert.match(blocked.get(FIRST)!.evidence, /wasn't importable: blockers \["future-dated"\], checks \[\["C6","fail"\]\]/);
+});
+
+test("realhost verdicts: an imported first drop passes only with every sent row listed, dated and newest first", () => {
+  const good = verdicts({ firstDrop: imported() }, persisted);
+  for (const name of [FIRST, WORKER, MARK, PERSIST, ORDER]) assert.equal(good.get(name)!.verdict, "PASS", name);
+  const listed = imported().value.newestFirst;
+  for (const [what, over] of [
+    ["a row not listed", { newestFirst: listed.slice(0, 2) }],
+    ["nothing listed", { newestFirst: [] }],
+    ["one row sent and listed", { sent: 1, newestFirst: listed.slice(0, 1) }],
+    ["a date missing", { newestFirst: [listed[0], ["", listed[1][1], "b"], listed[2]] }],
+    ["a creation time missing", { newestFirst: [listed[0], [listed[1][0], "", "b"], listed[2]] }],
+    ["oldest first", { newestFirst: [...listed].reverse() }],
+    ["a tie listed oldest created first", { newestFirst: [listed[0], listed[2], listed[1]] }],
+  ] as const) assert.equal(verdicts({ firstDrop: imported(over) }, persisted).get(ORDER)!.verdict, "FAIL", what);
+  // The worker item needs four jobs, each delivered by its own worker.
+  assert.equal(verdicts({ firstDrop: imported({ worker: { spawned: 4, results: 3 } }) }, persisted).get(WORKER)!.verdict, "FAIL");
+  assert.equal(verdicts({ firstDrop: imported({ worker: { spawned: 3, results: 3 } }) }, persisted).get(WORKER)!.verdict, "FAIL");
+  // No read at the resolution, or one that differs: persistence fails.
+  assert.equal(verdicts({ firstDrop: imported() }, persisted.slice(1)).get(PERSIST)!.verdict, "FAIL");
+  assert.equal(verdicts({ firstDrop: imported() }, [{ ...persisted[0], found: ["a", "b"] }, persisted[1]]).get(PERSIST)!.verdict, "FAIL");
+  // A failed import, with its stage: every item resting on it fails.
+  const failed = verdicts({ firstDrop: imported({ outcome: { kind: "failed", stage: "import", error: "import-rejected" } }) }, persisted);
+  for (const name of [FIRST, WORKER, MARK, PERSIST, ORDER]) assert.equal(failed.get(name)!.verdict, "FAIL", name);
+});
+
+test("realhost verdicts: the same-instant order passes only with both rows dated alike and the later one first", () => {
+  const tie = (listed: string[][]) => verdicts({ tie: { ok: true, value: { older: "o", newer: "n", listed } } }).get(TIE)!.verdict;
+  assert.equal(tie([["n", "2026-11-16T03:30:00+00:00", "x"], ["o", "2026-11-16T03:30:00+00:00", "y"]]), "PASS");
+  assert.equal(tie([["o", "2026-11-16T03:30:00+00:00", "y"], ["n", "2026-11-16T03:30:00+00:00", "x"]]), "FAIL");
+  assert.equal(tie([["n", "", "x"], ["o", "", "y"]]), "FAIL", "no dates can't count as the same instant");
+  assert.equal(tie([["n", "2026-11-16T03:30:00+00:00", "x"]]), "FAIL");
+});
