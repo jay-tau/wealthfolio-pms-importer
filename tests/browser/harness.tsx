@@ -19,11 +19,14 @@ const BASE = Date.parse("2027-06-01T00:00:00Z");
 /** Time the test moved on by hand (harness.advance): both clocks run on from it. */
 let skew = 0;
 let fastSettingsDeadline = false;
+let analysesUntilHang: number | undefined;
+let fastWorkerDeadline = false;
 let settingsDeadlines = 0;
 const clock = {
   now: () => BASE + Math.floor(performance.now()) + skew,
   monotonic: () => performance.now() + skew,
   sleep: async (ms: number, signal?: AbortSignal) => {
+    if (fastWorkerDeadline && ms === 300_000) return realClock.sleep(750, signal);
     if (ms !== 30_000) return realClock.sleep(ms, signal);
     settingsDeadlines++;
     try {
@@ -34,6 +37,7 @@ const clock = {
   },
 };
 const readFileBytes = File.prototype.arrayBuffer;
+const sliceFile = File.prototype.slice;
 
 /** The analysis workers alive now, and how many were started: each must end when its job does. */
 const live = new Set<WorkerLike>();
@@ -87,6 +91,10 @@ const spawn = (): WorkerLike => {
   w.postMessage = (message: unknown) => {
     const m = message as { id: number; kind: string };
     kinds.set(m.id, m.kind);
+    if (m.kind === "analyse" && analysesUntilHang !== undefined && analysesUntilHang-- === 0) {
+      analysesUntilHang = undefined;
+      return;
+    }
     if (failAnalyses > 0 && m.kind === "analyse") {
       failAnalyses--;
       // The job started in the worker, then failed a moment later: its fixed failure, as worker-core
@@ -130,7 +138,10 @@ function reset(): void {
   // Renders a failed test left held go first.
   holdOnResult = undefined;
   fastSettingsDeadline = false;
+  analysesUntilHang = undefined;
+  fastWorkerDeadline = false;
   File.prototype.arrayBuffer = readFileBytes;
+  File.prototype.slice = sliceFile;
   renderGate.release();
   for (const waiting of gates.values()) for (const open of waiting) open();
   gates.clear();
@@ -370,6 +381,10 @@ const harness = {
   failAnalyses(n: number) {
     failAnalyses = n;
   },
+  hangAnalysis(after = 0) {
+    analysesUntilHang = after;
+    fastWorkerDeadline = true;
+  },
   speedUpSettingsDeadline() {
     fastSettingsDeadline = true;
   },
@@ -377,6 +392,10 @@ const harness = {
     File.prototype.arrayBuffer = function () {
       if (this.size > 5 * 1024 * 1024) throw new Error("oversized file was read");
       return readFileBytes.call(this);
+    };
+    File.prototype.slice = function (...args) {
+      if (this.size > 5 * 1024 * 1024) throw new Error("oversized file was sliced");
+      return sliceFile.apply(this, args);
     };
   },
   /** Every call of this name (and, given one, this first argument) waits until releaseCalls. */

@@ -13,6 +13,9 @@ import { type AnalyseInput, type Analysed, type Compute, type ComputeStage, anal
 import { revive } from "./revive.ts";
 import type { WorkerReply, WorkerRequest } from "./worker-core.ts";
 import type { Drop } from "../wealthspectrum/index.ts";
+import { type Clock, realClock } from "../host/port.ts";
+
+const WORKER_DEADLINE_MS = 5 * 60_000;
 
 /** The part of a Worker the client uses. */
 export interface WorkerLike {
@@ -45,6 +48,7 @@ export interface WorkerComputeOptions {
   signal?: AbortSignal;
   /** Each job's stage as it reaches it ("start" first). */
   onStage?: (stage: ComputeStage) => void;
+  sleep?: Clock["sleep"];
 }
 
 let nextId = 0;
@@ -62,7 +66,7 @@ async function inline<T>(run: (stage: (s: ComputeStage) => void) => T, signal: A
 }
 
 export function workerCompute(spawn: () => WorkerLike, options: WorkerComputeOptions = {}): Compute {
-  const { signal } = options;
+  const { signal, sleep = realClock.sleep } = options;
   const onStage = options.onStage ?? (() => {});
   function job<T>(request: (id: number) => WorkerRequest, local: (stage: (s: ComputeStage) => void) => T): Promise<T> {
     if (signal?.aborted) return Promise.reject(new Cancelled());
@@ -76,8 +80,10 @@ export function workerCompute(spawn: () => WorkerLike, options: WorkerComputeOpt
     return new Promise<T>((resolve, reject) => {
       let started = false;
       let settled = false;
+      const deadline = new AbortController();
       const end = () => {
         settled = true;
+        deadline.abort();
         worker.onmessage = null;
         worker.onerror = null;
         worker.onmessageerror = null;
@@ -92,6 +98,11 @@ export function workerCompute(spawn: () => WorkerLike, options: WorkerComputeOpt
         reject(new Cancelled());
       };
       signal?.addEventListener("abort", abort);
+      void sleep(WORKER_DEADLINE_MS, deadline.signal).then(() => {
+        if (settled) return;
+        end();
+        reject(new AnalysisFailed());
+      });
       worker.onmessage = ({ data }) => {
         const reply = data as WorkerReply;
         if (settled || typeof reply !== "object" || reply === null || reply.id !== id) return;

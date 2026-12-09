@@ -76,7 +76,9 @@ CSV files ─▶ detect + parse (WealthSpectrum) ─▶ Statement
   URL (3.13.1's add-on frame allows `blob:` scripts, and Chromium won't start a module worker from a
   blob URL in an opaque-origin frame); one that can't start leaves the job to the frame. The import
   (§7.2) runs its step 1 and its re-evaluation through a worker too, but can't be cancelled: it
-  holds the account's lock and writes.
+  holds the account's lock and writes. Each worker job has five minutes to reply with a result.
+  At the deadline the worker ends and the job fails. During import the failed outcome leaves
+  any unfinished batch for recovery and publishes no checkpoint.
 
 ### 2.1 Statement
 
@@ -1558,7 +1560,9 @@ Step 8's reading of the page:
   shows that reason's fixed text; when it can, it opens the first run's listing card, searching by
   the ISIN, with a typed search and Confirm; the change is the confirmation of another listing
   (§5's change guard again at the write, its refusal shown on the card), then the panel is read
-  again and the page checks its drop again. This is `listing-spelling`'s way out: release the
+  again and the page checks its drop again. The confirmation message survives those reads,
+  including while its row is unavailable. A search, dismissal, Settings action or new drop
+  clears the message. This is `listing-spelling`'s way out: release the
   unsent import, change the listing, drop the files again. The panel is off while an import runs,
   and while a change is being confirmed. A listing card's button or Enter outside input method
   composition starts a search. The iframe's sandbox omits `allow-forms` in 3.13.1.

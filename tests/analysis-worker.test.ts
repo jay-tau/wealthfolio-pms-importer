@@ -140,6 +140,28 @@ test("worker compute: cancelling ends the job's worker at once and rejects; a ca
   assert.equal(workers.length, 1, "no worker for a job cancelled before it starts");
 });
 
+test("worker compute: a job with no reply fails at the deadline and terminates its worker", { timeout: 1_000 }, async () => {
+  const worker = new LocalWorker();
+  worker.postMessage = () => {};
+  let expire!: () => void;
+  let timer: AbortSignal | undefined;
+  const compute = workerCompute(() => worker, {
+    sleep: (ms, signal) => {
+      assert.equal(ms, 300_000);
+      timer = signal;
+      return new Promise<void>((resolve) => { expire = resolve; });
+    },
+  });
+  const job = compute.parse(["x"]);
+  const failed = assert.rejects(job, AnalysisFailed);
+  assert.equal(worker.terminated, false);
+  expire();
+  await failed;
+  assert.equal(worker.terminated, true);
+  assert.equal(worker.onmessage, null);
+  assert.equal(timer?.aborted, true);
+});
+
 test("worker compute: a worker that can't start leaves the job to this thread; one that fails once it has the job, or can't take it, fails it", { timeout: 10_000 }, async () => {
   // The constructor throws (a policy that refuses workers): inline.
   const thrown = workerCompute(() => {

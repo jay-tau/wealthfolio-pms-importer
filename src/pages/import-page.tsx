@@ -103,8 +103,8 @@ export function ImportPage({ deps, spawn }: {
   const current = (id: number) => job.current?.id === id;
   const compute = useCallback((signal: AbortSignal | undefined, onStage: (s: ComputeStage) => void): Compute => {
     if (!spawn) return inlineCompute;
-    return workerCompute(spawn, { ...(signal ? { signal } : {}), onStage });
-  }, [spawn]);
+    return workerCompute(spawn, { ...(signal ? { signal } : {}), onStage, sleep: deps.clock.sleep });
+  }, [spawn, deps.clock]);
 
   // The seconds a job has taken, redrawn each second (and with them the hold's time left).
   useEffect(() => {

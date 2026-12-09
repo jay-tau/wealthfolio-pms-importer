@@ -47,17 +47,28 @@ interface Mapping {
 
 type Confirmation = { ok: boolean; text: string };
 
+function ConfirmationNotice({ result, isin, onDismiss }: { result: Confirmation; isin?: string; onDismiss: () => void }) {
+  return (
+    <div data-mapping={isin} className="flex items-baseline gap-2 text-sm">
+      <p role={result.ok ? "status" : "alert"}>{isin ? `${isin} ` : ""}{result.text}</p>
+      <button type="button" className="underline" onClick={onDismiss}>Dismiss</button>
+    </div>
+  );
+}
+
 /**
  * One confirmed listing and its change: "Change listing…" first asks whether it can change; when it
  * can't, the fixed reason shows; when it can, the listing card searches by the ISIN, and the user may
  * search too; only the card's latest search shows. A confirmation's refusal stays on the card until
  * the next search or confirmation; a change closes it.
  */
-function MappingRow({ deps, isin, listing, off, onConfirmation, onBusy, onChanged }: {
+function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirmation, onBusy, onChanged }: {
   deps: HostDeps;
   isin: string;
   listing: StoredListing;
   off: boolean;
+  confirmation: Confirmation | undefined;
+  onOpen: () => void;
   onConfirmation: (result?: Confirmation) => void;
   /** Claims the page's write turn (true when granted), or gives it back. */
   onBusy: (busy: boolean) => boolean;
@@ -81,7 +92,7 @@ function MappingRow({ deps, isin, listing, off, onConfirmation, onBusy, onChange
   const open = async () => {
     setSaid(undefined);
     setPhase("checking");
-    onConfirmation();
+    onOpen();
     try {
       const block = await changeBlock(deps.host, listing, deps);
       if (block) {
@@ -100,19 +111,12 @@ function MappingRow({ deps, isin, listing, off, onConfirmation, onBusy, onChange
     if (busy || !onBusy(true)) return;
     setBusy(true);
     setCard((c) => ({ ...c, problem: undefined }));
-    onConfirmation();
     try {
       const r = await confirmListing(deps.host, deps.locks, isin, option, deps);
-      const text = changeText(r);
-      if (r.ok) {
-        setPhase("idle");
-        setSaid(text);
-      } else setCard((c) => ({ ...c, problem: text }));
-      onConfirmation({ ok: r.ok, text });
+      if (r.ok) setPhase("idle");
+      onConfirmation({ ok: r.ok, text: changeText(r) });
     } catch (e) {
-      const text = errorText(e);
-      setCard((c) => ({ ...c, problem: text }));
-      onConfirmation({ ok: false, text });
+      onConfirmation({ ok: false, text: errorText(e) });
     } finally {
       // The turn is given back only once the panel is read again and the drop's re-check has started.
       try {
@@ -144,7 +148,7 @@ function MappingRow({ deps, isin, listing, off, onConfirmation, onBusy, onChange
             searching={card.searching}
             searchId={card.search}
             busy={off || busy}
-            problem={card.problem}
+            problem={confirmation?.text ?? card.problem}
             onSearch={(text) => {
               onConfirmation();
               search(() => searchListings(deps.host, isin, text));
@@ -160,6 +164,7 @@ function MappingRow({ deps, isin, listing, off, onConfirmation, onBusy, onChange
         </div>
       )}
       {said && <p role="status" className="text-sm">{said}</p>}
+      {phase === "idle" && confirmation && <ConfirmationNotice result={confirmation} onDismiss={() => onConfirmation()} />}
     </li>
   );
 }
@@ -209,7 +214,7 @@ export function SettingsPanel({ deps, disabled, refresh, dropId, onBusy, onChang
   const [confirming, setConfirming] = useState<string | undefined>(undefined);
   /** An outcome, and the account it's about (kept here, never in the page). */
   const [outcome, setOutcome] = useState<{ account: string; text: string } | undefined>(undefined);
-  const [confirmations, setConfirmations] = useState<ReadonlyMap<string, Confirmation>>(() => new Map());
+  const [confirmation, setConfirmation] = useState<(Confirmation & { isin: string }) | undefined>(undefined);
   const latest = useRef(0);
   const lifetime = useRef<AbortController | undefined>(undefined);
   const actionRead = useRef(false);
@@ -225,7 +230,7 @@ export function SettingsPanel({ deps, disabled, refresh, dropId, onBusy, onChang
   }, []);
 
   useLayoutEffect(() => {
-    setConfirmations((previous) => previous.size ? new Map() : previous);
+    setConfirmation(undefined);
   }, [dropId]);
 
   const read = useCallback(() => {
@@ -239,12 +244,6 @@ export function SettingsPanel({ deps, disabled, refresh, dropId, onBusy, onChang
       readWithinDeadline(deps.clock, listMappings(deps.host), signal).then((listed) => {
         if (signal.aborted || latest.current !== mine) return;
         setMappings(listed ?? null);
-        if (listed) setConfirmations((previous) => {
-          if (!listed.some(({ isin }) => previous.has(isin))) return previous;
-          const next = new Map(previous);
-          for (const { isin } of listed) next.delete(isin);
-          return next;
-        });
       }),
     ]);
   }, [deps]);
@@ -272,6 +271,7 @@ export function SettingsPanel({ deps, disabled, refresh, dropId, onBusy, onChang
   };
   const act = async (accountId: string, run: () => Promise<string>) => {
     if (busy || !onBusy(true)) return;
+    setConfirmation(undefined);
     setBusy(true);
     setConfirming(undefined);
     try {
@@ -290,6 +290,7 @@ export function SettingsPanel({ deps, disabled, refresh, dropId, onBusy, onChang
   /** A listing change's turn: the page's first, then the panel's own busy state. */
   const changeTurn = (b: boolean) => {
     if (b && !onBusy(true)) return false;
+    if (b) setConfirmation(undefined);
     if (!b) onBusy(false);
     setChanging(b);
     return true;
@@ -347,20 +348,18 @@ export function SettingsPanel({ deps, disabled, refresh, dropId, onBusy, onChang
       <h3 className="font-medium">{TEXT.listingsTitle}</h3>
       <p className="text-sm text-muted-foreground">{TEXT.listingsIntro}</p>
       {listingsFailed && <p role="alert" className="text-destructive text-sm">{TEXT.listingsReadFailed}</p>}
-      {Array.from(confirmations, ([isin, result]) => !mappings?.some((m) => m.isin === isin) && (
-        <p key={isin} data-mapping={isin} role={result.ok ? "status" : "alert"} className="text-sm">{isin} {result.text}</p>
-      ))}
+      {confirmation && !mappings?.some(({ isin }) => isin === confirmation.isin) && (
+        <ConfirmationNotice result={confirmation} isin={confirmation.isin} onDismiss={() => setConfirmation(undefined)} />
+      )}
       {mappings && mappings.length === 0 && <p className="text-sm">{TEXT.noListings}</p>}
       <ul className="flex flex-col gap-3" aria-label={TEXT.listingsTitle}>
         {(mappings ?? []).map(({ isin, listing }) => (
           <MappingRow key={isin} deps={deps} isin={isin} listing={listing} off={off} onBusy={changeTurn} onChanged={followUp}
-            onConfirmation={(result) => setConfirmations((previous) => {
-              if (!result && !previous.has(isin)) return previous;
-              const next = new Map(previous);
-              if (result) next.set(isin, result);
-              else next.delete(isin);
-              return next;
-            })}
+            confirmation={confirmation?.isin === isin ? confirmation : undefined}
+            onOpen={() => setConfirmation(undefined)}
+            onConfirmation={(result) => setConfirmation((previous) =>
+              result ? { ...result, isin } : previous?.isin === isin ? undefined : previous
+            )}
           />
         ))}
       </ul>
