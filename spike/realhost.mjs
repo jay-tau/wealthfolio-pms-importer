@@ -170,9 +170,14 @@ async function withServer(name, zip, phase, { timezone = true } = {}) {
     if (appInfo?.logsDir !== logsDir) throw new Error(`the server on 127.0.0.1:${PORT} isn't this run's`);
     if (!(await dataFile(data, "profiles.json", { optional: true }))) throw new Error(`the server didn't write profiles.json into ${data}`);
     console.log(`\n${name}: Wealthfolio ${appInfo.version ?? "?"} in container ${container.slice(0, 12)}`);
-    const image = JSON.parse(docker(["image", "inspect", IMAGE, "--format",
+    // The image this container runs, by the immutable ID Docker recorded for it (not the reference,
+    // which a retag could move meanwhile); pinned when it carries the pinned digest.
+    const imageId = docker(["inspect", "--format", "{{.Image}}", container]).trim();
+    if (!/^sha256:[0-9a-f]{64}$/.test(imageId)) throw new Error(`container ${container} names no image ID`);
+    const image = JSON.parse(docker(["image", "inspect", imageId, "--format",
       '{"id":{{json .Id}},"repoDigests":{{json .RepoDigests}},"version":{{json (index .Config.Labels "org.opencontainers.image.version")}}}']));
-    images.push({ phase: name, reference: IMAGE, pinned: IMAGE === DEFAULT_IMAGE || image.repoDigests.some((d) => DEFAULT_IMAGE.endsWith(d.slice(d.indexOf("@")))), ...image, app: appInfo.version ?? null });
+    const pinnedDigest = DEFAULT_IMAGE.slice(DEFAULT_IMAGE.indexOf("@"));
+    images.push({ phase: name, reference: IMAGE, pinned: (image.repoDigests ?? []).some((d) => d.endsWith(pinnedDigest)), ...image, app: appInfo.version ?? null });
     const fresh = await request("GET", "/settings");
     await request("PUT", "/settings", { baseCurrency: "INR", ...(timezone ? { timezone: "Asia/Kolkata" } : {}), onboardingCompleted: true });
     const seeded = {};
@@ -412,7 +417,7 @@ try {
 } catch (error) {
   item(true, "The run", "ERROR", error.message);
 } finally {
-  for (const i of images) console.log(`image (${i.phase}): ${i.reference}, id ${i.id}, version ${i.version}, app ${i.app}; ${i.pinned ? "the pinned image" : "NOT the pinned image (PMS_SPIKE_IMAGE override)"}`);
+  for (const i of images) console.log(`image (${i.phase}): ${i.reference}, id ${i.id}, version ${i.version}, app ${i.app}; ${i.pinned ? "the pinned image" : "NOT the pinned image: it lacks the pinned digest"}`);
   await writeFile(join(work, "results.json"), JSON.stringify({ images, results }, null, 2));
   const failed = results.filter((r) => r.required && r.verdict !== "PASS");
   console.log(`\n${results.filter((r) => r.verdict === "PASS").length} passed, ${failed.length} required not passed, ${results.length} items; containers ${removedAll ? "removed" : "NOT all removed"}. Run folder: ${work}`);

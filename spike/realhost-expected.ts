@@ -151,20 +151,25 @@ export function probeItems(
     out.push({ required, item, verdict: pass === "observed" ? "OBSERVED" : pass ? "PASS" : "FAIL", evidence, ...(limits ? { limits } : {}) });
   const failedStep = (name: string) => JSON.stringify((probe[name] as Row | undefined)?.error ?? null);
 
-  // The unset zone, first: read while the profile's zone was still a fresh install's "".
+  // The unset zone, first: read while the profile's zone was still a fresh install's "". The activity
+  // must be stored at its UTC instant, written as UTC (so its date is the UTC day), and the account's
+  // first valuation dated that UTC day.
   const unset = ok(probe.unsetZone);
-  add(true, "An unset timezone (\"\") books activities and holdings on UTC days",
-    !!unset && zone.fresh === "" && zone.setting === "" && zone.valuation === "2026-11-15",
+  const activity = typeof zone.activity === "string" ? zone.activity : "";
+  const utcInstant = Date.parse(activity) === Date.parse("2026-11-15T19:30:00Z") && activity.startsWith("2026-11-15T19:30:00") && /(\+00:00|Z)$/.test(activity);
+  add(true, "An unset timezone (\"\") stores an activity at its UTC instant on its UTC day, and dates the account's first valuation that UTC day",
+    !!unset && zone.fresh === "" && zone.setting === "" && utcInstant && zone.valuation === "2026-11-15",
     unset
-      ? `a deposit at 01:00 on 16/11 in Kolkata (19:30 UTC on 15/11), with the zone ${JSON.stringify(zone.setting)} (a fresh install's ${JSON.stringify(zone.fresh)}): stored as ${JSON.stringify(zone.activity)}, the account's first valuation dated ${zone.valuation ?? "never (none within a minute)"}`
+      ? `a deposit at 01:00 on 16/11 in Kolkata (19:30 UTC on 15/11), with the zone ${JSON.stringify(zone.setting)} (a fresh install's ${JSON.stringify(zone.fresh)}): stored as ${JSON.stringify(zone.activity)} (${utcInstant ? "that UTC instant" : "not that UTC instant"}), the account's first valuation dated ${zone.valuation ?? "never (none within a minute)"}`
       : failedStep("unsetZone"),
-    "the valuation's day only: the holdings read on that day aren't compared");
+    "the activity's stored instant and the first valuation's date only: the holdings on that day aren't compared");
 
   const frame = ok(probe.frame);
   const request = frame?.request as Row | string | undefined;
   add(true, "navigator.locks in the add-on's frame is missing or refuses with a SecurityError", !!frame && (frame.locks === "missing" || ((request as Row)?.rejected as Row)?.name === "SecurityError"),
     frame ? `locks ${frame.locks}, request ${JSON.stringify(request)}` : failedStep("frame"));
-  add(false, "crypto.randomUUID in the add-on's frame", "observed", frame ? `randomUUID: ${frame.randomUUID}; secure context: ${frame.secureContext} (127.0.0.1 is a secure context; a LAN address over plain HTTP isn't)` : failedStep("frame"));
+  add(false, "crypto.randomUUID in the add-on's frame", "observed", frame ? `randomUUID: ${frame.randomUUID}; secure context: ${frame.secureContext}` : failedStep("frame"),
+    "127.0.0.1 is a secure context: it doesn't show a plain-HTTP install on a LAN address, where randomUUID is missing");
   const unsub = ok(probe.unsubscribe);
   add(true, "An event unsubscribe returns a promise", unsub?.returnsPromise === true, unsub ? `returns a promise: ${unsub.returnsPromise}` : failedStep("unsubscribe"));
 
@@ -190,11 +195,13 @@ export function probeItems(
   const minuteLater = persistence.find((p) => p.when === "a minute later");
   const same = (p?: Row) => !!p && JSON.stringify(p.found) === JSON.stringify(p.persisted) && (p.persisted as unknown[]).length > 0;
   const lag = first?.persistenceLagMs;
-  add(true, "Once import resolves with a summary, no row of that submission is stored later (§7.2's second stated assumption)", imported && same(atResolution) && same(minuteLater) && typeof lag === "number",
+  // Two observations, named as such: the persisted rows in the first read after the resolution, and in
+  // a read a minute later. That nothing lands after the resolution stays §7.2's stated assumption.
+  add(true, "Every row import reports persisted is in the first read after its resolution, and still a minute later (on §7.2's second stated assumption)", imported && same(atResolution) && same(minuteLater) && typeof lag === "number",
     imported
-      ? `in the probe's account, read within ${lag ?? "?"} ms of the resolution: ${(atResolution?.found as unknown[] | undefined)?.length ?? "no read"} rows found for ${(atResolution?.persisted as unknown[] | undefined)?.length ?? "?"} persisted; a minute later ${(minuteLater?.found as unknown[] | undefined)?.length ?? "no read"}; the IDs ${same(atResolution) && same(minuteLater) ? "equal the persisted rows'" : "differ"}`
+      ? `in the probe's account: the first read, answered within ${lag ?? "?"} ms of the resolution, found ${(atResolution?.found as unknown[] | undefined)?.length ?? "no read"} rows for ${(atResolution?.persisted as unknown[] | undefined)?.length ?? "?"} persisted; the read a minute later ${(minuteLater?.found as unknown[] | undefined)?.length ?? "no read"}; the IDs ${same(atResolution) && same(minuteLater) ? "equal the persisted rows'" : "differ"}`
       : why,
-    imported ? `a row stored within those ${lag ?? "?"} ms after the resolution would count as stored at it` : undefined);
+    imported ? `a row written between the resolution and that first read (up to ${lag ?? "?"} ms) would pass too: that nothing is stored after the resolution stays §7.2's assumption` : undefined);
   add(false, "How soon onUpdateComplete follows an import whose holdings it reflects", "observed",
     imported
       ? `first completion event ${first!.firstEventAfterImportMs ?? "never"} ms after import resolved; first holdings read matching the replay began ${first!.firstMatchingHoldingsReadMs ?? "never"} ms after; ${first!.holdingsReads} holdings reads in all${first!.expectedError ? `; the replay's holdings couldn't be named by asset (${JSON.stringify(first!.expectedError)})` : ""}`
@@ -258,8 +265,8 @@ export function probeItems(
     const gone = query("SELECT a.asset_id, s.instrument_symbol FROM activities a LEFT JOIN assets s ON s.id = a.asset_id WHERE a.account_id = ? AND a.source_record_id = ?", acct, `${PREFIX}probe-asset-EXGONE`)[0];
     add(true, "A sent asset ID whose asset is gone is dropped and the row resolved by its instrument key", !!gone && gone.asset_id !== prepared.EXGONE && gone.instrument_symbol === "EXGONE",
       gone ? `stored on ${gone.asset_id === prepared.EXGONE ? "the deleted ID" : "another asset"} with symbol ${gone.instrument_symbol}` : "no row stored");
-    add(false, "getHoldings right after an import (a recalculation pending)", "observed", `before the import ${JSON.stringify(at.holdingsBefore)}; right after it ${JSON.stringify(at.holdingsRightAfter)}`,
-      "a fresh account with no position before: it doesn't show that a pending recalculation returns the previous holdings rather than none");
+    add(false, "getHoldings read immediately after an import, and before it", "observed", `before the import ${JSON.stringify(at.holdingsBefore)}; immediately after it ${JSON.stringify(at.holdingsRightAfter)}`,
+      "whether a recalculation was pending at that read isn't measured, and the account had no position before: it doesn't show what a pending recalculation returns");
   } else add(true, "Trades on prepared assets (multipliers, inactive, manual, deleted)", false, failedStep("assetTrades"));
 
   for (const [name, why] of [

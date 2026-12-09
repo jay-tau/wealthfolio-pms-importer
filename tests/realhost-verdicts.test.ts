@@ -15,7 +15,7 @@ const verdicts = (probe: Row, persistence: Row[] = []) => new Map(probeItems(pro
 const FIRST = "The full first drop (s01) imports through the host layer on the real SDK";
 const WORKER = "The analysis worker runs in Wealthfolio's add-on frame";
 const MARK = "The mark-to-resolution time of a representative full first drop (§7.2's first stated assumption)";
-const PERSIST = "Once import resolves with a summary, no row of that submission is stored later (§7.2's second stated assumption)";
+const PERSIST = "Every row import reports persisted is in the first read after its resolution, and still a minute later (on §7.2's second stated assumption)";
 const EVENTS = "How soon onUpdateComplete follows an import whose holdings it reflects";
 const ORDER = "activities.getAll returns an account's activities newest first (by date)";
 const TIE = "activities.getAll lists activities on the same instant newest created first";
@@ -84,4 +84,23 @@ test("realhost verdicts: the same-instant order passes only with both rows dated
   assert.equal(tie([["o", "2026-11-16T03:30:00+00:00", "y"], ["n", "2026-11-16T03:30:00+00:00", "x"]]), "FAIL");
   assert.equal(tie([["n", "", "x"], ["o", "", "y"]]), "FAIL", "no dates can't count as the same instant");
   assert.equal(tie([["n", "2026-11-16T03:30:00+00:00", "x"]]), "FAIL");
+});
+
+test("realhost verdicts: the unset zone passes only with the activity stored at its UTC instant, as UTC, and the valuation on that day", () => {
+  const UTC = "An unset timezone (\"\") stores an activity at its UTC instant on its UTC day, and dates the account's first valuation that UTC day";
+  const verdict = (zone: Row) => probeItems({ unsetZone: { ok: true, value: {} } }, [], {}, SEEDED, zone, noQuery).find((i) => i.item === UTC)!.verdict;
+  assert.equal(verdict(ZONE), "PASS");
+  assert.equal(verdict({ ...ZONE, activity: "2026-11-15T19:30:00Z" }), "PASS");
+  assert.equal(verdict({ ...ZONE, activity: null }), "FAIL", "no stored activity");
+  assert.equal(verdict({ ...ZONE, activity: "2026-11-16T01:00:00+05:30" }), "FAIL", "the same instant, not written as UTC");
+  assert.equal(verdict({ ...ZONE, activity: "2026-11-15T19:31:00+00:00" }), "FAIL", "another instant");
+  assert.equal(verdict({ ...ZONE, valuation: "2026-11-16" }), "FAIL", "the valuation on the zone's day");
+  assert.equal(verdict({ ...ZONE, setting: "Asia/Kolkata" }), "FAIL", "read with a zone set");
+});
+
+test("realhost verdicts: the loopback randomUUID observation says what it doesn't show", () => {
+  const item = probeItems({ frame: { ok: true, value: { locks: "missing", randomUUID: "function", secureContext: true } } }, [], {}, SEEDED, ZONE, noQuery)
+    .find((i) => i.item === "crypto.randomUUID in the add-on's frame")!;
+  assert.equal(item.verdict, "OBSERVED");
+  assert.match(item.limits ?? "", /plain-HTTP install/);
 });
