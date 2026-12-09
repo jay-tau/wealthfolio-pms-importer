@@ -1797,23 +1797,26 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   `accounts.getAll` with `includeArchived` true lists archived accounts, and `activities.getAll`
   leaves their activities out; `getHoldings` while a recalculation is pending returns the account's
   last calculated holdings, with no freshness signal to the add-on (it rejects only when nothing is
-  calculated yet or the inputs are unavailable: holdings_read.rs, so the in-app check's limit of §6
-  stands), `assets.getProfile` of a deleted asset rejects with `not_found` on the web build (checked
+  calculated yet or the inputs are unavailable: holdings_read.rs, a pinned-source reading, so the
+  in-app check's limit of §6 stands; the run records only a read immediately before and after an
+  import into an account with no position), `assets.getProfile` of a deleted asset rejects with `not_found` on the web build (checked
   in Docker) and `internal_error` on desktop (a pinned-source check:
   apps/tauri/src/commands/asset.rs, apps/frontend/src/adapters/tauri/core.ts,
   apps/frontend/src/lib/backend-error.ts); a native call that times out rejects with no code, the
   error coming from the native client's own timer (a pinned-source check); the add-on handles only
   `not_found` specially; holdings floats are rust_decimal
   1.43.0's `to_f64`; an ETF's trades resolve to an existing EQUITY asset at `checkImport`; an unset
-  timezone setting ("") books activities and holdings on UTC days; `checkImport` flags a repeated
+  timezone setting ("") stores an activity at its UTC instant on its UTC day and dates the account's
+  first valuation that day (the holdings on that day aren't compared); `checkImport` flags a repeated
   record ID within one submission with `duplicateOfLineNumber`; a trade on an asset with a contract
   multiplier other than 1 is stored flagged for review; an asset with activities can't be deleted;
   `activities.getAll` returns an account's activities newest first (by date, then creation); on the
-  clean first drop, once `import` resolves with a summary, no row of that submission is stored later
-  (§7.2's second stated assumption): at a signal from the browser scenario when the call resolves
-  (the spike otherwise reads the database only after the scenario ends), and again a minute later
-  without retrying, the test account's activities are queried by the submission's namespaced source
-  record IDs, and the activity IDs found must be the returned `persistedRows`' (the spike's
+  clean first drop, two observations bearing on §7.2's second stated assumption (once `import`
+  resolves with a summary, no row of that submission is stored later), which stays an assumption:
+  at a signal from the probe when the call resolves (the read's delay after it recorded), and again
+  a minute later without retrying, the test account's activities are queried by the submission's
+  namespaced source record IDs, and the activity IDs found must be the returned `persistedRows`' (a
+  row written between the resolution and that first read would pass too; the spike's
   duplicate-only call returns none, so it can't be the probe); `checkImport` fills a resolved row's
   quote mode from its asset, and the ticker search reports an existing asset's; `checkImport` fills
   a blank currency from the asset a row's ID names and a cash row's from the account, and makes no
@@ -1836,10 +1839,11 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   serde_json's refusal of account metadata; `checkImport`'s provider requests (they need
   Wealthfolio's debug log); and plain-HTTP random generation (127.0.0.1 is a secure context, so it
   needs a LAN address). The two desktop items (`internal_error`, a native timeout's missing code)
-  are pinned-source checks, not run. Recorded, not asserted (OBSERVED): `getHoldings` while a
-  recalculation is pending (the probe's account has no earlier position, so it doesn't show the last
-  calculated holdings coming back), holdings floats (the cash figure only), and how soon
-  `onUpdateComplete` follows an import.
+  are pinned-source checks, not run. Recorded, not asserted (OBSERVED): `getHoldings` read
+  immediately before and after an import (whether a recalculation was pending isn't measured, and the
+  probe's account has no earlier position, so it doesn't show the last calculated holdings coming
+  back), holdings floats (the cash figure only), how soon `onUpdateComplete` follows an import, and
+  `crypto.randomUUID` on 127.0.0.1 (a secure context: not a plain-HTTP install on a LAN address).
 - **Private proof run** (manual): the user's real exports in a throwaway, unpaired Wealthfolio
   profile, never the live one. Real files, the profile and notes stay outside the repo;
   `.gitignore` covers `*.db`, `*.sqlite*` and `proof*/`.
