@@ -5,10 +5,10 @@
 
 import { type AnalyseInput, type Analysed, type ComputeStage, analyseAndCheck, parseTexts } from "./compute.ts";
 import { revive } from "./revive.ts";
-import type { Drop } from "../wealthspectrum/index.ts";
+import type { Drop, DropText } from "../wealthspectrum/index.ts";
 
 export type WorkerRequest =
-  | { id: number; kind: "parse"; texts: string[] }
+  | { id: number; kind: "parse"; texts: DropText[] }
   | { id: number; kind: "analyse"; input: AnalyseInput };
 
 export type WorkerReply =

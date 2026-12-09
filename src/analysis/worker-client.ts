@@ -133,7 +133,7 @@ export function workerCompute(spawn: () => WorkerLike, options: WorkerComputeOpt
     });
   }
   return {
-    parse: (texts: readonly string[]) => job<Drop>((id) => ({ id, kind: "parse", texts: [...texts] }), (stage) => parseTexts(texts, stage)),
+    parse: (texts) => job<Drop>((id) => ({ id, kind: "parse", texts: [...texts] }), (stage) => parseTexts(texts, stage)),
     analyse: (input: AnalyseInput) => job<Analysed>((id) => ({ id, kind: "analyse", input }), (stage) => analyseAndCheck(input, stage)),
   };
 }

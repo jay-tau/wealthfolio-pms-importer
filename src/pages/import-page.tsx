@@ -20,7 +20,7 @@ import {
   type Evaluation, type HostDeps, type ImportOutcome, type ImportStage, HostError, clearDeletedAsset, evaluateDrop, importDrop, periodGateReport,
 } from "../host/index.ts";
 import { LIMITS } from "../wealthspectrum/limits.ts";
-import type { Drop } from "../wealthspectrum/index.ts";
+import type { Drop, DropText } from "../wealthspectrum/index.ts";
 import { FirstRunQuestions } from "../components/first-run/index.ts";
 import { CheckScreen } from "../components/check-screen/check-screen.tsx";
 import { DropZone, ReportChecklist } from "../components/check-screen/drop-zone.tsx";
@@ -33,15 +33,15 @@ const errorText = (e: unknown) => (e instanceof HostError ? e.message : "Wealthf
 
 /**
  * A dropped file's text, read as the portal's UTF-8 with any byte-order mark kept (the parser refuses
- * one). The parser gets a size-only placeholder for an oversized file.
+ * one). Preflight refusals go to the parser in the file's original position.
  */
-async function fileText(file: File): Promise<string | undefined> {
-  if (file.size > LIMITS.bytes) return " ".repeat(LIMITS.bytes + 1);
+async function fileText(file: File): Promise<DropText> {
+  if (file.size > LIMITS.bytes) return { refused: "file-too-large" };
   const bytes = await file.arrayBuffer();
   try {
     return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {
-    return undefined;
+    return { refused: "invalid-utf8" };
   }
 }
 
@@ -64,7 +64,7 @@ interface Shown {
 }
 
 /** What went wrong with the last read or check, and how to try again. */
-type Problem = { text: string; retry: "read" | "check" };
+type Problem = { text: string; retry: "read" | "check"; importError?: true };
 
 export function ImportPage({ deps, spawn }: {
   deps: HostDeps;
@@ -193,12 +193,7 @@ export function ImportPage({ deps, spawn }: {
       // More files than the parser takes aren't read at all: it refuses them by their count.
       const texts = files.length > LIMITS.files ? files.map(() => "") : await Promise.all(files.map(fileText));
       if (!live()) return;
-      const bad = texts.indexOf(undefined);
-      if (bad !== -1) {
-        setProblem({ text: `File ${bad + 1} isn't valid UTF-8. Download the reports again.`, retry: "check" });
-        return;
-      }
-      const read = await compute(mine.controller.signal, (stage) => live() && setBusy((b) => (b ? { ...b, stage } : b))).parse(texts.map((text) => text ?? ""));
+      const read = await compute(mine.controller.signal, (stage) => live() && setBusy((b) => (b ? { ...b, stage } : b))).parse(texts);
       if (!live()) return;
       shown.current = { id: dropId, drop: read };
       setDrop(read);
@@ -252,7 +247,7 @@ export function ImportPage({ deps, spawn }: {
     } catch (e) {
       if (shown.current.id === dropId) {
         setEvaluation(undefined);
-        setProblem({ text: errorText(e), retry: "read" });
+        setProblem({ text: errorText(e), retry: "read", importError: true });
       }
     } finally {
       writing.current = undefined;
@@ -309,7 +304,7 @@ export function ImportPage({ deps, spawn }: {
         <div><Button type="button" variant="outline" disabled={writingNow} onClick={checkAgain}>{TEXT.checkAgain}</Button></div>
       )}
       {problem && (
-        <div role="alert" className="flex flex-col gap-2 text-sm text-destructive">
+        <div role="alert" data-import-error={problem.importError ? "" : undefined} className="flex flex-col gap-2 text-sm text-destructive">
           <p>{problem.text}</p>
           {statement && accountId !== undefined && !busy && (
             <div><Button type="button" variant="outline" disabled={writingNow} onClick={checkAgain}>{problem.retry === "read" ? TEXT.readAgain : TEXT.checkAgain}</Button></div>

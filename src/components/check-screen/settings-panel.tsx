@@ -28,6 +28,15 @@ interface Row {
 /** A fixed text: a host error's own, or a fixed sentence (never a thrown value's text). */
 const errorText = (e: unknown) => (e instanceof HostError ? e.message : "Wealthfolio couldn't be reached. Try again.");
 
+async function readWithinDeadline<T>(clock: HostDeps["clock"], read: Promise<T>): Promise<T | undefined> {
+  const timer = new AbortController();
+  try {
+    return await Promise.race([read.catch(() => undefined), clock.sleep(30_000, timer.signal).then(() => undefined)]);
+  } finally {
+    timer.abort();
+  }
+}
+
 interface Mapping {
   isin: string;
   listing: StoredListing;
@@ -94,9 +103,12 @@ function MappingRow({ deps, isin, listing, off, onBusy, onChanged }: {
       setCard((c) => ({ ...c, problem: errorText(e) }));
     } finally {
       // The turn is given back only once the panel is read again and the drop's re-check has started.
-      await onChanged();
-      setBusy(false);
-      onBusy(false);
+      try {
+        await onChanged();
+      } finally {
+        setBusy(false);
+        onBusy(false);
+      }
     }
   };
 
@@ -166,12 +178,10 @@ export function SettingsPanel({ deps, disabled, refresh, onBusy, onChanged }: {
   /** Something here changed what's stored (a release, a Forget, a listing): the page checks its drop again. */
   onChanged: () => void;
 }) {
-  const [rows, setRows] = useState<Row[] | undefined>(undefined);
-  const [mappings, setMappings] = useState<Mapping[] | undefined>(undefined);
+  const [rows, setRows] = useState<Row[] | null | undefined>(undefined);
+  const [mappings, setMappings] = useState<Mapping[] | null | undefined>(undefined);
   /** A listing change is being confirmed: the panel is busy (it writes). */
   const [changing, setChanging] = useState(false);
-  const [accountsFailed, setAccountsFailed] = useState(false);
-  const [listingsFailed, setListingsFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   /**
    * The account whose Forget is being confirmed, by its ID (kept in this component's state, never put
@@ -180,41 +190,38 @@ export function SettingsPanel({ deps, disabled, refresh, onBusy, onChanged }: {
   const [confirming, setConfirming] = useState<string | undefined>(undefined);
   /** An outcome, and the account it's about (kept here, never in the page). */
   const [outcome, setOutcome] = useState<{ account: string; text: string } | undefined>(undefined);
-  const latest = useRef<Promise<[void, void]> | undefined>(undefined);
+  const latest = useRef(0);
+  const actionRead = useRef(false);
+  const refreshPending = useRef(false);
 
   const read = useCallback(() => {
-    const reading = Promise.all([
-      readRows(deps).then((fresh) => {
-        if (latest.current !== reading) return;
-        setRows(fresh);
-        setAccountsFailed(false);
-      }, () => {
-        if (latest.current === reading) setAccountsFailed(true);
+    const mine = ++latest.current;
+    return Promise.all([
+      readWithinDeadline(deps.clock, readRows(deps)).then((fresh) => {
+        if (latest.current === mine) setRows(fresh ?? null);
       }),
-      listMappings(deps.host).then((listed) => {
-        if (latest.current !== reading) return;
-        setMappings(listed);
-        setListingsFailed(false);
-      }, () => {
-        if (latest.current === reading) setListingsFailed(true);
+      readWithinDeadline(deps.clock, listMappings(deps.host)).then((listed) => {
+        if (latest.current === mine) setMappings(listed ?? null);
       }),
     ]);
-    latest.current = reading;
-    return reading;
   }, [deps]);
 
   useEffect(() => {
-    void read();
+    if (actionRead.current) refreshPending.current = true;
+    else void read();
   }, [read, refresh]);
 
   /** After any action here: the panel read again, then the page's re-check started (still in turn). */
   const followUp = async () => {
-    let reading = read();
-    await reading;
-    // A check can refresh the panel while the action's own read is still pending.
-    while (latest.current && latest.current !== reading) {
-      reading = latest.current;
-      await reading;
+    actionRead.current = true;
+    try {
+      await read();
+    } finally {
+      actionRead.current = false;
+      if (refreshPending.current) {
+        refreshPending.current = false;
+        void read();
+      }
     }
     onChanged();
   };
@@ -227,11 +234,12 @@ export function SettingsPanel({ deps, disabled, refresh, onBusy, onChanged }: {
     } catch (e) {
       setOutcome({ account: accountId, text: errorText(e) });
     } finally {
-      // The turn is held to the end: only then can Import, a clear or another action begin (or a
-      // drop come).
-      await followUp();
-      setBusy(false);
-      onBusy(false);
+      try {
+        await followUp();
+      } finally {
+        setBusy(false);
+        onBusy(false);
+      }
     }
   };
   /** A listing change's turn: the page's first, then the panel's own busy state. */
@@ -243,6 +251,8 @@ export function SettingsPanel({ deps, disabled, refresh, onBusy, onChanged }: {
   };
 
   const off = disabled || busy || changing;
+  const accountsFailed = rows === null;
+  const listingsFailed = mappings === null;
   return (
     <section aria-label={TEXT.settingsTitle} aria-busy={busy || changing} className="flex flex-col gap-3 border-t pt-4">
       <h2 className="font-medium">{TEXT.settingsTitle}</h2>

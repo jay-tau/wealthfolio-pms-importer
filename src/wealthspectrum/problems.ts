@@ -28,6 +28,7 @@ const CODES = {
   "too-many-fields": { check: "C1", unsupported: false, text: "has more than 64 fields, more than any report this add-on reads" },
   "number-too-large": { check: "C1", unsupported: false, text: "has a number with more than 15 digits before the decimal point" },
   // Reading the file (C1)
+  "invalid-utf8": { check: "C1", unsupported: false, text: "isn't valid UTF-8. Download the reports again" },
   "not-csv": { check: "C1", unsupported: false, text: "isn't a readable CSV file (a quoted field is broken)" },
   encoding: { check: "C1", unsupported: true, text: "isn't encoded as the portal exports it (a byte-order mark or Windows line endings)" },
   unrecognised: { check: "C1", unsupported: true, text: "isn't a recognised WealthSpectrum report" },

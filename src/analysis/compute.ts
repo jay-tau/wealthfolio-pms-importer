@@ -7,7 +7,7 @@
 // it read.
 
 import { type AccountFacts, type CheckReport, type DropAnalysis, type DropInput, analyseDrop, checkDrop } from "../core/index.ts";
-import { type Drop, readDrop } from "../wealthspectrum/index.ts";
+import { type Drop, type DropText, readDrop } from "../wealthspectrum/index.ts";
 
 /** What analyseDrop takes, and the account facts checkDrop adds (C3). */
 export interface AnalyseInput extends DropInput {
@@ -24,7 +24,7 @@ export type ComputeStage = "start" | "read" | "analyse" | "check";
 
 export interface Compute {
   /** The parser: each file's kind and problems, and the statement when nothing refuses it. */
-  parse(texts: readonly string[]): Promise<Drop>;
+  parse(texts: readonly DropText[]): Promise<Drop>;
   /** analyseDrop, then checkDrop on its result: the two always run together, back to back. */
   analyse(input: AnalyseInput): Promise<Analysed>;
 }
@@ -40,7 +40,7 @@ export function analyseAndCheck(input: AnalyseInput, stage: (s: ComputeStage) =>
 }
 
 /** The parser, in this thread. */
-export function parseTexts(texts: readonly string[], stage: (s: ComputeStage) => void = () => {}): Drop {
+export function parseTexts(texts: readonly DropText[], stage: (s: ComputeStage) => void = () => {}): Drop {
   stage("read");
   return readDrop(texts);
 }

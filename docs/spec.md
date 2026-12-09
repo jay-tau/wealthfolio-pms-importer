@@ -1518,9 +1518,9 @@ Step 8's reading of the page:
 - **Drop.** The drop zone takes files by drag or a file chooser; the checklist names each report,
   whether it's required, needed only with a sale (Capital Gain/Loss) or with trades pending at `to`
   (Portfolio Appraisal), or optional (Capital Register), and ticks it with the position of the file
-  recognised as it. A file with invalid UTF-8 is refused by position, and any byte-order mark is
-  kept for the parser to refuse. Oversized files are refused by size without being read; a drop
-  of more files than the parser takes isn't read at all.
+  recognised as it. Invalid UTF-8 and oversized files are each refused by position. The page
+  keeps byte-order marks for the parser to refuse and skips reading oversized files or a drop
+  with more files than the parser takes.
 - **Reading and checking** run in the analysis worker (§2) and show their stage (reading the files,
   reading Wealthfolio, pairing and replaying, checking), the seconds taken and Cancel. A new drop
   cancels a running one; a cancelled check shows nothing of its result and offers to check again,
@@ -1548,7 +1548,10 @@ Step 8's reading of the page:
   open batch never handed to `import`, "Release the unfinished import"; each outcome is said in
   fixed words, the panel is read again, and the page checks its drop again (not a drop whose check
   was cancelled, nor one just imported, whose outcome stays). A Forget's confirmation belongs to its
-  account, whatever rows a later read adds or drops around it. Below them, the
+  account, whatever rows a later read adds or drops around it. Account and listing reads publish
+  independently. After 30 seconds without a result, or on a rejected read, the affected section
+  clears its rows and offers "Read Wealthfolio again". A refresh requested during an action's
+  read-back runs after that read-back. Below the accounts are the
   confirmed listings (§5, the `isins` index's mappings): each ISIN with its listing's symbol on NSE,
   and "Change listing…", which first asks whether the listing can change (`changeBlock`: imported
   activities, an unfinished import, or an account that can't show its trades) and, when it can't,
@@ -1557,8 +1560,8 @@ Step 8's reading of the page:
   (§5's change guard again at the write, its refusal shown on the card), then the panel is read
   again and the page checks its drop again. This is `listing-spelling`'s way out: release the
   unsent import, change the listing, drop the files again. The panel is off while an import runs,
-  and while a change is being confirmed. A listing card's search runs from its button or Enter, never
-  a form's submission, which an iframe sandboxed without `allow-forms` (3.13.1's) drops.
+  and while a change is being confirmed. A listing card's button or Enter outside input method
+  composition starts a search. The iframe's sandbox omits `allow-forms` in 3.13.1.
 - **Writes take turns.** The page's writes (an import, a Settings action, a deleted asset's clear)
   run one at a time, each holding the turn to its end: an import until its outcome shows, a Settings
   action until the panel is read again and the drop's re-check has started, a clear until it says
