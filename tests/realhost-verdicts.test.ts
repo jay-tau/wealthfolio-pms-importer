@@ -61,13 +61,14 @@ test("realhost verdicts: an imported first drop passes only with every sent row 
     ["a row not listed", { newestFirst: listed.slice(0, 2) }],
     ["nothing listed", { newestFirst: [] }],
     ["one row sent and listed", { sent: 1, newestFirst: listed.slice(0, 1) }],
-    ["a date missing", { newestFirst: [listed[0], ["", listed[1][1], "b"], listed[2]] }],
-    ["a creation time missing", { newestFirst: [listed[0], [listed[1][0], "", "b"], listed[2]] }],
+    ["a date missing (in order otherwise)", { newestFirst: [listed[0], listed[1], ["", listed[2][1], "a"]] }],
+    ["a creation time missing (in order otherwise)", { newestFirst: [listed[0], listed[1], [listed[2][0], "", "a"]] }],
     ["oldest first", { newestFirst: [...listed].reverse() }],
     ["a tie listed oldest created first", { newestFirst: [listed[0], listed[2], listed[1]] }],
   ] as const) assert.equal(verdicts({ firstDrop: imported(over) }, persisted).get(ORDER)!.verdict, "FAIL", what);
-  // The worker item needs four jobs, each delivered by its own worker.
-  assert.equal(verdicts({ firstDrop: imported({ worker: { spawned: 4, results: 3 } }) }, persisted).get(WORKER)!.verdict, "FAIL");
+  // The worker item needs four jobs, each delivered by its own worker: a fifth started that never
+  // delivered (its job run in the frame) fails it.
+  assert.equal(verdicts({ firstDrop: imported({ worker: { spawned: 5, results: 4 } }) }, persisted).get(WORKER)!.verdict, "FAIL");
   assert.equal(verdicts({ firstDrop: imported({ worker: { spawned: 3, results: 3 } }) }, persisted).get(WORKER)!.verdict, "FAIL");
   // No read at the resolution, or one that differs: persistence fails.
   assert.equal(verdicts({ firstDrop: imported() }, persisted.slice(1)).get(PERSIST)!.verdict, "FAIL");
