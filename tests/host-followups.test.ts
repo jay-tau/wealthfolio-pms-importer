@@ -8,7 +8,6 @@ import { FakeHost } from "../src/host/fake.ts";
 import { KeyedQueue, ensureSalt } from "../src/host/index.ts";
 import { isSalt } from "../src/host/storage.ts";
 import type { ImportRow } from "../src/host/port.ts";
-import { readFileSync } from "node:fs";
 
 const trade = (accountId: string, over: Record<string, unknown> = {}) => ({
   accountId, activityType: "BUY", date: "2026-11-16T04:00:00Z", symbol: "EXIND", exchangeMic: "XNSE", instrumentType: "EQUITY", quantity: "1", unitPrice: "10",
@@ -147,16 +146,12 @@ test("fake request decoding: scientific and numeric decimals are read as rust_de
   assert.equal(big.amount, 2 ** 60);
 });
 
-test("messages: the salt writer refuses what the reader would, a non-string included; the pending-Create notice says how Create comes back", async () => {
+// The pending-Create notice's wording is checked where it's shown: tests/host-mounted.test.mjs.
+test("messages: the salt writer refuses what the reader would, a non-string included", async () => {
   assert.equal(isSalt("a".repeat(64)), true);
   for (const v of [["a".repeat(64)], "A".repeat(64), "a".repeat(63), 7]) assert.equal(isSalt(v), false, JSON.stringify(v));
   const host = new FakeHost();
   const random = { salt: () => ["a".repeat(64)] as unknown as string, generation: () => "g", submission: () => "s" };
   await assert.rejects(ensureSalt(host, random, new KeyedQueue()), RangeError);
   assert.equal(host.storage.has("salt"), false);
-  // The component's source (TSX, which Node doesn't load): its notice names the button to press.
-  const source = readFileSync("src/components/first-run/first-run-questions.tsx", "utf8");
-  const notice = /export const CREATE_PENDING =\s*"([^"]*)"/.exec(source)?.[1] ?? "";
-  assert.ok(notice.includes("Two minutes after that attempt, press Read Wealthfolio again"), notice);
-  assert.ok(source.includes('export const READ_AGAIN = "Read Wealthfolio again"'));
 });

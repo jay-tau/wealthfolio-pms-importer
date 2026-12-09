@@ -348,6 +348,8 @@ test("mounted: after a lost create, Create comes back only with a read two minut
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
   await p.getByText(/A new account may still appear/).waitFor();
+  // The notice on screen says how Create comes back: Read Wealthfolio again, two minutes on.
+  assert.match(await p.getByText(/A new account may still appear/).textContent(), /Two minutes after that attempt, press Read Wealthfolio again to bring Create back\./);
   await p.evaluate(() => {
     window.harness.host.createMode = "normal";
     window.harness.host.lateCreates = [];

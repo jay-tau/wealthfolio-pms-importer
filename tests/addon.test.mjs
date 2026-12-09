@@ -5,11 +5,12 @@ import { join, resolve } from "node:path";
 import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 
-// Bundles src/addon.tsx with esbuild (Vite's own), leaving the packages external, into a folder
-// inside node_modules so the externals resolve.
+// Bundles src/addon.tsx with esbuild (Vite's own), leaving the packages external, into the checkout's
+// gitignored `.cache/` (never node_modules, which may be shared or read-only): the externals resolve
+// from the repository's node_modules above it, as the mounted test's do.
 const esbuild = createRequire(createRequire(import.meta.url).resolve("vite"))("esbuild");
-await mkdir(resolve("node_modules/.cache"), { recursive: true });
-const temporary = await mkdtemp(resolve("node_modules/.cache/pms-addon-test-"));
+await mkdir(resolve(".cache"), { recursive: true });
+const temporary = await mkdtemp(resolve(".cache/pms-addon-test-"));
 after(() => rm(temporary, { recursive: true, force: true }));
 const outfile = join(temporary, "addon.mjs");
 // Vite's inline worker import (src/analysis/spawn.ts) becomes a stub class: esbuild doesn't read
