@@ -41,12 +41,15 @@ function CheckItem({ c }: { c: CheckView }) {
 }
 
 /**
- * The checks of a drop. With only `report` (the parser refused the files, C1 or C2), the checks after
- * them say they weren't run; with an `evaluation`, the host's refusals and the drop's summary too.
+ * The checks of a drop. With only `report` (the parser refused the files, C1 or C2; or, `reason`
+ * "period", C2's period gate refused them before anything was read), the checks after them say they
+ * weren't run; with an `evaluation`, the host's refusals and the drop's summary too.
  */
-export function CheckScreen({ report, evaluation, onClearAsset }: {
+export function CheckScreen({ report, evaluation, reason = "files", onClearAsset }: {
   report: CheckReport;
   evaluation?: Evaluation;
+  /** Why only the report shows: the files didn't read, or their period is out of range. */
+  reason?: "files" | "period";
   /** Offered beside an `asset-deleted` refusal: clear that security's deleted asset. */
   onClearAsset?: (security: number) => void;
 }) {
@@ -62,13 +65,13 @@ export function CheckScreen({ report, evaluation, onClearAsset }: {
         {v.text}
       </p>
       {s && <p className="text-sm">{TEXT.period(s.period.from, s.period.to)}</p>}
-      {parserOnly && <p className="text-sm">{TEXT.filesRefused}</p>}
+      {parserOnly && <p className="text-sm">{reason === "period" ? TEXT.periodRefused : TEXT.filesRefused}</p>}
       <ul className="flex flex-col gap-2" aria-label={TEXT.checksTitle}>
         {checks.map((c) => (
           <CheckItem key={c.check} c={c} />
         ))}
       </ul>
-      {parserOnly && <p className="text-sm text-muted-foreground">{TEXT.notChecked}</p>}
+      {parserOnly && <p className="text-sm text-muted-foreground">{reason === "period" ? TEXT.notCheckedPeriod : TEXT.notChecked}</p>}
       {other.length > 0 && (
         <div className="flex flex-col gap-1">
           <h3 className="font-medium">{TEXT.otherTitle}</h3>

@@ -45,9 +45,10 @@ const spawn = (): WorkerLike => {
  */
 let refusedWrites = 0;
 const WRITES = new Set(["storageSet", "storageDelete", "importActivities", "createAccount"]);
+// A refusal shows, and none of the page's own writes runs (an import, a Settings action, the
+// refusal's own Clear: data-writing).
 const refusalShows = () =>
-  document.querySelector('[data-verdict="differs"]') !== null && document.querySelector("[data-stage]") === null
-  && document.querySelector('section[aria-busy="true"]') === null;
+  document.querySelector('[data-verdict="differs"]') !== null && document.querySelector("[data-writing]") === null;
 
 let host: FakeHost;
 let deps: HostDeps;
@@ -181,6 +182,30 @@ const harness = {
       }
     });
   },
+  /**
+   * The next checkImport rejects (after the import's staging), and so does the record read after it:
+   * the failed import can't tell whether its batch is open.
+   */
+  failCheckImportThenStatus() {
+    let stage = 0;
+    host.hooks.push((e) => {
+      if (e.phase !== "before") return;
+      if (stage === 0 && e.name === "checkImport") {
+        stage = 1;
+        throw new Error("unreachable");
+      }
+      if (stage === 1 && e.name === "storageGet") {
+        stage = 2;
+        throw new Error("unreachable");
+      }
+    });
+  },
+  /** Which build's errors the fake gives: "web" says not_found for a deleted asset. */
+  setBuild(build: "web" | "desktop") {
+    host.build = build;
+  },
+  /** An asset's ID by its symbol (the first). */
+  assetIdOf: (symbol: string) => host.assets.find((a) => a.symbol === symbol)?.id ?? null,
   /** Analysis workers alive now, and started so far. */
   workers: () => ({ live: live.size, started }),
   /**

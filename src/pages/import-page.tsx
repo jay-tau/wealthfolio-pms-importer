@@ -1,16 +1,21 @@
 // The add-on's page (spec §8): drop the reports, answer the first-run questions, read the check
 // screen, import. Each drop is a job of its own: reading its files and checking it run in the analysis
 // worker (src/analysis), with their stage, the seconds they've taken, and Cancel; a new drop cancels
-// the running one, whose results are then never shown. The import itself can't be cancelled (it holds
-// the account's lock and writes), so while it runs nothing else can be dropped or pressed. The page
-// shows positions, counts and fixed text only (components/check-screen/view.ts).
+// the running one, whose results are then never shown. Everything asynchronous is bound to the drop
+// it started for: a check, an import's outcome, a cleared asset or a Settings change lands only while
+// that drop is still the one shown, and a new drop voids the old one's evaluation. The import itself
+// can't be cancelled (it holds the account's lock and writes), so while it runs nothing else can be
+// dropped or pressed; Settings' writes and Import take turns. The page shows positions, counts and
+// fixed text only (components/check-screen/view.ts).
 
 import { Button } from "@wealthfolio/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Compute, type ComputeStage, inlineCompute } from "../analysis/compute.ts";
-import { Cancelled, type WorkerLike, workerCompute } from "../analysis/worker-client.ts";
+import { AnalysisFailed, Cancelled, type WorkerLike, workerCompute } from "../analysis/worker-client.ts";
 import { problemReport } from "../core/index.ts";
-import { type Evaluation, type HostDeps, type ImportOutcome, type ImportStage, HostError, clearDeletedAsset, evaluateDrop, importDrop } from "../host/index.ts";
+import {
+  type Evaluation, type HostDeps, type ImportOutcome, type ImportStage, HostError, clearDeletedAsset, evaluateDrop, importDrop, periodGateReport,
+} from "../host/index.ts";
 import { LIMITS } from "../wealthspectrum/limits.ts";
 import type { Drop } from "../wealthspectrum/index.ts";
 import { FirstRunQuestions } from "../components/first-run/index.ts";
@@ -39,6 +44,17 @@ const STAGE_TEXT: Record<Busy["stage"], string> = {
   host: TEXT.readingWealthfolio, start: TEXT.analysing, read: TEXT.reading, analyse: TEXT.analysing, check: TEXT.checking,
 };
 
+/** The drop on screen: every asynchronous result lands only while its drop is still this one. */
+interface Shown {
+  id: number;
+  drop?: Drop;
+  /** The account the first run settled, once it has. */
+  accountId?: string;
+}
+
+/** What went wrong with the last read or check, and how to try again. */
+type Problem = { text: string; retry: "read" | "check" };
+
 export function ImportPage({ deps, spawn }: {
   deps: HostDeps;
   /** Starts an analysis worker; without one, the work runs in this frame. */
@@ -49,15 +65,23 @@ export function ImportPage({ deps, spawn }: {
   const [evaluation, setEvaluation] = useState<Evaluation | undefined>(undefined);
   const [busy, setBusy] = useState<Busy | undefined>(undefined);
   const [notice, setNotice] = useState<string | undefined>(undefined);
-  const [problem, setProblem] = useState<string | undefined>(undefined);
+  const [problem, setProblem] = useState<Problem | undefined>(undefined);
   const [importing, setImporting] = useState<ImportStage | undefined>(undefined);
   const [outcome, setOutcome] = useState<ImportOutcome | undefined>(undefined);
   const [clearText, setClearText] = useState<string | undefined>(undefined);
   const [refresh, setRefresh] = useState(0);
+  /** A Settings action is writing: Import waits for it (and Settings for an import). */
+  const [settingsBusy, setSettingsBusy] = useState(false);
+  /** A deleted asset is being cleared from its listing (a write, offered by its refusal). */
+  const [clearing, setClearing] = useState(false);
   const [, setTick] = useState(0);
   /** The running job: a new drop or Cancel aborts it, and only its own results land. */
   const job = useRef<{ id: number; controller: AbortController } | undefined>(undefined);
   const jobs = useRef(0);
+  const shown = useRef<Shown>({ id: 0 });
+  const drops = useRef(0);
+  /** Who is writing now, set synchronously: Import, Settings' actions and Clear take turns. */
+  const writing = useRef<"import" | "settings" | "clear" | undefined>(undefined);
 
   const newJob = () => {
     job.current?.controller.abort();
@@ -78,15 +102,26 @@ export function ImportPage({ deps, spawn }: {
     return () => clearInterval(timer);
   }, [busy, evaluation]);
 
-  /** Checks the drop against Wealthfolio (evaluateDrop), its analysis in the worker. */
-  const check = useCallback(async (statementDrop: Drop, account: string) => {
+  // The page goes: its job ends with it (its worker too), and nothing it started lands.
+  useEffect(() => () => {
+    job.current?.controller.abort();
+    shown.current = { id: -1 };
+  }, []);
+
+  /** Checks the shown drop against Wealthfolio (evaluateDrop), its analysis in the worker. */
+  const check = useCallback(async (dropId: number) => {
+    const s = shown.current;
+    if (s.id !== dropId || !s.drop?.statement || s.accountId === undefined) return;
+    const statement = s.drop.statement;
     const mine = newJob();
+    const live = () => current(mine.id) && shown.current.id === dropId;
     setEvaluation(undefined);
     setOutcome(undefined);
     setProblem(undefined);
+    setNotice(undefined);
     setClearText(undefined);
     setBusy({ kind: "checking", stage: "host", since: Date.now() });
-    const onStage = (stage: ComputeStage) => current(mine.id) && setBusy((b) => (b ? { ...b, stage } : b));
+    const onStage = (stage: ComputeStage) => live() && setBusy((b) => (b ? { ...b, stage } : b));
     const worker = compute(mine.controller.signal, onStage);
     const tracked: Compute = {
       parse: worker.parse,
@@ -94,27 +129,33 @@ export function ImportPage({ deps, spawn }: {
         try {
           return await worker.analyse(input);
         } finally {
-          if (current(mine.id)) setBusy((b) => (b ? { ...b, stage: "host" } : b));
+          if (live()) setBusy((b) => (b ? { ...b, stage: "host" } : b));
         }
       },
     };
     try {
-      const e = await evaluateDrop({ ...deps, compute: tracked }, account, statementDrop.statement!);
-      if (!current(mine.id)) return;
+      const e = await evaluateDrop({ ...deps, compute: tracked }, s.accountId, statement);
+      if (!live()) return;
       setEvaluation(e);
       // What Settings lists may have changed (the first run's answers, another tab's): it reads again.
       setRefresh((r) => r + 1);
     } catch (e) {
-      if (!current(mine.id) || e instanceof Cancelled) return;
-      setProblem(errorText(e));
+      if (!live() || e instanceof Cancelled) return;
+      setProblem(e instanceof AnalysisFailed ? { text: e.message, retry: "check" } : { text: errorText(e), retry: "read" });
     } finally {
-      if (current(mine.id)) setBusy(undefined);
+      if (live()) setBusy(undefined);
     }
   }, [deps, compute]);
 
+  /** The shown drop checked again (Check again, a Settings change): never another drop. */
+  const checkAgain = () => void check(shown.current.id);
+
   const onFiles = useCallback(async (files: File[]) => {
-    if (importing) return;
+    if (writing.current === "import") return;
     const mine = newJob();
+    const dropId = ++drops.current;
+    // From here the old drop's evaluation, outcome and follow-ups are void.
+    shown.current = { id: dropId };
     setDrop(undefined);
     setAccountId(undefined);
     setEvaluation(undefined);
@@ -123,20 +164,22 @@ export function ImportPage({ deps, spawn }: {
     setProblem(undefined);
     setClearText(undefined);
     setBusy({ kind: "reading", stage: "read", since: Date.now() });
+    const live = () => current(mine.id) && shown.current.id === dropId;
     try {
       // More files than the parser takes aren't read at all: it refuses them by their count.
       const texts = files.length > LIMITS.files ? files.map(() => "") : await Promise.all(files.map(fileText));
-      if (!current(mine.id)) return;
-      const read = await compute(mine.controller.signal, (stage) => current(mine.id) && setBusy((b) => (b ? { ...b, stage } : b))).parse(texts);
-      if (!current(mine.id)) return;
+      if (!live()) return;
+      const read = await compute(mine.controller.signal, (stage) => live() && setBusy((b) => (b ? { ...b, stage } : b))).parse(texts);
+      if (!live()) return;
+      shown.current = { id: dropId, drop: read };
       setDrop(read);
     } catch (e) {
-      if (!current(mine.id) || e instanceof Cancelled) return;
-      setProblem(e instanceof Error && e.name === "AnalysisFailed" ? e.message : errorText(e));
+      if (!live() || e instanceof Cancelled) return;
+      setProblem({ text: e instanceof AnalysisFailed ? e.message : errorText(e), retry: "check" });
     } finally {
-      if (current(mine.id)) setBusy(undefined);
+      if (live()) setBusy(undefined);
     }
-  }, [importing, compute]);
+  }, [compute]);
 
   const cancel = () => {
     job.current?.controller.abort();
@@ -145,47 +188,58 @@ export function ImportPage({ deps, spawn }: {
     setNotice(TEXT.cancelled);
   };
 
-  const checkAgain = () => {
-    if (drop?.statement && accountId !== undefined) void check(drop, accountId);
-  };
-
   const onImport = async () => {
-    if (!evaluation || !evaluation.importable || importing) return;
+    const dropId = shown.current.id;
+    if (!evaluation || !evaluation.importable || writing.current !== undefined) return;
+    writing.current = "import";
     setImporting("rerun");
     setNotice(undefined);
     try {
       const o = await importDrop({ ...deps, compute: compute(undefined, () => {}) }, evaluation, setImporting);
+      if (shown.current.id !== dropId) return;
       if (o.kind === "changed" || o.kind === "refused") {
         setEvaluation(o.evaluation);
         setNotice(o.kind === "changed" ? TEXT.changed : TEXT.refusedOnRerun);
       } else setOutcome(o);
     } finally {
+      writing.current = undefined;
       setImporting(undefined);
       setRefresh((r) => r + 1);
     }
   };
 
   const onClearAsset = async (security: number) => {
-    if (!evaluation) return;
+    const dropId = shown.current.id;
+    if (!evaluation || writing.current !== undefined) return;
+    writing.current = "clear";
+    setClearing(true);
     try {
       const r = await clearDeletedAsset(deps.host, deps.locks, evaluation.isins[security]);
-      setClearText(r.ok ? TEXT.cleared : TEXT.notCleared);
+      if (shown.current.id === dropId) setClearText(r.ok ? TEXT.cleared : TEXT.notCleared);
     } catch (e) {
-      setClearText(errorText(e));
+      if (shown.current.id === dropId) setClearText(errorText(e));
+    } finally {
+      writing.current = undefined;
+      setClearing(false);
     }
   };
 
   const statement = drop?.statement;
+  // C2's period gate: a drop outside the dates the add-on handles is refused here, before the first
+  // run reads anything from Wealthfolio (the salt included).
+  const periodReport = useMemo(() => (statement ? periodGateReport(statement) : undefined), [statement]);
   const parserReport = useMemo(() => (drop && !drop.statement ? problemReport(drop.problems) : undefined), [drop]);
   const left = evaluation ? holdLeft(evaluation, deps) : undefined;
   const recovery = evaluation?.analysis?.batch.kind === "recovery";
   // The Import button shows with every check screen (disabled unless the drop is importable), and
   // goes once the import has an outcome.
-  const showImport = (parserReport !== undefined || evaluation !== undefined) && outcome === undefined;
+  const showImport = (parserReport !== undefined || periodReport !== undefined || evaluation !== undefined) && outcome === undefined;
   const importable = evaluation?.importable === true;
+  const shownId = shown.current.id;
 
   return (
-    <div className="mx-auto flex max-w-3xl flex-col gap-6 p-6">
+    // data-writing: one of the page's writes is running (an import, a Settings action, a clear).
+    <div className="mx-auto flex max-w-3xl flex-col gap-6 p-6" data-writing={importing !== undefined || settingsBusy || clearing ? "" : undefined}>
       <h1 className="text-2xl font-semibold">{TEXT.title}</h1>
       <DropZone disabled={importing !== undefined} onFiles={(f) => void onFiles(f)} />
       <ReportChecklist drop={drop} />
@@ -202,17 +256,21 @@ export function ImportPage({ deps, spawn }: {
       )}
       {problem && (
         <div role="alert" className="flex flex-col gap-2 text-sm text-destructive">
-          <p>{problem}</p>
+          <p>{problem.text}</p>
           {statement && accountId !== undefined && !busy && (
-            <div><Button type="button" variant="outline" onClick={checkAgain}>{TEXT.readAgain}</Button></div>
+            <div><Button type="button" variant="outline" onClick={checkAgain}>{problem.retry === "read" ? TEXT.readAgain : TEXT.checkAgain}</Button></div>
           )}
         </div>
       )}
       {parserReport && <CheckScreen report={parserReport} />}
-      {statement && accountId === undefined && (
+      {periodReport && <CheckScreen report={periodReport} reason="period" />}
+      {statement && !periodReport && accountId === undefined && (
         <FirstRunQuestions deps={deps} statement={statement} onDone={(id) => {
+          // Only the first run of the drop still shown settles its account.
+          if (shown.current.id !== shownId || shown.current.drop?.statement !== statement) return;
+          shown.current.accountId = id;
           setAccountId(id);
-          void check(drop!, id);
+          void check(shownId);
         }} />
       )}
       {evaluation && <CheckScreen report={evaluation.report} evaluation={evaluation} onClearAsset={(s) => void onClearAsset(s)} />}
@@ -227,7 +285,7 @@ export function ImportPage({ deps, spawn }: {
       {showImport && (
         <div className="flex flex-col gap-2">
           <div>
-            <Button type="button" data-import disabled={!importable || importing !== undefined || busy !== undefined} onClick={() => void onImport()}>
+            <Button type="button" data-import disabled={!importable || importing !== undefined || busy !== undefined || settingsBusy || clearing} onClick={() => void onImport()}>
               {recovery ? TEXT.finishButton : TEXT.importButton}
             </Button>
           </div>
@@ -238,9 +296,19 @@ export function ImportPage({ deps, spawn }: {
         <p role="status" aria-busy="true" data-stage={importing} className="text-sm">{IMPORT_STAGES[importing]}…</p>
       )}
       {outcome && <Outcome outcome={outcome} onCheckAgain={checkAgain} />}
-      <SettingsPanel deps={deps} disabled={importing !== undefined} refresh={refresh} onChanged={() => {
-        if (evaluation && !importing) checkAgain();
-      }} />
+      <SettingsPanel
+        deps={deps}
+        disabled={importing !== undefined}
+        refresh={refresh}
+        onBusy={(b) => {
+          // Settings' writes and Import take turns: whichever starts first holds the other off.
+          if (b && writing.current !== undefined) return false;
+          if (b || writing.current === "settings") writing.current = b ? "settings" : undefined;
+          setSettingsBusy(b);
+          return true;
+        }}
+        onChanged={checkAgain}
+      />
     </div>
   );
 }

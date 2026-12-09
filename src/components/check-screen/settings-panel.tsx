@@ -44,7 +44,8 @@ function MappingRow({ deps, isin, listing, off, onBusy, onChanged }: {
   isin: string;
   listing: StoredListing;
   off: boolean;
-  onBusy: (busy: boolean) => void;
+  /** Claims the page's write turn (true when granted), or gives it back. */
+  onBusy: (busy: boolean) => boolean;
   onChanged: () => void;
 }) {
   const [phase, setPhase] = useState<"idle" | "checking" | "open">("idle");
@@ -79,9 +80,8 @@ function MappingRow({ deps, isin, listing, off, onBusy, onChanged }: {
     }
   };
   const confirm = async (option: ListingOption) => {
-    if (busy) return;
+    if (busy || !onBusy(true)) return;
     setBusy(true);
-    onBusy(true);
     setCard((c) => ({ ...c, problem: undefined }));
     try {
       const r = await confirmListing(deps.host, deps.locks, isin, option, deps);
@@ -123,7 +123,7 @@ function MappingRow({ deps, isin, listing, off, onBusy, onChanged }: {
             onConfirm={(option) => void confirm(option)}
           />
           <div>
-            <Button type="button" variant="outline" disabled={busy} onClick={() => setPhase("idle")}>{TEXT.closeChange}</Button>
+            <Button type="button" variant="outline" disabled={off || busy} onClick={() => setPhase("idle")}>{TEXT.closeChange}</Button>
           </div>
         </div>
       )}
@@ -150,13 +150,18 @@ async function readRows(deps: HostDeps): Promise<Row[]> {
   return rows;
 }
 
-export function SettingsPanel({ deps, disabled, refresh, onChanged }: {
+export function SettingsPanel({ deps, disabled, refresh, onBusy, onChanged }: {
   deps: HostDeps;
   /** An import is running: nothing here can be pressed. */
   disabled: boolean;
   /** Bumped by the page when what's stored may have changed (an import ran): the panel reads again. */
   refresh: number;
-  /** Something here changed what's stored (a release or a Forget): the page checks its drop again. */
+  /**
+   * Claims the page's write turn before an action writes (true when granted: no import is running),
+   * and gives it back after: Settings' writes and Import never overlap.
+   */
+  onBusy: (busy: boolean) => boolean;
+  /** Something here changed what's stored (a release, a Forget, a listing): the page checks its drop again. */
   onChanged: () => void;
 }) {
   const [rows, setRows] = useState<Row[] | undefined>(undefined);
@@ -165,7 +170,9 @@ export function SettingsPanel({ deps, disabled, refresh, onChanged }: {
   const [changing, setChanging] = useState(false);
   const [problem, setProblem] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
-  const [confirming, setConfirming] = useState<string | undefined>(undefined);
+  /** The row whose Forget is being confirmed, by its position (no account ID is put in the page). */
+  const [confirming, setConfirming] = useState<number | undefined>(undefined);
+  /** An outcome, and the account it's about (kept here, never in the page). */
   const [outcome, setOutcome] = useState<{ account: string; text: string } | undefined>(undefined);
   const latest = useRef(0);
 
@@ -188,7 +195,7 @@ export function SettingsPanel({ deps, disabled, refresh, onChanged }: {
   }, [read, refresh]);
 
   const act = async (accountId: string, run: () => Promise<string>) => {
-    if (busy) return;
+    if (busy || !onBusy(true)) return;
     setBusy(true);
     setConfirming(undefined);
     try {
@@ -197,9 +204,17 @@ export function SettingsPanel({ deps, disabled, refresh, onChanged }: {
       setOutcome({ account: accountId, text: errorText(e) });
     } finally {
       setBusy(false);
+      onBusy(false);
       await read();
       onChanged();
     }
+  };
+  /** A listing change's turn: the page's first, then the panel's own busy state. */
+  const changeTurn = (b: boolean) => {
+    if (b && !onBusy(true)) return false;
+    if (!b) onBusy(false);
+    setChanging(b);
+    return true;
   };
 
   const off = disabled || busy || changing;
@@ -210,13 +225,13 @@ export function SettingsPanel({ deps, disabled, refresh, onChanged }: {
       {problem && (
         <p role="alert" className="text-destructive text-sm">
           {problem}{" "}
-          <button type="button" className="underline" onClick={() => void read()}>{TEXT.readAgain}</button>
+          <button type="button" className="underline" disabled={off} onClick={() => void read()}>{TEXT.readAgain}</button>
         </p>
       )}
       {rows && rows.length === 0 && <p className="text-sm">{TEXT.noAccounts}</p>}
-      <ul className="flex flex-col gap-3">
-        {(rows ?? []).map(({ account, state, releasable }) => (
-          <li key={account.id} data-account={account.id} className="flex flex-col gap-2">
+      <ul className="flex flex-col gap-3" aria-label={TEXT.accountsList}>
+        {(rows ?? []).map(({ account, state, releasable }, position) => (
+          <li key={account.id} className="flex flex-col gap-2">
             <span>
               {account.name}
               {state !== "history" && <span className="text-muted-foreground text-sm"> ({state === "unfinished" ? TEXT.unfinished : state === "forgetting" ? TEXT.forgetting : TEXT.unreadableRecord})</span>}
@@ -227,11 +242,11 @@ export function SettingsPanel({ deps, disabled, refresh, onChanged }: {
                   {TEXT.release}
                 </Button>
               )}
-              <Button type="button" variant="outline" disabled={off} onClick={() => setConfirming(account.id)}>
+              <Button type="button" variant="outline" disabled={off} onClick={() => setConfirming(position)}>
                 {TEXT.forget}
               </Button>
             </div>
-            {confirming === account.id && (
+            {confirming === position && (
               <div role="alertdialog" aria-label={TEXT.forgetConfirmTitle} className="flex flex-col gap-2 rounded border p-3">
                 <p className="font-medium">{TEXT.forgetConfirmTitle}</p>
                 <p className="text-sm">{TEXT.forgetConfirm}</p>
@@ -239,7 +254,7 @@ export function SettingsPanel({ deps, disabled, refresh, onChanged }: {
                   <Button type="button" variant="destructive" disabled={off} onClick={() => void act(account.id, async () => forgetText(await forgetAccount(deps, account.id)))}>
                     {TEXT.forgetYes}
                   </Button>
-                  <Button type="button" variant="outline" onClick={() => setConfirming(undefined)}>
+                  <Button type="button" variant="outline" disabled={off} onClick={() => setConfirming(undefined)}>
                     {TEXT.forgetNo}
                   </Button>
                 </div>
@@ -256,7 +271,7 @@ export function SettingsPanel({ deps, disabled, refresh, onChanged }: {
       {mappings && mappings.length === 0 && <p className="text-sm">{TEXT.noListings}</p>}
       <ul className="flex flex-col gap-3" aria-label={TEXT.listingsTitle}>
         {(mappings ?? []).map(({ isin, listing }) => (
-          <MappingRow key={isin} deps={deps} isin={isin} listing={listing} off={off} onBusy={setChanging} onChanged={() => {
+          <MappingRow key={isin} deps={deps} isin={isin} listing={listing} off={off} onBusy={changeTurn} onChanged={() => {
             void read();
             onChanged();
           }} />

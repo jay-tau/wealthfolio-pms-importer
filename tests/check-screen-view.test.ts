@@ -119,7 +119,7 @@ test("refusals: the gap names the days to download, an open batch its period, ea
   const other = await evaluateDrop(w.deps, accountId, statementOf(filesOf("s12-pending-across", "a")));
   const c3 = checkViews(other.report, other).find((c) => c.check === "C3")!;
   assert.equal(c3.status, "fail");
-  assert.match(c3.hint!, /^An import of 20\/11\/2026 to 25\/11\/2026 didn't finish: drop those files again to finish it, or release it in Settings below if it sent nothing\.$/);
+  assert.match(c3.hint!, /^An import of 20\/11\/2026 to 25\/11\/2026 didn't finish: drop those files again to finish it, or, if it was never handed to Wealthfolio, release it in Settings below\.$/);
   // The same files again: held until the crashed submission can't land, with the time left.
   const held = await evaluateDrop(w.deps, accountId, s03);
   assert.deepEqual(held.blockers.map((b) => b.code), ["import-pending"]);
@@ -142,6 +142,11 @@ test("host refusals name a security by its first trade's row, and stored rows by
   const views = blockerViews(e);
   assert.deepEqual(views.map((b) => b.code), ["listing-needed"]);
   assert.match(views[0].where!, /^the security first traded at File \d \(Transaction Statement\), record \d+ \(line \d+\)$/);
+  // Exactly that security's first trade (POW's comes after IND's in the Transaction Statement).
+  const powFirst = st.trades.find((t) => st.isinByName.get(t.name) === "INE000Y01012")!;
+  const indFirst = st.trades.find((t) => st.isinByName.get(t.name) === "INE000X01014")!;
+  assert.ok(powFirst.source.record > indFirst.source.record, "the fixture's order this test relies on");
+  assert.equal(views[0].where, `the security first traded at File ${st.files.transactionStatement} (Transaction Statement), record ${powFirst.source.record} (line ${powFirst.source.line})`);
   clean("listing-needed", e, Object.values(S01()));
   // The verdict counts the host's refusals with the checks' findings and the other refusals.
   const findings = e.report.checks.reduce((n, c) => n + (c.status === "fail" ? c.findings.length : 0), 0) + e.report.other.length;
@@ -155,6 +160,9 @@ test("totals and the summary follow the checks: a failing ledger reads as a diff
   const fabricated = await evaluateDrop(w.deps, accountId, statementOf(b));
   assert.equal(fabricated.report.checks.find((c) => c.check === "C5")!.status, "fail");
   assert.equal(totals(fabricated.report)[0].status, "differ");
+  // Holdings and their cost: a lot-cost cross (C8) beside a passing C7 still differs.
+  const lotCost = { ...fabricated.report, checks: fabricated.report.checks.map((c) => (c.check === "C7" ? { ...c, status: "pass" as const, findings: [] } : c.check === "C8" ? { ...c, status: "fail" as const } : c)) };
+  assert.equal(totals(lotCost)[1].status, "differ");
   // A changed timezone stops the analysis before pairing (scope "identity"): nothing to summarise.
   const w2 = world();
   const id2 = await answerFirstRun(w2, statementOf(S01()));
