@@ -47,11 +47,11 @@ interface Mapping {
 
 type Confirmation = { ok: boolean; text: string };
 
-function ConfirmationNotice({ result, isin, onDismiss }: { result: Confirmation; isin?: string; onDismiss: () => void }) {
+function ConfirmationNotice({ result, isin, off, onDismiss }: { result: Confirmation; isin?: string; off: boolean; onDismiss: () => void }) {
   return (
     <div data-mapping={isin} className="flex items-baseline gap-2 text-sm">
       <p role={result.ok ? "status" : "alert"}>{isin ? `${isin} ` : ""}{result.text}</p>
-      <button type="button" className="underline" onClick={onDismiss}>Dismiss</button>
+      <button type="button" className="underline" disabled={off} onClick={onDismiss}>Dismiss</button>
     </div>
   );
 }
@@ -164,7 +164,7 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
         </div>
       )}
       {said && <p role="status" className="text-sm">{said}</p>}
-      {phase === "idle" && confirmation && <ConfirmationNotice result={confirmation} onDismiss={() => onConfirmation()} />}
+      {phase === "idle" && confirmation && <ConfirmationNotice result={confirmation} off={off} onDismiss={() => onConfirmation()} />}
     </li>
   );
 }
@@ -349,7 +349,7 @@ export function SettingsPanel({ deps, disabled, refresh, dropId, onBusy, onChang
       <p className="text-sm text-muted-foreground">{TEXT.listingsIntro}</p>
       {listingsFailed && <p role="alert" className="text-destructive text-sm">{TEXT.listingsReadFailed}</p>}
       {confirmation && !mappings?.some(({ isin }) => isin === confirmation.isin) && (
-        <ConfirmationNotice result={confirmation} isin={confirmation.isin} onDismiss={() => setConfirmation(undefined)} />
+        <ConfirmationNotice result={confirmation} isin={confirmation.isin} off={off} onDismiss={() => setConfirmation(undefined)} />
       )}
       {mappings && mappings.length === 0 && <p className="text-sm">{TEXT.noListings}</p>}
       <ul className="flex flex-col gap-3" aria-label={TEXT.listingsTitle}>

@@ -1216,6 +1216,7 @@ test("browser turns: after Cancel, a Settings change checks nothing until Check 
   await frame.waitForFunction(() => window.harness.heldCalls("read-back") > 0);
   await mappingRow(ISIN.IND).getByText("Listing changed. Drop the files again to check them with it.").waitFor();
   assert.equal(await button("Check again").isDisabled(), true);
+  assert.equal(await mappingRow(ISIN.IND).getByRole("button", { name: "Dismiss" }).isDisabled(), true, "Dismiss waits for the read-back");
   await h(() => window.harness.releaseCalls("read-back"));
   await mappingRow(ISIN.IND).getByRole("status").waitFor();
   await frame.locator("[data-writing]").waitFor({ state: "detached", timeout: 30_000 });
