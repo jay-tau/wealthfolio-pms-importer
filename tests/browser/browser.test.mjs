@@ -690,6 +690,28 @@ test("browser race: a Settings release that ends after a new drop checks nothing
   assert.equal(await h((id) => window.harness.addonRows(id), accountId), 0, "nothing imported");
 });
 
+test("browser race: a check past its analysis, still reading Wealthfolio when a new drop comes, shows nothing", { skip }, async () => {
+  await reset();
+  await imports("s01-inception", "s01");
+  // The next day's files, Wealthfolio's asset profiles held: the check reads the profiles of the
+  // assets the account's trades are on only after its analysis, so it waits there, its worker jobs
+  // done, when the new drop comes.
+  const before = (await h(() => window.harness.workers())).started;
+  await h(() => window.harness.holdCalls("assetProfile"));
+  await dropFiles(S03());
+  await frame.waitForFunction(() => window.harness.heldCalls() > 0, null, { timeout: 60_000 });
+  const jobs = await h(() => window.harness.workers());
+  assert.ok(jobs.started >= before + 2 && jobs.live === 0, `the drop's read and analysis ended in workers first (${JSON.stringify(jobs)})`);
+  assert.equal(await frame.locator("[data-verdict]").count(), 0, "the check is still running");
+  await dropFiles(["not,a,report\n"]);
+  await frame.locator('[data-verdict="differs"]').waitFor();
+  await h(() => window.harness.releaseCalls());
+  await sleep(1_500);
+  await h(() => window.harness.clearHooks());
+  assert.equal(await frame.locator('[data-verdict="matches"]').count(), 0, "the replaced drop's check landed");
+  assert.equal(await frame.locator("[data-import]").isDisabled(), true);
+});
+
 test("browser: while an import runs, Settings is off: Close, Keep it and Read Wealthfolio again too", { skip }, async () => {
   await reset();
   await check(S01(), "off: first run");
@@ -702,6 +724,8 @@ test("browser: while an import runs, Settings is off: Close, Keep it and Read We
   await etf.getByRole("button", { name: "Confirm this listing" }).click();
   const settings = frame.locator('section[aria-label="Settings"]');
   await settings.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
+  // Settings' reads keep failing (its listings index), so the button is still there at the import.
+  await h(() => window.harness.failListingsIndex());
   await settleChecked();
   // Another listing's card open, Close showing.
   await changeListing(ISIN.IND);
@@ -711,7 +735,9 @@ test("browser: while an import runs, Settings is off: Close, Keep it and Read We
   await frame.locator("[data-import]").click();
   await frame.locator("[data-stage]").waitFor();
   for (const name of ["Read Wealthfolio again", "Close", "Change listing…"]) {
-    for (const b of await settings.getByRole("button", { name }).all()) assert.equal(await b.isDisabled(), true, name);
+    const buttons = await settings.getByRole("button", { name }).all();
+    assert.ok(buttons.length > 0, `${name} shows`);
+    for (const b of buttons) assert.equal(await b.isDisabled(), true, name);
   }
   await frame.locator("[data-outcome]").waitFor({ timeout: 60_000 });
   await h(() => window.harness.clearHooks());
@@ -761,6 +787,9 @@ test("browser: Import waits for Settings' writes: off while a listing change or 
 test("browser: files dated outside 1990–2099 get C2's refusal before the first run, reading nothing from Wealthfolio", { skip }, async () => {
   await reset();
   const texts = Object.values(S01()).map((p) => read(p).replaceAll("/2026", "/1989"));
+  // Settings' own first read done (a fresh Wealthfolio: nothing saved), so only the drop's calls count.
+  await frame.getByText("No account has a saved history yet.").waitFor();
+  await frame.getByText("No listing is confirmed yet.").waitFor();
   const calls = (await h(() => window.harness.calls())).length;
   await dropFiles(texts);
   await frame.locator("[data-verdict]").waitFor();
@@ -772,6 +801,7 @@ test("browser: files dated outside 1990–2099 get C2's refusal before the first
   assert.match(s.text, /The add-on handles dates from 1 January 1990 to 31 December 2099\./);
   assert.equal(s.importEnabled, false);
   assert.equal(await button("Create an account named PMS").count(), 0, "no first-run question");
+  assert.equal(await frame.locator('[role="alert"]').count(), 0, "no first-run alert beside the refusal");
   assert.deepEqual((await h(() => window.harness.calls())).slice(calls), [], "no call to Wealthfolio, the salt's included");
 });
 
@@ -840,6 +870,21 @@ test("browser: a failed import says whether its batch is open, closed or unknown
   await h(() => window.harness.clearHooks());
 });
 
+test("browser: an analysis that fails in its worker says so, not Wealthfolio, and Check again checks again", { skip }, async () => {
+  await reset();
+  await h(() => window.harness.failAnalyses(1));
+  await dropFiles(S01());
+  assert.equal(await settle(), "first-run");
+  await answerFirstRun({ until: '[role="alert"]' });
+  const alert = frame.locator('[role="alert"]');
+  await alert.getByText("The add-on couldn't finish reading these files. Drop them again.").waitFor();
+  assert.equal(await alert.getByRole("button", { name: "Check again" }).count(), 1);
+  assert.equal(await alert.getByRole("button", { name: "Read Wealthfolio again" }).count(), 0);
+  await alert.getByRole("button", { name: "Check again" }).click();
+  await settleChecked();
+  assert.equal((await screen()).verdict, "matches");
+});
+
 test("browser: a drop that takes a minute to refuse leaves the page responsive and cancellable; a new drop cancels the running one", { skip }, async () => {
   const { pathologicalDrop } = await import("../support/pathological.ts");
   const texts = pathologicalDrop();
@@ -850,6 +895,11 @@ test("browser: a drop that takes a minute to refuse leaves the page responsive a
     await frame.getByText("Pairing the Bank Book with the trades and replaying the lots…").waitFor({ timeout: 30_000 });
   };
   await reset();
+  await long();
+  // The page unmounted mid-job (reset mounts a new one): the job, and its worker, end with it.
+  assert.equal((await h(() => window.harness.workers())).live, 1);
+  await reset();
+  await frame.waitForFunction(() => window.harness.workers().live === 0, null, { timeout: 2_000 });
   await long();
   // The page's thread stays free while the worker works: no timer tick is held up for long.
   const worst = await h((ms) => window.harness.probe(ms), 3_000);

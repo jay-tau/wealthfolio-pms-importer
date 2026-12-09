@@ -303,6 +303,8 @@ export function ImportPage({ deps, spawn }: {
         refresh={refresh}
         onBusy={(b) => {
           // Settings' writes and Import take turns: whichever starts first holds the other off.
+          // (Equivalent mutant, step 8 sweep round 3 R8: Settings is disabled while an import or a
+          // clear holds the turn, so none of its actions can ask then; the guard states the rule.)
           if (b && writing.current !== undefined) return false;
           if (b || writing.current === "settings") writing.current = b ? "settings" : undefined;
           setSettingsBusy(b);

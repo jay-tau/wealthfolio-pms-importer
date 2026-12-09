@@ -42,6 +42,10 @@ URL.revokeObjectURL = (url: string) => {
   blobs.delete(url);
   revokeURL(url);
 };
+/** Analysis jobs ("analyse", not "parse") still to fail, as a worker that runs out of memory would. */
+let failAnalyses = 0;
+/** Calls held by holdCalls until releaseCalls. */
+let gate: { waiting: number; open: () => void } | undefined;
 const spawn = (): WorkerLike => {
   const w = spawnAnalysisWorker();
   started++;
@@ -50,6 +54,18 @@ const spawn = (): WorkerLike => {
   w.terminate = () => {
     live.delete(w);
     terminate();
+  };
+  const post = w.postMessage.bind(w);
+  w.postMessage = (message: unknown) => {
+    const m = message as { id: number; kind: string };
+    if (failAnalyses > 0 && m.kind === "analyse") {
+      failAnalyses--;
+      // The job started in the worker, then failed: its fixed failure, as worker-core sends it.
+      setTimeout(() => w.onmessage?.({ data: { id: m.id, stage: "start" } }), 0);
+      setTimeout(() => w.onmessage?.({ data: { id: m.id, failed: true } }), 0);
+      return;
+    }
+    post(message);
   };
   return w;
 };
@@ -199,6 +215,15 @@ const harness = {
     });
   },
   /**
+   * Every read of the confirmed listings' index rejects, until clearHooks: Settings' own read
+   * (its listings list) fails, and nothing a check or an import does reads it.
+   */
+  failListingsIndex() {
+    host.hooks.push((e) => {
+      if (e.phase === "before" && e.name === "storageGet" && e.args[0] === "isins") throw new Error("unreachable");
+    });
+  },
+  /**
    * The next checkImport rejects (after the import's staging), and so does the record read after it:
    * the failed import can't tell whether its batch is open.
    */
@@ -224,6 +249,28 @@ const harness = {
   assetIdOf: (symbol: string) => host.assets.find((a) => a.symbol === symbol)?.id ?? null,
   /** Analysis workers alive now, and started so far; blob URLs made and not revoked from this frame. */
   workers: () => ({ live: live.size, started, blobsLeft: blobs.size }),
+  /** The next `n` analysis jobs fail in their worker. */
+  failAnalyses(n: number) {
+    failAnalyses = n;
+  },
+  /** Every call of this name waits (heldCalls counts them) until releaseCalls. */
+  holdCalls(name: string) {
+    let open!: () => void;
+    const opened = new Promise<void>((r) => (open = r));
+    const g = { waiting: 0, open };
+    gate = g;
+    host.hooks.push(async (e) => {
+      if (e.phase === "before" && e.name === name && gate === g) {
+        g.waiting++;
+        await opened;
+      }
+    });
+  },
+  heldCalls: () => gate?.waiting ?? 0,
+  releaseCalls() {
+    gate?.open();
+    gate = undefined;
+  },
   /**
    * The page's thread, watched for `ms`: the longest gap between 20 ms timer ticks. A blocked thread
    * (the analysis running here) shows as one long gap.
