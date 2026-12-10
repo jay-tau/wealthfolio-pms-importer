@@ -118,8 +118,9 @@ forms include upper- and lowercase exponent markers and a leading plus for posit
 A form counts when it has at least four characters, no digit touches it (trailing fraction zeros
 aside) and it isn't part of a dotted run like a version number. Shorter forms would match
 Wealthfolio's own counters. The forms listed here are the full numeric scan contract.
-The private proof supports rootful Linux Docker only and requires `ip` to verify the route to
-its Docker bridge. It uses the pinned image and refuses a nonempty `PMS_SPIKE_IMAGE`.
+The private proof supports rootful Linux Docker only. It requires GNU coreutils `env -S` for its
+launcher and `ip` to verify the route to its Docker bridge. It uses the pinned image and refuses
+a nonempty `PMS_SPIKE_IMAGE`.
 The bridge can still reach services on the host, and the route can change between a check and its
 connection. Eliminating both limits requires a Docker-mediated relay into the container, which
 the pinned image may not support. Empty drop folders fail with `empty-drop`. Drops over Playwright's

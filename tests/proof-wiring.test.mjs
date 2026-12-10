@@ -39,6 +39,7 @@ async function shellProofFixture(t, launchOptions) {
   ].join("\n"));
   await writeFile(join(spike, "proof-worker.mjs"), `
 import { writeFileSync } from "node:fs";
+writeFileSync("worker-imported", "");
 if (process.env.PMS_PROOF_DEBUG_CONSOLE) {
   const deadline = setTimeout(() => process.exit(92), 3000);
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, () => {
@@ -59,32 +60,43 @@ console.log(JSON.stringify({ directory, env: process.env }));
   return dir;
 }
 
+const fixtureEnv = (dir) => ({ PATH: `${dirname(process.execPath)}:/usr/bin`, HOME: dir });
+const launcherEnv = async (dir) => JSON.parse(await readFile(join(dir, "launcher-env.json"), "utf8"));
+const emptySettings = {
+  PMS_PROOF_DIR: "", PMS_PROOF_OFFLINE_ONLY: "", PMS_PROOF_DEBUG_CONSOLE: "", PMS_SPIKE_IMAGE: "", PMS_SPIKE_PORT: "",
+  DOCKER_HOST: "", DOCKER_CONTEXT: "", DOCKER_CONFIG: "", PLAYWRIGHT_BROWSERS_PATH: "",
+};
+
 test("proof shell sanitizes the first Node environment and preserves the exact worker input", async (t) => {
   const dir = await shellProofFixture(t);
   const { scripts } = JSON.parse(await readFile("package.json", "utf8"));
   assert.equal(scripts.proof, "exec sh spike/proof-launch.sh");
-  const base = { PATH: `${dirname(process.execPath)}:/usr/bin`, HOME: dir };
+  const base = fixtureEnv(dir);
   const settings = {
-    DOCKER_HOST: "unix:///fixture-接口.sock", DOCKER_CONTEXT: "fixture-大阪 \t",
-    DOCKER_CONFIG: "/fixture/équipe\n", PLAYWRIGHT_BROWSERS_PATH: "/fixture/δοκιμή",
+    DOCKER_HOST: "unix:///fixture 接口.sock", DOCKER_CONTEXT: "fixture-大阪 $HOME \\context \t",
+    DOCKER_CONFIG: "/fixture/'équipe'\n", PLAYWRIGHT_BROWSERS_PATH: '/fixture/"δοκιμή"\\dir',
+    PMS_PROOF_OFFLINE_ONLY: "1", PMS_SPIKE_PORT: "19001",
   };
-  const directory = "fictional path 雪 \t\n  ";
+  const directory = "fictional path 雪 $HOME \\folder \"double\" 'single' \t\n  ";
+  const heap = join(dir, "fixture.heap");
+  await writeFile(heap, "fixture heap");
   const blocked = {
     NODE_OPTIONS: "--invalid", NODE_DEBUG: "child_process", NODE_V8_COVERAGE: dir,
     DEBUG: "fixture-debug", PWDEBUG: "1", SELENIUM_REMOTE_URL: "fixture-remote",
-    HTTP_PROXY: "fixture-proxy", PROOF_ARBITRARY_VARIABLE: "fixture-arbitrary",
+    HTTP_PROXY: "fixture-proxy", PROOF_ARBITRARY_VARIABLE: "fixture-arbitrary", GAWK_PERSIST_FILE: heap,
   };
   const env = { ...base, ...settings, PMS_PROOF_DIR: directory, ...blocked };
   const launch = (env) => JSON.parse(execFileSync("sh", ["spike/proof-launch.sh"], { cwd: dir, encoding: "utf8", env }));
-  const firstEnv = async () => JSON.parse(await readFile(join(dir, "launcher-env.json"), "utf8"));
   assert.deepEqual(launch(env), { directory, env: { ...base, ...settings } });
-  assert.deepEqual(await firstEnv(), { ...base, ...settings, PMS_PROOF_DIR: directory });
+  assert.deepEqual(await launcherEnv(dir), { ...base, ...emptySettings, ...settings, PMS_PROOF_DIR: directory });
 
-  const empty = { PMS_PROOF_DIR: "", PMS_PROOF_OFFLINE_ONLY: "", PMS_PROOF_DEBUG_CONSOLE: "", PMS_SPIKE_IMAGE: "", PMS_SPIKE_PORT: "" };
-  assert.deepEqual(launch({ ...base, ...empty }), { directory: "", env: base });
-  assert.deepEqual(await firstEnv(), base);
+  for (const env of [base, { ...base, ...emptySettings }]) {
+    assert.deepEqual(launch(env), { directory: "", env: base });
+    assert.deepEqual(await launcherEnv(dir), { ...base, ...emptySettings });
+  }
+  assert.equal(await readFile(heap, "utf8"), "fixture heap");
 
-  await t.test("each executable's argv carries only the unset names and no private values", async (t) => {
+  await t.test("the env split string carries literal placeholders and no private values", async (t) => {
     if (spawnSync("strace", ["-V"], { stdio: "ignore" }).error?.code === "ENOENT") {
       t.skip("strace is unavailable");
       return;
@@ -96,13 +108,77 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
     const trace = await readFile(log, "utf8");
     const hex = (value) => [...Buffer.from(value)].map((byte) => `\\x${byte.toString(16).padStart(2, "0")}`).join("");
     assert.ok(trace.includes(hex("proof-worker.mjs")), "trace reaches the stub worker");
-    for (const value of [directory, ...Object.values(settings)]) {
+    for (const value of [directory, settings.DOCKER_HOST, settings.DOCKER_CONTEXT, settings.DOCKER_CONFIG, settings.PLAYWRIGHT_BROWSERS_PATH]) {
       assert.ok(!trace.includes(hex(value)), "each exec keeps private fixture values out of argv");
     }
-    for (const name of Object.keys(blocked)) {
-      assert.ok(trace.includes(`"${hex("-u")}", "${hex(name)}"`), "the filter passes a variable name to env -u");
+    assert.ok(trace.includes(`"${hex("-i")}", "${hex("-S")}"`));
+    for (const name of [...Object.keys(base), ...Object.keys(emptySettings)]) {
+      assert.ok(trace.includes(hex(name + "=${" + name + "}")), "env argv contains the literal placeholder");
     }
+    assert.ok(!trace.includes(`${hex("/awk")}"`), "no awk process runs");
+    assert.equal(await readFile(heap, "utf8"), "fixture heap");
   });
+});
+
+test("proof shell starts with a 1.5 MB inherited environment or unusual variable names", async (t) => {
+  const dir = await shellProofFixture(t);
+  const base = fixtureEnv(dir);
+  const large = Object.fromEntries(Array.from({ length: 24 }, (_, i) => [
+    `PROOF_PADDING_${i}_${"a".repeat(64_000)}`, "discard",
+  ]));
+  await writeFile(join(dir, "fixture=bad"), "");
+  for (const [label, inherited] of [
+    ["large environment", large],
+    ["newline in name", { "fixture\nname": "discard" }],
+    ["glob in name", { "fixture*": "discard" }],
+  ]) {
+    const output = execFileSync("sh", ["spike/proof-launch.sh"], { cwd: dir, encoding: "utf8", env: { ...base, ...inherited } });
+    assert.deepEqual(JSON.parse(output), { directory: "", env: base }, label);
+    assert.deepEqual(await launcherEnv(dir), { ...base, ...emptySettings }, label);
+  }
+});
+
+test("the default startup pause handles a pending native SIGTERM before spawn", async (t) => {
+  for (const deliver of ['process.kill(process.pid, "SIGTERM")', 'setImmediate(() => process.kill(process.pid, "SIGTERM"))']) {
+    const dir = await shellProofFixture(t, `launchProof({
+      signals: {
+        on(signal, handler) {
+          process.on(signal, handler);
+          if (signal === "SIGHUP") ${deliver};
+        },
+        off: (signal, handler) => process.off(signal, handler),
+      },
+      start(...args) {
+        writeFileSync("spawn-called", "");
+        return spawn(...args);
+      },
+    })`);
+    const { status, signal, stdout } = spawnSync("sh", ["spike/proof-launch.sh"], { cwd: dir, encoding: "utf8", env: fixtureEnv(dir) });
+    assert.equal(signal, null);
+    assert.equal(status, 143);
+    assert.equal(stdout, "");
+    await assert.rejects(stat(join(dir, "spawn-called")), { code: "ENOENT" });
+  }
+});
+
+test("proof exits 1 for an ordinary worker failure or a worker killed before import", async (t) => {
+  const failure = await shellProofFixture(t);
+  const worker = join(failure, "spike", "proof-worker.mjs");
+  await writeFile(worker, (await readFile(worker, "utf8")) + "\nprocess.exitCode = 1;\n");
+  const launch = (cwd) => spawnSync("sh", ["spike/proof-launch.sh"], { cwd, encoding: "utf8", env: fixtureEnv(cwd) });
+  const failed = launch(failure);
+  assert.equal(failed.status, 1);
+  assert.equal(failed.signal, null);
+  assert.equal(await readFile(join(failure, "worker-imported"), "utf8"), "");
+
+  const killed = await shellProofFixture(t, `launchProof({ start: (command, args, options) =>
+    spawn(command, ["--import", "data:text/javascript,process.kill(process.pid,%22SIGTERM%22)", ...args], options)
+  })`);
+  const closed = launch(killed);
+  assert.equal(closed.status, 1);
+  assert.equal(closed.signal, null);
+  assert.equal(closed.stdout, "");
+  await assert.rejects(stat(join(killed, "worker-imported")), { code: "ENOENT" });
 });
 
 const cancellationStatuses = [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]];

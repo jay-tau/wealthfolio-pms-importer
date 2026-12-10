@@ -1,11 +1,12 @@
 import { spawn } from "node:child_process";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { proofEnv } from "./proof-safety.mjs";
 
 const signalStatus = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
 
 export async function launchProof({ env = process.env, start = spawn, signals = process, stderr = console.error,
-  pause = () => new Promise((resolve) => setImmediate(resolve)),
+  pause = async () => { await nextTurn(); await nextTurn(); },
 } = {}) {
   let child;
   let interrupted;
@@ -16,7 +17,7 @@ export async function launchProof({ env = process.env, start = spawn, signals = 
   }]);
   for (const [signal, handler] of handlers) signals.on(signal, handler);
   try {
-    // Give queued signals a turn before starting any worker.
+    // The first check phase can precede dispatch of a pending native signal.
     await pause();
     if (interrupted) return signalStatus[interrupted];
     if (env.PMS_SPIKE_IMAGE) {
