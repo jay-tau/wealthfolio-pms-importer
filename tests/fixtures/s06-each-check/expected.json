@@ -157,7 +157,7 @@
         "C4": "pass",
         "C5": {
           "result": "fail",
-          "why": "At the Bank Book row 18/11 Cash Deposits (detail row 9; record 15, line 18), the interval [4873.085, 4873.0945] + 2500 = [7373.085, 7373.0945] doesn't meet [7373.185, 7373.195] around the printed 7,373.19. Empty."
+          "why": "At the Bank Book row 18/11 Cash Deposits (detail row 9; record 15, line 18), the interval [4873.085, 4873.095] + 2500 = [7373.085, 7373.095] doesn't meet [7373.185, 7373.195] around the printed 7,373.19. Empty."
         },
         "C6": "pass",
         "C7": "pass",

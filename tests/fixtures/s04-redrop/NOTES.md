@@ -17,6 +17,6 @@ Intervals are stored per ledger date (spec §7.2), so after 1 and 3 the record h
 - **s01 again**: inception, so the walk starts at [0, 0]. It rebuilds the four keys 16/11 to 19/11
   exactly as stored (all four dates are committed, ≤ 25/11), so C5 passes. Step 4 rewrites them with
   the same values; `to` stays max(25/11, 19/11) = 25/11, and the 20/11 to 25/11 keys are untouched.
-  The 25/11 checkpoint and its interval [8972.415, 8972.4224] are kept.
+  The 25/11 checkpoint and its interval [8972.415, 8972.425] are kept.
 - **s02 again**: the walk starts from the 18/11 key overlapped with the Opening Balance, as in
   scenario 2, and rebuilds 19/11, 20/11, 23/11 and 25/11 equal to the stored keys. `to` stays 25/11.

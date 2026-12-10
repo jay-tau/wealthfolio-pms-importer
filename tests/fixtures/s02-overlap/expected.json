@@ -11,7 +11,7 @@
           "to": "2026-11-19",
           "intervals": {
             "2026-11-16": [
-              "8331.8761",
+              "8331.875",
               "8331.885"
             ],
             "2026-11-17": [
@@ -20,7 +20,7 @@
             ],
             "2026-11-18": [
               "6763.495",
-              "6763.504"
+              "6763.505"
             ],
             "2026-11-19": [
               "6012.895",
@@ -240,17 +240,17 @@
         "C4": "pass",
         "C5": {
           "result": "pass",
-          "why": "The last committed ledger date before `from` (19/11) is 18/11, stored [6763.495, 6763.504]. Opening Balance 6,763.50 ± 0.005 = [6763.495, 6763.505] overlaps it; the walk starts from the overlap [6763.495, 6763.504], not from the 19/11 key. 19/11 rebuilds to [6012.895, 6012.905], equal to the stored key (a committed date). Every row keeps the interval non-empty, ending at [8972.415, 8972.4224].",
+          "why": "The last committed ledger date before `from` (19/11) is 18/11, stored [6763.495, 6763.505]. Opening Balance 6,763.50 ± 0.005 = [6763.495, 6763.505] overlaps it; the walk starts from the overlap [6763.495, 6763.505], not from the 19/11 key. 19/11 rebuilds to [6012.895, 6012.905], equal to the stored key (a committed date). Every row keeps the interval non-empty, ending at [8972.415, 8972.425].",
           "start": {
             "storedDate": "2026-11-18",
             "stored": [
               "6763.495",
-              "6763.504"
+              "6763.505"
             ],
             "opening": "6763.5",
             "overlap": [
               "6763.495",
-              "6763.504"
+              "6763.505"
             ]
           },
           "rebuiltCommitted": {
@@ -286,11 +286,11 @@
           ],
           "2026-11-23": [
             "7444.865",
-            "7444.8654"
+            "7444.87"
           ],
           "2026-11-25": [
             "8972.415",
-            "8972.4224"
+            "8972.425"
           ]
         }
       }

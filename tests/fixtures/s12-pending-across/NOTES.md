@@ -1,7 +1,7 @@
 # Scenario 12: a trade pending across a whole drop
 
 State: scenarios 1 and 3 imported (`to` = 25/11, interval keys 16/11 to 25/11, the last 25/11
-[8972.415, 8972.4224]). Each drop starts from the previous drop's last key overlapped with its
+[8972.415, 8972.425]). Each drop starts from the previous drop's last key overlapped with its
 Opening Balance ± 0.005; in all three the overlap is the whole stored key. Holdings: INDUSTRIES
 3 (17/11 @ 101.3941); POWER 2 (17/11) + 3 (19/11); ETF 48 + 30 + 27.
 
@@ -18,9 +18,10 @@ Settlement 335.4624 → 335.46. C4 pending test: |335.46 − (335.7984 − 0.34)
 
 Bank Book: Opening 8,972.42 (exact 8972.417275); T8 −504.30 → 8468.114875 → 8,468.11; STT → 8467.610875
 → 8,467.61. Rounding: 8972.42 − 504.3024 − 0.50 = 8467.6176 (S4 pending), so −0.0076. Interval
-from the 25/11 key [8972.415, 8972.4224] (8972.42 ± 0.005 overlaps all of it) → [8468.1126,
-8468.1200] ∩ [8468.105, 8468.115] → [8468.1126, 8468.115] → STT → [8467.6076, 8467.62] ∩ [8467.605,
-8467.615] = [8467.6076, 8467.615], the 26/11 key.
+from the 25/11 key [8972.415, 8972.425] (8972.42 ± 0.005 is all of it) −(504.30 ± 0.005) → [8468.11,
+8468.13] ∩ [8468.105, 8468.115] = [8468.11, 8468.115] → STT −(0.50 ± 0.005) → [8467.605, 8467.62] ∩
+[8467.605, 8467.615] = [8467.605, 8467.615]. The 26/11 key: [8972.415, 8972.425] − (504.30 ± 0.005) −
+(0.50 ± 0.005) = [8467.605, 8467.635] ∩ [8467.605, 8467.615] = [8467.605, 8467.615].
 
 Gains: SR0004, 3 from 17/11: 335.7984 → 335.80, purchase 304.1823 → 304.18, gain 31.6161 → 31.62.
 Appraisal: Cash 8,467.61, Rec/Payable 335.462 / 335.46. Replay cash = 8467.61 + 335.7984 − 0.34 = 8803.0684.
@@ -30,8 +31,8 @@ Appraisal: Cash 8,467.61, Rec/Payable 335.462 / 335.46. Replay cash = 8467.61 + 
 T9: Buy 20 ETF NSE @ 20.6000 + 0.0124 = 20.6124, amount 412.248, Settlement 412.25. Bank Book: Opening
 8,467.61; −412.25 → 8055.362875 → 8,055.36. Rounding: in force includes the stored S4 and its STT, and
 both are pending on 27/11, so settled = 8467.61 − 412.248 = 8055.362, giving −0.002. Interval from the
-26/11 key [8467.6076, 8467.615] (8467.61 ± 0.005 overlaps all of it) −412.248 → [8055.3596, 8055.367] ∩
-[8055.355, 8055.365] = [8055.3596, 8055.365], the 27/11 key.
+26/11 key [8467.605, 8467.615] (8467.61 ± 0.005 is all of it) −(412.25 ± 0.005) → [8055.35, 8055.37]
+∩ [8055.355, 8055.365] = [8055.355, 8055.365], the 27/11 key too (one row).
 
 S4 is pending at `to` even though it isn't in this drop's Transaction Statement. C6 needs the
 Appraisal: Cash 8,055.36 = Grand Total Balance; Rec/Payable 335.46. Replay cash = 8055.36 + 335.4584 =
@@ -53,10 +54,12 @@ C2: the record ends Fri 27/11 and this drop starts Sat 28/11 = 27/11 + 1 calenda
 gap (spec §7.2). A drop starting Mon 30/11 would skip the weekend and be refused ("Download them from
 28/11").
 
-C5 start: the last committed key before 28/11 is 27/11 [8055.3596, 8055.365]; Opening 8,055.36 ±
+C5 start: the last committed key before 28/11 is 27/11 [8055.355, 8055.365]; Opening 8,055.36 ±
 0.005 = [8055.355, 8055.365] overlaps all of it.
 
 Rounding: 8055.36 + 335.7984 − 0.34 − 253.1518 − 0.25 = 8137.4166, so +0.0034, a CREDIT. Interval from
-the 27/11 key [8055.3596, 8055.365]: +335.7984 → [8391.158, 8391.1634]; −253.1518 → [8138.0062,
-8138.0116]; STT −(0.34 ± 0.005) → [8137.6612, 8137.6766] ∩ [8137.665, 8137.675] = [8137.665, 8137.675];
-STT −(0.25 ± 0.005) → [8137.410, 8137.430] ∩ [8137.415, 8137.425] = [8137.415, 8137.425], the 30/11 key.
+the 27/11 key [8055.355, 8055.365]: +(335.80 ± 0.005) → [8391.15, 8391.17] ∩ [8391.155, 8391.165];
+−(253.15 ± 0.005) → [8138.00, 8138.02] ∩ [8138.005, 8138.015]; STT −(0.34 ± 0.005) → [8137.66,
+8137.68] ∩ [8137.665, 8137.675]; STT −(0.25 ± 0.005) → [8137.41, 8137.43] ∩ [8137.415, 8137.425] =
+[8137.415, 8137.425]. The 30/11 key is the same: [8055.355, 8055.365] + (335.80 − 253.15 ± 0.01) −
+(0.34 + 0.25 ± 0.01) = [8137.395, 8137.445], cut to [8137.415, 8137.425].

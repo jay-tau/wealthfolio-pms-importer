@@ -9,15 +9,17 @@
 // On committed dates in [from, to] the rebuilt intervals must equal the stored keys: the same dates
 // both ways, and both bounds. Every committed date the record lists must have its key.
 //
-// Each row then moves it by the row's exact cash as Wealthfolio holds it: a trade leg by its exact
-// amount (so the walk needs every row paired, §3.6), a deposit exactly, an STT leg by its printed
-// value ± ₹0.005. After each row it's intersected with [Balance − ₹0.005, Balance + ₹0.005]; the
-// first row where it empties is reported. Storage keeps, per ledger date, the stored walk's key
-// (relaxedWalk): the previous key moved by the date's total and cut to its closing band.
+// Each row then moves it by the cash the PMS may have posted for it: a deposit exactly; a Buy/Sell
+// row by its printed Buy/Sell Amount ± ₹0.005 and an STT row by its printed Expenses ± ₹0.005 (each
+// printed figure is the rounding of an amount the PMS holds with more decimals). After each row
+// it's intersected with [Balance − ₹0.005, Balance + ₹0.005]; the first row where it empties is
+// reported. The walk reads only the statement and the stored start, never the pairing. Storage
+// keeps, per ledger date, the stored walk's key (relaxedWalk): the previous key moved by the sum of
+// the date's moves and cut to its closing band.
 
 import { Decimal } from "../wealthspectrum/decimal.ts";
 import type { LocalDate, Statement } from "../wealthspectrum/types.ts";
-import { HALF_PAISA, type DueTrade, type Pair, legCash } from "./pairing.ts";
+import { HALF_PAISA } from "./pairing.ts";
 import { type Interval, type StoredState, committedIntervals } from "./stored.ts";
 
 export type IntervalStart =
@@ -51,7 +53,7 @@ export interface IntervalWalk {
   /**
    * Committed dates in [from, to] whose stored interval differs from the rebuilt one, or that have
    * only one of the two (C5). The stored walk's (relaxedWalk) only: storage keeps its keys, so only
-   * they compare with stored ones; the exact walk leaves it empty. When the walk empties, dates from
+   * they compare with stored ones; the row walk leaves it empty. When the walk empties, dates from
    * the one it empties on aren't checked; earlier ones still are (round 26).
    */
   storedDiffers: { date: LocalDate; stored: Interval | undefined; rebuilt: Interval | undefined }[];
@@ -83,30 +85,21 @@ export function intervalStart(stored: StoredState, from: LocalDate): IntervalSta
 }
 
 /**
- * The exact walk: the per-row feasibility trace of one matching, each Buy/Sell row moved by its
- * paired leg's exact amount (C5's emptiness under that matching, spec §3.4). Its `byDate` closes
- * aren't what storage keeps, so it doesn't compare them with stored keys (`storedDiffers` stays
- * empty): relaxedWalk does. Every Buy/Sell row must be paired.
+ * The row walk (spec §3.4): C5's feasibility trace, a row at a time in Bank Book order, from the
+ * start overlapped with the Opening Balance band. Its `byDate` closes aren't what storage keeps, so
+ * it doesn't compare them with stored keys (`storedDiffers` stays empty): relaxedWalk does.
  */
-export function walkInterval(statement: Statement, due: readonly DueTrade[], pairs: readonly Pair[], stored: StoredState, startOnly = false): IntervalWalk {
-  const pairOf = new Map(pairs.map((p) => [p.row, p]));
-  return walkWith(statement, stored, (r) => {
-    const pair = pairOf.get(r);
-    if (!pair) throw new Error("walkInterval needs every Buy and Sell row paired");
-    const c = legCash(due[pair.due], pair.kind);
-    return { lo: c, hi: c };
-  }, startOnly);
+export function walkInterval(statement: Statement, stored: StoredState): IntervalWalk {
+  return walkWith(statement, stored, false);
 }
 
 /**
  * The stored walk (spec §3.4): what storage keeps per ledger date, and what re-drops compare. Each
  * date's key is the previous date's key, moved by the date's total, intersected with the band of
  * the date's closing balance: [prev.lo + total.lo, prev.hi + total.hi] ∩ [close − ₹0.005,
- * close + ₹0.005]. The total is the date's deposits and trade legs exactly (`tradeCashByDate`, by
- * Set Date: every complete matching gives a date's rows the same legs, since a candidate's Set Date
- * is its settlement date) and each STT row's printed value ± ₹0.005. So the key depends neither on
- * the matching nor on the order of the date's rows in the Bank Book, only on the previous key, the
- * date's rows and its close; and it contains the PMS's balance, as each part does.
+ * close + ₹0.005]. The total is the sum of the date's row moves, so the key doesn't depend on the
+ * order of the date's rows in the Bank Book, only on the previous key, the date's rows and its
+ * close; and it contains the PMS's balance, as each part does, and the row walk's close.
  *
  * It starts at [0, 0], or after a stored start from the whole stored interval, not its overlap
  * with the Opening Balance band: the band depends on how the PMS printed a balance that sits
@@ -114,30 +107,28 @@ export function walkInterval(statement: Statement, due: readonly DueTrade[], pai
  * rebuild the keys the drop that went through that day stored.
  *
  * It assumes the parser's order: Set Dates never go backwards (a Bank Book where they do is
- * refused), so each date's rows are one run, and the date's trade cash is added once. `rows` is
- * left empty; `empty` names the date's last row.
+ * refused), so each date's rows are one run. `rows` is left empty; `empty` names the date's last row.
  */
-export function relaxedWalk(statement: Statement, stored: StoredState, tradeCashByDate: ReadonlyMap<LocalDate, Decimal>): IntervalWalk {
-  return walkWith(statement, stored, () => {
-    throw new Error("the stored walk moves by dates, not rows");
-  }, false, false, tradeCashByDate);
+export function relaxedWalk(statement: Statement, stored: StoredState): IntervalWalk {
+  return walkWith(statement, stored, true);
 }
 
-const rowMove = (row: Statement["ledger"][number]): Interval | undefined =>
+/**
+ * A row's move: a deposit exactly; a Buy/Sell row its printed (signed) Buy/Sell Amount ± ₹0.005; an
+ * STT row −(its printed Expenses ± ₹0.005). The parser gives each row one non-zero movement column
+ * (spec §6 C1), so the three cases are its kinds.
+ */
+const rowMove = (row: Statement["ledger"][number]): Interval =>
   row.kind === "Cash Deposits" ? { lo: row.depWith, hi: row.depWith }
     : row.kind === "Sec. Tran. Tax" ? { lo: row.expenses.neg().sub(HALF_PAISA), hi: row.expenses.neg().add(HALF_PAISA) }
-      : undefined;
+      : { lo: row.buySell.sub(HALF_PAISA), hi: row.buySell.add(HALF_PAISA) };
 
 /**
- * `narrow`: after a stored start, the walk starts from the stored interval ∩ the Opening Balance
- * band (the exact walks: C5's eligibility and emptiness), or from the whole stored interval (the
- * stored walk, spec §3.4). The opening's consistency is checked either way. `byDate`: step a date
- * at a time with each date's trade cash (the stored walk) instead of a row at a time.
+ * `byDate` false: the row walk, a row at a time, starting from the stored interval ∩ the Opening
+ * Balance band. True: the stored walk, a date at a time, starting from the whole stored interval
+ * (spec §3.4). The opening's consistency is checked either way.
  */
-function walkWith(
-  statement: Statement, stored: StoredState, tradeMove: (row: number) => Interval, startOnly = false,
-  narrow = true, byDate?: ReadonlyMap<LocalDate, Decimal>,
-): IntervalWalk {
+function walkWith(statement: Statement, stored: StoredState, byDate: boolean): IntervalWalk {
   const start = intervalStart(stored, statement.period.from);
   let cur = start.interval;
   let opening: IntervalWalk["opening"];
@@ -150,7 +141,7 @@ function walkWith(
     else {
       const met = intersect(cur, { lo: ob.sub(HALF_PAISA), hi: ob.add(HALF_PAISA) });
       opening = { balance: ob, consistent: met !== undefined };
-      if (met && narrow) cur = met;
+      if (met && !byDate) cur = met;
     }
   }
   const committed = committedIntervals(stored);
@@ -158,17 +149,15 @@ function walkWith(
   const missingKeys = recordTo === null ? [] : stored.record!.intervalDates.filter((d) => d <= recordTo && committed[d] === undefined);
   const walk: IntervalWalk = { start, from: cur, rows: [], byDate: {}, storedDiffers: [], missingKeys };
   if (opening) walk.opening = opening;
-  if (startOnly) return walk;
   const ledger = statement.ledger;
   if (byDate) {
     for (let r = 0; r < ledger.length;) {
       const date = ledger[r].setDate;
-      const trade = byDate.get(date) ?? Decimal.ZERO;
-      let total: Interval = { lo: trade, hi: trade };
+      let total = ZERO;
       let end = r;
       for (; end < ledger.length && ledger[end].setDate === date; end++) {
         const m = rowMove(ledger[end]);
-        if (m) total = { lo: total.lo.add(m.lo), hi: total.hi.add(m.hi) };
+        total = { lo: total.lo.add(m.lo), hi: total.hi.add(m.hi) };
       }
       const close = ledger[end - 1];
       const moved = { lo: cur.lo.add(total.lo), hi: cur.hi.add(total.hi) };
@@ -176,7 +165,6 @@ function walkWith(
       const next = intersect(moved, band);
       if (!next) {
         walk.empty = { row: end - 1, moved, band };
-        delete walk.byDate[date];
         break;
       }
       cur = next;
@@ -185,7 +173,7 @@ function walkWith(
     }
   } else {
     for (const [r, row] of ledger.entries()) {
-      const move = rowMove(row) ?? tradeMove(r);
+      const move = rowMove(row);
       const moved = { lo: cur.lo.add(move.lo), hi: cur.hi.add(move.hi) };
       const band = { lo: row.balance.sub(HALF_PAISA), hi: row.balance.add(HALF_PAISA) };
       const next = intersect(moved, band);
@@ -214,105 +202,4 @@ function walkWith(
     if (s === undefined || rebuilt === undefined || !intervalEquals(s, rebuilt)) walk.storedDiffers.push({ date, stored: s, rebuilt });
   }
   return walk;
-}
-
-/** C5's walk-dependent parts pass: a consistent opening, a non-empty walk, committed dates equal, no key missing. */
-export const walkPasses = (w: IntervalWalk) =>
-  (w.opening?.consistent ?? true) && !w.empty && w.storedDiffers.length === 0 && w.missingKeys.length === 0;
-
-/**
- * Eligibility (spec §3.6) for many matchings of one drop: C5 with this matching's exact walk. The
- * matching-independent parts are given once: `fixedPasses` is the opening, the missing keys and the
- * stored walk's agreement with the committed keys (§3.4). The exact walk is the set of balances
- * reachable after each row, so it stays non-empty exactly when, at any row k, the forward interval
- * after k meets the set of balances from which the rest of the Bank Book stays feasible (computed
- * backwards: after the last row, everything; before row r, (band_r ∩ that set) − r's move). Both are
- * cached and only the stale part is recomputed: successive matchings differ in a few rows, so each
- * check walks forward over the changed rows and meets the cached backward set just after them. Every
- * Buy/Sell row must be paired. Each row walked, forward or backward, is charged first to `charge`
- * (the pairing's work budget, §3.6); when it says no, the check stops and returns "budget".
- */
-export function walkChecker(
-  statement: Statement, stored: StoredState, fixedPasses: boolean,
-): (due: readonly DueTrade[], pairs: readonly Pair[], changed?: readonly number[], charge?: () => boolean) => boolean | "budget" {
-  const ledger = statement.ledger;
-  const n = ledger.length;
-  const start = walkInterval(statement, [], [], stored, true).from;
-  const moves = ledger.map(rowMove);
-  const bands = ledger.map((row) => ({ lo: row.balance.sub(HALF_PAISA), hi: row.balance.add(HALF_PAISA) }));
-  const cashOf: (Decimal | undefined)[] = new Array(n);
-  const moveOf = (r: number): Interval => moves[r] ?? { lo: cashOf[r]!, hi: cashOf[r]! };
-  // Forward: after[r] is the interval after row r (undefined once empty); valid for r < fwd.
-  const after: (Interval | undefined)[] = new Array(n);
-  let fwd = 0;
-  // Backward: feasible[r] is the set of balances after row r from which rows r+1… stay non-empty
-  // (null: empty; bounds undefined: unbounded); valid for r ≥ back.
-  const feasible: ({ lo?: Decimal; hi?: Decimal } | null)[] = new Array(n);
-  let back = n; // feasible[n - 1] is everything
-  let seen = false;
-  // Each due trade's cash, computed once; a pair whose row already holds that very cash is unchanged.
-  // Keyed by the due trade itself, not its index: a caller may hand over a reindexed `due`.
-  const dueCash = new Map<DueTrade, Decimal>();
-  const free = () => true;
-  return (due, pairs, changed, charge = free) => {
-    if (!fixedPasses) return false;
-    let last = -1;
-    // Only the pairs the search says may have changed; a first call reads all.
-    const count = seen && changed ? changed.length : pairs.length;
-    for (let j = 0; j < count; j++) {
-      const p = pairs[seen && changed ? changed[j] : j];
-      if (p.kind !== "trade") continue;
-      const d = due[p.due];
-      let c = dueCash.get(d);
-      if (c === undefined) dueCash.set(d, (c = legCash(d, "trade")));
-      // The same Decimal object means the same cash; comparing by value below gives the same result,
-      // so dropping this shortcut changes only the work (round 12: an equivalent mutant).
-      if (cashOf[p.row] === c) continue;
-      const old = cashOf[p.row];
-      if (old === undefined || !old.eq(c)) {
-        cashOf[p.row] = c;
-        // (`<=` would assign fwd to itself: an equivalent mutant, round 10.)
-        if (p.row < fwd) fwd = p.row;
-        if (p.row > last) last = p.row;
-        // Backward sets at rows before a changed row are stale (feasible[r] depends on rows after r).
-        if (p.row > back) back = p.row;
-      }
-    }
-    seen = true;
-    const k = Math.max(last, 0);
-    // Forward to k.
-    for (let r = fwd; r <= k && r < n; r++) {
-      if (!charge()) return "budget";
-      const prev = r === 0 ? start : after[r - 1];
-      after[r] = prev && intersect({ lo: prev.lo.add(moveOf(r).lo), hi: prev.hi.add(moveOf(r).hi) }, bands[r]);
-      fwd = r + 1;
-    }
-    if (n === 0) return true;
-    const here = after[k];
-    if (!here) return false;
-    // Backward down to k.
-    // feasible[n − 1] is always everything, so setting it again when it's already valid is the same
-    // (round 12: an equivalent mutant).
-    if (back > n - 1) {
-      feasible[n - 1] = {};
-      back = n - 1;
-    }
-    for (let r = back - 1; r >= k; r--) {
-      if (!charge()) return "budget";
-      const nextSet = feasible[r + 1];
-      const target = nextSet && intersectSet(bands[r + 1], nextSet);
-      const m = moveOf(r + 1);
-      feasible[r] = target ? { lo: target.lo.sub(m.hi), hi: target.hi.sub(m.lo) } : null;
-      back = r;
-    }
-    const f = feasible[k];
-    return !!f && (f.lo === undefined || f.lo.lte(here.hi)) && (f.hi === undefined || here.lo.lte(f.hi));
-  };
-}
-
-/** A band intersected with a possibly unbounded set; undefined when empty. */
-function intersectSet(band: Interval, set: { lo?: Decimal; hi?: Decimal }): Interval | undefined {
-  const lo = set.lo !== undefined && set.lo.gt(band.lo) ? set.lo : band.lo;
-  const hi = set.hi !== undefined && set.hi.lt(band.hi) ? set.hi : band.hi;
-  return lo.gt(hi) ? undefined : { lo, hi };
 }

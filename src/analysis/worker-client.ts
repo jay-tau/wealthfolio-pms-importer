@@ -1,7 +1,7 @@
 // The analysis off the page's thread (spec §2; step 8): each job (reading a drop's files, or
 // analysing and checking it) runs in a worker of its own, started for it and ended when it settles.
 // Cancelling a job (its AbortSignal: a new drop, or the user's Cancel) ends its worker at once,
-// wherever the work is, even inside a minute-long pairing search, and the job rejects with
+// wherever the work is, even inside a pairing's long augmenting search, and the job rejects with
 // `Cancelled`. Values cross by structured clone and are made whole again (revive.ts).
 //
 // A worker that can't start (its constructor throws, or it fails before it has the job: a WebView

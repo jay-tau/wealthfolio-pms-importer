@@ -1,6 +1,6 @@
 // The drop's pure work, behind one interface (spec §2: the core stays pure): reading the files
 // (the parser) and analysing and checking a drop (analyseDrop, then checkDrop). The add-on runs it
-// in a Web Worker (worker-client.ts), off the page's thread, so a drop that takes a minute to refuse
+// in a Web Worker (worker-client.ts), off the page's thread, so a drop that takes seconds to refuse
 // (a pathological pairing or C9 shape, spec §3.6, §6) leaves the page responsive and cancellable;
 // tests and the host layer's default run it inline. Host calls never go through here: the SDK
 // works only in the add-on's frame, so evaluateDrop makes its reads there and hands this only what

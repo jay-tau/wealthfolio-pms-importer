@@ -170,12 +170,12 @@ test("footers: each column within ₹0.005 × rows + ₹0.005 of the rows' sum, 
   assert.deepEqual(footerMismatches({ ...empty, footers: { bankTotal: { ...zero, income: D("0.0051") }, grandTotal: zero } }), [{ footer: "bankTotal", column: "income" }]);
 });
 
-test("footers: failing footers are C5's finding, and no matching is eligible", () => {
+test("footers: failing footers are C5's finding", () => {
   const st = S01();
   const bad: Statement = { ...st, footers: { ...st.footers, grandTotal: { ...st.footers.grandTotal, balance: D("1") } } };
   const r = run(emptyFake(), bad);
   assert.deepEqual(r.analysis.refusals.map((x) => x.code), ["footers"]);
-  assert.equal(r.analysis.pairing.eligible, false);
+  assert.ok(r.analysis.pairing.complete);
   const rep = check(r);
   assert.deepEqual(codes(rep, "C5"), ["footers"]);
   // At the Grand Total row, its Balance column (15), and the last detail row it's compared with (round 16).
@@ -336,7 +336,7 @@ test("C4: unpaired legs and rows, by position; a carry-in's by record ID; C5 and
   assert.deepEqual(result(c, "C4").findings.map((x) => [x.code, x.recordIds, x.at]), [["unpaired-carry-in", ["ws1:carried"], []]]);
 });
 
-test("C5: an emptied interval at its row; a different or missing stored key by its date and closing row; the opening; the budget", () => {
+test("C5: an emptied interval at its row; a different or missing stored key by its date and closing row; the opening", () => {
   // s06's C5 tampering: emptied at the 18/11 deposit (record 15, line 18).
   const tampered = readDrop([...["transaction-statement"].map((n) => read(`s01-inception/${n}.csv`)), read("s06-each-check/c05-bank-book.csv"),
     ...["open-lots", "capital-gain-loss", "portfolio-appraisal", "capital-register"].map((n) => read(`s01-inception/${n}.csv`))]).statement!;
@@ -358,9 +358,9 @@ test("C5: an emptied interval at its row; a different or missing stored key by i
   const r = run(afterS01(), S03());
   const noRow = check(r, { analysis: { ...r.analysis, refusals: [{ code: "interval-differs", check: "C5", dates: ["2026-11-21"] }] } });
   assert.deepEqual(result(noRow, "C5").findings.map((x) => [x.dates, x.at]), [[["2026-11-21"], [{ file: 2, report: "bankBook" }]]]);
-  // The opening and the budget.
-  const o = check(r, { analysis: { ...r.analysis, refusals: [{ code: "opening-balance", check: "C5" }, { code: "pairing-budget", check: "C5" }] } });
-  assert.deepEqual(result(o, "C5").findings.map((x) => [x.code, x.at]), [["opening-balance", [{ file: 2, report: "bankBook", ...pick(r.st.sources.opening!) }]], ["pairing-budget", [{ file: 2, report: "bankBook" }]]]);
+  // The opening.
+  const o = check(r, { analysis: { ...r.analysis, refusals: [{ code: "opening-balance", check: "C5" }] } });
+  assert.deepEqual(result(o, "C5").findings.map((x) => [x.code, x.at]), [["opening-balance", [{ file: 2, report: "bankBook", ...pick(r.st.sources.opening!) }]]]);
   // Without an Opening Balance row, the Bank Book itself.
   const { openingBalance: _, ...noOpening } = r.st;
   const n = check(r, { st: { ...noOpening, sources: { bankTotal: r.st.sources.bankTotal, grandTotal: r.st.sources.grandTotal } }, analysis: { ...r.analysis, refusals: [{ code: "opening-balance", check: "C5" }] } });
@@ -849,7 +849,7 @@ test("round 1, item 11: a sale that relieves a same-day buy notes the order in i
   assert.deepEqual(result(other, "C8").findings.map((x) => [x.code, x.note]), [["lot-cost", undefined], ["replay-lot-unmatched", "order-sensitive"]]);
 });
 
-test("round 1, Codex 12: a Bank Total corruption alone (the Grand Total right) fails C5, makes no matching eligible and stages nothing", () => {
+test("round 1, Codex 12: a Bank Total corruption alone (the Grand Total right) fails C5 and stages nothing", () => {
   const lines = read("s01-inception/bank-book.csv").split("\n");
   const i = lines.findIndex((l) => l.startsWith("Bank Total "));
   const edited = lines[i].replace(/^(Bank Total ,{10}(?:"[^"]*"|[^,]*)),0\.00,/, "$1,1.00,");
@@ -859,7 +859,6 @@ test("round 1, Codex 12: a Bank Total corruption alone (the Grand Total right) f
   assert.ok(st.footers.bankTotal.income.eq(D("1")) && st.footers.grandTotal.income.isZero());
   const r = run(emptyFake(), st);
   assert.deepEqual(r.analysis.footers, [{ footer: "bankTotal", column: "income" }]);
-  assert.equal(r.analysis.pairing.eligible, false);
   assert.ok(r.analysis.refusals.some((x) => x.code === "footers"));
   assert.throws(() => recordWithBatch(r.analysis, undefined, "G1"), /refused/);
   assert.deepEqual(result(check(r), "C5").findings.map((x) => x.at), [[{ file: 2, report: "bankBook", ...pick(st.sources.bankTotal), column: 12 }]]);
@@ -1150,7 +1149,6 @@ test("round 2, Codex 8: an opening-only Bank Book's footers have ₹0.005 of tol
   const off = { ...st, footers: { ...st.footers, bankTotal: { ...st.footers.bankTotal, income: D("0.01") } } };
   const r = run(f, off);
   assert.deepEqual(r.analysis.footers, [{ footer: "bankTotal", column: "income" }]);
-  assert.equal(r.analysis.pairing.eligible, false);
   assert.equal(result(check(r), "C5").status, "fail");
   // ₹0.005 is within it.
   assert.deepEqual(run(f, { ...st, footers: { ...st.footers, bankTotal: { ...st.footers.bankTotal, income: D("0.005") } } }).analysis.footers, []);
@@ -2749,12 +2747,11 @@ function editLine(texts: readonly string[], k: number, from: string, to: string)
 const problemsOf = (texts: string[]) => readDrop(texts).problems.map((p) => [p.code, p.check, p.report, p.line]);
 const s01Texts = () => S01_NAMES.map((n) => read(`s01-inception/${n}.csv`));
 
-test("round 14, Codex 1: s01's Grand Total Expenses flipped alone: no matching is eligible, C5 alone fails at column 13, the drop is refused", () => {
+test("round 14, Codex 1: s01's Grand Total Expenses flipped alone: C5 alone fails at column 13, the drop is refused", () => {
   const { texts } = editLine(s01Texts(), 1, 'Closing Balance,"-6,482.20",0.00,4.90,', 'Closing Balance,"-6,482.20",0.00,-4.90,');
   const d = readDrop(texts);
   assert.deepEqual(d.problems, []);
   const r = run(emptyFake(), d.statement!);
-  assert.equal(r.analysis.pairing.eligible, false);
   const rep = check(r);
   assert.deepEqual([failing(rep), result(rep, "C5").findings.map((f) => [f.code, f.at[0].column, f.at[0].record]), rep.importable],
     [["C5"], [["footers", 13, d.statement!.sources.grandTotal.record]], false]);
@@ -3102,81 +3099,7 @@ test("round 18, Codex 4: s03's Opening Balance is at file 2, record 7, line 10",
 });
 
 // ---------------------------------------------------------------------------------------------------
-// Step 6, review round 20
-
-/**
- * `k` ambiguous ₹500 buys (₹500.0049, then ₹500.0001 up) and a ₹50.001 buy last, on one −50 row and
- * `k` −500 rows (Codex's shape, made up), with the printed balances given.
- */
-function ambiguousBuys(k: number, balances: string[]) {
-  const prices = ["500.0049", ...Array.from({ length: k - 1 }, (_, i) => `500.000${i + 1}`), "50.001"];
-  return csvDrop({
-    from: D1, to: D1, trades: prices.map((price) => ({ date: D1, price })),
-    rows: [{ kind: "dep", date: D1, amount: "10000", balance: "10000" }, { kind: "buy", date: D1, amount: "50", balance: "9950" }, ...balances.map((balance) => ({ kind: "buy" as const, date: D1, amount: "500", balance }))],
-  });
-}
-
-test("round 20, Codex 1: the 20,000-matching cap truncates the search: pairing-budget alone, though a later matching is eligible", () => {
-  // Eight ambiguous buys: the first eligible matching is the 35,281st (Codex, with the cap raised).
-  const st = ambiguousBuys(8, [...Array.from({ length: 7 }, (_, i) => String(9450 - 500 * i)), "5949.99"]);
-  const r = run(emptyFake(), st);
-  const p = r.analysis.pairing;
-  assert.deepEqual([p.matchingsChecked, p.matchingCapped, p.workExhausted, p.eligible], [20_000, true, false, false]);
-  assert.deepEqual(r.analysis.refusals.map((x) => x.code), ["pairing-budget"]);
-  assert.deepEqual(codes(check(r), "C5"), ["pairing-budget"]);
-});
-
-test("round 20, Codex 1: a search that runs through every candidate matching without an eligible one reports interval-empty", () => {
-  // Six ambiguous buys, the first −500 row's balance a paisa high: all 6! = 720 matchings checked.
-  const st = ambiguousBuys(6, ["9450.01", ...Array.from({ length: 4 }, (_, i) => String(8950 - 500 * i)), "6949.99"]);
-  const r = run(emptyFake(), st);
-  const p = r.analysis.pairing;
-  assert.deepEqual([p.matchingsChecked, p.matchingCapped, p.workExhausted, p.eligible], [720, false, false, false]);
-  assert.deepEqual(r.analysis.refusals.map((x) => x.code), ["interval-empty"]);
-  assert.deepEqual(codes(check(r), "C5"), ["interval-empty"]);
-});
-
-// ---------------------------------------------------------------------------------------------------
 // Step 6, review round 21
-
-/**
- * Codex's shape (made up): one group of ETF buys per day from 16/11, of `sizes[g]` buys each: one at
- * ₹500.004 and the rest at ₹499.999 (interchangeable), on as many −500.00 rows, printed from the
- * matching with the ₹500.004 buy last. A group of m buys has m matchings; the groups are
- * independent, so the drop has their product. With `bad`, the first row's balance is a paisa low:
- * it would need ₹500.005 relieved first, which no buy gives, though the stored walk allows it, so
- * every matching fails.
- */
-function groupsDrop(sizes: number[], bad: boolean) {
-  const days = sizes.map((_, g) => `2026-11-${String(16 + g).padStart(2, "0")}`);
-  const trades: CsvTrade[] = [];
-  const rows: CsvRow[] = [{ kind: "dep", date: days[0], amount: "100000", balance: "100000" }];
-  let exact = D("100000");
-  sizes.forEach((m, g) => {
-    const date = days[g];
-    trades.push({ date, price: "500.004" }, ...Array.from({ length: m - 1 }, () => ({ date, price: "499.999" })));
-    for (let i = 0; i < m; i++) {
-      exact = exact.sub(D(i === m - 1 ? "500.004" : "499.999"));
-      const printed = bad && g === 0 && i === 0 ? exact.round(2).sub(D("0.01")) : exact.round(2);
-      rows.push({ kind: "buy", date, amount: "500", balance: printed.toFixed(2) });
-    }
-  });
-  return csvDrop({ from: days[0], to: days[days.length - 1], trades, rows });
-}
-
-test("round 21, Codex 1: a search whose last candidate is the 20,000th matching is exhaustive: interval-empty, not pairing-budget", () => {
-  // 5⁴ · 2⁵ = 20,000 matchings, none eligible.
-  const r = run(emptyFake(), groupsDrop([5, 5, 5, 5, 2, 2, 2, 2, 2], true));
-  const p = r.analysis.pairing;
-  assert.deepEqual([p.matchingsChecked, p.matchingCapped, p.searchExhausted, p.workExhausted, p.eligible], [20_000, false, true, false, false]);
-  assert.deepEqual(r.analysis.refusals.map((x) => x.code), ["interval-empty"]);
-  // 5⁴ · 3 · 2⁴ = 30,000: a 20,001st would need checking, so the cap truncates: pairing-budget alone.
-  const over = run(emptyFake(), groupsDrop([5, 5, 5, 5, 3, 2, 2, 2, 2], true)).analysis;
-  assert.deepEqual([over.pairing.matchingsChecked, over.pairing.matchingCapped, over.pairing.searchExhausted], [20_000, true, false]);
-  assert.deepEqual(over.refusals.map((x) => x.code), ["pairing-budget"]);
-  // The same books with the balance right: an eligible matching, importable.
-  assert.ok(check(run(emptyFake(), groupsDrop([5, 5, 5, 5, 2, 2, 2, 2, 2], false))).importable);
-});
 
 test("round 21, Codex 3: a drop a day after a gap, its books otherwise consistent: C2 fails, C4 and C5 keep their real statuses", () => {
   const f = emptyFake();
@@ -3191,19 +3114,21 @@ test("round 21, Codex 3: a drop a day after a gap, its books otherwise consisten
 // ---------------------------------------------------------------------------------------------------
 // Step 6, review round 22
 
-test("round 22, Codex 1 and agy 1: when the stored walk proves no matching feasible, interval-empty cites its row (the ₹79.99 close)", () => {
-  // ₹100 in; buys at ₹9.995 and ₹10.005, both rows printed −10.00: ₹20.00 in all, so the close is
-  // ₹80.00 and ₹79.99 can't be reached. The first matching fails earlier, at ₹89.99, which the other
-  // one reaches.
+test("round 22, Codex 1 and agy 1 (C5 rewritten): interval-empty cites the first Balance the walk can't reach, not the day's close", () => {
+  // ₹100 in; buys at ₹9.995 and ₹10.005 and a ₹10 one, all printed −10.00. 89.99 is reachable (100 −
+  // 10.005, either rounding of the tie); 79.97 isn't (89.995 − (10.00 ± 0.005) = [79.99, 80.00]); the
+  // close 69.97 follows it. The stored walk empties too, at the close (100 − 30 ± 0.015 misses
+  // [69.965, 69.975]), but the walk's row comes first.
   const st = csvDrop({
-    from: D1, to: D1, trades: [{ date: D1, price: "9.995" }, { date: D1, price: "10.005" }],
-    rows: [START[0], { kind: "buy", date: D1, amount: "10", balance: "89.99" }, { kind: "buy", date: D1, amount: "10", balance: "79.99" }],
+    from: D1, to: D1, trades: [{ date: D1, price: "9.995" }, { date: D1, price: "10.005" }, { date: D1, price: "10" }],
+    rows: [START[0], { kind: "buy", date: D1, amount: "10", balance: "89.99" }, { kind: "buy", date: D1, amount: "10", balance: "79.97" }, { kind: "buy", date: D1, amount: "10", balance: "69.97" }],
   });
   const r = run(emptyFake(), st);
   assert.deepEqual(r.analysis.refusals.map((x) => x.code), ["interval-empty"]);
-  const last = st.ledger[st.ledger.length - 1];
-  assert.equal(last.balance.toString(), "79.99");
-  assert.deepEqual(result(check(r), "C5").findings.map((f) => [f.code, f.at]), [["interval-empty", [{ file: 2, report: "bankBook", ...pick(last.source) }]]]);
+  const wrong = st.ledger[2];
+  assert.equal(wrong.balance.toString(), "79.97");
+  assert.equal(r.analysis.relaxed!.empty!.row, 3);
+  assert.deepEqual(result(check(r), "C5").findings.map((f) => [f.code, f.at]), [["interval-empty", [{ file: 2, report: "bankBook", ...pick(wrong.source) }]]]);
 });
 
 test("round 22, Codex 2: the latest committed key before `from` missing: only interval-missing, nothing judged from an older key or zero", () => {

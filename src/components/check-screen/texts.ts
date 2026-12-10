@@ -44,7 +44,6 @@ export const FINDING_HINTS: Partial<Record<string, string>> = {
   "foreign-activity": "Use an account that only this add-on imports into.",
   forgetting: "Press Forget this account in Settings below again; it finishes what it started.",
   "record-size": "This account's history is too long for the add-on's saved record.",
-  "pairing-budget": "Too many settlement rows are interchangeable for the add-on to check within its work budget.",
   "matching-budget": "Too many sales or lots are interchangeable for the add-on to check within its work budget.",
   "printed-prices": "This PMS's printed prices don't reproduce its cash, so the add-on can't import it exactly.",
 };

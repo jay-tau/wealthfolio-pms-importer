@@ -86,7 +86,7 @@
         },
         "C5": {
           "result": "pass",
-          "why": "First import: starts at [0, 0]; the walk is scenario 11c's and ends at [1367.6645, 1367.665]."
+          "why": "First import: starts at [0, 0]; the walk is scenario 11c's and ends at [1367.66, 1367.665]; the key is [1367.655, 1367.665]."
         },
         "C6": "not-applicable",
         "C7": "pass",
@@ -104,7 +104,7 @@
         "to": "2026-11-16",
         "intervals": {
           "2026-11-16": [
-            "1367.6645",
+            "1367.655",
             "1367.665"
           ]
         }
@@ -179,7 +179,7 @@
         "C4": "pass",
         "C5": {
           "result": "pass",
-          "why": "No committed key is dated before 14/11 (the only key is 16/11), so the start is [0, 0]: the cash before the first ledger row is zero. The Opening Balance is 0.00, as it must be; [0, 0] ∩ [−0.005, 0.005] = [0, 0]. The walk is scenario 11c's and ends at [1367.6645, 1367.665], equal to the stored 16/11 key.",
+          "why": "No committed key is dated before 14/11 (the only key is 16/11), so the start is [0, 0]: the cash before the first ledger row is zero. The Opening Balance is 0.00, as it must be; [0, 0] ∩ [−0.005, 0.005] = [0, 0]. The walk is scenario 11c's, and the stored walk rebuilds 16/11's key [1367.655, 1367.665], equal to the stored one.",
           "start": {
             "storedDate": null,
             "stored": [
@@ -211,7 +211,7 @@
         "to": "2026-11-16",
         "intervals": {
           "2026-11-16": [
-            "1367.6645",
+            "1367.655",
             "1367.665"
           ]
         }
@@ -228,7 +228,7 @@
           "digest": "of the 5 activities of step a",
           "intervals": {
             "2026-11-16": [
-              "1367.6645",
+              "1367.655",
               "1367.665"
             ]
           }
@@ -299,7 +299,7 @@
         "C4": "pass",
         "C5": {
           "result": "pass",
-          "why": "No committed key is dated before 13/11, so the start is [0, 0]; there's no Opening Balance row, as at inception. The walk ends at [1367.6645, 1367.665], equal to the stored 16/11 key.",
+          "why": "No committed key is dated before 13/11, so the start is [0, 0]; there's no Opening Balance row, as at inception. The stored walk rebuilds 16/11's key [1367.655, 1367.665], equal to the stored one.",
           "start": {
             "storedDate": null,
             "stored": [
@@ -331,7 +331,7 @@
         "to": "2026-11-16",
         "intervals": {
           "2026-11-16": [
-            "1367.6645",
+            "1367.655",
             "1367.665"
           ]
         }
