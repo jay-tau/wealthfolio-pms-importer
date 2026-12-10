@@ -163,17 +163,23 @@ async function findStrace() {
 }
 const strace = await findStrace();
 const workerSource = `
-import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-assert.equal(process.argv.length, 2, "worker expects no positional arguments");
-writeFileSync("worker-imported", "");
-if (existsSync("private-title-marker")) {
-  const markers = JSON.parse(readFileSync("private-title-marker", "utf8"));
-  const cmdline = readFileSync("/proc/" + process.ppid + "/cmdline", "utf8");
-  for (const [name, marker] of Object.entries(markers)) {
-    assert.ok(!cmdline.includes(marker), "launcher process title contains " + name);
-  }
+import { join } from "node:path";
+const privateValues = JSON.parse(readFileSync("private-title-marker", "utf8"));
+function leak(check) {
+  writeFileSync("leak", check);
+  process.exit(79);
 }
+function checkPrivateValues() {
+  const cmdline = readFileSync("/proc/" + process.ppid + "/cmdline", "utf8");
+  if (process.argv.length !== 2 || process.argv[0] !== process.execPath ||
+      process.argv[1] !== join(import.meta.dirname, "proof-worker.mjs")) leak("worker argv");
+  if (process.argv0 !== process.execPath) leak("worker argv0");
+  if (privateValues.some((value) => process.title.includes(value))) leak("worker title");
+  if (privateValues.some((value) => cmdline.includes(value))) leak("launcher title");
+}
+writeFileSync("worker-imported", "");
+checkPrivateValues();
 if (!existsSync("launcher.json")) {
   const pid = process.ppid;
   const env = Object.fromEntries(readFileSync("/proc/" + pid + "/environ", "utf8").split("\\0").filter(Boolean).map((setting) => {
@@ -186,13 +192,17 @@ const waiting = existsSync("stub-wait");
 let cleanup;
 if (waiting) {
   cleanup = new Promise((resolve) => {
-    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, () => resolve(signal));
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, () => {
+      checkPrivateValues();
+      resolve(signal);
+    });
   });
   console.log("worker-ready");
 }
 let directory = "";
 process.stdin.setEncoding("utf8");
 for await (const chunk of process.stdin) directory += chunk;
+checkPrivateValues();
 const input = JSON.stringify({ directory, env: process.env });
 writeFileSync("worker-input.json", input);
 if (waiting) {
@@ -221,6 +231,7 @@ async function makeFixture(dir, outcome, production) {
     await copyFile(join("spike", file), join(spike, file));
   }
   await writeFile(join(dir, workerScript), workerSource);
+  await writeFile(join(dir, "private-title-marker"), "[]");
   if (outcome === "failed" || outcome === "exit-13") {
     await writeFile(join(dir, "stub-fail"), outcome === "failed" ? "1" : "13");
   }
@@ -439,20 +450,20 @@ async function runRow(t, [folder, image, offline, debug, outcome], {
   if (symlinked) await symlink(root, dir);
   await makeFixture(dir, outcome, production);
   const marker = (name) => "zq7" + name + randomBytes(6).toString("hex");
-  const mark = Object.fromEntries(["folder", "drop", "missing", "image", "host", "context", "config", "browser"]
+  const mark = Object.fromEntries(["parent", "folder", "drop", "missing", "image", "hostParent", "host", "context", "configParent", "config", "browserParent", "browser"]
     .map((name) => [name, marker(name)]));
-  const existing = join(dir, "fictional " + mark.folder + " 雪 $HOME \\path \"double\" 'single'\t\n  ");
+  const existing = join(dir, mark.parent, "fictional " + mark.folder + " 雪 $HOME \\path \"double\" 'single'\t\n  ");
   const drop = join(existing, "01 " + mark.drop);
-  const missing = join(dir, mark.missing + " missing exports");
+  const missing = join(dir, mark.parent, mark.missing + " missing exports");
   await mkdir(drop, { recursive: true });
   const imageValues = { unset: undefined, empty: "", split: "fixture " + mark.image + " image:1",
     spaces: "   ", newlines: "\n\n\n", tagged: "fixture/image:1", pinned: DEFAULT_IMAGE };
   const flags = { unset: undefined, empty: "", on: "1" };
   const location = configured ? {
-    DOCKER_HOST: "unix:///fixture " + mark.host + " 接口.sock",
+    DOCKER_HOST: "unix:///" + mark.hostParent + "/fixture " + mark.host + " 接口.sock",
     DOCKER_CONTEXT: "fixture-大阪 " + mark.context + " $HOME \\context \t",
-    DOCKER_CONFIG: "/fixture/'équipe'\n" + mark.config,
-    PLAYWRIGHT_BROWSERS_PATH: '/fixture/"δοκιμή"\\' + mark.browser + "\\dir",
+    DOCKER_CONFIG: "/" + mark.configParent + "/'équipe'\n" + mark.config,
+    PLAYWRIGHT_BROWSERS_PATH: '/' + mark.browserParent + '/"δοκιμή"\\' + mark.browser + "\\dir",
   } : {};
   const directory = { existing, missing, empty: "", unset: undefined }[folder];
   const options = {
@@ -489,7 +500,9 @@ async function runRow(t, [folder, image, offline, debug, outcome], {
   const privateValues = [existing, drop, missing, ...Object.values(mark), ...Object.values(location), imageValues[image], heap]
     .filter(Boolean).map((value) => Buffer.from(value));
 
+  await writeFile(join(dir, "private-title-marker"), JSON.stringify(privateValues.map(String)));
   const { status, signal, out, err, trace, expected } = await launch(dir, env, { cancel, ready, during, bashShim, inheritedShellEnv });
+  assert.equal(await present(join(dir, "leak")), false, "worker found private data or unexpected argv");
   for (const value of privateValues) assert.ok(!err.includes(value), "no private bytes in stderr");
   assert.equal(signal, null);
   const expectedStatus = before ? signalStatus[outcome] : native ? 143 : override ? 1
@@ -539,11 +552,12 @@ for (const debug of ["", "1"]) {
         DOCKER_CONFIG: privatePath("DOCKER_CONFIG"),
         PLAYWRIGHT_BROWSERS_PATH: privatePath("PLAYWRIGHT_BROWSERS_PATH"),
       };
-      await writeFile(join(dir, "private-title-marker"), JSON.stringify(markers));
+      await writeFile(join(dir, "private-title-marker"), JSON.stringify([...Object.values(markers), ...Object.values(privateSettings)]));
       const result = spawnSync("sh", ["spike/proof-launch.sh"], {
         cwd: dir, env: { ...environment(dir), ...privateSettings, PMS_PROOF_DEBUG_CONSOLE: debug, PMS_PROOF_OFFLINE_ONLY: offline }, encoding: "utf8", timeout: 5000,
       });
       assert.ifError(result.error);
+      assert.equal(await present(join(dir, "leak")), false, "worker found private data or unexpected argv");
       assert.equal(result.status, 0, result.stderr);
       assert.equal(result.stderr, "", "an accepted launch writes nothing to stderr");
       assert.equal(await present(join(dir, "worker-imported")), true);
@@ -565,6 +579,7 @@ for (const signal of ["INT", "TERM", "HUP"]) {
       cwd: dir, env: { ...env, PATH: dir + delimiter + env.PATH }, timeout: 5000,
     });
     assert.ifError(result.error);
+    assert.equal(await present(join(dir, "leak")), false);
     assert.equal(result.signal, "SIG" + signal);
     assert.equal(await present(join(dir, "worker-imported")), false);
   });
