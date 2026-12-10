@@ -73,8 +73,9 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
   assert.equal(scripts.proof, "exec sh spike/proof-launch.sh");
   const base = fixtureEnv(dir);
   const settings = {
-    DOCKER_HOST: "unix:///fixture 接口.sock", DOCKER_CONTEXT: "fixture-大阪 $HOME \\context \t",
-    DOCKER_CONFIG: "/fixture/'équipe'\n", PLAYWRIGHT_BROWSERS_PATH: '/fixture/"δοκιμή"\\dir',
+    // Each setting with whitespace carries its own whole-word marker, visible in argv if the shell splits it.
+    DOCKER_HOST: "unix:///fixture zq7hosttoken 接口.sock", DOCKER_CONTEXT: "fixture-大阪 zq7ctxtoken $HOME \\context \t",
+    DOCKER_CONFIG: "/fixture/'équipe'\nzq7cfgtoken", PLAYWRIGHT_BROWSERS_PATH: '/fixture/"δοκιμή"\\dir',
     PMS_PROOF_OFFLINE_ONLY: "1", PMS_SPIKE_PORT: "19001",
   };
   // "zq7privtoken" is a whole word, so it stays visible in argv even if the shell splits the path.
@@ -102,15 +103,19 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
   }
   assert.equal(await readFile(heap, "utf8"), "fixture heap");
 
-  await rm(join(dir, "worker-imported"), { force: true });
-  const refused = spawnSync("sh", ["spike/proof-launch.sh"], { cwd: dir, encoding: "utf8", env: { ...base, PMS_SPIKE_IMAGE: "fixture/image:1" } });
-  assert.equal(refused.status, 1);
-  assert.match(refused.stderr, /"code":"image-override"/);
-  assert.equal(refused.stdout, "");
-  await assert.rejects(stat(join(dir, "worker-imported")), { code: "ENOENT" }, "the worker never starts");
+  // Any nonempty image override is refused, offline or not, before the worker starts.
+  const image = "fixture zq7imgtoken image:1";
+  for (const refusedEnv of [{ ...env, PMS_SPIKE_IMAGE: image }, { ...env, PMS_SPIKE_IMAGE: "   " }, { ...base, PMS_SPIKE_IMAGE: image }]) {
+    await rm(join(dir, "worker-imported"), { force: true });
+    const refused = spawnSync("sh", ["spike/proof-launch.sh"], { cwd: dir, encoding: "utf8", env: refusedEnv });
+    assert.equal(refused.status, 1);
+    assert.equal(refused.stderr, '{"verdict":"FAIL","code":"image-override"}\n');
+    assert.equal(refused.stdout, "");
+    await assert.rejects(stat(join(dir, "worker-imported")), { code: "ENOENT" }, "the worker never starts");
+  }
 
   await t.test("the env split string carries literal placeholders and no private values", async (t) => {
-    if (spawnSync("strace", ["-V"], { stdio: "ignore" }).error?.code === "ENOENT") {
+    if (spawnSync("strace", ["-V"], { stdio: "ignore", env }).error?.code === "ENOENT") {
       t.skip("strace is unavailable");
       return;
     }
@@ -121,7 +126,8 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
     const trace = await readFile(log, "utf8");
     const hex = (value) => [...Buffer.from(value)].map((byte) => `\\x${byte.toString(16).padStart(2, "0")}`).join("");
     assert.ok(trace.includes(hex("proof-worker.mjs")), "trace reaches the stub worker");
-    for (const value of [directory, "zq7privtoken", settings.DOCKER_HOST, settings.DOCKER_CONTEXT, settings.DOCKER_CONFIG, settings.PLAYWRIGHT_BROWSERS_PATH]) {
+    for (const value of [directory, "zq7privtoken", "zq7hosttoken", "zq7ctxtoken", "zq7cfgtoken",
+      settings.DOCKER_HOST, settings.DOCKER_CONTEXT, settings.DOCKER_CONFIG, settings.PLAYWRIGHT_BROWSERS_PATH]) {
       assert.ok(!trace.includes(hex(value)), "each exec keeps private fixture values out of argv");
     }
     assert.ok(trace.includes(`"${hex("-i")}", "${hex("-S")}"`));
@@ -130,6 +136,14 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
     }
     assert.ok(!trace.includes(`${hex("/awk")}"`), "no awk process runs");
     assert.equal(await readFile(heap, "utf8"), "fixture heap");
+
+    // The image refusal keeps its value out of argv too.
+    const refusedLog = join(dir, "execve-refused.log");
+    const refused = spawnSync("strace", ["-f", "-e", "trace=execve,execveat", "-s", "65535", "-xx", "-o", refusedLog, "sh", "spike/proof-launch.sh"],
+      { cwd: dir, encoding: "utf8", env: { ...env, PMS_SPIKE_IMAGE: image } });
+    assert.equal(refused.status, 1);
+    const refusedTrace = await readFile(refusedLog, "utf8");
+    for (const value of [image, "zq7imgtoken"]) assert.ok(!refusedTrace.includes(hex(value)), "the refused image stays out of argv");
   });
 });
 
