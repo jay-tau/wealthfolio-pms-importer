@@ -144,7 +144,7 @@ const { packageManager, scripts } = JSON.parse(await readFile("package.json", "u
 const recipe = scripts.proof;
 assert.equal(recipe, "exec sh spike/proof-launch.sh");
 const traceArgs = ["-D", "-f", "-e", "trace=execve,execveat", "-s", "65535", "-xx"];
-const preImport = "data:text/javascript,process.kill(process.pid,%22SIGKILL%22)";
+const preImport = "./spike/check-before-kill.mjs";
 const signalStatus = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
 const settings = [
   "PATH", "HOME", "PMS_PROOF_DIR", "PMS_PROOF_OFFLINE_ONLY", "PMS_PROOF_DEBUG_CONSOLE",
@@ -162,7 +162,7 @@ async function findStrace() {
   }
 }
 const strace = await findStrace();
-const workerSource = `
+const privateCheckSource = `
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const privateValues = JSON.parse(readFileSync("private-title-marker", "utf8"));
@@ -170,7 +170,7 @@ function leak(check) {
   writeFileSync("leak", check);
   process.exit(79);
 }
-function checkPrivateValues() {
+export function checkWorker() {
   const cmdline = readFileSync("/proc/" + process.ppid + "/cmdline", "utf8");
   if (process.argv.length !== 2 || process.argv[0] !== process.execPath ||
       process.argv[1] !== join(import.meta.dirname, "proof-worker.mjs")) leak("worker argv");
@@ -178,8 +178,18 @@ function checkPrivateValues() {
   if (privateValues.some((value) => process.title.includes(value))) leak("worker title");
   if (privateValues.some((value) => cmdline.includes(value))) leak("launcher title");
 }
+export function checkLauncherExit() {
+  const cmdline = readFileSync("/proc/self/cmdline", "utf8");
+  if (privateValues.some((value) => cmdline.includes(value) || process.title.includes(value))) {
+    writeFileSync("leak", "launcher exit title");
+  }
+}
+`;
+const workerSource = `
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { checkWorker } from "./private-check.mjs";
 writeFileSync("worker-imported", "");
-checkPrivateValues();
+checkWorker();
 if (!existsSync("launcher.json")) {
   const pid = process.ppid;
   const env = Object.fromEntries(readFileSync("/proc/" + pid + "/environ", "utf8").split("\\0").filter(Boolean).map((setting) => {
@@ -193,7 +203,7 @@ let cleanup;
 if (waiting) {
   cleanup = new Promise((resolve) => {
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, () => {
-      checkPrivateValues();
+      checkWorker();
       resolve(signal);
     });
   });
@@ -202,7 +212,7 @@ if (waiting) {
 let directory = "";
 process.stdin.setEncoding("utf8");
 for await (const chunk of process.stdin) directory += chunk;
-checkPrivateValues();
+checkWorker();
 const input = JSON.stringify({ directory, env: process.env });
 writeFileSync("worker-input.json", input);
 if (waiting) {
@@ -231,11 +241,22 @@ async function makeFixture(dir, outcome, production) {
     await copyFile(join("spike", file), join(spike, file));
   }
   await writeFile(join(dir, workerScript), workerSource);
+  await writeFile(join(spike, "private-check.mjs"), privateCheckSource);
+  if (outcome === "killed") {
+    await writeFile(join(dir, preImport), [
+      'import { writeFileSync } from "node:fs";',
+      'import { checkWorker } from "./private-check.mjs";',
+      'checkWorker();',
+      'writeFileSync("checked-before-kill", "");',
+      'process.kill(process.pid, "SIGKILL");',
+    ].join("\n"));
+  }
   await writeFile(join(dir, "private-title-marker"), "[]");
   if (outcome === "failed" || outcome === "exit-13") {
     await writeFile(join(dir, "stub-fail"), outcome === "failed" ? "1" : "13");
   }
   if (production) {
+    // Copy the launcher unchanged here. The worker checks cover the live run.
     await copyFile(proofScript, join(dir, proofScript));
     return;
   }
@@ -248,6 +269,8 @@ async function makeFixture(dir, outcome, production) {
   await writeFile(join(spike, "fixture.mjs"), [
     'import { spawn } from "node:child_process";',
     'import { writeFileSync } from "node:fs";',
+    'import { checkLauncherExit } from "./private-check.mjs";',
+    'process.on("exit", checkLauncherExit);',
     'writeFileSync("launcher.json", JSON.stringify({ env: process.env, pid: process.pid }));',
     'const outcome = ' + JSON.stringify(outcome) + ';',
     'const signal = ' + JSON.stringify(signal) + ';',
@@ -518,6 +541,7 @@ async function runRow(t, [folder, image, offline, debug, outcome], {
   for (const [file, want] of [["spawn-called", attempted], ["spawned", spawned], ["worker-imported", imported]]) {
     if (!production || file === "worker-imported") assert.equal(await present(join(dir, file)), want, file);
   }
+  assert.equal(await present(join(dir, "checked-before-kill")), spawned && outcome === "killed");
   if (imported) assert.equal(await readFile(join(dir, "worker-input.json"), "utf8"), expectedInput);
   if ((during || running) && imported) {
     assert.equal(await readFile(join(dir, "cleaned-" + cancel), "utf8"), cancel === "SIGTERM" ? "1" : "37");
