@@ -225,9 +225,9 @@ export async function realhost(work, {
     return run("docker", command.args, { ...dockerLimits, ...options, env: command.env });
   };
   if (privateRun) requireRootfulLinuxDocker(() => docker(["info", "--format", "{{json .}}"]));
-  const dockerQuiet = (args) => {
+  const dockerQuiet = (args, options = {}) => {
     const command = dockerCommand(DOCKER, args, dockerEnv);
-    const result = spawn("docker", command.args, { ...dockerLimits, encoding: "utf8", env: command.env });
+    const result = spawn("docker", command.args, { ...dockerLimits, ...options, encoding: "utf8", env: command.env });
     return { ok: result.status === 0, stdout: result.stdout ?? "", detail: result.status === 0 ? "" : (result.stderr || result.error?.message || `exit ${result.status}`).trim() };
   };
   if (await portBusy(PORT)) throw new Error(`something already listens on 127.0.0.1:${PORT}; set PMS_SPIKE_PORT to a free port`);
@@ -289,7 +289,7 @@ export async function realhost(work, {
    * false leaves the profile's timezone unset (""), as a fresh install has it: 3.13.1 can't set it
    * back to "" once set ("Timezone cannot be empty").
    */
-  async function withServer(name, zip, phase, { timezone = true, symbols = ["EXIND", "EXPOW", "EXETF"], onConsole, consoleSources = false, isins } = {}) {
+  async function withServer(name, zip, phase, { timezone = true, symbols = ["EXIND", "EXPOW", "EXETF"], onConsole, onCleanupFailure, consoleSources = false, isins } = {}) {
     const data = dirs[`data-${name}`];
     const nonce = randomBytes(8).toString("hex");
     const cleanup = privateRun ? privateCleanup(dockerQuiet, DOCKER, nonce) : containerCleanup({
@@ -330,6 +330,7 @@ export async function realhost(work, {
     let snapshot;
     let removed;
     let credentials;
+    let failed = false;
     try {
       if (await portBusy(PORT)) throw new Error(`something already listens on 127.0.0.1:${PORT}`);
       signal?.throwIfAborted();
@@ -351,7 +352,7 @@ export async function realhost(work, {
       }
       const secret = randomBytes(32).toString("base64");
       cleanup.track(docker(privateRun ? privateContainerArgs({
-        nonce, network, logsDir, passwordHash: credentials.passwordHash, uid: process.getuid(), gid: process.getgid(),
+        nonce, network, logsDir, origin: BASE, passwordHash: credentials.passwordHash, uid: process.getuid(), gid: process.getgid(),
       }) : [
         "create", "--pull=never", "--rm", "--name", `pms-realhost-${nonce}`, "--label", `pms-realhost=${nonce}`, "--user", `${process.getuid()}:${process.getgid()}`,
         // At most 2 GB of memory, swap included: the laptop it runs on has 14 GB.
@@ -531,6 +532,9 @@ export async function realhost(work, {
         try { await Promise.race([phase(args), interrupted]); }
         finally { signal.removeEventListener("abort", interrupt); }
       }
+    } catch (error) {
+      failed = true;
+      throw error;
     } finally {
       // The server's own log, kept in the run folder before the container goes (made-up data only): a
       // failure the API reports only as internal_error is explained there.
@@ -543,9 +547,19 @@ export async function realhost(work, {
         try { snapshot?.close(); } finally { await browser?.close(); }
       };
       if (privateRun) {
-        await finishPrivateConsole(privateContext, async () => {
-          removed = { ok: await finishPrivateServer(cleanup, forward?.close, removeNetwork, closeBrowser) };
-        }, finishConsole, onConsole);
+        let closeError;
+        try {
+          await finishPrivateConsole(privateContext, async () => {
+            try {
+              removed = { ok: await finishPrivateServer(cleanup, forward?.close, removeNetwork, closeBrowser, onCleanupFailure) };
+            } catch (error) {
+              closeError = error;
+            }
+          }, finishConsole, onConsole);
+        } catch (error) {
+          if (!failed) throw error;
+        }
+        if (!failed && closeError) throw closeError;
       } else {
         await finishConsoleAfterClose(async () => {
           removed = cleanup.run();

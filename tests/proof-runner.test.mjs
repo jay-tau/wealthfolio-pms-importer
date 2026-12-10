@@ -9,7 +9,8 @@ import { DEFAULT_IMAGE, PROXY_VARIABLES } from "../spike/safety.mjs";
 
 test("private runner builds isolated container and browser commands", async () => {
   const network = "internal-test";
-  const args = privateContainerArgs({ nonce: "fixture", network, logsDir: "/data/run", passwordHash: "fixture-hash", uid: 1000, gid: 1000 });
+  const origin = "http://127.0.0.1:19001";
+  const args = privateContainerArgs({ nonce: "fixture", network, logsDir: "/data/run", origin, passwordHash: "fixture-hash", uid: 1000, gid: 1000 });
   for (const [flag, value] of [["--log-driver", "none"], ["--network", network], ["--dns", "127.0.0.1"], ["--memory", "2g"], ["--memory-swap", "2g"],
     ["--tmpfs", "/data:rw,nosuid,nodev,uid=1000,gid=1000,mode=0700"], ["--sysctl", "net.ipv6.conf.all.disable_ipv6=1"]]) {
     assert.equal(args[args.indexOf(flag) + 1], value);
@@ -17,6 +18,7 @@ test("private runner builds isolated container and browser commands", async () =
   assert.ok(!args.includes("-p"));
   assert.ok(!args.includes("--mount"));
   assert.ok(args.includes("WF_AUTH_PASSWORD_HASH=fixture-hash"));
+  assert.deepEqual(args.filter((arg) => arg.startsWith("WF_CORS_ALLOW_ORIGINS=")), [`WF_CORS_ALLOW_ORIGINS=${origin}`]);
   assert.ok(!args.some((arg) => arg.startsWith("WF_AUTH_REQUIRED=")));
   for (const key of PROXY_VARIABLES) assert.ok(args.includes(`${key}=`));
   assert.equal(args.at(-1), DEFAULT_IMAGE);
@@ -138,13 +140,33 @@ test("cleanup tracks an interrupted container create and retries scratch removal
   }, "unix:///fixture", "nonce");
   assert.equal(cleanup.run().ok, true);
   assert.deepEqual(commands, [["ps", "--all", "--quiet", "--no-trunc", "--filter", "label=pms-realhost=nonce"], ["rm", "--force", id]]);
-  const failed = privateCleanup((args) => ({ ok: args[0] === "ps", stdout: args[0] === "ps" ? id : "" }), "unix:///fixture", "nonce");
+  let probes = 0;
+  const failed = privateCleanup((args) => {
+    if (args.at(-1) === `id=${id}`) probes++;
+    return { ok: args[0] === "ps", stdout: args[0] === "ps" ? id : "" };
+  }, "unix:///fixture", "nonce");
   assert.equal(failed.run().ok, false);
   assert.equal(failed.recoveryId(), id);
+  assert.equal(probes, 5);
   let tries = 0;
   assert.equal(await removeScratch("/var/tmp/fixture", async () => { if (++tries < 3) throw new Error(); }), true);
   assert.equal(tries, 3);
   assert.equal(await removeScratch("/var/tmp/fixture", async () => { throw new Error(); }), false);
+});
+
+test("private cleanup polls for Docker auto-removal after rm fails", () => {
+  const id = "a".repeat(64);
+  let probes = 0;
+  const cleanup = privateCleanup((args, options) => {
+    if (args[0] === "rm") return { ok: false };
+    assert.deepEqual(args, ["ps", "--all", "--quiet", "--no-trunc", "--filter", `id=${id}`]);
+    assert.equal(options.timeout, 500);
+    return { ok: true, stdout: ++probes < 3 ? id : "" };
+  }, "unix:///fixture", "nonce");
+  cleanup.track(id);
+  assert.equal(cleanup.run().ok, true);
+  assert.equal(cleanup.run().ok, true);
+  assert.equal(probes, 3);
 });
 
 test("private phase closes the relay and removes the bridge before waiting on Chromium", async () => {
@@ -154,6 +176,10 @@ test("private phase closes the relay and removes the bridge before waiting on Ch
     async () => { calls.push("browser"); }), true);
   assert.deepEqual(calls, ["forward", "container", "network", "browser"]);
   await assert.rejects(finishPrivateServer({ run: () => ({ ok: false }) }, undefined, () => true, async () => {}), /cleanup/);
+  const failures = [];
+  await assert.rejects(finishPrivateServer({ run: () => ({ ok: true }) }, async () => { throw new Error("network-route"); },
+    () => false, async () => {}, () => failures.push("cleanup")), { message: "network-route" });
+  assert.deepEqual(failures, ["cleanup"]);
 });
 
 

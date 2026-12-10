@@ -69,10 +69,10 @@ const networkId = "a123abcdef45" + "0".repeat(52);
 const container = "b".repeat(64);
 const executablePath = "/fixture/chromium";
 
-function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingImage = false, authDisabled = false, failCleanup } = {}) {
+function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingImage = false, authDisabled = false, failCleanup, port = 18088 } = {}) {
   const calls = [];
   const recovery = [];
-  let network, logsDir, accept, route, passwordHash, loggedIn, browserCookie, imageChecks = 0;
+  let network, logsDir, accept, route, passwordHash, loggedIn, browserCookie, imageChecks = 0, networkRemovals = 0;
   const token = "fixture.cookie.value";
   const refreshedToken = "refreshed.cookie.value";
   const section = (args, key) => args[args.indexOf(key) + 1];
@@ -95,6 +95,7 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
       assert.equal(args.at(-1), DEFAULT_IMAGE);
       assert.ok(args.includes("--pull=never"));
       assert.ok(!args.some((arg) => arg.startsWith("WF_AUTH_REQUIRED=")));
+      assert.deepEqual(args.filter((arg) => arg.startsWith("WF_CORS_ALLOW_ORIGINS=")), [`WF_CORS_ALLOW_ORIGINS=http://127.0.0.1:${port}`]);
       assert.ok(args.includes("WF_SECRET_KEY"));
       assert.ok(!args.some((arg) => arg.startsWith("WF_SECRET_KEY=")));
       assert.match(options.env.WF_SECRET_KEY, /^[\w+/]{43}=$/);
@@ -133,33 +134,37 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
   }
   const context = new EventEmitter();
   let url;
-  const page = Object.assign(new EventEmitter(), { context: () => context, setDefaultTimeout() {}, url: () => url, goto: async (target) => {
-    if (target !== "about:blank") {
-      assert.equal(browserCookie, token);
-      browserCookie = refreshedToken;
-    }
-    url = target;
-    if (target === "about:blank" && routeOnUnload) {
-      context.emit("console", { text: () => "Object", type: () => "log",
-        args: () => [{ evaluate: async (read) => read({ key: "fixture nested argument" }) }] });
-      route = "tun0";
-      connectClient();
-    }
-  } });
+  const page = Object.assign(new EventEmitter(), {
+    context: () => context, setDefaultTimeout() {}, url: () => url,
+    frames() { throw new Error("stub frame read failed"); },
+    goto: async (target) => {
+      if (target !== "about:blank") {
+        assert.equal(browserCookie, token);
+        browserCookie = refreshedToken;
+      }
+      url = target;
+      if (target === "about:blank" && routeOnUnload) {
+        context.emit("console", { text: () => "Object", type: () => "log",
+          args: () => [{ evaluate: async (read) => read({ key: "fixture nested argument" }) }] });
+        route = "tun0";
+        connectClient();
+      }
+    },
+  });
   Object.assign(context, { pages: () => [page], newPage: async () => page, route: async () => {},
     addCookies: async (cookies) => {
       assert.deepEqual(cookies, [{ name: "wf_session", value: token, domain: "127.0.0.1", path: "/api", httpOnly: true, sameSite: "Lax" }]);
       browserCookie = cookies[0].value;
     },
     cookies: async (url) => {
-      assert.equal(url, "http://127.0.0.1:18088/api/v1/");
+      assert.equal(url, `http://127.0.0.1:${port}/api/v1/`);
       return [{ name: "wf_session", value: browserCookie }];
     },
     close: async () => { calls.push("context close"); } });
   const spawn = (cmd, args, options) => {
     assert.equal(cmd, "docker");
-    assert.equal(options.timeout, 30_000);
     args = args.slice(2);
+    assert.equal(options.timeout, args[0] === "ps" && args.at(-1).startsWith("id=") ? 500 : 30_000);
     if (args[0] === "image") {
       assert.deepEqual(args, ["image", "inspect", DEFAULT_IMAGE]);
       imageChecks++;
@@ -170,10 +175,11 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
       if (failCleanup === "container") return { status: 1, stderr: "PRIVATE_DOCKER_OUTPUT" };
     } else if (args[0] === "network" && args[1] === "rm") {
       calls.push("network remove");
-      if (failCleanup === "network") return { status: 1, stderr: "PRIVATE_DOCKER_OUTPUT" };
+      networkRemovals++;
+      if (failCleanup === "network" || failCleanup === "network-once" && networkRemovals === 1) return { status: 1, stderr: "PRIVATE_DOCKER_OUTPUT" };
     } else if (args[0] === "ps") {
       return { status: 0, stdout: failCleanup === "container" ? container : "" };
-    } else if (args[0] === "network" && args[1] === "ls" && failCleanup === "network") {
+    } else if (args[0] === "network" && args[1] === "ls" && failCleanup?.startsWith("network")) {
       return { status: 0, stdout: networkId };
     } else assert.fail(`unexpected subprocess ${args[0]}`);
     return { status: 0 };
@@ -221,8 +227,8 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
     loadChromium: async () => ({ executablePath: () => executablePath, launch: async (options) => {
       assert.equal(options.executablePath, executablePath);
       assert.equal(options.handleSIGTERM, false);
-      assert.ok(options.args.includes("--proxy-server=socks5://127.0.0.1:18088"));
-      assert.ok(options.args.includes("--proxy-bypass-list=<-loopback>;127.0.0.1:18088"));
+      assert.ok(options.args.includes(`--proxy-server=socks5://127.0.0.1:${port}`));
+      assert.ok(options.args.includes(`--proxy-bypass-list=<-loopback>;127.0.0.1:${port}`));
       calls.push("launch");
       await onLaunch();
       return { newContext: async () => { calls.push("context open"); return context; }, close: async () => { calls.push("browser close"); } };
@@ -254,8 +260,9 @@ test("production runner rechecks relay connections during unload and closes both
 
 test("private runner pulls the pinned image with a separate deadline and shares one required login", async (t) => {
   const work = await scratch(t);
-  const host = fakeHost({ missingImage: true });
-  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+  const port = 19001;
+  const host = fakeHost({ missingImage: true, port });
+  const runner = await realhost(work, { privateRun: true, port, dependencies: host.dependencies });
   try {
     assert.equal(await runner.withServer("ui", Buffer.alloc(0), async ({ request }) => {
       await request("GET", "/holdings");
@@ -294,6 +301,34 @@ test("private runner emits only a recovery record when Docker cleanup remains in
 const emptyCheck = { checks: CHECK_IDS.map((check) => ({ check, status: "pass", refusals: [] })), refusals: [], hostRefusals: [] };
 const noWrite = { ...emptyCheck, drop: 1, parser: { reports: {} }, importable: false, outcome: "refused", activities: {} };
 const offlineResult = { drops: [noWrite], input: [], accounts: [], checkpoints: [], periods: [], symbols: {}, fakeSymbols: {} };
+
+test("proof keeps the setup failure code when Docker cleanup also fails", async (t) => {
+  for (const failCleanup of ["network", "network-once", "console"]) {
+    const host = fakeHost({ authDisabled: failCleanup !== "console", failCleanup });
+    let work;
+    const logs = [];
+    const status = await runProof("fixture directory", {
+      offline: false,
+      offlineRun: async () => offlineResult,
+      ...(failCleanup === "console" ? { scan: () => { throw new Error("stub scan failed"); } } : {}),
+      makeRunner: async (out, options) => {
+        work = out;
+        t.after(() => rm(out, { recursive: true, force: true }));
+        const runner = await realhost(out, { ...options, port: 18088, dependencies: host.dependencies });
+        runner.zipOf = async () => Buffer.alloc(0);
+        return runner;
+      },
+      output: (line) => logs.push(line),
+    });
+    assert.equal(status, 1);
+    assert.equal(host.recovery.length, failCleanup === "network" ? 1 : 0);
+    const { phaseB } = JSON.parse(await readFile(join(work, "results.json"), "utf8"));
+    assert.equal(phaseB.code, failCleanup === "console" ? "page" : "authentication");
+    assert.equal(phaseB.cleanup, failCleanup === "console" ? undefined : "failed");
+    assert.ok(logs.includes(JSON.stringify(phaseB)));
+    assert.ok(!logs.join("\n").includes("PRIVATE_DOCKER_OUTPUT"));
+  }
+});
 
 test("worker aborts setup and waits for a pending Chromium launch before removing scratch", async (t) => {
   for (const stage of ["preflight", "port", "pull", "launch"]) {

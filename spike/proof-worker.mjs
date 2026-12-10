@@ -105,12 +105,12 @@ export async function runProof(directory, {
         symbols: Object.values(symbols),
         isins: new Set(Object.keys(symbols)),
         consoleSources: process.env.PMS_PROOF_DEBUG_CONSOLE === "1",
+        onCleanupFailure: () => { phaseB.cleanup = "failed"; },
         onConsole: async (lines) => {
           try {
             phaseB.consoleMatches = await scan(work, lines, input);
           } catch {
-            code = "console-output";
-            throw new Error(code);
+            throw new Error("console-output");
           }
         },
       });
@@ -120,17 +120,19 @@ export async function runProof(directory, {
   } catch (error) {
     const phase = code === "input" || code === "output" ? results.phaseA : phaseB;
     phase.verdict = "FAIL";
-    phase.code = ["empty-drop", "interrupted", "network", "network-route", "docker-platform", "image", "container-isolation", "authentication", "server-identity", "browser-close", "console-capture", "cleanup", "http"]
+    phase.code = ["empty-drop", "interrupted", "network", "network-route", "docker-platform", "image", "container-isolation", "authentication", "server-identity", "browser-close", "console-capture", "console-output", "cleanup", "http"]
       .find((fixed) => error?.message === fixed) ?? code;
     if (phase === results.phaseA) output(JSON.stringify(phase));
   } finally {
     if (runner && !runner.cleanup()) {
       phaseB.verdict = "FAIL";
-      phaseB.code = "cleanup";
+      phaseB.cleanup = "failed";
+      phaseB.code ??= "cleanup";
     }
     if (scratch && !await remove(scratch)) {
       phaseB.verdict = "FAIL";
-      phaseB.code = "scratch-cleanup";
+      phaseB.cleanup = "failed";
+      phaseB.code ??= "scratch-cleanup";
     }
     if (signal.aborted && results.phaseA.verdict === "PASS" && !phaseB.code) {
       phaseB.verdict = "FAIL";

@@ -19,7 +19,7 @@ export function privateCredentials() {
   return { password, passwordHash: `$argon2id$v=19$m=4096,t=3,p=1$${phc(nonce)}$${phc(hash)}` };
 }
 
-export function privateContainerArgs({ nonce, network, logsDir, passwordHash, uid, gid }) {
+export function privateContainerArgs({ nonce, network, logsDir, origin, passwordHash, uid, gid }) {
   return [
     "create", "--pull=never", "--rm", "--name", `pms-realhost-${nonce}`, "--label", `pms-realhost=${nonce}`,
     "--user", `${uid}:${gid}`, "--memory", "2g", "--memory-swap", "2g",
@@ -27,6 +27,7 @@ export function privateContainerArgs({ nonce, network, logsDir, passwordHash, ui
     "--log-driver", "none",
     "--tmpfs", `/data:rw,nosuid,nodev,uid=${uid},gid=${gid},mode=0700`,
     "-e", "WF_LISTEN_ADDR=0.0.0.0:8088", "-e", `WF_AUTH_PASSWORD_HASH=${passwordHash}`, "-e", `WF_LOGS_DIR=${logsDir}`,
+    "-e", `WF_CORS_ALLOW_ORIGINS=${origin}`,
     "-e", "WF_SECRET_KEY", ...clearedProxyArgs(), DEFAULT_IMAGE,
   ];
 }
@@ -153,8 +154,13 @@ export function privateCleanup(docker, host, nonce) {
     remove: (id) => {
       const removed = docker(["rm", "--force", id]);
       if (removed.ok) return removed;
-      const found = docker(["ps", "--all", "--quiet", "--no-trunc", "--filter", `id=${id}`]);
-      if (found.ok && !found.stdout.trim()) return { ok: true };
+      // Docker can reject rm while an --rm container is already being removed.
+      const pause = new Int32Array(new SharedArrayBuffer(4));
+      for (let probe = 0; probe < 5; probe++) {
+        if (probe) Atomics.wait(pause, 0, 0, 500);
+        const found = docker(["ps", "--all", "--quiet", "--no-trunc", "--filter", `id=${id}`], { timeout: 500 });
+        if (found.ok && !found.stdout.trim()) return { ok: true };
+      }
       failedId = id;
       return removed;
     },
@@ -251,22 +257,28 @@ export async function requestPrivate(port, method, path, body, signal, { send = 
   }
 }
 
-export async function finishPrivateServer(cleanup, closeForward, removeNetwork, closeBrowser) {
-  let removed;
+export async function finishPrivateServer(cleanup, closeForward, removeNetwork, closeBrowser, onCleanupFailure) {
+  let failure;
   try {
     await closeForward?.();
-  } finally {
-    removed = cleanup.run();
-    const networkRemoved = removeNetwork();
-    try {
-      await bounded(closeBrowser(), 10_000, "browser-close");
-    } catch {
-      throw new Error("browser-close");
-    }
-    if (!networkRemoved) throw new Error("cleanup");
+  } catch (error) {
+    failure = error;
+    if (error.message !== "network-route") onCleanupFailure?.();
   }
-  if (!removed.ok) throw new Error("cleanup");
-  return removed.ok;
+  const removed = cleanup.run();
+  const networkRemoved = removeNetwork();
+  if (!removed.ok || !networkRemoved) {
+    failure ??= new Error("cleanup");
+    onCleanupFailure?.();
+  }
+  try {
+    await bounded(closeBrowser(), 10_000, "browser-close");
+  } catch {
+    failure ??= new Error("browser-close");
+    onCleanupFailure?.();
+  }
+  if (failure) throw failure;
+  return true;
 }
 
 export async function removeScratch(path, remove = rm) {

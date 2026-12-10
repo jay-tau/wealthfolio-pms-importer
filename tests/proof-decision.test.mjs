@@ -316,6 +316,7 @@ test("stubbed proof worker keeps stdout, stderr and results private and fails cl
           const { phaseA, phaseB } = JSON.parse(report);
           assert.equal(phaseB.verdict, scenario === "pass" ? "PASS" : refusedEarly ? "NOT RUN" : "FAIL", scenario);
           if (scenario === "empty-drop") assert.equal(phaseA.code, scenario);
+          if (scenario === "scan") assert.equal(phaseB.code, "console-output");
         }
         const debug = join(folder, "console-matches.json");
         if (scenario === "debug") assert.match(await readFile(debug, "utf8"), /PRIVATE_SENTINEL/);
