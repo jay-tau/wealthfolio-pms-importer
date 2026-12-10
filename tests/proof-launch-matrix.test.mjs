@@ -47,16 +47,17 @@ for (const [first, second, status] of [["SIGTERM", "SIGINT", 143], ["SIGINT", "S
 test("proof entrypoint preserves the worker close status after EPIPE without logging", () => {
   const result = spawnSync(process.execPath, ["--input-type=module", "--eval", `
   import { EventEmitter } from "node:events";
+  import { Writable } from "node:stream";
   import { launchProof } from ${JSON.stringify(new URL("../spike/proof.mjs", import.meta.url).href)};
   const child = new EventEmitter();
-  child.stdin = Object.assign(new EventEmitter(), {
-    end() {
-      child.stdin.emit("error", Object.assign(new Error("broken pipe"), { code: "EPIPE" }));
-      child.emit("close", 7);
+  child.stdin = new Writable({
+    write(_chunk, _encoding, callback) {
+      callback(Object.assign(new Error("broken pipe"), { code: "EPIPE" }));
     },
   });
+  child.stdin.once("close", () => child.emit("close", 7));
   process.exitCode = await launchProof({ env: { PMS_PROOF_DIR: "fixture directory" }, start: () => child });
-  `], { encoding: "utf8", timeout: 5000 });
+  `], { env: {}, encoding: "utf8", timeout: 5000 });
   assert.ifError(result.error);
   assert.equal(result.status, 7);
   assert.equal(result.stderr, "");
@@ -526,19 +527,31 @@ for (const row of rows) {
   test("launcher matrix: " + row.join(" / "), (t) => runRow(t, row));
 }
 
-test("production launcher keeps private settings out of its live process title", async (t) => {
-  const dir = await scratch(t);
-  await makeFixture(dir, "accepted", true);
-  const privateSettings = ["PMS_PROOF_DIR", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "PLAYWRIGHT_BROWSERS_PATH"];
-  const markers = Object.fromEntries(privateSettings.map((name) => [name, "pms-" + randomBytes(6).toString("hex")]));
-  await writeFile(join(dir, "private-title-marker"), JSON.stringify(markers));
-  const result = spawnSync("sh", ["spike/proof-launch.sh"], {
-    cwd: dir, env: { ...environment(dir), ...markers }, encoding: "utf8", timeout: 5000,
-  });
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(await present(join(dir, "worker-imported")), true);
-});
+for (const debug of ["", "1"]) {
+  for (const offline of ["", "1"]) {
+    test(`production launcher keeps private settings out of its live process title (debug=${debug}, offline=${offline})`, async (t) => {
+      const dir = await scratch(t);
+      await makeFixture(dir, "accepted", true);
+      const markers = {};
+      const marker = (name) => markers[name] = "pms-" + randomBytes(6).toString("hex");
+      const privatePath = (name) => "/" + marker(name + " parent") + "/" + marker(name + " leaf");
+      const privateSettings = {
+        PMS_PROOF_DIR: privatePath("PMS_PROOF_DIR"),
+        DOCKER_HOST: "unix://" + privatePath("DOCKER_HOST"),
+        DOCKER_CONTEXT: marker("DOCKER_CONTEXT"),
+        DOCKER_CONFIG: privatePath("DOCKER_CONFIG"),
+        PLAYWRIGHT_BROWSERS_PATH: privatePath("PLAYWRIGHT_BROWSERS_PATH"),
+      };
+      await writeFile(join(dir, "private-title-marker"), JSON.stringify(markers));
+      const result = spawnSync("sh", ["spike/proof-launch.sh"], {
+        cwd: dir, env: { ...environment(dir), ...privateSettings, PMS_PROOF_DEBUG_CONSOLE: debug, PMS_PROOF_OFFLINE_ONLY: offline }, encoding: "utf8", timeout: 5000,
+      });
+      assert.ifError(result.error);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(await present(join(dir, "worker-imported")), true);
+    });
+  }
+}
 
 for (const signal of ["INT", "TERM", "HUP"]) {
   test(signal + " during the shell-to-Node handoff terminates before worker startup", async (t) => {
