@@ -108,7 +108,7 @@ export async function runProof(directory, {
   } catch (error) {
     const phase = code === "input" || code === "output" ? results.phaseA : phaseB;
     phase.verdict = "FAIL";
-    phase.code = ["network", "image", "container-isolation", "server-identity", "browser-close", "console-capture", "cleanup", "http"]
+    phase.code = ["network", "network-route", "docker-platform", "image", "container-isolation", "server-identity", "browser-close", "console-capture", "cleanup", "http"]
       .find((fixed) => error?.message === fixed) ?? code;
     if (phase === results.phaseA) output(JSON.stringify(phase));
   } finally {

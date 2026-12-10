@@ -33,6 +33,31 @@ export function checkPrivateContainer(container, image, network, inspectedNetwor
   return container.NetworkSettings.Networks[network].IPAddress;
 }
 
+export function requireRootfulLinuxDocker(readInfo, platform = process.platform) {
+  try {
+    if (platform !== "linux") throw new Error();
+    const info = JSON.parse(readInfo());
+    if (info?.OSType !== "linux" || !info.OperatingSystem || !Array.isArray(info.SecurityOptions)
+      || /docker desktop|docker-desktop/i.test(info.OperatingSystem)
+      || /docker-desktop/i.test(info.Name ?? "")
+      || info.SecurityOptions.some((option) => /rootless/i.test(option))) throw new Error();
+  } catch {
+    throw new Error("docker-platform");
+  }
+}
+
+export function requireProofBridge(address, networkId, readRoute) {
+  try {
+    if (!isIPv4(address) || !/^[0-9a-f]{64}$/.test(networkId)) throw new Error();
+    const routes = JSON.parse(readRoute(["-j", "-4", "route", "get", address]));
+    const route = routes[0];
+    if (routes.length !== 1 || route?.dst !== address || route.dev !== `br-${networkId.slice(0, 12)}`
+      || route.gateway || route.type && route.type !== "unicast") throw new Error();
+  } catch {
+    throw new Error("network-route");
+  }
+}
+
 export function privateHandshake(first) {
   return first[0] === 5 ? Buffer.from([5, 255]) : undefined;
 }

@@ -24,7 +24,7 @@
 import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { forbiddenFixtureValues } from "../tests/support/fixture-privacy.mjs";
+import { fixtureConsoleVerdict, forbiddenFixtureValues } from "../tests/support/fixture-privacy.mjs";
 import { ROOT, realhost, sleep, remaining, newAsset, driveDrop, storedFor } from "./realhost-runner.mjs";
 import { expectations, compareStored, probeItems, SYMBOL } from "./realhost-expected.ts";
 
@@ -177,10 +177,10 @@ async function probePhase({ request: http, query, addonFrame, seeded, freshTimez
 function scanConsole(name, drops, names = []) {
   const texts = drops.flatMap((d) => d.files.map((p) => readFileSync(join(FIX, p), "utf8")));
   const forbidden = [...forbiddenFixtureValues(texts, names)];
-  return (lines) => {
-    const leaked = lines.filter(({ text }) => forbidden.some((value) => text.includes(value))).length;
-    item(true, `${name}: no console message carries a fixture file name or value`, leaked ? "FAIL" : "PASS",
-      `${lines.length} console messages and page errors, ${leaked} with a match; scanned the fixtures' names, ISINs, client codes and nonzero decimal cells, and any generated upload names`);
+  return (lines, incomplete) => {
+    const { leaked, verdict } = fixtureConsoleVerdict(lines, forbidden, incomplete);
+    item(true, `${name}: no console message carries a fixture file name or value`, verdict,
+      `${lines.length} console messages and page errors, ${leaked} with a match; scanned the fixtures' names, ISINs, client codes and nonzero decimal cells, and any generated upload names${incomplete ? "; console capture incomplete" : ""}`);
   };
 }
 

@@ -178,3 +178,19 @@ test("proof indexes short text, malformed input and the forms the importer uses"
     else process.env.PMS_PROOF_DEBUG_CONSOLE = original;
   }
 });
+
+
+test("default console scan finds grouped numbers, array entries and exact exponent forms", async (t) => {
+  const { reportConsoleMatches } = await import("../spike/proof-privacy.ts");
+  const original = process.env.PMS_PROOF_DEBUG_CONSOLE;
+  delete process.env.PMS_PROOF_DEBUG_CONSOLE;
+  t.after(() => {
+    if (original !== undefined) process.env.PMS_PROOF_DEBUG_CONSOLE = original;
+  });
+  const drops = [{ names: [], buffers: [], texts: ['98765,0.00000001,"1,23,456.780"'], parsed: {} }];
+  const matches = (text: string) => reportConsoleMatches("", [{ source: "host-page", level: "log", text }], drops);
+  for (const text of ["[12,98765]", "[98765,12]", "1e-8", "123456.78"]) assert.equal(await matches(text), 1, text);
+  for (const text of ["[12,987654]", "[987654,12]", "1e-9", "1.0000000000000001e-8", "version 1.98765.0", "v1e-8", "12"]) {
+    assert.equal(await matches(text), 0, text);
+  }
+});

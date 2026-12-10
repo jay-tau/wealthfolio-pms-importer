@@ -6,7 +6,9 @@ import { test } from "node:test";
 import { CHECK_IDS } from "../src/core/index.ts";
 import { compareDrop, phaseAPasses, phaseBPasses, proofExit } from "../spike/proof-decision.ts";
 import { runProof } from "../spike/proof-worker.mjs";
-import { captureConsole } from "../spike/realhost-runner.mjs";
+import { captureConsole, finishConsoleAfterClose } from "../spike/realhost-runner.mjs";
+import { reportConsoleMatches } from "../spike/proof-privacy.ts";
+import { fixtureConsoleVerdict } from "./support/fixture-privacy.mjs";
 
 const sentinel = "PRIVATE_SENTINEL";
 const check = { checks: CHECK_IDS.map((check) => ({ check, status: "pass", refusals: [] })), refusals: [], hostRefusals: [] };
@@ -46,7 +48,7 @@ test("private console capture receives structured arguments and errors across th
   context.emit("console", { text: () => "Object", type: () => "warning", page: () => page, location: () => ({ url: "blob:fixture" }),
     args: () => [{ evaluate: async (read) => read(nested) }] });
   context.emit("weberror", { page: () => null, error: () => new Error(sentinel), location: () => ({ url: "about:srcdoc" }) });
-  const messages = await finish();
+  const { messages } = await finish();
   assert.equal(messages.length, 2);
   assert.equal(messages[0].source, "add-on-frame");
   assert.equal(messages[0].level, "warning");
@@ -58,6 +60,60 @@ test("private console capture receives structured arguments and errors across th
     args: () => [{ evaluate: async () => { throw new Error(sentinel); } }] });
   await assert.rejects(failed(), { message: "console-capture" });
 });
+
+test("default privacy scan sees values captured during the browser close", async (t) => {
+  setDebugOff(t);
+  const context = new EventEmitter();
+  const page = { context: () => context };
+  const finish = captureConsole(page, false, true);
+  const cases = [
+    ["nested", "NESTED_SENTINEL", () => consoleEntry("Object", { child: [{ identifier: "NESTED_SENTINEL" }] })],
+    ["map", "MAP_VALUE_SENTINEL", () => consoleEntry("Map(1)", new Map([["identifier", "MAP_VALUE_SENTINEL"]]))],
+    ["stack", "STACK_SENTINEL", () => {
+      context.emit("weberror", { page: () => page, error: () => ({ message: "fixture error", stack: "at STACK_SENTINEL" }) });
+    }],
+    ["caption", "Account : OTHER_CODE     CAPTION_SENTINEL", () => consoleEntry("CAPTION_SENTINEL")],
+    ["caption code", "Account : CODE_SENTINEL     OTHER_CAPTION", () => consoleEntry("CODE_SENTINEL")],
+  ];
+  function consoleEntry(text, value) {
+    context.emit("console", { text: () => text, type: () => "log",
+      args: () => value === undefined ? [] : [{ evaluate: async (read) => { await new Promise(setImmediate); return read(value); } }] });
+  }
+  await finishConsoleAfterClose(async () => {
+    for (const [, , emit] of cases) emit();
+  }, finish, async (messages, incomplete) => {
+    assert.equal(incomplete, false);
+    for (const [label, text] of cases) {
+      assert.equal(await reportConsoleMatches(undefined, messages, [{ names: [], buffers: [], texts: [text], parsed: {} }]), 1, label);
+    }
+  });
+  assert.equal(context.listenerCount("console"), 0);
+  assert.equal(context.listenerCount("weberror"), 0);
+});
+
+test("fixture capture overflow records a failed console verdict and returns to the fixture runner", async () => {
+  const context = new EventEmitter();
+  const page = Object.assign(new EventEmitter(), { context: () => context });
+  const finish = captureConsole(page);
+  await finishConsoleAfterClose(async () => {
+    const message = { text: () => "benign fixture message", type: () => "log" };
+    for (let i = 0; i < 10_001; i++) page.emit("console", message);
+  }, finish, (lines, incomplete) => {
+    assert.equal(lines.length, 10_000);
+    assert.equal(incomplete, true);
+    assert.deepEqual(fixtureConsoleVerdict(lines, ["private value"], incomplete), { leaked: 0, verdict: "FAIL" });
+    assert.deepEqual(fixtureConsoleVerdict(lines, ["private value"], false), { leaked: 0, verdict: "PASS" });
+  });
+  assert.equal(page.listenerCount("console"), 0);
+});
+
+function setDebugOff(t) {
+  const current = process.env.PMS_PROOF_DEBUG_CONSOLE;
+  delete process.env.PMS_PROOF_DEBUG_CONSOLE;
+  t.after(() => {
+    if (current !== undefined) process.env.PMS_PROOF_DEBUG_CONSOLE = current;
+  });
+}
 
 test("stubbed proof worker keeps stdout, stderr and results private and fails closed", async () => {
   const original = process.env.PMS_PROOF_DEBUG_CONSOLE;

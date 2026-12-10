@@ -4,7 +4,7 @@ import { copyFile, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/pro
 import { connect } from "node:net";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { bounded, checkPrivateContainer, checkServerIdentity, dockerDeadline, finishPrivateServer, forwardPrivate, privateBrowserArgs, privateContainerArgs, privateCleanup, privateNetworkArgs, privateRoute, proofEnv, removeScratch, requestPrivate } from "./proof-safety.mjs";
+import { bounded, checkPrivateContainer, checkServerIdentity, dockerDeadline, finishPrivateServer, forwardPrivate, privateBrowserArgs, privateContainerArgs, privateCleanup, privateNetworkArgs, privateRoute, proofEnv, removeScratch, requestPrivate, requireProofBridge, requireRootfulLinuxDocker } from "./proof-safety.mjs";
 import { readSnapshot } from "./proof-sqlite.mjs";
 import {
   checkProfileId, clearedProxyArgs, containerCleanup, dataFile, DEFAULT_IMAGE, dockerCommand, dockerEndpoint, fetchLocal, parsePort, profileDatabase, proxyProblem,
@@ -122,13 +122,24 @@ export function captureConsole(page, withSource = false, privateRun = false) {
         } while (sources.size);
       };
       await bounded(drain(), 5_000, "console-capture");
-      if (failed) throw new Error("console-capture");
-      return messages;
+      if (failed && privateRun) throw new Error("console-capture");
+      return { messages, incomplete: failed };
     } finally {
       emitter.off("console", onMessage);
       context.off("weberror", onError);
     }
   };
+}
+
+export async function finishConsoleAfterClose(close, finish, onConsole) {
+  try {
+    await close();
+  } finally {
+    if (finish) {
+      const { messages, incomplete } = await finish();
+      await onConsole?.(messages, incomplete);
+    }
+  }
 }
 
 /** A made-up market asset on XNSE in INR, for POST /assets. */
@@ -153,6 +164,7 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
     const command = dockerCommand(DOCKER, args, dockerEnv);
     return run("docker", command.args, { ...dockerLimits, ...options, env: command.env });
   };
+  if (privateRun) requireRootfulLinuxDocker(() => docker(["info", "--format", "{{json .}}"]));
   const dockerQuiet = (args) => {
     const command = dockerCommand(DOCKER, args, dockerEnv);
     const result = spawnSync("docker", command.args, { ...dockerLimits, encoding: "utf8", env: command.env });
@@ -241,6 +253,7 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
     if (privateRun) cleanups.push({ run: () => ({ ok: removeNetwork() }) });
     let closeForward;
     let browser;
+    let finishConsole;
     let snapshot;
     let removed;
     try {
@@ -276,6 +289,7 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
         const ipv6 = docker(["exec", container, "cat", "/proc/sys/net/ipv6/conf/all/disable_ipv6"]).trim();
         if (!routes.startsWith("Iface") || ipv6 !== "1"
           || routes.split("\n").some((line) => line.trim().split(/\s+/)[1] === "00000000")) throw new Error("network");
+        requireProofBridge(address, net.Id, (args) => run("ip", args, { ...dockerLimits, env: dockerEnv }));
         closeForward = await forwardPrivate(PORT, address);
       } else {
         docker(["start", container]);
@@ -372,23 +386,18 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
         page = browser.pages()[0] ?? (await browser.newPage());
       }
       page.setDefaultTimeout(60_000);
-      const finishConsole = captureConsole(page, consoleSources, privateRun);
-      try {
-        await page.goto(`${BASE}/addons/pms-importer`);
-        /** The add-on's frame: the one that has `selector`. */
-        const addonFrame = async (selector, timeout = 180_000) => {
-          const end = Date.now() + timeout;
-          while (Date.now() < end) {
-            for (const f of page.frames()) if (await f.$(selector).catch(() => null)) return f;
-            await sleep(250);
-          }
-          throw new Error(`no frame has ${selector}`);
-        };
-        await phase({ request, query, capture, page, addonFrame, seeded, freshTimezone: fresh?.timezone });
-      } finally {
-        const lines = await finishConsole();
-        await onConsole?.(lines);
-      }
+      finishConsole = captureConsole(page, consoleSources, privateRun);
+      await page.goto(`${BASE}/addons/pms-importer`);
+      /** The add-on's frame: the one that has `selector`. */
+      const addonFrame = async (selector, timeout = 180_000) => {
+        const end = Date.now() + timeout;
+        while (Date.now() < end) {
+          for (const f of page.frames()) if (await f.$(selector).catch(() => null)) return f;
+          await sleep(250);
+        }
+        throw new Error(`no frame has ${selector}`);
+      };
+      await phase({ request, query, capture, page, addonFrame, seeded, freshTimezone: fresh?.timezone });
     } finally {
       // The server's own log, kept in the run folder before the container goes (made-up data only): a
       // failure the API reports only as internal_error is explained there.
@@ -400,17 +409,19 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
       const closeBrowser = async () => {
         try { snapshot?.close(); } finally { await browser?.close(); }
       };
-      if (privateRun) {
-        removed = { ok: await finishPrivateServer(cleanup, closeForward, removeNetwork, closeBrowser) };
-      } else {
-        removed = cleanup.run();
-        try {
-          await bounded(closeBrowser(), 10_000, "browser-close");
-        } catch (error) {
-          console.error(`Closing Chromium failed: ${error.message}`);
+      await finishConsoleAfterClose(async () => {
+        if (privateRun) {
+          removed = { ok: await finishPrivateServer(cleanup, closeForward, removeNetwork, closeBrowser) };
+        } else {
+          removed = cleanup.run();
+          try {
+            await bounded(closeBrowser(), 10_000, "browser-close");
+          } catch (error) {
+            console.error(`Closing Chromium failed: ${error.message}`);
+          }
+          console.log(removed.ok ? `${name}: the container is removed.` : `${name}: the container could NOT be removed: see above.`);
         }
-        console.log(removed.ok ? `${name}: the container is removed.` : `${name}: the container could NOT be removed: see above.`);
-      }
+      }, finishConsole, onConsole);
     }
     return removed.ok;
   }

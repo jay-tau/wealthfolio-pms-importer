@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import {
   bounded, checkPrivateContainer, checkServerIdentity, dockerDeadline, finishPrivateServer, privateBrowserArgs, privateCleanup, privateContainerArgs,
-  privateHandshake, privateNetworkArgs, privateRoute, proofEnv, removeScratch, requestPrivate,
+  privateHandshake, privateNetworkArgs, privateRoute, proofEnv, removeScratch, requestPrivate, requireProofBridge, requireRootfulLinuxDocker,
 } from "../spike/proof-safety.mjs";
 import { DEFAULT_IMAGE, PROXY_VARIABLES } from "../spike/safety.mjs";
 
@@ -38,6 +38,29 @@ test("private runner builds isolated container and browser commands", async () =
   assert.ok(chromium.includes("--force-webrtc-ip-handling-policy=disable_non_proxied_udp"));
   assert.ok(!chromium.includes("--no-proxy-server"));
   await assert.rejects(bounded(new Promise(() => {}), 1, "browser-close"), /browser-close/);
+});
+
+test("private forwarding requires rootful Linux Docker and the exact proof bridge route", () => {
+  const info = { OSType: "linux", OperatingSystem: "Fixture Linux", Name: "fixture", SecurityOptions: ["name=seccomp"] };
+  const check = (changes, platform = "linux") => requireRootfulLinuxDocker(() => JSON.stringify({ ...info, ...changes }), platform);
+  assert.doesNotThrow(() => check({}));
+  for (const changes of [{ OSType: "windows" }, { OperatingSystem: "Docker Desktop" }, { Name: "docker-desktop" },
+    { SecurityOptions: ["name=rootless"] }, { SecurityOptions: undefined }]) {
+    assert.throws(() => check(changes), { message: "docker-platform" });
+  }
+  assert.throws(() => check({}, "darwin"), { message: "docker-platform" });
+  assert.throws(() => requireRootfulLinuxDocker(() => "bad JSON", "linux"), { message: "docker-platform" });
+  const id = "a123abcdef45" + "0".repeat(52);
+  const address = "172.20.0.2";
+  const route = { dst: address, dev: "br-a123abcdef45" };
+  assert.doesNotThrow(() => requireProofBridge(address, id, (argv) => {
+    assert.deepEqual(argv, ["-j", "-4", "route", "get", address]);
+    return JSON.stringify([route]);
+  }));
+  for (const change of [{ dev: "tun0" }, { dev: "br-a123abcdef46" }, { gateway: "172.20.0.1" }, { type: "local" }, { dst: "172.20.0.3" }]) {
+    assert.throws(() => requireProofBridge(address, id, () => JSON.stringify([{ ...route, ...change }])), { message: "network-route" });
+  }
+  assert.throws(() => requireProofBridge(address, id, () => { throw new Error("not found"); }), { message: "network-route" });
 });
 
 test("private route refuses foreign origins and answers ticker searches locally", () => {

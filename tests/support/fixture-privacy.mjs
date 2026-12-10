@@ -30,3 +30,9 @@ export function fixtureConsoleMatcher(texts, names) {
   const substrings = [...textValues];
   return (line) => substrings.some((value) => line.includes(value)) || consoleNumberTokens(line).some((value) => numbers.has(value));
 }
+
+
+export function fixtureConsoleVerdict(lines, forbidden, incomplete) {
+  const leaked = lines.filter(({ text }) => forbidden.some((value) => text.includes(value))).length;
+  return { leaked, verdict: leaked || incomplete ? "FAIL" : "PASS" };
+}
