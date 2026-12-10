@@ -336,7 +336,7 @@ test("C4: unpaired legs and rows, by position; a carry-in's by record ID; C5 and
   assert.deepEqual(result(c, "C4").findings.map((x) => [x.code, x.recordIds, x.at]), [["unpaired-carry-in", ["ws1:carried"], []]]);
 });
 
-test("C5: an emptied interval at its row; a different or missing stored key by its date and closing row; the opening; the budget", () => {
+test("C5: an emptied interval at its row; a different or missing stored key by its date and closing row; the opening", () => {
   // s06's C5 tampering: emptied at the 18/11 deposit (record 15, line 18).
   const tampered = readDrop([...["transaction-statement"].map((n) => read(`s01-inception/${n}.csv`)), read("s06-each-check/c05-bank-book.csv"),
     ...["open-lots", "capital-gain-loss", "portfolio-appraisal", "capital-register"].map((n) => read(`s01-inception/${n}.csv`))]).statement!;

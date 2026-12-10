@@ -43,8 +43,7 @@ for (const [mode, edges] of [["identical", (n: number) => 2 * n - 1], ["mixed", 
   });
 }
 
-// The shapes that once ran the eligibility search to its work budget (rounds 13–25), now one
-// matching each, edges by hand:
+// Pairing edge counts by shape:
 // - deep (n ₹1.00 and ₹1.0049 buys, Balances from an alternating order): one list, 2n − 1.
 // - pin (₹2.0049 on −2.00, then n − 1 ₹1 buys and a ₹1.0049 one on n −1.00 rows): 1 + (1 + 2(n − 1)) = 2n.
 // - bracket (₹50.003 and n unique buys, one candidate each: n + 1; eight ambiguous ones on eight

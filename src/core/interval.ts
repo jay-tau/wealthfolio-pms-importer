@@ -89,8 +89,8 @@ export function intervalStart(stored: StoredState, from: LocalDate): IntervalSta
  * start overlapped with the Opening Balance band. Its `byDate` closes aren't what storage keeps, so
  * it doesn't compare them with stored keys (`storedDiffers` stays empty): relaxedWalk does.
  */
-export function walkInterval(statement: Statement, stored: StoredState, startOnly = false): IntervalWalk {
-  return walkWith(statement, stored, startOnly, false);
+export function walkInterval(statement: Statement, stored: StoredState): IntervalWalk {
+  return walkWith(statement, stored, false);
 }
 
 /**
@@ -110,7 +110,7 @@ export function walkInterval(statement: Statement, stored: StoredState, startOnl
  * refused), so each date's rows are one run. `rows` is left empty; `empty` names the date's last row.
  */
 export function relaxedWalk(statement: Statement, stored: StoredState): IntervalWalk {
-  return walkWith(statement, stored, false, true);
+  return walkWith(statement, stored, true);
 }
 
 /**
@@ -128,7 +128,7 @@ const rowMove = (row: Statement["ledger"][number]): Interval =>
  * Balance band. True: the stored walk, a date at a time, starting from the whole stored interval
  * (spec §3.4). The opening's consistency is checked either way.
  */
-function walkWith(statement: Statement, stored: StoredState, startOnly: boolean, byDate: boolean): IntervalWalk {
+function walkWith(statement: Statement, stored: StoredState, byDate: boolean): IntervalWalk {
   const start = intervalStart(stored, statement.period.from);
   let cur = start.interval;
   let opening: IntervalWalk["opening"];
@@ -149,7 +149,6 @@ function walkWith(statement: Statement, stored: StoredState, startOnly: boolean,
   const missingKeys = recordTo === null ? [] : stored.record!.intervalDates.filter((d) => d <= recordTo && committed[d] === undefined);
   const walk: IntervalWalk = { start, from: cur, rows: [], byDate: {}, storedDiffers: [], missingKeys };
   if (opening) walk.opening = opening;
-  if (startOnly) return walk;
   const ledger = statement.ledger;
   if (byDate) {
     for (let r = 0; r < ledger.length;) {

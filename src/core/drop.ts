@@ -347,7 +347,7 @@ export function analyseDrop(input: DropInput): DropAnalysis {
     const order = historyOrder(fresh, stored.activities, recordTo);
     if (order.late.length) refusals.push({ code: "history-order", check: "C11", recordIds: order.late, committed: order.committed! });
   }
-  const intervals = interval && !interval.empty && relaxed && !relaxed.empty ? relaxed.byDate : {};
+  const intervals = interval && !interval.empty && relaxed ? relaxed.byDate : {};
   // The record this drop can make, at its largest, must fit the host's storage limit: step 2's,
   // with a first import's generation at the longest the host makes, marked submitted (the latest
   // instant the mark can hold, the longest submission ID) with every traded ISIN bound to the largest asset ID the host stores

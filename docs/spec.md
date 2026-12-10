@@ -60,9 +60,8 @@ CSV files ─▶ detect + parse (WealthSpectrum) ─▶ Statement
 - **Host layer** (`src/host/`): reads Wealthfolio, normalises what it reads, calls `checkImport` and
   `import`, waits for recalculation, reads back.
 - **Analysis worker** (`src/analysis/`, step 8): the parser, and `analyseDrop` with `checkDrop`
-  after it, run in a Web Worker, so a drop that takes long to refuse (a minute for a pathological
-  pairing, §3.6, or seconds for a contrived C9 shape, §6, the budgets unchanged) leaves the page
-  responsive. The split: everything that calls Wealthfolio stays in the add-on's frame, where the
+  after it, run in a Web Worker. The page stays responsive during pairing stress cases (§3.6)
+  and contrived C9 cases (§6). The split: everything that calls Wealthfolio stays in the add-on's frame, where the
   SDK works (its bridge posts to Wealthfolio's window), and so do the locks and the session's holds
   (§7.2), which must be one per session; the worker gets only what the host layer read and returns
   only typed data. `evaluateDrop` makes its reads in the frame, hands the worker the statement,
@@ -217,12 +216,13 @@ must contain the PMS's exact settled balance:
   amount, from an interval topping at that Balance, ends at the single point half a paisa below its
   close.)
 - Each ledger row moves it by the row's cash as the PMS holds it: a deposit exactly; a Buy/Sell row
-  by its printed Buy/Sell Amount ± ₹0.005; an STT row by its printed Expenses ± ₹0.005. Each printed
+  by its printed Buy/Sell Amount ± ₹0.005; an STT row by −Expenses ± ₹0.005. Each printed
   figure is the rounding, either way of a half paisa, of an amount with more decimals. The walk never
   reads a trade's exact amount: C4 ties that to the printed figure (within ₹0.005, either rounding of
   a tie), and the rounding activity, above, settles Wealthfolio's exact cash against the Balance.
-- After each row it's intersected with [Balance − ₹0.005, Balance + ₹0.005] (half-up or half-even
-  both fall inside).
+- After each row the walk intersects the interval with [Balance − ₹0.005, Balance + ₹0.005].
+  The closed bands allow independent tie choices. A true balance of ₹90.005 can print as both
+  ₹90.00 and ₹90.01 within one report.
 - An empty interval fails C5 at that row, naming it.
 
 The walk reads only the statement and the start, never the pairing, so C5 is the same whichever
@@ -255,18 +255,23 @@ the next, so a drop that starts on the next day must too, or it rebuilds a narro
 C5 against its own history. This can't let a wrong opening through: the overlap is still required
 (C5, above), and the walk, which decides C5, still starts from it.
 
-Its limit: for a genuine statement the key always contains the true balance, so genuine drops are
-never refused. It doesn't follow the path within a day, so a statement with a fabricated mid-day
-Balance can still get a key; but the drop is refused when the walk empties.
+At a drop boundary the next row walk starts from the stored per-date key, which forgets that
+date's intra-day Balances. This can admit a Balance that lies up to a paisa beyond what a combined
+drop accepts. The last Balance's ± ₹0.005 band bounds the difference. Imported values use the
+daily close for rounding and do not use intra-day Balances.
+
+If an overlapping re-drop prints a half-paisa tie the other way and rebuilds a different key,
+C5 refuses it with `interval-differs`. One PMS prints a given stored value consistently, and a
+refusal writes nothing.
 
 A fabricated or wrong balance empties the walk; legitimate print rounding never does. Before a row,
 the interval lies within the previous Balance ± ₹0.005; the row moves it by its printed amount ±
 ₹0.005 (exactly, for a deposit), and the new Balance's band reaches ₹0.005 more: a Balance more
 than ₹0.015 from the previous Balance plus the row's printed amount (₹0.01 for a deposit) empties
-the walk at its row. A paisa off a row is what rounding the PMS's decimals can give, and passes; it
-can't build up, since the interval never leaves the latest Balance's band: from any start, Balances
-that each land a paisa further the same way empty the walk by the third such row, and a genuine
-statement has at most two in a row (each row adds at most ₹0.005 of the PMS's decimals and the
+the walk at its row. Rounding the PMS's decimals can put a Balance a paisa off, and that can pass
+if the carried interval reaches its band. The walk stays within the latest Balance's band. From
+any start, Balances that land a paisa further in the same direction empty the walk by the third
+such row, and a genuine statement has at most two in a row (each row adds at most ₹0.005 of the PMS's decimals and the
 Balances' rounding ₹0.01 in all). The rounding activity only snaps Wealthfolio's cash to the
 printed balance. Every ledger row must be matched (C4) before rounding is computed, so rounding
 can't stand in for a missing or wrong row.
@@ -298,12 +303,10 @@ whether it's complete; the same drop gives the same matching. If no complete mat
 fails, its leftovers are C4's unpaired legs and rows, and C5 isn't evaluated. (C4's other
 conditions, such as Settlement Amount, are judged as usual.)
 
-The matching has no work budget: the parser's limits bound it. The costliest shape they let through,
+One stress case within the parser's limits,
 a chain of overlapping bands at 20,000 Transaction Statement records (tests/support/pathological.ts:
 two legs priced half a paisa between each adjacent pair of −1.00, −1.01, … rows), takes about 10⁸
-edge visits, under 2 seconds on a laptop, in the analysis worker (step 8). (While C5 depended on the
-matching, a search for one under which C5 passed had a 20,000-matching cap and a 100,000,000-unit
-work budget, and refused a drop that ran out of either with `pairing-budget`. Both went with it.)
+edge visits, under 2 seconds on a laptop, in the analysis worker (step 8).
 A leg and a row are candidates for each other when:
 
 - Buy/Sell row ↔ trade: name (carry-ins by nameHash), side (sign of Buy/Sell Amount), Tran Date =
@@ -840,7 +843,7 @@ in the analysis; finding texts carry no figures, tolerances or dates.
 | C2 | Period and identity | `from` and `to` within 1 January 1990 … 31 December 2099 (§3.7; otherwise refused with the date-out-of-range description before anything else, the build and any interval read included); equal `from`/`to` across range reports; as-of dates = `to`; client code equal across files and to the stored fingerprint (§7.2). Transaction Statement: from ≤ trade date ≤ to, settlement date ≥ trade date, settled section iff settlement date ≤ to. Bank Book detail rows: from ≤ Set Date ≤ to, Tran Date ≤ Set Date. Pinned timezone equals Wealthfolio's (§3.7). First import: no Opening Balance row, no Open Lots Buy Date or Capital Gain/Loss Purchase Date before `from`. Later imports: no gap (§7.2: `from` ≤ the record's `to` + 1 calendar day; otherwise "Download them from <to + 1>", which the screen formats from the analysis) |
 | C3 | Account | No add-on activity that isn't POSTED; active, not archived, INR, SECURITIES, tracking TRANSACTIONS; `meta.accounting` cost-basis method FIFO, profile generic, scope account, and no lot-selection override (absent means Wealthfolio's defaults, which the spike confirmed are these; read exactly as 3.13.1's `accounting_settings` reads it: `meta` absent, null or blank after Rust's trim (Unicode White_Space: U+0085 is, U+FEFF isn't) is the defaults; JSON with no `accounting` member, including `[]`, `null`, a number or a string, where serde's `get` finds none, is the defaults; each field camelCase or its snake_case alias, a missing or null field its default, enum values case-sensitive, as text or in serde's externally tagged form, an object with the variant as its one key and a null payload (`{"FIFO":null}` is FIFO, as serde_json's `Value` deserializer reads a unit variant; an empty object, a second key or another payload is an error), then judged as text is; `settingsJson` may be any JSON value and `createdAt`/`updatedAt` must be text when present; other members are ignored; `meta` that isn't JSON as 3.13.1's serde_json 1.0.154 reads it (the whole document, before any default applies: also a number out of a double's range such as `1e999`, which `JSON.parse` reads as Infinity, a lone surrogate escape in a key or a value, or arrays and objects nested 128 deep; checked on the raw text, so a value a duplicate key later overwrites counts too: serde parses `{"x":1e999,"x":0}`, and refuses it, before keeping the last), a key in serde_json's reserved namespace (`$serde_json::private::`) at any depth, even one a later duplicate overwrites (3.13.1's build turns on serde_json's `raw_value`, under which an object led by `$serde_json::private::RawValue` is read as the JSON its string holds; the add-on doesn't decode that, and fails closed; duplicate keys themselves keep their last value, as serde_json's `Value` does, and the add-on's reader doesn't see them otherwise), an `accounting` that's null or not an object, any field given with its alias too, a timestamp that isn't text or an unknown value is one 3.13.1 can't calculate with, so C3 fails, as it does for any lot-selection strategy, which 3.13.1's calculator refuses); no activity without this add-on's record ID, at any date; the committed-history digest matches (§7.2) |
 | C4 | Ledger legs | §3.6 pairing complete both ways; each Cash Deposits row has its DEPOSIT; each trade's Settlement Amount is within ₹0.01 of amount + STT (buy) or amount − STT (sell), and within ₹0.005 when STT is 0. An unpaired trade whose Buy or Sell row is there by name, side and dates, only its amount more than ₹0.005 off, is §3.2's printed-prices case: the finding names both rows (a carry-in's trade by its stored record ID) and gives §3.2's explanation |
-| C5 | Ledger cash | The feasibility walk (§3.4) never empties: each Buy/Sell and STT row moves it by its printed amount ± ₹0.005, each deposit exactly, and each Balance ± ₹0.005 cuts it; it reads the rows, not C4's pairs. Bank Total and Grand Total column sums are within ₹0.005 × rows + ₹0.005 of the rows' sum, and their Balance equals the last row's (the Opening Balance's when there's no detail row: a period whose Bank Book has nothing to settle prints only its Opening Balance and the footers). With no committed ledger date before `from`, the walk starts at [0, 0] and the Opening Balance is absent or 0.00; otherwise the Opening Balance ± ₹0.005 overlaps the stored interval of the last committed ledger date before `from`, and the walk starts from the overlap (§3.4); a drop without an Opening Balance row then fails. On committed ledger dates in [from, to] (≤ the record's `to`), the rebuilt stored-walk keys (§3.4: each date's key from the previous key, the sum of the date's row moves and its closing band, so the order of a date's rows doesn't change it) and the stored keys cover the same dates and are equal (both bounds; when the stored walk empties, the dates before the one it empties on are still compared); every committed date the record lists in `intervalDates` has its key. When the last committed ledger date before `from` is listed but its key is missing, only the missing key is reported: the Opening Balance, the walk's emptiness and the stored-key comparison all start from that key, so they'd be judged against an older key or zero, and aren't evaluated. An empty walk names the first row whose Balance it can't reach. Keys after the record's `to` aren't committed and are ignored |
+| C5 | Ledger cash | The feasibility walk (§3.4) never empties: each Buy/Sell row moves it by its signed printed amount ± ₹0.005 and each STT row by −Expenses ± ₹0.005, each deposit exactly, and each Balance ± ₹0.005 cuts it; it reads the rows, not C4's pairs. Bank Total and Grand Total column sums are within ₹0.005 × rows + ₹0.005 of the rows' sum, and their Balance equals the last row's (the Opening Balance's when there's no detail row: a period whose Bank Book has nothing to settle prints only its Opening Balance and the footers). With no committed ledger date before `from`, the walk starts at [0, 0] and the Opening Balance is absent or 0.00; otherwise the Opening Balance ± ₹0.005 overlaps the stored interval of the last committed ledger date before `from`, and the walk starts from the overlap (§3.4); a drop without an Opening Balance row then fails. On committed ledger dates in [from, to] (≤ the record's `to`), the rebuilt stored-walk keys (§3.4: each date's key from the previous key, the sum of the date's row moves and its closing band, so the order of a date's rows doesn't change it) and the stored keys cover the same dates and are equal (both bounds; when the stored walk empties, the dates before the one it empties on are still compared); every committed date the record lists in `intervalDates` has its key. When the last committed ledger date before `from` is listed but its key is missing, only the missing key is reported: the Opening Balance, the walk's emptiness and the stored-key comparison all start from that key, so they'd be judged against an older key or zero, and aren't evaluated. An empty walk names the first row whose Balance it can't reach. Keys after the record's `to` aren't committed and are ignored |
 | C6 | Pending at `to` | Pending trades at `to` include stored POSTED trades from earlier drops with settlement date > `to`. If any trade is pending, the Appraisal is required. When there is one, its Cash equals the Grand Total Balance and its Cash Rec/Payable is within ₹0.005 × n + ₹0.005 of Σ printed signed Settlement Amounts of the n pending trades (0 when none is pending), each pending entry counting its own (two stored rows sharing a record ID count twice, each its own amount). Replay cash at `to` − Grand Total Balance is within ₹0.01 × n + ₹0.005 of that same sum. A failing comparison names the close it used, its rows' pending trades and, for the Appraisal, its own rows. With no detail row in the Bank Book (only its Opening Balance), the Grand Total Balance may print the last committed day's half-paisa balance the other way from the drop that committed it (C5 allows either): the replay books that drop's print, so its cash is compared with the cash it books as settled at `to` instead, and a failure names that committed close by its ledger date (the checkpoint's last listed committed date before `from`, whether or not its key could be read), with the Opening Balance row as context; the Appraisal's Cash is still compared with the Grand Total Balance. Any other Rec/Payable content fails as unsupported (§9) |
 | C7 | Holdings | Per ISIN, replay quantity at `to` = Open Lots quantity; none missing or extra. A sale of more than the replay holds, or a trade without a quantity > 0, fails |
 | C8 | Lots | Replay FIFO lots at `to` = Open Lots one-to-one: buy date and quantity exact; the replayed unit cost (cost ÷ quantity) within ₹0.00005 of the printed 4-dp Unit Cost (either rounding of a tie); total cost within ₹0.01. Of two replayed lots with one buy date and quantity, a row takes the one whose costs match |
@@ -1656,9 +1659,10 @@ Each is added only with a real export, a made-up fixture in the same layout, and
       tests/core-c5-rounded-legs.test.ts: a day with both residues of the PMS's unprinted decimals
       (a Balance a paisa off the previous one plus the printed amount, and an STT row that leaves
       the exact running sum more than half a paisa from the Balance) and a day of twelve buys whose
-      exact amounts drift ₹0.0066 from their printed ones: accepted, though the walks C5 used before
-      (each trade by its exact amount, or by its printed amount alone) refused them; Balances two
-      paise off: refused at their row.
+      exact amounts drift ₹0.0066 from their printed ones both pass. Both earlier walks refused
+      the residue day. The printed-only walk accepts the twelve-buy day, which the exact-amount
+      walk refuses. Two consecutive one-paisa discrepancies can pass, and the third fails.
+      Balances two paise off are refused at their row.
   12. A pending trade that settles in a period after the next one (pending across a whole drop).
   13. A re-drop that starts after inception but before the first ledger row: no committed ledger
       date before `from`, so C5 starts at [0, 0]; its Opening Balance is 0.00.

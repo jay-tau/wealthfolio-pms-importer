@@ -43,7 +43,7 @@ Wealthfolio's settled cash uses exact amounts and printed STT.
 | 19/11 Buy T6 | −749.85 | 6013.648175 | 6,013.65 | [6013.645, 6013.655] |
 | 19/11 STT T6 | 0.75 | 6012.898775 | 6,012.90 | [6012.895, 6012.905] |
 
-Interval steps (C5's walk, spec §3.4): a Buy row moves both ends by −(its printed amount ± 0.005), an
+Interval steps (C5's walk, spec §3.4): a Buy row moves both ends by its signed Buy/Sell Amount ± 0.005, an
 STT row by −(printed STT ± 0.005), a deposit by its amount. Then the interval is intersected with
 Balance ± 0.005. Example for the STT T3 row: [4876.535 − 2.955, 4876.545 − 2.945] = [4873.58,
 4873.60], ∩ [4873.595, 4873.605] = [4873.595, 4873.60]. Every row's interval holds the exact

@@ -12,7 +12,7 @@ import { refoot } from "./refoot.ts";
 // - "mixed": n/2 ₹1.005 buys then n/2 ₹1.00 buys; the −1.00 rows first, then −1.01 rows, balances
 //   as the one complete matching gives;
 // - "deep": n/2 ₹1.00 buys then n/2 ₹1.0049 buys, all on −1.00 rows, balances from an alternating
-//   assignment (once far from the eligibility search's first matching);
+//   assignment;
 // - "pin" (Codex 4; n = 3,500): a ₹7,010 deposit, a ₹2.0049 buy on −2.00, then n −1.00 rows for n − 1
 //   ₹1 buys and one ₹1.0049 buy (last in the Transaction Statement), balances with that buy at
 //   debit 3,300;
@@ -43,8 +43,7 @@ if (mode === "pin") {
   rows = [{ printed: "-2", cash: D("2.0049") }, ...Array.from({ length: n }, (_, i) => ({ printed: "-1", cash: D(i === 3299 ? "1.0049" : "1") }))];
 } else if (mode === "scan") {
   // Codex 2 (round 13): n ₹1 buys, then ₹1.9993 … ₹1.9999, ₹2.004 and ₹1.005. The ₹1.005 buy's
-  // −1.01 row comes first, so its list holds every −1.00 row too (each backtrack among the ₹2 group
-  // once made the eligibility search scan the n rows the ₹1 legs hold).
+  // −1.01 row comes first, and the same candidate list includes every −1.00 row.
   const twos = ["1.9993", "1.9994", "1.9995", "1.9996", "1.9997", "1.9998", "1.9999", "2.004"];
   deposit0 = Decimal.of(n * 2);
   prices = [...Array.from({ length: n }, () => "1"), ...twos, "1.005"];

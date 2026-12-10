@@ -5,9 +5,9 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type AccountFacts, type CheckReport, type Listings, checkDrop, relaxedWalk, walkInterval } from "../src/core/index.ts";
+import { type AccountFacts, type CheckReport, type Listings, checkDrop, finding, relaxedWalk, walkInterval } from "../src/core/index.ts";
 import { Decimal, type Statement } from "../src/wealthspectrum/index.ts";
-import { type Fake, analyse, currentKeys, emptyFake, importInto, storedFromPlan } from "./support/stored-fake.ts";
+import { type Fake, analyse, currentKeys, emptyFake, importInto, setKey, storedFromPlan } from "./support/stored-fake.ts";
 import { type CsvRow, type CsvTrade, csvDrop } from "./support/csv-drop.ts";
 
 const D = Decimal.parse;
@@ -60,7 +60,7 @@ function oldWalk(st: Statement, trade: (row: number) => Decimal): number | undef
 
 /**
  * ₹1,000 in, then three one-share ETF buys. The PMS's cash for each (hidden) and the Balances it
- * prints, against the exact amounts the Transaction Statement gives (price, no brokerage):
+ * prints (a row-walk example; the generated footer sums the printed rows), against the exact amounts the Transaction Statement gives (price, no brokerage):
  * - A: exact 100.0049 with ₹0.10 STT; the PMS posts 99.9951 (−100.00 printed): 1000 − 99.9951 =
  *   900.0049 → 900.00. Its STT is 0.0951 (0.10 printed): 900.0049 − 0.0951 = 899.9098 → 899.91.
  * - B: exact 50.0012; posted 49.9951 (−50.00): 849.9147 → 849.91.
@@ -211,10 +211,11 @@ test("C5: a Balance more than ₹0.015 off the previous Balance plus the printed
 test("C5: the walk and the stored walk read only the statement and the start", () => {
   // The same rows give the same walks whatever the stored activities: neither reads the pairing.
   const st = driftDay();
-  const a = walkInterval(st, NONE);
-  const b = relaxedWalk(st, NONE);
-  assert.equal(a.empty, undefined);
-  assert.deepEqual(iv(b.byDate[DAY]), iv(a.byDate[DAY]));
+  const { analysis } = drop(emptyFake(), st);
+  const withActivities = { ...NONE, activities: analysis.plan.map((activity) => storedFromPlan(activity)) };
+  for (const walk of [walkInterval, relaxedWalk]) {
+    assert.deepEqual(walk(st, withActivities), walk(st, NONE));
+  }
 });
 
 test("C5: a re-drop of the drift day, and the next day after it, rebuild and compare the same keys", () => {
@@ -238,4 +239,93 @@ test("C5: a re-drop of the drift day, and the next day after it, rebuild and com
   const n = drop(f, next);
   assert.deepEqual(failing(n.report), []);
   assert.equal(n.analysis.interval!.opening?.consistent, true);
+  assert.deepEqual(iv(n.analysis.intervals[NEXT]), ["700.095", "700.105"]);
+});
+
+function buys(prices: string[], amounts: string[]) {
+  return csvDrop({
+    from: DAY, to: DAY,
+    trades: prices.map((price) => ({ date: DAY, price })),
+    rows: amounts.map((amount) => ({ kind: "buy", date: DAY, amount, balance: "0" })),
+  });
+}
+
+test("C4: augmentation must start from leg zero", () => {
+  const st = buys(["1.005", "1", "1", "1.015"], ["1.01", "1.02", "1", "1"]);
+  const { pairing } = drop(emptyFake(), st).analysis;
+  assert.equal(pairing.complete, true);
+  assert.equal(pairing.pairs.length, 4);
+});
+
+test("C4: successive augmentations preserve distinct row owners", () => {
+  const st = buys(["1", "1.025", "1.045", "1.015", "1.035", "1.005"], ["1.03", "1.04", "1.01", "1.02", "1.05", "1"]);
+  const { pairing } = drop(emptyFake(), st).analysis;
+  assert.equal(pairing.complete, true);
+  assert.equal(new Set(pairing.pairs.map((p) => p.row)).size, 6);
+});
+
+test("C4: a shared list after empty lists is expanded once per search", () => {
+  const earlier = ["2026-11-12", "2026-11-13", "2026-11-14", "2026-11-15"];
+  const st = csvDrop({
+    from: earlier[0], to: DAY,
+    trades: [...earlier.map((date) => ({ date, price: "2" })), ...Array.from({ length: 3 }, () => ({ date: DAY, price: "1" }))],
+    rows: Array.from({ length: 2 }, () => ({ kind: "buy", date: DAY, amount: "1", balance: "0" })),
+  });
+  assert.equal(drop(emptyFake(), st).analysis.pairing.edgeVisits, 6);
+});
+
+test("C4: row zero is matched and only the second trade is left over", () => {
+  const st = buys(["1", "2"], ["1"]);
+  const { analysis, report } = drop(emptyFake(), st);
+  const c4 = report.checks.find((c) => c.check === "C4")!;
+  assert.deepEqual(c4.findings, [finding("unpaired-leg", [{ report: "transactionStatement", ...st.trades[1].source }])]);
+  assert.deepEqual(analysis.pairing.unpairedLegs, [{ kind: "trade", due: 1 }]);
+  assert.deepEqual(analysis.pairing.unpairedRows, []);
+});
+
+test("C5: a combined drop carries the tighter close across dates", () => {
+  const rows: CsvRow[] = [
+    { kind: "dep", date: DAY, amount: "100.01", balance: "100.01" },
+    ...["90.01", "80.01", "70.02"].map((balance): CsvRow => ({ kind: "buy", date: DAY, amount: "10", balance })),
+    { kind: "dep", date: NEXT, amount: "20.01", balance: "90.04" },
+    { kind: "buy", date: NEXT, amount: "10", balance: "80.04" },
+  ];
+  const trades = rows.slice(1, 4).map(() => ({ date: DAY, price: "10" }));
+  const nextTrade = { date: NEXT, price: "10" };
+  const both = csvDrop({ from: DAY, to: NEXT, trades: [...trades, nextTrade], rows });
+  const combined = walkInterval(both, NONE);
+  assert.equal(combined.empty?.row, 4);
+  assert.deepEqual(iv(combined.empty!.moved), ["90.025", "90.03"]);
+
+  const f = emptyFake();
+  const first = drop(f, csvDrop({ from: DAY, to: DAY, trades, rows: rows.slice(0, 4) }));
+  assert.ok(first.report.importable);
+  importInto(f, first.analysis, first.analysis.toSend.map((i) => storedFromPlan(first.analysis.plan[i])));
+  const next = csvDrop({ from: NEXT, to: NEXT, opening: "70.02", trades: [nextTrade], rows: rows.slice(4), lots: [...trades, nextTrade] });
+  const split = drop(f, next);
+  assert.deepEqual(failing(split.report), []);
+  assert.deepEqual(iv(split.analysis.interval!.rows[0]), ["90.035", "90.035"]);
+});
+
+test("C5: two consecutive paisa discrepancies can pass, the third fails", () => {
+  const rows: CsvRow[] = [
+    { kind: "dep", date: DAY, amount: "100", balance: "100" },
+    ...["90", "80.01", "70.02", "60.03"].map((balance): CsvRow => ({ kind: "buy", date: DAY, amount: "10", balance })),
+  ];
+  const st = csvDrop({ from: DAY, to: DAY, trades: rows.slice(1).map(() => ({ date: DAY, price: "10" })), rows });
+  const walk = walkInterval(st, NONE);
+  assert.equal(walk.empty?.row, 4);
+  assert.deepEqual(iv(walk.rows[3]), ["70.015", "70.015"]);
+});
+
+test("C5: overlap reports bad footers, an unreachable balance and a different key together", () => {
+  const f = emptyFake();
+  const st = residueDay();
+  const { analysis } = drop(f, st);
+  assert.deepEqual(analysis.refusals, []);
+  importInto(f, analysis, analysis.toSend.map((i) => storedFromPlan(analysis.plan[i])));
+  setKey(f, f.record!.generation, DAY, { lo: D("1"), hi: D("1") });
+  st.ledger[1] = { ...st.ledger[1], balance: D("901") };
+  st.footers = { ...st.footers!, bankTotal: { ...st.footers!.bankTotal, balance: D("1") } };
+  assert.deepEqual(c5(drop(f, st).report).findings.map((f) => f.code), ["footers", "interval-empty", "interval-differs"]);
 });

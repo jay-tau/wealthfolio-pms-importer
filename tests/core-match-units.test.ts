@@ -206,7 +206,7 @@ test("rounding activities: FEE for negative, CREDIT REFUND with isExternal false
 });
 
 // ---------------------------------------------------------------------------------------------------
-// Pairing (spec §3.6): a complete matching, chosen leg by leg, preferring eligible ones.
+// Pairing (spec §3.6): maximum matching.
 
 const D = Decimal.parse;
 /** s01 plus two 18/11 ETF buys (A: 609.595, B: 609.59) and their Buy rows (−609.59, then −609.60). */

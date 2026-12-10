@@ -240,7 +240,7 @@ export function pairSettlements(statement: Statement, built: BuildResult, stored
         parentLeg[r] = u;
         const owner = rowOwner[r];
         if (owner < 0) {
-          // Flip the path back to `start`.
+          // Flip the path back to `start`, its only previously unmatched leg.
           let row = r;
           for (;;) {
             const leg = parentLeg[row];

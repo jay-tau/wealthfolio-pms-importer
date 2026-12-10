@@ -94,7 +94,7 @@
         },
         "C5": {
           "result": "not-evaluated",
-          "why": "C4 left T3's leg and the -2,948.36 row unpaired, and the walk needs every row matched to a leg (spec §3.4). Hypothetically, moving that row by T3's amount, the interval wouldn't empty (see NOTES.md: it ends at [6012.895, 6012.905]), which is why C4 must catch this."
+          "why": "C4 left T3's leg and the -2,948.36 row unpaired, so C5 is not evaluated (spec §3.4). Hypothetically, moving that row by −2948.36 ± 0.005, the interval wouldn't empty (see NOTES.md: it ends at [6012.895, 6012.905]), which is why C4 must catch this."
         },
         "C6": "not-evaluated",
         "C7": "pass",

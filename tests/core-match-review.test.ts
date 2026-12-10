@@ -1,7 +1,6 @@
 // Tests for the first local review of step 5 (PR #6): recovery times across a tz rules change (B1),
-// the Opening Balance after a committed date (B2), commit's read-back (B3, S2, S3), the pairing
-// search's work and budget (B4), tied instants (S1), committed interval keys (S4), footers in
-// eligibility (S5), the digest and plan hash vectors (S6), periods out of range (S7), Forget (S8), and
+// the Opening Balance after a committed date (B2), commit's read-back (B3, S2, S3), tied instants
+// (S1), committed interval keys (S4), pairing candidates (S5), the digest and plan hash vectors (S6), periods out of range (S7), Forget (S8), and
 // the test gaps its mutation probes found. Fixture data only; every number is made up.
 
 import assert from "node:assert/strict";
@@ -341,8 +340,7 @@ test("carry-ins: by stored instant, then record ID on equal instants, whatever t
 });
 
 // ---------------------------------------------------------------------------------------------------
-// Items 14, 16, 17, S5, agy 6: pairing candidates (B4 and item 13, on the eligibility search's work
-// and its 20,000-matching budget, went with the search: spec §3.6)
+// Items 14, 16, 17, S5, agy 6: pairing candidates
 
 test("item 14: an STT leg never pairs with a Buy row; equal-cash legs of different securities pair by name", () => {
   const st = S01();
@@ -1082,7 +1080,7 @@ function bigAmbiguous(wrongFinal: boolean, ambiguousFirst = false): Statement {
 }
 
 for (const ambiguousFirst of [false, true]) {
-  test(`F3, K4, G3 (C5 rewritten): 6,000 unique and 8 ambiguous buys pair without a search; a ₹1-off close is refused at its row (ambiguous rows ${ambiguousFirst ? "first" : "last"})`, () => {
+  test(`F3, K4, G3 (C5 rewritten): 6,000 unique and 8 ambiguous buys pair; a ₹1-off close is refused at its row (ambiguous rows ${ambiguousFirst ? "first" : "last"})`, () => {
     const t0 = performance.now();
     const st = bigAmbiguous(true, ambiguousFirst);
     const a = analyse(emptyFake(), st, LISTINGS, TZ).analysis;
@@ -1609,7 +1607,7 @@ test("G2 (C5 rewritten): a fabricated close after split or combined drops is ref
   const day1 = [buy(ETF, "2026-11-16", "10.004"), buy(ETF, "2026-11-16", "9.996")];
   const rows1 = [deposit("2026-11-16", "100", "100"), buyRow(ETF, "2026-11-16", "-10", "90"), buyRow(ETF, "2026-11-16", "-10", "80")];
   const day2 = [buy(ETF, "2026-11-17", "1.006")];
-  // 80 − (1.01 ± 0.005) = [78.985, 78.995]: 78.97 is two paise past it.
+  // [79.995, 80.005] − (1.01 ± 0.005) = [78.98, 79.00], which misses the band around 78.97.
   const rows2 = [buyRow(ETF, "2026-11-17", "-1.01", "78.97")];
   // Split: the first drop stores 100 − (20.00 ± 0.01) cut to [79.995, 80.005].
   const f = emptyFake();
@@ -2283,9 +2281,6 @@ test("M2: a generation is 1 to 64 of A–Z a–z 0–9 _ . -: new ones are check
   }
 });
 
-// (Codex 3's test, on the interchangeable-leg signature, went with the eligibility search that used
-// it: spec §3.6.)
-
 test("Codex 4: the initial matching augments every unmatched leg of a shared list that can be", () => {
   const st = tenRupees(["1.015", "1.015", "1.005", "1.005", "1.005", "1.005"], [["1.01", "9"], ["1.01", "7.99"], ["1", "6.99"], ["1", "5.98"], ["1.02", "4.97"], ["1.02", "3.95"]]);
   const a = analyse(emptyFake(), st, LISTINGS, TZ).analysis;
@@ -2296,7 +2291,7 @@ test("Codex 4: the initial matching augments every unmatched leg of a shared lis
 });
 
 test("Codex 5: the stored walk's daily total allows each row ±₹0.005 once: the key is [89.98, 89.985]", () => {
-  // ₹100 in, a ₹10.005 buy printed −10.00 (99.995 → 90.00 half-even), its STT 0.0149 printed 0.01
+  // ₹100 in, a ₹10.005 buy printed −10.00 (89.995 → 90.00 half-even), its STT 0.0149 printed 0.01
   // (89.9801 → 89.98). The day: 100 − (10.00 ± 0.005) − (0.01 ± 0.005) = [89.98, 90.00] ∩ [89.975,
   // 89.985] = [89.98, 89.985]. With a row's ± ₹0.005 counted twice the lower end would be 89.975.
   const st = oneDay("2026-11-16", [buy(ETF, "2026-11-16", "10.005", { stt: D("0.01"), settlementAmount: D("10.02") })], [
@@ -2306,8 +2301,6 @@ test("Codex 5: the stored walk's daily total allows each row ±₹0.005 once: th
   assert.deepEqual(a.refusals, []);
   assert.deepEqual(iv(a.intervals["2026-11-16"]), ["89.98", "89.985"]);
 });
-
-// (Codex 10's test, row-class keys, went with the eligibility search that used them: spec §3.6.)
 
 // The batch at its largest, by hand: marked at the latest instant, settled, and every ISIN of the
 // drop bound to a 61-byte asset ID of control characters (7 payload bytes each, escaped twice).
@@ -2533,9 +2526,6 @@ test("Codex 8: recordBytes on an append counts the record's own generation, `to`
   assert.equal(a.recordBytes, expected);
 });
 
-// (Codex 9's test, row-class keys in the matcher, went with the eligibility search that used them:
-// spec §3.6.)
-
 test("Codex 10: an initial augment that fails doesn't stop the others: only the ₹2 leg and the −3.00 row are unmatched", () => {
   const st = tenRupees(["2", "1.015", "1.005", "1.005"], [["1.01", "8.99"], ["1", "7.99"], ["1.02", "6.97"], ["3", "3.97"]]);
   const a = analyse(emptyFake(), st, LISTINGS, TZ).analysis;
@@ -2585,8 +2575,8 @@ test("P1: two exports that list one day's deposits in a different order store th
   const b = exportOf("0.02", "0.01", ["89.92", "88.92", "88.93"]);
   for (const [x, y] of [[a, b], [b, a]]) {
     const f = afterDrops(x);
-    // By hand: [89.895, 89.905] + 0.01 + 0.02, then the buy from its exact −1.002 to its printed
-    // −1.00: [88.923, 88.935] ∩ [88.925, 88.935].
+    // By hand: [89.895, 89.905] + 0.01 + 0.02, then −1.00 ± 0.005:
+    // [88.92, 88.94] ∩ [88.925, 88.935].
     assert.deepEqual(iv(getKey(f, f.record!.generation, d2)), ["88.925", "88.935"]);
     const again = analyse(f, y, LISTINGS, TZ).analysis;
     assert.deepEqual(again.refusals, []);
@@ -3241,9 +3231,6 @@ test("Codex 2: a stored buy with no STT is pending with origin `stored`, and lea
   assert.equal(a.plan.filter((p) => p.role === "rounding").length, 0);
 });
 
-// (Codex 6's test, row classes over every list a row is in, went with the eligibility search that
-// used them: spec §3.6.)
-
 test("Codex 7: 29 February 2000 is a valid calendar date (a century leap year)", () => {
   assert.ok(instantSeconds("2000-02-29T09:00:01Z"));
   assert.ok(instantSeconds("2000-02-29T21:00:01+05:30"));
@@ -3685,8 +3672,7 @@ test("Codex 3: a re-drop extended over a quiet day sends nothing, has no batch, 
 });
 
 // ---------------------------------------------------------------------------------------------------
-// Round 23: Codex 1–4, agy 1–2 (Codex 4, on which legs the eligibility check was told changed, went
-// with the eligibility search: spec §3.6)
+// Round 23: Codex 1–3, agy 1–2
 
 test("Codex 1: the timezone is read again right before the record write: a change after the keys leaves the batch open", () => {
   const st = parsedDay(NOV16, [{ date: NOV16, price: "1" }], [{ kind: "dep", date: NOV16, amount: "10", balance: "10" }, { kind: "buy", date: NOV16, amount: "1", balance: "9" }]);
