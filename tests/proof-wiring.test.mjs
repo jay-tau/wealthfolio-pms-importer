@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { argon2Sync } from "node:crypto";
-import { EventEmitter } from "node:events";
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { EventEmitter, once } from "node:events";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { ADDON_ID, CHECK_IDS, accountKey, digestOf, fingerprintOf, intervalKey, serializeRecord } from "../src/core/index.ts";
@@ -20,25 +21,74 @@ async function scratch(t) {
   return dir;
 }
 
-test("proof shell launcher curates the first Node environment", async (t) => {
+async function shellProofFixture(t) {
   const dir = await scratch(t);
-  await writeFile(join(dir, "env"), "#!/bin/sh\n[ -z \"${PMS_PROOF_DIR+x}\" ] || exit 19\nfor arg do case \"$arg\" in *fictional*) exit 19;; esac; done\nexec /usr/bin/env \"$@\"\n", { mode: 0o700 });
-  await writeFile(join(dir, "node"), "#!/bin/sh\nprintf 'stdin='\ncat\nprintf '\\n'\nexec /usr/bin/env\n", { mode: 0o700 });
+  const spike = join(dir, "spike");
+  await mkdir(spike);
+  for (const file of ["proof-launch.sh", "proof.mjs", "proof-safety.mjs", "safety.mjs"]) {
+    await copyFile(join("spike", file), join(spike, file));
+  }
+  await writeFile(join(dir, "env"), [
+    "#!/bin/sh",
+    '[ -z "${PMS_PROOF_DIR+x}${DOCKER_HOST+x}${DOCKER_CONTEXT+x}${DOCKER_CONFIG+x}${PLAYWRIGHT_BROWSERS_PATH+x}" ] || exit 19',
+    "for arg do",
+    '  case "$arg" in PMS_PROOF_DIR=*|DOCKER_HOST=*|DOCKER_CONTEXT=*|DOCKER_CONFIG=*|PLAYWRIGHT_BROWSERS_PATH=*) exit 20;; esac',
+    "done",
+    'exec /usr/bin/env "$@"',
+    "",
+  ].join("\n"), { mode: 0o700 });
+  await writeFile(join(spike, "proof-worker.mjs"), `
+import { readFileSync, writeFileSync } from "node:fs";
+const directory = readFileSync(0, "utf8");
+if (process.env.PMS_PROOF_DEBUG_CONSOLE) {
+  const deadline = setTimeout(() => process.exit(92), 2000);
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, () => {
+    clearTimeout(deadline);
+    setTimeout(() => {
+      writeFileSync("cleaned-" + signal, "done");
+      process.exit(37);
+    }, 40);
+  });
+}
+console.log(JSON.stringify({ directory, env: process.env }));
+`);
+  return dir;
+}
+
+test("proof shell launcher preserves private inputs through stdin and curates the first Node environment", async (t) => {
+  const dir = await shellProofFixture(t);
   const { scripts } = JSON.parse(await readFile("package.json", "utf8"));
   assert.equal(scripts.proof, "sh spike/proof-launch.sh");
-  const env = execFileSync("sh", ["spike/proof-launch.sh"], { encoding: "utf8", env: {
-    PATH: `${dir}:/usr/bin`, HOME: dir, PMS_PROOF_DIR: "fictional path", PMS_SPIKE_IMAGE: "", PMS_SPIKE_PORT: "",
-    PMS_PROOF_DEBUG_CONSOLE: "1", NODE_OPTIONS: "--invalid", NODE_V8_COVERAGE: dir, HTTPS_PROXY: "example.invalid",
-    DOCKER_HOST: "unix:///fixture.sock", DOCKER_CONTEXT: "fixture", DOCKER_CONFIG: "/fixture/config", PLAYWRIGHT_BROWSERS_PATH: "/fixture/browser",
-  } });
-  assert.deepEqual(env.trim().split("\n").filter((line) => !/^(?:PWD|SHLVL)=/.test(line)).sort(), [
-    `HOME=${dir}`, `PATH=${dir}:/usr/bin`, "PMS_PROOF_DEBUG_CONSOLE=1", "stdin=fictional path",
-    "DOCKER_HOST=unix:///fixture.sock", "DOCKER_CONTEXT=fixture", "DOCKER_CONFIG=/fixture/config", "PLAYWRIGHT_BROWSERS_PATH=/fixture/browser",
-  ].sort());
-  const empty = execFileSync("sh", ["spike/proof-launch.sh"], { encoding: "utf8", env: {
-    PATH: `${dir}:/usr/bin`, HOME: dir, DOCKER_HOST: "", DOCKER_CONTEXT: "", DOCKER_CONFIG: "", PLAYWRIGHT_BROWSERS_PATH: "",
-  } });
-  assert.doesNotMatch(empty, /^(?:DOCKER_HOST|DOCKER_CONTEXT|DOCKER_CONFIG|PLAYWRIGHT_BROWSERS_PATH)=/m);
+  const base = { PATH: `${dir}:${dirname(process.execPath)}:/usr/bin`, HOME: dir };
+  const settings = { DOCKER_HOST: "unix:///fixture.sock", DOCKER_CONTEXT: "fixture \t", DOCKER_CONFIG: "/fixture/config\n", PLAYWRIGHT_BROWSERS_PATH: "/fixture/browser" };
+  const directory = "fictional path \t\n  ";
+  const launch = (env) => JSON.parse(execFileSync("sh", ["spike/proof-launch.sh"], { cwd: dir, encoding: "utf8", env }));
+  assert.deepEqual(launch({ ...base, ...settings, PMS_PROOF_DIR: directory, PMS_SPIKE_PORT: "", PMS_SPIKE_IMAGE: "",
+    NODE_OPTIONS: "--invalid", NODE_V8_COVERAGE: dir, HTTPS_PROXY: "example.invalid" }), { directory, env: { ...base, ...settings } });
+  const empty = Object.fromEntries(Object.keys(settings).map((key) => [key, ""]));
+  assert.deepEqual(launch({ ...base, ...empty }), { directory: "", env: base });
+  assert.deepEqual(launch(base), { directory: "", env: base });
+});
+
+test("proof shell relays a signal sent to its PID and waits for worker cleanup", async (t) => {
+  const dir = await shellProofFixture(t);
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+    const child = spawn("sh", ["spike/proof-launch.sh"], {
+      cwd: dir,
+      env: { PATH: `${dir}:${dirname(process.execPath)}:/usr/bin`, HOME: dir, PMS_PROOF_DEBUG_CONSOLE: "1" },
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    const exited = once(child, "exit");
+    const lines = createInterface({ input: child.stdout });
+    const first = await Promise.race([once(lines, "line"), exited.then(() => [])]);
+    assert.ok(first.length, "worker reached its signal handlers");
+    assert.equal(child.kill(signal), true);
+    const [code, bySignal] = await exited;
+    assert.equal(bySignal, null, signal);
+    assert.equal(code, 37, signal);
+    assert.equal(await readFile(join(dir, `cleaned-${signal}`), "utf8"), "done", signal);
+    lines.close();
+  }
 });
 
 test("proof entrypoint forwards the directory through stdin and relays the first signal", async () => {
@@ -74,10 +124,8 @@ const address = "172.20.0.2";
 const image = "sha256:" + "a".repeat(64);
 const networkId = "a123abcdef45" + "0".repeat(52);
 const container = "b".repeat(64);
-const executablePath = "/fixture/chromium";
-
 function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingImage = false, authDisabled = false,
-  failCleanup, port = 18088, shellOnly = false, fixture = false } = {}) {
+  failCleanup, port = 18088, fullBinary = process.execPath, wantedBinary = fullBinary, fixture = false } = {}) {
   const calls = [];
   const recovery = [];
   let network, logsDir, accept, route, passwordHash, loggedIn, browserCookie, imageChecks = 0, networkRemovals = 0;
@@ -208,10 +256,6 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
       calls.push("pull");
     },
     report: (line) => recovery.push(line),
-    executableExists: async (path) => {
-      assert.equal(path, executablePath);
-      return !shellOnly;
-    },
     http: async (_port, method, path, body, _signal, options) => {
       assert.equal(_port, port);
       if (path.endsWith("/healthz")) { connectClient(); return; }
@@ -248,8 +292,8 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
       },
       dial() { calls.push("dial"); const peer = socket(); upstream.push(peer); return peer; },
     },
-    loadChromium: async () => ({ executablePath: () => executablePath, launch: async (options) => {
-      assert.equal(options.executablePath, shellOnly ? undefined : executablePath);
+    loadChromium: async () => ({ executablePath: () => fullBinary, launch: async (options) => {
+      assert.equal(options.executablePath, wantedBinary);
       assert.equal(options.handleSIGTERM, false);
       assert.ok(options.args.includes(`--proxy-server=socks5://127.0.0.1:${port}`));
       assert.ok(options.args.includes(`--proxy-bypass-list=<-loopback>;127.0.0.1:${port}`));
@@ -307,15 +351,45 @@ test("private runner pulls the pinned image with a separate deadline and shares 
   }
 });
 
-test("private runner lets Playwright select its installed headless shell when the full binary is missing", async (t) => {
+test("private runner launches an explicit executable from a full or headless-shell installation", async (t) => {
   const work = await scratch(t);
-  const host = fakeHost({ shellOnly: true });
-  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+  const browsersPath = process.env.PLAYWRIGHT_BROWSERS_PATH;
+  process.env.PLAYWRIGHT_BROWSERS_PATH = join(work, "installed");
   try {
-    assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }), true);
-    assert.ok(host.calls.includes("launch"));
+    const { default: { registry: { registry } } } = await import("playwright-core/lib/coreBundle");
+    const shell = registry.findExecutable("chromium-headless-shell").executablePath();
+    assert.ok(shell.startsWith(join(work, "installed") + "/"));
+    await mkdir(dirname(shell), { recursive: true });
+    const full = join(work, "full");
+    const nonexec = join(work, "nonexec");
+    const absent = join(work, "absent");
+    await writeFile(full, "fixture", { mode: 0o700 });
+    await writeFile(nonexec, "fixture", { mode: 0o600 });
+    const tryInstall = async (fullBinary, wantedBinary) => {
+      const host = fakeHost({ fullBinary, wantedBinary });
+      const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+      try {
+        const result = runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] });
+        if (wantedBinary) assert.equal(await result, true);
+        else await assert.rejects(result, { message: "browser-binary" });
+        assert.equal(host.calls.includes("launch"), Boolean(wantedBinary));
+      } finally {
+        assert.equal(runner.cleanup(), true);
+      }
+    };
+    await tryInstall(full, full);
+    await tryInstall(absent, null);
+    await writeFile(shell, "fixture", { mode: 0o600 });
+    await tryInstall(absent, null);
+    await chmod(shell, 0o700);
+    await tryInstall(full, full);
+    await tryInstall(absent, shell);
+    await tryInstall(nonexec, shell);
+    await tryInstall(dirname(shell), shell);
+    assert.deepEqual(await readdir(dirname(shell)), [shell.split("/").at(-1)]);
   } finally {
-    assert.equal(runner.cleanup(), true);
+    if (browsersPath === undefined) delete process.env.PLAYWRIGHT_BROWSERS_PATH;
+    else process.env.PLAYWRIGHT_BROWSERS_PATH = browsersPath;
   }
 });
 
@@ -496,6 +570,60 @@ test("private build aborts the subprocess group and waits for exit before removi
   assert.equal(phaseB.code, "interrupted");
 });
 
+test("private build packages from the staged directory under scratch", async (t) => {
+  const work = await scratch(t);
+  const buildScratch = await scratch(t);
+  const packageDir = join(buildScratch, "addon", "package");
+  const host = fakeHost();
+  const calls = [];
+  host.dependencies.buildProcess = async (command, args, { cwd }) => {
+    assert.equal(command, process.execPath);
+    if (args[1] === "build") {
+      assert.match(args[0], /\/vite\/bin\/vite\.js$/);
+      const out = args[args.indexOf("--outDir") + 1];
+      assert.equal(out, join(work, "build"));
+      await mkdir(out, { recursive: true });
+      await writeFile(join(out, "addon.js"), "fixture bundle");
+      calls.push("build");
+      return;
+    }
+    assert.match(args[0], /\/scripts\/package\.mjs$/);
+    assert.equal(args[1], "addon.zip");
+    assert.equal(cwd, packageDir);
+    assert.equal(await readFile(join(cwd, "dist", "addon.js"), "utf8"), "fixture bundle");
+    assert.equal(await readFile(join(cwd, "manifest.json"), "utf8"), await readFile("manifest.json", "utf8"));
+    await writeFile(join(cwd, args[1]), "fixture zip");
+    calls.push("package");
+  };
+  const runner = await realhost(work, { privateRun: true, scratch: buildScratch, port: 18088, dependencies: host.dependencies });
+  try {
+    assert.equal((await runner.zipOf("src/addon.tsx", "addon")).toString(), "fixture zip");
+    assert.deepEqual(calls, ["build", "package"]);
+  } finally {
+    assert.equal(runner.cleanup(), true);
+  }
+});
+
+test("private build deadline kills the subprocess group and waits for exit", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const child = Object.assign(new EventEmitter(), { pid: 4001 });
+  const kills = [];
+  let settled = false;
+  const build = runPrivateBuild("fixture", [], {}, {
+    start: () => child,
+    kill: (...args) => kills.push(args),
+  });
+  const result = assert.rejects(build, { message: "build" }).then(() => { settled = true; });
+  t.mock.timers.tick(119_999);
+  assert.deepEqual(kills, []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(kills, [[-4001, "SIGKILL"]]);
+  await new Promise(setImmediate);
+  assert.equal(settled, false);
+  child.emit("close", null);
+  await result;
+});
+
 function importableFrame(uploads, scenario, onImport) {
   let drop = 0;
   let imported = false;
@@ -544,7 +672,7 @@ function importableFrame(uploads, scenario, onImport) {
 
 test("the real drop driver binds upload details and persisted checkpoints to each salted client", async (t) => {
   for (const scenario of ["pass", "period", "reports", "stale", "fresh", "delta", "missing", "swapped", "duplicate", "digest",
-    "interval", "noncanonical", "batch", "forgetting"]) {
+    "interval", "noncanonical", "reordered", "batch", "forgetting"]) {
     const salt = "f".repeat(64);
     const storage = new Map([[SALT_KEY, salt]]);
     const rows = [];
@@ -580,7 +708,15 @@ test("the real drop driver binds upload details and persisted checkpoints to eac
         ...(i === 1 && scenario === "batch" ? { batch: { from: to, to, planHash: "e".repeat(64) } } : {}),
         ...(i === 1 && scenario === "forgetting" ? { forgetting: true } : {}),
       });
-      if (scenario !== "missing" || i === 0) storage.set(accountKey(id), i === 1 && scenario === "noncanonical" ? ` ${record}` : record);
+      if (scenario !== "missing" || i === 0) {
+        let raw = record;
+        if (i === 1 && scenario === "noncanonical") raw = ` ${record}`;
+        if (i === 1 && scenario === "reordered") {
+          raw = JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(record)).reverse()));
+          assert.notEqual(raw, record);
+        }
+        storage.set(accountKey(id), raw);
+      }
       storage.set(intervalKey(id, generation, intervalDates[0]), intervals);
       storage.set(intervalKey(id, generation, to), scenario === "interval" && i === 1 ? '["2","3"]' : intervals);
       if (i === 1 && scenario === "swapped") {
@@ -631,7 +767,7 @@ test("the real drop driver binds upload details and persisted checkpoints to eac
         : ["stale", "fresh"].includes(scenario) ? "driver" : scenario === "delta" ? "activities" : "checkpoint";
       assert.ok(phaseB.drops.some((result) => result.field === field), scenario);
       if (scenario === "stale") assert.equal(phaseB.drops[0].field, "driver");
-      if (["swapped", "duplicate", "digest", "interval", "missing", "noncanonical", "batch", "forgetting"].includes(scenario)) {
+      if (["swapped", "duplicate", "digest", "interval", "missing", "noncanonical", "reordered", "batch", "forgetting"].includes(scenario)) {
         assert.equal(phaseB.comparisons[0].field, scenario === "duplicate" ? "accounts" : "checkpoint");
       }
     }

@@ -228,7 +228,8 @@ test("relay checks every upstream connection and latches a route change before d
       if (readFails) throw new Error("stub unreadable table");
       return [
         `0: 0100007F:46A8 0100007F:DEAD 01 0:0 0:0 0 ${uid} 0 1`,
-        `1: 0100007F:DEAD 0100007F:${peerPort} 01 0:0 0:0 0 ${peerOwner} 0 2`,
+        `1: 0100007F:BEEF 0100007F:46A8 01 0:0 0:0 0 ${uid} 0 2`,
+        `2: 0100007F:DEAD 0100007F:${peerPort} 01 0:0 0:0 0 ${peerOwner} 0 3`,
       ].join("\n");
     },
     listen: (onClient) => {
@@ -244,8 +245,8 @@ test("relay checks every upstream connection and latches a route change before d
       return socket();
     },
   });
-  const connectClient = () => {
-    const client = Object.assign(socket(), { remoteAddress: "127.0.0.1", localAddress: "127.0.0.1", remotePort: 57005, localPort: 18088 });
+  const connectClient = (remoteAddress = "127.0.0.1") => {
+    const client = Object.assign(socket(), { remoteAddress, localAddress: "127.0.0.1", remotePort: 57005, localPort: 18088 });
     accept(client);
     client.emit("data", Buffer.from("GET / HTTP/1.1"));
     return client;
@@ -253,6 +254,7 @@ test("relay checks every upstream connection and latches a route change before d
   peerOwner = uid + 1;
   assert.equal(connectClient().destroyed, true);
   peerOwner = uid;
+  assert.equal(connectClient("127.0.0.2").destroyed, true);
   peerPort = "FFFF";
   assert.equal(connectClient().destroyed, true);
   peerPort = "46A8";

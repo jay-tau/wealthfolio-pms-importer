@@ -30,4 +30,14 @@ export async function launchProof({ env = process.env, directory = "", start = s
   }
 }
 
-if (import.meta.main) process.exitCode = await launchProof({ directory: readFileSync(0, "utf8") });
+if (import.meta.main) {
+  const input = readFileSync(0, "utf8").split("\0");
+  if (input.length !== 6 || input[5] !== "") {
+    console.error('{"verdict":"FAIL","code":"input"}');
+    process.exitCode = 1;
+  } else {
+    const [directory, DOCKER_HOST, DOCKER_CONTEXT, DOCKER_CONFIG, PLAYWRIGHT_BROWSERS_PATH] = input;
+    const env = { ...process.env, DOCKER_HOST, DOCKER_CONTEXT, DOCKER_CONFIG, PLAYWRIGHT_BROWSERS_PATH };
+    process.exitCode = await launchProof({ directory, env });
+  }
+}

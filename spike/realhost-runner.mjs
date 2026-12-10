@@ -1,5 +1,6 @@
 import { execFile, execFileSync, spawn as spawnProcess, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { constants } from "node:fs";
 import { access, copyFile, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { join, resolve } from "node:path";
@@ -15,6 +16,22 @@ import {
 export const ROOT = resolve(import.meta.dirname, "..");
 const exec = (cmd, args, options = {}) => execFileSync(cmd, args, { cwd: ROOT, encoding: "utf8", stdio: "pipe", ...options });
 const execAsync = promisify(execFile);
+async function headlessShellPath() {
+  // The pinned Playwright package exports its registry through coreBundle.
+  const { default: { registry: { registry } } } = await import("playwright-core/lib/coreBundle");
+  return registry.findExecutable("chromium-headless-shell")?.executablePath();
+}
+async function executable(path) {
+  if (!path) return false;
+  try {
+    if (!(await stat(path)).isFile()) return false;
+    await access(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function runPrivateBuild(command, args, { cwd, env, signal }, { start = spawnProcess, kill = process.kill } = {}) {
   signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
@@ -230,7 +247,7 @@ export async function realhost(work, {
   privateRun = false, scratch = work, port = parsePort(process.env.PMS_SPIKE_PORT ?? "18088"), signal,
   dependencies: {
     run = exec, pull = execAsync, spawn = spawnSync, socketStat = stat, portBusy = listening, relayOptions,
-    buildProcess = runPrivateBuild, executableExists = (path) => access(path).then(() => true, () => false),
+    buildProcess = runPrivateBuild,
     http = requestPrivate, report = console.error, loadChromium = async () => (await import("playwright-core")).chromium,
   } = {},
 } = {}) {
@@ -525,11 +542,14 @@ export async function realhost(work, {
       signal?.throwIfAborted();
       let page;
       if (privateRun) {
-        const executablePath = chromium.executablePath();
-        const fullInstall = await executableExists(executablePath);
+        let executablePath = chromium.executablePath();
+        if (!await executable(executablePath)) {
+          executablePath = await headlessShellPath();
+          if (!await executable(executablePath)) throw new Error("browser-binary");
+        }
         signal?.throwIfAborted();
         browser = await chromium.launch({
-          ...(fullInstall ? { executablePath } : {}), env: childEnv, args: privateBrowserArgs(PORT),
+          executablePath, env: childEnv, args: privateBrowserArgs(PORT),
           timeout: 60_000, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
         });
         signal?.throwIfAborted();
