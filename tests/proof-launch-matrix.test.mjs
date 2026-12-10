@@ -44,18 +44,23 @@ for (const [first, second, status] of [["SIGTERM", "SIGINT", 143], ["SIGINT", "S
   });
 }
 
-test("proof entrypoint preserves the worker close status after EPIPE without logging", async () => {
+test("proof entrypoint preserves the worker close status after EPIPE without logging", () => {
+  const result = spawnSync(process.execPath, ["--input-type=module", "--eval", `
+  import { EventEmitter } from "node:events";
+  import { launchProof } from ${JSON.stringify(new URL("../spike/proof.mjs", import.meta.url).href)};
   const child = new EventEmitter();
-  const errors = [];
   child.stdin = Object.assign(new EventEmitter(), {
     end() {
       child.stdin.emit("error", Object.assign(new Error("broken pipe"), { code: "EPIPE" }));
       child.emit("close", 7);
     },
   });
-  assert.equal(await launchProof({ env: { PMS_PROOF_DIR: "fixture directory" },
-    start: () => child, stderr: (line) => errors.push(line) }), 7);
-  assert.deepEqual(errors, []);
+  process.exitCode = await launchProof({ env: { PMS_PROOF_DIR: "fixture directory" }, start: () => child });
+  `], { encoding: "utf8", timeout: 5000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, 7);
+  assert.equal(result.stderr, "");
+  assert.equal(result.stdout, "");
 });
 
 test("proof entrypoint keeps waiting for the worker to close after an error", async () => {
@@ -164,9 +169,11 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 assert.equal(process.argv.length, 2, "worker expects no positional arguments");
 writeFileSync("worker-imported", "");
 if (existsSync("private-title-marker")) {
-  const marker = readFileSync("private-title-marker", "utf8");
-  assert.ok(!readFileSync("/proc/" + process.ppid + "/cmdline", "utf8").includes(marker),
-    "launcher process title contains the private directory marker");
+  const markers = JSON.parse(readFileSync("private-title-marker", "utf8"));
+  const cmdline = readFileSync("/proc/" + process.ppid + "/cmdline", "utf8");
+  for (const [name, marker] of Object.entries(markers)) {
+    assert.ok(!cmdline.includes(marker), "launcher process title contains " + name);
+  }
 }
 if (!existsSync("launcher.json")) {
   const pid = process.ppid;
@@ -519,31 +526,34 @@ for (const row of rows) {
   test("launcher matrix: " + row.join(" / "), (t) => runRow(t, row));
 }
 
-test("production launcher keeps the directory out of its live process title", async (t) => {
+test("production launcher keeps private settings out of its live process title", async (t) => {
   const dir = await scratch(t);
   await makeFixture(dir, "accepted", true);
-  const marker = "pms-" + randomBytes(6).toString("hex");
-  await writeFile(join(dir, "private-title-marker"), marker);
+  const privateSettings = ["PMS_PROOF_DIR", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "PLAYWRIGHT_BROWSERS_PATH"];
+  const markers = Object.fromEntries(privateSettings.map((name) => [name, "pms-" + randomBytes(6).toString("hex")]));
+  await writeFile(join(dir, "private-title-marker"), JSON.stringify(markers));
   const result = spawnSync("sh", ["spike/proof-launch.sh"], {
-    cwd: dir, env: { ...environment(dir), PMS_PROOF_DIR: marker }, encoding: "utf8", timeout: 5000,
+    cwd: dir, env: { ...environment(dir), ...markers }, encoding: "utf8", timeout: 5000,
   });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(await present(join(dir, "worker-imported")), true);
 });
 
-test("TERM during the shell-to-Node handoff terminates before worker startup", async (t) => {
-  const dir = await scratch(t);
-  await makeFixture(dir, "accepted", true);
-  await writeFile(join(dir, "env"), '#!/bin/sh\nkill -TERM "$$"\nexec /usr/bin/env "$@"\n', { mode: 0o755 });
-  const env = environment(dir);
-  const result = spawnSync("sh", ["spike/proof-launch.sh"], {
-    cwd: dir, env: { ...env, PATH: dir + delimiter + env.PATH }, timeout: 5000,
+for (const signal of ["INT", "TERM", "HUP"]) {
+  test(signal + " during the shell-to-Node handoff terminates before worker startup", async (t) => {
+    const dir = await scratch(t);
+    await makeFixture(dir, "accepted", true);
+    await writeFile(join(dir, "env"), `#!/bin/sh\nkill -${signal} "$$"\nexec /usr/bin/env "$@"\n`, { mode: 0o755 });
+    const env = environment(dir);
+    const result = spawnSync("sh", ["spike/proof-launch.sh"], {
+      cwd: dir, env: { ...env, PATH: dir + delimiter + env.PATH }, timeout: 5000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.signal, "SIG" + signal);
+    assert.equal(await present(join(dir, "worker-imported")), false);
   });
-  assert.ifError(result.error);
-  assert.equal(result.signal, "SIGTERM");
-  assert.equal(await present(join(dir, "worker-imported")), false);
-});
+}
 
 test("accepted launch uses production spawn without worker arguments", (t) =>
   runRow(t, ["existing", "unset", "unset", "unset", "accepted"], { production: true }));
