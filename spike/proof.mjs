@@ -1,65 +1,43 @@
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { proofEnv } from "./proof-safety.mjs";
 
-export async function launchProof({ env = process.env, directory = "", start = spawn, signals = process, stderr = console.error } = {}) {
-  if (env.PMS_SPIKE_IMAGE) {
-    stderr('{"verdict":"FAIL","code":"image-override"}');
-    return 1;
-  }
-  const child = start(process.execPath, ["--disable-warning=ExperimentalWarning", join(import.meta.dirname, "proof-worker.mjs")], {
-    env: proofEnv(env, true), stdio: ["pipe", "inherit", "inherit"],
-  });
-  let stopping = false;
-  const handlers = ["SIGINT", "SIGTERM", "SIGHUP"].map((signal) => [signal, () => {
-    if (stopping) return;
-    stopping = true;
-    child.kill(signal);
+const signalStatus = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
+
+export async function launchProof({ env = process.env, start = spawn, signals = process, stderr = console.error,
+  pause = () => new Promise((resolve) => setImmediate(resolve)),
+} = {}) {
+  let child;
+  let interrupted;
+  const handlers = Object.keys(signalStatus).map((signal) => [signal, () => {
+    if (interrupted) return;
+    interrupted = signal;
+    child?.kill(signal);
   }]);
   for (const [signal, handler] of handlers) signals.on(signal, handler);
-  child.stdin.on("error", () => {});
   try {
-    return await new Promise((resolve) => {
-      child.once("error", () => { stderr('{"verdict":"FAIL","code":"worker"}'); resolve(1); });
-      child.once("close", (code) => resolve(code ?? 1));
-      child.stdin.end(directory);
+    // Give queued signals a turn before starting any worker.
+    await pause();
+    if (interrupted) return signalStatus[interrupted];
+    if (env.PMS_SPIKE_IMAGE) {
+      stderr('{"verdict":"FAIL","code":"image-override"}');
+      return 1;
+    }
+    child = start(process.execPath, ["--disable-warning=ExperimentalWarning", join(import.meta.dirname, "proof-worker.mjs")], {
+      env: proofEnv(env, true), stdio: ["pipe", "inherit", "inherit"],
     });
+    child.stdin.on("error", () => {});
+    const status = await new Promise((resolve) => {
+      let failed = false;
+      child.once("error", () => { failed = true; stderr('{"verdict":"FAIL","code":"worker"}'); });
+      child.once("close", (code) => resolve(failed ? 1 : code ?? 1));
+      if (interrupted) child.kill(interrupted);
+      child.stdin.end(env.PMS_PROOF_DIR || "");
+    });
+    return interrupted ? signalStatus[interrupted] : status;
   } finally {
     for (const [signal, handler] of handlers) signals.off(signal, handler);
   }
 }
 
-// USR1 announces that Node can receive cancellation. The shell replies with
-// either its latched signal or USR2 to let Node start the worker.
-async function waitForShell(shellPid) {
-  let finish;
-  const decision = new Promise((resolve) => { finish = resolve; });
-  const handlers = [["SIGUSR2", 0], ["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]
-    .map(([signal, code]) => [signal, () => finish(code)]);
-  for (const [signal, handler] of handlers) process.on(signal, handler);
-  const deadline = setTimeout(() => finish(1), 5_000);
-  try {
-    process.kill(shellPid, "SIGUSR1");
-    return await decision;
-  } catch {
-    return 1;
-  } finally {
-    clearTimeout(deadline);
-    for (const [signal, handler] of handlers) process.off(signal, handler);
-  }
-}
-
-if (import.meta.main) {
-  const shellPid = Number(process.argv[2]);
-  const input = readFileSync(0, "utf8").split("\0");
-  if (shellPid <= 1 || shellPid !== process.ppid || input.length !== 6 || input[5] !== "") {
-    console.error('{"verdict":"FAIL","code":"input"}');
-    process.exitCode = 1;
-  } else {
-    const [directory, DOCKER_HOST, DOCKER_CONTEXT, DOCKER_CONFIG, PLAYWRIGHT_BROWSERS_PATH] = input;
-    const env = { ...process.env, DOCKER_HOST, DOCKER_CONTEXT, DOCKER_CONFIG, PLAYWRIGHT_BROWSERS_PATH };
-    const status = await waitForShell(shellPid);
-    process.exitCode = status || await launchProof({ directory, env });
-  }
-}
+if (import.meta.main) process.exitCode = await launchProof();

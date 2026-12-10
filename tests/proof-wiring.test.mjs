@@ -21,28 +21,26 @@ async function scratch(t) {
   return dir;
 }
 
-async function shellProofFixture(t) {
+async function shellProofFixture(t, launchOptions) {
   const dir = await scratch(t);
   const spike = join(dir, "spike");
   await mkdir(spike);
-  for (const file of ["proof-launch.sh", "proof.mjs", "proof-safety.mjs", "safety.mjs"]) {
+  for (const file of ["proof-launch.sh", "proof-safety.mjs", "safety.mjs"]) {
     await copyFile(join("spike", file), join(spike, file));
   }
-  await writeFile(join(dir, "env"), [
-    "#!/bin/sh",
-    '[ -z "${PMS_PROOF_DIR+x}${DOCKER_HOST+x}${DOCKER_CONTEXT+x}${DOCKER_CONFIG+x}${PLAYWRIGHT_BROWSERS_PATH+x}" ] || exit 19',
-    "for arg do",
-    '  case "$arg" in PMS_PROOF_DIR=*|DOCKER_HOST=*|DOCKER_CONTEXT=*|DOCKER_CONFIG=*|PLAYWRIGHT_BROWSERS_PATH=*) exit 20;; esac',
-    "done",
-    ': > launcher-forked',
-    'exec /usr/bin/env "$@"',
-    "",
-  ].join("\n"), { mode: 0o700 });
+  let launcher = await readFile("spike/proof.mjs", "utf8");
+  if (launchOptions) launcher = launcher.replace("process.exitCode = await launchProof();",
+    (entry) => entry.replace("launchProof()", launchOptions));
+  await writeFile(join(spike, "proof.mjs"), [
+    'import { existsSync, writeFileSync } from "node:fs";',
+    'writeFileSync("launcher-env.json", JSON.stringify(process.env));',
+    'writeFileSync("launcher-pid", String(process.pid));',
+    launcher,
+  ].join("\n"));
   await writeFile(join(spike, "proof-worker.mjs"), `
-import { readFileSync, writeFileSync } from "node:fs";
-const directory = readFileSync(0, "utf8");
+import { writeFileSync } from "node:fs";
 if (process.env.PMS_PROOF_DEBUG_CONSOLE) {
-  const deadline = setTimeout(() => process.exit(92), 2000);
+  const deadline = setTimeout(() => process.exit(92), 3000);
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, () => {
     clearTimeout(deadline);
     setTimeout(() => {
@@ -50,30 +48,43 @@ if (process.env.PMS_PROOF_DEBUG_CONSOLE) {
       process.exit(37);
     }, 40);
   });
+  writeFileSync("worker-started", "");
+  console.log("worker-ready");
 }
+let directory = "";
+process.stdin.setEncoding("utf8");
+for await (const chunk of process.stdin) directory += chunk;
 console.log(JSON.stringify({ directory, env: process.env }));
 `);
   return dir;
 }
 
-test("proof shell launcher preserves private inputs through stdin and curates the first Node environment", async (t) => {
+test("proof shell sanitizes the first Node environment and preserves the exact worker input", async (t) => {
   const dir = await shellProofFixture(t);
   const { scripts } = JSON.parse(await readFile("package.json", "utf8"));
   assert.equal(scripts.proof, "exec sh spike/proof-launch.sh");
-  const base = { PATH: `${dir}:${dirname(process.execPath)}:/usr/bin`, HOME: dir };
+  const base = { PATH: `${dirname(process.execPath)}:/usr/bin`, HOME: dir };
   const settings = {
     DOCKER_HOST: "unix:///fixture-接口.sock", DOCKER_CONTEXT: "fixture-大阪 \t",
     DOCKER_CONFIG: "/fixture/équipe\n", PLAYWRIGHT_BROWSERS_PATH: "/fixture/δοκιμή",
   };
   const directory = "fictional path 雪 \t\n  ";
+  const blocked = {
+    NODE_OPTIONS: "--invalid", NODE_DEBUG: "child_process", NODE_V8_COVERAGE: dir,
+    DEBUG: "fixture-debug", PWDEBUG: "1", SELENIUM_REMOTE_URL: "fixture-remote",
+    HTTP_PROXY: "fixture-proxy", PROOF_ARBITRARY_VARIABLE: "fixture-arbitrary",
+  };
+  const env = { ...base, ...settings, PMS_PROOF_DIR: directory, ...blocked };
   const launch = (env) => JSON.parse(execFileSync("sh", ["spike/proof-launch.sh"], { cwd: dir, encoding: "utf8", env }));
-  const env = { ...base, ...settings, PMS_PROOF_DIR: directory, PMS_SPIKE_PORT: "", PMS_SPIKE_IMAGE: "",
-    NODE_OPTIONS: "--invalid", NODE_V8_COVERAGE: dir, HTTPS_PROXY: "example.invalid" };
+  const firstEnv = async () => JSON.parse(await readFile(join(dir, "launcher-env.json"), "utf8"));
   assert.deepEqual(launch(env), { directory, env: { ...base, ...settings } });
-  const empty = Object.fromEntries(Object.keys(settings).map((key) => [key, ""]));
+  assert.deepEqual(await firstEnv(), { ...base, ...settings, PMS_PROOF_DIR: directory });
+
+  const empty = { PMS_PROOF_DIR: "", PMS_PROOF_OFFLINE_ONLY: "", PMS_PROOF_DEBUG_CONSOLE: "", PMS_SPIKE_IMAGE: "", PMS_SPIKE_PORT: "" };
   assert.deepEqual(launch({ ...base, ...empty }), { directory: "", env: base });
-  assert.deepEqual(launch(base), { directory: "", env: base });
-  await t.test("each executable's argv, including the frame producer", async (t) => {
+  assert.deepEqual(await firstEnv(), base);
+
+  await t.test("each executable's argv carries only the unset names and no private values", async (t) => {
     if (spawnSync("strace", ["-V"], { stdio: "ignore" }).error?.code === "ENOENT") {
       t.skip("strace is unavailable");
       return;
@@ -88,32 +99,15 @@ test("proof shell launcher preserves private inputs through stdin and curates th
     for (const value of [directory, ...Object.values(settings)]) {
       assert.ok(!trace.includes(hex(value)), "each exec keeps private fixture values out of argv");
     }
+    for (const name of Object.keys(blocked)) {
+      assert.ok(trace.includes(`"${hex("-u")}", "${hex(name)}"`), "the filter passes a variable name to env -u");
+    }
   });
 });
 
-test("proof shell relays a signal sent to its PID and waits for worker cleanup", async (t) => {
-  const dir = await shellProofFixture(t);
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
-    const child = spawn("sh", ["spike/proof-launch.sh"], {
-      cwd: dir,
-      env: { PATH: `${dir}:${dirname(process.execPath)}:/usr/bin`, HOME: dir, PMS_PROOF_DEBUG_CONSOLE: "1" },
-      stdio: ["ignore", "pipe", "inherit"],
-    });
-    const exited = once(child, "exit");
-    const lines = createInterface({ input: child.stdout });
-    const first = await Promise.race([once(lines, "line"), exited.then(() => [])]);
-    assert.ok(first.length, "worker reached its signal handlers");
-    assert.equal(child.kill(signal), true);
-    const [code, bySignal] = await exited;
-    assert.equal(bySignal, null, signal);
-    assert.equal(code, 37, signal);
-    assert.equal(await readFile(join(dir, `cleaned-${signal}`), "utf8"), "done", signal);
-    lines.close();
-  }
-});
+const cancellationStatuses = [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]];
 
-test("pnpm relays a PID-only SIGTERM through the proof recipe and waits for cleanup", async (t) => {
-  const dir = await shellProofFixture(t);
+async function startPnpmProof(dir, ready) {
   const { packageManager, scripts } = JSON.parse(await readFile("package.json", "utf8"));
   await writeFile(join(dir, "package.json"), JSON.stringify({ name: "fixture-launcher", private: true, packageManager,
     scripts: { "fixture-proof": scripts.proof } }));
@@ -122,77 +116,72 @@ test("pnpm relays a PID-only SIGTERM through the proof recipe and waits for clea
   await writeFile(bashEnv, "trap ':' EXIT\n");
   const child = spawn("pnpm", ["--config.script-shell=/bin/bash", "--silent", "run", "fixture-proof"], {
     cwd: dir,
-    env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, BASH_ENV: bashEnv, PMS_PROOF_DEBUG_CONSOLE: "1",
+    env: { ...process.env, BASH_ENV: bashEnv, PMS_PROOF_DIR: "", PMS_PROOF_DEBUG_CONSOLE: "1", PMS_SPIKE_IMAGE: "",
       npm_config_manage_package_manager_versions: "false", npm_config_update_notifier: "false" },
     stdio: ["ignore", "pipe", "inherit"],
   });
   const exited = once(child, "exit");
   const lines = createInterface({ input: child.stdout });
   const first = await Promise.race([once(lines, "line"), exited.then(() => [])]);
-  assert.ok(first.length, "worker reached its signal handlers");
-  assert.equal(child.kill("SIGTERM"), true);
-  const [code] = await exited;
-  assert.equal(code, 37);
-  assert.equal(await readFile(join(dir, "cleaned-SIGTERM"), "utf8"), "done");
-  lines.close();
-});
-
-test("proof shell exits without forking when cancellation is latched before launch", async (t) => {
-  const dir = await shellProofFixture(t);
-  const script = join(dir, "spike", "proof-launch.sh");
-  const source = await readFile(script, "utf8");
-  const cancelled = source.replace(/^(trap .* USR1)$/m, (line) => line + '\nkill -s TERM "$$"');
-  assert.notEqual(cancelled, source);
-  await writeFile(script, cancelled);
-  const { status, stdout } = spawnSync("sh", ["spike/proof-launch.sh"], {
-    cwd: dir, env: { PATH: `${dir}:${dirname(process.execPath)}:/usr/bin`, HOME: dir }, encoding: "utf8",
-  });
-  assert.equal(status, 143);
-  assert.equal(stdout, "");
-  await assert.rejects(stat(join(dir, "launcher-forked")), { code: "ENOENT" });
-});
-
-test("proof shell defers a pending signal until Node is ready and skips the worker", async (t) => {
-  const dir = await shellProofFixture(t);
-  const script = join(dir, "spike", "proof-launch.sh");
-  const source = await readFile(script, "utf8");
-  await writeFile(script, source.replace("  first_status=$2", "  first_status=$2\n  : > cancellation-latched"));
-  const shim = join(dir, "env");
-  const envScript = await readFile(shim, "utf8");
-  await writeFile(shim, envScript.replace('exec /usr/bin/env "$@"', [
-    "trap ': > forwarded-too-early; exit 70' TERM",
-    ": > launcher-starting",
-    'while [ ! -f release-launcher ]; do sleep 0.01; done',
-    'exec /usr/bin/env "$@"',
-  ].join("\n")));
-  const child = spawn("sh", ["spike/proof-launch.sh"], {
-    cwd: dir, env: { PATH: `${dir}:${dirname(process.execPath)}:/usr/bin`, HOME: dir },
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-  const exited = once(child, "exit");
-  let stdout = "";
-  child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
-  const waitFor = async (file) => {
-    const end = Date.now() + 2000;
-    while (Date.now() < end) {
-      if (await stat(join(dir, file)).catch(() => null)) return;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    assert.fail(`startup fixture did not reach ${file}`);
+  assert.equal(first[0], ready);
+  const cancel = async (signal) => {
+    // pnpm forwards INT and TERM. Send HUP to the recipe it launched.
+    if (signal !== "SIGHUP") return child.kill(signal);
+    const launcherPid = Number(await readFile(join(dir, "launcher-pid"), "utf8"));
+    return process.kill(launcherPid, signal);
   };
+  return { cancel, exited };
+}
+
+test("pnpm delivers PID-only cancellation and waits for worker cleanup", async (t) => {
+  for (const [signal, status] of cancellationStatuses) {
+    const dir = await shellProofFixture(t);
+    const { cancel, exited } = await startPnpmProof(dir, "worker-ready");
+    assert.equal(await cancel(signal), true);
+    assert.deepEqual(await exited, [status, null], signal);
+    assert.equal(await readFile(join(dir, `cleaned-${signal}`), "utf8"), "done", signal);
+  }
+});
+
+test("pnpm cancellation before spawn exits with the signal status without starting a worker", async (t) => {
+  for (const [signal, status] of cancellationStatuses) {
+    const dir = await shellProofFixture(t, `launchProof({ pause: () => {
+      console.log("before-spawn");
+      return new Promise((resolve) => setTimeout(resolve, 250));
+    }, start: (...args) => {
+      writeFileSync("spawn-called", "");
+      return spawn(...args);
+    } })`);
+    const { cancel, exited } = await startPnpmProof(dir, "before-spawn");
+    assert.equal(await cancel(signal), true);
+    assert.deepEqual(await exited, [status, null], signal);
+    await assert.rejects(stat(join(dir, "spawn-called")), { code: "ENOENT" });
+    await assert.rejects(stat(join(dir, "worker-started")), { code: "ENOENT" });
+  }
+});
+
+test("pnpm cancellation during spawn still waits for worker cleanup", async (t) => {
+  const dir = await shellProofFixture(t, `launchProof({ start: (...args) => {
+    const worker = spawn(...args);
+    const delay = new Int32Array(new SharedArrayBuffer(4));
+    const deadline = Date.now() + 2000;
+    while (!existsSync("release-spawn") && Date.now() < deadline) Atomics.wait(delay, 0, 0, 10);
+    writeFileSync("spawn-returned", "");
+    return worker;
+  } })`);
+  const { cancel, exited } = await startPnpmProof(dir, "worker-ready");
   try {
-    await waitFor("launcher-starting");
-    assert.equal(child.kill("SIGTERM"), true);
-    await waitFor("cancellation-latched");
+    assert.equal(await cancel("SIGTERM"), true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await assert.rejects(stat(join(dir, "spawn-returned")), { code: "ENOENT" });
   } finally {
-    await writeFile(join(dir, "release-launcher"), "");
+    await writeFile(join(dir, "release-spawn"), "");
   }
   assert.deepEqual(await exited, [143, null]);
-  assert.equal(stdout, "");
-  await assert.rejects(stat(join(dir, "forwarded-too-early")), { code: "ENOENT" });
+  assert.equal(await readFile(join(dir, "cleaned-SIGTERM"), "utf8"), "done");
 });
 
-test("proof entrypoint forwards the directory through stdin and relays the first signal", async () => {
+test("proof entrypoint latches the first signal before spawn returns and forwards the input through stdin", async () => {
   const signals = new EventEmitter();
   const errors = [];
   const kills = [];
@@ -201,8 +190,8 @@ test("proof entrypoint forwards the directory through stdin and relays the first
   child.kill = (event) => kills.push(event);
   child.stdin.end = (data) => {
     assert.equal(data, "fixture directory");
-    signals.emit("SIGTERM");
     signals.emit("SIGINT");
+    assert.equal(signals.listenerCount("SIGHUP"), 1);
     child.emit("close", 7);
   };
   const start = (node, args, { env, stdio }) => {
@@ -210,15 +199,34 @@ test("proof entrypoint forwards the directory through stdin and relays the first
     assert.match(args.at(-1), /proof-worker\.mjs$/);
     assert.deepEqual(env, { PATH: "/bin", PMS_PROOF_DEBUG_CONSOLE: "1" });
     assert.deepEqual(stdio, ["pipe", "inherit", "inherit"]);
+    signals.emit("SIGTERM");
     return child;
   };
-  assert.equal(await launchProof({ env: { PATH: "/bin", PMS_PROOF_DIR: "wrong directory", PMS_SPIKE_IMAGE: "",
-    PMS_SPIKE_PORT: "", PMS_PROOF_DEBUG_CONSOLE: "1" }, directory: "fixture directory", signals, start }), 7);
+  assert.equal(await launchProof({ env: { PATH: "/bin", PMS_PROOF_DIR: "fixture directory", PMS_SPIKE_IMAGE: "",
+    PMS_SPIKE_PORT: "", PMS_PROOF_DEBUG_CONSOLE: "1" }, signals, start }), 143);
   assert.deepEqual(kills, ["SIGTERM"]);
   assert.equal(signals.listenerCount("SIGTERM"), 0);
   assert.equal(await launchProof({ env: { PMS_SPIKE_IMAGE: "override" }, start: () => assert.fail("spawned worker"),
     stderr: (line) => errors.push(JSON.parse(line)) }), 1);
   assert.deepEqual(errors, [{ verdict: "FAIL", code: "image-override" }]);
+});
+
+test("proof entrypoint keeps waiting for the worker to close after an error", async () => {
+  const signals = new EventEmitter();
+  const errors = [];
+  const child = new EventEmitter();
+  const ended = new Promise((resolve) => {
+    child.stdin = Object.assign(new EventEmitter(), { end: resolve });
+  });
+  const result = launchProof({ env: {}, signals, start: () => child, stderr: (line) => errors.push(JSON.parse(line)) });
+  await ended;
+  child.emit("error", new Error("fixture message"));
+  await new Promise(setImmediate);
+  assert.equal(signals.listenerCount("SIGTERM"), 1);
+  child.emit("close", 0);
+  assert.equal(await result, 1);
+  assert.equal(signals.listenerCount("SIGTERM"), 0);
+  assert.deepEqual(errors, [{ verdict: "FAIL", code: "worker" }]);
 });
 
 const address = "172.20.0.2";
