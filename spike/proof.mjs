@@ -30,14 +30,36 @@ export async function launchProof({ env = process.env, directory = "", start = s
   }
 }
 
+// USR1 announces that Node can receive cancellation. The shell replies with
+// either its latched signal or USR2 to let Node start the worker.
+async function waitForShell(shellPid) {
+  let finish;
+  const decision = new Promise((resolve) => { finish = resolve; });
+  const handlers = [["SIGUSR2", 0], ["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]
+    .map(([signal, code]) => [signal, () => finish(code)]);
+  for (const [signal, handler] of handlers) process.on(signal, handler);
+  const deadline = setTimeout(() => finish(1), 5_000);
+  try {
+    process.kill(shellPid, "SIGUSR1");
+    return await decision;
+  } catch {
+    return 1;
+  } finally {
+    clearTimeout(deadline);
+    for (const [signal, handler] of handlers) process.off(signal, handler);
+  }
+}
+
 if (import.meta.main) {
+  const shellPid = Number(process.argv[2]);
   const input = readFileSync(0, "utf8").split("\0");
-  if (input.length !== 6 || input[5] !== "") {
+  if (shellPid <= 1 || shellPid !== process.ppid || input.length !== 6 || input[5] !== "") {
     console.error('{"verdict":"FAIL","code":"input"}');
     process.exitCode = 1;
   } else {
     const [directory, DOCKER_HOST, DOCKER_CONTEXT, DOCKER_CONFIG, PLAYWRIGHT_BROWSERS_PATH] = input;
     const env = { ...process.env, DOCKER_HOST, DOCKER_CONTEXT, DOCKER_CONFIG, PLAYWRIGHT_BROWSERS_PATH };
-    process.exitCode = await launchProof({ directory, env });
+    const status = await waitForShell(shellPid);
+    process.exitCode = status || await launchProof({ directory, env });
   }
 }

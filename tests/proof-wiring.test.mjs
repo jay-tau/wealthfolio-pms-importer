@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { argon2Sync } from "node:crypto";
 import { EventEmitter, once } from "node:events";
 import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
@@ -34,6 +34,7 @@ async function shellProofFixture(t) {
     "for arg do",
     '  case "$arg" in PMS_PROOF_DIR=*|DOCKER_HOST=*|DOCKER_CONTEXT=*|DOCKER_CONFIG=*|PLAYWRIGHT_BROWSERS_PATH=*) exit 20;; esac',
     "done",
+    ': > launcher-forked',
     'exec /usr/bin/env "$@"',
     "",
   ].join("\n"), { mode: 0o700 });
@@ -58,16 +59,36 @@ console.log(JSON.stringify({ directory, env: process.env }));
 test("proof shell launcher preserves private inputs through stdin and curates the first Node environment", async (t) => {
   const dir = await shellProofFixture(t);
   const { scripts } = JSON.parse(await readFile("package.json", "utf8"));
-  assert.equal(scripts.proof, "sh spike/proof-launch.sh");
+  assert.equal(scripts.proof, "exec sh spike/proof-launch.sh");
   const base = { PATH: `${dir}:${dirname(process.execPath)}:/usr/bin`, HOME: dir };
-  const settings = { DOCKER_HOST: "unix:///fixture.sock", DOCKER_CONTEXT: "fixture \t", DOCKER_CONFIG: "/fixture/config\n", PLAYWRIGHT_BROWSERS_PATH: "/fixture/browser" };
-  const directory = "fictional path \t\n  ";
+  const settings = {
+    DOCKER_HOST: "unix:///fixture-接口.sock", DOCKER_CONTEXT: "fixture-大阪 \t",
+    DOCKER_CONFIG: "/fixture/équipe\n", PLAYWRIGHT_BROWSERS_PATH: "/fixture/δοκιμή",
+  };
+  const directory = "fictional path 雪 \t\n  ";
   const launch = (env) => JSON.parse(execFileSync("sh", ["spike/proof-launch.sh"], { cwd: dir, encoding: "utf8", env }));
-  assert.deepEqual(launch({ ...base, ...settings, PMS_PROOF_DIR: directory, PMS_SPIKE_PORT: "", PMS_SPIKE_IMAGE: "",
-    NODE_OPTIONS: "--invalid", NODE_V8_COVERAGE: dir, HTTPS_PROXY: "example.invalid" }), { directory, env: { ...base, ...settings } });
+  const env = { ...base, ...settings, PMS_PROOF_DIR: directory, PMS_SPIKE_PORT: "", PMS_SPIKE_IMAGE: "",
+    NODE_OPTIONS: "--invalid", NODE_V8_COVERAGE: dir, HTTPS_PROXY: "example.invalid" };
+  assert.deepEqual(launch(env), { directory, env: { ...base, ...settings } });
   const empty = Object.fromEntries(Object.keys(settings).map((key) => [key, ""]));
   assert.deepEqual(launch({ ...base, ...empty }), { directory: "", env: base });
   assert.deepEqual(launch(base), { directory: "", env: base });
+  await t.test("each executable's argv, including the frame producer", async (t) => {
+    if (spawnSync("strace", ["-V"], { stdio: "ignore" }).error?.code === "ENOENT") {
+      t.skip("strace is unavailable");
+      return;
+    }
+    const log = join(dir, "execve.log");
+    const stdout = execFileSync("strace", ["-f", "-e", "trace=execve,execveat", "-s", "65535", "-xx", "-o", log, "sh", "spike/proof-launch.sh"],
+      { cwd: dir, encoding: "utf8", env });
+    assert.deepEqual(JSON.parse(stdout), { directory, env: { ...base, ...settings } });
+    const trace = await readFile(log, "utf8");
+    const hex = (value) => [...Buffer.from(value)].map((byte) => `\\x${byte.toString(16).padStart(2, "0")}`).join("");
+    assert.ok(trace.includes(hex("proof-worker.mjs")), "trace reaches the stub worker");
+    for (const value of [directory, ...Object.values(settings)]) {
+      assert.ok(!trace.includes(hex(value)), "each exec keeps private fixture values out of argv");
+    }
+  });
 });
 
 test("proof shell relays a signal sent to its PID and waits for worker cleanup", async (t) => {
@@ -89,6 +110,86 @@ test("proof shell relays a signal sent to its PID and waits for worker cleanup",
     assert.equal(await readFile(join(dir, `cleaned-${signal}`), "utf8"), "done", signal);
     lines.close();
   }
+});
+
+test("pnpm relays a PID-only SIGTERM through the proof recipe and waits for cleanup", async (t) => {
+  const dir = await shellProofFixture(t);
+  const { packageManager, scripts } = JSON.parse(await readFile("package.json", "utf8"));
+  await writeFile(join(dir, "package.json"), JSON.stringify({ name: "fixture-launcher", private: true, packageManager,
+    scripts: { "fixture-proof": scripts.proof } }));
+  // Keep the recipe shell alive unless the recipe explicitly execs the launcher.
+  const bashEnv = join(dir, "recipe-shell");
+  await writeFile(bashEnv, "trap ':' EXIT\n");
+  const child = spawn("pnpm", ["--config.script-shell=/bin/bash", "--silent", "run", "fixture-proof"], {
+    cwd: dir,
+    env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, BASH_ENV: bashEnv, PMS_PROOF_DEBUG_CONSOLE: "1",
+      npm_config_manage_package_manager_versions: "false", npm_config_update_notifier: "false" },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const exited = once(child, "exit");
+  const lines = createInterface({ input: child.stdout });
+  const first = await Promise.race([once(lines, "line"), exited.then(() => [])]);
+  assert.ok(first.length, "worker reached its signal handlers");
+  assert.equal(child.kill("SIGTERM"), true);
+  const [code] = await exited;
+  assert.equal(code, 37);
+  assert.equal(await readFile(join(dir, "cleaned-SIGTERM"), "utf8"), "done");
+  lines.close();
+});
+
+test("proof shell exits without forking when cancellation is latched before launch", async (t) => {
+  const dir = await shellProofFixture(t);
+  const script = join(dir, "spike", "proof-launch.sh");
+  const source = await readFile(script, "utf8");
+  const cancelled = source.replace(/^(trap .* USR1)$/m, (line) => line + '\nkill -s TERM "$$"');
+  assert.notEqual(cancelled, source);
+  await writeFile(script, cancelled);
+  const { status, stdout } = spawnSync("sh", ["spike/proof-launch.sh"], {
+    cwd: dir, env: { PATH: `${dir}:${dirname(process.execPath)}:/usr/bin`, HOME: dir }, encoding: "utf8",
+  });
+  assert.equal(status, 143);
+  assert.equal(stdout, "");
+  await assert.rejects(stat(join(dir, "launcher-forked")), { code: "ENOENT" });
+});
+
+test("proof shell defers a pending signal until Node is ready and skips the worker", async (t) => {
+  const dir = await shellProofFixture(t);
+  const script = join(dir, "spike", "proof-launch.sh");
+  const source = await readFile(script, "utf8");
+  await writeFile(script, source.replace("  first_status=$2", "  first_status=$2\n  : > cancellation-latched"));
+  const shim = join(dir, "env");
+  const envScript = await readFile(shim, "utf8");
+  await writeFile(shim, envScript.replace('exec /usr/bin/env "$@"', [
+    "trap ': > forwarded-too-early; exit 70' TERM",
+    ": > launcher-starting",
+    'while [ ! -f release-launcher ]; do sleep 0.01; done',
+    'exec /usr/bin/env "$@"',
+  ].join("\n")));
+  const child = spawn("sh", ["spike/proof-launch.sh"], {
+    cwd: dir, env: { PATH: `${dir}:${dirname(process.execPath)}:/usr/bin`, HOME: dir },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const exited = once(child, "exit");
+  let stdout = "";
+  child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
+  const waitFor = async (file) => {
+    const end = Date.now() + 2000;
+    while (Date.now() < end) {
+      if (await stat(join(dir, file)).catch(() => null)) return;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.fail(`startup fixture did not reach ${file}`);
+  };
+  try {
+    await waitFor("launcher-starting");
+    assert.equal(child.kill("SIGTERM"), true);
+    await waitFor("cancellation-latched");
+  } finally {
+    await writeFile(join(dir, "release-launcher"), "");
+  }
+  assert.deepEqual(await exited, [143, null]);
+  assert.equal(stdout, "");
+  await assert.rejects(stat(join(dir, "forwarded-too-early")), { code: "ENOENT" });
 });
 
 test("proof entrypoint forwards the directory through stdin and relays the first signal", async () => {
@@ -363,7 +464,8 @@ test("private runner launches an explicit executable from a full or headless-she
     const full = join(work, "full");
     const nonexec = join(work, "nonexec");
     const absent = join(work, "absent");
-    await writeFile(full, "fixture", { mode: 0o700 });
+    await writeFile(full, "fixture", { mode: 0o555 });
+    await chmod(full, 0o555);
     await writeFile(nonexec, "fixture", { mode: 0o600 });
     const tryInstall = async (fullBinary, wantedBinary) => {
       const host = fakeHost({ fullBinary, wantedBinary });
@@ -385,6 +487,13 @@ test("private runner launches an explicit executable from a full or headless-she
     await tryInstall(full, full);
     await tryInstall(absent, shell);
     await tryInstall(nonexec, shell);
+    if (process.getuid() !== 0) {
+      const otherExec = join(work, "other-exec-only");
+      await writeFile(otherExec, "fixture", { mode: 0o601 });
+      await chmod(otherExec, 0o601);
+      assert.equal((await stat(otherExec)).uid, process.getuid());
+      await tryInstall(otherExec, shell);
+    }
     await tryInstall(dirname(shell), shell);
     assert.deepEqual(await readdir(dirname(shell)), [shell.split("/").at(-1)]);
   } finally {
@@ -620,7 +729,7 @@ test("private build deadline kills the subprocess group and waits for exit", asy
   assert.deepEqual(kills, [[-4001, "SIGKILL"]]);
   await new Promise(setImmediate);
   assert.equal(settled, false);
-  child.emit("close", null);
+  child.emit("close", 0);
   await result;
 });
 
