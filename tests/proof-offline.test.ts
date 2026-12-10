@@ -198,8 +198,7 @@ test("default console scan matches printed numeric forms with digit boundaries",
     ["  +01234.5000  ", "+01234.5000"], ["1,234.50", "1234.5"],
     ["12345678.9", "1,23,45,678.9"], ["12345678.9", "12,345,678.9"], ["12.3456", "12.35"],
     ["9007199254740993", "9007199254740992"], ["9007199254740993.000", "9007199254740993"],
-    ["98765", "α98765"], ["12,345", "12,345.678ms"],
-    ["98765", "198765 and 98765"],
+    ["98765", "α98765"], ["98765", "198765 and 98765"], ["13.1", "total 13.1."],
   ];
   for (const [value, text] of hits) assert.equal(await matches(value, text), 1, `${value} in ${text}`);
   const { printedConsoleNumbers } = await import("../spike/console-numbers.ts");
@@ -208,6 +207,8 @@ test("default console scan matches printed numeric forms with digit boundaries",
     ["98765", "[12,987654]"], ["98765", "[198765,12]"], ["0.00000001", "1e-9"],
     ["0.00000001", "1.0000000000000001e-8"], ["12", "12"],
     ["10e9007199254740993", "1E+9007199254740993"],
+    ["13.10", "Addon pms-importer declares SDK 3.13.0; host is 3.13.1."], ["13.1", "13.1.2"],
+    ["12,345", "12,345.678ms"],
   ];
   for (const [value, text] of misses) assert.equal(await matches(value, text), 0, `${value} in ${text}`);
 });

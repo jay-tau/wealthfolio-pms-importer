@@ -71,10 +71,16 @@ export function printedConsoleNumbers(value: string): Set<string> {
   return forms;
 }
 
+// A form is printed on its own unless a digit touches it, or it continues a dotted run of digits on
+// either side: "13.1" isn't printed in "3.13.1" (a version) or in "13.1.2". Commas still separate, so
+// array entries such as "[12,987.65]" match.
 export function containsPrintedNumber(text: string, form: string): boolean {
   for (let i = text.indexOf(form); i !== -1; i = text.indexOf(form, i + 1)) {
     const end = i + form.length;
-    if (!/\p{Nd}$/u.test(text.slice(Math.max(0, i - 2), i)) && !/^\p{Nd}/u.test(text.slice(end, end + 2))) return true;
+    const before = text.slice(Math.max(0, i - 3), i);
+    const after = text.slice(end, end + 3);
+    if (/\p{Nd}\.?$/u.test(before) || /^\.?\p{Nd}/u.test(after)) continue;
+    return true;
   }
   return false;
 }
