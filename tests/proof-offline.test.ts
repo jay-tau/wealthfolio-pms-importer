@@ -92,18 +92,20 @@ test("proof writes private console details only with the flag and always prints 
   const isin = "INE000X01014";
   const clientCode = "ZZ9999";
   const lines = [
-    { source: "add-on-frame", level: "warning", text: `message ${name} and 123.45` },
+    { source: "add-on-frame", level: "warning", text: `message ${name} and 1,234.56` },
     { source: "host-page", level: "error", text: `message ${fileName}` },
     { source: "host-page", level: "log", text: "day 2026-11-16" },
-    { source: "host-page", level: "log", text: "separate 7" },
+    { source: "host-page", level: "log", text: "whole integer (98765)." },
     { source: "add-on-frame", level: "info", text: `message ${isin} and ${clientCode}` },
-    { source: "host-page", level: "log", text: "unrelated 75" },
+    { source: "host-page", level: "log", text: "short counts 0, 1, 3, 12 and 123" },
+    { source: "host-page", level: "log", text: "amounts 11,234.56, 1,234.567 and 198765" },
+    { source: "host-page", level: "log", text: "version 1.98765.0" },
   ];
   const script = `
     import { readFileSync } from "node:fs";
     import { reportConsoleMatches } from "./spike/proof-privacy.ts";
     const { lines, name, isin, clientCode, fileName } = JSON.parse(readFileSync(0, "utf8"));
-    const text = 'header\\n"' + name.replace(/"/g, '""') + '",123.45,7,2026-11-16\\n"multi\\nline"\\n' + isin + ',' + clientCode;
+    const text = 'header\\n"' + name.replace(/"/g, '""') + '","1,234.56",98765,0,1,3,12,123,2026-11-16\\n"multi\\nline"\\n' + isin + ',' + clientCode;
     const input = [
       { names: [], texts: [], buffers: [], parsed: {} },
       { names: ["other.csv", fileName], texts: ["header", text], buffers: [], parsed: { statement: { clientCode, isinByName: new Map([[name, isin]]) } } },
@@ -128,10 +130,10 @@ test("proof writes private console details only with the flag and always prints 
     assert.equal((await stat(file)).mode & 0o777, 0o600);
     const pos = { drop: 2, file: 2 };
     assert.deepEqual(JSON.parse(await readFile(file, "utf8")), [
-      { ...lines[0], matches: [{ value: name, kind: "name", ...pos, row: 2 }, { value: "123.45", kind: "decimal-cell", ...pos, row: 2 }] },
+      { ...lines[0], matches: [{ value: name, kind: "name", ...pos, row: 2 }, { value: "1,234.56", kind: "decimal-cell", ...pos, row: 2 }] },
       { ...lines[1], matches: [{ value: fileName, kind: "file-name", ...pos }] },
       { ...lines[2], matches: [{ value: "2026-11-16", kind: "other-cell", ...pos, row: 2 }] },
-      { ...lines[3], matches: [{ value: "7", kind: "decimal-cell", ...pos, row: 2 }] },
+      { ...lines[3], matches: [{ value: "98765", kind: "decimal-cell", ...pos, row: 2 }] },
       { ...lines[4], matches: [{ value: isin, kind: "isin", ...pos, row: 4 }, { value: clientCode, kind: "client-code", ...pos, row: 4 }] },
     ]);
   }

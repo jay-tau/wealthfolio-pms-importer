@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { forbiddenFixtureValues } from "./support/fixture-privacy.mjs";
+import { fixtureConsoleMatcher, forbiddenFixtureValues } from "./support/fixture-privacy.mjs";
 import {
   checkProfileId, clearedProxyArgs, containerCleanup, dataFile, DEFAULT_IMAGE, dockerCommand, dockerEndpoint,
   dockerEndpointProblem, fetchLocal, parsePort, profileDatabase, PROXY_VARIABLES, proxyProblem,
@@ -19,6 +19,18 @@ const runner = await readFile("spike/run.mjs", "utf8");
 test("fixture privacy scans include identifiers, nonzero decimal cells and upload names", () => {
   const values = forbiddenFixtureValues(['"EXAMPLE ""TEST"" ASSET",INE000Q01018,ZZ0123,1.01,-2.50,0.00\r\n"10,000.00","0,000.00"'], ["private-fixture.csv"]);
   assert.deepEqual([...values], ["private-fixture.csv", 'EXAMPLE "TEST" ASSET', "INE000Q01018", "ZZ0123", "1.01", "-2.50", "10,000.00"]);
+});
+
+test("real-host fixture console scan requires whole numeric tokens of at least four characters", () => {
+  const matches = fixtureConsoleMatcher(['EXAMPLE ASSET,ZZ0123,0,1,3,12,123,-12,1.2,0.00,"1,234.56",98765'], ["fixture.csv"]);
+  for (const text of ["load counts 0, 1, 3, 12, 123, -12 and 1.2", "amounts 11,234.56 and 1,234.567", "integer 987650",
+    "version 1.98765.0", "negative -98765", "ticket ID98765", "number 98765e1"]) {
+    assert.equal(matches(text), false, text);
+  }
+  for (const text of ["amount (1,234.56).", "integer 98765, exact", "zero 0.00", "preEXAMPLE ASSETpost",
+    "code ZZ0123-suffix", "path /fixture.csv"]) {
+    assert.equal(matches(text), true, text);
+  }
 });
 
 test("the default image is pinned by digest", () => {

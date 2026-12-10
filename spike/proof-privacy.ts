@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isIsin, normaliseName, type DropText, type Statement } from "../src/wealthspectrum/index.ts";
+import { consoleNumberTokens, isConsoleNumber } from "./console-numbers.ts";
 
 export interface ConsoleEntry {
   source: "add-on-frame" | "host-page";
@@ -31,7 +32,7 @@ function cellKind(value: string, statement: ConsoleDrop["parsed"]["statement"]):
   const suffix = /-([A-Z]{2}[A-Z0-9]{9}[0-9])$/.exec(value);
   if (suffix && isIsin(suffix[1])) return "name";
   if (statement?.isinByName.has(normaliseName(value))) return "name";
-  return /^-?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(value) ? "decimal-cell" : "other-cell";
+  return isConsoleNumber(value) ? "decimal-cell" : "other-cell";
 }
 
 /** Counts matching messages. With the opt-in, the diagnostic holds private values for local diagnosis only. */
@@ -40,9 +41,12 @@ export async function reportConsoleMatches(work: string, lines: readonly Console
   if (!debug && !lines.length) return 0;
   const cells = new Map<string, Match[] | undefined>();
   const tokens = new Map<string, Match[] | undefined>();
+  const numbers = new Map<string, Match[] | undefined>();
   function index(value: string, file: number, drop: number, statement?: ConsoleDrop["parsed"]["statement"], row?: number) {
     if (!value) return;
-    const entries = row !== undefined && value.length < 4 && token.test(value) ? tokens : cells;
+    const numeric = row !== undefined && isConsoleNumber(value)
+      && value !== statement?.clientCode && !statement?.isinByName.has(value);
+    const entries = numeric ? numbers : row !== undefined && value.length < 4 && token.test(value) ? tokens : cells;
     if (!debug) {
       entries.set(value, undefined);
       return;
@@ -78,12 +82,15 @@ export async function reportConsoleMatches(work: string, lines: readonly Console
   let count = 0;
   for (const line of lines) {
     const tokensInLine = new Set(line.text.match(/[\p{L}\p{N}]+/gu) ?? []);
+    const numbersInLine = numbers.size ? consoleNumberTokens(line.text) : [];
     if (debug) {
       const matches = [];
       for (const actual of tokensInLine) matches.push(...(tokens.get(actual) ?? []));
       for (const [value, positions] of cells) if (line.text.includes(value)) matches.push(...positions!);
+      for (const actual of new Set(numbersInLine)) matches.push(...(numbers.get(actual) ?? []));
       if (matches.length) diagnostic.push({ ...line, matches });
-    } else if ([...tokensInLine].some((word) => tokens.has(word)) || substrings.some((value) => line.text.includes(value))) {
+    } else if (numbersInLine.some((value) => numbers.has(value))
+      || [...tokensInLine].some((word) => tokens.has(word)) || substrings.some((value) => line.text.includes(value))) {
       count++;
     }
   }
