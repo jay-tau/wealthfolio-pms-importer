@@ -77,7 +77,8 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
     DOCKER_CONFIG: "/fixture/'équipe'\n", PLAYWRIGHT_BROWSERS_PATH: '/fixture/"δοκιμή"\\dir',
     PMS_PROOF_OFFLINE_ONLY: "1", PMS_SPIKE_PORT: "19001",
   };
-  const directory = "fictional path 雪 $HOME \\folder \"double\" 'single' \t\n  ";
+  // "zq7privtoken" is a whole word, so it stays visible in argv even if the shell splits the path.
+  const directory = "fictional zq7privtoken path 雪 $HOME \\folder \"double\" 'single' \t\n  ";
   const heap = join(dir, "fixture.heap");
   await writeFile(heap, "fixture heap");
   const blocked = {
@@ -86,7 +87,12 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
     HTTP_PROXY: "fixture-proxy", PROOF_ARBITRARY_VARIABLE: "fixture-arbitrary", GAWK_PERSIST_FILE: heap,
   };
   const env = { ...base, ...settings, PMS_PROOF_DIR: directory, ...blocked };
-  const launch = (env) => JSON.parse(execFileSync("sh", ["spike/proof-launch.sh"], { cwd: dir, encoding: "utf8", env }));
+  const launch = (env) => {
+    const run = spawnSync("sh", ["spike/proof-launch.sh"], { cwd: dir, encoding: "utf8", env });
+    assert.equal(run.status, 0);
+    assert.equal(run.stderr, "", "a successful launch writes nothing to stderr");
+    return JSON.parse(run.stdout);
+  };
   assert.deepEqual(launch(env), { directory, env: { ...base, ...settings } });
   assert.deepEqual(await launcherEnv(dir), { ...base, ...emptySettings, ...settings, PMS_PROOF_DIR: directory });
 
@@ -95,6 +101,13 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
     assert.deepEqual(await launcherEnv(dir), { ...base, ...emptySettings });
   }
   assert.equal(await readFile(heap, "utf8"), "fixture heap");
+
+  await rm(join(dir, "worker-imported"), { force: true });
+  const refused = spawnSync("sh", ["spike/proof-launch.sh"], { cwd: dir, encoding: "utf8", env: { ...base, PMS_SPIKE_IMAGE: "fixture/image:1" } });
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /"code":"image-override"/);
+  assert.equal(refused.stdout, "");
+  await assert.rejects(stat(join(dir, "worker-imported")), { code: "ENOENT" }, "the worker never starts");
 
   await t.test("the env split string carries literal placeholders and no private values", async (t) => {
     if (spawnSync("strace", ["-V"], { stdio: "ignore" }).error?.code === "ENOENT") {
@@ -108,7 +121,7 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
     const trace = await readFile(log, "utf8");
     const hex = (value) => [...Buffer.from(value)].map((byte) => `\\x${byte.toString(16).padStart(2, "0")}`).join("");
     assert.ok(trace.includes(hex("proof-worker.mjs")), "trace reaches the stub worker");
-    for (const value of [directory, settings.DOCKER_HOST, settings.DOCKER_CONTEXT, settings.DOCKER_CONFIG, settings.PLAYWRIGHT_BROWSERS_PATH]) {
+    for (const value of [directory, "zq7privtoken", settings.DOCKER_HOST, settings.DOCKER_CONTEXT, settings.DOCKER_CONFIG, settings.PLAYWRIGHT_BROWSERS_PATH]) {
       assert.ok(!trace.includes(hex(value)), "each exec keeps private fixture values out of argv");
     }
     assert.ok(trace.includes(`"${hex("-i")}", "${hex("-S")}"`));
