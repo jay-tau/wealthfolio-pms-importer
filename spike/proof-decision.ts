@@ -12,13 +12,14 @@ export interface DropExpected extends DropCheck {
   activities: Record<string, number>;
   outcome: string;
 }
+interface UploadView { period: string | null; reports: Record<string, number> }
 export interface Verdict { verdict: string }
 
 export function phaseAPasses(drops: readonly DropExpected[]): boolean {
   return drops.length > 0 && drops.every((drop) => drop.outcome === (drop.importable ? "imported" : "refused"));
 }
 
-export function compareDrop(want: DropExpected, got: { outcome: string; check?: DropCheck }, delta: Record<string, number>) {
+export function compareDrop(want: DropExpected, upload: UploadView, got: { outcome: string; check?: DropCheck & UploadView }, delta: Record<string, number>) {
   const { drop, importable } = want;
   const { outcome } = got;
   let field;
@@ -27,6 +28,8 @@ export function compareDrop(want: DropExpected, got: { outcome: string; check?: 
     || !isDeepStrictEqual(want.checks, got.check.checks)) field = "checks";
   else if (!isDeepStrictEqual(want.refusals, got.check.refusals)) field = "refusals";
   else if (!isDeepStrictEqual(want.hostRefusals, got.check.hostRefusals)) field = "hostRefusals";
+  else if (upload.period !== got.check.period) field = "period";
+  else if (!isDeepStrictEqual(upload.reports, got.check.reports)) field = "reports";
   else if (!isDeepStrictEqual(importable ? want.activities : {}, delta)) field = "activities";
   return field ? { drop, outcome, field, verdict: "FAIL" } : { drop, outcome, verdict: "PASS" };
 }

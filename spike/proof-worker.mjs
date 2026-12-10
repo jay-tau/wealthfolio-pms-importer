@@ -1,5 +1,3 @@
-import { isDeepStrictEqual } from "node:util";
-import { ADDON_ID, accountKey, parseRecord } from "../src/core/index.ts";
 import { readFileSync } from "node:fs";
 import { chmod, mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -10,12 +8,13 @@ import { driveDrop, realhost, storedFor } from "./realhost-runner.mjs";
 import { parsePort } from "./safety.mjs";
 import { removeScratch } from "./proof-safety.mjs";
 import { compareDrop, phaseAPasses, phaseBPasses, proofExit } from "./proof-decision.ts";
+import { proofAccounts } from "./proof-accounts.ts";
 
 export async function runProof(directory, {
   offline = process.env.PMS_PROOF_OFFLINE_ONLY === "1",
   offlineRun = offlineProof, makeRunner = realhost, drive = driveDrop, compare = comparePortfolio,
   scan = reportConsoleMatches, remove = removeScratch, write = writeFile,
-  output = console.log, stderr = console.error,
+  output = console.log, stderr = console.error, signals = process,
 } = {}) {
   let work;
   let scratch;
@@ -24,23 +23,34 @@ export async function runProof(directory, {
   let outputOk = true;
   const results = { phaseA: { verdict: "FAIL", drops: [] }, phaseB: { verdict: "NOT RUN", drops: [], comparisons: [], consoleMatches: null } };
   const { phaseB } = results;
+  const abort = new AbortController();
+  const { signal } = abort;
+  const interrupt = () => abort.abort(new Error("interrupted"));
+  const watched = ["SIGINT", "SIGTERM", "SIGHUP"];
+  for (const event of watched) signals.on(event, interrupt);
   try {
+    signal.throwIfAborted();
     work = await mkdtemp("/var/tmp/pms-proof-");
     await chmod(work, 0o700);
+    signal.throwIfAborted();
     code = "input";
     if (!directory) throw new Error(code);
-    const { drops, input, symbols, fakeSymbols, accounts, checkpoints } = await offlineRun(directory);
+    const { drops, input, symbols, fakeSymbols, accounts, checkpoints, periods } = await offlineRun(directory);
+    signal.throwIfAborted();
     results.phaseA = { verdict: phaseAPasses(drops) ? "PASS" : "FAIL", drops };
     output(JSON.stringify(results.phaseA));
     if (results.phaseA.verdict === "PASS" && !offline) {
       output("Phase B: START");
       code = "port";
-      const port = parsePort(process.env.PMS_SPIKE_PORT ?? "18088");
+      const port = parsePort(process.env.PMS_SPIKE_PORT || "18088");
       code = "setup";
       scratch = await mkdtemp("/var/tmp/pms-proof-build-");
-      runner = await makeRunner(work, { privateRun: true, scratch, port });
+      signal.throwIfAborted();
+      runner = await makeRunner(work, { privateRun: true, scratch, port, signal });
+      signal.throwIfAborted();
       code = "build";
       const zip = await runner.zipOf("src/addon.tsx", "addon");
+      signal.throwIfAborted();
       code = "server";
       await runner.withServer("ui", zip, async ({ request, query, capture, addonFrame, seeded }) => {
         const activityCounts = async () => {
@@ -51,40 +61,41 @@ export async function runProof(directory, {
         const frame = await addonFrame('input[type="file"]');
         let previous = await activityCounts();
         const baseline = Object.values(previous).reduce((a, n) => a + n, 0);
-        for (const [index, { buffers }] of input.entries()) {
+        for (const [index, { buffers, parsed }] of input.entries()) {
+          signal.throwIfAborted();
           const expected = drops[index];
           let result;
           try {
             result = await drive(frame, buffers, symbols, { pressImport: expected.importable });
           } catch {
+            signal.throwIfAborted();
             phaseB.drops.push({ drop: index + 1, outcome: "failed", verdict: "FAIL", field: "driver" });
             continue;
           }
           const current = await activityCounts();
+          signal.throwIfAborted();
           const delta = Object.fromEntries([...new Set([...Object.keys(previous), ...Object.keys(current)])]
             .map((kind) => [kind, (current[kind] ?? 0) - (previous[kind] ?? 0)]).filter(([, n]) => n));
-          const verdict = compareDrop(expected, result, delta);
-          if (verdict.verdict === "PASS" && expected.importable) {
-            const account = query("SELECT id FROM accounts WHERE name = 'PMS'")[0]?.id;
-            const raw = account && query("SELECT value FROM addon_storage WHERE addon_id = ? AND key = ?", ADDON_ID, accountKey(account))[0]?.value;
-            const record = raw && parseRecord(raw);
-            const checkpoint = record && { to: record.to, timezone: record.timezone, intervalDates: record.intervalDates, batch: Boolean(record.batch) };
-            if (!checkpoint || !isDeepStrictEqual(checkpoint, checkpoints[index])) {
-              phaseB.drops.push({ drop: index + 1, outcome: result.outcome, verdict: "FAIL", field: "checkpoint" });
-            } else phaseB.drops.push(verdict);
+          const verdict = compareDrop(expected, { period: periods[index], reports: expected.parser.reports }, result, delta);
+          if (verdict.verdict === "PASS" && expected.importable
+            && (!checkpoints[index] || !proofAccounts(query).matches(parsed.statement.clientCode, checkpoints[index]))) {
+            phaseB.drops.push({ drop: index + 1, outcome: result.outcome, verdict: "FAIL", field: "checkpoint" });
           } else phaseB.drops.push(verdict);
           previous = current;
         }
         code = "comparison";
-        const realAccounts = query("SELECT id FROM accounts WHERE name = 'PMS' ORDER BY rowid");
+        const real = proofAccounts(query);
+        const located = accounts.map(({ clientCode }) => real.locate(clientCode)?.id);
         const count = query("SELECT COUNT(*) AS n FROM activities")[0].n;
-        const accountsMatch = realAccounts.length === accounts.length;
+        const accountsMatch = real.count === accounts.length && located.every(Boolean) && new Set(located).size === accounts.length;
+        const checkpointsMatch = accountsMatch && accounts.every(({ clientCode, checkpoint }) => real.matches(clientCode, checkpoint));
         const countMatches = count === baseline + accounts.reduce((n, a) => n + a.activities.length, 0);
-        phaseB.comparisons.push({ section: "profile", count, verdict: accountsMatch && countMatches ? "PASS" : "FAIL",
-          ...(!accountsMatch ? { field: "accounts" } : !countMatches ? { field: "activities" } : {}) });
-        for (const [index, { id }] of realAccounts.entries()) {
-          const expected = accounts[index];
-          if (!expected) break;
+        phaseB.comparisons.push({ section: "profile", count, verdict: checkpointsMatch && countMatches ? "PASS" : "FAIL",
+          ...(!accountsMatch ? { field: "accounts" } : !checkpointsMatch ? { field: "checkpoint" } : !countMatches ? { field: "activities" } : {}) });
+        for (const [index, expected] of accounts.entries()) {
+          signal.throwIfAborted();
+          const id = located[index];
+          if (!id) continue;
           const { drop, fifo, activities } = expected;
           const holdings = await request("GET", `/holdings?accountId=${encodeURIComponent(id)}`);
           const want = { fifo, activities, sourceRecordIds: activities.map((a) => a.sourceRecordId), holdings: expected.holdings };
@@ -103,12 +114,13 @@ export async function runProof(directory, {
           }
         },
       });
+      signal.throwIfAborted();
       phaseB.verdict = phaseBPasses(phaseB, drops.length, accounts.length) ? "PASS" : "FAIL";
     }
   } catch (error) {
     const phase = code === "input" || code === "output" ? results.phaseA : phaseB;
     phase.verdict = "FAIL";
-    phase.code = ["network", "network-route", "docker-platform", "image", "container-isolation", "server-identity", "browser-close", "console-capture", "cleanup", "http"]
+    phase.code = ["empty-drop", "interrupted", "network", "network-route", "docker-platform", "image", "container-isolation", "server-identity", "browser-close", "console-capture", "cleanup", "http"]
       .find((fixed) => error?.message === fixed) ?? code;
     if (phase === results.phaseA) output(JSON.stringify(phase));
   } finally {
@@ -120,6 +132,10 @@ export async function runProof(directory, {
       phaseB.verdict = "FAIL";
       phaseB.code = "scratch-cleanup";
     }
+    if (signal.aborted && results.phaseA.verdict === "PASS" && !phaseB.code) {
+      phaseB.verdict = "FAIL";
+      phaseB.code = "interrupted";
+    }
     output(JSON.stringify(phaseB));
     try {
       if (work) await write(join(work, "results.json"), JSON.stringify(results, null, 2) + "\n", { mode: 0o600, flag: "wx" });
@@ -128,6 +144,7 @@ export async function runProof(directory, {
       outputOk = false;
     }
     if (work) output(work);
+    for (const event of watched) signals.off(event, interrupt);
   }
   return proofExit(results.phaseA.verdict, phaseB.verdict, outputOk, offline);
 }

@@ -4,14 +4,14 @@ import { copyFile, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/pro
 import { connect } from "node:net";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { bounded, checkPrivateContainer, checkServerIdentity, dockerDeadline, finishPrivateServer, forwardPrivate, privateBrowserArgs, privateContainerArgs, privateCleanup, privateNetworkArgs, privateRoute, proofEnv, removeScratch, requestPrivate, requireProofBridge, requireRootfulLinuxDocker } from "./proof-safety.mjs";
+import { bounded, checkPrivateContainer, checkServerIdentity, dockerDeadline, finishPrivateServer, forwardPrivate, privateBrowserArgs, privateContainerArgs, privateCleanup, privateNetworkArgs, privateRoute, proofEnv, requestPrivate, requireProofBridge, requireRootfulLinuxDocker } from "./proof-safety.mjs";
 import { readSnapshot } from "./proof-sqlite.mjs";
 import {
   checkProfileId, clearedProxyArgs, containerCleanup, dataFile, DEFAULT_IMAGE, dockerCommand, dockerEndpoint, fetchLocal, parsePort, profileDatabase, proxyProblem,
 } from "./safety.mjs";
 
 export const ROOT = resolve(import.meta.dirname, "..");
-const run = (cmd, args, options = {}) => execFileSync(cmd, args, { cwd: ROOT, encoding: "utf8", stdio: "pipe", ...options });
+const exec = (cmd, args, options = {}) => execFileSync(cmd, args, { cwd: ROOT, encoding: "utf8", stdio: "pipe", ...options });
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const remaining = (end) => Math.max(0, Math.ceil(end - performance.now()));
 const requestSignal = (end, limit = 30_000) => {
@@ -133,7 +133,7 @@ export function captureConsole(page, withSource = false, privateRun = false, dra
       await drainCapture();
       if (stopProducers) {
         try {
-          await stopProducers();
+          await stopProducers(drainCapture);
         } catch {
           failed = true;
         }
@@ -163,11 +163,26 @@ export async function finishPrivateConsole(context, close, finish, onConsole, ti
   try {
     if (finish) {
       // Unload the host and its add-on before removing the server or invalidating argument handles.
-      const { messages, incomplete } = await finish(async () => {
-        const navigations = await Promise.allSettled(context.pages().map(async (page) =>
-          bounded(page.goto("about:blank", { timeout, waitUntil: "load" }), timeout, "console-capture")));
-        if (navigations.some((result) => result.status === "rejected")
-          || context.pages().some((page) => page.url() !== "about:blank")) throw new Error("console-capture");
+      const { messages, incomplete } = await finish(async (drain) => {
+        const blanked = new Set();
+        const end = performance.now() + timeout;
+        try {
+          while (true) {
+            const pending = context.pages().filter((page) => !blanked.has(page) || page.url() !== "about:blank");
+            if (!pending.length) break;
+            const ms = remaining(end);
+            if (!ms) throw new Error("console-capture");
+            const navigations = await Promise.allSettled(pending.map(async (page) => {
+              await bounded(page.goto("about:blank", { timeout: ms, waitUntil: "load" }), ms, "console-capture");
+              if (page.url() !== "about:blank") throw new Error("console-capture");
+              blanked.add(page);
+            }));
+            if (navigations.some((result) => result.status === "rejected")) throw new Error("console-capture");
+            await drain();
+          }
+        } finally {
+          await bounded(context.close(), timeout, "console-capture");
+        }
       });
       await onConsole?.(messages, incomplete);
     }
@@ -182,8 +197,15 @@ export const newAsset = (symbol, over = {}) => ({
   instrumentSymbol: symbol, instrumentExchangeMic: "XNSE", ...over,
 });
 
-export async function realhost(work, { privateRun = false, scratch = work, port = parsePort(process.env.PMS_SPIKE_PORT ?? "18088") } = {}) {
-  if (privateRun && process.env.PMS_SPIKE_IMAGE !== undefined) throw new Error("image-override");
+export async function realhost(work, {
+  privateRun = false, scratch = work, port = parsePort(process.env.PMS_SPIKE_PORT ?? "18088"), signal,
+  dependencies: {
+    run = exec, spawn = spawnSync, socketStat = stat, portBusy = listening, relayOptions,
+    http = requestPrivate, loadChromium = async () => (await import("playwright-core")).chromium,
+  } = {},
+} = {}) {
+  signal?.throwIfAborted();
+  if (privateRun && process.env.PMS_SPIKE_IMAGE) throw new Error("image-override");
   const IMAGE = privateRun ? DEFAULT_IMAGE : process.env.PMS_SPIKE_IMAGE || DEFAULT_IMAGE;
   const dockerEnv = privateRun ? proofEnv(process.env) : process.env;
   const dockerLimits = dockerDeadline();
@@ -193,28 +215,37 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
     dockerHost: process.env.DOCKER_HOST,
     contextHost: process.env.DOCKER_HOST ? undefined : run("docker", ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], { ...dockerLimits, env: dockerEnv }).trim(),
   });
-  if (!(await stat(DOCKER.slice("unix://".length)).catch(() => null))?.isSocket()) throw new Error(`${DOCKER} isn't a socket`);
+  if (!(await socketStat(DOCKER.slice("unix://".length)).catch(() => null))?.isSocket()) throw new Error(`${DOCKER} isn't a socket`);
+  signal?.throwIfAborted();
   const docker = (args, options = {}) => {
+    signal?.throwIfAborted();
     const command = dockerCommand(DOCKER, args, dockerEnv);
     return run("docker", command.args, { ...dockerLimits, ...options, env: command.env });
   };
   if (privateRun) requireRootfulLinuxDocker(() => docker(["info", "--format", "{{json .}}"]));
   const dockerQuiet = (args) => {
     const command = dockerCommand(DOCKER, args, dockerEnv);
-    const result = spawnSync("docker", command.args, { ...dockerLimits, encoding: "utf8", env: command.env });
+    const result = spawn("docker", command.args, { ...dockerLimits, encoding: "utf8", env: command.env });
     return { ok: result.status === 0, stdout: result.stdout ?? "", detail: result.status === 0 ? "" : (result.stderr || result.error?.message || `exit ${result.status}`).trim() };
   };
-  if (await listening(PORT)) throw new Error(`something already listens on 127.0.0.1:${PORT}; set PMS_SPIKE_PORT to a free port`);
+  if (await portBusy(PORT)) throw new Error(`something already listens on 127.0.0.1:${PORT}; set PMS_SPIKE_PORT to a free port`);
+  signal?.throwIfAborted();
 
   work ??= await mkdtemp("/var/tmp/pms-realhost-");
   scratch ??= work;
 
   const dirs = Object.fromEntries(["data-ui", "data-probe", "tmp", "chromium", "xdg-cache", "xdg-config", "addon", "probe"].map((n) => [n, join(scratch, n)]));
-  for (const n of privateRun ? ["tmp", "xdg-cache", "xdg-config"] : Object.keys(dirs)) await mkdir(dirs[n], { recursive: true });
+  for (const n of privateRun ? ["tmp", "xdg-cache", "xdg-config"] : Object.keys(dirs)) {
+    signal?.throwIfAborted();
+    await mkdir(dirs[n], { recursive: true });
+  }
+  signal?.throwIfAborted();
+  const tmpdir = process.env.TMPDIR;
   process.env.TMPDIR = dirs.tmp;
   const childEnv = { ...(privateRun ? proofEnv(process.env) : process.env), TMPDIR: dirs.tmp, XDG_CACHE_HOME: dirs["xdg-cache"], XDG_CONFIG_HOME: dirs["xdg-config"] };
   /** An add-on's zip with the real manifest.json: `entry` is the add-on or the probe. */
   async function zipOf(entry, name) {
+    signal?.throwIfAborted();
     const dir = dirs[name];
     const build = privateRun ? join(work, "build") : join(dir, "build");
     run("pnpm", ["exec", "vite", "build", "--configLoader", "runner", "--config", "spike/realhost.vite.config.ts", "--outDir", build, "--emptyOutDir", "--logLevel", "warn"], {
@@ -224,6 +255,7 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
     await mkdir(join(pkg, "dist"), { recursive: true });
     for (const file of ["manifest.json", "package.json", "README.md", "LICENSE"]) await copyFile(join(ROOT, file), join(pkg, file));
     await copyFile(join(build, "addon.js"), join(pkg, "dist/addon.js"));
+    signal?.throwIfAborted();
     run(process.execPath, [join(ROOT, "scripts/package.mjs"), "addon.zip"], { cwd: pkg, env: { ...childEnv, SOURCE_DATE_EPOCH: "315532800" } });
     return readFile(join(pkg, "addon.zip"));
   }
@@ -231,26 +263,18 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
   // again on exit). An uncatchable end (SIGKILL, a power cut) leaves it: remove it by hand with
   // `docker ps -a --filter label=pms-realhost` and `docker rm --force <ID>`.
   const cleanups = [];
-  let stopBrowser;
-  process.on("exit", () => cleanups.forEach((c) => c.run()));
-  // Ctrl-C reaches this process twice in a private run (from the terminal and forwarded by the
-  // launcher), so later signals are ignored rather than cutting the cleanup short.
-  let stopping = false;
-  for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
-    process.on(signal, async () => {
-      if (stopping) return;
-      stopping = true;
-      if (!privateRun) console.error(`${signal}: removing the container`);
-      cleanups.forEach((c) => c.run());
-      if (privateRun) {
-        try { await bounded(stopBrowser?.(), 10_000, "browser-close"); } catch {}
-        if (!await removeScratch(scratch)) {
-          console.error('{"verdict":"FAIL","code":"scratch-cleanup"}');
-          process.exit(1);
-        }
-      }
-      process.exit(code);
-    });
+  if (!privateRun) {
+    process.on("exit", () => cleanups.forEach((c) => c.run()));
+    let stopping = false;
+    for (const [event, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
+      process.on(event, () => {
+        if (stopping) return;
+        stopping = true;
+        console.error(`${event}: removing the container`);
+        cleanups.forEach((c) => c.run());
+        process.exit(code);
+      });
+    }
   }
   /** The image each server ran, as Docker says it is, and whether it's the pinned one. */
   const images = [];
@@ -301,7 +325,8 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
     let snapshot;
     let removed;
     try {
-      if (await listening(PORT)) throw new Error(`something already listens on 127.0.0.1:${PORT}`);
+      if (await portBusy(PORT)) throw new Error(`something already listens on 127.0.0.1:${PORT}`);
+      signal?.throwIfAborted();
       if (privateRun) {
         networkWatched = true;
         docker(privateNetworkArgs(network));
@@ -335,14 +360,16 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
           || routes.split("\n").some((line) => line.trim().split(/\s+/)[1] === "00000000")) throw new Error("network");
         const checkRoute = () => requireProofBridge(address, net.Id, (args) => run("ip", args, { ...dockerLimits, env: dockerEnv, timeout: 5_000 }));
         checkRoute();
-        forward = await forwardPrivate(PORT, address, checkRoute);
+        forward = await forwardPrivate(PORT, address, checkRoute, relayOptions);
       } else {
         docker(["start", container]);
         const published = docker(["port", container, "8088/tcp"]).trim().split("\n");
         if (!published.includes(`127.0.0.1:${PORT}`)) throw new Error(`container ${container} publishes ${published.join(", ")}, not 127.0.0.1:${PORT}`);
       }
+      const httpSignal = (end, limit) => signal ? AbortSignal.any([signal, requestSignal(end, limit)]) : requestSignal(end, limit);
       const request = async (method, path, body, deadline = Infinity) => {
-        if (privateRun) return requestPrivate(PORT, method, `/api/v1${path}`, body, requestSignal(deadline));
+        signal?.throwIfAborted();
+        if (privateRun) return http(PORT, method, `/api/v1${path}`, body, httpSignal(deadline));
         const response = await fetchLocal(`${BASE}/api/v1${path}`, {
           method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body),
           signal: requestSignal(deadline),
@@ -354,9 +381,10 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
       const startupEnd = performance.now() + 120_000;
       let healthy = false;
       while (remaining(startupEnd)) {
+        signal?.throwIfAborted();
         try {
           if (privateRun) {
-            await requestPrivate(PORT, "GET", "/api/v1/healthz", undefined, requestSignal(startupEnd, 5_000));
+            await http(PORT, "GET", "/api/v1/healthz", undefined, httpSignal(startupEnd, 5_000));
             healthy = true;
             break;
           }
@@ -411,14 +439,20 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
       const capture = async () => {
         snapshot?.close();
         snapshot = undefined;
-        snapshot = await readSnapshot(readContainer, profile);
+        const next = await readSnapshot(readContainer, profile);
+        if (signal?.aborted) {
+          next.close();
+          signal.throwIfAborted();
+        }
+        snapshot = next;
       };
       await request("POST", "/addons/install-zip", { zipDataB64: zip.toString("base64"), enableAfterInstall: true });
-      const { chromium } = await import("playwright-core");
+      const chromium = await loadChromium();
+      signal?.throwIfAborted();
       let page;
       if (privateRun) {
-        browser = await chromium.launch({ env: childEnv, args: privateBrowserArgs(PORT), timeout: 60_000, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
-        stopBrowser = () => browser.close();
+        browser = await chromium.launch({ executablePath: chromium.executablePath(), env: childEnv, args: privateBrowserArgs(PORT), timeout: 60_000, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
+        signal?.throwIfAborted();
         const context = privateContext = await browser.newContext({ serviceWorkers: "block", acceptDownloads: false });
         await context.route("**/*", async (route) => {
           const req = route.request();
@@ -434,23 +468,36 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
       }
       page.setDefaultTimeout(60_000);
       finishConsole = captureConsole(page, consoleSources, privateRun);
+      signal?.throwIfAborted();
       await page.goto(`${BASE}/addons/pms-importer`);
       /** The add-on's frame: the one that has `selector`. */
       const addonFrame = async (selector, timeout = 180_000) => {
         const end = Date.now() + timeout;
         while (Date.now() < end) {
+          signal?.throwIfAborted();
           for (const f of page.frames()) if (await f.$(selector).catch(() => null)) return f;
           await sleep(250);
         }
         throw new Error(`no frame has ${selector}`);
       };
-      await phase({ request, query, capture, page, addonFrame, seeded, freshTimezone: fresh?.timezone });
+      signal?.throwIfAborted();
+      const args = { request, query, capture, page, addonFrame, seeded, freshTimezone: fresh?.timezone };
+      if (!signal) await phase(args);
+      else {
+        let interrupt;
+        const interrupted = new Promise((_, reject) => {
+          interrupt = () => reject(signal.reason);
+          signal.addEventListener("abort", interrupt, { once: true });
+        });
+        try { await Promise.race([phase(args), interrupted]); }
+        finally { signal.removeEventListener("abort", interrupt); }
+      }
     } finally {
       // The server's own log, kept in the run folder before the container goes (made-up data only): a
       // failure the API reports only as internal_error is explained there.
       if (!privateRun && cleanup.id) {
         const command = dockerCommand(DOCKER, ["logs", cleanup.id]);
-        const logs = spawnSync("docker", command.args, { ...dockerLimits, encoding: "utf8", env: command.env, maxBuffer: 64 * 1024 * 1024 });
+        const logs = spawn("docker", command.args, { ...dockerLimits, encoding: "utf8", env: command.env, maxBuffer: 64 * 1024 * 1024 });
         await writeFile(join(work, `${name}-server.log`), `${logs.stdout ?? ""}${logs.stderr ?? ""}`).catch((e) => console.error(`Keeping the server log failed: ${e.message}`));
       }
       const closeBrowser = async () => {
@@ -474,7 +521,13 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
     }
     return removed.ok;
   }
-  return { work, zipOf, withServer, images, cleanup: () => cleanups.map((c) => c.run()).every((result) => result.ok) };
+  return { work, zipOf, withServer, images, cleanup: () => {
+    if (privateRun) {
+      if (tmpdir === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = tmpdir;
+    }
+    return cleanups.map((c) => c.run()).every((result) => result.ok);
+  } };
 }
 
 export async function driveDrop(frame, files, symbols, { pressImport = true, detail = false } = {}) {
@@ -529,6 +582,9 @@ export async function driveDrop(frame, files, symbols, { pressImport = true, det
   const verdict = await frame.locator("[data-verdict]").getAttribute("data-verdict");
   const check = detail ? undefined : await frame.evaluate(() => ({
     dropId: document.querySelector("[data-drop-id]")?.getAttribute("data-drop-id"),
+    period: document.querySelector("[data-period]")?.textContent ?? null,
+    reports: Object.fromEntries([...document.querySelectorAll('[data-report][data-recognised="true"]')].map((e) =>
+      [e.getAttribute("data-report"), Number(e.getAttribute("data-report-count"))])),
     checks: [...document.querySelectorAll("[data-check]")].map((e) => ({
       check: e.getAttribute("data-check"),
       status: e.getAttribute("data-status")?.startsWith("not-") ? "not-checked" : e.getAttribute("data-status"),

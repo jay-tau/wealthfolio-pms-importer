@@ -66,7 +66,7 @@ export function CheckScreen({ report, evaluation, reason = "files", onClearAsset
       <p role="status" data-verdict={v.ok ? "matches" : "differs"} className={`text-lg font-semibold ${v.ok ? "" : "text-destructive"}`}>
         {v.text}
       </p>
-      {s && <p className="text-sm">{TEXT.period(s.period.from, s.period.to)}</p>}
+      {s && <p data-period className="text-sm">{TEXT.period(s.period.from, s.period.to)}</p>}
       {parserOnly && <p className="text-sm">{reason === "period" ? TEXT.periodRefused : TEXT.filesRefused}</p>}
       <ul className="flex flex-col gap-2" aria-label={TEXT.checksTitle}>
         {checks.map((c) => (

@@ -45,11 +45,18 @@ test("private forwarding requires rootful Linux Docker and the exact proof bridg
   const check = (changes, platform = "linux") => requireRootfulLinuxDocker(() => JSON.stringify({ ...info, ...changes }), platform);
   assert.doesNotThrow(() => check({}));
   for (const changes of [{ OSType: "windows" }, { OperatingSystem: "Docker Desktop" }, { Name: "docker-desktop" },
-    { SecurityOptions: ["name=rootless"] }, { SecurityOptions: undefined }]) {
+    { SecurityOptions: ["name=rootless"] }, { SecurityOptions: undefined }, { OperatingSystem: undefined }]) {
     assert.throws(() => check(changes), { message: "docker-platform" });
   }
   assert.throws(() => check({}, "darwin"), { message: "docker-platform" });
   assert.throws(() => requireRootfulLinuxDocker(() => "bad JSON", "linux"), { message: "docker-platform" });
+  const descriptor = Object.getOwnPropertyDescriptor(process, "platform");
+  try {
+    Object.defineProperty(process, "platform", { ...descriptor, value: "darwin" });
+    assert.throws(() => requireRootfulLinuxDocker(() => JSON.stringify(info)), { message: "docker-platform" });
+  } finally {
+    Object.defineProperty(process, "platform", descriptor);
+  }
   const id = "a123abcdef45" + "0".repeat(52);
   const address = "172.20.0.2";
   const route = { dst: address, dev: "br-a123abcdef45" };
@@ -62,6 +69,9 @@ test("private forwarding requires rootful Linux Docker and the exact proof bridg
   }
   assert.throws(() => requireProofBridge(address, id, () => { throw new Error("not found"); }), { message: "network-route" });
   assert.throws(() => requireProofBridge(address, id, () => JSON.stringify({ length: 1, 0: route })), { message: "network-route" });
+  assert.throws(() => requireProofBridge(address, id, () => JSON.stringify([route, route])), { message: "network-route" });
+  assert.throws(() => requireProofBridge("not-an-ip", id, () => JSON.stringify([{ ...route, dst: "not-an-ip" }])), { message: "network-route" });
+  assert.throws(() => requireProofBridge(address, "short", () => JSON.stringify([{ ...route, dev: "br-short" }])), { message: "network-route" });
 });
 
 test("private route refuses foreign origins and answers ticker searches locally", () => {

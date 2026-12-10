@@ -6,7 +6,7 @@ import { DEFAULT_IMAGE, clearedProxyArgs, containerCleanup } from "./safety.mjs"
 export function proofEnv(env, worker = false) {
   const keys = ["PATH", "HOME", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "PLAYWRIGHT_BROWSERS_PATH"];
   if (worker) keys.push("PMS_SPIKE_PORT", "PMS_PROOF_OFFLINE_ONLY", "PMS_PROOF_DEBUG_CONSOLE");
-  return Object.fromEntries(keys.filter((key) => env[key] !== undefined).map((key) => [key, env[key]]));
+  return Object.fromEntries(keys.filter((key) => env[key]).map((key) => [key, env[key]]));
 }
 
 export function privateContainerArgs({ nonce, network, logsDir, secret, uid, gid }) {

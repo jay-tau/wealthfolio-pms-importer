@@ -2,17 +2,31 @@ import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { proofEnv } from "./proof-safety.mjs";
 
-if (process.env.PMS_SPIKE_IMAGE !== undefined) {
-  console.error('{"verdict":"FAIL","code":"image-override"}');
-  process.exitCode = 1;
-} else {
-  const directory = process.env.PMS_PROOF_DIR ?? "";
-  const child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", join(import.meta.dirname, "proof-worker.mjs")], {
-    env: proofEnv(process.env, true), stdio: ["pipe", "inherit", "inherit"],
+export async function launchProof({ env = process.env, start = spawn, signals = process, stderr = console.error } = {}) {
+  if (env.PMS_SPIKE_IMAGE) {
+    stderr('{"verdict":"FAIL","code":"image-override"}');
+    return 1;
+  }
+  const child = start(process.execPath, ["--disable-warning=ExperimentalWarning", join(import.meta.dirname, "proof-worker.mjs")], {
+    env: proofEnv(env, true), stdio: ["pipe", "inherit", "inherit"],
   });
+  let stopping = false;
+  const handlers = ["SIGINT", "SIGTERM", "SIGHUP"].map((signal) => [signal, () => {
+    if (stopping) return;
+    stopping = true;
+    child.kill(signal);
+  }]);
+  for (const [signal, handler] of handlers) signals.on(signal, handler);
   child.stdin.on("error", () => {});
-  child.stdin.end(directory);
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, () => child.kill(signal));
-  child.once("error", () => { console.error('{"verdict":"FAIL","code":"worker"}'); process.exitCode = 1; });
-  child.once("close", (code) => { process.exitCode = code ?? 1; });
+  try {
+    return await new Promise((resolve) => {
+      child.once("error", () => { stderr('{"verdict":"FAIL","code":"worker"}'); resolve(1); });
+      child.once("close", (code) => resolve(code ?? 1));
+      child.stdin.end(env.PMS_PROOF_DIR || "");
+    });
+  } finally {
+    for (const [signal, handler] of handlers) signals.off(signal, handler);
+  }
 }
+
+if (import.meta.main) process.exitCode = await launchProof();

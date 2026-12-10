@@ -1,11 +1,14 @@
 import { constants } from "node:fs";
 import { open, readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { accountKey, parseRecord, fifoReplay, problemReport, replaySet, type ActivityRow, type CheckReport } from "../src/core/index.ts";
+import { accountKey, intervalKey, parseRecord, fifoReplay, problemReport, replaySet, type ActivityRow, type CheckReport } from "../src/core/index.ts";
 import { evaluateDrop, importDrop, normaliseActivities, periodGateReport, readListings, toCoreListings, tradedIsins, type Evaluation } from "../src/host/index.ts";
 import { readDrop, type Drop, type DropText, type ReportKind } from "../src/wealthspectrum/index.ts";
 import { LIMITS } from "../src/wealthspectrum/limits.ts";
 import { answerFirstRun, TZ, world } from "../tests/support/host-world.ts";
+import { summary } from "../src/components/check-screen/view.ts";
+import { TEXT } from "../src/components/check-screen/texts.ts";
+import { checkpointOf } from "./proof-accounts.ts";
 
 const sorted = <T extends { name: string }>(items: T[]) => items.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -78,6 +81,7 @@ export async function offlineProof(directory: string, now = Date.now()) {
     const path = join(root, dir.name);
     if (await realpath(path) !== path) throw new Error("input-directory");
     const files = sorted((await readdir(path, { withFileTypes: true })).filter((e) => e.isFile() && /\.csv$/i.test(e.name)));
+    if (!files.length) throw new Error("empty-drop");
     const buffers = [];
     for (const [index, file] of files.slice(0, LIMITS.files + 1).entries()) {
       const buffer = files.length > LIMITS.files ? Buffer.alloc(0) : await readCsv(join(path, file.name));
@@ -97,35 +101,40 @@ export async function offlineProof(directory: string, now = Date.now()) {
     w.host.addAsset({ symbol, name: `MADE-UP ${symbol}`, quoteMode: "MARKET" }).id, symbol,
   ]));
   const drops = [];
-  const checkpoints = [];
-  const firstDrops = new Map<string, number>();
+  const checkpoints: (ReturnType<typeof checkpointOf> | undefined)[] = [];
+  const periods = [];
+  const accountDrops = new Map<string, { clientCode: string; drop: number; last: number }>();
   for (const [i, { fileCount, parsed }] of input.entries()) {
     const drop = i + 1;
     const statement = parsed.statement;
     const early = statement ? periodGateReport(statement) : problemReport(parsed.problems);
     if (early || !statement) {
+      periods.push(null);
       checkpoints.push(undefined);
       drops.push({ ...dropReport(drop, fileCount, parsed, early!), outcome: "refused" });
       continue;
     }
     const account = await answerFirstRun(w, statement, symbols);
-    if (!firstDrops.has(account)) firstDrops.set(account, drop);
+    const first = accountDrops.get(account)?.drop ?? drop;
+    accountDrops.set(account, { clientCode: statement.clientCode, drop: first, last: i });
     const evaluation = await evaluateDrop(w.deps, account, statement);
+    const shown = summary(evaluation);
+    periods.push(shown ? TEXT.period(shown.period.from, shown.period.to) : null);
     const report = dropReport(drop, fileCount, parsed, evaluation.report, evaluation);
     const result = evaluation.importable ? await importDrop(w.deps, evaluation) : undefined;
     const raw = w.host.storage.get(accountKey(account));
     const record = raw ? parseRecord(raw) : undefined;
-    checkpoints.push(record ? { to: record.to, timezone: record.timezone, intervalDates: record.intervalDates, batch: Boolean(record.batch) } : undefined);
+    checkpoints.push(record && checkpointOf(record, (date) => w.host.storage.get(intervalKey(account, record.generation, date))));
     drops.push({ ...report, outcome: result?.kind ?? "refused", ...(result?.kind === "failed" ? { error: result.error.code } : {}) });
   }
 
   const listings = toCoreListings(await readListings(w.host, isins));
-  const accounts = await Promise.all([...firstDrops].map(async ([id, drop]) => {
+  const accounts = await Promise.all([...accountDrops].map(async ([id, { clientCode, drop, last }]) => {
     const activities = w.host.addonRows(id);
     const { activities: stored } = normaliseActivities(await w.host.listActivities(id), id, TZ);
     const end = "2100-01-01";
     const fifo = fifoReplay(replaySet([], { activities: [], trades: [], dayCounts: {}, timezone: TZ, problems: [] }, stored, end, end, listings));
-    return { drop, activities, fifo, holdings: await w.host.holdings(id) };
+    return { drop, clientCode, checkpoint: checkpoints[last], activities, fifo, holdings: await w.host.holdings(id) };
   }));
-  return { drops, input, symbols, fakeSymbols, accounts, checkpoints };
+  return { drops, input, symbols, fakeSymbols, accounts, checkpoints, periods };
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cp, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { CHECK_IDS } from "../src/core/index.ts";
@@ -30,6 +30,9 @@ test("proof replay imports the first drop and then applies the next drop to its 
   });
   assert.equal(solo.accounts.length, 1);
   assert.equal(solo.accounts[0].activities.length, 20);
+  assert.deepEqual(solo.input[0].buffers.map(({ name }) => name), Array.from({ length: 6 }, (_, i) => `file-${i + 1}.csv`));
+  const { reportConsoleMatches } = await import("../spike/proof-privacy.ts");
+  assert.equal(await reportConsoleMatches(root, [{ text: "upload file-1.csv", level: "log", source: "host-page" }], solo.input), 1);
 
   await copy(next, root);
   const sequence = await offlineProof(root, now);
@@ -45,6 +48,13 @@ test("proof replay imports the first drop and then applies the next drop to its 
   assert.equal(sequence.accounts.length, 1);
   assert.equal(sequence.accounts[0].activities.length, 26);
   assert.deepEqual(Object.values(sequence.symbols), ["PROOF01", "PROOF02", "PROOF03"]);
+});
+
+test("empty drop subfolders are refused with a fixed code", async (t) => {
+  const root = await mkdtemp("/var/tmp/pms-proof-fixtures-");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, sentinel));
+  await assert.rejects(offlineProof(root, now), { message: "empty-drop" });
 });
 
 test("proof reports only projected fields for refused input, even with private text present", async (t) => {

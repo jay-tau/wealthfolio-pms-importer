@@ -69,7 +69,8 @@ export function ReportChecklist({ drop }: { drop: Drop | undefined }) {
       <h2 className="font-medium">{TEXT.checklistTitle}</h2>
       <ul className="flex flex-col gap-1 text-sm">
         {items.map((item) => (
-          <li key={item.kind} data-report={item.kind} data-recognised={item.file !== undefined}>
+          <li key={item.kind} data-report={item.kind} data-recognised={item.file !== undefined}
+            data-report-count={drop?.files.filter((file) => file.kind === item.kind).length ?? 0}>
             <span aria-hidden="true">{item.file !== undefined ? "✓" : "○"}</span> {item.name}{" "}
             <span className="text-muted-foreground">
               ({TEXT[item.need]}): {item.file !== undefined ? TEXT.recognised(item.file) : TEXT.notDropped}

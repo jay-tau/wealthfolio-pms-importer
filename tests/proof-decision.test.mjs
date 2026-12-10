@@ -3,7 +3,8 @@ import { EventEmitter } from "node:events";
 import { readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { CHECK_IDS } from "../src/core/index.ts";
+import { CHECK_IDS, fingerprintOf } from "../src/core/index.ts";
+import { clientKey, SALT_KEY } from "../src/host/index.ts";
 import { compareDrop, phaseAPasses, phaseBPasses, proofExit } from "../spike/proof-decision.ts";
 import { runProof } from "../spike/proof-worker.mjs";
 import { captureConsole, finishConsoleAfterClose, finishPrivateConsole } from "../spike/realhost-runner.mjs";
@@ -11,20 +12,23 @@ import { reportConsoleMatches } from "../spike/proof-privacy.ts";
 import { fixtureConsoleVerdict } from "./support/fixture-privacy.mjs";
 
 const sentinel = "PRIVATE_SENTINEL";
-const check = { checks: CHECK_IDS.map((check) => ({ check, status: "pass", refusals: [] })), refusals: [], hostRefusals: [] };
-const expected = { ...check, drop: 1, importable: false, outcome: "refused", activities: {} };
+const upload = { period: null, reports: {} };
+const check = { ...upload, checks: CHECK_IDS.map((check) => ({ check, status: "pass", refusals: [] })), refusals: [], hostRefusals: [] };
+const expected = { ...check, drop: 1, parser: { reports: {} }, importable: false, outcome: "refused", activities: {} };
 const pass = { verdict: "PASS" };
 const fail = { verdict: "FAIL" };
 
 test("proof decisions require the expected outcome, every check, account section and a completed console scan", () => {
   const got = { outcome: "refused", check };
-  assert.equal(compareDrop(expected, got, {}).verdict, "PASS");
-  assert.equal(compareDrop(expected, { ...got, outcome: "failed" }, {}).field, "outcome");
-  assert.equal(compareDrop(expected, { outcome: "refused" }, {}).field, "checks");
-  assert.equal(compareDrop(expected, { ...got, check: { ...check, checks: check.checks.slice(1) } }, {}).field, "checks");
-  assert.equal(compareDrop(expected, { ...got, check: { ...check, refusals: ["gap"] } }, {}).field, "refusals");
-  assert.equal(compareDrop(expected, { ...got, check: { ...check, hostRefusals: ["listing-needed"] } }, {}).field, "hostRefusals");
-  assert.equal(compareDrop(expected, got, { BUY: 1 }).field, "activities");
+  assert.equal(compareDrop(expected, upload, got, {}).verdict, "PASS");
+  assert.equal(compareDrop(expected, upload, { ...got, outcome: "failed" }, {}).field, "outcome");
+  assert.equal(compareDrop(expected, upload, { outcome: "refused" }, {}).field, "checks");
+  assert.equal(compareDrop(expected, upload, { ...got, check: { ...check, checks: check.checks.slice(1) } }, {}).field, "checks");
+  assert.equal(compareDrop(expected, upload, { ...got, check: { ...check, refusals: ["gap"] } }, {}).field, "refusals");
+  assert.equal(compareDrop(expected, upload, { ...got, check: { ...check, hostRefusals: ["listing-needed"] } }, {}).field, "hostRefusals");
+  assert.equal(compareDrop(expected, upload, { ...got, check: { ...check, period: sentinel } }, {}).field, "period");
+  assert.equal(compareDrop(expected, upload, { ...got, check: { ...check, reports: { bankBook: 1 } } }, {}).field, "reports");
+  assert.equal(compareDrop(expected, upload, got, { BUY: 1 }).field, "activities");
   assert.equal(phaseAPasses([expected]), true);
   assert.equal(phaseAPasses([{ ...expected, importable: true }]), false);
   assert.equal(phaseAPasses([]), false);
@@ -70,6 +74,7 @@ test("default privacy scan sees values captured during page unload", async (t) =
     goto: async () => { for (const [, , emit] of cases) emit(); },
   };
   context.pages = () => [page];
+  context.close = async () => {};
   const finish = captureConsole(page, false, true);
   const cases = [
     ["nested", "NESTED_SENTINEL", () => consoleEntry("Object", { child: [{ identifier: "NESTED_SENTINEL" }] })],
@@ -104,16 +109,18 @@ test("private teardown drains, blanks every page, drains again and detaches befo
     context.emit("console", { text: () => text, type: () => "log", args: () => [{ evaluate }] });
   }
   const pages = ["host", "popup"].map((name) => {
-    let url = "http://fixture.invalid";
+    let url = name === "popup" ? "about:blank" : "http://fixture.invalid";
     return {
       context: () => context,
       url: () => url,
       goto: async (target, options) => {
         assert.equal(target, "about:blank");
-        assert.equal(options.timeout, 5_000);
+        assert.ok(options.timeout > 0 && options.timeout <= 5_000);
+        assert.equal(options.waitUntil, "load");
         assert.ok(calls.includes("pending captured"));
         assert.equal(serverRemoved, false);
         calls.push(`blank ${name}`);
+        if (name === "host") open.push(pages[1]);
         url = target;
         message(`unload ${name}`, async (read) => {
           await new Promise(setImmediate);
@@ -123,7 +130,13 @@ test("private teardown drains, blanks every page, drains again and detaches befo
       },
     };
   });
-  context.pages = () => pages;
+  const open = [pages[0]];
+  context.pages = () => [...open];
+  context.close = async () => {
+    assert.equal(serverRemoved, false);
+    assert.equal(context.listenerCount("console"), 1);
+    calls.push("context closed");
+  };
   const finish = captureConsole(pages[0], false, true);
   message("pending", async (read) => {
     await new Promise(setImmediate);
@@ -145,7 +158,7 @@ test("private teardown drains, blanks every page, drains again and detaches befo
       ["pending", ["pending"]], ["unload host", ["host"]], ["unload popup", ["popup"]],
     ]);
   });
-  assert.deepEqual(calls, ["pending captured", "blank host", "blank popup", "captured host", "captured popup", "scan", "server removed", "browser closed"]);
+  assert.deepEqual(calls, ["pending captured", "blank host", "captured host", "blank popup", "captured popup", "context closed", "scan", "server removed", "browser closed"]);
   assert.equal(lateEvaluations, 0);
   assert.equal(context.listenerCount("console"), 0);
   assert.equal(context.listenerCount("weberror"), 0);
@@ -161,7 +174,10 @@ test("private teardown still removes the server on incomplete page unload", asyn
       url: () => url,
       goto: async (target) => {
         calls.push("navigate");
-        if (mode === "navigation rejected") throw new Error(sentinel);
+        if (mode === "navigation rejected") {
+          url = target;
+          throw new Error(sentinel);
+        }
         if (mode === "navigation timed out") await new Promise((resolve) => setTimeout(resolve, 40));
         if (mode === "page still live") return;
         url = target;
@@ -177,6 +193,7 @@ test("private teardown still removes the server on incomplete page unload", asyn
       },
     };
     context.pages = () => [page];
+    context.close = async () => {};
     await assert.rejects(finishPrivateConsole(context, async () => {
       calls.push("remove server");
       assert.equal(context.listenerCount("console"), 0, mode);
@@ -189,6 +206,7 @@ test("a stalled private console argument fails capture and still runs cleanup", 
   const context = new EventEmitter();
   const page = { context: () => context, url: () => "about:blank", goto: async () => {} };
   context.pages = () => [page];
+  context.close = async () => {};
   const finish = captureConsole(page, false, true, 5);
   let release;
   const stalled = new Promise((resolve) => { release = resolve; });
@@ -210,15 +228,19 @@ test("fixture capture overflow records a failed console verdict and returns to t
   const context = new EventEmitter();
   const page = Object.assign(new EventEmitter(), { context: () => context });
   const finish = captureConsole(page);
+  let checked = false;
   await finishConsoleAfterClose(async () => {
     const message = { text: () => "benign fixture message", type: () => "log" };
     for (let i = 0; i < 10_001; i++) page.emit("console", message);
   }, finish, (lines, incomplete) => {
+    checked = true;
     assert.equal(lines.length, 10_000);
     assert.equal(incomplete, true);
     assert.deepEqual(fixtureConsoleVerdict(lines, ["private value"], incomplete), { leaked: 0, verdict: "FAIL" });
     assert.deepEqual(fixtureConsoleVerdict(lines, ["private value"], false), { leaked: 0, verdict: "PASS" });
+    assert.deepEqual(fixtureConsoleVerdict([{ text: "private value" }], ["private value"], false), { leaked: 1, verdict: "FAIL" });
   });
+  assert.equal(checked, true);
   assert.equal(page.listenerCount("console"), 0);
 });
 
@@ -233,7 +255,7 @@ function setDebugOff(t) {
 test("stubbed proof worker keeps stdout, stderr and results private and fails closed", async () => {
   const original = process.env.PMS_PROOF_DEBUG_CONSOLE;
   try {
-    for (const scenario of ["pass", "phase-a", "driver", "extra-account", "extra-activity", "comparison", "cleanup", "scratch", "write", "scan", "match", "debug"]) {
+    for (const scenario of ["pass", "phase-a", "empty-drop", "driver", "extra-account", "extra-activity", "comparison", "cleanup", "scratch", "write", "scan", "match", "debug"]) {
       if (scenario === "debug") process.env.PMS_PROOF_DEBUG_CONSOLE = "1";
       else delete process.env.PMS_PROOF_DEBUG_CONSOLE;
       const logs = [];
@@ -241,13 +263,14 @@ test("stubbed proof worker keeps stdout, stderr and results private and fails cl
       let scratch;
       let started = false;
       const account = ["comparison", "extra-activity"].includes(scenario);
+      const salt = "f".repeat(64);
       const thrown = () => { throw new Error(sentinel); };
       const result = await runProof(sentinel, {
         offline: false,
-        offlineRun: async () => ({
+        offlineRun: scenario === "empty-drop" ? async () => { throw new Error("empty-drop"); } : async () => ({
           drops: [scenario === "phase-a" ? { ...expected, outcome: "failed" } : expected],
           input: [{ names: [`${sentinel}.csv`], buffers: [], texts: [sentinel], parsed: {} }], symbols: {}, fakeSymbols: {},
-          accounts: account ? [{ drop: 1, activities: [] }] : [], checkpoints: [],
+          accounts: account ? [{ drop: 1, clientCode: "CLIENT", activities: [] }] : [], checkpoints: [], periods: [null],
         }),
         makeRunner: async (work, options) => {
           started = true;
@@ -262,7 +285,8 @@ test("stubbed proof worker keeps stdout, stderr and results private and fails cl
                   request: async () => [],
                   capture: async () => {},
                   addonFrame: async () => ({}),
-                  query: (sql) => sql.includes("FROM accounts") ? account || scenario === "extra-account" ? [{ id: "a" }] : []
+                  query: (sql, _addon, key) => sql.includes("FROM accounts") ? account || scenario === "extra-account" ? [{ id: "a" }] : []
+                    : sql.includes("FROM addon_storage") ? [{ value: key === SALT_KEY ? salt : key === clientKey(fingerprintOf(salt, "CLIENT")) ? "a" : undefined }]
                     : sql.includes("GROUP BY") ? []
                     : sql.includes("COUNT(*)") ? [{ n: scenario === "extra-activity" ? 1 : 0 }] : [],
                 });
@@ -282,14 +306,16 @@ test("stubbed proof worker keeps stdout, stderr and results private and fails cl
       folder ??= logs.at(-1);
       try {
         assert.equal(result, scenario === "pass" ? 0 : 1, scenario);
-        assert.equal(started, scenario !== "phase-a");
+        const refusedEarly = ["phase-a", "empty-drop"].includes(scenario);
+        assert.equal(started, !refusedEarly);
         assert.ok(!logs.join("\n").includes(sentinel), scenario);
         if (scenario === "write") assert.ok(logs.some((line) => line.includes('"code":"output"')));
         else {
           const report = await readFile(join(folder, "results.json"), "utf8");
           assert.ok(!report.includes(sentinel), scenario);
-          const { phaseB } = JSON.parse(report);
-          assert.equal(phaseB.verdict, scenario === "pass" ? "PASS" : scenario === "phase-a" ? "NOT RUN" : "FAIL", scenario);
+          const { phaseA, phaseB } = JSON.parse(report);
+          assert.equal(phaseB.verdict, scenario === "pass" ? "PASS" : refusedEarly ? "NOT RUN" : "FAIL", scenario);
+          if (scenario === "empty-drop") assert.equal(phaseA.code, scenario);
         }
         const debug = join(folder, "console-matches.json");
         if (scenario === "debug") assert.match(await readFile(debug, "utf8"), /PRIVATE_SENTINEL/);
