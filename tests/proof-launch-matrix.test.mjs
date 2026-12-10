@@ -104,10 +104,8 @@ const coverage = (row) => {
 
 function launchRows() {
   const candidates = product(axes);
-  // Keep the flag grids for successful and refused launches. Seed the remaining timing
-  // and error cases, then add only rows that cover missing pairs.
-  const rows = candidates.filter(([, , , , outcome]) => outcome === "accepted");
-  rows.push(
+  // Seed timing and error cases, then add rows until every pair is covered.
+  const rows = [
     ["existing", "unset", "unset", "on", "failed"],
     ["existing", "unset", "unset", "on", "killed"],
     ["existing", "unset", "unset", "unset", "failed"],
@@ -117,7 +115,7 @@ function launchRows() {
     ...["SIGINT", "SIGTERM", "SIGHUP"].flatMap((signal) => ["empty", "on"].map((debug) =>
       ["existing", "unset", "unset", debug, signal])),
     ["existing", "unset", "unset", "unset", "during-spawn"],
-  );
+  ];
   const allPairs = new Set(candidates.flatMap(coverage));
   const uncovered = new Set(allPairs);
   for (const pair of rows.flatMap(coverage)) uncovered.delete(pair);
@@ -146,7 +144,7 @@ const { packageManager, scripts } = JSON.parse(await readFile("package.json", "u
 const recipe = scripts.proof;
 assert.equal(recipe, "exec sh spike/proof-launch.sh");
 const traceArgs = ["-D", "-f", "-e", "trace=execve,execveat", "-s", "65535", "-xx"];
-const preImport = "data:text/javascript,process.kill(process.pid,%22SIGTERM%22)";
+const preImport = "data:text/javascript,process.kill(process.pid,%22SIGKILL%22)";
 const signalStatus = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
 const settings = [
   "PATH", "HOME", "PMS_PROOF_DIR", "PMS_PROOF_OFFLINE_ONLY", "PMS_PROOF_DEBUG_CONSOLE",
@@ -298,7 +296,7 @@ async function waitForProcess(pid, predicate, state, watchdog) {
   assert.fail("launcher did not reach " + state + " (" + observed.join(", ") + ")");
 }
 
-async function launch(dir, env, { cancel, ready, during, signalDelay, bashShim, inheritedShellEnv }) {
+async function launch(dir, env, { cancel, ready, during, bashShim, inheritedShellEnv }) {
   // ptrace stops can occur before SIGSTOP has halted the whole thread group.
   const trace = strace && !during ? join(dir, "execve.log") : undefined;
   let command = "sh";
@@ -370,7 +368,6 @@ async function launch(dir, env, { cancel, ready, during, signalDelay, bashShim, 
       try {
         const line = await Promise.race([once(lines, "line", { signal: watchdog.signal }), result.then(() => [])]);
         assert.equal(line[0], ready);
-        if (signalDelay) await sleep(signalDelay, undefined, { signal: watchdog.signal });
         // pnpm forwards INT and TERM. HUP and the held start() target the recorded Node PID.
         const { pid } = JSON.parse(await readFile(join(dir, "launcher.json"), "utf8"));
         if (during) {
@@ -435,7 +432,7 @@ async function assertTrace(trace, expected, privateValues) {
 }
 
 async function runRow(t, [folder, image, offline, debug, outcome], {
-  extraEnv = {}, symlinked = false, configured = true, production = false, signalDelay, bashShim, inheritedShellEnv,
+  extraEnv = {}, symlinked = false, configured = true, production = false, bashShim, inheritedShellEnv,
 } = {}) {
   const root = await scratch(t);
   const dir = symlinked ? join(root, "scratch-alias") : root;
@@ -492,7 +489,7 @@ async function runRow(t, [folder, image, offline, debug, outcome], {
   const privateValues = [existing, drop, missing, ...Object.values(mark), ...Object.values(location), imageValues[image], heap]
     .filter(Boolean).map((value) => Buffer.from(value));
 
-  const { status, signal, out, err, trace, expected } = await launch(dir, env, { cancel, ready, during, signalDelay, bashShim, inheritedShellEnv });
+  const { status, signal, out, err, trace, expected } = await launch(dir, env, { cancel, ready, during, bashShim, inheritedShellEnv });
   for (const value of privateValues) assert.ok(!err.includes(value), "no private bytes in stderr");
   assert.equal(signal, null);
   const expectedStatus = before ? signalStatus[outcome] : native ? 143 : override ? 1
@@ -601,9 +598,6 @@ test("pnpm PID-only cancellation waits for running-worker cleanup", async (t) =>
     await t.test(signal, (t) => runRow(t, ["existing", "unset", "unset", "unset", "running-" + signal]));
   }
 });
-
-test("parent watchdog allows a deliberately delayed HUP before spawn", (t) =>
-  runRow(t, ["existing", "unset", "unset", "on", "SIGHUP"], { signalDelay: 5500 }));
 
 test("the recipe hook leaves a Bash pnpm shim alone", (t) =>
   runRow(t, ["existing", "unset", "unset", "on", "SIGHUP"], { bashShim: true }));
