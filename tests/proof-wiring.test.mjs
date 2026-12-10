@@ -38,9 +38,10 @@ async function shellProofFixture(t, launchOptions) {
     launcher,
   ].join("\n"));
   await writeFile(join(spike, "proof-worker.mjs"), `
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 writeFileSync("worker-imported", "");
-if (process.env.PMS_PROOF_DEBUG_CONSOLE) {
+// A test that cancels a running worker asks for this waiting mode with a file, so debug mode stays free.
+if (existsSync("stub-wait")) {
   const deadline = setTimeout(() => process.exit(92), 3000);
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, () => {
     clearTimeout(deadline);
@@ -74,12 +75,12 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
   const base = fixtureEnv(dir);
   // Whole-word markers, random for each run so no install path can contain one by chance. Each stays
   // visible in argv even if the shell splits the value that carries it.
-  const mark = Object.fromEntries(["priv", "accept", "host", "ctx", "cfg", "img", "real", "drop", "missing"]
+  const mark = Object.fromEntries(["priv", "accept", "host", "ctx", "cfg", "browser", "img", "real", "drop", "missing"]
     .map((key) => [key, `zq7${key}${randomBytes(4).toString("hex")}`]));
   const settings = {
     // Each setting with whitespace carries its own whole-word marker, visible in argv if the shell splits it.
     DOCKER_HOST: `unix:///fixture ${mark.host} 接口.sock`, DOCKER_CONTEXT: `fixture-大阪 ${mark.ctx} $HOME \\context \t`,
-    DOCKER_CONFIG: `/fixture/'équipe'\n${mark.cfg}`, PLAYWRIGHT_BROWSERS_PATH: '/fixture/"δοκιμή"\\dir',
+    DOCKER_CONFIG: `/fixture/'équipe'\n${mark.cfg}`, PLAYWRIGHT_BROWSERS_PATH: `/fixture/"δοκιμή"\\${mark.browser}\\dir`,
     PMS_PROOF_OFFLINE_ONLY: "1", PMS_SPIKE_PORT: "19001",
   };
   // An existing absolute folder with a drop, as a real run passes.
@@ -103,6 +104,21 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
   };
   assert.deepEqual(launch(env), { directory, env: { ...base, ...settings } });
   assert.deepEqual(await launcherEnv(dir), { ...base, ...emptySettings, ...settings, PMS_PROOF_DIR: directory });
+
+  // Accepted launches with the populated folder: offline unset, empty and on, debug off and on. Each exits 0
+  // with nothing on stderr, traced or not.
+  const { PMS_PROOF_OFFLINE_ONLY: _offline, ...settingsOnline } = settings;
+  const { PMS_PROOF_OFFLINE_ONLY: _envOffline, ...envOnline } = env;
+  const accepted = [];
+  for (const offline of [undefined, "", "1"]) {
+    for (const debug of ["", "1"]) {
+      accepted.push({
+        env: { ...envOnline, ...(offline === undefined ? {} : { PMS_PROOF_OFFLINE_ONLY: offline }), PMS_PROOF_DEBUG_CONSOLE: debug },
+        expected: { ...base, ...settingsOnline, ...(offline ? { PMS_PROOF_OFFLINE_ONLY: offline } : {}), ...(debug ? { PMS_PROOF_DEBUG_CONSOLE: debug } : {}) },
+      });
+    }
+  }
+  for (const { env: caseEnv, expected } of accepted) assert.deepEqual(launch(caseEnv), { directory, env: expected });
 
   for (const env of [base, { ...base, ...emptySettings }]) {
     assert.deepEqual(launch(env), { directory: "", env: base });
@@ -151,16 +167,17 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
       .map((line) => /exec(?:ve|veat)\(.*?\[(.*?)\], 0x/.exec(line)?.[1] ?? "").join("\n");
     // The worker is the exec whose script argument ends in proof-worker.mjs.
     const worker = `${hex("proof-worker.mjs")}"`;
-    const privateValues = [directory, mark.priv, acceptedDrop, mark.accept, mark.host, mark.ctx, mark.cfg,
+    const privateValues = [directory, mark.priv, acceptedDrop, mark.accept, mark.host, mark.ctx, mark.cfg, mark.browser,
       settings.DOCKER_HOST, settings.DOCKER_CONTEXT, settings.DOCKER_CONFIG, settings.PLAYWRIGHT_BROWSERS_PATH];
-    // The accepted launch, offline and not: the last trace stays in `log` for the checks below.
+    // Every accepted case traced: the last trace stays in `log` for the checks below.
     const log = join(dir, "execve.log");
     let trace;
-    for (const offline of ["", "1"]) {
-      const { PMS_PROOF_OFFLINE_ONLY: _, ...rest } = settings;
-      const stdout = execFileSync("strace", ["-f", "-e", "trace=execve,execveat", "-s", "65535", "-xx", "-o", log, "sh", "spike/proof-launch.sh"],
-        { cwd: dir, encoding: "utf8", env: { ...env, PMS_PROOF_OFFLINE_ONLY: offline } });
-      assert.deepEqual(JSON.parse(stdout), { directory, env: { ...base, ...rest, ...(offline ? { PMS_PROOF_OFFLINE_ONLY: offline } : {}) } });
+    for (const { env: caseEnv, expected } of accepted) {
+      const run = spawnSync("strace", ["-f", "-e", "trace=execve,execveat", "-s", "65535", "-xx", "-o", log, "sh", "spike/proof-launch.sh"],
+        { cwd: dir, encoding: "utf8", env: caseEnv });
+      assert.equal(run.status, 0);
+      assert.equal(run.stderr, "", "a traced accepted launch writes nothing to stderr");
+      assert.deepEqual(JSON.parse(run.stdout), { directory, env: expected });
       trace = await argvOf(log);
       assert.ok(trace.includes(worker), "trace reaches the stub worker");
       for (const value of privateValues) assert.ok(!trace.includes(hex(value)), "each exec keeps private fixture values out of argv");
@@ -262,9 +279,10 @@ async function startPnpmProof(dir, ready) {
   // Keep the recipe shell alive unless the recipe explicitly execs the launcher.
   const bashEnv = join(dir, "recipe-shell");
   await writeFile(bashEnv, "trap ':' EXIT\n");
+  await writeFile(join(dir, "stub-wait"), "");
   const child = spawn("pnpm", ["--config.script-shell=/bin/bash", "--silent", "run", "fixture-proof"], {
     cwd: dir,
-    env: { ...process.env, BASH_ENV: bashEnv, PMS_PROOF_DIR: "", PMS_PROOF_DEBUG_CONSOLE: "1", PMS_SPIKE_IMAGE: "",
+    env: { ...process.env, BASH_ENV: bashEnv, PMS_PROOF_DIR: "", PMS_PROOF_DEBUG_CONSOLE: "", PMS_SPIKE_IMAGE: "",
       npm_config_manage_package_manager_versions: "false", npm_config_update_notifier: "false" },
     stdio: ["ignore", "pipe", "inherit"],
   });
