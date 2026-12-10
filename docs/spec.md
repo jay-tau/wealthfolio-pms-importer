@@ -221,8 +221,8 @@ must contain the PMS's exact settled balance:
   reads a trade's exact amount: C4 ties that to the printed figure (within ₹0.005, either rounding of
   a tie), and the rounding activity, above, settles Wealthfolio's exact cash against the Balance.
 - After each row the walk intersects the interval with [Balance − ₹0.005, Balance + ₹0.005].
-  The closed bands allow independent tie choices. A true balance of ₹90.005 can print as both
-  ₹90.00 and ₹90.01 within one report.
+  The closed bands allow independent tie choices: for a true balance of ₹90.005 the walk
+  accepts a printed ₹90.00 or ₹90.01.
 - An empty interval fails C5 at that row, naming it.
 
 The walk reads only the statement and the start, never the pairing, so C5 is the same whichever
@@ -255,16 +255,17 @@ the next, so a drop that starts on the next day must too, or it rebuilds a narro
 C5 against its own history. This can't let a wrong opening through: the overlap is still required
 (C5, above), and the walk, which decides C5, still starts from it.
 
-At a drop boundary the next row walk starts from the stored per-date key, which forgets that
-date's intra-day Balances. This can admit a Balance that lies up to a paisa beyond what a combined
+At a drop boundary the next row walk starts from the stored per-date key's overlap with the
+Opening Balance band, and the key forgets that date's intra-day Balances. This can admit a Balance that lies up to a paisa beyond what a combined
 drop accepts. The last Balance's ± ₹0.005 band bounds the difference. Imported values use the
 daily close for rounding and do not use intra-day Balances.
 
 If an overlapping re-drop prints a half-paisa tie the other way and rebuilds a different key,
-C5 refuses it with `interval-differs`. One PMS prints a given stored value consistently, and a
-refusal writes nothing.
+C5 refuses it with `interval-differs`. This assumes one PMS prints a given stored value the same
+way in every export; a refusal writes nothing.
 
-A fabricated or wrong balance empties the walk; legitimate print rounding never does. Before a row,
+A Balance fails C5 when its band misses the walk's interval; legitimate print rounding never
+does. Before a row,
 the interval lies within the previous Balance ± ₹0.005; the row moves it by its printed amount ±
 ₹0.005 (exactly, for a deposit), and the new Balance's band reaches ₹0.005 more: a Balance more
 than ₹0.015 from the previous Balance plus the row's printed amount (₹0.01 for a deposit) empties
@@ -304,7 +305,7 @@ fails, its leftovers are C4's unpaired legs and rows, and C5 isn't evaluated. (C
 conditions, such as Settlement Amount, are judged as usual.)
 
 One stress case within the parser's limits,
-a chain of overlapping bands at 20,000 Transaction Statement records (tests/support/pathological.ts:
+a chain of overlapping bands near the parser's 20,000-record limit (tests/support/pathological.ts:
 two legs priced half a paisa between each adjacent pair of −1.00, −1.01, … rows), takes about 10⁸
 edge visits, under 2 seconds on a laptop, in the analysis worker (step 8).
 A leg and a row are candidates for each other when:

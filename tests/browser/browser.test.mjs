@@ -1457,9 +1457,9 @@ test("browser: an analysis that fails in its worker says so, not Wealthfolio, an
   assert.equal((await screen()).verdict, "matches");
 });
 
-test("browser: the costliest pairing the parser lets through runs in its worker, the page's thread free, and is refused at C4", { skip }, async () => {
-  // No analysis takes long since C5 stopped searching matchings (spec §3.6): the worst is the
-  // maximum matching on a chain of overlapping bands at the parser's limit, about 10⁸ edge visits.
+test("browser: a pairing stress case near the parser's limit runs in its worker, the page's thread free, and is refused at C4", { skip }, async () => {
+  // Spec §3.6's stress case: the maximum matching on a chain of overlapping bands near the
+  // parser's record limit, about 10⁸ edge visits.
   const { pathologicalDrop } = await import("../support/pathological.ts");
   await reset();
   await dropFiles(pathologicalDrop());
