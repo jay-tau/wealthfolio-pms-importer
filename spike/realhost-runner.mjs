@@ -233,8 +233,13 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
   const cleanups = [];
   let stopBrowser;
   process.on("exit", () => cleanups.forEach((c) => c.run()));
+  // Ctrl-C reaches this process twice in a private run (from the terminal and forwarded by the
+  // launcher), so later signals are ignored rather than cutting the cleanup short.
+  let stopping = false;
   for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
-    process.once(signal, async () => {
+    process.on(signal, async () => {
+      if (stopping) return;
+      stopping = true;
       if (!privateRun) console.error(`${signal}: removing the container`);
       cleanups.forEach((c) => c.run());
       if (privateRun) {
