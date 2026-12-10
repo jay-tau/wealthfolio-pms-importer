@@ -22,14 +22,13 @@
 // unless every required item passes.
 
 import { readFileSync } from "node:fs";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fixtureConsoleMatcher } from "../tests/support/fixture-privacy.mjs";
+import { forbiddenFixtureValues } from "../tests/support/fixture-privacy.mjs";
 import { ROOT, realhost, sleep, remaining, newAsset, driveDrop, storedFor } from "./realhost-runner.mjs";
 import { expectations, compareStored, probeItems, SYMBOL } from "./realhost-expected.ts";
 
-const work = await mkdtemp("/var/tmp/pms-realhost-");
-const { zipOf, withServer, cleanup, images } = await realhost(work);
+const { work, zipOf, withServer, cleanup, images } = await realhost();
 console.log(`run folder: ${work}`);
 const addonZip = await zipOf("src/addon.tsx", "addon");
 const probeZip = await zipOf("spike/realhost-addon.tsx", "probe");
@@ -50,15 +49,15 @@ async function uiPhase({ request, query, addonFrame, seeded }) {
   for (const drop of expectations.drops) {
     const files = drop.files.map((p, i) => ({ name: fixtureName(drop.label, i), mimeType: "text/csv", buffer: readFileSync(join(FIX, p)) }));
     const outcome = { label: drop.label, ...await driveDrop(frame, files, SYMBOL, { detail: true }) };
-    if (outcome.outcome !== "imported") throw new Error(`${drop.label}: ${outcome.text ?? outcome.why?.join(", ")}`);
+    if (outcome.outcome !== "imported" && outcome.outcome !== "failed") throw new Error(`${drop.label}: ${outcome.text ?? outcome.why?.join(", ")}`);
     uiDrops.push(outcome);
     console.log(`ui ${drop.label}: ${outcome.text} (${outcome.ms} ms)`);
   }
   const account = query("SELECT id FROM accounts WHERE name = 'PMS'")[0]?.id;
-  const stored = storedFor(query, account);
+  const stored = storedFor(query, account, true);
   const holdings = await request("GET", `/holdings?accountId=${encodeURIComponent(account)}`);
   await writeFile(join(work, "ui.json"), JSON.stringify({ uiDrops, stored, holdings, seeded }, null, 2));
-  for (const r of compareStored(stored, holdings, uiDrops, seeded)) item(r.required, r.item, r.verdict, r.evidence, r.limits);
+  for (const r of compareStored(stored, holdings, uiDrops, seeded, true)) item(r.required, r.item, r.verdict, r.evidence, r.limits);
   // An asset with activities can't be deleted: 409, and the asset and its activities stay.
   const onIt = () => Number(query("SELECT COUNT(*) AS n FROM activities WHERE asset_id = ?", seeded.EXIND)[0]?.n ?? 0);
   const before = onIt();
@@ -177,11 +176,11 @@ async function probePhase({ request: http, query, addonFrame, seeded, freshTimez
 
 function scanConsole(name, drops, names = []) {
   const texts = drops.flatMap((d) => d.files.map((p) => readFileSync(join(FIX, p), "utf8")));
-  const matches = fixtureConsoleMatcher(texts, names);
+  const forbidden = [...forbiddenFixtureValues(texts, names)];
   return (lines) => {
-    const leaked = lines.filter(({ text }) => matches(text)).length;
+    const leaked = lines.filter(({ text }) => forbidden.some((value) => text.includes(value))).length;
     item(true, `${name}: no console message carries a fixture file name or value`, leaked ? "FAIL" : "PASS",
-      `${lines.length} console messages and page errors, ${leaked} with a match; scanned the fixtures' names, ISINs, client codes and numeric cells of at least four characters, and any generated upload names`);
+      `${lines.length} console messages and page errors, ${leaked} with a match; scanned the fixtures' names, ISINs, client codes and nonzero decimal cells, and any generated upload names`);
   };
 }
 

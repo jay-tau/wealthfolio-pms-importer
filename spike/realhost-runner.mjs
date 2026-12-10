@@ -1,9 +1,10 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { copyFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { bounded, checkPrivateContainer, checkServerIdentity, dockerDeadline, finishPrivateServer, forwardPrivate, privateBrowserArgs, privateContainerArgs, privateCleanup, privateNetworkArgs, privateRoute, proofEnv, removeScratch, requestPrivate } from "./proof-safety.mjs";
 import { readSnapshot } from "./proof-sqlite.mjs";
 import {
   checkProfileId, clearedProxyArgs, containerCleanup, dataFile, DEFAULT_IMAGE, dockerCommand, dockerEndpoint, fetchLocal, parsePort, profileDatabase, proxyProblem,
@@ -24,34 +25,109 @@ const listening = (port) => new Promise((done) => {
   socket.once("error", () => done(false));
 });
 
-export function captureConsole(page, withSource = false) {
+export function captureConsole(page, withSource = false, privateRun = false) {
   const messages = [];
-  const sources = [];
-  // Browser-generated messages and exceptions may carry a script location instead of a JS handle.
-  const sourceAt = (url) => /^(?:blob:|about:srcdoc)|\/addon-sandbox\.html/.test(url)
-    || page.frames().some((f) => f.parentFrame() && f.url() === url)
+  const sources = new Set();
+  let failed = false;
+  let bytes = 0;
+  const context = page.context();
+  const sourceAt = (owner, url) => /^(?:blob:|about:srcdoc)|\/addon-sandbox\.html/.test(url)
+    || owner?.frames().some((f) => f.parentFrame() && f.url() === url)
     ? "add-on-frame" : "host-page";
-  const onMessage = (message) => {
-    const entry = { text: message.text(), level: message.type(), source: withSource ? sourceAt(message.location().url) : "host-page" };
+  const add = (entry) => {
+    bytes += entry.text.length + (entry.details?.length ?? 0);
+    if (messages.length >= 10_000 || bytes > 8 * 1024 * 1024) {
+      failed = true;
+      return false;
+    }
     messages.push(entry);
-    const arg = withSource && message.args()[0];
-    if (arg) {
-      sources.push(arg.evaluate(() => typeof window === "undefined" ? undefined : window === window.top).then((top) => {
-        if (top !== undefined) entry.source = top ? "host-page" : "add-on-frame";
-      }, () => {}));
+    return true;
+  };
+  const onMessage = (message) => {
+    try {
+      collect(message);
+    } catch {
+      failed = true;
     }
   };
-  const onError = (error) => {
-    if (error.page() !== page) return;
-    messages.push({ text: error.error().message, level: "error", source: withSource ? sourceAt(error.location().url) : "host-page" });
+  const collect = (message) => {
+    const entry = { text: message.text(), level: message.type(), source: withSource ? sourceAt(message.page(), message.location().url) : "host-page" };
+    if (!add(entry) || !privateRun && !withSource) return;
+    const args = message.args();
+    if (args.length > 64 || sources.size >= 512) {
+      failed = true;
+      return;
+    }
+    const job = Promise.all(args.map((arg) => arg.evaluate((value) => {
+      const seen = new Set();
+      const values = [];
+      let size = 0;
+      let nodes = 0;
+      const walk = (item, depth = 0) => {
+        if (++nodes > 1024 || depth > 8) throw new Error("console-capture");
+        if (item === null || typeof item !== "object") {
+          if (typeof item !== "function" && typeof item !== "symbol") {
+            const text = String(item);
+            size += text.length;
+            if (size > 65536) throw new Error("console-capture");
+            values.push(text);
+          }
+          return;
+        }
+        if (seen.has(item)) return;
+        seen.add(item);
+        if (item instanceof Map || item instanceof Set) {
+          for (const child of item) walk(child, depth + 1);
+        } else {
+          for (const [name, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(item))) {
+            if (!descriptor.enumerable && !(item instanceof Error)) continue;
+            walk(name, depth + 1);
+            if ("value" in descriptor) walk(descriptor.value, depth + 1);
+          }
+        }
+      };
+      walk(value);
+      return { top: typeof window === "undefined" ? undefined : window === window.top, values };
+    }))).then((data) => {
+      const top = data[0]?.top;
+      if (top !== undefined) entry.source = top ? "host-page" : "add-on-frame";
+      if (privateRun) {
+        const args = data.flatMap((d) => d.values);
+        bytes += args.reduce((n, value) => n + value.length, 0);
+        if (bytes > 8 * 1024 * 1024) failed = true;
+        else entry.args = args;
+      }
+    }).catch(() => { if (privateRun) failed = true; }).finally(() => sources.delete(job));
+    sources.add(job);
   };
-  page.on("console", onMessage);
-  page.context().on("weberror", onError);
+  const onError = (error) => {
+    try {
+      if (!privateRun && error.page() !== page) return;
+      const e = error.error();
+      add({ text: e.message, details: privateRun ? e.stack : undefined, level: "error",
+        source: withSource ? sourceAt(error.page(), error.location().url) : "host-page" });
+    } catch {
+      failed = true;
+    }
+  };
+  const emitter = privateRun ? context : page;
+  emitter.on("console", onMessage);
+  context.on("weberror", onError);
   return async () => {
-    page.off("console", onMessage);
-    page.context().off("weberror", onError);
-    await Promise.all(sources);
-    return messages;
+    try {
+      const drain = async () => {
+        do {
+          await Promise.all(sources);
+          await new Promise(setImmediate);
+        } while (sources.size);
+      };
+      await bounded(drain(), 5_000, "console-capture");
+      if (failed) throw new Error("console-capture");
+      return messages;
+    } finally {
+      emitter.off("console", onMessage);
+      context.off("weberror", onError);
+    }
   };
 }
 
@@ -62,29 +138,35 @@ export const newAsset = (symbol, over = {}) => ({
 });
 
 export async function realhost(work, { privateRun = false, scratch = work, port = parsePort(process.env.PMS_SPIKE_PORT ?? "18088") } = {}) {
-  const IMAGE = process.env.PMS_SPIKE_IMAGE || DEFAULT_IMAGE;
+  if (privateRun && process.env.PMS_SPIKE_IMAGE !== undefined) throw new Error("image-override");
+  const IMAGE = privateRun ? DEFAULT_IMAGE : process.env.PMS_SPIKE_IMAGE || DEFAULT_IMAGE;
+  const dockerEnv = privateRun ? proofEnv(process.env) : process.env;
+  const dockerLimits = dockerDeadline();
   const PORT = port;
   // The local Docker daemon only, pinned once.
   const DOCKER = dockerEndpoint({
     dockerHost: process.env.DOCKER_HOST,
-    contextHost: process.env.DOCKER_HOST ? undefined : run("docker", ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"]).trim(),
+    contextHost: process.env.DOCKER_HOST ? undefined : run("docker", ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], { ...dockerLimits, env: dockerEnv }).trim(),
   });
   if (!(await stat(DOCKER.slice("unix://".length)).catch(() => null))?.isSocket()) throw new Error(`${DOCKER} isn't a socket`);
   const docker = (args, options = {}) => {
-    const command = dockerCommand(DOCKER, args);
-    return run("docker", command.args, { ...options, env: command.env });
+    const command = dockerCommand(DOCKER, args, dockerEnv);
+    return run("docker", command.args, { ...dockerLimits, ...options, env: command.env });
   };
   const dockerQuiet = (args) => {
-    const command = dockerCommand(DOCKER, args);
-    const result = spawnSync("docker", command.args, { encoding: "utf8", env: command.env });
+    const command = dockerCommand(DOCKER, args, dockerEnv);
+    const result = spawnSync("docker", command.args, { ...dockerLimits, encoding: "utf8", env: command.env });
     return { ok: result.status === 0, stdout: result.stdout ?? "", detail: result.status === 0 ? "" : (result.stderr || result.error?.message || `exit ${result.status}`).trim() };
   };
   if (await listening(PORT)) throw new Error(`something already listens on 127.0.0.1:${PORT}; set PMS_SPIKE_PORT to a free port`);
 
+  work ??= await mkdtemp("/var/tmp/pms-realhost-");
+  scratch ??= work;
+
   const dirs = Object.fromEntries(["data-ui", "data-probe", "tmp", "chromium", "xdg-cache", "xdg-config", "addon", "probe"].map((n) => [n, join(scratch, n)]));
   for (const n of privateRun ? ["tmp", "xdg-cache", "xdg-config"] : Object.keys(dirs)) await mkdir(dirs[n], { recursive: true });
   process.env.TMPDIR = dirs.tmp;
-  const childEnv = { ...process.env, TMPDIR: dirs.tmp, XDG_CACHE_HOME: dirs["xdg-cache"], XDG_CONFIG_HOME: dirs["xdg-config"] };
+  const childEnv = { ...(privateRun ? proofEnv(process.env) : process.env), TMPDIR: dirs.tmp, XDG_CACHE_HOME: dirs["xdg-cache"], XDG_CONFIG_HOME: dirs["xdg-config"] };
   /** An add-on's zip with the real manifest.json: `entry` is the add-on or the probe. */
   async function zipOf(entry, name) {
     const dir = dirs[name];
@@ -103,11 +185,19 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
   // again on exit). An uncatchable end (SIGKILL, a power cut) leaves it: remove it by hand with
   // `docker ps -a --filter label=pms-realhost` and `docker rm --force <ID>`.
   const cleanups = [];
+  let stopBrowser;
   process.on("exit", () => cleanups.forEach((c) => c.run()));
   for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
-    process.once(signal, () => {
+    process.once(signal, async () => {
       if (!privateRun) console.error(`${signal}: removing the container`);
       cleanups.forEach((c) => c.run());
+      if (privateRun) {
+        try { await bounded(stopBrowser?.(), 10_000, "browser-close"); } catch {}
+        if (!await removeScratch(scratch)) {
+          console.error('{"verdict":"FAIL","code":"scratch-cleanup"}');
+          process.exit(1);
+        }
+      }
       process.exit(code);
     });
   }
@@ -122,9 +212,10 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
    * false leaves the profile's timezone unset (""), as a fresh install has it: 3.13.1 can't set it
    * back to "" once set ("Timezone cannot be empty").
    */
-  async function withServer(name, zip, phase, { timezone = true, symbols = ["EXIND", "EXPOW", "EXETF"], onConsole, blockSearch, consoleSources = false } = {}) {
+  async function withServer(name, zip, phase, { timezone = true, symbols = ["EXIND", "EXPOW", "EXETF"], onConsole, consoleSources = false, isins } = {}) {
     const data = dirs[`data-${name}`];
-    const cleanup = containerCleanup({
+    const nonce = randomBytes(8).toString("hex");
+    const cleanup = privateRun ? privateCleanup(dockerQuiet, DOCKER, nonce) : containerCleanup({
       host: DOCKER,
       remove: (id) => dockerQuiet(["rm", "--force", id]),
       find: (label) => {
@@ -132,34 +223,67 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
         if (!found.ok) throw new Error(found.detail);
         return found.stdout.split("\n").filter(Boolean);
       },
-    }, privateRun ? () => {} : console.error);
+    });
     cleanups.push(cleanup);
-    const nonce = randomBytes(8).toString("hex");
-    cleanup.watch(`pms-realhost=${nonce}`);
+    if (!privateRun) cleanup.watch(`pms-realhost=${nonce}`);
     const logsDir = `/data/logs-${nonce}`;
+    const network = `pms-proof-${nonce}`;
+    let networkWatched = false;
+    const removeNetwork = () => {
+      if (!networkWatched) return true;
+      if (!dockerQuiet(["network", "rm", network]).ok) {
+        const remaining = dockerQuiet(["network", "ls", "--filter", `name=^${network}$`, "--quiet"]);
+        if (!remaining.ok || remaining.stdout.trim()) return false;
+      }
+      networkWatched = false;
+      return true;
+    };
+    if (privateRun) cleanups.push({ run: () => ({ ok: removeNetwork() }) });
+    let closeForward;
     let browser;
     let snapshot;
     let removed;
     try {
       if (await listening(PORT)) throw new Error(`something already listens on 127.0.0.1:${PORT}`);
-      cleanup.track(docker([
+      if (privateRun) {
+        networkWatched = true;
+        docker(privateNetworkArgs(network));
+      }
+      const secret = randomBytes(32).toString("base64");
+      cleanup.track(docker(privateRun ? privateContainerArgs({
+        nonce, network, logsDir, secret, uid: process.getuid(), gid: process.getgid(),
+      }) : [
         "create", "--rm", "--name", `pms-realhost-${nonce}`, "--label", `pms-realhost=${nonce}`, "--user", `${process.getuid()}:${process.getgid()}`,
         // At most 2 GB of memory, swap included: the laptop it runs on has 14 GB.
         "--memory", "2g", "--memory-swap", "2g",
         "-p", `127.0.0.1:${PORT}:8088`,
-        ...(privateRun
-          ? ["--log-driver", "none", "--tmpfs", `/data:rw,nosuid,nodev,uid=${process.getuid()},gid=${process.getgid()},mode=0700`]
-          : ["--mount", `type=bind,source=${data},target=/data`]),
-        "-e", "WF_LISTEN_ADDR=0.0.0.0:8088", "-e", "WF_AUTH_REQUIRED=false", "-e", `WF_LOGS_DIR=${logsDir}`, "-e", `WF_SECRET_KEY=${randomBytes(32).toString("base64")}`,
+        "--mount", `type=bind,source=${data},target=/data`,
+        "-e", "WF_LISTEN_ADDR=0.0.0.0:8088", "-e", "WF_AUTH_REQUIRED=false", "-e", `WF_LOGS_DIR=${logsDir}`, "-e", `WF_SECRET_KEY=${secret}`,
         ...clearedProxyArgs(), IMAGE,
       ]).trim());
       const container = cleanup.id;
       const proxies = proxyProblem(JSON.parse(docker(["inspect", "--format", "{{json .Config.Env}}", container])));
       if (proxies) throw new Error(proxies);
-      docker(["start", container]);
-      const published = docker(["port", container, "8088/tcp"]).trim().split("\n");
-      if (!published.includes(`127.0.0.1:${PORT}`)) throw new Error(`container ${container} publishes ${published.join(", ")}, not 127.0.0.1:${PORT}`);
+      if (privateRun) {
+        const pinned = docker(["image", "inspect", "--format", "{{.Id}}", DEFAULT_IMAGE]).trim();
+        const inspect = () => JSON.parse(docker(["inspect", "--format", "{{json .}}", container]));
+        if (inspect()?.Image !== pinned) throw new Error("image");
+        const net = JSON.parse(docker(["network", "inspect", "--format", "{{json .}}", network]));
+        if (!net?.Internal) throw new Error("network");
+        docker(["start", container]);
+        const address = checkPrivateContainer(inspect(), pinned, network, net);
+        const routes = docker(["exec", container, "cat", "/proc/net/route"]);
+        const ipv6 = docker(["exec", container, "cat", "/proc/sys/net/ipv6/conf/all/disable_ipv6"]).trim();
+        if (!routes.startsWith("Iface") || ipv6 !== "1"
+          || routes.split("\n").some((line) => line.trim().split(/\s+/)[1] === "00000000")) throw new Error("network");
+        closeForward = await forwardPrivate(PORT, address);
+      } else {
+        docker(["start", container]);
+        const published = docker(["port", container, "8088/tcp"]).trim().split("\n");
+        if (!published.includes(`127.0.0.1:${PORT}`)) throw new Error(`container ${container} publishes ${published.join(", ")}, not 127.0.0.1:${PORT}`);
+      }
       const request = async (method, path, body, deadline = Infinity) => {
+        if (privateRun) return requestPrivate(PORT, method, `/api/v1${path}`, body, requestSignal(deadline));
         const response = await fetchLocal(`${BASE}/api/v1${path}`, {
           method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body),
           signal: requestSignal(deadline),
@@ -172,6 +296,11 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
       let healthy = false;
       while (remaining(startupEnd)) {
         try {
+          if (privateRun) {
+            await requestPrivate(PORT, "GET", "/api/v1/healthz", undefined, requestSignal(startupEnd, 5_000));
+            healthy = true;
+            break;
+          }
           const health = await fetchLocal(`${BASE}/api/v1/healthz`, { signal: requestSignal(startupEnd, 5_000) });
           await health.arrayBuffer();
           if (health.ok) {
@@ -183,7 +312,8 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
       }
       if (!healthy) throw new Error("Wealthfolio didn't start");
       const appInfo = await request("GET", "/app/info");
-      if (appInfo?.logsDir !== logsDir) throw new Error(`the server on 127.0.0.1:${PORT} isn't this run's`);
+      if (privateRun) checkServerIdentity(appInfo, logsDir);
+      else if (appInfo?.logsDir !== logsDir) throw new Error(`the server on 127.0.0.1:${PORT} isn't this run's`);
       if (!privateRun) {
         if (!(await dataFile(data, "profiles.json", { optional: true }))) throw new Error(`the server didn't write profiles.json into ${data}`);
         console.log(`\n${name}: Wealthfolio ${appInfo.version ?? "?"} in container ${container.slice(0, 12)}`);
@@ -226,13 +356,14 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
       const { chromium } = await import("playwright-core");
       let page;
       if (privateRun) {
-        browser = await chromium.launch({ env: childEnv, args: ["--disable-crash-reporter"] });
+        browser = await chromium.launch({ env: childEnv, args: privateBrowserArgs(PORT), timeout: 60_000, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
+        stopBrowser = () => browser.close();
         const context = await browser.newContext({ serviceWorkers: "block", acceptDownloads: false });
         await context.route("**/*", async (route) => {
           const req = route.request();
-          const url = new URL(req.url());
-          if (/^https?:$/.test(url.protocol) && url.origin !== BASE) return route.abort();
-          if (blockSearch?.(req)) return route.fulfill({ json: [] });
+          const decision = privateRoute(BASE, req.url(), req.method(), seeded, isins);
+          if (decision.action === "abort") return route.abort();
+          if (decision.action === "fulfill") return route.fulfill({ json: decision.json });
           return route.continue();
         });
         page = await context.newPage();
@@ -241,7 +372,7 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
         page = browser.pages()[0] ?? (await browser.newPage());
       }
       page.setDefaultTimeout(60_000);
-      const finishConsole = captureConsole(page, consoleSources);
+      const finishConsole = captureConsole(page, consoleSources, privateRun);
       try {
         await page.goto(`${BASE}/addons/pms-importer`);
         /** The add-on's frame: the one that has `selector`. */
@@ -255,32 +386,44 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
         };
         await phase({ request, query, capture, page, addonFrame, seeded, freshTimezone: fresh?.timezone });
       } finally {
-        await onConsole?.(await finishConsole());
+        const lines = await finishConsole();
+        await onConsole?.(lines);
       }
     } finally {
-      try {
-        snapshot?.close();
-        await browser?.close();
-      } catch (error) {
-        if (!privateRun) console.error(`Closing Chromium failed: ${error.message}`);
-      }
       // The server's own log, kept in the run folder before the container goes (made-up data only): a
       // failure the API reports only as internal_error is explained there.
       if (!privateRun && cleanup.id) {
         const command = dockerCommand(DOCKER, ["logs", cleanup.id]);
-        const logs = spawnSync("docker", command.args, { encoding: "utf8", env: command.env, maxBuffer: 64 * 1024 * 1024 });
+        const logs = spawnSync("docker", command.args, { ...dockerLimits, encoding: "utf8", env: command.env, maxBuffer: 64 * 1024 * 1024 });
         await writeFile(join(work, `${name}-server.log`), `${logs.stdout ?? ""}${logs.stderr ?? ""}`).catch((e) => console.error(`Keeping the server log failed: ${e.message}`));
       }
-      removed = cleanup.run();
-      if (!privateRun) console.log(removed.ok ? `${name}: the container is removed.` : `${name}: the container could NOT be removed: see above.`);
+      const closeBrowser = async () => {
+        try { snapshot?.close(); } finally { await browser?.close(); }
+      };
+      if (privateRun) {
+        removed = { ok: await finishPrivateServer(cleanup, closeForward, removeNetwork, closeBrowser) };
+      } else {
+        removed = cleanup.run();
+        try {
+          await bounded(closeBrowser(), 10_000, "browser-close");
+        } catch (error) {
+          console.error(`Closing Chromium failed: ${error.message}`);
+        }
+        console.log(removed.ok ? `${name}: the container is removed.` : `${name}: the container could NOT be removed: see above.`);
+      }
     }
     return removed.ok;
   }
-  return { zipOf, withServer, images, cleanup: () => cleanups.map((c) => c.run()).every((result) => result.ok) };
+  return { work, zipOf, withServer, images, cleanup: () => cleanups.map((c) => c.run()).every((result) => result.ok) };
 }
 
 export async function driveDrop(frame, files, symbols, { pressImport = true, detail = false } = {}) {
+  const previous = detail ? undefined : await frame.locator("[data-drop-id]").getAttribute("data-drop-id");
   await frame.locator('input[type="file"]').setInputFiles(files);
+  if (!detail) await frame.waitForFunction((id) => {
+    const current = document.querySelector("[data-drop-id]")?.getAttribute("data-drop-id");
+    return current && current !== id;
+  }, previous);
   const end = Date.now() + 240_000;
   while (Date.now() < end) {
     if (await frame.locator("[data-verdict]").count()) break;
@@ -324,19 +467,32 @@ export async function driveDrop(frame, files, symbols, { pressImport = true, det
   }
   await frame.waitForFunction(() => !document.querySelector('[role="status"][aria-busy="true"]') && document.querySelector("[data-verdict]"), null, { timeout: 240_000 });
   const verdict = await frame.locator("[data-verdict]").getAttribute("data-verdict");
+  const check = detail ? undefined : await frame.evaluate(() => ({
+    dropId: document.querySelector("[data-drop-id]")?.getAttribute("data-drop-id"),
+    checks: [...document.querySelectorAll("[data-check]")].map((e) => ({
+      check: e.getAttribute("data-check"),
+      status: e.getAttribute("data-status")?.startsWith("not-") ? "not-checked" : e.getAttribute("data-status"),
+      refusals: [...e.querySelectorAll("[data-finding]")].map((f) => f.getAttribute("data-finding")),
+    })),
+    refusals: [...document.querySelectorAll("[data-other]")].map((e) => e.getAttribute("data-other")),
+    hostRefusals: [...document.querySelectorAll("[data-blocker]")].map((e) => e.getAttribute("data-blocker")),
+  }));
   const button = frame.locator("[data-import]");
-  if (verdict !== "matches" || !pressImport || !await button.isEnabled()) {
+  if (verdict !== "matches" || !pressImport) {
     const why = detail
       ? await frame.evaluate(() => [...document.querySelectorAll('[data-status="fail"], [data-blocker]')].map((e) => e.getAttribute("data-check") ?? e.getAttribute("data-blocker")))
       : [];
-    return { outcome: verdict === "differs" && !await button.isEnabled() ? "refused" : "mismatch", why };
+    return { outcome: verdict === "differs" && !await button.isEnabled() ? "refused" : "mismatch", why, check };
   }
+  if (!detail && await frame.locator("[data-outcome], [data-rerun-notice], [data-import-error]").count()) throw new Error("stale-outcome");
   const t0 = Date.now();
   await button.click();
   const settled = frame.locator("[data-outcome], [data-rerun-notice], [data-import-error]");
   await settled.waitFor({ timeout: 300_000 });
   const kind = await settled.getAttribute("data-outcome");
+  if (!detail && await frame.locator("[data-drop-id]").getAttribute("data-drop-id") !== check.dropId) throw new Error("stale-outcome");
   return {
+    check,
     outcome: kind === "imported" || kind === "failed" ? kind : "rerun",
     text: detail ? await settled.textContent() : undefined,
     ms: Date.now() - t0,

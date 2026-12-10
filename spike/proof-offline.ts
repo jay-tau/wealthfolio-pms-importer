@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { open, readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { fifoReplay, problemReport, replaySet, type ActivityRow, type CheckReport } from "../src/core/index.ts";
+import { accountKey, parseRecord, fifoReplay, problemReport, replaySet, type ActivityRow, type CheckReport } from "../src/core/index.ts";
 import { evaluateDrop, importDrop, normaliseActivities, periodGateReport, readListings, toCoreListings, tradedIsins, type Evaluation } from "../src/host/index.ts";
 import { readDrop, type Drop, type DropText, type ReportKind } from "../src/wealthspectrum/index.ts";
 import { LIMITS } from "../src/wealthspectrum/limits.ts";
@@ -97,12 +97,14 @@ export async function offlineProof(directory: string, now = Date.now()) {
     w.host.addAsset({ symbol, name: `MADE-UP ${symbol}`, quoteMode: "MARKET" }).id, symbol,
   ]));
   const drops = [];
+  const checkpoints = [];
   const firstDrops = new Map<string, number>();
   for (const [i, { fileCount, parsed }] of input.entries()) {
     const drop = i + 1;
     const statement = parsed.statement;
     const early = statement ? periodGateReport(statement) : problemReport(parsed.problems);
     if (early || !statement) {
+      checkpoints.push(undefined);
       drops.push({ ...dropReport(drop, fileCount, parsed, early!), outcome: "refused" });
       continue;
     }
@@ -111,6 +113,9 @@ export async function offlineProof(directory: string, now = Date.now()) {
     const evaluation = await evaluateDrop(w.deps, account, statement);
     const report = dropReport(drop, fileCount, parsed, evaluation.report, evaluation);
     const result = evaluation.importable ? await importDrop(w.deps, evaluation) : undefined;
+    const raw = w.host.storage.get(accountKey(account));
+    const record = raw ? parseRecord(raw) : undefined;
+    checkpoints.push(record ? { to: record.to, timezone: record.timezone, intervalDates: record.intervalDates, batch: Boolean(record.batch) } : undefined);
     drops.push({ ...report, outcome: result?.kind ?? "refused", ...(result?.kind === "failed" ? { error: result.error.code } : {}) });
   }
 
@@ -120,7 +125,7 @@ export async function offlineProof(directory: string, now = Date.now()) {
     const { activities: stored } = normaliseActivities(await w.host.listActivities(id), id, TZ);
     const end = "2100-01-01";
     const fifo = fifoReplay(replaySet([], { activities: [], trades: [], dayCounts: {}, timezone: TZ, problems: [] }, stored, end, end, listings));
-    return { drop, activities, fifo };
+    return { drop, activities, fifo, holdings: await w.host.holdings(id) };
   }));
-  return { drops, input, symbols, fakeSymbols, accounts };
+  return { drops, input, symbols, fakeSymbols, accounts, checkpoints };
 }

@@ -1,19 +1,21 @@
 import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 import { isIsin, normaliseName, type DropText, type Statement } from "../src/wealthspectrum/index.ts";
-import { consoleNumberTokens, isConsoleNumber } from "./console-numbers.ts";
+import { canonicalConsoleNumber, consoleNumberTokens, isConsoleNumber } from "./console-numbers.ts";
 
 export interface ConsoleEntry {
   source: "add-on-frame" | "host-page";
   level: string;
   text: string;
+  args?: string[];
+  details?: string;
 }
 
 interface ConsoleDrop {
   names: readonly string[];
   texts: readonly DropText[];
   buffers: readonly { name: string; buffer: Buffer }[];
-  parsed: { statement?: Pick<Statement, "clientCode" | "isinByName"> };
+  parsed: { statement?: Pick<Statement, "clientCode" | "isinByName"> & Partial<Pick<Statement, "trades" | "ledger" | "openLots" | "realised">> };
 }
 
 interface Match {
@@ -42,26 +44,37 @@ export async function reportConsoleMatches(work: string, lines: readonly Console
   const cells = new Map<string, Match[] | undefined>();
   const tokens = new Map<string, Match[] | undefined>();
   const numbers = new Map<string, Match[] | undefined>();
-  function index(value: string, file: number, drop: number, statement?: ConsoleDrop["parsed"]["statement"], row?: number) {
+  function index(value: string, file: number, drop: number, statement?: ConsoleDrop["parsed"]["statement"], row?: number, kindHint?: Match["kind"]) {
     if (!value) return;
-    const numeric = row !== undefined && isConsoleNumber(value)
+    const numeric = row !== undefined && !kindHint && isConsoleNumber(value)
       && value !== statement?.clientCode && !statement?.isinByName.has(value);
     const entries = numeric ? numbers : row !== undefined && value.length < 4 && token.test(value) ? tokens : cells;
+    const key = numeric ? canonicalConsoleNumber(value) : value;
     if (!debug) {
-      entries.set(value, undefined);
+      entries.set(key, undefined);
       return;
     }
-    const kind = row === undefined ? "file-name" : cellKind(value, statement);
+    const kind = kindHint ?? (row === undefined ? "file-name" : cellKind(value, statement));
     const match = { value, kind, drop, file, ...(row === undefined ? {} : { row }) };
-    const previous = entries.get(value);
+    const previous = entries.get(key);
     // The first location per value and kind is sufficient even when a cell repeats on every row.
-    if (!previous) entries.set(value, [match]);
+    if (!previous) entries.set(key, [match]);
     else if (!previous.some((m) => m.kind === kind)) previous.push(match);
   }
   for (const [i, { names, texts, buffers, parsed }] of drops.entries()) {
     const drop = i + 1;
-    names.forEach((name, j) => index(name, j + 1, drop));
-    buffers.forEach(({ name }, j) => index(name, j + 1, drop));
+    const fileName = (name: string, j: number) => {
+      index(name, j + 1, drop);
+      const extension = extname(name);
+      if (extension) index(name.slice(0, -extension.length), j + 1, drop);
+    };
+    const statement = parsed.statement;
+    for (const item of [...(statement?.trades ?? []), ...(statement?.ledger ?? []), ...(statement?.openLots ?? []), ...(statement?.realised ?? [])]) {
+      if (item.name) index(item.name, item.source.file, drop, statement, item.source.record, "name");
+      if ("isin" in item) index(item.isin, item.source.file, drop, statement, item.source.record, "isin");
+    }
+    names.forEach(fileName);
+    buffers.forEach(({ name }, j) => fileName(name, j));
     for (const [j, input] of texts.entries()) {
       const text = typeof input === "string" ? input : input.refused === "invalid-utf8" ? buffers[j].buffer.toString("utf8") : "";
       let row = 1;
@@ -72,7 +85,20 @@ export async function reportConsoleMatches(work: string, lines: readonly Console
           continue;
         }
         const value = (cell.startsWith('"') ? cell.slice(1, -1).replace(/""/g, '"') : cell).trim();
-        index(value, j + 1, drop, parsed.statement, row);
+        const file = j + 1;
+        index(value, file, drop, parsed.statement, row);
+        const caption = /^Account : (\S+) +(.+)$/.exec(value);
+        if (caption) {
+          index(caption[1], file, drop, parsed.statement, row, "client-code");
+          index(caption[2], file, drop, parsed.statement, row, "other-cell");
+        }
+        for (const [isin] of value.matchAll(/(?<![A-Z0-9])[A-Z]{2}[A-Z0-9]{9}[0-9](?![A-Z0-9])/g)) {
+          if (isIsin(isin)) index(isin, file, drop, parsed.statement, row, "isin");
+        }
+        const security = normaliseName(value.replace(/-[A-Z]{2}[A-Z0-9]{9}[0-9]$/, ""));
+        if (security !== value && (parsed.statement?.isinByName.has(security) || cellKind(value, parsed.statement) === "name")) {
+          index(security, file, drop, parsed.statement, row, "name");
+        }
       }
     }
   }
@@ -81,16 +107,18 @@ export async function reportConsoleMatches(work: string, lines: readonly Console
   const diagnostic = [];
   let count = 0;
   for (const line of lines) {
-    const tokensInLine = new Set(line.text.match(/[\p{L}\p{N}]+/gu) ?? []);
-    const numbersInLine = numbers.size ? consoleNumberTokens(line.text) : [];
+    const texts = [line.text, ...(line.args ?? []), ...(line.details ? [line.details] : [])];
+    const tokensInLine = new Set(texts.flatMap((text) => text.match(/[\p{L}\p{N}]+/gu) ?? []));
+    const numbersInLine = numbers.size ? texts.flatMap(consoleNumberTokens) : [];
+    const contains = (value: string) => texts.some((text) => text.includes(value));
     if (debug) {
       const matches = [];
       for (const actual of tokensInLine) matches.push(...(tokens.get(actual) ?? []));
-      for (const [value, positions] of cells) if (line.text.includes(value)) matches.push(...positions!);
+      for (const [value, positions] of cells) if (contains(value)) matches.push(...positions!);
       for (const actual of new Set(numbersInLine)) matches.push(...(numbers.get(actual) ?? []));
       if (matches.length) diagnostic.push({ ...line, matches });
     } else if (numbersInLine.some((value) => numbers.has(value))
-      || [...tokensInLine].some((word) => tokens.has(word)) || substrings.some((value) => line.text.includes(value))) {
+      || [...tokensInLine].some((word) => tokens.has(word)) || substrings.some((value) => contains(value))) {
       count++;
     }
   }

@@ -87,7 +87,7 @@ test("proof keeps a client code out of an importable report", async (t) => {
 });
 
 test("proof writes private console details only with the flag and always prints just the count", async (t) => {
-  const fileName = `${sentinel}.csv`;
+  const fileName = `${sentinel}-FILE.csv`;
   const name = `${sentinel} "QUOTED"`;
   const isin = "INE000X01014";
   const clientCode = "ZZ9999";
@@ -131,10 +131,50 @@ test("proof writes private console details only with the flag and always prints 
     const pos = { drop: 2, file: 2 };
     assert.deepEqual(JSON.parse(await readFile(file, "utf8")), [
       { ...lines[0], matches: [{ value: name, kind: "name", ...pos, row: 2 }, { value: "1,234.56", kind: "decimal-cell", ...pos, row: 2 }] },
-      { ...lines[1], matches: [{ value: fileName, kind: "file-name", ...pos }] },
+      { ...lines[1], matches: [{ value: fileName, kind: "file-name", ...pos }, { value: fileName.slice(0, -4), kind: "file-name", ...pos }] },
       { ...lines[2], matches: [{ value: "2026-11-16", kind: "other-cell", ...pos, row: 2 }] },
       { ...lines[3], matches: [{ value: "98765", kind: "decimal-cell", ...pos, row: 2 }] },
       { ...lines[4], matches: [{ value: isin, kind: "isin", ...pos, row: 4 }, { value: clientCode, kind: "client-code", ...pos, row: 4 }] },
     ]);
+  }
+});
+
+test("proof indexes short text, malformed input and the forms the importer uses", async (t) => {
+  const { reportConsoleMatches } = await import("../spike/proof-privacy.ts");
+  const root = await mkdtemp("/var/tmp/pms-proof-index-");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const original = process.env.PMS_PROOF_DEBUG_CONSOLE;
+  process.env.PMS_PROOF_DEBUG_CONSOLE = "1";
+  try {
+    const isin = "INE000X01014";
+    const malformed = Buffer.concat([Buffer.from("header\n"), Buffer.from([255]), Buffer.from(",INVALID_UTF8_SENTINEL")]);
+    const samples = [
+      ["short AX", "name"],
+      ["INVALID_UTF8_SENTINEL", "other-cell"],
+      ["account 12", "client-code"],
+      ["CLEAN NAME", "name"],
+      [isin, "isin"],
+      ["saved private-stem", "file-name"],
+      ["total 1234.5", "decimal-cell"],
+      ["total 123456.78", "decimal-cell"],
+      ["stack args", "decimal-cell"],
+    ];
+    const actual = samples.map(([text]) => ({
+      source: "host-page" as const, level: "log", text, ...(text === "stack args" ? { args: ["[98765,12]"] } : {}),
+    }));
+    assert.equal(await reportConsoleMatches(root, actual, [{
+      names: ["private-stem.csv", "other.csv"],
+      texts: [`Account : ZZ_TEST     PRIVATE_CAPTION\n12,AX,Clean   Name-${isin},suffix ${isin},"1,234.50","1,23,456.78",98765`, { refused: "invalid-utf8" }],
+      buffers: [{ name: "file-1.csv", buffer: Buffer.alloc(0) }, { name: "file-2.csv", buffer: malformed }],
+      parsed: { statement: { clientCode: "12", isinByName: new Map([["AX", isin], ["CLEAN NAME", isin]]) } },
+    }]), samples.length);
+    const entries = JSON.parse(await readFile(join(root, "console-matches.json"), "utf8"));
+    for (const [i, [text, kind]] of samples.entries()) {
+      assert.equal(entries[i].text, text);
+      assert.ok(entries[i].matches.some((match: { kind: string }) => match.kind === kind), text);
+    }
+  } finally {
+    if (original === undefined) delete process.env.PMS_PROOF_DEBUG_CONSOLE;
+    else process.env.PMS_PROOF_DEBUG_CONSOLE = original;
   }
 });

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -114,19 +113,14 @@ test("clears every proxy variable in the container", () => {
 });
 
 test("fetches from the server never follow a redirect", async () => {
-  const server = createServer((request, response) => {
-    if (request.url === "/moved") return response.writeHead(302, { location: "/elsewhere" }).end();
-    response.end("ok");
-  });
-  await new Promise((done) => server.listen(0, "127.0.0.1", done));
-  const base = `http://127.0.0.1:${server.address().port}`;
-  try {
-    assert.equal(await (await fetchLocal(`${base}/fine`)).text(), "ok");
-    await assert.rejects(fetchLocal(`${base}/moved`), TypeError);
-    await assert.rejects(fetchLocal(`${base}/moved`, { redirect: "follow" }), TypeError);
-  } finally {
-    server.close();
-  }
+  const fakeFetch = async (url, options) => {
+    if (url.endsWith("/moved") && options.redirect === "error") throw new TypeError("redirect");
+    return new Response("ok");
+  };
+  const base = "http://127.0.0.1:18088";
+  assert.equal(await (await fetchLocal(`${base}/fine`, {}, fakeFetch)).text(), "ok");
+  await assert.rejects(fetchLocal(`${base}/moved`, {}, fakeFetch), TypeError);
+  await assert.rejects(fetchLocal(`${base}/moved`, { redirect: "follow" }, fakeFetch), TypeError);
   // spike/run.mjs fetches only through fetchLocal.
   assert.deepEqual([...runner.matchAll(/\w*fetch\w*\(/gi)].map((m) => m[0]).filter((f) => f !== "fetchLocal("), []);
 });

@@ -33,25 +33,30 @@ export const SYMBOL: Record<string, string> = { INE000X01014: "EXIND", INE000Y01
 
 async function expect() {
   const w = world();
-  const accountId = await answerFirstRun(w, statementOf(DROPS[0].files));
+  const assets = Object.fromEntries(Object.values(SYMBOL).map((symbol) => [
+    w.host.addAsset({ symbol, name: `MADE-UP ${symbol}`, quoteMode: "MARKET" }).id, symbol,
+  ]));
+  const accountId = await answerFirstRun(w, statementOf(DROPS[0].files), SYMBOL);
   let last;
   for (const d of DROPS) {
     last = await evaluateDrop(w.deps, accountId, statementOf(d.files));
     const o = await importDrop(w.deps, last);
     if (o.kind !== "imported") throw new Error(`the expectation's ${d.label} didn't import on the fake: ${o.kind}`);
   }
-  return { drops: DROPS, fifo: fifoReplay(last!.analysis!.replay), sourceRecordIds: w.host.addonRows(accountId).map((row) => row.sourceRecordId!) };
+  const activities = w.host.addonRows(accountId);
+  return { drops: DROPS, fifo: fifoReplay(last!.analysis!.replay), activities, assets,
+    holdings: await w.host.holdings(accountId), sourceRecordIds: activities.map((row) => row.sourceRecordId!) };
 }
 export const expectations = await expect();
 
 /** What Wealthfolio stored for the page's account, against the core's replay of the same drops. */
-export function compareStored(stored: { activities: Row[]; lots: Row[]; disposals: Row[] }, holdings: unknown, uiDrops: Row[], seeded: Record<string, string>): Item[] {
+export function compareStored(stored: { activities: Row[]; lots: Row[]; disposals: Row[] }, holdings: unknown, uiDrops: Row[], seeded: Record<string, string>, full = false): Item[] {
   const out: Item[] = [{
     required: true, item: "Each drop imported through the add-on's page, in Wealthfolio's sandboxed frame",
     verdict: uiDrops.length === DROPS.length && uiDrops.every((d) => d.outcome === "imported") ? "PASS" : "FAIL",
     evidence: uiDrops.map((d) => `${d.label}: ${d.text} (${d.ms} ms)`).join("; "),
   }];
-  const [activities, lots, disposals, cash, positions] = comparePortfolio(stored, holdings, expectations, seeded, SYMBOL);
+  const [activities, lots, disposals, cash, positions] = comparePortfolio(stored, holdings, full ? expectations : { ...expectations, activities: undefined }, seeded, SYMBOL, expectations.assets);
   const trades = stored.activities.filter((a) => a.activity_type === "BUY" || a.activity_type === "SELL");
   const etf = trades.filter((a) => a.asset_id === seeded.EXETF).length;
   const describe = ({ verdict, count, field, row }: typeof activities) =>

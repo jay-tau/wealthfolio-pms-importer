@@ -1,4 +1,4 @@
-import { consoleNumberTokens, isConsoleNumber } from "../../spike/console-numbers.ts";
+import { canonicalConsoleNumber, consoleNumberTokens, isConsoleNumber } from "../../spike/console-numbers.ts";
 
 function* fixtureCells(texts) {
   for (const text of texts) {
@@ -25,7 +25,7 @@ export function fixtureConsoleMatcher(texts, names) {
   const numbers = new Set();
   for (const cell of fixtureCells(texts)) {
     if (isFixtureText(cell)) textValues.add(cell);
-    else if (isConsoleNumber(cell)) numbers.add(cell);
+    else if (isConsoleNumber(cell)) numbers.add(canonicalConsoleNumber(cell));
   }
   const substrings = [...textValues];
   return (line) => substrings.some((value) => line.includes(value)) || consoleNumberTokens(line).some((value) => numbers.has(value));

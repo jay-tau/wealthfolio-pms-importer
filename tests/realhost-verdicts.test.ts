@@ -107,6 +107,8 @@ test("realhost verdicts: wrong record IDs and invalid holdings each fail their r
     new Map(compareStored({ ...stored, activities: current }, holdings, [], SEEDED).map((row) => [row.item, row]));
   const missingHoldings = compare(activities, null);
   assert.equal(missingHoldings.get(STORED)!.verdict, "PASS");
+  assert.equal(compare(activities.map((a) => ({ ...a, asset_id: SEEDED.EXIND })), null).get(STORED)!.verdict, "FAIL");
+  assert.equal(compare(activities.map((a, i) => i ? a : { ...a, activity_type: "BUY", asset_id: "unseeded" }), null).get(STORED)!.verdict, "FAIL");
   assert.equal(missingHoldings.get(HOLDINGS)!.verdict, "FAIL");
   assert.equal(compare(activities, [null]).get(HOLDINGS)!.verdict, "FAIL");
   const cashItem = "Holdings floats are rust_decimal's to_f64 of the exact value";

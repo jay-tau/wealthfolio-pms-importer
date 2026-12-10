@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { test } from "node:test";
+import {
+  bounded, checkPrivateContainer, checkServerIdentity, dockerDeadline, finishPrivateServer, privateBrowserArgs, privateCleanup, privateContainerArgs,
+  privateHandshake, privateNetworkArgs, privateRoute, proofEnv, removeScratch, requestPrivate,
+} from "../spike/proof-safety.mjs";
+import { DEFAULT_IMAGE, PROXY_VARIABLES } from "../spike/safety.mjs";
+
+test("private runner builds isolated container and browser commands", async () => {
+  const network = "internal-test";
+  const args = privateContainerArgs({ nonce: "fixture", network, logsDir: "/data/run", secret: "", uid: 1000, gid: 1000 });
+  for (const [flag, value] of [["--log-driver", "none"], ["--network", network], ["--dns", "127.0.0.1"], ["--memory", "2g"], ["--memory-swap", "2g"],
+    ["--tmpfs", "/data:rw,nosuid,nodev,uid=1000,gid=1000,mode=0700"], ["--sysctl", "net.ipv6.conf.all.disable_ipv6=1"]]) {
+    assert.equal(args[args.indexOf(flag) + 1], value);
+  }
+  assert.ok(!args.includes("-p"));
+  assert.ok(!args.includes("--mount"));
+  for (const key of PROXY_VARIABLES) assert.ok(args.includes(`${key}=`));
+  assert.equal(args.at(-1), DEFAULT_IMAGE);
+  assert.deepEqual(privateNetworkArgs(network), ["network", "create", "--driver", "bridge", "--internal", network]);
+  assert.deepEqual(dockerDeadline(), { timeout: 30000, killSignal: "SIGKILL" });
+  const image = "sha256:" + "a".repeat(64);
+  const net = { Internal: true, Driver: "bridge", EnableIPv6: false, Id: "test-id" };
+  const container = { Image: image, HostConfig: { NetworkMode: network, LogConfig: { Type: "none" }, Tmpfs: { "/data": "tmpfs" }, Privileged: false },
+    NetworkSettings: { Networks: { [network]: { NetworkID: net.Id, IPAddress: "172.20.0.2" } } } };
+  assert.equal(checkPrivateContainer(container, image, network, net), "172.20.0.2");
+  assert.throws(() => checkPrivateContainer({ ...container, Image: "other" }, image, network, net), /image/);
+  assert.throws(() => checkPrivateContainer(container, image, network, { ...net, Internal: false }), /network/);
+  assert.throws(() => checkServerIdentity({ logsDir: "foreign" }, "expected"), /server-identity/);
+  assert.doesNotThrow(() => checkServerIdentity({ logsDir: "expected" }, "expected"));
+  assert.deepEqual(privateHandshake(Buffer.from([5, 1, 0])), Buffer.from([5, 255]));
+  assert.equal(privateHandshake(Buffer.from("GET /api/v1/healthz HTTP/1.1")), undefined);
+  const chromium = privateBrowserArgs(18088);
+  assert.ok(chromium.includes("--proxy-server=socks5://127.0.0.1:18088"));
+  assert.ok(chromium.includes("--proxy-bypass-list=<-loopback>;127.0.0.1:18088"));
+  assert.ok(chromium.includes("--disable-quic"));
+  assert.ok(chromium.includes("--force-webrtc-ip-handling-policy=disable_non_proxied_udp"));
+  assert.ok(!chromium.includes("--no-proxy-server"));
+  await assert.rejects(bounded(new Promise(() => {}), 1, "browser-close"), /browser-close/);
+});
+
+test("private route refuses foreign origins and answers ticker searches locally", () => {
+  const base = "http://127.0.0.1:18088";
+  const seed = { PROOF01: "asset-id" };
+  for (const url of ["http://127.0.0.1:9999", "http://10.0.0.5", "https://example.test", "ws://127.0.0.1:9999", "https://127.0.0.1:18088"]) {
+    assert.deepEqual(privateRoute(base, url, "GET", seed), { action: "abort" });
+  }
+  const path = "/api/v1/market-data/search?query=";
+  assert.deepEqual(privateRoute(base, base + path + "INE000X01014", "GET", seed), { action: "fulfill", json: [] });
+  assert.deepEqual(privateRoute(base, base + "/api/v1/alternate?query=INE000X01014", "GET", seed, new Set(["INE000X01014"])), { action: "fulfill", json: [] });
+  assert.equal(privateRoute(base, base + path + "PROOF01", "GET", seed).json[0].existingAssetId, seed.PROOF01);
+  assert.deepEqual(privateRoute(base, base + "/api/v1/holdings", "GET", seed), { action: "continue" });
+});
+
+test("proof curates startup and helper environments and never forwards private HTTP error text", async () => {
+  const env = { PATH: "/bin", HOME: "/fixture", PMS_SPIKE_PORT: "19099", PMS_PROOF_DIR: "secret", NODE_OPTIONS: "secret",
+    DEBUG_FILE: "secret", DEBUG: "secret", NODE_DEBUG: "secret", PWDEBUG: "secret", SELENIUM_REMOTE_URL: "secret",
+    NODE_USE_ENV_PROXY: "1", HTTPS_PROXY: "secret", DOCKER_HOST: "unix:///fixture", PLAYWRIGHT_BROWSERS_PATH: "/fixture" };
+  const helpers = { PATH: "/bin", HOME: "/fixture", DOCKER_HOST: env.DOCKER_HOST, PLAYWRIGHT_BROWSERS_PATH: "/fixture" };
+  assert.deepEqual(proofEnv(env), helpers);
+  assert.deepEqual(proofEnv(env, true), { ...helpers, PMS_SPIKE_PORT: "19099" });
+  const send = (status) => (options, reply) => {
+    assert.equal(options.hostname, "127.0.0.1");
+    assert.equal(options.agent, false);
+    const req = new EventEmitter();
+    req.end = () => {
+      const response = new EventEmitter();
+      response.statusCode = status;
+      response.setEncoding = () => {};
+      response.resume = () => {};
+      reply(response);
+      response.emit("data", '{"private":"sentinel"}');
+      response.emit("end");
+    };
+    return req;
+  };
+  assert.deepEqual(await requestPrivate(18088, "GET", "/api/v1/settings", undefined, undefined, send(200)), { private: "sentinel" });
+  assert.equal(await requestPrivate(18088, "GET", "/api/v1/healthz", undefined, undefined, send(200)), undefined);
+  await assert.rejects(requestPrivate(18088, "GET", "/api/v1/settings", undefined, undefined, send(302)), { message: "http" });
+  await assert.rejects(requestPrivate(18088, "GET", "/api/v1/settings", undefined, undefined, send(500)), { message: "http" });
+});
+
+test("cleanup tracks an interrupted container create and retries scratch removal", async () => {
+  const id = "a".repeat(64);
+  const commands = [];
+  const cleanup = privateCleanup((args) => {
+    commands.push(args);
+    return { ok: true, stdout: args[0] === "ps" ? id : "" };
+  }, "unix:///fixture", "nonce");
+  assert.equal(cleanup.run().ok, true);
+  assert.deepEqual(commands, [["ps", "--all", "--quiet", "--no-trunc", "--filter", "label=pms-realhost=nonce"], ["rm", "--force", id]]);
+  let tries = 0;
+  assert.equal(await removeScratch("/var/tmp/fixture", async () => { if (++tries < 3) throw new Error(); }), true);
+  assert.equal(tries, 3);
+  assert.equal(await removeScratch("/var/tmp/fixture", async () => { throw new Error(); }), false);
+});
+
+test("private phase removes the container before waiting on Chromium", async () => {
+  const calls = [];
+  const cleanup = { run: () => { calls.push("container"); return { ok: true }; } };
+  assert.equal(await finishPrivateServer(cleanup, async () => calls.push("forward"), () => { calls.push("network"); return true; },
+    async () => { calls.push("browser"); }), true);
+  assert.deepEqual(calls, ["container", "forward", "network", "browser"]);
+  await assert.rejects(finishPrivateServer({ run: () => ({ ok: false }) }, undefined, () => true, async () => {}), /cleanup/);
+});

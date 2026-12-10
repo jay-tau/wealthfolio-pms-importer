@@ -14,7 +14,7 @@ const ICON: Record<CheckView["status"], string> = { pass: "✓", fail: "✗", "n
 function FindingItem({ f }: { f: FindingView }) {
   const extra = [f.days.length ? TEXT.storedDays(f.days) : undefined, f.storedRows ? TEXT.storedRows(f.storedRows) : undefined].filter(Boolean);
   return (
-    <li>
+    <li data-finding={f.code}>
       {f.message}
       {extra.length > 0 && <span className="text-muted-foreground"> ({extra.join("; ")})</span>}
     </li>
@@ -79,7 +79,7 @@ export function CheckScreen({ report, evaluation, reason = "files", onClearAsset
           <h3 className="font-medium">{TEXT.otherTitle}</h3>
           <ul className="ml-6 list-disc text-sm">
             {other.map((o, i) => (
-              <li key={i}>
+              <li key={i} data-other={o.finding.code}>
                 {o.finding.message}
                 {o.hint && <span data-hint className="text-muted-foreground"> {o.hint}</span>}
               </li>
