@@ -205,6 +205,7 @@ test("default console scan matches printed numeric forms with digit boundaries",
     ["999,999,999,999,999.99", "1000000000000000.00"], ["1,234,567.8999", "1,234,567.9"], ["-1.2001", "-1.2"],
     ["1,234,567.001", "1,234,567.00"], ["1,234,567.8918", "1,234,567.89"],
     ["-123,456,789,012,345.6789", "(12,34,56,78,90,12,345.6789)"], ["123,456.5001", "1,23,456.50010"],
+    ["0.98765", ".987650"], ["03.1", "03.10"], ["987", "987.000"],
   ];
   for (const [value, text] of hits) assert.equal(await matches(value, text), 1, `${value} in ${text}`);
   const { printedConsoleNumbers } = await import("../spike/console-numbers.ts");
