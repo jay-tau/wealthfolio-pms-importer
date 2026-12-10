@@ -3,7 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { EventEmitter, once } from "node:events";
 import { constants } from "node:fs";
-import { access, copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { access, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { constants as osConstants } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -177,7 +177,7 @@ if (waiting) {
   writeFileSync("cleaned-" + signal, String(process.exitCode));
 } else {
   console.log(input);
-  if (existsSync("stub-fail")) process.exitCode = 1;
+  if (existsSync("stub-fail")) process.exitCode = Number(readFileSync("stub-fail", "utf8"));
 }
 `;
 
@@ -194,6 +194,9 @@ async function makeFixture(dir, outcome, production) {
     await copyFile(join("spike", file), join(spike, file));
   }
   await writeFile(join(dir, workerScript), workerSource);
+  if (outcome === "failed" || outcome === "exit-13") {
+    await writeFile(join(dir, "stub-fail"), outcome === "failed" ? "1" : "13");
+  }
   if (production) {
     await copyFile(proofScript, join(dir, proofScript));
     return;
@@ -240,23 +243,35 @@ async function makeFixture(dir, outcome, production) {
     '  off: (signal, handler) => process.off(signal, handler),',
     '};',
   ].join("\n"));
-  if (outcome === "failed") await writeFile(join(dir, "stub-fail"), "");
   if (outcome === "during-spawn" || outcome.startsWith("running-")) await writeFile(join(dir, "stub-wait"), "");
+}
+
+const jobStopped = (status) => /^State:\s+T\b/m.test(status);
+
+async function allThreadsStopped(taskDir) {
+  const tids = (await readdir(taskDir)).sort();
+  const statuses = await Promise.all(tids.map((tid) => readFile(join(taskDir, tid, "status"), "utf8").catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+    return "";
+  })));
+  return statuses.length > 0 && statuses.every(jobStopped)
+    && tids.join(",") === (await readdir(taskDir)).sort().join(",");
 }
 
 async function waitForProcess(pid, predicate, state, watchdog) {
   let observed = [];
   while (!watchdog.aborted) {
     const status = await readFile("/proc/" + pid + "/status", "utf8");
-    if (predicate(status)) return;
+    if (await predicate(status)) return;
     observed = status.match(/^(?:State|SigPnd|ShdPnd):.*$/gm) ?? [];
     try { await sleep(10, undefined, { signal: watchdog }); } catch { break; }
   }
   assert.fail("launcher did not reach " + state + " (" + observed.join(", ") + ")");
 }
 
-async function launch(dir, env, { cancel, ready, during, signalDelay }) {
-  const trace = join(dir, "execve.log");
+async function launch(dir, env, { cancel, ready, during, signalDelay, bashShim, inheritedShellEnv }) {
+  // ptrace stops can occur before SIGSTOP has halted the whole thread group.
+  const trace = strace && !during ? join(dir, "execve.log") : undefined;
   let command = "sh";
   let args = [script];
   let expected = [["sh", script]];
@@ -265,13 +280,14 @@ async function launch(dir, env, { cancel, ready, during, signalDelay }) {
       scripts: { "fixture-proof": recipe } }));
     const bashEnv = join(dir, "recipe-env");
     await writeFile(bashEnv, [
+      '[ "${BASH_EXECUTION_STRING-}" = "$FIXTURE_RECIPE" ] || return 0',
       'if [ "$HOME" != "$FIXTURE_PNPM_HOME" ]; then',
       '  printf "%s\\n" "fixture package manager HOME changed" >&2; exit 93',
       'fi',
       'if [ -n "$FIXTURE_TRACE" ]; then',
       '  trace=$FIXTURE_TRACE',
       '  unset FIXTURE_TRACE',
-      '  PATH=/nonexistent exec "$FIXTURE_STRACE" ' + traceArgs.join(" ") + ' -o "$trace" /bin/bash -c "$BASH_EXECUTION_STRING"',
+      '  PATH="$FIXTURE_PATH" exec "$FIXTURE_STRACE" ' + traceArgs.join(" ") + ' -o "$trace" /bin/bash -c "$BASH_EXECUTION_STRING"',
       'fi',
       'trap ":" EXIT',
       'export PATH="$FIXTURE_PATH" HOME="$FIXTURE_HOME"',
@@ -280,25 +296,36 @@ async function launch(dir, env, { cancel, ready, during, signalDelay }) {
     expected = [["/bin/bash", "-c", recipe], ...expected];
     command = "pnpm";
     args = ["--config.script-shell=/bin/bash", "--silent", "run", "fixture-proof"];
-    const bootstrap = Object.fromEntries(Object.entries(process.env).filter(([name]) => !settings.includes(name)));
+    if (bashShim) {
+      const shim = join(dir, "pnpm-shim");
+      await writeFile(shim, 'exec pnpm "$@"\n');
+      command = "/bin/bash";
+      args.unshift(shim);
+    }
+    const excluded = [...settings, "POSIXLY_CORRECT", "SHELLOPTS"];
+    const bootstrap = Object.fromEntries(Object.entries({ ...process.env, ...inheritedShellEnv })
+      .filter(([name]) => !excluded.includes(name)));
     env = { ...bootstrap, ...env, PATH: process.env.PATH, HOME: process.env.HOME, BASH_ENV: bashEnv,
       FIXTURE_PATH: env.PATH, FIXTURE_HOME: env.HOME, FIXTURE_PNPM_HOME: process.env.HOME ?? "",
-      FIXTURE_STRACE: strace, FIXTURE_TRACE: strace ? trace : "",
+      FIXTURE_RECIPE: recipe, FIXTURE_STRACE: strace, FIXTURE_TRACE: trace ?? "",
       npm_config_manage_package_manager_versions: "false", npm_config_update_notifier: "false" };
-  } else if (strace) {
+  } else if (trace) {
     command = strace;
     args = [...traceArgs, "-o", trace, "sh", script];
   }
   const child = spawn(command, args, { cwd: dir, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   const result = once(child, "close");
   const watchdog = new AbortController();
-  const deadline = setTimeout(() => {
-    watchdog.abort(new Error("launcher fixture timed out"));
+  const stop = () => {
     if (child.pid) {
       try { process.kill(-child.pid, "SIGKILL"); } catch (error) {
         if (error.code !== "ESRCH") throw error;
       }
     }
+  };
+  const deadline = setTimeout(() => {
+    watchdog.abort(new Error("launcher fixture timed out"));
+    stop();
   }, 20_000);
   const readAll = async (stream) => {
     const chunks = [];
@@ -318,15 +345,18 @@ async function launch(dir, env, { cancel, ready, during, signalDelay }) {
         // pnpm forwards INT and TERM. HUP and the held start() target the recorded Node PID.
         const { pid } = JSON.parse(await readFile(join(dir, "launcher.json"), "utf8"));
         if (during) {
-          const stopped = /^State:\s+[Tt]/m;
-          await waitForProcess(pid, (status) => stopped.test(status), "the SIGSTOP gate", watchdog.signal);
+          const taskDir = "/proc/" + pid + "/task";
+          await waitForProcess(pid, (status) => {
+            assert.match(status, /^TracerPid:\s+0$/m, "the SIGSTOP gate runs untraced");
+            return allThreadsStopped(taskDir);
+          }, "the SIGSTOP gate", watchdog.signal);
           try {
             assert.equal(await present(join(dir, "spawn-returned")), false);
             assert.equal(process.kill(pid, cancel), true);
             // SIGTERM is process-directed. Confirm its bit in the stopped Node's shared queue.
             const mask = 1n << BigInt(osConstants.signals[cancel] - 1);
-            const pending = (status) => {
-              assert.match(status, stopped, "launcher stays stopped until the signal is queued");
+            const pending = async (status) => {
+              assert.ok(await allThreadsStopped(taskDir), "all launcher threads stay stopped until the signal is queued");
               return (BigInt("0x" + /^ShdPnd:\s+([0-9a-f]+)/mi.exec(status)[1]) & mask) !== 0n;
             };
             await waitForProcess(pid, pending, "queued SIGTERM", watchdog.signal);
@@ -339,6 +369,7 @@ async function launch(dir, env, { cancel, ready, during, signalDelay }) {
         }
       } catch (error) {
         cancellationError = error;
+        stop();
       } finally {
         lines.close();
       }
@@ -375,7 +406,7 @@ async function assertTrace(trace, expected, privateValues) {
 }
 
 async function runRow(t, [folder, image, offline, debug, outcome], {
-  extraEnv = {}, symlinked = false, configured = true, production = false, signalDelay,
+  extraEnv = {}, symlinked = false, configured = true, production = false, signalDelay, bashShim, inheritedShellEnv,
 } = {}) {
   const root = await scratch(t);
   const dir = symlinked ? join(root, "scratch-alias") : root;
@@ -432,11 +463,11 @@ async function runRow(t, [folder, image, offline, debug, outcome], {
   const privateValues = [existing, drop, missing, ...Object.values(mark), ...Object.values(location), imageValues[image], heap]
     .filter(Boolean).map((value) => Buffer.from(value));
 
-  const { status, signal, out, err, trace, expected } = await launch(dir, env, { cancel, ready, during, signalDelay });
+  const { status, signal, out, err, trace, expected } = await launch(dir, env, { cancel, ready, during, signalDelay, bashShim, inheritedShellEnv });
   for (const value of privateValues) assert.ok(!err.includes(value), "no private bytes in stderr");
   assert.equal(signal, null);
   const expectedStatus = before ? signalStatus[outcome] : native ? 143 : override ? 1
-    : during || running ? signalStatus[cancel] : outcome === "accepted" ? 0 : 1;
+    : during || running ? signalStatus[cancel] : outcome === "accepted" ? 0 : outcome === "exit-13" ? 13 : 1;
   assert.equal(status, expectedStatus);
   const expectedError = override ? '{"verdict":"FAIL","code":"image-override"}\n'
     : outcome === "spawn-error" && attempted ? '{"verdict":"FAIL","code":"worker"}\n' : "";
@@ -452,7 +483,7 @@ async function runRow(t, [folder, image, offline, debug, outcome], {
   if ((during || running) && imported) {
     assert.equal(await readFile(join(dir, "cleaned-" + cancel), "utf8"), cancel === "SIGTERM" ? "1" : "37");
   }
-  if (strace) {
+  if (trace) {
     expected.push(["env", "-i", "-S", split], ["node", nodeFlag, proofScript]);
     if (spawned) expected.push([
       process.execPath, ...(outcome === "killed" ? ["--import", preImport] : []), nodeFlag, await realpath(join(dir, workerScript)),
@@ -469,6 +500,12 @@ for (const row of rows) {
 
 test("accepted launch uses production spawn without worker arguments", (t) =>
   runRow(t, ["existing", "unset", "unset", "unset", "accepted"], { production: true }));
+
+test("debug launch uses production spawn without worker arguments", (t) =>
+  runRow(t, ["existing", "unset", "unset", "on", "accepted"], { production: true }));
+
+test("production launcher preserves an uncancelled worker exit 13", (t) =>
+  runRow(t, ["existing", "unset", "unset", "unset", "exit-13"], { production: true }));
 
 test("launcher trace resolves the worker path under symlinked scratch", (t) =>
   runRow(t, ["existing", "unset", "unset", "unset", "accepted"], { symlinked: true }));
@@ -497,3 +534,26 @@ test("pnpm PID-only cancellation waits for running-worker cleanup", async (t) =>
 
 test("parent watchdog allows a deliberately delayed HUP before spawn", (t) =>
   runRow(t, ["existing", "unset", "unset", "on", "SIGHUP"], { signalDelay: 5500 }));
+
+test("the recipe hook leaves a Bash pnpm shim alone", (t) =>
+  runRow(t, ["existing", "unset", "unset", "on", "SIGHUP"], { bashShim: true }));
+
+test("pnpm fixtures discard inherited Bash startup modes", async (t) => {
+  for (const inheritedShellEnv of [{ POSIXLY_CORRECT: "1" }, { SHELLOPTS: "posix" }]) {
+    await t.test(Object.keys(inheritedShellEnv)[0], (t) =>
+      runRow(t, ["existing", "unset", "unset", "on", "SIGHUP"], { inheritedShellEnv }));
+  }
+});
+
+test("the held-start gate requires every thread to be job-stopped", async (t) => {
+  const taskDir = await scratch(t);
+  for (const tid of ["1", "2"]) {
+    await mkdir(join(taskDir, tid));
+    await writeFile(join(taskDir, tid, "status"), "State:\tT (stopped)\n");
+  }
+  assert.equal(await allThreadsStopped(taskDir), true);
+  for (const state of ["t (tracing stop)", "S (sleeping)"]) {
+    await writeFile(join(taskDir, "2", "status"), "State:\t" + state + "\n");
+    assert.equal(await allThreadsStopped(taskDir), false);
+  }
+});
