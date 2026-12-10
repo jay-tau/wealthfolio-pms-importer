@@ -105,11 +105,15 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
 
   // Any nonempty image override is refused, offline or not, before the worker starts.
   const image = "fixture zq7imgtoken image:1";
-  const refusals = [
-    ...[image, "   ", "fixture/image:1", DEFAULT_IMAGE].map((value) => ({ ...env, PMS_SPIKE_IMAGE: value })),
-    { ...env, PMS_PROOF_OFFLINE_ONLY: "", PMS_SPIKE_IMAGE: image },
-    { ...base, PMS_SPIKE_IMAGE: image },
-  ];
+  // Every image value, with offline mode on and off and debug on and off, plus the bare environment.
+  const refusals = [{ ...base, PMS_SPIKE_IMAGE: image }];
+  for (const value of [image, "   ", "fixture/image:1", DEFAULT_IMAGE]) {
+    for (const offline of ["1", ""]) {
+      for (const debug of ["", "1"]) {
+        refusals.push({ ...env, PMS_PROOF_OFFLINE_ONLY: offline, PMS_PROOF_DEBUG_CONSOLE: debug, PMS_SPIKE_IMAGE: value });
+      }
+    }
+  }
   for (const refusedEnv of refusals) {
     await rm(join(dir, "worker-imported"), { force: true });
     const refused = spawnSync("sh", ["spike/proof-launch.sh"], { cwd: dir, encoding: "utf8", env: refusedEnv });
@@ -150,9 +154,12 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
       assert.equal(refused.stderr, '{"verdict":"FAIL","code":"image-override"}\n');
       assert.equal(refused.stdout, "");
       const refusedTrace = await readFile(refusedLog, "utf8");
-      for (const value of [...privateValues, image, "zq7imgtoken"]) {
+      const own = refusedEnv.PMS_SPIKE_IMAGE;
+      for (const value of [...privateValues, "zq7imgtoken", `PMS_SPIKE_IMAGE=${own}`]) {
         assert.ok(!refusedTrace.includes(hex(value)), "a refusal keeps private fixture values out of argv");
       }
+      // The image itself, whole or as a lone argument (a whitespace-only value can only show that way).
+      assert.ok(own.trim() ? !refusedTrace.includes(hex(own)) : !refusedTrace.includes(`"${hex(own)}"`), "the refused image stays out of argv");
     }
   });
 });
