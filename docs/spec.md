@@ -1858,9 +1858,7 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   probe's account has no earlier position, so it doesn't show the last calculated holdings coming
   back), holdings floats (the cash figure only), how soon `onUpdateComplete` follows an import, and
   `crypto.randomUUID` on 127.0.0.1 (a secure context: not a plain-HTTP install on a LAN address).
-- **Private proof run** (manual): the user's real exports in a throwaway, unpaired Wealthfolio
-  profile, never the live one. Real files, the profile and notes stay outside the repo;
-  `.gitignore` covers `*.db`, `*.sqlite*` and `proof*/`.
+- **Private proof run** (manual): `PMS_PROOF_DIR=/absolute/path/to/drops pnpm proof` compares offline and throwaway real-host imports and reports only counts, verdicts, fixed codes and positions.
 
 ## 12. Packaging and permissions
 

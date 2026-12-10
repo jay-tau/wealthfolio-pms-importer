@@ -103,6 +103,11 @@ checks that no row of that submission lands later, and checks the other items of
 show on the web build. It writes under a new `/var/tmp/pms-realhost-XXXXXX` and removes both
 containers. Not in CI.
 
+`PMS_PROOF_DIR=/absolute/path/to/drops pnpm proof` runs the private proof with the same Docker,
+Chromium and port requirements, reading one drop per immediate subfolder in name order.
+It evaluates and imports through the fake host, repeats the drops on one throwaway server,
+and prints the mode-0700 run folder under `/var/tmp` containing counts, verdicts and the add-on build.
+
 `pnpm bombadil` runs [Bombadil](https://github.com/antithesishq/bombadil)'s UI properties
 (`tests/bombadil/spec.ts`) on the browser test's harness in Playwright's Chromium, made-up fixtures
 only, for three minutes by default (`--time-limit 10m` for longer). Bombadil is a dev dependency;

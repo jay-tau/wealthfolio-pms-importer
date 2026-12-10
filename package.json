@@ -36,6 +36,8 @@
     "test:sweep:rest": "node --test --test-concurrency=1 tests/sweep/host-change-import-recovery.test.ts tests/sweep/host-change-other.test.ts",
     "spike": "node spike/run.mjs",
     "realhost": "node spike/realhost.mjs",
+    "proof": "node --disable-warning=ExperimentalWarning spike/proof.mjs",
+    "test:proof": "node --test --test-concurrency=1 \"tests/proof-*.test.{mjs,ts}\"",
     "bombadil": "node tests/bombadil/run.mjs",
     "changelog": "node scripts/changelog.mjs"
   },
