@@ -78,8 +78,10 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
     DOCKER_CONFIG: "/fixture/'équipe'\nzq7cfgtoken", PLAYWRIGHT_BROWSERS_PATH: '/fixture/"δοκιμή"\\dir',
     PMS_PROOF_OFFLINE_ONLY: "1", PMS_SPIKE_PORT: "19001",
   };
-  // "zq7privtoken" is a whole word, so it stays visible in argv even if the shell splits the path.
-  const directory = "fictional zq7privtoken path 雪 $HOME \\folder \"double\" 'single' \t\n  ";
+  // An existing absolute folder, as a real run passes. "zq7privtoken" is a whole word, so it stays
+  // visible in argv even if the shell splits the path.
+  const directory = join(dir, "fictional zq7privtoken path 雪 $HOME \\folder \"double\" 'single' \t\n  ");
+  await mkdir(directory);
   const heap = join(dir, "fixture.heap");
   await writeFile(heap, "fixture heap");
   const blocked = {
@@ -108,7 +110,10 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
   // Every image value, with offline mode on and off and debug on and off, plus the bare environment.
   // The populated rows point at an existing absolute folder, as a real run would.
   const realDirectory = await mkdtemp(join(dir, "zq7realdir exports "));
-  const refusals = [{ ...base, PMS_SPIKE_IMAGE: image }];
+  const drop = join(realDirectory, "01 zq7drop week");
+  await mkdir(drop);
+  const missingDirectory = join(dir, "zq7missing exports");
+  const refusals = [{ ...base, PMS_SPIKE_IMAGE: image }, { ...env, PMS_PROOF_DIR: missingDirectory, PMS_SPIKE_IMAGE: image }];
   for (const value of [image, "   ", "\n\n\n", "fixture/image:1", DEFAULT_IMAGE]) {
     for (const offline of ["1", ""]) {
       for (const debug of ["", "1"]) {
@@ -134,9 +139,15 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
     const stdout = execFileSync("strace", ["-f", "-e", "trace=execve,execveat", "-s", "65535", "-xx", "-o", log, "sh", "spike/proof-launch.sh"],
       { cwd: dir, encoding: "utf8", env });
     assert.deepEqual(JSON.parse(stdout), { directory, env: { ...base, ...settings } });
-    const trace = await readFile(log, "utf8");
     const hex = (value) => [...Buffer.from(value)].map((byte) => `\\x${byte.toString(16).padStart(2, "0")}`).join("");
-    assert.ok(trace.includes(hex("proof-worker.mjs")), "trace reaches the stub worker");
+    // Only the argv arrays of execve and execveat records, not the executable pathnames. With -xx every
+    // byte inside a string is escaped, so the first "]" closes the array.
+    const argvOf = async (file) => (await readFile(file, "utf8")).split("\n")
+      .map((line) => /exec(?:ve|veat)\(.*?\[(.*?)\], 0x/.exec(line)?.[1] ?? "").join("\n");
+    // The worker is the exec whose script argument ends in proof-worker.mjs.
+    const worker = `${hex("proof-worker.mjs")}"`;
+    const trace = await argvOf(log);
+    assert.ok(trace.includes(worker), "trace reaches the stub worker");
     const privateValues = [directory, "zq7privtoken", "zq7hosttoken", "zq7ctxtoken", "zq7cfgtoken",
       settings.DOCKER_HOST, settings.DOCKER_CONTEXT, settings.DOCKER_CONFIG, settings.PLAYWRIGHT_BROWSERS_PATH];
     for (const value of privateValues) assert.ok(!trace.includes(hex(value)), "each exec keeps private fixture values out of argv");
@@ -144,7 +155,8 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
     for (const name of [...Object.keys(base), ...Object.keys(emptySettings)]) {
       assert.ok(trace.includes(hex(name + "=${" + name + "}")), "env argv contains the literal placeholder");
     }
-    assert.ok(!trace.includes(`${hex("/awk")}"`), "no awk process runs");
+    // Executable pathnames are in the raw record: no exec of any awk.
+    assert.ok(!(await readFile(log, "utf8")).includes(`${hex("/awk")}"`), "no awk process runs");
     assert.equal(await readFile(heap, "utf8"), "fixture heap");
 
     // Every refusal keeps the image and every other private value out of argv too, offline or not.
@@ -155,13 +167,13 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
       assert.equal(refused.status, 1);
       assert.equal(refused.stderr, '{"verdict":"FAIL","code":"image-override"}\n');
       assert.equal(refused.stdout, "");
-      const refusedTrace = await readFile(refusedLog, "utf8");
+      const refusedTrace = await argvOf(refusedLog);
       const own = refusedEnv.PMS_SPIKE_IMAGE;
       // The launcher's own argv has single spaces and no newlines, so even a whitespace-only image can't hide.
-      for (const value of [...privateValues, realDirectory, "zq7realdir", "zq7imgtoken", own]) {
+      for (const value of [...privateValues, realDirectory, "zq7realdir", drop, "zq7drop", missingDirectory, "zq7missing", "zq7imgtoken", own]) {
         assert.ok(!refusedTrace.includes(hex(value)), "a refusal keeps private fixture values out of argv");
       }
-      assert.ok(!refusedTrace.includes(hex("proof-worker.mjs")), "a refusal never execs the worker");
+      assert.ok(!refusedTrace.includes(worker), "a refusal never execs the worker");
     }
   });
 });
