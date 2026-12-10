@@ -82,6 +82,8 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
   // visible in argv even if the shell splits the path.
   const directory = join(dir, "fictional zq7privtoken path 雪 $HOME \\folder \"double\" 'single' \t\n  ");
   await mkdir(directory);
+  const acceptedDrop = join(directory, "01 zq7acceptdrop week");
+  await mkdir(acceptedDrop);
   const heap = join(dir, "fixture.heap");
   await writeFile(heap, "fixture heap");
   const blocked = {
@@ -113,11 +115,15 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
   const drop = join(realDirectory, "01 zq7drop week");
   await mkdir(drop);
   const missingDirectory = join(dir, "zq7missing exports");
-  const refusals = [{ ...base, PMS_SPIKE_IMAGE: image }, { ...env, PMS_PROOF_DIR: missingDirectory, PMS_SPIKE_IMAGE: image }];
-  for (const value of [image, "   ", "\n\n\n", "fixture/image:1", DEFAULT_IMAGE]) {
-    for (const offline of ["1", ""]) {
-      for (const debug of ["", "1"]) {
-        refusals.push({ ...env, PMS_PROOF_DIR: realDirectory, PMS_PROOF_OFFLINE_ONLY: offline, PMS_PROOF_DEBUG_CONSOLE: debug, PMS_SPIKE_IMAGE: value });
+  // The whole grid: an existing folder with a drop and a missing folder, every image value, offline mode
+  // on and off, and debug on and off.
+  const refusals = [{ ...base, PMS_SPIKE_IMAGE: image }];
+  for (const folder of [realDirectory, missingDirectory]) {
+    for (const value of [image, "   ", "\n\n\n", "fixture/image:1", DEFAULT_IMAGE]) {
+      for (const offline of ["1", ""]) {
+        for (const debug of ["", "1"]) {
+          refusals.push({ ...env, PMS_PROOF_DIR: folder, PMS_PROOF_OFFLINE_ONLY: offline, PMS_PROOF_DEBUG_CONSOLE: debug, PMS_SPIKE_IMAGE: value });
+        }
       }
     }
   }
@@ -148,7 +154,7 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
     const worker = `${hex("proof-worker.mjs")}"`;
     const trace = await argvOf(log);
     assert.ok(trace.includes(worker), "trace reaches the stub worker");
-    const privateValues = [directory, "zq7privtoken", "zq7hosttoken", "zq7ctxtoken", "zq7cfgtoken",
+    const privateValues = [directory, "zq7privtoken", acceptedDrop, "zq7acceptdrop", "zq7hosttoken", "zq7ctxtoken", "zq7cfgtoken",
       settings.DOCKER_HOST, settings.DOCKER_CONTEXT, settings.DOCKER_CONFIG, settings.PLAYWRIGHT_BROWSERS_PATH];
     for (const value of privateValues) assert.ok(!trace.includes(hex(value)), "each exec keeps private fixture values out of argv");
     assert.ok(trace.includes(`"${hex("-i")}", "${hex("-S")}"`));
