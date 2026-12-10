@@ -270,7 +270,15 @@ async function makeFixture(dir, outcome, production) {
     'import { spawn } from "node:child_process";',
     'import { writeFileSync } from "node:fs";',
     'import { checkLauncherExit } from "./private-check.mjs";',
-    'process.on("exit", checkLauncherExit);',
+    'const emit = process.emit;',
+    'process.emit = function (event, ...args) {',
+    '  const emitted = emit.call(this, event, ...args);',
+    '  if (event === "exit") {',
+    '    checkLauncherExit();',
+    '    writeFileSync("launcher-exit-checked", "");',
+    '  }',
+    '  return emitted;',
+    '};',
     'writeFileSync("launcher.json", JSON.stringify({ env: process.env, pid: process.pid }));',
     'const outcome = ' + JSON.stringify(outcome) + ';',
     'const signal = ' + JSON.stringify(signal) + ';',
@@ -525,6 +533,7 @@ async function runRow(t, [folder, image, offline, debug, outcome], {
 
   await writeFile(join(dir, "private-title-marker"), JSON.stringify(privateValues.map(String)));
   const { status, signal, out, err, trace, expected } = await launch(dir, env, { cancel, ready, during, bashShim, inheritedShellEnv });
+  assert.equal(await present(join(dir, "launcher-exit-checked")), !production);
   assert.equal(await present(join(dir, "leak")), false, "worker found private data or unexpected argv");
   for (const value of privateValues) assert.ok(!err.includes(value), "no private bytes in stderr");
   assert.equal(signal, null);
@@ -617,6 +626,9 @@ test("debug launch uses production spawn without worker arguments", (t) =>
 
 test("production launcher preserves an uncancelled worker exit 13", (t) =>
   runRow(t, ["existing", "unset", "unset", "unset", "exit-13"], { production: true }));
+
+test("instrumented launcher checks privacy after an uncancelled worker exit 13", (t) =>
+  runRow(t, ["existing", "unset", "unset", "unset", "exit-13"]));
 
 test("launcher trace resolves the worker path under symlinked scratch", (t) =>
   runRow(t, ["existing", "unset", "unset", "unset", "accepted"], { symlinked: true }));
