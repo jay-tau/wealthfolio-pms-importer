@@ -111,9 +111,10 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
   const { PMS_PROOF_OFFLINE_ONLY: _envOffline, ...envOnline } = env;
   const accepted = [];
   for (const offline of [undefined, "", "1"]) {
-    for (const debug of ["", "1"]) {
+    for (const debug of [undefined, "", "1"]) {
+      const { PMS_PROOF_DEBUG_CONSOLE: _debug, ...envBase } = envOnline;
       accepted.push({
-        env: { ...envOnline, ...(offline === undefined ? {} : { PMS_PROOF_OFFLINE_ONLY: offline }), PMS_PROOF_DEBUG_CONSOLE: debug },
+        env: { ...envBase, ...(offline === undefined ? {} : { PMS_PROOF_OFFLINE_ONLY: offline }), ...(debug === undefined ? {} : { PMS_PROOF_DEBUG_CONSOLE: debug }) },
         expected: { ...base, ...settingsOnline, ...(offline ? { PMS_PROOF_OFFLINE_ONLY: offline } : {}), ...(debug ? { PMS_PROOF_DEBUG_CONSOLE: debug } : {}) },
       });
     }
@@ -167,6 +168,21 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
       .map((line) => /exec(?:ve|veat)\(.*?\[(.*?)\], 0x/.exec(line)?.[1] ?? "").join("\n");
     // The worker is the exec whose script argument ends in proof-worker.mjs.
     const worker = `${hex("proof-worker.mjs")}"`;
+    // Each exec's argv, decoded. A PATH search repeats one argv, so consecutive repeats collapse. Comparing
+    // the whole list catches a private value in any encoding, not only the raw bytes searched below.
+    const execsOf = async (file) => {
+      const all = (await readFile(file, "utf8")).split("\n").flatMap((line) => {
+        const list = /exec(?:ve|veat)\(.*?\[(.*?)\], 0x/.exec(line)?.[1];
+        return list === undefined ? [] : [[...list.matchAll(/"((?:\\x[0-9a-f]{2})*)"/g)]
+          .map(([, bytes]) => Buffer.from(bytes.replaceAll("\\x", ""), "hex").toString("utf8"))];
+      });
+      return all.filter((argv, i) => i === 0 || JSON.stringify(argv) !== JSON.stringify(all[i - 1]));
+    };
+    const split = /'([^']*)'/.exec(await readFile(join(dir, "spike", "proof-launch.sh"), "utf8"))[1];
+    const launcherExecs = [["sh", "spike/proof-launch.sh"], ["env", "-i", "-S", split],
+      ["node", "--disable-warning=ExperimentalWarning", "spike/proof.mjs"]];
+    const acceptedExecs = [...launcherExecs,
+      [process.execPath, "--disable-warning=ExperimentalWarning", join(dir, "spike", "proof-worker.mjs")]];
     const privateValues = [directory, mark.priv, acceptedDrop, mark.accept, mark.host, mark.ctx, mark.cfg, mark.browser,
       settings.DOCKER_HOST, settings.DOCKER_CONTEXT, settings.DOCKER_CONFIG, settings.PLAYWRIGHT_BROWSERS_PATH];
     // Every accepted case traced: the last trace stays in `log` for the checks below.
@@ -179,6 +195,7 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
       assert.equal(run.stderr, "", "a traced accepted launch writes nothing to stderr");
       assert.deepEqual(JSON.parse(run.stdout), { directory, env: expected });
       trace = await argvOf(log);
+      assert.deepEqual(await execsOf(log), acceptedExecs, "each exec's argv is exactly the expected one");
       assert.ok(trace.includes(worker), "trace reaches the stub worker");
       for (const value of privateValues) assert.ok(!trace.includes(hex(value)), "each exec keeps private fixture values out of argv");
     }
@@ -199,6 +216,7 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
       assert.equal(refused.stderr, '{"verdict":"FAIL","code":"image-override"}\n');
       assert.equal(refused.stdout, "");
       const refusedTrace = await argvOf(refusedLog);
+      assert.deepEqual(await execsOf(refusedLog), launcherExecs, "a refusal execs exactly the launcher chain");
       const own = refusedEnv.PMS_SPIKE_IMAGE;
       // The launcher's own argv has single spaces and no newlines, so even a whitespace-only image can't hide.
       for (const value of [...privateValues, realDirectory, mark.real, drop, mark.drop, missingDirectory, mark.missing, mark.img, own]) {
@@ -254,25 +272,31 @@ test("proof exits 1 for an ordinary worker failure or a worker killed before imp
   const failure = await shellProofFixture(t);
   const worker = join(failure, "spike", "proof-worker.mjs");
   await writeFile(worker, (await readFile(worker, "utf8")) + "\nprocess.exitCode = 1;\n");
-  const launch = (cwd) => spawnSync("sh", ["spike/proof-launch.sh"], { cwd, encoding: "utf8", env: fixtureEnv(cwd) });
-  const failed = launch(failure);
+  // A private folder is set, and a failing worker must still leave stderr empty.
+  const launch = async (cwd) => {
+    const folder = await mkdtemp(join(cwd, "zq7failfolder "));
+    return spawnSync("sh", ["spike/proof-launch.sh"], { cwd, encoding: "utf8", env: { ...fixtureEnv(cwd), PMS_PROOF_DIR: folder } });
+  };
+  const failed = await launch(failure);
   assert.equal(failed.status, 1);
   assert.equal(failed.signal, null);
+  assert.equal(failed.stderr, "");
   assert.equal(await readFile(join(failure, "worker-imported"), "utf8"), "");
 
   const killed = await shellProofFixture(t, `launchProof({ start: (command, args, options) =>
     spawn(command, ["--import", "data:text/javascript,process.kill(process.pid,%22SIGTERM%22)", ...args], options)
   })`);
-  const closed = launch(killed);
+  const closed = await launch(killed);
   assert.equal(closed.status, 1);
   assert.equal(closed.signal, null);
+  assert.equal(closed.stderr, "");
   assert.equal(closed.stdout, "");
   await assert.rejects(stat(join(killed, "worker-imported")), { code: "ENOENT" });
 });
 
 const cancellationStatuses = [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]];
 
-async function startPnpmProof(dir, ready) {
+async function startPnpmProof(dir, ready, extraEnv = {}) {
   const { packageManager, scripts } = JSON.parse(await readFile("package.json", "utf8"));
   await writeFile(join(dir, "package.json"), JSON.stringify({ name: "fixture-launcher", private: true, packageManager,
     scripts: { "fixture-proof": scripts.proof } }));
@@ -283,7 +307,7 @@ async function startPnpmProof(dir, ready) {
   const child = spawn("pnpm", ["--config.script-shell=/bin/bash", "--silent", "run", "fixture-proof"], {
     cwd: dir,
     env: { ...process.env, BASH_ENV: bashEnv, PMS_PROOF_DIR: "", PMS_PROOF_DEBUG_CONSOLE: "", PMS_SPIKE_IMAGE: "",
-      npm_config_manage_package_manager_versions: "false", npm_config_update_notifier: "false" },
+      npm_config_manage_package_manager_versions: "false", npm_config_update_notifier: "false", ...extraEnv },
     stdio: ["ignore", "pipe", "inherit"],
   });
   const exited = once(child, "exit");
@@ -310,7 +334,8 @@ test("pnpm delivers PID-only cancellation and waits for worker cleanup", async (
 });
 
 test("pnpm cancellation before spawn exits with the signal status without starting a worker", async (t) => {
-  for (const [signal, status] of cancellationStatuses) {
+  // Debug off and on: debug mode must not skip the pre-spawn cancellation check.
+  for (const [signal, status, debug] of cancellationStatuses.flatMap((row) => [[...row, ""], [...row, "1"]])) {
     const dir = await shellProofFixture(t, `launchProof({ pause: () => {
       console.log("before-spawn");
       return new Promise((resolve) => setTimeout(resolve, 250));
@@ -318,9 +343,9 @@ test("pnpm cancellation before spawn exits with the signal status without starti
       writeFileSync("spawn-called", "");
       return spawn(...args);
     } })`);
-    const { cancel, exited } = await startPnpmProof(dir, "before-spawn");
+    const { cancel, exited } = await startPnpmProof(dir, "before-spawn", { PMS_PROOF_DEBUG_CONSOLE: debug });
     assert.equal(await cancel(signal), true);
-    assert.deepEqual(await exited, [status, null], signal);
+    assert.deepEqual(await exited, [status, null], `${signal} debug=${debug}`);
     await assert.rejects(stat(join(dir, "spawn-called")), { code: "ENOENT" });
     await assert.rejects(stat(join(dir, "worker-started")), { code: "ENOENT" });
   }
