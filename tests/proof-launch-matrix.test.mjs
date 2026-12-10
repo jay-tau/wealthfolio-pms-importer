@@ -12,34 +12,50 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { launchProof } from "../spike/proof.mjs";
 import { DEFAULT_IMAGE } from "../spike/safety.mjs";
 
-test("proof entrypoint latches the first signal before spawn returns and forwards the input through stdin", async () => {
-  const signals = new EventEmitter();
-  const errors = [];
-  const kills = [];
+for (const [first, second, status] of [["SIGTERM", "SIGINT", 143], ["SIGINT", "SIGTERM", 130]]) {
+  test("proof entrypoint latches " + first + " before spawn returns and forwards the input through stdin", async () => {
+    const signals = new EventEmitter();
+    const errors = [];
+    const kills = [];
+    const child = new EventEmitter();
+    child.stdin = new EventEmitter();
+    child.kill = (event) => kills.push(event);
+    child.stdin.end = (data) => {
+      assert.equal(data, "fixture directory");
+      signals.emit(second);
+      assert.equal(signals.listenerCount("SIGHUP"), 1);
+      child.emit("close", 7);
+    };
+    const start = (node, args, { env, stdio }) => {
+      assert.equal(node, process.execPath);
+      assert.match(args.at(-1), /proof-worker\.mjs$/);
+      assert.deepEqual(env, { PATH: "/bin", PMS_PROOF_DEBUG_CONSOLE: "1" });
+      assert.deepEqual(stdio, ["pipe", "inherit", "inherit"]);
+      signals.emit(first);
+      return child;
+    };
+    assert.equal(await launchProof({ env: { PATH: "/bin", PMS_PROOF_DIR: "fixture directory", PMS_SPIKE_IMAGE: "",
+      PMS_SPIKE_PORT: "", PMS_PROOF_DEBUG_CONSOLE: "1" }, signals, start }), status);
+    assert.deepEqual(kills, [first]);
+    assert.equal(signals.listenerCount("SIGTERM"), 0);
+    assert.equal(await launchProof({ env: { PMS_SPIKE_IMAGE: "override" }, start: () => assert.fail("spawned worker"),
+      stderr: (line) => errors.push(JSON.parse(line)) }), 1);
+    assert.deepEqual(errors, [{ verdict: "FAIL", code: "image-override" }]);
+  });
+}
+
+test("proof entrypoint preserves the worker close status after EPIPE without logging", async () => {
   const child = new EventEmitter();
-  child.stdin = new EventEmitter();
-  child.kill = (event) => kills.push(event);
-  child.stdin.end = (data) => {
-    assert.equal(data, "fixture directory");
-    signals.emit("SIGINT");
-    assert.equal(signals.listenerCount("SIGHUP"), 1);
-    child.emit("close", 7);
-  };
-  const start = (node, args, { env, stdio }) => {
-    assert.equal(node, process.execPath);
-    assert.match(args.at(-1), /proof-worker\.mjs$/);
-    assert.deepEqual(env, { PATH: "/bin", PMS_PROOF_DEBUG_CONSOLE: "1" });
-    assert.deepEqual(stdio, ["pipe", "inherit", "inherit"]);
-    signals.emit("SIGTERM");
-    return child;
-  };
-  assert.equal(await launchProof({ env: { PATH: "/bin", PMS_PROOF_DIR: "fixture directory", PMS_SPIKE_IMAGE: "",
-    PMS_SPIKE_PORT: "", PMS_PROOF_DEBUG_CONSOLE: "1" }, signals, start }), 143);
-  assert.deepEqual(kills, ["SIGTERM"]);
-  assert.equal(signals.listenerCount("SIGTERM"), 0);
-  assert.equal(await launchProof({ env: { PMS_SPIKE_IMAGE: "override" }, start: () => assert.fail("spawned worker"),
-    stderr: (line) => errors.push(JSON.parse(line)) }), 1);
-  assert.deepEqual(errors, [{ verdict: "FAIL", code: "image-override" }]);
+  const errors = [];
+  child.stdin = Object.assign(new EventEmitter(), {
+    end() {
+      child.stdin.emit("error", Object.assign(new Error("broken pipe"), { code: "EPIPE" }));
+      child.emit("close", 7);
+    },
+  });
+  assert.equal(await launchProof({ env: { PMS_PROOF_DIR: "fixture directory" },
+    start: () => child, stderr: (line) => errors.push(line) }), 7);
+  assert.deepEqual(errors, []);
 });
 
 test("proof entrypoint keeps waiting for the worker to close after an error", async () => {
@@ -147,6 +163,11 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 assert.equal(process.argv.length, 2, "worker expects no positional arguments");
 writeFileSync("worker-imported", "");
+if (existsSync("private-title-marker")) {
+  const marker = readFileSync("private-title-marker", "utf8");
+  assert.ok(!readFileSync("/proc/" + process.ppid + "/cmdline", "utf8").includes(marker),
+    "launcher process title contains the private directory marker");
+}
 if (!existsSync("launcher.json")) {
   const pid = process.ppid;
   const env = Object.fromEntries(readFileSync("/proc/" + pid + "/environ", "utf8").split("\\0").filter(Boolean).map((setting) => {
@@ -497,6 +518,32 @@ const rows = launchRows();
 for (const row of rows) {
   test("launcher matrix: " + row.join(" / "), (t) => runRow(t, row));
 }
+
+test("production launcher keeps the directory out of its live process title", async (t) => {
+  const dir = await scratch(t);
+  await makeFixture(dir, "accepted", true);
+  const marker = "pms-" + randomBytes(6).toString("hex");
+  await writeFile(join(dir, "private-title-marker"), marker);
+  const result = spawnSync("sh", ["spike/proof-launch.sh"], {
+    cwd: dir, env: { ...environment(dir), PMS_PROOF_DIR: marker }, encoding: "utf8", timeout: 5000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(await present(join(dir, "worker-imported")), true);
+});
+
+test("TERM during the shell-to-Node handoff terminates before worker startup", async (t) => {
+  const dir = await scratch(t);
+  await makeFixture(dir, "accepted", true);
+  await writeFile(join(dir, "env"), '#!/bin/sh\nkill -TERM "$$"\nexec /usr/bin/env "$@"\n', { mode: 0o755 });
+  const env = environment(dir);
+  const result = spawnSync("sh", ["spike/proof-launch.sh"], {
+    cwd: dir, env: { ...env, PATH: dir + delimiter + env.PATH }, timeout: 5000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.signal, "SIGTERM");
+  assert.equal(await present(join(dir, "worker-imported")), false);
+});
 
 test("accepted launch uses production spawn without worker arguments", (t) =>
   runRow(t, ["existing", "unset", "unset", "unset", "accepted"], { production: true }));
