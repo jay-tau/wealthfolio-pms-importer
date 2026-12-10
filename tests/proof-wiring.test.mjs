@@ -106,11 +106,13 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
   // Any nonempty image override is refused, offline or not, before the worker starts.
   const image = "fixture zq7imgtoken image:1";
   // Every image value, with offline mode on and off and debug on and off, plus the bare environment.
+  // The populated rows point at an existing absolute folder, as a real run would.
+  const realDirectory = await mkdtemp(join(dir, "zq7realdir exports "));
   const refusals = [{ ...base, PMS_SPIKE_IMAGE: image }];
-  for (const value of [image, "   ", "fixture/image:1", DEFAULT_IMAGE]) {
+  for (const value of [image, "   ", "\n\n\n", "fixture/image:1", DEFAULT_IMAGE]) {
     for (const offline of ["1", ""]) {
       for (const debug of ["", "1"]) {
-        refusals.push({ ...env, PMS_PROOF_OFFLINE_ONLY: offline, PMS_PROOF_DEBUG_CONSOLE: debug, PMS_SPIKE_IMAGE: value });
+        refusals.push({ ...env, PMS_PROOF_DIR: realDirectory, PMS_PROOF_OFFLINE_ONLY: offline, PMS_PROOF_DEBUG_CONSOLE: debug, PMS_SPIKE_IMAGE: value });
       }
     }
   }
@@ -155,11 +157,11 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
       assert.equal(refused.stdout, "");
       const refusedTrace = await readFile(refusedLog, "utf8");
       const own = refusedEnv.PMS_SPIKE_IMAGE;
-      for (const value of [...privateValues, "zq7imgtoken", `PMS_SPIKE_IMAGE=${own}`]) {
+      // The launcher's own argv has single spaces and no newlines, so even a whitespace-only image can't hide.
+      for (const value of [...privateValues, realDirectory, "zq7realdir", "zq7imgtoken", own]) {
         assert.ok(!refusedTrace.includes(hex(value)), "a refusal keeps private fixture values out of argv");
       }
-      // The image itself, whole or as a lone argument (a whitespace-only value can only show that way).
-      assert.ok(own.trim() ? !refusedTrace.includes(hex(own)) : !refusedTrace.includes(`"${hex(own)}"`), "the refused image stays out of argv");
+      assert.ok(!refusedTrace.includes(hex("proof-worker.mjs")), "a refusal never execs the worker");
     }
   });
 });
