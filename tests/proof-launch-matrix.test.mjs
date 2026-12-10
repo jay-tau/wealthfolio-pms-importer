@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { EventEmitter, once } from "node:events";
-import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { constants } from "node:fs";
+import { access, copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { constants as osConstants } from "node:os";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -89,6 +91,7 @@ function launchRows() {
     ["existing", "unset", "unset", "unset", "failed"],
     ["existing", "unset", "unset", "unset", "killed"],
     ["existing", "unset", "unset", "unset", "spawn-error"],
+    ["existing", "unset", "unset", "on", "spawn-error"],
     ...["SIGINT", "SIGTERM", "SIGHUP"].flatMap((signal) => ["empty", "on"].map((debug) =>
       ["existing", "unset", "unset", debug, signal])),
     ["existing", "unset", "unset", "unset", "during-spawn"],
@@ -117,8 +120,9 @@ const script = "spike/proof-launch.sh";
 const nodeFlag = "--disable-warning=ExperimentalWarning";
 const proofScript = "spike/proof.mjs";
 const workerScript = "spike/proof-worker.mjs";
-const recipe = "exec sh spike/proof-launch.sh";
-const packageManager = JSON.parse(await readFile("package.json", "utf8")).packageManager;
+const { packageManager, scripts } = JSON.parse(await readFile("package.json", "utf8"));
+const recipe = scripts.proof;
+assert.equal(recipe, "exec sh spike/proof-launch.sh");
 const traceArgs = ["-D", "-f", "-e", "trace=execve,execveat", "-s", "65535", "-xx"];
 const preImport = "data:text/javascript,process.kill(process.pid,%22SIGTERM%22)";
 const signalStatus = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
@@ -128,19 +132,34 @@ const settings = [
 ];
 const split = [...settings.map((name) => name + "=$" + "{" + name + "}"), "node", nodeFlag, proofScript].join(" ");
 const environment = (dir) => ({ PATH: dirname(process.execPath) + ":/usr/bin", HOME: dir });
-const strace = spawnSync("strace", ["-V"], { env: environment("/var/tmp"), stdio: "ignore" }).status === 0;
+async function findStrace() {
+  for (const dir of new Set([...(process.env.PATH ?? "").split(delimiter), "/usr/bin"])) {
+    const candidate = resolve(dir, "strace");
+    const path = await realpath(candidate).catch(() => undefined);
+    if (!path) continue;
+    if (await access(path, constants.X_OK).then(() => true, () => false)
+      && spawnSync(path, ["-V"], { env: environment("/var/tmp"), stdio: "ignore" }).status === 0) return path;
+  }
+}
+const strace = await findStrace();
 const workerSource = `
-import { existsSync, writeFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+assert.equal(process.argv.length, 2, "worker expects no positional arguments");
 writeFileSync("worker-imported", "");
+if (!existsSync("launcher.json")) {
+  const pid = process.ppid;
+  const env = Object.fromEntries(readFileSync("/proc/" + pid + "/environ", "utf8").split("\\0").filter(Boolean).map((setting) => {
+    const equals = setting.indexOf("=");
+    return [setting.slice(0, equals), setting.slice(equals + 1)];
+  }));
+  writeFileSync("launcher.json", JSON.stringify({ env, pid }));
+}
 const waiting = existsSync("stub-wait");
 let cleanup;
 if (waiting) {
   cleanup = new Promise((resolve) => {
-    const deadline = setTimeout(() => process.exit(92), 5000);
-    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, () => {
-      clearTimeout(deadline);
-      resolve(signal);
-    });
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, () => resolve(signal));
   });
   console.log("worker-ready");
 }
@@ -150,10 +169,12 @@ for await (const chunk of process.stdin) directory += chunk;
 const input = JSON.stringify({ directory, env: process.env });
 writeFileSync("worker-input.json", input);
 if (waiting) {
+  const keepAlive = setInterval(() => {}, 1000);
   const signal = await cleanup;
+  clearInterval(keepAlive);
   await new Promise((resolve) => setTimeout(resolve, 40));
-  writeFileSync("cleaned-" + signal, "done");
-  process.exitCode = 37;
+  process.exitCode = signal === "SIGTERM" ? 1 : 37;
+  writeFileSync("cleaned-" + signal, String(process.exitCode));
 } else {
   console.log(input);
   if (existsSync("stub-fail")) process.exitCode = 1;
@@ -166,11 +187,16 @@ async function scratch(t) {
   return dir;
 }
 
-async function makeFixture(dir, outcome) {
+async function makeFixture(dir, outcome, production) {
   const spike = join(dir, "spike");
   await mkdir(spike);
   for (const file of ["proof-launch.sh", "proof-safety.mjs", "safety.mjs"]) {
     await copyFile(join("spike", file), join(spike, file));
+  }
+  await writeFile(join(dir, workerScript), workerSource);
+  if (production) {
+    await copyFile(proofScript, join(dir, proofScript));
+    return;
   }
   const launcher = await readFile(proofScript, "utf8");
   const entry = "process.exitCode = await launchProof();";
@@ -180,7 +206,7 @@ async function makeFixture(dir, outcome) {
   const signal = signalStatus[outcome] ? outcome : "";
   await writeFile(join(spike, "fixture.mjs"), [
     'import { spawn } from "node:child_process";',
-    'import { existsSync, writeFileSync } from "node:fs";',
+    'import { writeFileSync } from "node:fs";',
     'writeFileSync("launcher.json", JSON.stringify({ env: process.env, pid: process.pid }));',
     'const outcome = ' + JSON.stringify(outcome) + ';',
     'const signal = ' + JSON.stringify(signal) + ';',
@@ -192,17 +218,15 @@ async function makeFixture(dir, outcome) {
     '    const worker = spawn(command, args, options);',
     '    worker.once("spawn", () => writeFileSync("spawned", ""));',
     '    if (outcome === "during-spawn") {',
-    '      const wait = new Int32Array(new SharedArrayBuffer(4));',
-    '      const deadline = Date.now() + 5000;',
-    '      while (!existsSync("release-spawn") && Date.now() < deadline) Atomics.wait(wait, 0, 0, 10);',
+    '      process.kill(process.pid, "SIGSTOP");',
     '      writeFileSync("spawn-returned", "");',
     '    }',
     '    return worker;',
     '  },',
     '};',
     'if (signal) options.pause = () => new Promise((resolve) => {',
-    '  const watchdog = setTimeout(() => { throw new Error("signal watchdog"); }, 5000);',
-    '  process.once(signal, () => { clearTimeout(watchdog); resolve(); });',
+    '  const keepAlive = setInterval(() => {}, 1000);',
+    '  process.once(signal, () => { clearInterval(keepAlive); resolve(); });',
     '  console.log("before-spawn");',
     '});',
     'if (outcome.startsWith("native")) options.signals = {',
@@ -216,12 +240,22 @@ async function makeFixture(dir, outcome) {
     '  off: (signal, handler) => process.off(signal, handler),',
     '};',
   ].join("\n"));
-  await writeFile(join(dir, workerScript), workerSource);
   if (outcome === "failed") await writeFile(join(dir, "stub-fail"), "");
   if (outcome === "during-spawn" || outcome.startsWith("running-")) await writeFile(join(dir, "stub-wait"), "");
 }
 
-async function launch(dir, env, cancel, ready, during) {
+async function waitForProcess(pid, predicate, state, watchdog) {
+  let observed = [];
+  while (!watchdog.aborted) {
+    const status = await readFile("/proc/" + pid + "/status", "utf8");
+    if (predicate(status)) return;
+    observed = status.match(/^(?:State|SigPnd|ShdPnd):.*$/gm) ?? [];
+    try { await sleep(10, undefined, { signal: watchdog }); } catch { break; }
+  }
+  assert.fail("launcher did not reach " + state + " (" + observed.join(", ") + ")");
+}
+
+async function launch(dir, env, { cancel, ready, during, signalDelay }) {
   const trace = join(dir, "execve.log");
   let command = "sh";
   let args = [script];
@@ -230,25 +264,42 @@ async function launch(dir, env, cancel, ready, during) {
     await writeFile(join(dir, "package.json"), JSON.stringify({ name: "fixture-launcher", private: true, packageManager,
       scripts: { "fixture-proof": recipe } }));
     const bashEnv = join(dir, "recipe-env");
-    await writeFile(bashEnv, 'trap ":" EXIT\nexport PATH="$FIXTURE_PATH"\n');
-    let recipeShell = "/bin/bash";
-    expected = [[recipeShell, "-c", recipe], ...expected];
-    if (strace) {
-      // Detached tracing leaves the real recipe shell as pnpm's direct child.
-      const wrapper = join(dir, "trace-recipe");
-      await writeFile(wrapper, '#!/bin/sh\nexec strace ' + traceArgs.join(" ") + ' -o "$FIXTURE_TRACE" /bin/bash "$@"\n', { mode: 0o700 });
-      recipeShell = wrapper;
-    }
+    await writeFile(bashEnv, [
+      'if [ "$HOME" != "$FIXTURE_PNPM_HOME" ]; then',
+      '  printf "%s\\n" "fixture package manager HOME changed" >&2; exit 93',
+      'fi',
+      'if [ -n "$FIXTURE_TRACE" ]; then',
+      '  trace=$FIXTURE_TRACE',
+      '  unset FIXTURE_TRACE',
+      '  PATH=/nonexistent exec "$FIXTURE_STRACE" ' + traceArgs.join(" ") + ' -o "$trace" /bin/bash -c "$BASH_EXECUTION_STRING"',
+      'fi',
+      'trap ":" EXIT',
+      'export PATH="$FIXTURE_PATH" HOME="$FIXTURE_HOME"',
+      "",
+    ].join("\n"));
+    expected = [["/bin/bash", "-c", recipe], ...expected];
     command = "pnpm";
-    args = ["--config.script-shell=" + recipeShell, "--silent", "run", "fixture-proof"];
-    env = { ...env, PATH: process.env.PATH, BASH_ENV: bashEnv, FIXTURE_PATH: env.PATH, FIXTURE_TRACE: trace,
+    args = ["--config.script-shell=/bin/bash", "--silent", "run", "fixture-proof"];
+    const bootstrap = Object.fromEntries(Object.entries(process.env).filter(([name]) => !settings.includes(name)));
+    env = { ...bootstrap, ...env, PATH: process.env.PATH, HOME: process.env.HOME, BASH_ENV: bashEnv,
+      FIXTURE_PATH: env.PATH, FIXTURE_HOME: env.HOME, FIXTURE_PNPM_HOME: process.env.HOME ?? "",
+      FIXTURE_STRACE: strace, FIXTURE_TRACE: strace ? trace : "",
       npm_config_manage_package_manager_versions: "false", npm_config_update_notifier: "false" };
   } else if (strace) {
-    command = "strace";
+    command = strace;
     args = [...traceArgs, "-o", trace, "sh", script];
   }
-  const child = spawn(command, args, { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(command, args, { cwd: dir, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   const result = once(child, "close");
+  const watchdog = new AbortController();
+  const deadline = setTimeout(() => {
+    watchdog.abort(new Error("launcher fixture timed out"));
+    if (child.pid) {
+      try { process.kill(-child.pid, "SIGKILL"); } catch (error) {
+        if (error.code !== "ESRCH") throw error;
+      }
+    }
+  }, 20_000);
   const readAll = async (stream) => {
     const chunks = [];
     for await (const chunk of stream) chunks.push(chunk);
@@ -257,30 +308,48 @@ async function launch(dir, env, cancel, ready, during) {
   const stdout = readAll(child.stdout);
   const stderr = readAll(child.stderr);
   let cancellationError;
-  if (ready) {
-    const lines = createInterface({ input: child.stdout });
-    try {
-      const line = await Promise.race([once(lines, "line"), result.then(() => [])]);
-      assert.equal(line[0], ready);
-      // The pinned pnpm forwards INT and TERM. HUP targets its Node recipe PID.
-      const delivered = cancel === "SIGHUP"
-        ? process.kill(JSON.parse(await readFile(join(dir, "launcher.json"), "utf8")).pid, cancel)
-        : child.kill(cancel);
-      assert.equal(delivered, true);
-      if (during) {
-        await sleep(50);
-        await assert.rejects(stat(join(dir, "spawn-returned")), { code: "ENOENT" });
+  try {
+    if (ready) {
+      const lines = createInterface({ input: child.stdout });
+      try {
+        const line = await Promise.race([once(lines, "line", { signal: watchdog.signal }), result.then(() => [])]);
+        assert.equal(line[0], ready);
+        if (signalDelay) await sleep(signalDelay, undefined, { signal: watchdog.signal });
+        // pnpm forwards INT and TERM. HUP and the held start() target the recorded Node PID.
+        const { pid } = JSON.parse(await readFile(join(dir, "launcher.json"), "utf8"));
+        if (during) {
+          const stopped = /^State:\s+[Tt]/m;
+          await waitForProcess(pid, (status) => stopped.test(status), "the SIGSTOP gate", watchdog.signal);
+          try {
+            assert.equal(await present(join(dir, "spawn-returned")), false);
+            assert.equal(process.kill(pid, cancel), true);
+            // SIGTERM is process-directed. Confirm its bit in the stopped Node's shared queue.
+            const mask = 1n << BigInt(osConstants.signals[cancel] - 1);
+            const pending = (status) => {
+              assert.match(status, stopped, "launcher stays stopped until the signal is queued");
+              return (BigInt("0x" + /^ShdPnd:\s+([0-9a-f]+)/mi.exec(status)[1]) & mask) !== 0n;
+            };
+            await waitForProcess(pid, pending, "queued SIGTERM", watchdog.signal);
+            await assert.rejects(stat(join(dir, "spawn-returned")), { code: "ENOENT" });
+          } finally {
+            if (!watchdog.signal.aborted) process.kill(pid, "SIGCONT");
+          }
+        } else {
+          assert.equal(cancel === "SIGHUP" ? process.kill(pid, cancel) : child.kill(cancel), true);
+        }
+      } catch (error) {
+        cancellationError = error;
+      } finally {
+        lines.close();
       }
-    } catch (error) {
-      cancellationError = error;
-    } finally {
-      lines.close();
-      if (during) await writeFile(join(dir, "release-spawn"), "");
     }
+    const [[status, signal], out, err] = await Promise.all([result, stdout, stderr]);
+    if (cancellationError) throw cancellationError;
+    if (watchdog.signal.aborted) throw watchdog.signal.reason;
+    return { status, signal, out, err, trace, expected };
+  } finally {
+    clearTimeout(deadline);
   }
-  const [[status, signal], out, err] = await Promise.all([result, stdout, stderr]);
-  if (cancellationError) throw cancellationError;
-  return { status, signal, out, err, trace, expected };
 }
 
 const present = (path) => stat(path).then(() => true, (error) => {
@@ -305,11 +374,13 @@ async function assertTrace(trace, expected, privateValues) {
   assert.deepEqual(actual, expected, "each exec argv matches the expected launcher chain");
 }
 
-async function runRow(t, [folder, image, offline, debug, outcome], { extraEnv = {}, symlinked = false, configured = true } = {}) {
+async function runRow(t, [folder, image, offline, debug, outcome], {
+  extraEnv = {}, symlinked = false, configured = true, production = false, signalDelay,
+} = {}) {
   const root = await scratch(t);
   const dir = symlinked ? join(root, "scratch-alias") : root;
   if (symlinked) await symlink(root, dir);
-  await makeFixture(dir, outcome);
+  await makeFixture(dir, outcome, production);
   const marker = (name) => "zq7" + name + randomBytes(6).toString("hex");
   const mark = Object.fromEntries(["folder", "drop", "missing", "image", "host", "context", "config", "browser"]
     .map((name) => [name, marker(name)]));
@@ -361,7 +432,7 @@ async function runRow(t, [folder, image, offline, debug, outcome], { extraEnv = 
   const privateValues = [existing, drop, missing, ...Object.values(mark), ...Object.values(location), imageValues[image], heap]
     .filter(Boolean).map((value) => Buffer.from(value));
 
-  const { status, signal, out, err, trace, expected } = await launch(dir, env, cancel, ready, during);
+  const { status, signal, out, err, trace, expected } = await launch(dir, env, { cancel, ready, during, signalDelay });
   for (const value of privateValues) assert.ok(!err.includes(value), "no private bytes in stderr");
   assert.equal(signal, null);
   const expectedStatus = before ? signalStatus[outcome] : native ? 143 : override ? 1
@@ -375,10 +446,12 @@ async function runRow(t, [folder, image, offline, debug, outcome], { extraEnv = 
   assert.deepEqual(JSON.parse(await readFile(join(dir, "launcher.json"), "utf8")).env,
     Object.fromEntries(settings.map((key) => [key, allowed[key] ?? ""])));
   for (const [file, want] of [["spawn-called", attempted], ["spawned", spawned], ["worker-imported", imported]]) {
-    assert.equal(await present(join(dir, file)), want, file);
+    if (!production || file === "worker-imported") assert.equal(await present(join(dir, file)), want, file);
   }
   if (imported) assert.equal(await readFile(join(dir, "worker-input.json"), "utf8"), expectedInput);
-  if ((during || running) && imported) assert.equal(await readFile(join(dir, "cleaned-" + cancel), "utf8"), "done");
+  if ((during || running) && imported) {
+    assert.equal(await readFile(join(dir, "cleaned-" + cancel), "utf8"), cancel === "SIGTERM" ? "1" : "37");
+  }
   if (strace) {
     expected.push(["env", "-i", "-S", split], ["node", nodeFlag, proofScript]);
     if (spawned) expected.push([
@@ -393,6 +466,9 @@ const rows = launchRows();
 for (const row of rows) {
   test("launcher matrix: " + row.join(" / "), (t) => runRow(t, row));
 }
+
+test("accepted launch uses production spawn without worker arguments", (t) =>
+  runRow(t, ["existing", "unset", "unset", "unset", "accepted"], { production: true }));
 
 test("launcher trace resolves the worker path under symlinked scratch", (t) =>
   runRow(t, ["existing", "unset", "unset", "unset", "accepted"], { symlinked: true }));
@@ -418,3 +494,6 @@ test("pnpm PID-only cancellation waits for running-worker cleanup", async (t) =>
     await t.test(signal, (t) => runRow(t, ["existing", "unset", "unset", "unset", "running-" + signal]));
   }
 });
+
+test("parent watchdog allows a deliberately delayed HUP before spawn", (t) =>
+  runRow(t, ["existing", "unset", "unset", "on", "SIGHUP"], { signalDelay: 5500 }));
