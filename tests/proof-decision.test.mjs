@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { CHECK_IDS } from "../src/core/index.ts";
 import { compareDrop, phaseAPasses, phaseBPasses, proofExit } from "../spike/proof-decision.ts";
 import { runProof } from "../spike/proof-worker.mjs";
-import { captureConsole, finishConsoleAfterClose } from "../spike/realhost-runner.mjs";
+import { captureConsole, finishConsoleAfterClose, finishPrivateConsole } from "../spike/realhost-runner.mjs";
 import { reportConsoleMatches } from "../spike/proof-privacy.ts";
 import { fixtureConsoleVerdict } from "./support/fixture-privacy.mjs";
 
@@ -61,10 +61,15 @@ test("private console capture receives structured arguments and errors across th
   await assert.rejects(failed(), { message: "console-capture" });
 });
 
-test("default privacy scan sees values captured during the browser close", async (t) => {
+test("default privacy scan sees values captured during page unload", async (t) => {
   setDebugOff(t);
   const context = new EventEmitter();
-  const page = { context: () => context };
+  const page = {
+    context: () => context,
+    url: () => "about:blank",
+    goto: async () => { for (const [, , emit] of cases) emit(); },
+  };
+  context.pages = () => [page];
   const finish = captureConsole(page, false, true);
   const cases = [
     ["nested", "NESTED_SENTINEL", () => consoleEntry("Object", { child: [{ identifier: "NESTED_SENTINEL" }] })],
@@ -79,9 +84,7 @@ test("default privacy scan sees values captured during the browser close", async
     context.emit("console", { text: () => text, type: () => "log",
       args: () => value === undefined ? [] : [{ evaluate: async (read) => { await new Promise(setImmediate); return read(value); } }] });
   }
-  await finishConsoleAfterClose(async () => {
-    for (const [, , emit] of cases) emit();
-  }, finish, async (messages, incomplete) => {
+  await finishPrivateConsole(context, async () => {}, finish, async (messages, incomplete) => {
     assert.equal(incomplete, false);
     for (const [label, text] of cases) {
       assert.equal(await reportConsoleMatches(undefined, messages, [{ names: [], buffers: [], texts: [text], parsed: {} }]), 1, label);
@@ -89,6 +92,96 @@ test("default privacy scan sees values captured during the browser close", async
   });
   assert.equal(context.listenerCount("console"), 0);
   assert.equal(context.listenerCount("weberror"), 0);
+});
+
+test("private teardown drains, blanks every page, drains again and detaches before server removal", async () => {
+  const context = new EventEmitter();
+  const calls = [];
+  let serverRemoved = false;
+  let lateEvaluations = 0;
+  function message(text, evaluate) {
+    context.emit("console", { text: () => text, type: () => "log", args: () => [{ evaluate }] });
+  }
+  const pages = ["host", "popup"].map((name) => {
+    let url = "http://fixture.invalid";
+    return {
+      context: () => context,
+      url: () => url,
+      goto: async (target, options) => {
+        assert.equal(target, "about:blank");
+        assert.equal(options.timeout, 5_000);
+        assert.ok(calls.includes("pending captured"));
+        assert.equal(serverRemoved, false);
+        calls.push(`blank ${name}`);
+        url = target;
+        message(`unload ${name}`, async (read) => {
+          await new Promise(setImmediate);
+          calls.push(`captured ${name}`);
+          return read(name);
+        });
+      },
+    };
+  });
+  context.pages = () => pages;
+  const finish = captureConsole(pages[0], false, true);
+  message("pending", async (read) => {
+    await new Promise(setImmediate);
+    calls.push("pending captured");
+    return read("pending");
+  });
+  await finishPrivateConsole(context, async () => {
+    calls.push("server removed");
+    serverRemoved = true;
+    message("connection lost after server removal", async () => {
+      lateEvaluations++;
+      throw new Error("synthetic target closed");
+    });
+    calls.push("browser closed");
+  }, finish, (messages, incomplete) => {
+    calls.push("scan");
+    assert.equal(incomplete, false);
+    assert.deepEqual(messages.map(({ text, args }) => [text, args]), [
+      ["pending", ["pending"]], ["unload host", ["host"]], ["unload popup", ["popup"]],
+    ]);
+  });
+  assert.deepEqual(calls, ["pending captured", "blank host", "blank popup", "captured host", "captured popup", "scan", "server removed", "browser closed"]);
+  assert.equal(lateEvaluations, 0);
+  assert.equal(context.listenerCount("console"), 0);
+  assert.equal(context.listenerCount("weberror"), 0);
+});
+
+test("private teardown still removes the server on incomplete page unload", async () => {
+  for (const mode of ["navigation rejected", "navigation timed out", "page still live", "argument rejected"]) {
+    const context = new EventEmitter();
+    const calls = [];
+    let url = "http://fixture.invalid";
+    const page = {
+      context: () => context,
+      url: () => url,
+      goto: async (target) => {
+        calls.push("navigate");
+        if (mode === "navigation rejected") throw new Error(sentinel);
+        if (mode === "navigation timed out") await new Promise((resolve) => setTimeout(resolve, 40));
+        if (mode === "page still live") return;
+        url = target;
+        context.emit("console", { text: () => "during unload", type: () => "log",
+          args: () => [
+            { evaluate: async () => { throw new Error(sentinel); } },
+            { evaluate: async (read) => {
+              await new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
+              calls.push("other argument drained");
+              return read("fixture");
+            } },
+          ] });
+      },
+    };
+    context.pages = () => [page];
+    await assert.rejects(finishPrivateConsole(context, async () => {
+      calls.push("remove server");
+      assert.equal(context.listenerCount("console"), 0, mode);
+    }, captureConsole(page, false, true), () => assert.fail("incomplete capture was accepted"), 10), { message: "console-capture" }, mode);
+    assert.deepEqual(calls, mode === "argument rejected" ? ["navigate", "other argument drained", "remove server"] : ["navigate", "remove server"], mode);
+  }
 });
 
 test("fixture capture overflow records a failed console verdict and returns to the fixture runner", async () => {

@@ -58,7 +58,7 @@ export function captureConsole(page, withSource = false, privateRun = false) {
       failed = true;
       return;
     }
-    const job = Promise.all(args.map((arg) => arg.evaluate((value) => {
+    const job = Promise.allSettled(args.map((arg) => arg.evaluate((value) => {
       const seen = new Set();
       const values = [];
       let size = 0;
@@ -88,7 +88,9 @@ export function captureConsole(page, withSource = false, privateRun = false) {
       };
       walk(value);
       return { top: typeof window === "undefined" ? undefined : window === window.top, values };
-    }))).then((data) => {
+    }))).then((results) => {
+      if (privateRun && results.some((result) => result.status === "rejected")) failed = true;
+      const data = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
       const top = data[0]?.top;
       if (top !== undefined) entry.source = top ? "host-page" : "add-on-frame";
       if (privateRun) {
@@ -113,15 +115,30 @@ export function captureConsole(page, withSource = false, privateRun = false) {
   const emitter = privateRun ? context : page;
   emitter.on("console", onMessage);
   context.on("weberror", onError);
-  return async () => {
+  const drain = async () => {
+    do {
+      await Promise.all(sources);
+      await new Promise(setImmediate);
+    } while (sources.size);
+  };
+  const drainCapture = async () => {
     try {
-      const drain = async () => {
-        do {
-          await Promise.all(sources);
-          await new Promise(setImmediate);
-        } while (sources.size);
-      };
       await bounded(drain(), 5_000, "console-capture");
+    } catch {
+      failed = true;
+    }
+  };
+  return async (stopProducers) => {
+    try {
+      await drainCapture();
+      if (stopProducers) {
+        try {
+          await stopProducers();
+        } catch {
+          failed = true;
+        }
+        await drainCapture();
+      }
       if (failed && privateRun) throw new Error("console-capture");
       return { messages, incomplete: failed };
     } finally {
@@ -139,6 +156,23 @@ export async function finishConsoleAfterClose(close, finish, onConsole) {
       const { messages, incomplete } = await finish();
       await onConsole?.(messages, incomplete);
     }
+  }
+}
+
+export async function finishPrivateConsole(context, close, finish, onConsole, timeout = 5_000) {
+  try {
+    if (finish) {
+      // Unload the host and its add-on before removing the server or invalidating argument handles.
+      const { messages, incomplete } = await finish(async () => {
+        const navigations = await Promise.allSettled(context.pages().map(async (page) =>
+          bounded(page.goto("about:blank", { timeout, waitUntil: "load" }), timeout, "console-capture")));
+        if (navigations.some((result) => result.status === "rejected")
+          || context.pages().some((page) => page.url() !== "about:blank")) throw new Error("console-capture");
+      });
+      await onConsole?.(messages, incomplete);
+    }
+  } finally {
+    await close();
   }
 }
 
@@ -254,6 +288,7 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
     let closeForward;
     let browser;
     let finishConsole;
+    let privateContext;
     let snapshot;
     let removed;
     try {
@@ -372,7 +407,7 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
       if (privateRun) {
         browser = await chromium.launch({ env: childEnv, args: privateBrowserArgs(PORT), timeout: 60_000, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
         stopBrowser = () => browser.close();
-        const context = await browser.newContext({ serviceWorkers: "block", acceptDownloads: false });
+        const context = privateContext = await browser.newContext({ serviceWorkers: "block", acceptDownloads: false });
         await context.route("**/*", async (route) => {
           const req = route.request();
           const decision = privateRoute(BASE, req.url(), req.method(), seeded, isins);
@@ -409,10 +444,12 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
       const closeBrowser = async () => {
         try { snapshot?.close(); } finally { await browser?.close(); }
       };
-      await finishConsoleAfterClose(async () => {
-        if (privateRun) {
+      if (privateRun) {
+        await finishPrivateConsole(privateContext, async () => {
           removed = { ok: await finishPrivateServer(cleanup, closeForward, removeNetwork, closeBrowser) };
-        } else {
+        }, finishConsole, onConsole);
+      } else {
+        await finishConsoleAfterClose(async () => {
           removed = cleanup.run();
           try {
             await bounded(closeBrowser(), 10_000, "browser-close");
@@ -420,8 +457,8 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
             console.error(`Closing Chromium failed: ${error.message}`);
           }
           console.log(removed.ok ? `${name}: the container is removed.` : `${name}: the container could NOT be removed: see above.`);
-        }
-      }, finishConsole, onConsole);
+        }, finishConsole, onConsole);
+      }
     }
     return removed.ok;
   }
