@@ -165,7 +165,6 @@ function walkWith(statement: Statement, stored: StoredState, byDate: boolean): I
       const next = intersect(moved, band);
       if (!next) {
         walk.empty = { row: end - 1, moved, band };
-        delete walk.byDate[date];
         break;
       }
       cur = next;
