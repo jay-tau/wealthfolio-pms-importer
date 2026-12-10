@@ -1,15 +1,93 @@
-// Keep the source strings in memory. Count each message once, even if several cells match.
-export function countConsoleMatches(lines: readonly string[], texts: readonly string[], names: readonly string[]): number {
-  const cells = new Set(names);
-  const tokens = new Set<string>();
-  for (const text of texts) {
-    for (const [cell] of text.matchAll(/"(?:[^"]|"")*"|[^",\r\n]+/g)) {
-      const value = (cell.startsWith('"') ? cell.slice(1, -1).replace(/""/g, '"') : cell).trim();
-      if (value.length < 4 && /^[\p{L}\p{N}]+$/u.test(value)) tokens.add(value);
-      else if (value) cells.add(value);
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { isIsin, normaliseName, type DropText, type Statement } from "../src/wealthspectrum/index.ts";
+
+export interface ConsoleEntry {
+  source: "add-on-frame" | "host-page";
+  level: string;
+  text: string;
+}
+
+interface ConsoleDrop {
+  names: readonly string[];
+  texts: readonly DropText[];
+  buffers: readonly { name: string; buffer: Buffer }[];
+  parsed: { statement?: Pick<Statement, "clientCode" | "isinByName"> };
+}
+
+interface Match {
+  value: string;
+  kind: "name" | "isin" | "client-code" | "decimal-cell" | "file-name" | "other-cell";
+  drop: number;
+  file: number;
+  row?: number;
+}
+
+const token = /^[\p{L}\p{N}]+$/u;
+
+function cellKind(value: string, statement: ConsoleDrop["parsed"]["statement"]): Match["kind"] {
+  if (value === statement?.clientCode || /^Account : \S+ +\S/.test(value)) return "client-code";
+  if (isIsin(value)) return "isin";
+  const suffix = /-([A-Z]{2}[A-Z0-9]{9}[0-9])$/.exec(value);
+  if (suffix && isIsin(suffix[1])) return "name";
+  if (statement?.isinByName.has(normaliseName(value))) return "name";
+  return /^-?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(value) ? "decimal-cell" : "other-cell";
+}
+
+/** Counts matching messages. With the opt-in, the diagnostic holds private values for local diagnosis only. */
+export async function reportConsoleMatches(work: string, lines: readonly ConsoleEntry[], drops: readonly ConsoleDrop[]): Promise<number> {
+  const debug = process.env.PMS_PROOF_DEBUG_CONSOLE === "1";
+  if (!debug && !lines.length) return 0;
+  const cells = new Map<string, Match[] | undefined>();
+  const tokens = new Map<string, Match[] | undefined>();
+  function index(value: string, file: number, drop: number, statement?: ConsoleDrop["parsed"]["statement"], row?: number) {
+    if (!value) return;
+    const entries = row !== undefined && value.length < 4 && token.test(value) ? tokens : cells;
+    if (!debug) {
+      entries.set(value, undefined);
+      return;
+    }
+    const kind = row === undefined ? "file-name" : cellKind(value, statement);
+    const match = { value, kind, drop, file, ...(row === undefined ? {} : { row }) };
+    const previous = entries.get(value);
+    // The first location per value and kind is sufficient even when a cell repeats on every row.
+    if (!previous) entries.set(value, [match]);
+    else if (!previous.some((m) => m.kind === kind)) previous.push(match);
+  }
+  for (const [i, { names, texts, buffers, parsed }] of drops.entries()) {
+    const drop = i + 1;
+    names.forEach((name, j) => index(name, j + 1, drop));
+    buffers.forEach(({ name }, j) => index(name, j + 1, drop));
+    for (const [j, input] of texts.entries()) {
+      const text = typeof input === "string" ? input : input.refused === "invalid-utf8" ? buffers[j].buffer.toString("utf8") : "";
+      let row = 1;
+      // Match the previous scanner's cells, including malformed CSV. Quoted newlines stay in their record.
+      for (const [cell] of text.matchAll(/"(?:[^"]|"")*"|[^",\r\n]+|\r\n|[\r\n]/g)) {
+        if (cell === "\n" || cell === "\r" || cell === "\r\n") {
+          row++;
+          continue;
+        }
+        const value = (cell.startsWith('"') ? cell.slice(1, -1).replace(/""/g, '"') : cell).trim();
+        index(value, j + 1, drop, parsed.statement, row);
+      }
     }
   }
-  const substrings = [...cells];
-  return lines.filter((line) => line.match(/[\p{L}\p{N}]+/gu)?.some((token) => tokens.has(token))
-    || substrings.some((value) => line.includes(value))).length;
+
+  const substrings = [...cells.keys()];
+  const diagnostic = [];
+  let count = 0;
+  for (const line of lines) {
+    const tokensInLine = new Set(line.text.match(/[\p{L}\p{N}]+/gu) ?? []);
+    if (debug) {
+      const matches = [];
+      for (const actual of tokensInLine) matches.push(...(tokens.get(actual) ?? []));
+      for (const [value, positions] of cells) if (line.text.includes(value)) matches.push(...positions!);
+      if (matches.length) diagnostic.push({ ...line, matches });
+    } else if ([...tokensInLine].some((word) => tokens.has(word)) || substrings.some((value) => line.text.includes(value))) {
+      count++;
+    }
+  }
+  if (!debug) return count;
+  await writeFile(join(work, "console-matches.json"), JSON.stringify(diagnostic, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+  return diagnostic.length;
 }

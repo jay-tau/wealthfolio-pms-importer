@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { cp, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { CHECK_IDS } from "../src/core/index.ts";
 import { offlineProof } from "../spike/proof-offline.ts";
-import { countConsoleMatches } from "../spike/proof-privacy.ts";
 
 const now = Date.UTC(2027, 5, 1);
 const first = "s01-inception";
@@ -86,9 +86,53 @@ test("proof keeps a client code out of an importable report", async (t) => {
   assert.deepEqual(proof.drops, baseline.drops);
 });
 
-test("proof detects matching console messages without returning their contents", () => {
-  const text = `field,field,field,field\n"${sentinel} ""QUOTED""",123.45,7,2026-11-16\n`;
-  const names = [`${sentinel}.csv`];
-  const lines = [`message ${sentinel} "QUOTED" and 123.45`, `message ${names[0]}`, "day 2026-11-16", "separate 7", "unrelated 75"];
-  assert.equal(countConsoleMatches(lines, [text], names), 4);
+test("proof writes private console details only with the flag and always prints just the count", async (t) => {
+  const fileName = `${sentinel}.csv`;
+  const name = `${sentinel} "QUOTED"`;
+  const isin = "INE000X01014";
+  const clientCode = "ZZ9999";
+  const lines = [
+    { source: "add-on-frame", level: "warning", text: `message ${name} and 123.45` },
+    { source: "host-page", level: "error", text: `message ${fileName}` },
+    { source: "host-page", level: "log", text: "day 2026-11-16" },
+    { source: "host-page", level: "log", text: "separate 7" },
+    { source: "add-on-frame", level: "info", text: `message ${isin} and ${clientCode}` },
+    { source: "host-page", level: "log", text: "unrelated 75" },
+  ];
+  const script = `
+    import { readFileSync } from "node:fs";
+    import { reportConsoleMatches } from "./spike/proof-privacy.ts";
+    const { lines, name, isin, clientCode, fileName } = JSON.parse(readFileSync(0, "utf8"));
+    const text = 'header\\n"' + name.replace(/"/g, '""') + '",123.45,7,2026-11-16\\n"multi\\nline"\\n' + isin + ',' + clientCode;
+    const input = [
+      { names: [], texts: [], buffers: [], parsed: {} },
+      { names: ["other.csv", fileName], texts: ["header", text], buffers: [], parsed: { statement: { clientCode, isinByName: new Map([[name, isin]]) } } },
+    ];
+    console.log(JSON.stringify({ consoleMatches: await reportConsoleMatches(process.argv[1], lines, input) }));
+  `;
+  const input = JSON.stringify({ lines, name, isin, clientCode, fileName });
+  const { PMS_PROOF_DEBUG_CONSOLE: _inherited, ...env } = process.env;
+  for (const debug of [false, true]) {
+    const root = await mkdtemp("/var/tmp/pms-proof-console-test-");
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const out = execFileSync(process.execPath, ["--input-type=module", "-e", script, root], {
+      env: debug ? { ...env, PMS_PROOF_DEBUG_CONSOLE: "1" } : env,
+      encoding: "utf8", input, stdio: ["pipe", "pipe", "pipe"],
+    });
+    assert.equal(out, '{"consoleMatches":5}\n');
+    const file = join(root, "console-matches.json");
+    if (!debug) {
+      await assert.rejects(stat(file), { code: "ENOENT" });
+      continue;
+    }
+    assert.equal((await stat(file)).mode & 0o777, 0o600);
+    const pos = { drop: 2, file: 2 };
+    assert.deepEqual(JSON.parse(await readFile(file, "utf8")), [
+      { ...lines[0], matches: [{ value: name, kind: "name", ...pos, row: 2 }, { value: "123.45", kind: "decimal-cell", ...pos, row: 2 }] },
+      { ...lines[1], matches: [{ value: fileName, kind: "file-name", ...pos }] },
+      { ...lines[2], matches: [{ value: "2026-11-16", kind: "other-cell", ...pos, row: 2 }] },
+      { ...lines[3], matches: [{ value: "7", kind: "decimal-cell", ...pos, row: 2 }] },
+      { ...lines[4], matches: [{ value: isin, kind: "isin", ...pos, row: 4 }, { value: clientCode, kind: "client-code", ...pos, row: 4 }] },
+    ]);
+  }
 });

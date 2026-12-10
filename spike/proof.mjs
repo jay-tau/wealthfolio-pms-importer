@@ -2,7 +2,7 @@ import { chmod, mkdtemp, writeFile } from "node:fs/promises";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { offlineProof } from "./proof-offline.ts";
-import { countConsoleMatches } from "./proof-privacy.ts";
+import { reportConsoleMatches } from "./proof-privacy.ts";
 import { comparePortfolio } from "./realhost-compare.ts";
 import { driveDrop, realhost, storedFor } from "./realhost-runner.mjs";
 import { parsePort } from "./safety.mjs";
@@ -76,13 +76,14 @@ try {
     }, {
       symbols: Object.values(symbols),
       blockSearch,
-      onConsole: (lines) => {
-        const texts = input.flatMap((d) => d.texts.flatMap((text, i) =>
-          typeof text === "string" ? [text]
-            : text.refused === "invalid-utf8" ? [d.buffers[i].buffer.toString("utf8")] : [],
-        ));
-        const names = input.flatMap((d) => [...d.names, ...d.buffers.map((f) => f.name)]);
-        results.phaseB.consoleMatches = countConsoleMatches(lines, texts, names);
+      consoleSources: process.env.PMS_PROOF_DEBUG_CONSOLE === "1",
+      onConsole: async (lines) => {
+        try {
+          results.phaseB.consoleMatches = await reportConsoleMatches(work, lines, input);
+        } catch {
+          failure = "console-output";
+          throw new Error(failure);
+        }
       },
     });
     const passed = results.phaseB.consoleMatches === 0

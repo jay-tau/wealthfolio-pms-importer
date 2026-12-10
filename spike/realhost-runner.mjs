@@ -24,6 +24,37 @@ const listening = (port) => new Promise((done) => {
   socket.once("error", () => done(false));
 });
 
+export function captureConsole(page, withSource = false) {
+  const messages = [];
+  const sources = [];
+  // Browser-generated messages and exceptions may carry a script location instead of a JS handle.
+  const sourceAt = (url) => /^(?:blob:|about:srcdoc)|\/addon-sandbox\.html/.test(url)
+    || page.frames().some((f) => f.parentFrame() && f.url() === url)
+    ? "add-on-frame" : "host-page";
+  const onMessage = (message) => {
+    const entry = { text: message.text(), level: message.type(), source: withSource ? sourceAt(message.location().url) : "host-page" };
+    messages.push(entry);
+    const arg = withSource && message.args()[0];
+    if (arg) {
+      sources.push(arg.evaluate(() => typeof window === "undefined" ? undefined : window === window.top).then((top) => {
+        if (top !== undefined) entry.source = top ? "host-page" : "add-on-frame";
+      }, () => {}));
+    }
+  };
+  const onError = (error) => {
+    if (error.page() !== page) return;
+    messages.push({ text: error.error().message, level: "error", source: withSource ? sourceAt(error.location().url) : "host-page" });
+  };
+  page.on("console", onMessage);
+  page.context().on("weberror", onError);
+  return async () => {
+    page.off("console", onMessage);
+    page.context().off("weberror", onError);
+    await Promise.all(sources);
+    return messages;
+  };
+}
+
 /** A made-up market asset on XNSE in INR, for POST /assets. */
 export const newAsset = (symbol, over = {}) => ({
   kind: "INVESTMENT", name: `MADE-UP ${symbol}`, displayCode: symbol, isActive: true, quoteMode: "MARKET", quoteCcy: "INR", instrumentType: "EQUITY",
@@ -91,7 +122,7 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
    * false leaves the profile's timezone unset (""), as a fresh install has it: 3.13.1 can't set it
    * back to "" once set ("Timezone cannot be empty").
    */
-  async function withServer(name, zip, phase, { timezone = true, symbols = ["EXIND", "EXPOW", "EXETF"], onConsole, blockSearch } = {}) {
+  async function withServer(name, zip, phase, { timezone = true, symbols = ["EXIND", "EXPOW", "EXETF"], onConsole, blockSearch, consoleSources = false } = {}) {
     const data = dirs[`data-${name}`];
     const cleanup = containerCleanup({
       host: DOCKER,
@@ -200,7 +231,7 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
         await context.route("**/*", async (route) => {
           const req = route.request();
           const url = new URL(req.url());
-        if (/^https?:$/.test(url.protocol) && url.origin !== BASE) return route.abort();
+          if (/^https?:$/.test(url.protocol) && url.origin !== BASE) return route.abort();
           if (blockSearch?.(req)) return route.fulfill({ json: [] });
           return route.continue();
         });
@@ -210,9 +241,7 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
         page = browser.pages()[0] ?? (await browser.newPage());
       }
       page.setDefaultTimeout(60_000);
-      const consoleLines = [];
-      page.on("console", (m) => consoleLines.push(m.text()));
-      page.on("pageerror", (e) => consoleLines.push(e.message));
+      const finishConsole = captureConsole(page, consoleSources);
       try {
         await page.goto(`${BASE}/addons/pms-importer`);
         /** The add-on's frame: the one that has `selector`. */
@@ -226,7 +255,7 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
         };
         await phase({ request, query, capture, page, addonFrame, seeded, freshTimezone: fresh?.timezone });
       } finally {
-        onConsole?.(consoleLines);
+        await onConsole?.(await finishConsole());
       }
     } finally {
       try {

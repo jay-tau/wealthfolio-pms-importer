@@ -179,7 +179,7 @@ function scanConsole(name, drops, names = []) {
   const texts = drops.flatMap((d) => d.files.map((p) => readFileSync(join(FIX, p), "utf8")));
   const forbidden = [...forbiddenFixtureValues(texts, names)];
   return (lines) => {
-    const leaked = lines.filter((line) => forbidden.some((value) => line.includes(value))).length;
+    const leaked = lines.filter(({ text }) => forbidden.some((value) => text.includes(value))).length;
     item(true, `${name}: no console message carries a fixture file name or value`, leaked ? "FAIL" : "PASS",
       `${lines.length} console messages and page errors, ${leaked} with a match; scanned the fixtures' names, ISINs, client codes and nonzero decimal cells, and any generated upload names`);
   };
