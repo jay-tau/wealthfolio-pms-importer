@@ -25,7 +25,7 @@ const listening = (port) => new Promise((done) => {
   socket.once("error", () => done(false));
 });
 
-export function captureConsole(page, withSource = false, privateRun = false) {
+export function captureConsole(page, withSource = false, privateRun = false, drainTimeout = 5_000) {
   const messages = [];
   const sources = new Set();
   let failed = false;
@@ -123,7 +123,7 @@ export function captureConsole(page, withSource = false, privateRun = false) {
   };
   const drainCapture = async () => {
     try {
-      await bounded(drain(), 5_000, "console-capture");
+      await bounded(drain(), drainTimeout, "console-capture");
     } catch {
       failed = true;
     }
@@ -270,6 +270,11 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
         return found.stdout.split("\n").filter(Boolean);
       },
     });
+    let forward;
+    if (privateRun) cleanups.push({ run: () => {
+      void forward?.stop();
+      return { ok: true };
+    } });
     cleanups.push(cleanup);
     if (!privateRun) cleanup.watch(`pms-realhost=${nonce}`);
     const logsDir = `/data/logs-${nonce}`;
@@ -285,7 +290,6 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
       return true;
     };
     if (privateRun) cleanups.push({ run: () => ({ ok: removeNetwork() }) });
-    let closeForward;
     let browser;
     let finishConsole;
     let privateContext;
@@ -324,8 +328,9 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
         const ipv6 = docker(["exec", container, "cat", "/proc/sys/net/ipv6/conf/all/disable_ipv6"]).trim();
         if (!routes.startsWith("Iface") || ipv6 !== "1"
           || routes.split("\n").some((line) => line.trim().split(/\s+/)[1] === "00000000")) throw new Error("network");
-        requireProofBridge(address, net.Id, (args) => run("ip", args, { ...dockerLimits, env: dockerEnv }));
-        closeForward = await forwardPrivate(PORT, address);
+        const checkRoute = () => requireProofBridge(address, net.Id, (args) => run("ip", args, { ...dockerLimits, env: dockerEnv, timeout: 5_000 }));
+        checkRoute();
+        forward = await forwardPrivate(PORT, address, checkRoute);
       } else {
         docker(["start", container]);
         const published = docker(["port", container, "8088/tcp"]).trim().split("\n");
@@ -356,7 +361,9 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
             healthy = true;
             break;
           }
-        } catch {}
+        } catch {
+          forward?.check();
+        }
         await sleep(Math.min(500, remaining(startupEnd)));
       }
       if (!healthy) throw new Error("Wealthfolio didn't start");
@@ -446,7 +453,7 @@ export async function realhost(work, { privateRun = false, scratch = work, port 
       };
       if (privateRun) {
         await finishPrivateConsole(privateContext, async () => {
-          removed = { ok: await finishPrivateServer(cleanup, closeForward, removeNetwork, closeBrowser) };
+          removed = { ok: await finishPrivateServer(cleanup, forward?.close, removeNetwork, closeBrowser) };
         }, finishConsole, onConsole);
       } else {
         await finishConsoleAfterClose(async () => {

@@ -19,7 +19,7 @@ export function forbiddenFixtureValues(texts, names) {
   return out;
 }
 
-/** Matches console messages using the same numeric tokens as the private proof. */
+/** Whole-token matcher used by synthetic fixture scanner tests. */
 export function fixtureConsoleMatcher(texts, names) {
   const textValues = new Set(names);
   const numbers = new Set();

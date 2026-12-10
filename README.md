@@ -109,8 +109,9 @@ It evaluates and imports through the fake host, repeats the drops on one throwaw
 and prints the mode-0700 run folder under `/var/tmp` containing counts, verdicts and the add-on build. Set
 `PMS_PROOF_DEBUG_CONSOLE=1` to save matching console messages and their value locations in a
 mode-0600 `console-matches.json` in that folder. This opt-in file holds private values for local
-diagnosis only. Proof stdout still reports only the match count. The scan requires numeric tokens
-of at least four characters, since shorter numbers would match Wealthfolio's own counters.
+diagnosis only. Proof stdout still reports only the match count. The private scan looks for printed
+numeric forms of at least four characters with no adjacent digits, since shorter forms would match
+Wealthfolio's own counters.
 The private proof supports rootful Linux Docker only and requires `ip` to verify the route to
 its Docker bridge. It uses the pinned image and refuses a set `PMS_SPIKE_IMAGE`.
 

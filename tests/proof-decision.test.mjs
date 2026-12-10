@@ -73,6 +73,7 @@ test("default privacy scan sees values captured during page unload", async (t) =
   const finish = captureConsole(page, false, true);
   const cases = [
     ["nested", "NESTED_SENTINEL", () => consoleEntry("Object", { child: [{ identifier: "NESTED_SENTINEL" }] })],
+    ["second argument", "SECOND_ARG_SENTINEL", () => consoleEntry("Object Object", { first: "benign" }, { second: "SECOND_ARG_SENTINEL" })],
     ["map", "MAP_VALUE_SENTINEL", () => consoleEntry("Map(1)", new Map([["identifier", "MAP_VALUE_SENTINEL"]]))],
     ["stack", "STACK_SENTINEL", () => {
       context.emit("weberror", { page: () => page, error: () => ({ message: "fixture error", stack: "at STACK_SENTINEL" }) });
@@ -80,9 +81,9 @@ test("default privacy scan sees values captured during page unload", async (t) =
     ["caption", "Account : OTHER_CODE     CAPTION_SENTINEL", () => consoleEntry("CAPTION_SENTINEL")],
     ["caption code", "Account : CODE_SENTINEL     OTHER_CAPTION", () => consoleEntry("CODE_SENTINEL")],
   ];
-  function consoleEntry(text, value) {
+  function consoleEntry(text, ...values) {
     context.emit("console", { text: () => text, type: () => "log",
-      args: () => value === undefined ? [] : [{ evaluate: async (read) => { await new Promise(setImmediate); return read(value); } }] });
+      args: () => values.map((value) => ({ evaluate: async (read) => { await new Promise(setImmediate); return read(value); } })) });
   }
   await finishPrivateConsole(context, async () => {}, finish, async (messages, incomplete) => {
     assert.equal(incomplete, false);
@@ -181,6 +182,27 @@ test("private teardown still removes the server on incomplete page unload", asyn
       assert.equal(context.listenerCount("console"), 0, mode);
     }, captureConsole(page, false, true), () => assert.fail("incomplete capture was accepted"), 10), { message: "console-capture" }, mode);
     assert.deepEqual(calls, mode === "argument rejected" ? ["navigate", "other argument drained", "remove server"] : ["navigate", "remove server"], mode);
+  }
+});
+
+test("a stalled private console argument fails capture and still runs cleanup", async () => {
+  const context = new EventEmitter();
+  const page = { context: () => context, url: () => "about:blank", goto: async () => {} };
+  context.pages = () => [page];
+  const finish = captureConsole(page, false, true, 5);
+  let release;
+  const stalled = new Promise((resolve) => { release = resolve; });
+  context.emit("console", { text: () => "Object", type: () => "log",
+    args: () => [{ evaluate: async (read) => { await stalled; return read("fixture"); } }] });
+  let cleaned = false;
+  try {
+    await assert.rejects(finishPrivateConsole(context, async () => {
+      cleaned = true;
+      assert.equal(context.listenerCount("console"), 0);
+    }, finish), { message: "console-capture" });
+    assert.equal(cleaned, true);
+  } finally {
+    release();
   }
 });
 

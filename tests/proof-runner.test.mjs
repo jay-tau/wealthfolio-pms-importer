@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import {
-  bounded, checkPrivateContainer, checkServerIdentity, dockerDeadline, finishPrivateServer, privateBrowserArgs, privateCleanup, privateContainerArgs,
+  bounded, checkPrivateContainer, checkServerIdentity, dockerDeadline, finishPrivateServer, forwardPrivate, privateBrowserArgs, privateCleanup, privateContainerArgs,
   privateHandshake, privateNetworkArgs, privateRoute, proofEnv, removeScratch, requestPrivate, requireProofBridge, requireRootfulLinuxDocker,
 } from "../spike/proof-safety.mjs";
 import { DEFAULT_IMAGE, PROXY_VARIABLES } from "../spike/safety.mjs";
@@ -61,6 +61,7 @@ test("private forwarding requires rootful Linux Docker and the exact proof bridg
     assert.throws(() => requireProofBridge(address, id, () => JSON.stringify([{ ...route, ...change }])), { message: "network-route" });
   }
   assert.throws(() => requireProofBridge(address, id, () => { throw new Error("not found"); }), { message: "network-route" });
+  assert.throws(() => requireProofBridge(address, id, () => JSON.stringify({ length: 1, 0: route })), { message: "network-route" });
 });
 
 test("private route refuses foreign origins and answers ticker searches locally", () => {
@@ -119,11 +120,64 @@ test("cleanup tracks an interrupted container create and retries scratch removal
   assert.equal(await removeScratch("/var/tmp/fixture", async () => { throw new Error(); }), false);
 });
 
-test("private phase removes the container before waiting on Chromium", async () => {
+test("private phase closes the relay and removes the bridge before waiting on Chromium", async () => {
   const calls = [];
   const cleanup = { run: () => { calls.push("container"); return { ok: true }; } };
   assert.equal(await finishPrivateServer(cleanup, async () => calls.push("forward"), () => { calls.push("network"); return true; },
     async () => { calls.push("browser"); }), true);
-  assert.deepEqual(calls, ["container", "forward", "network", "browser"]);
+  assert.deepEqual(calls, ["forward", "container", "network", "browser"]);
   await assert.rejects(finishPrivateServer({ run: () => ({ ok: false }) }, undefined, () => true, async () => {}), /cleanup/);
+});
+
+
+test("relay checks every upstream connection and latches a route change before dialing", async () => {
+  const id = "a123abcdef45" + "0".repeat(52);
+  const address = "172.20.0.2";
+  let device = "br-a123abcdef45";
+  let accept;
+  const calls = [];
+  const socket = () => Object.assign(new EventEmitter(), {
+    destroy() {
+      if (this.destroyed) return;
+      this.destroyed = true;
+      this.emit("close");
+    },
+    pause() {},
+    unshift() {},
+    resume() {},
+    pipe(peer) { return peer; },
+  });
+  const forward = await forwardPrivate(18088, address, () => {
+    calls.push("route");
+    requireProofBridge(address, id, () => JSON.stringify([{ dst: address, dev: device }]));
+  }, {
+    listen: (onClient) => {
+      accept = onClient;
+      return Object.assign(new EventEmitter(), {
+        listen(port, host, ready) { assert.equal(port, 18088); assert.equal(host, "127.0.0.1"); ready(); },
+        close(done) { calls.push("relay close"); done(); },
+      });
+    },
+    dial: (options) => {
+      assert.deepEqual(options, { host: address, port: 8088 });
+      calls.push("dial");
+      return socket();
+    },
+  });
+  const connectClient = () => {
+    const client = socket();
+    accept(client);
+    client.emit("data", Buffer.from("GET / HTTP/1.1"));
+  };
+  connectClient();
+  connectClient();
+  assert.doesNotThrow(forward.check);
+  device = "tun0";
+  connectClient();
+  device = "br-a123abcdef45";
+  connectClient();
+  await assert.rejects(finishPrivateServer({ run: () => { calls.push("container"); return { ok: true }; } },
+    forward.close, () => { calls.push("bridge"); return true; }, async () => calls.push("browser")), { message: "network-route" });
+  assert.throws(forward.check, { message: "network-route" });
+  assert.deepEqual(calls, ["route", "dial", "route", "dial", "route", "relay close", "container", "bridge", "browser"]);
 });

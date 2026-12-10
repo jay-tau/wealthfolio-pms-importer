@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { isIsin, normaliseName, type DropText, type Statement } from "../src/wealthspectrum/index.ts";
-import { canonicalConsoleNumber, consoleNumberTokens, isConsoleNumber } from "./console-numbers.ts";
+import { containsPrintedNumber, isConsoleNumber, printedConsoleNumbers } from "./console-numbers.ts";
 
 export interface ConsoleEntry {
   source: "add-on-frame" | "host-page";
@@ -49,16 +49,15 @@ export async function reportConsoleMatches(work: string, lines: readonly Console
     const numeric = row !== undefined && !kindHint && isConsoleNumber(value)
       && value !== statement?.clientCode && !statement?.isinByName.has(value);
     const entries = numeric ? numbers : row !== undefined && value.length < 4 && token.test(value) ? tokens : cells;
-    const key = numeric ? canonicalConsoleNumber(value) : value;
     if (!debug) {
-      entries.set(key, undefined);
+      entries.set(value, undefined);
       return;
     }
     const kind = kindHint ?? (row === undefined ? "file-name" : cellKind(value, statement));
     const match = { value, kind, drop, file, ...(row === undefined ? {} : { row }) };
-    const previous = entries.get(key);
+    const previous = entries.get(value);
     // The first location per value and kind is sufficient even when a cell repeats on every row.
-    if (!previous) entries.set(key, [match]);
+    if (!previous) entries.set(value, [match]);
     else if (!previous.some((m) => m.kind === kind)) previous.push(match);
   }
   for (const [i, { names, texts, buffers, parsed }] of drops.entries()) {
@@ -103,21 +102,31 @@ export async function reportConsoleMatches(work: string, lines: readonly Console
     }
   }
 
+  const printedNumbers = new Map<string, Match[]>();
+  for (const [value, positions] of numbers) {
+    for (const form of printedConsoleNumbers(value)) {
+      if (form.length < 4) continue;
+      const indexed = printedNumbers.get(form);
+      if (!indexed) printedNumbers.set(form, positions ? [...positions] : []);
+      else if (positions) indexed.push(...positions);
+    }
+  }
+  const numberForms = [...printedNumbers.keys()];
   const substrings = [...cells.keys()];
   const diagnostic = [];
   let count = 0;
   for (const line of lines) {
     const texts = [line.text, ...(line.args ?? []), ...(line.details ? [line.details] : [])];
     const tokensInLine = new Set(texts.flatMap((text) => text.match(/[\p{L}\p{N}]+/gu) ?? []));
-    const numbersInLine = numbers.size ? texts.flatMap(consoleNumberTokens) : [];
+    const containsNumber = (form: string) => texts.some((text) => containsPrintedNumber(text, form));
     const contains = (value: string) => texts.some((text) => text.includes(value));
     if (debug) {
-      const matches = [];
-      for (const actual of tokensInLine) matches.push(...(tokens.get(actual) ?? []));
-      for (const [value, positions] of cells) if (contains(value)) matches.push(...positions!);
-      for (const actual of new Set(numbersInLine)) matches.push(...(numbers.get(actual) ?? []));
-      if (matches.length) diagnostic.push({ ...line, matches });
-    } else if (numbersInLine.some((value) => numbers.has(value))
+      const matches = new Set<Match>();
+      for (const actual of tokensInLine) for (const match of tokens.get(actual) ?? []) matches.add(match);
+      for (const [value, positions] of cells) if (contains(value)) for (const match of positions!) matches.add(match);
+      for (const [form, positions] of printedNumbers) if (containsNumber(form)) for (const match of positions) matches.add(match);
+      if (matches.size) diagnostic.push({ ...line, matches: [...matches] });
+    } else if (numberForms.some(containsNumber)
       || [...tokensInLine].some((word) => tokens.has(word)) || substrings.some((value) => contains(value))) {
       count++;
     }

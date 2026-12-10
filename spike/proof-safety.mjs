@@ -50,6 +50,7 @@ export function requireProofBridge(address, networkId, readRoute) {
   try {
     if (!isIPv4(address) || !/^[0-9a-f]{64}$/.test(networkId)) throw new Error();
     const routes = JSON.parse(readRoute(["-j", "-4", "route", "get", address]));
+    if (!Array.isArray(routes)) throw new Error();
     const route = routes[0];
     if (routes.length !== 1 || route?.dst !== address || route.dev !== `br-${networkId.slice(0, 12)}`
       || route.gateway || route.type && route.type !== "unicast") throw new Error();
@@ -62,9 +63,15 @@ export function privateHandshake(first) {
   return first[0] === 5 ? Buffer.from([5, 255]) : undefined;
 }
 
-export async function forwardPrivate(port, address) {
+export async function forwardPrivate(port, address, checkRoute, { listen = createServer, dial = connect } = {}) {
   const sockets = new Set();
-  const server = createServer((client) => {
+  let closing;
+  let routeFailed = false;
+  const server = listen((client) => {
+    if (closing) {
+      client.destroy();
+      return;
+    }
     client.on("error", () => client.destroy());
     // The browser's deny proxy sends a SOCKS5 greeting here. Never forward it to the server.
     client.once("data", (first) => {
@@ -82,7 +89,15 @@ export async function forwardPrivate(port, address) {
     client.once("close", () => sockets.delete(client));
   });
   function attach(client) {
-    const upstream = connect({ host: address, port: 8088 });
+    if (closing) return;
+    try {
+      checkRoute();
+    } catch {
+      routeFailed = true;
+      void stop();
+      return;
+    }
+    const upstream = dial({ host: address, port: 8088 });
     for (const socket of [client, upstream]) {
       sockets.add(socket);
       socket.once("close", () => sockets.delete(socket));
@@ -96,9 +111,20 @@ export async function forwardPrivate(port, address) {
     server.once("error", reject);
     server.listen(port, "127.0.0.1", resolve);
   });
-  return () => {
+  function stop() {
+    closing ??= new Promise((resolve) => server.close(resolve));
     for (const socket of sockets) socket.destroy();
-    return bounded(new Promise((resolve) => server.close(resolve)), 5_000, "cleanup");
+    return closing;
+  }
+  const check = () => {
+    if (routeFailed) throw new Error("network-route");
+  };
+  return {
+    stop, check,
+    close: async () => {
+      try { await bounded(stop(), 5_000, "cleanup"); }
+      finally { check(); }
+    },
   };
 }
 
@@ -198,10 +224,11 @@ export async function requestPrivate(port, method, path, body, signal, send = re
 }
 
 export async function finishPrivateServer(cleanup, closeForward, removeNetwork, closeBrowser) {
-  const removed = cleanup.run();
+  let removed;
   try {
     await closeForward?.();
   } finally {
+    removed = cleanup.run();
     const networkRemoved = removeNetwork();
     try {
       await bounded(closeBrowser(), 10_000, "browser-close");

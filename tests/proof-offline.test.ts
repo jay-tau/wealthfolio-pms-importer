@@ -99,7 +99,7 @@ test("proof writes private console details only with the flag and always prints 
     { source: "add-on-frame", level: "info", text: `message ${isin} and ${clientCode}` },
     { source: "host-page", level: "log", text: "short counts 0, 1, 3, 12 and 123" },
     { source: "host-page", level: "log", text: "amounts 11,234.56, 1,234.567 and 198765" },
-    { source: "host-page", level: "log", text: "version 1.98765.0" },
+    { source: "host-page", level: "log", text: "version 1.987654.0" },
   ];
   const script = `
     import { readFileSync } from "node:fs";
@@ -180,17 +180,34 @@ test("proof indexes short text, malformed input and the forms the importer uses"
 });
 
 
-test("default console scan finds grouped numbers, array entries and exact exponent forms", async (t) => {
+test("default console scan matches printed numeric forms with digit boundaries", async (t) => {
   const { reportConsoleMatches } = await import("../spike/proof-privacy.ts");
   const original = process.env.PMS_PROOF_DEBUG_CONSOLE;
   delete process.env.PMS_PROOF_DEBUG_CONSOLE;
   t.after(() => {
     if (original !== undefined) process.env.PMS_PROOF_DEBUG_CONSOLE = original;
   });
-  const drops = [{ names: [], buffers: [], texts: ['98765,0.00000001,"1,23,456.780"'], parsed: {} }];
-  const matches = (text: string) => reportConsoleMatches("", [{ source: "host-page", level: "log", text }], drops);
-  for (const text of ["[12,98765]", "[98765,12]", "1e-8", "123456.78"]) assert.equal(await matches(text), 1, text);
-  for (const text of ["[12,987654]", "[987654,12]", "1e-9", "1.0000000000000001e-8", "version 1.98765.0", "v1e-8", "12"]) {
-    assert.equal(await matches(text), 0, text);
-  }
+  const matches = (value: string, text: string) => reportConsoleMatches("", [{ source: "host-page", level: "log", text }], [
+    { names: [], buffers: [], texts: [`"${value}"`], parsed: {} },
+  ]);
+  const hits = [
+    ["98765", "[12,98765]"], ["98765", "[98765,12]"], ["987.65", "[12,987.65]"],
+    ["-98765", "12345--98765"], ["0.98765", "balance...98765"],
+    ["0.00000001", "1e-8"], ["0.00000001", "1E-8"], ["0.00000001", "+1e-8"], ["100000", "1e+5"],
+    ["1000000000000000000000", "1e+21"], ["10e9007199254740993", "1E+9007199254740994"],
+    ["  +01234.5000  ", "+01234.5000"], ["1,234.50", "1234.5"],
+    ["12345678.9", "1,23,45,678.9"], ["12345678.9", "12,345,678.9"], ["12.3456", "12.35"],
+    ["9007199254740993", "9007199254740992"], ["9007199254740993.000", "9007199254740993"],
+    ["98765", "α98765"], ["12,345", "12,345.678ms"],
+    ["98765", "198765 and 98765"],
+  ];
+  for (const [value, text] of hits) assert.equal(await matches(value, text), 1, `${value} in ${text}`);
+  const { printedConsoleNumbers } = await import("../spike/console-numbers.ts");
+  assert.ok(printedConsoleNumbers("0.00000001").has("+1e-8"));
+  const misses = [
+    ["98765", "[12,987654]"], ["98765", "[198765,12]"], ["0.00000001", "1e-9"],
+    ["0.00000001", "1.0000000000000001e-8"], ["12", "12"],
+    ["10e9007199254740993", "1E+9007199254740993"],
+  ];
+  for (const [value, text] of misses) assert.equal(await matches(value, text), 0, `${value} in ${text}`);
 });
