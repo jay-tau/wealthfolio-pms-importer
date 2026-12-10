@@ -11,7 +11,7 @@ import { SALT_KEY, clientKey, normaliseActivities } from "../src/host/index.ts";
 import { checkpointOf } from "../spike/proof-accounts.ts";
 import { launchProof } from "../spike/proof.mjs";
 import { runProof } from "../spike/proof-worker.mjs";
-import { realhost } from "../spike/realhost-runner.mjs";
+import { realhost, runPrivateBuild } from "../spike/realhost-runner.mjs";
 import { DEFAULT_IMAGE, PROXY_VARIABLES } from "../spike/safety.mjs";
 
 async function scratch(t) {
@@ -22,16 +22,23 @@ async function scratch(t) {
 
 test("proof shell launcher curates the first Node environment", async (t) => {
   const dir = await scratch(t);
-  await writeFile(join(dir, "node"), "#!/bin/sh\nexec /usr/bin/env\n", { mode: 0o700 });
+  await writeFile(join(dir, "env"), "#!/bin/sh\n[ -z \"${PMS_PROOF_DIR+x}\" ] || exit 19\nfor arg do case \"$arg\" in *fictional*) exit 19;; esac; done\nexec /usr/bin/env \"$@\"\n", { mode: 0o700 });
+  await writeFile(join(dir, "node"), "#!/bin/sh\nprintf 'stdin='\ncat\nprintf '\\n'\nexec /usr/bin/env\n", { mode: 0o700 });
   const { scripts } = JSON.parse(await readFile("package.json", "utf8"));
   assert.equal(scripts.proof, "sh spike/proof-launch.sh");
   const env = execFileSync("sh", ["spike/proof-launch.sh"], { encoding: "utf8", env: {
     PATH: `${dir}:/usr/bin`, HOME: dir, PMS_PROOF_DIR: "fictional path", PMS_SPIKE_IMAGE: "", PMS_SPIKE_PORT: "",
-    PMS_PROOF_DEBUG_CONSOLE: "1", NODE_OPTIONS: "--invalid", NODE_V8_COVERAGE: dir, HTTPS_PROXY: "example.invalid", DOCKER_HOST: "ignored",
+    PMS_PROOF_DEBUG_CONSOLE: "1", NODE_OPTIONS: "--invalid", NODE_V8_COVERAGE: dir, HTTPS_PROXY: "example.invalid",
+    DOCKER_HOST: "unix:///fixture.sock", DOCKER_CONTEXT: "fixture", DOCKER_CONFIG: "/fixture/config", PLAYWRIGHT_BROWSERS_PATH: "/fixture/browser",
   } });
   assert.deepEqual(env.trim().split("\n").filter((line) => !/^(?:PWD|SHLVL)=/.test(line)).sort(), [
-    `HOME=${dir}`, `PATH=${dir}:/usr/bin`, "PMS_PROOF_DEBUG_CONSOLE=1", "PMS_PROOF_DIR=fictional path",
+    `HOME=${dir}`, `PATH=${dir}:/usr/bin`, "PMS_PROOF_DEBUG_CONSOLE=1", "stdin=fictional path",
+    "DOCKER_HOST=unix:///fixture.sock", "DOCKER_CONTEXT=fixture", "DOCKER_CONFIG=/fixture/config", "PLAYWRIGHT_BROWSERS_PATH=/fixture/browser",
   ].sort());
+  const empty = execFileSync("sh", ["spike/proof-launch.sh"], { encoding: "utf8", env: {
+    PATH: `${dir}:/usr/bin`, HOME: dir, DOCKER_HOST: "", DOCKER_CONTEXT: "", DOCKER_CONFIG: "", PLAYWRIGHT_BROWSERS_PATH: "",
+  } });
+  assert.doesNotMatch(empty, /^(?:DOCKER_HOST|DOCKER_CONTEXT|DOCKER_CONFIG|PLAYWRIGHT_BROWSERS_PATH)=/m);
 });
 
 test("proof entrypoint forwards the directory through stdin and relays the first signal", async () => {
@@ -54,8 +61,8 @@ test("proof entrypoint forwards the directory through stdin and relays the first
     assert.deepEqual(stdio, ["pipe", "inherit", "inherit"]);
     return child;
   };
-  assert.equal(await launchProof({ env: { PATH: "/bin", PMS_PROOF_DIR: "fixture directory", PMS_SPIKE_IMAGE: "",
-    PMS_SPIKE_PORT: "", PMS_PROOF_DEBUG_CONSOLE: "1" }, signals, start }), 7);
+  assert.equal(await launchProof({ env: { PATH: "/bin", PMS_PROOF_DIR: "wrong directory", PMS_SPIKE_IMAGE: "",
+    PMS_SPIKE_PORT: "", PMS_PROOF_DEBUG_CONSOLE: "1" }, directory: "fixture directory", signals, start }), 7);
   assert.deepEqual(kills, ["SIGTERM"]);
   assert.equal(signals.listenerCount("SIGTERM"), 0);
   assert.equal(await launchProof({ env: { PMS_SPIKE_IMAGE: "override" }, start: () => assert.fail("spawned worker"),
@@ -69,7 +76,8 @@ const networkId = "a123abcdef45" + "0".repeat(52);
 const container = "b".repeat(64);
 const executablePath = "/fixture/chromium";
 
-function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingImage = false, authDisabled = false, failCleanup, port = 18088 } = {}) {
+function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingImage = false, authDisabled = false,
+  failCleanup, port = 18088, shellOnly = false, fixture = false } = {}) {
   const calls = [];
   const recovery = [];
   let network, logsDir, accept, route, passwordHash, loggedIn, browserCookie, imageChecks = 0, networkRemovals = 0;
@@ -83,11 +91,16 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
       return JSON.stringify([{ dst: address, dev: route ?? `br-${networkId.slice(0, 12)}` }]);
     }
     assert.equal(cmd, "docker");
-    assert.equal(options.timeout, 30_000);
+    assert.equal(options.timeout, fixture && args[2] === "create" ? 20 * 60_000 : 30_000);
     if (args[0] === "context") return "unix:///fixture.sock";
     args = args.slice(2);
     if (args[0] === "info") return JSON.stringify({ OSType: "linux", OperatingSystem: "Fixture Linux", SecurityOptions: [] });
     if (args[0] === "create") {
+      if (fixture) {
+        assert.ok(args.includes("--pull=missing"));
+        assert.equal(options.env.DOCKER_DEFAULT_PLATFORM, "linux/arm64");
+        throw new Error("stub create");
+      }
       network = section(args, "--network");
       assert.ok(!args.includes("--mount"));
       assert.match(section(args, "--tmpfs"), /^\/data:/);
@@ -99,7 +112,9 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
       assert.ok(args.includes("WF_SECRET_KEY"));
       assert.ok(!args.some((arg) => arg.startsWith("WF_SECRET_KEY=")));
       assert.match(options.env.WF_SECRET_KEY, /^[\w+/]{43}=$/);
-      passwordHash = args.find((arg) => arg.startsWith("WF_AUTH_PASSWORD_HASH="))?.slice("WF_AUTH_PASSWORD_HASH=".length);
+      assert.ok(args.includes("WF_AUTH_PASSWORD_HASH"));
+      assert.ok(!args.some((arg) => arg.startsWith("WF_AUTH_PASSWORD_HASH=")));
+      passwordHash = options.env.WF_AUTH_PASSWORD_HASH;
       assert.match(passwordHash, /^\$argon2id\$v=19\$m=4096,t=3,p=1\$[A-Za-z0-9+/]+\$[A-Za-z0-9+/]+$/);
       logsDir = args.find((arg) => arg.startsWith("WF_LOGS_DIR=")).slice("WF_LOGS_DIR=".length);
       return container;
@@ -127,7 +142,7 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
   const clients = [];
   const upstream = [];
   function connectClient() {
-    const client = socket();
+    const client = Object.assign(socket(), { remoteAddress: "127.0.0.1", localAddress: "127.0.0.1", remotePort: 57005, localPort: port });
     clients.push(client);
     accept(client);
     client.emit("data", Buffer.from("GET / HTTP/1.1"));
@@ -193,7 +208,12 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
       calls.push("pull");
     },
     report: (line) => recovery.push(line),
+    executableExists: async (path) => {
+      assert.equal(path, executablePath);
+      return !shellOnly;
+    },
     http: async (_port, method, path, body, _signal, options) => {
+      assert.equal(_port, port);
       if (path.endsWith("/healthz")) { connectClient(); return; }
       if (options?.expectUnauthorized) {
         assert.equal(path, "/api/v1/app/info");
@@ -217,6 +237,10 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
       if (path.endsWith("/app/info")) return { logsDir };
     },
     relayOptions: {
+      readTcp: (path) => {
+        assert.equal(path, "/proc/net/tcp");
+        return `0: 0100007F:DEAD 0100007F:${port.toString(16).toUpperCase()} 01 0:0 0:0 0 ${process.getuid()} 0 1\n`;
+      },
       listen: (onClient) => {
         accept = onClient;
         return Object.assign(new EventEmitter(), { listen(_port, _host, ready) { ready(); },
@@ -225,7 +249,7 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
       dial() { calls.push("dial"); const peer = socket(); upstream.push(peer); return peer; },
     },
     loadChromium: async () => ({ executablePath: () => executablePath, launch: async (options) => {
-      assert.equal(options.executablePath, executablePath);
+      assert.equal(options.executablePath, shellOnly ? undefined : executablePath);
       assert.equal(options.handleSIGTERM, false);
       assert.ok(options.args.includes(`--proxy-server=socks5://127.0.0.1:${port}`));
       assert.ok(options.args.includes(`--proxy-bypass-list=<-loopback>;127.0.0.1:${port}`));
@@ -283,13 +307,46 @@ test("private runner pulls the pinned image with a separate deadline and shares 
   }
 });
 
+test("private runner lets Playwright select its installed headless shell when the full binary is missing", async (t) => {
+  const work = await scratch(t);
+  const host = fakeHost({ shellOnly: true });
+  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+  try {
+    assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }), true);
+    assert.ok(host.calls.includes("launch"));
+  } finally {
+    assert.equal(runner.cleanup(), true);
+  }
+});
+
+test("fixture create pulls a missing platform variant with the long deadline", async (t) => {
+  const work = await scratch(t);
+  const platform = process.env.DOCKER_DEFAULT_PLATFORM;
+  process.env.DOCKER_DEFAULT_PLATFORM = "linux/arm64";
+  try {
+    const host = fakeHost({ fixture: true });
+    const runner = await realhost(work, { port: 18088, dependencies: host.dependencies });
+    await assert.rejects(runner.withServer("ui", Buffer.alloc(0), async () => {}), { message: "stub create" });
+    assert.equal(runner.cleanup(), true);
+    assert.equal(host.imageChecks, 0);
+  } finally {
+    if (platform === undefined) delete process.env.DOCKER_DEFAULT_PLATFORM;
+    else process.env.DOCKER_DEFAULT_PLATFORM = platform;
+    if (process.env.TMPDIR === join(work, "tmp")) process.env.TMPDIR = "/var/tmp";
+  }
+});
+
 test("private runner emits only a recovery record when Docker cleanup remains incomplete", async (t) => {
   const work = await scratch(t);
-  for (const failCleanup of ["container", "network"]) {
+  for (const failCleanup of ["container", "network", "network-once"]) {
     const host = fakeHost({ failCleanup });
     const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
-    await assert.rejects(runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }), { message: "cleanup" });
-    assert.equal(runner.cleanup(), false);
+    assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }), false);
+    assert.equal(runner.cleanup(), failCleanup === "network-once");
+    if (failCleanup === "network-once") {
+      assert.deepEqual(host.recovery, []);
+      continue;
+    }
     assert.equal(host.recovery.length, 1);
     const { containerName, networkName } = JSON.parse(host.recovery[0]);
     assert.match(containerName, /^pms-realhost-[a-f0-9]{16}$/);
@@ -324,7 +381,7 @@ test("proof keeps the setup failure code when Docker cleanup also fails", async 
     assert.equal(host.recovery.length, failCleanup === "network" ? 1 : 0);
     const { phaseB } = JSON.parse(await readFile(join(work, "results.json"), "utf8"));
     assert.equal(phaseB.code, failCleanup === "console" ? "page" : "authentication");
-    assert.equal(phaseB.cleanup, failCleanup === "console" ? undefined : "failed");
+    assert.equal(phaseB.cleanup, failCleanup === "network" ? "failed" : undefined);
     assert.ok(logs.includes(JSON.stringify(phaseB)));
     assert.ok(!logs.join("\n").includes("PRIVATE_DOCKER_OUTPUT"));
   }
@@ -390,6 +447,55 @@ test("worker aborts setup and waits for a pending Chromium launch before removin
   }
 });
 
+test("private build aborts the subprocess group and waits for exit before removing scratch", async (t) => {
+  const host = fakeHost();
+  const signals = new EventEmitter();
+  const logs = [];
+  const calls = [];
+  const child = Object.assign(new EventEmitter(), { pid: 4001 });
+  host.dependencies.buildProcess = (command, args, options) => {
+    assert.equal(command, process.execPath);
+    assert.match(args[0], /\/vite\/bin\/vite\.js$/);
+    assert.equal(args[1], "build");
+    assert.ok(options.signal);
+    return runPrivateBuild(command, args, options, {
+      start: (_command, _args, spawnOptions) => {
+        assert.equal(spawnOptions.detached, true);
+        assert.equal(spawnOptions.stdio, "ignore");
+        calls.push("build start");
+        setImmediate(() => {
+          signals.emit("SIGTERM");
+          setTimeout(() => { calls.push("build exit"); child.emit("close", null); }, 25);
+        });
+        return child;
+      },
+      kill: (pid, signal) => {
+        assert.equal(pid, -4001);
+        assert.equal(signal, "SIGKILL");
+        calls.push("build abort");
+      },
+    });
+  };
+  const status = await runProof("fixture directory", {
+    offline: false, signals, offlineRun: async () => offlineResult,
+    makeRunner: (work, options) => {
+      t.after(() => rm(work, { recursive: true, force: true }));
+      t.after(() => rm(options.scratch, { recursive: true, force: true }));
+      return realhost(work, { ...options, port: 18088, dependencies: host.dependencies });
+    },
+    remove: async (path) => {
+      calls.push("scratch remove");
+      await rm(path, { recursive: true, force: true });
+      return true;
+    },
+    output: (line) => logs.push(line),
+  });
+  assert.equal(status, 1);
+  assert.deepEqual(calls, ["build start", "build abort", "build exit", "scratch remove"]);
+  const { phaseB } = JSON.parse(await readFile(join(logs.at(-1), "results.json"), "utf8"));
+  assert.equal(phaseB.code, "interrupted");
+});
+
 function importableFrame(uploads, scenario, onImport) {
   let drop = 0;
   let imported = false;
@@ -437,17 +543,19 @@ function importableFrame(uploads, scenario, onImport) {
 }
 
 test("the real drop driver binds upload details and persisted checkpoints to each salted client", async (t) => {
-  for (const scenario of ["pass", "period", "reports", "stale", "fresh", "delta", "missing", "swapped", "duplicate", "digest", "interval"]) {
+  for (const scenario of ["pass", "period", "reports", "stale", "fresh", "delta", "missing", "swapped", "duplicate", "digest",
+    "interval", "noncanonical", "batch", "forgetting"]) {
     const salt = "f".repeat(64);
     const storage = new Map([[SALT_KEY, salt]]);
     const rows = [];
     const done = [];
     const to = "2026-01-01";
+    const intervalDates = ["2025-12-31", to];
     const intervals = '["1","2"]';
     const timezone = "Asia/Kolkata";
     const accounts = Array.from({ length: 2 }, (_, i) => ({
       id: `pms-${i + 1}`, clientCode: `FIXTURE${i + 1}`, drop: i + 1, activities: [{ sourceRecordId: `fixture-${i + 1}` }],
-      checkpoint: checkpointOf({ timezone, to, intervalDates: [to] }, () => intervals),
+      checkpoint: checkpointOf({ timezone, to, intervalDates }, () => intervals),
     }));
     const uploads = accounts.map(({ clientCode }) => ({
       buffers: [{ name: "file-1.csv", mimeType: "text/csv", buffer: Buffer.alloc(0) }], names: [], texts: [],
@@ -466,10 +574,14 @@ test("the real drop driver binds upload details and persisted checkpoints to eac
       rows.push({ ...row, metadata: null, needsReview: 0 });
       const digest = digestOf(normaliseActivities([{ ...row, needsReview: false }], id, timezone).activities, to);
       const generation = "generation";
-      if (scenario !== "missing" || i === 0) storage.set(accountKey(id), serializeRecord({
+      const record = serializeRecord({
         fingerprint: fingerprints[i], timezone, generation, to,
-        digest: scenario === "digest" && i === 1 ? digestOf([], to) : digest, intervalDates: [to],
-      }));
+        digest: scenario === "digest" && i === 1 ? digestOf([], to) : digest, intervalDates,
+        ...(i === 1 && scenario === "batch" ? { batch: { from: to, to, planHash: "e".repeat(64) } } : {}),
+        ...(i === 1 && scenario === "forgetting" ? { forgetting: true } : {}),
+      });
+      if (scenario !== "missing" || i === 0) storage.set(accountKey(id), i === 1 && scenario === "noncanonical" ? ` ${record}` : record);
+      storage.set(intervalKey(id, generation, intervalDates[0]), intervals);
       storage.set(intervalKey(id, generation, to), scenario === "interval" && i === 1 ? '["2","3"]' : intervals);
       if (i === 1 && scenario === "swapped") {
         for (const [index, fingerprint] of fingerprints.entries()) storage.set(clientKey(fingerprint), accounts[1 - index].id);
@@ -519,7 +631,7 @@ test("the real drop driver binds upload details and persisted checkpoints to eac
         : ["stale", "fresh"].includes(scenario) ? "driver" : scenario === "delta" ? "activities" : "checkpoint";
       assert.ok(phaseB.drops.some((result) => result.field === field), scenario);
       if (scenario === "stale") assert.equal(phaseB.drops[0].field, "driver");
-      if (["swapped", "duplicate", "digest", "interval", "missing"].includes(scenario)) {
+      if (["swapped", "duplicate", "digest", "interval", "missing", "noncanonical", "batch", "forgetting"].includes(scenario)) {
         assert.equal(phaseB.comparisons[0].field, scenario === "duplicate" ? "accounts" : "checkpoint");
       }
     }

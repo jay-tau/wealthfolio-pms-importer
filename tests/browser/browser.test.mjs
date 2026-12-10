@@ -164,6 +164,7 @@ const screen = () => h(() => ({
   dropEnabled: !document.querySelector('input[type="file"]').disabled,
   hold: document.querySelector("[data-hold]")?.textContent ?? null,
   summary: document.querySelector("[data-summary]")?.textContent ?? null,
+  period: document.querySelector("[data-period]")?.textContent ?? null,
   text: document.body.innerText,
 }));
 
@@ -302,6 +303,7 @@ test("browser s01, s09, s11c–d, s13: inception, first run, check screen, impor
   assert.deepEqual(o.stages.filter((x, i, a) => a.indexOf(x) === i), order, JSON.stringify(o.stages));
   assert.match(scr.verdictText, /^Matches the statement up to \d\d\/\d\d\/\d{4}$/);
   assert.match(scr.summary, /20 activities to add/);
+  assert.equal(scr.period, "These files cover 16/11/2026 to 19/11/2026.");
   const accountId = await accountOf();
   assert.equal(await h((id) => window.harness.addonRows(id), accountId), 20);
   // Re-dropping asks nothing again: straight to the check screen, nothing new (the checkpoint stays).
@@ -357,6 +359,13 @@ test("browser s05: a gap and a changed timezone are refused with a way out; anot
 });
 
 test("browser s06, s07: each tampering refuses with its check; the parser's refusals show C1 and C2 only, the rest not checked", { skip }, async () => {
+  await reset();
+  const inception = S01();
+  const duplicate = Object.values(inception).find((path) => path.endsWith("/bank-book.csv"));
+  assert.ok(duplicate);
+  await refused([...Object.values(inception), duplicate], "duplicate Bank Book", undefined, { firstRun: false });
+  const bankBook = frame.locator('[data-report="bankBook"][data-recognised="true"]');
+  assert.equal(await bankBook.getAttribute("data-report-count"), "2");
   for (const s of json("s06-each-check/expected.json").steps) {
     if (!s.checks || !s.files) continue;
     await reset();

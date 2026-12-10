@@ -128,6 +128,9 @@ The private server requires login with a generated password kept in memory. When
 fails, the proof prints a `docker-recovery` line on stderr. Run `docker rm --force <containerId>`
 (or use the reported `containerName` if no ID is available), then
 `docker network rm <networkName>` against the same local Docker daemon.
+The relay accepts loopback connections from the proof's Linux UID. Other local users can reach
+the bridge address directly, where readiness, login and frontend files are public and portfolio
+data requires authentication. Direct login attempts can exhaust the login rate limit and fail the run.
 
 `pnpm bombadil` runs [Bombadil](https://github.com/antithesishq/bombadil)'s UI properties
 (`tests/bombadil/spec.ts`) on the browser test's harness in Playwright's Chromium, made-up fixtures

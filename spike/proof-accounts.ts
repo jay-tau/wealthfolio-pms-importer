@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { ADDON_ID, accountKey, digestOf, fingerprintOf, intervalKey, parseRecord, type AccountRecord } from "../src/core/index.ts";
+import { ADDON_ID, accountKey, digestOf, fingerprintOf, intervalKey, parseRecord, serializeRecord, type AccountRecord } from "../src/core/index.ts";
 import { SALT_KEY, clientKey, normaliseActivities, reachableRecord } from "../src/host/index.ts";
 import { isSalt } from "../src/host/storage.ts";
 
@@ -30,7 +30,7 @@ export function proofAccounts(query: Query) {
       const raw = read(accountKey(id));
       if (want === undefined) return raw === undefined;
       const record = typeof raw === "string" ? parseRecord(raw) : undefined;
-      if (!record || record.fingerprint !== fingerprint || !reachableRecord(record)) return false;
+      if (!record || serializeRecord(record) !== raw || record.fingerprint !== fingerprint || !reachableRecord(record)) return false;
       const actual = checkpointOf(record, (date) => read(intervalKey(id, record.generation, date)));
       if (!isDeepStrictEqual(want, actual) || actual.intervals.some(([, value]) => typeof value !== "string")) return false;
       const rows = query(`SELECT account_id AS accountId, source_record_id AS sourceRecordId,

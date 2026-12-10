@@ -17,6 +17,7 @@ test("proof replay imports the first drop and then applies the next drop to its 
   t.after(() => rm(root, { recursive: true, force: true }));
   await copy(first, root);
   const solo = await offlineProof(root, now);
+  assert.deepEqual(solo.periods, ["These files cover 16/11/2026 to 19/11/2026."]);
   assert.deepEqual(solo.drops[0], {
     drop: 1,
     fileCount: 6,
@@ -36,6 +37,7 @@ test("proof replay imports the first drop and then applies the next drop to its 
 
   await copy(next, root);
   const sequence = await offlineProof(root, now);
+  assert.equal(sequence.periods[1], "These files cover 20/11/2026 to 25/11/2026.");
   assert.deepEqual(sequence.drops[0], solo.drops[0]);
   const second = sequence.drops[1];
   assert.equal(second.drop, 2);

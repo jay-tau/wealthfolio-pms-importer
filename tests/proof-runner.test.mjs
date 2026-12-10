@@ -10,14 +10,15 @@ import { DEFAULT_IMAGE, PROXY_VARIABLES } from "../spike/safety.mjs";
 test("private runner builds isolated container and browser commands", async () => {
   const network = "internal-test";
   const origin = "http://127.0.0.1:19001";
-  const args = privateContainerArgs({ nonce: "fixture", network, logsDir: "/data/run", origin, passwordHash: "fixture-hash", uid: 1000, gid: 1000 });
+  const args = privateContainerArgs({ nonce: "fixture", network, logsDir: "/data/run", origin, uid: 1000, gid: 1000 });
   for (const [flag, value] of [["--log-driver", "none"], ["--network", network], ["--dns", "127.0.0.1"], ["--memory", "2g"], ["--memory-swap", "2g"],
     ["--tmpfs", "/data:rw,nosuid,nodev,uid=1000,gid=1000,mode=0700"], ["--sysctl", "net.ipv6.conf.all.disable_ipv6=1"]]) {
     assert.equal(args[args.indexOf(flag) + 1], value);
   }
   assert.ok(!args.includes("-p"));
   assert.ok(!args.includes("--mount"));
-  assert.ok(args.includes("WF_AUTH_PASSWORD_HASH=fixture-hash"));
+  assert.ok(args.includes("WF_AUTH_PASSWORD_HASH"));
+  assert.ok(!args.some((arg) => arg.startsWith("WF_AUTH_PASSWORD_HASH=")));
   assert.deepEqual(args.filter((arg) => arg.startsWith("WF_CORS_ALLOW_ORIGINS=")), [`WF_CORS_ALLOW_ORIGINS=${origin}`]);
   assert.ok(!args.some((arg) => arg.startsWith("WF_AUTH_REQUIRED=")));
   for (const key of PROXY_VARIABLES) assert.ok(args.includes(`${key}=`));
@@ -169,17 +170,31 @@ test("private cleanup polls for Docker auto-removal after rm fails", () => {
   assert.equal(probes, 3);
 });
 
+test("private cleanup retries removal when ps fails with empty stdout", () => {
+  const id = "a".repeat(64);
+  let removes = 0;
+  const cleanup = privateCleanup((args) => {
+    if (args[0] === "rm") return { ok: ++removes === 2 };
+    assert.equal(args[0], "ps");
+    return { ok: false, stdout: "" };
+  }, "unix:///fixture", "nonce");
+  cleanup.track(id);
+  assert.equal(cleanup.run().ok, false);
+  assert.equal(cleanup.run().ok, true);
+  assert.equal(removes, 2);
+});
+
 test("private phase closes the relay and removes the bridge before waiting on Chromium", async () => {
   const calls = [];
   const cleanup = { run: () => { calls.push("container"); return { ok: true }; } };
   assert.equal(await finishPrivateServer(cleanup, async () => calls.push("forward"), () => { calls.push("network"); return true; },
     async () => { calls.push("browser"); }), true);
   assert.deepEqual(calls, ["forward", "container", "network", "browser"]);
-  await assert.rejects(finishPrivateServer({ run: () => ({ ok: false }) }, undefined, () => true, async () => {}), /cleanup/);
+  assert.equal(await finishPrivateServer({ run: () => ({ ok: false }) }, undefined, () => true, async () => {}), false);
   const failures = [];
   await assert.rejects(finishPrivateServer({ run: () => ({ ok: true }) }, async () => { throw new Error("network-route"); },
     () => false, async () => {}, () => failures.push("cleanup")), { message: "network-route" });
-  assert.deepEqual(failures, ["cleanup"]);
+  assert.deepEqual(failures, []);
 });
 
 
@@ -187,6 +202,10 @@ test("relay checks every upstream connection and latches a route change before d
   const id = "a123abcdef45" + "0".repeat(52);
   const address = "172.20.0.2";
   let device = "br-a123abcdef45";
+  const uid = process.getuid();
+  let peerOwner = uid;
+  let peerPort = "46A8";
+  let readFails = false;
   let accept;
   const calls = [];
   const socket = () => Object.assign(new EventEmitter(), {
@@ -204,6 +223,14 @@ test("relay checks every upstream connection and latches a route change before d
     calls.push("route");
     requireProofBridge(address, id, () => JSON.stringify([{ dst: address, dev: device }]));
   }, {
+    readTcp(path) {
+      assert.equal(path, "/proc/net/tcp");
+      if (readFails) throw new Error("stub unreadable table");
+      return [
+        `0: 0100007F:46A8 0100007F:DEAD 01 0:0 0:0 0 ${uid} 0 1`,
+        `1: 0100007F:DEAD 0100007F:${peerPort} 01 0:0 0:0 0 ${peerOwner} 0 2`,
+      ].join("\n");
+    },
     listen: (onClient) => {
       accept = onClient;
       return Object.assign(new EventEmitter(), {
@@ -218,10 +245,21 @@ test("relay checks every upstream connection and latches a route change before d
     },
   });
   const connectClient = () => {
-    const client = socket();
+    const client = Object.assign(socket(), { remoteAddress: "127.0.0.1", localAddress: "127.0.0.1", remotePort: 57005, localPort: 18088 });
     accept(client);
     client.emit("data", Buffer.from("GET / HTTP/1.1"));
+    return client;
   };
+  peerOwner = uid + 1;
+  assert.equal(connectClient().destroyed, true);
+  peerOwner = uid;
+  peerPort = "FFFF";
+  assert.equal(connectClient().destroyed, true);
+  peerPort = "46A8";
+  readFails = true;
+  assert.equal(connectClient().destroyed, true);
+  readFails = false;
+  assert.deepEqual(calls, []);
   connectClient();
   connectClient();
   assert.doesNotThrow(forward.check);

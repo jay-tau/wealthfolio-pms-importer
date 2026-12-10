@@ -1,4 +1,5 @@
 import { createServer, connect, isIPv4 } from "node:net";
+import { readFileSync } from "node:fs";
 import { argon2Sync, randomBytes } from "node:crypto";
 import { request } from "node:http";
 import { rm } from "node:fs/promises";
@@ -19,14 +20,14 @@ export function privateCredentials() {
   return { password, passwordHash: `$argon2id$v=19$m=4096,t=3,p=1$${phc(nonce)}$${phc(hash)}` };
 }
 
-export function privateContainerArgs({ nonce, network, logsDir, origin, passwordHash, uid, gid }) {
+export function privateContainerArgs({ nonce, network, logsDir, origin, uid, gid }) {
   return [
     "create", "--pull=never", "--rm", "--name", `pms-realhost-${nonce}`, "--label", `pms-realhost=${nonce}`,
     "--user", `${uid}:${gid}`, "--memory", "2g", "--memory-swap", "2g",
     "--network", network, "--dns", "127.0.0.1", "--sysctl", "net.ipv6.conf.all.disable_ipv6=1",
     "--log-driver", "none",
     "--tmpfs", `/data:rw,nosuid,nodev,uid=${uid},gid=${gid},mode=0700`,
-    "-e", "WF_LISTEN_ADDR=0.0.0.0:8088", "-e", `WF_AUTH_PASSWORD_HASH=${passwordHash}`, "-e", `WF_LOGS_DIR=${logsDir}`,
+    "-e", "WF_LISTEN_ADDR=0.0.0.0:8088", "-e", "WF_AUTH_PASSWORD_HASH", "-e", `WF_LOGS_DIR=${logsDir}`,
     "-e", `WF_CORS_ALLOW_ORIGINS=${origin}`,
     "-e", "WF_SECRET_KEY", ...clearedProxyArgs(), DEFAULT_IMAGE,
   ];
@@ -74,12 +75,28 @@ export function privateHandshake(first) {
   return first[0] === 5 ? Buffer.from([5, 255]) : undefined;
 }
 
-export async function forwardPrivate(port, address, checkRoute, { listen = createServer, dial = connect } = {}) {
+function ownLoopbackPeer(client, port, readTcp) {
+  if (client.remoteAddress !== "127.0.0.1" || client.localAddress !== "127.0.0.1" || client.localPort !== port
+    || !Number.isInteger(client.remotePort) || client.remotePort < 1 || client.remotePort > 65535) return false;
+  const endpoint = (n) => `0100007F:${n.toString(16).toUpperCase().padStart(4, "0")}`;
+  try {
+    const peer = readTcp("/proc/net/tcp", "utf8").split("\n").find((row) => {
+      const [, local, remote, state] = row.trim().split(/\s+/);
+      // Look up the connecting side of the tuple. The accepted socket belongs to this process.
+      return local === endpoint(client.remotePort) && remote === endpoint(port) && state === "01";
+    });
+    return peer?.trim().split(/\s+/)[7] === String(process.getuid());
+  } catch {
+    return false;
+  }
+}
+
+export async function forwardPrivate(port, address, checkRoute, { listen = createServer, dial = connect, readTcp = readFileSync } = {}) {
   const sockets = new Set();
   let closing;
   let routeFailed = false;
   const server = listen((client) => {
-    if (closing) {
+    if (closing || !ownLoopbackPeer(client, port, readTcp)) {
       client.destroy();
       return;
     }
@@ -267,10 +284,6 @@ export async function finishPrivateServer(cleanup, closeForward, removeNetwork, 
   }
   const removed = cleanup.run();
   const networkRemoved = removeNetwork();
-  if (!removed.ok || !networkRemoved) {
-    failure ??= new Error("cleanup");
-    onCleanupFailure?.();
-  }
   try {
     await bounded(closeBrowser(), 10_000, "browser-close");
   } catch {
@@ -278,7 +291,7 @@ export async function finishPrivateServer(cleanup, closeForward, removeNetwork, 
     onCleanupFailure?.();
   }
   if (failure) throw failure;
-  return true;
+  return removed.ok && networkRemoved;
 }
 
 export async function removeScratch(path, remove = rm) {

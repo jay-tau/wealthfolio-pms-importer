@@ -1,9 +1,10 @@
-import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawn as spawnProcess, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { access, copyFile, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { bounded, checkPrivateContainer, checkServerIdentity, dockerDeadline, finishPrivateServer, forwardPrivate, privateBrowserArgs, privateContainerArgs, privateCredentials, privateCleanup, privateNetworkArgs, privateRoute, proofEnv, requestPrivate, requireProofBridge, requireRootfulLinuxDocker } from "./proof-safety.mjs";
 import { readSnapshot } from "./proof-sqlite.mjs";
@@ -14,6 +15,32 @@ import {
 export const ROOT = resolve(import.meta.dirname, "..");
 const exec = (cmd, args, options = {}) => execFileSync(cmd, args, { cwd: ROOT, encoding: "utf8", stdio: "pipe", ...options });
 const execAsync = promisify(execFile);
+export function runPrivateBuild(command, args, { cwd, env, signal }, { start = spawnProcess, kill = process.kill } = {}) {
+  signal?.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const child = start(command, args, { cwd, env, detached: true, stdio: "ignore" });
+    let failure;
+    const stop = (error) => {
+      if (failure) return;
+      failure = error;
+      // Vite can start helper processes. Signal the whole group before waiting for close.
+      if (child.pid) {
+        try { kill(-child.pid, "SIGKILL"); } catch {}
+      }
+    };
+    const abort = () => stop(signal.reason);
+    const timer = setTimeout(() => stop(new Error("build")), 120_000);
+    child.once("error", (error) => { failure ??= error; });
+    child.once("close", (status) => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+      if (failure || status !== 0) reject(failure ?? new Error("build"));
+      else resolve();
+    });
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) abort();
+  });
+}
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const remaining = (end) => Math.max(0, Math.ceil(end - performance.now()));
 const requestSignal = (end, limit = 30_000) => {
@@ -203,6 +230,7 @@ export async function realhost(work, {
   privateRun = false, scratch = work, port = parsePort(process.env.PMS_SPIKE_PORT ?? "18088"), signal,
   dependencies: {
     run = exec, pull = execAsync, spawn = spawnSync, socketStat = stat, portBusy = listening, relayOptions,
+    buildProcess = runPrivateBuild, executableExists = (path) => access(path).then(() => true, () => false),
     http = requestPrivate, report = console.error, loadChromium = async () => (await import("playwright-core")).chromium,
   } = {},
 } = {}) {
@@ -250,15 +278,22 @@ export async function realhost(work, {
     signal?.throwIfAborted();
     const dir = dirs[name];
     const build = privateRun ? join(work, "build") : join(dir, "build");
-    run("pnpm", ["exec", "vite", "build", "--configLoader", "runner", "--config", "spike/realhost.vite.config.ts", "--outDir", build, "--emptyOutDir", "--logLevel", "warn"], {
-      stdio: privateRun ? "pipe" : "inherit", env: { ...childEnv, PMS_SPIKE_VITE_CACHE: join(scratch, "vite-cache"), PMS_REALHOST_ENTRY: entry },
-    });
+    const args = ["build", "--configLoader", "runner", "--config", "spike/realhost.vite.config.ts", "--outDir", build, "--emptyOutDir", "--logLevel", "warn"];
+    const env = { ...childEnv, PMS_SPIKE_VITE_CACHE: join(scratch, "vite-cache"), PMS_REALHOST_ENTRY: entry };
+    if (privateRun) {
+      const vite = fileURLToPath(new URL("./bin/vite.js", import.meta.resolve("vite/package.json")));
+      await buildProcess(process.execPath, [vite, ...args], { cwd: ROOT, env, signal });
+    } else run("pnpm", ["exec", "vite", ...args], { stdio: "inherit", env });
+    signal?.throwIfAborted();
     const pkg = join(dir, "package");
     await mkdir(join(pkg, "dist"), { recursive: true });
     for (const file of ["manifest.json", "package.json", "README.md", "LICENSE"]) await copyFile(join(ROOT, file), join(pkg, file));
     await copyFile(join(build, "addon.js"), join(pkg, "dist/addon.js"));
     signal?.throwIfAborted();
-    run(process.execPath, [join(ROOT, "scripts/package.mjs"), "addon.zip"], { cwd: pkg, env: { ...childEnv, SOURCE_DATE_EPOCH: "315532800" } });
+    const packageArgs = [join(ROOT, "scripts/package.mjs"), "addon.zip"];
+    const packageEnv = { ...childEnv, SOURCE_DATE_EPOCH: "315532800" };
+    if (privateRun) await buildProcess(process.execPath, packageArgs, { cwd: pkg, env: packageEnv, signal });
+    else run(process.execPath, packageArgs, { cwd: pkg, env: packageEnv });
     return readFile(join(pkg, "addon.zip"));
   }
   // Every container this run starts, removed however the run ends (a removal that fails is tried
@@ -334,14 +369,13 @@ export async function realhost(work, {
     try {
       if (await portBusy(PORT)) throw new Error(`something already listens on 127.0.0.1:${PORT}`);
       signal?.throwIfAborted();
-      if (!dockerQuiet(["image", "inspect", IMAGE]).ok) {
+      if (privateRun && !dockerQuiet(["image", "inspect", IMAGE]).ok) {
         try {
           const command = dockerCommand(DOCKER, ["pull", IMAGE], dockerEnv);
           await pull("docker", command.args, { ...dockerLimits, timeout: 20 * 60_000, signal, env: command.env });
         } catch (error) {
           signal?.throwIfAborted();
-          if (privateRun) throw new Error("image");
-          throw error;
+          throw new Error("image");
         }
       }
       signal?.throwIfAborted();
@@ -352,16 +386,18 @@ export async function realhost(work, {
       }
       const secret = randomBytes(32).toString("base64");
       cleanup.track(docker(privateRun ? privateContainerArgs({
-        nonce, network, logsDir, origin: BASE, passwordHash: credentials.passwordHash, uid: process.getuid(), gid: process.getgid(),
+        nonce, network, logsDir, origin: BASE, uid: process.getuid(), gid: process.getgid(),
       }) : [
-        "create", "--pull=never", "--rm", "--name", `pms-realhost-${nonce}`, "--label", `pms-realhost=${nonce}`, "--user", `${process.getuid()}:${process.getgid()}`,
+        "create", "--pull=missing", "--rm", "--name", `pms-realhost-${nonce}`, "--label", `pms-realhost=${nonce}`, "--user", `${process.getuid()}:${process.getgid()}`,
         // At most 2 GB of memory, swap included: the laptop it runs on has 14 GB.
         "--memory", "2g", "--memory-swap", "2g",
         "-p", `127.0.0.1:${PORT}:8088`,
         "--mount", `type=bind,source=${data},target=/data`,
         "-e", "WF_LISTEN_ADDR=0.0.0.0:8088", "-e", "WF_AUTH_REQUIRED=false", "-e", `WF_LOGS_DIR=${logsDir}`, "-e", `WF_SECRET_KEY=${secret}`,
         ...clearedProxyArgs(), IMAGE,
-      ], privateRun ? { env: { ...dockerEnv, WF_SECRET_KEY: secret } } : undefined).trim());
+      ], privateRun
+        ? { env: { ...dockerEnv, WF_SECRET_KEY: secret, WF_AUTH_PASSWORD_HASH: credentials.passwordHash } }
+        : { timeout: 20 * 60_000 }).trim());
       const container = cleanup.id;
       const proxies = proxyProblem(JSON.parse(docker(["inspect", "--format", "{{json .Config.Env}}", container])));
       if (proxies) throw new Error(proxies);
@@ -489,7 +525,13 @@ export async function realhost(work, {
       signal?.throwIfAborted();
       let page;
       if (privateRun) {
-        browser = await chromium.launch({ executablePath: chromium.executablePath(), env: childEnv, args: privateBrowserArgs(PORT), timeout: 60_000, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
+        const executablePath = chromium.executablePath();
+        const fullInstall = await executableExists(executablePath);
+        signal?.throwIfAborted();
+        browser = await chromium.launch({
+          ...(fullInstall ? { executablePath } : {}), env: childEnv, args: privateBrowserArgs(PORT),
+          timeout: 60_000, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
+        });
         signal?.throwIfAborted();
         const context = privateContext = await browser.newContext({ serviceWorkers: "block", acceptDownloads: false });
         browserSession = session.value;

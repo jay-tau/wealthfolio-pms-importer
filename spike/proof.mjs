@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { proofEnv } from "./proof-safety.mjs";
 
-export async function launchProof({ env = process.env, start = spawn, signals = process, stderr = console.error } = {}) {
+export async function launchProof({ env = process.env, directory = "", start = spawn, signals = process, stderr = console.error } = {}) {
   if (env.PMS_SPIKE_IMAGE) {
     stderr('{"verdict":"FAIL","code":"image-override"}');
     return 1;
@@ -22,11 +23,11 @@ export async function launchProof({ env = process.env, start = spawn, signals = 
     return await new Promise((resolve) => {
       child.once("error", () => { stderr('{"verdict":"FAIL","code":"worker"}'); resolve(1); });
       child.once("close", (code) => resolve(code ?? 1));
-      child.stdin.end(env.PMS_PROOF_DIR || "");
+      child.stdin.end(directory);
     });
   } finally {
     for (const [signal, handler] of handlers) signals.off(signal, handler);
   }
 }
 
-if (import.meta.main) process.exitCode = await launchProof();
+if (import.meta.main) process.exitCode = await launchProof({ directory: readFileSync(0, "utf8") });

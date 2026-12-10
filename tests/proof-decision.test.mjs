@@ -133,8 +133,10 @@ test("private teardown drains, blanks every page, drains again and detaches befo
   const open = [pages[0]];
   context.pages = () => [...open];
   context.close = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 15));
     assert.equal(serverRemoved, false);
     assert.equal(context.listenerCount("console"), 1);
+    message("closing sentinel", async (read) => read("closing sentinel"));
     calls.push("context closed");
   };
   const finish = captureConsole(pages[0], false, true);
@@ -155,7 +157,7 @@ test("private teardown drains, blanks every page, drains again and detaches befo
     calls.push("scan");
     assert.equal(incomplete, false);
     assert.deepEqual(messages.map(({ text, args }) => [text, args]), [
-      ["pending", ["pending"]], ["unload host", ["host"]], ["unload popup", ["popup"]],
+      ["pending", ["pending"]], ["unload host", ["host"]], ["unload popup", ["popup"]], ["closing sentinel", ["closing sentinel"]],
     ]);
   });
   assert.deepEqual(calls, ["pending captured", "blank host", "captured host", "blank popup", "captured popup", "context closed", "scan", "server removed", "browser closed"]);
@@ -255,10 +257,11 @@ function setDebugOff(t) {
 test("stubbed proof worker keeps stdout, stderr and results private and fails closed", async () => {
   const original = process.env.PMS_PROOF_DEBUG_CONSOLE;
   try {
-    for (const scenario of ["pass", "phase-a", "empty-drop", "driver", "extra-account", "extra-activity", "comparison", "cleanup", "scratch", "write", "scan", "match", "debug"]) {
+    for (const scenario of ["pass", "cleanup-retry", "phase-a", "empty-drop", "driver", "extra-account", "extra-activity", "comparison", "cleanup", "scratch", "write", "scan", "match", "debug"]) {
       if (scenario === "debug") process.env.PMS_PROOF_DEBUG_CONSOLE = "1";
       else delete process.env.PMS_PROOF_DEBUG_CONSOLE;
       const logs = [];
+      const passed = ["pass", "cleanup-retry"].includes(scenario);
       let folder;
       let scratch;
       let started = false;
@@ -293,6 +296,7 @@ test("stubbed proof worker keeps stdout, stderr and results private and fails cl
               } finally {
                 await onConsole(["match", "debug", "scan"].includes(scenario) ? [{ text: sentinel, level: "log", source: "host-page" }] : []);
               }
+              return scenario !== "cleanup-retry";
             },
           };
         },
@@ -305,7 +309,7 @@ test("stubbed proof worker keeps stdout, stderr and results private and fails cl
       });
       folder ??= logs.at(-1);
       try {
-        assert.equal(result, scenario === "pass" ? 0 : 1, scenario);
+        assert.equal(result, passed ? 0 : 1, scenario);
         const refusedEarly = ["phase-a", "empty-drop"].includes(scenario);
         assert.equal(started, !refusedEarly);
         assert.ok(!logs.join("\n").includes(sentinel), scenario);
@@ -314,7 +318,8 @@ test("stubbed proof worker keeps stdout, stderr and results private and fails cl
           const report = await readFile(join(folder, "results.json"), "utf8");
           assert.ok(!report.includes(sentinel), scenario);
           const { phaseA, phaseB } = JSON.parse(report);
-          assert.equal(phaseB.verdict, scenario === "pass" ? "PASS" : refusedEarly ? "NOT RUN" : "FAIL", scenario);
+          assert.equal(phaseB.verdict, passed ? "PASS" : refusedEarly ? "NOT RUN" : "FAIL", scenario);
+          if (scenario === "cleanup-retry") assert.equal(phaseB.cleanup, undefined);
           if (scenario === "empty-drop") assert.equal(phaseA.code, scenario);
           if (scenario === "scan") assert.equal(phaseB.code, "console-output");
         }
