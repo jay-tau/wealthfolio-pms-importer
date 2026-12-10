@@ -547,6 +547,10 @@ for (const debug of ["", "1"]) {
       assert.equal(result.status, 0, result.stderr);
       assert.equal(result.stderr, "", "an accepted launch writes nothing to stderr");
       assert.equal(await present(join(dir, "worker-imported")), true);
+      // Both streams are exact: stdout is only the stub worker's own line.
+      const input = await readFile(join(dir, "worker-input.json"), "utf8");
+      assert.equal(result.stdout, input + "\n", "an accepted launch writes only the worker's output to stdout");
+      assert.equal(JSON.parse(input).directory, privateSettings.PMS_PROOF_DIR);
     });
   }
 }
