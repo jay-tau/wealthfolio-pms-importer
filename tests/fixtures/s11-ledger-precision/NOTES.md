@@ -53,6 +53,9 @@ Bank Book: deposit 3,000.01; H1 −1,006.34, exact 1993.665 → **1,993.66** hal
 - C5: [0, 0] + 3000.01; −1006.345 → 1993.665 ∩ [1993.655, 1993.665] = the single point 1993.665;
   −625.3755 → 1368.2895 ∩ [1368.285, 1368.295]; STT −(0.62 ± 0.005) → [1367.6645, 1367.6745] ∩
   [1367.655, 1367.665] = [1367.6645, 1367.665]. Non-empty, but only just.
+- The printed walk (each buy by its printed amount, spec §3.4) empties at H1's row: 3000.01 − 1006.34 =
+  1993.67 misses [1993.655, 1993.665]. This PMS posts exact amounts, and the exact walk passes, which
+  is enough for C5.
 - Rounding: settled = 3000.01 − 1006.345 − 625.3755 − 0.62 = 1367.6695, so rounding = 1367.66 − 1367.6695 =
   −0.0095, a FEE.
 - Open Lots: ETF total cost 1,006.34 half-even. The Equity Total cost is 1631.7205 → 1,631.72.
@@ -78,7 +81,8 @@ Bank Book: Opening Balance 1,367.66 (the exact 16/11 close 1367.6645, printed). 
   1367.66 + 0.005] = [1367.655, 1367.665] overlaps it, so C5 passes and the walk starts from the
   overlap, [1367.6645, 1367.665]. H3 −80.8484 → [1286.8161, 1286.8166] ∩ [1286.815, 1286.825] =
   [1286.8161, 1286.8166]. (Requiring the opening to lie inside the stored interval would refuse
-  this perfectly ordinary next drop.)
+  this perfectly ordinary next drop.) The printed walk passes too, at one point: [1367.6645,
+  1367.665] − 80.85 = [1286.8145, 1286.815] meets [1286.815, 1286.825] at 1286.815.
 - Rounding: in force before 17/11 is step c's cash, 3000.01 − 1006.345 − 625.3755 − 0.62 − 0.0095 =
   1367.66. Settled(17/11) = 1367.66 − 80.8484 = 1286.8116, so rounding = 1286.82 − 1286.8116 =
   **+0.0084**, a CREDIT REFUND.
@@ -91,4 +95,5 @@ Bank Book: Opening Balance 1,367.66 (the exact 16/11 close 1367.6645, printed). 
     80.8484 = 1087.1934 → 1,087.19, 1,093.50, 6.3066 → 6.31. Equity, Detailed and final totals
     59.000, 1712.5689 → 1,712.57, 1,723.50, 10.9311 → 10.93.
 
-Checkpoint: `to` = 17/11, interval key 17/11 = [1286.8161, 1286.8166].
+Checkpoint: `to` = 17/11, interval key 17/11 = [1286.815, 1286.8166]: the stored walk moves H3 from
+its printed −80.85 to its exact −80.8484, [1286.8145, 1286.8166] ∩ [1286.815, 1286.825].

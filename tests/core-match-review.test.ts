@@ -13,7 +13,7 @@ import {
   type AccountRecord, type BuildResult, type DropInput, type Interval, type Listings, type StoredActivity, type StoredState, MAX_OFFSET, PAIRING_BUDGET, accountKey, analyseDrop as analyseDropRaw, build,
   canonicalInstant, canonicalSeconds, checkDrop, commit, footerMismatches, digestOf, fingerprintOf, instantSeconds, intervalKey, localDateOf, offsetText, pairSettlements, planHash,
   intervalStart, recordWithBatch, recoveryTimes, replaySet, timeOf, timezoneMatches, tradeMetadata, walkChecker, walkInterval, walkPasses,
-  type DueTrade, type Pair, addDays, batchStatus, byInstant, carryIns, compareInstants, compareOverlap, compareRows, dayRanks, duplicateIds, historyOrder, historyOrderViolations, parseRecord,
+  type DueTrade, type Pair, type Pairing, addDays, batchStatus, byInstant, carryIns, compareInstants, compareOverlap, compareRows, dayRanks, duplicateIds, historyOrder, historyOrderViolations, parseRecord,
   MAX_GENERATION_LENGTH, MAX_ORDER, MAX_STORAGE_KEY_LENGTH, RETIMED_WINDOW, floorMs, inMargin, localSecondsOf, RANGE_DAYS, isValidGeneration, rowClassKey, STORAGE_PAYLOAD_LIMIT, decodeDays, encodeDays, recordPayloadBytes, serializeRecord, storagePayloadBytes,
 } from "../src/core/index.ts";
 
@@ -51,6 +51,16 @@ const LISTINGS: Listings = {
  */
 const analyse = (f: Fake, st: Statement, l: Listings, tz: string | undefined) => analyseFake(f, refoot(st), l, tz);
 const analyseDrop = (input: DropInput) => analyseDropRaw({ ...input, statement: refoot(input.statement) });
+/**
+ * The search with C5's exact walk alone (spec §3.6): what analyseDrop runs when the printed walk
+ * empties. Many cases here were built so that only some matchings' exact walks pass; their Balances
+ * also follow the printed path, so analyseDrop's printed walk passes them with the first matching
+ * (§3.4), and their search is checked here instead.
+ */
+const exactSearch = (st: Statement, stored: StoredState = { activities: [], intervals: {} }) => {
+  const s = refoot(st);
+  return pairSettlements(s, build(s, LISTINGS, TZ), stored, walkChecker(s, stored, true));
+};
 /** The statement with its rows' footers, then ₹1 more Income in the Bank Total only: C5's footers fail. */
 const badBankTotal = (st: Statement): Statement => {
   const r = refoot(st);
@@ -417,25 +427,31 @@ function ambiguous(kind: "tight" | "loose"): Statement {
   const [b1, b2] = kind === "tight" ? ["5912.89", "5812.89"] : ["5912.9", "5812.9"];
   return withTrades(S01(), [buy(ETF, "2026-11-19", "99.995"), buy(ETF, "2026-11-19", "100.005")], [buyRow(ETF, "2026-11-19", "-100", b1), buyRow(ETF, "2026-11-19", "-100", b2)]);
 }
-const rowOfAmount = (a: ReturnType<typeof analyse>["analysis"], st: Statement, amount: string) => {
+const rowOfAmount = (a: { pairing: Pairing }, st: Statement, amount: string) => {
   const p = a.pairing.pairs.find((x) => x.kind === "trade" && a.pairing.due[x.due].amount.eq(D(amount)))!;
   return st.ledger[p.row].source.record;
 };
 
 test("agy 6, S5: legs with the same candidates but different cash are both tried; failing footers make none eligible", () => {
   const st = ambiguous("tight");
+  // The exact walks: only A (100.005) on the first row passes, so the search tries both legs there.
+  const x = exactSearch(st);
+  assert.ok(x.complete && x.eligible);
+  assert.equal(rowOfAmount({ pairing: x }, st, "100.005"), 600);
+  // The Balances also follow the printed path (6012.895 − 100 − 100 = 5812.895, on both bands' edge),
+  // so the printed walk passes and the drop takes the first complete matching (B first).
   const a = analyse(emptyFake(), st, LISTINGS, TZ).analysis;
   assert.ok(a.pairing.complete && a.pairing.eligible);
-  assert.equal(rowOfAmount(a, st, "100.005"), 600);
-  assert.ok(!a.refusals.some((r) => r.code === "interval-empty"));
+  assert.deepEqual([rowOfAmount(a, st, "99.995"), a.pairing.matchingsChecked], [600, 1]);
+  assert.deepEqual(a.refusals, []);
   // With C5's footers failing, the first complete matching (B on the first row) is kept and walked.
   const built = build(st, LISTINGS, TZ);
   const f = analyseDropRaw({ statement: badBankTotal(st), built, stored: { activities: [], intervals: {} }, listings: LISTINGS, salt: SALT, timezoneNow: TZ });
   assert.ok(f.pairing.complete && !f.pairing.eligible);
   assert.equal(rowOfAmount(f, st, "99.995"), 600);
-  // That walk empties, but the search stopped early on the footers, so the emptiness proves nothing
-  // about the matching that passes (step 6, round 21): C5 reports the footers alone.
-  assert.ok(f.interval!.empty);
+  // Its exact walk empties, but the search stopped early on the footers, so the emptiness proves
+  // nothing about the matching that passes (step 6, round 21): C5 reports the footers alone.
+  assert.ok(walkInterval(badBankTotal(st), f.pairing.due, f.pairing.pairs, { activities: [], intervals: {} }).empty);
   assert.deepEqual([f.refusals.map((r) => r.code), f.pairing.matchingsChecked, f.pairing.searchExhausted], [["footers"], 1, false]);
   // Codex's (round 21): only the Grand Total's Income changed: the same. The footers rebuilt from the
   // rows first (ambiguous() keeps S01's printed ones), so the Grand Total's Income is the one mismatch
@@ -1431,10 +1447,10 @@ test("K1: the stored interval keeps the PMS's balance whichever matching was can
   const f = emptyFake();
   for (const [st, check] of [[d1, () => {}], [d2, (a: ReturnType<typeof analyse>["analysis"]) => {
     // The canonical matching (149.999 first) closes at [599.895, 599.901], without 599.9015; the
-    // relaxed walk keeps [599.895, 599.905], cut by the day's exact total (16/11's close − 300.003)
-    // to [599.895, 599.902]: still with 599.9015.
+    // relaxed walk keeps it: 16/11's close [899.895, 899.905] moved by the day's legs, from their
+    // exact total −300.003 to their printed −300.00, is [599.892, 599.905], cut to [599.895, 599.905].
     assert.deepEqual(iv(a.interval!.byDate["2026-11-17"]), ["599.895", "599.901"]);
-    assert.deepEqual(iv(a.intervals["2026-11-17"]), ["599.895", "599.902"]);
+    assert.deepEqual(iv(a.intervals["2026-11-17"]), ["599.895", "599.905"]);
   }], [d3, () => {}]] as const) {
     const a = analyse(f, st, LISTINGS, TZ).analysis;
     assert.deepEqual(a.refusals, [], st.period.from);
@@ -1442,7 +1458,8 @@ test("K1: the stored interval keeps the PMS's balance whichever matching was can
     importInto(f, a, a.toSend.map((i) => storedFromPlan(a.plan[i])));
   }
   assert.equal(f.record!.to, "2026-11-18");
-  // Had the canonical interval been stored, 18/11 would have emptied: [598.8887, 598.8947] misses [598.895, 598.905].
+  // Had the canonical interval been stored, 18/11 would have emptied: [598.8887, 598.8947] (exact) and
+  // [598.885, 598.891] (printed) both miss [598.895, 598.905].
 });
 
 test("K3: on a day with two offsets, recovery keeps rebuilt times when the saved instants match them (Africa/Juba)", () => {
@@ -1554,11 +1571,16 @@ test("Codex 7: the search starts from the opening-narrowed interval", () => {
     buyRow(ETF, "2026-11-16", "-100", "900"), buyRow(ETF, "2026-11-16", "-100", "800"),
   ], D("1000.01"));
   const record: AccountRecord = { fingerprint: fingerprintOf(SALT, "ZZ0001"), timezone: TZ, generation: "G1", to: "2026-11-15", digest: digestOf([], "2026-11-15"), intervalDates: ["2026-11-15"] };
-  const a = analyseDrop({ statement: st, built: build(st, LISTINGS, TZ), stored: { activities: [], record, intervals: { "2026-11-15": { lo: D("999.995"), hi: D("1000.005") } } }, listings: LISTINGS, salt: SALT, timezoneNow: TZ });
+  const stored: StoredState = { activities: [], record, intervals: { "2026-11-15": { lo: D("999.995"), hi: D("1000.005") } } };
+  const a = analyseDrop({ statement: st, built: build(st, LISTINGS, TZ), stored, listings: LISTINGS, salt: SALT, timezoneNow: TZ });
   assert.deepEqual(a.refusals, []);
   assert.deepEqual(iv(a.interval!.from), ["1000.005", "1000.005"]);
-  const first = a.pairing.pairs.find((x) => st.ledger[x.row].balance.eq(D("900")))!;
-  assert.equal(a.pairing.due[first.due].amount.toString(), "100.005");
+  const firstRow = (p: Pairing) => p.due[p.pairs.find((x) => st.ledger[x.row].balance.eq(D("900")))!.due].amount.toString();
+  // The exact search, from the same narrowed start, passes only with 100.005 first.
+  assert.equal(firstRow(exactSearch(st, stored)), "100.005");
+  // The printed walk from it (1000.005 − 100 − 100 = 800.005, on 800.00's band) passes too, so the drop
+  // keeps the first complete matching.
+  assert.deepEqual([firstRow(a.pairing), a.pairing.matchingsChecked], ["99.995", 1]);
 });
 
 test("Codex 8: a pending-only drop with an unrelated STT row fails C4", () => {
@@ -1802,7 +1824,7 @@ function tenRupees(buys: string[], rows: [string, string][]) {
   ]);
 }
 /** For each leg in leg order, the 1-based position of its Buy row among the Buy rows. */
-const assignment = (a: ReturnType<typeof analyse>["analysis"], st: Statement) => {
+const assignment = (a: { pairing: Pairing }, st: Statement) => {
   const buyRows = st.ledger.map((r, i) => (r.kind === "Buy" ? i : -1)).filter((i) => i >= 0);
   return a.pairing.pairs.filter((x) => x.kind === "trade").map((x) => buyRows.indexOf(x.row) + 1);
 };
@@ -2261,16 +2283,20 @@ test("Codex 7: a key missing before `from` (the predecessor intact) stops the se
   // S03 plus two buys on 25/11: ₹99.995 first in the Transaction Statement, but the balances need
   // ₹100.005 first, so the first matching fails C5 and the second passes.
   const st = withTrades(S03(), [buy(ETF, "2026-11-25", "99.995"), buy(ETF, "2026-11-25", "100.005")], [buyRow(ETF, "2026-11-25", "-100", "8872.41"), buyRow(ETF, "2026-11-25", "-100", "8772.42")]);
+  const x = exactSearch(st, view(afterS01()));
+  assert.deepEqual([x.matchingsChecked, x.eligible], [2, true]);
+  // The printed walk (8972.42's band − 100 − 100) also meets 8872.41 and 8772.42, so the drop keeps
+  // the first matching.
   const whole = analyse(afterS01(), st, LISTINGS, TZ).analysis;
   assert.deepEqual(whole.refusals, []);
-  assert.deepEqual([whole.pairing.matchingsChecked, whole.pairing.eligible], [2, true]);
+  assert.deepEqual([whole.pairing.matchingsChecked, whole.pairing.eligible], [1, true]);
   const f = afterS01();
   deleteKey(f, f.record!.generation, "2026-11-16");
   assert.ok(getKey(f, f.record!.generation, "2026-11-19"));
   const a = analyse(f, st, LISTINGS, TZ).analysis;
-  // The search stops at the first matching, whose own walk then empties on 25/11: an early stop, so
-  // that emptiness isn't reported (step 6, round 21), only the missing key.
-  assert.ok(a.interval!.empty);
+  // The search stops at the first matching, whose own exact walk then empties on 25/11: an early
+  // stop, so that emptiness isn't reported (step 6, round 21), only the missing key.
+  assert.ok(walkInterval(refoot(st), a.pairing.due, a.pairing.pairs, view(f)).empty);
   assert.deepEqual(a.refusals.map((r) => r.code), ["interval-missing"]);
   assert.deepEqual([a.pairing.matchingsChecked, a.pairing.eligible], [1, false]);
   assert.deepEqual(a.interval!.missingKeys, ["2026-11-16"]);
@@ -2420,8 +2446,12 @@ test("Codex 2: backward sets are recomputed from just after the changed row: acc
     deposit("2026-11-16", "20", "20"), buyRow(ETF, "2026-11-16", "-1.01", "18.99"), stt(ETF, "2026-11-16", "0.01", "18.98"), buyRow(ETF, "2026-11-16", "-1", "17.97"),
     stt(ETF, "2026-11-16", "0.01", "17.97"), buyRow(ETF, "2026-11-16", "-1", "16.97"), buyRow(ETF, "2026-11-16", "-1.01", "15.95"),
   ]);
-  const a = analyse(emptyFake(), st, LISTINGS, TZ).analysis;
-  assert.deepEqual(a.refusals, []);
+  // The printed walk passes (its Balances are the printed path's, on its bands' edges): the drop takes
+  // the first matching without walking. The exact search is the case.
+  const d = analyse(emptyFake(), st, LISTINGS, TZ).analysis;
+  assert.deepEqual([d.refusals, d.pairing.matchingsChecked, d.pairing.walkSteps], [[], 1, 0]);
+  const a = { pairing: exactSearch(st) };
+  assert.ok(a.pairing.eligible);
   assert.deepEqual(a.pairing.pairs.map((p) => p.row), [6, 5, 2, 1, 4, 3]);
   // Four matchings; each check re-walks only the rows its changes made stale (21 walk steps in all).
   assert.deepEqual([a.pairing.matchingsChecked, a.pairing.searchWork, a.pairing.walkSteps], [4, 144, 21]);
@@ -2432,8 +2462,8 @@ test("Codex 2: backward sets are recomputed from just after the changed row: acc
   // With a deposit after the last Buy row, the later checks change rows before a valid suffix:
   // only the backward sets before the changed row are recomputed, not the deposit's.
   const tail = { ...st, ledger: [...st.ledger, { ...st.ledger[0], depWith: D("1"), balance: D("16.95"), source: { ...st.ledger[0].source, record: 700 } }] };
-  const t = analyse(emptyFake(), tail, LISTINGS, TZ).analysis;
-  assert.deepEqual(t.refusals, []);
+  assert.deepEqual(analyse(emptyFake(), tail, LISTINGS, TZ).analysis.refusals, []);
+  const t = { pairing: exactSearch(tail) };
   assert.deepEqual(t.pairing.pairs.map((p) => p.row), [6, 5, 2, 1, 4, 3]);
   assert.deepEqual([t.pairing.matchingsChecked, t.pairing.searchWork, t.pairing.walkSteps], [4, TAIL_WORK, TAIL_WORK - 123]);
   const tb = build(tail, LISTINGS, TZ);
@@ -2466,8 +2496,9 @@ test("Codex 4: a backward step is charged even when the cached set after it is e
     deposit("2026-11-16", "20", "20"), buyRow(ETF, "2026-11-16", "-1.01", "18.99"), buyRow(ETF, "2026-11-16", "-1.01", "17.98"), stt(ETF, "2026-11-16", "0.02", "17.96"),
     buyRow(ETF, "2026-11-16", "-1", "16.97"), buyRow(ETF, "2026-11-16", "-1", "15.96"),
   ]);
-  const a = analyse(emptyFake(), st, LISTINGS, TZ).analysis;
-  assert.deepEqual([a.refusals, a.pairing.searchWork], [[], 88]);
+  // The drop passes on the printed walk; the exact search is the case.
+  assert.deepEqual(analyse(emptyFake(), st, LISTINGS, TZ).analysis.refusals, []);
+  assert.deepEqual([exactSearch(st).eligible, exactSearch(st).searchWork], [true, 88]);
   const empty: StoredState = { activities: [], intervals: {} };
   const built = build(st, LISTINGS, TZ);
   const at = (b: number) => pairSettlements(st, built, empty, walkChecker(st, empty, true), b);
@@ -2587,8 +2618,12 @@ test("Codex 14: two walk units for a report of two deposits and a pending buy", 
   ]);
   const { built, analysis: a } = analyse(emptyFake(), st, LISTINGS, TZ);
   assert.deepEqual(a.refusals, []);
-  // Forward over row 0 (nothing paired: k = 0), backward over row 0 from the last row: 2.
-  assert.deepEqual([a.pairing.matchingsChecked, a.pairing.walkSteps, a.pairing.searchWork], [1, 2, 2]);
+  // The exact walk's check: forward over row 0 (nothing paired: k = 0), backward over row 0 from the
+  // last row: 2. The drop's printed walk (the same, with no Buy or Sell row) passes before the search
+  // walks anything: it's computed once, outside the budget, as the stored walk is.
+  const x = exactSearch(st);
+  assert.deepEqual([x.matchingsChecked, x.walkSteps, x.searchWork], [1, 2, 2]);
+  assert.deepEqual([a.pairing.matchingsChecked, a.pairing.walkSteps, a.pairing.searchWork], [1, 0, 0]);
   // Codex 9 (round 9): each same-day deposit row pairs with its own deposit, by source and amount.
   const pairs = a.pairing.deposits.map((d) => [d.row, built.activities[d.activity].source.record, built.activities[d.activity].row.amount!.toString()]);
   assert.deepEqual(pairs, [[0, st.ledger[0].source.record, "10"], [1, st.ledger[1].source.record, "5"]]);
@@ -2683,9 +2718,20 @@ test("Codex 5: the relaxed daily total allows each STT row ±₹0.005 once: the 
   ]);
   const a = analyse(emptyFake(), st, LISTINGS, TZ).analysis;
   assert.deepEqual(a.refusals, []);
-  // By hand: the day moves exactly +100 − 10.004 − 9.999 = +79.997, and the STT row −0.01 ± 0.005,
-  // so from [0, 0] it closes in [79.982, 79.992]; the last balance's band is [79.985, 79.995].
-  assert.deepEqual(iv(a.intervals["2026-11-16"]), ["79.985", "79.992"]);
+  // By hand: the day moves +100, its legs from their exact −20.003 to their printed −20.00, and the
+  // STT row −0.01 ± 0.005, so from [0, 0] it closes in [79.982, 79.995]; the last balance's band is
+  // [79.985, 79.995].
+  assert.deepEqual(iv(a.intervals["2026-11-16"]), ["79.985", "79.995"]);
+  // The same with legs whose exact and printed totals agree (₹10.01 with ₹0.01 STT and ₹9.99), closing
+  // at 79.98 (the PMS's exact STT ₹0.015, its balance 79.985 printed half-even): +100 − 20 − (0.01 ±
+  // 0.005) = [79.985, 79.995] ∩ [79.975, 79.985] = the one point 79.985. With the STT's ± ₹0.005
+  // counted twice it would be [79.98, 79.985].
+  const once = oneDay("2026-11-16", [buy(ETF, "2026-11-16", "10.01", { stt: D("0.01"), settlementAmount: D("10.02") }), buy(ETF, "2026-11-16", "9.99")], [
+    deposit("2026-11-16", "100", "100"), buyRow(ETF, "2026-11-16", "-10.01", "89.99"), buyRow(ETF, "2026-11-16", "-9.99", "80"), stt(ETF, "2026-11-16", "0.01", "79.98"),
+  ]);
+  const b = analyse(emptyFake(), once, LISTINGS, TZ).analysis;
+  assert.deepEqual(b.refusals, []);
+  assert.deepEqual(iv(b.intervals["2026-11-16"]), ["79.985", "79.985"]);
 });
 
 test("Codex 8: the augmenting path's lower bound: accepted at 169 units, refused at 168", () => {
@@ -3032,12 +3078,13 @@ test("P1: two exports that list one day's deposits in a different order store th
   const b = exportOf("0.02", "0.01", ["89.92", "88.92", "88.93"]);
   for (const [x, y] of [[a, b], [b, a]]) {
     const f = afterDrops(x);
-    // By hand: [89.895, 89.905] + 0.01 + 0.02 − 1.002 = [88.923, 88.933] ∩ [88.925, 88.935].
-    assert.deepEqual(iv(getKey(f, f.record!.generation, d2)), ["88.925", "88.933"]);
+    // By hand: [89.895, 89.905] + 0.01 + 0.02, then the buy from its exact −1.002 to its printed
+    // −1.00: [88.923, 88.935] ∩ [88.925, 88.935].
+    assert.deepEqual(iv(getKey(f, f.record!.generation, d2)), ["88.925", "88.935"]);
     const again = analyse(f, y, LISTINGS, TZ).analysis;
     assert.deepEqual(again.refusals, []);
     assert.deepEqual(again.toSend, []);
-    assert.deepEqual(iv(again.intervals[d2]), ["88.925", "88.933"]);
+    assert.deepEqual(iv(again.intervals[d2]), ["88.925", "88.935"]);
   }
 });
 
@@ -3282,8 +3329,10 @@ test("Codex 2: the backward feasible set keeps its upper bound: the third matchi
     deposit(d, "100", "100"), buyRow(ETF, d, "-10", "90"), stt(ETF, d, "0.1", "89.9"),
     buyRow(ETF, d, "-1", "88.91"), buyRow(ETF, d, "-1", "87.91"), buyRow(ETF, d, "-1", "86.91"), buyRow(ETF, d, "-2", "84.91"), buyRow(ETF, d, "-3", "81.9"),
   ]);
-  const a = analyse(emptyFake(), st, LISTINGS, TZ).analysis;
-  assert.deepEqual(a.refusals, []);
+  // The drop passes on the printed walk; the exact search is the case.
+  assert.deepEqual(analyse(emptyFake(), st, LISTINGS, TZ).analysis.refusals, []);
+  const a = { pairing: exactSearch(st) };
+  assert.ok(a.pairing.eligible);
   assert.equal(a.pairing.matchingsChecked, 3);
   // The ₹10 buy, then ₹1.005 on the third −1.00 row, the ₹0.995s on the first two.
   assert.deepEqual(assignment(a, st), [1, 4, 2, 3, 5, 6]);
@@ -3448,8 +3497,9 @@ test("Codex 5: the forward and backward comparisons are exact at ₹500 trillion
   ]);
   // Round 12's case, and its reflection about the printed amounts.
   for (const st of [thirds(["1.005", "0.995", "0.995", "2.001", "3.003"], ["88.91", "87.91", "86.91", "84.91", "81.9"]), thirds(["0.995", "1.005", "1.005", "1.999", "2.997"], ["88.89", "87.89", "86.89", "84.89", "81.9"])]) {
-    const a = analyse(emptyFake(), st, LISTINGS, TZ).analysis;
-    assert.deepEqual(a.refusals, []);
+    assert.deepEqual(analyse(emptyFake(), st, LISTINGS, TZ).analysis.refusals, []);
+    const a = { pairing: exactSearch(st) };
+    assert.ok(a.pairing.eligible);
     assert.equal(a.pairing.matchingsChecked, 3);
     assert.deepEqual(assignment(a, st), [1, 4, 2, 3, 5, 6]);
   }
@@ -3706,9 +3756,11 @@ test("Codex 1: STT legs of buys and sales with one security, dates and amount ar
   for (const p of sells) step({ ...buyRow(ETF, d, p, "0"), kind: "Sell" }, D(p));
   for (let k = 0; k < 18; k++) step(stt(ETF, d, "0.01", "0"), D("-0.01"));
   const st = oneDay(d, trades, rows);
-  const a = analyse(emptyFake(), st, LISTINGS, TZ).analysis;
-  assert.deepEqual(a.refusals, []);
-  assert.equal(a.pairing.matchingsChecked, 2);
+  // The drop passes on the printed walk (198, 197, 196 are the printed path too); the exact search is
+  // the case.
+  assert.deepEqual(analyse(emptyFake(), st, LISTINGS, TZ).analysis.refusals, []);
+  const x = exactSearch(st);
+  assert.deepEqual([x.eligible, x.matchingsChecked], [true, 2]);
 });
 
 test("Codex 2: a stored buy with no STT is pending with origin `stored`, and leaves no rounding", () => {
@@ -3892,9 +3944,13 @@ test("Codex 1: negative balances keep their sign: the walk, the key, the roundin
   const f = emptyFake();
   const a = analyse(f, st, LISTINGS, TZ).analysis;
   assert.deepEqual(a.refusals, []);
-  assert.deepEqual(assignment(a, st), [1, 3, 2]);
-  // By hand: 0.5 − 0.104 − 1.004 − 0.996 = −1.604, inside −1.60's band.
-  assert.deepEqual(iv(a.intervals[NOV16]), ["-1.604", "-1.604"]);
+  // The exact search needs ₹0.996 first; the printed walk (0.5 − 0.1 − 1 − 1 = −1.6) passes the drop
+  // with the first matching.
+  assert.deepEqual(assignment({ pairing: exactSearch(st) }, st), [1, 3, 2]);
+  assert.deepEqual(assignment(a, st), [1, 2, 3]);
+  // By hand: 0.5, then the legs from their exact −2.104 to their printed −2.10: [−1.604, −1.6],
+  // inside −1.60's band.
+  assert.deepEqual(iv(a.intervals[NOV16]), ["-1.604", "-1.6"]);
   const rounding = a.plan.find((p) => p.role === "rounding")!;
   assert.deepEqual([rounding.row.activityType, rounding.row.amount], ["CREDIT", "0.004"]);
   importInto(f, a, a.toSend.map((i) => storedFromPlan(a.plan[i])));
@@ -3902,7 +3958,7 @@ test("Codex 1: negative balances keep their sign: the walk, the key, the roundin
   const next = parsedDay(NOV17, [{ date: NOV17, price: "1" }], [{ kind: "buy", date: NOV17, amount: "1", balance: "-2.6" }], "-1.6");
   const b = analyse(f, next, LISTINGS, TZ).analysis;
   assert.deepEqual(b.refusals, []);
-  assert.deepEqual(iv(b.intervals[NOV17]), ["-2.604", "-2.604"]);
+  assert.deepEqual(iv(b.intervals[NOV17]), ["-2.604", "-2.6"]);
 });
 
 test("Codex 2: with carry-ins first, each current trade's `trade` still indexes built.trades (s03 after s01)", () => {

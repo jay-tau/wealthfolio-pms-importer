@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  type AccountFacts, type CheckReport, type DropAnalysis, type Interval, type Listings, build, checkDrop, digestOf, findGap, problemReport,
+  type AccountFacts, type CheckReport, type DropAnalysis, type Interval, type Listings, build, checkDrop, digestOf, findGap, printedWalk, problemReport,
 } from "../src/core/index.ts";
 import { Decimal, type Statement, readDrop } from "../src/wealthspectrum/index.ts";
 import {
@@ -449,7 +449,7 @@ test("s10 d–h: after an interrupted Forget, old generation keys are never read
   const step = stepOf("s10-interrupted", "f");
   const fd = { ...s12c, files: step.files!, acts: withStatus(s12c.acts, () => "already-imported") };
   const fa = run(f, "s10-interrupted", "f", fd);
-  assert.deepEqual(fa.interval!.start, { kind: "stored", date: "2026-11-27", interval: { lo: D("8055.3596"), hi: D("8055.365") } });
+  assert.deepEqual(fa.interval!.start, { kind: "stored", date: "2026-11-27", interval: { lo: D("8055.3576"), hi: D("8055.365") } });
   assert.deepEqual(storedKeys(f), (step as unknown as { storedKeysAfter: unknown }).storedKeysAfter);
 
   // g: the record is still there with `forgetting`: refused.
@@ -485,6 +485,8 @@ test("s11b: a fabricated closing balance empties the interval at the last row (r
   assert.deepEqual(a.refusals.map((r) => r.code), ["interval-empty"]);
   assert.equal(st.ledger[a.interval!.empty!.row].source.record, 18);
   assert.deepEqual(iv(a.interval!.empty!.moved), ["6012.8903", "6012.9088"]);
+  // The printed walk empties at the same row: ₹100 is far past either way of posting.
+  assert.equal(st.ledger[printedWalk(st, { activities: [], intervals: {} }).empty!.row].source.record, 18);
   // 19/11 emptied part-way: it has no end-of-day interval; the dates before it do.
   assert.deepEqual(Object.keys(a.interval!.byDate).sort(), ["2026-11-16", "2026-11-17", "2026-11-18"]);
   assert.deepEqual(a.intervals, {});
@@ -498,6 +500,10 @@ test("s11c, d: half-paisa ties pair on the bound; the next drop opens at the pri
   const h1 = a.pairing.pairs.find((p) => p.kind === "trade" && st.ledger[p.row].buySell.eq(D("-1006.34")));
   assert.ok(h1);
   assert.deepEqual(iv(a.interval!.rows[1]), ["1993.665", "1993.665"]);
+  // This PMS posts exact amounts: the printed walk empties at H1's row (3000.01 − 1006.34 = 1993.67
+  // misses [1993.655, 1993.665]), and C5 passes on the exact walk alone.
+  const printed = printedWalk(st, { activities: [], intervals: {} });
+  assert.deepEqual([printed.empty?.row, iv(printed.empty?.moved), a.interval!.empty], [1, ["1993.67", "1993.67"], undefined]);
   const d = run(f, "s11-ledger-precision", "d", S11("d"));
   assert.ok(d.rounding.computed);
   assert.deepEqual(d.rounding.activities.map((x) => [x.row.activityType, x.row.amount]), [["CREDIT", "0.0084"]]);

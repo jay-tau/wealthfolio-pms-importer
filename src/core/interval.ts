@@ -9,11 +9,14 @@
 // On committed dates in [from, to] the rebuilt intervals must equal the stored keys: the same dates
 // both ways, and both bounds. Every committed date the record lists must have its key.
 //
-// Each row then moves it by the row's exact cash as Wealthfolio holds it: a trade leg by its exact
-// amount (so the walk needs every row paired, §3.6), a deposit exactly, an STT leg by its printed
-// value ± ₹0.005. After each row it's intersected with [Balance − ₹0.005, Balance + ₹0.005]; the
-// first row where it empties is reported. Storage keeps, per ledger date, the stored walk's key
-// (relaxedWalk): the previous key moved by the date's total and cut to its closing band.
+// Each row then moves it by the row's cash as the PMS posted it. A PMS posts a trade leg's cash
+// either exactly or as its row prints it, so there are two walks: the exact walk moves a trade leg by
+// its exact amount (so it needs every row paired, §3.6), the printed walk by its row's printed
+// Buy/Sell Amount (whatever the matching). Both move a deposit exactly and an STT leg by its printed
+// value ± ₹0.005. After each row the interval is intersected with [Balance − ₹0.005, Balance +
+// ₹0.005]; the first row where it empties is reported. C5 passes when either walk never empties.
+// Storage keeps, per ledger date, the stored walk's key (relaxedWalk): the previous key moved by the
+// date's total, which holds both walks' moves, and cut to its closing band.
 
 import { Decimal } from "../wealthspectrum/decimal.ts";
 import type { LocalDate, Statement } from "../wealthspectrum/types.ts";
@@ -99,14 +102,27 @@ export function walkInterval(statement: Statement, due: readonly DueTrade[], pai
 }
 
 /**
+ * The printed walk (spec §3.4): each Buy/Sell row moved by its own printed Buy/Sell Amount, as a PMS
+ * that posts its trades' cash as printed holds it (a real export's Balance is the previous one plus
+ * the row's printed amount). It reads only the statement and the stored start, so it's the same for
+ * every matching: when it never empties, every complete matching passes C5's walk (§3.6). Like the
+ * exact walk, it leaves `storedDiffers` empty.
+ */
+export function printedWalk(statement: Statement, stored: StoredState): IntervalWalk {
+  return walkWith(statement, stored, (r) => ({ lo: statement.ledger[r].buySell, hi: statement.ledger[r].buySell }));
+}
+
+/**
  * The stored walk (spec §3.4): what storage keeps per ledger date, and what re-drops compare. Each
  * date's key is the previous date's key, moved by the date's total, intersected with the band of
  * the date's closing balance: [prev.lo + total.lo, prev.hi + total.hi] ∩ [close − ₹0.005,
- * close + ₹0.005]. The total is the date's deposits and trade legs exactly (`tradeCashByDate`, by
- * Set Date: every complete matching gives a date's rows the same legs, since a candidate's Set Date
- * is its settlement date) and each STT row's printed value ± ₹0.005. So the key depends neither on
- * the matching nor on the order of the date's rows in the Bank Book, only on the previous key, the
- * date's rows and its close; and it contains the PMS's balance, as each part does.
+ * close + ₹0.005]. The total is the date's deposits exactly, each STT row's printed value ± ₹0.005,
+ * and its trade legs by anything from their exact total (`tradeCashByDate`, by Set Date: every
+ * complete matching gives a date's rows the same legs, since a candidate's Set Date is its settlement
+ * date) to the total of the date's printed Buy/Sell Amounts, whichever is lower to whichever is
+ * higher. So the key depends neither on the matching nor on the order of the date's rows in the Bank
+ * Book, only on the previous key, the date's legs and rows and its close; it holds both the exact and
+ * the printed walk's close, and the PMS's balance however it posted its trades.
  *
  * It starts at [0, 0], or after a stored start from the whole stored interval, not its overlap
  * with the Opening Balance band: the band depends on how the PMS printed a balance that sits
@@ -163,13 +179,20 @@ function walkWith(
   if (byDate) {
     for (let r = 0; r < ledger.length;) {
       const date = ledger[r].setDate;
-      const trade = byDate.get(date) ?? Decimal.ZERO;
-      let total: Interval = { lo: trade, hi: trade };
+      const exact = byDate.get(date) ?? Decimal.ZERO;
+      let printed = Decimal.ZERO;
+      let total: Interval = { lo: Decimal.ZERO, hi: Decimal.ZERO };
       let end = r;
       for (; end < ledger.length && ledger[end].setDate === date; end++) {
         const m = rowMove(ledger[end]);
         if (m) total = { lo: total.lo.add(m.lo), hi: total.hi.add(m.hi) };
+        else printed = printed.add(ledger[end].buySell);
       }
+      // The trade legs: from the lower of their exact and printed totals to the higher. (When they're
+      // equal either order gives the same: `lte` here is an equivalent mutant.)
+      total = exact.lt(printed)
+        ? { lo: total.lo.add(exact), hi: total.hi.add(printed) }
+        : { lo: total.lo.add(printed), hi: total.hi.add(exact) };
       const close = ledger[end - 1];
       const moved = { lo: cur.lo.add(total.lo), hi: cur.hi.add(total.hi) };
       const band = { lo: close.balance.sub(HALF_PAISA), hi: close.balance.add(HALF_PAISA) };
@@ -221,16 +244,17 @@ export const walkPasses = (w: IntervalWalk) =>
   (w.opening?.consistent ?? true) && !w.empty && w.storedDiffers.length === 0 && w.missingKeys.length === 0;
 
 /**
- * Eligibility (spec §3.6) for many matchings of one drop: C5 with this matching's exact walk. The
- * matching-independent parts are given once: `fixedPasses` is the opening, the missing keys and the
- * stored walk's agreement with the committed keys (§3.4). The exact walk is the set of balances
- * reachable after each row, so it stays non-empty exactly when, at any row k, the forward interval
- * after k meets the set of balances from which the rest of the Bank Book stays feasible (computed
- * backwards: after the last row, everything; before row r, (band_r ∩ that set) − r's move). Both are
- * cached and only the stale part is recomputed: successive matchings differ in a few rows, so each
- * check walks forward over the changed rows and meets the cached backward set just after them. Every
- * Buy/Sell row must be paired. Each row walked, forward or backward, is charged first to `charge`
- * (the pairing's work budget, §3.6); when it says no, the check stops and returns "budget".
+ * Eligibility (spec §3.6) for many matchings of one drop, when the printed walk empties: C5 with this
+ * matching's exact walk. The matching-independent parts are given once: `fixedPasses` is the opening,
+ * the missing keys and the stored walk's agreement with the committed keys (§3.4). The exact walk is
+ * the set of balances reachable after each row, so it stays non-empty exactly when, at any row k, the
+ * forward interval after k meets the set of balances from which the rest of the Bank Book stays
+ * feasible (computed backwards: after the last row, everything; before row r, (band_r ∩ that set) −
+ * r's move). Both are cached and only the stale part is recomputed: successive matchings differ in a
+ * few rows, so each check walks forward over the changed rows and meets the cached backward set just
+ * after them. Every Buy/Sell row must be paired. Each row walked, forward or backward, is charged
+ * first to `charge` (the pairing's work budget, §3.6); when it says no, the check stops and returns
+ * "budget".
  */
 export function walkChecker(
   statement: Statement, stored: StoredState, fixedPasses: boolean,

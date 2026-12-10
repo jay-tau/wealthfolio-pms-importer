@@ -31,7 +31,8 @@ T9: Buy 20 ETF NSE @ 20.6000 + 0.0124 = 20.6124, amount 412.248, Settlement 412.
 8,467.61; −412.25 → 8055.362875 → 8,055.36. Rounding: in force includes the stored S4 and its STT, and
 both are pending on 27/11, so settled = 8467.61 − 412.248 = 8055.362, giving −0.002. Interval from the
 26/11 key [8467.6076, 8467.615] (8467.61 ± 0.005 overlaps all of it) −412.248 → [8055.3596, 8055.367] ∩
-[8055.355, 8055.365] = [8055.3596, 8055.365], the 27/11 key.
+[8055.355, 8055.365] = [8055.3596, 8055.365] (the exact walk). The 27/11 key moves T9 from its printed
+−412.25 to its exact −412.248: [8055.3576, 8055.367] ∩ [8055.355, 8055.365] = [8055.3576, 8055.365].
 
 S4 is pending at `to` even though it isn't in this drop's Transaction Statement. C6 needs the
 Appraisal: Cash 8,055.36 = Grand Total Balance; Rec/Payable 335.46. Replay cash = 8055.36 + 335.4584 =
@@ -53,10 +54,13 @@ C2: the record ends Fri 27/11 and this drop starts Sat 28/11 = 27/11 + 1 calenda
 gap (spec §7.2). A drop starting Mon 30/11 would skip the weekend and be refused ("Download them from
 28/11").
 
-C5 start: the last committed key before 28/11 is 27/11 [8055.3596, 8055.365]; Opening 8,055.36 ±
+C5 start: the last committed key before 28/11 is 27/11 [8055.3576, 8055.365]; Opening 8,055.36 ±
 0.005 = [8055.355, 8055.365] overlaps all of it.
 
 Rounding: 8055.36 + 335.7984 − 0.34 − 253.1518 − 0.25 = 8137.4166, so +0.0034, a CREDIT. Interval from
-the 27/11 key [8055.3596, 8055.365]: +335.7984 → [8391.158, 8391.1634]; −253.1518 → [8138.0062,
-8138.0116]; STT −(0.34 ± 0.005) → [8137.6612, 8137.6766] ∩ [8137.665, 8137.675] = [8137.665, 8137.675];
-STT −(0.25 ± 0.005) → [8137.410, 8137.430] ∩ [8137.415, 8137.425] = [8137.415, 8137.425], the 30/11 key.
+the 27/11 key [8055.3576, 8055.365]: +335.7984 → [8391.156, 8391.1634]; −253.1518 → [8138.0042,
+8138.0116] ∩ [8138.005, 8138.015] = [8138.005, 8138.0116]; STT −(0.34 ± 0.005) → [8137.66, 8137.6766] ∩
+[8137.665, 8137.675] = [8137.665, 8137.675]; STT −(0.25 ± 0.005) → [8137.410, 8137.430] ∩ [8137.415,
+8137.425] = [8137.415, 8137.425]. The 30/11 key is the same: [8055.3576, 8055.365] + legs from their
+exact +82.6466 to their printed +82.65 − (0.59 ± 0.01) = [8137.4042, 8137.435], cut to [8137.415,
+8137.425].

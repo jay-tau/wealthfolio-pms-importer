@@ -16,7 +16,7 @@ export {
   type CommitResult, type DropAnalysis, type DropInput, type PendingTrade, type Refusal,
 } from "./drop.ts";
 export {
-  intersect, intervalEquals, intervalStart, relaxedWalk, walkChecker, walkInterval, walkPasses,
+  intersect, intervalEquals, intervalStart, printedWalk, relaxedWalk, walkChecker, walkInterval, walkPasses,
   type IntervalEmpty, type IntervalStart, type IntervalWalk,
 } from "./interval.ts";
 export {

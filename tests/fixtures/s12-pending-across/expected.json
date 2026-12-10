@@ -18,7 +18,7 @@
           "to": "2026-11-25",
           "intervals": {
             "2026-11-16": [
-              "8331.8761",
+              "8331.875",
               "8331.885"
             ],
             "2026-11-17": [
@@ -27,7 +27,7 @@
             ],
             "2026-11-18": [
               "6763.495",
-              "6763.504"
+              "6763.505"
             ],
             "2026-11-19": [
               "6012.895",
@@ -216,7 +216,7 @@
         },
         "C5": {
           "result": "pass",
-          "why": "Last committed ledger date before 27/11 is 26/11, stored [8467.6076, 8467.615]. Opening 8,467.61 ± 0.005 overlaps it; the walk starts from [8467.6076, 8467.615] and ends at [8055.3596, 8055.365].",
+          "why": "Last committed ledger date before 27/11 is 26/11, stored [8467.6076, 8467.615]. Opening 8,467.61 ± 0.005 overlaps it; the walk starts from [8467.6076, 8467.615] and ends at [8055.3576, 8055.365].",
           "start": {
             "storedDate": "2026-11-26",
             "stored": [
@@ -246,7 +246,7 @@
         "to": "2026-11-27",
         "intervals": {
           "2026-11-27": [
-            "8055.3596",
+            "8055.3576",
             "8055.365"
           ]
         }
@@ -316,16 +316,16 @@
         },
         "C5": {
           "result": "pass",
-          "why": "Last committed ledger date before 28/11 is 27/11, stored [8055.3596, 8055.365]. Opening 8,055.36 ± 0.005 overlaps it; the walk starts from [8055.3596, 8055.365] and ends at [8137.415, 8137.425].",
+          "why": "Last committed ledger date before 28/11 is 27/11, stored [8055.3576, 8055.365]. Opening 8,055.36 ± 0.005 overlaps it; the walk starts from [8055.3576, 8055.365] and ends at [8137.415, 8137.425].",
           "start": {
             "storedDate": "2026-11-27",
             "stored": [
-              "8055.3596",
+              "8055.3576",
               "8055.365"
             ],
             "opening": "8055.36",
             "overlap": [
-              "8055.3596",
+              "8055.3576",
               "8055.365"
             ]
           }

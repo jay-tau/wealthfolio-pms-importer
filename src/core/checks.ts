@@ -134,7 +134,7 @@ const CODES = {
   "settlement-amount": { check: "C4", text: "has a trade whose Settlement Amount doesn't match its amount and STT within the tolerance" },
   // C5
   footers: { check: "C5", text: "has a Bank Total or Grand Total column that doesn't match its rows" },
-  "interval-empty": { check: "C5", text: "has a Balance no exact amount of the rows before it can reach" },
+  "interval-empty": { check: "C5", text: "has a Balance that the rows before it can't reach, by their exact or their printed amounts" },
   "pairing-budget": { check: "C5", text: "has too many interchangeable settlement rows to check within the work budget" },
   "opening-balance": { check: "C5", text: "has an Opening Balance that doesn't continue the last imported day's balance (or is missing)" },
   "interval-differs": { check: "C5", text: "gives a different balance on an already imported day than the earlier import stored" },

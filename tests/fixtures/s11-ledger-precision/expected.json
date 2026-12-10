@@ -355,7 +355,7 @@
         },
         "C5": {
           "result": "pass",
-          "why": "The Opening Balance 1,367.66 isn't inside the stored 16/11 interval [1367.6645, 1367.665] (the exact balance 1367.6645 prints as 1,367.66), but 1367.66 ± 0.005 = [1367.655, 1367.665] overlaps it. The walk starts from the overlap [1367.6645, 1367.665]; -80.8484 → [1286.8161, 1286.8166] ∩ [1286.815, 1286.825] = [1286.8161, 1286.8166].",
+          "why": "The Opening Balance 1,367.66 isn't inside the stored 16/11 interval [1367.6645, 1367.665] (the exact balance 1367.6645 prints as 1,367.66), but 1367.66 ± 0.005 = [1367.655, 1367.665] overlaps it. The walk starts from the overlap [1367.6645, 1367.665]; -80.8484 → [1286.8161, 1286.8166] ∩ [1286.815, 1286.825] = [1286.8161, 1286.8166]. The key moves the buy from its exact -80.8484 to its printed -80.85: [1286.8145, 1286.8166] ∩ [1286.815, 1286.825] = [1286.815, 1286.8166].",
           "start": {
             "storedDate": "2026-11-16",
             "stored": [
@@ -383,7 +383,7 @@
         "to": "2026-11-17",
         "intervals": {
           "2026-11-17": [
-            "1286.8161",
+            "1286.815",
             "1286.8166"
           ]
         }

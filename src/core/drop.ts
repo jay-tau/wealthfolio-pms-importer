@@ -9,7 +9,7 @@
 import { Decimal } from "../wealthspectrum/decimal.ts";
 import type { LocalDate, Statement } from "../wealthspectrum/types.ts";
 import type { BuildResult, BuiltActivity, Listings } from "./build.ts";
-import { type IntervalWalk, relaxedWalk, walkChecker, walkInterval, walkPasses } from "./interval.ts";
+import { type IntervalWalk, printedWalk, relaxedWalk, walkChecker, walkInterval, walkPasses } from "./interval.ts";
 import { type DueTrade, type Pairing, legCash, pairSettlements } from "./pairing.ts";
 import {
   type BatchStatus, type Gap, type Overlap, batchStatus, committedEarlier, compareOverlap, compareRows, duplicateIds, findGap, fingerprintOf, historyOrder, historyOrderViolations, timezoneMatches,
@@ -130,7 +130,10 @@ export interface DropAnalysis {
    * (`unpaired-ledger`) and C5 is `not-evaluated`, so the footers aren't reported.
    */
   footers: FooterMismatch[];
-  /** The C5 walk under the chosen matching; undefined when pairing isn't complete (C5 not evaluated). */
+  /**
+   * The C5 walk (spec §3.4): the chosen matching's exact walk, or the printed walk when only that one
+   * never empties; undefined when pairing isn't complete (C5 not evaluated).
+   */
   interval: IntervalWalk | undefined;
   rounding: RoundingResult;
   /** Built activities plus rounding, by date and order; empty when a rounding time fails (`time`). */
@@ -289,14 +292,21 @@ export function analyseDrop(input: DropInput): DropAnalysis {
     }
     return relaxed;
   };
+  // The printed walk (§3.4) reads only the statement and the stored start: the same for every matching.
+  // (Kept once: walking it again gives the same walk, so dropping the cache changes only the work, an
+  // equivalent mutant.)
+  let printed: IntervalWalk | undefined;
+  const printedOf = () => (printed ??= printedWalk(statement, stored));
   let checker: ReturnType<typeof walkChecker> | undefined;
   const pairing = pairSettlements(statement, built, stored, (due, pairs, changed, charge) => {
     // Failed footers or fixed C5 parts: no matching can be eligible, so the search stops at the
     // first (the incremental checker isn't even built; the chosen matching still gets its walk).
-    // "never" ends the search, so this runs at most once without a checker.
+    // "never" ends the search, so this runs at most once without a checker. A printed walk that
+    // never empties makes every complete matching eligible, so the search stops at the first too.
     if (!footersPass) return "never";
     if (!checker) {
       if (!walkPasses(relaxedOf(due))) return "never";
+      if (!printedOf().empty) return true;
       checker = walkChecker(statement, stored, true);
     }
     return checker(due, pairs, changed, charge);
@@ -308,9 +318,12 @@ export function analyseDrop(input: DropInput): DropAnalysis {
     // Either cap truncates the search: the work budget, or PAIRING_BUDGET matchings (PR #7).
     const truncated = pairing.workExhausted || pairing.matchingCapped;
     if (truncated) refusals.push({ code: "pairing-budget", check: "C5" });
-    // The chosen matching's walk, with the stored walk's comparison with committed keys.
+    // The chosen matching's exact walk, or the printed walk when only that one never empties (C5
+    // passes with either); with the stored walk's comparison with committed keys.
     const storedWalk = relaxedOf(pairing.due);
-    interval = { ...walkInterval(statement, pairing.due, pairing.pairs, stored), storedDiffers: storedWalk.storedDiffers };
+    const exact = walkInterval(statement, pairing.due, pairing.pairs, stored);
+    const walk = exact.empty && !printedOf().empty ? printedOf() : exact;
+    interval = { ...walk, storedDiffers: storedWalk.storedDiffers };
     // Every comparison below starts from the latest committed key before `from`: when the checkpoint
     // lists that date but its key is missing, the walk would start from an older key (or zero), so
     // they aren't evaluated; only the missing key is reported (round 22).
