@@ -6,8 +6,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  type AccountRecord, type Listings, type StoredActivity, type StoredState, batchStatus, build, commit, computeRounding, digestOf, economicOfPlanned, legCash, pairSettlements,
-  checkDrop, planHash, recordWithBatch, replaySet, tradeMetadata, timezoneMatches, walkPasses,
+  type AccountRecord, type Listings, type StoredActivity, type StoredState, batchStatus, build, commit, computeRounding, digestOf, economicOfPlanned, pairSettlements,
+  checkDrop, planHash, recordWithBatch, replaySet, tradeMetadata, timezoneMatches,
 } from "../src/core/index.ts";
 
 /** Hand-built statements get footers rebuilt from their rows (refoot), so C5's footers pass (step 6). */
@@ -239,32 +239,22 @@ test("pairing finds the complete matching a first-come assignment would miss", (
   assert.equal(st.ledger[rowOf("609.59")].buySell.toString(), "-609.59");
 });
 
-test("pairing prefers an eligible matching, in leg order, and falls back to the first complete one", () => {
+test("pairing finds a complete matching when two legs fit each other's rows; which one doesn't matter", () => {
   const { st, empty } = twoBuys();
   // A at 609.592 fits T5's −609.59 row and the added −609.59 row, as T5 (609.591) does; B (609.596)
-  // fits only −609.60. So T5 and A can take the two −609.59 rows either way round.
+  // fits only −609.60. So T5 and A can take the two −609.59 rows either way round: C5 reads the rows,
+  // not the pairs (spec §3.6), so either is the drop's.
   const trades = st.trades.map((t) => (t.source.record === 900 ? { ...t, unitPrice: D("609.592") } : t.source.record === 901 ? { ...t, unitPrice: D("609.596") } : t));
   const st2 = { ...st, trades };
   const built = build(st2, LISTINGS, TZ);
   const t5Row = st2.ledger.findIndex((r) => r.kind === "Buy" && r.setDate === "2026-11-18");
-  const rowOfA = (p: ReturnType<typeof pairSettlements>) => p.pairs.find((x) => x.kind === "trade" && p.due[x.due].amount.eq(D("609.592")))!.row;
-  // In leg order T5 comes first and takes the earliest row, T5's own.
-  const plain = pairSettlements(st2, built, empty);
-  assert.equal(rowOfA(plain), t5Row + 1);
-  assert.ok(plain.complete && plain.eligible);
-  // Only matchings where A takes T5's row are eligible: that one is chosen.
-  let calls = 0;
-  const pick = pairSettlements(st2, built, empty, (due, pairs) => {
-    calls++;
-    return pairs.find((x) => x.kind === "trade" && due[x.due].amount.eq(D("609.592")))!.row === t5Row;
-  });
-  assert.equal(rowOfA(pick), t5Row);
-  assert.ok(pick.complete && pick.eligible);
-  assert.equal(calls, 2);
-  // None eligible: the first complete matching, marked not eligible.
-  const none = pairSettlements(st2, built, empty, () => false);
-  assert.equal(rowOfA(none), t5Row + 1);
-  assert.ok(none.complete && !none.eligible);
+  const p = pairSettlements(st2, built, empty);
+  assert.ok(p.complete);
+  const rowOf = (amount: string) => p.pairs.find((x) => x.kind === "trade" && p.due[x.due].amount.eq(D(amount)))!.row;
+  assert.deepEqual([rowOf("609.591"), rowOf("609.592")].sort((x, y) => x - y), [t5Row, t5Row + 1]);
+  assert.equal(st2.ledger[rowOf("609.596")].buySell.toString(), "-609.6");
+  // The same drop pairs the same way every time.
+  assert.deepEqual(pairSettlements(st2, built, empty).pairs, p.pairs);
 });
 
 test("pairing tolerates exactly ₹0.005 and no more, on either side", () => {
@@ -433,16 +423,15 @@ test("C5 start: the walk starts from the overlap of the stored key and the openi
   setKey(f, f.record!.generation, "2026-11-18", { lo: D("6763.4951"), hi: D("6763.5099") });
   const a = analyse(f, S02(), LISTINGS, TZ).analysis;
   assert.deepEqual([a.interval!.from.lo.toString(), a.interval!.from.hi.toString()], ["6763.4951", "6763.505"]);
-  assert.equal(a.interval!.rows[0].lo.toString(), "6013.6454");
+  // T6 −(749.85 ± 0.005) from there: [6013.6401, 6013.66] ∩ [6013.645, 6013.655].
+  assert.deepEqual([a.interval!.rows[0].lo.toString(), a.interval!.rows[0].hi.toString()], ["6013.645", "6013.655"]);
+  assert.deepEqual(a.refusals, []);
   // A committed key that differs only in its upper bound is refused.
   const g = afterS01();
   const k = getKey(g, g.record!.generation, "2026-11-19")!;
   setKey(g, g.record!.generation, "2026-11-19", { lo: k.lo, hi: k.hi.add(D("0.0001")) });
   const b = analyse(g, S02(), LISTINGS, TZ).analysis;
-  assert.ok(b.refusals.some((r) => r.code === "interval-differs"));
-  assert.ok(!walkPasses(b.interval!));
-  assert.ok(!walkPasses({ ...a.interval!, opening: { balance: D("1"), consistent: false } }));
-  assert.ok(walkPasses(a.interval!));
+  assert.deepEqual(b.refusals.map((r) => r.code), ["interval-differs"]);
 });
 
 test("pairing needs name, side, dates and the STT amount to agree", () => {
@@ -465,13 +454,6 @@ test("pairing needs name, side, dates and the STT amount to agree", () => {
   const p = pairSettlements(st, noDeposit, empty);
   assert.ok(!p.complete);
   assert.equal(p.unpairedRows.filter((r) => st.ledger[r].kind === "Cash Deposits").length, 2);
-});
-
-test("legCash: buys and STT take cash, sales bring it", () => {
-  const d = { origin: "drop" as const, recordId: "", side: "BUY" as const, nameHash: "", tradeDate: "", settlementDate: "", amount: D("10.5"), stt: D("0.01") };
-  assert.equal(legCash(d, "trade").toString(), "-10.5");
-  assert.equal(legCash({ ...d, side: "SELL" }, "trade").toString(), "10.5");
-  assert.equal(legCash(d, "stt").toString(), "-0.01");
 });
 
 test("rounding is exact decimal arithmetic, even with large balances", () => {
@@ -510,24 +492,4 @@ test("the replay set: stored rows before `from` by date and rank, then the rebui
   const g = { ...f, activities: f.activities.map((x) => ({ ...x, instant: new Date(Date.parse(x.instant) + 3_600_000).toISOString() })) };
   const shiftedReplay = replaySet([], build(S02(), LISTINGS, TZ), g.activities, "2026-11-19", "2026-11-25", LISTINGS);
   assert.deepEqual(shiftedReplay.filter((x) => x.origin === "stored").map((x) => x.recordId), r.filter((x) => x.origin === "stored").map((x) => x.recordId));
-});
-
-test("identical legs are tried in one order only, so the search stays small", () => {
-  const st = S01();
-  const t5 = st.trades.find((t) => t.tradeDate === "2026-11-18")!;
-  const row5 = st.ledger.find((r) => r.kind === "Buy" && r.setDate === "2026-11-18")!;
-  const k = 6;
-  const trades = [...st.trades, ...Array.from({ length: k }, (_, i) => ({
-    ...t5, quantity: D("1"), unitPrice: D("500"), brkg: D("0"), stt: D("0"), settlementAmount: D("500"), position: 1000 + i, source: { ...t5.source, record: 1000 + i },
-  }))];
-  const ledger = [...st.ledger, ...Array.from({ length: k }, (_, i) => ({ ...row5, buySell: D("-500"), source: { ...row5.source, record: 1100 + i } }))];
-  const s2 = { ...st, trades, ledger };
-  let calls = 0;
-  const p = pairSettlements(s2, build(s2, LISTINGS, TZ), { activities: [], intervals: {} }, () => {
-    calls++;
-    return false;
-  });
-  assert.ok(p.complete && !p.eligible);
-  // Without symmetry breaking, 6! = 720 orderings of the same matching would each be checked.
-  assert.equal(calls, 1);
 });

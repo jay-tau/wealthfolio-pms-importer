@@ -33,7 +33,7 @@ record, deletes the keys for its `intervalDates` under its own generation, then 
 import's generation is `G0` and the new one `G1` (placeholders for random values).
 
 **Record gone, G0 keys left.** The account is empty and has no record, but three G0 keys are left:
-16/11 [1367.6645, 1367.665] (scenario 11c's value), 18/11 [9999.995, 10000.005] and Sat 28/11
+16/11 [1367.655, 1367.665] (scenario 11c's value), 18/11 [9999.995, 10000.005] and Sat 28/11
 [5000, 5000.005] (both made up). Dropping `s01-inception` is a first import: C5 starts at [0, 0],
 reads no G0 key, and passes with scenario 1's keys (16/11 [8331.875, 8331.885] and 18/11
 [6763.495, 6763.505], both different from the G0 values). Step 2 creates a fresh record with a
@@ -50,8 +50,8 @@ scenario's checkpoint values, unchanged). Storage still holds G0's three keys.
 exported for 30/11 only (period line From 30/11/2026 To 30/11/2026, Opening Balance dated 30/11;
 every row and figure as in 12 c). From 30/11 is an overlap of the committed 30/11, and C5 starts
 from the last committed G1 key before 30/11. (Re-dropping 12 c itself, from 28/11, would start from
-27/11 even if G0's 28/11 were read.) G1 keys dated < 30/11 and ≤ `to` 30/11: the latest is 27/11 [8055.3576, 8055.365]. Opening 8,055.36 ± 0.005 = [8055.355, 8055.365]; overlap
-= [max(8055.3576, 8055.355), min(8055.365, 8055.365)] = [8055.3576, 8055.365], scenario 12 c's start.
+27/11 even if G0's 28/11 were read.) G1 keys dated < 30/11 and ≤ `to` 30/11: the latest is 27/11 [8055.355, 8055.365]. Opening 8,055.36 ± 0.005 = [8055.355, 8055.365]; overlap
+= [max(8055.355, 8055.355), min(8055.365, 8055.365)] = [8055.355, 8055.365], scenario 12 c's start.
 The walk is then 12 c's and ends at [8137.415, 8137.425], equal to the stored 30/11 key. All three
 rows are already imported: `import` isn't called. Had G0's 28/11 been read, it would be the latest
 key before 30/11 and ≤ `to`, the start would be [5000, 5000.005], and [8055.355, 8055.365] wouldn't

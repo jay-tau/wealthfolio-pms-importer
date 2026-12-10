@@ -31,24 +31,23 @@ Wealthfolio's settled cash uses exact amounts and printed STT.
 | Row | Printed amount | Exact balance | Printed | Interval after the row |
 | --- | --- | --- | --- | --- |
 | 16/11 Cash Deposits | +10,000.00 | 10000 | 10,000.00 | [10000, 10000] |
-| 16/11 Buy T1 | −701.32 | 9298.6819 | 9,298.68 | [9298.6819, 9298.6819] |
-| 16/11 Buy T2 | −966.10 | 8332.5811 | 8,332.58 | [8332.5811, 8332.5811] |
-| 16/11 STT T1 | 0.70 | 8331.880225 | 8,331.88 | [8331.8761, 8331.885] |
-| 17/11 Buy T3 | −2,948.37 | 5383.512625 | 5,383.51 | [5383.5085, 5383.515] |
-| 17/11 Buy T4 | −506.97 | 4876.542125 | 4,876.54 | [4876.538, 4876.5445] |
-| 17/11 STT T3 | 2.95 | 4873.595525 | 4,873.60 | [4873.595, 4873.5995] |
-| 17/11 STT T4 | 0.51 | 4873.088875 | 4,873.09 | [4873.085, 4873.0945] |
-| 18/11 Cash Deposits | +2,500.00 | 7373.088875 | 7,373.09 | [7373.085, 7373.0945] |
-| 18/11 Buy T5 | −609.59 | 6763.497875 | 6,763.50 | [6763.495, 6763.5035] |
-| 19/11 Buy T6 | −749.85 | 6013.648175 | 6,013.65 | [6013.6453, 6013.6538] |
+| 16/11 Buy T1 | −701.32 | 9298.6819 | 9,298.68 | [9298.675, 9298.685] |
+| 16/11 Buy T2 | −966.10 | 8332.5811 | 8,332.58 | [8332.575, 8332.585] |
+| 16/11 STT T1 | 0.70 | 8331.880225 | 8,331.88 | [8331.875, 8331.885] |
+| 17/11 Buy T3 | −2,948.37 | 5383.512625 | 5,383.51 | [5383.505, 5383.515] |
+| 17/11 Buy T4 | −506.97 | 4876.542125 | 4,876.54 | [4876.535, 4876.545] |
+| 17/11 STT T3 | 2.95 | 4873.595525 | 4,873.60 | [4873.595, 4873.6] |
+| 17/11 STT T4 | 0.51 | 4873.088875 | 4,873.09 | [4873.085, 4873.095] |
+| 18/11 Cash Deposits | +2,500.00 | 7373.088875 | 7,373.09 | [7373.085, 7373.095] |
+| 18/11 Buy T5 | −609.59 | 6763.497875 | 6,763.50 | [6763.495, 6763.505] |
+| 19/11 Buy T6 | −749.85 | 6013.648175 | 6,013.65 | [6013.645, 6013.655] |
 | 19/11 STT T6 | 0.75 | 6012.898775 | 6,012.90 | [6012.895, 6012.905] |
 
-Interval steps (C5's exact walk, spec §3.4): a trade leg moves both ends by the exact amount. An STT
-leg moves them by −(printed STT ± 0.005). Then the interval is intersected with Balance ± 0.005.
-Example for the STT T1 row: [8332.5811 − 0.705, 8332.5811 − 0.695] = [8331.8761, 8331.8861], ∩
-[8331.875, 8331.885] = [8331.8761, 8331.885]. C5's printed walk, which moves each trade leg by its
-row's printed amount instead (10000 − 701.32 − 966.10 = 8332.58, and so on), doesn't empty either;
-C5 needs only one of the two.
+Interval steps (C5's walk, spec §3.4): a Buy row moves both ends by −(its printed amount ± 0.005), an
+STT row by −(printed STT ± 0.005), a deposit by its amount. Then the interval is intersected with
+Balance ± 0.005. Example for the STT T3 row: [4876.535 − 2.955, 4876.545 − 2.945] = [4873.58,
+4873.60], ∩ [4873.595, 4873.605] = [4873.595, 4873.60]. Every row's interval holds the exact
+balance (each exact amount is within 0.005 of its printed one).
 
 Rounding per day, rounding(d) = printed Balance after d − settled(d):
 
@@ -108,10 +107,9 @@ Credits (16/11, 10,000.00) and (18/11, 2,500.00) are the same multiset as the tw
 ## Checkpoint
 
 `to` = 19/11, and one interval key per ledger date (spec §7.2, §3.4): the previous date's key (or
-[0, 0]) plus the date's total move (deposits exactly, each STT row ± 0.005, and the date's trade legs
-from the lower to the higher of their exact total and their rows' printed total), cut to the band
-of the date's closing balance. It doesn't depend on the path within the day, so it can be wider than
-the trace above at the same row:
+[0, 0]) plus the date's total move (deposits exactly, each Buy and STT row its printed amount ±
+0.005), cut to the band of the date's closing balance. It doesn't depend on the path within the
+day, so it can be wider than the trace above at the same row (here it isn't):
 
 | Date | Key |
 | --- | --- |
@@ -120,12 +118,10 @@ the trace above at the same row:
 | 18/11 | [6763.495, 6763.505] |
 | 19/11 | [6012.895, 6012.905] |
 
-- 16/11: 10000, legs exact −701.3181 − 966.1008 = −1667.4189 and printed −701.32 − 966.10 = −1667.42,
-  STT −(0.70 ± 0.005): [8331.875, 8331.8861] ∩ [8331.875, 8331.885] = [8331.875, 8331.885].
-- 17/11: [8331.875, 8331.885], legs exact −2948.3676 − 506.9705 = −3455.3381 and printed −3455.34,
-  STT −(2.95 + 0.51 ± 0.01): [4873.065, 4873.0969] ∩ [4873.085, 4873.095] = [4873.085, 4873.095] (the
-  trace's 4873.0945 comes from the bands of the day's earlier rows, which the key doesn't use).
-- 18/11: + 2500, leg exact −609.591 and printed −609.59: [6763.494, 6763.505] ∩ [6763.495, 6763.505] =
-  [6763.495, 6763.505].
-- 19/11: leg exact −749.8497 and printed −749.85, STT −(0.75 ± 0.005): [6012.89, 6012.9103] ∩
-  [6012.895, 6012.905] = [6012.895, 6012.905].
+- 16/11: 10000 − (701.32 + 966.10 ± 0.01) − (0.70 ± 0.005) = [8331.865, 8331.895] ∩ [8331.875,
+  8331.885] = [8331.875, 8331.885].
+- 17/11: [8331.875, 8331.885] − (2948.37 + 506.97 ± 0.01) − (2.95 + 0.51 ± 0.01) = [4873.055,
+  4873.105] ∩ [4873.085, 4873.095] = [4873.085, 4873.095].
+- 18/11: + 2500 − (609.59 ± 0.005) = [6763.49, 6763.51] ∩ [6763.495, 6763.505] = [6763.495, 6763.505].
+- 19/11: − (749.85 ± 0.005) − (0.75 ± 0.005) = [6012.885, 6012.915] ∩ [6012.895, 6012.905] =
+  [6012.895, 6012.905].

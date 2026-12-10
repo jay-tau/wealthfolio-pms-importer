@@ -14,17 +14,17 @@ State: scenario 1 imported. Drop `a/` (Transaction Statement, Bank Book and Open
 
 Rounding: 19/11 settled = 6763.50 − 749.85 − 0.75 = 6012.90, so there's no rounding. 20/11 = 8000.11 −
 8000.1165 = −0.0065. 23/11 = 7444.86 − 7444.8604 = −0.0004, a FEE. 25/11 = 8972.42 − (7444.86 + 1529.082 −
-1.53) = +0.008. The interval stays non-empty (19/11 [6012.895, 6012.905]; 20/11 [8000.105, 8000.115];
-25/11 [8972.415, 8972.422]). The walk starts from the stored 18/11 key overlapped with the Opening
-Balance, [6763.495, 6763.505], as in scenario 2. T6' −749.85 → [6013.645, 6013.655] ∩ [6013.645,
-6013.655], then STT −(0.75 ± 0.005) → [6012.89, 6012.91] ∩ [6012.895, 6012.905] = [6012.895,
-6012.905]: the exact walk.
+1.53) = +0.008. The interval stays non-empty (keys 19/11 [6012.895, 6012.905]; 20/11 [8000.105,
+8000.115]; 23/11 [7444.855, 7444.865]; 25/11 [8972.415, 8972.425]). The walk starts from the stored
+18/11 key overlapped with the Opening Balance, [6763.495, 6763.505], as in scenario 2. T6'
+−(749.85 ± 0.005) → [6013.64, 6013.66] ∩ [6013.645, 6013.655], then STT −(0.75 ± 0.005) →
+[6012.89, 6012.91] ∩ [6012.895, 6012.905] = [6012.895, 6012.905].
 
 The 19/11 key C5 compares with the stored one comes from the stored walk (spec §3.4), which starts
 from the whole stored 18/11 key, not its overlap with the opening: [6763.495, 6763.505] + 19/11's
-total move, −749.85 − (0.75 ± 0.005) = [−750.605, −750.595], gives [6012.89, 6012.91]; cut to the
-close's band [6012.895, 6012.905], that's [6012.895, 6012.905]: equal to the stored 19/11 key, so
-C5 passes on the committed date.
+total move, −(749.85 ± 0.005) − (0.75 ± 0.005) = [−750.61, −750.59], gives [6012.885, 6012.915]; cut
+to the close's band [6012.895, 6012.905], that's [6012.895, 6012.905]: equal to the stored 19/11
+key, so C5 passes on the committed date.
 
 C11 fails on 19/11, the record's only committed day in the drop. The stored BUY T6, its STT FEE and
 the rounding FEE 0.0003 have no rebuilt match (T6's tuple includes brkg, and the STT's tuple includes

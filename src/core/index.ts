@@ -16,11 +16,11 @@ export {
   type CommitResult, type DropAnalysis, type DropInput, type PendingTrade, type Refusal,
 } from "./drop.ts";
 export {
-  intersect, intervalEquals, intervalStart, printedWalk, relaxedWalk, walkChecker, walkInterval, walkPasses,
+  intersect, intervalEquals, intervalStart, relaxedWalk, walkInterval,
   type IntervalEmpty, type IntervalStart, type IntervalWalk,
 } from "./interval.ts";
 export {
-  HALF_PAISA, PAIRING_BUDGET, PAIRING_WORK_BUDGET, carryIns, rowClassKey, dueLegs, legCash, pairSettlements,
+  HALF_PAISA, carryIns, dueLegs, pairSettlements,
   type DueTrade, type Leg, type Pair, type Pairing,
 } from "./pairing.ts";
 export {

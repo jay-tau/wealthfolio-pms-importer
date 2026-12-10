@@ -80,8 +80,8 @@ export interface CheckReport {
 }
 
 /**
- * The work budget of each of C8's and C9's matchings (spec §6), like pairing's (§3.6): every item
- * read and every candidate examined costs one unit. Every valid shape the dense tests build uses a
+ * The work budget of each of C8's and C9's matchings (spec §6): every item read and every candidate
+ * examined costs one unit. Every valid shape the dense tests build uses a
  * small fraction of it; running it out takes about 2 seconds on a laptop, and the check fails
  * (`matching-budget`).
  */
@@ -134,8 +134,7 @@ const CODES = {
   "settlement-amount": { check: "C4", text: "has a trade whose Settlement Amount doesn't match its amount and STT within the tolerance" },
   // C5
   footers: { check: "C5", text: "has a Bank Total or Grand Total column that doesn't match its rows" },
-  "interval-empty": { check: "C5", text: "has a Balance that the rows before it can't reach, by their exact or their printed amounts" },
-  "pairing-budget": { check: "C5", text: "has too many interchangeable settlement rows to check within the work budget" },
+  "interval-empty": { check: "C5", text: "has a Balance that the rows before it can't reach, allowing for their rounding" },
   "opening-balance": { check: "C5", text: "has an Opening Balance that doesn't continue the last imported day's balance (or is missing)" },
   "interval-differs": { check: "C5", text: "gives a different balance on an already imported day than the earlier import stored" },
   "interval-missing": { check: "C5", text: "The stored balance of an already imported day is missing" },
@@ -384,8 +383,6 @@ function refusalFindings(r: Refusal, statement: Statement, built: BuildResult, a
     case "gap":
     case "open-batch":
       return [finding(r.code)];
-    case "pairing-budget":
-      return [finding(r.code, [reportPos(statement, "bankBook")])];
     case "not-posted":
       return [finding("not-posted", [], r.recordIds)];
     case "footers":

@@ -133,7 +133,6 @@ function drop(tc: TestCase, m: Model, from: string, to: string, opts: { crash?: 
   // (its start interval then belongs to another day).
   if (startsRight(m, from)) {
     assert.ok(analysis.pairing.complete, "every leg and row pairs");
-    assert.ok(analysis.pairing.eligible, "under a matching where C5 passes");
     assert.equal(analysis.interval!.empty, undefined, "the interval stays non-empty");
   }
   if (!report.importable) {

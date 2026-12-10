@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  type AccountFacts, type CheckReport, type DropAnalysis, type Interval, type Listings, build, checkDrop, digestOf, findGap, printedWalk, problemReport,
+  type AccountFacts, type CheckReport, type DropAnalysis, type Interval, type Listings, build, checkDrop, digestOf, findGap, problemReport,
 } from "../src/core/index.ts";
 import { Decimal, type Statement, readDrop } from "../src/wealthspectrum/index.ts";
 import {
@@ -34,7 +34,7 @@ const LISTINGS: Listings = {
 };
 
 type Pair = [string, string];
-interface C5 { start?: { storedDate: string | null; stored: Pair; opening: string | null; overlap: Pair }; rebuiltCommitted?: Record<string, Pair>; exactDiffers?: Record<string, Pair> }
+interface C5 { start?: { storedDate: string | null; stored: Pair; opening: string | null; overlap: Pair }; rebuiltCommitted?: Record<string, Pair> }
 interface Step {
   drop: string; files?: Record<string, string>; activities?: Act[] | string; pendingAtTo?: string[]; carryIns?: string[];
   newCount?: number; alreadyImportedCount?: number; holdingsCheck?: boolean; checkpoint?: { to: string; intervals: Record<string, Pair> };
@@ -156,10 +156,8 @@ function checkStep(f: Fake, a: DropAnalysis, name: string, step: Step) {
     assert.equal(a.interval!.opening?.balance?.toString() ?? null, c5.start.opening, `${name}: opening`);
     assert.deepEqual(iv(a.interval!.from), c5.start.overlap, `${name}: C5 overlap`);
   }
-  // The stored walk's keys (spec §3.4), which C5 compares with the stored ones; the chosen matching's
-  // exact walk can end a date narrower (s04's 17/11 and 18/11, `exactDiffers`).
+  // The stored walk's keys (spec §3.4), which C5 compares with the stored ones.
   if (c5?.rebuiltCommitted) for (const [d, v] of Object.entries(c5.rebuiltCommitted)) assert.deepEqual(iv(a.relaxed!.byDate[d]), v, `${name}: rebuilt committed ${d}`);
-  if (c5?.exactDiffers) for (const [d, v] of Object.entries(c5.exactDiffers)) assert.deepEqual(iv(a.interval!.byDate[d]), v, `${name}: exact walk ${d}`);
   if (step.checkpoint) {
     assert.equal(f.record?.to, step.checkpoint.to, `${name}: checkpoint to`);
     assert.deepEqual(ivs(a.intervals), step.checkpoint.intervals, `${name}: interval keys written`);
@@ -205,13 +203,13 @@ test("s01: inception: roundings −0.0011, +0.0081, +0.001, −0.0003; S1 and S2
   ]);
   // NOTES.md's "Interval after the row" column, row by row.
   assert.deepEqual(a.interval!.rows.map(iv), [
-    ["10000", "10000"], ["9298.6819", "9298.6819"], ["8332.5811", "8332.5811"], ["8331.8761", "8331.885"],
-    ["5383.5085", "5383.515"], ["4876.538", "4876.5445"], ["4873.595", "4873.5995"], ["4873.085", "4873.0945"],
-    ["7373.085", "7373.0945"], ["6763.495", "6763.5035"], ["6013.6453", "6013.6538"], ["6012.895", "6012.905"],
+    ["10000", "10000"], ["9298.675", "9298.685"], ["8332.575", "8332.585"], ["8331.875", "8331.885"],
+    ["5383.505", "5383.515"], ["4876.535", "4876.545"], ["4873.595", "4873.6"], ["4873.085", "4873.095"],
+    ["7373.085", "7373.095"], ["6763.495", "6763.505"], ["6013.645", "6013.655"], ["6012.895", "6012.905"],
   ]);
   // Every Buy/Sell and STT row pairs with this drop's own settled trades; S1 and S2 aren't due.
   assert.equal(a.pairing.pairs.length, 6 + 4);
-  assert.ok(a.pairing.complete && a.pairing.eligible);
+  assert.ok(a.pairing.complete);
   assert.deepEqual(a.pairing.carryIns, []);
   assert.equal(a.pairing.due.length, 6);
   assert.equal(a.pairing.deposits.length, 2);
@@ -246,8 +244,8 @@ test("s03: the day after: S1 and S2 are carry-ins, paired by nameHash with their
   assert.equal(a.overlap.applicable, false);
   // NOTES.md's trace.
   assert.deepEqual(a.interval!.rows.map(iv), [
-    ["7002.305", "7002.3119"], ["8002.105", "8002.1115"], ["8001.115", "8001.125"], ["8000.11", "8000.115"],
-    ["7444.865", "7444.8654"], ["8973.947", "8973.9474"], ["8972.415", "8972.4224"],
+    ["7002.305", "7002.315"], ["8002.105", "8002.115"], ["8001.115", "8001.125"], ["8000.11", "8000.115"],
+    ["7444.865", "7444.87"], ["8973.945", "8973.955"], ["8972.415", "8972.425"],
   ]);
 });
 
@@ -303,10 +301,9 @@ test("s06: only the C5 tampering empties the interval (at the 18/11 deposit, rec
       assert.deepEqual(a.refusals.map((r) => r.code), ["interval-empty"]);
       const row = parsed.statement.ledger[a.interval!.empty!.row];
       assert.deepEqual([row.kind, row.setDate, row.source.record, row.source.line], ["Cash Deposits", "2026-11-18", 15, 18]);
-      assert.deepEqual(iv(a.interval!.empty!.moved), ["7373.085", "7373.0945"]);
+      assert.deepEqual(iv(a.interval!.empty!.moved), ["7373.085", "7373.095"]);
       assert.deepEqual(iv(a.interval!.empty!.band), ["7373.185", "7373.195"]);
-      // No complete matching is eligible, so the first complete one is kept and C5 reports it.
-      assert.ok(a.pairing.complete && !a.pairing.eligible);
+      assert.ok(a.pairing.complete);
     } else {
       assert.deepEqual(a.refusals, [], step.drop);
     }
@@ -341,7 +338,7 @@ test("s08a: a restated T6 on a committed day fails C11, naming the unmatched row
   ]);
   assert.deepEqual(iv(a.intervals["2026-11-19"]), ["6012.895", "6012.905"]);
   assert.deepEqual(iv(a.intervals["2026-11-20"]), ["8000.105", "8000.115"]);
-  assert.deepEqual(iv(a.intervals["2026-11-25"]), ["8972.415", "8972.422"]);
+  assert.deepEqual(iv(a.intervals["2026-11-25"]), ["8972.415", "8972.425"]);
 });
 
 test("s08b: a deleted earlier STT FEE: the digest refusal (C3) stops C11; with the digest recomputed, C11 fails on the 19/11 rounding", () => {
@@ -449,7 +446,7 @@ test("s10 d–h: after an interrupted Forget, old generation keys are never read
   const step = stepOf("s10-interrupted", "f");
   const fd = { ...s12c, files: step.files!, acts: withStatus(s12c.acts, () => "already-imported") };
   const fa = run(f, "s10-interrupted", "f", fd);
-  assert.deepEqual(fa.interval!.start, { kind: "stored", date: "2026-11-27", interval: { lo: D("8055.3576"), hi: D("8055.365") } });
+  assert.deepEqual(fa.interval!.start, { kind: "stored", date: "2026-11-27", interval: { lo: D("8055.355"), hi: D("8055.365") } });
   assert.deepEqual(storedKeys(f), (step as unknown as { storedKeysAfter: unknown }).storedKeysAfter);
 
   // g: the record is still there with `forgetting`: refused.
@@ -484,15 +481,13 @@ test("s11b: a fabricated closing balance empties the interval at the last row (r
   const a = analyse(emptyFake(), st, LISTINGS, TZ).analysis;
   assert.deepEqual(a.refusals.map((r) => r.code), ["interval-empty"]);
   assert.equal(st.ledger[a.interval!.empty!.row].source.record, 18);
-  assert.deepEqual(iv(a.interval!.empty!.moved), ["6012.8903", "6012.9088"]);
-  // The printed walk empties at the same row: ₹100 is far past either way of posting.
-  assert.equal(st.ledger[printedWalk(st, { activities: [], intervals: {} }).empty!.row].source.record, 18);
+  assert.deepEqual(iv(a.interval!.empty!.moved), ["6012.89", "6012.91"]);
   // 19/11 emptied part-way: it has no end-of-day interval; the dates before it do.
   assert.deepEqual(Object.keys(a.interval!.byDate).sort(), ["2026-11-16", "2026-11-17", "2026-11-18"]);
   assert.deepEqual(a.intervals, {});
 });
 
-test("s11c, d: half-paisa ties pair on the bound; the next drop opens at the printed close, outside the stored interval", () => {
+test("s11c, d: half-paisa ties pair on the bound; the next drop opens at the printed close", () => {
   const f = emptyFake();
   const c = S11("c");
   const st = statementOf(c.files);
@@ -500,10 +495,6 @@ test("s11c, d: half-paisa ties pair on the bound; the next drop opens at the pri
   const h1 = a.pairing.pairs.find((p) => p.kind === "trade" && st.ledger[p.row].buySell.eq(D("-1006.34")));
   assert.ok(h1);
   assert.deepEqual(iv(a.interval!.rows[1]), ["1993.665", "1993.665"]);
-  // This PMS posts exact amounts: the printed walk empties at H1's row (3000.01 − 1006.34 = 1993.67
-  // misses [1993.655, 1993.665]), and C5 passes on the exact walk alone.
-  const printed = printedWalk(st, { activities: [], intervals: {} });
-  assert.deepEqual([printed.empty?.row, iv(printed.empty?.moved), a.interval!.empty], [1, ["1993.67", "1993.67"], undefined]);
   const d = run(f, "s11-ledger-precision", "d", S11("d"));
   assert.ok(d.rounding.computed);
   assert.deepEqual(d.rounding.activities.map((x) => [x.row.activityType, x.row.amount]), [["CREDIT", "0.0084"]]);
@@ -534,7 +525,6 @@ test("s13: no committed key before `from`: the walk starts at [0, 0], and the Op
   for (const ob of ["0.01", "-0.01"]) {
     const bad = analyse(f, { ...st, openingBalance: D(ob) }, LISTINGS, TZ).analysis;
     assert.ok(bad.refusals.some((r) => r.code === "opening-balance"), ob);
-    assert.equal(bad.pairing.eligible, false, ob);
   }
 });
 

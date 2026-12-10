@@ -128,7 +128,7 @@
         "C4": "pass",
         "C5": {
           "result": "fail",
-          "why": "At record 18 (Sec. Tran. Tax 19/11, the last detail row), the interval [6013.6453, 6013.6538] − (0.75 ± 0.005) = [6012.8903, 6012.9088] doesn't meet [6112.895, 6112.905]. Empty."
+          "why": "At record 18 (Sec. Tran. Tax 19/11, the last detail row), the interval [6013.645, 6013.655] − (0.75 ± 0.005) = [6012.89, 6012.91] doesn't meet [6112.895, 6112.905]. Empty."
         },
         "C6": {
           "result": "fail",
@@ -240,7 +240,7 @@
         },
         "C5": {
           "result": "pass",
-          "why": "After H1 the interval is the single point [1993.665, 1993.665]: exact balance 1993.665 printed half-even as 1,993.66 (half-up 1,993.67). It ends at [1367.6645, 1367.665]."
+          "why": "After H1 the interval is the single point [1993.665, 1993.665] (3000.01 − (1006.34 ± 0.005) meets 1,993.66's band at its top): the exact balance 1993.665, printed half-even as 1,993.66 (half-up 1,993.67). It ends at [1367.66, 1367.665]."
         },
         "C6": "not-applicable",
         "C7": "pass",
@@ -258,7 +258,7 @@
         "to": "2026-11-16",
         "intervals": {
           "2026-11-16": [
-            "1367.6645",
+            "1367.655",
             "1367.665"
           ]
         }
@@ -272,7 +272,7 @@
           "to": "2026-11-16",
           "intervals": {
             "2026-11-16": [
-              "1367.6645",
+              "1367.655",
               "1367.665"
             ]
           },
@@ -355,16 +355,16 @@
         },
         "C5": {
           "result": "pass",
-          "why": "The Opening Balance 1,367.66 isn't inside the stored 16/11 interval [1367.6645, 1367.665] (the exact balance 1367.6645 prints as 1,367.66), but 1367.66 ± 0.005 = [1367.655, 1367.665] overlaps it. The walk starts from the overlap [1367.6645, 1367.665]; -80.8484 → [1286.8161, 1286.8166] ∩ [1286.815, 1286.825] = [1286.8161, 1286.8166]. The key moves the buy from its exact -80.8484 to its printed -80.85: [1286.8145, 1286.8166] ∩ [1286.815, 1286.825] = [1286.815, 1286.8166].",
+          "why": "The stored 16/11 interval [1367.655, 1367.665] is the printed Opening Balance's band, 1367.66 ± 0.005, so they overlap and the walk starts from [1367.655, 1367.665]; −(80.85 ± 0.005) → [1286.80, 1286.82] ∩ [1286.815, 1286.825] = [1286.815, 1286.82], the 17/11 key too (one row).",
           "start": {
             "storedDate": "2026-11-16",
             "stored": [
-              "1367.6645",
+              "1367.655",
               "1367.665"
             ],
             "opening": "1367.66",
             "overlap": [
-              "1367.6645",
+              "1367.655",
               "1367.665"
             ]
           }
@@ -384,7 +384,7 @@
         "intervals": {
           "2026-11-17": [
             "1286.815",
-            "1286.8166"
+            "1286.82"
           ]
         }
       }

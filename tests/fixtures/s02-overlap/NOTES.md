@@ -55,16 +55,16 @@ The last committed ledger date before `from` (19/11) is 18/11, whose stored inte
 walk starts from the overlap, [6763.495, 6763.505] (spec §3.4, C5). The 19/11 key, [6012.895,
 6012.905], is the end of the day this drop starts on, so it isn't the start.
 
-The exact walk, row by row: T6 −749.8497 → [6013.6453, 6013.6553] ∩ [6013.645, 6013.655] =
-[6013.6453, 6013.655]. STT T6 −(0.75 ± 0.005) → [6012.8903, 6012.91] ∩ [6012.895, 6012.905] =
+The walk, row by row: T6 −(749.85 ± 0.005) → [6013.64, 6013.66] ∩ [6013.645, 6013.655] =
+[6013.645, 6013.655]. STT T6 −(0.75 ± 0.005) → [6012.89, 6012.91] ∩ [6012.895, 6012.905] =
 [6012.895, 6012.905]. Then as in scenario 3: 20/11 ends at [8000.11, 8000.115], 23/11 at
-[7444.865, 7444.8654], 25/11 at [8972.415, 8972.4224].
+[7444.865, 7444.87], 25/11 at [8972.415, 8972.425].
 
 The 19/11 key C5 compares with the stored one comes from the stored walk (spec §3.4), which starts
 from the whole 18/11 key, not its overlap with the opening: [6763.495, 6763.505] + 19/11's total
-move, T6 from its printed −749.85 to its exact −749.8497, − (0.75 ± 0.005) = [−750.605, −750.5947],
-gives [6012.89, 6012.9103]; cut to the close's band [6012.895, 6012.905], that's [6012.895,
-6012.905]: equal to the stored 19/11 key, as C5 requires on a committed date.
+move, −(749.85 ± 0.005) − (0.75 ± 0.005) = [−750.61, −750.59], gives [6012.885, 6012.915]; cut to
+the close's band [6012.895, 6012.905], that's [6012.895, 6012.905]: equal to the stored 19/11 key, as
+C5 requires on a committed date.
 
 ## C11
 
@@ -87,16 +87,16 @@ Open Lots: INDUSTRIES 3; POWER 2 + 3 = 5; ETF 48 + 30 + 27 = 105. Shares-Listed 
 ## Checkpoint
 
 `to` = 25/11. The keys written are the stored walk's (spec §3.4): each date's key is the previous
-date's key plus the date's total move (deposits exactly, each STT row ± 0.005, the trade legs from the
-lower to the higher of their exact and their printed total), cut to the band of the date's closing
-balance. It starts from the whole 18/11 key, not its overlap with the opening.
+date's key plus the date's total move (deposits exactly, each Buy, Sell and STT row its printed
+amount ± 0.005), cut to the band of the date's closing balance. It starts from the whole 18/11 key,
+not its overlap with the opening.
 
 | Date | Previous key | Total move | Moved | Close band | Key |
 | --- | --- | --- | --- | --- | --- |
-| 19/11 | 18/11 [6763.495, 6763.505] | [−749.85, −749.8497] − (0.75 ± 0.005) = [−750.605, −750.5947] | [6012.89, 6012.9103] | [6012.895, 6012.905] | **[6012.895, 6012.905]** (unchanged) |
-| 20/11 | [6012.895, 6012.905] | [+1989.2065, +1989.21] (exact 989.4069 + 999.7996, printed 989.41 + 999.80) − (0.99 + 1.00 ± 0.01) = [1987.2065, 1987.23] | [8000.1015, 8000.135] | [8000.105, 8000.115] | **[8000.105, 8000.115]** |
-| 23/11 | [8000.105, 8000.115] | [−555.25, −555.2496] | [7444.855, 7444.8654] | [7444.865, 7444.875] | **[7444.865, 7444.8654]** |
-| 25/11 | [7444.865, 7444.8654] | [+1529.08, +1529.082] − (1.53 ± 0.005) = [1527.545, 1527.557] | [8972.41, 8972.4224] | [8972.415, 8972.425] | **[8972.415, 8972.4224]** |
+| 19/11 | 18/11 [6763.495, 6763.505] | −(749.85 ± 0.005) − (0.75 ± 0.005) = [−750.61, −750.59] | [6012.885, 6012.915] | [6012.895, 6012.905] | **[6012.895, 6012.905]** (unchanged) |
+| 20/11 | [6012.895, 6012.905] | +(989.41 + 999.80 ± 0.01) − (0.99 + 1.00 ± 0.01) = [1987.20, 1987.24] | [8000.095, 8000.145] | [8000.105, 8000.115] | **[8000.105, 8000.115]** |
+| 23/11 | [8000.105, 8000.115] | −(555.25 ± 0.005) = [−555.255, −555.245] | [7444.85, 7444.87] | [7444.865, 7444.875] | **[7444.865, 7444.87]** |
+| 25/11 | [7444.865, 7444.87] | +(1529.08 ± 0.005) − (1.53 ± 0.005) = [1527.54, 1527.56] | [8972.405, 8972.43] | [8972.415, 8972.425] | **[8972.415, 8972.425]** |
 
-The exact walk above ends 20/11 narrower, at [8000.11, 8000.115], because it steps row by row; the
+The walk above ends 20/11 narrower, at [8000.11, 8000.115], because it steps row by row; the
 key is the stored walk's. 24/11 has no ledger rows, so no key.

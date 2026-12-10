@@ -9,8 +9,8 @@
 import { Decimal } from "../wealthspectrum/decimal.ts";
 import type { LocalDate, Statement } from "../wealthspectrum/types.ts";
 import type { BuildResult, BuiltActivity, Listings } from "./build.ts";
-import { type IntervalWalk, printedWalk, relaxedWalk, walkChecker, walkInterval, walkPasses } from "./interval.ts";
-import { type DueTrade, type Pairing, legCash, pairSettlements } from "./pairing.ts";
+import { type IntervalWalk, relaxedWalk, walkInterval } from "./interval.ts";
+import { type Pairing, pairSettlements } from "./pairing.ts";
 import {
   type BatchStatus, type Gap, type Overlap, batchStatus, committedEarlier, compareOverlap, compareRows, duplicateIds, findGap, fingerprintOf, historyOrder, historyOrderViolations, timezoneMatches,
 } from "./periods.ts";
@@ -65,11 +65,6 @@ export type Refusal =
   | { code: "digest"; check: "C3" }
   | { code: "unpaired-ledger"; check: "C4" }
   | { code: "interval-empty"; check: "C5"; row: number }
-  /**
-   * The pairing search was truncated by either cap, its work budget or PAIRING_BUDGET matchings,
-   * before finding an eligible matching (spec §3.6).
-   */
-  | { code: "pairing-budget"; check: "C5" }
   /** C5's footers (Bank Total, Grand Total) failed: analyseDrop reads them from the statement (footers.ts). */
   | { code: "footers"; check: "C5" }
   | { code: "opening-balance"; check: "C5" }
@@ -125,14 +120,14 @@ export interface DropAnalysis {
   pairing: Pairing;
   /**
    * C5's footers (Bank Total and Grand Total, footers.ts), each failing column. Computed from the
-   * statement whenever the analysis gets past its early gates; when any fails, no matching is
-   * eligible (spec §3.6). The `footers` refusal needs a complete pairing: without one, C4 refuses
-   * (`unpaired-ledger`) and C5 is `not-evaluated`, so the footers aren't reported.
+   * statement whenever the analysis gets past its early gates. The `footers` refusal needs a
+   * complete pairing: without one, C4 refuses (`unpaired-ledger`) and C5 is `not-evaluated`, so the
+   * footers aren't reported.
    */
   footers: FooterMismatch[];
   /**
-   * The C5 walk (spec §3.4): the chosen matching's exact walk, or the printed walk when only that one
-   * never empties; undefined when pairing isn't complete (C5 not evaluated).
+   * C5's row walk (spec §3.4), with the stored walk's comparison with committed keys; undefined when
+   * pairing isn't complete (C5 not evaluated).
    */
   interval: IntervalWalk | undefined;
   rounding: RoundingResult;
@@ -189,7 +184,7 @@ function refusedEarly(input: DropInput, pinned: string, refusal: Refusal): DropA
   return {
     scope: "early", from, to, firstImport: !record || record.to === null, timezone: pinned, fingerprint: fingerprintOf(input.salt, input.statement.clientCode),
     digest: undefined, batch: { kind: "none" },
-    pairing: { due: [], carryIns: [], pairs: [], deposits: [], unpairedLegs: [], unpairedRows: [], complete: false, eligible: false, searchSteps: 0, rowsExamined: 0, matchingsChecked: 0, edgeVisits: 0, workExhausted: false, matchingCapped: false, searchExhausted: false, searchWork: 0, walkSteps: 0 },
+    pairing: { due: [], carryIns: [], pairs: [], deposits: [], unpairedLegs: [], unpairedRows: [], complete: false, edgeVisits: 0 },
     footers: [], interval: undefined, rounding: { computed: false, reason: "refused" }, plan: [], planHash: planHash([]), alreadyImported: [], toSend: [],
     overlap: uncompared(),
     pendingAtTo: [], replay: [], intervals: {}, isinOf: {}, refusals: [refusal], recordBytes: 0, holdingsCheck: false,
@@ -257,9 +252,8 @@ export function analyseDrop(input: DropInput): DropAnalysis {
   const lastCommittedDate = listed.length ? listed.reduce((m, d) => (d > m ? d : m)) : undefined;
 
   // Another client's files, a changed timezone or an edited committed history refuse the drop
-  // whatever its ledger says: stop before settlement pairing and C5's search, whose work is bounded
-  // but can be long (spec §3.6). The replay of the built activities (no rounding: it's cash only)
-  // still gives C7–C9.
+  // whatever its ledger says: stop before settlement pairing and C5 (spec §6). The replay of the
+  // built activities (no rounding: it's cash only) still gives C7–C9.
   if (refusals.some((r) => r.code === "timezone" || r.code === "client-code" || r.code === "digest")) {
     // Another period's open batch is known from its dates alone, plan or no plan: it's reported here
     // too. (One of this period needs the plan hash, which the identity stop doesn't build.)
@@ -273,70 +267,29 @@ export function analyseDrop(input: DropInput): DropAnalysis {
     };
   }
 
-  // Pairing prefers a matching under which C5 passes (spec §3.6); C5 is evaluated only with one. The
-  // footers are C5's matching-independent part: read from the statement, never given.
+  // Pairing is C4's: any complete matching (spec §3.6). C5 reads only the statement and the stored
+  // keys, not the pairs, and is evaluated only when the pairing is complete. The footers are read
+  // from the statement, never given.
   const footers = footerMismatches(statement);
-  const footersPass = footers.length === 0;
-  // The stored walk (§3.4) is what storage keeps and what committed keys are compared with; each
-  // matching's own exact walk decides whether it's eligible. Both are built only once a complete
-  // matching is being checked (C5 isn't evaluated otherwise). When the footers fail, the search
-  // never builds the incremental checker; the diagnostics below still build both walks for the
-  // chosen matching.
+  const pairing = pairSettlements(statement, built, stored);
+  // The row walk decides C5's emptiness; the stored walk (§3.4) is what storage keeps and what
+  // committed keys are compared with.
   let relaxed: IntervalWalk | undefined;
-  const relaxedOf = (due: readonly DueTrade[]) => {
-    if (!relaxed) {
-      // Each date's exact trade cash: every due leg settles on its own Set Date in this Bank Book.
-      const byDate = new Map<LocalDate, Decimal>();
-      for (const d of due) byDate.set(d.settlementDate, (byDate.get(d.settlementDate) ?? Decimal.ZERO).add(legCash(d, "trade")));
-      relaxed = relaxedWalk(statement, stored, byDate);
-    }
-    return relaxed;
-  };
-  // The printed walk (§3.4) reads only the statement and the stored start: the same for every matching.
-  // (Kept once: walking it again gives the same walk, so dropping the cache changes only the work, an
-  // equivalent mutant.)
-  let printed: IntervalWalk | undefined;
-  const printedOf = () => (printed ??= printedWalk(statement, stored));
-  let checker: ReturnType<typeof walkChecker> | undefined;
-  const pairing = pairSettlements(statement, built, stored, (due, pairs, changed, charge) => {
-    // Failed footers or fixed C5 parts: no matching can be eligible, so the search stops at the
-    // first (the incremental checker isn't even built; the chosen matching still gets its walk).
-    // "never" ends the search, so this runs at most once without a checker. A printed walk that
-    // never empties makes every complete matching eligible, so the search stops at the first too.
-    if (!footersPass) return "never";
-    if (!checker) {
-      if (!walkPasses(relaxedOf(due))) return "never";
-      if (!printedOf().empty) return true;
-      checker = walkChecker(statement, stored, true);
-    }
-    return checker(due, pairs, changed, charge);
-  });
   let interval: IntervalWalk | undefined;
   if (!pairing.complete) refusals.push({ code: "unpaired-ledger", check: "C4" });
   else {
-    if (!footersPass) refusals.push({ code: "footers", check: "C5" });
-    // Either cap truncates the search: the work budget, or PAIRING_BUDGET matchings (PR #7).
-    const truncated = pairing.workExhausted || pairing.matchingCapped;
-    if (truncated) refusals.push({ code: "pairing-budget", check: "C5" });
-    // The chosen matching's exact walk, or the printed walk when only that one never empties (C5
-    // passes with either); with the stored walk's comparison with committed keys.
-    const storedWalk = relaxedOf(pairing.due);
-    const exact = walkInterval(statement, pairing.due, pairing.pairs, stored);
-    const walk = exact.empty && !printedOf().empty ? printedOf() : exact;
-    interval = { ...walk, storedDiffers: storedWalk.storedDiffers };
+    if (footers.length) refusals.push({ code: "footers", check: "C5" });
+    relaxed = relaxedWalk(statement, stored);
+    interval = { ...walkInterval(statement, stored), storedDiffers: relaxed.storedDiffers };
     // Every comparison below starts from the latest committed key before `from`: when the checkpoint
     // lists that date but its key is missing, the walk would start from an older key (or zero), so
     // they aren't evaluated; only the missing key is reported (round 22).
     const startMissing = lastCommittedDate !== undefined && interval.missingKeys.includes(lastCommittedDate);
     if (!startMissing) {
       if (interval.opening && !interval.opening.consistent) refusals.push({ code: "opening-balance", check: "C5" });
-      // An empty interval is reported only when it's proven that no matching is feasible: the stored
-      // walk, every matching's superset, is empty itself (its row, the date's close, is cited: round
-      // 22), or the search ran through every candidate (round 21; the chosen matching's row).
-      // Otherwise (a cap, or an early stop on the footers or another fixed part) the walk is the
-      // fallback matching's and proves nothing about the others (PR #7).
-      if (interval.empty && storedWalk.empty) refusals.push({ code: "interval-empty", check: "C5", row: storedWalk.empty.row });
-      else if (interval.empty && pairing.searchExhausted) refusals.push({ code: "interval-empty", check: "C5", row: interval.empty.row });
+      // The row walk's first unreachable Balance. (The stored walk, which holds the row walk's close
+      // on each date, can only empty on or after that row's date.)
+      if (interval.empty) refusals.push({ code: "interval-empty", check: "C5", row: interval.empty.row });
       if (interval.storedDiffers.length) refusals.push({ code: "interval-differs", check: "C5", dates: interval.storedDiffers.map((x) => x.date) });
     }
     if (interval.missingKeys.length) refusals.push({ code: "interval-missing", check: "C5", dates: interval.missingKeys });

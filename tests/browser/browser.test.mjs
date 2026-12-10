@@ -1457,23 +1457,44 @@ test("browser: an analysis that fails in its worker says so, not Wealthfolio, an
   assert.equal((await screen()).verdict, "matches");
 });
 
-test("browser: a drop that takes a minute to refuse leaves the page responsive and cancellable; a new drop cancels the running one", { skip }, async () => {
+test("browser: the costliest pairing the parser lets through runs in its worker, the page's thread free, and is refused at C4", { skip }, async () => {
+  // No analysis takes long since C5 stopped searching matchings (spec §3.6): the worst is the
+  // maximum matching on a chain of overlapping bands at the parser's limit, about 10⁸ edge visits.
   const { pathologicalDrop } = await import("../support/pathological.ts");
-  const texts = pathologicalDrop();
+  await reset();
+  await dropFiles(pathologicalDrop());
+  if ((await settle()) === "first-run") await answerFirstRun({ until: "[data-elapsed]" });
+  // While it works, no timer tick on the page's thread is held up for long.
+  const worst = await h((ms) => window.harness.probe(ms), 1_000);
+  assert.ok(worst < 250, `the page's thread was blocked for ${worst} ms`);
+  console.log(`responsiveness: the longest gap between 20 ms ticks during the chain's analysis was ${worst} ms`);
+  await settleChecked();
+  const s = await screen();
+  assert.equal(s.verdict, "differs");
+  assert.equal(s.checks.C4, "fail");
+  assert.equal(s.checks.C5, "not-evaluated");
+  assert.equal((await h(() => window.harness.workers())).live, 0);
+});
+
+test("browser: a long analysis leaves the page responsive and cancellable; a new drop cancels the running one", { skip }, async () => {
+  // The harness keeps each job started in its worker and running until it's cancelled.
   const long = async () => {
-    await dropFiles(texts);
+    await dropFiles(S01());
     if ((await settle()) === "first-run") await answerFirstRun({ until: "[data-elapsed]" });
-    // The pairing search is running in the worker.
+    // The analysis is running in the worker.
     await frame.getByText("Pairing the Bank Book with the trades and replaying the lots…").waitFor({ timeout: 30_000 });
   };
   await reset();
+  await h(() => window.harness.longAnalyses(1));
   await long();
   // The page unmounted mid-job (reset mounts a new one): the job, and its worker, end with it.
   assert.equal((await h(() => window.harness.workers())).live, 1);
   await reset();
   await frame.waitForFunction(() => window.harness.workers().live === 0, null, { timeout: 2_000 });
+  // This one and its Check again run on; the new drop after them is checked as usual.
+  await h(() => window.harness.longAnalyses(2));
   await long();
-  // The page's thread stays free while the worker works: no timer tick is held up for long.
+  // The page's thread stays free while the job runs: no timer tick is held up for long.
   const worst = await h((ms) => window.harness.probe(ms), 3_000);
   assert.ok(worst < 250, `the page's thread was blocked for ${worst} ms`);
   console.log(`responsiveness: the longest gap between 20 ms ticks during the analysis was ${worst} ms`);
@@ -1500,9 +1521,11 @@ test("browser: a drop that takes a minute to refuse leaves the page responsive a
   assert.equal(await frame.getByText("Stopped. Drop the files again to check them.").count(), 0, "the notice goes once the check starts again");
   assert.equal(await button("Check again").count(), 0, "and its button with it");
   await dropFiles(S01());
-  assert.equal(await settle(), "first-run");
+  // The same files: the account and its listings, answered for the cancelled drop, don't ask again.
+  const state = await settle();
+  assert.ok(state === "first-run" || state === "checked", state);
   assert.equal((await h(() => window.harness.workers())).live, 0, "the running job's worker ended");
-  await answerFirstRun();
+  if (state === "first-run") await answerFirstRun();
   await settleChecked();
   const scr = await properties("after a cancelled drop");
   assert.equal(scr.verdict, "matches", "the new drop's result, not the cancelled one's");

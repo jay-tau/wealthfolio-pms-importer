@@ -1,8 +1,8 @@
 // C5's footers (spec §6): the Bank Book's Bank Total and Grand Total rows. Each column sum (Buy/Sell
 // Amount, Income, Expenses, Dep/With) is within ₹0.005 × rows + ₹0.005 of the detail rows' sum (the
 // PMS sums unrounded amounts, then prints two decimals), and the Balance equals the last row's (the
-// Opening Balance, or 0.00, when there are no detail rows). Matching-independent, so pairing reads it
-// once, from the statement (analyseDrop): when it fails, no matching is eligible (spec §3.6).
+// Opening Balance, or 0.00, when there are no detail rows). Read once, from the statement
+// (analyseDrop).
 
 import { Decimal } from "../wealthspectrum/decimal.ts";
 import type { Amounts, Statement } from "../wealthspectrum/types.ts";

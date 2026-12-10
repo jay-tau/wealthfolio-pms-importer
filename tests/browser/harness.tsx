@@ -60,6 +60,8 @@ URL.revokeObjectURL = (url: string) => {
 };
 /** Analysis jobs ("analyse", not "parse") still to fail, as a worker that runs out of memory would. */
 let failAnalyses = 0;
+/** Analysis jobs still to start and then run on until cancelled (no analysis takes long by itself). */
+let longAnalyses = 0;
 /** Calls held by holdCalls until releaseCalls. */
 const gates = new Map<string, (() => void)[]>();
 const RealWorker = globalThis.Worker;
@@ -111,6 +113,13 @@ const spawn = (): WorkerLike => {
       }, 300);
       return;
     }
+    if (longAnalyses > 0 && m.kind === "analyse") {
+      longAnalyses--;
+      // The job started in the worker and runs on, as a long analysis would: its worker says "start"
+      // and nothing more until the page cancels it or the worker deadline (5 minutes) ends it.
+      setTimeout(() => w.onmessage?.({ data: { id: m.id, stage: "start" } }), 0);
+      return;
+    }
     post(message);
   };
   return w;
@@ -139,6 +148,7 @@ function reset(): void {
   holdOnResult = undefined;
   fastSettingsDeadline = false;
   analysesUntilHang = undefined;
+  longAnalyses = 0;
   fastWorkerDeadline = false;
   File.prototype.arrayBuffer = readFileBytes;
   File.prototype.slice = sliceFile;
@@ -380,6 +390,10 @@ const harness = {
   /** The next `n` analysis jobs fail in their worker. */
   failAnalyses(n: number) {
     failAnalyses = n;
+  },
+  /** The next `n` analysis jobs start in their worker and run on until cancelled. */
+  longAnalyses(n: number) {
+    longAnalyses = n;
   },
   hangAnalysis(after = 0) {
     analysesUntilHang = after;
