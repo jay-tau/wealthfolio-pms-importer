@@ -105,7 +105,12 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
 
   // Any nonempty image override is refused, offline or not, before the worker starts.
   const image = "fixture zq7imgtoken image:1";
-  for (const refusedEnv of [{ ...env, PMS_SPIKE_IMAGE: image }, { ...env, PMS_SPIKE_IMAGE: "   " }, { ...base, PMS_SPIKE_IMAGE: image }]) {
+  const refusals = [
+    ...[image, "   ", "fixture/image:1", DEFAULT_IMAGE].map((value) => ({ ...env, PMS_SPIKE_IMAGE: value })),
+    { ...env, PMS_PROOF_OFFLINE_ONLY: "", PMS_SPIKE_IMAGE: image },
+    { ...base, PMS_SPIKE_IMAGE: image },
+  ];
+  for (const refusedEnv of refusals) {
     await rm(join(dir, "worker-imported"), { force: true });
     const refused = spawnSync("sh", ["spike/proof-launch.sh"], { cwd: dir, encoding: "utf8", env: refusedEnv });
     assert.equal(refused.status, 1);
@@ -126,10 +131,9 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
     const trace = await readFile(log, "utf8");
     const hex = (value) => [...Buffer.from(value)].map((byte) => `\\x${byte.toString(16).padStart(2, "0")}`).join("");
     assert.ok(trace.includes(hex("proof-worker.mjs")), "trace reaches the stub worker");
-    for (const value of [directory, "zq7privtoken", "zq7hosttoken", "zq7ctxtoken", "zq7cfgtoken",
-      settings.DOCKER_HOST, settings.DOCKER_CONTEXT, settings.DOCKER_CONFIG, settings.PLAYWRIGHT_BROWSERS_PATH]) {
-      assert.ok(!trace.includes(hex(value)), "each exec keeps private fixture values out of argv");
-    }
+    const privateValues = [directory, "zq7privtoken", "zq7hosttoken", "zq7ctxtoken", "zq7cfgtoken",
+      settings.DOCKER_HOST, settings.DOCKER_CONTEXT, settings.DOCKER_CONFIG, settings.PLAYWRIGHT_BROWSERS_PATH];
+    for (const value of privateValues) assert.ok(!trace.includes(hex(value)), "each exec keeps private fixture values out of argv");
     assert.ok(trace.includes(`"${hex("-i")}", "${hex("-S")}"`));
     for (const name of [...Object.keys(base), ...Object.keys(emptySettings)]) {
       assert.ok(trace.includes(hex(name + "=${" + name + "}")), "env argv contains the literal placeholder");
@@ -137,13 +141,19 @@ test("proof shell sanitizes the first Node environment and preserves the exact w
     assert.ok(!trace.includes(`${hex("/awk")}"`), "no awk process runs");
     assert.equal(await readFile(heap, "utf8"), "fixture heap");
 
-    // The image refusal keeps its value out of argv too.
+    // Every refusal keeps the image and every other private value out of argv too, offline or not.
     const refusedLog = join(dir, "execve-refused.log");
-    const refused = spawnSync("strace", ["-f", "-e", "trace=execve,execveat", "-s", "65535", "-xx", "-o", refusedLog, "sh", "spike/proof-launch.sh"],
-      { cwd: dir, encoding: "utf8", env: { ...env, PMS_SPIKE_IMAGE: image } });
-    assert.equal(refused.status, 1);
-    const refusedTrace = await readFile(refusedLog, "utf8");
-    for (const value of [image, "zq7imgtoken"]) assert.ok(!refusedTrace.includes(hex(value)), "the refused image stays out of argv");
+    for (const refusedEnv of refusals) {
+      const refused = spawnSync("strace", ["-f", "-e", "trace=execve,execveat", "-s", "65535", "-xx", "-o", refusedLog, "sh", "spike/proof-launch.sh"],
+        { cwd: dir, encoding: "utf8", env: refusedEnv });
+      assert.equal(refused.status, 1);
+      assert.equal(refused.stderr, '{"verdict":"FAIL","code":"image-override"}\n');
+      assert.equal(refused.stdout, "");
+      const refusedTrace = await readFile(refusedLog, "utf8");
+      for (const value of [...privateValues, image, "zq7imgtoken"]) {
+        assert.ok(!refusedTrace.includes(hex(value)), "a refusal keeps private fixture values out of argv");
+      }
+    }
   });
 });
 
