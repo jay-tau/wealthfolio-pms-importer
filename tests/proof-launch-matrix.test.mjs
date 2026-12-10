@@ -545,6 +545,7 @@ for (const debug of ["", "1"]) {
       });
       assert.ifError(result.error);
       assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stderr, "", "an accepted launch writes nothing to stderr");
       assert.equal(await present(join(dir, "worker-imported")), true);
     });
   }
