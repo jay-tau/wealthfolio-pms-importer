@@ -89,7 +89,7 @@ export function printedConsoleNumbers(value: string): Set<string> {
 export function containsPrintedNumber(text: string, form: string): boolean {
   for (let i = text.indexOf(form); i !== -1; i = text.indexOf(form, i + 1)) {
     let end = i + form.length;
-    if (form.includes(".")) while (text[end] === "0") end++;
+    if (/\.\d+$/.test(form)) while (text[end] === "0") end++;
     const before = text.slice(Math.max(0, i - 3), i);
     const after = text.slice(end, end + 3);
     if (/\p{Nd}\.?$/u.test(before) || /^\.?\p{Nd}/u.test(after)) continue;
