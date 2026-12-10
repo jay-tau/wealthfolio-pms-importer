@@ -9,13 +9,15 @@ import { DEFAULT_IMAGE, PROXY_VARIABLES } from "../spike/safety.mjs";
 
 test("private runner builds isolated container and browser commands", async () => {
   const network = "internal-test";
-  const args = privateContainerArgs({ nonce: "fixture", network, logsDir: "/data/run", secret: "", uid: 1000, gid: 1000 });
+  const args = privateContainerArgs({ nonce: "fixture", network, logsDir: "/data/run", passwordHash: "fixture-hash", uid: 1000, gid: 1000 });
   for (const [flag, value] of [["--log-driver", "none"], ["--network", network], ["--dns", "127.0.0.1"], ["--memory", "2g"], ["--memory-swap", "2g"],
     ["--tmpfs", "/data:rw,nosuid,nodev,uid=1000,gid=1000,mode=0700"], ["--sysctl", "net.ipv6.conf.all.disable_ipv6=1"]]) {
     assert.equal(args[args.indexOf(flag) + 1], value);
   }
   assert.ok(!args.includes("-p"));
   assert.ok(!args.includes("--mount"));
+  assert.ok(args.includes("WF_AUTH_PASSWORD_HASH=fixture-hash"));
+  assert.ok(!args.some((arg) => arg.startsWith("WF_AUTH_REQUIRED=")));
   for (const key of PROXY_VARIABLES) assert.ok(args.includes(`${key}=`));
   assert.equal(args.at(-1), DEFAULT_IMAGE);
   assert.deepEqual(privateNetworkArgs(network), ["network", "create", "--driver", "bridge", "--internal", network]);
@@ -94,25 +96,37 @@ test("proof curates startup and helper environments and never forwards private H
   const helpers = { PATH: "/bin", HOME: "/fixture", DOCKER_HOST: env.DOCKER_HOST, PLAYWRIGHT_BROWSERS_PATH: "/fixture" };
   assert.deepEqual(proofEnv(env), helpers);
   assert.deepEqual(proofEnv(env, true), { ...helpers, PMS_SPIKE_PORT: "19099" });
-  const send = (status) => (options, reply) => {
+  const send = (status, text = '{"private":"sentinel"}', cookies = [], cookie) => (options, reply) => {
     assert.equal(options.hostname, "127.0.0.1");
     assert.equal(options.agent, false);
+    assert.equal(options.headers.cookie, cookie);
     const req = new EventEmitter();
     req.end = () => {
       const response = new EventEmitter();
       response.statusCode = status;
+      response.headers = { "set-cookie": cookies };
       response.setEncoding = () => {};
       response.resume = () => {};
       reply(response);
-      response.emit("data", '{"private":"sentinel"}');
+      response.emit("data", text);
       response.emit("end");
     };
     return req;
   };
-  assert.deepEqual(await requestPrivate(18088, "GET", "/api/v1/settings", undefined, undefined, send(200)), { private: "sentinel" });
-  assert.equal(await requestPrivate(18088, "GET", "/api/v1/healthz", undefined, undefined, send(200)), undefined);
-  await assert.rejects(requestPrivate(18088, "GET", "/api/v1/settings", undefined, undefined, send(302)), { message: "http" });
-  await assert.rejects(requestPrivate(18088, "GET", "/api/v1/settings", undefined, undefined, send(500)), { message: "http" });
+  const get = (path, options) => requestPrivate(18088, "GET", `/api/v1/${path}`, undefined, undefined, options);
+  assert.deepEqual(await get("settings", { send: send(200) }), { private: "sentinel" });
+  assert.equal(await get("healthz", { send: send(200) }), undefined);
+  await assert.rejects(get("settings", { send: send(302) }), { message: "http" });
+  await assert.rejects(get("settings", { send: send(500) }), { message: "http" });
+  await assert.rejects(get("settings", { send: send(401) }), { message: "http" });
+  await get("settings", { send: send(401), expectUnauthorized: true });
+  await assert.rejects(get("settings", { send: send(200), expectUnauthorized: true }), { message: "http" });
+  const session = {};
+  const login = (send) => requestPrivate(18088, "POST", "/api/v1/auth/login", { password: "fixture" }, undefined, { session, send });
+  await assert.rejects(login(send(200, '{"authenticated":true}')), { message: "http" });
+  await login(send(200, '{"authenticated":true}', ["wf_session=a.b.c; HttpOnly; SameSite=Lax; Path=/api"]));
+  assert.deepEqual(await get("settings", { session, send: send(200, '{"ok":true}', ["wf_session=d.e.f; HttpOnly"], "wf_session=a.b.c") }), { ok: true });
+  assert.equal(session.value, "d.e.f");
 });
 
 test("cleanup tracks an interrupted container create and retries scratch removal", async () => {
@@ -124,6 +138,9 @@ test("cleanup tracks an interrupted container create and retries scratch removal
   }, "unix:///fixture", "nonce");
   assert.equal(cleanup.run().ok, true);
   assert.deepEqual(commands, [["ps", "--all", "--quiet", "--no-trunc", "--filter", "label=pms-realhost=nonce"], ["rm", "--force", id]]);
+  const failed = privateCleanup((args) => ({ ok: args[0] === "ps", stdout: args[0] === "ps" ? id : "" }), "unix:///fixture", "nonce");
+  assert.equal(failed.run().ok, false);
+  assert.equal(failed.recoveryId(), id);
   let tries = 0;
   assert.equal(await removeScratch("/var/tmp/fixture", async () => { if (++tries < 3) throw new Error(); }), true);
   assert.equal(tries, 3);

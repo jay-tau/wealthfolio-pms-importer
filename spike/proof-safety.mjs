@@ -1,4 +1,5 @@
 import { createServer, connect, isIPv4 } from "node:net";
+import { argon2Sync, randomBytes } from "node:crypto";
 import { request } from "node:http";
 import { rm } from "node:fs/promises";
 import { DEFAULT_IMAGE, clearedProxyArgs, containerCleanup } from "./safety.mjs";
@@ -9,15 +10,24 @@ export function proofEnv(env, worker = false) {
   return Object.fromEntries(keys.filter((key) => env[key]).map((key) => [key, env[key]]));
 }
 
-export function privateContainerArgs({ nonce, network, logsDir, secret, uid, gid }) {
+export function privateCredentials() {
+  const password = randomBytes(32).toString("base64url");
+  const nonce = randomBytes(16);
+  // Parameters used by the pinned server's Argon2id compatibility test.
+  const hash = argon2Sync("argon2id", { message: password, nonce, memory: 4096, passes: 3, parallelism: 1, tagLength: 32 });
+  const phc = (bytes) => bytes.toString("base64").replace(/=+$/, "");
+  return { password, passwordHash: `$argon2id$v=19$m=4096,t=3,p=1$${phc(nonce)}$${phc(hash)}` };
+}
+
+export function privateContainerArgs({ nonce, network, logsDir, passwordHash, uid, gid }) {
   return [
-    "create", "--rm", "--name", `pms-realhost-${nonce}`, "--label", `pms-realhost=${nonce}`,
+    "create", "--pull=never", "--rm", "--name", `pms-realhost-${nonce}`, "--label", `pms-realhost=${nonce}`,
     "--user", `${uid}:${gid}`, "--memory", "2g", "--memory-swap", "2g",
     "--network", network, "--dns", "127.0.0.1", "--sysctl", "net.ipv6.conf.all.disable_ipv6=1",
     "--log-driver", "none",
     "--tmpfs", `/data:rw,nosuid,nodev,uid=${uid},gid=${gid},mode=0700`,
-    "-e", "WF_LISTEN_ADDR=0.0.0.0:8088", "-e", "WF_AUTH_REQUIRED=false", "-e", `WF_LOGS_DIR=${logsDir}`,
-    "-e", `WF_SECRET_KEY=${secret}`, ...clearedProxyArgs(), DEFAULT_IMAGE,
+    "-e", "WF_LISTEN_ADDR=0.0.0.0:8088", "-e", `WF_AUTH_PASSWORD_HASH=${passwordHash}`, "-e", `WF_LOGS_DIR=${logsDir}`,
+    "-e", "WF_SECRET_KEY", ...clearedProxyArgs(), DEFAULT_IMAGE,
   ];
 }
 
@@ -137,13 +147,16 @@ export function privateNetworkArgs(network) {
 }
 
 export function privateCleanup(docker, host, nonce) {
+  let failedId;
   const cleanup = containerCleanup({
     host,
     remove: (id) => {
       const removed = docker(["rm", "--force", id]);
       if (removed.ok) return removed;
       const found = docker(["ps", "--all", "--quiet", "--no-trunc", "--filter", `id=${id}`]);
-      return found.ok && !found.stdout.trim() ? { ok: true } : removed;
+      if (found.ok && !found.stdout.trim()) return { ok: true };
+      failedId = id;
+      return removed;
     },
     find: (label) => {
       const found = docker(["ps", "--all", "--quiet", "--no-trunc", "--filter", `label=${label}`]);
@@ -152,7 +165,7 @@ export function privateCleanup(docker, host, nonce) {
     },
   }, () => {});
   cleanup.watch(`pms-realhost=${nonce}`);
-  return cleanup;
+  return Object.assign(cleanup, { recoveryId: () => failedId ?? cleanup.id ?? null });
 }
 
 export function privateBrowserArgs(port) {
@@ -185,16 +198,25 @@ export function checkServerIdentity(info, logsDir) {
   if (info?.logsDir !== logsDir) throw new Error("server-identity");
 }
 
-export async function requestPrivate(port, method, path, body, signal, send = request) {
+const loginPath = "/api/v1/auth/login";
+const sessionName = "wf_session";
+
+export async function requestPrivate(port, method, path, body, signal, { send = request, session, expectUnauthorized = false } = {}) {
   if (!path.startsWith("/api/v1/")) throw new Error("http");
   try {
     return await new Promise((resolve, reject) => {
       const payload = body === undefined ? undefined : JSON.stringify(body);
       const req = send({
         hostname: "127.0.0.1", port, path, method, signal, agent: false,
-        headers: { "content-type": "application/json", ...(payload === undefined ? {} : { "content-length": Buffer.byteLength(payload) }) },
+        headers: { "content-type": "application/json", ...(session?.value ? { cookie: `${sessionName}=${session.value}` } : {}),
+          ...(payload === undefined ? {} : { "content-length": Buffer.byteLength(payload) }) },
       }, (res) => {
         res.on("error", reject);
+        if (expectUnauthorized) {
+          res.once("end", () => res.statusCode === 401 ? resolve() : reject(new Error("http")));
+          res.resume();
+          return;
+        }
         if (res.statusCode < 200 || res.statusCode >= 300) {
           res.resume();
           reject(new Error("http"));
@@ -212,7 +234,13 @@ export async function requestPrivate(port, method, path, body, signal, send = re
           if (text.length > 64 * 1024 * 1024) req.destroy(new Error("http"));
         });
         res.on("end", () => {
-          try { resolve(text ? JSON.parse(text) : undefined); } catch { reject(new Error("http")); }
+          try {
+            const data = text ? JSON.parse(text) : undefined;
+            const value = res.headers?.["set-cookie"]?.map((line) => /^wf_session=([\w-]+\.[\w-]+\.[\w-]+);/.exec(line)?.[1]).find(Boolean);
+            if (path === loginPath && (data?.authenticated !== true || !value)) throw new Error("http");
+            if (value && session) session.value = value;
+            resolve(data);
+          } catch { reject(new Error("http")); }
         });
       });
       req.on("error", reject);

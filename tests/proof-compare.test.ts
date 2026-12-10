@@ -87,7 +87,7 @@ test("portfolio comparison passes a full synthetic replay and refuses individual
     ["disposals", "realized_pnl", (x: ReturnType<typeof make>) => x.stored.disposals[0].realized_pnl = "70"],
     ["cash", "count", (x: ReturnType<typeof make>) => x.holdings.push({ ...x.holdings[0], quantity: 0 })],
     ["cash", "cash", (x: ReturnType<typeof make>) => x.holdings[0].quantity = 24],
-    ["holdings", "count", (x: ReturnType<typeof make>) => x.holdings.push({ holdingType: "security", instrument: { id: "extra" }, quantity: 0, costBasis: { local: 0 } })],
+    ["holdings", "count", (x: ReturnType<typeof make>) => x.holdings.push({ holdingType: "security", instrument: { id: "extra" }, quantity: 1e-12, costBasis: { local: 0 } })],
     ["holdings", "holdings", (x: ReturnType<typeof make>) => x.holdings[1].instrument = { id: "wrong" }],
     ["holdings", "holdings", (x: ReturnType<typeof make>) => x.holdings[1].costBasis = { local: 90 }],
     ["activities", "activities", (x: ReturnType<typeof make>) => x.stored.activities[0].amount = "malformed"],
@@ -99,6 +99,12 @@ test("portfolio comparison passes a full synthetic replay and refuses individual
     assert.equal(row?.verdict, "FAIL", `${section} ${field}`);
     assert.equal(row.field, field, `${section} ${field}`);
   }
+});
+
+test("portfolio comparison excludes exactly-zero security rows from its count", () => {
+  const fixture = make();
+  fixture.holdings.push({ holdingType: "security", instrument: { id: "closed" }, quantity: 0, costBasis: { local: 0 } });
+  assert.deepEqual(compare(fixture).find(({ section }) => section === "holdings"), { section: "holdings", count: 1, verdict: "PASS" });
 });
 
 test("portfolio comparison requires closed lots to identify the closing sale and hold zero balances", () => {

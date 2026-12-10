@@ -124,6 +124,10 @@ The bridge can still reach services on the host, and the route can change betwee
 connection. Eliminating both limits requires a Docker-mediated relay into the container, which
 the pinned image may not support. Empty drop folders fail with `empty-drop`. Drops over Playwright's
 50 MiB aggregate upload limit are unsupported.
+The private server requires login with a generated password kept in memory. When Docker cleanup
+fails, the proof prints a `docker-recovery` line on stderr. Run `docker rm --force <containerId>`
+(or use the reported `containerName` if no ID is available), then
+`docker network rm <networkName>` against the same local Docker daemon.
 
 `pnpm bombadil` runs [Bombadil](https://github.com/antithesishq/bombadil)'s UI properties
 (`tests/bombadil/spec.ts`) on the browser test's harness in Playwright's Chromium, made-up fixtures

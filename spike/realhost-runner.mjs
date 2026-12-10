@@ -1,10 +1,11 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { bounded, checkPrivateContainer, checkServerIdentity, dockerDeadline, finishPrivateServer, forwardPrivate, privateBrowserArgs, privateContainerArgs, privateCleanup, privateNetworkArgs, privateRoute, proofEnv, requestPrivate, requireProofBridge, requireRootfulLinuxDocker } from "./proof-safety.mjs";
+import { promisify } from "node:util";
+import { bounded, checkPrivateContainer, checkServerIdentity, dockerDeadline, finishPrivateServer, forwardPrivate, privateBrowserArgs, privateContainerArgs, privateCredentials, privateCleanup, privateNetworkArgs, privateRoute, proofEnv, requestPrivate, requireProofBridge, requireRootfulLinuxDocker } from "./proof-safety.mjs";
 import { readSnapshot } from "./proof-sqlite.mjs";
 import {
   checkProfileId, clearedProxyArgs, containerCleanup, dataFile, DEFAULT_IMAGE, dockerCommand, dockerEndpoint, fetchLocal, parsePort, profileDatabase, proxyProblem,
@@ -12,6 +13,7 @@ import {
 
 export const ROOT = resolve(import.meta.dirname, "..");
 const exec = (cmd, args, options = {}) => execFileSync(cmd, args, { cwd: ROOT, encoding: "utf8", stdio: "pipe", ...options });
+const execAsync = promisify(execFile);
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const remaining = (end) => Math.max(0, Math.ceil(end - performance.now()));
 const requestSignal = (end, limit = 30_000) => {
@@ -200,8 +202,8 @@ export const newAsset = (symbol, over = {}) => ({
 export async function realhost(work, {
   privateRun = false, scratch = work, port = parsePort(process.env.PMS_SPIKE_PORT ?? "18088"), signal,
   dependencies: {
-    run = exec, spawn = spawnSync, socketStat = stat, portBusy = listening, relayOptions,
-    http = requestPrivate, loadChromium = async () => (await import("playwright-core")).chromium,
+    run = exec, pull = execAsync, spawn = spawnSync, socketStat = stat, portBusy = listening, relayOptions,
+    http = requestPrivate, report = console.error, loadChromium = async () => (await import("playwright-core")).chromium,
   } = {},
 } = {}) {
   signal?.throwIfAborted();
@@ -217,9 +219,9 @@ export async function realhost(work, {
   });
   if (!(await socketStat(DOCKER.slice("unix://".length)).catch(() => null))?.isSocket()) throw new Error(`${DOCKER} isn't a socket`);
   signal?.throwIfAborted();
-  const docker = (args, options = {}) => {
+  const docker = (args, { env = dockerEnv, ...options } = {}) => {
     signal?.throwIfAborted();
-    const command = dockerCommand(DOCKER, args, dockerEnv);
+    const command = dockerCommand(DOCKER, args, env);
     return run("docker", command.args, { ...dockerLimits, ...options, env: command.env });
   };
   if (privateRun) requireRootfulLinuxDocker(() => docker(["info", "--format", "{{json .}}"]));
@@ -300,11 +302,6 @@ export async function realhost(work, {
       },
     });
     let forward;
-    if (privateRun) cleanups.push({ run: () => {
-      void forward?.stop();
-      return { ok: true };
-    } });
-    cleanups.push(cleanup);
     if (!privateRun) cleanup.watch(`pms-realhost=${nonce}`);
     const logsDir = `/data/logs-${nonce}`;
     const network = `pms-proof-${nonce}`;
@@ -318,31 +315,52 @@ export async function realhost(work, {
       networkWatched = false;
       return true;
     };
-    if (privateRun) cleanups.push({ run: () => ({ ok: removeNetwork() }) });
+    cleanups.push(privateRun ? { run: () => {
+      void forward?.stop();
+      const result = cleanup.run();
+      const networkRemoved = removeNetwork();
+      if (!result.ok || !networkRemoved) report(JSON.stringify({
+        code: "docker-recovery", containerId: cleanup.recoveryId(), containerName: `pms-realhost-${nonce}`, networkName: network,
+      }));
+      return { ok: result.ok && networkRemoved };
+    } } : cleanup);
     let browser;
     let finishConsole;
     let privateContext;
     let snapshot;
     let removed;
+    let credentials;
     try {
       if (await portBusy(PORT)) throw new Error(`something already listens on 127.0.0.1:${PORT}`);
       signal?.throwIfAborted();
+      if (!dockerQuiet(["image", "inspect", IMAGE]).ok) {
+        try {
+          const command = dockerCommand(DOCKER, ["pull", IMAGE], dockerEnv);
+          await pull("docker", command.args, { ...dockerLimits, timeout: 20 * 60_000, signal, env: command.env });
+        } catch (error) {
+          signal?.throwIfAborted();
+          if (privateRun) throw new Error("image");
+          throw error;
+        }
+      }
+      signal?.throwIfAborted();
       if (privateRun) {
+        credentials = privateCredentials();
         networkWatched = true;
         docker(privateNetworkArgs(network));
       }
       const secret = randomBytes(32).toString("base64");
       cleanup.track(docker(privateRun ? privateContainerArgs({
-        nonce, network, logsDir, secret, uid: process.getuid(), gid: process.getgid(),
+        nonce, network, logsDir, passwordHash: credentials.passwordHash, uid: process.getuid(), gid: process.getgid(),
       }) : [
-        "create", "--rm", "--name", `pms-realhost-${nonce}`, "--label", `pms-realhost=${nonce}`, "--user", `${process.getuid()}:${process.getgid()}`,
+        "create", "--pull=never", "--rm", "--name", `pms-realhost-${nonce}`, "--label", `pms-realhost=${nonce}`, "--user", `${process.getuid()}:${process.getgid()}`,
         // At most 2 GB of memory, swap included: the laptop it runs on has 14 GB.
         "--memory", "2g", "--memory-swap", "2g",
         "-p", `127.0.0.1:${PORT}:8088`,
         "--mount", `type=bind,source=${data},target=/data`,
         "-e", "WF_LISTEN_ADDR=0.0.0.0:8088", "-e", "WF_AUTH_REQUIRED=false", "-e", `WF_LOGS_DIR=${logsDir}`, "-e", `WF_SECRET_KEY=${secret}`,
         ...clearedProxyArgs(), IMAGE,
-      ]).trim());
+      ], privateRun ? { env: { ...dockerEnv, WF_SECRET_KEY: secret } } : undefined).trim());
       const container = cleanup.id;
       const proxies = proxyProblem(JSON.parse(docker(["inspect", "--format", "{{json .Config.Env}}", container])));
       if (proxies) throw new Error(proxies);
@@ -366,10 +384,17 @@ export async function realhost(work, {
         const published = docker(["port", container, "8088/tcp"]).trim().split("\n");
         if (!published.includes(`127.0.0.1:${PORT}`)) throw new Error(`container ${container} publishes ${published.join(", ")}, not 127.0.0.1:${PORT}`);
       }
+      const session = {};
+      let browserSession;
       const httpSignal = (end, limit) => signal ? AbortSignal.any([signal, requestSignal(end, limit)]) : requestSignal(end, limit);
       const request = async (method, path, body, deadline = Infinity) => {
         signal?.throwIfAborted();
-        if (privateRun) return http(PORT, method, `/api/v1${path}`, body, httpSignal(deadline));
+        if (privateRun) {
+          // Browser requests can refresh the shared session during imports while Node waits.
+          const current = privateContext && (await privateContext.cookies(`${BASE}/api/v1/`)).find(({ name }) => name === "wf_session")?.value;
+          if (current && current !== browserSession) session.value = browserSession = current;
+          return http(PORT, method, `/api/v1${path}`, body, httpSignal(deadline), { session });
+        }
         const response = await fetchLocal(`${BASE}/api/v1${path}`, {
           method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body),
           signal: requestSignal(deadline),
@@ -400,6 +425,18 @@ export async function realhost(work, {
         await sleep(Math.min(500, remaining(startupEnd)));
       }
       if (!healthy) throw new Error("Wealthfolio didn't start");
+      if (privateRun) {
+        try {
+          await http(PORT, "GET", "/api/v1/app/info", undefined, httpSignal(Infinity), { expectUnauthorized: true });
+          // Share one login across Node and Chromium; the server rate-limits login attempts.
+          await request("POST", "/auth/login", { password: credentials.password });
+        } catch {
+          signal?.throwIfAborted();
+          throw new Error("authentication");
+        } finally {
+          credentials = undefined;
+        }
+      }
       const appInfo = await request("GET", "/app/info");
       if (privateRun) checkServerIdentity(appInfo, logsDir);
       else if (appInfo?.logsDir !== logsDir) throw new Error(`the server on 127.0.0.1:${PORT} isn't this run's`);
@@ -454,6 +491,8 @@ export async function realhost(work, {
         browser = await chromium.launch({ executablePath: chromium.executablePath(), env: childEnv, args: privateBrowserArgs(PORT), timeout: 60_000, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
         signal?.throwIfAborted();
         const context = privateContext = await browser.newContext({ serviceWorkers: "block", acceptDownloads: false });
+        browserSession = session.value;
+        await context.addCookies([{ name: "wf_session", value: browserSession, domain: "127.0.0.1", path: "/api", httpOnly: true, sameSite: "Lax" }]);
         await context.route("**/*", async (route) => {
           const req = route.request();
           const decision = privateRoute(BASE, req.url(), req.method(), seeded, isins);

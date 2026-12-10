@@ -140,19 +140,20 @@ export function comparePortfolio(
 
   const cash = Array.isArray(holdings) ? holdings.filter((h) => h?.holdingType === "cash") : holdings;
   const positions = Array.isArray(holdings) ? holdings.filter((h) => h?.holdingType !== "cash") : holdings;
+  const positionCount = Array.isArray(positions) ? positions.filter((h) => h?.holdingType === "security" && h.quantity !== 0).length : 0;
   check("cash", Array.isArray(cash) ? cash.length : 0, () => {
     const expectedCount = expected.holdings?.filter((h) => h.holdingType === "cash").length ?? (fifo.cash.abs().gt(Decimal.parse("0.000000005")) ? 1 : 0);
     if (!Array.isArray(cash) || cash.length !== expectedCount) return { field: "count" };
     if (!holdingsMatch(cash, { cash: fifo.cash, securities: new Map() })) return { field: "cash" };
   });
-  check("holdings", Array.isArray(positions) ? positions.length : 0, () => {
+  check("holdings", positionCount, () => {
     const securities = new Map<string, { quantity: Decimal; cost: Fraction }>();
     for (const lot of fifo.lots) {
       const id = seeded[symbols[lot.holding]];
       const h = securities.get(id) ?? { quantity: Decimal.ZERO, cost: Fraction.ZERO };
       securities.set(id, { quantity: h.quantity.add(lot.quantity), cost: h.cost.add(lot.cost) });
     }
-    if (!Array.isArray(positions) || positions.length !== securities.size) return { field: "count" };
+    if (!Array.isArray(positions) || positionCount !== securities.size) return { field: "count" };
     if (!holdingsMatch(positions, { cash: Decimal.ZERO, securities })) return { field: "holdings" };
   });
   return results;
