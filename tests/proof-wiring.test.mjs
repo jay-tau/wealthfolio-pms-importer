@@ -31,7 +31,7 @@ const image = "sha256:" + "a".repeat(64);
 const networkId = "a123abcdef45" + "0".repeat(52);
 const container = "b".repeat(64);
 function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingImage = false, authDisabled = false,
-  missingDaemonId, pinnedEndpoint = "unix:///fixture.sock", teardownId = daemonId, teardownStatus = 0, onIdentity, onPull, onNetworkCreate, onContainerCreate, absenceFallbacks = false, failCleanup, onHealth, onContextClose, onBrowserClose, rejectNewPage, port = 18088, fullBinary = process.execPath, wantedBinary = fullBinary, fixture = false } = {}) {
+  missingDaemonId, pinnedEndpoint = "unix:///fixture.sock", teardownId = daemonId, teardownStatus = 0, onIdentity, onPull, onNetworkCreate, absenceFallbacks = false, failCleanup, onHealth, onContextClose, onBrowserClose, rejectNewPage, port = 18088, fullBinary = process.execPath, wantedBinary = fullBinary, fixture = false } = {}) {
   const calls = [];
   const httpCalls = [];
   const cleanupProbes = [];
@@ -74,7 +74,6 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
         throw new Error("stub create");
       }
       containerName = section(args, "--name");
-      onContainerCreate?.();
       network = section(args, "--network");
       assert.ok(!args.includes("--mount"));
       assert.match(section(args, "--tmpfs"), /^\/data:/);
@@ -116,7 +115,7 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
     destroy() {
       if (this.destroyed) return;
       this.destroyed = true;
-      this.emit("close");
+      queueMicrotask(() => this.emit("close"));
     },
     pause() {}, unshift() {}, resume() {}, pipe(peer) { return peer; },
   });
@@ -1009,13 +1008,29 @@ test("unknown network creation keeps the recovery record after an empty absence 
 
 test("unknown container creation keeps the recovery record after an empty label lookup", linuxDocker, async (t) => {
   const work = await scratch(t);
-  const host = fakeHost({ onContainerCreate: () => {
-    throw Object.assign(new Error("fixture lost create response"), { code: "ETIMEDOUT" });
-  } });
+  const host = fakeHost();
+  const run = host.dependencies.run;
+  const spawn = host.dependencies.spawn;
+  let createLabel;
+  const lookups = [];
+  host.dependencies.run = (cmd, args, options) => {
+    if (args[0] === "create") {
+      createLabel = args[args.indexOf("--label") + 1];
+      throw Object.assign(new Error("fixture lost create response"), { status: 1 });
+    }
+    return run(cmd, args, options);
+  };
+  host.dependencies.spawn = (cmd, args, options) => {
+    if (args[0] === "ps") lookups.push(args);
+    return spawn(cmd, args, options);
+  };
   const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
-  await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }), { code: "ETIMEDOUT" });
+  await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }),
+    (error) => error.status === 1 && error.code === undefined);
   assert.equal(runner.cleanup(), false);
-  assert.ok(host.cleanupProbes.includes("container absence"));
+  assert.match(createLabel, /^pms-realhost=[a-f0-9]{16}$/);
+  const lookup = ["ps", "--all", "--quiet", "--no-trunc", "--filter", `label=${createLabel}`];
+  assert.deepEqual(lookups, [lookup, lookup]);
   assert.deepEqual(host.recovery.map(JSON.parse), [{ code: "docker-recovery", daemonId, details: "docker-recovery.json" }]);
   assert.equal(JSON.parse(await readFile(join(work, "docker-recovery.json"), "utf8")).state, "unconfirmed");
 });
