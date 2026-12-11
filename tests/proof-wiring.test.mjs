@@ -246,6 +246,7 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
       listen: (onClient) => {
         accept = onClient;
         return Object.assign(new EventEmitter(), { listen(_port, _host, ready) { ready(); },
+          unref() { calls.push("relay unref"); },
           close(done) { calls.push("relay close"); done(); } });
       },
       dial() { calls.push("dial"); const peer = socket(); upstream.push(peer); return peer; },
@@ -596,7 +597,7 @@ test("phase cleanup on a changed daemon does not cache absence", linuxDocker, as
   assert.deepEqual(host.cleanupProbes, ["identity", "container absence", "network absence", "identity"]);
   host.retryCleanup();
   assert.equal(runner.cleanup(), true);
-  assert.deepEqual(host.cleanupProbes, ["identity", "identity"]);
+  assert.deepEqual(host.cleanupProbes, []);
 });
 
 test("daemon change after network creation blocks container creation", linuxDocker, async (t) => {
@@ -873,7 +874,7 @@ test("confirmed recovery deletion retries a failed directory sync", linuxDocker,
   host.dependencies.syncRecovery = (fd) => {
     if (deleting) {
       assert.throws(() => statSync(path), { code: "ENOENT" });
-      if (++syncs <= 2) throw new Error("fixture deletion sync failure");
+      if (++syncs <= 4) throw new Error("fixture deletion sync failure");
     }
     fsyncSync(fd);
   };
@@ -891,7 +892,7 @@ test("confirmed recovery deletion retries a failed directory sync", linuxDocker,
   await assert.rejects(stat(path), { code: "ENOENT" });
   assert.equal(identityProbes, probesBeforeRetry);
   assert.deepEqual(host.recovery, []);
-  assert.equal(syncs, 3);
+  assert.equal(syncs, 5);
 });
 
 test("deletion sync retry bypasses Docker after failed phase cleanup", linuxDocker, async (t) => {
@@ -903,7 +904,7 @@ test("deletion sync retry bypasses Docker after failed phase cleanup", linuxDock
   host.dependencies.syncRecovery = (fd) => {
     if (failSync && fs.readlinkSync(`/proc/self/fd/${fd}`) === work) {
       assert.throws(() => statSync(path), { code: "ENOENT" });
-      if (++directorySyncs === 1) throw new Error("fixture deletion sync failure");
+      if (++directorySyncs <= 2) throw new Error("fixture deletion sync failure");
     }
     fsyncSync(fd);
   };
@@ -926,13 +927,18 @@ test("deletion sync retry bypasses Docker after failed phase cleanup", linuxDock
   assert.equal(runner.cleanup(), true);
   await assert.rejects(stat(path), { code: "ENOENT" });
   assert.equal(dockerCalls, 0);
-  assert.equal(directorySyncs, 2);
+  assert.equal(directorySyncs, 3);
 });
 
 test("confirmed recovery deletion retries unlink after EIO", linuxDocker, async (t) => {
   const work = await scratch(t);
   const path = join(work, "docker-recovery.json");
-  const host = fakeHost();
+  let offline = false;
+  let offlineProbes = 0;
+  const host = fakeHost({ onIdentity: () => {
+    if (offline) offlineProbes++;
+    return { status: offline ? 1 : 0, stdout: offline ? "" : daemonId };
+  } });
   const events = [];
   let deleting = false;
   host.dependencies.syncRecovery = (fd) => {
@@ -961,9 +967,60 @@ test("confirmed recovery deletion retries unlink after EIO", linuxDocker, async 
   assert.equal(runner.cleanup(), false);
   assert.equal((await stat(path)).isFile(), true);
   assert.deepEqual(events, ["unlink"]);
+  offline = true;
   assert.equal(runner.cleanup(), true);
+  assert.equal(offlineProbes, 0);
+  assert.deepEqual(host.recovery, []);
   assert.deepEqual(events, ["unlink", "unlink", "sync"]);
   await assert.rejects(stat(path), { code: "ENOENT" });
+});
+
+test("confirmed recovery deletion retries one failed sync in the same call", linuxDocker, async (t) => {
+  const work = await scratch(t);
+  const host = fakeHost();
+  let deleting = false;
+  let attempts = 0;
+  host.dependencies.syncRecovery = (fd) => {
+    if (deleting && ++attempts === 1) throw new Error("fixture deletion sync failure");
+    fsyncSync(fd);
+  };
+  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+  assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }), true);
+  deleting = true;
+  assert.equal(runner.cleanup(), true);
+  assert.equal(attempts, 2);
+  await assert.rejects(stat(join(work, "docker-recovery.json")), { code: "ENOENT" });
+});
+
+test("unknown network creation keeps the recovery record after an empty absence check", linuxDocker, async (t) => {
+  const work = await scratch(t);
+  const host = fakeHost({ absenceFallbacks: true, onNetworkCreate: () => {
+    throw Object.assign(new Error("fixture create timeout"), { code: "ETIMEDOUT" });
+  } });
+  host.retryCleanup();
+  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+  await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }), { code: "ETIMEDOUT" });
+  assert.ok(host.cleanupProbes.includes("network absence"));
+  assert.equal(runner.cleanup(), false);
+  assert.deepEqual(host.recovery.map(JSON.parse), [{ code: "docker-recovery", daemonId, details: "docker-recovery.json" }]);
+  assert.equal(JSON.parse(await readFile(join(work, "docker-recovery.json"), "utf8")).state, "unconfirmed");
+});
+
+test("stalled fallback browser close retains the rejecting relay until exit", { ...linuxDocker, timeout: 12_000 }, async (t) => {
+  const work = await scratch(t);
+  const host = fakeHost({
+    onContextClose: async () => { throw new Error("fixture context close"); },
+    onBrowserClose: () => new Promise(() => {}),
+  });
+  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+  await assert.rejects(runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }), { message: "browser-close" });
+  assert.deepEqual(host.calls.slice(-4), ["browser close", "relay unref", "container remove", "network remove"]);
+  assert.equal(runner.cleanup(), true);
+  const dials = host.upstream.length;
+  host.connectClient();
+  assert.equal(host.clients.at(-1).destroyed, true);
+  assert.equal(host.upstream.length, dials);
+  assert.equal(host.calls.includes("relay close"), false);
 });
 
 test("recovery sync failure stops before Docker resource creation", linuxDocker, async (t) => {

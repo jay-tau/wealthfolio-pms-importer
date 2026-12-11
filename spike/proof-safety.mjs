@@ -154,6 +154,11 @@ export async function forwardPrivate(port, address, checkRoute, { listen = creat
   };
   return {
     stop, check,
+    rejectUntilExit() {
+      routeFailed = true;
+      destroySockets();
+      server.unref();
+    },
     close: async () => {
       try { await bounded(stop(), 5_000, "cleanup"); }
       finally { check(); }

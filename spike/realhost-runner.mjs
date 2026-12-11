@@ -381,6 +381,16 @@ export async function realhost(work, {
     if (!privateRun) cleanup.watch(`pms-realhost=${nonce}`);
     const logsDir = `/data/logs-${nonce}`;
     const network = `pms-proof-${nonce}`;
+    let unknownCreate = false;
+    const create = (args, options) => {
+      try { return docker(args, options); }
+      catch (error) {
+        if (privateRun) unknownCreate = true;
+        throw error;
+      }
+    };
+    let retainRelay = false;
+    let removalConfirmed = false;
     let networkWatched = false;
     const removeNetwork = () => {
       if (!networkWatched) return true;
@@ -431,15 +441,17 @@ export async function realhost(work, {
       }
     };
     cleanups.push(privateRun ? { run: () => {
-      void forward?.stop();
-      const confirmed = (recoveryWritten && recoveryUnlinked) || removePrivate().ok;
+      if (!retainRelay) void forward?.stop();
+      const confirmed = removalConfirmed || (removePrivate().ok && !unknownCreate);
       if (recoveryWritten && confirmed) {
+        removalConfirmed = true;
         try {
           if (!recoveryUnlinked) {
             unlinkSync(recoveryPath);
             recoveryUnlinked = true;
           }
-          syncDirectory(work);
+          try { syncDirectory(work); }
+          catch { syncDirectory(work); }
           recoveryWritten = false;
         } catch {
           return { ok: false };
@@ -484,11 +496,11 @@ export async function realhost(work, {
         catch { throw new Error("recovery-record"); }
         recoveryWritten = true;
         networkWatched = true;
-        docker(privateNetworkArgs(network));
+        create(privateNetworkArgs(network));
       }
       const secret = randomBytes(32).toString("base64");
       if (privateRun) requireDaemon();
-      cleanup.track(docker(privateRun ? privateContainerArgs({
+      cleanup.track(create(privateRun ? privateContainerArgs({
         nonce, network, logsDir, origin: BASE, uid: process.getuid(), gid: process.getgid(),
       }) : [
         "create", "--pull=missing", "--rm", "--name", `pms-realhost-${nonce}`, "--label", `pms-realhost=${nonce}`, "--user", `${process.getuid()}:${process.getgid()}`,
@@ -712,7 +724,15 @@ export async function realhost(work, {
         try {
           await finishPrivateConsole(privateContext, async (contextClosed) => {
             try {
-              if (!contextClosed) await closeBrowser();
+              if (!contextClosed) {
+                try { await bounded(closeBrowser(), 10_000, "browser-close"); }
+                catch {
+                  retainRelay = true;
+                  forward?.rejectUntilExit();
+                  removePrivate();
+                  throw new Error("browser-close");
+                }
+              }
               removed = { ok: await finishPrivateServer({ run: removePrivate }, forward?.close, () => true,
                 contextClosed ? closeBrowser : async () => {}, onCleanupFailure) };
             } catch (error) {
@@ -720,9 +740,9 @@ export async function realhost(work, {
             }
           }, finishConsole, onConsole);
         } catch (error) {
-          if (!failed) throw error;
+          if (!failed && !retainRelay) throw error;
         }
-        if (!failed && closeError) throw closeError;
+        if (retainRelay || !failed && closeError) throw closeError;
       } else {
         await finishConsoleAfterClose(async () => {
           removed = cleanup.run();
