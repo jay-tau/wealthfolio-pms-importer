@@ -708,14 +708,42 @@ test("unconfirmed recovery update atomically replaces the pending record", linux
   const fd = openSync(path, "r");
   t.after(() => closeSync(fd));
   let renames = 0;
+  let destinationInode;
   spyRecoveryRename(t, path, () => {
     renames++;
-    assert.equal(statSync(path).ino, fstatSync(fd).ino);
+    destinationInode = statSync(path).ino;
   });
   assert.equal(runner.cleanup(), false);
   assert.equal(renames, 1);
+  assert.equal(destinationInode, fstatSync(fd).ino);
   assert.equal(JSON.parse(readFileSync(fd, "utf8")).state, "pending");
   assert.equal(JSON.parse(await readFile(path, "utf8")).state, "unconfirmed");
+});
+
+test("unconfirmed recovery rename failure preserves the pending record and reports identifiers", linuxDocker, async (t) => {
+  const work = await scratch(t);
+  const path = join(work, "docker-recovery.json");
+  const host = fakeHost({ failCleanup: "network" });
+  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+  assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }), false);
+  const original = await readFile(path, "utf8");
+  const { ino } = await stat(path);
+  assert.equal(JSON.parse(original).state, "pending");
+  let staged;
+  spyRecoveryRename(t, path, (from) => {
+    staged = from;
+    throw Object.assign(new Error("fixture rename failure"), { code: "EIO" });
+  });
+
+  assert.equal(runner.cleanup(), false);
+  assert.ok(staged);
+  await assert.rejects(stat(staged), { code: "ENOENT" });
+  assert.equal((await stat(path)).ino, ino);
+  assert.equal(await readFile(path, "utf8"), original);
+  assert.deepEqual(host.recovery.map(JSON.parse), [{
+    code: "docker-recovery", daemonId, containerId: container,
+    containerName: host.containerName, networkName: host.networkName,
+  }]);
 });
 
 test("recovery rename failure stops before start and cleans up Docker resources", linuxDocker, async (t) => {
