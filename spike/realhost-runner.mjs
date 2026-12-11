@@ -277,7 +277,7 @@ export async function realhost(work, {
     const command = dockerCommand(DOCKER, args, env);
     return run("docker", command.args, { ...dockerLimits, ...options, env: command.env });
   };
-  if (privateRun) requireRootfulLinuxDocker(() => docker(["info", "--format", "{{json .}}"]));
+  const daemonId = privateRun ? requireRootfulLinuxDocker(() => docker(["info", "--format", "{{json .}}"])) : undefined;
   const dockerQuiet = (args, options = {}) => {
     const command = dockerCommand(DOCKER, args, dockerEnv);
     const result = spawn("docker", command.args, { ...dockerLimits, ...options, encoding: "utf8", env: command.env });
@@ -381,10 +381,10 @@ export async function realhost(work, {
       const networkRemoved = removeNetwork();
       if (!result.ok || !networkRemoved) {
         const record = { containerId: cleanup.recoveryId(), containerName: `pms-realhost-${nonce}`, networkName: network };
-        const notice = { code: "docker-recovery" };
+        const notice = { code: "docker-recovery", daemonId };
         const details = "docker-recovery.json";
         try {
-          writeFileSync(join(work, details), JSON.stringify({ ...record, dockerHost: DOCKER }) + "\n", { mode: 0o600, flag: "wx" });
+          writeFileSync(join(work, details), JSON.stringify({ ...record, dockerHost: DOCKER, daemonId }) + "\n", { mode: 0o600, flag: "wx" });
           notice.details = details;
         } catch {
           Object.assign(notice, record);

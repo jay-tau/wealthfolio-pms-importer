@@ -23,12 +23,13 @@ async function scratch(t) {
 }
 
 const linuxDocker = { skip: process.platform !== "linux" && "requires Linux Docker networking" };
+const daemonId = "fixture-engine";
 const address = "172.20.0.2";
 const image = "sha256:" + "a".repeat(64);
 const networkId = "a123abcdef45" + "0".repeat(52);
 const container = "b".repeat(64);
 function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingImage = false, authDisabled = false,
-  failCleanup, onHealth, onContextClose, onBrowserClose, rejectNewPage, port = 18088, fullBinary = process.execPath, wantedBinary = fullBinary, fixture = false } = {}) {
+  missingDaemonId, failCleanup, onHealth, onContextClose, onBrowserClose, rejectNewPage, port = 18088, fullBinary = process.execPath, wantedBinary = fullBinary, fixture = false } = {}) {
   const calls = [];
   const httpCalls = [];
   const recovery = [];
@@ -46,7 +47,7 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
     assert.equal(options.timeout, fixture && args[2] === "create" ? 20 * 60_000 : 30_000);
     if (args[0] === "context") return "unix:///fixture.sock";
     args = args.slice(2);
-    if (args[0] === "info") return JSON.stringify({ OSType: "linux", OperatingSystem: "Fixture Linux", SecurityOptions: [] });
+    if (args[0] === "info") return JSON.stringify({ ID: missingDaemonId ? undefined : daemonId, OSType: "linux", OperatingSystem: "Fixture Linux", SecurityOptions: [] });
     if (args[0] === "create") {
       if (fixture) {
         assert.ok(args.includes("--pull=missing"));
@@ -518,6 +519,14 @@ test("fixture create pulls a missing platform variant with the long deadline", {
   }
 });
 
+test("private runner requires a daemon ID before container creation", linuxDocker, async (t) => {
+  const work = await scratch(t);
+  const host = fakeHost({ missingDaemonId: true });
+  await assert.rejects(realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies }),
+    { message: "docker-platform" });
+  assert.equal(host.containerName, undefined);
+});
+
 test("private runner emits only a recovery record when Docker cleanup remains incomplete", linuxDocker, async (t) => {
   const dockerHost = "unix:///fixture.sock";
   t.after(() => { delete process.env.DOCKER_HOST; });
@@ -541,14 +550,14 @@ test("private runner emits only a recovery record when Docker cleanup remains in
     assert.ok(!host.recovery[0].includes(dockerHost));
     if (failCleanup === "file-exists") {
       assert.equal(await readFile(path, "utf8"), "existing");
-      assert.deepEqual(notice, { code: "docker-recovery", containerId: container, containerName: host.containerName, networkName: host.networkName });
+      assert.deepEqual(notice, { code: "docker-recovery", daemonId, containerId: container, containerName: host.containerName, networkName: host.networkName });
       return;
     }
-    assert.deepEqual(notice, { code: "docker-recovery", details: "docker-recovery.json" });
+    assert.deepEqual(notice, { code: "docker-recovery", daemonId, details: "docker-recovery.json" });
     assert.equal((await stat(path)).mode & 0o777, 0o600);
     const record = JSON.parse(await readFile(path, "utf8"));
     assert.match(record.containerName, /^pms-realhost-[a-f0-9]{16}$/);
-    assert.deepEqual(record, { containerId: container, containerName: host.containerName, networkName: host.networkName, dockerHost });
+    assert.deepEqual(record, { containerId: container, containerName: host.containerName, networkName: host.networkName, daemonId, dockerHost });
   }
 });
 
@@ -588,7 +597,7 @@ test("proof keeps the setup failure code when Docker cleanup also fails", linuxD
       const path = join(printed, details);
       assert.equal((await stat(path)).mode & 0o777, 0o600);
       assert.deepEqual(JSON.parse(await readFile(path, "utf8")), {
-        containerId: container, containerName: host.containerName, networkName: host.networkName, dockerHost: "unix:///fixture.sock",
+        containerId: container, containerName: host.containerName, networkName: host.networkName, daemonId, dockerHost: "unix:///fixture.sock",
       });
     }
     assert.ok(!logs.join("\n").includes("PRIVATE_DOCKER_OUTPUT"));

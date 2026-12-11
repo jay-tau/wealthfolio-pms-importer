@@ -49,10 +49,12 @@ export function requireRootfulLinuxDocker(readInfo, platform = process.platform)
   try {
     if (platform !== "linux") throw new Error();
     const info = JSON.parse(readInfo());
+    if (typeof info?.ID !== "string" || !info.ID.trim()) throw new Error();
     if (info?.OSType !== "linux" || !info.OperatingSystem || !Array.isArray(info.SecurityOptions)
       || /docker desktop|docker-desktop/i.test(info.OperatingSystem)
       || /docker-desktop/i.test(info.Name ?? "")
       || info.SecurityOptions.some((option) => /rootless/i.test(option))) throw new Error();
+    return info.ID;
   } catch {
     throw new Error("docker-platform");
   }

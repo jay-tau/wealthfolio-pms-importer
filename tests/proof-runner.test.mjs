@@ -46,7 +46,7 @@ test("private runner builds isolated container and browser commands", async () =
 });
 
 test("private forwarding requires rootful Linux Docker and the exact proof bridge route", () => {
-  const info = { OSType: "linux", OperatingSystem: "Fixture Linux", Name: "fixture", SecurityOptions: ["name=seccomp"] };
+  const info = { ID: "fixture-engine", OSType: "linux", OperatingSystem: "Fixture Linux", Name: "fixture", SecurityOptions: ["name=seccomp"] };
   const check = (changes, platform = "linux") => requireRootfulLinuxDocker(() => JSON.stringify({ ...info, ...changes }), platform);
   assert.doesNotThrow(() => check({}));
   for (const changes of [{ OSType: "windows" }, { OperatingSystem: "Docker Desktop" }, { Name: "docker-desktop" },

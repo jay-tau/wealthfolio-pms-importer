@@ -131,26 +131,23 @@ connection. Eliminating both limits requires a Docker-mediated relay into the co
 the pinned image may not support. Empty drop folders fail with `empty-drop`. Drops over Playwright's
 50 MiB aggregate upload limit are unsupported.
 The private server requires login with a generated password kept in memory. When Docker cleanup
-fails, the stderr notice either names `docker-recovery.json` in `details` or gives only the
-identifiers:
+fails, the stderr notice reports the Docker engine's `daemonId` and recovery information.
 
-- With `details`, read `docker-recovery.json` in the printed run folder. Its `dockerHost` is the
-  endpoint the run pinned. Use it as `<dockerHost>` below.
-- With identifiers only, the endpoint isn't recorded, so don't try to reconstruct it. Run the
-  commands below once for each local Docker daemon the run could have used, with `<dockerHost>` set
-  to each daemon's endpoint. Include the `DOCKER_HOST` it started with, every Unix-socket endpoint in
-  `docker context ls`, and any endpoint a context pointed to before you changed it. Treat the
-  resources as removed only when the absence checks pass on every one.
+- With `details`, read `docker-recovery.json` in the printed run folder and start with its `dockerHost`.
+- With identifiers only, try the startup `DOCKER_HOST`, local endpoints from `docker context ls`,
+  and any other known local sockets.
 
-For each `<dockerHost>`:
+Before trusting any result, verify that `docker -H <endpoint> info --format '{{.ID}}'` exits 0
+and prints the notice's `daemonId`. Use only a matching endpoint for these commands:
 
-- Run `docker -H <dockerHost> rm --force <containerId>` (use `<containerName>` if no ID is available).
-- Run `docker -H <dockerHost> network rm <networkName>`.
-- Confirm that `docker -H <dockerHost> ps -a --filter id=<containerId> --quiet` and
-  `docker -H <dockerHost> network ls --filter name=^<networkName>$ --quiet` both exit 0 with empty output.
+- Run `docker -H <endpoint> rm --force <containerId>` (use `<containerName>` if no ID is available).
+- Run `docker -H <endpoint> network rm <networkName>`.
+- Confirm that `docker -H <endpoint> ps -a --filter id=<containerId> --quiet` and
+  `docker -H <endpoint> network ls --filter name=^<networkName>$ --quiet` both exit 0 with empty output.
   If no container ID is available, check by its exact name with `--filter name=^/<containerName>$`.
 
-Process exit or an unbound relay does not prove removal.
+If no reachable endpoint reports that ID, cleanup is unconfirmed and the container may still hold
+the portfolio in tmpfs. Process exit or an unbound relay does not prove removal.
 The relay accepts loopback connections from the proof's Linux UID. Other local users can reach
 the bridge address directly, where readiness, login and frontend files are public and portfolio
 data requires authentication. Direct login attempts can exhaust the login rate limit and fail the run.
