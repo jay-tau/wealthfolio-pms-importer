@@ -32,6 +32,7 @@ export async function runProof(directory, {
     signal.throwIfAborted();
     work = await mkdtemp("/var/tmp/pms-proof-");
     await chmod(work, 0o700);
+    output(work);
     signal.throwIfAborted();
     code = "input";
     if (!directory) throw new Error(code);
@@ -119,7 +120,7 @@ export async function runProof(directory, {
   } catch (error) {
     const phase = code === "input" || code === "output" ? results.phaseA : phaseB;
     phase.verdict = "FAIL";
-    phase.code = ["empty-drop", "interrupted", "network", "network-route", "docker-platform", "image", "container-isolation", "authentication", "server-identity", "browser-binary", "browser-close", "console-capture", "console-output", "cleanup", "http"]
+    phase.code = ["empty-drop", "interrupted", "network", "network-route", "docker-platform", "image", "container-isolation", "authentication", "server-identity", "browser-binary", "browser-close", "console-capture", "console-output", "recovery-record", "cleanup", "http"]
       .find((fixed) => error?.message === fixed) ?? code;
     if (phase === results.phaseA) output(JSON.stringify(phase));
   } finally {

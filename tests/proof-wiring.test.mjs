@@ -1,3 +1,4 @@
+import { readFileSync, statSync } from "node:fs";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { argon2Sync } from "node:crypto";
@@ -454,7 +455,7 @@ test("production runner rechecks relay connections during unload and closes both
     assert.ok([...host.clients, ...host.upstream].every((socket) => socket.destroyed));
     assert.deepEqual(host.recovery, []);
     assert.equal(host.imageChecks, 1);
-    assert.deepEqual((await readdir(work)).sort(), ["tmp", "xdg-cache", "xdg-config"]);
+    assert.deepEqual((await readdir(work)).sort(), ["docker-recovery.json", "tmp", "xdg-cache", "xdg-config"]);
   } finally {
     assert.equal(runner.cleanup(), true);
   }
@@ -681,6 +682,29 @@ test("cleanup checks daemon identity after both absence probes and requires succ
   assert.equal(JSON.parse(await readFile(join(work, "docker-recovery.json"), "utf8")).daemonId, daemonId);
 });
 
+test("private recovery record precedes creation and is removed after confirmed cleanup", linuxDocker, async (t) => {
+  const work = await scratch(t);
+  const path = join(work, "docker-recovery.json");
+  const host = fakeHost({ onNetworkCreate: () => {
+    assert.equal(statSync(path).mode & 0o777, 0o600);
+    const { networkName } = host;
+    assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), {
+      dockerHost: "unix:///fixture.sock", daemonId, networkName,
+      containerName: networkName.replace("proof", "realhost"), state: "pending",
+    });
+  } });
+  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+  assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {
+    assert.equal((await stat(path)).mode & 0o777, 0o600);
+    assert.deepEqual(JSON.parse(await readFile(path, "utf8")), {
+      dockerHost: "unix:///fixture.sock", daemonId, networkName: host.networkName,
+      containerName: host.containerName, containerId: container, state: "pending",
+    });
+  }, { symbols: [] }), true);
+  assert.equal(runner.cleanup(), true);
+  await assert.rejects(stat(path), { code: "ENOENT" });
+});
+
 test("private runner emits only a recovery record when Docker cleanup remains incomplete", linuxDocker, async (t) => {
   const dockerHost = "unix:///fixture.sock";
   t.after(() => { delete process.env.DOCKER_HOST; });
@@ -692,6 +716,16 @@ test("private runner emits only a recovery record when Docker cleanup remains in
     const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
     process.env.DOCKER_HOST = "unix:///different-fixture.sock";
     if (failCleanup === "file-exists") await writeFile(path, "existing");
+    if (failCleanup === "file-exists") {
+      await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }),
+        { message: "recovery-record" });
+      assert.equal(host.networkName, undefined);
+      assert.equal(host.containerName, undefined);
+      assert.equal(await readFile(path, "utf8"), "existing");
+      assert.deepEqual(host.recovery, []);
+      assert.equal(runner.cleanup(), true);
+      continue;
+    }
     assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }), false);
     assert.equal(runner.cleanup(), failCleanup === "network-once");
     if (failCleanup === "network-once") {
@@ -702,16 +736,11 @@ test("private runner emits only a recovery record when Docker cleanup remains in
     assert.equal(host.recovery.length, 1);
     const notice = JSON.parse(host.recovery[0]);
     assert.ok(!host.recovery[0].includes(dockerHost));
-    if (failCleanup === "file-exists") {
-      assert.equal(await readFile(path, "utf8"), "existing");
-      assert.deepEqual(notice, { code: "docker-recovery", daemonId, containerId: container, containerName: host.containerName, networkName: host.networkName });
-      return;
-    }
     assert.deepEqual(notice, { code: "docker-recovery", daemonId, details: "docker-recovery.json" });
     assert.equal((await stat(path)).mode & 0o777, 0o600);
     const record = JSON.parse(await readFile(path, "utf8"));
     assert.match(record.containerName, /^pms-realhost-[a-f0-9]{16}$/);
-    assert.deepEqual(record, { containerId: container, containerName: host.containerName, networkName: host.networkName, daemonId, dockerHost });
+    assert.deepEqual(record, { containerId: container, containerName: host.containerName, networkName: host.networkName, daemonId, dockerHost, state: "unconfirmed" });
   }
 });
 
@@ -730,6 +759,7 @@ test("proof keeps the setup failure code when Docker cleanup also fails", linuxD
       ...(failCleanup === "console" ? { scan: () => { throw new Error("stub scan failed"); } } : {}),
       makeRunner: async (out, options) => {
         work = out;
+        assert.equal(logs[0], work);
         t.after(() => rm(out, { recursive: true, force: true }));
         const runner = await realhost(out, { ...options, port: 18088, dependencies: host.dependencies });
         runner.zipOf = async () => Buffer.alloc(0);
@@ -751,7 +781,7 @@ test("proof keeps the setup failure code when Docker cleanup also fails", linuxD
       const path = join(printed, details);
       assert.equal((await stat(path)).mode & 0o777, 0o600);
       assert.deepEqual(JSON.parse(await readFile(path, "utf8")), {
-        containerId: container, containerName: host.containerName, networkName: host.networkName, daemonId, dockerHost: "unix:///fixture.sock",
+        containerId: container, containerName: host.containerName, networkName: host.networkName, daemonId, dockerHost: "unix:///fixture.sock", state: "unconfirmed",
       });
     }
     assert.ok(!logs.join("\n").includes("PRIVATE_DOCKER_OUTPUT"));

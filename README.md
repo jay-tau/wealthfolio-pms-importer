@@ -130,6 +130,11 @@ The bridge can still reach services on the host, and the route can change betwee
 connection. Eliminating both limits requires a Docker-mediated relay into the container, which
 the pinned image may not support. Empty drop folders fail with `empty-drop`. Drops over Playwright's
 50 MiB aggregate upload limit are unsupported.
+The run prints its results folder at startup. After a hard stop such as SIGKILL, OOM, or power
+loss, look for `docker-recovery.json` there or in the newest mode-0700 `/var/tmp/pms-proof-*`
+folder. Follow the recovery steps below using the file's values. A stop before the record is
+written can leave it missing. The run has created no private Docker resources at that point.
+
 The private server requires login with a generated password kept in memory. When Docker cleanup
 fails, the stderr notice reports the Docker engine's `daemonId` and recovery information.
 
@@ -139,7 +144,7 @@ fails, the stderr notice reports the Docker engine's `daemonId` and recovery inf
 
 Resolve the socket path with `realpath` and use `unix://<resolved path>` as `<endpoint>` in
 every command. Before removal, verify that `docker -H <endpoint> info --format '{{.ID}}'`
-exits 0 and prints the notice's `daemonId`.
+exits 0 and prints the recorded `daemonId`.
 
 If multiple daemons report the same ID or the engine state may have been cloned, the ID alone
 doesn't identify the original. First identify it independently, for example by the Docker service

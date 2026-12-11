@@ -1,6 +1,6 @@
 import { execFile, execFileSync, spawn as spawnProcess, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { constants, writeFileSync } from "node:fs";
+import { constants, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { access, copyFile, mkdir, mkdtemp, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { join, resolve } from "node:path";
@@ -401,18 +401,37 @@ export async function realhost(work, {
       if (networkRemoved) networkWatched = false;
       return { ok: result.ok && networkRemoved };
     };
+    const details = "docker-recovery.json";
+    const recoveryPath = join(work, details);
+    const names = { containerName: `pms-realhost-${nonce}`, networkName: network };
+    let recoveryWritten = false;
+    const writeRecovery = (state, containerId, initial = false) => {
+      const record = { dockerHost: DOCKER, daemonId, ...names, containerId, state };
+      const path = initial ? recoveryPath : recoveryPath + "." + nonce + ".tmp";
+      writeFileSync(path, JSON.stringify(record) + "\n", { mode: 0o600, flag: "wx" });
+      if (!initial) {
+        try { renameSync(path, recoveryPath); }
+        catch (error) { unlinkSync(path); throw error; }
+      }
+    };
     cleanups.push(privateRun ? { run: () => {
       void forward?.stop();
       const { ok: confirmed } = removePrivate();
-      if (!confirmed) {
-        const record = { containerId: cleanup.recoveryId(), containerName: `pms-realhost-${nonce}`, networkName: network };
-        const notice = { code: "docker-recovery", daemonId };
-        const details = "docker-recovery.json";
+      if (recoveryWritten && confirmed) {
         try {
-          writeFileSync(join(work, details), JSON.stringify({ ...record, dockerHost: DOCKER, daemonId }) + "\n", { mode: 0o600, flag: "wx" });
+          unlinkSync(recoveryPath);
+          recoveryWritten = false;
+        } catch {
+          return { ok: false };
+        }
+      } else if (recoveryWritten) {
+        const containerId = cleanup.recoveryId();
+        const notice = { code: "docker-recovery", daemonId };
+        try {
+          writeRecovery("unconfirmed", containerId ?? undefined);
           notice.details = details;
         } catch {
-          Object.assign(notice, record);
+          Object.assign(notice, { containerId, ...names });
         }
         report(JSON.stringify(notice));
       }
@@ -441,6 +460,9 @@ export async function realhost(work, {
       if (privateRun) {
         credentials = privateCredentials();
         requireDaemon();
+        try { writeRecovery("pending", undefined, true); }
+        catch { throw new Error("recovery-record"); }
+        recoveryWritten = true;
         networkWatched = true;
         docker(privateNetworkArgs(network));
       }
@@ -460,6 +482,10 @@ export async function realhost(work, {
         ? { env: { ...dockerEnv, WF_SECRET_KEY: secret, WF_AUTH_PASSWORD_HASH: credentials.passwordHash } }
         : { timeout: 20 * 60_000 }).trim());
       const container = cleanup.id;
+      if (privateRun) {
+        try { writeRecovery("pending", container); }
+        catch { throw new Error("recovery-record"); }
+      }
       const proxies = proxyProblem(JSON.parse(docker(["inspect", "--format", "{{json .Config.Env}}", container])));
       if (proxies) throw new Error(proxies);
       if (privateRun) {
