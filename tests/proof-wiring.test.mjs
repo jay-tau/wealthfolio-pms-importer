@@ -29,11 +29,12 @@ const image = "sha256:" + "a".repeat(64);
 const networkId = "a123abcdef45" + "0".repeat(52);
 const container = "b".repeat(64);
 function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingImage = false, authDisabled = false,
-  missingDaemonId, pinnedEndpoint = "unix:///fixture.sock", teardownId = daemonId, teardownStatus = 0, absenceFallbacks = false, failCleanup, onHealth, onContextClose, onBrowserClose, rejectNewPage, port = 18088, fullBinary = process.execPath, wantedBinary = fullBinary, fixture = false } = {}) {
+  missingDaemonId, pinnedEndpoint = "unix:///fixture.sock", teardownId = daemonId, teardownStatus = 0, onIdentity, onPull, absenceFallbacks = false, failCleanup, onHealth, onContextClose, onBrowserClose, rejectNewPage, port = 18088, fullBinary = process.execPath, wantedBinary = fullBinary, fixture = false } = {}) {
   const calls = [];
   const httpCalls = [];
   const cleanupProbes = [];
   let teardownRetries = false;
+  let identityChecks = 0;
   const recovery = [];
   let containerName, networkName, network, logsDir, accept, browserRoute, cookieRead, route, passwordHash, loggedIn, browserCookie, imageChecks = 0, networkRemovals = 0;
   const token = "fixture.cookie.value";
@@ -157,7 +158,10 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
     if (args[0] === "info") {
       assert.deepEqual(args, ["info", "--format", "{{.ID}}"]);
       cleanupProbes.push("identity");
-      return { status: teardownStatus, stdout: teardownId + "\n" };
+      identityChecks++;
+      return onIdentity?.(identityChecks) ?? (identityChecks <= 2 || teardownRetries && cleanupProbes.length === 1
+        ? { status: 0, stdout: daemonId }
+        : { status: teardownStatus, stdout: teardownId + "\n" });
     }
     assert.equal(options.timeout, args[0] === "ps" && args.at(-1).startsWith("id=") ? 500 : 30_000);
     if (args[0] === "image") {
@@ -193,6 +197,7 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
       assert.deepEqual(dockerArgs(args, options.env), ["pull", DEFAULT_IMAGE]);
       assert.equal(options.timeout, 20 * 60_000);
       calls.push("pull");
+      onPull?.();
     },
     report: (line) => recovery.push(line),
     http: async (_port, method, path, body, _signal, options) => {
@@ -552,6 +557,54 @@ test("private runner requires a daemon ID before container creation", linuxDocke
   assert.equal(host.containerName, undefined);
 });
 
+test("private runner rejects a resolved socket with whitespace before invoking Docker", linuxDocker, async (t) => {
+  const work = await scratch(t);
+  const targetDir = join(work, "socket directory");
+  await mkdir(targetDir);
+  const target = join(targetDir, "socket");
+  await writeFile(target, "");
+  const alias = join(work, "alias");
+  await symlink(target, alias);
+  process.env.DOCKER_HOST = "unix://" + alias;
+  t.after(() => { delete process.env.DOCKER_HOST; });
+  let calls = 0;
+  const forbidden = () => { calls++; assert.fail("Docker was invoked"); };
+  await assert.rejects(realhost(work, { privateRun: true, port: 18088,
+    dependencies: { run: forbidden, spawn: forbidden, socketStat: async () => ({ isSocket: () => true }) } }),
+  { message: "docker-platform" });
+  assert.equal(calls, 0);
+});
+
+test("phase cleanup on a changed daemon does not cache absence", linuxDocker, async (t) => {
+  const work = await scratch(t);
+  const host = fakeHost({ absenceFallbacks: true, onIdentity: (n) => ({
+    status: 0, stdout: n === 4 ? "other-engine" : daemonId,
+  }) });
+  host.retryCleanup();
+  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+  assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }), false);
+  host.retryCleanup();
+  assert.equal(runner.cleanup(), true);
+  assert.deepEqual(host.cleanupProbes, ["identity", "container absence", "network absence", "identity"]);
+  host.retryCleanup();
+  assert.equal(runner.cleanup(), true);
+  assert.deepEqual(host.cleanupProbes, ["identity", "identity"]);
+});
+
+test("daemon change after image pull stops before creating resources", linuxDocker, async (t) => {
+  const work = await scratch(t);
+  let pulled = false;
+  const host = fakeHost({ missingImage: true, onPull: () => { pulled = true; },
+    onIdentity: () => ({ status: 0, stdout: pulled ? "other-engine" : daemonId }) });
+  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+  await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }),
+    { message: "docker-platform" });
+  assert.equal(pulled, true);
+  assert.equal(host.networkName, undefined);
+  assert.equal(host.containerName, undefined);
+  assert.equal(runner.cleanup(), false);
+});
+
 test("private runner pins the resolved socket and rejects a different teardown daemon", linuxDocker, async (t) => {
   const work = await realpath(await scratch(t));
   const alias = join(work, "socket-link");
@@ -574,7 +627,7 @@ test("private runner pins the resolved socket and rejects a different teardown d
   const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
   await symlink(replacement, join(work, "replacement-link"));
   await rename(join(work, "replacement-link"), alias);
-  assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }), true);
+  assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }), false);
   assert.equal(host.calls.filter((call) => call === "pull").length, 1);
   assert.equal(runner.cleanup(), false);
   assert.deepEqual(host.recovery.map(JSON.parse), [{ code: "docker-recovery", daemonId, details: "docker-recovery.json" }]);
@@ -588,7 +641,7 @@ test("cleanup checks daemon identity after both absence probes and requires succ
   assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }), false);
   host.retryCleanup();
   assert.equal(runner.cleanup(), false);
-  assert.deepEqual(host.cleanupProbes, ["container absence", "network absence", "identity"]);
+  assert.deepEqual(host.cleanupProbes, ["identity", "container absence", "network absence", "identity"]);
   assert.deepEqual(host.recovery.map(JSON.parse), [{ code: "docker-recovery", daemonId, details: "docker-recovery.json" }]);
   assert.equal(JSON.parse(await readFile(join(work, "docker-recovery.json"), "utf8")).daemonId, daemonId);
 });

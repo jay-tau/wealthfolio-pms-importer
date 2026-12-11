@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import { bounded, checkPrivateContainer, checkServerIdentity, dockerDeadline, finishPrivateServer, forwardPrivate, privateBrowserArgs, privateContainerArgs, privateCredentials, privateCleanup, privateNetworkArgs, privateRoute, proofEnv, requestPrivate, requireProofBridge, requireRootfulLinuxDocker } from "./proof-safety.mjs";
 import { readSnapshot } from "./proof-sqlite.mjs";
 import {
-  checkProfileId, clearedProxyArgs, containerCleanup, dataFile, DEFAULT_IMAGE, dockerCommand, dockerEndpoint, fetchLocal, parsePort, profileDatabase, proxyProblem,
+  checkProfileId, clearedProxyArgs, containerCleanup, dataFile, DEFAULT_IMAGE, dockerCommand, dockerEndpoint, fetchLocal, localEndpoint, parsePort, profileDatabase, proxyProblem,
 } from "./safety.mjs";
 
 export const ROOT = resolve(import.meta.dirname, "..");
@@ -273,11 +273,13 @@ export async function realhost(work, {
   const socketPath = endpoint.slice("unix://".length);
   const pinnedPath = privateRun ? await socketRealpath(socketPath).catch(() => { throw new Error("docker-platform"); }) : socketPath;
   const DOCKER = "unix://" + pinnedPath;
+  if (!localEndpoint(DOCKER)) throw new Error("docker-platform");
   if (!(await socketStat(pinnedPath).catch(() => null))?.isSocket()) throw new Error(`${DOCKER} isn't a socket`);
   signal?.throwIfAborted();
   const dockerInvocation = (args, env = dockerEnv) => {
-    const command = dockerCommand(DOCKER, args, env);
-    return privateRun ? { args, env: command.env } : command;
+    if (!privateRun) return dockerCommand(DOCKER, args, env);
+    const { DOCKER_CONTEXT, ...rest } = env;
+    return { args, env: { ...rest, DOCKER_HOST: DOCKER } };
   };
   const docker = (args, { env = dockerEnv, ...options } = {}) => {
     signal?.throwIfAborted();
@@ -289,6 +291,13 @@ export async function realhost(work, {
     const command = dockerInvocation(args);
     const result = spawn("docker", command.args, { ...dockerLimits, ...options, encoding: "utf8", env: command.env });
     return { ok: result.status === 0, stdout: result.stdout ?? "", detail: result.status === 0 ? "" : (result.stderr || result.error?.message || `exit ${result.status}`).trim() };
+  };
+  const sameDaemon = () => {
+    const identity = dockerQuiet(["info", "--format", "{{.ID}}"]);
+    return identity.ok && identity.stdout.trim() === daemonId;
+  };
+  const requireDaemon = () => {
+    if (!sameDaemon()) throw new Error("docker-platform");
   };
   if (await portBusy(PORT)) throw new Error(`something already listens on 127.0.0.1:${PORT}; set PMS_SPIKE_PORT to a free port`);
   signal?.throwIfAborted();
@@ -379,15 +388,22 @@ export async function realhost(work, {
         const remaining = dockerQuiet(["network", "ls", "--filter", `name=^${network}$`, "--quiet"]);
         if (!remaining.ok || remaining.stdout.trim()) return false;
       }
-      networkWatched = false;
       return true;
+    };
+    const removePrivate = () => {
+      if (!sameDaemon()) return { ok: false };
+      const result = cleanup.run();
+      const networkRemoved = removeNetwork();
+      if (!sameDaemon()) {
+        cleanup.forgetResult();
+        return { ok: false };
+      }
+      if (networkRemoved) networkWatched = false;
+      return { ok: result.ok && networkRemoved };
     };
     cleanups.push(privateRun ? { run: () => {
       void forward?.stop();
-      const result = cleanup.run();
-      const networkRemoved = removeNetwork();
-      const identity = dockerQuiet(["info", "--format", "{{.ID}}"]);
-      const confirmed = result.ok && networkRemoved && identity.ok && identity.stdout.trim() === daemonId;
+      const { ok: confirmed } = removePrivate();
       if (!confirmed) {
         const record = { containerId: cleanup.recoveryId(), containerName: `pms-realhost-${nonce}`, networkName: network };
         const notice = { code: "docker-recovery", daemonId };
@@ -424,10 +440,12 @@ export async function realhost(work, {
       signal?.throwIfAborted();
       if (privateRun) {
         credentials = privateCredentials();
+        requireDaemon();
         networkWatched = true;
         docker(privateNetworkArgs(network));
       }
       const secret = randomBytes(32).toString("base64");
+      if (privateRun) requireDaemon();
       cleanup.track(docker(privateRun ? privateContainerArgs({
         nonce, network, logsDir, origin: BASE, uid: process.getuid(), gid: process.getgid(),
       }) : [
@@ -649,7 +667,7 @@ export async function realhost(work, {
           await finishPrivateConsole(privateContext, async (contextClosed) => {
             try {
               if (!contextClosed) await closeBrowser();
-              removed = { ok: await finishPrivateServer(cleanup, forward?.close, removeNetwork,
+              removed = { ok: await finishPrivateServer({ run: removePrivate }, forward?.close, () => true,
                 contextClosed ? closeBrowser : async () => {}, onCleanupFailure) };
             } catch (error) {
               closeError = error;
