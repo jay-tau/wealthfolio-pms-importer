@@ -1006,34 +1006,42 @@ test("unknown network creation keeps the recovery record after an empty absence 
   assert.equal(JSON.parse(await readFile(join(work, "docker-recovery.json"), "utf8")).state, "unconfirmed");
 });
 
-test("unknown container creation keeps the recovery record after an empty label lookup", linuxDocker, async (t) => {
-  const work = await scratch(t);
-  const host = fakeHost();
-  const run = host.dependencies.run;
-  const spawn = host.dependencies.spawn;
-  let createLabel;
-  const lookups = [];
-  host.dependencies.run = (cmd, args, options) => {
-    if (args[0] === "create") {
-      createLabel = args[args.indexOf("--label") + 1];
-      throw Object.assign(new Error("fixture lost create response"), { status: 1 });
-    }
-    return run(cmd, args, options);
-  };
-  host.dependencies.spawn = (cmd, args, options) => {
-    if (args[0] === "ps") lookups.push(args);
-    return spawn(cmd, args, options);
-  };
-  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
-  await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }),
-    (error) => error.status === 1 && error.code === undefined);
-  assert.equal(runner.cleanup(), false);
-  assert.match(createLabel, /^pms-realhost=[a-f0-9]{16}$/);
-  const lookup = ["ps", "--all", "--quiet", "--no-trunc", "--filter", `label=${createLabel}`];
-  assert.deepEqual(lookups, [lookup, lookup]);
-  assert.deepEqual(host.recovery.map(JSON.parse), [{ code: "docker-recovery", daemonId, details: "docker-recovery.json" }]);
-  assert.equal(JSON.parse(await readFile(join(work, "docker-recovery.json"), "utf8")).state, "unconfirmed");
-});
+for (const [scenario, fields] of [
+  ["lost response", { status: 1 }],
+  ["signal kill", { status: null, signal: "SIGKILL" }],
+  ["spawn error", { code: "ENOENT" }],
+  ["null status", { status: null }],
+]) {
+  test(`unknown container creation keeps the recovery record after an empty label lookup (${scenario})`, linuxDocker, async (t) => {
+    const work = await scratch(t);
+    const host = fakeHost();
+    const run = host.dependencies.run;
+    const spawn = host.dependencies.spawn;
+    let createLabel;
+    const lookups = [];
+    const failure = Object.assign(new Error("fixture create failure"), fields);
+    host.dependencies.run = (cmd, args, options) => {
+      if (args[0] === "create") {
+        createLabel = args[args.indexOf("--label") + 1];
+        throw failure;
+      }
+      return run(cmd, args, options);
+    };
+    host.dependencies.spawn = (cmd, args, options) => {
+      if (args[0] === "ps") lookups.push(args);
+      return spawn(cmd, args, options);
+    };
+    const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+    await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }),
+      (error) => error === failure);
+    assert.equal(runner.cleanup(), false);
+    assert.match(createLabel, /^pms-realhost=[a-f0-9]{16}$/);
+    const lookup = ["ps", "--all", "--quiet", "--no-trunc", "--filter", `label=${createLabel}`];
+    assert.deepEqual(lookups, [lookup, lookup]);
+    assert.deepEqual(host.recovery.map(JSON.parse), [{ code: "docker-recovery", daemonId, details: "docker-recovery.json" }]);
+    assert.equal(JSON.parse(await readFile(join(work, "docker-recovery.json"), "utf8")).state, "unconfirmed");
+  });
+}
 
 test("stalled fallback browser close retains the rejecting relay until exit", linuxDocker, async (t) => {
   const work = await scratch(t);
@@ -1056,7 +1064,9 @@ test("stalled fallback browser close retains the rejecting relay until exit", li
   let settled = false;
   const run = runner.withServer("ui", Buffer.alloc(0), async () => {
     host.connectClient();
-    active = [host.clients.at(-1), host.upstream.at(-1)];
+    const upstream = host.upstream.at(-1);
+    upstream.connecting = true;
+    active = [host.clients.at(-1), upstream];
     assert.ok(active.every((socket) => !socket.destroyed));
   }, { symbols: [] }).finally(() => { settled = true; });
   const rejected = assert.rejects(run, { message: "browser-close" });
