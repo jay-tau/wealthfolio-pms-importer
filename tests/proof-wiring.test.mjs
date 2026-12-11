@@ -555,6 +555,7 @@ test("private runner launches an explicit executable from a full or headless-she
         } else {
           assert.equal(await result, true);
           assert.ok(host.calls.includes("launch"));
+          if (wantedBinary === shell) assert.equal(await runner.browserStopped(35_000), true);
         }
       } finally {
         if (abortLookup) {
@@ -1162,8 +1163,7 @@ test("rejected Chromium launch is unconfirmed without a signal", linuxDocker, as
   }
 });
 
-const rejectedLaunchCases = ["early-exit", "abort", "timeout", "headless-shell", "spawn"];
-const rejectedLaunchDebug = process.env.PMS_PROOF_DEBUG_CONSOLE;
+const rejectedLaunchCases = ["early-exit", "abort", "timeout", "headless-shell", "spawn", "spawn-debug"];
 const rejectedLaunchBinary = process.env.PROOF_TEST_REJECTED_LAUNCH_BINARY;
 if (!rejectedLaunchBinary) {
   test("rejected Chromium launch keeps its executable path out of subprocess streams", linuxDocker, async (t) => {
@@ -1173,7 +1173,7 @@ if (!rejectedLaunchBinary) {
     const privatePath = join(cache, "chromium");
     await mkdir(cache);
     await writeFile(privatePath, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
-    const env = { ...process.env, PROOF_TEST_REJECTED_LAUNCH_BINARY: privatePath, PMS_PROOF_DEBUG_CONSOLE: "1" };
+    const env = { ...process.env, PROOF_TEST_REJECTED_LAUNCH_BINARY: privatePath };
     delete env.NODE_TEST_CONTEXT;
     const child = spawnSync(process.execPath, [
       "--test", "--test-concurrency=1", "--test-reporter=spec", "--test-isolation=none",
@@ -1186,7 +1186,7 @@ if (!rejectedLaunchBinary) {
     }
     assert.equal(child.status, 0, child.stdout.toString("utf8") + child.stderr.toString("utf8"));
     const stdout = child.stdout.toString("utf8");
-    assert.match(stdout, /tests 5\b/);
+    assert.match(stdout, /tests 6\b/);
     for (const kind of rejectedLaunchCases) {
       assert.ok(stdout.includes(`intended launch rejected: ${kind}`));
     }
@@ -1217,8 +1217,8 @@ if (!rejectedLaunchBinary) {
         await mkdir(dirname(privatePath), { recursive: true });
         await writeFile(privatePath, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
       }
-      if (kind === "spawn") {
-        process.env.PMS_PROOF_DEBUG_CONSOLE = rejectedLaunchDebug;
+      if (kind === "spawn-debug") {
+        process.env.PMS_PROOF_DEBUG_CONSOLE = "1";
         t.after(() => { delete process.env.PMS_PROOF_DEBUG_CONSOLE; });
       }
       const output = [];
@@ -1231,11 +1231,11 @@ if (!rejectedLaunchBinary) {
         const log = `<launching> ${privatePath} --headless`;
         const message = kind === "timeout"
           ? `Timeout 60000ms exceeded.\nCall log:\n  - ${log}`
-          : kind === "spawn"
+          : kind.startsWith("spawn")
             ? `spawn ${privatePath} ENOENT`
             : `Failed to launch the browser process.\nBrowser logs:\n${log}`;
         const error = new LaunchError(`browserType.launch: ${message}`);
-        error.log = log;
+        error.log = [log];
         intendedRejection = true;
         throw error;
       } });
