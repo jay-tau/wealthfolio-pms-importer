@@ -1162,36 +1162,52 @@ test("rejected Chromium launch is unconfirmed without a signal", linuxDocker, as
   }
 });
 
-for (const abortLaunch of [false, true]) {
-  test(`rejected Chromium launch retains scratch and preserves the phase error (abort: ${abortLaunch})`, linuxDocker, async (t) => {
+for (const [abortLaunch, timeout] of [[false, false], [true, false], [false, true]]) {
+  test(`rejected Chromium launch retains scratch and preserves the phase error (abort: ${abortLaunch}, timeout: ${timeout})`, linuxDocker, async (t) => {
     const privatePath = "/fixture/private-browser/chromium";
+    const { errors } = await import("playwright-core");
+    const LaunchError = timeout ? errors.TimeoutError : Error;
     const output = [];
     const stderr = [];
     const signals = new EventEmitter();
     const host = fakeHost({ onLaunch: async () => {
       await nextTurn();
       if (abortLaunch) signals.emit("SIGTERM");
-      throw new Error("fixture launch rejection: " + privatePath);
+      throw new LaunchError("fixture launch rejection: " + privatePath);
     } });
     let scratchPath, results;
-    const exit = await runProof("fixture", {
-      signals, offline: false, offlineRun: async () => offlineResult,
-      makeRunner: async (out, options) => {
-        scratchPath = options.scratch;
-        t.after(() => rm(scratchPath, { recursive: true, force: true }));
-        t.after(() => rm(out, { recursive: true, force: true }));
-        const runner = await realhost(out, { ...options, port: 18088, dependencies: host.dependencies });
-        return { ...runner, zipOf: async () => Buffer.alloc(0), async browserStopped(ms) {
-          const stopped = await Promise.race([runner.browserStopped(ms), nextTurn("pending")]);
-          assert.equal(stopped, false);
-          return stopped;
-        } };
-      },
-      remove: async () => assert.fail("scratch removed after rejected launch"),
-      output: (line) => output.push(line),
-      stderr: (line) => stderr.push(line),
-      write: async (_path, data) => { results = JSON.parse(data); },
-    });
+    const streams = [[], []];
+    const originals = [process.stdout.write, process.stderr.write];
+    let exit;
+    try {
+      for (const [index, stream] of [process.stdout, process.stderr].entries()) {
+        stream.write = function (chunk, ...args) {
+          streams[index].push(String(chunk));
+          return originals[index].call(this, chunk, ...args);
+        };
+      }
+      exit = await runProof("fixture", {
+        signals, offline: false, offlineRun: async () => offlineResult,
+        makeRunner: async (out, options) => {
+          scratchPath = options.scratch;
+          t.after(() => rm(scratchPath, { recursive: true, force: true }));
+          t.after(() => rm(out, { recursive: true, force: true }));
+          const runner = await realhost(out, { ...options, port: 18088, dependencies: host.dependencies });
+          return { ...runner, zipOf: async () => Buffer.alloc(0), async browserStopped(ms) {
+            const stopped = await Promise.race([runner.browserStopped(ms), nextTurn("pending")]);
+            assert.equal(stopped, false);
+            return stopped;
+          } };
+        },
+        remove: async () => assert.fail("scratch removed after rejected launch"),
+        output: (line) => output.push(line),
+        stderr: (line) => stderr.push(line),
+        write: async (_path, data) => { results = JSON.parse(data); },
+      });
+    } finally {
+      [process.stdout.write, process.stderr.write] = originals;
+    }
+    for (const chunks of streams) assert.ok(!chunks.join("").includes(privatePath));
     assert.equal(exit, 1);
     assert.deepEqual(host.recovery, []);
     assert.ok(!output.join("\n").includes(privatePath));
@@ -1371,10 +1387,11 @@ test("worker removes scratch when fallback close resolves during its first stop 
       t.after(() => rm(scratchPath, { recursive: true, force: true }));
       const runner = await realhost(out, { ...options, port: 18088, dependencies: host.dependencies });
       return { ...runner, zipOf: async () => Buffer.alloc(0), async browserStopped(ms) {
+        const relayUnreferenced = host.calls.includes("relay unref");
         const stopped = runner.browserStopped(ms);
         close.resolve();
         const result = await stopped;
-        checks.push([ms, result]);
+        checks.push([ms, result, relayUnreferenced]);
         return result;
       } };
     },
@@ -1382,7 +1399,7 @@ test("worker removes scratch when fallback close resolves during its first stop 
     write: async (_path, data) => { results = JSON.parse(data); },
   });
   assert.equal(exit, 1);
-  assert.deepEqual(checks, [[35_000, true]]);
+  assert.deepEqual(checks, [[35_000, true, true]]);
   assert.equal(results.phaseB.scratch, undefined);
   await assert.rejects(stat(scratchPath), { code: "ENOENT" });
 });
