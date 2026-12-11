@@ -1124,6 +1124,33 @@ test("worker retains scratch when browser shutdown is unconfirmed", linuxDocker,
   assert.equal(results.phaseB.cleanup, "failed");
 });
 
+test("normal browser close remains tracked after teardown times out", linuxDocker, async (t) => {
+  const work = await scratch(t);
+  const started = Promise.withResolvers();
+  const close = Promise.withResolvers();
+  const host = fakeHost({ onBrowserClose: () => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    started.resolve();
+    return close.promise;
+  } });
+  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+  try {
+    const rejected = assert.rejects(runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }),
+      { message: "browser-close" });
+    await Promise.race([started.promise, rejected.then(() => assert.fail("browser close did not start"))]);
+    t.mock.timers.tick(10_000);
+    await rejected;
+    const stopped = runner.browserStopped(35_000);
+    t.mock.timers.tick(35_000);
+    assert.equal(await stopped, false);
+    close.resolve();
+    assert.equal(await runner.browserStopped(35_000), true);
+  } finally {
+    close.resolve();
+    assert.equal(runner.cleanup(), true);
+  }
+});
+
 test("stalled fallback browser close retains the rejecting relay until exit", linuxDocker, async (t) => {
   const work = await scratch(t);
   const closing = Promise.withResolvers();

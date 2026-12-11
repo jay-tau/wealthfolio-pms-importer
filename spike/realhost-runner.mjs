@@ -720,7 +720,13 @@ export async function realhost(work, {
         await writeFile(join(work, `${name}-server.log`), `${logs.stdout ?? ""}${logs.stderr ?? ""}`).catch((e) => console.error(`Keeping the server log failed: ${e.message}`));
       }
       const closeBrowser = async () => {
-        try { snapshot?.close(); } finally { await browser?.close(); }
+        try { snapshot?.close(); }
+        finally {
+          if (browser) {
+            pendingBrowserClose = browser.close();
+            await pendingBrowserClose;
+          }
+        }
       };
       if (privateRun) {
         let closeError;
@@ -728,8 +734,7 @@ export async function realhost(work, {
           await finishPrivateConsole(privateContext, async (contextClosed) => {
             try {
               if (!contextClosed) {
-                pendingBrowserClose = closeBrowser();
-                try { await bounded(pendingBrowserClose, 10_000, "browser-close"); }
+                try { await bounded(closeBrowser(), 10_000, "browser-close"); }
                 catch {
                   onCleanupFailure?.();
                   retainRelay = true;
