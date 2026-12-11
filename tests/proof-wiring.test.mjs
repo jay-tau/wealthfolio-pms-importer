@@ -539,14 +539,14 @@ test("private runner launches an explicit executable from a full or headless-she
       const interruption = new Error("fixture lookup interruption");
       const runner = await realhost(work, { privateRun: true, port: 18088, signal: controller.signal, dependencies: host.dependencies });
       const access = fsPromises.access;
-      if (abortLookup) {
-        fsPromises.access = async (path, ...args) => {
-          await access(path, ...args);
-          if (path === wantedBinary) controller.abort(interruption);
-        };
-        syncBuiltinESMExports();
-      }
       try {
+        if (abortLookup) {
+          fsPromises.access = async (path, ...args) => {
+            await access(path, ...args);
+            if (path === wantedBinary) controller.abort(interruption);
+          };
+          syncBuiltinESMExports();
+        }
         const result = runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] });
         if (abortLookup) {
           await assert.rejects(result, (error) => error === interruption);
@@ -572,6 +572,7 @@ test("private runner launches an explicit executable from a full or headless-she
     await tryInstall(full, full);
     await tryInstall(absent, shell);
     await tryInstall(absent, shell, true);
+    await tryInstall(full, full, true);
     await tryInstall(nonexec, shell);
     if (process.getuid() !== 0) {
       const otherExec = join(work, "other-exec-only");
@@ -1144,7 +1145,7 @@ test("fallback browser failure preserves the original page setup error", linuxDo
   }), (actual) => actual === error);
   assert.equal(failures, 1);
   assert.equal(runner.cleanup(), true);
-  assert.equal(await runner.browserStopped(35_000), false);
+  assert.equal(await Promise.race([runner.browserStopped(35_000), nextTurn("pending")]), false);
 });
 
 test("rejected Chromium launch is unconfirmed without a signal", linuxDocker, async (t) => {
@@ -1309,13 +1310,17 @@ for (const resolveOnAbort of [false, true]) {
         t.mock.timers.tick(1);
         assert.equal(await Promise.race([stopped, nextTurn("pending")]), false);
       }
+      const schedule = t.mock.method(globalThis, "setTimeout");
+      const clear = t.mock.method(globalThis, "clearTimeout");
       const interruptedWait = runner.browserStopped(35_000);
+      const timer = schedule.mock.calls.at(-1).result;
       controller.abort();
       t.mock.timers.tick(34_999);
       assert.equal(await Promise.race([interruptedWait, nextTurn("pending")]), "pending");
       if (resolveOnAbort) {
         close.resolve();
         assert.equal(await interruptedWait, true);
+        assert.ok(clear.mock.calls.some(({ arguments: [handle] }) => handle === timer));
         return;
       }
 
