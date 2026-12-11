@@ -131,9 +131,15 @@ connection. Eliminating both limits requires a Docker-mediated relay into the co
 the pinned image may not support. Empty drop folders fail with `empty-drop`. Drops over Playwright's
 50 MiB aggregate upload limit are unsupported.
 The private server requires login with a generated password kept in memory. When Docker cleanup
-fails, the proof prints a `docker-recovery` line on stderr. Run `docker rm --force <containerId>`
-(or use the reported `containerName` if no ID is available), then
-`docker network rm <networkName>` against the same local Docker daemon.
+fails, read `docker-recovery.json` in the printed run folder. Use its pinned endpoint:
+
+- Run `docker -H <dockerHost> rm --force <containerId>` (use `<containerName>` if no ID is available).
+- Run `docker -H <dockerHost> network rm <networkName>`.
+- Confirm that `docker -H <dockerHost> ps -a --filter id=<containerId> --quiet` and
+  `docker -H <dockerHost> network ls --filter name=^<networkName>$ --quiet` print nothing.
+  If no container ID is available, check by its exact name with `--filter name=^/<containerName>$`.
+
+Process exit or an unbound relay does not prove removal.
 The relay accepts loopback connections from the proof's Linux UID. Other local users can reach
 the bridge address directly, where readiness, login and frontend files are public and portfolio
 data requires authentication. Direct login attempts can exhaust the login rate limit and fail the run.

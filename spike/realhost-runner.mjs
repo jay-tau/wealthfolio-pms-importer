@@ -1,6 +1,6 @@
 import { execFile, execFileSync, spawn as spawnProcess, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, writeFileSync } from "node:fs";
 import { access, copyFile, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { join, resolve } from "node:path";
@@ -379,9 +379,18 @@ export async function realhost(work, {
       void forward?.stop();
       const result = cleanup.run();
       const networkRemoved = removeNetwork();
-      if (!result.ok || !networkRemoved) report(JSON.stringify({
-        code: "docker-recovery", containerId: cleanup.recoveryId(), containerName: `pms-realhost-${nonce}`, networkName: network,
-      }));
+      if (!result.ok || !networkRemoved) {
+        const record = { containerId: cleanup.recoveryId(), containerName: `pms-realhost-${nonce}`, networkName: network };
+        const notice = { code: "docker-recovery" };
+        const details = "docker-recovery.json";
+        try {
+          writeFileSync(join(work, details), JSON.stringify({ ...record, dockerHost: DOCKER }) + "\n", { mode: 0o600, flag: "wx" });
+          notice.details = details;
+        } catch {
+          Object.assign(notice, record);
+        }
+        report(JSON.stringify(notice));
+      }
       return { ok: result.ok && networkRemoved };
     } } : cleanup);
     let browser;

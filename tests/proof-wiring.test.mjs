@@ -517,21 +517,35 @@ test("fixture create pulls a missing platform variant with the long deadline", {
 });
 
 test("private runner emits only a recovery record when Docker cleanup remains incomplete", linuxDocker, async (t) => {
-  const work = await scratch(t);
-  for (const failCleanup of ["container", "network", "network-once"]) {
-    const host = fakeHost({ failCleanup });
+  const dockerHost = process.env.DOCKER_HOST = "unix:///fixture.sock";
+  t.after(() => { delete process.env.DOCKER_HOST; });
+  for (const failCleanup of ["container", "network", "network-once", "file-exists"]) {
+    const work = await scratch(t);
+    const path = join(work, "docker-recovery.json");
+    const host = fakeHost({ failCleanup: failCleanup === "file-exists" ? "network" : failCleanup });
     const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+    if (failCleanup === "file-exists") await writeFile(path, "existing");
     assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }), false);
     assert.equal(runner.cleanup(), failCleanup === "network-once");
     if (failCleanup === "network-once") {
       assert.deepEqual(host.recovery, []);
+      await assert.rejects(stat(path), { code: "ENOENT" });
       continue;
     }
     assert.equal(host.recovery.length, 1);
-    const { containerName, networkName } = JSON.parse(host.recovery[0]);
-    assert.match(containerName, /^pms-realhost-[a-f0-9]{16}$/);
-    assert.equal(networkName, containerName.replace("realhost", "proof"));
-    assert.deepEqual(JSON.parse(host.recovery[0]), { code: "docker-recovery", containerId: container, containerName, networkName });
+    const notice = JSON.parse(host.recovery[0]);
+    assert.ok(!host.recovery[0].includes(dockerHost));
+    if (failCleanup === "file-exists") {
+      assert.equal(await readFile(path, "utf8"), "existing");
+      assert.deepEqual(notice, { code: "docker-recovery", containerId: container, containerName: notice.containerName, networkName: notice.networkName });
+      return;
+    }
+    assert.deepEqual(notice, { code: "docker-recovery", details: "docker-recovery.json" });
+    assert.equal((await stat(path)).mode & 0o777, 0o600);
+    const record = JSON.parse(await readFile(path, "utf8"));
+    assert.match(record.containerName, /^pms-realhost-[a-f0-9]{16}$/);
+    assert.deepEqual(record, { containerId: container, containerName: record.containerName,
+      networkName: record.containerName.replace("realhost", "proof"), dockerHost });
   }
 });
 
@@ -563,6 +577,7 @@ test("proof keeps the setup failure code when Docker cleanup also fails", linuxD
     assert.equal(phaseB.code, failCleanup === "console" ? "page" : "authentication");
     assert.equal(phaseB.cleanup, failCleanup === "network" ? "failed" : undefined);
     assert.ok(logs.includes(JSON.stringify(phaseB)));
+    if (failCleanup === "network") assert.equal(logs.at(-1), work);
     assert.ok(!logs.join("\n").includes("PRIVATE_DOCKER_OUTPUT"));
   }
 });
