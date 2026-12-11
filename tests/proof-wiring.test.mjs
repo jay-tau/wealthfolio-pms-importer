@@ -565,7 +565,7 @@ test("private runner pins the resolved socket and rejects a different teardown d
   t.after(() => { delete process.env.DOCKER_CONTEXT; });
   t.after(() => { delete process.env.DOCKER_HOST; });
   const pinnedEndpoint = "unix://" + target;
-  const host = fakeHost({ pinnedEndpoint, teardownId: "other-engine" });
+  const host = fakeHost({ pinnedEndpoint, teardownId: "other-engine", missingImage: true });
   host.dependencies.socketRealpath = realpath;
   host.dependencies.socketStat = async (path) => {
     assert.equal(path, target);
@@ -575,6 +575,7 @@ test("private runner pins the resolved socket and rejects a different teardown d
   await symlink(replacement, join(work, "replacement-link"));
   await rename(join(work, "replacement-link"), alias);
   assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }), true);
+  assert.equal(host.calls.filter((call) => call === "pull").length, 1);
   assert.equal(runner.cleanup(), false);
   assert.deepEqual(host.recovery.map(JSON.parse), [{ code: "docker-recovery", daemonId, details: "docker-recovery.json" }]);
   assert.equal(JSON.parse(await readFile(join(work, "docker-recovery.json"), "utf8")).dockerHost, pinnedEndpoint);

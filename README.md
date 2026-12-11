@@ -141,6 +141,10 @@ Resolve the socket path with `realpath` and use `unix://<resolved path>` as `<en
 every command. Before removal, verify that `docker -H <endpoint> info --format '{{.ID}}'`
 exits 0 and prints the notice's `daemonId`.
 
+If multiple daemons report the same ID or the engine state may have been cloned, independently
+identify the original daemon before attempting removal. Use that verified endpoint for both
+removal commands and both absence checks.
+
 - Run `docker -H <endpoint> rm --force <containerId>` (use `<containerName>` if no ID is available).
 - Run `docker -H <endpoint> network rm <networkName>`.
 - Confirm that `docker -H <endpoint> ps -a --filter id=<containerId> --quiet` and
@@ -149,8 +153,7 @@ exits 0 and prints the notice's `daemonId`.
 
 Repeat the ID check after both absence checks. Cleanup is unconfirmed if either ID check fails,
 the ID or resolved path changes between commands, or no reachable endpoint reports the ID.
-If multiple daemons report the same ID or the engine state may have been cloned, independently
-identify the original daemon before confirming cleanup. Until then, the container may still hold the portfolio in tmpfs. Process exit or an unbound relay does not prove removal.
+Until cleanup is confirmed, the container may still hold the portfolio in tmpfs. Process exit or an unbound relay does not prove removal.
 The proof trusts the root-owned Docker socket to serve the same daemon throughout the run and
 recovery. Engine-ID checks catch accidental changes, such as a different context, a repointed
 symlink, or another daemon, but cannot detect a deliberate rebind by someone with root access.
