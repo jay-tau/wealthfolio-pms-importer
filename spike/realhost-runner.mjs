@@ -1,9 +1,9 @@
 import { execFile, execFileSync, spawn as spawnProcess, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { constants, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fsyncSync, openSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { access, copyFile, mkdir, mkdtemp, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -255,7 +255,7 @@ export async function realhost(work, {
   privateRun = false, scratch = work, port = parsePort(process.env.PMS_SPIKE_PORT ?? "18088"), signal,
   dependencies: {
     run = exec, pull = execAsync, spawn = spawnSync, socketStat = stat, socketRealpath = realpath, portBusy = listening, relayOptions,
-    buildProcess = runPrivateBuild,
+    buildProcess = runPrivateBuild, openRecovery = openSync, syncRecovery = fsyncSync,
     http = requestPrivate, report = console.error, loadChromium = async () => (await import("playwright-core")).chromium,
   } = {},
 } = {}) {
@@ -408,10 +408,25 @@ export async function realhost(work, {
     const writeRecovery = (state, containerId, initial = false) => {
       const record = { dockerHost: DOCKER, daemonId, ...names, containerId, state };
       const path = initial ? recoveryPath : recoveryPath + "." + nonce + ".tmp";
-      writeFileSync(path, JSON.stringify(record) + "\n", { mode: 0o600, flag: "wx" });
-      if (!initial) {
-        try { renameSync(path, recoveryPath); }
-        catch (error) { unlinkSync(path); throw error; }
+      const syncDirectory = (directory) => {
+        const fd = openRecovery(directory, constants.O_RDONLY | constants.O_DIRECTORY);
+        try { syncRecovery(fd); }
+        finally { closeSync(fd); }
+      };
+      const fd = openRecovery(path, "wx", 0o600);
+      try {
+        try {
+          writeFileSync(fd, JSON.stringify(record) + "\n");
+          syncRecovery(fd);
+        } finally {
+          closeSync(fd);
+        }
+        if (!initial) renameSync(path, recoveryPath);
+        syncDirectory(work);
+        if (initial) syncDirectory(dirname(work));
+      } catch (error) {
+        try { unlinkSync(path); } catch {}
+        throw error;
       }
     };
     cleanups.push(privateRun ? { run: () => {

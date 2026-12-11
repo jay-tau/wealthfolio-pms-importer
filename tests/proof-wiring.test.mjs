@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from "node:fs";
+import { closeSync, fsyncSync, openSync, readFileSync, statSync } from "node:fs";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { argon2Sync } from "node:crypto";
@@ -685,7 +685,14 @@ test("cleanup checks daemon identity after both absence probes and requires succ
 test("private recovery record precedes creation and is removed after confirmed cleanup", linuxDocker, async (t) => {
   const work = await scratch(t);
   const path = join(work, "docker-recovery.json");
+  let originalFd, original;
+  const opened = new Map();
+  const synced = [];
+  t.after(() => { if (originalFd !== undefined) closeSync(originalFd); });
   const host = fakeHost({ onNetworkCreate: () => {
+    assert.deepEqual(synced, [path, work, dirname(work)]);
+    originalFd = openSync(path, "r");
+    original = readFileSync(path, "utf8");
     assert.equal(statSync(path).mode & 0o777, 0o600);
     const { networkName } = host;
     assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), {
@@ -693,8 +700,21 @@ test("private recovery record precedes creation and is removed after confirmed c
       containerName: networkName.replace("proof", "realhost"), state: "pending",
     });
   } });
+  host.dependencies.openRecovery = (file, flags, mode) => {
+    const fd = openSync(file, flags, mode);
+    opened.set(fd, file);
+    return fd;
+  };
+  host.dependencies.syncRecovery = (fd) => {
+    synced.push(opened.get(fd));
+    fsyncSync(fd);
+  };
   const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
   assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {
+    assert.equal(readFileSync(originalFd, "utf8"), original);
+    assert.match(synced[3], /docker-recovery\.json\..+\.tmp$/);
+    assert.equal(synced[4], work);
+    assert.equal(synced.length, 5);
     assert.equal((await stat(path)).mode & 0o777, 0o600);
     assert.deepEqual(JSON.parse(await readFile(path, "utf8")), {
       dockerHost: "unix:///fixture.sock", daemonId, networkName: host.networkName,
@@ -703,6 +723,23 @@ test("private recovery record precedes creation and is removed after confirmed c
   }, { symbols: [] }), true);
   assert.equal(runner.cleanup(), true);
   await assert.rejects(stat(path), { code: "ENOENT" });
+});
+
+test("recovery sync failure stops before Docker resource creation", linuxDocker, async (t) => {
+  const work = await scratch(t);
+  const host = fakeHost();
+  let syncs = 0;
+  host.dependencies.syncRecovery = (fd) => {
+    if (++syncs === 3) throw new Error("fixture sync failure");
+    fsyncSync(fd);
+  };
+  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+  await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }),
+    { message: "recovery-record" });
+  assert.equal(syncs, 3);
+  assert.equal(host.networkName, undefined);
+  assert.equal(host.containerName, undefined);
+  assert.equal(runner.cleanup(), true);
 });
 
 test("private runner emits only a recovery record when Docker cleanup remains incomplete", linuxDocker, async (t) => {
