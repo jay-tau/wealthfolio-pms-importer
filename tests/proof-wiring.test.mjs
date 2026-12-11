@@ -1124,22 +1124,31 @@ test("rejected Chromium launch waits for scratch users to disappear", linuxDocke
     await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }),
       (actual) => actual === error);
     const { readFile: read, readdir: list, stat: info } = fsPromises;
-    const entries = ["101", "102", "103", "foreign", "104", "105", "123"];
-    const matching = `chromium\0--user-data-dir=${buildScratch}/profile\0`;
+    const entries = ["101", "102", "103", "foreign", "104", "105", "106", "1234567"];
+    const matching = `/opt/fixture/chrome\0--no-sandbox\0--user-data-dir=${buildScratch}/profile\0`;
     const sibling = `chromium\0--user-data-dir=${join(parent, "sibling")}/profile\0`;
     let reads = 0;
     const scanTimes = [];
     let now = 0;
     let mode = "poll";
     const seen = [];
+    const lateRead = Promise.withResolvers();
     const started = Promise.withResolvers();
     const release = Promise.withResolvers();
     const settled = Promise.withResolvers();
-    fsPromises.readdir = (path, ...args) => path === procRoot ? Promise.resolve(entries) : list(path, ...args);
+    let listings = 0;
+    let stats = 0;
+    t.mock.method(process, "getuid", () => 1000);
+    fsPromises.readdir = async (path, ...args) => {
+      if (path !== procRoot) return list(path, ...args);
+      if (++listings === 1 && mode === "list-error") throw Object.assign(new Error("fixture EIO"), { code: "EIO" });
+      return entries;
+    };
     fsPromises.stat = async (path, ...args) => {
       if (!path.startsWith(procRoot + "/")) return info(path, ...args);
+      if (++stats === 1 && mode === "stat-error") throw Object.assign(new Error("fixture EIO"), { code: "EIO" });
       if (path.endsWith("/105")) throw Object.assign(new Error("fixture exited"), { code: "ENOENT" });
-      return { uid: path.endsWith("/103") ? process.getuid() + 1 : process.getuid() };
+      return { uid: path.endsWith("/103") ? 1001 : path.endsWith("/106") ? 999 : 1000 };
     };
     fsPromises.readFile = async (path, ...args) => {
       if (!path.startsWith(procRoot + "/")) return read(path, ...args);
@@ -1148,11 +1157,12 @@ test("rejected Chromium launch waits for scratch users to disappear", linuxDocke
       if (pid === "101") return sibling;
       if (pid === "102") throw Object.assign(new Error("fixture exited"), { code: "ENOENT" });
       if (pid === "104") throw Object.assign(new Error("fixture exited"), { code: "ESRCH" });
-      if (pid !== "123") return matching;
+      if (pid !== "1234567") return matching;
       scanTimes.push(now);
+      if (mode === "late-read") { await lateRead.promise; return matching; }
       if (mode === "error" && scanTimes.length === 1) throw Object.assign(new Error("fixture read failure"), { code: "EIO" });
       if (mode === "error") return sibling;
-      if (mode === "persistent") return scanTimes.length <= 2 ? matching : sibling;
+      if (mode === "persistent") return matching;
       if (mode === "hold") {
         if (scanTimes.length === 1) return matching;
         started.resolve();
@@ -1166,13 +1176,28 @@ test("rejected Chromium launch waits for scratch users to disappear", linuxDocke
     try {
       assert.equal(await runner.browserStopped(5_000), true);
       assert.equal(reads, 3);
-      assert.deepEqual(seen, Array.from({ length: 3 }, () => ["101", "102", "104", "123"]).flat());
+      assert.deepEqual(seen, Array.from({ length: 3 }, () => ["101", "102", "104", "1234567"]).flat());
       mode = "error";
       scanTimes.length = 0;
       assert.equal(await runner.browserStopped(5_000), false);
       assert.deepEqual(scanTimes, [0]);
 
-      t.mock.method(performance, "now", () => now);
+      for (const operation of ["list", "stat"]) {
+        mode = operation + "-error";
+        listings = stats = 0;
+        seen.length = 0;
+        assert.equal(await runner.browserStopped(5_000), false);
+        assert.equal(listings, 1);
+        assert.equal(stats, operation === "stat" ? 1 : 0);
+        assert.deepEqual(seen, []);
+      }
+
+      let clockReads = 0;
+      const clockLimit = 200;
+      t.mock.method(performance, "now", () => {
+        if (++clockReads > clockLimit) throw new Error("fixture clock read limit");
+        return now;
+      });
       t.mock.timers.enable({ apis: ["setTimeout"] });
       const advance = async (ms) => {
         now += ms;
@@ -1197,18 +1222,33 @@ test("rejected Chromium launch waits for scratch users to disappear", linuxDocke
       assert.equal(await status(persistent), false);
       assert.deepEqual(scanTimes, [0, 100]);
 
+      mode = "late-read";
+      const late = runner.browserStopped(150);
+      await advance(0);
+      await advance(140);
+      lateRead.resolve();
+      await advance(0);
+      await advance(9);
+      assert.equal(await status(late), pending);
+      await advance(1);
+      assert.equal(await status(late), false);
+      assert.ok(clockReads < clockLimit);
+
       mode = "hold";
       scanTimes.length = 0;
-      const stopped = runner.browserStopped(250);
+      const start = now;
+      const stopped = runner.browserStopped(35_000);
       await advance(0);
       await advance(100);
-      assert.deepEqual(scanTimes, [150, 250]);
+      assert.deepEqual(scanTimes, [start, start + 100]);
       await started.promise;
-      await advance(149);
+      await advance(34_899);
       assert.equal(await status(stopped), pending);
       await advance(1);
       assert.equal(await status(stopped), false);
+      assert.ok(clockReads < clockLimit);
     } finally {
+      lateRead.resolve();
       release.resolve();
       if (mode === "hold" && scanTimes.length >= 2) {
         await settled.promise;
