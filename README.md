@@ -141,9 +141,11 @@ Resolve the socket path with `realpath` and use `unix://<resolved path>` as `<en
 every command. Before removal, verify that `docker -H <endpoint> info --format '{{.ID}}'`
 exits 0 and prints the notice's `daemonId`.
 
-If multiple daemons report the same ID or the engine state may have been cloned, independently
-identify the original daemon before attempting removal. Use that verified endpoint for both
-removal commands and both absence checks.
+If multiple daemons report the same ID or the engine state may have been cloned, the ID alone
+doesn't identify the original. First identify it independently, for example by the Docker service
+that started the run and the data-root directory it uses (`docker -H <endpoint> info --format
+'{{.DockerRootDir}}'`). Then run the whole sequence on that verified endpoint, from the first ID
+check through both removal commands, both absence checks and the final ID check.
 
 - Run `docker -H <endpoint> rm --force <containerId>` (use `<containerName>` if no ID is available).
 - Run `docker -H <endpoint> network rm <networkName>`.
