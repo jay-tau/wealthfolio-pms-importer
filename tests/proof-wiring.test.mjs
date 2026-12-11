@@ -894,6 +894,41 @@ test("confirmed recovery deletion retries a failed directory sync", linuxDocker,
   assert.equal(syncs, 3);
 });
 
+test("deletion sync retry bypasses Docker after failed phase cleanup", linuxDocker, async (t) => {
+  const work = await realpath(await scratch(t));
+  const path = join(work, "docker-recovery.json");
+  const host = fakeHost({ failCleanup: "network-once" });
+  let failSync = false;
+  let directorySyncs = 0;
+  host.dependencies.syncRecovery = (fd) => {
+    if (failSync && fs.readlinkSync(`/proc/self/fd/${fd}`) === work) {
+      assert.throws(() => statSync(path), { code: "ENOENT" });
+      if (++directorySyncs === 1) throw new Error("fixture deletion sync failure");
+    }
+    fsyncSync(fd);
+  };
+  let dockerCalls = 0;
+  let available = true;
+  const spawn = host.dependencies.spawn;
+  host.dependencies.spawn = (...args) => {
+    if (!available) {
+      dockerCalls++;
+      return { status: 1, stderr: "fixture Docker unavailable" };
+    }
+    return spawn(...args);
+  };
+  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+  assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }), false);
+  failSync = true;
+  assert.equal(runner.cleanup(), false);
+  await assert.rejects(stat(path), { code: "ENOENT" });
+  available = false;
+  assert.equal(runner.cleanup(), true);
+  await assert.rejects(stat(path), { code: "ENOENT" });
+  assert.equal(dockerCalls, 0);
+  assert.equal(directorySyncs, 2);
+});
+
 test("confirmed recovery deletion retries unlink after EIO", linuxDocker, async (t) => {
   const work = await scratch(t);
   const path = join(work, "docker-recovery.json");
