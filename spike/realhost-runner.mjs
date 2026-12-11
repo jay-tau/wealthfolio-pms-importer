@@ -255,7 +255,7 @@ export async function realhost(work, {
   privateRun = false, scratch = work, port = parsePort(process.env.PMS_SPIKE_PORT ?? "18088"), signal,
   dependencies: {
     run = exec, pull = execAsync, spawn = spawnSync, socketStat = stat, socketRealpath = realpath, portBusy = listening, relayOptions,
-    buildProcess = runPrivateBuild, openRecovery = openSync, syncRecovery = fsyncSync,
+    buildProcess = runPrivateBuild, openRecovery = openSync, syncRecovery = fsyncSync, renameRecovery = renameSync,
     http = requestPrivate, report = console.error, loadChromium = async () => (await import("playwright-core")).chromium,
   } = {},
 } = {}) {
@@ -421,7 +421,7 @@ export async function realhost(work, {
         } finally {
           closeSync(fd);
         }
-        if (!initial) renameSync(path, recoveryPath);
+        if (!initial) renameRecovery(path, recoveryPath);
         syncDirectory(work);
         if (initial) syncDirectory(dirname(work));
       } catch (error) {

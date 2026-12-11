@@ -131,12 +131,12 @@ connection. Eliminating both limits requires a Docker-mediated relay into the co
 the pinned image may not support. Empty drop folders fail with `empty-drop`. Drops over Playwright's
 50 MiB aggregate upload limit are unsupported.
 The run prints its results folder at startup. After a hard stop such as SIGKILL, OOM, or power
-loss, look for `docker-recovery.json` in that folder. If the startup output is unavailable,
-list the records with `ls -l /var/tmp/pms-proof-*/docker-recovery.json` and match the record to
-the interrupted run by folder or time. The results folders use `/var/tmp/pms-proof-*`. Build
-folders use `/var/tmp/pms-proof-build-*` and contain no recovery record. Follow the recovery
-steps below with the matching record. If you cannot find one for the interrupted run, treat
-cleanup as unconfirmed.
+loss, look for `docker-recovery.json` in that folder. You can list candidate records with
+`ls -l /var/tmp/pms-proof-*/docker-recovery.json`. Timestamps only narrow the search. Before
+following the recovery steps below, match the record to the folder printed at startup or to
+a container name known from that run's output. If you cannot establish a run-specific match,
+cleanup is unconfirmed. Results folders use `/var/tmp/pms-proof-*`. Build folders use
+`/var/tmp/pms-proof-build-*` and contain no recovery record.
 
 The private server requires login with a generated password kept in memory. When Docker cleanup
 fails, the stderr notice reports the Docker engine's `daemonId` and recovery information.

@@ -1,4 +1,4 @@
-import { closeSync, fsyncSync, openSync, readFileSync, statSync } from "node:fs";
+import { closeSync, fstatSync, fsyncSync, openSync, readFileSync, renameSync, statSync } from "node:fs";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { argon2Sync } from "node:crypto";
@@ -705,9 +705,30 @@ test("private recovery record precedes creation and is removed after confirmed c
     opened.set(fd, file);
     return fd;
   };
+  const updated = () => ({ ...JSON.parse(original), containerId: container });
   host.dependencies.syncRecovery = (fd) => {
-    synced.push(opened.get(fd));
+    const file = opened.get(fd);
+    if (synced.length === 0) {
+      const record = JSON.parse(readFileSync(file, "utf8"));
+      assert.match(record.networkName, /^pms-proof-[a-f0-9]{16}$/);
+      assert.deepEqual(record, {
+        dockerHost: "unix:///fixture.sock", daemonId, networkName: record.networkName,
+        containerName: record.networkName.replace("proof", "realhost"), state: "pending",
+      });
+    } else if (synced.length === 3) {
+      assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), updated());
+    } else if (synced.length === 4) {
+      assert.equal(file, work);
+      assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), updated());
+      assert.throws(() => statSync(synced[3]), { code: "ENOENT" });
+    }
+    synced.push(file);
     fsyncSync(fd);
+  };
+  host.dependencies.renameRecovery = (from, to) => {
+    assert.equal(to, path);
+    assert.equal(statSync(to).ino, fstatSync(originalFd).ino);
+    renameSync(from, to);
   };
   const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
   assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {
