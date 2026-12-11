@@ -9,14 +9,30 @@ import { basename, delimiter, dirname, join, relative, resolve } from "node:path
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { launchProof } from "../spike/proof.mjs";
 import { DEFAULT_IMAGE } from "../spike/safety.mjs";
 
 const unitStatus = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
-const workerError = '{"verdict":"FAIL","code":"worker"}';
+const proofUrl = new URL("../spike/proof.mjs", import.meta.url).href;
+// Each unit case runs in its own Node, so stray stdout or stderr output fails it.
+// The scenario's source is sent as is; assert, EventEmitter and launchProof are imported there.
+function isolatedTest(name, scenario, values) {
+  test(name, () => {
+    const result = spawnSync(process.execPath, ["--input-type=module", "--eval", [
+      'import assert from "node:assert/strict";',
+      'import { EventEmitter } from "node:events";',
+      "import { launchProof } from " + JSON.stringify(proofUrl) + ";",
+      "await (" + scenario + ")(" + JSON.stringify(values) + ");",
+    ].join("\n")], { env: {}, encoding: "utf8", timeout: 5000 });
+    assert.ifError(result.error);
+    assert.equal(result.stderr, "");
+    assert.equal(result.stdout, "");
+    assert.equal(result.status, 0);
+  });
+}
+
 for (const [first, second, status] of Object.keys(unitStatus).flatMap((first) => Object.keys(unitStatus)
   .filter((second) => second !== first).map((second) => [first, second, unitStatus[first]]))) {
-  test("proof entrypoint latches " + first + " before spawn returns and forwards the input through stdin", async () => {
+  isolatedTest("proof entrypoint latches " + first + " before spawn returns and forwards the input through stdin", async ({ first, second, status }) => {
     const signals = new EventEmitter();
     const errors = [];
     const kills = [];
@@ -45,13 +61,13 @@ for (const [first, second, status] of Object.keys(unitStatus).flatMap((first) =>
     assert.equal(await launchProof({ env: { PMS_SPIKE_IMAGE: "override", PMS_PROOF_DIR: "fixture directory" },
       start: () => assert.fail("spawned worker"), stderr: (...args) => errors.push(args) }), 1);
     assert.deepEqual(errors, [['{"verdict":"FAIL","code":"image-override"}']]);
-  });
+  }, { first, second, status });
 }
 
 for (const [signal, status] of Object.entries(unitStatus)) {
   for (const errorFirst of [false, true]) {
     const order = errorFirst ? "a worker error then " + signal : signal + " then a worker error";
-    test("proof entrypoint forwards and reports " + order, async () => {
+    isolatedTest("proof entrypoint forwards and reports " + order, async ({ signal, status, errorFirst }) => {
       const signals = new EventEmitter();
       const errors = [];
       const kills = [];
@@ -71,8 +87,8 @@ for (const [signal, status] of Object.entries(unitStatus)) {
       assert.equal(await launchProof({ env: { PMS_PROOF_DIR: "fixture directory" }, signals, start,
         stderr: (...args) => errors.push(args) }), status);
       assert.deepEqual(kills, [signal]);
-      assert.deepEqual(errors, [[workerError]]);
-    });
+      assert.deepEqual(errors, [['{"verdict":"FAIL","code":"worker"}']]);
+    }, { signal, status, errorFirst });
   }
 }
 
@@ -96,7 +112,7 @@ test("proof entrypoint preserves the worker close status after EPIPE without log
   assert.equal(result.stdout, "");
 });
 
-test("proof entrypoint keeps waiting for the worker to close after an error", async () => {
+isolatedTest("proof entrypoint keeps waiting for the worker to close after an error", async () => {
   const signals = new EventEmitter();
   const errors = [];
   const child = new EventEmitter();
@@ -112,8 +128,8 @@ test("proof entrypoint keeps waiting for the worker to close after an error", as
   child.emit("close", 0);
   assert.equal(await result, 1);
   assert.equal(signals.listenerCount("SIGTERM"), 0);
-  assert.deepEqual(errors, [[workerError]]);
-});
+  assert.deepEqual(errors, [['{"verdict":"FAIL","code":"worker"}']]);
+}, {});
 
 const axes = [
   ["existing", "relative", "dot-relative", "parent-relative", "missing", "empty", "unset"],
@@ -343,8 +359,9 @@ async function makeFixture(dir, outcome, production, { exitListener = false } = 
     'writeFileSync("launcher.json", JSON.stringify({ env: process.env, pid: process.pid }));',
     'const outcome = ' + JSON.stringify(outcome) + ';',
     'const signal = ' + JSON.stringify(signal) + ';',
-    'export const options = {',
-    '  start(command, args, options) {',
+    '// Only these outcomes need their own start(); the rest use the default spawn.',
+    'export const options = {};',
+    'if (' + JSON.stringify(customStarts) + '.includes(outcome)) options.start = (command, args, options) => {',
     '    checkLauncher("launcher spawn title");',
     '    writeFileSync("spawn-called", "");',
     '    if (outcome === "spawn-error") options = { ...options, cwd: "nonexistent-worker-cwd" };',
@@ -356,7 +373,6 @@ async function makeFixture(dir, outcome, production, { exitListener = false } = 
     '      writeFileSync("spawn-returned", "");',
     '    }',
     '    return worker;',
-    '  },',
     '};',
     'if (signal) options.pause = () => new Promise((resolve) => {',
     '  const keepAlive = setInterval(() => {}, 1000);',
@@ -378,6 +394,7 @@ async function makeFixture(dir, outcome, production, { exitListener = false } = 
   if (outcome === "during-spawn" || outcome.startsWith("running-")) await writeFile(join(dir, "stub-wait"), "");
 }
 
+const customStarts = ["spawn-error", "killed", "during-spawn"];
 const jobStopped = (status) => /^State:\s+T\b/m.test(status);
 
 async function allThreadsStopped(taskDir) {
@@ -574,6 +591,7 @@ async function runRow(t, [folder, image, offline, debug, outcome], {
   };
   const before = Object.hasOwn(signalStatus, outcome);
   const during = outcome === "during-spawn";
+  const custom = !production && customStarts.includes(outcome);
   const running = outcome.startsWith("running-");
   const native = outcome.startsWith("native");
   const override = refused(image) && !before && !native;
@@ -599,7 +617,7 @@ async function runRow(t, [folder, image, offline, debug, outcome], {
   const privateValues = [existing, directory, drop, missing, ...Object.values(mark), ...Object.values(location), imageValues[image], heap]
     .filter(Boolean).map((value) => Buffer.from(value));
 
-  const { status, signal, out, err, trace, expected } = await launch(dir, env, { cancel, ready, during, bashShim, inheritedShellEnv });
+  const { status, signal, out, err, trace, expected } = await launch(dir, env, { cancel, ready, during: during && !override, bashShim, inheritedShellEnv });
   assert.equal(await present(join(dir, "launcher-exit-checked")), true);
   assert.equal(await present(join(dir, "leak")), false, "worker found private data or unexpected argv");
   for (const value of privateValues) assert.ok(!err.includes(value), "no private bytes in stderr");
@@ -614,8 +632,8 @@ async function runRow(t, [folder, image, offline, debug, outcome], {
   assert.equal(out.toString(), expectedOutput);
   assert.deepEqual(JSON.parse(await readFile(join(dir, "launcher.json"), "utf8")).env,
     Object.fromEntries(settings.map((key) => [key, allowed[key] ?? ""])));
-  for (const [file, want] of [["spawn-called", attempted], ["spawned", spawned], ["worker-imported", imported]]) {
-    if (!production || file === "worker-imported") assert.equal(await present(join(dir, file)), want, file);
+  for (const [file, want] of [["spawn-called", attempted && custom], ["spawned", spawned && custom], ["worker-imported", imported]]) {
+    assert.equal(await present(join(dir, file)), want, file);
   }
   assert.equal(await present(join(dir, "checked-before-kill")), spawned && outcome === "killed");
   if (imported) assert.equal(await readFile(join(dir, "worker-input.json"), "utf8"), expectedInput);
