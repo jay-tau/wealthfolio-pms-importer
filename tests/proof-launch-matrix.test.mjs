@@ -14,8 +14,9 @@ import { DEFAULT_IMAGE } from "../spike/safety.mjs";
 const unitStatus = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
 const proofUrl = new URL("../spike/proof.mjs", import.meta.url).href;
 // Each unit case runs in its own Node, with and without debug, so stray stdout or
-// stderr output fails it. The scenario's source is sent as is; assert, EventEmitter
-// and launchProof are in scope there. Its settings are also the child's environment.
+// stderr output fails it. The scenario's source is sent as is; assert, EventEmitter,
+// launchProof and startOnce are in scope there. Every fake start() calls startOnce(),
+// which marks fd 3 before throwing on a repeat, so even a caught repeat fails. Its settings are also the child's environment.
 // A title hook installed before the launcher loads writes to fd 3 at once, and the
 // child writes "done" there only after the scenario resolves. Only "done" passes,
 // so an early exit or a title set at any time (even in an exit listener) fails.
@@ -30,8 +31,11 @@ function isolatedTest(name, scenario, values) {
         "let title = process.title;",
         'Object.defineProperty(process, "title", { configurable: true, enumerable: true, get: () => title,',
         '  set(value) { writeSync(3, "title set;"); title = String(value); } });',
+        "let starts = 0;",
+        'const startOnce = () => { starts += 1; if (starts !== 1) writeSync(3, "start again;"); assert.equal(starts, 1, "start() runs once"); };',
         "const { launchProof } = await import(" + JSON.stringify(proofUrl) + ");",
         "await (" + scenario + ")(" + JSON.stringify({ ...values, env }) + ");",
+        'assert.equal(starts, 1, "start() ran once");',
         'writeSync(3, "done");',
       ].join("\n")], { env, encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "pipe", "pipe"] });
       assert.ifError(result.error);
@@ -58,9 +62,8 @@ for (const [first, second, status] of Object.keys(unitStatus).flatMap((first) =>
       assert.equal(signals.listenerCount("SIGHUP"), 1);
       child.emit("close", 7);
     };
-    let starts = 0;
     const start = (node, args, { env: workerEnv, stdio }) => {
-      assert.equal(++starts, 1, "start() runs once");
+      startOnce();
       assert.equal(node, process.execPath);
       assert.match(args.at(-1), /proof-worker\.mjs$/);
       assert.deepEqual(workerEnv, { PATH: "/bin", ...(env.PMS_PROOF_DEBUG_CONSOLE && { PMS_PROOF_DEBUG_CONSOLE: "1" }) });
@@ -69,12 +72,11 @@ for (const [first, second, status] of Object.keys(unitStatus).flatMap((first) =>
       return child;
     };
     assert.equal(await launchProof({ env, signals, start, stderr: (...args) => errors.push(args) }), status);
-    assert.equal(starts, 1);
     assert.deepEqual(errors, []);
     assert.deepEqual(kills, [first]);
     assert.equal(signals.listenerCount("SIGTERM"), 0);
     assert.equal(await launchProof({ env: { ...env, PMS_SPIKE_IMAGE: "override" },
-      start: () => assert.fail("spawned worker"), stderr: (...args) => errors.push(args) }), 1);
+      start: () => startOnce(), stderr: (...args) => errors.push(args) }), 1);
     assert.deepEqual(errors, [['{"verdict":"FAIL","code":"image-override"}']]);
   }, { first, second, status, env: { PATH: "/bin", PMS_PROOF_DIR: "fixture directory", PMS_SPIKE_IMAGE: "", PMS_SPIKE_PORT: "" } });
 }
@@ -95,14 +97,12 @@ for (const [signal, status] of Object.entries(unitStatus)) {
           child.emit("close", 0);
         },
       });
-      let starts = 0;
       const start = () => {
-        assert.equal(++starts, 1, "start() runs once");
+        startOnce();
         if (!errorFirst) signals.emit(signal);
         return child;
       };
       assert.equal(await launchProof({ env, signals, start, stderr: (...args) => errors.push(args) }), status);
-      assert.equal(starts, 1);
       assert.deepEqual(kills, [signal]);
       assert.deepEqual(errors, [['{"verdict":"FAIL","code":"worker"}']]);
     }, { signal, status, errorFirst, env: { PMS_PROOF_DIR: "fixture directory" } });
@@ -118,10 +118,8 @@ isolatedTest("proof entrypoint preserves the worker close status after EPIPE wit
     },
   });
   child.stdin.once("close", () => child.emit("close", 7));
-  let starts = 0;
-  const start = () => { assert.equal(++starts, 1, "start() runs once"); return child; };
+  const start = () => { startOnce(); return child; };
   assert.equal(await launchProof({ env, start }), 7);
-  assert.equal(starts, 1);
 }, { env: { PMS_PROOF_DIR: "fixture directory" } });
 
 isolatedTest("proof entrypoint keeps waiting for the worker to close after an error", async ({ env }) => {
@@ -131,15 +129,13 @@ isolatedTest("proof entrypoint keeps waiting for the worker to close after an er
   const ended = new Promise((resolve) => {
     child.stdin = Object.assign(new EventEmitter(), { end: (data) => resolve(assert.equal(data, "fixture directory")) });
   });
-  let starts = 0;
-  const result = launchProof({ env, signals, start: () => { assert.equal(++starts, 1, "start() runs once"); return child; }, stderr: (...args) => errors.push(args) });
+  const result = launchProof({ env, signals, start: () => { startOnce(); return child; }, stderr: (...args) => errors.push(args) });
   await ended;
   child.emit("error", new Error("fixture message"));
   await new Promise(setImmediate);
   assert.equal(signals.listenerCount("SIGTERM"), 1);
   child.emit("close", 0);
   assert.equal(await result, 1);
-  assert.equal(starts, 1);
   assert.equal(signals.listenerCount("SIGTERM"), 0);
   assert.deepEqual(errors, [['{"verdict":"FAIL","code":"worker"}']]);
 }, { env: { PMS_PROOF_DIR: "fixture directory" } });
@@ -164,9 +160,9 @@ const coverage = (row) => {
     // An override can veto the requested worker behavior. Exercise the same
     // pairs with the override guard open as well.
     for (const i of [0, 1, 2, 3]) keys.push(JSON.stringify(["exercised", i, row[i], outcome]));
-    // Folder and flag pairs count as exercised only where the launch reaches start()
-    // under the exec trace (the held-spawn row runs untraced).
-    if (!early(outcome) && outcome !== "during-spawn") {
+    // Folder and flag pairs count as exercised only where the worker is exec'd under
+    // the trace (the held-spawn row runs untraced; a spawn error never execs).
+    if (!early(outcome) && outcome !== "during-spawn" && outcome !== "spawn-error") {
       for (const [i, j] of [[0, 2], [0, 3], [2, 3]]) keys.push(JSON.stringify(["exercised", i, j, row[i], row[j]]));
     }
   }
