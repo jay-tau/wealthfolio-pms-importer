@@ -5,7 +5,7 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { argon2Sync } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import fsPromises, { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
@@ -1102,29 +1102,45 @@ test("fallback browser failure preserves the original page setup error", linuxDo
 });
 
 test("rejected Chromium launch waits for scratch users to disappear", linuxDocker, async (t) => {
-  const work = await realpath(await scratch(t));
+  const parent = await realpath(await scratch(t));
+  const work = join(parent, "results");
+  await mkdir(work);
+  const buildScratch = join(parent, "build-scratch");
+  await mkdir(buildScratch);
   const procRoot = join(work, "proc");
   await mkdir(join(procRoot, "123"), { recursive: true });
   const cmdline = join(procRoot, "123", "cmdline");
-  await writeFile(cmdline, `chromium\0--user-data-dir=${work}/profile\0`);
+  await writeFile(cmdline, `chromium\0--user-data-dir=${buildScratch}/profile\0`);
   const alias = join(work, "scratch-link");
-  await symlink(work, alias);
+  await symlink(buildScratch, alias);
   const error = new Error("fixture launch rejection");
   const host = fakeHost({ onLaunch: async ({ env }) => {
-    assert.equal(env.TMPDIR, join(work, "tmp"));
+    assert.equal(env.TMPDIR, join(buildScratch, "tmp"));
     throw error;
   } });
-  // Leave the cmdline readable for the first scan, then clear it before the next poll.
   const runner = await realhost(work, { scratch: alias, privateRun: true, port: 18088,
     dependencies: { ...host.dependencies, procRoot } });
   await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }),
     (actual) => actual === error);
   assert.equal(await runner.browserStopped(30), false);
-  const stopped = runner.browserStopped(1_000);
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  await writeFile(cmdline, "fixture-other-process");
-  assert.equal(await stopped, true);
-  assert.equal(runner.cleanup(), true);
+  const read = fsPromises.readFile;
+  let reads = 0;
+  fsPromises.readFile = async (path, ...args) => {
+    const result = await read(path, ...args);
+    if (path === cmdline && ++reads === 1) {
+      await writeFile(cmdline, `chromium\0--user-data-dir=${join(parent, "sibling")}/profile\0`);
+    }
+    return result;
+  };
+  syncBuiltinESMExports();
+  try {
+    assert.equal(await runner.browserStopped(1_000), true);
+    assert.equal(reads, 2);
+  } finally {
+    fsPromises.readFile = read;
+    syncBuiltinESMExports();
+    assert.equal(runner.cleanup(), true);
+  }
 });
 
 test("abort during a resolved launch keeps the rejected close tracked", linuxDocker, async (t) => {
@@ -1491,7 +1507,7 @@ test("private build aborts the subprocess group and waits for exit before removi
 test("private build packages from the staged directory under scratch", linuxDocker, async (t) => {
   const work = await scratch(t);
   const buildScratch = await scratch(t);
-  const packageDir = join(buildScratch, "addon", "package");
+  const packageDir = join(await realpath(buildScratch), "addon", "package");
   const host = fakeHost();
   const calls = [];
   host.dependencies.buildProcess = async (command, args, { cwd }) => {
