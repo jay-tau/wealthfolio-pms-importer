@@ -1164,11 +1164,14 @@ test("rejected Chromium launch is unconfirmed without a signal", linuxDocker, as
 
 for (const abortLaunch of [false, true]) {
   test(`rejected Chromium launch retains scratch and preserves the phase error (abort: ${abortLaunch})`, linuxDocker, async (t) => {
+    const privatePath = "/fixture/private-browser/chromium";
+    const output = [];
+    const stderr = [];
     const signals = new EventEmitter();
     const host = fakeHost({ onLaunch: async () => {
       await nextTurn();
       if (abortLaunch) signals.emit("SIGTERM");
-      throw new Error("fixture launch rejection");
+      throw new Error("fixture launch rejection: " + privatePath);
     } });
     let scratchPath, results;
     const exit = await runProof("fixture", {
@@ -1185,10 +1188,14 @@ for (const abortLaunch of [false, true]) {
         } };
       },
       remove: async () => assert.fail("scratch removed after rejected launch"),
-      output: () => {},
+      output: (line) => output.push(line),
+      stderr: (line) => stderr.push(line),
       write: async (_path, data) => { results = JSON.parse(data); },
     });
     assert.equal(exit, 1);
+    assert.deepEqual(host.recovery, []);
+    assert.ok(!output.join("\n").includes(privatePath));
+    assert.ok(!stderr.join("\n").includes(privatePath));
     assert.equal((await stat(scratchPath)).isDirectory(), true);
     assert.equal(results.phaseB.verdict, "FAIL");
     assert.equal(results.phaseB.code, "server");
@@ -1343,6 +1350,42 @@ for (const resolveOnAbort of [false, true]) {
     }
   });
 }
+
+test("worker removes scratch when fallback close resolves during its first stop check", linuxDocker, async (t) => {
+  const close = Promise.withResolvers();
+  const host = fakeHost({
+    onContextClose: async () => { throw new Error("fixture context close"); },
+    onBrowserClose: async () => {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      queueMicrotask(() => t.mock.timers.tick(10_000));
+      await close.promise;
+    },
+  });
+  let scratchPath, results;
+  const checks = [];
+  const exit = await runProof("fixture", {
+    offline: false, offlineRun: async () => offlineResult,
+    makeRunner: async (out, options) => {
+      scratchPath = options.scratch;
+      t.after(() => rm(out, { recursive: true, force: true }));
+      t.after(() => rm(scratchPath, { recursive: true, force: true }));
+      const runner = await realhost(out, { ...options, port: 18088, dependencies: host.dependencies });
+      return { ...runner, zipOf: async () => Buffer.alloc(0), async browserStopped(ms) {
+        const stopped = runner.browserStopped(ms);
+        close.resolve();
+        const result = await stopped;
+        checks.push([ms, result]);
+        return result;
+      } };
+    },
+    output: () => {},
+    write: async (_path, data) => { results = JSON.parse(data); },
+  });
+  assert.equal(exit, 1);
+  assert.deepEqual(checks, [[35_000, true]]);
+  assert.equal(results.phaseB.scratch, undefined);
+  await assert.rejects(stat(scratchPath), { code: "ENOENT" });
+});
 
 test("stalled fallback browser close retains the rejecting relay until exit", linuxDocker, async (t) => {
   const work = await scratch(t);
