@@ -29,7 +29,7 @@ const image = "sha256:" + "a".repeat(64);
 const networkId = "a123abcdef45" + "0".repeat(52);
 const container = "b".repeat(64);
 function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingImage = false, authDisabled = false,
-  missingDaemonId, pinnedEndpoint = "unix:///fixture.sock", teardownId = daemonId, teardownStatus = 0, onIdentity, onPull, absenceFallbacks = false, failCleanup, onHealth, onContextClose, onBrowserClose, rejectNewPage, port = 18088, fullBinary = process.execPath, wantedBinary = fullBinary, fixture = false } = {}) {
+  missingDaemonId, pinnedEndpoint = "unix:///fixture.sock", teardownId = daemonId, teardownStatus = 0, onIdentity, onPull, onNetworkCreate, absenceFallbacks = false, failCleanup, onHealth, onContextClose, onBrowserClose, rejectNewPage, port = 18088, fullBinary = process.execPath, wantedBinary = fullBinary, fixture = false } = {}) {
   const calls = [];
   const httpCalls = [];
   const cleanupProbes = [];
@@ -95,7 +95,10 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
       Image: image, HostConfig: { NetworkMode: network, LogConfig: { Type: "none" }, Tmpfs: { "/data": "tmpfs" }, Privileged: false },
       NetworkSettings: { Networks: { [network]: { NetworkID: networkId, IPAddress: address } } },
     });
-    if (args[0] === "network" && args[1] === "create") networkName = args.at(-1);
+    if (args[0] === "network" && args[1] === "create") {
+      networkName = args.at(-1);
+      onNetworkCreate?.();
+    }
     if (args[0] === "network") return JSON.stringify({ Id: networkId, Driver: "bridge", Internal: true, EnableIPv6: false });
     if (args[0] === "start") return "";
     if (args.at(-1) === "/proc/net/route") return "Iface Destination\neth0 0014AC";
@@ -593,32 +596,32 @@ test("phase cleanup on a changed daemon does not cache absence", linuxDocker, as
 
 test("daemon change after network creation blocks container creation", linuxDocker, async (t) => {
   const work = await scratch(t);
-  let restored = false;
-  const host = fakeHost({ onIdentity: (n) => ({
-    status: 0, stdout: n === 1 || restored ? daemonId : "other-engine",
-  }) });
+  let changed = false;
+  const host = fakeHost({ onNetworkCreate: () => { changed = true; },
+    onIdentity: () => ({ status: 0, stdout: changed ? "other-engine" : daemonId }) });
   const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
   await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }),
     { message: "docker-platform" });
   assert.ok(host.networkName);
   assert.equal(host.containerName, undefined);
-  restored = true;
+  changed = false;
   assert.equal(runner.cleanup(), true);
   assert.equal(host.calls.filter((call) => call === "network remove").length, 1);
 });
 
 test("cleanup sends no removal commands to a mismatched daemon", linuxDocker, async (t) => {
   const work = await scratch(t);
-  const host = fakeHost({ onIdentity: (n) => ({
-    status: 0, stdout: n === 3 ? "other-engine" : daemonId,
-  }) });
+  let changed = false;
+  const host = fakeHost({ onIdentity: () => ({ status: 0, stdout: changed ? "other-engine" : daemonId }) });
   const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
   assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {
+    changed = true;
     host.cleanupProbes.length = 0;
   }, { symbols: [] }), false);
   assert.deepEqual(host.cleanupProbes, ["identity"]);
   const removals = () => host.calls.filter((call) => call === "container remove" || call === "network remove");
   assert.deepEqual(removals(), []);
+  changed = false;
   assert.equal(runner.cleanup(), true);
   assert.deepEqual(removals(), ["container remove", "network remove"]);
 });
