@@ -116,6 +116,10 @@ omitted leading zeros before the decimal point, exact scientific notation, and a
 unsigned forms. For finite values in range it also checks JavaScript's `String`, `toFixed(2)`, and
 `Intl.NumberFormat` in `en-IN` and `en-US` with default and two-decimal formatting. Scientific
 forms include upper- and lowercase exponent markers and a leading plus for positive values.
+Exact plain, grouped and rounded decimal forms are skipped when the decimal point position
+relative to the normalized coefficient is outside −1,024 through 1,024, or the coefficient
+has more than 2,048 digits. Exact scientific forms and applicable Number/Intl forms are
+still generated.
 A form counts when it has at least four characters, no digit touches it (trailing fraction zeros
 aside) and it isn't part of a dotted run like a version number. Shorter forms would match
 Wealthfolio's own counters. The forms listed here are the full numeric scan contract.
