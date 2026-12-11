@@ -163,7 +163,9 @@ A daemon change can still occur between the identity check and a create command.
 a socket rebound for removal and absence checks and restored before the final ID probe can leave
 the original container running even when both ID checks match. A suspected rebind leaves
 cleanup unconfirmed. Independently verify the original daemon, then repeat the full recovery
-sequence on that daemon.
+sequence on that daemon. If the rebind could have happened while the run was creating its network
+or container, also check the recorded identifiers on every independently verified daemon that may
+have received a create command, and remove anything found there.
 
 The relay accepts loopback connections from the proof's Linux UID. Other local users can reach
 the bridge address directly, where readiness, login and frontend files are public and portfolio
