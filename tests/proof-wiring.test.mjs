@@ -31,7 +31,7 @@ const image = "sha256:" + "a".repeat(64);
 const networkId = "a123abcdef45" + "0".repeat(52);
 const container = "b".repeat(64);
 function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingImage = false, authDisabled = false,
-  missingDaemonId, pinnedEndpoint = "unix:///fixture.sock", teardownId = daemonId, teardownStatus = 0, onIdentity, onPull, onNetworkCreate, absenceFallbacks = false, failCleanup, onHealth, onContextClose, onBrowserClose, rejectNewPage, port = 18088, fullBinary = process.execPath, wantedBinary = fullBinary, fixture = false } = {}) {
+  missingDaemonId, pinnedEndpoint = "unix:///fixture.sock", teardownId = daemonId, teardownStatus = 0, onIdentity, onPull, onNetworkCreate, onContainerCreate, absenceFallbacks = false, failCleanup, onHealth, onContextClose, onBrowserClose, rejectNewPage, port = 18088, fullBinary = process.execPath, wantedBinary = fullBinary, fixture = false } = {}) {
   const calls = [];
   const httpCalls = [];
   const cleanupProbes = [];
@@ -74,6 +74,7 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
         throw new Error("stub create");
       }
       containerName = section(args, "--name");
+      onContainerCreate?.();
       network = section(args, "--network");
       assert.ok(!args.includes("--mount"));
       assert.match(section(args, "--tmpfs"), /^\/data:/);
@@ -1006,16 +1007,53 @@ test("unknown network creation keeps the recovery record after an empty absence 
   assert.equal(JSON.parse(await readFile(join(work, "docker-recovery.json"), "utf8")).state, "unconfirmed");
 });
 
-test("stalled fallback browser close retains the rejecting relay until exit", { ...linuxDocker, timeout: 12_000 }, async (t) => {
+test("unknown container creation keeps the recovery record after an empty label lookup", linuxDocker, async (t) => {
   const work = await scratch(t);
+  const host = fakeHost({ onContainerCreate: () => {
+    throw Object.assign(new Error("fixture lost create response"), { code: "ETIMEDOUT" });
+  } });
+  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+  await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }), { code: "ETIMEDOUT" });
+  assert.equal(runner.cleanup(), false);
+  assert.ok(host.cleanupProbes.includes("container absence"));
+  assert.deepEqual(host.recovery.map(JSON.parse), [{ code: "docker-recovery", daemonId, details: "docker-recovery.json" }]);
+  assert.equal(JSON.parse(await readFile(join(work, "docker-recovery.json"), "utf8")).state, "unconfirmed");
+});
+
+test("stalled fallback browser close retains the rejecting relay until exit", linuxDocker, async (t) => {
+  const work = await scratch(t);
+  const closing = Promise.withResolvers();
+  let active;
   const host = fakeHost({
     onContextClose: async () => { throw new Error("fixture context close"); },
-    onBrowserClose: () => new Promise(() => {}),
+    onBrowserClose: () => {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      closing.resolve();
+      return new Promise(() => {});
+    },
   });
+  const spawn = host.dependencies.spawn;
+  host.dependencies.spawn = (cmd, args, options) => {
+    if (args[0] === "rm") assert.ok(active.every((socket) => socket.destroyed));
+    return spawn(cmd, args, options);
+  };
   const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
-  await assert.rejects(runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }), { message: "browser-close" });
+  let settled = false;
+  const run = runner.withServer("ui", Buffer.alloc(0), async () => {
+    host.connectClient();
+    active = [host.clients.at(-1), host.upstream.at(-1)];
+    assert.ok(active.every((socket) => !socket.destroyed));
+  }, { symbols: [] }).finally(() => { settled = true; });
+  const rejected = assert.rejects(run, { message: "browser-close" });
+  await Promise.race([closing.promise, rejected.then(() => assert.fail("fallback close did not start"))]);
+  t.mock.timers.tick(9_999);
+  await nextTurn();
+  assert.equal(settled, false);
+  t.mock.timers.tick(1);
+  await rejected;
   assert.deepEqual(host.calls.slice(-4), ["browser close", "relay unref", "container remove", "network remove"]);
   assert.equal(runner.cleanup(), true);
+  assert.ok(active.every((socket) => socket.destroyed));
   const dials = host.upstream.length;
   host.connectClient();
   assert.equal(host.clients.at(-1).destroyed, true);

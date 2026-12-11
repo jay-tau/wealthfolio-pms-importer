@@ -163,9 +163,10 @@ check through both removal commands, both absence checks and the final ID check.
 
 Repeat the ID check after both absence checks. Cleanup is unconfirmed if either ID check fails,
 the ID or resolved path changes between commands, or no reachable endpoint reports the ID.
-Until cleanup is confirmed, the container may still hold the portfolio in tmpfs. After a create timeout, an `unconfirmed` record means Docker may still finish the create.
-Recheck later by resource name and, for the container, by the label
-`pms-realhost=<nonce>` using the suffix of the recorded container name. Process exit or an unbound relay does not prove removal.
+Until cleanup is confirmed, the container may still hold the portfolio in tmpfs. An unknown create outcome can follow a timeout, a lost daemon response, or a hard stop.
+Keep the recovery record until the create has settled, then repeat the recovery checks on the
+verified daemon by resource name and, for the container, by the label `pms-realhost=<nonce>`
+using the suffix of the recorded container name. Process exit or an unbound relay does not prove removal.
 The proof trusts the root-owned Docker socket to serve the same daemon throughout the run and
 recovery. Engine-ID checks catch accidental changes, such as a different context, a repointed
 symlink, or another daemon, but cannot detect a deliberate rebind by someone with root access.
