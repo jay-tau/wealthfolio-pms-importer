@@ -220,7 +220,7 @@ if (waiting) {
   const signal = await cleanup;
   clearInterval(keepAlive);
   await new Promise((resolve) => setTimeout(resolve, 40));
-  process.exitCode = signal === "SIGTERM" ? 1 : 37;
+  process.exitCode = existsSync("stub-zero") ? 0 : signal === "SIGTERM" ? 1 : 37;
   writeFileSync("cleaned-" + signal, String(process.exitCode));
 } else {
   console.log(input);
@@ -228,13 +228,28 @@ if (waiting) {
 }
 `;
 
+// Linux truncates a long process title, so the checks match every 8-character
+// window of each private value. Windows found in the public scratch path are dropped.
+async function writePrivateValues(dir, values) {
+  const publicText = [dir, await realpath(dir)].join("\0");
+  const windows = new Set();
+  for (const value of values) {
+    if (value.length <= 8) windows.add(value);
+    for (let i = 0; i + 8 <= value.length; i++) {
+      const window = value.slice(i, i + 8);
+      if (!publicText.includes(window)) windows.add(window);
+    }
+  }
+  await writeFile(join(dir, "private-title-marker"), JSON.stringify([...windows]));
+}
+
 async function scratch(t) {
   const dir = await mkdtemp("/var/tmp/pms-proof-launch-");
   t.after(() => rm(dir, { recursive: true, force: true }));
   return dir;
 }
 
-async function makeFixture(dir, outcome, production) {
+async function makeFixture(dir, outcome, production, { exitListener = false } = {}) {
   const spike = join(dir, "spike");
   await mkdir(spike);
   for (const file of ["proof-launch.sh", "proof-safety.mjs", "safety.mjs"]) {
@@ -268,17 +283,33 @@ async function makeFixture(dir, outcome, production) {
   const signal = signalStatus[outcome] ? outcome : "";
   await writeFile(join(spike, "fixture.mjs"), [
     'import { spawn } from "node:child_process";',
-    'import { writeFileSync } from "node:fs";',
+    'import { readFileSync, writeFileSync } from "node:fs";',
     'import { checkLauncherExit } from "./private-check.mjs";',
+    'let checked = false;',
+    'const finish = () => {',
+    '  if (checked) return;',
+    '  checked = true;',
+    '  checkLauncherExit();',
+    '  writeFileSync("launcher-exit-checked", "");',
+    '};',
     'const emit = process.emit;',
     'process.emit = function (event, ...args) {',
     '  const emitted = emit.call(this, event, ...args);',
-    '  if (event === "exit") {',
-    '    checkLauncherExit();',
-    '    writeFileSync("launcher-exit-checked", "");',
-    '  }',
+    '  if (event === "exit") finish();',
     '  return emitted;',
     '};',
+    '// process.exit() inside an exit listener skips the rest of the dispatch.',
+    'const reallyExit = process.reallyExit;',
+    'process.reallyExit = function (...args) {',
+    '  finish();',
+    '  return reallyExit.apply(this, args);',
+    '};',
+    ...(exitListener ? [
+      'process.on("exit", () => {',
+      '  process.title = readFileSync("exit-title", "utf8");',
+      '  process.exit(13);',
+      '});',
+    ] : []),
     'writeFileSync("launcher.json", JSON.stringify({ env: process.env, pid: process.pid }));',
     'const outcome = ' + JSON.stringify(outcome) + ';',
     'const signal = ' + JSON.stringify(signal) + ';',
@@ -475,18 +506,21 @@ async function assertTrace(trace, expected, privateValues) {
 
 async function runRow(t, [folder, image, offline, debug, outcome], {
   extraEnv = {}, symlinked = false, configured = true, production = false, bashShim, inheritedShellEnv,
+  relative = false, cleanExit = false,
 } = {}) {
   const root = await scratch(t);
   const dir = symlinked ? join(root, "scratch-alias") : root;
   if (symlinked) await symlink(root, dir);
   await makeFixture(dir, outcome, production);
+  if (cleanExit) await writeFile(join(dir, "stub-zero"), "");
   const marker = (name) => "zq7" + name + randomBytes(6).toString("hex");
   const mark = Object.fromEntries(["parent", "folder", "drop", "missing", "image", "hostParent", "host", "context", "configParent", "config", "browserParent", "browser"]
     .map((name) => [name, marker(name)]));
-  const existing = join(dir, mark.parent, "fictional " + mark.folder + " 雪 $HOME \\path \"double\" 'single'\t\n  ");
+  // A relative folder puts a marker first, before any title truncation.
+  const existing = join(relative ? "" : dir, mark.parent, "fictional " + mark.folder + " 雪 $HOME \\path \"double\" 'single'\t\n  ");
   const drop = join(existing, "01 " + mark.drop);
-  const missing = join(dir, mark.parent, mark.missing + " missing exports");
-  await mkdir(drop, { recursive: true });
+  const missing = join(relative ? "" : dir, mark.parent, mark.missing + " missing exports");
+  await mkdir(resolve(dir, drop), { recursive: true });
   const imageValues = { unset: undefined, empty: "", split: "fixture " + mark.image + " image:1",
     spaces: "   ", newlines: "\n\n\n", tagged: "fixture/image:1", pinned: DEFAULT_IMAGE };
   const flags = { unset: undefined, empty: "", on: "1" };
@@ -531,7 +565,7 @@ async function runRow(t, [folder, image, offline, debug, outcome], {
   const privateValues = [existing, drop, missing, ...Object.values(mark), ...Object.values(location), imageValues[image], heap]
     .filter(Boolean).map((value) => Buffer.from(value));
 
-  await writeFile(join(dir, "private-title-marker"), JSON.stringify(privateValues.map(String)));
+  await writePrivateValues(dir, privateValues.map(String));
   const { status, signal, out, err, trace, expected } = await launch(dir, env, { cancel, ready, during, bashShim, inheritedShellEnv });
   assert.equal(await present(join(dir, "launcher-exit-checked")), !production);
   assert.equal(await present(join(dir, "leak")), false, "worker found private data or unexpected argv");
@@ -553,7 +587,7 @@ async function runRow(t, [folder, image, offline, debug, outcome], {
   assert.equal(await present(join(dir, "checked-before-kill")), spawned && outcome === "killed");
   if (imported) assert.equal(await readFile(join(dir, "worker-input.json"), "utf8"), expectedInput);
   if ((during || running) && imported) {
-    assert.equal(await readFile(join(dir, "cleaned-" + cancel), "utf8"), cancel === "SIGTERM" ? "1" : "37");
+    assert.equal(await readFile(join(dir, "cleaned-" + cancel), "utf8"), cleanExit ? "0" : cancel === "SIGTERM" ? "1" : "37");
   }
   if (trace) {
     expected.push(["env", "-i", "-S", split], ["node", nodeFlag, proofScript]);
@@ -585,7 +619,7 @@ for (const debug of ["", "1"]) {
         DOCKER_CONFIG: privatePath("DOCKER_CONFIG"),
         PLAYWRIGHT_BROWSERS_PATH: privatePath("PLAYWRIGHT_BROWSERS_PATH"),
       };
-      await writeFile(join(dir, "private-title-marker"), JSON.stringify([...Object.values(markers), ...Object.values(privateSettings)]));
+      await writePrivateValues(dir, [...Object.values(markers), ...Object.values(privateSettings)]);
       const result = spawnSync("sh", ["spike/proof-launch.sh"], {
         cwd: dir, env: { ...environment(dir), ...privateSettings, PMS_PROOF_DEBUG_CONSOLE: debug, PMS_PROOF_OFFLINE_ONLY: offline }, encoding: "utf8", timeout: 5000,
       });
@@ -628,7 +662,19 @@ test("production launcher preserves an uncancelled worker exit 13", (t) =>
   runRow(t, ["existing", "unset", "unset", "unset", "exit-13"], { production: true }));
 
 test("instrumented launcher checks privacy after an uncancelled worker exit 13", (t) =>
-  runRow(t, ["existing", "unset", "unset", "unset", "exit-13"]));
+  runRow(t, ["existing", "unset", "unset", "unset", "exit-13"], { relative: true }));
+
+test("the launcher exit check runs when an exit listener calls process.exit", async (t) => {
+  const dir = await scratch(t);
+  await makeFixture(dir, "exit-13", false, { exitListener: true });
+  const marker = "zq7exit" + randomBytes(6).toString("hex");
+  await writePrivateValues(dir, [marker]);
+  await writeFile(join(dir, "exit-title"), marker);
+  const { status } = await launch(dir, { ...environment(dir), PMS_PROOF_DIR: "fixture" }, {});
+  assert.equal(status, 13);
+  assert.equal(await present(join(dir, "launcher-exit-checked")), true);
+  assert.equal(await readFile(join(dir, "leak"), "utf8"), "launcher exit title");
+});
 
 test("launcher trace resolves the worker path under symlinked scratch", (t) =>
   runRow(t, ["existing", "unset", "unset", "unset", "accepted"], { symlinked: true }));
@@ -653,6 +699,8 @@ test("pnpm PID-only cancellation waits for running-worker cleanup", async (t) =>
   for (const signal of Object.keys(signalStatus)) {
     await t.test(signal, (t) => runRow(t, ["existing", "unset", "unset", "unset", "running-" + signal]));
   }
+  await t.test("SIGTERM then worker exit 0", (t) =>
+    runRow(t, ["existing", "unset", "unset", "unset", "running-SIGTERM"], { cleanExit: true }));
 });
 
 test("the recipe hook leaves a Bash pnpm shim alone", (t) =>
