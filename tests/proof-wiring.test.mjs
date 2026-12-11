@@ -28,8 +28,9 @@ const image = "sha256:" + "a".repeat(64);
 const networkId = "a123abcdef45" + "0".repeat(52);
 const container = "b".repeat(64);
 function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingImage = false, authDisabled = false,
-  failCleanup, onHealth, onContextClose, rejectNewPage, port = 18088, fullBinary = process.execPath, wantedBinary = fullBinary, fixture = false } = {}) {
+  failCleanup, onHealth, onContextClose, onBrowserClose, rejectNewPage, port = 18088, fullBinary = process.execPath, wantedBinary = fullBinary, fixture = false } = {}) {
   const calls = [];
+  const httpCalls = [];
   const recovery = [];
   let network, logsDir, accept, browserRoute, cookieRead, route, passwordHash, loggedIn, browserCookie, imageChecks = 0, networkRemovals = 0;
   const token = "fixture.cookie.value";
@@ -154,7 +155,7 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
     } else assert.fail(`unexpected subprocess ${args[0]}`);
     return { status: 0 };
   };
-  return { calls, clients, upstream, connectClient, recovery,
+  return { calls, httpCalls, clients, upstream, connectClient, recovery,
     breakRoute() { route = "tun0"; connectClient(); },
     onCookieRead(callback) { cookieRead = callback; },
     handleRoute: (request) => browserRoute(request), get imageChecks() { return imageChecks; }, dependencies: {
@@ -167,6 +168,7 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
     },
     report: (line) => recovery.push(line),
     http: async (_port, method, path, body, _signal, options) => {
+      httpCalls.push(path);
       if (path.endsWith("/never-dial")) assert.fail("dial after route failure");
       assert.equal(_port, port);
       if (path.endsWith("/healthz")) {
@@ -214,7 +216,7 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
       assert.ok(options.args.includes(`--proxy-bypass-list=<-loopback>;127.0.0.1:${port}`));
       calls.push("launch");
       await onLaunch();
-      return { newContext: async () => { calls.push("context open"); return context; }, close: async () => { calls.push("browser close"); } };
+      return { newContext: async () => { calls.push("context open"); return context; }, close: async () => { calls.push("browser close"); await onBrowserClose?.(); } };
     } }),
   } };
 }
@@ -226,27 +228,74 @@ test("a latch on successful readiness blocks the unauthenticated probe", linuxDo
   try {
     await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }),
       { message: "network-route" });
-    assert.equal(host.calls.includes("unauthenticated probe"), false);
+    assert.deepEqual(host.httpCalls, ["/api/v1/healthz"]);
+  } finally {
+    runner.cleanup();
+  }
+});
+
+test("page setup failure closes context before relay", linuxDocker, async (t) => {
+  const work = await scratch(t);
+  const host = fakeHost({ rejectNewPage: true });
+  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+  try {
+    await assert.rejects(runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }), { message: "page setup" });
+    assert.deepEqual(host.calls.slice(-5), ["context close", "relay close", "container remove", "network remove", "browser close"]);
   } finally {
     runner.cleanup();
   }
 });
 
 for (const setupFails of [false, true]) {
-  test(setupFails ? "page setup failure closes context before relay" : "context close timeout closes browser before relay",
+  test(setupFails ? "page and context failures wait for browser shutdown" : "context close timeout waits for browser shutdown",
     linuxDocker, async (t) => {
       const work = await scratch(t);
-      const host = fakeHost(setupFails ? { rejectNewPage: true } : { onContextClose: () => new Promise(() => {}) });
-      const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+      const closing = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      const host = fakeHost({
+        rejectNewPage: setupFails,
+        onContextClose: async () => {
+          if (setupFails) throw new Error("context close");
+          await new Promise(() => {});
+        },
+        onBrowserClose: async () => {
+          closing.resolve();
+          await release.promise;
+          host.calls.push("browser closed");
+        },
+      });
+      let results;
+      const run = setupFails ? runProof("fixture", {
+        offline: false, offlineRun: async () => offlineResult,
+        makeRunner: async () => {
+          const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+          return { ...runner, zipOf: async () => Buffer.alloc(0) };
+        },
+        output: () => {},
+        write: async (path, data) => {
+          t.after(() => rm(dirname(path), { recursive: true, force: true }));
+          results = JSON.parse(data);
+        },
+      }) : (async () => {
+        const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+        try {
+          await assert.rejects(runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }), { message: "console-capture" });
+          return 1;
+        } finally {
+          runner.cleanup();
+        }
+      })();
       try {
-        await assert.rejects(runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }),
-          { message: setupFails ? "page setup" : "console-capture" });
-        assert.deepEqual(host.calls.slice(-5), setupFails
-          ? ["context close", "relay close", "container remove", "network remove", "browser close"]
-          : ["context close", "browser close", "relay close", "container remove", "network remove"]);
+        await Promise.race([closing.promise, run.then(() => assert.fail("browser shutdown never started"))]);
+        await nextTurn();
+        assert.deepEqual(host.calls.slice(-2), ["context close", "browser close"]);
       } finally {
-        runner.cleanup();
+        release.resolve();
+        await run;
       }
+      assert.equal(await run, 1);
+      assert.deepEqual(host.calls.slice(-6), ["context close", "browser close", "browser closed", "relay close", "container remove", "network remove"]);
+      if (setupFails) assert.equal(results.phaseB.code, "server");
     });
 }
 

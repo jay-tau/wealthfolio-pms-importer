@@ -211,15 +211,15 @@ test("relay checks every upstream connection and latches a route change before d
   const sockets = [];
   const socket = () => {
     const peer = Object.assign(new EventEmitter(), {
-    destroy() {
-      if (this.destroyed) return;
-      this.destroyed = true;
-      this.emit("close");
-    },
-    pause() {},
-    unshift() {},
-    resume() {},
-    pipe(peer) { return peer; },
+      destroy() {
+        if (this.destroyed) return;
+        this.destroyed = true;
+        queueMicrotask(() => this.emit("close"));
+      },
+      pause() {},
+      unshift() {},
+      resume() {},
+      pipe(peer) { return peer; },
     });
     sockets.push(peer);
     return peer;
