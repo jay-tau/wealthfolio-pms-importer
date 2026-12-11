@@ -1100,14 +1100,16 @@ test("stalled fallback browser close retains the rejecting relay until exit", li
     const pending = pair();
     const connected = pair();
     const closed = pair();
+    const upstreamClosed = pair();
     assert.equal(pending[1].connecting, true);
-    for (const [, upstream] of [connected, closed]) {
+    for (const [, upstream] of [connected, closed, upstreamClosed]) {
       upstream.connecting = false;
       upstream.emit("connect");
     }
     closed[0].destroy();
+    upstreamClosed[1].destroy();
     await nextTurn();
-    for (const socket of closed) {
+    for (const socket of [...closed, ...upstreamClosed]) {
       assert.equal(socket.destroyed, true);
       socket.destroy = () => assert.fail("closed socket destroyed again");
     }
