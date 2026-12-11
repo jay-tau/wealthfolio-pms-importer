@@ -158,7 +158,7 @@ const axes = [
   ["unset", "empty", "on"],
   ["unset", "empty", "on"],
   ["accepted", "failed", "exit-13", "killed", "spawn-error", "SIGINT", "SIGTERM", "SIGHUP", "during-spawn",
-    "running-SIGINT", "running-SIGTERM", "running-SIGHUP"],
+    "running-SIGINT", "running-SIGTERM", "running-SIGHUP", "running-SIGTERM-0"],
 ];
 const product = (axes) => axes.reduce((rows, axis) => rows.flatMap((row) => axis.map((value) => [...row, value])), [[]]);
 const pairs = (row) => row.flatMap((left, i) => row.slice(i + 1).map((right, j) => JSON.stringify([i, i + j + 1, left, right])));
@@ -628,12 +628,13 @@ async function assertTrace(trace, expected, privateValues) {
 
 async function runRow(t, [folder, image, offline, debug, outcome, setting = "configured"], {
   extraEnv = {}, symlinked = false, configured = setting === "configured", production = false, bashShim, inheritedShellEnv,
-  cleanExit = false,
 } = {}) {
   const root = await scratch(t);
   const dir = symlinked ? join(root, "scratch-alias") : root;
   if (symlinked) await symlink(root, dir);
   await makeFixture(dir, outcome, production);
+  // running-SIGTERM-0: the worker closes cleanly with 0 after the cancellation.
+  const cleanExit = outcome.endsWith("-0");
   if (cleanExit) await writeFile(join(dir, "stub-zero"), "");
   const marker = (name) => "zq7" + name + randomBytes(6).toString("hex");
   const mark = Object.fromEntries(["parent", "folder", "drop", "missing", "image", "hostParent", "host", "context", "configParent", "config", "browserParent", "browser"]
@@ -672,7 +673,7 @@ async function runRow(t, [folder, image, offline, debug, outcome, setting = "con
   const running = outcome.startsWith("running-");
   const native = outcome.startsWith("native");
   const override = refused(image) && !before && !native;
-  const cancel = before ? outcome : during ? "SIGTERM" : running ? outcome.slice("running-".length) : undefined;
+  const cancel = before ? outcome : during ? "SIGTERM" : running ? outcome.split("-")[1] : undefined;
   const ready = before ? "before-spawn" : (during || running) && !override ? "worker-ready" : "";
   const attempted = !before && !native && !override;
   const spawned = attempted && outcome !== "spawn-error";
@@ -829,8 +830,6 @@ test("pnpm PID-only cancellation waits for running-worker cleanup", async (t) =>
   for (const signal of Object.keys(signalStatus)) {
     await t.test(signal, (t) => runRow(t, ["existing", "unset", "unset", "unset", "running-" + signal]));
   }
-  await t.test("SIGTERM then worker exit 0", (t) =>
-    runRow(t, ["existing", "unset", "unset", "unset", "running-SIGTERM"], { cleanExit: true }));
 });
 
 test("the recipe hook leaves a Bash pnpm shim alone", (t) =>
