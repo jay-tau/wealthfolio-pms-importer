@@ -10,6 +10,9 @@ import { runProof } from "../spike/proof-worker.mjs";
 import { captureConsole, finishConsoleAfterClose, finishPrivateConsole } from "../spike/realhost-runner.mjs";
 import { reportConsoleMatches } from "../spike/proof-privacy.ts";
 import { fixtureConsoleVerdict } from "./support/fixture-privacy.mjs";
+import { isolateRunnerSettings } from "./support/runner-env.mjs";
+
+isolateRunnerSettings();
 
 const sentinel = "PRIVATE_SENTINEL";
 const upload = { period: null, reports: {} };

@@ -3,7 +3,7 @@ import { argon2Sync } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { beforeEach, test } from "node:test";
+import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { ADDON_ID, CHECK_IDS, accountKey, digestOf, fingerprintOf, intervalKey, serializeRecord } from "../src/core/index.ts";
 import { SALT_KEY, clientKey, normaliseActivities } from "../src/host/index.ts";
@@ -11,16 +11,8 @@ import { checkpointOf } from "../spike/proof-accounts.ts";
 import { runProof } from "../spike/proof-worker.mjs";
 import { captureConsole, realhost, runPrivateBuild } from "../spike/realhost-runner.mjs";
 import { DEFAULT_IMAGE, PROXY_VARIABLES } from "../spike/safety.mjs";
-beforeEach((t) => {
-  for (const key of Object.keys(process.env)) {
-    if (key.startsWith("PMS_PROOF_") || ["PMS_SPIKE_IMAGE", "PMS_SPIKE_PORT", "DOCKER_HOST", "DOCKER_CONTEXT",
-      "DOCKER_CONFIG", "DOCKER_DEFAULT_PLATFORM", "PLAYWRIGHT_BROWSERS_PATH"].includes(key)) {
-      const value = process.env[key];
-      delete process.env[key];
-      t.after(() => { process.env[key] = value; });
-    }
-  }
-});
+import { isolateRunnerSettings } from "./support/runner-env.mjs";
+isolateRunnerSettings();
 
 
 async function scratch(t) {
