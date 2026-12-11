@@ -234,6 +234,8 @@ export async function finishPrivateConsole(context, close, finish, onConsole, ti
         }
       });
       await onConsole?.(messages, incomplete);
+    } else if (context) {
+      await bounded(context.close(), timeout, "console-capture");
     }
   } finally {
     await close();
@@ -444,6 +446,10 @@ export async function realhost(work, {
       const session = {};
       let browserSession;
       const httpSignal = (end, limit) => signal ? AbortSignal.any([signal, requestSignal(end, limit)]) : requestSignal(end, limit);
+      const dialPrivate = (...args) => {
+        forward.check();
+        return http(PORT, ...args);
+      };
       const request = async (method, path, body, deadline = Infinity) => {
         signal?.throwIfAborted();
         if (privateRun) {
@@ -451,8 +457,7 @@ export async function realhost(work, {
           // Browser requests can refresh the shared session during imports while Node waits.
           const current = privateContext && (await privateContext.cookies(`${BASE}/api/v1/`)).find(({ name }) => name === "wf_session")?.value;
           if (current && current !== browserSession) session.value = browserSession = current;
-          forward.check();
-          return http(PORT, method, `/api/v1${path}`, body, httpSignal(deadline), { session });
+          return dialPrivate(method, `/api/v1${path}`, body, httpSignal(deadline), { session });
         }
         const response = await fetchLocal(`${BASE}/api/v1${path}`, {
           method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body),
@@ -468,7 +473,7 @@ export async function realhost(work, {
         signal?.throwIfAborted();
         try {
           if (privateRun) {
-            await http(PORT, "GET", "/api/v1/healthz", undefined, httpSignal(startupEnd, 5_000));
+            await dialPrivate("GET", "/api/v1/healthz", undefined, httpSignal(startupEnd, 5_000));
             healthy = true;
             break;
           }
@@ -486,7 +491,7 @@ export async function realhost(work, {
       if (!healthy) throw new Error("Wealthfolio didn't start");
       if (privateRun) {
         try {
-          await http(PORT, "GET", "/api/v1/app/info", undefined, httpSignal(Infinity), { expectUnauthorized: true });
+          await dialPrivate("GET", "/api/v1/app/info", undefined, httpSignal(Infinity), { expectUnauthorized: true });
           // Share one login across Node and Chromium; the server rate-limits login attempts.
           await request("POST", "/auth/login", { password: credentials.password });
         } catch {

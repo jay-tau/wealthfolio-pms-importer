@@ -724,12 +724,16 @@ async function runRow(t, [folder, image, offline, debug, outcome, setting = "con
   if ((during || running) && imported) {
     assert.equal(await readFile(join(dir, "cleaned-" + cancel), "utf8"), cleanExit ? "0" : cancel === "SIGTERM" ? "1" : "37");
   }
-  if (trace) {
-    expected.push(["env", "-i", "-S", split], ["node", nodeFlag, proofScript]);
-    if (spawned) expected.push([
-      process.execPath, nodeFlag, await realpath(join(dir, workerScript)),
-    ]);
-    await assertTrace(trace, expected, privateValues);
+  if (trace || symlinked) {
+    const checkTrace = async () => {
+      expected.push(["env", "-i", "-S", split], ["node", nodeFlag, proofScript]);
+      if (spawned) expected.push([
+        process.execPath, nodeFlag, await realpath(join(dir, workerScript)),
+      ]);
+      await assertTrace(trace, expected, privateValues);
+    };
+    if (symlinked) await t.test("trace assertions", { skip: !trace && "strace unavailable" }, checkTrace);
+    else await checkTrace();
   }
   assert.equal(await readFile(heap, "utf8"), "fixture heap");
 }

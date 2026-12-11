@@ -1,3 +1,4 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { argon2Sync } from "node:crypto";
 import { EventEmitter } from "node:events";
@@ -21,15 +22,16 @@ async function scratch(t) {
   return dir;
 }
 
+const linuxDocker = { skip: process.platform !== "linux" && "requires Linux Docker networking" };
 const address = "172.20.0.2";
 const image = "sha256:" + "a".repeat(64);
 const networkId = "a123abcdef45" + "0".repeat(52);
 const container = "b".repeat(64);
 function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingImage = false, authDisabled = false,
-  failCleanup, port = 18088, fullBinary = process.execPath, wantedBinary = fullBinary, fixture = false } = {}) {
+  failCleanup, onHealth, port = 18088, fullBinary = process.execPath, wantedBinary = fullBinary, fixture = false } = {}) {
   const calls = [];
   const recovery = [];
-  let network, logsDir, accept, browserRoute, route, passwordHash, loggedIn, browserCookie, imageChecks = 0, networkRemovals = 0;
+  let network, logsDir, accept, browserRoute, cookieRead, route, passwordHash, loggedIn, browserCookie, imageChecks = 0, networkRemovals = 0;
   const token = "fixture.cookie.value";
   const refreshedToken = "refreshed.cookie.value";
   const section = (args, key) => args[args.indexOf(key) + 1];
@@ -121,6 +123,7 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
       browserCookie = cookies[0].value;
     },
     cookies: async (url) => {
+      cookieRead?.();
       assert.equal(url, `http://127.0.0.1:${port}/api/v1/`);
       return [{ name: "wf_session", value: browserCookie }];
     },
@@ -150,6 +153,7 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
   };
   return { calls, clients, upstream, connectClient, recovery,
     breakRoute() { route = "tun0"; connectClient(); },
+    onCookieRead(callback) { cookieRead = callback; },
     handleRoute: (request) => browserRoute(request), get imageChecks() { return imageChecks; }, dependencies: {
     run, spawn, portBusy: async () => false, socketStat: async () => ({ isSocket: () => true }),
     pull: async (cmd, args, options) => {
@@ -162,7 +166,10 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
     http: async (_port, method, path, body, _signal, options) => {
       if (path.endsWith("/never-dial")) assert.fail("dial after route failure");
       assert.equal(_port, port);
-      if (path.endsWith("/healthz")) { connectClient(); return; }
+      if (path.endsWith("/healthz")) {
+        connectClient();
+        return onHealth?.();
+      }
       if (options?.expectUnauthorized) {
         assert.equal(path, "/api/v1/app/info");
         assert.equal(options.session, undefined);
@@ -208,16 +215,68 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
   } };
 }
 
-test("latched relay failure blocks Node and browser requests", { skip: typeof process.getuid !== "function" }, async (t) => {
+test("a latch during the readiness delay blocks the next health dial", linuxDocker, async (t) => {
+  const work = await scratch(t);
+  let healthCalls = 0;
+  const host = fakeHost({ onHealth: () => {
+    healthCalls++;
+    setImmediate(() => host.breakRoute());
+    throw new Error("http");
+  } });
+  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+  try {
+    await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }),
+      { message: "network-route" });
+    assert.equal(healthCalls, 1);
+  } finally {
+    runner.cleanup();
+  }
+});
+
+test("worker passes its abort signal into pending offline proof", async (t) => {
+  const signals = new EventEmitter();
+  let results;
+  const exit = await runProof("fixture", {
+    signals, offline: true, stderr: assert.fail,
+    output: () => {},
+    write: async (path, data) => {
+      t.after(() => rm(dirname(path), { recursive: true, force: true }));
+      results = JSON.parse(data);
+    },
+    offlineRun: async (_directory, _now, signal) => {
+      await nextTurn();
+      signals.emit("SIGTERM");
+      assert.equal(signal?.aborted, true);
+      signal.throwIfAborted();
+    },
+  });
+  assert.equal(exit, 1);
+  assert.equal(results.phaseA.code, "interrupted");
+});
+
+test("console capture releases settled argument reservations", async () => {
+  const context = new EventEmitter();
+  const finish = captureConsole({ context: () => context }, false, true);
+  const arg = { evaluate: async (read) => read("short") };
+  for (let i = 0; i < 3; i++) {
+    context.emit("console", { text: () => "batch", type: () => "log", args: () => Array(64).fill(arg) });
+    await nextTurn();
+  }
+  const { messages, incomplete } = await finish();
+  assert.equal(incomplete, false);
+  assert.deepEqual(messages.map(({ args }) => args.length), [64, 64, 64]);
+});
+
+test("latched relay failure blocks Node and browser requests", linuxDocker, async (t) => {
   const work = await scratch(t);
   const host = fakeHost();
   const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
   let exercised = false;
   try {
     await assert.rejects(runner.withServer("ui", Buffer.alloc(0), async ({ request }) => {
-      host.breakRoute();
+      host.onCookieRead(() => host.breakRoute());
       await assert.rejects(request("GET", "/never-dial"), { message: "network-route" });
-      for (const url of ["http://127.0.0.1:18088/api/v1/healthz", "http://127.0.0.1:18088/api/v1/assets/search"]) {
+      for (const url of ["http://127.0.0.1:18088/api/v1/healthz", "http://127.0.0.1:18088/api/v1/market-data/search"]) {
         let aborted = false;
         await host.handleRoute({
           request: () => ({ url: () => url, method: () => "GET" }),
@@ -248,7 +307,7 @@ test("console capture reserves budget before evaluating a burst", async () => {
   await assert.rejects(finish(), { message: "console-capture" });
 });
 
-test("production runner rechecks relay connections during unload and closes both ends on mismatch", { skip: typeof process.getuid !== "function" }, async (t) => {
+test("production runner rechecks relay connections during unload and closes both ends on mismatch", linuxDocker, async (t) => {
   const work = await scratch(t);
   const host = fakeHost({ routeOnUnload: true });
   const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
@@ -258,7 +317,7 @@ test("production runner rechecks relay connections during unload and closes both
       { symbols: [], onConsole: (messages) => scanned.push(...messages.map(({ args }) => args)) }), { message: "network-route" });
     assert.deepEqual(scanned, [["key", "fixture nested argument"]]);
     assert.deepEqual(host.calls, ["route", "route", "dial", "launch", "context open", "route", "dial", "route",
-      "relay close", "context close", "container remove", "network remove", "browser close"]);
+      "context close", "relay close", "container remove", "network remove", "browser close"]);
     assert.equal(host.clients.length, 3);
     assert.equal(host.upstream.length, 2);
     assert.ok([...host.clients, ...host.upstream].every((socket) => socket.destroyed));
@@ -270,7 +329,7 @@ test("production runner rechecks relay connections during unload and closes both
   }
 });
 
-test("private runner pulls the pinned image with a separate deadline and shares one required login", { skip: typeof process.getuid !== "function" }, async (t) => {
+test("private runner pulls the pinned image with a separate deadline and shares one required login", linuxDocker, async (t) => {
   const work = await scratch(t);
   const port = 19001;
   const host = fakeHost({ missingImage: true, port });
@@ -295,7 +354,7 @@ test("private runner pulls the pinned image with a separate deadline and shares 
   }
 });
 
-test("private runner launches an explicit executable from a full or headless-shell installation", { skip: typeof process.getuid !== "function" }, async (t) => {
+test("private runner launches an explicit executable from a full or headless-shell installation", linuxDocker, async (t) => {
   const work = await scratch(t);
   const browsersPath = process.env.PLAYWRIGHT_BROWSERS_PATH;
   process.env.PLAYWRIGHT_BROWSERS_PATH = join(work, "installed");
@@ -345,7 +404,7 @@ test("private runner launches an explicit executable from a full or headless-she
   }
 });
 
-test("fixture create pulls a missing platform variant with the long deadline", { skip: typeof process.getuid !== "function" }, async (t) => {
+test("fixture create pulls a missing platform variant with the long deadline", linuxDocker, async (t) => {
   const work = await scratch(t);
   const platform = process.env.DOCKER_DEFAULT_PLATFORM;
   process.env.DOCKER_DEFAULT_PLATFORM = "linux/arm64";
@@ -362,7 +421,7 @@ test("fixture create pulls a missing platform variant with the long deadline", {
   }
 });
 
-test("private runner emits only a recovery record when Docker cleanup remains incomplete", { skip: typeof process.getuid !== "function" }, async (t) => {
+test("private runner emits only a recovery record when Docker cleanup remains incomplete", linuxDocker, async (t) => {
   const work = await scratch(t);
   for (const failCleanup of ["container", "network", "network-once"]) {
     const host = fakeHost({ failCleanup });
@@ -385,7 +444,7 @@ const emptyCheck = { checks: CHECK_IDS.map((check) => ({ check, status: "pass", 
 const noWrite = { ...emptyCheck, drop: 1, parser: { reports: {} }, importable: false, outcome: "refused", activities: {} };
 const offlineResult = { drops: [noWrite], input: [], accounts: [], checkpoints: [], periods: [], symbols: {}, fakeSymbols: {} };
 
-test("proof keeps the setup failure code when Docker cleanup also fails", async (t) => {
+test("proof keeps the setup failure code when Docker cleanup also fails", linuxDocker, async (t) => {
   for (const failCleanup of ["network", "network-once", "console"]) {
     const host = fakeHost({ authDisabled: failCleanup !== "console", failCleanup });
     let work;
@@ -413,7 +472,7 @@ test("proof keeps the setup failure code when Docker cleanup also fails", async 
   }
 });
 
-test("worker aborts setup and waits for a pending Chromium launch before removing scratch", async (t) => {
+test("worker aborts setup and waits for a pending Chromium launch before removing scratch", linuxDocker, async (t) => {
   for (const stage of ["preflight", "port", "pull", "launch"]) {
     const signals = new EventEmitter();
     const logs = [];
@@ -473,7 +532,7 @@ test("worker aborts setup and waits for a pending Chromium launch before removin
   }
 });
 
-test("private build aborts the subprocess group and waits for exit before removing scratch", async (t) => {
+test("private build aborts the subprocess group and waits for exit before removing scratch", linuxDocker, async (t) => {
   const host = fakeHost();
   const signals = new EventEmitter();
   const logs = [];
@@ -522,7 +581,7 @@ test("private build aborts the subprocess group and waits for exit before removi
   assert.equal(phaseB.code, "interrupted");
 });
 
-test("private build packages from the staged directory under scratch", async (t) => {
+test("private build packages from the staged directory under scratch", linuxDocker, async (t) => {
   const work = await scratch(t);
   const buildScratch = await scratch(t);
   const packageDir = join(buildScratch, "addon", "package");

@@ -1,3 +1,4 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { constants } from "node:fs";
 import { open, readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
@@ -109,8 +110,14 @@ export async function offlineProof(directory: string, now = Date.now(), signal?:
   const checkpoints: (ReturnType<typeof checkpointOf> | undefined)[] = [];
   const periods = [];
   const accountDrops = new Map<string, { clientCode: string; drop: number; last: number }>();
+  const checkpoint = async () => {
+    if (signal) {
+      await nextTurn();
+      signal.throwIfAborted();
+    }
+  };
   for (const [i, { fileCount, parsed }] of input.entries()) {
-    signal?.throwIfAborted();
+    await checkpoint();
     const drop = i + 1;
     const statement = parsed.statement;
     const early = statement ? periodGateReport(statement) : problemReport(parsed.problems);
@@ -145,5 +152,6 @@ export async function offlineProof(directory: string, now = Date.now(), signal?:
     const fifo = fifoReplay(replaySet([], { activities: [], trades: [], dayCounts: {}, timezone: TZ, problems: [] }, stored, end, end, listings));
     return { drop, clientCode, checkpoint: checkpoints[last], activities, fifo, holdings: await w.host.holdings(id) };
   }));
+  await checkpoint();
   return { drops, input, symbols, fakeSymbols, accounts, checkpoints, periods };
 }

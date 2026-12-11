@@ -96,7 +96,7 @@ export async function forwardPrivate(port, address, checkRoute, { listen = creat
   let closing;
   let routeFailed = false;
   const server = listen((client) => {
-    if (closing || !ownLoopbackPeer(client, port, readTcp)) {
+    if (closing || routeFailed || !ownLoopbackPeer(client, port, readTcp)) {
       client.destroy();
       return;
     }
@@ -117,12 +117,12 @@ export async function forwardPrivate(port, address, checkRoute, { listen = creat
     client.once("close", () => sockets.delete(client));
   });
   function attach(client) {
-    if (closing) return;
+    if (closing || routeFailed) return;
     try {
       checkRoute();
     } catch {
       routeFailed = true;
-      void stop();
+      destroySockets();
       return;
     }
     const upstream = dial({ host: address, port: 8088 });
@@ -139,9 +139,12 @@ export async function forwardPrivate(port, address, checkRoute, { listen = creat
     server.once("error", reject);
     server.listen(port, "127.0.0.1", resolve);
   });
+  function destroySockets() {
+    for (const socket of sockets) socket.destroy();
+  }
   function stop() {
     closing ??= new Promise((resolve) => server.close(resolve));
-    for (const socket of sockets) socket.destroy();
+    destroySockets();
     return closing;
   }
   const check = () => {

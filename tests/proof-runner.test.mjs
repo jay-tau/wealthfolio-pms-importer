@@ -267,8 +267,10 @@ test("relay checks every upstream connection and latches a route change before d
   assert.doesNotThrow(forward.check);
   device = "tun0";
   connectClient();
+  assert.equal(calls.includes("relay close"), false);
   device = "br-a123abcdef45";
-  connectClient();
+  assert.equal(connectClient().destroyed, true);
+  assert.equal(calls.includes("relay close"), false);
   await assert.rejects(finishPrivateServer({ run: () => { calls.push("container"); return { ok: true }; } },
     forward.close, () => { calls.push("bridge"); return true; }, async () => calls.push("browser")), { message: "network-route" });
   assert.throws(forward.check, { message: "network-route" });

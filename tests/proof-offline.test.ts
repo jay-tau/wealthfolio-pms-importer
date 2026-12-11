@@ -6,6 +6,8 @@ import { test } from "node:test";
 import { CHECK_IDS } from "../src/core/index.ts";
 import { offlineProof } from "../spike/proof-offline.ts";
 
+import { FakeHost } from "../src/host/fake.ts";
+
 const now = Date.UTC(2027, 5, 1);
 const first = "s01-inception";
 const next = "s03-next-day";
@@ -31,6 +33,35 @@ test("offline proof stops after an abort during the first CSV read", async (t) =
   });
   await assert.rejects(offlineProof(root, now, controller.signal), { message: "interrupted" });
   assert.equal(reads, 1);
+});
+
+test("offline proof dispatches a pending native signal before evaluating the next drop", async (t) => {
+  const root = await mkdtemp("/var/tmp/pms-proof-fixtures-");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await copy(first, root);
+  await copy(next, root);
+  const controller = new AbortController();
+  const interrupt = () => controller.abort(new Error("interrupted"));
+  process.on("SIGTERM", interrupt);
+  t.after(() => process.off("SIGTERM", interrupt));
+  const timezone = FakeHost.prototype.timezone;
+  let sent = false;
+  let secondStarted = false;
+  const listAccounts = FakeHost.prototype.listAccounts;
+  t.mock.method(FakeHost.prototype, "listAccounts", function (this: FakeHost) {
+    if (sent && new Error().stack?.includes("at answerFirstRun ")) secondStarted = true;
+    return listAccounts.call(this);
+  });
+  t.mock.method(FakeHost.prototype, "timezone", function (this: FakeHost) {
+    if (!sent && new Error().stack?.includes("at evaluateDrop ")) {
+      sent = true;
+      process.kill(process.pid, "SIGTERM");
+    }
+    return timezone.call(this);
+  });
+  await assert.rejects(offlineProof(root, now, controller.signal), { message: "interrupted" });
+  assert.equal(sent, true);
+  assert.equal(secondStarted, false);
 });
 
 test("proof replay imports the first drop and then applies the next drop to its state", async (t) => {
