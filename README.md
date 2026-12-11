@@ -131,15 +131,18 @@ connection. Eliminating both limits requires a Docker-mediated relay into the co
 the pinned image may not support. Empty drop folders fail with `empty-drop`. Drops over Playwright's
 50 MiB aggregate upload limit are unsupported.
 The private server requires login with a generated password kept in memory. When Docker cleanup
-fails, read `docker-recovery.json` in the printed run folder only if the stderr notice includes
-`details`. Otherwise, use the identifiers in the notice and independently confirm the Docker
-endpoint the run pinned at startup. That is the `DOCKER_HOST` the run started with or, if it was
-unset or empty, the endpoint of the Docker context the run started with. Get that endpoint with
-`DOCKER_HOST= docker context inspect --format '{{.Endpoints.docker.Host}}' <context>`, using the same
-`DOCKER_CONFIG` the run had. Here `<context>` is the `DOCKER_CONTEXT` the run started with, or else the
-context that was current when it started. Name it explicitly, because the current context may have
-changed since. If you aren't sure which daemon the run used, run the absence checks below against
-every local daemon it could have used. Use that endpoint for all recovery commands:
+fails, the stderr notice either names `docker-recovery.json` in `details` or gives only the
+identifiers:
+
+- With `details`, read `docker-recovery.json` in the printed run folder. Its `dockerHost` is the
+  endpoint the run pinned. Use it as `<dockerHost>` below.
+- With identifiers only, the endpoint isn't recorded, so don't try to reconstruct it. Run the
+  commands below once for each local Docker daemon the run could have used, with `<dockerHost>` set
+  to each daemon's endpoint. Include the `DOCKER_HOST` it started with, every Unix-socket endpoint in
+  `docker context ls`, and any endpoint a context pointed to before you changed it. Treat the
+  resources as removed only when the absence checks pass on every one.
+
+For each `<dockerHost>`:
 
 - Run `docker -H <dockerHost> rm --force <containerId>` (use `<containerName>` if no ID is available).
 - Run `docker -H <dockerHost> network rm <networkName>`.
