@@ -319,6 +319,7 @@ export async function realhost(work, {
 
   work ??= await mkdtemp("/var/tmp/pms-realhost-");
   scratch ??= work;
+  if (privateRun) scratch = await realpath(scratch);
 
   const dirs = Object.fromEntries(["data-ui", "data-probe", "tmp", "chromium", "xdg-cache", "xdg-config", "addon", "probe"].map((n) => [n, join(scratch, n)]));
   for (const n of privateRun ? ["tmp", "xdg-cache", "xdg-config"] : Object.keys(dirs)) {
@@ -678,8 +679,8 @@ export async function realhost(work, {
           executablePath, env: childEnv, args: privateBrowserArgs(PORT),
           timeout: 60_000, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
         });
-        signal?.throwIfAborted();
         launchUnconfirmed = false;
+        signal?.throwIfAborted();
         const context = privateContext = await browser.newContext({ serviceWorkers: "block", acceptDownloads: false });
         browserSession = session.value;
         await context.addCookies([{ name: "wf_session", value: browserSession, domain: "127.0.0.1", path: "/api", httpOnly: true, sameSite: "Lax" }]);
@@ -760,7 +761,7 @@ export async function realhost(work, {
                   throw new Error("browser-close");
                 }
               }
-              removed = { ok: await finishPrivateServer({ run: removePrivate }, forward?.close, () => true,
+              removed = { ok: await finishPrivateServer({ run: () => (removed = removePrivate()) }, forward?.close, () => true,
                 contextClosed ? closeBrowser : async () => {}, onCleanupFailure) };
             } catch (error) {
               closeError = error;
@@ -792,11 +793,10 @@ export async function realhost(work, {
       if (launchUnconfirmed) {
         const deadline = performance.now() + ms;
         try {
-          const path = await realpath(scratch);
           do {
             const left = remaining(deadline);
             if (!left) return false;
-            if (!await bounded(scratchInUse(path, procRoot), left, "browser-close")) return true;
+            if (!await bounded(scratchInUse(scratch, procRoot), left, "browser-close")) return true;
             await sleep(Math.min(100, remaining(deadline)));
           } while (remaining(deadline));
         } catch { return false; }

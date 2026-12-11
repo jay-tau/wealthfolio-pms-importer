@@ -258,7 +258,7 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
       assert.ok(options.args.includes(`--proxy-server=socks5://127.0.0.1:${port}`));
       assert.ok(options.args.includes(`--proxy-bypass-list=<-loopback>;127.0.0.1:${port}`));
       calls.push("launch");
-      await onLaunch();
+      await onLaunch(options);
       return { newContext: async () => { calls.push("context open"); return context; }, close: async () => { calls.push("browser close"); await onBrowserClose?.(); } };
     } }),
   } };
@@ -1107,23 +1107,48 @@ test("rejected Chromium launch waits for scratch users to disappear", linuxDocke
   await mkdir(join(procRoot, "123"), { recursive: true });
   const cmdline = join(procRoot, "123", "cmdline");
   await writeFile(cmdline, `chromium\0--user-data-dir=${work}/profile\0`);
+  const alias = join(work, "scratch-link");
+  await symlink(work, alias);
   const error = new Error("fixture launch rejection");
-  const host = fakeHost({ onLaunch: async () => { throw error; } });
-  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: { ...host.dependencies, procRoot } });
+  const host = fakeHost({ onLaunch: async ({ env }) => {
+    assert.equal(env.TMPDIR, join(work, "tmp"));
+    throw error;
+  } });
+  // Leave the cmdline readable for the first scan, then clear it before the next poll.
+  const runner = await realhost(work, { scratch: alias, privateRun: true, port: 18088,
+    dependencies: { ...host.dependencies, procRoot } });
   await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }),
     (actual) => actual === error);
   assert.equal(await runner.browserStopped(30), false);
+  const stopped = runner.browserStopped(1_000);
+  await new Promise((resolve) => setTimeout(resolve, 50));
   await writeFile(cmdline, "fixture-other-process");
-  assert.equal(await runner.browserStopped(1_000), true);
+  assert.equal(await stopped, true);
+  assert.equal(runner.cleanup(), true);
+});
+
+test("abort during a resolved launch keeps the rejected close tracked", linuxDocker, async (t) => {
+  const work = await scratch(t);
+  const controller = new AbortController();
+  const interruption = new Error("fixture interruption");
+  const host = fakeHost({
+    onLaunch: async () => controller.abort(interruption),
+    onBrowserClose: async () => { throw new Error("fixture close failure"); },
+  });
+  const runner = await realhost(work, { privateRun: true, port: 18088, signal: controller.signal,
+    dependencies: { ...host.dependencies, procRoot: work } });
+  await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }),
+    (actual) => actual === interruption);
+  assert.equal(await runner.browserStopped(35_000), false);
   assert.equal(runner.cleanup(), true);
 });
 
 test("empty console capture is scored after retrying private removal", linuxDocker, async (t) => {
   const work = await scratch(t);
-  const host = fakeHost({ failCleanup: "network-once" });
+  const host = fakeHost({ failCleanup: "network-once", onBrowserClose: async () => { throw new Error("fixture close failure"); } });
   const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
   let matches;
-  assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {}, {
+  await assert.rejects(runner.withServer("ui", Buffer.alloc(0), async () => {}, {
     symbols: [],
     onConsole(messages, incomplete) {
       assert.deepEqual(messages, []);
@@ -1131,7 +1156,7 @@ test("empty console capture is scored after retrying private removal", linuxDock
       assert.equal(host.calls.filter((call) => call === "network remove").length, 2);
       matches = messages.length;
     },
-  }), true);
+  }), { message: "browser-close" });
   assert.equal(matches, 0);
   assert.equal(runner.cleanup(), true);
 });
