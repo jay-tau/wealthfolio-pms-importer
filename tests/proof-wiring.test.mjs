@@ -862,11 +862,19 @@ test("private recovery record precedes creation and is removed after confirmed c
 test("confirmed recovery deletion retries a failed directory sync", linuxDocker, async (t) => {
   const work = await scratch(t);
   const path = join(work, "docker-recovery.json");
-  const host = fakeHost();
+  let available = true;
+  let identityProbes = 0;
+  const host = fakeHost({ onIdentity: () => {
+    identityProbes++;
+    return { status: available ? 0 : 1, stdout: available ? daemonId : "" };
+  } });
   let deleting = false;
   let syncs = 0;
   host.dependencies.syncRecovery = (fd) => {
-    if (deleting && ++syncs === 1) throw new Error("fixture deletion sync failure");
+    if (deleting) {
+      assert.throws(() => statSync(path), { code: "ENOENT" });
+      if (++syncs <= 2) throw new Error("fixture deletion sync failure");
+    }
     fsyncSync(fd);
   };
   const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
@@ -874,8 +882,53 @@ test("confirmed recovery deletion retries a failed directory sync", linuxDocker,
   deleting = true;
   assert.equal(runner.cleanup(), false);
   await assert.rejects(stat(path), { code: "ENOENT" });
+  const probesBeforeRetry = identityProbes;
+  available = false;
+  assert.equal(runner.cleanup(), false);
+  await assert.rejects(stat(path), { code: "ENOENT" });
+  available = true;
   assert.equal(runner.cleanup(), true);
-  assert.equal(syncs, 2);
+  await assert.rejects(stat(path), { code: "ENOENT" });
+  assert.equal(identityProbes, probesBeforeRetry);
+  assert.deepEqual(host.recovery, []);
+  assert.equal(syncs, 3);
+});
+
+test("confirmed recovery deletion retries unlink after EIO", linuxDocker, async (t) => {
+  const work = await scratch(t);
+  const path = join(work, "docker-recovery.json");
+  const host = fakeHost();
+  const events = [];
+  let deleting = false;
+  host.dependencies.syncRecovery = (fd) => {
+    if (deleting) {
+      assert.throws(() => statSync(path), { code: "ENOENT" });
+      events.push("sync");
+    }
+    fsyncSync(fd);
+  };
+  const unlink = fs.unlinkSync;
+  fs.unlinkSync = (file) => {
+    if (file === path) {
+      events.push("unlink");
+      if (events.length === 1) throw Object.assign(new Error("fixture unlink failure"), { code: "EIO" });
+    }
+    unlink(file);
+  };
+  syncBuiltinESMExports();
+  t.after(() => {
+    fs.unlinkSync = unlink;
+    syncBuiltinESMExports();
+  });
+  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+  assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }), true);
+  deleting = true;
+  assert.equal(runner.cleanup(), false);
+  assert.equal((await stat(path)).isFile(), true);
+  assert.deepEqual(events, ["unlink"]);
+  assert.equal(runner.cleanup(), true);
+  assert.deepEqual(events, ["unlink", "unlink", "sync"]);
+  await assert.rejects(stat(path), { code: "ENOENT" });
 });
 
 test("recovery sync failure stops before Docker resource creation", linuxDocker, async (t) => {

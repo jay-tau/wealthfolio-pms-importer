@@ -432,7 +432,7 @@ export async function realhost(work, {
     };
     cleanups.push(privateRun ? { run: () => {
       void forward?.stop();
-      const { ok: confirmed } = removePrivate();
+      const confirmed = (recoveryWritten && recoveryUnlinked) || removePrivate().ok;
       if (recoveryWritten && confirmed) {
         try {
           if (!recoveryUnlinked) {
