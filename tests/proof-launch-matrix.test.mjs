@@ -5,7 +5,7 @@ import { EventEmitter, once } from "node:events";
 import { constants } from "node:fs";
 import { access, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { constants as osConstants } from "node:os";
-import { delimiter, dirname, join, relative, resolve } from "node:path";
+import { basename, delimiter, dirname, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -38,7 +38,8 @@ for (const [first, second, status] of Object.keys(unitStatus).flatMap((first) =>
       return child;
     };
     assert.equal(await launchProof({ env: { PATH: "/bin", PMS_PROOF_DIR: "fixture directory", PMS_SPIKE_IMAGE: "",
-      PMS_SPIKE_PORT: "", PMS_PROOF_DEBUG_CONSOLE: "1" }, signals, start }), status);
+      PMS_SPIKE_PORT: "", PMS_PROOF_DEBUG_CONSOLE: "1" }, signals, start, stderr: (...args) => errors.push(args) }), status);
+    assert.deepEqual(errors, []);
     assert.deepEqual(kills, [first]);
     assert.equal(signals.listenerCount("SIGTERM"), 0);
     assert.equal(await launchProof({ env: { PMS_SPIKE_IMAGE: "override", PMS_PROOF_DIR: "fixture directory" },
@@ -115,7 +116,7 @@ test("proof entrypoint keeps waiting for the worker to close after an error", as
 });
 
 const axes = [
-  ["existing", "relative", "missing", "empty", "unset"],
+  ["existing", "relative", "dot-relative", "parent-relative", "missing", "empty", "unset"],
   ["unset", "empty", "split", "spaces", "newlines", "tagged", "pinned"],
   ["unset", "empty", "on"],
   ["unset", "empty", "on"],
@@ -560,8 +561,10 @@ async function runRow(t, [folder, image, offline, debug, outcome], {
     DOCKER_CONFIG: "/" + mark.configParent + "/'équipe'\n" + mark.config,
     PLAYWRIGHT_BROWSERS_PATH: '/' + mark.browserParent + '/"δοκιμή"\\' + mark.browser + "\\dir",
   } : {};
-  // The launcher and worker run in the scratch folder, so a relative path names the same folder.
-  const directory = { existing, relative: relative(dir, existing), missing, empty: "", unset: undefined }[folder];
+  // The launcher and worker run in the scratch folder, so each relative form names the same folder.
+  const nearby = relative(dir, existing);
+  const directory = { existing, relative: nearby, "dot-relative": "./" + nearby,
+    "parent-relative": "../" + basename(dir) + "/" + nearby, missing, empty: "", unset: undefined }[folder];
   const options = {
     PMS_PROOF_DIR: directory,
     PMS_SPIKE_IMAGE: imageValues[image],
@@ -593,7 +596,7 @@ async function runRow(t, [folder, image, offline, debug, outcome], {
   const workerKeys = ["PATH", "HOME", ...Object.keys(location), "PMS_SPIKE_PORT", "PMS_PROOF_OFFLINE_ONLY", "PMS_PROOF_DEBUG_CONSOLE"];
   const workerEnv = Object.fromEntries(workerKeys.filter((key) => allowed[key]).map((key) => [key, allowed[key]]));
   const expectedInput = JSON.stringify({ directory: directory ?? "", env: workerEnv });
-  const privateValues = [existing, relative(dir, existing), drop, missing, ...Object.values(mark), ...Object.values(location), imageValues[image], heap]
+  const privateValues = [existing, directory, drop, missing, ...Object.values(mark), ...Object.values(location), imageValues[image], heap]
     .filter(Boolean).map((value) => Buffer.from(value));
 
   const { status, signal, out, err, trace, expected } = await launch(dir, env, { cancel, ready, during, bashShim, inheritedShellEnv });
