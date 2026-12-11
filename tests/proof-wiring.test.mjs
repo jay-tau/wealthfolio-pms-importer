@@ -102,7 +102,10 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
       onNetworkCreate?.();
     }
     if (args[0] === "network") return JSON.stringify({ Id: networkId, Driver: "bridge", Internal: true, EnableIPv6: false });
-    if (args[0] === "start") return "";
+    if (args[0] === "start") {
+      calls.push("container start");
+      return "";
+    }
     if (args.at(-1) === "/proc/net/route") return "Iface Destination\neth0 0014AC";
     if (args.at(-1).endsWith("disable_ipv6")) return "1";
     if (args.at(-1) === "/data/profiles.json") return Buffer.from('{"defaultProfileId":"fixture"}');
@@ -449,7 +452,7 @@ test("production runner rechecks relay connections during unload and closes both
     await assert.rejects(runner.withServer("ui", Buffer.alloc(0), async () => { host.connectClient(); },
       { symbols: [], onConsole: (messages) => scanned.push(...messages.map(({ args }) => args)) }), { message: "network-route" });
     assert.deepEqual(scanned, [["key", "fixture nested argument"]]);
-    assert.deepEqual(host.calls, ["route", "route", "dial", "unauthenticated probe", "launch", "context open", "route", "dial", "route",
+    assert.deepEqual(host.calls, ["container start", "route", "route", "dial", "unauthenticated probe", "launch", "context open", "route", "dial", "route",
       "context close", "relay close", "container remove", "network remove", "browser close"]);
     assert.equal(host.clients.length, 3);
     assert.equal(host.upstream.length, 2);
@@ -683,6 +686,62 @@ test("cleanup checks daemon identity after both absence probes and requires succ
   assert.equal(JSON.parse(await readFile(join(work, "docker-recovery.json"), "utf8")).daemonId, daemonId);
 });
 
+function spyRecoveryRename(t, path, inspect) {
+  const rename = renameSync;
+  fs.renameSync = (from, to) => {
+    if (to === path) inspect(from);
+    rename(from, to);
+  };
+  syncBuiltinESMExports();
+  t.after(() => {
+    fs.renameSync = rename;
+    syncBuiltinESMExports();
+  });
+}
+
+test("unconfirmed recovery update atomically replaces the pending record", linuxDocker, async (t) => {
+  const work = await scratch(t);
+  const path = join(work, "docker-recovery.json");
+  const host = fakeHost({ failCleanup: "network" });
+  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+  assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }), false);
+  const fd = openSync(path, "r");
+  t.after(() => closeSync(fd));
+  let renames = 0;
+  spyRecoveryRename(t, path, () => {
+    renames++;
+    assert.equal(statSync(path).ino, fstatSync(fd).ino);
+  });
+  assert.equal(runner.cleanup(), false);
+  assert.equal(renames, 1);
+  assert.equal(JSON.parse(readFileSync(fd, "utf8")).state, "pending");
+  assert.equal(JSON.parse(await readFile(path, "utf8")).state, "unconfirmed");
+});
+
+test("recovery rename failure stops before start and cleans up Docker resources", linuxDocker, async (t) => {
+  const work = await scratch(t);
+  const path = join(work, "docker-recovery.json");
+  const host = fakeHost();
+  let staged;
+  spyRecoveryRename(t, path, (from) => {
+    if (staged !== undefined) return;
+    staged = from;
+    throw Object.assign(new Error("fixture rename failure"), { code: "EIO" });
+  });
+  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+  await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }),
+    { message: "recovery-record" });
+  assert.ok(staged);
+  await assert.rejects(stat(staged), { code: "ENOENT" });
+  const pending = JSON.parse(await readFile(path, "utf8"));
+  assert.equal(pending.state, "pending");
+  assert.equal(Object.hasOwn(pending, "containerId"), false);
+  assert.equal(host.calls.includes("container start"), false);
+  assert.deepEqual(host.calls.filter((call) => call.endsWith(" remove")), ["container remove", "network remove"]);
+  assert.equal(runner.cleanup(), true);
+  await assert.rejects(stat(path), { code: "ENOENT" });
+});
+
 test("private recovery record precedes creation and is removed after confirmed cleanup", linuxDocker, async (t) => {
   const work = await scratch(t);
   const path = join(work, "docker-recovery.json");
@@ -726,19 +785,10 @@ test("private recovery record precedes creation and is removed after confirmed c
     synced.push(file);
     fsyncSync(fd);
   };
-  const rename = renameSync;
   let renames = 0;
-  fs.renameSync = (from, to) => {
-    if (to === path) {
-      renames++;
-      assert.equal(statSync(to).ino, fstatSync(originalFd).ino);
-    }
-    rename(from, to);
-  };
-  syncBuiltinESMExports();
-  t.after(() => {
-    fs.renameSync = rename;
-    syncBuiltinESMExports();
+  spyRecoveryRename(t, path, () => {
+    renames++;
+    assert.equal(statSync(path).ino, fstatSync(originalFd).ino);
   });
   const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
   assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {
@@ -912,7 +962,7 @@ test("worker aborts setup and waits for a pending Chromium launch before removin
     assert.equal(signals.listenerCount("SIGTERM"), 0);
     assert.equal(JSON.parse(await readFile(join(work, "results.json"), "utf8")).phaseB.code, "interrupted");
     assert.deepEqual(host.calls, stage === "pull" ? ["pull", "scratch remove"] : stage !== "launch" ? ["scratch remove"] :
-      ["route", "route", "dial", "unauthenticated probe", "launch", "relay close", "container remove", "network remove", "browser close", "scratch remove"]);
+      ["container start", "route", "route", "dial", "unauthenticated probe", "launch", "relay close", "container remove", "network remove", "browser close", "scratch remove"]);
     assert.equal(host.imageChecks, stage === "launch" || stage === "pull" ? 1 : 0);
   }
 });
