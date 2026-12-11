@@ -13,26 +13,40 @@ import { DEFAULT_IMAGE } from "../spike/safety.mjs";
 
 const unitStatus = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
 const proofUrl = new URL("../spike/proof.mjs", import.meta.url).href;
-// Each unit case runs in its own Node, so stray stdout or stderr output fails it.
-// The scenario's source is sent as is; assert, EventEmitter and launchProof are imported there.
+// Each unit case runs in its own Node, with and without debug, so stray stdout or
+// stderr output fails it. The scenario's source is sent as is; assert, EventEmitter
+// and launchProof are in scope there. Its settings are also the child's environment.
+// A title hook is installed before the launcher loads, and the child writes "done"
+// to fd 3 only after the scenario resolves, so an early exit fails too.
 function isolatedTest(name, scenario, values) {
-  test(name, () => {
-    const result = spawnSync(process.execPath, ["--input-type=module", "--eval", [
-      'import assert from "node:assert/strict";',
-      'import { EventEmitter } from "node:events";',
-      "import { launchProof } from " + JSON.stringify(proofUrl) + ";",
-      "await (" + scenario + ")(" + JSON.stringify(values) + ");",
-    ].join("\n")], { env: {}, encoding: "utf8", timeout: 5000 });
-    assert.ifError(result.error);
-    assert.equal(result.stderr, "");
-    assert.equal(result.stdout, "");
-    assert.equal(result.status, 0);
-  });
+  for (const debug of [false, true]) {
+    test(name + (debug ? " (debug)" : ""), () => {
+      const env = { ...values.env, ...(debug && { PMS_PROOF_DEBUG_CONSOLE: "1" }) };
+      const result = spawnSync(process.execPath, ["--input-type=module", "--eval", [
+        'import assert from "node:assert/strict";',
+        'import { EventEmitter } from "node:events";',
+        'import { writeSync } from "node:fs";',
+        "let titleSet = false;",
+        "let title = process.title;",
+        'Object.defineProperty(process, "title", { configurable: true, enumerable: true, get: () => title,',
+        "  set(value) { titleSet = true; title = String(value); } });",
+        "const { launchProof } = await import(" + JSON.stringify(proofUrl) + ");",
+        "await (" + scenario + ")(" + JSON.stringify({ ...values, env }) + ");",
+        'assert.equal(titleSet, false, "the launcher set its title");',
+        'writeSync(3, "done");',
+      ].join("\n")], { env, encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "pipe", "pipe"] });
+      assert.ifError(result.error);
+      assert.equal(result.stderr, "");
+      assert.equal(result.stdout, "");
+      assert.equal(result.status, 0);
+      assert.equal(result.output[3], "done", "the scenario ran to the end");
+    });
+  }
 }
 
 for (const [first, second, status] of Object.keys(unitStatus).flatMap((first) => Object.keys(unitStatus)
   .filter((second) => second !== first).map((second) => [first, second, unitStatus[first]]))) {
-  isolatedTest("proof entrypoint latches " + first + " before spawn returns and forwards the input through stdin", async ({ first, second, status }) => {
+  isolatedTest("proof entrypoint latches " + first + " before spawn returns and forwards the input through stdin", async ({ first, second, status, env }) => {
     const signals = new EventEmitter();
     const errors = [];
     const kills = [];
@@ -45,29 +59,28 @@ for (const [first, second, status] of Object.keys(unitStatus).flatMap((first) =>
       assert.equal(signals.listenerCount("SIGHUP"), 1);
       child.emit("close", 7);
     };
-    const start = (node, args, { env, stdio }) => {
+    const start = (node, args, { env: workerEnv, stdio }) => {
       assert.equal(node, process.execPath);
       assert.match(args.at(-1), /proof-worker\.mjs$/);
-      assert.deepEqual(env, { PATH: "/bin", PMS_PROOF_DEBUG_CONSOLE: "1" });
+      assert.deepEqual(workerEnv, { PATH: "/bin", ...(env.PMS_PROOF_DEBUG_CONSOLE && { PMS_PROOF_DEBUG_CONSOLE: "1" }) });
       assert.deepEqual(stdio, ["pipe", "inherit", "inherit"]);
       signals.emit(first);
       return child;
     };
-    assert.equal(await launchProof({ env: { PATH: "/bin", PMS_PROOF_DIR: "fixture directory", PMS_SPIKE_IMAGE: "",
-      PMS_SPIKE_PORT: "", PMS_PROOF_DEBUG_CONSOLE: "1" }, signals, start, stderr: (...args) => errors.push(args) }), status);
+    assert.equal(await launchProof({ env, signals, start, stderr: (...args) => errors.push(args) }), status);
     assert.deepEqual(errors, []);
     assert.deepEqual(kills, [first]);
     assert.equal(signals.listenerCount("SIGTERM"), 0);
-    assert.equal(await launchProof({ env: { PMS_SPIKE_IMAGE: "override", PMS_PROOF_DIR: "fixture directory" },
+    assert.equal(await launchProof({ env: { ...env, PMS_SPIKE_IMAGE: "override" },
       start: () => assert.fail("spawned worker"), stderr: (...args) => errors.push(args) }), 1);
     assert.deepEqual(errors, [['{"verdict":"FAIL","code":"image-override"}']]);
-  }, { first, second, status });
+  }, { first, second, status, env: { PATH: "/bin", PMS_PROOF_DIR: "fixture directory", PMS_SPIKE_IMAGE: "", PMS_SPIKE_PORT: "" } });
 }
 
 for (const [signal, status] of Object.entries(unitStatus)) {
   for (const errorFirst of [false, true]) {
     const order = errorFirst ? "a worker error then " + signal : signal + " then a worker error";
-    isolatedTest("proof entrypoint forwards and reports " + order, async ({ signal, status, errorFirst }) => {
+    isolatedTest("proof entrypoint forwards and reports " + order, async ({ signal, status, errorFirst, env }) => {
       const signals = new EventEmitter();
       const errors = [];
       const kills = [];
@@ -84,11 +97,10 @@ for (const [signal, status] of Object.entries(unitStatus)) {
         if (!errorFirst) signals.emit(signal);
         return child;
       };
-      assert.equal(await launchProof({ env: { PMS_PROOF_DIR: "fixture directory" }, signals, start,
-        stderr: (...args) => errors.push(args) }), status);
+      assert.equal(await launchProof({ env, signals, start, stderr: (...args) => errors.push(args) }), status);
       assert.deepEqual(kills, [signal]);
       assert.deepEqual(errors, [['{"verdict":"FAIL","code":"worker"}']]);
-    }, { signal, status, errorFirst });
+    }, { signal, status, errorFirst, env: { PMS_PROOF_DIR: "fixture directory" } });
   }
 }
 
@@ -112,15 +124,14 @@ test("proof entrypoint preserves the worker close status after EPIPE without log
   assert.equal(result.stdout, "");
 });
 
-isolatedTest("proof entrypoint keeps waiting for the worker to close after an error", async () => {
+isolatedTest("proof entrypoint keeps waiting for the worker to close after an error", async ({ env }) => {
   const signals = new EventEmitter();
   const errors = [];
   const child = new EventEmitter();
   const ended = new Promise((resolve) => {
     child.stdin = Object.assign(new EventEmitter(), { end: (data) => resolve(assert.equal(data, "fixture directory")) });
   });
-  const result = launchProof({ env: { PMS_PROOF_DIR: "fixture directory" }, signals, start: () => child,
-    stderr: (...args) => errors.push(args) });
+  const result = launchProof({ env, signals, start: () => child, stderr: (...args) => errors.push(args) });
   await ended;
   child.emit("error", new Error("fixture message"));
   await new Promise(setImmediate);
@@ -129,14 +140,15 @@ isolatedTest("proof entrypoint keeps waiting for the worker to close after an er
   assert.equal(await result, 1);
   assert.equal(signals.listenerCount("SIGTERM"), 0);
   assert.deepEqual(errors, [['{"verdict":"FAIL","code":"worker"}']]);
-}, {});
+}, { env: { PMS_PROOF_DIR: "fixture directory" } });
 
 const axes = [
   ["existing", "relative", "dot-relative", "parent-relative", "missing", "empty", "unset"],
   ["unset", "empty", "split", "spaces", "newlines", "tagged", "pinned"],
   ["unset", "empty", "on"],
   ["unset", "empty", "on"],
-  ["accepted", "failed", "killed", "spawn-error", "SIGINT", "SIGTERM", "SIGHUP", "during-spawn"],
+  ["accepted", "failed", "killed", "spawn-error", "SIGINT", "SIGTERM", "SIGHUP", "during-spawn",
+    "running-SIGINT", "running-SIGTERM", "running-SIGHUP"],
 ];
 const product = (axes) => axes.reduce((rows, axis) => rows.flatMap((row) => axis.map((value) => [...row, value])), [[]]);
 const pairs = (row) => row.flatMap((left, i) => row.slice(i + 1).map((right, j) => JSON.stringify([i, i + j + 1, left, right])));
@@ -193,7 +205,7 @@ const { packageManager, scripts } = JSON.parse(await readFile("package.json", "u
 const recipe = scripts.proof;
 assert.equal(recipe, "exec sh spike/proof-launch.sh");
 const traceArgs = ["-D", "-f", "-e", "trace=execve,execveat", "-s", "65535", "-xx"];
-const preImport = "./spike/check-before-kill.mjs";
+const killScript = "spike/check-before-kill.mjs";
 const signalStatus = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
 const settings = [
   "PATH", "HOME", "PMS_PROOF_DIR", "PMS_PROOF_OFFLINE_ONLY", "PMS_PROOF_DEBUG_CONSOLE",
@@ -212,22 +224,20 @@ async function findStrace() {
 }
 const strace = await findStrace();
 // The launcher runs as "node <flag> spike/proof.mjs" and the worker as
-// "<execPath> [--import <preload>] <flag> <worker>", each with its default
+// "<execPath> <flag> <worker>", each with its default
 // title (argv[0]). Any other title or command line counts as a leak.
 const privateCheckSource = `
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const flag = ${JSON.stringify(nodeFlag)};
 const launcherCmdline = ["node", flag, ${JSON.stringify(proofScript)}, ""].join("\\0");
-const preload = ${JSON.stringify(preImport)};
 function leak(check) {
   writeFileSync("leak", check);
   process.exit(79);
 }
 export function checkWorker() {
   const worker = join(import.meta.dirname, "proof-worker.mjs");
-  const killed = existsSync(join(import.meta.dirname, "check-before-kill.mjs"));
-  const workerCmdline = [process.execPath, ...(killed ? ["--import", preload] : []), flag, worker, ""].join("\\0");
+  const workerCmdline = [process.execPath, flag, worker, ""].join("\\0");
   if (process.argv.length !== 2 || process.argv[0] !== process.execPath || process.argv[1] !== worker) leak("worker argv");
   if (process.argv0 !== process.execPath) leak("worker argv0");
   if (process.title !== process.execPath || readFileSync("/proc/self/cmdline", "utf8") !== workerCmdline) leak("worker title");
@@ -240,9 +250,9 @@ export function checkLauncher(check) {
 }
 `;
 const workerSource = `
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { checkWorker } from "./private-check.mjs";
-writeFileSync("worker-imported", "");
+appendFileSync("worker-imported", "1");
 checkWorker();
 if (!existsSync("launcher.json")) {
   const pid = process.ppid;
@@ -294,14 +304,14 @@ async function makeFixture(dir, outcome, production, { exitListener = false } = 
   for (const file of ["proof-launch.sh", "proof-safety.mjs", "safety.mjs"]) {
     await copyFile(join("spike", file), join(spike, file));
   }
-  await writeFile(join(dir, workerScript), workerSource);
+  await writeFile(join(dir, workerScript), (outcome === "killed" ? 'import "./check-before-kill.mjs";\n' : "") + workerSource);
   await writeFile(join(spike, "private-check.mjs"), privateCheckSource);
   if (outcome === "killed") {
-    await writeFile(join(dir, preImport), [
-      'import { writeFileSync } from "node:fs";',
+    await writeFile(join(dir, killScript), [
+      'import { appendFileSync } from "node:fs";',
       'import { checkWorker } from "./private-check.mjs";',
       'checkWorker();',
-      'writeFileSync("checked-before-kill", "");',
+      'appendFileSync("checked-before-kill", "1");',
       'process.kill(process.pid, "SIGKILL");',
     ].join("\n"));
   }
@@ -365,7 +375,6 @@ async function makeFixture(dir, outcome, production, { exitListener = false } = 
     '    checkLauncher("launcher spawn title");',
     '    writeFileSync("spawn-called", "");',
     '    if (outcome === "spawn-error") options = { ...options, cwd: "nonexistent-worker-cwd" };',
-    '    if (outcome === "killed") args = ["--import", ' + JSON.stringify(preImport) + ', ...args];',
     '    const worker = spawn(command, args, options);',
     '    worker.once("spawn", () => writeFileSync("spawned", ""));',
     '    if (outcome === "during-spawn") {',
@@ -394,7 +403,7 @@ async function makeFixture(dir, outcome, production, { exitListener = false } = 
   if (outcome === "during-spawn" || outcome.startsWith("running-")) await writeFile(join(dir, "stub-wait"), "");
 }
 
-const customStarts = ["spawn-error", "killed", "during-spawn"];
+const customStarts = ["spawn-error", "during-spawn"];
 const jobStopped = (status) => /^State:\s+T\b/m.test(status);
 
 async function allThreadsStopped(taskDir) {
@@ -531,6 +540,11 @@ async function launch(dir, env, { cancel, ready, during, bashShim, inheritedShel
   }
 }
 
+const count = (path) => readFile(path, "utf8").catch((error) => {
+  if (error.code !== "ENOENT") throw error;
+  return "";
+});
+
 const present = (path) => stat(path).then(() => true, (error) => {
   if (error.code !== "ENOENT") throw error;
   return false;
@@ -632,10 +646,12 @@ async function runRow(t, [folder, image, offline, debug, outcome], {
   assert.equal(out.toString(), expectedOutput);
   assert.deepEqual(JSON.parse(await readFile(join(dir, "launcher.json"), "utf8")).env,
     Object.fromEntries(settings.map((key) => [key, allowed[key] ?? ""])));
-  for (const [file, want] of [["spawn-called", attempted && custom], ["spawned", spawned && custom], ["worker-imported", imported]]) {
+  for (const [file, want] of [["spawn-called", attempted && custom], ["spawned", spawned && custom]]) {
     assert.equal(await present(join(dir, file)), want, file);
   }
-  assert.equal(await present(join(dir, "checked-before-kill")), spawned && outcome === "killed");
+  // Each started worker appends one mark, so a second launch fails even without strace.
+  assert.equal(await count(join(dir, "worker-imported")), imported ? "1" : "");
+  assert.equal(await count(join(dir, "checked-before-kill")), spawned && outcome === "killed" ? "1" : "");
   if (imported) assert.equal(await readFile(join(dir, "worker-input.json"), "utf8"), expectedInput);
   if ((during || running) && imported) {
     assert.equal(await readFile(join(dir, "cleaned-" + cancel), "utf8"), cleanExit ? "0" : cancel === "SIGTERM" ? "1" : "37");
@@ -643,7 +659,7 @@ async function runRow(t, [folder, image, offline, debug, outcome], {
   if (trace) {
     expected.push(["env", "-i", "-S", split], ["node", nodeFlag, proofScript]);
     if (spawned) expected.push([
-      process.execPath, ...(outcome === "killed" ? ["--import", preImport] : []), nodeFlag, await realpath(join(dir, workerScript)),
+      process.execPath, nodeFlag, await realpath(join(dir, workerScript)),
     ]);
     await assertTrace(trace, expected, privateValues);
   }
@@ -677,7 +693,7 @@ for (const debug of ["", "1"]) {
       assert.equal(await present(join(dir, "launcher-exit-checked")), true);
       assert.equal(result.status, 0, result.stderr);
       assert.equal(result.stderr, "", "an accepted launch writes nothing to stderr");
-      assert.equal(await present(join(dir, "worker-imported")), true);
+      assert.equal(await count(join(dir, "worker-imported")), "1");
       // Both streams are exact: stdout is only the stub worker's own line.
       const input = await readFile(join(dir, "worker-input.json"), "utf8");
       assert.equal(result.stdout, input + "\n", "an accepted launch writes only the worker's output to stdout");
@@ -698,7 +714,7 @@ for (const signal of ["INT", "TERM", "HUP"]) {
     assert.ifError(result.error);
     assert.equal(await present(join(dir, "leak")), false);
     assert.equal(result.signal, "SIG" + signal);
-    assert.equal(await present(join(dir, "worker-imported")), false);
+    assert.equal(await count(join(dir, "worker-imported")), "");
   });
 }
 
