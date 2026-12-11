@@ -5,14 +5,17 @@ import { EventEmitter, once } from "node:events";
 import { constants } from "node:fs";
 import { access, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { constants as osConstants } from "node:os";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { launchProof } from "../spike/proof.mjs";
 import { DEFAULT_IMAGE } from "../spike/safety.mjs";
 
-for (const [first, second, status] of [["SIGTERM", "SIGINT", 143], ["SIGINT", "SIGTERM", 130]]) {
+const unitStatus = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
+const workerError = '{"verdict":"FAIL","code":"worker"}';
+for (const [first, second, status] of Object.keys(unitStatus).flatMap((first) => Object.keys(unitStatus)
+  .filter((second) => second !== first).map((second) => [first, second, unitStatus[first]]))) {
   test("proof entrypoint latches " + first + " before spawn returns and forwards the input through stdin", async () => {
     const signals = new EventEmitter();
     const errors = [];
@@ -38,13 +41,13 @@ for (const [first, second, status] of [["SIGTERM", "SIGINT", 143], ["SIGINT", "S
       PMS_SPIKE_PORT: "", PMS_PROOF_DEBUG_CONSOLE: "1" }, signals, start }), status);
     assert.deepEqual(kills, [first]);
     assert.equal(signals.listenerCount("SIGTERM"), 0);
-    assert.equal(await launchProof({ env: { PMS_SPIKE_IMAGE: "override" }, start: () => assert.fail("spawned worker"),
-      stderr: (line) => errors.push(JSON.parse(line)) }), 1);
-    assert.deepEqual(errors, [{ verdict: "FAIL", code: "image-override" }]);
+    assert.equal(await launchProof({ env: { PMS_SPIKE_IMAGE: "override", PMS_PROOF_DIR: "fixture directory" },
+      start: () => assert.fail("spawned worker"), stderr: (...args) => errors.push(args) }), 1);
+    assert.deepEqual(errors, [['{"verdict":"FAIL","code":"image-override"}']]);
   });
 }
 
-for (const [signal, status] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
+for (const [signal, status] of Object.entries(unitStatus)) {
   for (const errorFirst of [false, true]) {
     const order = errorFirst ? "a worker error then " + signal : signal + " then a worker error";
     test("proof entrypoint forwards and reports " + order, async () => {
@@ -64,9 +67,10 @@ for (const [signal, status] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 12
         if (!errorFirst) signals.emit(signal);
         return child;
       };
-      assert.equal(await launchProof({ env: {}, signals, start, stderr: (line) => errors.push(JSON.parse(line)) }), status);
+      assert.equal(await launchProof({ env: { PMS_PROOF_DIR: "fixture directory" }, signals, start,
+        stderr: (...args) => errors.push(args) }), status);
       assert.deepEqual(kills, [signal]);
-      assert.deepEqual(errors, [{ verdict: "FAIL", code: "worker" }]);
+      assert.deepEqual(errors, [[workerError]]);
     });
   }
 }
@@ -96,9 +100,10 @@ test("proof entrypoint keeps waiting for the worker to close after an error", as
   const errors = [];
   const child = new EventEmitter();
   const ended = new Promise((resolve) => {
-    child.stdin = Object.assign(new EventEmitter(), { end: resolve });
+    child.stdin = Object.assign(new EventEmitter(), { end: (data) => resolve(assert.equal(data, "fixture directory")) });
   });
-  const result = launchProof({ env: {}, signals, start: () => child, stderr: (line) => errors.push(JSON.parse(line)) });
+  const result = launchProof({ env: { PMS_PROOF_DIR: "fixture directory" }, signals, start: () => child,
+    stderr: (...args) => errors.push(args) });
   await ended;
   child.emit("error", new Error("fixture message"));
   await new Promise(setImmediate);
@@ -106,11 +111,11 @@ test("proof entrypoint keeps waiting for the worker to close after an error", as
   child.emit("close", 0);
   assert.equal(await result, 1);
   assert.equal(signals.listenerCount("SIGTERM"), 0);
-  assert.deepEqual(errors, [{ verdict: "FAIL", code: "worker" }]);
+  assert.deepEqual(errors, [[workerError]]);
 });
 
 const axes = [
-  ["existing", "missing", "empty", "unset"],
+  ["existing", "relative", "missing", "empty", "unset"],
   ["unset", "empty", "split", "spaces", "newlines", "tagged", "pinned"],
   ["unset", "empty", "on"],
   ["unset", "empty", "on"],
@@ -555,7 +560,8 @@ async function runRow(t, [folder, image, offline, debug, outcome], {
     DOCKER_CONFIG: "/" + mark.configParent + "/'équipe'\n" + mark.config,
     PLAYWRIGHT_BROWSERS_PATH: '/' + mark.browserParent + '/"δοκιμή"\\' + mark.browser + "\\dir",
   } : {};
-  const directory = { existing, missing, empty: "", unset: undefined }[folder];
+  // The launcher and worker run in the scratch folder, so a relative path names the same folder.
+  const directory = { existing, relative: relative(dir, existing), missing, empty: "", unset: undefined }[folder];
   const options = {
     PMS_PROOF_DIR: directory,
     PMS_SPIKE_IMAGE: imageValues[image],
@@ -587,7 +593,7 @@ async function runRow(t, [folder, image, offline, debug, outcome], {
   const workerKeys = ["PATH", "HOME", ...Object.keys(location), "PMS_SPIKE_PORT", "PMS_PROOF_OFFLINE_ONLY", "PMS_PROOF_DEBUG_CONSOLE"];
   const workerEnv = Object.fromEntries(workerKeys.filter((key) => allowed[key]).map((key) => [key, allowed[key]]));
   const expectedInput = JSON.stringify({ directory: directory ?? "", env: workerEnv });
-  const privateValues = [existing, drop, missing, ...Object.values(mark), ...Object.values(location), imageValues[image], heap]
+  const privateValues = [existing, relative(dir, existing), drop, missing, ...Object.values(mark), ...Object.values(location), imageValues[image], heap]
     .filter(Boolean).map((value) => Buffer.from(value));
 
   const { status, signal, out, err, trace, expected } = await launch(dir, env, { cancel, ready, during, bashShim, inheritedShellEnv });
