@@ -198,7 +198,7 @@ test("private phase closes the relay and removes the bridge before waiting on Ch
 });
 
 
-test("relay checks every upstream connection and latches a route change before dialing", async () => {
+test("relay checks every upstream connection and latches a route change before dialing", { skip: typeof process.getuid !== "function" }, async () => {
   const id = "a123abcdef45" + "0".repeat(52);
   const address = "172.20.0.2";
   let device = "br-a123abcdef45";

@@ -239,10 +239,13 @@ async function findStrace() {
     const path = await realpath(candidate).catch(() => undefined);
     if (!path) continue;
     if (await access(path, constants.X_OK).then(() => true, () => false)
-      && spawnSync(path, ["-V"], { env: environment("/var/tmp"), stdio: "ignore" }).status === 0) return path;
+      && spawnSync(path, [...traceArgs, "-o", "/dev/null", "/bin/true"], { env: environment("/var/tmp"), stdio: "ignore" }).status === 0) return path;
   }
 }
-const strace = await findStrace();
+const linux = { skip: process.platform !== "linux" && "requires Linux procfs and GNU env" };
+const strace = linux.skip ? undefined : await findStrace();
+if (!linux.skip && !strace) test("trace availability", (t) => t.diagnostic("strace probe failed; trace assertions skipped"));
+const linuxTest = (name, run) => test(name, linux, run);
 // The launcher runs as "node <flag> spike/proof.mjs" and the worker as
 // "<execPath> <flag> <worker>", each with its default
 // title (argv[0]). Any other title or command line counts as a leak.
@@ -737,12 +740,12 @@ async function runRow(t, [folder, image, offline, debug, outcome, setting = "con
 const extraRows = [["existing", "unset", "unset", "on", "running-SIGTERM-0"]];
 const rows = [...launchRows(), ...extraRows].flatMap((row) => [[...row, "configured"], [...row, "bare"]]);
 for (const row of rows) {
-  test("launcher matrix: " + row.join(" / "), (t) => runRow(t, row));
+  linuxTest("launcher matrix: " + row.join(" / "), (t) => runRow(t, row));
 }
 
 for (const debug of ["", "1"]) {
   for (const offline of ["", "1"]) {
-    test(`production launcher keeps private settings out of its live process title (debug=${debug}, offline=${offline})`, async (t) => {
+    linuxTest(`production launcher keeps private settings out of its live process title (debug=${debug}, offline=${offline})`, async (t) => {
       const dir = await scratch(t);
       await makeFixture(dir, "accepted", true);
       const marker = () => "pms-" + randomBytes(6).toString("hex");
@@ -772,7 +775,7 @@ for (const debug of ["", "1"]) {
 }
 
 for (const signal of ["INT", "TERM", "HUP"]) {
-  test(signal + " during the shell-to-Node handoff terminates before worker startup", async (t) => {
+  linuxTest(signal + " during the shell-to-Node handoff terminates before worker startup", async (t) => {
     const dir = await scratch(t);
     await makeFixture(dir, "accepted", true);
     await writeFile(join(dir, "env"), `#!/bin/sh\nkill -${signal} "$$"\nexec /usr/bin/env "$@"\n`, { mode: 0o755 });
@@ -787,19 +790,19 @@ for (const signal of ["INT", "TERM", "HUP"]) {
   });
 }
 
-test("accepted launch uses production spawn without worker arguments", (t) =>
+linuxTest("accepted launch uses production spawn without worker arguments", (t) =>
   runRow(t, ["existing", "unset", "unset", "unset", "accepted"], { production: true }));
 
-test("debug launch uses production spawn without worker arguments", (t) =>
+linuxTest("debug launch uses production spawn without worker arguments", (t) =>
   runRow(t, ["existing", "unset", "unset", "on", "accepted"], { production: true }));
 
-test("production launcher preserves an uncancelled worker exit 13", (t) =>
+linuxTest("production launcher preserves an uncancelled worker exit 13", (t) =>
   runRow(t, ["existing", "unset", "unset", "unset", "exit-13"], { production: true }));
 
-test("instrumented launcher checks privacy after an uncancelled worker exit 13", (t) =>
+linuxTest("instrumented launcher checks privacy after an uncancelled worker exit 13", (t) =>
   runRow(t, ["existing", "unset", "unset", "unset", "exit-13"]));
 
-test("the launcher exit check runs when an exit listener calls process.exit", async (t) => {
+linuxTest("the launcher exit check runs when an exit listener calls process.exit", async (t) => {
   const dir = await scratch(t);
   await makeFixture(dir, "exit-13", false, { exitListener: true });
   await writeFile(join(dir, "exit-title"), "zq7exit" + randomBytes(6).toString("hex"));
@@ -809,16 +812,16 @@ test("the launcher exit check runs when an exit listener calls process.exit", as
   assert.equal(await readFile(join(dir, "leak"), "utf8"), "launcher exit title");
 });
 
-test("launcher trace resolves the worker path under symlinked scratch", (t) =>
+linuxTest("launcher trace resolves the worker path under symlinked scratch", (t) =>
   runRow(t, ["existing", "unset", "unset", "unset", "accepted"], { symlinked: true }));
 
-test("launcher retains bare-environment acceptance and refusal", async (t) => {
+linuxTest("launcher retains bare-environment acceptance and refusal", async (t) => {
   for (const image of ["unset", "split"]) {
     await t.test(image, (t) => runRow(t, ["unset", image, "unset", "unset", "accepted"], { configured: false }));
   }
 });
 
-test("proof launcher handles inherited names and a pending native signal", async (t) => {
+linuxTest("proof launcher handles inherited names and a pending native signal", async (t) => {
   const padding = Object.fromEntries(Array.from({ length: 24 }, (_, i) => ["PROOF_PADDING_" + i + "_" + "a".repeat(64_000), "discard"]));
   for (const [name, extra] of [
     ["large environment", padding], ["newline name", { "fixture\nname": "discard" }], ["glob name", { "fixture*": "discard" }],
@@ -828,16 +831,16 @@ test("proof launcher handles inherited names and a pending native signal", async
   }
 });
 
-test("pnpm PID-only cancellation waits for running-worker cleanup", async (t) => {
+linuxTest("pnpm PID-only cancellation waits for running-worker cleanup", async (t) => {
   for (const signal of Object.keys(signalStatus)) {
     await t.test(signal, (t) => runRow(t, ["existing", "unset", "unset", "unset", "running-" + signal]));
   }
 });
 
-test("the recipe hook leaves a Bash pnpm shim alone", (t) =>
+linuxTest("the recipe hook leaves a Bash pnpm shim alone", (t) =>
   runRow(t, ["existing", "unset", "unset", "on", "SIGHUP"], { bashShim: true }));
 
-test("pnpm fixtures discard inherited Bash startup modes", async (t) => {
+linuxTest("pnpm fixtures discard inherited Bash startup modes", async (t) => {
   for (const inheritedShellEnv of [{ POSIXLY_CORRECT: "1" }, { SHELLOPTS: "posix" }]) {
     await t.test(Object.keys(inheritedShellEnv)[0], (t) =>
       runRow(t, ["existing", "unset", "unset", "on", "SIGHUP"], { inheritedShellEnv }));
