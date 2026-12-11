@@ -169,6 +169,7 @@ verified daemon by resource name and, for the container, by the label `pms-realh
 using the suffix of the recorded container name. If daemon-side completion cannot be established,
 keep the record and treat cleanup as unconfirmed even if the listings are empty. Process exit or an unbound relay does not prove removal.
 The proof captures console output and attempts private server teardown before scanning that output.
+A failed Chromium launch leaves its `/var/tmp/pms-proof-build-*` folder in place.
 Before removing any leftover `/var/tmp/pms-proof-build-*` folder, check that no Chromium process
 still uses it. Results report retained scratch as `phaseB.scratch: "retained"`. If removal
 continues to fail after the pre-scan retry, the server may remain running until recovery.

@@ -5,7 +5,7 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { argon2Sync } from "node:crypto";
 import { EventEmitter } from "node:events";
-import fsPromises, { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
@@ -1101,184 +1101,53 @@ test("fallback browser failure preserves the original page setup error", linuxDo
   assert.equal(await runner.browserStopped(35_000), false);
 });
 
-test("rejected Chromium launch waits for scratch users to disappear", linuxDocker, async (t) => {
-  const parent = await realpath(await scratch(t));
-  const work = join(parent, "results");
-  await mkdir(work);
-  const buildScratch = join(parent, "build-scratch");
-  await mkdir(buildScratch);
-  const procRoot = join(work, "proc");
-  await mkdir(join(procRoot, "123"), { recursive: true });
-  const cmdline = join(procRoot, "123", "cmdline");
-  await writeFile(cmdline, `chromium\0--user-data-dir=${buildScratch}/profile\0`);
-  const alias = join(work, "scratch-link");
-  await symlink(buildScratch, alias);
-  const error = new Error("fixture launch rejection");
-  const host = fakeHost({ onLaunch: async ({ env }) => {
-    assert.equal(env.TMPDIR, join(buildScratch, "tmp"));
-    throw error;
-  } });
-  const runner = await realhost(work, { scratch: alias, privateRun: true, port: 18088,
-    dependencies: { ...host.dependencies, procRoot } });
-  try {
-    await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }),
-      (actual) => actual === error);
-    const { readFile: read, readdir: list, stat: info } = fsPromises;
-    const entries = ["101", "102", "103", "foreign", "104", "105", "106", "1234567"];
-    const matching = `/opt/fixture/chrome\0--no-sandbox\0--user-data-dir=${buildScratch}/profile\0`;
-    const sibling = `chromium\0--user-data-dir=${join(parent, "sibling")}/profile\0`;
-    let reads = 0;
-    const scanTimes = [];
-    let now = 0;
-    let mode = "poll";
-    const seen = [];
-    const lateRead = Promise.withResolvers();
-    const started = Promise.withResolvers();
-    const release = Promise.withResolvers();
-    const settled = Promise.withResolvers();
-    let listings = 0;
-    let stats = 0;
-    t.mock.method(process, "getuid", () => 1000);
-    fsPromises.readdir = async (path, ...args) => {
-      if (path !== procRoot) return list(path, ...args);
-      if (++listings === 1 && mode === "list-error") throw Object.assign(new Error("fixture EIO"), { code: "EIO" });
-      return entries;
-    };
-    fsPromises.stat = async (path, ...args) => {
-      if (!path.startsWith(procRoot + "/")) return info(path, ...args);
-      if (++stats === 1 && mode === "stat-error") throw Object.assign(new Error("fixture EIO"), { code: "EIO" });
-      if (path.endsWith("/105")) throw Object.assign(new Error("fixture exited"), { code: "ENOENT" });
-      return { uid: path.endsWith("/103") ? 1001 : path.endsWith("/106") ? 999 : 1000 };
-    };
-    fsPromises.readFile = async (path, ...args) => {
-      if (!path.startsWith(procRoot + "/")) return read(path, ...args);
-      const pid = path.split("/").at(-2);
-      seen.push(pid);
-      if (pid === "101") return sibling;
-      if (pid === "102") throw Object.assign(new Error("fixture exited"), { code: "ENOENT" });
-      if (pid === "104") throw Object.assign(new Error("fixture exited"), { code: "ESRCH" });
-      if (pid !== "1234567") return matching;
-      scanTimes.push(now);
-      if (mode === "late-read") { await lateRead.promise; return matching; }
-      if (mode === "error" && scanTimes.length === 1) throw Object.assign(new Error("fixture read failure"), { code: "EIO" });
-      if (mode === "error") return sibling;
-      if (mode === "persistent") return matching;
-      if (mode === "hold") {
-        if (scanTimes.length === 1) return matching;
-        started.resolve();
-        await release.promise;
-        settled.resolve();
-        return sibling;
-      }
-      return ++reads <= 2 ? matching : sibling;
-    };
-    syncBuiltinESMExports();
-    try {
-      assert.equal(await runner.browserStopped(5_000), true);
-      assert.equal(reads, 3);
-      assert.deepEqual(seen, Array.from({ length: 3 }, () => ["101", "102", "104", "1234567"]).flat());
-      mode = "error";
-      scanTimes.length = 0;
-      assert.equal(await runner.browserStopped(5_000), false);
-      assert.deepEqual(scanTimes, [0]);
-
-      for (const operation of ["list", "stat"]) {
-        mode = operation + "-error";
-        listings = stats = 0;
-        seen.length = 0;
-        assert.equal(await runner.browserStopped(5_000), false);
-        assert.equal(listings, 1);
-        assert.equal(stats, operation === "stat" ? 1 : 0);
-        assert.deepEqual(seen, []);
-      }
-
-      let clockReads = 0;
-      const clockLimit = 200;
-      t.mock.method(performance, "now", () => {
-        if (++clockReads > clockLimit) throw new Error("fixture clock read limit");
-        return now;
-      });
-      t.mock.timers.enable({ apis: ["setTimeout"] });
-      const advance = async (ms) => {
-        now += ms;
-        t.mock.timers.tick(ms);
-        await nextTurn();
-      };
-      const pending = Symbol();
-      const status = (promise) => Promise.race([promise, nextTurn(pending)]);
-
-      mode = "persistent";
-      scanTimes.length = 0;
-      const persistent = runner.browserStopped(150);
-      await advance(0);
-      assert.deepEqual(scanTimes, [0]);
-      await advance(99);
-      assert.deepEqual(scanTimes, [0]);
-      await advance(1);
-      assert.deepEqual(scanTimes, [0, 100]);
-      await advance(49);
-      assert.equal(await status(persistent), pending);
-      await advance(1);
-      assert.equal(await status(persistent), false);
-      assert.deepEqual(scanTimes, [0, 100]);
-
-      mode = "late-read";
-      const late = runner.browserStopped(150);
-      await advance(0);
-      await advance(140);
-      lateRead.resolve();
-      await advance(0);
-      await advance(9);
-      assert.equal(await status(late), pending);
-      await advance(1);
-      assert.equal(await status(late), false);
-      assert.ok(clockReads < clockLimit);
-
-      mode = "hold";
-      scanTimes.length = 0;
-      const start = now;
-      const stopped = runner.browserStopped(35_000);
-      await advance(0);
-      await advance(100);
-      assert.deepEqual(scanTimes, [start, start + 100]);
-      await started.promise;
-      await advance(34_899);
-      assert.equal(await status(stopped), pending);
-      await advance(1);
-      assert.equal(await status(stopped), false);
-      assert.ok(clockReads < clockLimit);
-    } finally {
-      lateRead.resolve();
-      release.resolve();
-      if (mode === "hold" && scanTimes.length >= 2) {
-        await settled.promise;
-        await nextTurn();
-      }
-      fsPromises.readFile = read;
-      fsPromises.readdir = list;
-      fsPromises.stat = info;
-      syncBuiltinESMExports();
-    }
-  } finally {
-    assert.equal(runner.cleanup(), true);
-  }
-});
-
-test("abort during a resolved launch keeps the rejected close tracked", linuxDocker, async (t) => {
-  const work = await scratch(t);
-  const controller = new AbortController();
-  const interruption = new Error("fixture interruption");
-  const host = fakeHost({
-    onLaunch: async () => controller.abort(interruption),
-    onBrowserClose: async () => { throw new Error("fixture close failure"); },
+test("rejected Chromium launch retains scratch and preserves the phase error", linuxDocker, async (t) => {
+  const host = fakeHost({ onLaunch: async () => { throw new Error("fixture launch rejection"); } });
+  let scratchPath, results;
+  const exit = await runProof("fixture", {
+    offline: false, offlineRun: async () => offlineResult,
+    makeRunner: async (out, options) => {
+      scratchPath = options.scratch;
+      t.after(() => rm(scratchPath, { recursive: true, force: true }));
+      t.after(() => rm(out, { recursive: true, force: true }));
+      const runner = await realhost(out, { ...options, port: 18088, dependencies: host.dependencies });
+      return { ...runner, zipOf: async () => Buffer.alloc(0), async browserStopped(ms) {
+        const stopped = await Promise.race([runner.browserStopped(ms), nextTurn("pending")]);
+        assert.equal(stopped, false);
+        return stopped;
+      } };
+    },
+    remove: async () => assert.fail("scratch removed after rejected launch"),
+    output: () => {},
+    write: async (_path, data) => { results = JSON.parse(data); },
   });
-  const runner = await realhost(work, { privateRun: true, port: 18088, signal: controller.signal,
-    dependencies: { ...host.dependencies, procRoot: work } });
-  await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }),
-    (actual) => actual === interruption);
-  assert.equal(await runner.browserStopped(35_000), false);
-  assert.equal(runner.cleanup(), true);
+  assert.equal(exit, 1);
+  assert.equal((await stat(scratchPath)).isDirectory(), true);
+  assert.equal(results.phaseB.code, "server");
+  assert.equal(results.phaseB.cleanup, "failed");
+  assert.equal(results.phaseB.scratch, "retained");
 });
+
+for (const closeRejects of [false, true]) {
+  test(`abort during a resolved launch follows browser close (rejects: ${closeRejects})`, linuxDocker, async (t) => {
+    const work = await scratch(t);
+    const controller = new AbortController();
+    const interruption = new Error("fixture interruption");
+    const host = fakeHost({
+      onLaunch: async () => controller.abort(interruption),
+      onBrowserClose: async () => { if (closeRejects) throw new Error("fixture close failure"); },
+    });
+    const runner = await realhost(work, { privateRun: true, port: 18088, signal: controller.signal,
+      dependencies: host.dependencies });
+    try {
+      await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }),
+        (actual) => actual === interruption);
+      assert.equal(await runner.browserStopped(35_000), !closeRejects);
+    } finally {
+      assert.equal(runner.cleanup(), true);
+    }
+  });
+}
 
 test("empty console capture is scored after retrying private removal", linuxDocker, async (t) => {
   const work = await scratch(t);
@@ -1628,7 +1497,7 @@ test("private build aborts the subprocess group and waits for exit before removi
 test("private build packages from the staged directory under scratch", linuxDocker, async (t) => {
   const work = await scratch(t);
   const buildScratch = await scratch(t);
-  const packageDir = join(await realpath(buildScratch), "addon", "package");
+  const packageDir = join(buildScratch, "addon", "package");
   const host = fakeHost();
   const calls = [];
   host.dependencies.buildProcess = async (command, args, { cwd }) => {
