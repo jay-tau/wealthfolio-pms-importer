@@ -700,20 +700,42 @@ function spyRecoveryRename(t, path, inspect) {
 }
 
 test("unconfirmed recovery update atomically replaces the pending record", linuxDocker, async (t) => {
-  const work = await scratch(t);
+  const work = await realpath(await scratch(t));
   const path = join(work, "docker-recovery.json");
   const host = fakeHost({ failCleanup: "network" });
+  const synced = [];
+  let observe = false;
+  host.dependencies.syncRecovery = (fd) => {
+    if (observe) {
+      const file = fs.readlinkSync(`/proc/self/fd/${fd}`);
+      if (file === work) {
+        synced.push(["directory", JSON.parse(readFileSync(path, "utf8")), fs.existsSync(staged)]);
+      } else {
+        synced.push(["stage", JSON.parse(readFileSync(file, "utf8"))]);
+      }
+    }
+    fsyncSync(fd);
+  };
+  let staged;
   const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
   assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }), false);
   const fd = openSync(path, "r");
   t.after(() => closeSync(fd));
   let renames = 0;
   let destinationInode;
-  spyRecoveryRename(t, path, () => {
+  spyRecoveryRename(t, path, (from) => {
+    staged = from;
     renames++;
     destinationInode = statSync(path).ino;
+    synced.push(["rename"]);
   });
+  observe = true;
   assert.equal(runner.cleanup(), false);
+  const expected = {
+    dockerHost: "unix:///fixture.sock", daemonId, containerName: host.containerName,
+    networkName: host.networkName, containerId: container, state: "unconfirmed",
+  };
+  assert.deepEqual(synced, [["stage", expected], ["rename"], ["directory", expected, false]]);
   assert.equal(renames, 1);
   assert.equal(destinationInode, fstatSync(fd).ino);
   assert.equal(JSON.parse(readFileSync(fd, "utf8")).state, "pending");
@@ -810,6 +832,7 @@ test("private recovery record precedes creation and is removed after confirmed c
       assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), updated());
       assert.throws(() => statSync(synced[3]), { code: "ENOENT" });
     }
+    if (synced.length === 5) assert.throws(() => statSync(path), { code: "ENOENT" });
     synced.push(file);
     fsyncSync(fd);
   };
@@ -832,7 +855,27 @@ test("private recovery record precedes creation and is removed after confirmed c
     });
   }, { symbols: [] }), true);
   assert.equal(runner.cleanup(), true);
+  assert.deepEqual(synced.slice(5), [work]);
   await assert.rejects(stat(path), { code: "ENOENT" });
+});
+
+test("confirmed recovery deletion retries a failed directory sync", linuxDocker, async (t) => {
+  const work = await scratch(t);
+  const path = join(work, "docker-recovery.json");
+  const host = fakeHost();
+  let deleting = false;
+  let syncs = 0;
+  host.dependencies.syncRecovery = (fd) => {
+    if (deleting && ++syncs === 1) throw new Error("fixture deletion sync failure");
+    fsyncSync(fd);
+  };
+  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+  assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }), true);
+  deleting = true;
+  assert.equal(runner.cleanup(), false);
+  await assert.rejects(stat(path), { code: "ENOENT" });
+  assert.equal(runner.cleanup(), true);
+  assert.equal(syncs, 2);
 });
 
 test("recovery sync failure stops before Docker resource creation", linuxDocker, async (t) => {

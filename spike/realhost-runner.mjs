@@ -404,15 +404,16 @@ export async function realhost(work, {
     const details = "docker-recovery.json";
     const recoveryPath = join(work, details);
     const names = { containerName: `pms-realhost-${nonce}`, networkName: network };
+    const syncDirectory = (directory) => {
+      const fd = openRecovery(directory, constants.O_RDONLY | constants.O_DIRECTORY);
+      try { syncRecovery(fd); }
+      finally { closeSync(fd); }
+    };
     let recoveryWritten = false;
+    let recoveryUnlinked = false;
     const writeRecovery = (state, containerId, initial = false) => {
       const record = { dockerHost: DOCKER, daemonId, ...names, containerId, state };
       const path = initial ? recoveryPath : recoveryPath + "." + nonce + ".tmp";
-      const syncDirectory = (directory) => {
-        const fd = openRecovery(directory, constants.O_RDONLY | constants.O_DIRECTORY);
-        try { syncRecovery(fd); }
-        finally { closeSync(fd); }
-      };
       const fd = openRecovery(path, "wx", 0o600);
       try {
         try {
@@ -434,7 +435,11 @@ export async function realhost(work, {
       const { ok: confirmed } = removePrivate();
       if (recoveryWritten && confirmed) {
         try {
-          unlinkSync(recoveryPath);
+          if (!recoveryUnlinked) {
+            unlinkSync(recoveryPath);
+            recoveryUnlinked = true;
+          }
+          syncDirectory(work);
           recoveryWritten = false;
         } catch {
           return { ok: false };
