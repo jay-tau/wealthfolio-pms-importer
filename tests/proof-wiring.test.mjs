@@ -1101,32 +1101,40 @@ test("fallback browser failure preserves the original page setup error", linuxDo
   assert.equal(await runner.browserStopped(35_000), false);
 });
 
-test("rejected Chromium launch retains scratch and preserves the phase error", linuxDocker, async (t) => {
-  const host = fakeHost({ onLaunch: async () => { throw new Error("fixture launch rejection"); } });
-  let scratchPath, results;
-  const exit = await runProof("fixture", {
-    offline: false, offlineRun: async () => offlineResult,
-    makeRunner: async (out, options) => {
-      scratchPath = options.scratch;
-      t.after(() => rm(scratchPath, { recursive: true, force: true }));
-      t.after(() => rm(out, { recursive: true, force: true }));
-      const runner = await realhost(out, { ...options, port: 18088, dependencies: host.dependencies });
-      return { ...runner, zipOf: async () => Buffer.alloc(0), async browserStopped(ms) {
-        const stopped = await Promise.race([runner.browserStopped(ms), nextTurn("pending")]);
-        assert.equal(stopped, false);
-        return stopped;
-      } };
-    },
-    remove: async () => assert.fail("scratch removed after rejected launch"),
-    output: () => {},
-    write: async (_path, data) => { results = JSON.parse(data); },
+for (const abortLaunch of [false, true]) {
+  test(`rejected Chromium launch retains scratch and preserves the phase error (abort: ${abortLaunch})`, linuxDocker, async (t) => {
+    const signals = new EventEmitter();
+    const host = fakeHost({ onLaunch: async () => {
+      await nextTurn();
+      if (abortLaunch) signals.emit("SIGTERM");
+      throw new Error("fixture launch rejection");
+    } });
+    let scratchPath, results;
+    const exit = await runProof("fixture", {
+      signals, offline: false, offlineRun: async () => offlineResult,
+      makeRunner: async (out, options) => {
+        scratchPath = options.scratch;
+        t.after(() => rm(scratchPath, { recursive: true, force: true }));
+        t.after(() => rm(out, { recursive: true, force: true }));
+        const runner = await realhost(out, { ...options, port: 18088, dependencies: host.dependencies });
+        return { ...runner, zipOf: async () => Buffer.alloc(0), async browserStopped(ms) {
+          const stopped = await Promise.race([runner.browserStopped(ms), nextTurn("pending")]);
+          assert.equal(stopped, false);
+          return stopped;
+        } };
+      },
+      remove: async () => assert.fail("scratch removed after rejected launch"),
+      output: () => {},
+      write: async (_path, data) => { results = JSON.parse(data); },
+    });
+    assert.equal(exit, 1);
+    assert.equal((await stat(scratchPath)).isDirectory(), true);
+    assert.equal(results.phaseB.verdict, "FAIL");
+    assert.equal(results.phaseB.code, "server");
+    assert.equal(results.phaseB.cleanup, "failed");
+    assert.equal(results.phaseB.scratch, "retained");
   });
-  assert.equal(exit, 1);
-  assert.equal((await stat(scratchPath)).isDirectory(), true);
-  assert.equal(results.phaseB.code, "server");
-  assert.equal(results.phaseB.cleanup, "failed");
-  assert.equal(results.phaseB.scratch, "retained");
-});
+}
 
 for (const closeRejects of [false, true]) {
   test(`abort during a resolved launch follows browser close (rejects: ${closeRejects})`, linuxDocker, async (t) => {
