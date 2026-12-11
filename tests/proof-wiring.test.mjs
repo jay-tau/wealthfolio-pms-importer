@@ -5,7 +5,7 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { argon2Sync } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import fsPromises, { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
@@ -537,17 +537,15 @@ test("private runner launches an explicit executable from a full or headless-she
       }
       const controller = new AbortController();
       const interruption = new Error("fixture lookup interruption");
-      if (abortLookup) {
-        const load = host.dependencies.loadChromium;
-        host.dependencies.loadChromium = async () => ({
-          ...await load(),
-          executablePath() {
-            controller.abort(interruption);
-            return fullBinary;
-          },
-        });
-      }
       const runner = await realhost(work, { privateRun: true, port: 18088, signal: controller.signal, dependencies: host.dependencies });
+      const access = fsPromises.access;
+      if (abortLookup) {
+        fsPromises.access = async (path, ...args) => {
+          await access(path, ...args);
+          if (path === wantedBinary) controller.abort(interruption);
+        };
+        syncBuiltinESMExports();
+      }
       try {
         const result = runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] });
         if (abortLookup) {
@@ -559,6 +557,10 @@ test("private runner launches an explicit executable from a full or headless-she
           assert.ok(host.calls.includes("launch"));
         }
       } finally {
+        if (abortLookup) {
+          fsPromises.access = access;
+          syncBuiltinESMExports();
+        }
         assert.equal(runner.cleanup(), true);
       }
     };
@@ -1282,41 +1284,60 @@ test("abort during executable validation leaves browser shutdown confirmed", lin
   }
 });
 
-test("normal browser close remains tracked after teardown times out", linuxDocker, async (t) => {
-  const work = await scratch(t);
-  const controller = new AbortController();
-  const started = Promise.withResolvers();
-  const close = Promise.withResolvers();
-  const host = fakeHost({ onBrowserClose: () => {
-    t.mock.timers.enable({ apis: ["setTimeout"] });
-    started.resolve();
-    return close.promise;
-  } });
-  const runner = await realhost(work, { privateRun: true, port: 18088, signal: controller.signal, dependencies: host.dependencies });
-  try {
-    const rejected = assert.rejects(runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }),
-      { message: "browser-close" });
-    await Promise.race([started.promise, rejected.then(() => assert.fail("browser close did not start"))]);
-    t.mock.timers.tick(10_000);
-    await rejected;
-    for (const ms of [1_000, 35_000]) {
-      const stopped = runner.browserStopped(ms);
-      t.mock.timers.tick(ms - 1);
-      assert.equal(await Promise.race([stopped, nextTurn("pending")]), "pending");
+for (const resolveOnAbort of [false, true]) {
+  test(`normal browser close remains tracked after teardown times out (resolve on abort: ${resolveOnAbort})`, linuxDocker, async (t) => {
+    const work = await scratch(t);
+    const controller = new AbortController();
+    const started = Promise.withResolvers();
+    const close = Promise.withResolvers();
+    const host = fakeHost({ onBrowserClose: () => {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      started.resolve();
+      return close.promise;
+    } });
+    const runner = await realhost(work, { privateRun: true, port: 18088, signal: controller.signal, dependencies: host.dependencies });
+    try {
+      const rejected = assert.rejects(runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }),
+        { message: "browser-close" });
+      await Promise.race([started.promise, rejected.then(() => assert.fail("browser close did not start"))]);
+      t.mock.timers.tick(10_000);
+      await rejected;
+      for (const ms of [1_000, 35_000]) {
+        const stopped = runner.browserStopped(ms);
+        t.mock.timers.tick(ms - 1);
+        assert.equal(await Promise.race([stopped, nextTurn("pending")]), "pending");
+        t.mock.timers.tick(1);
+        assert.equal(await Promise.race([stopped, nextTurn("pending")]), false);
+      }
+      const interruptedWait = runner.browserStopped(35_000);
+      controller.abort();
+      t.mock.timers.tick(34_999);
+      assert.equal(await Promise.race([interruptedWait, nextTurn("pending")]), "pending");
+      if (resolveOnAbort) {
+        close.resolve();
+        assert.equal(await interruptedWait, true);
+        return;
+      }
+
+      const abortedWait = runner.browserStopped(35_000);
       t.mock.timers.tick(1);
-      assert.equal(await Promise.race([stopped, nextTurn("pending")]), false);
+      assert.equal(await Promise.race([interruptedWait, nextTurn("pending")]), false);
+      t.mock.timers.tick(34_998);
+      assert.equal(await Promise.race([abortedWait, nextTurn("pending")]), "pending");
+      t.mock.timers.tick(1);
+      assert.equal(await Promise.race([abortedWait, nextTurn("pending")]), false);
+
+      const finished = runner.browserStopped(35_000);
+      t.mock.timers.tick(34_999);
+      assert.equal(await Promise.race([finished, nextTurn("pending")]), "pending");
+      close.resolve();
+      assert.equal(await finished, true);
+    } finally {
+      close.resolve();
+      assert.equal(runner.cleanup(), true);
     }
-    controller.abort();
-    const stopped = runner.browserStopped(35_000);
-    t.mock.timers.tick(34_999);
-    assert.equal(await Promise.race([stopped, nextTurn("pending")]), "pending");
-    close.resolve();
-    assert.equal(await stopped, true);
-  } finally {
-    close.resolve();
-    assert.equal(runner.cleanup(), true);
-  }
-});
+  });
+}
 
 test("stalled fallback browser close retains the rejecting relay until exit", linuxDocker, async (t) => {
   const work = await scratch(t);
