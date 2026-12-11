@@ -1120,67 +1120,108 @@ test("rejected Chromium launch waits for scratch users to disappear", linuxDocke
   } });
   const runner = await realhost(work, { scratch: alias, privateRun: true, port: 18088,
     dependencies: { ...host.dependencies, procRoot } });
-  await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }),
-    (actual) => actual === error);
-  const { readFile: read, readdir: list, stat: info } = fsPromises;
-  const entries = ["101", "102", "103", "foreign", "104", "123"];
-  const matching = `chromium\0--user-data-dir=${buildScratch}/profile\0`;
-  const sibling = `chromium\0--user-data-dir=${join(parent, "sibling")}/profile\0`;
-  let reads = 0;
-  let mode = "poll";
-  const seen = [];
-  const started = Promise.withResolvers();
-  const release = Promise.withResolvers();
-  const settled = Promise.withResolvers();
-  fsPromises.readdir = (path, ...args) => path === procRoot ? Promise.resolve(entries) : list(path, ...args);
-  fsPromises.stat = (path, ...args) => path.startsWith(procRoot + "/")
-    ? Promise.resolve({ uid: path.endsWith("/103") ? process.getuid() + 1 : process.getuid() })
-    : info(path, ...args);
-  fsPromises.readFile = async (path, ...args) => {
-    if (!path.startsWith(procRoot + "/")) return read(path, ...args);
-    const pid = path.split("/").at(-2);
-    seen.push(pid);
-    if (pid === "101") return sibling;
-    if (pid === "102") throw Object.assign(new Error("fixture exited"), { code: "ENOENT" });
-    if (pid === "104") throw Object.assign(new Error("fixture exited"), { code: "ESRCH" });
-    if (pid !== "123") return matching;
-    if (mode === "error") throw Object.assign(new Error("fixture read failure"), { code: "EIO" });
-    if (mode === "hold") {
-      started.resolve();
-      await release.promise;
-      settled.resolve();
-      return sibling;
-    }
-    return ++reads <= 2 ? matching : sibling;
-  };
-  syncBuiltinESMExports();
   try {
-    assert.equal(await runner.browserStopped(5_000), true);
-    assert.equal(reads, 3);
-    assert.deepEqual(seen, Array.from({ length: 3 }, () => ["101", "102", "104", "123"]).flat());
-    mode = "error";
-    assert.equal(await runner.browserStopped(5_000), false);
-    mode = "hold";
-    t.mock.timers.enable({ apis: ["setTimeout"] });
-    const stopped = runner.browserStopped(1_000);
-    await started.promise;
-    t.mock.timers.tick(1_001);
-    const pending = Symbol();
-    assert.equal(await Promise.race([stopped, nextTurn(pending)]), false);
-  } finally {
-    release.resolve();
-    if (mode === "hold") {
-      await settled.promise;
-      await nextTurn();
-    }
-    fsPromises.readFile = read;
-    fsPromises.readdir = list;
-    fsPromises.stat = info;
+    await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }),
+      (actual) => actual === error);
+    const { readFile: read, readdir: list, stat: info } = fsPromises;
+    const entries = ["101", "102", "103", "foreign", "104", "105", "123"];
+    const matching = `chromium\0--user-data-dir=${buildScratch}/profile\0`;
+    const sibling = `chromium\0--user-data-dir=${join(parent, "sibling")}/profile\0`;
+    let reads = 0;
+    const scanTimes = [];
+    let now = 0;
+    let mode = "poll";
+    const seen = [];
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const settled = Promise.withResolvers();
+    fsPromises.readdir = (path, ...args) => path === procRoot ? Promise.resolve(entries) : list(path, ...args);
+    fsPromises.stat = async (path, ...args) => {
+      if (!path.startsWith(procRoot + "/")) return info(path, ...args);
+      if (path.endsWith("/105")) throw Object.assign(new Error("fixture exited"), { code: "ENOENT" });
+      return { uid: path.endsWith("/103") ? process.getuid() + 1 : process.getuid() };
+    };
+    fsPromises.readFile = async (path, ...args) => {
+      if (!path.startsWith(procRoot + "/")) return read(path, ...args);
+      const pid = path.split("/").at(-2);
+      seen.push(pid);
+      if (pid === "101") return sibling;
+      if (pid === "102") throw Object.assign(new Error("fixture exited"), { code: "ENOENT" });
+      if (pid === "104") throw Object.assign(new Error("fixture exited"), { code: "ESRCH" });
+      if (pid !== "123") return matching;
+      scanTimes.push(now);
+      if (mode === "error" && scanTimes.length === 1) throw Object.assign(new Error("fixture read failure"), { code: "EIO" });
+      if (mode === "error") return sibling;
+      if (mode === "persistent") return scanTimes.length <= 2 ? matching : sibling;
+      if (mode === "hold") {
+        if (scanTimes.length === 1) return matching;
+        started.resolve();
+        await release.promise;
+        settled.resolve();
+        return sibling;
+      }
+      return ++reads <= 2 ? matching : sibling;
+    };
     syncBuiltinESMExports();
+    try {
+      assert.equal(await runner.browserStopped(5_000), true);
+      assert.equal(reads, 3);
+      assert.deepEqual(seen, Array.from({ length: 3 }, () => ["101", "102", "104", "123"]).flat());
+      mode = "error";
+      scanTimes.length = 0;
+      assert.equal(await runner.browserStopped(5_000), false);
+      assert.deepEqual(scanTimes, [0]);
+
+      t.mock.method(performance, "now", () => now);
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const advance = async (ms) => {
+        now += ms;
+        t.mock.timers.tick(ms);
+        await nextTurn();
+      };
+      const pending = Symbol();
+      const status = (promise) => Promise.race([promise, nextTurn(pending)]);
+
+      mode = "persistent";
+      scanTimes.length = 0;
+      const persistent = runner.browserStopped(150);
+      await advance(0);
+      assert.deepEqual(scanTimes, [0]);
+      await advance(99);
+      assert.deepEqual(scanTimes, [0]);
+      await advance(1);
+      assert.deepEqual(scanTimes, [0, 100]);
+      await advance(49);
+      assert.equal(await status(persistent), pending);
+      await advance(1);
+      assert.equal(await status(persistent), false);
+      assert.deepEqual(scanTimes, [0, 100]);
+
+      mode = "hold";
+      scanTimes.length = 0;
+      const stopped = runner.browserStopped(250);
+      await advance(0);
+      await advance(100);
+      assert.deepEqual(scanTimes, [150, 250]);
+      await started.promise;
+      await advance(149);
+      assert.equal(await status(stopped), pending);
+      await advance(1);
+      assert.equal(await status(stopped), false);
+    } finally {
+      release.resolve();
+      if (mode === "hold" && scanTimes.length >= 2) {
+        await settled.promise;
+        await nextTurn();
+      }
+      fsPromises.readFile = read;
+      fsPromises.readdir = list;
+      fsPromises.stat = info;
+      syncBuiltinESMExports();
+    }
+  } finally {
+    assert.equal(runner.cleanup(), true);
   }
-  t.mock.timers.reset();
-  assert.equal(await runner.browserStopped(150), false);
-  assert.equal(runner.cleanup(), true);
 });
 
 test("abort during a resolved launch keeps the rejected close tracked", linuxDocker, async (t) => {
