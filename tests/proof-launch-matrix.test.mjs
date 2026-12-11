@@ -17,7 +17,7 @@ const proofUrl = new URL("../spike/proof.mjs", import.meta.url).href;
 // stderr output fails it. The scenario's source is sent as is; assert, EventEmitter,
 // launchProof and startOnce are in scope there. Every fake start() calls startOnce(),
 // which marks fd 3 before throwing on a repeat, so even a caught repeat fails. Its settings are also the child's environment.
-// A title hook installed before the launcher loads writes to fd 3 at once, and the
+// Title and argument-array hooks installed before the launcher loads write to fd 3 at once, and the
 // child writes "done" there only after the scenario resolves. Only "done" passes,
 // so an early exit or a title set at any time (even in an exit listener) fails.
 function isolatedTest(name, scenario, values) {
@@ -28,9 +28,21 @@ function isolatedTest(name, scenario, values) {
         'import assert from "node:assert/strict";',
         'import { EventEmitter } from "node:events";',
         'import { writeSync } from "node:fs";',
+        'import { syncBuiltinESMExports } from "node:module";',
+        'for (const name of ["argv", "execArgv"]) {',
+        '  const flag = () => writeSync(3, name + " written;");',
+        '  const proxy = new Proxy(process[name], {',
+        '    set: (target, key, value) => { flag(); return Reflect.set(target, key, value); },',
+        '    defineProperty: (target, key, descriptor) => { flag(); return Reflect.defineProperty(target, key, descriptor); },',
+        '    deleteProperty: (target, key) => { flag(); return Reflect.deleteProperty(target, key); },',
+        '  });',
+        '  Object.defineProperty(process, name, { configurable: true, enumerable: true, get: () => proxy, set: flag });',
+        '}',
         "let title = process.title;",
         'Object.defineProperty(process, "title", { configurable: true, enumerable: true, get: () => title,',
         '  set(value) { writeSync(3, "title set;"); title = String(value); } });',
+        "// Named imports from node:process see the hooks too.",
+        "syncBuiltinESMExports();",
         "let starts = 0;",
         'const startOnce = () => { starts += 1; if (starts !== 1) writeSync(3, "start again;"); assert.equal(starts, 1, "start() runs once"); };',
         "const { launchProof } = await import(" + JSON.stringify(proofUrl) + ");",
@@ -147,6 +159,7 @@ const axes = [
   ["unset", "empty", "on"],
   ["accepted", "failed", "exit-13", "killed", "spawn-error", "SIGINT", "SIGTERM", "SIGHUP", "during-spawn",
     "running-SIGINT", "running-SIGTERM", "running-SIGHUP"],
+  ["configured", "bare"],
 ];
 const product = (axes) => axes.reduce((rows, axis) => rows.flatMap((row) => axis.map((value) => [...row, value])), [[]]);
 const pairs = (row) => row.flatMap((left, i) => row.slice(i + 1).map((right, j) => JSON.stringify([i, i + j + 1, left, right])));
@@ -155,15 +168,17 @@ const early = (outcome) => Object.hasOwn(signalStatus, outcome);
 const coverage = (row) => {
   const outcome = row[4];
   // A cancel before spawn returns before the image guard, so it covers only its outcome pairs.
-  const keys = early(outcome) ? pairs(row).filter((key) => JSON.parse(key)[1] === 4) : pairs(row);
+  const keys = early(outcome) ? pairs(row).filter((key) => JSON.parse(key).slice(0, 2).includes(4)) : pairs(row);
   if (!refused(row[1])) {
     // An override can veto the requested worker behavior. Exercise the same
     // pairs with the override guard open as well.
-    for (const i of [0, 1, 2, 3]) keys.push(JSON.stringify(["exercised", i, row[i], outcome]));
-    // Folder and flag pairs count as exercised only where the worker is exec'd under
+    for (const i of [0, 1, 2, 3, 5]) keys.push(JSON.stringify(["exercised", i, row[i], outcome]));
+    // Folder, flag and environment pairs count as exercised only where the worker is exec'd under
     // the trace (the held-spawn row runs untraced; a spawn error never execs).
     if (!early(outcome) && outcome !== "during-spawn" && outcome !== "spawn-error") {
-      for (const [i, j] of [[0, 2], [0, 3], [2, 3]]) keys.push(JSON.stringify(["exercised", i, j, row[i], row[j]]));
+      for (const [i, j] of [[0, 2], [0, 3], [0, 5], [2, 3], [2, 5], [3, 5]]) {
+        keys.push(JSON.stringify(["exercised", i, j, row[i], row[j]]));
+      }
     }
   }
   return keys;
@@ -173,15 +188,15 @@ function launchRows() {
   const candidates = product(axes);
   // Seed timing and error cases, then add rows until every pair is covered.
   const rows = [
-    ["existing", "unset", "unset", "on", "failed"],
-    ["existing", "unset", "unset", "on", "killed"],
-    ["existing", "unset", "unset", "unset", "failed"],
-    ["existing", "unset", "unset", "unset", "killed"],
-    ["existing", "unset", "unset", "unset", "spawn-error"],
-    ["existing", "unset", "unset", "on", "spawn-error"],
+    ["existing", "unset", "unset", "on", "failed", "configured"],
+    ["existing", "unset", "unset", "on", "killed", "configured"],
+    ["existing", "unset", "unset", "unset", "failed", "configured"],
+    ["existing", "unset", "unset", "unset", "killed", "configured"],
+    ["existing", "unset", "unset", "unset", "spawn-error", "configured"],
+    ["existing", "unset", "unset", "on", "spawn-error", "configured"],
     ...["SIGINT", "SIGTERM", "SIGHUP"].flatMap((signal) => ["empty", "on"].map((debug) =>
-      ["existing", "unset", "unset", debug, signal])),
-    ["existing", "unset", "unset", "unset", "during-spawn"],
+      ["existing", "unset", "unset", debug, signal, "configured"])),
+    ["existing", "unset", "unset", "unset", "during-spawn", "configured"],
   ];
   const allPairs = new Set(candidates.flatMap(coverage));
   const uncovered = new Set(allPairs);
@@ -340,6 +355,7 @@ async function makeFixture(dir, outcome, production, { exitListener = false } = 
   // start, pause or signals pass the fixture's options; the rest keep launchProof().
   await writeFile(join(spike, "observe.mjs"), [
     'import { readFileSync, writeFileSync } from "node:fs";',
+    'import { syncBuiltinESMExports } from "node:module";',
     'import { at, checkLauncher } from "./private-check.mjs";',
     'let checked = false;',
     'const finish = () => {',
@@ -374,6 +390,8 @@ async function makeFixture(dir, outcome, production, { exitListener = false } = 
     'let title = process.title;',
     'Object.defineProperty(process, "title", { configurable: true, enumerable: true, get: () => title,',
     '  set(value) { writeFileSync(at("leak"), "launcher title set"); title = String(value); } });',
+    '// Named imports from node:process (argv, execArgv, title) see the hooks too.',
+    'syncBuiltinESMExports();',
     ...(exitListener ? [
       'process.on("exit", () => {',
       '  process.title = readFileSync(at("exit-title"), "utf8");',
@@ -609,8 +627,8 @@ async function assertTrace(trace, expected, privateValues) {
   assert.deepEqual(actual, expected, "each successful exec matches the expected launcher chain");
 }
 
-async function runRow(t, [folder, image, offline, debug, outcome], {
-  extraEnv = {}, symlinked = false, configured = true, production = false, bashShim, inheritedShellEnv,
+async function runRow(t, [folder, image, offline, debug, outcome, setting = "configured"], {
+  extraEnv = {}, symlinked = false, configured = setting === "configured", production = false, bashShim, inheritedShellEnv,
   cleanExit = false,
 } = {}) {
   const root = await scratch(t);
