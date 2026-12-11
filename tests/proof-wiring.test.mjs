@@ -509,12 +509,35 @@ test("private runner launches an explicit executable from a full or headless-she
     await writeFile(nonexec, "fixture", { mode: 0o600 });
     const tryInstall = async (fullBinary, wantedBinary) => {
       const host = fakeHost({ fullBinary, wantedBinary });
+      if (!wantedBinary) {
+        let buildScratch, results;
+        const exit = await runProof("fixture", {
+          offline: false, offlineRun: async () => offlineResult,
+          makeRunner: async (out, options) => {
+            buildScratch = options.scratch;
+            t.after(() => rm(out, { recursive: true, force: true }));
+            t.after(() => rm(buildScratch, { recursive: true, force: true }));
+            const runner = await realhost(out, { ...options, port: 18088, dependencies: host.dependencies });
+            return { ...runner, zipOf: async () => Buffer.alloc(0), async browserStopped(ms) {
+              assert.equal(ms, 35_000);
+              assert.equal(await runner.browserStopped(ms), true);
+              return true;
+            } };
+          },
+          output: () => {},
+          write: async (_path, data) => { results = JSON.parse(data); },
+        });
+        assert.equal(exit, 1);
+        assert.equal(results.phaseB.code, "browser-binary");
+        assert.ok(!host.calls.includes("launch"));
+        await assert.rejects(stat(buildScratch), { code: "ENOENT" });
+        return;
+      }
       const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
       try {
         const result = runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] });
-        if (wantedBinary) assert.equal(await result, true);
-        else await assert.rejects(result, { message: "browser-binary" });
-        assert.equal(host.calls.includes("launch"), Boolean(wantedBinary));
+        assert.equal(await result, true);
+        assert.ok(host.calls.includes("launch"));
       } finally {
         assert.equal(runner.cleanup(), true);
       }
@@ -1101,6 +1124,20 @@ test("fallback browser failure preserves the original page setup error", linuxDo
   assert.equal(await runner.browserStopped(35_000), false);
 });
 
+test("rejected Chromium launch is unconfirmed without a signal", linuxDocker, async (t) => {
+  const work = await scratch(t);
+  const error = new Error("fixture launch rejection");
+  const host = fakeHost({ onLaunch: async () => { throw error; } });
+  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+  try {
+    await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }),
+      (actual) => actual === error);
+    assert.equal(await runner.browserStopped(35_000), false);
+  } finally {
+    assert.equal(runner.cleanup(), true);
+  }
+});
+
 for (const abortLaunch of [false, true]) {
   test(`rejected Chromium launch retains scratch and preserves the phase error (abort: ${abortLaunch})`, linuxDocker, async (t) => {
     const signals = new EventEmitter();
@@ -1217,7 +1254,9 @@ test("normal browser close remains tracked after teardown times out", linuxDocke
     t.mock.timers.tick(10_000);
     await rejected;
     const stopped = runner.browserStopped(35_000);
-    t.mock.timers.tick(35_000);
+    t.mock.timers.tick(34_999);
+    assert.equal(await Promise.race([stopped, nextTurn("pending")]), "pending");
+    t.mock.timers.tick(1);
     assert.equal(await stopped, false);
     close.resolve();
     assert.equal(await runner.browserStopped(35_000), true);
