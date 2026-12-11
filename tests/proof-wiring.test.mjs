@@ -1162,6 +1162,8 @@ test("rejected Chromium launch is unconfirmed without a signal", linuxDocker, as
   }
 });
 
+const rejectedLaunchCases = ["early-exit", "abort", "timeout", "headless-shell", "spawn"];
+const rejectedLaunchDebug = process.env.PMS_PROOF_DEBUG_CONSOLE;
 const rejectedLaunchBinary = process.env.PROOF_TEST_REJECTED_LAUNCH_BINARY;
 if (!rejectedLaunchBinary) {
   test("rejected Chromium launch keeps its executable path out of subprocess streams", linuxDocker, async (t) => {
@@ -1171,7 +1173,7 @@ if (!rejectedLaunchBinary) {
     const privatePath = join(cache, "chromium");
     await mkdir(cache);
     await writeFile(privatePath, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
-    const env = { ...process.env, PROOF_TEST_REJECTED_LAUNCH_BINARY: privatePath };
+    const env = { ...process.env, PROOF_TEST_REJECTED_LAUNCH_BINARY: privatePath, PMS_PROOF_DEBUG_CONSOLE: "1" };
     delete env.NODE_TEST_CONTEXT;
     const child = spawnSync(process.execPath, [
       "--test", "--test-concurrency=1", "--test-reporter=spec", "--test-isolation=none",
@@ -1184,15 +1186,15 @@ if (!rejectedLaunchBinary) {
     }
     assert.equal(child.status, 0, child.stdout.toString("utf8") + child.stderr.toString("utf8"));
     const stdout = child.stdout.toString("utf8");
-    assert.match(stdout, /tests 3\b/);
-    for (const [abort, timeout] of [[false, false], [true, false], [false, true]]) {
-      assert.ok(stdout.includes(`intended launch rejected: abort=${abort}, timeout=${timeout}`));
+    assert.match(stdout, /tests 5\b/);
+    for (const kind of rejectedLaunchCases) {
+      assert.ok(stdout.includes(`intended launch rejected: ${kind}`));
     }
   });
 } else {
-  for (const [abortLaunch, timeout] of [[false, false], [true, false], [false, true]]) {
-    test(`rejected Chromium launch retains scratch and preserves the phase error (abort: ${abortLaunch}, timeout: ${timeout})`, linuxDocker, async (t) => {
-      const privatePath = rejectedLaunchBinary;
+  for (const kind of rejectedLaunchCases) {
+    test(`rejected Chromium launch retains scratch and preserves the phase error (${kind})`, linuxDocker, async (t) => {
+      let privatePath = rejectedLaunchBinary;
       const cache = dirname(privatePath);
       const marker = basename(cache);
       process.env.PLAYWRIGHT_BROWSERS_PATH = cache;
@@ -1206,15 +1208,34 @@ if (!rejectedLaunchBinary) {
       });
       syncBuiltinESMExports();
       const { errors } = await import("playwright-core");
-      const LaunchError = timeout ? errors.TimeoutError : Error;
+      const LaunchError = kind === "timeout" ? errors.TimeoutError : Error;
+      const fullBinary = kind === "headless-shell" ? join(cache, "missing") : privatePath;
+      if (kind === "headless-shell") {
+        const { default: { registry: { registry } } } = await import("playwright-core/lib/coreBundle");
+        privatePath = registry.findExecutable("chromium-headless-shell").executablePath();
+        assert.ok(privatePath.startsWith(cache + "/"));
+        await mkdir(dirname(privatePath), { recursive: true });
+        await writeFile(privatePath, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+      }
+      if (kind === "spawn") {
+        process.env.PMS_PROOF_DEBUG_CONSOLE = rejectedLaunchDebug;
+        t.after(() => { delete process.env.PMS_PROOF_DEBUG_CONSOLE; });
+      }
       const output = [];
       const stderr = [];
       const signals = new EventEmitter();
       let intendedRejection = false;
-      const host = fakeHost({ fullBinary: privatePath, onLaunch: async () => {
+      const host = fakeHost({ fullBinary, wantedBinary: privatePath, onLaunch: async () => {
         await nextTurn();
-        if (abortLaunch) signals.emit("SIGTERM");
-        const error = new LaunchError(`browserType.launch: Failed to launch the browser process.\nBrowser logs:\n<launching> ${privatePath} --headless`);
+        if (kind === "abort") signals.emit("SIGTERM");
+        const log = `<launching> ${privatePath} --headless`;
+        const message = kind === "timeout"
+          ? `Timeout 60000ms exceeded.\nCall log:\n  - ${log}`
+          : kind === "spawn"
+            ? `spawn ${privatePath} ENOENT`
+            : `Failed to launch the browser process.\nBrowser logs:\n${log}`;
+        const error = new LaunchError(`browserType.launch: ${message}`);
+        error.log = log;
         intendedRejection = true;
         throw error;
       } });
@@ -1239,7 +1260,6 @@ if (!rejectedLaunchBinary) {
       });
       assert.equal(exit, 1);
       assert.deepEqual(host.recovery, []);
-      assert.ok(!JSON.stringify(host.recovery).includes(marker));
       assert.ok(!output.join("\n").includes(marker));
       assert.ok(!stderr.join("\n").includes(marker));
       assert.equal((await stat(scratchPath)).isDirectory(), true);
@@ -1247,7 +1267,7 @@ if (!rejectedLaunchBinary) {
       assert.equal(results.phaseB.code, "server");
       assert.equal(results.phaseB.cleanup, "failed");
       assert.equal(results.phaseB.scratch, "retained");
-      if (intendedRejection) console.log(`intended launch rejected: abort=${abortLaunch}, timeout=${timeout}`);
+      if (intendedRejection) console.log(`intended launch rejected: ${kind}`);
     });
   }
 }
