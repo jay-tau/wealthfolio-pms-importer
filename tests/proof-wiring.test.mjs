@@ -965,10 +965,10 @@ test("confirmed recovery deletion retries unlink after EIO", linuxDocker, async 
   const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
   assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }), true);
   deleting = true;
+  offline = true;
   assert.equal(runner.cleanup(), false);
   assert.equal((await stat(path)).isFile(), true);
   assert.deepEqual(events, ["unlink"]);
-  offline = true;
   assert.equal(runner.cleanup(), true);
   assert.equal(offlineProbes, 0);
   assert.deepEqual(host.recovery, []);
@@ -999,10 +999,21 @@ test("unknown network creation keeps the recovery record after an empty absence 
     throw Object.assign(new Error("fixture create timeout"), { code: "ETIMEDOUT" });
   } });
   host.retryCleanup();
+  let published = false;
+  const spawn = host.dependencies.spawn;
+  host.dependencies.spawn = (cmd, args, options) => {
+    if (published && args[0] === "network" && args[1] === "rm") {
+      published = false;
+      return { status: 0 };
+    }
+    return spawn(cmd, args, options);
+  };
   const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
   await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }), { code: "ETIMEDOUT" });
   assert.ok(host.cleanupProbes.includes("network absence"));
+  published = true;
   assert.equal(runner.cleanup(), false);
+  assert.equal(published, false);
   assert.deepEqual(host.recovery.map(JSON.parse), [{ code: "docker-recovery", daemonId, details: "docker-recovery.json" }]);
   assert.equal(JSON.parse(await readFile(join(work, "docker-recovery.json"), "utf8")).state, "unconfirmed");
 });
@@ -1063,7 +1074,8 @@ test("unknown creates keep recovery records after empty lookups", linuxDocker, a
           assert.deepEqual(lookups, [lookup, lookup]);
         } else {
           assert.match(networkName, /^pms-proof-[a-f0-9]{16}$/);
-          assert.deepEqual(lookups.filter(([command]) => command === "network"), [["network", "ls", "--filter", `name=^${networkName}$`, "--quiet"]]);
+          const lookup = ["network", "ls", "--filter", `name=^${networkName}$`, "--quiet"];
+          assert.deepEqual(lookups.filter(([command]) => command === "network"), [lookup, lookup]);
         }
         assert.deepEqual(host.recovery.map(JSON.parse), [{ code: "docker-recovery", daemonId, details: "docker-recovery.json" }]);
         assert.equal(JSON.parse(await readFile(join(work, "docker-recovery.json"), "utf8")).state, "unconfirmed");
@@ -1072,10 +1084,51 @@ test("unknown creates keep recovery records after empty lookups", linuxDocker, a
   }
 });
 
+test("fallback browser failure preserves the original page setup error", linuxDocker, async (t) => {
+  const work = await scratch(t);
+  const error = new Error("fixture page setup");
+  const host = fakeHost({ rejectNewPage: error,
+    onContextClose: async () => { throw new Error("fixture context close"); },
+    onBrowserClose: async () => { throw new Error("fixture browser close"); },
+  });
+  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+  let failures = 0;
+  await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), {
+    symbols: [], onCleanupFailure: () => { failures++; },
+  }), (actual) => actual === error);
+  assert.equal(failures, 1);
+  assert.equal(runner.cleanup(), true);
+});
+
+test("worker retains scratch when browser shutdown is unconfirmed", linuxDocker, async (t) => {
+  let scratchPath, results;
+  const exit = await runProof("fixture", {
+    offline: false, offlineRun: async () => offlineResult,
+    makeRunner: async (out, options) => {
+      scratchPath = options.scratch;
+      t.after(() => rm(scratchPath, { recursive: true, force: true }));
+      t.after(() => rm(out, { recursive: true, force: true }));
+      return {
+        zipOf: async () => Buffer.alloc(0), cleanup: () => true,
+        withServer: async () => { throw new Error("browser-close"); },
+        browserStopped: async (ms) => { assert.equal(ms, 35_000); return false; },
+      };
+    },
+    remove: async () => assert.fail("scratch removed during browser shutdown"),
+    output: () => {},
+    write: async (_path, data) => { results = JSON.parse(data); },
+  });
+  assert.equal(exit, 1);
+  assert.equal((await stat(scratchPath)).isDirectory(), true);
+  assert.equal(results.phaseB.code, "browser-close");
+  assert.equal(results.phaseB.cleanup, "failed");
+});
+
 test("stalled fallback browser close retains the rejecting relay until exit", linuxDocker, async (t) => {
   const work = await scratch(t);
   const closing = Promise.withResolvers();
   let active;
+  let cleanupFailures = 0;
   const host = fakeHost({
     connectingUpstream: true,
     onContextClose: async () => { throw new Error("fixture context close"); },
@@ -1115,7 +1168,7 @@ test("stalled fallback browser close retains the rejecting relay until exit", li
     }
     active = [...pending, ...connected];
     assert.ok(active.every((socket) => !socket.destroyed));
-  }, { symbols: [] }).finally(() => { settled = true; });
+  }, { symbols: [], onCleanupFailure: () => { cleanupFailures++; } }).finally(() => { settled = true; });
   const rejected = assert.rejects(run, { message: "browser-close" });
   await Promise.race([closing.promise, rejected.then(() => assert.fail("fallback close did not start"))]);
   t.mock.timers.tick(9_999);
@@ -1123,6 +1176,10 @@ test("stalled fallback browser close retains the rejecting relay until exit", li
   assert.equal(settled, false);
   t.mock.timers.tick(1);
   await rejected;
+  const stopped = runner.browserStopped(35_000);
+  t.mock.timers.tick(35_000);
+  assert.equal(await stopped, false);
+  assert.equal(cleanupFailures, 1);
   assert.deepEqual(host.calls.slice(-4), ["browser close", "relay unref", "container remove", "network remove"]);
   assert.equal(runner.cleanup(), true);
   assert.ok(active.every((socket) => socket.destroyed));

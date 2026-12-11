@@ -163,7 +163,7 @@ test("private teardown drains, blanks every page, drains again and detaches befo
       ["pending", ["pending"]], ["unload host", ["host"]], ["unload popup", ["popup"]], ["closing sentinel", ["closing sentinel"]],
     ]);
   });
-  assert.deepEqual(calls, ["pending captured", "blank host", "captured host", "blank popup", "captured popup", "context closed", "scan", "server removed", "browser closed"]);
+  assert.deepEqual(calls, ["pending captured", "blank host", "captured host", "blank popup", "captured popup", "context closed", "server removed", "browser closed", "scan"]);
   assert.equal(lateEvaluations, 0);
   assert.equal(context.listenerCount("console"), 0);
   assert.equal(context.listenerCount("weberror"), 0);

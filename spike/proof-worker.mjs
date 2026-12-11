@@ -129,7 +129,8 @@ export async function runProof(directory, {
       phaseB.cleanup = "failed";
       phaseB.code ??= "cleanup";
     }
-    if (scratch && !await remove(scratch)) {
+    // Playwright allows 30 seconds for graceful browser shutdown before killing it.
+    if (scratch && ((runner?.browserStopped && !await runner.browserStopped(35_000)) || !await remove(scratch))) {
       phaseB.verdict = "FAIL";
       phaseB.cleanup = "failed";
       phaseB.code ??= "scratch-cleanup";

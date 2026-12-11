@@ -209,11 +209,12 @@ export async function finishConsoleAfterClose(close, finish, onConsole) {
 }
 
 export async function finishPrivateConsole(context, close, finish, onConsole, timeout = 5_000) {
+  let capture;
   let contextClosed = !context;
   try {
     if (finish) {
       // Unload the host and its add-on before removing the server or invalidating argument handles.
-      const { messages, incomplete } = await finish(async (drain) => {
+      capture = await finish(async (drain) => {
         const blanked = new Set();
         const end = performance.now() + timeout;
         try {
@@ -235,7 +236,6 @@ export async function finishPrivateConsole(context, close, finish, onConsole, ti
           contextClosed = true;
         }
       });
-      await onConsole?.(messages, incomplete);
     } else if (context) {
       await bounded(context.close(), timeout, "console-capture");
       contextClosed = true;
@@ -243,6 +243,7 @@ export async function finishPrivateConsole(context, close, finish, onConsole, ti
   } finally {
     await close(contextClosed);
   }
+  if (capture) await onConsole?.(capture.messages, capture.incomplete);
 }
 
 /** A made-up market asset on XNSE in INR, for POST /assets. */
@@ -341,6 +342,7 @@ export async function realhost(work, {
   // again on exit). An uncatchable end (SIGKILL, a power cut) leaves it: remove it by hand with
   // `docker ps -a --filter label=pms-realhost` and `docker rm --force <ID>`.
   const cleanups = [];
+  let pendingBrowserClose;
   if (!privateRun) {
     process.on("exit", () => cleanups.forEach((c) => c.run()));
     let stopping = false;
@@ -408,7 +410,8 @@ export async function realhost(work, {
         cleanup.forgetResult();
         return { ok: false };
       }
-      if (networkRemoved) networkWatched = false;
+      if (networkRemoved && !unknownCreate) networkWatched = false;
+      if (result.ok && networkRemoved && !unknownCreate) removalConfirmed = true;
       return { ok: result.ok && networkRemoved };
     };
     const details = "docker-recovery.json";
@@ -725,8 +728,10 @@ export async function realhost(work, {
           await finishPrivateConsole(privateContext, async (contextClosed) => {
             try {
               if (!contextClosed) {
-                try { await bounded(closeBrowser(), 10_000, "browser-close"); }
+                pendingBrowserClose = closeBrowser();
+                try { await bounded(pendingBrowserClose, 10_000, "browser-close"); }
                 catch {
+                  onCleanupFailure?.();
                   retainRelay = true;
                   forward?.rejectUntilExit();
                   removePrivate();
@@ -742,7 +747,7 @@ export async function realhost(work, {
         } catch (error) {
           if (!failed && !retainRelay) throw error;
         }
-        if (retainRelay || !failed && closeError) throw closeError;
+        if (!failed && closeError) throw closeError;
       } else {
         await finishConsoleAfterClose(async () => {
           removed = cleanup.run();
@@ -757,7 +762,12 @@ export async function realhost(work, {
     }
     return removed.ok;
   }
-  return { work, zipOf, withServer, images, cleanup: () => {
+  return { work, zipOf, withServer, images,
+    browserStopped: async (ms) => {
+      if (!pendingBrowserClose) return true;
+      return bounded(pendingBrowserClose, ms, "browser-close").then(() => true, () => false);
+    },
+    cleanup: () => {
     if (privateRun) {
       if (tmpdir === undefined) delete process.env.TMPDIR;
       else process.env.TMPDIR = tmpdir;
