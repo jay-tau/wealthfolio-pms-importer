@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import fs, { closeSync, fstatSync, fsyncSync, openSync, readFileSync, renameSync, statSync } from "node:fs";
 import { setImmediate as nextTurn } from "node:timers/promises";
@@ -31,7 +32,7 @@ const image = "sha256:" + "a".repeat(64);
 const networkId = "a123abcdef45" + "0".repeat(52);
 const container = "b".repeat(64);
 function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingImage = false, authDisabled = false,
-  missingDaemonId, pinnedEndpoint = "unix:///fixture.sock", teardownId = daemonId, teardownStatus = 0, onIdentity, onPull, onNetworkCreate, absenceFallbacks = false, failCleanup, onHealth, onContextClose, onBrowserClose, rejectNewPage, port = 18088, fullBinary = process.execPath, wantedBinary = fullBinary, fixture = false } = {}) {
+  missingDaemonId, pinnedEndpoint = "unix:///fixture.sock", teardownId = daemonId, teardownStatus = 0, onIdentity, onPull, onNetworkCreate, absenceFallbacks = false, failCleanup, onHealth, onContextClose, onBrowserClose, connectingUpstream = false, rejectNewPage, port = 18088, fullBinary = process.execPath, wantedBinary = fullBinary, fixture = false } = {}) {
   const calls = [];
   const httpCalls = [];
   const cleanupProbes = [];
@@ -249,7 +250,7 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
           unref() { calls.push("relay unref"); },
           close(done) { calls.push("relay close"); done(); } });
       },
-      dial() { calls.push("dial"); const peer = socket(); upstream.push(peer); return peer; },
+      dial() { calls.push("dial"); const peer = Object.assign(socket(), { connecting: connectingUpstream }); upstream.push(peer); return peer; },
     },
     loadChromium: async () => ({ executablePath: () => fullBinary, launch: async (options) => {
       assert.equal(options.executablePath, wantedBinary);
@@ -1006,11 +1007,22 @@ test("unknown network creation keeps the recovery record after an empty absence 
   assert.equal(JSON.parse(await readFile(join(work, "docker-recovery.json"), "utf8")).state, "unconfirmed");
 });
 
-for (const [scenario, fields] of [
-  ["lost response", { status: 1 }],
-  ["signal kill", { status: null, signal: "SIGKILL" }],
-  ["spawn error", { code: "ENOENT" }],
-  ["null status", { status: null }],
+function captureCreateError(command, args, options) {
+  try {
+    execFileSync(command, args, { stdio: "pipe", ...options });
+  } catch (error) {
+    return error;
+  }
+  assert.fail("fixture subprocess unexpectedly succeeded");
+}
+
+for (const [scenario, failure] of [
+  ["timeout", captureCreateError(process.execPath, ["-e", "setTimeout(() => {}, 10000)"], { timeout: 50 })],
+  ["lost response", captureCreateError(process.execPath, ["-e", "process.exit(1)"])],
+  ["signal kill", captureCreateError(process.execPath, ["-e", 'process.kill(process.pid, "SIGKILL")'])],
+  ["spawn error", captureCreateError(join(process.execPath, "nonexistent-executable"), [])],
+  // Node also reports a signal or spawn error when there is no exit status.
+  ["null status alone", Object.assign(new Error("fixture create failure"), { status: null })],
 ]) {
   test(`unknown container creation keeps the recovery record after an empty label lookup (${scenario})`, linuxDocker, async (t) => {
     const work = await scratch(t);
@@ -1019,7 +1031,6 @@ for (const [scenario, fields] of [
     const spawn = host.dependencies.spawn;
     let createLabel;
     const lookups = [];
-    const failure = Object.assign(new Error("fixture create failure"), fields);
     host.dependencies.run = (cmd, args, options) => {
       if (args[0] === "create") {
         createLabel = args[args.indexOf("--label") + 1];
@@ -1048,6 +1059,7 @@ test("stalled fallback browser close retains the rejecting relay until exit", li
   const closing = Promise.withResolvers();
   let active;
   const host = fakeHost({
+    connectingUpstream: true,
     onContextClose: async () => { throw new Error("fixture context close"); },
     onBrowserClose: () => {
       t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -1065,7 +1077,7 @@ test("stalled fallback browser close retains the rejecting relay until exit", li
   const run = runner.withServer("ui", Buffer.alloc(0), async () => {
     host.connectClient();
     const upstream = host.upstream.at(-1);
-    upstream.connecting = true;
+    assert.equal(upstream.connecting, true);
     active = [host.clients.at(-1), upstream];
     assert.ok(active.every((socket) => !socket.destroyed));
   }, { symbols: [] }).finally(() => { settled = true; });
