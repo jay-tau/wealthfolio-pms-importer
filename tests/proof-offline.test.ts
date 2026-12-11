@@ -1,3 +1,4 @@
+import { KeyedQueue, SALT_KEY } from "../src/host/index.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -47,10 +48,10 @@ test("offline proof dispatches a pending native signal before evaluating the nex
   const timezone = FakeHost.prototype.timezone;
   let sent = false;
   let secondStarted = false;
-  const listAccounts = FakeHost.prototype.listAccounts;
-  t.mock.method(FakeHost.prototype, "listAccounts", function (this: FakeHost) {
-    if (sent && new Error().stack?.includes("at answerFirstRun ")) secondStarted = true;
-    return listAccounts.call(this);
+  const run = KeyedQueue.prototype.run;
+  t.mock.method(KeyedQueue.prototype, "run", function <T>(this: KeyedQueue, key: string, task: () => Promise<T>) {
+    if (sent && key === SALT_KEY) secondStarted = true;
+    return run.call(this, key, task);
   });
   t.mock.method(FakeHost.prototype, "timezone", function (this: FakeHost) {
     if (!sent && new Error().stack?.includes("at evaluateDrop ")) {
@@ -62,6 +63,22 @@ test("offline proof dispatches a pending native signal before evaluating the nex
   await assert.rejects(offlineProof(root, now, controller.signal), { message: "interrupted" });
   assert.equal(sent, true);
   assert.equal(secondStarted, false);
+});
+
+test("offline proof dispatches a pending signal before returning the final report", async (t) => {
+  const root = await mkdtemp("/var/tmp/pms-proof-fixtures-");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await copy(first, root);
+  const controller = new AbortController();
+  const interrupt = () => controller.abort(new Error("interrupted"));
+  process.on("SIGTERM", interrupt);
+  t.after(() => process.off("SIGTERM", interrupt));
+  const addonRows = FakeHost.prototype.addonRows;
+  t.mock.method(FakeHost.prototype, "addonRows", function (this: FakeHost, id: string) {
+    process.kill(process.pid, "SIGTERM");
+    return addonRows.call(this, id);
+  });
+  await assert.rejects(offlineProof(root, now, controller.signal), { message: "interrupted" });
 });
 
 test("proof replay imports the first drop and then applies the next drop to its state", async (t) => {

@@ -28,7 +28,7 @@ const image = "sha256:" + "a".repeat(64);
 const networkId = "a123abcdef45" + "0".repeat(52);
 const container = "b".repeat(64);
 function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingImage = false, authDisabled = false,
-  failCleanup, onHealth, port = 18088, fullBinary = process.execPath, wantedBinary = fullBinary, fixture = false } = {}) {
+  failCleanup, onHealth, onContextClose, rejectNewPage, port = 18088, fullBinary = process.execPath, wantedBinary = fullBinary, fixture = false } = {}) {
   const calls = [];
   const recovery = [];
   let network, logsDir, accept, browserRoute, cookieRead, route, passwordHash, loggedIn, browserCookie, imageChecks = 0, networkRemovals = 0;
@@ -117,7 +117,10 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
       }
     },
   });
-  Object.assign(context, { pages: () => [page], newPage: async () => page, route: async (_pattern, handler) => { browserRoute = handler; },
+  Object.assign(context, { pages: () => [page], newPage: async () => {
+    if (rejectNewPage) throw new Error("page setup");
+    return page;
+  }, route: async (_pattern, handler) => { browserRoute = handler; },
     addCookies: async (cookies) => {
       assert.deepEqual(cookies, [{ name: "wf_session", value: token, domain: "127.0.0.1", path: "/api", httpOnly: true, sameSite: "Lax" }]);
       browserCookie = cookies[0].value;
@@ -127,7 +130,7 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
       assert.equal(url, `http://127.0.0.1:${port}/api/v1/`);
       return [{ name: "wf_session", value: browserCookie }];
     },
-    close: async () => { calls.push("context close"); } });
+    close: async () => { calls.push("context close"); await onContextClose?.(); } });
   const spawn = (cmd, args, options) => {
     assert.equal(cmd, "docker");
     args = args.slice(2);
@@ -171,6 +174,7 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
         return onHealth?.();
       }
       if (options?.expectUnauthorized) {
+        calls.push("unauthenticated probe");
         assert.equal(path, "/api/v1/app/info");
         assert.equal(options.session, undefined);
         if (authDisabled) throw new Error("http");
@@ -213,6 +217,37 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
       return { newContext: async () => { calls.push("context open"); return context; }, close: async () => { calls.push("browser close"); } };
     } }),
   } };
+}
+
+test("a latch on successful readiness blocks the unauthenticated probe", linuxDocker, async (t) => {
+  const work = await scratch(t);
+  const host = fakeHost({ onHealth: () => host.breakRoute() });
+  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+  try {
+    await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }),
+      { message: "network-route" });
+    assert.equal(host.calls.includes("unauthenticated probe"), false);
+  } finally {
+    runner.cleanup();
+  }
+});
+
+for (const setupFails of [false, true]) {
+  test(setupFails ? "page setup failure closes context before relay" : "context close timeout closes browser before relay",
+    linuxDocker, async (t) => {
+      const work = await scratch(t);
+      const host = fakeHost(setupFails ? { rejectNewPage: true } : { onContextClose: () => new Promise(() => {}) });
+      const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+      try {
+        await assert.rejects(runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }),
+          { message: setupFails ? "page setup" : "console-capture" });
+        assert.deepEqual(host.calls.slice(-5), setupFails
+          ? ["context close", "relay close", "container remove", "network remove", "browser close"]
+          : ["context close", "browser close", "relay close", "container remove", "network remove"]);
+      } finally {
+        runner.cleanup();
+      }
+    });
 }
 
 test("a latch during the readiness delay blocks the next health dial", linuxDocker, async (t) => {
@@ -316,7 +351,7 @@ test("production runner rechecks relay connections during unload and closes both
     await assert.rejects(runner.withServer("ui", Buffer.alloc(0), async () => { host.connectClient(); },
       { symbols: [], onConsole: (messages) => scanned.push(...messages.map(({ args }) => args)) }), { message: "network-route" });
     assert.deepEqual(scanned, [["key", "fixture nested argument"]]);
-    assert.deepEqual(host.calls, ["route", "route", "dial", "launch", "context open", "route", "dial", "route",
+    assert.deepEqual(host.calls, ["route", "route", "dial", "unauthenticated probe", "launch", "context open", "route", "dial", "route",
       "context close", "relay close", "container remove", "network remove", "browser close"]);
     assert.equal(host.clients.length, 3);
     assert.equal(host.upstream.length, 2);
@@ -404,7 +439,7 @@ test("private runner launches an explicit executable from a full or headless-she
   }
 });
 
-test("fixture create pulls a missing platform variant with the long deadline", linuxDocker, async (t) => {
+test("fixture create pulls a missing platform variant with the long deadline", { skip: typeof process.getuid !== "function" }, async (t) => {
   const work = await scratch(t);
   const platform = process.env.DOCKER_DEFAULT_PLATFORM;
   process.env.DOCKER_DEFAULT_PLATFORM = "linux/arm64";
@@ -527,7 +562,7 @@ test("worker aborts setup and waits for a pending Chromium launch before removin
     assert.equal(signals.listenerCount("SIGTERM"), 0);
     assert.equal(JSON.parse(await readFile(join(work, "results.json"), "utf8")).phaseB.code, "interrupted");
     assert.deepEqual(host.calls, stage === "pull" ? ["pull", "scratch remove"] : stage !== "launch" ? ["scratch remove"] :
-      ["route", "route", "dial", "launch", "relay close", "container remove", "network remove", "browser close", "scratch remove"]);
+      ["route", "route", "dial", "unauthenticated probe", "launch", "relay close", "container remove", "network remove", "browser close", "scratch remove"]);
     assert.equal(host.imageChecks, stage === "launch" || stage === "pull" ? 1 : 0);
   }
 });

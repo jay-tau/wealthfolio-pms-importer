@@ -208,7 +208,9 @@ test("relay checks every upstream connection and latches a route change before d
   let readFails = false;
   let accept;
   const calls = [];
-  const socket = () => Object.assign(new EventEmitter(), {
+  const sockets = [];
+  const socket = () => {
+    const peer = Object.assign(new EventEmitter(), {
     destroy() {
       if (this.destroyed) return;
       this.destroyed = true;
@@ -218,7 +220,10 @@ test("relay checks every upstream connection and latches a route change before d
     unshift() {},
     resume() {},
     pipe(peer) { return peer; },
-  });
+    });
+    sockets.push(peer);
+    return peer;
+  };
   const forward = await forwardPrivate(18088, address, () => {
     calls.push("route");
     requireProofBridge(address, id, () => JSON.stringify([{ dst: address, dev: device }]));
@@ -267,6 +272,8 @@ test("relay checks every upstream connection and latches a route change before d
   assert.doesNotThrow(forward.check);
   device = "tun0";
   connectClient();
+  assert.equal(sockets.length, 9);
+  assert.ok(sockets.every((peer) => peer.destroyed));
   assert.equal(calls.includes("relay close"), false);
   device = "br-a123abcdef45";
   assert.equal(connectClient().destroyed, true);

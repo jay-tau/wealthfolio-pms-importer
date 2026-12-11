@@ -209,6 +209,7 @@ export async function finishConsoleAfterClose(close, finish, onConsole) {
 }
 
 export async function finishPrivateConsole(context, close, finish, onConsole, timeout = 5_000) {
+  let contextClosed = !context;
   try {
     if (finish) {
       // Unload the host and its add-on before removing the server or invalidating argument handles.
@@ -231,14 +232,16 @@ export async function finishPrivateConsole(context, close, finish, onConsole, ti
           }
         } finally {
           await bounded(context.close(), timeout, "console-capture");
+          contextClosed = true;
         }
       });
       await onConsole?.(messages, incomplete);
     } else if (context) {
       await bounded(context.close(), timeout, "console-capture");
+      contextClosed = true;
     }
   } finally {
-    await close();
+    await close(contextClosed);
   }
 }
 
@@ -625,9 +628,11 @@ export async function realhost(work, {
       if (privateRun) {
         let closeError;
         try {
-          await finishPrivateConsole(privateContext, async () => {
+          await finishPrivateConsole(privateContext, async (contextClosed) => {
             try {
-              removed = { ok: await finishPrivateServer(cleanup, forward?.close, removeNetwork, closeBrowser, onCleanupFailure) };
+              if (!contextClosed) await closeBrowser();
+              removed = { ok: await finishPrivateServer(cleanup, forward?.close, removeNetwork,
+                contextClosed ? closeBrowser : async () => {}, onCleanupFailure) };
             } catch (error) {
               closeError = error;
             }
