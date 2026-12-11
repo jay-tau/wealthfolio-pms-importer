@@ -233,7 +233,7 @@ const strace = await findStrace();
 // "<execPath> <flag> <worker>", each with its default
 // title (argv[0]). Any other title or command line counts as a leak.
 const privateCheckSource = `
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const flag = ${JSON.stringify(nodeFlag)};
 const launcherCmdline = ["node", flag, ${JSON.stringify(proofScript)}, ""].join("\\0");
@@ -253,6 +253,10 @@ export function checkWorker() {
   if (process.cwd() !== at("")) leak("worker cwd");
   if (process.title !== process.execPath || readFileSync("/proc/self/cmdline", "utf8") !== workerCmdline) leak("worker title");
   if (readFileSync("/proc/" + process.ppid + "/cmdline", "utf8") !== launcherCmdline) leak("launcher title");
+  // stdout and stderr are inherited, so the launcher can't rewrite the worker's output.
+  for (const fd of [1, 2]) {
+    if (readlinkSync("/proc/self/fd/" + fd) !== readlinkSync("/proc/" + process.ppid + "/fd/" + fd)) leak("worker fd " + fd);
+  }
 }
 export function checkLauncher(check) {
   const args = JSON.stringify([process.argv, process.execArgv, process.argv0]);
@@ -262,6 +266,7 @@ export function checkLauncher(check) {
   }
 }
 `;
+const workerReport = '{"verdict":"PASS","code":"fixture-report"}';
 const workerSource = `
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { at, checkWorker } from "./private-check.mjs";
@@ -300,7 +305,7 @@ if (waiting) {
   process.exitCode = existsSync(at("stub-zero")) ? 0 : signal === "SIGTERM" ? 1 : 37;
   writeFileSync(at("cleaned-") + signal, String(process.exitCode));
 } else {
-  console.log("worker-report");
+  console.log(${JSON.stringify(workerReport)});
   if (existsSync(at("stub-fail"))) process.exitCode = Number(readFileSync(at("stub-fail"), "utf8"));
 }
 `;
@@ -355,6 +360,16 @@ async function makeFixture(dir, outcome, production, { exitListener = false } = 
     '  finish();',
     '  return reallyExit.apply(this, args);',
     '};',
+    '// The launcher never writes its argument arrays. Any write is a leak, even if reverted.',
+    'for (const name of ["argv", "execArgv"]) {',
+    '  const flag = () => writeFileSync(at("leak"), "launcher " + name + " written");',
+    '  const proxy = new Proxy(process[name], {',
+    '    set: (target, key, value) => { flag(); return Reflect.set(target, key, value); },',
+    '    defineProperty: (target, key, descriptor) => { flag(); return Reflect.defineProperty(target, key, descriptor); },',
+    '    deleteProperty: (target, key) => { flag(); return Reflect.deleteProperty(target, key); },',
+    '  });',
+    '  Object.defineProperty(process, name, { configurable: true, enumerable: true, get: () => proxy, set: flag });',
+    '}',
     '// The launcher never sets its title. Any set is a leak, however brief.',
     'let title = process.title;',
     'Object.defineProperty(process, "title", { configurable: true, enumerable: true, get: () => title,',
@@ -674,7 +689,7 @@ async function runRow(t, [folder, image, offline, debug, outcome], {
     : outcome === "spawn-error" && attempted ? '{"verdict":"FAIL","code":"worker"}\n' : "";
   assert.equal(err.toString(), expectedError);
   for (const value of privateValues) assert.ok(!out.includes(value), "no private bytes in stdout");
-  const expectedOutput = ready ? ready + "\n" : imported ? "worker-report\n" : "";
+  const expectedOutput = ready ? ready + "\n" : imported ? workerReport + "\n" : "";
   assert.equal(out.toString(), expectedOutput);
   assert.deepEqual(JSON.parse(await readFile(join(dir, "launcher.json"), "utf8")).env,
     Object.fromEntries(settings.map((key) => [key, allowed[key] ?? ""])));
@@ -728,7 +743,7 @@ for (const debug of ["", "1"]) {
       assert.equal(await count(join(dir, "worker-imported")), "1");
       // Both streams are exact: stdout is only the stub worker's own line.
       const input = await readFile(join(dir, "worker-input.json"), "utf8");
-      assert.equal(result.stdout, "worker-report\n", "an accepted launch writes only the worker's output to stdout");
+      assert.equal(result.stdout, workerReport + "\n", "an accepted launch writes only the worker's output to stdout");
       assert.equal(JSON.parse(input).directory, privateSettings.PMS_PROOF_DIR);
     });
   }
