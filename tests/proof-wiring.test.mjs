@@ -119,7 +119,7 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
     },
   });
   Object.assign(context, { pages: () => [page], newPage: async () => {
-    if (rejectNewPage) throw new Error("page setup");
+    if (rejectNewPage) throw rejectNewPage;
     return page;
   }, route: async (_pattern, handler) => { browserRoute = handler; },
     addCookies: async (cookies) => {
@@ -236,7 +236,7 @@ test("a latch on successful readiness blocks the unauthenticated probe", linuxDo
 
 test("page setup failure closes context before relay", linuxDocker, async (t) => {
   const work = await scratch(t);
-  const host = fakeHost({ rejectNewPage: true });
+  const host = fakeHost({ rejectNewPage: new Error("page setup") });
   const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
   try {
     await assert.rejects(runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }), { message: "page setup" });
@@ -252,10 +252,12 @@ for (const setupFails of [false, true]) {
       const work = await scratch(t);
       const closing = Promise.withResolvers();
       const release = Promise.withResolvers();
+      const pageError = new Error("page setup");
+      const contextError = new Error("context close");
       const host = fakeHost({
-        rejectNewPage: setupFails,
+        rejectNewPage: setupFails ? pageError : undefined,
         onContextClose: async () => {
-          if (setupFails) throw new Error("context close");
+          if (setupFails) throw contextError;
           await new Promise(() => {});
         },
         onBrowserClose: async () => {
@@ -264,12 +266,18 @@ for (const setupFails of [false, true]) {
           host.calls.push("browser closed");
         },
       });
-      let results;
+      let results, serverError;
       const run = setupFails ? runProof("fixture", {
         offline: false, offlineRun: async () => offlineResult,
         makeRunner: async () => {
           const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
-          return { ...runner, zipOf: async () => Buffer.alloc(0) };
+          return {
+            ...runner, zipOf: async () => Buffer.alloc(0),
+            async withServer(...args) {
+              try { return await runner.withServer(...args); }
+              catch (error) { serverError = error; throw error; }
+            },
+          };
         },
         output: () => {},
         write: async (path, data) => {
@@ -295,7 +303,10 @@ for (const setupFails of [false, true]) {
       }
       assert.equal(await run, 1);
       assert.deepEqual(host.calls.slice(-6), ["context close", "browser close", "browser closed", "relay close", "container remove", "network remove"]);
-      if (setupFails) assert.equal(results.phaseB.code, "server");
+      if (setupFails) {
+        assert.equal(serverError, pageError);
+        assert.equal(results.phaseB.code, "server");
+      }
     });
 }
 
