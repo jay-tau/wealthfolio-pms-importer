@@ -275,14 +275,18 @@ export async function realhost(work, {
   const DOCKER = "unix://" + pinnedPath;
   if (!(await socketStat(pinnedPath).catch(() => null))?.isSocket()) throw new Error(`${DOCKER} isn't a socket`);
   signal?.throwIfAborted();
+  const dockerInvocation = (args, env = dockerEnv) => {
+    const command = dockerCommand(DOCKER, args, env);
+    return privateRun ? { args, env: command.env } : command;
+  };
   const docker = (args, { env = dockerEnv, ...options } = {}) => {
     signal?.throwIfAborted();
-    const command = dockerCommand(DOCKER, args, env);
+    const command = dockerInvocation(args, env);
     return run("docker", command.args, { ...dockerLimits, ...options, env: command.env });
   };
   const daemonId = privateRun ? requireRootfulLinuxDocker(() => docker(["info", "--format", "{{json .}}"])) : undefined;
   const dockerQuiet = (args, options = {}) => {
-    const command = dockerCommand(DOCKER, args, dockerEnv);
+    const command = dockerInvocation(args);
     const result = spawn("docker", command.args, { ...dockerLimits, ...options, encoding: "utf8", env: command.env });
     return { ok: result.status === 0, stdout: result.stdout ?? "", detail: result.status === 0 ? "" : (result.stderr || result.error?.message || `exit ${result.status}`).trim() };
   };
@@ -410,7 +414,7 @@ export async function realhost(work, {
       signal?.throwIfAborted();
       if (privateRun && !dockerQuiet(["image", "inspect", IMAGE]).ok) {
         try {
-          const command = dockerCommand(DOCKER, ["pull", IMAGE], dockerEnv);
+          const command = dockerInvocation(["pull", IMAGE]);
           await pull("docker", command.args, { ...dockerLimits, timeout: 20 * 60_000, signal, env: command.env });
         } catch (error) {
           signal?.throwIfAborted();

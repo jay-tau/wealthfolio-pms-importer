@@ -29,14 +29,27 @@ const image = "sha256:" + "a".repeat(64);
 const networkId = "a123abcdef45" + "0".repeat(52);
 const container = "b".repeat(64);
 function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingImage = false, authDisabled = false,
-  missingDaemonId, pinnedEndpoint = "unix:///fixture.sock", teardownId = daemonId, failCleanup, onHealth, onContextClose, onBrowserClose, rejectNewPage, port = 18088, fullBinary = process.execPath, wantedBinary = fullBinary, fixture = false } = {}) {
+  missingDaemonId, pinnedEndpoint = "unix:///fixture.sock", teardownId = daemonId, teardownStatus = 0, absenceFallbacks = false, failCleanup, onHealth, onContextClose, onBrowserClose, rejectNewPage, port = 18088, fullBinary = process.execPath, wantedBinary = fullBinary, fixture = false } = {}) {
   const calls = [];
   const httpCalls = [];
+  const cleanupProbes = [];
+  let teardownRetries = false;
   const recovery = [];
   let containerName, networkName, network, logsDir, accept, browserRoute, cookieRead, route, passwordHash, loggedIn, browserCookie, imageChecks = 0, networkRemovals = 0;
   const token = "fixture.cookie.value";
   const refreshedToken = "refreshed.cookie.value";
   const section = (args, key) => args[args.indexOf(key) + 1];
+  function dockerArgs(args, env) {
+    if (fixture) {
+      assert.deepEqual(args.slice(0, 2), ["--host", pinnedEndpoint]);
+      return args.slice(2);
+    }
+    assert.ok(args.every((arg) => !arg.includes(pinnedEndpoint.slice("unix://".length))));
+    assert.ok(!args.includes("--host"));
+    assert.equal(env.DOCKER_HOST, pinnedEndpoint);
+    assert.equal(Object.hasOwn(env, "DOCKER_CONTEXT"), false);
+    return args;
+  }
   function run(cmd, args, options) {
     if (cmd === "ip") {
       assert.deepEqual(args, ["-j", "-4", "route", "get", address]);
@@ -46,8 +59,7 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
     assert.equal(cmd, "docker");
     assert.equal(options.timeout, fixture && args[2] === "create" ? 20 * 60_000 : 30_000);
     if (args[0] === "context") return "unix:///fixture.sock";
-    assert.deepEqual(args.slice(0, 2), ["--host", pinnedEndpoint]);
-    args = args.slice(2);
+    args = dockerArgs(args, options.env);
     if (args[0] === "info") {
       assert.deepEqual(args, ["info", "--format", "{{json .}}"]);
       return JSON.stringify({ ID: missingDaemonId ? undefined : daemonId, OSType: "linux", OperatingSystem: "Fixture Linux", SecurityOptions: [] });
@@ -141,11 +153,11 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
     close: async () => { calls.push("context close"); await onContextClose?.(); } });
   const spawn = (cmd, args, options) => {
     assert.equal(cmd, "docker");
-    assert.deepEqual(args.slice(0, 2), ["--host", pinnedEndpoint]);
-    args = args.slice(2);
+    args = dockerArgs(args, options.env);
     if (args[0] === "info") {
       assert.deepEqual(args, ["info", "--format", "{{.ID}}"]);
-      return { status: 0, stdout: teardownId + "\n" };
+      cleanupProbes.push("identity");
+      return { status: teardownStatus, stdout: teardownId + "\n" };
     }
     assert.equal(options.timeout, args[0] === "ps" && args.at(-1).startsWith("id=") ? 500 : 30_000);
     if (args[0] === "image") {
@@ -155,27 +167,30 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
     }
     if (args[0] === "rm") {
       calls.push("container remove");
-      if (failCleanup === "container") return { status: 1, stderr: "PRIVATE_DOCKER_OUTPUT" };
+      if (absenceFallbacks || failCleanup === "container") return { status: 1, stderr: "PRIVATE_DOCKER_OUTPUT" };
     } else if (args[0] === "network" && args[1] === "rm") {
       calls.push("network remove");
       networkRemovals++;
-      if (failCleanup === "network" || failCleanup === "network-once" && networkRemovals === 1) return { status: 1, stderr: "PRIVATE_DOCKER_OUTPUT" };
+      if (absenceFallbacks || failCleanup === "network" || failCleanup === "network-once" && networkRemovals === 1) return { status: 1, stderr: "PRIVATE_DOCKER_OUTPUT" };
     } else if (args[0] === "ps") {
-      return { status: 0, stdout: failCleanup === "container" ? container : "" };
-    } else if (args[0] === "network" && args[1] === "ls" && failCleanup?.startsWith("network")) {
+      cleanupProbes.push("container absence");
+      return { status: 0, stdout: failCleanup === "container" || absenceFallbacks && !teardownRetries ? container : "" };
+    } else if (args[0] === "network" && args[1] === "ls" && (absenceFallbacks || failCleanup?.startsWith("network"))) {
+      cleanupProbes.push("network absence");
+      if (absenceFallbacks && teardownRetries) return { status: 0, stdout: "" };
       return { status: 0, stdout: networkId };
     } else assert.fail(`unexpected subprocess ${args[0]}`);
     return { status: 0 };
   };
-  return { calls, httpCalls, get containerName() { return containerName; }, get networkName() { return networkName; }, clients, upstream, connectClient, recovery,
+  return { calls, httpCalls, cleanupProbes,
+    retryCleanup() { teardownRetries = true; cleanupProbes.length = 0; }, get containerName() { return containerName; }, get networkName() { return networkName; }, clients, upstream, connectClient, recovery,
     breakRoute() { route = "tun0"; connectClient(); },
     onCookieRead(callback) { cookieRead = callback; },
     handleRoute: (request) => browserRoute(request), get imageChecks() { return imageChecks; }, dependencies: {
     run, spawn, portBusy: async () => false, socketRealpath: async (path) => path, socketStat: async () => ({ isSocket: () => true }),
     pull: async (cmd, args, options) => {
       assert.equal(cmd, "docker");
-      assert.deepEqual(args.slice(0, 2), ["--host", pinnedEndpoint]);
-      assert.deepEqual(args.slice(2), ["pull", DEFAULT_IMAGE]);
+      assert.deepEqual(dockerArgs(args, options.env), ["pull", DEFAULT_IMAGE]);
       assert.equal(options.timeout, 20 * 60_000);
       calls.push("pull");
     },
@@ -538,7 +553,7 @@ test("private runner requires a daemon ID before container creation", linuxDocke
 });
 
 test("private runner pins the resolved socket and rejects a different teardown daemon", linuxDocker, async (t) => {
-  const work = await scratch(t);
+  const work = await realpath(await scratch(t));
   const alias = join(work, "socket-link");
   const target = join(work, "fixture-socket");
   const replacement = join(work, "other-socket");
@@ -546,6 +561,8 @@ test("private runner pins the resolved socket and rejects a different teardown d
   await writeFile(replacement, "");
   await symlink(target, alias);
   process.env.DOCKER_HOST = "unix://" + alias;
+  process.env.DOCKER_CONTEXT = "fixture-context";
+  t.after(() => { delete process.env.DOCKER_CONTEXT; });
   t.after(() => { delete process.env.DOCKER_HOST; });
   const pinnedEndpoint = "unix://" + target;
   const host = fakeHost({ pinnedEndpoint, teardownId: "other-engine" });
@@ -561,6 +578,18 @@ test("private runner pins the resolved socket and rejects a different teardown d
   assert.equal(runner.cleanup(), false);
   assert.deepEqual(host.recovery.map(JSON.parse), [{ code: "docker-recovery", daemonId, details: "docker-recovery.json" }]);
   assert.equal(JSON.parse(await readFile(join(work, "docker-recovery.json"), "utf8")).dockerHost, pinnedEndpoint);
+});
+
+test("cleanup checks daemon identity after both absence probes and requires success", linuxDocker, async (t) => {
+  const work = await scratch(t);
+  const host = fakeHost({ absenceFallbacks: true, teardownStatus: 1 });
+  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+  assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }), false);
+  host.retryCleanup();
+  assert.equal(runner.cleanup(), false);
+  assert.deepEqual(host.cleanupProbes, ["container absence", "network absence", "identity"]);
+  assert.deepEqual(host.recovery.map(JSON.parse), [{ code: "docker-recovery", daemonId, details: "docker-recovery.json" }]);
+  assert.equal(JSON.parse(await readFile(join(work, "docker-recovery.json"), "utf8")).daemonId, daemonId);
 });
 
 test("private runner emits only a recovery record when Docker cleanup remains incomplete", linuxDocker, async (t) => {

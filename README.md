@@ -149,8 +149,12 @@ exits 0 and prints the notice's `daemonId`.
 
 Repeat the ID check after both absence checks. Cleanup is unconfirmed if either ID check fails,
 the ID or resolved path changes between commands, or no reachable endpoint reports the ID.
-If more than one daemon reports the same ID, independently identify the original daemon before
-confirming cleanup. Until then, the container may still hold the portfolio in tmpfs. Process exit or an unbound relay does not prove removal.
+If multiple daemons report the same ID or the engine state may have been cloned, independently
+identify the original daemon before confirming cleanup. Until then, the container may still hold the portfolio in tmpfs. Process exit or an unbound relay does not prove removal.
+The proof trusts the root-owned Docker socket to serve the same daemon throughout the run and
+recovery. Engine-ID checks catch accidental changes, such as a different context, a repointed
+symlink, or another daemon, but cannot detect a deliberate rebind by someone with root access.
+
 The relay accepts loopback connections from the proof's Linux UID. Other local users can reach
 the bridge address directly, where readiness, login and frontend files are public and portfolio
 data requires authentication. Direct login attempts can exhaust the login rate limit and fail the run.
