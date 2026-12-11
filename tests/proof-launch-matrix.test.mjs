@@ -732,8 +732,10 @@ async function runRow(t, [folder, image, offline, debug, outcome, setting = "con
 }
 
 // Most users set no Docker or Playwright overrides, so every pairwise row runs in
-// both environments: configured and bare.
-const rows = launchRows().flatMap((row) => [[...row, "configured"], [...row, "bare"]]);
+// both environments: configured and bare. Rows added after the generator cover
+// three-way combinations a review found; they don't change the generated rows.
+const extraRows = [["existing", "unset", "unset", "on", "running-SIGTERM-0"]];
+const rows = [...launchRows(), ...extraRows].flatMap((row) => [[...row, "configured"], [...row, "bare"]]);
 for (const row of rows) {
   test("launcher matrix: " + row.join(" / "), (t) => runRow(t, row));
 }
