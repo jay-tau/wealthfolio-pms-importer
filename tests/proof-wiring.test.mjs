@@ -591,6 +591,38 @@ test("phase cleanup on a changed daemon does not cache absence", linuxDocker, as
   assert.deepEqual(host.cleanupProbes, ["identity", "identity"]);
 });
 
+test("daemon change after network creation blocks container creation", linuxDocker, async (t) => {
+  const work = await scratch(t);
+  let restored = false;
+  const host = fakeHost({ onIdentity: (n) => ({
+    status: 0, stdout: n === 1 || restored ? daemonId : "other-engine",
+  }) });
+  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+  await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }),
+    { message: "docker-platform" });
+  assert.ok(host.networkName);
+  assert.equal(host.containerName, undefined);
+  restored = true;
+  assert.equal(runner.cleanup(), true);
+  assert.equal(host.calls.filter((call) => call === "network remove").length, 1);
+});
+
+test("cleanup sends no removal commands to a mismatched daemon", linuxDocker, async (t) => {
+  const work = await scratch(t);
+  const host = fakeHost({ onIdentity: (n) => ({
+    status: 0, stdout: n === 3 ? "other-engine" : daemonId,
+  }) });
+  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+  assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {
+    host.cleanupProbes.length = 0;
+  }, { symbols: [] }), false);
+  assert.deepEqual(host.cleanupProbes, ["identity"]);
+  const removals = () => host.calls.filter((call) => call === "container remove" || call === "network remove");
+  assert.deepEqual(removals(), []);
+  assert.equal(runner.cleanup(), true);
+  assert.deepEqual(removals(), ["container remove", "network remove"]);
+});
+
 test("daemon change after image pull stops before creating resources", linuxDocker, async (t) => {
   const work = await scratch(t);
   let pulled = false;

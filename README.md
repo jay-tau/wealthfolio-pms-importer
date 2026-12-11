@@ -159,7 +159,10 @@ Until cleanup is confirmed, the container may still hold the portfolio in tmpfs.
 The proof trusts the root-owned Docker socket to serve the same daemon throughout the run and
 recovery. Engine-ID checks catch accidental changes, such as a different context, a repointed
 symlink, or another daemon, but cannot detect a deliberate rebind by someone with root access.
-A daemon change can still occur between the identity check and a create command.
+A daemon change can still occur between the identity check and a create command. During cleanup,
+a socket rebound for removal and absence checks and restored before the final ID probe can leave
+the original container running even when both ID checks match. After a suspected rebind,
+independently re-identify the original daemon before repeating recovery.
 
 The relay accepts loopback connections from the proof's Linux UID. Other local users can reach
 the bridge address directly, where readiness, login and frontend files are public and portfolio
