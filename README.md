@@ -137,8 +137,9 @@ fails, the stderr notice reports the Docker engine's `daemonId` and recovery inf
 - With identifiers only, try the startup `DOCKER_HOST`, local endpoints from `docker context ls`,
   and any other known local sockets.
 
-Before trusting any result, verify that `docker -H <endpoint> info --format '{{.ID}}'` exits 0
-and prints the notice's `daemonId`. Use only a matching endpoint for these commands:
+Resolve the socket path with `realpath` and use `unix://<resolved path>` as `<endpoint>` in
+every command. Before removal, verify that `docker -H <endpoint> info --format '{{.ID}}'`
+exits 0 and prints the notice's `daemonId`.
 
 - Run `docker -H <endpoint> rm --force <containerId>` (use `<containerName>` if no ID is available).
 - Run `docker -H <endpoint> network rm <networkName>`.
@@ -146,8 +147,10 @@ and prints the notice's `daemonId`. Use only a matching endpoint for these comma
   `docker -H <endpoint> network ls --filter name=^<networkName>$ --quiet` both exit 0 with empty output.
   If no container ID is available, check by its exact name with `--filter name=^/<containerName>$`.
 
-If no reachable endpoint reports that ID, cleanup is unconfirmed and the container may still hold
-the portfolio in tmpfs. Process exit or an unbound relay does not prove removal.
+Repeat the ID check after both absence checks. Cleanup is unconfirmed if either ID check fails,
+the ID or resolved path changes between commands, or no reachable endpoint reports the ID.
+If more than one daemon reports the same ID, independently identify the original daemon before
+confirming cleanup. Until then, the container may still hold the portfolio in tmpfs. Process exit or an unbound relay does not prove removal.
 The relay accepts loopback connections from the proof's Linux UID. Other local users can reach
 the bridge address directly, where readiness, login and frontend files are public and portfolio
 data requires authentication. Direct login attempts can exhaust the login rate limit and fail the run.

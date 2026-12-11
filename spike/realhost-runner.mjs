@@ -1,7 +1,7 @@
 import { execFile, execFileSync, spawn as spawnProcess, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { constants, writeFileSync } from "node:fs";
-import { access, copyFile, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { access, copyFile, mkdir, mkdtemp, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -254,7 +254,7 @@ export const newAsset = (symbol, over = {}) => ({
 export async function realhost(work, {
   privateRun = false, scratch = work, port = parsePort(process.env.PMS_SPIKE_PORT ?? "18088"), signal,
   dependencies: {
-    run = exec, pull = execAsync, spawn = spawnSync, socketStat = stat, portBusy = listening, relayOptions,
+    run = exec, pull = execAsync, spawn = spawnSync, socketStat = stat, socketRealpath = realpath, portBusy = listening, relayOptions,
     buildProcess = runPrivateBuild,
     http = requestPrivate, report = console.error, loadChromium = async () => (await import("playwright-core")).chromium,
   } = {},
@@ -266,11 +266,14 @@ export async function realhost(work, {
   const dockerLimits = dockerDeadline();
   const PORT = port;
   // The local Docker daemon only, pinned once.
-  const DOCKER = dockerEndpoint({
+  const endpoint = dockerEndpoint({
     dockerHost: process.env.DOCKER_HOST,
     contextHost: process.env.DOCKER_HOST ? undefined : run("docker", ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], { ...dockerLimits, env: dockerEnv }).trim(),
   });
-  if (!(await socketStat(DOCKER.slice("unix://".length)).catch(() => null))?.isSocket()) throw new Error(`${DOCKER} isn't a socket`);
+  const socketPath = endpoint.slice("unix://".length);
+  const pinnedPath = privateRun ? await socketRealpath(socketPath).catch(() => { throw new Error("docker-platform"); }) : socketPath;
+  const DOCKER = "unix://" + pinnedPath;
+  if (!(await socketStat(pinnedPath).catch(() => null))?.isSocket()) throw new Error(`${DOCKER} isn't a socket`);
   signal?.throwIfAborted();
   const docker = (args, { env = dockerEnv, ...options } = {}) => {
     signal?.throwIfAborted();
@@ -379,7 +382,9 @@ export async function realhost(work, {
       void forward?.stop();
       const result = cleanup.run();
       const networkRemoved = removeNetwork();
-      if (!result.ok || !networkRemoved) {
+      const identity = dockerQuiet(["info", "--format", "{{.ID}}"]);
+      const confirmed = result.ok && networkRemoved && identity.ok && identity.stdout.trim() === daemonId;
+      if (!confirmed) {
         const record = { containerId: cleanup.recoveryId(), containerName: `pms-realhost-${nonce}`, networkName: network };
         const notice = { code: "docker-recovery", daemonId };
         const details = "docker-recovery.json";
@@ -391,7 +396,7 @@ export async function realhost(work, {
         }
         report(JSON.stringify(notice));
       }
-      return { ok: result.ok && networkRemoved };
+      return { ok: confirmed };
     } } : cleanup);
     let browser;
     let finishConsole;

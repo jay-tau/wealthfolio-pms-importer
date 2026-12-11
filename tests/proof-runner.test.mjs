@@ -49,7 +49,7 @@ test("private forwarding requires rootful Linux Docker and the exact proof bridg
   const info = { ID: "fixture-engine", OSType: "linux", OperatingSystem: "Fixture Linux", Name: "fixture", SecurityOptions: ["name=seccomp"] };
   const check = (changes, platform = "linux") => requireRootfulLinuxDocker(() => JSON.stringify({ ...info, ...changes }), platform);
   assert.doesNotThrow(() => check({}));
-  for (const changes of [{ OSType: "windows" }, { OperatingSystem: "Docker Desktop" }, { Name: "docker-desktop" },
+  for (const changes of [{ ID: "   " }, { OSType: "windows" }, { OperatingSystem: "Docker Desktop" }, { Name: "docker-desktop" },
     { SecurityOptions: ["name=rootless"] }, { SecurityOptions: undefined }, { OperatingSystem: undefined }]) {
     assert.throws(() => check(changes), { message: "docker-platform" });
   }
