@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import fs, { closeSync, fstatSync, fsyncSync, openSync, readFileSync, renameSync, statSync } from "node:fs";
 import { setImmediate as nextTurn } from "node:timers/promises";
@@ -1162,31 +1162,41 @@ test("rejected Chromium launch is unconfirmed without a signal", linuxDocker, as
   }
 });
 
-for (const [abortLaunch, timeout] of [[false, false], [true, false], [false, true]]) {
-  test(`rejected Chromium launch retains scratch and preserves the phase error (abort: ${abortLaunch}, timeout: ${timeout})`, linuxDocker, async (t) => {
-    const privatePath = "/fixture/private-browser/chromium";
-    const { errors } = await import("playwright-core");
-    const LaunchError = timeout ? errors.TimeoutError : Error;
-    const output = [];
-    const stderr = [];
-    const signals = new EventEmitter();
-    const host = fakeHost({ onLaunch: async () => {
-      await nextTurn();
-      if (abortLaunch) signals.emit("SIGTERM");
-      throw new LaunchError("fixture launch rejection: " + privatePath);
-    } });
-    let scratchPath, results;
-    const streams = [[], []];
-    const originals = [process.stdout.write, process.stderr.write];
-    let exit;
-    try {
-      for (const [index, stream] of [process.stdout, process.stderr].entries()) {
-        stream.write = function (chunk, ...args) {
-          streams[index].push(String(chunk));
-          return originals[index].call(this, chunk, ...args);
-        };
-      }
-      exit = await runProof("fixture", {
+const rejectedLaunchBinary = process.env.PROOF_TEST_REJECTED_LAUNCH_BINARY;
+if (!rejectedLaunchBinary) {
+  test("rejected Chromium launch keeps its executable path out of subprocess streams", linuxDocker, async (t) => {
+    const privatePath = join(await scratch(t), "private-chromium");
+    await symlink(process.execPath, privatePath);
+    const env = { ...process.env, PROOF_TEST_REJECTED_LAUNCH_BINARY: privatePath };
+    delete env.NODE_TEST_CONTEXT;
+    const child = spawnSync(process.execPath, [
+      "--test", "--test-concurrency=1", "--test-reporter=spec", "--test-isolation=none",
+      "--test-name-pattern=^rejected Chromium launch retains scratch",
+      import.meta.filename,
+    ], { timeout: 30_000, env });
+    assert.ifError(child.error);
+    for (const stream of [child.stdout, child.stderr]) {
+      assert.ok(!stream.toString("utf8").includes(privatePath));
+    }
+    assert.equal(child.status, 0, child.stdout.toString("utf8") + child.stderr.toString("utf8"));
+    assert.match(child.stdout.toString("utf8"), /tests 3\b/);
+  });
+} else {
+  for (const [abortLaunch, timeout] of [[false, false], [true, false], [false, true]]) {
+    test(`rejected Chromium launch retains scratch and preserves the phase error (abort: ${abortLaunch}, timeout: ${timeout})`, linuxDocker, async (t) => {
+      const privatePath = rejectedLaunchBinary;
+      const { errors } = await import("playwright-core");
+      const LaunchError = timeout ? errors.TimeoutError : Error;
+      const output = [];
+      const stderr = [];
+      const signals = new EventEmitter();
+      const host = fakeHost({ fullBinary: privatePath, onLaunch: async () => {
+        await nextTurn();
+        if (abortLaunch) signals.emit("SIGTERM");
+        throw new LaunchError("fixture launch rejection: " + privatePath);
+      } });
+      let scratchPath, results;
+      const exit = await runProof("fixture", {
         signals, offline: false, offlineRun: async () => offlineResult,
         makeRunner: async (out, options) => {
           scratchPath = options.scratch;
@@ -1204,20 +1214,17 @@ for (const [abortLaunch, timeout] of [[false, false], [true, false], [false, tru
         stderr: (line) => stderr.push(line),
         write: async (_path, data) => { results = JSON.parse(data); },
       });
-    } finally {
-      [process.stdout.write, process.stderr.write] = originals;
-    }
-    for (const chunks of streams) assert.ok(!chunks.join("").includes(privatePath));
-    assert.equal(exit, 1);
-    assert.deepEqual(host.recovery, []);
-    assert.ok(!output.join("\n").includes(privatePath));
-    assert.ok(!stderr.join("\n").includes(privatePath));
-    assert.equal((await stat(scratchPath)).isDirectory(), true);
-    assert.equal(results.phaseB.verdict, "FAIL");
-    assert.equal(results.phaseB.code, "server");
-    assert.equal(results.phaseB.cleanup, "failed");
-    assert.equal(results.phaseB.scratch, "retained");
-  });
+      assert.equal(exit, 1);
+      assert.deepEqual(host.recovery, []);
+      assert.ok(!output.join("\n").includes(privatePath));
+      assert.ok(!stderr.join("\n").includes(privatePath));
+      assert.equal((await stat(scratchPath)).isDirectory(), true);
+      assert.equal(results.phaseB.verdict, "FAIL");
+      assert.equal(results.phaseB.code, "server");
+      assert.equal(results.phaseB.cleanup, "failed");
+      assert.equal(results.phaseB.scratch, "retained");
+    });
+  }
 }
 
 for (const closeRejects of [false, true]) {
