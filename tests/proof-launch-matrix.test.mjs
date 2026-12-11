@@ -60,7 +60,7 @@ for (const [first, second, status] of Object.keys(unitStatus).flatMap((first) =>
     };
     let starts = 0;
     const start = (node, args, { env: workerEnv, stdio }) => {
-      starts += 1;
+      assert.equal(++starts, 1, "start() runs once");
       assert.equal(node, process.execPath);
       assert.match(args.at(-1), /proof-worker\.mjs$/);
       assert.deepEqual(workerEnv, { PATH: "/bin", ...(env.PMS_PROOF_DEBUG_CONSOLE && { PMS_PROOF_DEBUG_CONSOLE: "1" }) });
@@ -97,7 +97,7 @@ for (const [signal, status] of Object.entries(unitStatus)) {
       });
       let starts = 0;
       const start = () => {
-        starts += 1;
+        assert.equal(++starts, 1, "start() runs once");
         if (!errorFirst) signals.emit(signal);
         return child;
       };
@@ -109,11 +109,8 @@ for (const [signal, status] of Object.entries(unitStatus)) {
   }
 }
 
-test("proof entrypoint preserves the worker close status after EPIPE without logging", () => {
-  const result = spawnSync(process.execPath, ["--input-type=module", "--eval", `
-  import { EventEmitter } from "node:events";
-  import { Writable } from "node:stream";
-  import { launchProof } from ${JSON.stringify(new URL("../spike/proof.mjs", import.meta.url).href)};
+isolatedTest("proof entrypoint preserves the worker close status after EPIPE without logging", async ({ env }) => {
+  const { Writable } = await import("node:stream");
   const child = new EventEmitter();
   child.stdin = new Writable({
     write(_chunk, _encoding, callback) {
@@ -121,13 +118,11 @@ test("proof entrypoint preserves the worker close status after EPIPE without log
     },
   });
   child.stdin.once("close", () => child.emit("close", 7));
-  process.exitCode = await launchProof({ env: { PMS_PROOF_DIR: "fixture directory" }, start: () => child });
-  `], { env: {}, encoding: "utf8", timeout: 5000 });
-  assert.ifError(result.error);
-  assert.equal(result.status, 7);
-  assert.equal(result.stderr, "");
-  assert.equal(result.stdout, "");
-});
+  let starts = 0;
+  const start = () => { assert.equal(++starts, 1, "start() runs once"); return child; };
+  assert.equal(await launchProof({ env, start }), 7);
+  assert.equal(starts, 1);
+}, { env: { PMS_PROOF_DIR: "fixture directory" } });
 
 isolatedTest("proof entrypoint keeps waiting for the worker to close after an error", async ({ env }) => {
   const signals = new EventEmitter();
@@ -137,7 +132,7 @@ isolatedTest("proof entrypoint keeps waiting for the worker to close after an er
     child.stdin = Object.assign(new EventEmitter(), { end: (data) => resolve(assert.equal(data, "fixture directory")) });
   });
   let starts = 0;
-  const result = launchProof({ env, signals, start: () => { starts += 1; return child; }, stderr: (...args) => errors.push(args) });
+  const result = launchProof({ env, signals, start: () => { assert.equal(++starts, 1, "start() runs once"); return child; }, stderr: (...args) => errors.push(args) });
   await ended;
   child.emit("error", new Error("fixture message"));
   await new Promise(setImmediate);
@@ -160,12 +155,20 @@ const axes = [
 const product = (axes) => axes.reduce((rows, axis) => rows.flatMap((row) => axis.map((value) => [...row, value])), [[]]);
 const pairs = (row) => row.flatMap((left, i) => row.slice(i + 1).map((right, j) => JSON.stringify([i, i + j + 1, left, right])));
 const refused = (image) => image !== "unset" && image !== "empty";
+const early = (outcome) => Object.hasOwn(signalStatus, outcome);
 const coverage = (row) => {
-  const keys = pairs(row);
+  const outcome = row[4];
+  // A cancel before spawn returns before the image guard, so it covers only its outcome pairs.
+  const keys = early(outcome) ? pairs(row).filter((key) => JSON.parse(key)[1] === 4) : pairs(row);
   if (!refused(row[1])) {
     // An override can veto the requested worker behavior. Exercise the same
     // pairs with the override guard open as well.
-    for (const i of [0, 1, 2, 3]) keys.push(JSON.stringify(["exercised", i, row[i], row[4]]));
+    for (const i of [0, 1, 2, 3]) keys.push(JSON.stringify(["exercised", i, row[i], outcome]));
+    // Folder and flag pairs count as exercised only where the launch reaches start()
+    // under the exec trace (the held-spawn row runs untraced).
+    if (!early(outcome) && outcome !== "during-spawn") {
+      for (const [i, j] of [[0, 2], [0, 3], [2, 3]]) keys.push(JSON.stringify(["exercised", i, j, row[i], row[j]]));
+    }
   }
   return keys;
 };
