@@ -1016,43 +1016,61 @@ function captureCreateError(command, args, options) {
   assert.fail("fixture subprocess unexpectedly succeeded");
 }
 
-for (const [scenario, failure] of [
-  ["timeout", captureCreateError(process.execPath, ["-e", "setTimeout(() => {}, 10000)"], { timeout: 50 })],
+const createTimeout = captureCreateError(process.execPath, ["-e", "setTimeout(() => {}, 10000)"], { timeout: 50, killSignal: "SIGKILL" });
+const createFailures = [
+  ["timeout", createTimeout],
   ["lost response", captureCreateError(process.execPath, ["-e", "process.exit(1)"])],
   ["signal kill", captureCreateError(process.execPath, ["-e", 'process.kill(process.pid, "SIGKILL")'])],
   ["spawn error", captureCreateError(join(process.execPath, "nonexistent-executable"), [])],
   // Node also reports a signal or spawn error when there is no exit status.
   ["null status alone", Object.assign(new Error("fixture create failure"), { status: null })],
-]) {
-  test(`unknown container creation keeps the recovery record after an empty label lookup (${scenario})`, linuxDocker, async (t) => {
-    const work = await scratch(t);
-    const host = fakeHost();
-    const run = host.dependencies.run;
-    const spawn = host.dependencies.spawn;
-    let createLabel;
-    const lookups = [];
-    host.dependencies.run = (cmd, args, options) => {
-      if (args[0] === "create") {
-        createLabel = args[args.indexOf("--label") + 1];
-        throw failure;
-      }
-      return run(cmd, args, options);
-    };
-    host.dependencies.spawn = (cmd, args, options) => {
-      if (args[0] === "ps") lookups.push(args);
-      return spawn(cmd, args, options);
-    };
-    const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
-    await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }),
-      (error) => error === failure);
-    assert.equal(runner.cleanup(), false);
-    assert.match(createLabel, /^pms-realhost=[a-f0-9]{16}$/);
-    const lookup = ["ps", "--all", "--quiet", "--no-trunc", "--filter", `label=${createLabel}`];
-    assert.deepEqual(lookups, [lookup, lookup]);
-    assert.deepEqual(host.recovery.map(JSON.parse), [{ code: "docker-recovery", daemonId, details: "docker-recovery.json" }]);
-    assert.equal(JSON.parse(await readFile(join(work, "docker-recovery.json"), "utf8")).state, "unconfirmed");
-  });
-}
+];
+
+test("unknown creates keep recovery records after empty lookups", linuxDocker, async (t) => {
+  assert.deepEqual([createTimeout.code, createTimeout.status, createTimeout.signal], ["ETIMEDOUT", null, "SIGKILL"]);
+  for (const resource of ["network", "container"]) {
+    for (const [scenario, failure] of createFailures) {
+      await t.test(`${resource} / ${scenario}`, async (t) => {
+        const work = await scratch(t);
+        const host = fakeHost({ absenceFallbacks: resource === "network" });
+        host.retryCleanup();
+        const run = host.dependencies.run;
+        const spawn = host.dependencies.spawn;
+        let createLabel, networkName;
+        const lookups = [];
+        host.dependencies.run = (cmd, args, options) => {
+          if (resource === "network" && args[0] === "network" && args[1] === "create") {
+            networkName = args.at(-1);
+            throw failure;
+          }
+          if (resource === "container" && args[0] === "create") {
+            createLabel = args[args.indexOf("--label") + 1];
+            throw failure;
+          }
+          return run(cmd, args, options);
+        };
+        host.dependencies.spawn = (cmd, args, options) => {
+          if (args[0] === "ps" || args[0] === "network" && args[1] === "ls") lookups.push(args);
+          return spawn(cmd, args, options);
+        };
+        const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+        await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }),
+          (error) => error === failure);
+        assert.equal(runner.cleanup(), false);
+        if (resource === "container") {
+          assert.match(createLabel, /^pms-realhost=[a-f0-9]{16}$/);
+          const lookup = ["ps", "--all", "--quiet", "--no-trunc", "--filter", `label=${createLabel}`];
+          assert.deepEqual(lookups, [lookup, lookup]);
+        } else {
+          assert.match(networkName, /^pms-proof-[a-f0-9]{16}$/);
+          assert.deepEqual(lookups.filter(([command]) => command === "network"), [["network", "ls", "--filter", `name=^${networkName}$`, "--quiet"]]);
+        }
+        assert.deepEqual(host.recovery.map(JSON.parse), [{ code: "docker-recovery", daemonId, details: "docker-recovery.json" }]);
+        assert.equal(JSON.parse(await readFile(join(work, "docker-recovery.json"), "utf8")).state, "unconfirmed");
+      });
+    }
+  }
+});
 
 test("stalled fallback browser close retains the rejecting relay until exit", linuxDocker, async (t) => {
   const work = await scratch(t);
@@ -1075,10 +1093,25 @@ test("stalled fallback browser close retains the rejecting relay until exit", li
   const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
   let settled = false;
   const run = runner.withServer("ui", Buffer.alloc(0), async () => {
-    host.connectClient();
-    const upstream = host.upstream.at(-1);
-    assert.equal(upstream.connecting, true);
-    active = [host.clients.at(-1), upstream];
+    const pair = () => {
+      host.connectClient();
+      return [host.clients.at(-1), host.upstream.at(-1)];
+    };
+    const pending = pair();
+    const connected = pair();
+    const closed = pair();
+    assert.equal(pending[1].connecting, true);
+    for (const [, upstream] of [connected, closed]) {
+      upstream.connecting = false;
+      upstream.emit("connect");
+    }
+    closed[0].destroy();
+    await nextTurn();
+    for (const socket of closed) {
+      assert.equal(socket.destroyed, true);
+      socket.destroy = () => assert.fail("closed socket destroyed again");
+    }
+    active = [...pending, ...connected];
     assert.ok(active.every((socket) => !socket.destroyed));
   }, { symbols: [] }).finally(() => { settled = true; });
   const rejected = assert.rejects(run, { message: "browser-close" });
