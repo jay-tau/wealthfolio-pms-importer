@@ -133,6 +133,7 @@ export async function runProof(directory, {
     if (scratch && ((runner?.browserStopped && !await runner.browserStopped(35_000)) || !await remove(scratch))) {
       phaseB.verdict = "FAIL";
       phaseB.cleanup = "failed";
+      phaseB.scratch = "retained";
       phaseB.code ??= "scratch-cleanup";
     }
     if (signal.aborted && results.phaseA.verdict === "PASS" && !phaseB.code) {

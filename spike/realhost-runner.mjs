@@ -1,7 +1,7 @@
 import { execFile, execFileSync, spawn as spawnProcess, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { closeSync, constants, fsyncSync, openSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { access, copyFile, mkdir, mkdtemp, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { access, copyFile, mkdir, mkdtemp, readFile, readdir, realpath, stat, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -252,11 +252,25 @@ export const newAsset = (symbol, over = {}) => ({
   instrumentSymbol: symbol, instrumentExchangeMic: "XNSE", ...over,
 });
 
+async function scratchInUse(path, root = "/proc", uid = process.getuid()) {
+  for (const pid of await readdir(root)) {
+    if (!/^\d+$/.test(pid)) continue;
+    const directory = join(root, pid);
+    try {
+      if ((await stat(directory)).uid !== uid) continue;
+      if ((await readFile(join(directory, "cmdline"), "utf8")).includes(path)) return true;
+    } catch (error) {
+      if (error.code !== "ENOENT" && error.code !== "ESRCH") throw error;
+    }
+  }
+  return false;
+}
+
 export async function realhost(work, {
   privateRun = false, scratch = work, port = parsePort(process.env.PMS_SPIKE_PORT ?? "18088"), signal,
   dependencies: {
     run = exec, pull = execAsync, spawn = spawnSync, socketStat = stat, socketRealpath = realpath, portBusy = listening, relayOptions,
-    buildProcess = runPrivateBuild, openRecovery = openSync, syncRecovery = fsyncSync,
+    buildProcess = runPrivateBuild, procRoot = "/proc", openRecovery = openSync, syncRecovery = fsyncSync,
     http = requestPrivate, report = console.error, loadChromium = async () => (await import("playwright-core")).chromium,
   } = {},
 } = {}) {
@@ -343,6 +357,7 @@ export async function realhost(work, {
   // `docker ps -a --filter label=pms-realhost` and `docker rm --force <ID>`.
   const cleanups = [];
   let pendingBrowserClose;
+  let launchUnconfirmed = false;
   if (!privateRun) {
     process.on("exit", () => cleanups.forEach((c) => c.run()));
     let stopping = false;
@@ -658,11 +673,13 @@ export async function realhost(work, {
           if (!await executable(executablePath)) throw new Error("browser-binary");
         }
         signal?.throwIfAborted();
+        launchUnconfirmed = true;
         browser = await chromium.launch({
           executablePath, env: childEnv, args: privateBrowserArgs(PORT),
           timeout: 60_000, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
         });
         signal?.throwIfAborted();
+        launchUnconfirmed = false;
         const context = privateContext = await browser.newContext({ serviceWorkers: "block", acceptDownloads: false });
         browserSession = session.value;
         await context.addCookies([{ name: "wf_session", value: browserSession, domain: "127.0.0.1", path: "/api", httpOnly: true, sameSite: "Lax" }]);
@@ -748,7 +765,10 @@ export async function realhost(work, {
             } catch (error) {
               closeError = error;
             }
-          }, finishConsole, onConsole);
+          }, finishConsole, onConsole && (async (messages, incomplete) => {
+            if (removed && !removed.ok) removed = removePrivate();
+            await onConsole(messages, incomplete);
+          }));
         } catch (error) {
           if (!failed && !retainRelay) throw error;
         }
@@ -769,6 +789,19 @@ export async function realhost(work, {
   }
   return { work, zipOf, withServer, images,
     browserStopped: async (ms) => {
+      if (launchUnconfirmed) {
+        const deadline = performance.now() + ms;
+        try {
+          const path = await realpath(scratch);
+          do {
+            const left = remaining(deadline);
+            if (!left) return false;
+            if (!await bounded(scratchInUse(path, procRoot), left, "browser-close")) return true;
+            await sleep(Math.min(100, remaining(deadline)));
+          } while (remaining(deadline));
+        } catch { return false; }
+        return false;
+      }
       if (!pendingBrowserClose) return true;
       return bounded(pendingBrowserClose, ms, "browser-close").then(() => true, () => false);
     },

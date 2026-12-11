@@ -1098,6 +1098,42 @@ test("fallback browser failure preserves the original page setup error", linuxDo
   }), (actual) => actual === error);
   assert.equal(failures, 1);
   assert.equal(runner.cleanup(), true);
+  assert.equal(await runner.browserStopped(35_000), false);
+});
+
+test("rejected Chromium launch waits for scratch users to disappear", linuxDocker, async (t) => {
+  const work = await realpath(await scratch(t));
+  const procRoot = join(work, "proc");
+  await mkdir(join(procRoot, "123"), { recursive: true });
+  const cmdline = join(procRoot, "123", "cmdline");
+  await writeFile(cmdline, `chromium\0--user-data-dir=${work}/profile\0`);
+  const error = new Error("fixture launch rejection");
+  const host = fakeHost({ onLaunch: async () => { throw error; } });
+  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: { ...host.dependencies, procRoot } });
+  await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }),
+    (actual) => actual === error);
+  assert.equal(await runner.browserStopped(30), false);
+  await writeFile(cmdline, "fixture-other-process");
+  assert.equal(await runner.browserStopped(1_000), true);
+  assert.equal(runner.cleanup(), true);
+});
+
+test("empty console capture is scored after retrying private removal", linuxDocker, async (t) => {
+  const work = await scratch(t);
+  const host = fakeHost({ failCleanup: "network-once" });
+  const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+  let matches;
+  assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {}, {
+    symbols: [],
+    onConsole(messages, incomplete) {
+      assert.deepEqual(messages, []);
+      assert.equal(incomplete, false);
+      assert.equal(host.calls.filter((call) => call === "network remove").length, 2);
+      matches = messages.length;
+    },
+  }), true);
+  assert.equal(matches, 0);
+  assert.equal(runner.cleanup(), true);
 });
 
 test("worker retains scratch when browser shutdown is unconfirmed", linuxDocker, async (t) => {
@@ -1122,6 +1158,7 @@ test("worker retains scratch when browser shutdown is unconfirmed", linuxDocker,
   assert.equal((await stat(scratchPath)).isDirectory(), true);
   assert.equal(results.phaseB.code, "browser-close");
   assert.equal(results.phaseB.cleanup, "failed");
+  assert.equal(results.phaseB.scratch, "retained");
 });
 
 test("normal browser close remains tracked after teardown times out", linuxDocker, async (t) => {
