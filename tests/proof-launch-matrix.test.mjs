@@ -16,8 +16,9 @@ const proofUrl = new URL("../spike/proof.mjs", import.meta.url).href;
 // Each unit case runs in its own Node, with and without debug, so stray stdout or
 // stderr output fails it. The scenario's source is sent as is; assert, EventEmitter
 // and launchProof are in scope there. Its settings are also the child's environment.
-// A title hook is installed before the launcher loads, and the child writes "done"
-// to fd 3 only after the scenario resolves, so an early exit fails too.
+// A title hook installed before the launcher loads writes to fd 3 at once, and the
+// child writes "done" there only after the scenario resolves. Only "done" passes,
+// so an early exit or a title set at any time (even in an exit listener) fails.
 function isolatedTest(name, scenario, values) {
   for (const debug of [false, true]) {
     test(name + (debug ? " (debug)" : ""), () => {
@@ -26,13 +27,11 @@ function isolatedTest(name, scenario, values) {
         'import assert from "node:assert/strict";',
         'import { EventEmitter } from "node:events";',
         'import { writeSync } from "node:fs";',
-        "let titleSet = false;",
         "let title = process.title;",
         'Object.defineProperty(process, "title", { configurable: true, enumerable: true, get: () => title,',
-        "  set(value) { titleSet = true; title = String(value); } });",
+        '  set(value) { writeSync(3, "title set;"); title = String(value); } });',
         "const { launchProof } = await import(" + JSON.stringify(proofUrl) + ");",
         "await (" + scenario + ")(" + JSON.stringify({ ...values, env }) + ");",
-        'assert.equal(titleSet, false, "the launcher set its title");',
         'writeSync(3, "done");',
       ].join("\n")], { env, encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "pipe", "pipe"] });
       assert.ifError(result.error);
@@ -231,8 +230,10 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const flag = ${JSON.stringify(nodeFlag)};
 const launcherCmdline = ["node", flag, ${JSON.stringify(proofScript)}, ""].join("\\0");
+// Fixture files live in the fixture root, whatever the current directory is.
+export const at = (name) => join(import.meta.dirname, "..", name);
 function leak(check) {
-  writeFileSync("leak", check);
+  writeFileSync(at("leak"), check);
   process.exit(79);
 }
 export function checkWorker() {
@@ -240,29 +241,30 @@ export function checkWorker() {
   const workerCmdline = [process.execPath, flag, worker, ""].join("\\0");
   if (process.argv.length !== 2 || process.argv[0] !== process.execPath || process.argv[1] !== worker) leak("worker argv");
   if (process.argv0 !== process.execPath) leak("worker argv0");
+  if (process.cwd() !== at("")) leak("worker cwd");
   if (process.title !== process.execPath || readFileSync("/proc/self/cmdline", "utf8") !== workerCmdline) leak("worker title");
   if (readFileSync("/proc/" + process.ppid + "/cmdline", "utf8") !== launcherCmdline) leak("launcher title");
 }
 export function checkLauncher(check) {
   if (readFileSync("/proc/self/cmdline", "utf8") !== launcherCmdline || process.title !== "node") {
-    writeFileSync("leak", check);
+    writeFileSync(at("leak"), check);
   }
 }
 `;
 const workerSource = `
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { checkWorker } from "./private-check.mjs";
-appendFileSync("worker-imported", "1");
+import { at, checkWorker } from "./private-check.mjs";
+appendFileSync(at("worker-imported"), "1");
 checkWorker();
-if (!existsSync("launcher.json")) {
+if (!existsSync(at("launcher.json"))) {
   const pid = process.ppid;
   const env = Object.fromEntries(readFileSync("/proc/" + pid + "/environ", "utf8").split("\\0").filter(Boolean).map((setting) => {
     const equals = setting.indexOf("=");
     return [setting.slice(0, equals), setting.slice(equals + 1)];
   }));
-  writeFileSync("launcher.json", JSON.stringify({ env, pid }));
+  writeFileSync(at("launcher.json"), JSON.stringify({ env, pid }));
 }
-const waiting = existsSync("stub-wait");
+const waiting = existsSync(at("stub-wait"));
 let cleanup;
 if (waiting) {
   cleanup = new Promise((resolve) => {
@@ -278,17 +280,17 @@ process.stdin.setEncoding("utf8");
 for await (const chunk of process.stdin) directory += chunk;
 checkWorker();
 const input = JSON.stringify({ directory, env: process.env });
-writeFileSync("worker-input.json", input);
+writeFileSync(at("worker-input.json"), input);
 if (waiting) {
   const keepAlive = setInterval(() => {}, 1000);
   const signal = await cleanup;
   clearInterval(keepAlive);
   await new Promise((resolve) => setTimeout(resolve, 40));
-  process.exitCode = existsSync("stub-zero") ? 0 : signal === "SIGTERM" ? 1 : 37;
-  writeFileSync("cleaned-" + signal, String(process.exitCode));
+  process.exitCode = existsSync(at("stub-zero")) ? 0 : signal === "SIGTERM" ? 1 : 37;
+  writeFileSync(at("cleaned-") + signal, String(process.exitCode));
 } else {
   console.log(input);
-  if (existsSync("stub-fail")) process.exitCode = Number(readFileSync("stub-fail", "utf8"));
+  if (existsSync(at("stub-fail"))) process.exitCode = Number(readFileSync(at("stub-fail"), "utf8"));
 }
 `;
 
@@ -309,9 +311,9 @@ async function makeFixture(dir, outcome, production, { exitListener = false } = 
   if (outcome === "killed") {
     await writeFile(join(dir, killScript), [
       'import { appendFileSync } from "node:fs";',
-      'import { checkWorker } from "./private-check.mjs";',
+      'import { at, checkWorker } from "./private-check.mjs";',
       'checkWorker();',
-      'appendFileSync("checked-before-kill", "1");',
+      'appendFileSync(at("checked-before-kill"), "1");',
       'process.kill(process.pid, "SIGKILL");',
     ].join("\n"));
   }
@@ -322,13 +324,13 @@ async function makeFixture(dir, outcome, production, { exitListener = false } = 
   // launchProof()'s defaults; instrumented rows pass the fixture's options.
   await writeFile(join(spike, "observe.mjs"), [
     'import { readFileSync, writeFileSync } from "node:fs";',
-    'import { checkLauncher } from "./private-check.mjs";',
+    'import { at, checkLauncher } from "./private-check.mjs";',
     'let checked = false;',
     'const finish = () => {',
     '  if (checked) return;',
     '  checked = true;',
     '  checkLauncher("launcher exit title");',
-    '  writeFileSync("launcher-exit-checked", "");',
+    '  writeFileSync(at("launcher-exit-checked"), "");',
     '};',
     'const emit = process.emit;',
     'process.emit = function (event, ...args) {',
@@ -345,10 +347,10 @@ async function makeFixture(dir, outcome, production, { exitListener = false } = 
     '// The launcher never sets its title. Any set is a leak, however brief.',
     'let title = process.title;',
     'Object.defineProperty(process, "title", { configurable: true, enumerable: true, get: () => title,',
-    '  set(value) { writeFileSync("leak", "launcher title set"); title = String(value); } });',
+    '  set(value) { writeFileSync(at("leak"), "launcher title set"); title = String(value); } });',
     ...(exitListener ? [
       'process.on("exit", () => {',
-      '  process.title = readFileSync("exit-title", "utf8");',
+      '  process.title = readFileSync(at("exit-title"), "utf8");',
       '  process.exit(13);',
       '});',
     ] : []),
@@ -356,8 +358,11 @@ async function makeFixture(dir, outcome, production, { exitListener = false } = 
   const entry = "process.exitCode = await launchProof();";
   let launcher = await readFile(proofScript, "utf8");
   assert.ok(launcher.includes(entry));
+  // Rows without a test seam keep the CLI's own launchProof() call.
+  const seam = customStarts.includes(outcome) || Object.hasOwn(signalStatus, outcome) || outcome.startsWith("native");
   if (!production) {
-    launcher = launcher.replace(entry, 'process.exitCode = await launchProof((await import("./fixture.mjs")).options);');
+    launcher = seam ? launcher.replace(entry, 'process.exitCode = await launchProof((await import("./fixture.mjs")).options);')
+      : 'import "./fixture.mjs";\n' + launcher;
   }
   await writeFile(join(dir, proofScript), 'import "./observe.mjs";\n' + launcher);
   if (production) return;
@@ -365,21 +370,21 @@ async function makeFixture(dir, outcome, production, { exitListener = false } = 
   await writeFile(join(spike, "fixture.mjs"), [
     'import { spawn } from "node:child_process";',
     'import { writeFileSync } from "node:fs";',
-    'import { checkLauncher } from "./private-check.mjs";',
-    'writeFileSync("launcher.json", JSON.stringify({ env: process.env, pid: process.pid }));',
+    'import { at, checkLauncher } from "./private-check.mjs";',
+    'writeFileSync(at("launcher.json"), JSON.stringify({ env: process.env, pid: process.pid }));',
     'const outcome = ' + JSON.stringify(outcome) + ';',
     'const signal = ' + JSON.stringify(signal) + ';',
     '// Only these outcomes need their own start(); the rest use the default spawn.',
     'export const options = {};',
     'if (' + JSON.stringify(customStarts) + '.includes(outcome)) options.start = (command, args, options) => {',
     '    checkLauncher("launcher spawn title");',
-    '    writeFileSync("spawn-called", "");',
+    '    writeFileSync(at("spawn-called"), "");',
     '    if (outcome === "spawn-error") options = { ...options, cwd: "nonexistent-worker-cwd" };',
     '    const worker = spawn(command, args, options);',
-    '    worker.once("spawn", () => writeFileSync("spawned", ""));',
+    '    worker.once("spawn", () => writeFileSync(at("spawned"), ""));',
     '    if (outcome === "during-spawn") {',
     '      process.kill(process.pid, "SIGSTOP");',
-    '      writeFileSync("spawn-returned", "");',
+    '      writeFileSync(at("spawn-returned"), "");',
     '    }',
     '    return worker;',
     '};',
@@ -551,20 +556,31 @@ const present = (path) => stat(path).then(() => true, (error) => {
 });
 
 async function assertTrace(trace, expected, privateValues) {
-  const entries = (await readFile(trace, "utf8")).split("\n").flatMap((line) => {
+  // Every exec attempt is checked for private bytes. Only successful ones (= 0) form
+  // the chain, so a failed PATH lookup isn't counted and a repeated launch is.
+  const attempts = [];
+  const succeeded = [];
+  const pending = new Map();
+  for (const line of (await readFile(trace, "utf8")).split("\n")) {
+    const pid = /^(\d+) /.exec(line)?.[1];
     const list = /exec(?:ve|veat)\(.*?\[(.*?)\], 0x/.exec(line)?.[1];
-    if (list === undefined) return [];
-    return [[...list.matchAll(/"((?:\\x[0-9a-f]{2})*)"/g)].map(([, bytes]) => Buffer.from(bytes.replaceAll("\\x", ""), "hex"))];
-  });
-  for (const argv of entries) {
+    if (list !== undefined) {
+      const argv = [...list.matchAll(/"((?:\\x[0-9a-f]{2})*)"/g)].map(([, bytes]) => Buffer.from(bytes.replaceAll("\\x", ""), "hex"));
+      attempts.push(argv);
+      if (line.endsWith("<unfinished ...>")) pending.set(pid, argv);
+      else if (line.endsWith(") = 0")) succeeded.push(argv);
+    } else if (pending.has(pid) && /<\.\.\. exec(?:ve|veat) resumed>/.test(line)) {
+      if (line.endsWith(" = 0")) succeeded.push(pending.get(pid));
+      pending.delete(pid);
+    }
+  }
+  for (const argv of attempts) {
     for (const arg of argv) {
       for (const value of privateValues) assert.ok(!arg.includes(value), "no private bytes in argv");
     }
   }
-  // PATH resolution can repeat the same argv for multiple exec attempts.
-  const decoded = entries.map((args) => args.map((arg) => arg.toString("utf8")));
-  const actual = decoded.filter((args, i) => i === 0 || JSON.stringify(args) !== JSON.stringify(decoded[i - 1]));
-  assert.deepEqual(actual, expected, "each exec argv matches the expected launcher chain");
+  const actual = succeeded.map((args) => args.map((arg) => arg.toString("utf8")));
+  assert.deepEqual(actual, expected, "each successful exec matches the expected launcher chain");
 }
 
 async function runRow(t, [folder, image, offline, debug, outcome], {
