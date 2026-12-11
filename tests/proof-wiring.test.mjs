@@ -1,4 +1,5 @@
-import { closeSync, fstatSync, fsyncSync, openSync, readFileSync, renameSync, statSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import fs, { closeSync, fstatSync, fsyncSync, openSync, readFileSync, renameSync, statSync } from "node:fs";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { argon2Sync } from "node:crypto";
@@ -725,13 +726,23 @@ test("private recovery record precedes creation and is removed after confirmed c
     synced.push(file);
     fsyncSync(fd);
   };
-  host.dependencies.renameRecovery = (from, to) => {
-    assert.equal(to, path);
-    assert.equal(statSync(to).ino, fstatSync(originalFd).ino);
-    renameSync(from, to);
+  const rename = renameSync;
+  let renames = 0;
+  fs.renameSync = (from, to) => {
+    if (to === path) {
+      renames++;
+      assert.equal(statSync(to).ino, fstatSync(originalFd).ino);
+    }
+    rename(from, to);
   };
+  syncBuiltinESMExports();
+  t.after(() => {
+    fs.renameSync = rename;
+    syncBuiltinESMExports();
+  });
   const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
   assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {
+    assert.equal(renames, 1);
     assert.equal(readFileSync(originalFd, "utf8"), original);
     assert.match(synced[3], /docker-recovery\.json\..+\.tmp$/);
     assert.equal(synced[4], work);
