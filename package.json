@@ -37,7 +37,9 @@
     "spike": "node spike/run.mjs",
     "realhost": "node spike/realhost.mjs",
     "proof": "exec sh spike/proof-launch.sh",
-    "test:proof": "node --test --test-concurrency=1 \"tests/proof-*.test.{mjs,ts}\"",
+    "test:proof": "pnpm test:proof:launch && pnpm test:proof:rest",
+    "test:proof:launch": "node --test --test-concurrency=1 tests/proof-launch-matrix.test.mjs",
+    "test:proof:rest": "node --test --test-concurrency=1 \"tests/proof-!(launch-matrix).test.{mjs,ts}\"",
     "bombadil": "node tests/bombadil/run.mjs",
     "changelog": "node scripts/changelog.mjs"
   },

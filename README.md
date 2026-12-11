@@ -59,7 +59,8 @@ It refuses to import when cash, share counts or costs don't match the statements
 pnpm install
 pnpm lint       # type-check
 pnpm test       # node --test: the unit and interaction tests, the browser test, then the change sweep
-                # (pnpm test:unit, which is test:core then test:host, itself test:host:replay,
+                # (pnpm test:unit, which is test:core, test:proof (the launcher matrix in
+                # test:proof:launch, then test:proof:rest) and test:host, itself test:host:replay,
                 # the crash and stateful replays, then test:host:rest; pnpm test:browser, every
                 # fixture scenario through the page in headless Chromium, skipped without it; and
                 # pnpm test:sweep, three scripts each under two minutes: test:sweep:first, :next

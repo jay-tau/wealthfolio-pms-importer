@@ -159,7 +159,6 @@ const axes = [
   ["unset", "empty", "on"],
   ["accepted", "failed", "exit-13", "killed", "spawn-error", "SIGINT", "SIGTERM", "SIGHUP", "during-spawn",
     "running-SIGINT", "running-SIGTERM", "running-SIGHUP"],
-  ["configured", "bare"],
 ];
 const product = (axes) => axes.reduce((rows, axis) => rows.flatMap((row) => axis.map((value) => [...row, value])), [[]]);
 const pairs = (row) => row.flatMap((left, i) => row.slice(i + 1).map((right, j) => JSON.stringify([i, i + j + 1, left, right])));
@@ -172,11 +171,11 @@ const coverage = (row) => {
   if (!refused(row[1])) {
     // An override can veto the requested worker behavior. Exercise the same
     // pairs with the override guard open as well.
-    for (const i of [0, 1, 2, 3, 5]) keys.push(JSON.stringify(["exercised", i, row[i], outcome]));
-    // Folder, flag and environment pairs count as exercised only where the worker is exec'd under
+    for (const i of [0, 1, 2, 3]) keys.push(JSON.stringify(["exercised", i, row[i], outcome]));
+    // Folder and flag pairs count as exercised only where the worker is exec'd under
     // the trace (the held-spawn row runs untraced; a spawn error never execs).
     if (!early(outcome) && outcome !== "during-spawn" && outcome !== "spawn-error") {
-      for (const [i, j] of [[0, 2], [0, 3], [0, 5], [2, 3], [2, 5], [3, 5]]) {
+      for (const [i, j] of [[0, 2], [0, 3], [2, 3]]) {
         keys.push(JSON.stringify(["exercised", i, j, row[i], row[j]]));
       }
     }
@@ -188,15 +187,15 @@ function launchRows() {
   const candidates = product(axes);
   // Seed timing and error cases, then add rows until every pair is covered.
   const rows = [
-    ["existing", "unset", "unset", "on", "failed", "configured"],
-    ["existing", "unset", "unset", "on", "killed", "configured"],
-    ["existing", "unset", "unset", "unset", "failed", "configured"],
-    ["existing", "unset", "unset", "unset", "killed", "configured"],
-    ["existing", "unset", "unset", "unset", "spawn-error", "configured"],
-    ["existing", "unset", "unset", "on", "spawn-error", "configured"],
+    ["existing", "unset", "unset", "on", "failed"],
+    ["existing", "unset", "unset", "on", "killed"],
+    ["existing", "unset", "unset", "unset", "failed"],
+    ["existing", "unset", "unset", "unset", "killed"],
+    ["existing", "unset", "unset", "unset", "spawn-error"],
+    ["existing", "unset", "unset", "on", "spawn-error"],
     ...["SIGINT", "SIGTERM", "SIGHUP"].flatMap((signal) => ["empty", "on"].map((debug) =>
-      ["existing", "unset", "unset", debug, signal, "configured"])),
-    ["existing", "unset", "unset", "unset", "during-spawn", "configured"],
+      ["existing", "unset", "unset", debug, signal])),
+    ["existing", "unset", "unset", "unset", "during-spawn"],
   ];
   const allPairs = new Set(candidates.flatMap(coverage));
   const uncovered = new Set(allPairs);
@@ -731,7 +730,9 @@ async function runRow(t, [folder, image, offline, debug, outcome, setting = "con
   assert.equal(await readFile(heap, "utf8"), "fixture heap");
 }
 
-const rows = launchRows();
+// Most users set no Docker or Playwright overrides, so every pairwise row runs in
+// both environments: configured and bare.
+const rows = launchRows().flatMap((row) => [[...row, "configured"], [...row, "bare"]]);
 for (const row of rows) {
   test("launcher matrix: " + row.join(" / "), (t) => runRow(t, row));
 }
