@@ -35,7 +35,7 @@ export async function runProof(directory, {
     signal.throwIfAborted();
     code = "input";
     if (!directory) throw new Error(code);
-    const { drops, input, symbols, fakeSymbols, accounts, checkpoints, periods } = await offlineRun(directory);
+    const { drops, input, symbols, fakeSymbols, accounts, checkpoints, periods } = await offlineRun(directory, undefined, signal);
     signal.throwIfAborted();
     results.phaseA = { verdict: phaseAPasses(drops) ? "PASS" : "FAIL", drops };
     output(JSON.stringify(results.phaseA));
@@ -59,10 +59,10 @@ export async function runProof(directory, {
         };
         code = "page";
         const frame = await addonFrame('input[type="file"]');
-        let previous = await activityCounts();
-        const baseline = Object.values(previous).reduce((a, n) => a + n, 0);
+        const baseline = Object.values(await activityCounts()).reduce((a, n) => a + n, 0);
         for (const [index, { buffers, parsed }] of input.entries()) {
           signal.throwIfAborted();
+          const previous = await activityCounts();
           const expected = drops[index];
           let result;
           try {
@@ -81,7 +81,6 @@ export async function runProof(directory, {
             && (!checkpoints[index] || !proofAccounts(query).matches(parsed.statement.clientCode, checkpoints[index]))) {
             phaseB.drops.push({ drop: index + 1, outcome: result.outcome, verdict: "FAIL", field: "checkpoint" });
           } else phaseB.drops.push(verdict);
-          previous = current;
         }
         code = "comparison";
         const real = proofAccounts(query);

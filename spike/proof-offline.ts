@@ -13,7 +13,7 @@ import { checkpointOf } from "./proof-accounts.ts";
 const sorted = <T extends { name: string }>(items: T[]) => items.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
-async function readCsv(path: string) {
+async function readCsv(path: string, signal?: AbortSignal) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = await file.stat();
@@ -22,6 +22,7 @@ async function readCsv(path: string) {
     const buffer = Buffer.alloc(stat.size + 1);
     let length = 0;
     while (length < buffer.length) {
+      signal?.throwIfAborted();
       const { bytesRead } = await file.read(buffer, length, buffer.length - length);
       if (!bytesRead) break;
       length += bytesRead;
@@ -73,20 +74,24 @@ function dropReport(drop: number, fileCount: number, parsed: Drop, report: Check
 }
 
 // Offline and UI use the same bytes, order, input budgets and clock date.
-export async function offlineProof(directory: string, now = Date.now()) {
+export async function offlineProof(directory: string, now = Date.now(), signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const root = await realpath(directory);
   const dirs = sorted((await readdir(root, { withFileTypes: true })).filter((e) => e.isDirectory()));
   const input = [];
   for (const dir of dirs) {
+    signal?.throwIfAborted();
     const path = join(root, dir.name);
     if (await realpath(path) !== path) throw new Error("input-directory");
     const files = sorted((await readdir(path, { withFileTypes: true })).filter((e) => e.isFile() && /\.csv$/i.test(e.name)));
     if (!files.length) throw new Error("empty-drop");
     const buffers = [];
     for (const [index, file] of files.slice(0, LIMITS.files + 1).entries()) {
-      const buffer = files.length > LIMITS.files ? Buffer.alloc(0) : await readCsv(join(path, file.name));
+      signal?.throwIfAborted();
+      const buffer = files.length > LIMITS.files ? Buffer.alloc(0) : await readCsv(join(path, file.name), signal);
       buffers.push({ name: `file-${index + 1}.csv`, mimeType: "text/csv", buffer });
     }
+    signal?.throwIfAborted();
     const texts = buffers.map(({ buffer }) => decode(buffer));
     const parsed = readDrop(texts);
     input.push({ fileCount: files.length, buffers, texts, names: files.map((f) => f.name), parsed });
@@ -105,6 +110,7 @@ export async function offlineProof(directory: string, now = Date.now()) {
   const periods = [];
   const accountDrops = new Map<string, { clientCode: string; drop: number; last: number }>();
   for (const [i, { fileCount, parsed }] of input.entries()) {
+    signal?.throwIfAborted();
     const drop = i + 1;
     const statement = parsed.statement;
     const early = statement ? periodGateReport(statement) : problemReport(parsed.problems);
@@ -117,7 +123,9 @@ export async function offlineProof(directory: string, now = Date.now()) {
     const account = await answerFirstRun(w, statement, symbols);
     const first = accountDrops.get(account)?.drop ?? drop;
     accountDrops.set(account, { clientCode: statement.clientCode, drop: first, last: i });
+    signal?.throwIfAborted();
     const evaluation = await evaluateDrop(w.deps, account, statement);
+    signal?.throwIfAborted();
     const shown = summary(evaluation);
     periods.push(shown ? TEXT.period(shown.period.from, shown.period.to) : null);
     const report = dropReport(drop, fileCount, parsed, evaluation.report, evaluation);
@@ -128,6 +136,7 @@ export async function offlineProof(directory: string, now = Date.now()) {
     drops.push({ ...report, outcome: result?.kind ?? "refused", ...(result?.kind === "failed" ? { error: result.error.code } : {}) });
   }
 
+  signal?.throwIfAborted();
   const listings = toCoreListings(await readListings(w.host, isins));
   const accounts = await Promise.all([...accountDrops].map(async ([id, { clientCode, drop, last }]) => {
     const activities = w.host.addonRows(id);

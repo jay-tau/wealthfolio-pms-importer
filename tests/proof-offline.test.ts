@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { CHECK_IDS } from "../src/core/index.ts";
@@ -11,6 +11,27 @@ const first = "s01-inception";
 const next = "s03-next-day";
 const sentinel = "ZZZ_PROOF_PRIVATE_SENTINEL";
 const copy = (name: string, root: string) => cp(join("tests/fixtures", name), join(root, name), { recursive: true });
+
+test("offline proof stops after an abort during the first CSV read", async (t) => {
+  const root = await mkdtemp("/var/tmp/pms-proof-fixtures-");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await copy(first, root);
+  await mkdir(join(root, "zz-empty"));
+  const sample = await open(join(root, first, (await readdir(join(root, first)))[0]));
+  const prototype = Object.getPrototypeOf(sample);
+  const read = prototype.read;
+  await sample.close();
+  const controller = new AbortController();
+  let reads = 0;
+  t.mock.method(prototype, "read", async function (this: typeof sample, ...args: unknown[]) {
+    const result = await Reflect.apply(read, this, args);
+    reads++;
+    controller.abort(new Error("interrupted"));
+    return result;
+  });
+  await assert.rejects(offlineProof(root, now, controller.signal), { message: "interrupted" });
+  assert.equal(reads, 1);
+});
 
 test("proof replay imports the first drop and then applies the next drop to its state", async (t) => {
   const root = await mkdtemp("/var/tmp/pms-proof-fixtures-");

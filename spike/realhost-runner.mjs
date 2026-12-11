@@ -76,6 +76,7 @@ export function captureConsole(page, withSource = false, privateRun = false, dra
   const sources = new Set();
   let failed = false;
   let bytes = 0;
+  let reserved = 0;
   const context = page.context();
   const sourceAt = (owner, url) => /^(?:blob:|about:srcdoc)|\/addon-sandbox\.html/.test(url)
     || owner?.frames().some((f) => f.parentFrame() && f.url() === url)
@@ -98,13 +99,15 @@ export function captureConsole(page, withSource = false, privateRun = false, dra
   };
   const collect = (message) => {
     const entry = { text: message.text(), level: message.type(), source: withSource ? sourceAt(message.page(), message.location().url) : "host-page" };
-    if (!add(entry) || !privateRun && !withSource) return;
+    if (!add(entry) || failed || !privateRun && !withSource) return;
     const args = message.args();
-    if (args.length > 64 || sources.size >= 512) {
+    if (args.length > 64 || sources.size >= 512 || bytes + reserved + args.length * 65536 > 8 * 1024 * 1024) {
       failed = true;
       return;
     }
-    const job = Promise.allSettled(args.map((arg) => arg.evaluate((value) => {
+    const reservation = args.length * 65536;
+    reserved += reservation;
+    const job = Promise.allSettled(args.map(async (arg) => arg.evaluate((value) => {
       const seen = new Set();
       const values = [];
       let size = 0;
@@ -145,7 +148,7 @@ export function captureConsole(page, withSource = false, privateRun = false, dra
         if (bytes > 8 * 1024 * 1024) failed = true;
         else entry.args = args;
       }
-    }).catch(() => { if (privateRun) failed = true; }).finally(() => sources.delete(job));
+    }).catch(() => { if (privateRun) failed = true; }).finally(() => { reserved -= reservation; sources.delete(job); });
     sources.add(job);
   };
   const onError = (error) => {
@@ -444,9 +447,11 @@ export async function realhost(work, {
       const request = async (method, path, body, deadline = Infinity) => {
         signal?.throwIfAborted();
         if (privateRun) {
+          forward.check();
           // Browser requests can refresh the shared session during imports while Node waits.
           const current = privateContext && (await privateContext.cookies(`${BASE}/api/v1/`)).find(({ name }) => name === "wf_session")?.value;
           if (current && current !== browserSession) session.value = browserSession = current;
+          forward.check();
           return http(PORT, method, `/api/v1${path}`, body, httpSignal(deadline), { session });
         }
         const response = await fetchLocal(`${BASE}/api/v1${path}`, {
@@ -557,6 +562,7 @@ export async function realhost(work, {
         browserSession = session.value;
         await context.addCookies([{ name: "wf_session", value: browserSession, domain: "127.0.0.1", path: "/api", httpOnly: true, sameSite: "Lax" }]);
         await context.route("**/*", async (route) => {
+          try { forward.check(); } catch { return route.abort(); }
           const req = route.request();
           const decision = privateRoute(BASE, req.url(), req.method(), seeded, isins);
           if (decision.action === "abort") return route.abort();
@@ -584,6 +590,7 @@ export async function realhost(work, {
       };
       signal?.throwIfAborted();
       const args = { request, query, capture, page, addonFrame, seeded, freshTimezone: fresh?.timezone };
+      forward?.check();
       if (!signal) await phase(args);
       else {
         let interrupt;
@@ -594,8 +601,10 @@ export async function realhost(work, {
         try { await Promise.race([phase(args), interrupted]); }
         finally { signal.removeEventListener("abort", interrupt); }
       }
+      forward?.check();
     } catch (error) {
       failed = true;
+      forward?.check();
       throw error;
     } finally {
       // The server's own log, kept in the run folder before the container goes (made-up data only): a
