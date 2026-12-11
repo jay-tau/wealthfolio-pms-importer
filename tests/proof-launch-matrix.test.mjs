@@ -145,7 +145,7 @@ const axes = [
   ["unset", "empty", "split", "spaces", "newlines", "tagged", "pinned"],
   ["unset", "empty", "on"],
   ["unset", "empty", "on"],
-  ["accepted", "failed", "killed", "spawn-error", "SIGINT", "SIGTERM", "SIGHUP", "during-spawn",
+  ["accepted", "failed", "exit-13", "killed", "spawn-error", "SIGINT", "SIGTERM", "SIGHUP", "during-spawn",
     "running-SIGINT", "running-SIGTERM", "running-SIGHUP"],
 ];
 const product = (axes) => axes.reduce((rows, axis) => rows.flatMap((row) => axis.map((value) => [...row, value])), [[]]);
@@ -239,6 +239,8 @@ const flag = ${JSON.stringify(nodeFlag)};
 const launcherCmdline = ["node", flag, ${JSON.stringify(proofScript)}, ""].join("\\0");
 // Fixture files live in the fixture root, whatever the current directory is.
 export const at = (name) => join(import.meta.dirname, "..", name);
+// The launcher's observer imports this module first, before any launcher code runs.
+const initialArgs = JSON.stringify([process.argv, process.execArgv, process.argv0]);
 function leak(check) {
   writeFileSync(at("leak"), check);
   process.exit(79);
@@ -253,7 +255,9 @@ export function checkWorker() {
   if (readFileSync("/proc/" + process.ppid + "/cmdline", "utf8") !== launcherCmdline) leak("launcher title");
 }
 export function checkLauncher(check) {
-  if (readFileSync("/proc/self/cmdline", "utf8") !== launcherCmdline || process.title !== "node") {
+  const args = JSON.stringify([process.argv, process.execArgv, process.argv0]);
+  if (readFileSync("/proc/self/cmdline", "utf8") !== launcherCmdline || process.title !== "node" || args !== initialArgs
+      || process.argv0 !== "node" || process.execArgv.length !== 1 || process.execArgv[0] !== flag) {
     writeFileSync(at("leak"), check);
   }
 }
@@ -296,7 +300,7 @@ if (waiting) {
   process.exitCode = existsSync(at("stub-zero")) ? 0 : signal === "SIGTERM" ? 1 : 37;
   writeFileSync(at("cleaned-") + signal, String(process.exitCode));
 } else {
-  console.log(input);
+  console.log("worker-report");
   if (existsSync(at("stub-fail"))) process.exitCode = Number(readFileSync(at("stub-fail"), "utf8"));
 }
 `;
@@ -669,7 +673,8 @@ async function runRow(t, [folder, image, offline, debug, outcome], {
   const expectedError = override ? '{"verdict":"FAIL","code":"image-override"}\n'
     : outcome === "spawn-error" && attempted ? '{"verdict":"FAIL","code":"worker"}\n' : "";
   assert.equal(err.toString(), expectedError);
-  const expectedOutput = ready ? ready + "\n" : imported ? expectedInput + "\n" : "";
+  for (const value of privateValues) assert.ok(!out.includes(value), "no private bytes in stdout");
+  const expectedOutput = ready ? ready + "\n" : imported ? "worker-report\n" : "";
   assert.equal(out.toString(), expectedOutput);
   assert.deepEqual(JSON.parse(await readFile(join(dir, "launcher.json"), "utf8")).env,
     Object.fromEntries(settings.map((key) => [key, allowed[key] ?? ""])));
@@ -723,7 +728,7 @@ for (const debug of ["", "1"]) {
       assert.equal(await count(join(dir, "worker-imported")), "1");
       // Both streams are exact: stdout is only the stub worker's own line.
       const input = await readFile(join(dir, "worker-input.json"), "utf8");
-      assert.equal(result.stdout, input + "\n", "an accepted launch writes only the worker's output to stdout");
+      assert.equal(result.stdout, "worker-report\n", "an accepted launch writes only the worker's output to stdout");
       assert.equal(JSON.parse(input).directory, privateSettings.PMS_PROOF_DIR);
     });
   }
