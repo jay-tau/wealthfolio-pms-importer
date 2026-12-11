@@ -511,6 +511,7 @@ test("private runner launches an explicit executable from a full or headless-she
       const host = fakeHost({ fullBinary, wantedBinary });
       if (!wantedBinary) {
         let buildScratch, results;
+        const stopChecks = [];
         const exit = await runProof("fixture", {
           offline: false, offlineRun: async () => offlineResult,
           makeRunner: async (out, options) => {
@@ -519,9 +520,9 @@ test("private runner launches an explicit executable from a full or headless-she
             t.after(() => rm(buildScratch, { recursive: true, force: true }));
             const runner = await realhost(out, { ...options, port: 18088, dependencies: host.dependencies });
             return { ...runner, zipOf: async () => Buffer.alloc(0), async browserStopped(ms) {
-              assert.equal(ms, 35_000);
-              assert.equal(await runner.browserStopped(ms), true);
-              return true;
+              const stopped = await runner.browserStopped(ms);
+              stopChecks.push([ms, stopped]);
+              return stopped;
             } };
           },
           output: () => {},
@@ -529,6 +530,7 @@ test("private runner launches an explicit executable from a full or headless-she
         });
         assert.equal(exit, 1);
         assert.equal(results.phaseB.code, "browser-binary");
+        assert.deepEqual(stopChecks, [[35_000, true]]);
         assert.ok(!host.calls.includes("launch"));
         await assert.rejects(stat(buildScratch), { code: "ENOENT" });
         return;
@@ -1237,6 +1239,30 @@ test("worker retains scratch when browser shutdown is unconfirmed", linuxDocker,
   assert.equal(results.phaseB.scratch, "retained");
 });
 
+test("abort during executable validation leaves browser shutdown confirmed", linuxDocker, async (t) => {
+  const work = await scratch(t);
+  const controller = new AbortController();
+  const interruption = new Error("fixture interruption");
+  const host = fakeHost();
+  const load = host.dependencies.loadChromium;
+  host.dependencies.loadChromium = async () => ({
+    ...await load(),
+    executablePath() {
+      controller.abort(interruption);
+      return process.execPath;
+    },
+  });
+  const runner = await realhost(work, { privateRun: true, port: 18088, signal: controller.signal, dependencies: host.dependencies });
+  try {
+    await assert.rejects(runner.withServer("ui", Buffer.alloc(0), () => assert.fail("phase ran"), { symbols: [] }),
+      (actual) => actual === interruption);
+    assert.ok(!host.calls.includes("launch"));
+    assert.equal(await runner.browserStopped(35_000), true);
+  } finally {
+    assert.equal(runner.cleanup(), true);
+  }
+});
+
 test("normal browser close remains tracked after teardown times out", linuxDocker, async (t) => {
   const work = await scratch(t);
   const started = Promise.withResolvers();
@@ -1253,11 +1279,13 @@ test("normal browser close remains tracked after teardown times out", linuxDocke
     await Promise.race([started.promise, rejected.then(() => assert.fail("browser close did not start"))]);
     t.mock.timers.tick(10_000);
     await rejected;
-    const stopped = runner.browserStopped(35_000);
-    t.mock.timers.tick(34_999);
-    assert.equal(await Promise.race([stopped, nextTurn("pending")]), "pending");
-    t.mock.timers.tick(1);
-    assert.equal(await stopped, false);
+    for (const ms of [1_000, 35_000]) {
+      const stopped = runner.browserStopped(ms);
+      t.mock.timers.tick(ms - 1);
+      assert.equal(await Promise.race([stopped, nextTurn("pending")]), "pending");
+      t.mock.timers.tick(1);
+      assert.equal(await Promise.race([stopped, nextTurn("pending")]), false);
+    }
     close.resolve();
     assert.equal(await runner.browserStopped(35_000), true);
   } finally {
