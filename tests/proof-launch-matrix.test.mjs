@@ -45,26 +45,30 @@ for (const [first, second, status] of [["SIGTERM", "SIGINT", 143], ["SIGINT", "S
 }
 
 for (const [signal, status] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
-  test("proof entrypoint keeps the " + signal + " status after a worker error", async () => {
-    const signals = new EventEmitter();
-    const errors = [];
-    const kills = [];
-    const child = new EventEmitter();
-    child.kill = (event) => kills.push(event);
-    child.stdin = Object.assign(new EventEmitter(), {
-      end() {
-        child.emit("error", new Error("fixture message"));
-        child.emit("close", 0);
-      },
+  for (const errorFirst of [false, true]) {
+    const order = errorFirst ? "a worker error then " + signal : signal + " then a worker error";
+    test("proof entrypoint forwards and reports " + order, async () => {
+      const signals = new EventEmitter();
+      const errors = [];
+      const kills = [];
+      const child = new EventEmitter();
+      child.kill = (event) => kills.push(event);
+      child.stdin = Object.assign(new EventEmitter(), {
+        end() {
+          child.emit("error", new Error("fixture message"));
+          if (errorFirst) signals.emit(signal);
+          child.emit("close", 0);
+        },
+      });
+      const start = () => {
+        if (!errorFirst) signals.emit(signal);
+        return child;
+      };
+      assert.equal(await launchProof({ env: {}, signals, start, stderr: (line) => errors.push(JSON.parse(line)) }), status);
+      assert.deepEqual(kills, [signal]);
+      assert.deepEqual(errors, [{ verdict: "FAIL", code: "worker" }]);
     });
-    const start = () => {
-      signals.emit(signal);
-      return child;
-    };
-    assert.equal(await launchProof({ env: {}, signals, start, stderr: (line) => errors.push(JSON.parse(line)) }), status);
-    assert.deepEqual(kills, [signal]);
-    assert.deepEqual(errors, [{ verdict: "FAIL", code: "worker" }]);
-  });
+  }
 }
 
 test("proof entrypoint preserves the worker close status after EPIPE without logging", () => {
@@ -282,19 +286,9 @@ async function makeFixture(dir, outcome, production, { exitListener = false } = 
   if (outcome === "failed" || outcome === "exit-13") {
     await writeFile(join(dir, "stub-fail"), outcome === "failed" ? "1" : "13");
   }
-  if (production) {
-    // Copy the launcher unchanged here. The worker checks cover the live run.
-    await copyFile(proofScript, join(dir, proofScript));
-    return;
-  }
-  const launcher = await readFile(proofScript, "utf8");
-  const entry = "process.exitCode = await launchProof();";
-  assert.ok(launcher.includes(entry));
-  await writeFile(join(dir, proofScript), launcher.replace(entry,
-    'process.exitCode = await launchProof((await import("./fixture.mjs")).options);'));
-  const signal = signalStatus[outcome] ? outcome : "";
-  await writeFile(join(spike, "fixture.mjs"), [
-    'import { spawn } from "node:child_process";',
+  // Every launcher copy imports the observer first. Production rows keep
+  // launchProof()'s defaults; instrumented rows pass the fixture's options.
+  await writeFile(join(spike, "observe.mjs"), [
     'import { readFileSync, writeFileSync } from "node:fs";',
     'import { checkLauncher } from "./private-check.mjs";',
     'let checked = false;',
@@ -326,6 +320,20 @@ async function makeFixture(dir, outcome, production, { exitListener = false } = 
       '  process.exit(13);',
       '});',
     ] : []),
+  ].join("\n"));
+  const entry = "process.exitCode = await launchProof();";
+  let launcher = await readFile(proofScript, "utf8");
+  assert.ok(launcher.includes(entry));
+  if (!production) {
+    launcher = launcher.replace(entry, 'process.exitCode = await launchProof((await import("./fixture.mjs")).options);');
+  }
+  await writeFile(join(dir, proofScript), 'import "./observe.mjs";\n' + launcher);
+  if (production) return;
+  const signal = signalStatus[outcome] ? outcome : "";
+  await writeFile(join(spike, "fixture.mjs"), [
+    'import { spawn } from "node:child_process";',
+    'import { writeFileSync } from "node:fs";',
+    'import { checkLauncher } from "./private-check.mjs";',
     'writeFileSync("launcher.json", JSON.stringify({ env: process.env, pid: process.pid }));',
     'const outcome = ' + JSON.stringify(outcome) + ';',
     'const signal = ' + JSON.stringify(signal) + ';',
@@ -583,7 +591,7 @@ async function runRow(t, [folder, image, offline, debug, outcome], {
     .filter(Boolean).map((value) => Buffer.from(value));
 
   const { status, signal, out, err, trace, expected } = await launch(dir, env, { cancel, ready, during, bashShim, inheritedShellEnv });
-  assert.equal(await present(join(dir, "launcher-exit-checked")), !production);
+  assert.equal(await present(join(dir, "launcher-exit-checked")), true);
   assert.equal(await present(join(dir, "leak")), false, "worker found private data or unexpected argv");
   for (const value of privateValues) assert.ok(!err.includes(value), "no private bytes in stderr");
   assert.equal(signal, null);
@@ -639,6 +647,7 @@ for (const debug of ["", "1"]) {
       });
       assert.ifError(result.error);
       assert.equal(await present(join(dir, "leak")), false, "worker found private data or unexpected argv");
+      assert.equal(await present(join(dir, "launcher-exit-checked")), true);
       assert.equal(result.status, 0, result.stderr);
       assert.equal(result.stderr, "", "an accepted launch writes nothing to stderr");
       assert.equal(await present(join(dir, "worker-imported")), true);
