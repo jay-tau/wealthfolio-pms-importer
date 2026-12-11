@@ -32,7 +32,7 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
   const calls = [];
   const httpCalls = [];
   const recovery = [];
-  let network, logsDir, accept, browserRoute, cookieRead, route, passwordHash, loggedIn, browserCookie, imageChecks = 0, networkRemovals = 0;
+  let containerName, networkName, network, logsDir, accept, browserRoute, cookieRead, route, passwordHash, loggedIn, browserCookie, imageChecks = 0, networkRemovals = 0;
   const token = "fixture.cookie.value";
   const refreshedToken = "refreshed.cookie.value";
   const section = (args, key) => args[args.indexOf(key) + 1];
@@ -53,6 +53,7 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
         assert.equal(options.env.DOCKER_DEFAULT_PLATFORM, "linux/arm64");
         throw new Error("stub create");
       }
+      containerName = section(args, "--name");
       network = section(args, "--network");
       assert.ok(!args.includes("--mount"));
       assert.match(section(args, "--tmpfs"), /^\/data:/);
@@ -76,6 +77,7 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
       Image: image, HostConfig: { NetworkMode: network, LogConfig: { Type: "none" }, Tmpfs: { "/data": "tmpfs" }, Privileged: false },
       NetworkSettings: { Networks: { [network]: { NetworkID: networkId, IPAddress: address } } },
     });
+    if (args[0] === "network" && args[1] === "create") networkName = args.at(-1);
     if (args[0] === "network") return JSON.stringify({ Id: networkId, Driver: "bridge", Internal: true, EnableIPv6: false });
     if (args[0] === "start") return "";
     if (args.at(-1) === "/proc/net/route") return "Iface Destination\neth0 0014AC";
@@ -155,7 +157,7 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
     } else assert.fail(`unexpected subprocess ${args[0]}`);
     return { status: 0 };
   };
-  return { calls, httpCalls, clients, upstream, connectClient, recovery,
+  return { calls, httpCalls, get containerName() { return containerName; }, get networkName() { return networkName; }, clients, upstream, connectClient, recovery,
     breakRoute() { route = "tun0"; connectClient(); },
     onCookieRead(callback) { cookieRead = callback; },
     handleRoute: (request) => browserRoute(request), get imageChecks() { return imageChecks; }, dependencies: {
@@ -517,13 +519,15 @@ test("fixture create pulls a missing platform variant with the long deadline", {
 });
 
 test("private runner emits only a recovery record when Docker cleanup remains incomplete", linuxDocker, async (t) => {
-  const dockerHost = process.env.DOCKER_HOST = "unix:///fixture.sock";
+  const dockerHost = "unix:///fixture.sock";
   t.after(() => { delete process.env.DOCKER_HOST; });
   for (const failCleanup of ["container", "network", "network-once", "file-exists"]) {
+    delete process.env.DOCKER_HOST;
     const work = await scratch(t);
     const path = join(work, "docker-recovery.json");
     const host = fakeHost({ failCleanup: failCleanup === "file-exists" ? "network" : failCleanup });
     const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+    process.env.DOCKER_HOST = "unix:///different-fixture.sock";
     if (failCleanup === "file-exists") await writeFile(path, "existing");
     assert.equal(await runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }), false);
     assert.equal(runner.cleanup(), failCleanup === "network-once");
@@ -537,15 +541,14 @@ test("private runner emits only a recovery record when Docker cleanup remains in
     assert.ok(!host.recovery[0].includes(dockerHost));
     if (failCleanup === "file-exists") {
       assert.equal(await readFile(path, "utf8"), "existing");
-      assert.deepEqual(notice, { code: "docker-recovery", containerId: container, containerName: notice.containerName, networkName: notice.networkName });
+      assert.deepEqual(notice, { code: "docker-recovery", containerId: container, containerName: host.containerName, networkName: host.networkName });
       return;
     }
     assert.deepEqual(notice, { code: "docker-recovery", details: "docker-recovery.json" });
     assert.equal((await stat(path)).mode & 0o777, 0o600);
     const record = JSON.parse(await readFile(path, "utf8"));
     assert.match(record.containerName, /^pms-realhost-[a-f0-9]{16}$/);
-    assert.deepEqual(record, { containerId: container, containerName: record.containerName,
-      networkName: record.containerName.replace("realhost", "proof"), dockerHost });
+    assert.deepEqual(record, { containerId: container, containerName: host.containerName, networkName: host.networkName, dockerHost });
   }
 });
 
@@ -577,7 +580,17 @@ test("proof keeps the setup failure code when Docker cleanup also fails", linuxD
     assert.equal(phaseB.code, failCleanup === "console" ? "page" : "authentication");
     assert.equal(phaseB.cleanup, failCleanup === "network" ? "failed" : undefined);
     assert.ok(logs.includes(JSON.stringify(phaseB)));
-    if (failCleanup === "network") assert.equal(logs.at(-1), work);
+    if (failCleanup === "network") {
+      const printed = logs.at(-1);
+      assert.equal(printed, work);
+      const { details } = JSON.parse(host.recovery[0]);
+      assert.equal(details, "docker-recovery.json");
+      const path = join(printed, details);
+      assert.equal((await stat(path)).mode & 0o777, 0o600);
+      assert.deepEqual(JSON.parse(await readFile(path, "utf8")), {
+        containerId: container, containerName: host.containerName, networkName: host.networkName, dockerHost: "unix:///fixture.sock",
+      });
+    }
     assert.ok(!logs.join("\n").includes("PRIVATE_DOCKER_OUTPUT"));
   }
 });

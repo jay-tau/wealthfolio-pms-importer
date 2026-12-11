@@ -131,12 +131,14 @@ connection. Eliminating both limits requires a Docker-mediated relay into the co
 the pinned image may not support. Empty drop folders fail with `empty-drop`. Drops over Playwright's
 50 MiB aggregate upload limit are unsupported.
 The private server requires login with a generated password kept in memory. When Docker cleanup
-fails, read `docker-recovery.json` in the printed run folder. Use its pinned endpoint:
+fails, read `docker-recovery.json` in the printed run folder only if the stderr notice includes
+`details`. Otherwise, use the identifiers in the notice and independently confirm the Docker
+endpoint the run pinned at startup. Use that endpoint for all recovery commands:
 
 - Run `docker -H <dockerHost> rm --force <containerId>` (use `<containerName>` if no ID is available).
 - Run `docker -H <dockerHost> network rm <networkName>`.
 - Confirm that `docker -H <dockerHost> ps -a --filter id=<containerId> --quiet` and
-  `docker -H <dockerHost> network ls --filter name=^<networkName>$ --quiet` print nothing.
+  `docker -H <dockerHost> network ls --filter name=^<networkName>$ --quiet` both exit 0 with empty output.
   If no container ID is available, check by its exact name with `--filter name=^/<containerName>$`.
 
 Process exit or an unbound relay does not prove removal.
