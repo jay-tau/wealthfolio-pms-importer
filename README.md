@@ -133,9 +133,13 @@ the pinned image may not support. Empty drop folders fail with `empty-drop`. Dro
 The private server requires login with a generated password kept in memory. When Docker cleanup
 fails, read `docker-recovery.json` in the printed run folder only if the stderr notice includes
 `details`. Otherwise, use the identifiers in the notice and independently confirm the Docker
-endpoint the run pinned at startup: the `DOCKER_HOST` the run started with, or, if that was unset
-or empty, the socket of the Docker context that was current then
-(`docker context inspect --format '{{.Endpoints.docker.Host}}'`). Use that endpoint for all recovery commands:
+endpoint the run pinned at startup. That is the `DOCKER_HOST` the run started with or, if it was
+unset or empty, the endpoint of the Docker context the run started with. Get that endpoint with
+`DOCKER_HOST= docker context inspect --format '{{.Endpoints.docker.Host}}' <context>`, using the same
+`DOCKER_CONFIG` the run had. Here `<context>` is the `DOCKER_CONTEXT` the run started with, or else the
+context that was current when it started. Name it explicitly, because the current context may have
+changed since. If you aren't sure which daemon the run used, run the absence checks below against
+every local daemon it could have used. Use that endpoint for all recovery commands:
 
 - Run `docker -H <dockerHost> rm --force <containerId>` (use `<containerName>` if no ID is available).
 - Run `docker -H <dockerHost> network rm <networkName>`.
