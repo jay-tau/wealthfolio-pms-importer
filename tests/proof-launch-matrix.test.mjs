@@ -58,7 +58,9 @@ for (const [first, second, status] of Object.keys(unitStatus).flatMap((first) =>
       assert.equal(signals.listenerCount("SIGHUP"), 1);
       child.emit("close", 7);
     };
+    let starts = 0;
     const start = (node, args, { env: workerEnv, stdio }) => {
+      starts += 1;
       assert.equal(node, process.execPath);
       assert.match(args.at(-1), /proof-worker\.mjs$/);
       assert.deepEqual(workerEnv, { PATH: "/bin", ...(env.PMS_PROOF_DEBUG_CONSOLE && { PMS_PROOF_DEBUG_CONSOLE: "1" }) });
@@ -67,6 +69,7 @@ for (const [first, second, status] of Object.keys(unitStatus).flatMap((first) =>
       return child;
     };
     assert.equal(await launchProof({ env, signals, start, stderr: (...args) => errors.push(args) }), status);
+    assert.equal(starts, 1);
     assert.deepEqual(errors, []);
     assert.deepEqual(kills, [first]);
     assert.equal(signals.listenerCount("SIGTERM"), 0);
@@ -92,11 +95,14 @@ for (const [signal, status] of Object.entries(unitStatus)) {
           child.emit("close", 0);
         },
       });
+      let starts = 0;
       const start = () => {
+        starts += 1;
         if (!errorFirst) signals.emit(signal);
         return child;
       };
       assert.equal(await launchProof({ env, signals, start, stderr: (...args) => errors.push(args) }), status);
+      assert.equal(starts, 1);
       assert.deepEqual(kills, [signal]);
       assert.deepEqual(errors, [['{"verdict":"FAIL","code":"worker"}']]);
     }, { signal, status, errorFirst, env: { PMS_PROOF_DIR: "fixture directory" } });
@@ -130,19 +136,21 @@ isolatedTest("proof entrypoint keeps waiting for the worker to close after an er
   const ended = new Promise((resolve) => {
     child.stdin = Object.assign(new EventEmitter(), { end: (data) => resolve(assert.equal(data, "fixture directory")) });
   });
-  const result = launchProof({ env, signals, start: () => child, stderr: (...args) => errors.push(args) });
+  let starts = 0;
+  const result = launchProof({ env, signals, start: () => { starts += 1; return child; }, stderr: (...args) => errors.push(args) });
   await ended;
   child.emit("error", new Error("fixture message"));
   await new Promise(setImmediate);
   assert.equal(signals.listenerCount("SIGTERM"), 1);
   child.emit("close", 0);
   assert.equal(await result, 1);
+  assert.equal(starts, 1);
   assert.equal(signals.listenerCount("SIGTERM"), 0);
   assert.deepEqual(errors, [['{"verdict":"FAIL","code":"worker"}']]);
 }, { env: { PMS_PROOF_DIR: "fixture directory" } });
 
 const axes = [
-  ["existing", "relative", "dot-relative", "parent-relative", "missing", "empty", "unset"],
+  ["existing", "plain", "relative", "dot-relative", "parent-relative", "missing", "plain-missing", "empty", "unset"],
   ["unset", "empty", "split", "spaces", "newlines", "tagged", "pinned"],
   ["unset", "empty", "on"],
   ["unset", "empty", "on"],
@@ -320,8 +328,8 @@ async function makeFixture(dir, outcome, production, { exitListener = false } = 
   if (outcome === "failed" || outcome === "exit-13") {
     await writeFile(join(dir, "stub-fail"), outcome === "failed" ? "1" : "13");
   }
-  // Every launcher copy imports the observer first. Production rows keep
-  // launchProof()'s defaults; instrumented rows pass the fixture's options.
+  // Every launcher copy imports the observer first. Only rows with an injected
+  // start, pause or signals pass the fixture's options; the rest keep launchProof().
   await writeFile(join(spike, "observe.mjs"), [
     'import { readFileSync, writeFileSync } from "node:fs";',
     'import { at, checkLauncher } from "./private-check.mjs";',
@@ -598,7 +606,10 @@ async function runRow(t, [folder, image, offline, debug, outcome], {
   const existing = join(dir, mark.parent, "fictional " + mark.folder + " 雪 $HOME \\path \"double\" 'single'\t\n  ");
   const drop = join(existing, "01 " + mark.drop);
   const missing = join(dir, mark.parent, mark.missing + " missing exports");
+  // Plain folders have no whitespace or quoting characters.
+  const plain = join(dir, mark.parent, mark.folder);
   await mkdir(drop, { recursive: true });
+  await mkdir(plain);
   const imageValues = { unset: undefined, empty: "", split: "fixture " + mark.image + " image:1",
     spaces: "   ", newlines: "\n\n\n", tagged: "fixture/image:1", pinned: DEFAULT_IMAGE };
   const flags = { unset: undefined, empty: "", on: "1" };
@@ -610,8 +621,9 @@ async function runRow(t, [folder, image, offline, debug, outcome], {
   } : {};
   // The launcher and worker run in the scratch folder, so each relative form names the same folder.
   const nearby = relative(dir, existing);
-  const directory = { existing, relative: nearby, "dot-relative": "./" + nearby,
-    "parent-relative": "../" + basename(dir) + "/" + nearby, missing, empty: "", unset: undefined }[folder];
+  const directory = { existing, plain, relative: nearby, "dot-relative": "./" + nearby,
+    "parent-relative": "../" + basename(dir) + "/" + nearby, missing, "plain-missing": join(dir, mark.parent, mark.missing),
+    empty: "", unset: undefined }[folder];
   const options = {
     PMS_PROOF_DIR: directory,
     PMS_SPIKE_IMAGE: imageValues[image],
