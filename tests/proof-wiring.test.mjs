@@ -252,15 +252,30 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
       },
       dial() { calls.push("dial"); const peer = Object.assign(socket(), { connecting: connectingUpstream }); upstream.push(peer); return peer; },
     },
-    loadChromium: async () => ({ executablePath: () => fullBinary, launch: async (options) => {
-      assert.equal(options.executablePath, wantedBinary);
-      assert.equal(options.handleSIGTERM, false);
-      assert.ok(options.args.includes(`--proxy-server=socks5://127.0.0.1:${port}`));
-      assert.ok(options.args.includes(`--proxy-bypass-list=<-loopback>;127.0.0.1:${port}`));
-      calls.push("launch");
-      await onLaunch(options);
-      return { newContext: async () => { calls.push("context open"); return context; }, close: async () => { calls.push("browser close"); await onBrowserClose?.(); } };
-    } }),
+    loadChromium: async () => {
+      const chromium = {
+        executablePath: () => fullBinary,
+        async launch(options) {
+          assert.equal(this, chromium);
+          assert.equal(options.executablePath, wantedBinary);
+          assert.equal(options.handleSIGTERM, false);
+          assert.ok(options.args.includes(`--proxy-server=socks5://127.0.0.1:${port}`));
+          assert.ok(options.args.includes(`--proxy-bypass-list=<-loopback>;127.0.0.1:${port}`));
+          calls.push("launch");
+          await onLaunch(options);
+          const browser = {
+            newContext: async () => { calls.push("context open"); return context; },
+            async close() {
+              assert.equal(this, browser);
+              calls.push("browser close");
+              await onBrowserClose?.();
+            },
+          };
+          return browser;
+        },
+      };
+      return chromium;
+    },
   } };
 }
 
@@ -1188,7 +1203,7 @@ if (!rejectedLaunchBinary) {
     const stdout = child.stdout.toString("utf8");
     assert.match(stdout, /tests 6\b/);
     for (const kind of rejectedLaunchCases) {
-      assert.ok(stdout.includes(`intended launch rejected: ${kind}`));
+      assert.ok(stdout.split(/\r?\n/).includes(`intended launch rejected: ${kind}`));
     }
   });
 } else {
