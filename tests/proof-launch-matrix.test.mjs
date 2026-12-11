@@ -44,6 +44,29 @@ for (const [first, second, status] of [["SIGTERM", "SIGINT", 143], ["SIGINT", "S
   });
 }
 
+for (const [signal, status] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
+  test("proof entrypoint keeps the " + signal + " status after a worker error", async () => {
+    const signals = new EventEmitter();
+    const errors = [];
+    const kills = [];
+    const child = new EventEmitter();
+    child.kill = (event) => kills.push(event);
+    child.stdin = Object.assign(new EventEmitter(), {
+      end() {
+        child.emit("error", new Error("fixture message"));
+        child.emit("close", 0);
+      },
+    });
+    const start = () => {
+      signals.emit(signal);
+      return child;
+    };
+    assert.equal(await launchProof({ env: {}, signals, start, stderr: (line) => errors.push(JSON.parse(line)) }), status);
+    assert.deepEqual(kills, [signal]);
+    assert.deepEqual(errors, [{ verdict: "FAIL", code: "worker" }]);
+  });
+}
+
 test("proof entrypoint preserves the worker close status after EPIPE without logging", () => {
   const result = spawnSync(process.execPath, ["--input-type=module", "--eval", `
   import { EventEmitter } from "node:events";
@@ -162,26 +185,31 @@ async function findStrace() {
   }
 }
 const strace = await findStrace();
+// The launcher runs as "node <flag> spike/proof.mjs" and the worker as
+// "<execPath> [--import <preload>] <flag> <worker>", each with its default
+// title (argv[0]). Any other title or command line counts as a leak.
 const privateCheckSource = `
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-const privateValues = JSON.parse(readFileSync("private-title-marker", "utf8"));
+const flag = ${JSON.stringify(nodeFlag)};
+const launcherCmdline = ["node", flag, ${JSON.stringify(proofScript)}, ""].join("\\0");
+const preload = ${JSON.stringify(preImport)};
 function leak(check) {
   writeFileSync("leak", check);
   process.exit(79);
 }
 export function checkWorker() {
-  const cmdline = readFileSync("/proc/" + process.ppid + "/cmdline", "utf8");
-  if (process.argv.length !== 2 || process.argv[0] !== process.execPath ||
-      process.argv[1] !== join(import.meta.dirname, "proof-worker.mjs")) leak("worker argv");
+  const worker = join(import.meta.dirname, "proof-worker.mjs");
+  const killed = existsSync(join(import.meta.dirname, "check-before-kill.mjs"));
+  const workerCmdline = [process.execPath, ...(killed ? ["--import", preload] : []), flag, worker, ""].join("\\0");
+  if (process.argv.length !== 2 || process.argv[0] !== process.execPath || process.argv[1] !== worker) leak("worker argv");
   if (process.argv0 !== process.execPath) leak("worker argv0");
-  if (privateValues.some((value) => process.title.includes(value))) leak("worker title");
-  if (privateValues.some((value) => cmdline.includes(value))) leak("launcher title");
+  if (process.title !== process.execPath || readFileSync("/proc/self/cmdline", "utf8") !== workerCmdline) leak("worker title");
+  if (readFileSync("/proc/" + process.ppid + "/cmdline", "utf8") !== launcherCmdline) leak("launcher title");
 }
-export function checkLauncherExit() {
-  const cmdline = readFileSync("/proc/self/cmdline", "utf8");
-  if (privateValues.some((value) => cmdline.includes(value) || process.title.includes(value))) {
-    writeFileSync("leak", "launcher exit title");
+export function checkLauncher(check) {
+  if (readFileSync("/proc/self/cmdline", "utf8") !== launcherCmdline || process.title !== "node") {
+    writeFileSync("leak", check);
   }
 }
 `;
@@ -228,21 +256,6 @@ if (waiting) {
 }
 `;
 
-// Linux truncates a long process title, so the checks match every 8-character
-// window of each private value. Windows found in the public scratch path are dropped.
-async function writePrivateValues(dir, values) {
-  const publicText = [dir, await realpath(dir)].join("\0");
-  const windows = new Set();
-  for (const value of values) {
-    if (value.length <= 8) windows.add(value);
-    for (let i = 0; i + 8 <= value.length; i++) {
-      const window = value.slice(i, i + 8);
-      if (!publicText.includes(window)) windows.add(window);
-    }
-  }
-  await writeFile(join(dir, "private-title-marker"), JSON.stringify([...windows]));
-}
-
 async function scratch(t) {
   const dir = await mkdtemp("/var/tmp/pms-proof-launch-");
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -266,7 +279,6 @@ async function makeFixture(dir, outcome, production, { exitListener = false } = 
       'process.kill(process.pid, "SIGKILL");',
     ].join("\n"));
   }
-  await writeFile(join(dir, "private-title-marker"), "[]");
   if (outcome === "failed" || outcome === "exit-13") {
     await writeFile(join(dir, "stub-fail"), outcome === "failed" ? "1" : "13");
   }
@@ -284,12 +296,12 @@ async function makeFixture(dir, outcome, production, { exitListener = false } = 
   await writeFile(join(spike, "fixture.mjs"), [
     'import { spawn } from "node:child_process";',
     'import { readFileSync, writeFileSync } from "node:fs";',
-    'import { checkLauncherExit } from "./private-check.mjs";',
+    'import { checkLauncher } from "./private-check.mjs";',
     'let checked = false;',
     'const finish = () => {',
     '  if (checked) return;',
     '  checked = true;',
-    '  checkLauncherExit();',
+    '  checkLauncher("launcher exit title");',
     '  writeFileSync("launcher-exit-checked", "");',
     '};',
     'const emit = process.emit;',
@@ -304,6 +316,10 @@ async function makeFixture(dir, outcome, production, { exitListener = false } = 
     '  finish();',
     '  return reallyExit.apply(this, args);',
     '};',
+    '// The launcher never sets its title. Any set is a leak, however brief.',
+    'let title = process.title;',
+    'Object.defineProperty(process, "title", { configurable: true, enumerable: true, get: () => title,',
+    '  set(value) { writeFileSync("leak", "launcher title set"); title = String(value); } });',
     ...(exitListener ? [
       'process.on("exit", () => {',
       '  process.title = readFileSync("exit-title", "utf8");',
@@ -315,6 +331,7 @@ async function makeFixture(dir, outcome, production, { exitListener = false } = 
     'const signal = ' + JSON.stringify(signal) + ';',
     'export const options = {',
     '  start(command, args, options) {',
+    '    checkLauncher("launcher spawn title");',
     '    writeFileSync("spawn-called", "");',
     '    if (outcome === "spawn-error") options = { ...options, cwd: "nonexistent-worker-cwd" };',
     '    if (outcome === "killed") args = ["--import", ' + JSON.stringify(preImport) + ', ...args];',
@@ -329,7 +346,8 @@ async function makeFixture(dir, outcome, production, { exitListener = false } = 
     '};',
     'if (signal) options.pause = () => new Promise((resolve) => {',
     '  const keepAlive = setInterval(() => {}, 1000);',
-    '  process.once(signal, () => { clearInterval(keepAlive); resolve(); });',
+    '  process.once(signal, () => { clearInterval(keepAlive); checkLauncher("launcher signal title"); resolve(); });',
+    '  checkLauncher("launcher pause title");',
     '  console.log("before-spawn");',
     '});',
     'if (outcome.startsWith("native")) options.signals = {',
@@ -506,7 +524,7 @@ async function assertTrace(trace, expected, privateValues) {
 
 async function runRow(t, [folder, image, offline, debug, outcome], {
   extraEnv = {}, symlinked = false, configured = true, production = false, bashShim, inheritedShellEnv,
-  relative = false, cleanExit = false,
+  cleanExit = false,
 } = {}) {
   const root = await scratch(t);
   const dir = symlinked ? join(root, "scratch-alias") : root;
@@ -516,11 +534,10 @@ async function runRow(t, [folder, image, offline, debug, outcome], {
   const marker = (name) => "zq7" + name + randomBytes(6).toString("hex");
   const mark = Object.fromEntries(["parent", "folder", "drop", "missing", "image", "hostParent", "host", "context", "configParent", "config", "browserParent", "browser"]
     .map((name) => [name, marker(name)]));
-  // A relative folder puts a marker first, before any title truncation.
-  const existing = join(relative ? "" : dir, mark.parent, "fictional " + mark.folder + " 雪 $HOME \\path \"double\" 'single'\t\n  ");
+  const existing = join(dir, mark.parent, "fictional " + mark.folder + " 雪 $HOME \\path \"double\" 'single'\t\n  ");
   const drop = join(existing, "01 " + mark.drop);
-  const missing = join(relative ? "" : dir, mark.parent, mark.missing + " missing exports");
-  await mkdir(resolve(dir, drop), { recursive: true });
+  const missing = join(dir, mark.parent, mark.missing + " missing exports");
+  await mkdir(drop, { recursive: true });
   const imageValues = { unset: undefined, empty: "", split: "fixture " + mark.image + " image:1",
     spaces: "   ", newlines: "\n\n\n", tagged: "fixture/image:1", pinned: DEFAULT_IMAGE };
   const flags = { unset: undefined, empty: "", on: "1" };
@@ -565,7 +582,6 @@ async function runRow(t, [folder, image, offline, debug, outcome], {
   const privateValues = [existing, drop, missing, ...Object.values(mark), ...Object.values(location), imageValues[image], heap]
     .filter(Boolean).map((value) => Buffer.from(value));
 
-  await writePrivateValues(dir, privateValues.map(String));
   const { status, signal, out, err, trace, expected } = await launch(dir, env, { cancel, ready, during, bashShim, inheritedShellEnv });
   assert.equal(await present(join(dir, "launcher-exit-checked")), !production);
   assert.equal(await present(join(dir, "leak")), false, "worker found private data or unexpected argv");
@@ -609,17 +625,15 @@ for (const debug of ["", "1"]) {
     test(`production launcher keeps private settings out of its live process title (debug=${debug}, offline=${offline})`, async (t) => {
       const dir = await scratch(t);
       await makeFixture(dir, "accepted", true);
-      const markers = {};
-      const marker = (name) => markers[name] = "pms-" + randomBytes(6).toString("hex");
-      const privatePath = (name) => "/" + marker(name + " parent") + "/" + marker(name + " leaf");
+      const marker = () => "pms-" + randomBytes(6).toString("hex");
+      const privatePath = () => "/" + marker() + "/" + marker();
       const privateSettings = {
-        PMS_PROOF_DIR: privatePath("PMS_PROOF_DIR"),
-        DOCKER_HOST: "unix://" + privatePath("DOCKER_HOST"),
-        DOCKER_CONTEXT: marker("DOCKER_CONTEXT"),
-        DOCKER_CONFIG: privatePath("DOCKER_CONFIG"),
-        PLAYWRIGHT_BROWSERS_PATH: privatePath("PLAYWRIGHT_BROWSERS_PATH"),
+        PMS_PROOF_DIR: privatePath(),
+        DOCKER_HOST: "unix://" + privatePath(),
+        DOCKER_CONTEXT: marker(),
+        DOCKER_CONFIG: privatePath(),
+        PLAYWRIGHT_BROWSERS_PATH: privatePath(),
       };
-      await writePrivateValues(dir, [...Object.values(markers), ...Object.values(privateSettings)]);
       const result = spawnSync("sh", ["spike/proof-launch.sh"], {
         cwd: dir, env: { ...environment(dir), ...privateSettings, PMS_PROOF_DEBUG_CONSOLE: debug, PMS_PROOF_OFFLINE_ONLY: offline }, encoding: "utf8", timeout: 5000,
       });
@@ -662,14 +676,12 @@ test("production launcher preserves an uncancelled worker exit 13", (t) =>
   runRow(t, ["existing", "unset", "unset", "unset", "exit-13"], { production: true }));
 
 test("instrumented launcher checks privacy after an uncancelled worker exit 13", (t) =>
-  runRow(t, ["existing", "unset", "unset", "unset", "exit-13"], { relative: true }));
+  runRow(t, ["existing", "unset", "unset", "unset", "exit-13"]));
 
 test("the launcher exit check runs when an exit listener calls process.exit", async (t) => {
   const dir = await scratch(t);
   await makeFixture(dir, "exit-13", false, { exitListener: true });
-  const marker = "zq7exit" + randomBytes(6).toString("hex");
-  await writePrivateValues(dir, [marker]);
-  await writeFile(join(dir, "exit-title"), marker);
+  await writeFile(join(dir, "exit-title"), "zq7exit" + randomBytes(6).toString("hex"));
   const { status } = await launch(dir, { ...environment(dir), PMS_PROOF_DIR: "fixture" }, {});
   assert.equal(status, 13);
   assert.equal(await present(join(dir, "launcher-exit-checked")), true);
