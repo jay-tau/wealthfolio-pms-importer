@@ -605,7 +605,9 @@ order, starting at 0; a day is always complete in any export that covers it, so 
 - For a valid ISIN, look up the exchange table on demand and search Wealthfolio for the NSE symbol
   or BSE scrip code. Use NSE whenever the official lists show an NSE listing. BSE is eligible
   only when the loaded table identifies the ISIN as BSE-only. Search results do not affect venue
-  eligibility. Search the ISIN, returned symbols and printed name, then rank the merged results.
+  eligibility. The bundled snapshot covers NSE equity series EQ, BE and BZ. An unavailable table
+  or missing row leaves manual NSE selection. If no exact eligible table match is found, search
+  the ISIN, provider symbols and printed name, then rank the merged results.
 
 - Each listing maps to exactly one ISIN, and each Wealthfolio asset to one ISIN; a second ISIN on
   the same listing or asset is refused. Storage can't list keys, so each has an owner key naming its

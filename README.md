@@ -18,7 +18,7 @@ It refuses to import when cash, share counts or costs don't match the statements
 
 - Reads WealthSpectrum reports; tested with one PMS. Other PMS firms may customise these reports,
   and firms on other back-office software produce different files.
-- Indian listed shares and ETFs, in INR, using NSE when available and BSE otherwise.
+- Indian listed shares and ETFs, in INR, with BSE available only when the loaded exchange table shows the security as BSE-only. The bundled snapshot covers NSE equity series EQ, BE and BZ. A missing row or unavailable table leaves manual NSE selection.
 - It needs a fresh INR account, imported from the PMS account's inception. Starting part-way
   through an account's life isn't supported.
 - Import into an account from one device only. Two devices importing into the same account can
