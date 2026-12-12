@@ -22,7 +22,7 @@ const AddonRoute = (_props: { location: AddonRouteLocation }) => {
 
 const enable: AddonEnableFunction = (ctx) => {
   addonCtx = ctx;
-  deps = hostDeps(sdkPort(ctx.api, ctx.assets?.getBlob));
+  deps = hostDeps(sdkPort(ctx.api, ctx.assets?.getBlob, ctx.assets?.has));
 
   // The route id must match `contributes.routes[].id` in manifest.json.
   ctx.router.add({
