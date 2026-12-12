@@ -128,7 +128,7 @@ export function parseReport(text: string, file: number): ParsedFile {
   const r = new FileReader(file, d.kind);
   if (!d.headerOk) {
     const at = recs[d.headerRecord];
-    r.add("header-changed", at ?? recs[recs.length - 1]);
+    r.add(d.kind === "openLots" && at?.cells.length === 11 ? "standard-open-lots" : "header-changed", at ?? recs[recs.length - 1]);
     return { file, kind: d.kind, problems: r.problems };
   }
   let report: ParsedReport | undefined;

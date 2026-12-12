@@ -32,6 +32,7 @@ const CODES = {
   "not-csv": { check: "C1", unsupported: false, text: "isn't a readable CSV file (a quoted field is broken)" },
   encoding: { check: "C1", unsupported: true, text: "isn't encoded as the portal exports it (a byte-order mark or Windows line endings)" },
   unrecognised: { check: "C1", unsupported: true, text: "isn't a recognised WealthSpectrum report" },
+  "standard-open-lots": { check: "C1", unsupported: false, text: "has the standard layout. Export Open Lots again with Generate Upload File: With Gain / Load (and Exclude STT From Cost ticked)" },
   "header-changed": { check: "C1", unsupported: true, text: "has a column heading row that differs from the known layout" },
   "field-count": { check: "C1", unsupported: true, text: "has a record with an unexpected number of fields" },
   "title-changed": { check: "C1", unsupported: true, text: "has a title line that differs from the known layout" },
@@ -94,7 +95,7 @@ export interface Problem {
   line?: number;
   /** 1-based column (field) number. */
   column?: number;
-  /** Fixed text built only from the fields above. */
+  /** Fixed text with positions and, for period mismatches, the compared dates. */
   message: string;
 }
 
@@ -106,7 +107,7 @@ export interface Position {
   column?: number;
 }
 
-export function problem(code: ProblemCode, at: Position = {}): Problem {
+export function problem(code: ProblemCode, at: Position = {}, detail?: string): Problem {
   const def = CODES[code];
   const where: string[] = [];
   if (at.file !== undefined) where.push(`File ${at.file}${at.report ? ` (${REPORT_NAMES[at.report]})` : ""}`);
@@ -116,6 +117,7 @@ export function problem(code: ProblemCode, at: Position = {}): Problem {
   const startsWithSubject = def.text[0] === def.text[0].toUpperCase();
   let message = startsWithSubject ? `${def.text}.` : `${where.length ? where.join(", ") : "A file"} ${def.text}.`;
   if (startsWithSubject && where.length) message = `${where.join(", ")}: ${message}`;
+  if (detail) message += ` ${detail}`;
   if (def.unsupported) message += ` ${UNSUPPORTED}`;
   const out: Problem = { code, message };
   if (def.check) out.check = def.check;

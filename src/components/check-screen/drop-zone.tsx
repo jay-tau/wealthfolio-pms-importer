@@ -4,6 +4,7 @@
 
 import { useRef, useState, type DragEvent } from "react";
 import type { Drop } from "../../wealthspectrum/index.ts";
+import { EXPORT_ROUTE, EXPORT_DATES, EXPORT_DEFAULTS, EXPORT_REPORTS } from "./export-settings.ts";
 import { TEXT } from "./texts.ts";
 import { checklist, unrecognisedFiles } from "./view.ts";
 
@@ -78,6 +79,17 @@ export function ReportChecklist({ drop }: { drop: Drop | undefined }) {
           </li>
         ))}
       </ul>
+      <details className="space-y-2 text-sm">
+        <summary>How to export</summary>
+        <p>{EXPORT_ROUTE}</p>
+        <p>{EXPORT_DATES}</p>
+        <p>{EXPORT_DEFAULTS}</p>
+        <ul className="space-y-2">
+          {items.map(({ kind, name }) => (
+            <li key={kind}><strong>{name}</strong><br />{EXPORT_REPORTS[kind][0]}<br />{EXPORT_REPORTS[kind][1]}</li>
+          ))}
+        </ul>
+      </details>
       {unrecognised.length > 0 && (
         <div className="flex flex-col gap-1">
           <h3 className="text-sm font-medium">{TEXT.unrecognisedTitle}</h3>

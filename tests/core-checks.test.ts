@@ -3480,3 +3480,15 @@ test("Capital Register Opening Balance fails C2 on first import and contributes 
   assert.equal(result(report, "C2").status, "pass");
   assert.equal(result(report, "C10").status, "pass");
 });
+
+test("first import can start months before the first deposit", () => {
+  const st = csvDrop({
+    from: "2026-04-01", to: "2026-11-17", trades: [{ date: "2026-11-17", price: "10" }],
+    rows: [
+      { kind: "dep", date: "2026-11-16", amount: "100", balance: "100" },
+      { kind: "buy", date: "2026-11-17", amount: "10", balance: "90" },
+    ],
+  });
+  const report = check(run(emptyFake(), st));
+  assert.equal(report.importable, true, failingOf(report));
+});

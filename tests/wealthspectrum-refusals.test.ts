@@ -317,3 +317,11 @@ test("Capital Register allows one well-formed Opening Balance before deposits", 
     assert.ok(edited(path, insert(6, malformed.join(","))).length > 0, String(index));
   }
 });
+
+test("standard Open Lots names the upload setting and STT default", () => {
+  const csv = apply("s01-inception/open-lots.csv", (lines) => lines.map((line) =>
+    line.startsWith(",Account,Buy Date,") ? line.split(",").slice(0, 11).join(",") : line));
+  const [refusal] = readReport(csv, 1).problems;
+  assert.equal(refusal.code, "standard-open-lots");
+  assert.match(refusal.message, /Generate Upload File: With Gain \/ Load \(and Exclude STT From Cost ticked\)/);
+});

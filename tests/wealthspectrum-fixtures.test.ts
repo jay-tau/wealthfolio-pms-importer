@@ -1,3 +1,4 @@
+import { assertProblemText } from "./support/problem-text.ts";
 // The real parser (src/wealthspectrum/) against the hand-written fixtures: every drop in every
 // expected.json parses to what the expected file and NOTES.md imply at the statement level, and the
 // refusal fixtures (scenario 7, and scenario 6's C1 and C2 tamperings) give the right problem.
@@ -6,7 +7,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
-import { Decimal, type Drop, type Problem, type Statement, UNSUPPORTED, problem, readDrop, readReport } from "../src/wealthspectrum/index.ts";
+import { Decimal, type Drop, type Problem, type Statement, UNSUPPORTED, readDrop, readReport } from "../src/wealthspectrum/index.ts";
 
 const FIX = "tests/fixtures/";
 const read = (p: string) => readFileSync(FIX + p, "utf8");
@@ -264,8 +265,8 @@ for (const dir of scenarios) {
         for (const s of step.message.mustNotContain) assert.ok(!JSON.stringify(d).includes(s), `the label "${s}" isn't echoed`);
         assert.equal(d.problems.length, 1, "exactly one problem");
       }
-      // The message is built from the fixed description and the position only.
-      for (const q of d.problems) assert.equal(q.message, problem(q.code, q).message);
+      // Messages may include positions and the dates in period mismatches.
+      for (const q of d.problems) assertProblemText(q);
     }
     assert.ok(drops > 0, `${dir}: a drop with files`);
   });
@@ -454,6 +455,7 @@ test("periods and as-of dates must agree (s01's Transaction Statement with s02's
     read("s02-overlap/open-lots.csv"), read("s01-inception/capital-gain-loss.csv")]);
   const codes = d.problems.map((p) => `${p.code}@${p.file}`);
   assert.ok(codes.includes("period-differs@2"), codes.join());
+  assert.match(d.problems.find((p) => p.code === "period-differs")!.message, /Bank Book covers 19\/11\/2026–25\/11\/2026; the Transaction Statement covers 16\/11\/2026–19\/11\/2026/);
   assert.ok(codes.includes("as-of-differs@3"), codes.join());
   assert.ok(d.problems.every((p) => p.check === "C2" || p.check === undefined || p.code === "group-total"), codes.join());
 });

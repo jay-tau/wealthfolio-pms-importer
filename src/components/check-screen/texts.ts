@@ -17,7 +17,7 @@ export const STATUS_LABELS: Record<CheckStatus, string> = {
 
 /** What to compare, or what to do, when a check fails (the finding's positions say where). */
 export const CHECK_HINTS: Record<CheckId, string> = {
-  C1: "Export the named report again from the portal, unchanged, and drop all the files again.",
+  C1: "Check the settings under How to export above. Choose Output: CSV instead of PDF or Excel, then drop all the files again.",
   C2: "Drop the reports of one client for one period, all exported for the same dates.",
   C3: "Use an active, unarchived INR securities account that tracks transactions, uses FIFO cost basis and holds only this add-on's activities, or fix this one in Wealthfolio.",
   C4: "Compare the named Bank Book rows with the trades, STT and deposits they should settle, in the files.",

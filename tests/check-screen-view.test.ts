@@ -1,3 +1,4 @@
+import { EXPORT_REPORTS } from "../src/components/check-screen/export-settings.ts";
 // The check screen's view model (src/components/check-screen/view.ts): what the page shows, from the
 // parser's drop and the host's evaluation, against the fixtures' hand-calculated results. Every text
 // is fixed or built from positions, days and counts: no figure, name, ISIN or client code from the
@@ -215,4 +216,10 @@ test("listing changes: a block's fixed reason, a change's outcome, in the confir
   for (const reason of ["listing-taken", "changed", "imported", "not-nse"] as const) assert.equal(changeText({ ok: false, reason }), CONFIRM_REFUSED[reason]);
   assert.equal(TEXT.mapping("INE000X01014", "EXIND"), "ISIN INE000X01014: EXIND on NSE");
   for (const t of Object.values(CONFIRM_REFUSED)) assert.ok(!/\d\.\d|IN[EF]\d|ZZ\d/.test(t), t);
+});
+
+test("export guidance names the upload field and C1 points to the settings", () => {
+  assert.match(EXPORT_REPORTS.openLots[1], /Generate Upload File: With Gain \/ Load/);
+  assert.match(CHECK_HINTS.C1, /How to export/);
+  assert.doesNotMatch(CHECK_HINTS.C1, /unchanged/);
 });
