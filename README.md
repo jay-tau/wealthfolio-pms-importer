@@ -42,13 +42,13 @@ It refuses to import when cash, share counts or costs don't match the statements
    it if the right one isn't found). Each question is asked once.
 4. **Read the check screen.** Every check (files, period, account, ledger, cash, pending trades,
    holdings, lots, realised gains, deposits, overlap) shows Passes, Fails, Nothing to check or Not
-   checked. A failing check explains the problem and, where it can, what to do or compare, with
-   file, record and line references. The check results hide the statements' figures, names and the
-   uploaded files' names: use the row references to compare figures in the reports.
+   checked. A failing check explains the problem and, where it can, what to do or compare. The
+   check results hide the statements' figures, names and the uploaded files' names: use any file,
+   record and line references shown to compare figures in the reports.
 5. **Import.** The button is on only when every check shows Passes or Nothing to check and nothing
-   else blocks it. The page shows each stage. When the import extends the account's history (the
-   check screen says so), it waits up to two minutes for Wealthfolio's holdings to match the
-   statement before it saves its checkpoint. Large drops are checked off the page's thread: you can cancel, or drop other files.
+   else blocks it. The page shows each stage. When the check screen says it will wait for
+   Wealthfolio's holdings, it waits up to two minutes for them to match the statement before it
+   saves its checkpoint. Large drops are checked off the page's thread: you can cancel, or drop other files.
 6. **If an import doesn't finish**, drop the same files again: it finishes what's missing. If
    Wealthfolio didn't answer, it waits ten minutes first, and says how long is left.
 7. **Starting over** (a restated period, or an imported activity changed in Wealthfolio): delete the

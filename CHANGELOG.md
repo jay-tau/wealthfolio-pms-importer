@@ -49,7 +49,8 @@ checks against the statements, and select **Import** when it becomes available.
   rows to compare by file, record and line, without showing your figures. (#7, #9)
 - **Safe to drop again.** On the same device, importing an overlapping period again sends only new
   activities when the overlapping history matches, and an import that stopped can be finished from
-  the same files. **Forget this account…** under Settings starts an account over. (#6, #8, #9)
+  the same files. **Forget this account…** under Settings clears the add-on's saved import history
+  for an account. (#6, #8, #9)
 
 ### Upgrading
 
