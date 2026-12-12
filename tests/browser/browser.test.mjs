@@ -1663,6 +1663,22 @@ test("browser: two fresh reports of the same kind keep the corrected bytes", { s
   assert.equal((await screen()).importEnabled, true);
 });
 
+test("browser turns: first-run writes lock the selected files", { skip }, async () => {
+  await reset();
+  await dropFiles(S01());
+  const create = button("Create an account named PMS");
+  await create.waitFor();
+  await h(() => window.harness.holdCalls("createAccount"));
+  await create.click();
+  await frame.waitForFunction(() => window.harness.heldCalls() > 0);
+  assert.equal(await frame.locator('input[type="file"]').isDisabled(), true);
+  assert.equal(await button("Remove file 1").isDisabled(), true);
+  assert.equal(await button("Clear all").isDisabled(), true);
+  await h(() => window.harness.releaseCalls());
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  assert.equal(await button("Clear all").isEnabled(), true);
+});
+
 test("browser: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);
 test("browser turns: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);
 test("browser s01–s12: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);
