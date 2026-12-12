@@ -13,7 +13,7 @@ import {
 import {
   type HostDeps, type ImportRow, type ListingOption, HOLDINGS_TIMEOUT_MS, HOLDINGS_VERIFIABLE, IMPORT_SETTLED_MS, KeyedQueue, accountChoices, assetOwnerKey,
   changeBlock, clearDeletedAsset, confirmListing, createAccount, evaluateDrop, floatDecimal, forgetAccount, holdingsMatch, importDrop, importPayload, listingKey,
-  listingOf, multiplierIsOne, rankResults, readIndex, readListing, readRecord, rememberedAccount, releaseBatch, sdkPort, suggestListings, webLockName,
+  listingOf, listingOwnerKey, multiplierIsOne, rankResults, readIndex, readListing, readRecord, rememberedAccount, releaseBatch, sdkPort, serializeListing, suggestListings, webLockName,
   PendingHolds,
 } from "../src/host/index.ts";
 import { csvDrop } from "./support/csv-drop.ts";
@@ -987,9 +987,12 @@ test("C22: an entry with an ID and name but no currency, type or tracking mode i
 
 test("C11: confirming a listing a mapping already holds is refused while its owner key is another ISIN's", async () => {
   const { w } = await inception();
-  w.host.storage.set(listingKey(POW), w.host.storage.get(listingKey(IND))!);
   const s = await suggestListings(w.host, IND, "EXAMPLE INDUSTRIES LTD");
-  const option = s.options[s.preselected!];
+  const ranked = s.options[s.preselected!];
+  const option = { ...ranked, listing: { ...ranked.listing!, symbol: "EXSHARED" } };
+  w.host.storage.set(listingKey(IND), serializeListing(option.listing));
+  w.host.storage.set(listingKey(POW), serializeListing(option.listing));
+  w.host.storage.set(listingOwnerKey("XNSE", "EXSHARED"), IND);
   const before = w.host.snapshot();
   assert.deepEqual(await confirmListing(w.host, w.deps.locks, POW, option), { ok: false, reason: "listing-taken" });
   assert.equal(w.host.snapshot(), before);

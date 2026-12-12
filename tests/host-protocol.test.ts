@@ -490,10 +490,15 @@ test("forget: a replaced or vanished record between any two of its calls stops i
 });
 
 // The core's serializer, for a test that writes a record the way another run would.
+import { EXCHANGE_ASSET } from "./support/tickers.ts";
 import * as require_core from "../src/core/index.ts";
 
 test("protocol: a BSE listing survives import, read-back and holdings reconciliation", async () => {
   const w = world();
+  w.host.loadExchangeTable = async () => ({
+    ...EXCHANGE_ASSET,
+    listings: { ...EXCHANGE_ASSET.listings, [IND]: ["", "999901", "share", "Example Industries Limited"] },
+  });
   const result = {
     symbol: "999901.BO", canonicalSymbol: "999901", canonicalExchangeMic: "XBOM",
     currency: "INR", quoteType: "EQUITY", shortName: "Example Industries Limited",

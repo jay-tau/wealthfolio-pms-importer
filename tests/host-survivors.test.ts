@@ -91,6 +91,7 @@ test("survivors: the index holds ISINs only, and a confirmation after one interr
   await assert.rejects(readIndex(host), code("listing-malformed"));
   host.storage.delete(INDEX_KEY);
   const w = world();
+  host.loadExchangeTable = w.host.loadExchangeTable;
   host.tickers = w.host.tickers;
   const s = await suggestListings(host, IND, "EXAMPLE INDUSTRIES LTD");
   let crash = true;

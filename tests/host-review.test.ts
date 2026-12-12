@@ -79,8 +79,9 @@ test("review: an activity list with a null in it is a host error, never 'no add-
 
 test("review: two ISINs confirming one listing at once: one wins, the other is told it's taken", async () => {
   const w = world();
+  w.host.loadExchangeTable = async () => ({ date: "2026-12-12", listings: {} });
   const s = await suggestListings(w.host, IND, "EXAMPLE INDUSTRIES LTD");
-  const option = s.options[s.preselected!];
+  const option = s.options.find((item) => item.listing?.symbol === "EXIND")!;
   const [a, b] = await Promise.all([confirmListing(w.host, w.deps.locks, IND, option), confirmListing(w.host, w.deps.locks, POW, { ...option, blocked: [] })]);
   assert.deepEqual([a.ok, b.ok ? "ok" : b.reason], [true, "listing-taken"]);
   assert.equal(w.host.storage.get(listingOwnerKey("XNSE", "EXIND")), IND);
@@ -689,6 +690,7 @@ test("review: every confirmed ISIN is in the index, written before its mapping, 
   assert.deepEqual((await listMappings(w.host)).map((m) => [m.isin, m.listing.symbol]), [[IND, "EXIND"], [POW, "EXPOW"], [ETF, "EXETF"]].sort());
   // The index first: a crash after it leaves an ISIN without a mapping, left out of the list.
   const host = new FakeHost();
+  host.loadExchangeTable = w.host.loadExchangeTable;
   host.tickers = w.host.tickers;
   host.hooks.push((e) => {
     if (e.name === "storageSet" && e.phase === "before" && String(e.args[0]).startsWith("listing:")) throw new Error("crash");

@@ -373,8 +373,9 @@ test("C9: an error event during that second look fails the import; a completion 
 
 test("C10: another tab confirming the same listing for another ISIN while this one indexes: this one is refused, the other's owner key kept", async () => {
   const w = world();
+  w.host.loadExchangeTable = async () => ({ date: "2026-12-12", listings: {} });
   const s = await suggestListings(w.host, IND, "EXAMPLE INDUSTRIES LTD");
-  const option = s.options[s.preselected!];
+  const option = s.options.find((item) => item.listing?.symbol === "EXIND")!;
   let other: Promise<unknown> | undefined;
   w.host.hooks.push(async (e) => {
     if (e.name === "storageSet" && e.phase === "after" && e.args[0] === "isins" && other === undefined) {
