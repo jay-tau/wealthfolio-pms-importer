@@ -570,19 +570,28 @@ export async function suggestListings(host: HostPort, isin: string, name = "", s
     }
   };
   const [nse, bse] = exchangeEntry(isin, table) ?? [];
-  const exact = () => results.some((result) => {
-    const listing = listingOf(result);
-    return listing && matchesTableSymbol(listing, nse, nse ? undefined : bse);
-  });
-  if (nse || bse) await append(nse || bse);
-  if (!exact()) await append(isin);
+  const rank = async () => {
+    const ranked = await rankResults(host, isin, results, name, table);
+    return loaded ? ranked : { ...ranked, tableUnavailable: true, ...(damagedExchangeData.has(host) ? { tableDamaged: true } : {}) };
+  };
+  const exact = (ranked: ListingSuggestions) => ranked.options.some(({ listing, blocked, kind, result }) =>
+    listing && blocked.length === 0 && kind === "fits" && !conflictingIdentity.has(result) &&
+    matchesTableSymbol(listing, nse, nse ? undefined : bse));
+  if (nse || bse) {
+    await append(nse || bse);
+    const ranked = await rank();
+    if (exact(ranked)) return ranked;
+  }
+  await append(isin);
   for (const result of [...results]) {
-    if (exact()) break;
+    if (nse || bse) {
+      const ranked = await rank();
+      if (exact(ranked)) return ranked;
+    }
     if (!isExistingResult(result)) await append(result.canonicalSymbol ?? result.symbol);
   }
-  if (!exact()) await append(name);
-  const ranked = await rankResults(host, isin, results, name, table);
-  return loaded ? ranked : { ...ranked, tableUnavailable: true, ...(damagedExchangeData.has(host) ? { tableDamaged: true } : {}) };
+  await append(name);
+  return rank();
 }
 
 /** A search the user typed on the card. */
