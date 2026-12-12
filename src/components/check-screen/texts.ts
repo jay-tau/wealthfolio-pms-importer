@@ -17,7 +17,7 @@ export const STATUS_LABELS: Record<CheckStatus, string> = {
 
 /** What to compare, or what to do, when a check fails (the finding's positions say where). */
 export const CHECK_HINTS: Record<CheckId, string> = {
-  C1: "Check the settings under How to export above. Choose Output: CSV instead of PDF or Excel, then drop all the files again.",
+  C1: "Review the named file and rows against a fresh portal export of the same period.",
   C2: "Drop the reports of one client for one period, all exported for the same dates.",
   C3: "Use an active, unarchived INR securities account that tracks transactions, uses FIFO cost basis and holds only this add-on's activities, or fix this one in Wealthfolio.",
   C4: "Compare the named Bank Book rows with the trades, STT and deposits they should settle, in the files.",
@@ -30,8 +30,28 @@ export const CHECK_HINTS: Record<CheckId, string> = {
   C11: "These files give different activities for days already imported, or imported activities were changed or deleted in Wealthfolio. To start over: delete this account's activities from this add-on in Wealthfolio, forget the account in Settings below, then drop files from the account's inception.",
 };
 
+export const EXPORT_HINT = "Check the settings under How to export above. Choose Output: CSV instead of PDF or Excel, then drop all the files again.";
+
 /** Hints for findings that need their own (others take their check's). */
 export const FINDING_HINTS: Partial<Record<string, string>> = {
+  "invalid-utf8": EXPORT_HINT,
+  "not-csv": EXPORT_HINT,
+  encoding: EXPORT_HINT,
+  unrecognised: EXPORT_HINT,
+  "header-changed": EXPORT_HINT,
+  "title-changed": EXPORT_HINT,
+  "standard-open-lots": "After re-exporting Open Lots with the named settings, drop the complete set again.",
+  "group-total": "Compare the named total with its lots in a fresh Open Lots export. If it still differs, ask the report provider to check the totals.",
+  "duplicate-kind": "Remove the duplicate and drop one file per report.",
+  "too-many-files": "Drop only one file per report for the period.",
+  "file-too-large": "Use a shorter period in every report and drop the complete set again.",
+  "too-many-records": "Use a shorter period in every report and drop the complete set again.",
+  "too-many-fields": "Check that the named file came directly from the portal.",
+  "number-too-large": "Check the named field in the portal's report. If the value is correct, this export is outside the add-on's limits.",
+  "missing-transaction-statement": "Add the missing report for the same period.",
+  "missing-bank-book": "Add the missing report for the same period.",
+  "missing-open-lots": "Add the missing report for the same period.",
+  "missing-capital-gain-loss": "Add the missing report for the same period.",
   "period-out-of-range": "The add-on handles dates from 1 January 1990 to 31 December 2099.",
   timezone: "Set Wealthfolio's timezone back to the one this account's first import was made in, then drop the files again.",
   "client-code": "These files are another client's: drop them for the account chosen for that client.",

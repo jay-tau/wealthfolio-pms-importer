@@ -1,6 +1,7 @@
 // Parser and file-set problems (spec §9, §10). A problem carries only the file's position in the
 // drop, the record and line it was found at, an optional column number and a fixed description.
-// Never a cell value, a label read from the file or a file name: those can hold personal text.
+// C2 period and as-of mismatches may also carry compared dates. Other cell values,
+// labels read from files and file names can hold personal text and are excluded.
 
 export type ReportKind =
   | "transactionStatement"
@@ -63,7 +64,7 @@ const CODES = {
   "missing-bank-book": { check: "C1", unsupported: false, text: "The Bank Book (Detail Report) is missing" },
   "missing-open-lots": { check: "C1", unsupported: false, text: "The Open Lots report (With Gain / Load) is missing" },
   "missing-capital-gain-loss": { check: "C1", unsupported: false, text: "The Statement of Capital Gain/Loss is missing; it's needed when the period has a sale" },
-  "period-differs": { check: "C2", unsupported: false, text: "covers a different period from the Transaction Statement" },
+  "period-differs": { check: "C2", unsupported: false, text: "covers a different period" },
   "as-of-differs": { check: "C2", unsupported: false, text: "isn't as of the period's last day" },
   "client-code-differs": { check: "C2", unsupported: false, text: "is for a different client code from the other files" },
   "trade-date-outside": { check: "C2", unsupported: false, text: "has a trade dated outside the period" },

@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { problemReport } from "../src/core/index.ts";
 import { type Evaluation, type ForgetOutcome, IMPORT_SETTLED_MS, type ReleaseOutcome, HostError, evaluateDrop, importDrop } from "../src/host/index.ts";
-import { readDrop } from "../src/wealthspectrum/index.ts";
+import { problem, readDrop } from "../src/wealthspectrum/index.ts";
 import { CHECK_HINTS, FINDING_HINTS, FORGET_OUTCOMES, IMPORT_STAGES, RELEASE_OUTCOMES, STATUS_LABELS, TEXT } from "../src/components/check-screen/texts.ts";
 import {
   blockerViews, changeBlockText, changeText, checkViews, checklist, day, duration, forgetText, holdLeft, otherViews, releaseText, summary, totals, unrecognisedFiles,
@@ -71,7 +71,8 @@ test("a parser refusal: C1 fails with its findings and hint, the later checks ar
   const report = problemReport(drop.problems);
   const views = checkViews(report);
   assert.equal(views[0].status, "fail");
-  assert.equal(views[0].hint, CHECK_HINTS.C1);
+  assert.equal(views[0].hint, FINDING_HINTS["group-total"]);
+  assert.doesNotMatch(views[0].hint!, /CSV/);
   assert.ok(views.slice(2).every((c) => c.status === "not-evaluated" && c.statusLabel === STATUS_LABELS["not-evaluated"] && c.hint === undefined));
   const shown = views.flatMap((c) => c.findings.map((f) => f.message)).join("\n");
   for (const v of forbidden(files)) assert.ok(!shown.includes(v));
@@ -220,6 +221,6 @@ test("listing changes: a block's fixed reason, a change's outcome, in the confir
 
 test("export guidance names the upload field and C1 points to the settings", () => {
   assert.match(EXPORT_REPORTS.openLots[1], /Generate Upload File: With Gain \/ Load/);
-  assert.match(CHECK_HINTS.C1, /How to export/);
+  assert.match(checkViews(problemReport([problem("unrecognised", { file: 1 })]))[0].hint!, /How to export/);
   assert.doesNotMatch(CHECK_HINTS.C1, /unchanged/);
 });

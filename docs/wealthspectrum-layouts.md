@@ -89,6 +89,13 @@ Grand Total,,,,, , , ,,Closing Balance,"-1,000.60",0.00,1.00,0.00,"3,998.40",,,,
 
 ## Open Lots (Generate Upload File = With Gain / Load)
 
+The standard export (`Generate Upload File: No`) has this exact header in CSV record 8,
+followed by the Equity group label. The importer recognises it to give export guidance.
+
+```csv
+,Account,Buy Date,Quantity,Unit Cost,Total Cost,Price,Market Value,Unrealized Gain/Loss,No.of Days Held,
+```
+
 Records have 17 fields up to the end of the first group's lot rows, then 16. Records:
 
 ```

@@ -287,6 +287,11 @@ const accountRow = (position = 0) => frame.locator('ul[aria-label="Accounts with
 
 test("browser s01, s09, s11c–d, s13: inception, first run, check screen, import with each stage, read-back and checkpoint", { skip }, async () => {
   await reset();
+  const disclosure = frame.locator("summary").filter({ hasText: "How to export" });
+  await disclosure.click({ timeout: 5_000 });
+  await frame.locator("details[open]").getByText(/Output: CSV/).waitFor({ timeout: 5_000 });
+  await frame.locator("details[open]").getByText(/Generate Upload File: With Gain \/ Load/).waitFor({ timeout: 5_000 });
+  await disclosure.click();
   // Each call takes a few milliseconds, as a real one does, so every stage is drawn.
   await h(() => window.harness.setLatency(5));
   const workersBefore = await h(() => window.harness.workers());
