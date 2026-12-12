@@ -820,3 +820,20 @@ test("listings: an opposite-kind NSE hit leaves the BSE share eligible", async (
   assert.equal(ranked.options[0]?.kind, "differs");
   assert.equal(ranked.options[ranked.preselected!]?.listing?.exchangeMic, "XBOM");
 });
+
+test("listings: later duplicate identity completes NSE discovery or requires review", async () => {
+  const { host } = world();
+  const isin = "INE99ZZ01015";
+  const name = "Moonwork Limited";
+  const table = { [isin]: ["", "999901", "share", name] };
+  const nse = { symbol: "MOONWORK.NS", canonicalSymbol: "MOONWORK", canonicalExchangeMic: "XNSE", currency: "INR", quoteType: "EQUITY" };
+  const bse = { ...nse, symbol: "999901.BO", canonicalSymbol: "999901", canonicalExchangeMic: "XBOM", shortName: name };
+  for (const shortName of ["", "Cloudwork Limited"]) {
+    host.searchTicker = async (query) => query === "999901"
+      ? [bse, { ...nse, shortName }]
+      : query === isin ? [{ ...nse, shortName: name }] : [];
+    const ranked = await suggestListings(host, isin, name, table);
+    assert.equal(ranked.preselected, shortName ? undefined : 0);
+    if (!shortName) assert.deepEqual(ranked.options[1]?.blocked, ["not-nse"]);
+  }
+});

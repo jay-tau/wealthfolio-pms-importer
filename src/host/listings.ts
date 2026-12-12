@@ -438,8 +438,11 @@ function matchingKind(isin: string, result: SearchResult, name: string, table: E
   return etf && !isExistingResult(result) && (namedEtf || exactEtf) && supportedKind(result) ? "fits" : kindOf(isin, result);
 }
 
+const conflictingIdentity = new WeakSet<SearchResult>();
+const identityFields = ["canonicalSymbol", "canonicalExchangeMic", "currency", "quoteType", "shortName", "longName"] as const;
+
 function isNse(result: SearchResult, normalized: string, isin: string, table: ExchangeTable, name: string): boolean {
-  if (result?.canonicalExchangeMic !== NSE_MIC || !nameMatches(result, normalized) || matchingKind(isin, result, name, table) !== "fits") return false;
+  if (conflictingIdentity.has(result) || result?.canonicalExchangeMic !== NSE_MIC || !nameMatches(result, normalized) || matchingKind(isin, result, name, table) !== "fits") return false;
   const listing = listingOf(result);
   if (!listing || listingIssues(listing).length > 0 || belongsToAnotherIsin(table, isin, listing)) return false;
   const [nse] = exchangeEntry(isin, table) ?? [];
@@ -509,7 +512,7 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
       : isNse(result, normalized, isin, table, name);
     return identity && nameMatches(result, normalized);
   });
-  const pre = matches.length === 1 && matches[0]?.blocked.length === 0 && matches[0].kind === "fits"
+  const pre = !results.some((result) => conflictingIdentity.has(result)) && matches.length === 1 && matches[0]?.blocked.length === 0 && matches[0].kind === "fits"
     ? ordered.indexOf(matches[0]) : -1;
   return { options: ordered, ...(hasNse ? { hasNse } : {}), ...(pre >= 0 ? { preselected: pre } : {}), searched: true };
 }
@@ -524,8 +527,19 @@ export async function suggestListings(host: HostPort, isin: string, name = "", s
     queries.add(query);
     for (const result of await queryListings(host, query)) {
       if (!isObject(result)) continue;
-      if (!results.some((r) => r.symbol === result.symbol && r.canonicalExchangeMic === result.canonicalExchangeMic
-        && r.providerId === result.providerId && r.existingAssetId === result.existingAssetId)) results.push(result);
+      const previous = results.find((r) => r.symbol === result.symbol && r.canonicalExchangeMic === result.canonicalExchangeMic
+        && r.providerId === result.providerId && r.existingAssetId === result.existingAssetId);
+      if (!previous) {
+        results.push({ ...result });
+        continue;
+      }
+      for (const field of identityFields) {
+        const value = result[field];
+        if (!tidy(value)) continue;
+        const earlier = previous[field];
+        if (!tidy(earlier)) previous[field] = value;
+        else if (normalizeName(earlier) !== normalizeName(value)) conflictingIdentity.add(previous);
+      }
     }
   };
   const [nse, bse] = exchangeEntry(isin, table) ?? [];
