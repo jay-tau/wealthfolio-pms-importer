@@ -84,7 +84,7 @@ Replace `<version>` with the downloaded version in the command for your platform
    Wealthfolio didn't answer, it waits ten minutes first, and says how long is left.
 7. **Starting over** (a restated period, or an imported activity changed in Wealthfolio): delete the
    account's activities from this add-on in Wealthfolio, press **Forget this account…** under
-   Settings on the add-on's page and confirm, then drop the files from the account's inception. An
+   Settings on the add-on's page and confirm, then use **Clear all** and add files from the account's inception. An
    unfinished import that sent nothing can be released there too.
 
 ## Development

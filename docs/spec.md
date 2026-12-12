@@ -818,8 +818,8 @@ download and an unfinished import's period from the analysis. When the
 parser refuses a file (C1, or C2's file rules), it returns no statement, so the checks after it
 are "not evaluated", C2 too after a C1 failure; a C1 failure comes first. The screen then shows
 the refusing check's findings and what to do, lists every later check as "Not checked", with one
-line saying they weren't run because the files didn't read (fix what's named, drop all the files
-again), shows Import disabled, and asks no first-run question: with no statement there's no client
+line saying they weren't run because the files didn't read (add missing reports or remove and replace the files named
+), shows Import disabled, and asks no first-run question: with no statement there's no client
 to choose an account for, and no security to confirm (step 8's reading). A drop refused by its
 build or by §5's securities before its analysis has C2 "not evaluated" too: C2's rules on the
 stored record never ran. When the client fingerprint or

@@ -27,7 +27,7 @@ export const CHECK_HINTS: Record<CheckId, string> = {
   C8: "Compare the named Open Lots rows with the buys they came from.",
   C9: "Compare the named Statement of Capital Gain/Loss rows with the sales and the lots they relieve.",
   C10: "Compare the Capital Register's credits with the Bank Book's Cash Deposits rows.",
-  C11: "These files give different activities for days already imported, or imported activities were changed or deleted in Wealthfolio. To start over: delete this account's activities from this add-on in Wealthfolio, forget the account in Settings below, then drop files from the account's inception.",
+  C11: "These files give different activities for days already imported, or imported activities were changed or deleted in Wealthfolio. To start over: delete this account's activities from this add-on in Wealthfolio, forget the account in Settings below, then use Clear all and add files from the account's inception.",
 };
 
 export const EXPORT_HINT = "Check the settings under How to export above. Choose Output: CSV instead of PDF or Excel, then remove the file and add a corrected export.";
@@ -50,7 +50,7 @@ export const FINDING_HINTS: Partial<Record<string, string>> = {
   "standard-open-lots": "Remove the file and add Open Lots exported with the named settings.",
   "group-total": "Compare the named total with its lots in a fresh Open Lots export. If it still differs, ask the report provider to check the totals.",
   "duplicate-kind": "Remove the duplicate and drop one file per report.",
-  "too-many-files": "Drop only one file per report for the period.",
+  "too-many-files": "Remove extra files until at most 12 remain.",
   "file-too-large": REPORT_LIMIT_HINT,
   "too-many-records": REPORT_LIMIT_HINT,
   "too-many-fields": "Check that the named file came directly from the portal.",
@@ -65,8 +65,8 @@ export const FINDING_HINTS: Partial<Record<string, string>> = {
   "first-import-opening": "This is the account's first import: drop reports that start at the account's inception.",
   "first-import-lot": "This is the account's first import: drop reports that start at the account's inception.",
   "first-import-purchase": "This is the account's first import: drop reports that start at the account's inception.",
-  digest: "Activities this add-on imported were changed or deleted in Wealthfolio. Undo the change, or start over: delete this account's activities from this add-on, forget the account in Settings below, and drop files from its inception.",
-  generation: "The add-on's saved record of this account can't be read. Delete this account's activities from this add-on in Wealthfolio, forget the account in Settings below, then drop files from its inception.",
+  digest: "Activities this add-on imported were changed or deleted in Wealthfolio. Undo the change, or start over: delete this account's activities from this add-on, forget the account in Settings below, and use Clear all before adding files from its inception.",
+  generation: "The add-on's saved record of this account can't be read. Delete this account's activities from this add-on in Wealthfolio, forget the account in Settings below, then use Clear all and add files from its inception.",
   "not-posted": "Post or delete this add-on's draft activities in Wealthfolio, then drop the files again.",
   "foreign-activity": "Use an account that only this add-on imports into.",
   forgetting: "Press Forget this account in Settings below again; it finishes what it started.",
@@ -194,7 +194,7 @@ export const TEXT = {
 };
 
 export const FORGET_OUTCOMES = {
-  forgotten: "Forgotten: the add-on's saved history of this account is gone. Drop files from the account's inception to import into it again.",
+  forgotten: "Forgotten: the add-on's saved history of this account is gone. Use Clear all before adding files from the account's inception.",
   nothing: "There's nothing to forget for this account.",
   activitiesRemain: (n: number) => `The account still has ${plural(n, "activity", "activities")} from this add-on. Delete this add-on's activities in Wealthfolio first, then forget it.`,
   accountHidden: "Wealthfolio doesn't list this account as active and not archived, so the add-on can't see that its activities are gone. Unarchive it, or make it active, first.",
