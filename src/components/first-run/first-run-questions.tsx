@@ -401,7 +401,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
               const evidence = await discovery.current.get(q.isin)?.then(
                 (result) => Boolean(result.hasNse), () => true,
               );
-              return searchListings(deps.host, q.isin, text, q.name, evidence ?? true);
+              return searchListings(deps.host, q.isin, text, q.name, (evidence ?? true) || Boolean(card.suggestions?.hasNse));
             }, true, q.name)}
             onPick={() => setManualCards((current) => new Set([...current, q.isin]))}
             onConfirm={(option) => void act(async () => { await confirm(q.isin, option); })}
