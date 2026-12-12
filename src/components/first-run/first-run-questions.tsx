@@ -160,7 +160,10 @@ function Session({ deps, statement, onDone, onBusy, isCurrent }: { deps: HostDep
   const readOnce = useCallback(async () => {
     // A read queued before the screen was retired doesn't start.
     if (retired.current) return;
-    if (!acting.current && onBusy?.(true) === false) return;
+    if (!acting.current && onBusy?.(true) === false) {
+      setLoadProblem("Wait until the current operation finishes, then read Wealthfolio again.");
+      return;
+    }
     const ownsTurn = !acting.current;
     const mine = ++epoch.current;
     setReading(true);

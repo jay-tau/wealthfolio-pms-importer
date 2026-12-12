@@ -114,9 +114,9 @@ window.harness = {
     const i = searches.findIndex((s) => s.q === q);
     searches.splice(i, 1)[0].release();
   },
-  firstRun(code, names, period) {
+  firstRun(code, names, period, onBusy) {
     const st = statement(code, names, period);
-    root.render(<FirstRunQuestions deps={deps} statement={st} onDone={(id) => window.done.push(id)} />);
+    root.render(<FirstRunQuestions deps={deps} statement={st} onBusy={onBusy} onDone={(id) => window.done.push(id)} />);
   },
   /** A card on its own; \`suggestions: "same"\` ranks the last set's results again (a new set object, the same results). */
   card(props) {
@@ -850,6 +850,23 @@ test("mounted: a drop outside the dates the add-on handles asks nothing and call
   await p.waitForTimeout(100);
   assert.deepEqual(await p.evaluate(() => window.harness.host.calls), []);
   assert.equal(await p.getByRole("button", { name: "Create an account named PMS" }).count(), 0);
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: a denied first-run lookup can be retried", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([code, name]) => {
+    let denied = true;
+    window.harness.firstRun(code, [name], undefined, (busy) => {
+      if (!busy || !denied) return true;
+      denied = false;
+      return false;
+    });
+  }, [CLIENT, IND]);
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor();
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();

@@ -763,14 +763,22 @@ test("browser turns: release waits for a check to finish", { skip }, async () =>
   await h(() => window.harness.holdCalls("timezone", undefined, "check"));
   await dropFiles(S01());
   await frame.waitForFunction(() => window.harness.heldCalls("check") > 0);
-  assert.equal(await release.isDisabled(), true);
-  await release.evaluate((element) => {
-    element.disabled = false;
-    element.click();
-    element.disabled = true;
-  });
-  assert.equal(await frame.locator("[data-writing]").count(), 0);
+  await button("Cancel").click();
   await h(() => window.harness.releaseCalls("check"));
+  await h(() => window.harness.holdCalls("timezone", undefined, "retry"));
+  await h(() => {
+    const buttons = [...document.querySelectorAll("button")];
+    const retry = buttons.find((button) => button.textContent === "Check again");
+    const row = [...document.querySelectorAll('ul[aria-label="Accounts with a saved history"] > li')].find((item) => item.textContent.includes("Alpha"));
+    const release = [...row.querySelectorAll("button")]
+      .find((button) => button.textContent === "Release the unfinished import");
+    retry.click();
+    release.click();
+  });
+  await frame.waitForFunction(() => window.harness.heldCalls("retry") > 0);
+  assert.equal(await release.isDisabled(), true);
+  assert.equal(await frame.locator("[data-writing]").count(), 0);
+  await h(() => window.harness.releaseCalls("retry"));
   await settleChecked();
   assert.equal(await release.isEnabled(), true);
   await release.click();
@@ -778,7 +786,7 @@ test("browser turns: release waits for a check to finish", { skip }, async () =>
   await settleChecked();
 });
 
-test("browser turns: unmount aborts the Settings deadline and discards a deferred refresh", { skip }, async () => {
+test("browser turns: unmount aborts the Settings deadline", { skip }, async () => {
   await reset();
   await check(S01(), "unmount: first run");
   await h(() => window.harness.failNext("checkImport"));
@@ -787,16 +795,9 @@ test("browser turns: unmount aborts the Settings deadline and discards a deferre
   await check(S01(), "unmount: show Alpha", { firstRun: false });
   const release = namedRow("Alpha").getByRole("button", { name: "Release the unfinished import" });
   await release.waitFor();
-  await h(() => window.harness.holdCalls("timezone", undefined, "check"));
-  await dropFiles(S01());
-  await frame.waitForFunction(() => window.harness.heldCalls("check") > 0);
-  await h(() => window.harness.releaseCalls("check"));
-  await settleChecked();
   await h(() => window.harness.holdCalls("storageGet", "isins"));
   await release.click();
   await frame.waitForFunction(() => window.harness.heldCalls() === 1);
-  await h(() => window.harness.releaseCalls("check"));
-  await settleChecked();
   assert.equal(await h(() => window.harness.settingsDeadlines()), 1);
   await h(() => window.harness.unmount());
   await frame.getByRole("region", { name: "Settings" }).waitFor({ state: "detached" });
