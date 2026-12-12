@@ -41,7 +41,7 @@ const errorText = (e: unknown) => (e instanceof HostError ? e.message : "Wealthf
 async function readFile(file: File, signal: AbortSignal) {
   if (file.size > LIMITS.bytes) {
     // Chain fixed-size chunks so deduplication does not allocate the whole oversized file.
-    let hash = new Uint8Array(32);
+    let hash: Uint8Array = new Uint8Array(32);
     for (let offset = 0; offset < file.size; offset += LIMITS.bytes) {
       signal.throwIfAborted();
       const chunk = new Uint8Array(await file.slice(offset, offset + LIMITS.bytes).arrayBuffer());
