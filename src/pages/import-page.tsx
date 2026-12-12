@@ -111,6 +111,8 @@ export function ImportPage({ deps, spawn }: {
   const jobs = useRef(0);
   const shown = useRef<Shown>({ id: 0 });
   const drops = useRef(0);
+  const unreadable = useRef(new WeakMap<File, string>());
+  const failures = useRef(0);
   const selected = useRef<SelectedFile[]>([]);
   const pending = useRef<File[]>([]);
   const [replacement, setReplacement] = useState("");
@@ -218,7 +220,14 @@ export function ImportPage({ deps, spawn }: {
     try {
       const incoming = [];
       for (const file of pending.current) {
-        incoming.push(await readFile(file, mine.controller.signal));
+        try {
+          incoming.push(await readFile(file, mine.controller.signal));
+        } catch {
+          if (!live()) return;
+          const digest = unreadable.current.get(file) ?? `unreadable:${++failures.current}`;
+          unreadable.current.set(file, digest);
+          incoming.push({ digest, text: { refused: "file-unreadable" } as DropText, kind: undefined });
+        }
         if (!live()) return;
       }
       const next = [...selected.current];

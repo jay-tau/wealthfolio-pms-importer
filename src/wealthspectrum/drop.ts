@@ -21,7 +21,7 @@ export interface Drop {
 
 type Reports = { [K in ParsedReport["kind"]]?: Extract<ParsedReport, { kind: K }>["data"] };
 
-export type DropText = string | { refused: "file-too-large" | "invalid-utf8" };
+export type DropText = string | { refused: "file-too-large" | "invalid-utf8" | "file-unreadable" };
 
 const at = (kind: ReportKind, s: Source) => ({ file: s.file, report: kind, record: s.record, line: s.line });
 

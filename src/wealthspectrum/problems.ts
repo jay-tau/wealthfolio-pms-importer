@@ -28,6 +28,7 @@ const CODES = {
   // The input budget (limits.ts), checked before a file is read
   "too-many-files": { check: "C1", unsupported: false, text: "More than 12 files were dropped at once; drop one file per report" },
   "file-too-large": { check: "C1", unsupported: false, text: "is larger than 5 MiB, more than any report this add-on reads" },
+  "file-unreadable": { check: "C1", unsupported: false, text: "could not be read. Remove it and add a fresh export" },
   "too-many-records": { check: "C1", unsupported: false, text: "has more than 20,000 records, more than any report this add-on reads" },
   "too-many-fields": { check: "C1", unsupported: false, text: "has more than 64 fields, more than any report this add-on reads" },
   "number-too-large": { check: "C1", unsupported: false, text: "has a number with more than 15 digits before the decimal point" },
