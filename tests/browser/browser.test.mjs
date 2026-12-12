@@ -688,7 +688,7 @@ test("browser listings: listing-spelling's way out: release the unsent import, c
   await frame.locator('section[aria-label="Settings"]').getByText("Released: the unfinished import is cleared.").waitFor();
   await changeListing(ISIN.IND);
   const c = mappingRow(ISIN.IND).locator("[data-listing-card]");
-  await c.getByRole("radio", { name: /^EXIND\b/ }).waitFor();
+  await c.getByRole("radio", { name: /^EXIND\b/ }).check();
   await c.getByRole("button", { name: "Confirm this listing" }).click();
   await mappingRow(ISIN.IND).getByText("Listing changed. Drop the files again to check them with it.").waitFor();
   assert.equal((await h((i) => window.harness.mapping(i), ISIN.IND)).symbol, "EXIND");
