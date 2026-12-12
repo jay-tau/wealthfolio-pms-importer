@@ -1645,10 +1645,10 @@ for (const outcome of ["read failed", "mapping reopened", "next card lost its ma
     }
     const saved = await p.evaluate(() => {
       const { storage } = window.harness.host;
-      return [storage.get("listing:584e5345:4558494e44"), storage.has("isin:INE000Y01012")];
+      return [storage.get("listing:584e5345:4558494e44"), storage.has("isin:INE000Y01012"), storage.has("isin:INE000X01014")];
     });
     assert.equal(saved[1], false);
-    if (outcome === "owner changed after index") assert.equal(saved[0], "INE000Y01012");
+    if (outcome === "owner changed after index") assert.deepEqual(saved, ["INE000Y01012", false, false]);
     await quiet();
     await p.close();
     assert.deepEqual(errors, []);
