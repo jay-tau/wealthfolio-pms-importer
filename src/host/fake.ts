@@ -808,8 +808,8 @@ export class FakeHost implements HostPort {
    * lookup always finds such an asset itself, so the fallback is left out.
    */
   private importAsset(r: Record<string, unknown>): FakeAsset | undefined {
-    // The symbol as build_asset_spec reads it: on XNSE, a matching suffix stripped.
-    const symbol = r.exchangeMic === "XNSE" && typeof r.symbol === "string" ? checkedSymbol(r.symbol) : r.symbol;
+    // The symbol as build_asset_spec reads it: on XNSE or XBOM, a matching suffix stripped.
+    const symbol = (r.exchangeMic === "XNSE" || r.exchangeMic === "XBOM") && typeof r.symbol === "string" ? checkedSymbol(r.symbol, r.exchangeMic) : r.symbol;
     return this.assetByKey(r.instrumentType, symbol, r.exchangeMic);
   }
 
@@ -884,8 +884,8 @@ export class FakeHost implements HostPort {
         if (rustTrim(String(out.currency ?? "")) === "") out.currency = named.quoteCcy;
       }
       // The symbol as 3.13.1's check reads it (activities_service.rs: trimmed, then
-      // parse_symbol_with_known_exchange): on XNSE, a matching suffix stripped (identity.ts).
-      if (out.exchangeMic === "XNSE" && typeof out.symbol === "string") out.symbol = checkedSymbol(out.symbol);
+      // parse_symbol_with_known_exchange): on XNSE or XBOM, a matching suffix stripped (identity.ts).
+      if ((out.exchangeMic === "XNSE" || out.exchangeMic === "XBOM") && typeof out.symbol === "string") out.symbol = checkedSymbol(out.symbol, out.exchangeMic);
       // A trade without an ID: metadata enough to skip the resolver (reviewed_metadata_is_sufficient)
       // is looked up by its instrument key (find_existing_asset_id); otherwise the resolver rewrites
       // the symbol as Yahoo's share class, looks it up locally, and on a miss asks a provider.
@@ -984,16 +984,16 @@ export class FakeHost implements HostPort {
       if (TRADES.has(String(r.activityType))) {
         const found = this.importAsset(r);
         const mic = rustTrim(String(r.exchangeMic)).toUpperCase();
-        const parsed = mic === "XNSE" ? checkedSymbol(String(r.symbol)) : rustTrim(String(r.symbol));
+        const parsed = (mic === "XNSE" || mic === "XBOM") ? checkedSymbol(String(r.symbol), mic) : rustTrim(String(r.symbol));
         const key = found?.id ?? `${String(r.instrumentType)}:${parsed.toUpperCase()}@${mic}`;
         asset = byKey.get(key) ?? found;
         if (!asset) {
           // Made under its canonical identity (assets_model.rs, canonicalize_market_identity): the
-          // symbol trimmed and in capitals, on XNSE a matching suffix stripped (identity.ts), from
+          // symbol trimmed and in capitals, on XNSE or XBOM a matching suffix stripped (identity.ts), from
           // the symbol build_asset_spec already parsed once (so `EXIND.NS.NS` makes `EXIND`); the
           // exchange in capitals.
           asset = this.addAsset({
-            symbol: mic === "XNSE" ? createdSymbol(parsed) : parsed.toUpperCase(), exchangeMic: mic, quoteCcy: String(r.quoteCcy),
+            symbol: (mic === "XNSE" || mic === "XBOM") ? createdSymbol(parsed, mic) : parsed.toUpperCase(), exchangeMic: mic, quoteCcy: String(r.quoteCcy),
             instrumentType: String(r.instrumentType), ...(typeof r.symbolName === "string" ? { name: r.symbolName } : {}),
           });
           assetsCreated++;

@@ -87,20 +87,22 @@ test("agy 1: a migrated EXIND.NS listing whose asset is gone, beside an existing
   }
 });
 
-test("Codex 8: the fake's check strips a matching suffix on XNSE, and its import names a new asset canonically", async () => {
-  const host = new FakeHost();
-  const a = host.addAccount();
-  const row = (symbol: string, id: string) => ({
-    accountId: a.id, activityType: "BUY", date: "2026-11-16T04:00:00Z", symbol, exchangeMic: "XNSE", instrumentType: "EQUITY", quantity: "1", unitPrice: "10",
-    amount: "10", fee: "0", tax: "0", currency: "INR", quoteCcy: "INR", isDraft: false, isValid: true, sourceRecordId: id,
-  }) as unknown as ImportRow;
-  const [checked] = await host.checkImport([row("exind.ns", "a")]);
-  assert.equal(checked.symbol, "exind");
-  await host.importActivities([row("exind.ns", "b")]);
-  assert.deepEqual(host.assets.map((x) => x.symbol), ["EXIND"]);
-  // The same trade again finds that asset through the stripped symbol.
-  await host.importActivities([row("EXIND.NS", "c")]);
-  assert.equal(host.assets.length, 1);
+test("Codex 8: the fake's check strips a matching suffix on XNSE and XBOM, and its import names a new asset canonically", async () => {
+  for (const [exchangeMic, base, suffix] of [["XNSE", "exind", ".ns"], ["XBOM", "999901", ".bo"]]) {
+    const host = new FakeHost();
+    const a = host.addAccount();
+    const row = (symbol: string, id: string) => ({
+      accountId: a.id, activityType: "BUY", date: "2026-11-16T04:00:00Z", symbol, exchangeMic, instrumentType: "EQUITY", quantity: "1", unitPrice: "10",
+      amount: "10", fee: "0", tax: "0", currency: "INR", quoteCcy: "INR", isDraft: false, isValid: true, sourceRecordId: id,
+    }) as unknown as ImportRow;
+    const [checked] = await host.checkImport([row(base + suffix, "a")]);
+    assert.equal(checked.symbol, base);
+    await host.importActivities([row(base + suffix, "b")]);
+    assert.deepEqual(host.assets.map((x) => x.symbol), [base.toUpperCase()]);
+    // The same trade again finds that asset through the stripped symbol.
+    await host.importActivities([row((base + suffix).toUpperCase(), "c")]);
+    assert.equal(host.assets.length, 1);
+  }
 });
 
 // ---------------------------------------------------------------------------------------------------

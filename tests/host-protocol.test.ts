@@ -10,8 +10,8 @@ import { test } from "node:test";
 import { type AccountRecord, accountKey, intervalKey, parseRecord } from "../src/core/index.ts";
 import type { Statement } from "../src/wealthspectrum/types.ts";
 import type { CallEvent } from "../src/host/fake.ts";
-import { type ImportOutcome, type ImportRow, HOLDINGS_TIMEOUT_MS, IMPORT_SETTLED_MS, evaluateDrop, forgetAccount, importDrop } from "../src/host/index.ts";
-import { TZ, type World, answerFirstRun, restart, statementOf, world } from "./support/host-world.ts";
+import { type ImportOutcome, type ImportRow, HOLDINGS_TIMEOUT_MS, IMPORT_SETTLED_MS, confirmListing, evaluateDrop, forgetAccount, importDrop, rankResults, readListing } from "../src/host/index.ts";
+import { IND, TZ, type World, answerFirstRun, restart, statementOf, world } from "./support/host-world.ts";
 
 const S01 = ["s01-inception/transaction-statement.csv", "s01-inception/bank-book.csv", "s01-inception/open-lots.csv", "s01-inception/capital-gain-loss.csv", "s01-inception/portfolio-appraisal.csv", "s01-inception/capital-register.csv"];
 const S02 = ["s02-overlap/transaction-statement.csv", "s02-overlap/bank-book.csv", "s02-overlap/open-lots.csv", "s02-overlap/capital-gain-loss.csv"];
@@ -491,3 +491,23 @@ test("forget: a replaced or vanished record between any two of its calls stops i
 
 // The core's serializer, for a test that writes a record the way another run would.
 import * as require_core from "../src/core/index.ts";
+
+test("protocol: a BSE listing survives import, read-back and holdings reconciliation", async () => {
+  const w = world();
+  const result = {
+    symbol: "999901.BO", canonicalSymbol: "999901", canonicalExchangeMic: "XBOM",
+    currency: "INR", quoteType: "EQUITY", shortName: "Example Industries Limited",
+  };
+  const ranked = await rankResults(w.host, IND, [result], "Example Industries Ltd");
+  assert.equal((await confirmListing(w.host, w.deps.locks, IND, ranked.options[0]!)).ok, true);
+  const statement = st(S01);
+  const accountId = await answerFirstRun(w, statement);
+  const screen = await evaluateDrop(w.deps, accountId, statement);
+  assert.equal((await importDrop(w.deps, screen)).kind, "imported");
+  const mapping = await readListing(w.host, IND);
+  assert.equal(mapping?.exchangeMic, "XBOM");
+  assert.equal(mapping?.symbol, "999901");
+  assert.ok(mapping.assetId);
+  assert.ok(w.host.addonRows(accountId).some((row) => row.assetId === mapping.assetId));
+  assert.ok(w.host.calls.includes("holdings"));
+});

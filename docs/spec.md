@@ -449,7 +449,7 @@ multiplier included), and last, one more `checkImport`, of check-only rows (the 
   the instrument key with symbol and exchange upper-cased, then symbol and exchange matched
   case-insensitively) and takes a sent ID only when that finds nothing, and while its asset still
   has the row's identity (`build_asset_spec`, `resolved_submitted_asset_id`); without an ID,
-  `checkImport` looks up the same way. With its instrument type, INR and XNSE, the row's metadata is
+  `checkImport` looks up the same way. With its instrument type, INR and XNSE or XBOM, the row's metadata is
   enough for 3.13.1 to skip its resolver (`reviewed_metadata_is_sufficient`), whose share-class
   rewrite (`ABC-A` read as `ABC.A`) could pick another listing and whose local miss searches a
   provider; and with a quote currency it skips the provider lookup for one
@@ -462,8 +462,8 @@ multiplier included), and last, one more `checkImport`, of check-only rows (the 
   for `import` to make its asset, must have a confirmed listing 3.13.1 would make the asset under:
   it makes a new equity under its canonical identity (assets_model.rs,
   `canonicalize_market_identity`, used by assets_service.rs, `new_asset_from_spec`): the symbol
-  trimmed (Rust's rule: U+0085 too) and in capitals, then on XNSE a Yahoo exchange suffix stripped
-  when its venue trades in INR or names XNSE (`parse_symbol_with_known_exchange`: from 3.13.1's
+  trimmed (Rust's rule: U+0085 too) and in capitals, then a Yahoo exchange suffix stripped
+  when its venue trades in INR or matches the confirmed MIC (`parse_symbol_with_known_exchange`: from 3.13.1's
   exchanges.json, `.NS` and `.BO`; and Yahoo's `=X` and `=F`), then in capitals again (identity.ts
   ports it, with the suffix list). A listing confirmed as a migrated existing asset whose symbol
   isn't that (`exind`, `EXIND.NS`, which a search can return) and whose asset is gone would get
@@ -508,7 +508,7 @@ refuses that substitution (`check-import-asset`). Before the final guard, the ou
 preparation keys are compared: 3.13.1's `import` keeps one asset spec per key before it finds or
 makes any asset (activities_service.rs, the dedupe ahead of `ensure_assets`), the asset ID a trade
 goes with or else the instrument key of the asset it would make (`EQUITY:<symbol as the check reads
-it, in capitals>@XNSE`), so an existing asset whose ID is another security's new instrument key (an
+it, in capitals>@<confirmed MIC>`), so an existing asset whose ID is another security's new instrument key (an
 ID made by hand) would take both securities' trades; two securities sharing a key are refused before
 the mark ("Wealthfolio would store two securities' trades on one asset …", `asset-key-shared`,
 naming every trade of the key). Then the batch is marked submitted with the asset each ISIN's trades
@@ -1765,7 +1765,7 @@ Each is added only with a real export, a made-up fixture in the same layout, and
     instrument finds (the upper-cased key, then each asset's stored symbol upper-cased and its
     exchange compared ignoring ASCII case, neither stored field trimmed; 3.13.1's fallback to a sent
     ID still naming the row's identity never applies in the fake, its lookup finding any such
-    asset), reads an XNSE trade's symbol in `checkImport`, and in its lookups, as 3.13.1 does
+    asset), reads an XNSE or XBOM trade's symbol in `checkImport`, and in its lookups, as 3.13.1 does
     (trimmed, an INR venue's suffix stripped), makes a new asset under the canonical identity of
     that symbol (in capitals, a suffix stripped again: `EXIND.NS.NS` makes `EXIND`), fills a blank
     row currency, whitespace-only too, from the account in `import`, before the row is prepared,
