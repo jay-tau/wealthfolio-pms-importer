@@ -217,7 +217,7 @@ Then each file is decoded. A full read first checks the whole text for a byte-or
 (an encoding problem, whatever else the file holds). Once decoding begins, a record is refused as
 soon as its 65th field starts (more than 64 fields; the widest report, the Statement of Capital
 Gain/Loss, has 26), before any of that field is decoded, in a full read and in the kind check
-below. A second file of a kind already dropped is decoded
+below. The raw parser refuses duplicate report kinds. It reads a second file of the same kind
 only until its title and header (or the Capital Gain/Loss header) identify it, and refused without
 decoding the rest: a problem further on in it (a CR, broken quoting) doesn't hide that it's a second
 file of a kind.

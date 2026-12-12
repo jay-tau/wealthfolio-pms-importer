@@ -79,7 +79,7 @@ Replace `<version>` with the downloaded version in the command for your platform
 5. **Import.** The button is on only when every check shows Passes or Nothing to check and nothing
    else blocks it. The page shows each stage. When the check screen says it will wait for
    Wealthfolio's holdings, it waits up to two minutes for them to match the statement before it
-   saves its checkpoint. Large drops are checked off the page's thread: you can cancel, or drop other files.
+   saves its checkpoint. Large drops are checked off the page's thread: you can cancel the check before adding other files.
 6. **If an import doesn't finish**, drop the same files again: it finishes what's missing. If
    Wealthfolio didn't answer, it waits ten minutes first, and says how long is left.
 7. **Starting over** (a restated period, or an imported activity changed in Wealthfolio): delete the
@@ -140,6 +140,7 @@ containers. Not in CI.
 
 `PMS_PROOF_DIR=/absolute/path/to/drops pnpm proof` runs the private proof with the same Docker,
 Chromium and port requirements, reading one drop per immediate subfolder in name order.
+Each subfolder must contain at most 12 CSVs, with unique bytes and at most one file per report kind.
 It evaluates and imports through the fake host, repeats the drops on one throwaway server,
 and prints the mode-0700 run folder under `/var/tmp` containing counts, verdicts and the add-on build. Set
 `PMS_PROOF_DEBUG_CONSOLE=1` to save matching console messages and their value locations in a

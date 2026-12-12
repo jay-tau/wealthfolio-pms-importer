@@ -68,7 +68,7 @@ CSV files ─▶ detect + parse (WealthSpectrum) ─▶ Statement
   the built activities, the stored state, the listings, the salt, the zone and the account's facts,
   and gets the analysis and the report back; `build`, the asset and blocker reads, the holdings
   limit and the evaluation's canonical text stay in the frame (each linear in the drop). Each job
-  runs in a worker of its own, started for it and ended when it settles: a new drop, or Cancel,
+  runs in a worker of its own, started for it and ended when it settles. Cancel
   ends the job's worker wherever its work is, and the job's result is never used. Values cross by
   structured clone, Decimals and Fractions given their prototypes back on arrival, so a worker's
   evaluation is the frame's, canonical text and all. The worker is a classic one started from a blob
