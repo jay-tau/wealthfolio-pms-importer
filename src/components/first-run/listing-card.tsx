@@ -1,4 +1,4 @@
-// A listing card (spec §5): the printed name and ISIN, Wealthfolio's search results with the top NSE
+// A listing card (spec §5): the printed name and ISIN, Wealthfolio's search results with the matched
 // result preselected, and a search the user can type when nothing suitable was found.
 
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input } from "@wealthfolio/ui";

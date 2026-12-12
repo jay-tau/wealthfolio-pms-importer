@@ -204,10 +204,10 @@ const harness = {
   addAsset(over: { symbol: string; name?: string }) {
     return host.addAsset(over).id;
   },
-  claimListing(isin: string, symbol: string) {
+  claimListing(isin: string, symbol: string, exchangeMic = "XNSE") {
     const key = listingKey(isin);
-    host.storage.set(key, JSON.stringify({ ...JSON.parse(host.storage.get(key)!), symbol }));
-    host.storage.set(listingOwnerKey("XNSE", symbol), isin);
+    host.storage.set(key, JSON.stringify({ ...JSON.parse(host.storage.get(key)!), symbol, exchangeMic }));
+    host.storage.set(listingOwnerKey(exchangeMic, symbol), isin);
   },
   /** The user deletes every asset no activity is on (Wealthfolio refuses the rest). */
   deleteUnusedAssets() {

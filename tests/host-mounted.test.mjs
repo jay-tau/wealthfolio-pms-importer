@@ -1509,3 +1509,61 @@ test("mounted: confirm all skips doubtful cards and stops after an uncertain wri
   await second.p.close();
   assert.deepEqual(second.errors, []);
 });
+
+test("mounted: confirm all leaves a manually changed card for individual confirmation", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a, b]) => {
+    const { host } = window.harness;
+    const original = host.tickers.find(({ isins }) => isins?.includes(a[1]));
+    host.tickers.push({
+      isins: [a[1]],
+      result: { ...original.result, symbol: "EXALT.NS", canonicalSymbol: "EXALT", longName: "Alternate Example", shortName: "Alternate Example" },
+    });
+    window.harness.firstRun(c, [a, b]);
+  }, [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByRole("radio", { name: /^EXALT/ }).check();
+  await p.getByRole("button", { name: "Confirm all matched" }).click();
+  await p.getByText("ISIN INE000Y01012").waitFor({ state: "detached" });
+  await p.waitForFunction(() => {
+    const search = document.querySelector('input[aria-label^="Search for"]');
+    return search && !search.disabled;
+  });
+  assert.equal(await p.evaluate(() => window.harness.host.storage.has("isin:INE000X01014")), false);
+  assert.equal(await p.getByRole("radio", { name: /^EXALT/ }).isChecked(), true);
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
+test("mounted: confirm all preserves a mapping another tab saved before the final re-read", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
+  await p.evaluate(() => {
+    const { host } = window.harness;
+    let saved = false;
+    host.hooks.push(({ name, phase, args }) => {
+      if (saved || name !== "storageSet" || phase !== "after" || !String(args[0]).startsWith("listing:")) return;
+      saved = true;
+      host.storage.set("listing:584e5345:4558414c54", "INE000X01014");
+      host.storage.set("isin:INE000X01014", JSON.stringify({
+        symbol: "EXALT", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY",
+      }));
+    });
+  });
+  await p.getByRole("button", { name: "Confirm all matched" }).click();
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await p.waitForFunction(() => {
+    const search = document.querySelector('input[aria-label^="Search for"]');
+    return search && !search.disabled;
+  });
+  assert.deepEqual(await p.evaluate(() => {
+    const { storage } = window.harness.host;
+    return [JSON.parse(storage.get("isin:INE000X01014")).symbol, storage.has("isin:INE000Y01012")];
+  }), ["EXALT", false]);
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});

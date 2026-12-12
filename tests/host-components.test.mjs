@@ -92,7 +92,7 @@ test("a listing card shows the printed name and ISIN, preselects the top NSE res
   assert.equal(radios.length, 3);
   assert.ok(!radios[0].includes("checked") && radios[1].includes("checked") && !radios[2].includes("checked"), "the ETF is preselected");
   assert.ok(radios[2].includes("disabled"), "the BSE listing can't be chosen");
-  assert.ok(html.includes("not an NSE listing"));
+  assert.ok(html.includes("requires NSE, or BSE when no NSE listing is known"));
   assert.ok(html.includes("its kind doesn&#x27;t match the ISIN&#x27;s"));
   assert.ok(html.includes("Confirm this listing"));
 });

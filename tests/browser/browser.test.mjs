@@ -659,6 +659,14 @@ test("browser listings: after the import, a listing change is blocked with its f
   assert.equal(await h(() => window.harness.snapshot()), before, "nothing written");
 });
 
+test("browser listings: Settings shows the exchange of a saved BSE listing", { skip }, async () => {
+  await reset();
+  await check(S01(), "BSE settings: first run");
+  await h((isin) => window.harness.claimListing(isin, "999901", "XBOM"), ISIN.IND);
+  await check(S01(), "BSE settings: recheck", { firstRun: false });
+  await mappingRow(ISIN.IND).getByText(`ISIN ${ISIN.IND}: 999901 on BSE`).waitFor();
+});
+
 test("browser listings: listing-spelling's way out: release the unsent import, change the listing in Settings, drop again", { skip }, async () => {
   await reset();
   // A migrated asset whose symbol Wealthfolio would respell (lower case), confirmed by a typed search.

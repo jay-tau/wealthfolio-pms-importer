@@ -2,8 +2,8 @@
 // makes of a trade's symbol (activities_service.rs, check_activities_import_for_account: Rust's
 // trim, then parse_symbol_with_known_exchange), and what its `import` names a new asset
 // (assets_service.rs, new_asset_from_spec → assets_model.rs, canonicalize_market_identity: Rust's
-// trim and upper case, the same suffix parse, upper case again). These are the confirmed
-// listing exchanges (§5).
+// trim and upper case, the same suffix parse, upper case again). These are the exchanges used
+// for confirmed listings (§5).
 
 /** Rust's `str::trim`: Unicode White_Space (JavaScript's `trim` differs: it trims U+FEFF, not U+0085). */
 export const RUST_TRIM = /^\p{White_Space}+|\p{White_Space}+$/gu;
@@ -110,7 +110,7 @@ function stripYahooSuffix(symbol: string): string {
 /**
  * asset_id.rs, parse_symbol_with_known_exchange with an Indian MIC known: its own suffix stripped;
  * otherwise a known suffix is stripped unless its venue trades in another currency than INR (a
- * `.TO` is part of the ticker), so `.BO`, `=X` and `=F` go too. Returns the base symbol.
+ * `.TO` is part of the ticker), so either Indian suffix goes, as do `=X` and `=F`. Returns the base symbol.
  */
 function parseOnIndianExchange(symbol: string, mic: string): string {
   const trimmed = rustTrim(symbol);

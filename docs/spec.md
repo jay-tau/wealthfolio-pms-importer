@@ -602,10 +602,11 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   For a traded name with no ISIN, the user is directed to drop the complete set for the same period
   again, with an Open Lots report or Statement of Capital Gain/Loss that lists the security; a name
   mapped to two ISINs gets its own conflict message. The Bank Book's Symbol Code is never used.
-- For a valid ISIN, look up the exchange table and search Wealthfolio for the NSE symbol or BSE code.
-  If that does not yield a confident match, search the ISIN, then the returned symbols if no NSE
-  result appeared, then the printed name if there is still no NSE result. The ISIN is shared across
-  exchanges. The user confirms a provider result, and can search again on the card.
+- For a valid ISIN, look up the exchange table on demand and search Wealthfolio for the NSE symbol
+  or BSE scrip code. An NSE table match with provider name agreement can end discovery. Otherwise
+  search the ISIN, then returned symbols and the printed name if there is still no NSE evidence
+  for that security. Rank the merged results once. A BSE result waits for this NSE discovery to
+  finish. Later typed searches retain NSE evidence from earlier results.
 
 - Each listing maps to exactly one ISIN, and each Wealthfolio asset to one ISIN; a second ISIN on
   the same listing or asset is refused. Storage can't list keys, so each has an owner key naming its
@@ -759,12 +760,17 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   `canonicalExchangeMic`), not the provider's `.NS` symbol. The instrument type is Wealthfolio's
   canonical one (an ETF or a fund's quote type is EQUITY, as Wealthfolio stores it); a result
   without tidy canonical fields, outside XNSE or XBOM, not in INR or of another type can't be confirmed.
-- Prefer INR listings on XNSE. Allow INR listings on XBOM when no NSE listing is known.
-  Preselect a unique provider result matching the table symbol and exchange, or on a table miss
-  a unique NSE result matching the printed name after normalizing case, punctuation, ampersands,
-  and Ltd or Limited. An INF security listed as an ETF or named with ETF or BEES can match a provider
-  result labeled as a share. Confirm all matched submits only confidently preselected options
-  through the individual confirmation checks and rereads the saved state.
+- Prefer INR listings on XNSE. Allow INR listings on XBOM when no NSE listing is known. Preselect
+  a unique result only with provider name agreement, after normalizing case, punctuation,
+  ampersands and Ltd or Limited. Use the table symbol and exchange when available, allowing
+  Wealthfolio's Yahoo share-class spelling. Refuse symbols assigned to another ISIN and leave
+  ambiguous share classes for explicit review. Preselection requires a verified kind. An INF
+  security listed as an ETF or named with ETF or BEES can match a provider result labeled as a
+  share. Existing assets of unknown kind require explicit confirmation.
+- Confirm all matched skips cards with a manual selection. It rechecks each candidate's mapping
+  and owner before writing and stops on a failed read, a change, or a refusal. The follow-up read
+  reconciles mappings that may have landed despite a failed confirmation. §7.2's accepted race
+  between a validation read and its write applies to the batch too.
 
 ## 6. Checks
 

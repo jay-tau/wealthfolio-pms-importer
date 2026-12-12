@@ -18,7 +18,7 @@
 // asset recording (protocol.ts takes it inside the account's lock, always in that order).
 //
 // Stored fields are Wealthfolio's canonical ones from the search result (`canonicalSymbol`,
-// `canonicalExchangeMic`), never the provider's `.NS` symbol, and only an XNSE, INR, EQUITY listing
+// `canonicalExchangeMic`), using the canonical symbol and an XNSE or XBOM, INR, EQUITY listing
 // is ever stored or accepted back. The asset ID is recorded from the account's stored trades once an
 // import has stored them, so a mapping with an asset ID has had activities imported, and can't be
 // changed, unless Wealthfolio says for certain that its asset was deleted (clearDeletedAsset).
@@ -43,7 +43,7 @@ let tableLoad: Promise<ExchangeTable> | undefined;
 const loadExchangeTable = () => tableLoad ??= import("./exchange-listings.json", { with: { type: "json" } }).then((module) => module.default);
 const exchangeEntry = (isin: string, table: ExchangeTable) => Object.prototype.hasOwnProperty.call(table, isin) ? table[isin] : undefined;
 export const INR = "INR";
-/** The instrument types a listing may have: Wealthfolio's canonical type for NSE shares and ETFs. */
+/** The instrument types a listing may have: Wealthfolio's canonical type for shares and ETFs. */
 export const SUPPORTED_TYPES: readonly string[] = ["EQUITY"];
 /** Provider quote types (upper case, spaces and hyphens as underscores) of what this add-on imports: shares, and ETFs. */
 export const SHARE_QUOTE_TYPES: readonly string[] = ["EQUITY", "STOCK", "COMMON_STOCK", "SHARE"];
@@ -79,7 +79,7 @@ const MAX_SYMBOL_BYTES = 55;
 
 /**
  * Whether a listing is one the add-on may store or accept back (spec §5): a tidy symbol short enough
- * for its owner key, exchange XNSE, quote currency INR, a supported instrument type, and tidy
+ * for its owner key, exchange XNSE or XBOM, quote currency INR, a supported instrument type, and tidy
  * optional fields. One validator for what's confirmed and what's read back.
  */
 export function validListing(l: StoredListing): boolean {
@@ -235,7 +235,7 @@ export function multiplierIsOne(profile: HostAsset): boolean {
 
 /**
  * An asset re-read (spec §5): it must still be the confirmed listing: the same canonical symbol,
- * exchange XNSE, quote currency INR and instrument type, with a contract multiplier of 1, priced by
+ * exchange XNSE or XBOM, quote currency INR and instrument type, with a contract multiplier of 1, priced by
  * the market (quote mode MARKET). A profile Wealthfolio can't give is "missing", or "deleted" when it
  * says so for certain.
  */
@@ -262,10 +262,15 @@ export async function assetOwner(host: HostPort, assetId: string): Promise<strin
 
 /** The ISIN whose mapping is this listing, believed only while that valid ISIN's mapping still names it. */
 export async function listingOwner(host: HostPort, listing: StoredListing): Promise<string | undefined> {
-  const owner = await storageRead(host, listingOwnerKey(listing.exchangeMic, listing.symbol));
-  if (owner === null || !isIsin(owner)) return undefined;
-  const mapping = await readListing(host, owner);
-  return mapping && mapping.symbol === listing.symbol && mapping.exchangeMic === listing.exchangeMic ? owner : undefined;
+  return (await listingOwnership(host, listing)).owner;
+}
+
+async function listingOwnership(host: HostPort, listing: StoredListing): Promise<{ keyValue: string | null; owner?: string }> {
+  const keyValue = await storageRead(host, listingOwnerKey(listing.exchangeMic, listing.symbol));
+  if (keyValue === null || !isIsin(keyValue)) return { keyValue };
+  const mapping = await readListing(host, keyValue);
+  return mapping?.symbol === listing.symbol && mapping.exchangeMic === listing.exchangeMic
+    ? { keyValue, owner: keyValue } : { keyValue };
 }
 
 /**
@@ -363,7 +368,7 @@ export function kindOf(isin: string, r: SearchResult): "fits" | "differs" | "unk
   return a === "unknown" || b === "unknown" ? "unknown" : a === b ? "fits" : "differs";
 }
 
-/** Why a result can't be confirmed as the ISIN's NSE listing. */
+/** Why a result can't be confirmed as the ISIN's listing. */
 export type OptionIssue = "not-nse" | "not-inr" | "no-canonical" | "unsupported-type" | "listing-taken" | "asset-taken" | "other-isin";
 
 export interface ListingOption {
@@ -372,7 +377,7 @@ export interface ListingOption {
   listing: StoredListing | undefined;
   /** Reasons it can't be confirmed; empty when it can. */
   blocked: OptionIssue[];
-  owner?: string;
+  ownerKeyValue?: string | null;
   /**
    * Whether its class fits the ISIN's: "differs" (an asset manager's share for its ETF) and "unknown"
    * (an existing asset, whose stored type doesn't say) are confirmable, never preselected.
@@ -383,7 +388,7 @@ export interface ListingOption {
 export interface ListingSuggestions {
   /** XNSE INR results first, in the order Wealthfolio ranked them; then the rest. */
   options: ListingOption[];
-  /** The option preselected on the card: the top XNSE INR result whose class fits the ISIN's. */
+  /** The option preselected on the card: a unique, verified result for the preferred exchange. */
   preselected?: number;
   hasNse?: boolean;
   /** False when nothing was searched (an ISIN that isn't valid is never sent). */
@@ -417,13 +422,6 @@ function listingIssues(listing: StoredListing | undefined): OptionIssue[] {
   return out;
 }
 
-/**
- * Ranks search results for an ISIN's card (spec §5): XNSE INR listings first, keeping Wealthfolio's
- * order, so neither a BSE listing nor an XNSE listing in another currency ranked first is preselected;
- * the preselected one is the top XNSE INR result whose class fits the ISIN's, so a look-alike (the
- * asset manager's share for its ETF) or an existing asset of unknown class isn't. A listing or asset
- * already another ISIN's can't be confirmed.
- */
 const normalizeName = (name: string) => name.toUpperCase().replace(/&/g, " AND ")
   .replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/ (?:LTD|LIMITED)$/, "");
 
@@ -433,7 +431,9 @@ const nameMatches = (result: SearchResult, normalized: string) => Boolean(normal
 function isNse(result: SearchResult, normalized: string, isin: string, table: ExchangeTable): boolean {
   if (result?.canonicalExchangeMic !== NSE_MIC || !nameMatches(result, normalized)) return false;
   const listing = listingOf(result);
-  return listing !== undefined && listingIssues(listing).length === 0 && !belongsToAnotherIsin(table, isin, listing);
+  if (!listing || listingIssues(listing).length > 0 || belongsToAnotherIsin(table, isin, listing)) return false;
+  const [nse] = exchangeEntry(isin, table) ?? [];
+  return nse ? matchesTableSymbol(listing, nse) : !exchangeIndex(table).ambiguousNames.has(normalized);
 }
 
 function matchesTableSymbol(listing: StoredListing, nse?: string, bse?: string): boolean {
@@ -442,21 +442,33 @@ function matchesTableSymbol(listing: StoredListing, nse?: string, bse?: string):
   return Boolean(symbol && exchangeSymbol(listing.symbol, mic) === exchangeSymbol(symbol, mic));
 }
 
-const symbolOwners = new WeakMap<ExchangeTable, Map<string, string>>();
-function belongsToAnotherIsin(table: ExchangeTable, isin: string, listing: StoredListing): boolean {
-  let owners = symbolOwners.get(table);
-  if (!owners) {
-    owners = new Map();
-    for (const [owner, [nse, bse]] of Object.entries(table)) {
+const exchangeIndexes = new WeakMap<ExchangeTable, { owners: Map<string, string>; ambiguousNames: Set<string> }>();
+function exchangeIndex(table: ExchangeTable) {
+  let index = exchangeIndexes.get(table);
+  if (!index) {
+    const owners = new Map<string, string>();
+    const names = new Set<string>();
+    const ambiguousNames = new Set<string>();
+    for (const [owner, [nse, bse, kind, name]] of Object.entries(table)) {
+      if (kind === "share" && name) {
+        const normalized = normalizeName(name);
+        if (names.has(normalized)) ambiguousNames.add(normalized);
+        names.add(normalized);
+      }
       for (const [mic, symbol] of [[NSE_MIC, nse], [BSE_MIC, bse]]) {
         if (!symbol) continue;
         const key = `${mic}:${exchangeSymbol(symbol, mic)}`;
         owners.set(key, owners.has(key) ? "" : owner);
       }
     }
-    symbolOwners.set(table, owners);
+    index = { owners, ambiguousNames };
+    exchangeIndexes.set(table, index);
   }
-  const owner = owners.get(`${listing.exchangeMic}:${exchangeSymbol(listing.symbol, listing.exchangeMic)}`);
+  return index;
+}
+
+function belongsToAnotherIsin(table: ExchangeTable, isin: string, listing: StoredListing): boolean {
+  const owner = exchangeIndex(table).owners.get(`${listing.exchangeMic}:${exchangeSymbol(listing.symbol, listing.exchangeMic)}`);
   return owner !== undefined && owner !== isin;
 }
 
@@ -473,10 +485,8 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
     const blocked = listingIssues(listing);
     if (listing && belongsToAnotherIsin(table, isin, listing)) blocked.push("other-isin");
     if (hasNse && listing?.exchangeMic === BSE_MIC) blocked.push("not-nse");
-    const owner = listing && blocked.length === 0 ? await listingOwner(host, listing) : undefined;
-    if (listing && blocked.length === 0) {
-      if (owner !== undefined && owner !== isin) blocked.push("listing-taken");
-    }
+    const ownership = listing && blocked.length === 0 ? await listingOwnership(host, listing) : undefined;
+    if (ownership?.owner !== undefined && ownership.owner !== isin) blocked.push("listing-taken");
     if (result.existingAssetId) {
       const owner = await assetOwner(host, result.existingAssetId);
       if (owner !== undefined && owner !== isin) blocked.push("asset-taken");
@@ -484,7 +494,7 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
     const namedEtf = [result.longName, result.shortName].some((value) =>
       typeof value === "string" && (/ETF|BEES/i.test(value) || normalizeName(value) === normalizeName(name)));
     const exactEtf = listing !== undefined && matchesTableSymbol(listing, nse, bse);
-    options.push({ result, listing, blocked, owner, kind: etf && !isExistingResult(result) && (namedEtf || exactEtf) && supportedKind(result) ? "fits" : kindOf(isin, result) });
+    options.push({ result, listing, blocked, ownerKeyValue: ownership?.keyValue, kind: etf && !isExistingResult(result) && (namedEtf || exactEtf) && supportedKind(result) ? "fits" : kindOf(isin, result) });
   }
   const top = (o: ListingOption) => o.listing?.exchangeMic === NSE_MIC && o.listing.quoteCcy === INR;
   const ordered = [...options.filter(top), ...options.filter((o) => !top(o))];
@@ -492,7 +502,7 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
   const matches = ordered.filter(({ listing, result }) => {
     const identity = symbol
       ? listing !== undefined && listing.exchangeMic === (nse ? NSE_MIC : BSE_MIC) && matchesTableSymbol(listing, nse, bse)
-      : listing?.exchangeMic === NSE_MIC && listing.quoteCcy === INR;
+      : isNse(result, normalized, isin, table);
     return identity && nameMatches(result, normalized);
   });
   const pre = matches.length === 1 && matches[0]?.blocked.length === 0 && matches[0].kind === "fits"
@@ -655,8 +665,8 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
       const block = await changeBlock(host, existing, session);
       if (block) return { ok: false, reason: block };
     }
-    const owner = await listingOwner(host, listing);
-    if (requireUnmapped && owner !== option.owner) return { ok: false, reason: "changed" };
+    const { owner, keyValue } = await listingOwnership(host, listing);
+    if (requireUnmapped && keyValue !== option.ownerKeyValue) return { ok: false, reason: "changed" };
     if (owner !== undefined && owner !== isin) return { ok: false, reason: "listing-taken" };
     if (option.result.existingAssetId) {
       const assetHolder = await assetOwner(host, option.result.existingAssetId);
@@ -668,8 +678,8 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     groupStarts("listing-owner");
     // The final read and write still have the single-call race accepted in §7.2.
     if (requireUnmapped && await readListing(host, isin)) return { ok: false, reason: "changed" };
-    const ownerNow = await listingOwner(host, listing);
-    if (requireUnmapped && ownerNow !== option.owner) return { ok: false, reason: "changed" };
+    const { owner: ownerNow, keyValue: keyValueNow } = await listingOwnership(host, listing);
+    if (requireUnmapped && keyValueNow !== option.ownerKeyValue) return { ok: false, reason: "changed" };
     if (ownerNow !== undefined && ownerNow !== isin) return { ok: false, reason: "listing-taken" };
     await storageWrite(host, ownerKey, isin);
     // The mapping's own validation group: on a change, the whole guard again (accounts, records,
