@@ -31,7 +31,7 @@ export default defineConfig({
     name: "exchange-listings",
     async generateBundle() {
       const source = await readFile(new URL("./src/host/exchange-listings.json", import.meta.url), "utf8");
-      this.emitFile({ type: "asset", fileName: "exchange-listings.json", source });
+      this.emitFile({ type: "asset", fileName: "assets/exchange-listings.json", source });
     },
   }],
   define: {

@@ -22,7 +22,7 @@ export function sdkPort(api: Api, getBlob?: (path: string) => Promise<Blob>): Ho
     onUpdateError: (handler) => api.events.portfolio.onUpdateError(() => handler()),
     loadExchangeTable: async () => {
       if (!getBlob) throw new Error("Packaged assets unavailable");
-      return JSON.parse(await (await getBlob("dist/exchange-listings.json")).text());
+      return JSON.parse(await (await getBlob("dist/assets/exchange-listings.json")).text());
     },
     searchTicker: async (query) => (await api.market.searchTicker(query)) as unknown as SearchResult[],
     assetProfile: async (assetId) => (await api.assets.getProfile(assetId)) as unknown as HostAsset,
