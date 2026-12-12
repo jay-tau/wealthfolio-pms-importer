@@ -603,8 +603,8 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   again, with an Open Lots report or Statement of Capital Gain/Loss that lists the security; a name
   mapped to two ISINs gets its own conflict message. The Bank Book's Symbol Code is never used.
 - For a valid ISIN, look up the exchange table on demand and search Wealthfolio for the NSE symbol
-  or BSE scrip code. Use NSE whenever the official lists show an NSE listing. BSE is eligible
-  only when the loaded table identifies the ISIN as BSE-only. Search results do not affect venue
+  or BSE scrip code. Use the NSE symbol when the loaded row contains one. BSE is eligible only
+  when the loaded row contains a BSE scrip code and no NSE symbol. Search results do not affect venue
   eligibility. The bundled snapshot covers NSE equity series EQ, BE and BZ. An unavailable table
   or missing row leaves manual NSE selection. If no exact eligible table match is found, search
   the ISIN, provider symbols and printed name, then rank the merged results.
