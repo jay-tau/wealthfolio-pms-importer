@@ -77,7 +77,9 @@ export const amount = (t: Trade): Dec => mul(t.quantity, netUnit(t));
 export const settlementExact = (t: Trade): Dec => (t.side === "Buy" ? amount(t) + t.sttExact : amount(t) - t.sttExact);
 
 export interface HistoryOptions {
-  /** Trading days, 1 to this (default 6). */
+  /** Fewest trading days, inclusive (default 1). */
+  minDays?: number;
+  /** Most trading days, inclusive (default 6). */
   maxDays?: number;
   /** Draw some buys whose amount is an exact half paisa (default true). */
   ties?: boolean;
@@ -101,7 +103,7 @@ export function startsWithoutGap(previousTo: Day, from: Day): boolean {
 const int = (min: number, max: number) => gs.integers({ minValue: min, maxValue: max });
 
 function drawHistory(tc: TestCase, o: HistoryOptions): History {
-  const nDays = tc.draw(int(1, o.maxDays ?? 6));
+  const nDays = tc.draw(int(o.minDays ?? 1, o.maxDays ?? 6));
   const rounding = tc.draw(gs.sampledFrom(["half-even", "half-up"] as const));
   const days: Day[] = ["2026-11-16"];
   while (days.length < nDays) days.push(nextWeekday(days[days.length - 1]));
