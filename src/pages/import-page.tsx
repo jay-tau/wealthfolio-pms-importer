@@ -173,7 +173,8 @@ export function ImportPage({ deps, spawn }: {
   const checkAgain = () => {
     if (writing.current !== undefined) return;
     shown.current.cancelled = false;
-    void check(shown.current.id);
+    if (shown.current.drop?.statement) void check(shown.current.id);
+    else void onFiles([]);
   };
   /**
    * The shown drop checked again after a Settings change: not once its check was cancelled (until the
@@ -277,7 +278,16 @@ export function ImportPage({ deps, spawn }: {
         setEvaluation(o.evaluation);
         setNotice(o.kind === "changed" ? TEXT.changed : TEXT.refusedOnRerun);
       } else {
-        if (o.kind === "imported") shown.current.imported = true;
+        if (o.kind === "imported") {
+          selected.current = [];
+          pending.current = [];
+          shown.current = { id: ++drops.current, imported: true };
+          setReplacement("");
+          setDrop(undefined);
+          setAccountId(undefined);
+          setEvaluation(undefined);
+          setClearText(undefined);
+        }
         setOutcome(o);
       }
     } catch (e) {
@@ -351,7 +361,7 @@ export function ImportPage({ deps, spawn }: {
         </div>
       )}
       {notice && <p role="status" className="text-sm" data-rerun-notice={notice === TEXT.changed || notice === TEXT.refusedOnRerun ? "" : undefined}>{notice}</p>}
-      {notice === TEXT.cancelled && statement && accountId !== undefined && (
+      {notice === TEXT.cancelled && (selected.current.length > 0 || pending.current.length > 0) && (
         <div><Button type="button" variant="outline" disabled={writingNow} onClick={checkAgain}>{TEXT.checkAgain}</Button></div>
       )}
       {problem && (
