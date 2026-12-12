@@ -131,29 +131,28 @@ async function settle(timeout = 60_000) {
 /** Answers the first-run questions as a user would: a new account, then each card's preselected listing. */
 async function answerFirstRun({ create = true, until = "[data-verdict]" } = {}) {
   const end = Date.now() + 60_000;
+  const enabled = frame.locator("button:enabled");
   while (Date.now() < end) {
     if (await frame.locator(until).count()) return;
-    const createButton = button("Create an account named PMS");
-    if (create && (await createButton.count()) && (await createButton.isEnabled())) {
+    const createButton = button("Create an account named PMS").and(enabled);
+    if (create && await createButton.count()) {
       await createButton.click();
       await sleep(30);
       continue;
     }
-    const matched = button("Confirm all matched");
-    if (await matched.count() && await matched.isEnabled()) {
+    const matched = button("Confirm all matched").and(enabled);
+    if (await matched.count()) {
       await matched.click();
       await sleep(30);
       continue;
     }
-    let clicked = false;
-    for (const b of await button("Confirm this listing").all()) {
-      if (await b.isEnabled()) {
-        await b.click();
-        clicked = true;
-        break;
-      }
+    const confirm = button("Confirm this listing").and(enabled).first();
+    if (await confirm.count()) {
+      await confirm.click();
+      await sleep(30);
+      continue;
     }
-    await sleep(clicked ? 30 : 50);
+    await sleep(50);
   }
   throw new Error("the first run didn't finish");
 }
