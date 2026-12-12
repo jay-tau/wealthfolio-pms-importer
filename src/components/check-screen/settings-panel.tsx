@@ -11,7 +11,7 @@ import { Button } from "@wealthfolio/ui";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, type StoredListing, HostError, changeBlock, confirmListing, forgetAccount,
-  listMappings, readAccounts, readRecord, releaseBatch, searchListings, suggestListings, validAccountId,
+  listMappings, readAccounts, readListing, readRecord, releaseBatch, searchListings, suggestListings, validAccountId,
 } from "../../host/index.ts";
 import { ListingCard } from "../first-run/listing-card.tsx";
 import { TEXT } from "./texts.ts";
@@ -80,6 +80,7 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
   const [card, setCard] = useState<{ suggestions?: ListingSuggestions; searching: boolean; search: number; problem?: string }>({ searching: false, search: 0 });
   const [busy, setBusy] = useState(false);
   const latest = useRef(0);
+  const expected = useRef<StoredListing | undefined>(undefined);
 
   const search = (run: () => Promise<ListingSuggestions>) => {
     const id = ++latest.current;
@@ -90,6 +91,7 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
     );
   };
   const open = async () => {
+    expected.current = listing;
     setSaid(undefined);
     setPhase("checking");
     onOpen();
@@ -112,9 +114,14 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
     setBusy(true);
     setCard((c) => ({ ...c, problem: undefined }));
     try {
-      const r = await confirmListing(deps.host, deps.locks, isin, option, deps);
+      const r = await confirmListing(deps.host, deps.locks, isin, option, deps, { mapping: expected.current });
       if (r.ok) setPhase("idle");
       onConfirmation({ ok: r.ok, text: changeText(r) });
+      if (!r.ok && r.reason === "changed") {
+        expected.current = await readListing(deps.host, isin);
+        if (expected.current) search(() => suggestListings(deps.host, isin));
+        else setPhase("idle");
+      }
     } catch (e) {
       onConfirmation({ ok: false, text: errorText(e) });
     } finally {
