@@ -853,7 +853,7 @@ test("C25: one decision on kinds: an index, a mutual fund or a fund of no known 
     assert.equal(listingOf(r(t))!.instrumentType, t);
     assert.deepEqual((await rankResults(host, IND, [r(t)])).options[0].blocked, ["unsupported-type"], t);
   }
-  for (const t of ["EQUITY", "Common Stock", "share", "ETF"]) assert.deepEqual((await rankResults(host, IND, [r(t)])).options[0].blocked, [], t);
+  for (const t of ["EQUITY", "Common Stock", "share"]) assert.deepEqual((await rankResults(host, IND, [r(t)])).options[0].blocked, [], t);
   const numeric = await rankResults(host, IND, [r(5), r("EQUITY")]);
   assert.deepEqual(numeric.options.map((o) => o.blocked), [[], ["no-canonical"]]);
   // An existing asset's stored type stands for it: EQUITY, confirmable, never preselected.

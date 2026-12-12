@@ -224,7 +224,7 @@ test("rankResults: an exact table and name match of the opposite kind needs revi
     symbol: "MOONWORK.NS", canonicalSymbol: "MOONWORK", canonicalExchangeMic: "XNSE",
     currency: "INR", quoteType: "ETF", shortName: "Moonwork Limited",
   };
-  const table = { INE99ZZ01015: ["MOONWORK", "", "share", "Moonwork Limited"] };
+  const table = { INE99ZZ01015: ["MOONWORK", "", "share"] };
   const ranked = await rankResults(host, "INE99ZZ01015", [result], "Moonwork Ltd", table);
   assert.equal(ranked.options[0]?.kind, "differs");
   assert.equal(ranked.preselected, undefined);

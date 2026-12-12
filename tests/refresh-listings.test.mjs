@@ -23,12 +23,12 @@ test("refresh merges official exchange CSV layouts and keeps only eligible share
       + "999906,,ORDINARY,Ordinary Fund,Active,,,INF97ZZ01016,MF\n" },
   ];
   deepEqual(buildTable(sources), {
-    INE96ZZ01011: ["SUNWORK", "", "share", "Sunwork Limited"],
-    INE97ZZ01019: ["STARWORK", "", "share", "Starwork Limited"],
-    INE98ZZ01017: ["", "999902", "share", "Cloudwork, Limited"],
-    INE99ZZ01015: ["MOONWORK", "999901", "share", "Moonwork, Limited"],
-    INF98ZZ01014: ["", "999904", "fund", "Other Fund ETF Series"],
-    INF99ZZ01012: ["MOONETF", "999903", "fund", "Moonwork ETF"],
+    INE96ZZ01011: ["SUNWORK", "", "share"],
+    INE97ZZ01019: ["STARWORK", "", "share"],
+    INE98ZZ01017: ["", "999902", "share"],
+    INE99ZZ01015: ["MOONWORK", "999901", "share"],
+    INF98ZZ01014: ["", "999904", "fund"],
+    INF99ZZ01012: ["MOONETF", "999903", "fund"],
   });
   throws(() => buildTable([{ path: "bad.csv", text: "SYMBOL,NAME\nX,X" }]), /bad\.csv: missing column/);
 });

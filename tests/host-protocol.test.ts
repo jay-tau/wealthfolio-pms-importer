@@ -497,7 +497,7 @@ test("protocol: a BSE listing survives import, read-back and holdings reconcilia
   const w = world();
   w.host.loadExchangeTable = async () => ({
     ...EXCHANGE_ASSET,
-    listings: { ...EXCHANGE_ASSET.listings, [IND]: ["", "999901", "share", "Example Industries Limited"] },
+    listings: { ...EXCHANGE_ASSET.listings, [IND]: ["", "999901", "share"] },
   });
   const result = {
     symbol: "999901.BO", canonicalSymbol: "999901", canonicalExchangeMic: "XBOM",

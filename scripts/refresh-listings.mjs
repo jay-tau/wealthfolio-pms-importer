@@ -45,7 +45,7 @@ export function buildTable(sources) {
         !/\bETF\b|BEES\b/i.test(name + " " + (cells[idCol] ?? "").replace(/ETF$/i, " ETF"))) continue;
       if (file === 2 && !isin.startsWith("INE") && !table.has(isin)) continue;
       const kind = file === 1 || bseFunds ? "fund" : "share";
-      const entry = table.get(isin) ?? ["", "", kind, name];
+      const entry = table.get(isin) ?? ["", "", kind];
       if (bse) {
         entry[1] = symbol;
         if (bseFunds && !entry[0]) entry[2] = "fund";
@@ -53,7 +53,6 @@ export function buildTable(sources) {
       else {
         entry[0] = symbol;
         entry[2] = kind;
-        entry[3] = name;
       }
       table.set(isin, entry);
       count++;

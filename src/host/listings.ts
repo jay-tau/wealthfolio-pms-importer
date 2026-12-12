@@ -51,7 +51,7 @@ async function loadExchangeTable(host: HostPort): Promise<ExchangeTable | undefi
     if (!asset) return undefined;
     const table = asset.listings;
     if (!isObject(table) || !Object.values(table).every((row) =>
-      Array.isArray(row) && row.length === 4 && row.every((cell) => typeof cell === "string")) ||
+      Array.isArray(row) && row.length === 3 && row.every((cell) => typeof cell === "string")) ||
       typeof asset.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(asset.date)) {
       damagedExchangeData.add(host);
       return undefined;

@@ -43,7 +43,7 @@ function shareClassWorld(): World {
   const w = world();
   w.host.loadExchangeTable = async () => ({
     ...EXCHANGE_ASSET,
-    listings: { ...EXCHANGE_ASSET.listings, [IND]: ["EXI-A", "", "share", "EXAMPLE INDUSTRIES LTD"] },
+    listings: { ...EXCHANGE_ASSET.listings, [IND]: ["EXI-A", "", "share"] },
   });
   const t = w.host.tickers.find((x) => x.isins?.includes(IND))!;
   t.result = { ...t.result, symbol: "EXI-A.NS", canonicalSymbol: "EXI-A", providerSymbol: "EXI-A.NS" };
