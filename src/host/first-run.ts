@@ -37,12 +37,12 @@ export interface FirstRunState {
   outOfRange?: true;
 }
 
-export async function firstRunState(deps: HostDeps, statement: Pick<Statement, "clientCode" | "trades" | "isinByName" | "period">): Promise<FirstRunState> {
+export async function firstRunState(deps: HostDeps, statement: Pick<Statement, "clientCode" | "trades" | "isinByName" | "period">, assertCurrent?: () => void): Promise<FirstRunState> {
   // C2's period gate first, as evaluateDrop has it: nothing is read or written for such a drop.
   if (!inDateRange(statement.period.from) || !inDateRange(statement.period.to)) {
     return { fingerprint: "", oneDeviceNote: false, listingQuestions: [], done: false, outOfRange: true };
   }
-  const salt = await ensureSalt(deps.host, deps.random, deps.locks);
+  const salt = await ensureSalt(deps.host, deps.random, deps.locks, assertCurrent);
   const fingerprint = fingerprintOf(salt, statement.clientCode);
   const account = await rememberedAccount(deps.host, fingerprint, deps);
   const accountQuestion = account ? undefined : await accountChoices(deps.host, fingerprint, deps);

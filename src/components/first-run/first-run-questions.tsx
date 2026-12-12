@@ -69,11 +69,11 @@ const idOf = (o: object) => {
   return id;
 };
 
-export function FirstRunQuestions(props: { deps: HostDeps; statement: Statement; onDone: (accountId: string) => void; onBusy?: (busy: boolean) => boolean }) {
+export function FirstRunQuestions(props: { deps: HostDeps; statement: Statement; onDone: (accountId: string) => void; isCurrent?: () => boolean; onBusy?: (busy: boolean) => boolean }) {
   return <Session key={`${idOf(props.deps)}:${idOf(props.statement)}`} {...props} />;
 }
 
-function Session({ deps, statement, onDone, onBusy }: { deps: HostDeps; statement: Statement; onDone: (accountId: string) => void; onBusy?: (busy: boolean) => boolean }) {
+function Session({ deps, statement, onDone, onBusy, isCurrent }: { deps: HostDeps; statement: Statement; onDone: (accountId: string) => void; isCurrent?: () => boolean; onBusy?: (busy: boolean) => boolean }) {
   const [state, setState] = useState<FirstRunState | undefined>(undefined);
   const [loadProblem, setLoadProblem] = useState<string | undefined>(undefined);
   /** A refusal or caution about the last answer: kept through the refresh that follows it. */
@@ -160,11 +160,15 @@ function Session({ deps, statement, onDone, onBusy }: { deps: HostDeps; statemen
   const readOnce = useCallback(async () => {
     // A read queued before the screen was retired doesn't start.
     if (retired.current) return;
+    if (!acting.current && onBusy?.(true) === false) return;
+    const ownsTurn = !acting.current;
     const mine = ++epoch.current;
     setReading(true);
     try {
       const startedAt = deps.clock.monotonic();
-      const fresh = await firstRunState(deps, statement);
+      const fresh = await firstRunState(deps, statement, () => {
+        if (retired.current || epoch.current !== mine || isCurrent?.() === false) throw new Error("selection-retired");
+      });
       if (retired.current || epoch.current !== mine) return;
       setState(fresh);
       setLoadProblem(undefined);
@@ -186,8 +190,9 @@ function Session({ deps, statement, onDone, onBusy }: { deps: HostDeps; statemen
       if (epoch.current === mine) setLoadProblem(problemText(e));
     } finally {
       if (epoch.current === mine) setReading(false);
+      if (ownsTurn) onBusy?.(false);
     }
-  }, [deps, statement, searchFor]);
+  }, [deps, statement, searchFor, onBusy, isCurrent]);
 
   /** A read, queued behind any read in flight. */
   const reload = useCallback(() => {

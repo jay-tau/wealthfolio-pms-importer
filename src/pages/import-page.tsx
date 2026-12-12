@@ -348,6 +348,13 @@ export function ImportPage({ deps, spawn }: {
   const shownId = shown.current.id;
   // One of the page's writes is running (an import, a Settings action, a clear): the others wait.
   const [firstRunBusy, setFirstRunBusy] = useState(false);
+  const firstRunCurrent = useCallback(() => shown.current.id === shownId, [shownId]);
+  const firstRunTurn = useCallback((b: boolean) => {
+    if (b && (!firstRunCurrent() || job.current || writing.current !== undefined)) return false;
+    if (b || writing.current === "first-run") writing.current = b ? "first-run" : undefined;
+    setFirstRunBusy(b);
+    return true;
+  }, [firstRunCurrent]);
   const writingNow = firstRunBusy || importing !== undefined || settingsBusy || clearing;
   const filesDisabled = writingNow || busy !== undefined;
 
@@ -401,12 +408,7 @@ export function ImportPage({ deps, spawn }: {
       {parserReport && <CheckScreen report={parserReport} />}
       {periodReport && <CheckScreen report={periodReport} reason="period" />}
       {statement && !periodReport && accountId === undefined && (
-        <FirstRunQuestions deps={deps} statement={statement} onBusy={(b) => {
-          if (b && (shown.current.id !== shownId || job.current || writing.current !== undefined)) return false;
-          if (b || writing.current === "first-run") writing.current = b ? "first-run" : undefined;
-          setFirstRunBusy(b);
-          return true;
-        }} onDone={(id) => {
+        <FirstRunQuestions deps={deps} statement={statement} isCurrent={firstRunCurrent} onBusy={firstRunTurn} onDone={(id) => {
           // Only the first run of the drop still shown settles its account.
           if (shown.current.id !== shownId || shown.current.drop?.statement !== statement) return;
           shown.current.accountId = id;
