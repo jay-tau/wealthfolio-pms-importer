@@ -311,6 +311,12 @@ test("offline proof refuses duplicate kinds and identical bytes", async (t) => {
   const duplicate = join(root, first, "zz-duplicate.csv");
   await writeFile(duplicate, good + "\n");
   await assert.rejects(offlineProof(root, now), { message: "unclean-drop" });
-  await writeFile(duplicate, good);
+  await writeFile(duplicate, "made,up");
+  await writeFile(join(root, first, "zz-identical.csv"), "made,up");
+  await assert.rejects(offlineProof(root, now), { message: "unclean-drop" });
+  await writeFile(duplicate, "made,unique");
+  for (let n = 0; n < 13; n++) {
+    await writeFile(join(root, first, `zz-extra-${n}.csv`), `made,${n}`);
+  }
   await assert.rejects(offlineProof(root, now), { message: "unclean-drop" });
 });

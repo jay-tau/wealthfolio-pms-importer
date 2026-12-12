@@ -98,6 +98,20 @@ async function reset() {
 }
 const button = (name) => frame.getByRole("button", { name, exact: true });
 
+async function clearThenClickOldAction(label) {
+  const before = await h(() => window.harness.snapshot());
+  await h((text) => {
+    const buttons = [...document.querySelectorAll("button")];
+    const old = buttons.find((button) => button.textContent === text || button.getAttribute("aria-label") === text);
+    if (!old || old.disabled) throw new Error("stale-action setup");
+    buttons.find((button) => button.textContent === "Clear all").click();
+    old.click();
+  }, label);
+  await frame.getByRole("list", { name: "Selected files" }).waitFor({ state: "detached" });
+  assert.equal(await h(() => window.harness.snapshot()), before);
+  assert.equal(await frame.locator("[data-writing]").count(), 0);
+}
+
 /** Drops the files (by kind → fixture path) through the page's file input, each under a made-up name. */
 async function dropFiles(files, { append = false } = {}) {
   const clear = button("Clear all");
@@ -454,6 +468,8 @@ test("browser s10 a–c: an interrupted import is held, then recovered by the sa
   assert.equal(recovery.importEnabled, true);
   assert.equal(recovery.importText, "Finish the import");
   assert.match(recovery.summary, /finish an import of the same files/);
+  await clearThenClickOldAction("Finish the import");
+  await check(S01(), "s10 recovery after clearing", { firstRun: false });
   const o = await pressImport("s10 a");
   assert.equal(o.kind, "imported", o.text);
   assert.match(o.text, /Imported 10 activities/);
@@ -1315,6 +1331,8 @@ test("browser: Clear removes the deleted asset of the security its refusal names
   assert.ok(ind);
   const scr = await check(S01(), "deleted assets", { firstRun: false });
   assert.deepEqual(scr.blockers.filter((b) => b === "asset-deleted").length, 2, JSON.stringify(scr.blockers));
+  await clearThenClickOldAction("Clear the deleted asset from this security's listing");
+  await check(S01(), "deleted assets after clearing", { firstRun: false });
   // The second refusal's button: POW's (the securities in ISIN order). The clear, slowed: while it
   // writes, the other Clear, Settings and the drop zone are off (no drop replaces this one under it).
   await h(() => window.harness.setLatency(150));
@@ -1616,30 +1634,24 @@ test("browser: files accumulate, replace in place, and can be removed or cleared
 test("browser turns: Clear all invalidates Import in the same turn", { skip }, async () => {
   await reset();
   await check(S01(), "same-turn clear");
-  const before = await h(() => window.harness.snapshot());
-  await h(() => {
-    const oldImport = document.querySelector("[data-import]");
-    [...document.querySelectorAll("button")].find((b) => b.textContent === "Clear all").click();
-    oldImport.click();
-  });
-  await frame.getByRole("list", { name: "Selected files" }).waitFor({ state: "detached" });
-  assert.equal(await h(() => window.harness.snapshot()), before);
-  assert.equal(await frame.locator("[data-writing]").count(), 0);
+  await clearThenClickOldAction("Import");
 });
 
 test("browser turns: Clear all invalidates Create in the same turn", { skip }, async () => {
   await reset();
   await dropFiles(S01());
   await button("Create an account named PMS").waitFor();
-  const before = await h(() => window.harness.snapshot());
-  await h(() => {
-    const buttons = [...document.querySelectorAll("button")];
-    const oldCreate = buttons.find((b) => b.textContent === "Create an account named PMS");
-    buttons.find((b) => b.textContent === "Clear all").click();
-    oldCreate.click();
-  });
-  await frame.getByRole("list", { name: "Selected files" }).waitFor({ state: "detached" });
-  assert.equal(await h(() => window.harness.snapshot()), before);
+  await clearThenClickOldAction("Create an account named PMS");
+});
+
+test("browser turns: Clear all invalidates Settings release in the same turn", { skip }, async () => {
+  await reset();
+  await check(S01(), "stale release setup");
+  await h(() => window.harness.failNext("checkImport"));
+  assert.equal((await pressImport("stale release: staged")).batchOpen, "true");
+  await button("Release the unfinished import").waitFor();
+  await clearThenClickOldAction("Release the unfinished import");
+  await button("Release the unfinished import").waitFor();
 });
 
 test("browser turns: Clear all invalidates Check again in the same turn", { skip }, async () => {
