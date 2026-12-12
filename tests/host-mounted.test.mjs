@@ -1123,12 +1123,12 @@ test("mounted: a pick stays through the ranking after another card's answer; a n
   await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
   await p.waitForTimeout(200);
   assert.equal(await p.getByLabel(/EXPWA/).isChecked(), true, "the user's pick, not the preselection");
-  assert.equal(await p.getByLabel(/EXPOW/).isChecked(), false);
+  assert.equal(await p.getByRole("radio", { name: /^EXPOW/ }).isChecked(), false);
   // The same results by a new search: the pick was the older search's.
   await p.getByLabel("Search for EXAMPLE POWER LTD's listing").fill("EXAMPLE POWER");
   await p.getByRole("button", { name: "Search" }).click();
   await p.waitForTimeout(200);
-  assert.equal(await p.getByLabel(/EXPOW/).isChecked(), true, "the new search's preselection");
+  assert.equal(await p.getByRole("radio", { name: /^EXPOW/ }).isChecked(), true, "the new search's preselection");
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();
