@@ -515,7 +515,7 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
     if (!isObject(result)) continue;
     const listing = listingOf(result);
     const blocked = listingIssues(listing);
-    if (listing && belongsToAnotherIsin(table, isin, listing)) blocked.push("other-isin");
+    if (listing && !(saved && sameListing(saved, listing)) && belongsToAnotherIsin(table, isin, listing)) blocked.push("other-isin");
     if (listing?.exchangeMic === BSE_MIC && !(saved && sameListing(saved, listing))) {
       if (nse || !bse) blocked.push("not-nse");
       else if (!matchesTableSymbol(listing, undefined, bse)) blocked.push("bse-scrip");
@@ -560,7 +560,7 @@ export async function suggestListings(host: HostPort, isin: string, name = "", s
   };
   const exact = (ranked: ListingSuggestions) => ranked.options.some(({ listing, blocked }) =>
     listing && blocked.length === 0 &&
-    matchesTableSymbol(listing, nse, nse ? undefined : bse));
+    matchesTableSymbol(listing, nse, bse));
   let ranked: ListingSuggestions = { options: [], searched: true };
   const append = async (query: string) => {
     if (!active() || !query || queries.has(query)) return;

@@ -1188,3 +1188,27 @@ test("listings: Clear refuses a deleted successor binding", async () => {
   assert.deepEqual(await clearDeletedAsset(host, deps.locks, IND, expected), { ok: false, reason: "changed" });
   assert.equal(host.storage.get(key), successor);
 });
+
+test("listings: a saved BSE match stops discovery on a dual-venue row", async () => {
+  const { host } = world();
+  const saved = { symbol: "999901", exchangeMic: "XBOM", quoteCcy: "INR", instrumentType: "EQUITY" };
+  host.searchTicker = async (query) => {
+    assert.equal(query, "EXIND");
+    return [{ symbol: "999901.BO", canonicalSymbol: saved.symbol, canonicalExchangeMic: saved.exchangeMic,
+      currency: "INR", quoteType: "EQUITY" }];
+  };
+  const result = await suggestListings(host, IND, "EXAMPLE INDUSTRIES LTD", { [IND]: ["EXIND", "999901", "share"] }, saved);
+  assert.deepEqual(result.options[0]?.blocked, []);
+});
+
+test("listings: a saved BSE listing can be selected despite a table reassignment", async () => {
+  const { host } = world();
+  const saved = { symbol: "999901", exchangeMic: "XBOM", quoteCcy: "INR", instrumentType: "EQUITY" };
+  const result = { symbol: "999901.BO", canonicalSymbol: saved.symbol, canonicalExchangeMic: saved.exchangeMic,
+    currency: "INR", quoteType: "EQUITY" };
+  const table = { [IND]: ["", "999902", "share"], [POW]: ["", "999901", "share"] };
+  assert.deepEqual((await rankResults(host, IND, [result], "", table, saved)).options[0]?.blocked, []);
+  host.storage.set(listingKey(POW), serializeListing(saved));
+  host.storage.set(listingOwnerKey("XBOM", saved.symbol), POW);
+  assert.deepEqual((await rankResults(host, IND, [result], "", table, saved)).options[0]?.blocked, ["listing-taken"]);
+});

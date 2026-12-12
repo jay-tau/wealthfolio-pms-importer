@@ -712,8 +712,8 @@ without uninstalling it to regain access.
   web build passes on: 3.13.1's desktop commands turn every error into text, which the frontend
   reports as `internal_error`, so on desktop a deleted asset reads as one that can't be read
   (`asset-missing`) and nothing is cleared. On the web build the drop is refused with
-  `asset-deleted`, and the screen offers Clear when the asset owner key is absent or belongs to the
-  same ISIN. Clear checks the exact binding shown on the screen. Under the listings lock, with the
+  `asset-deleted`, and the screen offers Clear when the asset has no effective owner or is owned by the
+  same ISIN. Clear checks the exact evaluated binding. Under the listings lock, with the
   profile read again, the mapping is written without its asset ID (the confirmed listing stays),
   then the asset's owner key is deleted if it's still this ISIN's (a crash between leaves an owner
   key no mapping names, which isn't believed); the mapping is re-read right before its write. The
@@ -773,17 +773,17 @@ without uninstalling it to regain access.
   `canonicalExchangeMic`), not the provider's `.NS` symbol. The instrument type is Wealthfolio's
   canonical one (an ETF or a fund's quote type is EQUITY, as Wealthfolio stores it); a result
   without tidy canonical fields, outside XNSE or XBOM, not in INR or of another type can't be confirmed.
-- Prefer INR listings on XNSE. Allow INR listings on XBOM only for a BSE-only table row. Preselect
+- For new selections, prefer INR listings on XNSE and allow XBOM only for a BSE-only table row. Preselect
   a unique result only with the exact eligible table symbol and provider name agreement, after normalizing case, punctuation,
   ampersands and Ltd or Limited. Allow Wealthfolio's Yahoo share-class spelling.
-  Conflicting identities for the same provider ticker or asset leave the card unselected. Refuse symbols assigned to another ISIN and leave
+  Conflicting identities for the same provider ticker or asset leave the card unselected. Refuse new selections of symbols assigned to another ISIN and leave
   ambiguous share classes for explicit review. Preselection requires a verified kind. An INF
   security listed as an ETF or named with ETF or BEES can match a provider result labeled as a
   share. Existing assets of unknown kind require explicit confirmation.
-- Confirm all matched captures the ISIN and listing pairs visibly preselected at the click. It
-  revalidates each pair in order and uses the same confirmation handler as an individual card.
-  An invalidated pair stops the batch without a new message. A refusal from the handler shows
-  the card's message and stops the batch.
+- Confirm all matched captures the visibly preselected ISIN and listing pairs at the click,
+  excluding cards with a manual search or pick or an existing mapping, then revalidates each pair
+  in order and uses the individual confirmation handler. The batch stops at the first invalidated
+  pair, refusal, failed write read-back, page read or rerank, and always re-reads Wealthfolio at the end.
 
 ## 6. Checks
 
