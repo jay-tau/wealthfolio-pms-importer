@@ -20,6 +20,8 @@ import {
   type Evaluation, type HostDeps, type ImportOutcome, type ImportStage, HostError, clearDeletedAsset, evaluateDrop, importDrop, periodGateReport,
 } from "../host/index.ts";
 import { LIMITS } from "../wealthspectrum/limits.ts";
+import { sniffKind } from "../wealthspectrum/detect.ts";
+import { REPORT_NAMES } from "../wealthspectrum/problems.ts";
 import type { Drop, DropText } from "../wealthspectrum/index.ts";
 import { FirstRunQuestions } from "../components/first-run/index.ts";
 import { CheckScreen } from "../components/check-screen/check-screen.tsx";
@@ -35,15 +37,21 @@ const errorText = (e: unknown) => (e instanceof HostError ? e.message : "Wealthf
  * A dropped file's text, read as the portal's UTF-8 with any byte-order mark kept (the parser refuses
  * one). Preflight refusals go to the parser in the file's original position.
  */
-async function fileText(file: File): Promise<DropText> {
-  if (file.size > LIMITS.bytes) return { refused: "file-too-large" };
+async function readFile(file: File) {
   const bytes = await file.arrayBuffer();
-  try {
-    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-  } catch {
-    return { refused: "invalid-utf8" };
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).join(",");
+  let text: DropText = { refused: "file-too-large" };
+  if (file.size <= LIMITS.bytes) {
+    try {
+      text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    } catch {
+      text = { refused: "invalid-utf8" };
+    }
   }
+  return { digest, text, kind: typeof text === "string" ? sniffKind(text, 1) : undefined };
 }
+
+type SelectedFile = Awaited<ReturnType<typeof readFile>>;
 
 type Busy = { kind: "reading" | "checking"; stage: ComputeStage | "host"; since: number };
 
@@ -91,6 +99,9 @@ export function ImportPage({ deps, spawn }: {
   const jobs = useRef(0);
   const shown = useRef<Shown>({ id: 0 });
   const drops = useRef(0);
+  const selected = useRef<SelectedFile[]>([]);
+  const pending = useRef<File[]>([]);
+  const [replacement, setReplacement] = useState("");
   /** Who is writing now, set synchronously: Import, Settings' actions and Clear take turns. */
   const writing = useRef<"import" | "settings" | "clear" | undefined>(undefined);
 
@@ -173,9 +184,10 @@ export function ImportPage({ deps, spawn }: {
     if (!s.cancelled && !s.imported) void check(s.id);
   };
 
-  const onFiles = useCallback(async (files: File[]) => {
+  const onFiles = useCallback(async (files: File[], remove?: number) => {
     // Nothing is dropped while one of the page's writes runs (the drop zone is off too).
     if (writing.current !== undefined) return;
+    pending.current = [...pending.current, ...files];
     const mine = newJob("read");
     const dropId = ++drops.current;
     // From here the old drop's evaluation, outcome and follow-ups are void.
@@ -190,10 +202,26 @@ export function ImportPage({ deps, spawn }: {
     setBusy({ kind: "reading", stage: "read", since: Date.now() });
     const live = () => current(mine.id) && shown.current.id === dropId;
     try {
-      // More files than the parser takes aren't read at all: it refuses them by their count.
-      const texts = files.length > LIMITS.files ? files.map(() => "") : await Promise.all(files.map(fileText));
-      if (!live()) return;
-      const read = await compute(mine.controller.signal, (stage) => live() && setBusy((b) => (b ? { ...b, stage } : b))).parse(texts);
+      const incoming = [];
+      for (const file of pending.current) {
+        incoming.push(await readFile(file));
+        if (!live()) return;
+      }
+      const next = selected.current.filter((_, index) => index !== remove);
+      const replaced: string[] = [];
+      for (const file of incoming) {
+        if (next.some((entry) => entry.digest === file.digest)) continue;
+        const index = file.kind === undefined ? -1 : next.findIndex((entry) => entry.kind === file.kind);
+        if (index < 0) next.push(file);
+        else {
+          next[index] = file;
+          if (file.kind) replaced.push(`Replaced the ${REPORT_NAMES[file.kind]} (file ${index + 1}).`);
+        }
+      }
+      selected.current = next;
+      pending.current = [];
+      setReplacement(replaced.join(" "));
+      const read = await compute(mine.controller.signal, (stage) => live() && setBusy((b) => (b ? { ...b, stage } : b))).parse(next.map(({ text }) => text));
       if (!live()) return;
       shown.current = { id: dropId, drop: read };
       setDrop(read);
