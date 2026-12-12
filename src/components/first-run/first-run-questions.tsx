@@ -16,7 +16,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type FirstRunState, type HostAccount, type HostDeps, type ListingOption, type ListingQuestion, type ListingSuggestions, HostError, chooseAccount, confirmListing,
-  createAccount, firstRunState, rankResults, reconcileCreate, searchListings, suggestListings,
+  createAccount, firstRunState, rankResults, readListing, reconcileCreate, sameListing, searchListings, suggestListings,
 } from "../../host/index.ts";
 import type { Statement } from "../../wealthspectrum/types.ts";
 import { AccountPicker } from "./account-picker.tsx";
@@ -115,6 +115,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   const settledNow = useRef(new Map<string, ListingSuggestions | "searching">());
   /** Reads that landed: a ranking that a read landed during is ranked again before it shows. */
   const readsLanded = useRef(0);
+  const currentQuestions = useRef<readonly ListingQuestion[]>([]);
 
   /**
    * Runs a search for a card (`fresh`: a new result set, which clears the last refusal), or ranks its
@@ -170,6 +171,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       const startedAt = deps.clock.monotonic();
       const fresh = await firstRunState(deps, statement);
       if (retired.current || epoch.current !== mine) return false;
+      currentQuestions.current = fresh.listingQuestions;
       setState(fresh);
       setLoadProblem(undefined);
       // Storage is the truth now: local answers no longer stand in for it.
@@ -288,12 +290,13 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
     setCards((current) => ({ ...current, [isin]: { ...current[isin], refusal: undefined } }));
     setListingRefusal(undefined);
     let refusal: string | undefined;
+    setStale(true);
     try {
       const current = settledNow.current.get(isin);
       const latestOption = current && current !== "searching" && current.options.find((item) => item.result === option.result);
       if (!latestOption || latestOption.blocked.length > 0) refusal = CONFIRM_REFUSED.changed;
       else {
-        const result = await confirmListing(deps.host, deps.locks, isin, option, deps, { mapping });
+        const result = await confirmListing(deps.host, deps.locks, isin, latestOption, deps, { mapping });
         if (!result.ok) refusal = CONFIRM_REFUSED[result.reason];
         else setAnswered((answers) => new Set([...answers, isin]));
       }
@@ -301,16 +304,25 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       refusal = problemText(error);
     }
     const refreshed = await reload();
+    if (!refusal) {
+      try {
+        const saved = refreshed && await readListing(deps.host, isin);
+        if (!saved || !option.listing || !sameListing(saved, option.listing) ||
+          currentQuestions.current.some((open) => open.isin === isin)) refusal = CONFIRM_REFUSED.changed;
+      } catch (error) {
+        refusal = problemText(error);
+      }
+    }
     setCards((current) => ({ ...current, [isin]: { ...current[isin], refusal } }));
     setListingRefusal(refusal ? { isin, text: refusal } : undefined);
     return refreshed && !refusal;
   };
-  const matched = listingQuestions.flatMap((question) => {
-    const card = cards[question.isin];
-    const index = card?.suggestions?.preselected;
-    const option = index === undefined ? undefined : card?.suggestions?.options[index];
-    return !question.mapping && !manualCards.has(question.isin) && !card?.searching && option && option.blocked.length === 0
-      ? [{ question, option }] : [];
+  const matched = (questions: readonly ListingQuestion[]) => questions.flatMap((question) => {
+    const suggestions = settledNow.current.get(question.isin);
+    if (!suggestions || suggestions === "searching" || suggestions.preselected === undefined ||
+      question.mapping || manualCards.has(question.isin)) return [];
+    const option = suggestions.options[suggestions.preselected];
+    return option && option.blocked.length === 0 ? [{ question, option }] : [];
   });
 
   // The notice reconciled with the choice storage shows now. "That choice stands" only while a choice
@@ -389,10 +401,11 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
         </>
       )}
       {listingQuestions.length > 0 && <p>An ISIN is shared by the NSE and BSE listings of the same security.</p>}
-      {matched.length > 0 && (
+      {matched(listingQuestions).length > 0 && (
         <button type="button" disabled={locked} onClick={() => void act(async () => {
-          for (const { question, option } of matched) {
-            if (retired.current || !await confirm(question, option)) break;
+          while (!retired.current) {
+            const next = matched(currentQuestions.current)[0];
+            if (!next || !await confirm(next.question, next.option)) break;
           }
         }, false)}>Confirm all matched</button>
       )}
