@@ -703,3 +703,16 @@ test("listings: normalized names identify a unique INR NSE ETF even with an equi
   assert.equal(ranked.preselected, 0);
   assert.equal((await rankResults(host, "INF000Z01018", [result, { ...result, canonicalSymbol: "OTHER" }], "Cloud & Moon ETF Ltd")).preselected, undefined);
 });
+
+test("listings: an exact table symbol needs a matching provider name", async () => {
+  const { host } = world();
+  const result = {
+    symbol: "MOONWORK.NS", canonicalSymbol: "MOONWORK", canonicalExchangeMic: "XNSE",
+    currency: "INR", quoteType: "EQUITY",
+  };
+  const table = { INE99ZZ01015: ["MOONWORK", "", "share", "Moonwork Limited"] };
+  for (const [providerName, expected] of [["Moonwork Limited", 0], ["Cloudwork Limited", undefined], [undefined, undefined]] as const) {
+    const ranked = await rankResults(host, "INE99ZZ01015", [{ ...result, shortName: providerName }], "Moonwork Ltd", table);
+    assert.equal(ranked.preselected, expected, providerName ?? "missing provider name");
+  }
+});
