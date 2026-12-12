@@ -444,7 +444,11 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
       const owner = await assetOwner(host, result.existingAssetId);
       if (owner !== undefined && owner !== isin) blocked.push("asset-taken");
     }
-    options.push({ result, listing, blocked, kind: etf && supportedKind(result) ? "fits" : kindOf(isin, result) });
+    const namedEtf = [result.longName, result.shortName].some((value) =>
+      typeof value === "string" && (/ETF|BEES/i.test(value) || normalizeName(value) === normalizeName(name)));
+    const exactEtf = listing !== undefined && ((listing.exchangeMic === NSE_MIC && listing.symbol === nse)
+      || (listing.exchangeMic === BSE_MIC && listing.symbol === bse));
+    options.push({ result, listing, blocked, kind: etf && (namedEtf || exactEtf) && supportedKind(result) ? "fits" : kindOf(isin, result) });
   }
   const top = (o: ListingOption) => o.listing?.exchangeMic === NSE_MIC && o.listing.quoteCcy === INR;
   const ordered = [...options.filter(top), ...options.filter((o) => !top(o))];
