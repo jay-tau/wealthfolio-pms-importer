@@ -916,7 +916,7 @@ test("browser turns: the old listing row's automatic search leaves the replaceme
     window.harness.failListingsIndex();
   });
   await card.getByRole("button", { name: "Confirm this listing" }).click();
-  const reason = "That listing is already confirmed for another security.";
+  const reason = "Something this confirmation depends on changed";
   const refusal = card.getByText(reason);
   await refusal.waitFor();
   await frame.waitForFunction(() => window.harness.heldCalls("read-back") === 1);
