@@ -12,8 +12,8 @@ are listed below. The design is in [docs/spec.md](docs/spec.md) and the build or
 
 You drop a period's report CSVs on the add-on's page. It recognises each report, builds Wealthfolio
 activities (trades, deposits, STT and small rounding entries), checks them against the statements
-and imports them. Dropping the same period again, or an overlapping one, on the same device imports
-only what's new.
+and imports them. On the same device, dropping the same period again, or an overlapping one,
+imports only what's new when the overlapping history matches.
 It refuses to import when cash, share counts or costs don't match the statements, and says why.
 
 - Reads WealthSpectrum reports; tested with one PMS. Other PMS firms may customise these reports,
@@ -42,12 +42,12 @@ It refuses to import when cash, share counts or costs don't match the statements
    it if the right one isn't found). Each question is asked once.
 4. **Read the check screen.** Every check (files, period, account, ledger, cash, pending trades,
    holdings, lots, realised gains, deposits, overlap) shows Passes, Fails, Nothing to check or Not
-   checked. A failing check says what to do and what to compare, by file, record and line where it
-   can. The page never shows your figures, names or file names: compare them in the files at the
-   rows it names.
-5. **Import.** The button is on only when every check passes. The page shows each stage, then waits
-   for Wealthfolio's holdings to match the statement (up to two minutes) before it saves its
-   checkpoint. Large drops are checked off the page's thread: you can cancel, or drop other files.
+   checked. A failing check tells you what to do or what to compare, with file, record and line
+   references where available. The check results hide the statements' figures, names and the
+   uploaded files' names: compare them in the files at the rows they name.
+5. **Import.** The button is on only when every check shows Passes or Nothing to check and nothing
+   else blocks it. The page shows each stage, then waits for Wealthfolio's holdings to match the
+   statement (up to two minutes) before it saves its checkpoint. Large drops are checked off the page's thread: you can cancel, or drop other files.
 6. **If an import doesn't finish**, drop the same files again: it finishes what's missing. If
    Wealthfolio didn't answer, it waits ten minutes first, and says how long is left.
 7. **Starting over** (a restated period, or an imported activity changed in Wealthfolio): delete the

@@ -36,21 +36,22 @@ at a fence of the same character at the start of a line, at least as long.
 ## [0.1.0] - 2026-12-12
 
 The first release: drop a period's WealthSpectrum report CSVs on the add-on's page, review its
-checks against the statements, and import them into Wealthfolio once every check passes.
+checks against the statements, and select **Import** when it becomes available.
 
 ### Highlights
 
 - **Checked imports from a PMS's reports.** Drop one period's CSVs on the add-on's page. It builds
-  Wealthfolio activities (trades, deposits, STT and small rounding entries), checks them against
-  the statements, and turns **Import** on only when cash, share counts, lot costs and realised gains
-  match. (#3, #4, #6, #7, #8, #9)
+  Wealthfolio activities (trades, deposits, STT and small rounding entries) and checks them against
+  the statements. **Import** turns on only when every check shows Passes or Nothing to check and
+  nothing else blocks it. (#3, #4, #6, #7, #8, #9)
 - **Eleven checks, with what to compare.** The check screen marks each check Passes, Fails, Nothing
-  to check or Not checked. A failing check says what to do and what to compare, by file, record and
-  line where it can, without showing your figures. (#7, #9)
-- **Safe to drop again.** On one device, dropping the same or an overlapping period again skips what's
-  already imported. An import that didn't finish resumes when you drop the same files and select
-  **Finish the import**. To start over, delete the add-on's activities in Wealthfolio, then use
-  **Forget this account…** and import again from inception. (#6, #8, #9)
+  to check or Not checked. A failing check tells you what to do or what to compare, with file,
+  record and line references where available, and the results don't show your figures. (#7, #9)
+- **Safe to drop again.** On the same device, a re-drop skips activities already imported when the
+  overlapping history matches. To finish an import that stopped, drop the same files again, select
+  **Check again** if asked to wait, then **Finish the import** when it becomes available. To start
+  over, delete only the activities the add-on imported into that account, confirm **Forget this
+  account…**, and import again from inception. (#6, #8, #9)
 
 ### Upgrading
 
