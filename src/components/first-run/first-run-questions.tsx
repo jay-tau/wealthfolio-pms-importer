@@ -245,7 +245,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   }, [finished, account, onDone]);
 
   /** An answer: a write, then the state read again whatever happened. */
-  const act = async (f: () => Promise<void>) => {
+  const act = async (f: () => Promise<void>, reconcile = true) => {
     if (acting.current) return;
     acting.current = true;
     // A read still in flight began before this answer: its reply is dropped, and the read after the
@@ -259,7 +259,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
     } finally {
       // (Equivalent mutant, step 7 round 10 sweep Q3: a read a retired screen queues returns at once;
       // not queuing it at all is the plainer rule.)
-      if (!retired.current) await reload();
+      if (reconcile && !retired.current) await reload();
       setBusy(false);
       acting.current = false;
     }
@@ -285,6 +285,8 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   // A refusal is the card's own (not a search's): rankings and reads after it keep it.
   const confirm = async (question: ListingQuestion, option: ListingOption) => {
     const { isin, mapping } = question;
+    setCards((current) => ({ ...current, [isin]: { ...current[isin], refusal: undefined } }));
+    setListingRefusal(undefined);
     let refusal: string | undefined;
     try {
       const current = settledNow.current.get(isin);
@@ -392,7 +394,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
           for (const { question, option } of matched) {
             if (retired.current || !await confirm(question, option)) break;
           }
-        })}>Confirm all matched</button>
+        }, false)}>Confirm all matched</button>
       )}
       {listingQuestions.map((q) => {
         const card = cards[q.isin] ?? { searching: true, search: 0 };
@@ -414,7 +416,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
               return searchListings(deps.host, q.isin, text, q.name, (evidence ?? true) || Boolean(card.suggestions?.hasNse));
             }, true, q.name)}
             onPick={() => setManualCards((current) => new Set([...current, q.isin]))}
-            onConfirm={(option) => void act(async () => { await confirm(q, option); })}
+            onConfirm={(option) => void act(async () => { await confirm(q, option); }, false)}
           />
         );
       })}
