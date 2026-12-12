@@ -1414,7 +1414,7 @@ test("browser: the chooser preserves the parser's BOM and size refusals", { skip
   assert.equal(await h(() => {
     const file = new File([new Uint8Array(5 * 1024 * 1024 + 1)], "test.csv");
     try {
-      file.slice(0, 1);
+      file.slice();
       return false;
     } catch {
       return true;

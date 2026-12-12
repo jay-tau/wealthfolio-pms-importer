@@ -410,7 +410,9 @@ const harness = {
       return readFileBytes.call(this);
     };
     File.prototype.slice = function (...args) {
-      if (this.size > 5 * 1024 * 1024) throw new Error("oversized file was sliced");
+      if (this.size > 5 * 1024 * 1024 && (args[1] ?? this.size) - (args[0] ?? 0) > 5 * 1024 * 1024) {
+        throw new Error("oversized slice was requested");
+      }
       return sliceFile.apply(this, args);
     };
   },

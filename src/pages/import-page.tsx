@@ -37,10 +37,19 @@ const errorText = (e: unknown) => (e instanceof HostError ? e.message : "Wealthf
  * A dropped file's text, read as the portal's UTF-8 with any byte-order mark kept (the parser refuses
  * one). Preflight refusals go to the parser in the file's original position.
  */
-async function readFile(file: File) {
+async function readFile(file: File, signal: AbortSignal) {
   if (file.size > LIMITS.bytes) {
-    // shortcut: deduplicate oversized files by object identity to preserve the read limit.
-    return { digest: file, text: { refused: "file-too-large" } as DropText, kind: undefined };
+    // Chain fixed-size chunks so deduplication does not allocate the whole oversized file.
+    let hash = new Uint8Array(32);
+    for (let offset = 0; offset < file.size; offset += LIMITS.bytes) {
+      signal.throwIfAborted();
+      const chunk = new Uint8Array(await file.slice(offset, offset + LIMITS.bytes).arrayBuffer());
+      const block = new Uint8Array(hash.length + chunk.length);
+      block.set(hash);
+      block.set(chunk, hash.length);
+      hash = new Uint8Array(await crypto.subtle.digest("SHA-256", block));
+    }
+    return { digest: `${file.size}:${hash.join(",")}`, text: { refused: "file-too-large" } as DropText, kind: undefined };
   }
   const bytes = await file.arrayBuffer();
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).join(",");
@@ -207,7 +216,7 @@ export function ImportPage({ deps, spawn }: {
     try {
       const incoming = [];
       for (const file of pending.current) {
-        incoming.push(await readFile(file));
+        incoming.push(await readFile(file, mine.controller.signal));
         if (!live()) return;
       }
       const next = selected.current.filter((_, index) => index !== remove);
@@ -344,7 +353,7 @@ export function ImportPage({ deps, spawn }: {
       {selected.current.length > 0 && (
         <ul aria-label="Selected files">
           {selected.current.map(({ digest, kind }, index) => (
-            <li key={typeof digest === "string" ? digest : index}>
+            <li key={digest}>
               File {index + 1}: {kind ? REPORT_NAMES[kind] : "not recognised"}{" "}
               <Button type="button" variant="outline" disabled={writingNow}
                 aria-label={`Remove file ${index + 1}`} onClick={() => void onFiles([], index)}>×</Button>
