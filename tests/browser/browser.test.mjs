@@ -750,7 +750,7 @@ test("browser race: no drop replaces the one shown while a Settings release runs
   assert.equal(await h((id) => window.harness.addonRows(id), accountId), 0, "nothing imported");
 });
 
-test("browser turns: release defers the Settings read triggered by a finishing check", { skip }, async () => {
+test("browser turns: release waits for a check to finish", { skip }, async () => {
   await reset();
   await check(S01(), "post-release refresh: first run");
   await h(() => window.harness.failNext("checkImport"));
@@ -763,28 +763,13 @@ test("browser turns: release defers the Settings read triggered by a finishing c
   await h(() => window.harness.holdCalls("timezone", undefined, "check"));
   await dropFiles(S01());
   await frame.waitForFunction(() => window.harness.heldCalls("check") > 0);
-  await h(() => window.harness.holdCalls("storageGet", "isins"));
-  await release.click();
-  await frame.waitForFunction(() => window.harness.heldCalls() === 1);
+  assert.equal(await release.isDisabled(), true);
   await h(() => window.harness.releaseCalls("check"));
   await settleChecked();
-  assert.equal(await h(() => window.harness.heldCalls()), 1, "the finishing check defers its refresh");
-  assert.equal(await frame.locator('input[type="file"]').isDisabled(), true);
-  assert.equal(await frame.locator("[data-import]").isDisabled(), true);
-  await h(() => {
-    window.harness.clearHooks();
-    window.harness.releaseCalls();
-    window.harness.holdCalls("storageGet", "isins", "deferred");
-    window.harness.holdCalls("timezone", undefined, "follow-up check");
-  });
-  await frame.waitForFunction(() => window.harness.heldCalls("deferred") > 0, null, { timeout: 4_000 });
+  assert.equal(await release.isEnabled(), true);
+  await release.click();
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
-  await h(() => {
-    window.harness.releaseCalls("deferred");
-    window.harness.releaseCalls("follow-up check");
-  });
   await settleChecked();
-  assert.equal(await namedRow("Alpha").count(), 0);
 });
 
 test("browser turns: unmount aborts the Settings deadline and discards a deferred refresh", { skip }, async () => {
@@ -800,6 +785,8 @@ test("browser turns: unmount aborts the Settings deadline and discards a deferre
   await dropFiles(S01());
   await frame.waitForFunction(() => window.harness.heldCalls("check") > 0);
   await h(() => window.harness.holdCalls("storageGet", "isins"));
+  await h(() => window.harness.releaseCalls("check"));
+  await settleChecked();
   await release.click();
   await frame.waitForFunction(() => window.harness.heldCalls() === 1);
   await h(() => window.harness.releaseCalls("check"));
