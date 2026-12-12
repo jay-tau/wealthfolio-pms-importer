@@ -1731,3 +1731,33 @@ test("mounted: a listing owned by another ISIN offers no Repair button", { skip 
   await p.close();
   assert.deepEqual(errors, []);
 });
+
+test("mounted: a match that settles mid-batch requires separate confirmation", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a, b]) => {
+    const { host } = window.harness;
+    const search = host.searchTicker.bind(host);
+    let release;
+    const pending = new Promise((resolve) => { release = resolve; });
+    host.searchTicker = async (query) => {
+      if (query === "EXPOW") await pending;
+      return search(query);
+    };
+    host.hooks.push(async ({ name, phase, args }) => {
+      if (name === "storageSet" && phase === "before" && args[0] === "isin:" + a[1]) {
+        release();
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+    });
+    window.harness.firstRun(c, [a, b]);
+  }, [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByRole("button", { name: "Confirm all matched" }).click();
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await p.waitForFunction(() => [...document.querySelectorAll("button")].some(
+    (button) => button.textContent === "Confirm this listing" && !button.disabled));
+  assert.equal(await p.evaluate(() => window.harness.host.storage.has("isin:INE000Y01012")), false);
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});

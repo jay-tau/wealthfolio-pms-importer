@@ -1106,3 +1106,24 @@ test("listings: same-listing confirmation restores ownership for a deleted bindi
   assert.deepEqual(await confirmListing(host, deps.locks, IND, option), { ok: true, listing });
   assert.equal(host.storage.get(listingOwnerKey("XNSE", "EXIND")), IND);
 });
+
+test("listings: repair refuses an intervening clear even when ownership was restored", async () => {
+  const { repairListing } = await import("../src/host/index.ts");
+  const { host, deps } = world();
+  host.build = "web";
+  const asset = host.addAsset({ symbol: "EXIND" });
+  host.deleteAsset(asset.id);
+  const listing = { symbol: "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" };
+  const saved = { ...listing, assetId: asset.id };
+  const key = listingKey(IND);
+  const ownerKey = listingOwnerKey("XNSE", "EXIND");
+  host.storage.set(key, serializeListing(saved));
+  host.hooks.push(({ name, phase, args }) => {
+    if (name === "storageGet" && phase === "before" && args[0] === ownerKey) {
+      host.storage.set(key, serializeListing(listing));
+      host.storage.set(ownerKey, IND);
+    }
+  });
+  assert.deepEqual(await repairListing(host, deps.locks, IND, saved), { ok: false, reason: "changed" });
+  assert.equal(host.storage.get(key), serializeListing(listing));
+});

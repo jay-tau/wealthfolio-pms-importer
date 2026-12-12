@@ -807,9 +807,9 @@ async function repairListingOwner(host: HostPort, isin: string, listing: StoredL
     if (owner !== undefined && owner !== isin) return "asset-taken";
   }
   const owner = await listingOwner(host, listing);
+  if (await storageRead(host, listingKey(isin)) !== serializeListing(listing)) return "changed";
   if (owner === isin) return "ok";
   if (owner !== undefined) return "listing-taken";
-  if (await storageRead(host, listingKey(isin)) !== serializeListing(listing)) return "changed";
   await storageWrite(host, listingOwnerKey(listing.exchangeMic, listing.symbol), isin);
   return "ok";
 }

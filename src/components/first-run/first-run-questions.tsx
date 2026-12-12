@@ -409,9 +409,13 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       {listingQuestions.length > 0 && <p>An ISIN is shared by the NSE and BSE listings of the same security.</p>}
       {matched(listingQuestions).length > 0 && (
         <button type="button" disabled={locked} onClick={() => void act(async () => {
-          while (!retired.current) {
-            const next = matched(currentQuestions.current)[0];
-            if (!next || !await confirm(next.question, next.option, true)) break;
+          const approved = matched(currentQuestions.current);
+          for (const { question, option } of approved) {
+            if (retired.current) break;
+            const next = matched(currentQuestions.current).find((candidate) => candidate.question.isin === question.isin);
+            if (!next?.option.listing || !option.listing ||
+              serializeListing(next.option.listing) !== serializeListing(option.listing) ||
+              !await confirm(next.question, next.option, true)) break;
           }
         }, false)}>Confirm all matched</button>
       )}
