@@ -33,13 +33,27 @@ marker lines (`<!--` in a code span is text); no line is only `=` or `-`. Code b
 with ```` ``` ```` or `~~~` at the start of the line, never indented or inside a list item, and end
 at a fence of the same character at the start of a line, at least as long.
 
-## [Unreleased]
+## [0.1.0] - 2026-12-12
+
+The first release: drop a period's WealthSpectrum report CSVs on the add-on's page, and it imports
+them into Wealthfolio only once they agree with the statements.
 
 ### Highlights
 
-- **The add-on's page.** It shows a drop zone that doesn't read files yet. (#1)
+- **Checked imports from a PMS's reports.** Drop one period's CSVs on the add-on's page. It builds
+  Wealthfolio activities (trades, deposits, STT and small rounding entries) and imports them only
+  when cash, share counts, lot costs and realised gains match the statements. (#3, #4, #6, #7, #9)
+- **Eleven checks, with the rows to compare.** The check screen shows each check passing, failing or
+  not applying, and a failing check names the rows to compare by file, record and line, without
+  showing your figures. (#7, #9)
+- **Safe to drop again.** The same or an overlapping period imports only what's new, an import that
+  didn't finish completes when you drop the files again, and **Forget this account…** starts over.
+  (#6, #8, #9)
 
 ### Upgrading
+
+- **What it needs.** Wealthfolio 3.13.0 or later, and a fresh INR securities account imported from
+  the PMS account's inception. It reads WealthSpectrum reports and has been tested with one PMS.
 
 <!-- begin generated: upgrading -->
 <!-- end generated: upgrading -->
@@ -47,9 +61,17 @@ at a fence of the same character at the start of a line, at least as long.
 ### Improvements
 
 <!-- begin generated: improvements -->
+- **parser:** read WealthSpectrum report CSVs (#3)
+- **core:** build activities from a parsed drop (#4)
+- **core:** pair settlements, round daily and check overlaps (#6)
+- **core:** check a drop against C1–C11 with an exact FIFO replay (#7)
+- **host:** read Wealthfolio, import safely and ask first-run questions (#8)
+- **ui:** check dropped files and import them from the add-on's page (#9)
 <!-- end generated: improvements -->
 
 ### Fixes
 
 <!-- begin generated: fixes -->
+- **core:** let C5 walk each Bank Book row's printed amount ± ₹0.005 (#10)
+- **parser:** read later-period Capital Registers and Appraisals with nothing pending (#13)
 <!-- end generated: fixes -->

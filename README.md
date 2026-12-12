@@ -4,9 +4,9 @@ Import the reports a portfolio management service (PMS) gives its clients into
 [Wealthfolio](https://wealthfolio.app), so that Wealthfolio shows the same cash, share counts, lot
 costs and realised gains as the PMS's own statements.
 
-**Not released yet.** The add-on reads the reports, checks them and imports them; it hasn't been
-released, and it hasn't yet been run on a PMS's real exports. The design is in
-[docs/spec.md](docs/spec.md) and the build order in [docs/plan.md](docs/plan.md).
+**Early release (0.1.0).** The add-on reads the reports, checks them and imports them; its limits
+are listed below. The design is in [docs/spec.md](docs/spec.md) and the build order in
+[docs/plan.md](docs/plan.md).
 
 ## What it does
 
