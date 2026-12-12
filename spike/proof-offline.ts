@@ -16,7 +16,7 @@ import { checkpointOf } from "./proof-accounts.ts";
 const sorted = <T extends { name: string }>(items: T[]) => items.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
-async function readCsv(path: string, signal?: AbortSignal) {
+async function readCsv(path: string, index: number, signal?: AbortSignal) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = await file.stat();
@@ -24,7 +24,7 @@ async function readCsv(path: string, signal?: AbortSignal) {
     if (stat.size > LIMITS.bytes) {
       const hash = createHash("sha256");
       for await (const chunk of file.createReadStream({ autoClose: false, ...(signal ? { signal } : {}) })) hash.update(chunk);
-      return { buffer: Buffer.alloc(LIMITS.bytes + 1), digest: hash.digest("hex") };
+      return { buffer: Buffer.alloc(LIMITS.bytes + 1, index), digest: hash.digest("hex") };
     }
     const buffer = Buffer.alloc(stat.size + 1);
     let length = 0;
@@ -100,7 +100,7 @@ export async function offlineProof(directory: string, now = Date.now(), signal?:
     const buffers = [];
     for (const [index, file] of files.entries()) {
       signal?.throwIfAborted();
-      const { buffer, digest } = await readCsv(join(path, file.name), signal);
+      const { buffer, digest } = await readCsv(join(path, file.name), index, signal);
       const text = decode(buffer);
       const kind = typeof text === "string" ? selectionKind(text) : undefined;
       if (digests.has(digest) || (kind !== undefined && kinds.includes(kind))) throw new Error("unclean-drop");
