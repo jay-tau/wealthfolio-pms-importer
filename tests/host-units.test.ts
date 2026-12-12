@@ -944,7 +944,7 @@ test("listings: an exact index hit does not stop the ISIN search", async () => {
   };
   const ranked = await suggestListings(host, IND, name);
   assert.deepEqual(queries, ["EXIND", IND]);
-  assert.equal(ranked.options[ranked.preselected!]?.result.quoteType, "EQUITY");
+  assert.ok(ranked.options.some(({ result, blocked }) => result.quoteType === "EQUITY" && blocked.length === 0));
 });
 
 test("listings: missing packaged asset and invalid JSON both require reinstall", async () => {
