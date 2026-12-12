@@ -844,7 +844,7 @@ test("listings: conflicting duplicate identities prevent preselection", async ()
   const name = "Moonwork Limited";
   const table = { [isin]: ["MOONWORK", "", "share", name] };
   const nse = { symbol: "MOONWORK.NS", canonicalSymbol: "MOONWORK", canonicalExchangeMic: "XNSE", currency: "INR", quoteType: "EQUITY", shortName: name };
-  for (const conflict of [{ shortName: "Cloudwork Limited" }, { canonicalSymbol: "MOONWORK-LTD" }]) {
+  for (const conflict of [{ shortName: "Cloudwork Limited" }, { canonicalSymbol: "MOONWORK-LTD" }, { canonicalExchangeMic: "XBOM" }]) {
     const duplicate = { ...nse, ...conflict };
     host.searchTicker = async () => [nse, duplicate];
     assert.equal((await suggestListings(host, isin, name, table)).preselected, undefined);
@@ -879,5 +879,30 @@ test("listings: even an exact table symbol and name need the right kind for pres
     { symbol: "MOONWORK.NS", canonicalSymbol: "MOONWORK", canonicalExchangeMic: "XNSE", currency: "INR", quoteType: "ETF", shortName: name },
   ], name, table);
   assert.equal(ranked.options[0]?.kind, "differs");
+  assert.equal(ranked.preselected, undefined);
+});
+
+test("listings: a recovered table guards choices ranked before it loaded", async () => {
+  const { host, deps } = world();
+  const isin = "INE99ZZ01015";
+  const nse = { symbol: "MOONWORK.NS", canonicalSymbol: "MOONWORK", canonicalExchangeMic: "XNSE", currency: "INR", quoteType: "EQUITY", shortName: "Moonwork Limited" };
+  const bse = { ...nse, symbol: "999901.BO", canonicalSymbol: "999901", canonicalExchangeMic: "XBOM" };
+  host.loadExchangeTable = async () => { throw new Error("temporarily unavailable"); };
+  const ranked = await rankResults(host, isin, [nse]);
+  const bseRanked = await rankResults(host, isin, [bse], "", { [isin]: ["", "999901", "share"] });
+  host.loadExchangeTable = async () => ({
+    date: "2026-12-12",
+    listings: { [isin]: ["OTHER", "999901", "share"], [IND]: ["MOONWORK", "", "share"] },
+  });
+  assert.deepEqual(await confirmListing(host, deps.locks, isin, ranked.options[0]), { ok: false, reason: "other-isin" });
+  assert.deepEqual(await confirmListing(host, deps.locks, isin, bseRanked.options[0]), { ok: false, reason: "not-nse" });
+  assert.equal(host.storage.size, 0);
+});
+
+test("listings: two exact provider hits leave the card unselected", async () => {
+  const { host } = world();
+  const result = { symbol: "EXIND.NS", canonicalSymbol: "EXIND", canonicalExchangeMic: "XNSE", currency: "INR", quoteType: "EQUITY", shortName: "EXAMPLE INDUSTRIES LTD" };
+  const ranked = await rankResults(host, IND, [{ ...result, providerId: "A" }, { ...result, providerId: "B" }], result.shortName);
+  assert.equal(ranked.options.length, 2);
   assert.equal(ranked.preselected, undefined);
 });
