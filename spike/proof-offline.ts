@@ -1,6 +1,5 @@
-import { sha256Bytes } from "../src/core/sha256.ts";
-import { readReport } from "../src/wealthspectrum/detect.ts";
-import { selectReport } from "../src/wealthspectrum/selection.ts";
+import { createHash } from "node:crypto";
+import { readReport, sniffKind } from "../src/wealthspectrum/detect.ts";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { constants } from "node:fs";
 import { open, readdir, realpath } from "node:fs/promises";
@@ -8,7 +7,7 @@ import { join } from "node:path";
 import { accountKey, intervalKey, parseRecord, fifoReplay, problemReport, replaySet, type ActivityRow, type CheckReport } from "../src/core/index.ts";
 import { evaluateDrop, importDrop, normaliseActivities, periodGateReport, readListings, toCoreListings, tradedIsins, type Evaluation } from "../src/host/index.ts";
 import { readDrop, type Drop, type DropText, type ReportKind } from "../src/wealthspectrum/index.ts";
-import { LIMITS } from "../src/wealthspectrum/limits.ts";
+import { LIMITS, limitProblem } from "../src/wealthspectrum/limits.ts";
 import { answerFirstRun, TZ, world } from "../tests/support/host-world.ts";
 import { summary } from "../src/components/check-screen/view.ts";
 import { TEXT } from "../src/components/check-screen/texts.ts";
@@ -22,7 +21,11 @@ async function readCsv(path: string, signal?: AbortSignal) {
   try {
     const stat = await file.stat();
     if (!stat.isFile()) throw new Error("input-file");
-    if (stat.size > LIMITS.bytes) return Buffer.alloc(LIMITS.bytes + 1);
+    if (stat.size > LIMITS.bytes) {
+      const hash = createHash("sha256");
+      for await (const chunk of file.createReadStream({ autoClose: false, ...(signal ? { signal } : {}) })) hash.update(chunk);
+      return { buffer: Buffer.alloc(LIMITS.bytes + 1), digest: hash.digest("hex") };
+    }
     const buffer = Buffer.alloc(stat.size + 1);
     let length = 0;
     while (length < buffer.length) {
@@ -32,7 +35,8 @@ async function readCsv(path: string, signal?: AbortSignal) {
       length += bytesRead;
     }
     if (length > stat.size) throw new Error("input-changed");
-    return buffer.subarray(0, length);
+    const content = buffer.subarray(0, length);
+    return { buffer: content, digest: createHash("sha256").update(content).digest("hex") };
   } finally {
     await file.close();
   }
@@ -89,23 +93,25 @@ export async function offlineProof(directory: string, now = Date.now(), signal?:
     if (await realpath(path) !== path) throw new Error("input-directory");
     const files = sorted((await readdir(path, { withFileTypes: true })).filter((e) => e.isFile() && /\.csv$/i.test(e.name)));
     if (!files.length) throw new Error("empty-drop");
-    const selected: { digest: string; kind: ReportKind | undefined; text: DropText; buffer: Buffer }[] = [];
-    let overflow = false;
-    for (const file of files) {
+    if (files.length > LIMITS.files) throw new Error("unclean-drop");
+    const digests = new Set<string>();
+    const kinds = new Set<ReportKind>();
+    const texts: DropText[] = [];
+    const buffers = [];
+    for (const [index, file] of files.entries()) {
       signal?.throwIfAborted();
-      if (selected.length >= LIMITS.files) {
-        overflow = true;
-        break;
-      }
-      const buffer = await readCsv(join(path, file.name), signal);
+      const { buffer, digest } = await readCsv(join(path, file.name), signal);
       const text = decode(buffer);
-      selectReport(selected, { digest: sha256Bytes(buffer).join(","), kind: typeof text === "string" ? readReport(text, 1).kind : undefined, text, buffer });
+      const kind = typeof text === "string" && !limitProblem(text, 1)
+        ? readReport(text, 1).kind ?? sniffKind(text, 1)
+        : undefined;
+      if (digests.has(digest) || (kind !== undefined && kinds.has(kind))) throw new Error("unclean-drop");
+      digests.add(digest);
+      if (kind !== undefined) kinds.add(kind);
+      texts.push(text);
+      buffers.push({ name: `file-${index + 1}.csv`, mimeType: "text/csv", buffer });
     }
     signal?.throwIfAborted();
-    const texts = overflow ? Array<string>(LIMITS.files + 1).fill("") : selected.map(({ text }) => text);
-    const payload = selected.map(({ buffer }) => buffer);
-    if (overflow) payload.push(Buffer.from("overflow"));
-    const buffers = payload.map((buffer, index) => ({ name: `file-${index + 1}.csv`, mimeType: "text/csv", buffer }));
     const parsed = readDrop(texts);
     input.push({ fileCount: files.length, buffers, texts, names: files.map((f) => f.name), parsed });
   }
