@@ -826,7 +826,7 @@ test("mounted: a listing another card confirms is ranked again on the cards that
     });
     // Both ISINs' searches find the shared listing first; the second also finds one of its own.
     window.harness.host.tickers = [
-      { isins: ["INE000X01014", "INE000Y01012"], result: { ...t("EXSHR", "SHARED MADE-UP LTD"), shortName: "EXAMPLE INDUSTRIES LTD", longName: "SHARED MADE-UP LTD EXPOW" } },
+      { isins: ["INE000X01014", "INE000Y01012"], result: { ...t("EXSHR", "SHARED MADE-UP LTD"), shortName: "EXAMPLE INDUSTRIES LTD", longName: "SHARED MADE-UP LTD EXPOW", score: 0 } },
       { isins: ["INE000Y01012"], result: t("EXPOW", "EXAMPLE POWER LTD") },
     ];
   });
@@ -1112,7 +1112,7 @@ test("mounted: a pick stays through the ranking after another card's answer; a n
     window.harness.host.tickers = [
       { isins: ["INE000X01014"], result: t("EXIND", "EXAMPLE INDUSTRIES LTD") },
       { isins: ["INE000Y01012"], result: t("EXPOW", "EXAMPLE POWER LTD") },
-      { isins: ["INE000Y01012"], result: t("EXPWA", "EXAMPLE POWER ALT LTD") },
+      { isins: ["INE000Y01012"], result: t("EXPWA", "EXAMPLE POWER ALT LTD EXPOW") },
     ];
   });
   await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
