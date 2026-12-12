@@ -216,7 +216,8 @@ test("listing changes: a block's fixed reason, a change's outcome, in the confir
   const listing = { symbol: "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" };
   assert.equal(changeText({ ok: true, listing }), TEXT.listingChanged);
   for (const reason of ["listing-taken", "changed", "imported", "not-nse"] as const) assert.equal(changeText({ ok: false, reason }), CONFIRM_REFUSED[reason]);
-  assert.equal(TEXT.mapping("INE000X01014", "EXIND"), "ISIN INE000X01014: EXIND on NSE");
+  assert.equal(TEXT.mapping("INE000X01014", "EXIND", "XNSE"), "ISIN INE000X01014: EXIND on NSE");
+  assert.equal(TEXT.mapping("INE99ZZ01015", "999901", "XBOM"), "ISIN INE99ZZ01015: 999901 on BSE");
   for (const t of Object.values(CONFIRM_REFUSED)) assert.ok(!/\d\.\d|IN[EF]\d|ZZ\d/.test(t), t);
 });
 

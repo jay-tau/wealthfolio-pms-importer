@@ -7,7 +7,7 @@ import type { ListingOption, ListingSuggestions, OptionIssue } from "../../host/
 
 export const OPTION_ISSUES: Record<OptionIssue, string> = {
   "other-isin": "exchange symbol assigned to another ISIN",
-  "not-nse": "not an NSE listing (NSE is preferred when available)",
+  "not-nse": "requires NSE, or BSE when no NSE listing is known",
   "not-inr": "not quoted in INR",
   "no-canonical": "Wealthfolio didn't give this result's listing",
   "listing-taken": "already confirmed for another security",
@@ -110,7 +110,7 @@ export function ListingCard({
             Search
           </Button>
         </div>
-        {!searching && (!chosen || chosen.blocked.length > 0) && <p>Select an eligible listing to enable Confirm. Search its NSE symbol if the listing is missing.</p>}
+        {!searching && (!chosen || chosen.blocked.length > 0) && <p>Select an eligible listing to enable Confirm. Search by NSE symbol or BSE scrip code if the listing is missing.</p>}
         {problem && <p role="alert" className="text-destructive text-sm">{problem}</p>}
         <div>
           <Button type="button" disabled={busy || searching || !chosen || chosen.blocked.length > 0} onClick={() => chosen && onConfirm(chosen)}>
