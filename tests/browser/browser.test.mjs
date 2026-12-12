@@ -934,7 +934,8 @@ test("browser turns: the old listing row's automatic search leaves the replaceme
   await frame.waitForFunction(() => window.harness.heldCalls("read-back") === 1);
   const searches = await h(() => window.harness.calls().filter((name) => name === "searchTicker").length);
   await h(() => window.harness.releaseCalls("old row"));
-  await frame.waitForFunction((n) => window.harness.calls().filter((name) => name === "searchTicker").length > n, searches);
+  await h(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  assert.equal(await h(() => window.harness.calls().filter((name) => name === "searchTicker").length), searches);
   assert.equal(await refusal.count(), 1);
   await h(() => window.harness.releaseCalls("read-back"));
   await settings.getByText("Couldn't read the confirmed listings.").waitFor();
@@ -1626,3 +1627,27 @@ async function cleanRun() {
 test("browser: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);
 test("browser turns: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);
 test("browser s01–s12: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);
+
+for (const typed of [false, true]) {
+  test("browser listings: Settings " + (typed ? "typed search supersedes" : "close retires") + " held discovery", { skip }, async () => {
+    await reset();
+    await check(S01(), "Settings discovery lifetime");
+    await h(() => { window.heldListingSearch = window.harness.holdEmptyListingSearch("EXIND"); });
+    await changeListing(ISIN.IND);
+    await frame.waitForFunction(() => window.heldListingSearch.queries.length === 1);
+    const card = mappingRow(ISIN.IND).locator("[data-listing-card]");
+    if (typed) {
+      await card.getByRole("textbox").fill("EXIND.NS");
+      await card.getByRole("button", { name: "Search", exact: true }).click();
+      await card.getByRole("radio", { name: /^EXIND/ }).waitFor();
+    } else {
+      await mappingRow(ISIN.IND).getByRole("button", { name: "Close", exact: true }).click();
+      await card.waitFor({ state: "detached" });
+    }
+    await h(async () => {
+      window.heldListingSearch.release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    assert.deepEqual(await h(() => window.heldListingSearch.queries), typed ? ["EXIND", "EXIND.NS"] : ["EXIND"]);
+  });
+}

@@ -89,13 +89,26 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
   }, [deps.host, isin, listing]);
   const latest = useRef(0);
   const expected = useRef<StoredListing | undefined>(undefined);
+  const retired = useRef(false);
+  useLayoutEffect(() => {
+    retired.current = false;
+    return () => {
+      retired.current = true;
+      latest.current++;
+    };
+  }, []);
+  const close = () => {
+    latest.current++;
+    setPhase("idle");
+  };
 
-  const search = (run: () => Promise<ListingSuggestions>) => {
+  const search = (run: (active: () => boolean) => Promise<ListingSuggestions>) => {
     const id = ++latest.current;
     setCard((c) => ({ ...c, searching: true, search: c.search + 1, problem: undefined }));
-    run().then(
-      (suggestions) => latest.current === id && setCard((c) => ({ ...c, suggestions, searching: false })),
-      (e) => latest.current === id && setCard((c) => ({ ...c, suggestions: { options: [], searched: true }, searching: false, problem: errorText(e) })),
+    const active = () => !retired.current && latest.current === id;
+    run(active).then(
+      (suggestions) => active() && setCard((c) => ({ ...c, suggestions, searching: false })),
+      (e) => active() && setCard((c) => ({ ...c, suggestions: { options: [], searched: true }, searching: false, problem: errorText(e) })),
     );
   };
   const open = async () => {
@@ -105,13 +118,14 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
     onOpen();
     try {
       const block = await changeBlock(deps.host, listing, deps);
+      if (retired.current) return;
       if (block) {
         setSaid(changeBlockText(block));
         setPhase("idle");
         return;
       }
       setPhase("open");
-      search(() => suggestListings(deps.host, isin));
+      search((active) => suggestListings(deps.host, isin, "", undefined, undefined, active));
     } catch (e) {
       setSaid(errorText(e));
       setPhase("idle");
@@ -123,12 +137,12 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
     setCard((c) => ({ ...c, problem: undefined }));
     try {
       const r = await confirmListing(deps.host, deps.locks, isin, option, deps, { mapping: expected.current });
-      if (r.ok) setPhase("idle");
+      if (r.ok) close();
       onConfirmation({ ok: r.ok, text: changeText(r) });
       if (!r.ok && r.reason === "changed") {
         expected.current = await readListing(deps.host, isin);
-        if (expected.current) search(() => suggestListings(deps.host, isin));
-        else setPhase("idle");
+        if (expected.current) search((active) => suggestListings(deps.host, isin, "", undefined, undefined, active));
+        else close();
       }
     } catch (e) {
       onConfirmation({ ok: false, text: errorText(e) });
@@ -176,7 +190,7 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
           <div>
             <Button type="button" variant="outline" disabled={off || busy} onClick={() => {
               onConfirmation();
-              setPhase("idle");
+              close();
             }}>{TEXT.closeChange}</Button>
           </div>
         </div>

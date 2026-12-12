@@ -2001,3 +2001,99 @@ for (const external of [false, true]) {
     assert.deepEqual(errors, []);
   });
 }
+
+for (const failRead of [false, true]) {
+  test("mounted: repair retires discovery before a " + (failRead ? "failed" : "held") + " read", { skip }, async () => {
+    const { p, errors, quiet } = await page();
+    await p.evaluate(([c, a, b, failRead]) => {
+      const { host } = window.harness;
+      host.storage.set("isin:" + b[1], JSON.stringify({
+        symbol: "EXPOW", exchangeMic: "XBOM", quoteCcy: "INR", instrumentType: "EQUITY",
+      }));
+      const search = host.searchTicker.bind(host);
+      window.powerQueries = [];
+      const held = new Promise((resolve) => { window.releasePowerDiscovery = resolve; });
+      const readGate = new Promise((resolve) => { window.releaseRepairRead = resolve; });
+      host.searchTicker = async (query) => {
+        if (query === "EXIND") return search(query);
+        window.powerQueries.push(query);
+        if (query === "EXPOW") await held;
+        return [];
+      };
+      const read = host.listAccounts.bind(host);
+      host.listAccounts = async () => {
+        if (host.storage.has("listing:58424f4d:4558504f57")) {
+          window.repairReadStarted = true;
+          if (failRead) throw new Error("read failed");
+          await readGate;
+        }
+        return read();
+      };
+      window.harness.firstRun(c, [a, b]);
+    }, [CLIENT, IND, POW, failRead]);
+    await p.getByRole("button", { name: "Create an account named PMS" }).click();
+    await p.waitForFunction(() => window.powerQueries.length === 1);
+    await p.getByRole("button", { name: "Repair EXPOW on BSE" }).click();
+    await p.waitForFunction(() => window.repairReadStarted);
+    await p.getByText("ISIN INE000Y01012").waitFor({ state: "detached" });
+    if (failRead) await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
+    await p.evaluate(async () => {
+      window.releasePowerDiscovery();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    assert.deepEqual(await p.evaluate(() => window.powerQueries), ["EXPOW"]);
+    await p.evaluate(() => window.releaseRepairRead());
+    await quiet();
+    await p.close();
+    assert.deepEqual(errors, []);
+  });
+}
+
+test("mounted: reopening a question starts a new lookup and discards the old result", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a, b]) => {
+    const { host } = window.harness;
+    const third = ["EXAMPLE NIFTY 50 ETF", "INF000Z01018"];
+    host.tickers.push({ isins: [third[1]], result: {
+      symbol: "EXETF.NS", canonicalSymbol: "EXETF", canonicalExchangeMic: "XNSE",
+      currency: "INR", quoteType: "ETF", shortName: third[0],
+    } });
+    const search = host.searchTicker.bind(host);
+    window.powerSearches = 0;
+    const held = new Promise((resolve) => { window.releaseOldPower = resolve; });
+    host.searchTicker = async (query) => {
+      if (query !== "EXPOW") return search(query);
+      if (++window.powerSearches !== 1) return search(query);
+      await held;
+      return [{ symbol: "OLD.NS", canonicalSymbol: "OLD", canonicalExchangeMic: "XNSE",
+        currency: "INR", quoteType: "EQUITY", shortName: "Old result" }];
+    };
+    const key = "isin:" + b[1];
+    const owner = "listing:584e5345:4558504f57";
+    host.hooks.push(({ name, phase, args }) => {
+      if (name !== "storageSet" || phase !== "after") return;
+      if (args[0] === "isin:" + a[1]) {
+        host.storage.set(key, JSON.stringify({ symbol: "EXPOW", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" }));
+        host.storage.set(owner, b[1]);
+      }
+      if (args[0] === "isin:" + third[1]) host.storage.delete(owner);
+    });
+    window.harness.firstRun(c, [a, b, third]);
+  }, [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => window.powerSearches === 1 && document.querySelectorAll("input[type=radio]:checked").length === 2);
+  await p.getByRole("button", { name: "Confirm this listing" }).first().click();
+  await p.getByText("ISIN INE000Y01012").waitFor({ state: "detached" });
+  await p.getByRole("button", { name: "Confirm this listing" }).click();
+  await p.getByRole("button", { name: "Repair EXPOW on NSE" }).waitFor();
+  await p.waitForFunction(() => window.powerSearches === 2);
+  await p.getByRole("radio", { name: /EXPOW.*NSE$/ }).waitFor();
+  await p.evaluate(async () => {
+    window.releaseOldPower();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  assert.equal(await p.getByText("Old result").count(), 0);
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});

@@ -163,6 +163,22 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
     return start(run, fresh);
   }, [deps]);
 
+  const closeCard = useCallback((isin: string) => {
+    latest.current.set(isin, (latest.current.get(isin) ?? 0) + 1);
+    searchedCards.current.delete(isin);
+    settledNow.current.delete(isin);
+    setManualCards((previous) => {
+      const next = new Set(previous);
+      next.delete(isin);
+      return next;
+    });
+    setCards((previous) => {
+      const next = { ...previous };
+      delete next[isin];
+      return next;
+    });
+  }, []);
+
   const readOnce = useCallback(async () => {
     // A read queued before the screen was retired doesn't start.
     if (retired.current) return;
@@ -172,6 +188,9 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       const startedAt = deps.clock.monotonic();
       const fresh = await firstRunState(deps, statement);
       if (retired.current || epoch.current !== mine) return "read-failed" as const;
+      for (const { isin } of currentQuestions.current) {
+        if (!fresh.listingQuestions.some((question) => question.isin === isin)) closeCard(isin);
+      }
       currentQuestions.current = fresh.listingQuestions;
       setState(fresh);
       pageReadProblem.current = undefined;
@@ -202,7 +221,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
     } finally {
       if (epoch.current === mine) setReading(false);
     }
-  }, [deps, statement, searchFor]);
+  }, [deps, statement, searchFor, closeCard]);
 
   /** A read, queued behind any read in flight. */
   const reload = useCallback(() => {
@@ -233,6 +252,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   // Each card's automatic search runs once.
   useEffect(() => {
     for (const q of state?.listingQuestions ?? []) {
+      if (answered.has(q.isin)) continue;
       if (searchedCards.current.has(q.isin)) continue;
       const searchId = (latest.current.get(q.isin) ?? 0) + 1;
       searchedCards.current.add(q.isin);
@@ -241,7 +261,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
         () => !retired.current && latest.current.get(q.isin) === searchId &&
           currentQuestions.current.some((question) => question.isin === q.isin)), true, q.name);
     }
-  }, [deps, state, searchFor]);
+  }, [deps, state, searchFor, answered]);
 
   const account = state?.account;
   // Local answers are set only during a write and cleared by the read after it: they stand in for
@@ -312,6 +332,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       if (!result.ok) refusal = CONFIRM_REFUSED[result.reason];
       else {
         confirmed = result.listing;
+        closeCard(isin);
         setAnswered((answers) => new Set([...answers, isin]));
       }
     } catch (error) {

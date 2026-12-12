@@ -191,6 +191,19 @@ const harness = {
   },
   /** What Wealthfolio's state is, as text: "nothing written" checks compare two of these. */
   snapshot: () => host.snapshot(),
+  holdEmptyListingSearch(query: string) {
+    const search = host.searchTicker.bind(host);
+    const queries: string[] = [];
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    host.searchTicker = async (text) => {
+      queries.push(text);
+      if (text !== query) return search(text);
+      await held;
+      return [];
+    };
+    return { queries, release };
+  },
   calls: () => [...host.calls],
   accounts: () => host.accounts.map((a) => ({ id: a.id, name: a.name })),
   addonRows: (accountId: string) => host.addonRows(accountId).length,
