@@ -7,7 +7,7 @@ test("refresh merges exchange CSVs, preserving quoted names and NSE classificati
     { path: "equity.csv", text: '\uFEFFSYMBOL,NAME OF COMPANY,ISIN NUMBER\r\nMOONWORK,"Moonwork, Limited",INE99ZZ01015\r\n' },
     { path: "etf.csv", text: "SYMBOL,ETF NAME,ISIN\nMOONETF,Moonwork ETF,INF99ZZ01012\n" },
     { path: "bse.csv", text: "Security Code,Security Name,ISIN No,Status,Instrument\n999901,Moonwork,INE99ZZ01015,Active,Equity\n999902,Cloudwork,INE98ZZ01017,Active,Equity\n" },
-    { path: "bse-mf.csv", text: "Security Code,Security Id,Security Name,ISIN No,Status,Instrument\n999903,MOONETF,Moonwork ETF,INF99ZZ01012,Active,Equity\n999904,OTHER,Other Fund,INE98ZZ01017,Active,MF\n" },
+    { path: "bse-mf.csv", text: "Security Code,Security Id,Security Name,ISIN No,Status,Instrument\n999903,MOONETF,Moonwork ETF,INF99ZZ01012,Active,Equity\n999904,OTHERETF,Other Fund ETF Series,INF99ZZ01012,Active,MF\n999905,LEGACY,Legacy Closed End Fund,INE98ZZ01017,Active,Equity\n" },
   ];
   deepEqual(buildTable(sources), {
     INE98ZZ01017: ["", "999902", "share", "Cloudwork"],
