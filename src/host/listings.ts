@@ -428,8 +428,18 @@ const normalizeName = (name: string) => name.toUpperCase().replace(/&/g, " AND "
 const nameMatches = (result: SearchResult, normalized: string) => Boolean(normalized) &&
   [result.longName, result.shortName].some((value) => typeof value === "string" && normalizeName(value) === normalized);
 
-function isNse(result: SearchResult, normalized: string, isin: string, table: ExchangeTable): boolean {
-  if (result?.canonicalExchangeMic !== NSE_MIC || !nameMatches(result, normalized)) return false;
+function matchingKind(isin: string, result: SearchResult, name: string, table: ExchangeTable) {
+  const [nse, bse, kind] = exchangeEntry(isin, table) ?? [];
+  const listing = listingOf(result);
+  const etf = isin.startsWith("INF") && (kind === "fund" || /ETF|BEES/i.test(name));
+  const namedEtf = [result.longName, result.shortName].some((value) =>
+    typeof value === "string" && (/ETF|BEES/i.test(value) || normalizeName(value) === normalizeName(name)));
+  const exactEtf = listing !== undefined && matchesTableSymbol(listing, nse, bse);
+  return etf && !isExistingResult(result) && (namedEtf || exactEtf) && supportedKind(result) ? "fits" : kindOf(isin, result);
+}
+
+function isNse(result: SearchResult, normalized: string, isin: string, table: ExchangeTable, name: string): boolean {
+  if (result?.canonicalExchangeMic !== NSE_MIC || !nameMatches(result, normalized) || matchingKind(isin, result, name, table) !== "fits") return false;
   const listing = listingOf(result);
   if (!listing || listingIssues(listing).length > 0 || belongsToAnotherIsin(table, isin, listing)) return false;
   const [nse] = exchangeEntry(isin, table) ?? [];
@@ -475,10 +485,9 @@ function belongsToAnotherIsin(table: ExchangeTable, isin: string, listing: Store
 export async function rankResults(host: HostPort, isin: string, results: readonly SearchResult[], name = "", sourceTable?: ExchangeTable, priorNse = false): Promise<ListingSuggestions> {
   const table = sourceTable ?? await loadExchangeTable();
   const options: ListingOption[] = [];
-  const [nse, bse, kind] = exchangeEntry(isin, table) ?? [];
+  const [nse, bse] = exchangeEntry(isin, table) ?? [];
   const normalized = normalizeName(name);
-  const hasNse = priorNse || Boolean(nse) || results.some((result) => isNse(result, normalized, isin, table));
-  const etf = isin.startsWith("INF") && (kind === "fund" || /ETF|BEES/i.test(name));
+  const hasNse = priorNse || Boolean(nse) || results.some((result) => isNse(result, normalized, isin, table, name));
   for (const result of results) {
     if (!isObject(result)) continue;
     const listing = listingOf(result);
@@ -491,10 +500,7 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
       const owner = await assetOwner(host, result.existingAssetId);
       if (owner !== undefined && owner !== isin) blocked.push("asset-taken");
     }
-    const namedEtf = [result.longName, result.shortName].some((value) =>
-      typeof value === "string" && (/ETF|BEES/i.test(value) || normalizeName(value) === normalizeName(name)));
-    const exactEtf = listing !== undefined && matchesTableSymbol(listing, nse, bse);
-    options.push({ result, listing, blocked, ownerKeyValue: ownership?.keyValue, kind: etf && !isExistingResult(result) && (namedEtf || exactEtf) && supportedKind(result) ? "fits" : kindOf(isin, result) });
+    options.push({ result, listing, blocked, ownerKeyValue: ownership?.keyValue, kind: matchingKind(isin, result, name, table) });
   }
   const top = (o: ListingOption) => o.listing?.exchangeMic === NSE_MIC && o.listing.quoteCcy === INR;
   const ordered = [...options.filter(top), ...options.filter((o) => !top(o))];
@@ -502,7 +508,7 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
   const matches = ordered.filter(({ listing, result }) => {
     const identity = symbol
       ? listing !== undefined && listing.exchangeMic === (nse ? NSE_MIC : BSE_MIC) && matchesTableSymbol(listing, nse, bse)
-      : isNse(result, normalized, isin, table);
+      : isNse(result, normalized, isin, table, name);
     return identity && nameMatches(result, normalized);
   });
   const pre = matches.length === 1 && matches[0]?.blocked.length === 0 && matches[0].kind === "fits"
@@ -529,10 +535,10 @@ export async function suggestListings(host: HostPort, isin: string, name = "", s
   const normalized = normalizeName(name);
   if (nse && results.some((result) => {
     const listing = listingOf(result);
-    return listing && matchesTableSymbol(listing, nse) && isNse(result, normalized, isin, table);
+    return listing && matchesTableSymbol(listing, nse) && isNse(result, normalized, isin, table, name);
   })) return rankResults(host, isin, results, name, table);
   await append(isin);
-  const foundNse = () => results.some((result) => isNse(result, normalized, isin, table));
+  const foundNse = () => results.some((result) => isNse(result, normalized, isin, table, name));
   if (!foundNse()) {
     for (const result of [...results]) {
       await append(result.canonicalSymbol ?? result.symbol);
