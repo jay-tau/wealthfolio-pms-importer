@@ -86,9 +86,14 @@ Replace `<version>` with the downloaded version in the command for your platform
    Settings on the add-on's page and confirm, then drop the files from the account's inception. An
    unfinished import that sent nothing can be released there too.
 
-### Refresh the listing table
+### Privacy
 
-Automatic lookup can send printed security names, exchange identifiers and ISINs to market-data providers.
+Wealthfolio's ticker search can send ISINs, printed security names, NSE symbols and BSE scrip codes
+from the exchange table, canonical or provider-form symbols returned by earlier market-data
+searches, and queries you type to market-data providers. Automatic follow-ups exclude existing
+assets' stored symbols.
+
+### Refresh the listing table
 
 Save the equity and ETF CSVs from [NSE Securities available for trading](https://www.nseindia.com/market-data/securities-available-for-trading)
 as `EQUITY_L.csv` and `eq_etfseclist.csv`. From [BSE List of Scrips](https://www.bseindia.com/corporates/List_Scrips.html),

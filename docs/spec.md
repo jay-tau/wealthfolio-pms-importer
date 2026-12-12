@@ -1590,7 +1590,10 @@ Each is added only with a real export, a made-up fixture in the same layout, and
 
 ## 10. Privacy
 
-- Everything runs inside Wealthfolio. Outside requests: Wealthfolio's ticker search (the ISIN, symbols and scrip codes from the exchange table, symbols returned by earlier searches, the security name printed in the statement, and text the user types on a listing card) and Wealthfolio's own quote updates for confirmed listings. No
+- Everything runs inside Wealthfolio. Outside requests: Wealthfolio's ticker search (ISINs, NSE symbols and BSE scrip codes from the exchange table,
+  canonical or provider-form symbols returned by earlier market-data searches, printed security
+  names, and typed queries) and Wealthfolio's own quote updates for confirmed listings. Automatic
+  follow-ups exclude existing assets' stored symbols. No
   `checkImport` the add-on makes sends one: its rows carry an asset ID, or an instrument type, INR
   and XNSE or XBOM, which 3.13.1 takes as enough to skip its resolver's provider search, and a quote
   currency, which skips its provider lookup for one (§4.1). Creating the PMS account in a profile

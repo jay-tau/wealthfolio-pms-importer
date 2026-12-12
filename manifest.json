@@ -56,7 +56,7 @@
     {
       "category": "market-data",
       "functions": ["searchTicker"],
-      "purpose": "Find listings using printed security names, exchange identifiers, ISINs, or what you type"
+      "purpose": "Find listings using table NSE symbols and BSE scrip codes, ISINs, printed security names, canonical or provider-form symbols from earlier market-data searches, and typed queries"
     },
     {
       "category": "assets",
