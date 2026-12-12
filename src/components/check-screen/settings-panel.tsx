@@ -10,7 +10,7 @@
 import { Button } from "@wealthfolio/ui";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, type StoredListing, HostError, NSE_MIC, changeBlock, confirmListing, forgetAccount,
+  type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, type StoredListing, HostError, changeBlock, confirmListing, forgetAccount,
   listMappings, readAccounts, readRecord, releaseBatch, searchListings, suggestListings, validAccountId,
 } from "../../host/index.ts";
 import { ListingCard } from "../first-run/listing-card.tsx";
@@ -101,7 +101,7 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
         return;
       }
       setPhase("open");
-      search(() => suggestListings(deps.host, isin, "", undefined, listing.exchangeMic === NSE_MIC));
+      search(() => suggestListings(deps.host, isin));
     } catch (e) {
       setSaid(errorText(e));
       setPhase("idle");
@@ -151,7 +151,7 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
             problem={confirmation?.text ?? card.problem}
             onSearch={(text) => {
               onConfirmation();
-              search(() => searchListings(deps.host, isin, text, "", listing.exchangeMic === NSE_MIC || card.suggestions?.hasNse));
+              search(() => searchListings(deps.host, isin, text));
             }}
             onConfirm={(option) => void confirm(option)}
           />

@@ -406,7 +406,6 @@ export interface ListingSuggestions {
   options: ListingOption[];
   /** The option preselected on the card: a unique, verified result for the preferred exchange. */
   preselected?: number;
-  hasNse?: boolean;
   tableUnavailable?: boolean;
   tableDate?: string;
   /** False when nothing was searched (an ISIN that isn't valid is never sent). */
@@ -501,19 +500,18 @@ function belongsToAnotherIsin(table: ExchangeTable, isin: string, listing: Store
   return owner !== undefined && owner !== isin;
 }
 
-export async function rankResults(host: HostPort, isin: string, results: readonly SearchResult[], name = "", sourceTable?: ExchangeTable, priorNse = false): Promise<ListingSuggestions> {
+export async function rankResults(host: HostPort, isin: string, results: readonly SearchResult[], name = "", sourceTable?: ExchangeTable): Promise<ListingSuggestions> {
   const loaded = sourceTable ?? await loadExchangeTable(host);
   const table = loaded ?? {};
   const options: ListingOption[] = [];
   const [nse, bse] = exchangeEntry(isin, table) ?? [];
   const normalized = normalizeName(name);
-  const hasNse = priorNse || Boolean(nse) || results.some((result) => isNse(result, normalized, isin, table, name));
   for (const result of results) {
     if (!isObject(result)) continue;
     const listing = listingOf(result);
     const blocked = listingIssues(listing);
     if (listing && belongsToAnotherIsin(table, isin, listing)) blocked.push("other-isin");
-    if (hasNse && listing?.exchangeMic === BSE_MIC) blocked.push("not-nse");
+    if (listing?.exchangeMic === BSE_MIC && (nse || !bse)) blocked.push("not-nse");
     const ownership = listing && blocked.length === 0 ? await listingOwnership(host, listing) : undefined;
     if (ownership?.owner !== undefined && ownership.owner !== isin) blocked.push("listing-taken");
     if (result.existingAssetId) {
@@ -524,7 +522,7 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
   }
   const top = (o: ListingOption) => o.listing?.exchangeMic === NSE_MIC && o.listing.quoteCcy === INR;
   const ordered = [...options.filter(top), ...options.filter((o) => !top(o))];
-  const symbol = nse || (!hasNse ? bse : undefined);
+  const symbol = nse || bse;
   const matches = ordered.filter(({ listing, result }) => {
     const identity = symbol
       ? listing !== undefined && listing.exchangeMic === (nse ? NSE_MIC : BSE_MIC) && matchesTableSymbol(listing, nse, bse)
@@ -534,15 +532,15 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
   const pre = !results.some((result) => conflictingIdentity.has(result)) && matches.length === 1 && matches[0]?.blocked.length === 0 && matches[0].kind === "fits"
     ? ordered.indexOf(matches[0]) : -1;
   const tableDate = exchangeDates.get(table);
-  return { options: ordered, ...(tableDate ? { tableDate } : {}), ...(!loaded ? { tableUnavailable: true } : {}), ...(hasNse ? { hasNse } : {}), ...(pre >= 0 ? { preselected: pre } : {}), searched: true };
+  return { options: ordered, ...(tableDate ? { tableDate } : {}), ...(!loaded ? { tableUnavailable: true } : {}), ...(pre >= 0 ? { preselected: pre } : {}), searched: true };
 }
 
-export async function suggestListings(host: HostPort, isin: string, name = "", sourceTable?: ExchangeTable, priorNse = false): Promise<ListingSuggestions> {
+export async function suggestListings(host: HostPort, isin: string, name = "", sourceTable?: ExchangeTable): Promise<ListingSuggestions> {
   if (!isIsin(isin)) return { options: [], searched: false };
   const loaded = sourceTable ?? await loadExchangeTable(host);
   const table = loaded ?? {};
   const rank = async () => ({
-    ...await rankResults(host, isin, results, name, table, priorNse),
+    ...await rankResults(host, isin, results, name, table),
     ...(!loaded ? { tableUnavailable: true } : {}),
   });
   const results: SearchResult[] = [];
@@ -586,10 +584,10 @@ export async function suggestListings(host: HostPort, isin: string, name = "", s
 }
 
 /** A search the user typed on the card. */
-export async function searchListings(host: HostPort, isin: string, text: string, name = "", priorNse = false): Promise<ListingSuggestions> {
+export async function searchListings(host: HostPort, isin: string, text: string, name = ""): Promise<ListingSuggestions> {
   const query = text.trim();
   if (!query) return { options: [], searched: false };
-  return rankResults(host, isin, await queryListings(host, query), name, undefined, priorNse);
+  return rankResults(host, isin, await queryListings(host, query), name);
 }
 
 async function queryListings(host: HostPort, query: string): Promise<SearchResult[]> {
@@ -696,7 +694,10 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     const fixed = listingIssues(listing)[0] ?? option.blocked.find((b) => b === "not-nse" || b === "not-inr" || b === "no-canonical" || b === "unsupported-type" || b === "other-isin");
     if (fixed || !listing) return { ok: false, reason: fixed ?? "no-canonical" };
     const existing = await readListing(host, isin);
-    if (listing.exchangeMic === BSE_MIC && existing?.exchangeMic === NSE_MIC) return { ok: false, reason: "not-nse" };
+    if (listing.exchangeMic === BSE_MIC) {
+      const [nse, bse] = exchangeEntry(isin, await loadExchangeTable(host) ?? {}) ?? [];
+      if (nse || !bse) return { ok: false, reason: "not-nse" };
+    }
     if (expected && (existing && serializeListing(existing)) !== (expected.mapping && serializeListing(expected.mapping))) return { ok: false, reason: "changed" };
     if (existing && sameListing(existing, listing)) {
       // The same listing again: it's this ISIN's, so what an interrupted confirmation left out is

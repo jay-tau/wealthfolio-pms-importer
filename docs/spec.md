@@ -603,10 +603,10 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   again, with an Open Lots report or Statement of Capital Gain/Loss that lists the security; a name
   mapped to two ISINs gets its own conflict message. The Bank Book's Symbol Code is never used.
 - For a valid ISIN, look up the exchange table on demand and search Wealthfolio for the NSE symbol
-  or BSE scrip code. An NSE table match with provider name agreement can end discovery. Otherwise
-  search the ISIN, then returned symbols and the printed name if there is still no NSE evidence
-  for that security. Rank the merged results once. A BSE result waits for this NSE discovery to
-  finish. Later typed searches retain NSE evidence from earlier results.
+  or BSE scrip code. Use NSE whenever the official lists show an NSE listing. BSE is eligible
+  only when the loaded table identifies the ISIN as BSE-only. Search results do not affect venue
+  eligibility. If the symbol search needs more results, search the ISIN, returned symbols and
+  printed name, then rank the merged results.
 
 - Each listing maps to exactly one ISIN, and each Wealthfolio asset to one ISIN; a second ISIN on
   the same listing or asset is refused. Storage can't list keys, so each has an owner key naming its

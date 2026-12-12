@@ -96,7 +96,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
    * page's lock queue): Create stays off across reads until reconcileCreate settles it.
    */
   const [createHeld, setCreateHeld] = useState(false);
-  const discovery = useRef(new Map<string, Promise<ListingSuggestions>>());
+  const searchedCards = useRef(new Set<string>());
   const latest = useRef(new Map<string, number>());
   const done = useRef(false);
   /** Bumped by every answer and every read as it begins: a read's reply lands only if nothing newer began after it. */
@@ -138,7 +138,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
           if (retired.current || latest.current.get(isin) !== id) return false;
           if (readsLanded.current !== since && suggestions.options.length > 0) {
             const results = suggestions.options.map((o) => o.result);
-            return start(() => rankResults(deps.host, isin, results, name, undefined, suggestions.hasNse), false);
+            return start(() => rankResults(deps.host, isin, results, name), false);
           } else {
             settledNow.current.set(isin, suggestions);
             setCards((c) => ({ ...c, [isin]: { ...c[isin], suggestions, searching: false } }));
@@ -153,7 +153,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
           if (retired.current || latest.current.get(isin) !== id) return false;
           const none: ListingSuggestions = { options: [], searched: true };
           settledNow.current.set(isin, none);
-          setCards((c) => ({ ...c, [isin]: { ...c[isin], suggestions: { ...none, hasNse: c[isin]?.suggestions?.hasNse }, searching: false, searchProblem: problemText(e) } }));
+          setCards((c) => ({ ...c, [isin]: { ...c[isin], suggestions: none, searching: false, searchProblem: problemText(e) } }));
           return false;
         },
       );
@@ -185,7 +185,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       for (const q of fresh.listingQuestions) {
         const cached = settledNow.current.get(q.isin);
         if (cached === undefined || cached === "searching" || cached.options.length === 0) continue;
-        rankings.push(searchFor(q.isin, () => rankResults(deps.host, q.isin, cached.options.map((o) => o.result), q.name, undefined, cached.hasNse), false, q.name));
+        rankings.push(searchFor(q.isin, () => rankResults(deps.host, q.isin, cached.options.map((o) => o.result), q.name), false, q.name));
       }
       return (await Promise.all(rankings)).every(Boolean);
     } catch (e) {
@@ -225,9 +225,9 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   // Each card's automatic search runs once.
   useEffect(() => {
     for (const q of state?.listingQuestions ?? []) {
-      if (discovery.current.has(q.isin)) continue;
+      if (searchedCards.current.has(q.isin)) continue;
       const automatic = suggestListings(deps.host, q.isin, q.name);
-      discovery.current.set(q.isin, automatic);
+      searchedCards.current.add(q.isin);
       searchFor(q.isin, () => automatic, true, q.name);
     }
   }, [deps, state, searchFor]);
@@ -411,12 +411,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
             {...(problem ? { problem } : {})}
             onSearch={(text) => {
               setManualCards((current) => new Set([...current, q.isin]));
-              void searchFor(q.isin, async () => {
-                const evidence = await discovery.current.get(q.isin)?.then(
-                  (result) => Boolean(result.hasNse), () => true,
-                );
-                return searchListings(deps.host, q.isin, text, q.name, (evidence ?? true) || Boolean(card.suggestions?.hasNse));
-              }, true, q.name);
+              void searchFor(q.isin, () => searchListings(deps.host, q.isin, text, q.name), true, q.name);
             }}
             onPick={() => setManualCards((current) => new Set([...current, q.isin]))}
             onConfirm={(option) => void act(async () => { await confirm(q, option); }, false)}
