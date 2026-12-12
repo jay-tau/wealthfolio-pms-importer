@@ -400,7 +400,7 @@ test("refusals in a shuffled drop name the row's file position and build nothing
   const rl = build(st, noPower, TZ);
   assert.deepStrictEqual(rl.problems, st.trades.filter((t) => t.name === "EXAMPLE POWER LTD").map(({ source: { record, line } }) => ({
     code: "no-listing", file: 5, report: "transactionStatement", record, line,
-    message: `File 5 (Transaction Statement), record ${record} (line ${line}) has a traded security without a confirmed NSE listing; confirm its listing first.`,
+    message: `File 5 (Transaction Statement), record ${record} (line ${line}) has a traded security without a confirmed listing; confirm its listing first.`,
   })));
   assert.equal(rl.problems.length, 3);
   refused(rl);
@@ -430,7 +430,7 @@ test("a listing's own instrument fields, and only those, reach the row; an inher
   const inherited = build(statement([t]), Object.create({ [ISINS.INDUSTRIES]: listing("EXIND") }) as Listings, TZ);
   assert.deepStrictEqual(inherited.problems, [{
     code: "no-listing", file: 1, report: "transactionStatement", record: t.source.record, line: t.source.line,
-    message: `File 1 (Transaction Statement), record ${t.source.record} (line ${t.source.line}) has a traded security without a confirmed NSE listing; confirm its listing first.`,
+    message: `File 1 (Transaction Statement), record ${t.source.record} (line ${t.source.line}) has a traded security without a confirmed listing; confirm its listing first.`,
   }]);
   refused(inherited);
 });

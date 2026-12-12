@@ -684,7 +684,7 @@ export class FakeHost implements HostPort {
     });
   }
 
-  async loadExchangeTable() {
+  async loadExchangeTable(): ReturnType<NonNullable<HostPort["loadExchangeTable"]>> {
     return (await import("./exchange-listings.json", { with: { type: "json" } })).default;
   }
 
