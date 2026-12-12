@@ -6,7 +6,7 @@ import { useId, useState } from "react";
 import type { ListingOption, ListingSuggestions, OptionIssue } from "../../host/index.ts";
 
 export const OPTION_ISSUES: Record<OptionIssue, string> = {
-  "not-nse": "not an NSE listing",
+  "not-nse": "NSE listing preferred when available",
   "not-inr": "not quoted in INR",
   "no-canonical": "Wealthfolio didn't give this result's listing",
   "listing-taken": "already confirmed for another security",
@@ -59,7 +59,7 @@ export function ListingCard({
       <CardHeader>
         <CardTitle>{name}</CardTitle>
         <CardDescription>
-          ISIN {isin}. Confirm its NSE listing. Search results don't show the ISIN, so check the name.
+          ISIN {isin}. Choose its NSE listing, or its BSE listing if it only trades on BSE.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
@@ -105,6 +105,7 @@ export function ListingCard({
             Search
           </Button>
         </div>
+        {!searching && (!chosen || chosen.blocked.length > 0) && <p>Select an eligible listing to enable Confirm. Search its NSE symbol if the listing is missing.</p>}
         {problem && <p role="alert" className="text-destructive text-sm">{problem}</p>}
         <div>
           <Button type="button" disabled={busy || searching || !chosen || chosen.blocked.length > 0} onClick={() => chosen && onConfirm(chosen)}>

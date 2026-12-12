@@ -1,3 +1,4 @@
+import exchangeListings from "./exchange-listings.json" with { type: "json" };
 // Listings (spec §5): the confirmed NSE listing of each ISIN, its asset, and the rules around them.
 //
 //   isin:<ISIN>                         { symbol, exchangeMic, quoteCcy, instrumentType, providerId?,
@@ -37,6 +38,9 @@ import type { HostAsset, HostPort, SearchResult } from "./port.ts";
 import { type Session, readRecord, storageDelete, storageRead, storageWrite } from "./storage.ts";
 
 export const NSE_MIC = "XNSE";
+const BSE_MIC = "XBOM";
+const exchangeTable: Readonly<Record<string, readonly string[]>> = exchangeListings;
+const exchangeEntry = (isin: string) => Object.prototype.hasOwnProperty.call(exchangeTable, isin) ? exchangeTable[isin] : undefined;
 export const INR = "INR";
 /** The instrument types a listing may have: Wealthfolio's canonical type for NSE shares and ETFs. */
 export const SUPPORTED_TYPES: readonly string[] = ["EQUITY"];
@@ -79,7 +83,7 @@ const MAX_SYMBOL_BYTES = 55;
  */
 export function validListing(l: StoredListing): boolean {
   if (!tidy(l.symbol) || utf8(l.symbol).length > MAX_SYMBOL_BYTES) return false;
-  if (l.exchangeMic !== NSE_MIC || l.quoteCcy !== INR || !SUPPORTED_TYPES.includes(l.instrumentType)) return false;
+  if ((l.exchangeMic !== NSE_MIC && l.exchangeMic !== BSE_MIC) || l.quoteCcy !== INR || !SUPPORTED_TYPES.includes(l.instrumentType)) return false;
   if (l.providerId !== undefined && !tidy(l.providerId)) return false;
   if (l.providerSymbol !== undefined && !tidy(l.providerSymbol)) return false;
   if (l.assetId !== undefined && !validAssetId(l.assetId)) return false;
@@ -239,7 +243,7 @@ export async function assetIssue(host: HostPort, assetId: string, listing: Store
   if (read.kind === "not-found") return "deleted";
   if (read.kind === "unreadable") return "missing";
   const profile = read.profile;
-  const fits = profile.instrumentSymbol === listing.symbol && profile.instrumentExchangeMic === NSE_MIC && listing.exchangeMic === NSE_MIC
+  const fits = profile.instrumentSymbol === listing.symbol && profile.instrumentExchangeMic === listing.exchangeMic
     && profile.quoteCcy === INR && listing.quoteCcy === INR && profile.instrumentType === listing.instrumentType && multiplierIsOne(profile);
   if (!fits) return "changed";
   if (profile.quoteMode === "MANUAL") return "manual";
@@ -403,7 +407,7 @@ export function listingOf(r: SearchResult): StoredListing | undefined {
 function listingIssues(listing: StoredListing | undefined): OptionIssue[] {
   if (!listing) return ["no-canonical"];
   const out: OptionIssue[] = [];
-  if (listing.exchangeMic !== NSE_MIC) out.push("not-nse");
+  if (listing.exchangeMic !== NSE_MIC && listing.exchangeMic !== BSE_MIC) out.push("not-nse");
   if (listing.quoteCcy !== INR) out.push("not-inr");
   if (!SUPPORTED_TYPES.includes(listing.instrumentType)) out.push("unsupported-type");
   if (out.length === 0 && !validListing(listing)) out.push("no-canonical");
@@ -417,12 +421,21 @@ function listingIssues(listing: StoredListing | undefined): OptionIssue[] {
  * asset manager's share for its ETF) or an existing asset of unknown class isn't. A listing or asset
  * already another ISIN's can't be confirmed.
  */
-export async function rankResults(host: HostPort, isin: string, results: readonly SearchResult[]): Promise<ListingSuggestions> {
+const normalizeName = (name: string) => name.toUpperCase().replace(/&/g, " AND ")
+  .replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/ (?:LTD|LIMITED)$/, "");
+
+const isNse = (result: SearchResult) => result?.canonicalExchangeMic === NSE_MIC && result.currency === INR;
+
+export async function rankResults(host: HostPort, isin: string, results: readonly SearchResult[], name = ""): Promise<ListingSuggestions> {
   const options: ListingOption[] = [];
+  const [nse, bse, kind] = exchangeEntry(isin) ?? [];
+  const hasNse = Boolean(nse) || results.some(isNse);
+  const etf = isin.startsWith("INF") && (kind === "fund" || /ETF|BEES/i.test(name));
   for (const result of results) {
     if (!isObject(result)) continue;
     const listing = listingOf(result);
     const blocked = listingIssues(listing);
+    if (hasNse && listing?.exchangeMic === BSE_MIC) blocked.push("not-nse");
     if (listing && blocked.length === 0) {
       const owner = await listingOwner(host, listing);
       if (owner !== undefined && owner !== isin) blocked.push("listing-taken");
@@ -431,28 +444,52 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
       const owner = await assetOwner(host, result.existingAssetId);
       if (owner !== undefined && owner !== isin) blocked.push("asset-taken");
     }
-    options.push({ result, listing, blocked, kind: kindOf(isin, result) });
+    options.push({ result, listing, blocked, kind: etf && supportedKind(result) ? "fits" : kindOf(isin, result) });
   }
   const top = (o: ListingOption) => o.listing?.exchangeMic === NSE_MIC && o.listing.quoteCcy === INR;
   const ordered = [...options.filter(top), ...options.filter((o) => !top(o))];
-  const pre = ordered.findIndex((o) => o.blocked.length === 0 && o.kind === "fits");
+  const normalized = normalizeName(name);
+  const symbol = nse || bse;
+  const matches = symbol ? ordered.filter(({ listing }) =>
+    listing?.exchangeMic === (nse ? NSE_MIC : BSE_MIC) && listing.symbol.toUpperCase() === symbol.toUpperCase()
+  ) : ordered.filter((o) => top(o) && normalized && [o.result.longName, o.result.shortName]
+    .some((value) => typeof value === "string" && normalizeName(value) === normalized));
+  const pre = matches.length === 1 && matches[0]?.blocked.length === 0 && matches[0].kind !== "differs"
+    ? ordered.indexOf(matches[0]) : -1;
   return { options: ordered, ...(pre >= 0 ? { preselected: pre } : {}), searched: true };
 }
 
-/** The card's automatic search: `searchTicker(ISIN)`, only for a valid ISIN. */
-export async function suggestListings(host: HostPort, isin: string): Promise<ListingSuggestions> {
+export async function suggestListings(host: HostPort, isin: string, name = ""): Promise<ListingSuggestions> {
   if (!isIsin(isin)) return { options: [], searched: false };
-  let results: SearchResult[];
-  try {
-    results = await host.searchTicker(isin);
-  } catch (e) {
-    throw asHostError(e, "market.searchTicker");
+  const results: SearchResult[] = [];
+  const queries = new Set<string>();
+  const append = async (query: string) => {
+    if (!query || queries.has(query)) return;
+    queries.add(query);
+    const { options } = await searchListings(host, isin, query, name);
+    for (const { result } of options) {
+      if (!results.some((r) => r.symbol === result.symbol && r.canonicalExchangeMic === result.canonicalExchangeMic
+        && r.providerId === result.providerId && r.existingAssetId === result.existingAssetId)) results.push(result);
+    }
+  };
+  const [nse, bse] = exchangeEntry(isin) ?? [];
+  if (nse || bse) {
+    await append(nse || bse);
+    const ranked = await rankResults(host, isin, results, name);
+    if (ranked.preselected !== undefined) return ranked;
   }
-  return rankResults(host, isin, Array.isArray(results) ? results : []);
+  await append(isin);
+  if (!results.some(isNse)) {
+    for (const result of [...results]) {
+      await append(result.canonicalSymbol ?? result.symbol);
+    }
+  }
+  if (!results.some(isNse)) await append(name);
+  return rankResults(host, isin, results, name);
 }
 
 /** A search the user typed on the card. */
-export async function searchListings(host: HostPort, isin: string, text: string): Promise<ListingSuggestions> {
+export async function searchListings(host: HostPort, isin: string, text: string, name = ""): Promise<ListingSuggestions> {
   const query = text.trim();
   if (!query) return { options: [], searched: false };
   let results: SearchResult[];
@@ -461,7 +498,7 @@ export async function searchListings(host: HostPort, isin: string, text: string)
   } catch (e) {
     throw asHostError(e, "market.searchTicker");
   }
-  return rankResults(host, isin, Array.isArray(results) ? results : []);
+  return rankResults(host, isin, Array.isArray(results) ? results : [], name);
 }
 
 /** Why an ISIN's mapping can't change now. */
@@ -553,6 +590,7 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     // Only a valid ISIN is ever written to the index (readIndex refuses anything else).
     if (!isIsin(isin)) return { ok: false, reason: "not-isin" };
     const listing = option.listing;
+    if (listing?.exchangeMic === BSE_MIC && exchangeEntry(isin)?.[0]) return { ok: false, reason: "not-nse" };
     const fixed = listingIssues(listing)[0] ?? option.blocked.find((b) => b === "not-nse" || b === "not-inr" || b === "no-canonical" || b === "unsupported-type");
     if (fixed || !listing) return { ok: false, reason: fixed ?? "no-canonical" };
     const existing = await readListing(host, isin);

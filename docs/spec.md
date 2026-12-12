@@ -15,7 +15,7 @@ The user's words: "I drag and drop, and it gets fixed."
 - One page inside Wealthfolio. The user drops a period's report CSVs on it.
 - The add-on recognises each file, builds Wealthfolio activities, shows a check screen and imports.
 - Dropping the same period again, or an overlapping one, imports only what's new.
-- The first time only, it asks which Wealthfolio account to use and confirms each NSE listing. It
+- The first time only, it asks which Wealthfolio account to use and confirms each listing. It
   remembers both.
 - It refuses to import when cash, share counts or costs don't match the statements, and says why in
   plain words.
@@ -24,7 +24,7 @@ The user's words: "I drag and drop, and it gets fixed."
 
 - CSV exports from the WealthSpectrum client portal (Applied Software). README wording: "Reads
   WealthSpectrum reports; tested with one PMS." Exact layouts: `docs/wealthspectrum-layouts.md`.
-- Indian listed shares and ETFs, INR, NSE listings.
+- Indian listed shares and ETFs, INR, with NSE preferred and BSE as the fallback.
 - An account imported from the PMS account's inception. Starting mid-life is a later feature.
 - A PMS whose printed prices and charges reproduce its ledger amounts to the paisa (§3.2). Other
   PMS firms may customise WealthSpectrum reports, and firms on other back-office software produce
@@ -149,7 +149,7 @@ PMS rounds a half paisa. If a PMS keeps unprinted decimals
 in its per-share charges so that this fails, the import is refused with "This PMS's printed prices
 don't reproduce its cash; this add-on can't match it exactly." It never guesses a price.
 
-The asset is always the NSE listing (§5). A share bought on BSE is the same holding; the exchange is
+The asset uses the NSE listing when available, and otherwise the BSE listing (§5). A share bought on BSE is the same holding; the exchange is
 in the record ID. Each trade's add-on metadata keeps `{ settlementDate, stt, settlementAmount, nameHash }` (nameHash
 = SHA-256 of the normalised printed name; settlementAmount signed, + for a sale), so later drops can
 rebuild which trades were pending, check them at `to`, and match their settlement rows by name.
@@ -602,11 +602,11 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   For a traded name with no ISIN, the user is directed to drop the complete set for the same period
   again, with an Open Lots report or Statement of Capital Gain/Loss that lists the security; a name
   mapped to two ISINs gets its own conflict message. The Bank Book's Symbol Code is never used.
-- First time per ISIN: `searchTicker(ISIN)` (only valid ISINs are sent automatically). Results
-  don't carry the ISIN, so the user confirms the NSE listing on a card showing the printed name and
-  ISIN, with a result preselected by the ranking rule below (never just the top `.NS` result). If the
-  search finds nothing suitable (common for ETFs), the user types a search on the card. Known traps:
-  look-alike names (an AMC versus an ETF it runs) and a BSE listing ranked first.
+- For a valid ISIN, look up the exchange table and search Wealthfolio for the NSE symbol or BSE code.
+  If that does not yield a confident match, search the ISIN, then the returned symbols if no NSE
+  result appeared, then the printed name if there is still no NSE result. The ISIN is shared across
+  exchanges. The user confirms a provider result, and can search again on the card.
+
 - Each listing maps to exactly one ISIN, and each Wealthfolio asset to one ISIN; a second ISIN on
   the same listing or asset is refused. Storage can't list keys, so each has an owner key naming its
   ISIN: `listing:<hex MIC>:<hex symbol>` and `asset:<hex asset ID>` (hex of the UTF-8 text, since a
@@ -655,7 +655,7 @@ order, starting at 0; a day is always complete in any export that covers it, so 
 - One validator decides what's a listing, for what's confirmed and what's read back: a symbol,
   exchange, quote currency and type that are non-empty with no surrounding whitespace (by Rust's
   rule too: 3.13.1 trims a symbol with `str::trim`, so one with U+0085 around it is refused when
-  it's confirmed, not at `checkImport`), exchange XNSE, quote currency INR, type EQUITY
+  it's confirmed, not at `checkImport`), exchange XNSE or XBOM, quote currency INR, type EQUITY
   (Wealthfolio's canonical type for NSE shares and ETFs), and tidy optional fields. A stored mapping
   that fails it is a host error; a search result that fails it can't be confirmed. One decision says
   what a provider result is: its quote type (upper case, spaces and hyphens as underscores) EQUITY,
@@ -716,7 +716,7 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   activities, while the add-on read them: drop the files again"), and the next read no longer sees
   either.
 - Before each import, every stored asset is re-read and must still be the confirmed listing: same
-  canonical symbol, exchange XNSE, quote currency INR and instrument type, a contract multiplier of
+  canonical symbol, exchange XNSE or XBOM, quote currency INR and instrument type, a contract multiplier of
   1, and priced by the market. 3.13.1 reads an asset's multiplier from its
   `metadata.contractMultiplier` (assets_model.rs: a JSON number through rust_decimal 1.43.0's
   `Decimal::from_f64`, which rounds a double's excess bits away, so 1.0000000000000002 is 1; text
@@ -758,19 +758,13 @@ order, starting at 0; a day is always complete in any export that covers it, so 
 - Stored listing fields are Wealthfolio's canonical ones from the search result (`canonicalSymbol`,
   `canonicalExchangeMic`), not the provider's `.NS` symbol. The instrument type is Wealthfolio's
   canonical one (an ETF or a fund's quote type is EQUITY, as Wealthfolio stores it); a result
-  without tidy canonical fields, not on XNSE, not in INR or of another type can't be confirmed.
-- Ranking on the card: XNSE INR results first, in Wealthfolio's order, then the rest; the
-  preselected one is the first XNSE INR result that can be confirmed and whose class fits the
-  ISIN's. An ISIN's class: `INE…` a company's share, `INF…` a fund (ETFs included), any other
-  unknown. A result's class is the one decision above (a share, or an ETF, which is a fund), and
-  unknown for anything else, and for a result for an existing asset: 3.13.1 gives it the asset's
-  stored type (an ETF reads EQUITY) and drops the provider's result for the same listing. 3.13.1
-  lists existing assets first (a substring of their symbol or name, by display code, the first 50; a
-  query whose exchange suffix such as `.NS` names their symbol and exchange, or one of their
-  provider aliases), then provider results by score, highest first. So neither a BSE listing nor an
-  XNSE listing in another currency ranked first, nor a look-alike of the other class (an asset
-  manager's share for its ETF), nor an existing asset of unknown class is preselected; without a
-  fitting result, nothing is, and the card shows why for each result.
+  without tidy canonical fields, outside XNSE or XBOM, not in INR or of another type can't be confirmed.
+- Prefer INR listings on XNSE. Allow INR listings on XBOM when no NSE listing is known.
+  Preselect a unique provider result matching the table symbol and exchange, or on a table miss
+  a unique NSE result matching the printed name after normalizing case, punctuation, ampersands,
+  and Ltd or Limited. An INF security listed as an ETF or named with ETF or BEES can match a provider
+  result labeled as a share. Confirm all matched submits only confidently preselected options
+  through the individual confirmation checks and rereads the saved state.
 
 ## 6. Checks
 
@@ -1551,7 +1545,7 @@ Step 8's reading of the page:
   independently. After 30 seconds without a result, or on a rejected read, the affected section
   clears its rows and offers "Read Wealthfolio again". A refresh requested during an action's
   read-back runs after that read-back. Below the accounts are the
-  confirmed listings (§5, the `isins` index's mappings): each ISIN with its listing's symbol on NSE,
+  confirmed listings (§5, the `isins` index's mappings): each ISIN with its listing's symbol and exchange,
   and "Change listing…", which first asks whether the listing can change (`changeBlock`: imported
   activities, an unfinished import, or an account that can't show its trades) and, when it can't,
   shows that reason's fixed text; when it can, it opens the first run's listing card, searching by

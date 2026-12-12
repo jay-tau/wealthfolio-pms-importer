@@ -18,7 +18,7 @@ It refuses to import when cash, share counts or costs don't match the statements
 
 - Reads WealthSpectrum reports; tested with one PMS. Other PMS firms may customise these reports,
   and firms on other back-office software produce different files.
-- Indian listed shares and ETFs, in INR, on NSE.
+- Indian listed shares and ETFs, in INR, using NSE when available and BSE otherwise.
 - It needs a fresh INR account, imported from the PMS account's inception. Starting part-way
   through an account's life isn't supported.
 - Import into an account from one device only. Two devices importing into the same account can
@@ -69,8 +69,7 @@ Replace `<version>` with the downloaded version in the command for your platform
    or drop replaces the previous one. If a report is missing or needs replacing, drop the complete
    set for the same period again, including that report.
 3. **The first time**, answer the questions: which Wealthfolio account the statements go to (an
-   empty INR securities account, or a new one named PMS), and each security's NSE listing (search for
-   it if the right one isn't found). Each question is asked once.
+   empty INR securities account, or a new one named PMS), and each security's listing. Confirm all matched listings together, then review the remaining cards. Search by NSE symbol if a listing is missing.
 4. **Read the check screen.** Every check (files, period, account, ledger, cash, pending trades,
    holdings, lots, realised gains, deposits, overlap) shows Passes, Fails, Nothing to check or Not
    checked. A failing check explains the problem and, where it can, what to do or compare. The
@@ -86,6 +85,15 @@ Replace `<version>` with the downloaded version in the command for your platform
    account's activities from this add-on in Wealthfolio, press **Forget this account…** under
    Settings on the add-on's page and confirm, then drop the files from the account's inception. An
    unfinished import that sent nothing can be released there too.
+
+### Refresh the listing table
+
+The bundled table currently contains made-up sample rows. To populate it, save the equity
+and ETF CSVs from [NSE Securities available for trading](https://www.nseindia.com/market-data/securities-available-for-trading)
+as `EQUITY_L.csv` and `eq_etfseclist.csv`. Export active equity from [BSE List of Scrips](https://www.bseindia.com/corporates/List_Scrips.html)
+as `bse.csv`. Put all three files in `/var/tmp/pms-isin-lists/` and run
+`python3 scripts/refresh-listings.py`. The script also accepts three explicit paths in equity, ETF,
+BSE order. Rebuild the add-on after refreshing.
 
 ## Development
 

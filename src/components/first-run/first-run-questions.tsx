@@ -180,7 +180,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       for (const q of fresh.listingQuestions) {
         const cached = settledNow.current.get(q.isin);
         if (cached === undefined || cached === "searching" || cached.options.length === 0) continue;
-        searchFor(q.isin, () => rankResults(deps.host, q.isin, cached.options.map((o) => o.result)), false);
+        searchFor(q.isin, () => rankResults(deps.host, q.isin, cached.options.map((o) => o.result), q.name), false);
       }
     } catch (e) {
       if (epoch.current === mine) setLoadProblem(problemText(e));
@@ -220,7 +220,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
     for (const q of state?.listingQuestions ?? []) {
       if (searched.current.has(q.isin)) continue;
       searched.current.add(q.isin);
-      searchFor(q.isin, () => suggestListings(deps.host, q.isin), true);
+      searchFor(q.isin, () => suggestListings(deps.host, q.isin, q.name), true);
     }
   }, [deps, state, searchFor]);
 
@@ -275,8 +275,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   // C2's period gate: nothing is asked for files outside the dates the add-on handles.
   if (state.outOfRange) return <p role="alert" className="text-destructive text-sm">{OUT_OF_RANGE}</p>;
   // A refusal is the card's own (not a search's): rankings and reads after it keep it.
-  const confirm = (isin: string, option: ListingOption) =>
-    act(async () => {
+  const confirm = async (isin: string, option: ListingOption) => {
       setCards((c) => ({ ...c, [isin]: { ...c[isin], refusal: undefined } }));
       try {
         const r = await confirmListing(deps.host, deps.locks, isin, option, deps);
@@ -285,7 +284,13 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       } catch (e) {
         setCards((c) => ({ ...c, [isin]: { ...c[isin], refusal: problemText(e) } }));
       }
-    });
+  };
+  const matched = listingQuestions.flatMap(({ isin }) => {
+    const card = cards[isin];
+    const index = card?.suggestions?.preselected;
+    const option = index === undefined ? undefined : card?.suggestions?.options[index];
+    return !card?.searching && option && option.blocked.length === 0 ? [{ isin, option }] : [];
+  });
 
   // The notice reconciled with the choice storage shows now. "That choice stands" only while a choice
   // does (one gone unusable since reopens the picker). A notice asking to choose below gives way,
@@ -358,6 +363,15 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
           {state.oneDeviceNote && <OneDeviceNote />}
         </>
       )}
+      {listingQuestions.length > 0 && <p>An ISIN is shared by the NSE and BSE listings of the same security.</p>}
+      {matched.length > 0 && (
+        <button type="button" disabled={locked} onClick={() => void act(async () => {
+          for (const { isin, option } of matched) {
+            if (retired.current) break;
+            await confirm(isin, option);
+          }
+        })}>Confirm all matched</button>
+      )}
       {listingQuestions.map((q) => {
         const card = cards[q.isin] ?? { searching: true, search: 0 };
         const problem = [card.refusal, card.searchProblem].filter(Boolean).join(" ");
@@ -371,8 +385,8 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
             busy={locked}
             searchId={card.search}
             {...(problem ? { problem } : {})}
-            onSearch={(text) => searchFor(q.isin, () => searchListings(deps.host, q.isin, text), true)}
-            onConfirm={(option) => void confirm(q.isin, option)}
+            onSearch={(text) => searchFor(q.isin, () => searchListings(deps.host, q.isin, text, q.name), true)}
+            onConfirm={(option) => void act(() => confirm(q.isin, option))}
           />
         );
       })}
