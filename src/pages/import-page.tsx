@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Compute, type ComputeStage, inlineCompute } from "../analysis/compute.ts";
 import { AnalysisFailed, Cancelled, type WorkerLike, workerCompute } from "../analysis/worker-client.ts";
 import { problemReport } from "../core/index.ts";
+import { sha256Bytes } from "../core/sha256.ts";
 import {
   type Evaluation, type HostDeps, type ImportOutcome, type ImportStage, HostError, clearDeletedAsset, evaluateDrop, importDrop, periodGateReport,
 } from "../host/index.ts";
@@ -47,12 +48,12 @@ async function readFile(file: File, signal: AbortSignal) {
       const block = new Uint8Array(hash.length + chunk.length);
       block.set(hash);
       block.set(chunk, hash.length);
-      hash = new Uint8Array(await crypto.subtle.digest("SHA-256", block));
+      hash = sha256Bytes(block);
     }
     return { digest: `${file.size}:${hash.join(",")}`, text: { refused: "file-too-large" } as DropText, kind: undefined };
   }
   const bytes = await file.arrayBuffer();
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).join(",");
+  const digest = sha256Bytes(new Uint8Array(bytes)).join(",");
   let text: DropText;
   try {
     text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);

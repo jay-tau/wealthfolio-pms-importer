@@ -101,7 +101,7 @@ export const rowText = (file: number | undefined, report: keyof typeof REPORT_NA
 
 export const TEXT = {
   title: "PMS Importer",
-  dropHere: "Drop all the reports of one period here, or choose them",
+  dropHere: "Drop reports for one period here, or choose them",
   choose: "Choose files",
   dropDisabled: "Wealthfolio is being written to; drop files once that's done.",
   checklistTitle: "Reports",
@@ -120,7 +120,7 @@ export const TEXT = {
   cancel: "Cancel",
   cancelled: "Stopped. Drop the files again to check them.",
   filesRefused: "These files can't be read as they are, so nothing else was checked:",
-  notChecked: "The checks after these weren't run, because the files didn't read. Fix what's named above and drop all the files again.",
+  notChecked: "The checks after these weren't run, because the files didn't read. Add missing reports or remove and replace the files named above.",
   periodRefused: "These files cover dates this add-on doesn't handle, so nothing else was checked, and nothing was read from Wealthfolio:",
   notCheckedPeriod: "The checks after this one weren't run. Drop reports of a period within the dates named above.",
   checksTitle: "Checks",
