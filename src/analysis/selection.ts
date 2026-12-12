@@ -14,12 +14,18 @@ export function readBytes(file: Blob, signal?: AbortSignal): Promise<ArrayBuffer
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
     const reader = new FileReader();
+    // Every way out detaches both handlers, so a settled read holds nothing.
+    const cleanup = () => {
+      reader.onloadend = null;
+      signal.removeEventListener("abort", abort);
+    };
     const abort = () => {
+      cleanup();
       reject(signal.reason);
       reader.abort();
     };
     reader.onloadend = () => {
-      signal.removeEventListener("abort", abort);
+      cleanup();
       if (reader.result instanceof ArrayBuffer) resolve(reader.result);
       else reject(reader.error ?? signal.reason);
     };
@@ -27,7 +33,7 @@ export function readBytes(file: Blob, signal?: AbortSignal): Promise<ArrayBuffer
     try {
       reader.readAsArrayBuffer(file);
     } catch (error) {
-      signal.removeEventListener("abort", abort);
+      cleanup();
       reject(error);
     }
   });
