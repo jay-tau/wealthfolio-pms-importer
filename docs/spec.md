@@ -1561,7 +1561,8 @@ Step 8's reading of the page:
   holds the page-wide turn through first-run state reads and local re-ranking of cached results.
   Wealthfolio's client deadlines bound each command. A failed initial read, or a failed refresh that
   leaves an answer awaiting reconciliation, offers "Read Wealthfolio again"; other failed refreshes
-  show their error, and the cards keep their Search.
+  show their error, and the cards keep their Search. The button also stays available after a
+  refresh if account creation is still pending.
   Provider searches run outside the lookup turn. When nothing is left to ask (a remembered account,
   every listing confirmed), the check starts after the turn is released. The account the questions
   settle is the one checked and imported into.
