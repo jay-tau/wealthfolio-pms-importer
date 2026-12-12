@@ -11,6 +11,7 @@ import {
 } from "../src/host/index.ts";
 import { probe } from "../src/host/probe.ts";
 import { ETF, IND, POW, TICKERS, TZ, type World, answerFirstRun, restart, statementOf, world } from "./support/host-world.ts";
+import { EXCHANGE_ASSET } from "./support/tickers.ts";
 
 const S01 = ["s01-inception/transaction-statement.csv", "s01-inception/bank-book.csv", "s01-inception/open-lots.csv", "s01-inception/capital-gain-loss.csv", "s01-inception/portfolio-appraisal.csv", "s01-inception/capital-register.csv"];
 const S03 = ["s03-next-day/transaction-statement.csv", "s03-next-day/bank-book.csv", "s03-next-day/open-lots.csv", "s03-next-day/capital-gain-loss.csv"];
@@ -153,6 +154,7 @@ test("C6: an out-of-range drop's first run makes no call to Wealthfolio", async 
 test("C7 (TODAY-UTC): today is Wealthfolio's zone's: 19:00 UTC on 18 November is already the 19th in Kolkata", async () => {
   const clock = fakeClock(Date.parse("2026-11-18T19:00:00Z"));
   const host = new FakeHost();
+  host.loadExchangeTable = async () => EXCHANGE_ASSET;
   host.timezoneSetting = TZ;
   host.tickers = TICKERS.map((t) => ({ ...t, result: { ...t.result } }));
   host.now = () => clock.now();

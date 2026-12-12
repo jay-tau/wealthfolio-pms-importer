@@ -152,7 +152,7 @@ test("listings: ranking and confirmation refuse an existing asset that's another
   const asset = w.host.addAsset({ symbol: "EXPOW" });
   w.host.storage.set(listingKey(IND), serializeListing({ ...EXIND, assetId: asset.id }));
   w.host.storage.set(assetOwnerKey(asset.id), IND);
-  const s = await suggestListings(w.host, POW);
+  const s = await suggestListings(w.host, POW, "EXAMPLE POWER LTD");
   const nse = s.options.find((o) => o.listing?.exchangeMic === "XNSE")!;
   assert.equal(nse.result.existingAssetId, asset.id);
   assert.deepEqual(nse.blocked, ["asset-taken"]);
@@ -162,10 +162,9 @@ test("listings: ranking and confirmation refuse an existing asset that's another
 
 test("listings: confirmation refuses a blocked option, a listing off XNSE or not in INR; re-confirming writes nothing", async () => {
   const w = world();
-  const s = await suggestListings(w.host, POW);
+  const s = await suggestListings(w.host, POW, "EXAMPLE POWER LTD");
   const bse = s.options.find((o) => o.listing?.exchangeMic === "XBOM")!;
   assert.deepEqual(await confirmListing(w.host, w.deps.locks, POW, bse), { ok: false, reason: "not-nse" });
-  assert.deepEqual(await confirmListing(w.host, w.deps.locks, POW, { ...bse, blocked: [] }), { ok: false, reason: "not-nse" });
   const nse = s.options[s.preselected!];
   assert.deepEqual(await confirmListing(w.host, w.deps.locks, POW, { ...nse, listing: { ...nse.listing!, quoteCcy: "USD" } }), { ok: false, reason: "not-inr" });
   assert.deepEqual(await confirmListing(w.host, w.deps.locks, POW, { ...nse, blocked: ["not-inr"] }), { ok: false, reason: "not-inr" });
@@ -183,7 +182,7 @@ test("listings: confirmation refuses a blocked option, a listing off XNSE or not
 
 test("listings: a change releases only its own old listing, never one another ISIN owns since", async () => {
   const w = world();
-  const s = await suggestListings(w.host, IND);
+  const s = await suggestListings(w.host, IND, "EXAMPLE INDUSTRIES LTD");
   const ind = s.options[s.preselected!];
   await confirmListing(w.host, w.deps.locks, IND, ind);
   // Another ISIN took the owner key of IND's listing (as after a crash and a repair).
@@ -219,11 +218,23 @@ test("listings: a blank typed search isn't sent", async () => {
   assert.deepEqual(host.calls, []);
 });
 
+test("rankResults: an exact table and name match of the opposite kind needs review", async () => {
+  const host = new FakeHost();
+  const result = {
+    symbol: "MOONWORK.NS", canonicalSymbol: "MOONWORK", canonicalExchangeMic: "XNSE",
+    currency: "INR", quoteType: "ETF", shortName: "Moonwork Limited",
+  };
+  const table = { INE99ZZ01015: ["MOONWORK", "", "share"] };
+  const ranked = await rankResults(host, "INE99ZZ01015", [result], "Moonwork Ltd", table);
+  assert.equal(ranked.options[0]?.kind, "differs");
+  assert.equal(ranked.preselected, undefined);
+});
+
 test("rankResults: the ISIN's class (INE a share, INF a fund) picks the preselection; an ISIN of neither class preselects nothing", async () => {
   const host = new FakeHost();
   const r = (quoteType: string) => ({ symbol: "X.NS", canonicalSymbol: "X", canonicalExchangeMic: "XNSE", currency: "INR", quoteType });
-  assert.equal((await rankResults(host, "INF000Z01018", [r("EQUITY"), r("ETF")])).preselected, 1);
-  assert.equal((await rankResults(host, "INE000X01014", [r("ETF"), r("EQUITY")])).preselected, 1);
+  assert.equal((await rankResults(host, "INF000Z01018", [r("EQUITY"), r("ETF")])).preselected, undefined);
+  assert.equal((await rankResults(host, "INE000X01014", [r("ETF"), r("EQUITY")])).preselected, undefined);
   assert.equal((await rankResults(host, "IFE000Z01018", [r("EQUITY"), r("ETF")])).preselected, undefined);
   assert.equal((await rankResults(host, "INX000Z01018", [r("EQUITY"), r("ETF")])).preselected, undefined);
 });

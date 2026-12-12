@@ -56,12 +56,12 @@
     {
       "category": "market-data",
       "functions": ["searchTicker"],
-      "purpose": "Find each security's NSE listing by the ISIN printed on the reports, or by what you type"
+      "purpose": "Find listings using table NSE symbols and BSE scrip codes, ISINs, printed security names, canonical or provider-form symbols from earlier market-data searches, and typed queries"
     },
     {
       "category": "assets",
       "functions": ["getProfile"],
-      "purpose": "Check that each security's Wealthfolio asset is still the NSE listing you confirmed"
+      "purpose": "Check that each security's Wealthfolio asset is still the listing you confirmed"
     },
     {
       "category": "settings",

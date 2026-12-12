@@ -1,9 +1,9 @@
-// An equity symbol on XNSE as Wealthfolio 3.13.1 rewrites it (spec §4.1): what its `checkImport`
+// An equity symbol on XNSE or XBOM as Wealthfolio 3.13.1 rewrites it (spec §4.1): what its `checkImport`
 // makes of a trade's symbol (activities_service.rs, check_activities_import_for_account: Rust's
 // trim, then parse_symbol_with_known_exchange), and what its `import` names a new asset
 // (assets_service.rs, new_asset_from_spec → assets_model.rs, canonicalize_market_identity: Rust's
-// trim and upper case, the same suffix parse, upper case again). Only XNSE: every confirmed
-// listing's exchange (§5).
+// trim and upper case, the same suffix parse, upper case again). These are the exchanges used
+// for confirmed listings (§5).
 
 /** Rust's `str::trim`: Unicode White_Space (JavaScript's `trim` differs: it trims U+FEFF, not U+0085). */
 export const RUST_TRIM = /^\p{White_Space}+|\p{White_Space}+$/gu;
@@ -108,26 +108,42 @@ function stripYahooSuffix(symbol: string): string {
 }
 
 /**
- * asset_id.rs, parse_symbol_with_known_exchange with XNSE known: XNSE's own suffix (`.NS`) stripped;
+ * asset_id.rs, parse_symbol_with_known_exchange with an Indian MIC known: its own suffix stripped;
  * otherwise a known suffix is stripped unless its venue trades in another currency than INR (a
- * `.TO` is part of the ticker), so `.BO`, `=X` and `=F` go too. Returns the base symbol.
+ * `.TO` is part of the ticker), so either Indian suffix goes, as do `=X` and `=F`. Returns the base symbol.
  */
-function parseOnXnse(symbol: string): string {
+function parseOnIndianExchange(symbol: string, mic: string): string {
   const trimmed = rustTrim(symbol);
   // (Equivalent mutant, step 7 round 11 sweep I2: `.NS` names XNSE in the table below too, so the
   // general parse strips it just the same; kept as 3.13.1 runs it, strip_yahoo_suffix_for_mic first.)
-  const own = stripSuffix(trimmed, ".NS");
+  const own = stripSuffix(trimmed, mic === "XBOM" ? ".BO" : ".NS");
   if (own !== undefined) return own;
   const base = stripYahooSuffix(trimmed);
   const rest = trimmed.slice(base.length);
-  const mic = rest.startsWith(".") ? SUFFIX_MIC.get(rest.slice(1).toUpperCase()) : undefined;
-  if (mic === undefined || mic === "XNSE") return base;
-  const currency = MIC_CURRENCY.get(mic);
+  const suffixMic = rest.startsWith(".") ? SUFFIX_MIC.get(rest.slice(1).toUpperCase()) : undefined;
+  if (suffixMic === undefined || suffixMic === mic) return base;
+  const currency = MIC_CURRENCY.get(suffixMic);
   return currency !== null && currency !== undefined && currency !== "INR" ? trimmed : base;
 }
 
-/** The symbol 3.13.1's `checkImport` returns for a trade on XNSE: trimmed, a matching suffix stripped, its case kept. */
-export const checkedSymbol = (symbol: string): string => parseOnXnse(rustTrim(symbol));
+/** The symbol 3.13.1's `checkImport` returns for a trade on XNSE or XBOM: trimmed, a matching suffix stripped, its case kept. */
+export const checkedSymbol = (symbol: string, mic = "XNSE"): string => parseOnIndianExchange(symbol, mic);
 
-/** The symbol 3.13.1's `import` gives a new equity asset on XNSE (canonicalize_market_identity): trimmed and upper-cased, a matching suffix stripped. */
-export const createdSymbol = (symbol: string): string => parseOnXnse(rustTrim(symbol).toUpperCase()).toUpperCase();
+/** The symbol 3.13.1's `import` gives a new equity asset on XNSE or XBOM (canonicalize_market_identity): trimmed and upper-cased, a matching suffix stripped. */
+export const createdSymbol = (symbol: string, mic = "XNSE"): string => parseOnIndianExchange(rustTrim(symbol).toUpperCase(), mic).toUpperCase();
+
+/** Yahoo's share-class notation as 3.13.1's resolver reads it (`yahoo_equity_provider_base_to_canonical`): `ABC-A` is `ABC.A`. */
+export function shareClassSymbol(symbol: string): string {
+  const s = symbol.trim();
+  const at = s.lastIndexOf("-");
+  if (at <= 0) return s;
+  const cls = s.slice(at + 1);
+  return /^[A-Za-z]$/.test(cls) ? `${s.slice(0, at)}.${cls}` : s;
+}
+
+/** Exchange table symbols and provider symbols use the same Yahoo identity for this venue. */
+export function exchangeSymbol(symbol: string, mic: string): string {
+  const suffix = mic === "XNSE" ? ".NS" : mic === "XBOM" ? ".BO" : undefined;
+  const base = suffix ? stripSuffix(symbol, suffix) ?? symbol : symbol;
+  return shareClassSymbol(base).toUpperCase();
+}

@@ -433,7 +433,7 @@ async function newModel(h: History, starts: number[]): Promise<Model> {
   m.accountId = await answerFirstRun(m.w, statementOf(m, pieces[0].from, pieces[0].to));
   for (const s of SECURITIES) {
     if (m.w.host.storage.has(listingKey(s.isin))) continue;
-    const sug = await suggestListings(m.w.host, s.isin);
+    const sug = await suggestListings(m.w.host, s.isin, s.name);
     assert.equal((await confirmListing(m.w.host, m.w.deps.locks, s.isin, sug.options[sug.preselected!])).ok, true);
   }
   return m;

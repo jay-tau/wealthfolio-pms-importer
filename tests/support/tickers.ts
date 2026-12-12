@@ -18,9 +18,19 @@ const result = (symbol: string, quoteType: string, name: string, mic = "XNSE", s
 export const TICKERS: FakeTicker[] = [
   { isins: [IND], result: result("EXIND", "EQUITY", "EXAMPLE INDUSTRIES LTD") },
   { isins: [POW], result: result("EXPOW", "EQUITY", "EXAMPLE POWER LTD", "XBOM", ".BO") },
-  { isins: [POW], result: result("EXPOW", "EQUITY", "EXAMPLE POWER LTD") },
+  { result: result("EXPOW", "EQUITY", "EXAMPLE POWER LTD") },
   { isins: [ETF], result: result("EXAMC", "EQUITY", "EXAMPLE ASSET MANAGEMENT LTD") },
-  { isins: [ETF], result: result("EXETF", "ETF", "EXAMPLE NIFTY ETF") },
+  { isins: [ETF], result: result("EXETF", "ETF", "EXAMPLE NIFTY 50 ETF") },
   { isins: [TEX], result: result("EXTEX", "EQUITY", "EXAMPLE TEXTILES LTD") },
 ];
 
+
+export const EXCHANGE_ASSET = {
+  date: "2026-12-12",
+  listings: {
+    [IND]: ["EXIND", "", "share"],
+    [POW]: ["EXPOW", "EXPOW", "share"],
+    [ETF]: ["EXETF", "", "fund"],
+    [TEX]: ["EXTEX", "", "share"],
+  },
+};

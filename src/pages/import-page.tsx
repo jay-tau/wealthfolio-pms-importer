@@ -262,8 +262,11 @@ export function ImportPage({ deps, spawn }: {
     writing.current = "clear";
     setClearing(true);
     try {
-      const r = await clearDeletedAsset(deps.host, deps.locks, evaluation.isins[security]);
-      if (shown.current.id === dropId) setClearText(r.ok ? TEXT.cleared : TEXT.notCleared);
+      const isin = evaluation.isins[security];
+      const binding = evaluation.listings[isin];
+      if (!binding?.assetId) return;
+      const r = await clearDeletedAsset(deps.host, deps.locks, isin, binding);
+      if (shown.current.id === dropId) setClearText(r.ok ? TEXT.cleared : r.reason === "changed" ? "The listing changed. Drop the files again." : TEXT.notCleared);
     } catch (e) {
       if (shown.current.id === dropId) setClearText(errorText(e));
     } finally {
