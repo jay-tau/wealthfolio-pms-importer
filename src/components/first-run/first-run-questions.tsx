@@ -95,7 +95,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
    * page's lock queue): Create stays off across reads until reconcileCreate settles it.
    */
   const [createHeld, setCreateHeld] = useState(false);
-  const searched = useRef(new Set<string>());
+  const discovery = useRef(new Map<string, Promise<ListingSuggestions>>());
   const latest = useRef(new Map<string, number>());
   const done = useRef(false);
   /** Bumped by every answer and every read as it begins: a read's reply lands only if nothing newer began after it. */
@@ -219,9 +219,10 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   // Each card's automatic search runs once.
   useEffect(() => {
     for (const q of state?.listingQuestions ?? []) {
-      if (searched.current.has(q.isin)) continue;
-      searched.current.add(q.isin);
-      searchFor(q.isin, () => suggestListings(deps.host, q.isin, q.name), true, q.name);
+      if (discovery.current.has(q.isin)) continue;
+      const automatic = suggestListings(deps.host, q.isin, q.name);
+      discovery.current.set(q.isin, automatic);
+      searchFor(q.isin, () => automatic, true, q.name);
     }
   }, [deps, state, searchFor]);
 
@@ -396,7 +397,12 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
             busy={locked}
             searchId={card.search}
             {...(problem ? { problem } : {})}
-            onSearch={(text) => searchFor(q.isin, () => searchListings(deps.host, q.isin, text, q.name, card.suggestions?.hasNse), true, q.name)}
+            onSearch={(text) => searchFor(q.isin, async () => {
+              const evidence = await discovery.current.get(q.isin)?.then(
+                (result) => Boolean(result.hasNse), () => true,
+              );
+              return searchListings(deps.host, q.isin, text, q.name, evidence ?? true);
+            }, true, q.name)}
             onPick={() => setManualCards((current) => new Set([...current, q.isin]))}
             onConfirm={(option) => void act(async () => { await confirm(q.isin, option); })}
           />
