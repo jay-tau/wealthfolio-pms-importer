@@ -117,7 +117,7 @@ export function ImportPage({ deps, spawn }: {
   const unreadable = useRef(new WeakMap<File, string>());
   const failures = useRef(0);
   const selected = useRef<Entry[]>([]);
-  const pending = useRef<File[]>([]);
+
   const [replacement, setReplacement] = useState("");
   /** Who is writing now, set synchronously: Import, Settings' actions and Clear take turns. */
   const writing = useRef<"import" | "settings" | "clear" | "first-run" | undefined>(undefined);
@@ -182,7 +182,10 @@ export function ImportPage({ deps, spawn }: {
       if (!live() || e instanceof Cancelled) return;
       setProblem(e instanceof AnalysisFailed ? { text: e.message, retry: "check" } : { text: errorText(e), retry: "read" });
     } finally {
-      if (live()) setBusy(undefined);
+      if (live()) {
+        job.current = undefined;
+        setBusy(undefined);
+      }
     }
   }, [deps, compute]);
 
@@ -204,9 +207,11 @@ export function ImportPage({ deps, spawn }: {
 
   const onFiles = useCallback(async (files: File[], remove?: string) => {
     // Nothing is dropped while one of the page's writes runs (the drop zone is off too).
-    if (writing.current !== undefined) return;
+    if (job.current || writing.current !== undefined) {
+      if (files.length) setNotice("Wait until the current operation finishes before adding files.");
+      return;
+    }
     selected.current = selected.current.filter(({ digest }) => digest !== remove);
-    pending.current = [...pending.current, ...files];
     const mine = newJob("read");
     const dropId = ++drops.current;
     // From here the old drop's evaluation, outcome and follow-ups are void.
@@ -222,7 +227,7 @@ export function ImportPage({ deps, spawn }: {
     const live = () => current(mine.id) && shown.current.id === dropId;
     try {
       const next = selected.current.filter((entry): entry is SelectedFile => !("overflow" in entry));
-      const queue = [...selected.current.flatMap((entry) => "overflow" in entry ? [entry.overflow] : []), ...pending.current];
+      const queue = [...selected.current.flatMap((entry) => "overflow" in entry ? [entry.overflow] : []), ...files];
       const overflow: Entry[] = [];
       const replaced: string[] = [];
       for (const file of queue) {
@@ -243,7 +248,6 @@ export function ImportPage({ deps, spawn }: {
         if (position && incoming.kind) replaced.push(`Replaced the ${REPORT_NAMES[incoming.kind]} (file ${position}).`);
       }
       selected.current = [...next, ...overflow];
-      pending.current = [];
       setReplacement(replaced.join(" "));
       if (!next.length && !overflow.length) return;
       const read = await compute(mine.controller.signal, (stage) => live() && setBusy((b) => (b ? { ...b, stage } : b))).parse(overflow.length ? Array<string>(LIMITS.files + 1).fill("") : next.map(({ text }) => text));
@@ -254,14 +258,16 @@ export function ImportPage({ deps, spawn }: {
       if (!live() || e instanceof Cancelled) return;
       setProblem({ text: e instanceof AnalysisFailed ? e.message : errorText(e), retry: "check" });
     } finally {
-      if (live()) setBusy(undefined);
+      if (live()) {
+        job.current = undefined;
+        setBusy(undefined);
+      }
     }
   }, [compute]);
 
   const clearFiles = () => {
-    if (writing.current !== undefined) return;
+    if (job.current || writing.current !== undefined) return;
     selected.current = [];
-    pending.current = [];
     void onFiles([]);
   };
 
@@ -303,7 +309,6 @@ export function ImportPage({ deps, spawn }: {
       } else {
         if (o.kind === "imported") {
           selected.current = [];
-          pending.current = [];
           shown.current = { id: dropId, imported: true };
           setReplacement("");
           setDrop(undefined);
@@ -356,11 +361,12 @@ export function ImportPage({ deps, spawn }: {
   // One of the page's writes is running (an import, a Settings action, a clear): the others wait.
   const [firstRunBusy, setFirstRunBusy] = useState(false);
   const writingNow = firstRunBusy || importing !== undefined || settingsBusy || clearing;
+  const filesDisabled = writingNow || busy !== undefined;
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-6 p-6" data-drop-id={shownId} data-writing={writingNow ? "" : undefined}>
       <h1 className="text-2xl font-semibold">{TEXT.title}</h1>
-      <DropZone disabled={writingNow} onFiles={(f) => void onFiles(f)} />
+      <DropZone disabled={filesDisabled} onFiles={(f) => void onFiles(f)} />
       <ReportChecklist drop={drop} />
       {replacement && <p role="status">{replacement}</p>}
       {selected.current.length > 0 && (
@@ -368,14 +374,14 @@ export function ImportPage({ deps, spawn }: {
           {selected.current.map(({ digest, kind }, index) => (
             <li key={digest}>
               File {index + 1}: {kind ? REPORT_NAMES[kind] : "not recognised"}{" "}
-              <Button type="button" variant="outline" disabled={writingNow}
+              <Button type="button" variant="outline" disabled={filesDisabled}
                 aria-label={`Remove file ${index + 1}`} onClick={() => void onFiles([], digest)}>×</Button>
             </li>
           ))}
         </ul>
       )}
-      {(selected.current.length > 0 || pending.current.length > 0) && (
-        <div><Button type="button" variant="outline" disabled={writingNow} onClick={clearFiles}>Clear all</Button></div>
+      {selected.current.length > 0 && (
+        <div><Button type="button" variant="outline" disabled={filesDisabled} onClick={clearFiles}>Clear all</Button></div>
       )}
       {busy && (
         <div role="status" aria-busy="true" className="flex items-center gap-3 text-sm">
@@ -385,14 +391,14 @@ export function ImportPage({ deps, spawn }: {
         </div>
       )}
       {notice && <p role="status" className="text-sm" data-rerun-notice={notice === TEXT.changed || notice === TEXT.refusedOnRerun ? "" : undefined}>{notice}</p>}
-      {notice === TEXT.cancelled && (selected.current.length > 0 || pending.current.length > 0) && (
-        <div><Button type="button" variant="outline" disabled={writingNow} onClick={checkAgain}>{TEXT.checkAgain}</Button></div>
+      {notice === TEXT.cancelled && selected.current.length > 0 && (
+        <div><Button type="button" variant="outline" disabled={filesDisabled} onClick={checkAgain}>{TEXT.checkAgain}</Button></div>
       )}
       {problem && (
         <div role="alert" data-import-error={problem.importError ? "" : undefined} className="flex flex-col gap-2 text-sm text-destructive">
           <p>{problem.text}</p>
           {statement && accountId !== undefined && !busy && (
-            <div><Button type="button" variant="outline" disabled={writingNow} onClick={checkAgain}>{problem.retry === "read" ? TEXT.readAgain : TEXT.checkAgain}</Button></div>
+            <div><Button type="button" variant="outline" disabled={filesDisabled} onClick={checkAgain}>{problem.retry === "read" ? TEXT.readAgain : TEXT.checkAgain}</Button></div>
           )}
         </div>
       )}
@@ -434,7 +440,7 @@ export function ImportPage({ deps, spawn }: {
       {importing && (
         <p role="status" aria-busy="true" data-stage={importing} className="text-sm">{IMPORT_STAGES[importing]}…</p>
       )}
-      {outcome && <Outcome outcome={outcome} onCheckAgain={checkAgain} writing={writingNow} />}
+      {outcome && <Outcome outcome={outcome} onCheckAgain={checkAgain} writing={filesDisabled} />}
       <SettingsPanel
         deps={deps}
         disabled={firstRunBusy || importing !== undefined || clearing}
