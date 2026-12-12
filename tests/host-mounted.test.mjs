@@ -1463,3 +1463,39 @@ test("mounted: a retired screen's search released by its replacement's layout ef
   await quiet();
   await p.close();
 });
+
+test("mounted: confirm all skips doubtful cards and stops after an uncertain write", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  const bulk = p.getByRole("button", { name: "Confirm all matched" });
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, ["Doubtful Power Ltd", b[1]]]), [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
+  await bulk.click();
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  assert.equal(await p.getByText("ISIN INE000Y01012").count(), 1);
+  assert.equal(await p.getByRole("button", { name: "Confirm this listing" }).isDisabled(), true);
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+
+  const second = await page();
+  await second.p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+  await second.p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await second.p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
+  await second.p.evaluate(() => {
+    const h = window.harness.host;
+    let failed = false;
+    h.hooks.push((event) => {
+      if (!failed && event.name === "storageSet" && event.phase === "after" && event.args[0] === "isin:INE000X01014") {
+        failed = true;
+        throw new Error("reply lost");
+      }
+    });
+  });
+  await second.p.getByRole("button", { name: "Confirm all matched" }).click();
+  await second.p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  assert.equal(await second.p.getByText("ISIN INE000Y01012").count(), 1);
+  await second.quiet();
+  await second.p.close();
+  assert.deepEqual(second.errors, []);
+});
