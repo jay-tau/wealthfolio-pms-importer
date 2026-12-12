@@ -224,3 +224,16 @@ test("worker selects the newest kind at capacity and keeps overflow removable", 
   assert.deepEqual(overflow.files[12], { index: 13, kind: undefined });
   assert.deepEqual(overflow.drop.problems.map(({ code }) => code), ["too-many-files"]);
 });
+
+test("an aborted final inline candidate cannot return a selection", async () => {
+  const { readSelection } = await import("../src/analysis/selection.ts");
+  const controller = new AbortController();
+  const file = new Blob(["example"]);
+  const bytes = await file.arrayBuffer();
+  let release!: () => void;
+  file.arrayBuffer = () => new Promise((resolve) => { release = () => resolve(bytes); });
+  const result = readSelection([file], controller.signal);
+  controller.abort();
+  release();
+  await assert.rejects(result, { name: "AbortError" });
+});

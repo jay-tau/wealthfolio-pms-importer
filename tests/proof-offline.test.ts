@@ -320,3 +320,16 @@ test("offline proof refuses duplicate kinds and identical bytes", async (t) => {
   }
   await assert.rejects(offlineProof(root, now), { message: "unclean-drop" });
 });
+
+test("proof gives distinct oversized inputs distinct replay bytes", async (t) => {
+  const root = await mkdtemp("/var/tmp/pms-proof-fixtures-");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await copy(first, root);
+  await writeFile(join(root, first, "oversized-a.csv"), Buffer.alloc(5 * 1024 * 1024 + 1, 1));
+  await writeFile(join(root, first, "oversized-b.csv"), Buffer.alloc(5 * 1024 * 1024 + 1, 2));
+  const { input } = await offlineProof(root, now);
+  const large = input[0].buffers.filter(({ buffer }) => buffer.length > 5 * 1024 * 1024);
+  assert.equal(large.length, 2);
+  assert.notDeepEqual(large.map(({ buffer }) => buffer[0]), [large[0].buffer[0], large[0].buffer[0]]);
+  assert.equal(input[0].parsed.problems.filter(({ code }) => code === "file-too-large").length, 2);
+});
