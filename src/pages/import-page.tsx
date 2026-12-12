@@ -197,9 +197,10 @@ export function ImportPage({ deps, spawn }: {
     if (!s.cancelled && !s.imported) void check(s.id);
   };
 
-  const onFiles = useCallback(async (files: File[], remove?: number) => {
+  const onFiles = useCallback(async (files: File[], remove?: string) => {
     // Nothing is dropped while one of the page's writes runs (the drop zone is off too).
     if (writing.current !== undefined) return;
+    selected.current = selected.current.filter(({ digest }) => digest !== remove);
     pending.current = [...pending.current, ...files];
     const mine = newJob("read");
     const dropId = ++drops.current;
@@ -220,7 +221,7 @@ export function ImportPage({ deps, spawn }: {
         incoming.push(await readFile(file, mine.controller.signal));
         if (!live()) return;
       }
-      const next = selected.current.filter((_, index) => index !== remove);
+      const next = [...selected.current];
       const replaced: string[] = [];
       for (const file of incoming) {
         if (next.some((entry) => entry.digest === file.digest)) continue;
@@ -357,7 +358,7 @@ export function ImportPage({ deps, spawn }: {
             <li key={digest}>
               File {index + 1}: {kind ? REPORT_NAMES[kind] : "not recognised"}{" "}
               <Button type="button" variant="outline" disabled={writingNow}
-                aria-label={`Remove file ${index + 1}`} onClick={() => void onFiles([], index)}>×</Button>
+                aria-label={`Remove file ${index + 1}`} onClick={() => void onFiles([], digest)}>×</Button>
             </li>
           ))}
         </ul>
