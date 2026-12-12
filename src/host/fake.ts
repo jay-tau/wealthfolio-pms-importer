@@ -684,6 +684,10 @@ export class FakeHost implements HostPort {
     });
   }
 
+  async loadExchangeTable() {
+    return (await import("./exchange-listings.json", { with: { type: "json" } })).default;
+  }
+
   searchTicker(query: string): Promise<SearchResult[]> {
     return this.around("searchTicker", [query], () => {
       // 3.13.1's search_symbol_with_currency (quotes/service.rs): existing assets first, from up to

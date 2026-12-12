@@ -13,7 +13,7 @@ import { crc32 } from "node:zlib";
 import { deflateSync } from "fflate";
 
 // Files the bundle loads at run time, as paths relative to the package root.
-const ASSETS = ["dist/exchange-listings.js"];
+const ASSETS = ["dist/exchange-listings.json"];
 // Read by unzip as Unix -rw-r--r-- and drwxr-xr-x; 0x10 marks a directory for MS-DOS.
 const FILE_ATTRIBUTES = 0o100644 * 0x10000;
 const DIRECTORY_ATTRIBUTES = 0o40755 * 0x10000 + 0x10;

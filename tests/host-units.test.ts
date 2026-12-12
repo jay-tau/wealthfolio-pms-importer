@@ -837,3 +837,18 @@ test("listings: later duplicate identity completes NSE discovery or requires rev
     if (!shortName) assert.deepEqual(ranked.options[1]?.blocked, ["not-nse"]);
   }
 });
+
+test("listings: an unavailable table leaves search usable and retries the next lookup", async () => {
+  const { host } = world();
+  let loads = 0;
+  host.loadExchangeTable = async () => {
+    if (++loads === 1) throw new Error("asset unavailable");
+    return {};
+  };
+  const failed = await suggestListings(host, "INE000X01014", "Example Industries Ltd");
+  assert.equal(failed.tableUnavailable, true);
+  assert.ok(failed.options.length > 0);
+  assert.equal((await suggestListings(host, "INE000X01014")).tableUnavailable, undefined);
+  await suggestListings(host, "INE000X01014");
+  assert.equal(loads, 2);
+});

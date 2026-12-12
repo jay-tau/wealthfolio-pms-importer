@@ -53,7 +53,7 @@ const ADDON = {
   "package.json": JSON.stringify({ name: "addon", version: "1.0.0" }),
   "manifest.json": JSON.stringify({ main: "dist/addon.js" }),
   "dist/addon.js": "void 0;",
-  "dist/exchange-listings.js": "export default {};",
+  "dist/exchange-listings.json": "{}",
   "dist/addon.js.map": "{}",
   "dist/b.js": "b".repeat(1000),
   "dist/C.js": "C",
@@ -232,7 +232,7 @@ test("packages the same bytes whatever the files' times, permissions and directo
 
   // Only the manifest, its main bundle, listing chunk, README.md and LICENSE: no source map, stray file or old zip.
   const entries = unpack(zips[0]);
-  const names = ["manifest.json", "dist/", "dist/addon.js", "dist/exchange-listings.js", "README.md", "LICENSE"];
+  const names = ["manifest.json", "dist/", "dist/addon.js", "dist/exchange-listings.json", "README.md", "LICENSE"];
   assert.deepEqual(entries.map(({ name }) => name), names);
   for (const { name, version, method, time, date, mode, extra, contents } of entries) {
     assert.deepEqual({ name, time, date, extra }, { name, time: ZIP_TIME, date: ZIP_DATE, extra: 0 });

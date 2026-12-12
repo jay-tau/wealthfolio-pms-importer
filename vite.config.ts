@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
@@ -26,7 +27,13 @@ const hostProvidedDependencies = [
 ];
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), {
+    name: "exchange-listings",
+    async generateBundle() {
+      const source = await readFile(new URL("./src/host/exchange-listings.json", import.meta.url), "utf8");
+      this.emitFile({ type: "asset", fileName: "exchange-listings.json", source });
+    },
+  }],
   define: {
     "process.env.NODE_ENV": JSON.stringify("production"),
   },

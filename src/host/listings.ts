@@ -39,8 +39,20 @@ import { type Session, readRecord, storageDelete, storageRead, storageWrite } fr
 export const NSE_MIC = "XNSE";
 const BSE_MIC = "XBOM";
 type ExchangeTable = Readonly<Record<string, readonly string[]>>;
-let tableLoad: Promise<ExchangeTable> | undefined;
-const loadExchangeTable = () => tableLoad ??= import("./exchange-listings.json", { with: { type: "json" } }).then((module) => module.default);
+const exchangeTables = new WeakMap<HostPort, ExchangeTable>();
+async function loadExchangeTable(host: HostPort): Promise<ExchangeTable | undefined> {
+  const cached = exchangeTables.get(host);
+  if (cached) return cached;
+  try {
+    const table = await host.loadExchangeTable?.();
+    if (!isObject(table) || !Object.values(table).every((row) =>
+      Array.isArray(row) && row.length === 4 && row.every((cell) => typeof cell === "string"))) return undefined;
+    exchangeTables.set(host, table);
+    return table;
+  } catch {
+    return undefined;
+  }
+}
 const exchangeEntry = (isin: string, table: ExchangeTable) => Object.prototype.hasOwnProperty.call(table, isin) ? table[isin] : undefined;
 export const INR = "INR";
 /** The instrument types a listing may have: Wealthfolio's canonical type for shares and ETFs. */
@@ -391,6 +403,7 @@ export interface ListingSuggestions {
   /** The option preselected on the card: a unique, verified result for the preferred exchange. */
   preselected?: number;
   hasNse?: boolean;
+  tableUnavailable?: boolean;
   /** False when nothing was searched (an ISIN that isn't valid is never sent). */
   searched: boolean;
 }
@@ -484,7 +497,8 @@ function belongsToAnotherIsin(table: ExchangeTable, isin: string, listing: Store
 }
 
 export async function rankResults(host: HostPort, isin: string, results: readonly SearchResult[], name = "", sourceTable?: ExchangeTable, priorNse = false): Promise<ListingSuggestions> {
-  const table = sourceTable ?? await loadExchangeTable();
+  const loaded = sourceTable ?? await loadExchangeTable(host);
+  const table = loaded ?? {};
   const options: ListingOption[] = [];
   const [nse, bse] = exchangeEntry(isin, table) ?? [];
   const normalized = normalizeName(name);
@@ -514,12 +528,17 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
   });
   const pre = !results.some((result) => conflictingIdentity.has(result)) && matches.length === 1 && matches[0]?.blocked.length === 0 && matches[0].kind === "fits"
     ? ordered.indexOf(matches[0]) : -1;
-  return { options: ordered, ...(hasNse ? { hasNse } : {}), ...(pre >= 0 ? { preselected: pre } : {}), searched: true };
+  return { options: ordered, ...(!loaded ? { tableUnavailable: true } : {}), ...(hasNse ? { hasNse } : {}), ...(pre >= 0 ? { preselected: pre } : {}), searched: true };
 }
 
 export async function suggestListings(host: HostPort, isin: string, name = "", sourceTable?: ExchangeTable, priorNse = false): Promise<ListingSuggestions> {
   if (!isIsin(isin)) return { options: [], searched: false };
-  const table = sourceTable ?? await loadExchangeTable();
+  const loaded = sourceTable ?? await loadExchangeTable(host);
+  const table = loaded ?? {};
+  const rank = async () => ({
+    ...await rankResults(host, isin, results, name, table, priorNse),
+    ...(!loaded ? { tableUnavailable: true } : {}),
+  });
   const results: SearchResult[] = [];
   const queries = new Set<string>();
   const append = async (query: string) => {
@@ -548,7 +567,7 @@ export async function suggestListings(host: HostPort, isin: string, name = "", s
   if (nse && results.some((result) => {
     const listing = listingOf(result);
     return listing && matchesTableSymbol(listing, nse) && isNse(result, normalized, isin, table, name);
-  })) return rankResults(host, isin, results, name, table, priorNse);
+  })) return rank();
   await append(isin);
   const foundNse = () => results.some((result) => isNse(result, normalized, isin, table, name));
   if (!foundNse()) {
@@ -557,7 +576,7 @@ export async function suggestListings(host: HostPort, isin: string, name = "", s
     }
   }
   if (!foundNse()) await append(name);
-  return rankResults(host, isin, results, name, table, priorNse);
+  return rank();
 }
 
 /** A search the user typed on the card. */
@@ -665,7 +684,7 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     // Only a valid ISIN is ever written to the index (readIndex refuses anything else).
     if (!isIsin(isin)) return { ok: false, reason: "not-isin" };
     const listing = option.listing;
-    const table = await loadExchangeTable();
+    const table = await loadExchangeTable(host) ?? {};
     if (listing?.exchangeMic === BSE_MIC && exchangeEntry(isin, table)?.[0]) return { ok: false, reason: "not-nse" };
     if (listing && belongsToAnotherIsin(table, isin, listing)) return { ok: false, reason: "other-isin" };
     const fixed = listingIssues(listing)[0] ?? option.blocked.find((b) => b === "not-nse" || b === "not-inr" || b === "no-canonical" || b === "unsupported-type" || b === "other-isin");

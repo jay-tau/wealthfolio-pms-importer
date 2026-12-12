@@ -111,6 +111,7 @@ export function ListingCard({
           </Button>
         </div>
         {!searching && (!chosen || chosen.blocked.length > 0) && <p>Select an eligible listing to enable Confirm. Search by NSE symbol or BSE scrip code if the listing is missing.</p>}
+        {suggestions?.tableUnavailable && <p role="status">Exchange data could not load. Search again to retry, or check the listing manually.</p>}
         {problem && <p role="alert" className="text-destructive text-sm">{problem}</p>}
         <div>
           <Button type="button" disabled={busy || searching || !chosen || chosen.blocked.length > 0} onClick={() => chosen && onConfirm(chosen)}>
