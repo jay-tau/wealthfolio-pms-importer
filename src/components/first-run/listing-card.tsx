@@ -6,6 +6,7 @@ import { useId, useState } from "react";
 import type { ListingOption, ListingSuggestions, OptionIssue } from "../../host/index.ts";
 
 export const OPTION_ISSUES: Record<OptionIssue, string> = {
+  "bse-scrip": "does not match the BSE scrip in the exchange table",
   "other-isin": "exchange symbol assigned to another ISIN",
   "not-nse": "requires NSE, or a BSE-only row in the exchange table",
   "not-inr": "not quoted in INR",

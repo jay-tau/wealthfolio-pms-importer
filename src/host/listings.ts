@@ -392,7 +392,7 @@ export function kindOf(isin: string, r: SearchResult): "fits" | "differs" | "unk
 }
 
 /** Why a result can't be confirmed as the ISIN's listing. */
-export type OptionIssue = "not-nse" | "not-inr" | "no-canonical" | "unsupported-type" | "listing-taken" | "asset-taken" | "other-isin";
+export type OptionIssue = "not-nse" | "not-inr" | "no-canonical" | "unsupported-type" | "listing-taken" | "asset-taken" | "other-isin" | "bse-scrip";
 
 export interface ListingOption {
   result: SearchResult;
@@ -516,7 +516,10 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
     const listing = listingOf(result);
     const blocked = listingIssues(listing);
     if (listing && belongsToAnotherIsin(table, isin, listing)) blocked.push("other-isin");
-    if (listing?.exchangeMic === BSE_MIC && (nse || !bse)) blocked.push("not-nse");
+    if (listing?.exchangeMic === BSE_MIC) {
+      if (nse || !bse) blocked.push("not-nse");
+      else if (!matchesTableSymbol(listing, undefined, bse)) blocked.push("bse-scrip");
+    }
     const ownership = listing && blocked.length === 0 ? await listingOwnership(host, listing) : undefined;
     if (ownership?.owner !== undefined && ownership.owner !== isin) blocked.push("listing-taken");
     if (result.existingAssetId) {
@@ -682,8 +685,13 @@ export function repairListing(host: HostPort, locks: KeyedQueue, isin: string, l
     if (!isIsin(isin)) return { ok: false, reason: "not-isin" };
     const saved = await readListing(host, isin);
     if (!saved || serializeListing(saved) !== serializeListing(listing)) return { ok: false, reason: "changed" };
+    if (saved.exchangeMic === BSE_MIC) {
+      const table = await loadExchangeTable(host);
+      const [nse, bse] = table ? exchangeEntry(isin, table) ?? [] : [];
+      if (!nse && bse && !matchesTableSymbol(saved, undefined, bse)) return { ok: false, reason: "bse-scrip" };
+    }
     await addToIndex(host, isin);
-    const repaired = await repairListingOwner(host, isin, saved);
+    const repaired = await repairListingOwner(host, isin, saved, true);
     return repaired === "ok" ? { ok: true, listing: saved } : { ok: false, reason: repaired };
   });
 }
@@ -709,9 +717,10 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     if (listing?.exchangeMic === BSE_MIC) {
       const [nse, bse] = exchangeEntry(isin, table) ?? [];
       if (nse || !bse) return { ok: false, reason: "not-nse" };
+      if (!matchesTableSymbol(listing, undefined, bse)) return { ok: false, reason: "bse-scrip" };
     }
     if (listing && belongsToAnotherIsin(table, isin, listing)) return { ok: false, reason: "other-isin" };
-    const fixed = listingIssues(listing)[0] ?? option.blocked.find((b) => b === "not-nse" || b === "not-inr" || b === "no-canonical" || b === "unsupported-type" || b === "other-isin");
+    const fixed = listingIssues(listing)[0] ?? option.blocked.find((b) => b === "not-nse" || b === "not-inr" || b === "no-canonical" || b === "unsupported-type" || b === "other-isin" || b === "bse-scrip");
     if (fixed || !listing) return { ok: false, reason: fixed ?? "no-canonical" };
     const existing = await readListing(host, isin);
     if (expected && (existing && serializeListing(existing)) !== (expected.mapping && serializeListing(expected.mapping))) return { ok: false, reason: "changed" };
@@ -786,10 +795,12 @@ async function mapsTo(host: HostPort, isin: string, listing: StoredListing): Pro
  * right before the write (spec §7.2's tab rule). "listing-taken" when another ISIN owns the listing;
  * "changed" when the mapping no longer names it (another tab changed it): nothing is written then.
  */
-async function repairListingOwner(host: HostPort, isin: string, listing: StoredListing): Promise<"ok" | "listing-taken" | "asset-taken" | "changed"> {
+async function repairListingOwner(host: HostPort, isin: string, listing: StoredListing, allowDeletedAsset = false): Promise<"ok" | "listing-taken" | "asset-taken" | "changed"> {
   groupStarts("listing-owner");
   if (listing.assetId) {
-    if (await assetIssue(host, listing.assetId, listing)) return "changed";
+    const issue = await assetIssue(host, listing.assetId, listing);
+    // Keep a definitively deleted binding for the check screen's clear action.
+    if (issue && !(allowDeletedAsset && issue === "deleted")) return "changed";
     const owner = await assetOwner(host, listing.assetId);
     if (owner !== undefined && owner !== isin) return "asset-taken";
   }

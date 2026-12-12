@@ -1028,7 +1028,7 @@ test("listings: an asset changed during indexing prevents the owner repair write
     host.storage.set(listingKey(IND), serializeListing(listing));
     const ranked = await suggestListings(host, IND, "EXAMPLE INDUSTRIES LTD");
     host.hooks.push(({ name, phase, args }) => {
-      if (name === "storageSet" && phase === "after" && args[0] === INDEX_KEY) host.deleteAsset(asset.id);
+      if (name === "storageSet" && phase === "after" && args[0] === INDEX_KEY) asset.symbol = "MOVED";
     });
     const result = confirm
       ? await confirmListing(host, deps.locks, IND, ranked.options[0]!)
@@ -1036,4 +1036,43 @@ test("listings: an asset changed during indexing prevents the owner repair write
     assert.deepEqual(result, { ok: false, reason: "changed" });
     assert.equal(host.storage.has(listingOwnerKey("XNSE", "EXIND")), false);
   }
+});
+
+test("listings: repair keeps a deleted binding for Check Screen and refuses an unreadable asset", async () => {
+  const { repairListing, clearDeletedAsset, readListing } = await import("../src/host/index.ts");
+  for (const deleted of [true, false]) {
+    const { host, deps } = world();
+    const asset = host.addAsset({ symbol: "EXIND" });
+    const listing = { symbol: "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY", assetId: asset.id };
+    host.storage.set(listingKey(IND), serializeListing(listing));
+    host.build = "web";
+    if (deleted) host.deleteAsset(asset.id);
+    else host.assetProfile = async () => { throw new Error("unreadable"); };
+    assert.deepEqual(await repairListing(host, deps.locks, IND, listing),
+      deleted ? { ok: true, listing } : { ok: false, reason: "changed" });
+    assert.equal(host.storage.has(listingOwnerKey("XNSE", "EXIND")), deleted);
+    assert.deepEqual(await readListing(host, IND), listing);
+    if (deleted) {
+      assert.deepEqual(await clearDeletedAsset(host, deps.locks, IND), { ok: true });
+      const { assetId, ...unbound } = listing;
+      assert.deepEqual(await readListing(host, IND), unbound);
+    }
+  }
+});
+
+test("listings: BSE confirmation refuses a different scrip from the loaded row", async () => {
+  const { host, deps } = world();
+  host.loadExchangeTable = async () => ({ date: "2026-12-12", listings: { [IND]: ["", "999901", "share"] } });
+  const result = { symbol: "999902.BO", canonicalSymbol: "999902", canonicalExchangeMic: "XBOM",
+    currency: "INR", quoteType: "EQUITY" };
+  const ranked = await rankResults(host, IND, [result]);
+  assert.deepEqual(ranked.options[0]?.blocked, ["bse-scrip"]);
+  assert.deepEqual(await confirmListing(host, deps.locks, IND, { ...ranked.options[0]!, blocked: [] }),
+    { ok: false, reason: "bse-scrip" });
+  assert.equal(host.storage.has(listingKey(IND)), false);
+  const { repairListing } = await import("../src/host/index.ts");
+  const saved = ranked.options[0]!.listing!;
+  host.storage.set(listingKey(IND), serializeListing(saved));
+  assert.deepEqual(await repairListing(host, deps.locks, IND, saved), { ok: false, reason: "bse-scrip" });
+  assert.equal(host.storage.has(listingOwnerKey("XBOM", saved.symbol)), false);
 });

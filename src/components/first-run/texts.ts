@@ -11,6 +11,7 @@ export const CONFIRM_REFUSED: Record<Refusal, string> = {
   unprovable: "An archived account, or one whose record can't be read, may hold this security's trades, so its listing can't be changed.",
   "listing-taken": "That listing is already confirmed for another security.",
   "asset-taken": "That Wealthfolio asset is already another security's.",
+  "bse-scrip": "Choose the BSE scrip listed for this ISIN in the exchange table.",
   "other-isin": "The exchange table assigns that symbol to another ISIN.",
   "not-nse": "Choose an NSE listing, or a BSE listing for an ISIN the exchange table lists only on BSE.",
   "not-inr": "That listing isn't quoted in INR.",

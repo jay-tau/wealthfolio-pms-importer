@@ -597,10 +597,15 @@ order, starting at 0; a day is always complete in any export that covers it, so 
 
 ## 5. Securities and listings
 
-A repair restores the owner key of the exact persisted listing and checks any bound asset.
-It does not select a listing or consult the exchange table. After confirming a BSE listing,
-do not downgrade to 0.1.0, whose reader rejects BSE mappings. Use **Install from File** to install the newer zip
-over the existing add-on without uninstalling it.
+A repair restores ownership for the exact persisted mapping. It checks any bound asset and keeps
+a definitively deleted binding intact so the Check Screen can clear it. An unreadable or otherwise
+invalid binding prevents repair. A BSE confirmation requires the scrip in the loaded BSE-only row.
+Repair restores the saved scrip without selecting or changing it and refuses a mismatch when a
+loaded BSE-only row specifies a different scrip.
+
+Downgrading to 0.1.0 is unsupported after confirming a BSE listing because its reader rejects BSE
+mappings. Keep the newer zip and use **Install from File** to install it over the existing add-on
+without uninstalling it to regain access.
 
 - Trade and ledger rows name securities only by name. Open Lots and Capital Gain/Loss give the
   ISIN. A name mapped to two ISINs, or a traded name with no ISIN in the drop, blocks the import.
