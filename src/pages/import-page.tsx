@@ -267,6 +267,9 @@ export function ImportPage({ deps, spawn }: {
     setEvaluation(undefined);
     setProblem(undefined);
     if (kind === "reading") {
+      if (!job.current) selected.current = shownFiles;
+      setShownFiles(shownFiles);
+      setReplacement("");
       // (Equivalent mutant, step 8 sweep round 5 L4: with the drop's state gone, nothing reads the
       // ref's drop: a check needs the account the first run settles, and the first run never mounts.
       // The ref is the drop shown, so it goes too.)
