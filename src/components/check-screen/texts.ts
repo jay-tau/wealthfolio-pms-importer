@@ -30,12 +30,12 @@ export const CHECK_HINTS: Record<CheckId, string> = {
   C11: "These files give different activities for days already imported, or imported activities were changed or deleted in Wealthfolio. To start over: delete this account's activities from this add-on in Wealthfolio, forget the account in Settings below, then drop files from the account's inception.",
 };
 
-export const EXPORT_HINT = "Check the settings under How to export above. Choose Output: CSV instead of PDF or Excel, then drop all the files again.";
+export const EXPORT_HINT = "Check the settings under How to export above. Choose Output: CSV instead of PDF or Excel, then remove the file and add a corrected export.";
 
-const REPORT_LIMIT_HINT = "For an oversized date-range report, export a shorter period and align all the reports to it. If a required Open Lots or Portfolio Appraisal snapshot exceeds the limit, the import cannot proceed for that To Date.";
+const REPORT_LIMIT_HINT = "Remove the oversized file. For a date-range report, export a shorter period and align all the reports to it. If a required Open Lots or Portfolio Appraisal snapshot exceeds the limit, the import cannot proceed for that To Date.";
 const LAYOUT_HINT = "Check How to export above and re-export the named report in the required variant.";
 
-const MISSING_REPORT_HINT = "Drop all reports for the same period together again, including any missing or replaced report.";
+const MISSING_REPORT_HINT = "Add the missing report for the same period.";
 
 /** Hints for findings that need their own (others take their check's). */
 export const FINDING_HINTS: Partial<Record<string, string>> = {
@@ -47,7 +47,7 @@ export const FINDING_HINTS: Partial<Record<string, string>> = {
   "title-changed": LAYOUT_HINT,
   "field-count": LAYOUT_HINT,
   "period-line": LAYOUT_HINT,
-  "standard-open-lots": "After re-exporting Open Lots with the named settings, drop the complete set again.",
+  "standard-open-lots": "Remove the file and add Open Lots exported with the named settings.",
   "group-total": "Compare the named total with its lots in a fresh Open Lots export. If it still differs, ask the report provider to check the totals.",
   "duplicate-kind": "Remove the duplicate and drop one file per report.",
   "too-many-files": "Drop only one file per report for the period.",

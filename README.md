@@ -64,10 +64,10 @@ Replace `<version>` with the downloaded version in the command for your platform
    | Portfolio Appraisal | Set **As on date** to the period’s **To Date**. Keep **Show report for: Detail** and **Group by: Asset Class**. Checks cash and is needed when trades are still settling at the period’s end. |
    | Capital Register | Set **From Date** and **To Date**. Optional. Checks deposits. |
 
-2. **Drop them all at once** on the add-on's page (or choose them). The checklist ticks each report
-   as it's recognised; a file it doesn't recognise is named by its position only. Each selection
-   or drop replaces the previous one. If a report is missing or needs replacing, drop the complete
-   set for the same period again, including that report.
+2. **Add the reports** on the add-on's page by dropping or choosing them together or one at a time.
+   Use the same period for every export. Adding a new export of the same report replaces its file.
+   The list shows positions and report kinds. Use **×** to remove a file or **Clear all** to empty
+   the list. A successful import clears the list for the next period.
 3. **The first time**, answer the questions: which Wealthfolio account the statements go to (an
    empty INR securities account, or a new one named PMS), and each security's NSE listing (search for
    it if the right one isn't found). Each question is asked once.

@@ -253,11 +253,11 @@ test("combined limit and missing-report guidance asks for the complete set again
     if (missingBankBook) assert.ok(c1.findings.some(({ message }) => /Bank Book.*is missing/.test(message)));
     const hint = c1.hint!;
     if (code !== "too-many-fields") assert.match(hint, /required Open Lots or Portfolio Appraisal snapshot exceeds the limit/);
-    assert.match(hint, /Drop all reports for the same period together again, including any missing or replaced report/);
+    assert.match(hint, /Add the missing report for the same period/);
   }
   const { problems, statement } = readDrop(files.filter(([kind]) => kind !== "openLots").map(([, path]) => read(path)));
   assert.equal(statement, undefined);
-  assert.match(checkViews(problemReport(problems))[0].hint!, /Drop all reports for the same period together again, including any missing or replaced report/);
+  assert.match(checkViews(problemReport(problems))[0].hint!, /Add the missing report for the same period/);
 });
 
 test("a numeric refusal with a missing report still asks for the complete set again", () => {
@@ -265,7 +265,7 @@ test("a numeric refusal with a missing report still asks for the complete set ag
     problem("number-too-large", { file: 1, report: "openLots" }),
     problem("missing-bank-book"),
   ]))[0];
-  assert.match(c1.hint!, /Drop all reports for the same period together again, including any missing or replaced report/);
+  assert.match(c1.hint!, /Add the missing report for the same period/);
 });
 
 test("layout failures point to the required export variant", () => {

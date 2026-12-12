@@ -21,7 +21,7 @@ export const REPORT_NAMES: Record<ReportKind, string> = {
 };
 
 export const MISSING_TRADE_ISIN_TEXT =
-  "has a traded security whose ISIN isn't in the dropped files. Drop the complete set for the same period again, including an Open Lots report or Statement of Capital Gain/Loss that lists the security";
+  "has a traded security whose ISIN isn't in the dropped files. Add a corrected report for the same period: an Open Lots report or Statement of Capital Gain/Loss that lists the security";
 
 /** Each code has one fixed description. `unsupported` ones end with spec §9's sentence. */
 const CODES = {
