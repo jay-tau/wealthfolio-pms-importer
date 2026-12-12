@@ -659,6 +659,22 @@ test("browser listings: after the import, a listing change is blocked with its f
   assert.equal(await h(() => window.harness.snapshot()), before, "nothing written");
 });
 
+test("browser listings: Settings preserves saved NSE evidence in both searches", { skip }, async () => {
+  await reset();
+  await check(S01(), "NSE settings: first run");
+  await h((isin) => window.harness.claimListing(isin, "EXPOW", "XNSE"), ISIN.POW);
+  await check(S01(), "NSE settings: recheck", { firstRun: false });
+  await changeListing(ISIN.POW);
+  const card = mappingRow(ISIN.POW).locator("[data-listing-card]");
+  const reason = card.getByText("requires NSE, or BSE when no NSE listing is known");
+  await reason.waitFor();
+  await card.getByRole("textbox").fill("EXPOW.BO");
+  await card.getByRole("button", { name: "Search", exact: true }).click();
+  await reason.waitFor();
+  assert.equal(await card.getByRole("radio").isDisabled(), true);
+  assert.equal(await card.getByRole("button", { name: "Confirm this listing" }).isDisabled(), true);
+});
+
 test("browser listings: Settings shows the exchange of a saved BSE listing", { skip }, async () => {
   await reset();
   await check(S01(), "BSE settings: first run");
