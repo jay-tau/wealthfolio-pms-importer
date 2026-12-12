@@ -316,10 +316,10 @@ test("C10: an imported asset taking the old listing's identity during the owner 
 
 test("C11: another ISIN claiming the chosen existing asset during the owner write stops the confirmation", async () => {
   const w = world();
-  const pow = await suggestListings(w.host, POW);
+  const pow = await suggestListings(w.host, POW, "EXAMPLE POWER LTD");
   assert.equal((await confirmListing(w.host, w.deps.locks, POW, pow.options[pow.preselected!])).ok, true);
   const asset = w.host.addAsset({ symbol: "EXIND", name: "EXAMPLE INDUSTRIES LTD" });
-  const s = await suggestListings(w.host, IND);
+  const s = await suggestListings(w.host, IND, "EXAMPLE INDUSTRIES LTD");
   const option = s.options.find((o) => o.result.existingAssetId === asset.id)!;
   assert.ok(option);
   w.host.hooks.push((e) => {
@@ -335,7 +335,7 @@ test("C11: another ISIN claiming the chosen existing asset during the owner writ
 
 test("C12: the index losing the ISIN during the owner write stops the mapping; reconfirming repairs a missing entry", async () => {
   const w = world();
-  const s = await suggestListings(w.host, IND);
+  const s = await suggestListings(w.host, IND, "EXAMPLE INDUSTRIES LTD");
   const option = s.options[s.preselected!];
   let removed = false;
   w.host.hooks.push((e) => {
@@ -491,7 +491,7 @@ test("sweep: a created account given a foreign row before its choice is saved is
 
 test("sweep: a confirmation ends with the repair a reconfirmation makes: an owner key gone since it was written is written again", async () => {
   const w = world();
-  const s = await suggestListings(w.host, IND);
+  const s = await suggestListings(w.host, IND, "EXAMPLE INDUSTRIES LTD");
   const option = s.options[s.preselected!];
   const owner = listingOwnerKey(option.listing!.exchangeMic, option.listing!.symbol);
   w.host.hooks.push((e) => {

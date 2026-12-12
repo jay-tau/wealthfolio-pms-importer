@@ -131,23 +131,28 @@ async function settle(timeout = 60_000) {
 /** Answers the first-run questions as a user would: a new account, then each card's preselected listing. */
 async function answerFirstRun({ create = true, until = "[data-verdict]" } = {}) {
   const end = Date.now() + 60_000;
+  const enabled = frame.locator("button:enabled");
   while (Date.now() < end) {
     if (await frame.locator(until).count()) return;
-    const createButton = button("Create an account named PMS");
-    if (create && (await createButton.count()) && (await createButton.isEnabled())) {
+    const createButton = button("Create an account named PMS").and(enabled);
+    if (create && await createButton.count()) {
       await createButton.click();
       await sleep(30);
       continue;
     }
-    let clicked = false;
-    for (const b of await button("Confirm this listing").all()) {
-      if (await b.isEnabled()) {
-        await b.click();
-        clicked = true;
-        break;
-      }
+    const matched = button("Confirm all matched").and(enabled);
+    if (await matched.count()) {
+      await matched.click();
+      await sleep(30);
+      continue;
     }
-    await sleep(clicked ? 30 : 50);
+    const confirm = button("Confirm this listing").and(enabled).first();
+    if (await confirm.count()) {
+      await confirm.click();
+      await sleep(30);
+      continue;
+    }
+    await sleep(50);
   }
   throw new Error("the first run didn't finish");
 }
@@ -595,7 +600,7 @@ test("browser listings: a wrong listing confirmed in the first run is changed in
   await dropFiles(S01());
   assert.equal(await settle(), "first-run");
   // The ETF confirmed as its asset manager's share: a listing whose kind differs, confirmable.
-  await firstRunPicking({ [ISIN.ETF]: { pick: /^EXAMC\b/ } });
+  await firstRunPicking({ [ISIN.ETF]: { search: "EXAMC", pick: /^EXAMC\b/ } });
   await settleChecked();
   assert.equal((await h((i) => window.harness.mapping(i), ISIN.ETF)).symbol, "EXAMC");
   // Settings lists the ISIN and its listing; changing it searches by the ISIN, and the right one is confirmed.
@@ -653,6 +658,55 @@ test("browser listings: after the import, a listing change is blocked with its f
   assert.equal(await h(() => window.harness.snapshot()), before, "nothing written");
 });
 
+test("browser listings: Settings applies the table venue rule in both searches", { skip }, async () => {
+  await reset();
+  await check(S01(), "NSE settings: first run");
+  await h((isin) => window.harness.claimListing(isin, "EXPOW", "XNSE"), ISIN.POW);
+  await check(S01(), "NSE settings: recheck", { firstRun: false });
+  await changeListing(ISIN.POW);
+  const card = mappingRow(ISIN.POW).locator("[data-listing-card]");
+  const reason = card.getByText("requires NSE, or a BSE-only row in the exchange table");
+  await reason.waitFor();
+  await card.getByRole("textbox").fill("EXPOW.BO");
+  await card.getByRole("button", { name: "Search", exact: true }).click();
+  await reason.waitFor();
+  assert.equal(await card.getByRole("radio").isDisabled(), true);
+  assert.equal(await card.getByRole("button", { name: "Confirm this listing" }).isDisabled(), true);
+});
+
+test("browser listings: Settings refuses a mapping changed after opening the card", { skip }, async () => {
+  await reset();
+  await check(S01(), "Settings stale mapping: first run");
+  await changeListing(ISIN.IND);
+  const card = mappingRow(ISIN.IND).locator("[data-listing-card]");
+  await card.getByRole("radio", { name: /^EXIND/ }).check();
+  await h((isin) => window.harness.claimListing(isin, "EXOTHER", "XNSE"), ISIN.IND);
+  if (process.env.PMS_SETTINGS_REFRESH_DELAY) {
+    await h((delay) => window.harness.setLatency(delay), Number(process.env.PMS_SETTINGS_REFRESH_DELAY));
+  }
+  await dropFiles(S01());
+  await settleChecked();
+  if (process.env.PMS_SETTINGS_REFRESH_DELAY) await h(() => window.harness.clearHooks());
+  await mappingRow(ISIN.IND).getByText(/EXOTHER on NSE/).waitFor();
+  assert.equal(await card.getByRole("radio", { name: /^EXIND/ }).isChecked(), true);
+  await card.getByRole("button", { name: "Confirm this listing" }).click();
+  await mappingRow(ISIN.IND).getByText(/EXOTHER on NSE/).waitFor();
+  await card.getByText("Something this confirmation depends on changed").waitFor();
+  await frame.waitForFunction(() => {
+    const radio = document.querySelector('[data-mapping="INE000X01014"] input[type="radio"]');
+    return radio && !radio.checked;
+  });
+  assert.equal((await h((isin) => window.harness.mapping(isin), ISIN.IND)).symbol, "EXOTHER");
+});
+
+test("browser listings: Settings shows the exchange of a saved BSE listing", { skip }, async () => {
+  await reset();
+  await check(S01(), "BSE settings: first run");
+  await h((isin) => window.harness.claimListing(isin, "999901", "XBOM"), ISIN.IND);
+  await check(S01(), "BSE settings: recheck", { firstRun: false });
+  await mappingRow(ISIN.IND).getByText(`ISIN ${ISIN.IND}: 999901 on BSE`).waitFor();
+});
+
 test("browser listings: listing-spelling's way out: release the unsent import, change the listing in Settings, drop again", { skip }, async () => {
   await reset();
   // A migrated asset whose symbol Wealthfolio would respell (lower case), confirmed by a typed search.
@@ -682,7 +736,7 @@ test("browser listings: listing-spelling's way out: release the unsent import, c
   await frame.locator('section[aria-label="Settings"]').getByText("Released: the unfinished import is cleared.").waitFor();
   await changeListing(ISIN.IND);
   const c = mappingRow(ISIN.IND).locator("[data-listing-card]");
-  await c.getByRole("radio", { name: /^EXIND\b/ }).waitFor();
+  await c.getByRole("radio", { name: /^EXIND\b/ }).check();
   await c.getByRole("button", { name: "Confirm this listing" }).click();
   await mappingRow(ISIN.IND).getByText("Listing changed. Drop the files again to check them with it.").waitFor();
   assert.equal((await h((i) => window.harness.mapping(i), ISIN.IND)).symbol, "EXIND");
@@ -874,7 +928,7 @@ test("browser turns: the old listing row's automatic search leaves the replaceme
     window.harness.failListingsIndex();
   });
   await card.getByRole("button", { name: "Confirm this listing" }).click();
-  const reason = "That listing is already confirmed for another security.";
+  const reason = "Something this confirmation depends on changed";
   const refusal = card.getByText(reason);
   await refusal.waitFor();
   await frame.waitForFunction(() => window.harness.heldCalls("read-back") === 1);

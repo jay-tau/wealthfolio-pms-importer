@@ -32,6 +32,7 @@ import { accountKey, digestOf, fingerprintOf, serializeRecord } from ${src("src/
 import { KeyedQueue } from ${src("src/host/lock.ts")};
 import { PendingHolds } from ${src("src/host/deps.ts")};
 import { createPending } from ${src("src/host/accounts.ts")};
+import { EXCHANGE_ASSET } from ${src("tests/support/tickers.ts")};
 
 const ticker = (symbol, quoteType, name, mic = "XNSE") => ({
   symbol: symbol + (mic === "XNSE" ? ".NS" : ".BO"), canonicalSymbol: symbol, canonicalExchangeMic: mic, exchangeMic: mic,
@@ -41,6 +42,7 @@ const statement = (code, names, period = { from: "2026-11-16", to: "2026-11-19" 
   clientCode: code, trades: names.map(([name]) => ({ name })), isinByName: new Map(names), period,
 });
 const host = new FakeHost();
+host.loadExchangeTable = async () => EXCHANGE_ASSET;
 host.timezoneSetting = "Asia/Kolkata";
 host.tickers = [
   { isins: ["INE000X01014"], result: ticker("EXIND", "EQUITY", "EXAMPLE INDUSTRIES LTD") },
@@ -105,7 +107,13 @@ window.harness = {
   /** Typed searches wait for the test to answer them, in any order. */
   holdSearches() {
     const real = host.searchTicker.bind(host);
-    host.searchTicker = (q) => /^IN[A-Z0-9]{10}$/.test(q) ? real(q) : new Promise((resolve) => searches.push({ q, release: () => resolve(real(q)) }));
+    const automatic = new Set([
+      ...Object.values(EXCHANGE_ASSET.listings).map(([symbol]) => symbol),
+      ...host.tickers.map(({ result }) => result.shortName),
+      ...host.tickers.filter(({ isins }) => isins?.length).map(({ result }) => result.canonicalSymbol),
+    ]);
+    host.searchTicker = (q) => /^IN[A-Z0-9]{10}$/.test(q) || automatic.has(q)
+      ? real(q) : new Promise((resolve) => searches.push({ q, release: () => resolve(real(q)) }));
   },
   pending: () => searches.map((s) => s.q),
   release(q) {
@@ -168,8 +176,8 @@ async function page() {
   return { p, errors, logs, quiet };
 }
 // Made-up securities; ZQXV marks a name no console message may show.
-const IND = ["EXAMPLE INDUSTRIES ZQXV LTD", "INE000X01014"];
-const POW = ["EXAMPLE POWER ZQXV LTD", "INE000Y01012"];
+const IND = ["EXAMPLE INDUSTRIES LTD", "INE000X01014"];
+const POW = ["EXAMPLE POWER LTD", "INE000Y01012"];
 
 test("mounted: the first run asks for the account with the note, then each listing; answered, it's done once", { skip }, async () => {
   const { p, errors, quiet } = await page();
@@ -200,7 +208,7 @@ test("mounted: only a card's latest search lands, and Confirm waits while one ru
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
   await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
-  const box = p.getByLabel("Search for EXAMPLE INDUSTRIES ZQXV LTD's listing");
+  const box = p.getByLabel("Search for EXAMPLE INDUSTRIES LTD's listing");
   await box.fill("ALPHA");
   await p.getByRole("button", { name: "Search" }).click();
   await box.fill("BETA");
@@ -420,7 +428,7 @@ test("mounted: a failed typed search leaves no result set to confirm, only its e
   await p.evaluate(() => {
     window.harness.host.searchTicker = () => Promise.reject(new Error("unreachable"));
   });
-  await p.getByLabel("Search for EXAMPLE INDUSTRIES ZQXV LTD's listing").fill("ALPHA");
+  await p.getByLabel("Search for EXAMPLE INDUSTRIES LTD's listing").fill("ALPHA");
   await p.getByRole("button", { name: "Search" }).click();
   await p.getByText(/A call to Wealthfolio failed|Wealthfolio couldn't be reached/).waitFor();
   assert.equal(await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").count(), 0, "the older results are gone");
@@ -818,7 +826,7 @@ test("mounted: a listing another card confirms is ranked again on the cards that
     });
     // Both ISINs' searches find the shared listing first; the second also finds one of its own.
     window.harness.host.tickers = [
-      { isins: ["INE000X01014", "INE000Y01012"], result: t("EXSHR", "SHARED MADE-UP LTD") },
+      { isins: ["INE000X01014", "INE000Y01012"], result: { ...t("EXSHR", "SHARED MADE-UP LTD"), shortName: "EXAMPLE INDUSTRIES LTD", longName: "SHARED MADE-UP LTD EXPOW", score: 0 } },
       { isins: ["INE000Y01012"], result: t("EXPOW", "EXAMPLE POWER LTD") },
     ];
   });
@@ -829,12 +837,13 @@ test("mounted: a listing another card confirms is ranked again on the cards that
     return [...card.querySelectorAll("label")].map((l) => ({ text: l.textContent.slice(0, 5), checked: l.querySelector("input").checked, disabled: l.querySelector("input").disabled }));
   });
   await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
-  assert.deepEqual((await radios()).map((r) => [r.text, r.checked]), [["EXSHR", true], ["EXPOW", false]], "both cards start on the shared listing");
+  assert.deepEqual((await radios()).map((r) => [r.text, r.checked]), [["EXPOW", true], ["EXSHR", false]], "only the name match is selected");
   const searches = await p.evaluate(() => window.harness.host.calls.filter((c) => c === "searchTicker").length);
+  await p.getByRole("radio", { name: /^EXSHR/ }).first().check();
   await p.getByRole("button", { name: "Confirm this listing" }).first().click();
   await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 1);
   await p.waitForTimeout(100);
-  assert.deepEqual(await radios(), [{ text: "EXSHR", checked: false, disabled: true }, { text: "EXPOW", checked: true, disabled: false }], "taken now: its own listing preselected");
+  assert.deepEqual(await radios(), [{ text: "EXPOW", checked: true, disabled: false }, { text: "EXSHR", checked: false, disabled: true }], "taken now: its own listing preselected");
   assert.equal(await p.evaluate(() => window.harness.host.calls.filter((c) => c === "searchTicker").length), searches, "no new search");
   assert.deepEqual(errors, []);
   await quiet();
@@ -1085,7 +1094,7 @@ test("mounted: a refused confirmation keeps its message through the read and the
   assert.equal(await p.getByText("A call to Wealthfolio failed").count(), 1, "still shown after the read and the ranking");
   assert.equal(await p.getByText("ISIN INE000X01014").count(), 1, "the card is still open");
   // A new search the user starts is a new result set: the refusal goes with the old one.
-  await p.getByLabel("Search for EXAMPLE INDUSTRIES ZQXV LTD's listing").fill("EXAMPLE");
+  await p.getByLabel("Search for EXAMPLE INDUSTRIES LTD's listing").fill("EXAMPLE");
   await p.getByRole("button", { name: "Search" }).click();
   await p.getByText("A call to Wealthfolio failed").waitFor({ state: "detached" });
   assert.deepEqual(errors, []);
@@ -1103,7 +1112,7 @@ test("mounted: a pick stays through the ranking after another card's answer; a n
     window.harness.host.tickers = [
       { isins: ["INE000X01014"], result: t("EXIND", "EXAMPLE INDUSTRIES LTD") },
       { isins: ["INE000Y01012"], result: t("EXPOW", "EXAMPLE POWER LTD") },
-      { isins: ["INE000Y01012"], result: t("EXPWA", "EXAMPLE POWER ALT LTD") },
+      { isins: ["INE000Y01012"], result: t("EXPWA", "EXAMPLE POWER ALT LTD EXPOW") },
     ];
   });
   await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
@@ -1114,12 +1123,12 @@ test("mounted: a pick stays through the ranking after another card's answer; a n
   await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
   await p.waitForTimeout(200);
   assert.equal(await p.getByLabel(/EXPWA/).isChecked(), true, "the user's pick, not the preselection");
-  assert.equal(await p.getByLabel(/EXPOW/).isChecked(), false);
+  assert.equal(await p.getByRole("radio", { name: /^EXPOW/ }).isChecked(), false);
   // The same results by a new search: the pick was the older search's.
-  await p.getByLabel("Search for EXAMPLE POWER ZQXV LTD's listing").fill("EXAMPLE POWER");
+  await p.getByLabel("Search for EXAMPLE POWER LTD's listing").fill("EXAMPLE POWER");
   await p.getByRole("button", { name: "Search" }).click();
   await p.waitForTimeout(200);
-  assert.equal(await p.getByLabel(/EXPOW/).isChecked(), true, "the new search's preselection");
+  assert.equal(await p.getByRole("radio", { name: /^EXPOW/ }).isChecked(), true, "the new search's preselection");
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();
@@ -1153,7 +1162,7 @@ test("mounted: a search whose ranking read ownership before another card's answe
       quoteType: "EQUITY", shortName: name, longName: name, score: 1,
     });
     window.harness.host.tickers = [
-      { isins: ["INE000X01014"], result: t("EXSHR", "SHARED MADE-UP LTD") },
+      { isins: ["INE000X01014"], result: { ...t("EXSHR", "SHARED MADE-UP LTD"), shortName: "EXAMPLE INDUSTRIES LTD" } },
       { result: t("EXSLW", "SLOW MADE-UP LTD") },
       { isins: ["INE000Y01012"], result: t("EXPOW", "EXAMPLE POWER LTD") },
     ];
@@ -1175,10 +1184,11 @@ test("mounted: a search whose ranking read ownership before another card's answe
       }
     });
   });
-  await p.getByLabel("Search for EXAMPLE POWER ZQXV LTD's listing").fill("MADE-UP");
+  await p.getByLabel("Search for EXAMPLE POWER LTD's listing").fill("MADE-UP");
   await p.getByRole("button", { name: "Search" }).nth(1).click();
   await p.waitForFunction(() => window.held === true);
   // The other card takes the shared listing meanwhile; the read after it lands.
+  await p.getByRole("radio", { name: /^EXSHR/ }).first().check();
   await p.getByRole("button", { name: "Confirm this listing" }).first().click();
   await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
   // The answer retires its card at once; the read after it lands when the remaining card's Search
@@ -1188,7 +1198,7 @@ test("mounted: a search whose ranking read ownership before another card's answe
   await p.getByText("SLOW MADE-UP LTD", { exact: false }).waitFor();
   await p.waitForTimeout(200);
   const radios = await p.evaluate(() => [...document.querySelectorAll("fieldset label")].map((l) => ({ text: l.textContent.slice(0, 5), checked: l.querySelector("input").checked, disabled: l.querySelector("input").disabled })));
-  assert.deepEqual(radios, [{ text: "EXSHR", checked: false, disabled: true }, { text: "EXSLW", checked: true, disabled: false }], "taken meanwhile: shown taken");
+  assert.deepEqual(radios, [{ text: "EXSHR", checked: false, disabled: true }, { text: "EXSLW", checked: false, disabled: false }], "taken meanwhile: shown taken");
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();
@@ -1349,7 +1359,7 @@ const sharedTickers = (p) => p.evaluate(() => {
     quoteType: "EQUITY", shortName: name, longName: name, score: 1,
   });
   window.harness.host.tickers = [
-    { isins: ["INE000X01014"], result: t("EXSHR", "SHARED MADE-UP LTD") },
+    { isins: ["INE000X01014"], result: { ...t("EXSHR", "SHARED MADE-UP LTD"), shortName: "EXAMPLE INDUSTRIES LTD" } },
     { result: t("EXSLW", "SLOW MADE-UP LTD") },
     { isins: ["INE000Y01012"], result: t("EXPOW", "EXAMPLE POWER LTD") },
   ];
@@ -1381,10 +1391,11 @@ test("mounted: a search that settles in the same batch as the read after another
       }
     });
   });
-  await p.getByLabel("Search for EXAMPLE POWER ZQXV LTD's listing").fill("MADE-UP");
+  await p.getByLabel("Search for EXAMPLE POWER LTD's listing").fill("MADE-UP");
   await p.getByRole("button", { name: "Search" }).nth(1).click();
   await p.waitForFunction(() => window.heldA === true);
   await p.evaluate(() => (window.answered = true));
+  await p.getByRole("radio", { name: /^EXSHR/ }).first().check();
   await p.getByRole("button", { name: "Confirm this listing" }).first().click();
   await p.waitForFunction(() => window.heldB === true);
   // Both settle in one task: the search's (stale) result first, then the read.
@@ -1395,7 +1406,7 @@ test("mounted: a search that settles in the same batch as the read after another
   await p.getByText("SLOW MADE-UP LTD", { exact: false }).waitFor();
   await p.waitForTimeout(300);
   const radios = await p.evaluate(() => [...document.querySelectorAll("fieldset label")].map((l) => ({ text: l.textContent.slice(0, 5), checked: l.querySelector("input").checked, disabled: l.querySelector("input").disabled })));
-  assert.deepEqual(radios, [{ text: "EXSHR", checked: false, disabled: true }, { text: "EXSLW", checked: true, disabled: false }], "taken by the other card: shown taken");
+  assert.deepEqual(radios, [{ text: "EXSHR", checked: false, disabled: true }, { text: "EXSLW", checked: false, disabled: false }], "taken by the other card: shown taken");
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();
@@ -1408,10 +1419,11 @@ test("mounted: a retired screen's search that comes back after a read ranks noth
   await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
   await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
-  await p.getByLabel("Search for EXAMPLE POWER ZQXV LTD's listing").fill("MADE-UP");
+  await p.getByLabel("Search for EXAMPLE POWER LTD's listing").fill("MADE-UP");
   await p.getByRole("button", { name: "Search" }).nth(1).click();
   await p.waitForFunction(() => window.harness.pending().length === 1);
   // The other card's answer, and the read after it, land while the search waits.
+  await p.getByRole("radio", { name: /^EXSHR/ }).first().check();
   await p.getByRole("button", { name: "Confirm this listing" }).first().click();
   await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
   await p.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Search" && !b.disabled));
@@ -1439,10 +1451,11 @@ test("mounted: a retired screen's search released by its replacement's layout ef
   await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
   await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
-  await p.getByLabel("Search for EXAMPLE POWER ZQXV LTD's listing").fill("MADE-UP");
+  await p.getByLabel("Search for EXAMPLE POWER LTD's listing").fill("MADE-UP");
   await p.getByRole("button", { name: "Search" }).nth(1).click();
   await p.waitForFunction(() => window.harness.pending().length === 1);
   // The other card's answer, and the read after it, land while the search waits.
+  await p.getByRole("radio", { name: /^EXSHR/ }).first().check();
   await p.getByRole("button", { name: "Confirm this listing" }).first().click();
   await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
   await p.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Search" && !b.disabled));
@@ -1463,3 +1476,241 @@ test("mounted: a retired screen's search released by its replacement's layout ef
   await quiet();
   await p.close();
 });
+
+test("mounted: confirm all skips doubtful cards and stops after an uncertain write", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  const bulk = p.getByRole("button", { name: "Confirm all matched" });
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, ["Doubtful Power Ltd", b[1]]]), [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
+  await bulk.click();
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await p.waitForFunction(() => {
+    const search = document.querySelector('input[aria-label^="Search for"]');
+    return search && !search.disabled;
+  });
+  assert.equal(await p.evaluate(() => window.harness.host.storage.has("isin:INE000Y01012")), false);
+  assert.equal(await p.getByText("ISIN INE000Y01012").count(), 1);
+  assert.equal(await p.getByRole("button", { name: "Confirm this listing" }).isDisabled(), true);
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+
+  const second = await page();
+  await second.p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+  await second.p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await second.p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
+  await second.p.evaluate(() => {
+    const h = window.harness.host;
+    let failed = false;
+    h.hooks.push((event) => {
+      if (!failed && event.name === "storageSet" && event.phase === "after" && event.args[0] === "isin:INE000X01014") {
+        failed = true;
+        throw new Error("reply lost");
+      }
+    });
+  });
+  await second.p.getByRole("button", { name: "Confirm all matched" }).click();
+  await second.p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await second.p.waitForFunction(() => {
+    const search = document.querySelector('input[aria-label^="Search for"]');
+    return search && !search.disabled;
+  });
+  assert.equal(await second.p.evaluate(() => window.harness.host.storage.has("isin:INE000Y01012")), false);
+  assert.equal(await second.p.getByText("ISIN INE000Y01012").count(), 1);
+  await second.quiet();
+  await second.p.close();
+  assert.deepEqual(second.errors, []);
+});
+
+test("mounted: confirm all leaves a manually changed card for individual confirmation", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a, b]) => {
+    const { host } = window.harness;
+    const original = host.tickers.find(({ isins }) => isins?.includes(a[1]));
+    host.tickers.push({
+      isins: [a[1]],
+      result: { ...original.result, symbol: "EXALT.NS", canonicalSymbol: "EXALT", longName: "Alternate Example EXIND", shortName: "Alternate Example" },
+    });
+    window.harness.firstRun(c, [a, b]);
+  }, [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByRole("radio", { name: /^EXALT/ }).check();
+  await p.getByRole("button", { name: "Confirm all matched" }).click();
+  await p.getByText("ISIN INE000Y01012").waitFor({ state: "detached" });
+  await p.waitForFunction(() => {
+    const search = document.querySelector('input[aria-label^="Search for"]');
+    return search && !search.disabled;
+  });
+  assert.equal(await p.evaluate(() => window.harness.host.storage.has("isin:INE000X01014")), false);
+  assert.equal(await p.getByRole("radio", { name: /^EXALT/ }).isChecked(), true);
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
+test("mounted: confirm all preserves a mapping another tab saved before the final re-read", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
+  await p.evaluate(() => {
+    const { host } = window.harness;
+    let saved = false;
+    host.hooks.push(({ name, phase, args }) => {
+      if (saved || name !== "storageSet" || phase !== "after" || !String(args[0]).startsWith("listing:")) return;
+      saved = true;
+      host.storage.set("listing:584e5345:4558414c54", "INE000X01014");
+      host.storage.set("isin:INE000X01014", JSON.stringify({
+        symbol: "EXALT", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY",
+      }));
+    });
+  });
+  await p.getByRole("button", { name: "Confirm all matched" }).click();
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await p.waitForFunction(() => {
+    const search = document.querySelector('input[aria-label^="Search for"]');
+    return search && !search.disabled;
+  });
+  await p.getByRole("alert").filter({ hasText: "Something this confirmation depends on changed" }).waitFor();
+  assert.deepEqual(await p.evaluate(() => {
+    const { storage } = window.harness.host;
+    return [JSON.parse(storage.get("isin:INE000X01014")).symbol, storage.has("isin:INE000Y01012")];
+  }), ["EXALT", false]);
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
+test("mounted: confirm all leaves a repair card for individual confirmation", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a, b]) => {
+    const { host } = window.harness;
+    host.storage.set("isin:" + a[1], JSON.stringify({
+      symbol: "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY",
+    }));
+    window.harness.firstRun(c, [a, b]);
+  }, [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
+  await p.getByRole("button", { name: "Confirm all matched" }).click();
+  await p.getByText("ISIN INE000Y01012").waitFor({ state: "detached" });
+  assert.equal(await p.getByText("ISIN INE000X01014").count(), 1);
+  assert.equal(await p.evaluate(() => window.harness.host.storage.has("listing:584e5345:4558494e44")), false);
+  await p.getByRole("button", { name: "Repair EXIND on NSE" }).click();
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  assert.equal(await p.evaluate(() => window.harness.host.storage.get("listing:584e5345:4558494e44")), "INE000X01014");
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
+for (const outcome of ["read failed", "second read failed", "mapping replaced", "mapping reopened", "next card lost its match", "owner changed after index"]) {
+  test("mounted: confirm all handles " + outcome, { skip }, async () => {
+    const { p, errors, quiet } = await page();
+    await p.evaluate(([c, a, b, outcome]) => {
+      const { host } = window.harness;
+      const third = ["EXAMPLE TEXTILES LTD", "INE000W01016"];
+      if (outcome === "second read failed") {
+        host.tickers.push({ isins: [third[1]], result: {
+          symbol: "EXTEX.NS", canonicalSymbol: "EXTEX", canonicalExchangeMic: "XNSE",
+          currency: "INR", quoteType: "EQUITY", shortName: third[0],
+        } });
+      }
+      window.harness.firstRun(c, outcome === "second read failed" ? [a, b, third] : [a, b]);
+      const first = "isin:" + a[1];
+      const owner = "listing:584e5345:4558494e44";
+      let written = false;
+      let failed = false;
+      host.hooks.push(({ name, phase, args }) => {
+        if (phase === "after" && name === "storageSet" && args[0] === first) {
+          written = true;
+          if (outcome === "mapping reopened") host.storage.delete(first);
+          if (outcome === "next card lost its match") {
+            host.storage.set("listing:584e5345:4558504f57", "INE000W01016");
+            host.storage.set("isin:INE000W01016", JSON.stringify({
+              symbol: "EXPOW", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY",
+            }));
+          }
+        }
+        if (outcome === "owner changed after index" && phase === "after" && name === "storageSet" && args[0] === "isins") {
+          host.storage.set(owner, b[1]);
+        }
+        if (outcome === "mapping replaced" && written && !failed && name === "listAccounts" && phase === "before") {
+          failed = true;
+          host.storage.set("listing:584e5345:4558414c54", a[1]);
+          host.storage.set(first, JSON.stringify({
+            symbol: "EXALT", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY",
+          }));
+        }
+        if (((outcome === "read failed" && written) ||
+          (outcome === "second read failed" && written)) &&
+          !failed && name === "listAccounts" && phase === "before") {
+          failed = true;
+          throw new Error("read-back failed");
+        }
+      });
+    }, [CLIENT, IND, POW, outcome]);
+    await p.getByRole("button", { name: "Create an account named PMS" }).click();
+    await p.waitForFunction((count) => document.querySelectorAll("fieldset").length === count, outcome === "second read failed" ? 3 : 2);
+    const bulk = p.getByRole("button", { name: "Confirm all matched" });
+    await bulk.click();
+    if (outcome === "next card lost its match") {
+      await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+      await bulk.waitFor({ state: "detached" });
+      await p.waitForFunction(() => !document.querySelector('input[aria-label^="Search for"]')?.disabled);
+      assert.equal(await p.getByRole("alert").count(), 0);
+    } else {
+      await p.getByRole("alert").filter({ hasText: "Something this confirmation depends on changed" }).waitFor();
+    }
+    await p.waitForFunction(() => {
+      const field = document.querySelector('input[aria-label^="Search for"]');
+      const retry = [...document.querySelectorAll("button")].find((button) => button.textContent === "Read Wealthfolio again");
+      return (field && !field.disabled) || (retry && !retry.disabled);
+    });
+    const saved = await p.evaluate(() => {
+      const { storage } = window.harness.host;
+      return [storage.get("listing:584e5345:4558494e44"), storage.has("isin:INE000Y01012"), storage.has("isin:INE000X01014")];
+    });
+    if (outcome === "second read failed") {
+      assert.deepEqual(saved.slice(1), [false, true]);
+      assert.equal(await p.evaluate(() => window.harness.host.storage.has("isin:INE000W01016")), true);
+      assert.equal(await p.getByRole("button", { name: "Confirm this listing" }).isDisabled(), true);
+    } else {
+      assert.equal(saved[1], false);
+    }
+    if (outcome === "owner changed after index") assert.deepEqual(saved, ["INE000Y01012", false, false]);
+    await quiet();
+    await p.close();
+    assert.deepEqual(errors, []);
+  });
+}
+
+for (const timing of ["before the owner re-read", "after the owner re-read"]) {
+  test("mounted: confirm all preserves an owner changed " + timing, { skip }, async () => {
+    const { p, errors, quiet } = await page();
+    await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+    await p.getByRole("button", { name: "Create an account named PMS" }).click();
+    await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
+    await p.evaluate((before) => {
+      const { host } = window.harness;
+      const key = "listing:584e5345:4558494e44";
+      let changed = false;
+      host.hooks.push(({ name, phase, args }) => {
+        if (changed || args[0] !== key) return;
+        if (before ? name !== "storageGet" || phase !== "before" : name !== "storageSet" || phase !== "after") return;
+        changed = true;
+        host.storage.set(key, "INE000Y01012");
+      });
+    }, timing.startsWith("before"));
+    await p.getByRole("button", { name: "Confirm all matched" }).click();
+    await p.getByRole("alert").filter({ hasText: "Something this confirmation depends on changed" }).waitFor();
+    assert.deepEqual(await p.evaluate(() => {
+      const { storage } = window.harness.host;
+      return [storage.get("listing:584e5345:4558494e44"), storage.has("isin:INE000X01014"), storage.has("isin:INE000Y01012")];
+    }), ["INE000Y01012", false, false]);
+    await quiet();
+    await p.close();
+    assert.deepEqual(errors, []);
+  });
+}

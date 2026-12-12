@@ -8,6 +8,7 @@ import { ADDON_ID, STORAGE_PAYLOAD_LIMIT, type AccountRecord, accountKey, digest
 import { Fraction } from "../src/core/fraction.ts";
 import { accountFindings } from "../src/core/index.ts";
 import { Decimal } from "../src/wealthspectrum/decimal.ts";
+import { sdkPort } from "../src/host/sdk.ts";
 import { FakeHost } from "../src/host/fake.ts";
 import {
   type HostAccount, type ImportRow, type ListingOption, HostError, KeyedQueue, NEW_ACCOUNT, RECORD_PREFIX, accountChoices, accountFacts, assetOwnerKey, canonicalInstrumentType,
@@ -354,14 +355,14 @@ test("listings: canonical instrument types and the ISIN's kind", () => {
 test("listings: only valid ISINs are searched; the top NSE INR result is preselected, never a BSE one ranked first or a look-alike", async () => {
   const w = world();
   // The made-up tickers rank BSE first for POW, and the AMC's share first for the ETF.
-  const pow = await suggestListings(w.host, POW);
+  const pow = await suggestListings(w.host, POW, "EXAMPLE POWER LTD");
   assert.deepEqual(pow.options.map((o) => [o.listing?.symbol, o.listing?.exchangeMic, o.blocked]), [["EXPOW", "XNSE", []], ["EXPOW", "XBOM", ["not-nse"]]]);
   assert.equal(pow.preselected, 0);
-  const etf = await suggestListings(w.host, ETF);
-  assert.deepEqual(etf.options.map((o) => [o.listing?.symbol, o.kind]), [["EXAMC", "differs"], ["EXETF", "fits"]]);
-  assert.equal(etf.preselected, 1, "the ETF, not its asset manager's share");
-  assert.equal(etf.options[1].listing?.instrumentType, "EQUITY", "stored as Wealthfolio's canonical type");
-  assert.equal(etf.options[1].listing?.symbol, "EXETF", "the canonical symbol, not the provider's .NS");
+  const etf = await suggestListings(w.host, ETF, "EXAMPLE NIFTY 50 ETF");
+  const etfMatch = etf.options[etf.preselected!];
+  assert.equal(etfMatch?.kind, "fits");
+  assert.equal(etfMatch?.listing?.instrumentType, "EQUITY");
+  assert.equal(etfMatch?.listing?.symbol, "EXETF");
   const calls = w.host.calls.length;
   for (const bad of ["INE000X01015", "INE000X0101", "ine000x01014", "XX"]) assert.deepEqual(await suggestListings(w.host, bad), { options: [], searched: false });
   assert.equal(w.host.calls.length, calls, "an invalid ISIN is never sent");
@@ -376,12 +377,13 @@ test("listings: only valid ISINs are searched; the top NSE INR result is presele
 
 const optionFor = async (w: ReturnType<typeof world>, isin: string): Promise<ListingOption> => {
   const s = await suggestListings(w.host, isin);
-  return s.options[s.preselected!];
+  return s.options.find((o) => !o.blocked.length && o.kind === "fits")!;
 };
 
 test("listings: each listing and each asset maps to one ISIN; a mapping with imported activities can't change", async () => {
   const w = world();
   const { host } = w;
+  host.loadExchangeTable = async () => ({ date: "2026-12-12", listings: {} });
   const locks = w.deps.locks;
   const ind = await optionFor(w, IND);
   assert.deepEqual(await confirmListing(host, locks, IND, ind), { ok: true, listing: ind.listing });
@@ -654,4 +656,365 @@ test("the wait gives up at the deadline, with a clock that moves only when told:
   for (let i = 0; i < 40 && outcome === "pending"; i++) await settle();
   assert.ok(typeof outcome === "object" && (outcome as { kind: string; error: { code: string } }).error.code === "holdings-timeout", "it ended at the deadline");
   assert.equal(clock.sleepers(), 0);
+});
+
+test("listings: exchange table searches the NSE symbol and allows an exact BSE-only match", async () => {
+  const { host, deps } = world();
+  const queries: string[] = [];
+  host.searchTicker = async (query) => {
+    queries.push(query);
+    if (query === "MOONWORK") return [
+      { symbol: "999901.BO", canonicalSymbol: "999901", canonicalExchangeMic: "XBOM", currency: "INR", quoteType: "EQUITY" },
+      { symbol: "MOONWORK.NS", shortName: "Moonwork Limited", canonicalSymbol: "MOONWORK", canonicalExchangeMic: "XNSE", currency: "INR", quoteType: "EQUITY" },
+    ];
+    return [{ symbol: "999902.BO", shortName: "Cloudwork Limited", canonicalSymbol: "999902", canonicalExchangeMic: "XBOM", currency: "INR", quoteType: "EQUITY" }];
+  };
+  const table = {
+    INE99ZZ01015: ["MOONWORK", "999901", "share"],
+    INE98ZZ01017: ["", "999902", "share"],
+  };
+  host.loadExchangeTable = async () => ({ date: "2026-12-12", listings: table });
+  const nse = await suggestListings(host, "INE99ZZ01015", "Moonwork Ltd", table);
+  assert.equal(nse.options[nse.preselected!]?.listing?.exchangeMic, "XNSE");
+  assert.deepEqual(nse.options[1]?.blocked, ["not-nse"]);
+  const bse = await suggestListings(host, "INE98ZZ01017", "Cloudwork Ltd", table);
+  assert.equal(queries[0], "MOONWORK");
+  assert.ok(queries.includes("999902"));
+  assert.equal(bse.options[bse.preselected!]?.listing?.exchangeMic, "XBOM");
+  assert.equal((await confirmListing(host, deps.locks, "INE98ZZ01017", bse.options[bse.preselected!])).ok, true);
+});
+
+test("listings: a table search does not preselect a different symbol on the same exchange", async () => {
+  const { host } = world();
+  host.searchTicker = async () => [{
+    symbol: "OTHER.NS", canonicalSymbol: "OTHER", canonicalExchangeMic: "XNSE",
+    currency: "INR", quoteType: "EQUITY", shortName: "Moonwork Limited",
+  }];
+  const table = { INE99ZZ01015: ["MOONWORK", "", "share"] };
+  const ranked = await suggestListings(host, "INE99ZZ01015", "Moonwork Ltd", table);
+  assert.equal(ranked.options.length, 1);
+  assert.equal(ranked.preselected, undefined);
+});
+
+test("listings: normalized names identify a unique INR NSE ETF even with an equity quote type", async () => {
+  const { host } = world();
+  const result = {
+    symbol: "CLOUDETF.NS", canonicalSymbol: "CLOUDETF", canonicalExchangeMic: "XNSE",
+    currency: "INR", quoteType: "EQUITY", shortName: "Cloud and Moon ETF Limited",
+  };
+  const table = { INF000Z01018: ["CLOUDETF", "", "fund"] };
+  const ranked = await rankResults(host, "INF000Z01018", [result], "CLOUD & MOON ETF, Ltd.", table);
+  assert.equal(ranked.options[0]?.kind, "fits");
+  assert.equal(ranked.preselected, 0);
+  assert.equal((await rankResults(host, "INF000Z01018", [result, { ...result, canonicalSymbol: "OTHER" }], "Cloud & Moon ETF Ltd", table)).preselected, undefined);
+});
+
+test("listings: an exact table symbol needs a matching provider name", async () => {
+  const { host } = world();
+  const result = {
+    symbol: "MOONWORK.NS", canonicalSymbol: "MOONWORK", canonicalExchangeMic: "XNSE",
+    currency: "INR", quoteType: "EQUITY",
+  };
+  const table = { INE99ZZ01015: ["MOONWORK", "", "share"] };
+  for (const [providerName, expected] of [["Moonwork Limited", 0], ["Cloudwork Limited", undefined], [undefined, undefined]] as const) {
+    const ranked = await rankResults(host, "INE99ZZ01015", [{ ...result, shortName: providerName }], "Moonwork Ltd", table);
+    assert.equal(ranked.preselected, expected, providerName ?? "missing provider name");
+  }
+});
+
+test("listings: BSE requires a BSE-only row even when search finds NSE", async () => {
+  const { host } = world();
+  host.loadExchangeTable = async () => { throw new Error("unavailable"); };
+  const bse = {
+    symbol: "999901.BO", canonicalSymbol: "999901", canonicalExchangeMic: "XBOM",
+    currency: "INR", quoteType: "EQUITY", shortName: "Moonwork Limited",
+  };
+  const nse = { ...bse, symbol: "MOONWORK.NS", canonicalSymbol: "MOONWORK", canonicalExchangeMic: "XNSE" };
+  const isin = "INE99ZZ01015";
+  host.searchTicker = async () => [bse, nse];
+  const tables: Array<Record<string, string[]> | undefined> = [undefined, {}, { [isin]: ["MOONWORK", "999901", "share"] }];
+  for (const table of tables) {
+    const ranked = await rankResults(host, isin, [bse, nse], "Moonwork Ltd", table);
+    assert.deepEqual(ranked.options[1]?.blocked, ["not-nse"]);
+    if (!table) assert.equal(ranked.preselected, undefined);
+  }
+  const ranked = await rankResults(host, isin, [bse, nse], "Moonwork Ltd", { [isin]: ["", "999901", "share"] });
+  assert.equal(ranked.options[ranked.preselected!]?.listing?.exchangeMic, "XBOM");
+});
+
+test("listings: malformed Blob date is reported as damaged and is not retried", async () => {
+  let loads = 0;
+  const host = sdkPort({ storage: { get: async () => null } } as unknown as Parameters<typeof sdkPort>[0], { has: () => true, async getBlob(path) {
+    assert.equal(path, "dist/assets/exchange-listings.json");
+    const date = "2026-12-12";
+    return new Blob([JSON.stringify({ date: ++loads === 1 ? [date] : date, listings: {} })]);
+  } });
+  assert.equal((await rankResults(host, IND, [])).tableUnavailable, true);
+  const ranked = await rankResults(host, IND, [{
+    symbol: "EXIND.NS", canonicalSymbol: "EXIND", canonicalExchangeMic: "XNSE",
+    currency: "INR", quoteType: "EQUITY", shortName: "Example Industries Ltd",
+  }], "Example Industries Ltd");
+  assert.equal(ranked.tableDamaged, true);
+  assert.equal(ranked.preselected, undefined);
+  assert.deepEqual(ranked.options[0]?.blocked, []);
+  assert.equal(loads, 1);
+});
+
+test("listings: an existing generic equity needs explicit review even for an exact ETF name", async () => {
+  const { host } = world();
+  const result = {
+    symbol: "CLOUDETF.NS", canonicalSymbol: "CLOUDETF", canonicalExchangeMic: "XNSE",
+    currency: "INR", quoteType: "EQUITY", shortName: "Cloud ETF", existingAssetId: "asset-cloud",
+  };
+  for (const [isin, name] of [["INF000Z01018", "Cloud ETF"], ["INE99ZZ01015", "Cloud ETF"]]) {
+    const ranked = await rankResults(host, isin!, [result], name);
+    assert.deepEqual(ranked.options[0]?.blocked, []);
+    assert.equal(ranked.options[0]?.kind, "unknown");
+    assert.equal(ranked.preselected, undefined);
+  }
+});
+
+test("listings: an exchange symbol assigned to another share class cannot be confirmed", async () => {
+  const { host } = world();
+  const result = {
+    symbol: "MOONWORK-DVR.NS", canonicalSymbol: "MOONWORK-DVR", canonicalExchangeMic: "XNSE",
+    currency: "INR", quoteType: "EQUITY", shortName: "Moonwork Limited",
+  };
+  const table = { INE98ZZ01017: ["MOONWORK-DVR", "", "share"] };
+  const ranked = await rankResults(host, "INE99ZZ01015", [result], "Moonwork Ltd", table);
+  assert.deepEqual(ranked.options[0]?.blocked, ["other-isin"]);
+  assert.equal(ranked.preselected, undefined);
+});
+
+test("listings: Yahoo share-class spelling matches the exchange symbol with provider-name evidence", async () => {
+  const { host } = world();
+  const result = {
+    symbol: "MOONWORK-B.NS", canonicalSymbol: "MOONWORK.B", canonicalExchangeMic: "XNSE",
+    currency: "INR", quoteType: "EQUITY", shortName: "Moonwork Limited",
+  };
+  const isin = "INE99ZZ01015";
+  const table = { [isin]: ["MOONWORK-B", "", "share"] };
+  assert.equal((await rankResults(host, isin, [result], "Moonwork Ltd", table)).preselected, 0);
+  assert.equal((await rankResults(host, isin, [result], "Cloudwork Ltd", table)).preselected, undefined);
+});
+
+test("listings: discovery reads ownership once for each merged result", async () => {
+  const { host } = world();
+  const result = {
+    symbol: "999901.BO", canonicalSymbol: "999901", canonicalExchangeMic: "XBOM",
+    currency: "INR", quoteType: "EQUITY", shortName: "Moonwork Limited",
+  };
+  host.searchTicker = async () => [result];
+  const isin = "INE99ZZ01015";
+  const table = { [isin]: ["", "999901", "share"] };
+  let ownerReads = 0;
+  host.hooks.push(({ name, phase, args }) => {
+    if (name === "storageGet" && phase === "before" && String(args[0]).startsWith("listing:")) ownerReads++;
+  });
+  const ranked = await suggestListings(host, isin, "Moonwork Ltd", table);
+  assert.equal(ranked.preselected, 0);
+  assert.equal(ownerReads, 1);
+});
+
+test("listings: a share-class name tied to another ISIN cannot identify an unknown symbol", async () => {
+  const { host } = world();
+  const result = {
+    symbol: "OTHER.NS", canonicalSymbol: "OTHER", canonicalExchangeMic: "XNSE",
+    currency: "INR", quoteType: "EQUITY", shortName: "Moonwork Limited",
+  };
+  const table = {
+    INE98ZZ01017: ["MOONWORK-DVR", "", "share"],
+  };
+  const ranked = await rankResults(host, "INE99ZZ01015", [result], "Moonwork Ltd", table);
+  assert.deepEqual(ranked.options[0]?.blocked, []);
+  assert.equal(ranked.preselected, undefined);
+});
+
+test("listings: a BSE-only row selects its share over an opposite-kind NSE hit", async () => {
+  const { host } = world();
+  const isin = "INE99ZZ01015";
+  const name = "Moonwork Limited";
+  const table = { [isin]: ["", "999901", "share"] };
+  const ranked = await rankResults(host, isin, [
+    { symbol: "MOONWORK.NS", canonicalSymbol: "MOONWORK", canonicalExchangeMic: "XNSE", currency: "INR", quoteType: "ETF", shortName: name },
+    { symbol: "999901.BO", canonicalSymbol: "999901", canonicalExchangeMic: "XBOM", currency: "INR", quoteType: "EQUITY", shortName: name },
+  ], name, table);
+  assert.equal(ranked.options[0]?.kind, "differs");
+  assert.equal(ranked.options[ranked.preselected!]?.listing?.exchangeMic, "XBOM");
+});
+
+test("listings: conflicting duplicate identities prevent preselection", async () => {
+  const { host } = world();
+  const isin = "INE99ZZ01015";
+  const name = "Moonwork Limited";
+  const table = { [isin]: ["MOONWORK", "", "share"] };
+  const nse = { symbol: "MOONWORK.NS", canonicalSymbol: "MOONWORK", canonicalExchangeMic: "XNSE", currency: "INR", quoteType: "EQUITY", shortName: name };
+  for (const conflict of [{ shortName: "Cloudwork Limited" }, { canonicalSymbol: "MOONWORK-LTD" }, { canonicalExchangeMic: "XBOM" }]) {
+    const duplicate = { ...nse, ...conflict };
+    host.searchTicker = async () => [nse, duplicate];
+    assert.equal((await suggestListings(host, isin, name, table)).preselected, undefined);
+    assert.equal((await rankResults(host, isin, [nse, duplicate], name, table)).preselected, undefined);
+  }
+});
+
+test("listings: an unavailable table leaves search usable and retries the next lookup", async () => {
+  const { host } = world();
+  let loads = 0;
+  host.loadExchangeTable = async () => {
+    if (++loads === 1) throw new Error("asset unavailable");
+    return { date: "2026-12-12", listings: {} };
+  };
+  const failed = await suggestListings(host, "INE000X01014", "Example Industries Ltd");
+  assert.equal(failed.tableUnavailable, true);
+  assert.equal(failed.preselected, undefined);
+  assert.ok(failed.options.length > 0);
+  const retried = await suggestListings(host, "INE000X01014");
+  assert.equal(retried.tableUnavailable, undefined);
+  assert.equal(retried.tableDate, "2026-12-12");
+  await suggestListings(host, "INE000X01014");
+  assert.equal(loads, 2);
+});
+
+test("listings: even an exact table symbol and name need the right kind for preselection", async () => {
+  const { host } = world();
+  const isin = "INE99ZZ01015";
+  const name = "Moonwork Limited";
+  const table = { [isin]: ["MOONWORK", "", "share"] };
+  const ranked = await rankResults(host, isin, [
+    { symbol: "MOONWORK.NS", canonicalSymbol: "MOONWORK", canonicalExchangeMic: "XNSE", currency: "INR", quoteType: "ETF", shortName: name },
+  ], name, table);
+  assert.equal(ranked.options[0]?.kind, "differs");
+  assert.equal(ranked.preselected, undefined);
+});
+
+test("listings: a recovered table guards choices ranked before it loaded", async () => {
+  const { host, deps } = world();
+  const isin = "INE99ZZ01015";
+  const nse = { symbol: "MOONWORK.NS", canonicalSymbol: "MOONWORK", canonicalExchangeMic: "XNSE", currency: "INR", quoteType: "EQUITY", shortName: "Moonwork Limited" };
+  const bse = { ...nse, symbol: "999901.BO", canonicalSymbol: "999901", canonicalExchangeMic: "XBOM" };
+  host.loadExchangeTable = async () => { throw new Error("temporarily unavailable"); };
+  const ranked = await rankResults(host, isin, [nse]);
+  const bseRanked = await rankResults(host, isin, [bse], "", { [isin]: ["", "999901", "share"] });
+  host.loadExchangeTable = async () => ({
+    date: "2026-12-12",
+    listings: { [isin]: ["OTHER", "999901", "share"], [IND]: ["MOONWORK", "", "share"] },
+  });
+  assert.deepEqual(await confirmListing(host, deps.locks, isin, ranked.options[0]), { ok: false, reason: "other-isin" });
+  assert.deepEqual(await confirmListing(host, deps.locks, isin, bseRanked.options[0]), { ok: false, reason: "not-nse" });
+  assert.equal(host.storage.size, 0);
+});
+
+test("listings: two exact provider hits leave the card unselected", async () => {
+  const { host } = world();
+  const result = { symbol: "EXIND.NS", canonicalSymbol: "EXIND", canonicalExchangeMic: "XNSE", currency: "INR", quoteType: "EQUITY", shortName: "EXAMPLE INDUSTRIES LTD" };
+  const ranked = await rankResults(host, IND, [{ ...result, providerId: "A" }, { ...result, providerId: "B" }], result.shortName);
+  assert.equal(ranked.options.length, 2);
+  assert.equal(ranked.preselected, undefined);
+});
+
+test("listings: automatic follow-ups never query an existing asset's symbol", async () => {
+  const { host } = world();
+  const local = {
+    symbol: "PRIVATE-MADE-UP", canonicalSymbol: "PRIVATE-MADE-UP", canonicalExchangeMic: "XNSE",
+    currency: "INR", quoteType: "EQUITY", existingAssetId: "local-made-up",
+  };
+  const exact = { ...local, symbol: "EXIND.NS", canonicalSymbol: "EXIND", existingAssetId: undefined, shortName: "EXAMPLE INDUSTRIES LTD" };
+  for (const found of [false, true]) {
+    const queries: string[] = [];
+    host.searchTicker = async (query) => {
+      queries.push(query);
+      return found ? [local, exact] : [local];
+    };
+    const ranked = await suggestListings(host, IND, "EXAMPLE INDUSTRIES LTD");
+    assert.ok(ranked.options.some(({ result }) => result.existingAssetId === local.existingAssetId));
+    assert.ok(!queries.includes(local.symbol));
+    if (found) assert.deepEqual(queries, ["EXIND"]);
+  }
+});
+
+test("listings: an exact index hit does not stop the ISIN search", async () => {
+  const { host } = world();
+  const name = "EXAMPLE INDUSTRIES LTD";
+  const share = { symbol: "EXIND.NS", canonicalSymbol: "EXIND", canonicalExchangeMic: "XNSE",
+    currency: "INR", quoteType: "EQUITY", shortName: name };
+  const queries: string[] = [];
+  host.searchTicker = async (query) => {
+    queries.push(query);
+    return query === IND ? [share] : [{ ...share, symbol: "EXINDEX", quoteType: "INDEX" }];
+  };
+  const ranked = await suggestListings(host, IND, name);
+  assert.deepEqual(queries, ["EXIND", IND]);
+  assert.ok(ranked.options.some(({ result, blocked }) => result.quoteType === "EQUITY" && blocked.length === 0));
+});
+
+test("listings: missing packaged asset and invalid JSON both require reinstall", async () => {
+  for (const present of [false, true]) {
+    let reads = 0;
+    const host = sdkPort({} as Parameters<typeof sdkPort>[0], { has: () => present, async getBlob() {
+      reads++;
+      if (!present) throw new Error("not registered");
+      return new Blob(["broken JSON"]);
+    } });
+    assert.equal((await rankResults(host, IND, [])).tableDamaged, true);
+    assert.equal((await rankResults(host, IND, [])).tableDamaged, true);
+    assert.equal(reads, Number(present));
+  }
+});
+
+test("listings: an exact hit from the last symbol query skips the printed name", async () => {
+  const { host } = world();
+  const name = "EXAMPLE INDUSTRIES LTD";
+  const share = { symbol: "EXIND.NS", canonicalSymbol: "EXIND", canonicalExchangeMic: "XNSE",
+    currency: "INR", quoteType: "EQUITY", shortName: name };
+  const queries: string[] = [];
+  host.searchTicker = async (query) => {
+    queries.push(query);
+    if (query === name) throw new Error("name lookup failed");
+    if (query === IND) return [{ ...share, symbol: "EXALT.NS", canonicalSymbol: "EXALT" }];
+    return query === "EXALT" ? [share] : [];
+  };
+  const ranked = await suggestListings(host, IND, name);
+  assert.deepEqual(queries, ["EXIND", IND, "EXALT"]);
+  assert.equal(ranked.options[ranked.preselected!]?.listing?.symbol, "EXIND");
+});
+
+test("listings: SDK asset methods retain their receiver", async () => {
+  const assets = {
+    path: "dist/assets/exchange-listings.json",
+    has(path: string) { return path === this.path; },
+    async getBlob(path: string) {
+      assert.equal(path, this.path);
+      return new Blob(['{"date":"2026-12-12","listings":{}}']);
+    },
+  };
+  const host = sdkPort({} as Parameters<typeof sdkPort>[0], assets);
+  assert.equal((await rankResults(host, IND, [])).tableDate, "2026-12-12");
+});
+
+test("listings: an empty statement name does not identify an ETF", async () => {
+  const { host } = world();
+  const ranked = await rankResults(host, ETF, [{
+    symbol: "EXAMC.NS", canonicalSymbol: "EXAMC", canonicalExchangeMic: "XNSE",
+    currency: "INR", quoteType: "EQUITY", shortName: "...",
+  }]);
+  assert.equal(ranked.options[0]?.kind, "differs");
+});
+
+test("listings: repair preserves the exact saved mapping independently of the exchange table", async () => {
+  const { repairListing } = await import("../src/host/index.ts");
+  for (const exchangeMic of ["XBOM", "XNSE"]) {
+    const { host, deps } = world();
+    host.loadExchangeTable = async () => {
+      if (exchangeMic === "XBOM") throw new Error("unavailable");
+      return { date: "2026-12-12", listings: { [POW]: ["SAVED", "", "share"] } };
+    };
+    const mapping = { symbol: "SAVED", exchangeMic, quoteCcy: "INR", instrumentType: "EQUITY" };
+    const key = listingKey(IND);
+    host.storage.set(key, serializeListing(mapping));
+    assert.deepEqual(await repairListing(host, deps.locks, IND, { ...mapping, symbol: "OTHER" }), { ok: false, reason: "changed" });
+    assert.equal(host.storage.has(listingOwnerKey(exchangeMic, mapping.symbol)), false);
+    assert.deepEqual(await repairListing(host, deps.locks, IND, mapping), { ok: true, listing: mapping });
+    assert.equal(host.storage.get(key), serializeListing(mapping));
+    assert.equal(host.storage.get(listingOwnerKey(exchangeMic, mapping.symbol)), IND);
+  }
 });

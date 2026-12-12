@@ -1,6 +1,6 @@
 // The settings panel (spec §7.3, §5): the accounts this add-on keeps a saved history for, each with
 // "Release the unfinished import" (spec §7.2's release of a batch that provably wrote nothing) and
-// "Forget this account" behind a confirmation; and the confirmed listings, each ISIN with its NSE
+// "Forget this account" behind a confirmation; and the confirmed listings, each ISIN with its saved
 // listing and "Change listing…", which says why when the listing can't change (changeBlock), and
 // otherwise opens the first run's listing card for a search and a confirmation. Accounts are named as
 // Wealthfolio names them; a listing shows its ISIN and Wealthfolio's symbol (spec §10's exception,
@@ -11,7 +11,7 @@ import { Button } from "@wealthfolio/ui";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, type StoredListing, HostError, changeBlock, confirmListing, forgetAccount,
-  listMappings, readAccounts, readRecord, releaseBatch, searchListings, suggestListings, validAccountId,
+  listMappings, readAccounts, readListing, readRecord, releaseBatch, searchListings, suggestListings, validAccountId,
 } from "../../host/index.ts";
 import { ListingCard } from "../first-run/listing-card.tsx";
 import { TEXT } from "./texts.ts";
@@ -80,6 +80,7 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
   const [card, setCard] = useState<{ suggestions?: ListingSuggestions; searching: boolean; search: number; problem?: string }>({ searching: false, search: 0 });
   const [busy, setBusy] = useState(false);
   const latest = useRef(0);
+  const expected = useRef<StoredListing | undefined>(undefined);
 
   const search = (run: () => Promise<ListingSuggestions>) => {
     const id = ++latest.current;
@@ -90,6 +91,7 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
     );
   };
   const open = async () => {
+    expected.current = listing;
     setSaid(undefined);
     setPhase("checking");
     onOpen();
@@ -112,9 +114,14 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
     setBusy(true);
     setCard((c) => ({ ...c, problem: undefined }));
     try {
-      const r = await confirmListing(deps.host, deps.locks, isin, option, deps);
+      const r = await confirmListing(deps.host, deps.locks, isin, option, deps, { mapping: expected.current });
       if (r.ok) setPhase("idle");
       onConfirmation({ ok: r.ok, text: changeText(r) });
+      if (!r.ok && r.reason === "changed") {
+        expected.current = await readListing(deps.host, isin);
+        if (expected.current) search(() => suggestListings(deps.host, isin));
+        else setPhase("idle");
+      }
     } catch (e) {
       onConfirmation({ ok: false, text: errorText(e) });
     } finally {
@@ -130,7 +137,7 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
 
   return (
     <li data-mapping={isin} className="flex flex-col gap-2">
-      <span>{TEXT.mapping(isin, listing.symbol)}</span>
+      <span>{TEXT.mapping(isin, listing.symbol, listing.exchangeMic)}</span>
       {phase !== "open" && (
         <div>
           <Button type="button" variant="outline" data-change-listing disabled={off || phase === "checking"} onClick={() => void open()}>

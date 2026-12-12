@@ -13,7 +13,7 @@ import {
 import {
   type HostDeps, type ImportRow, type ListingOption, HOLDINGS_TIMEOUT_MS, HOLDINGS_VERIFIABLE, IMPORT_SETTLED_MS, KeyedQueue, accountChoices, assetOwnerKey,
   changeBlock, clearDeletedAsset, confirmListing, createAccount, evaluateDrop, floatDecimal, forgetAccount, holdingsMatch, importDrop, importPayload, listingKey,
-  listingOf, multiplierIsOne, rankResults, readIndex, readListing, readRecord, rememberedAccount, releaseBatch, sdkPort, suggestListings, webLockName,
+  listingOf, listingOwnerKey, multiplierIsOne, rankResults, readIndex, readListing, readRecord, rememberedAccount, releaseBatch, sdkPort, serializeListing, suggestListings, webLockName,
   PendingHolds,
 } from "../src/host/index.ts";
 import { csvDrop } from "./support/csv-drop.ts";
@@ -39,7 +39,7 @@ async function afterS01() {
 }
 /** IND confirmed as the existing EXIND asset (an existing asset is never preselected), then the rest of the first run. */
 async function answerWithExisting(w: World): Promise<string> {
-  const s = await suggestListings(w.host, IND);
+  const s = await suggestListings(w.host, IND, "EXAMPLE INDUSTRIES LTD");
   const existing = s.options.findIndex((o) => o.result.existingAssetId !== undefined);
   assert.ok(existing >= 0);
   assert.equal((await confirmListing(w.host, w.deps.locks, IND, s.options[existing])).ok, true);
@@ -554,7 +554,7 @@ test("C11: two ISINs whose mappings name one listing: only the one its owner key
   const indListing = (await readListing(w2.host, IND))!;
   w2.host.storage.delete([...w2.host.storage.keys()].find((k) => k.startsWith("listing:") && w2.host.storage.get(k) === IND)!);
   assert.deepEqual((await evaluateDrop(w2.deps, a2, statementOf(S01))).blockers, [{ code: "listing-taken", security: 0 }]);
-  const s = await suggestListings(w2.host, IND);
+  const s = await suggestListings(w2.host, IND, "EXAMPLE INDUSTRIES LTD");
   assert.deepEqual(await confirmListing(w2.host, w2.deps.locks, IND, s.options[s.preselected!]), { ok: true, listing: indListing });
   assert.deepEqual((await evaluateDrop(w2.deps, a2, statementOf(S01))).blockers, []);
 });
@@ -853,7 +853,7 @@ test("C25: one decision on kinds: an index, a mutual fund or a fund of no known 
     assert.equal(listingOf(r(t))!.instrumentType, t);
     assert.deepEqual((await rankResults(host, IND, [r(t)])).options[0].blocked, ["unsupported-type"], t);
   }
-  for (const t of ["EQUITY", "Common Stock", "share", "ETF"]) assert.deepEqual((await rankResults(host, IND, [r(t)])).options[0].blocked, [], t);
+  for (const t of ["EQUITY", "Common Stock", "share"]) assert.deepEqual((await rankResults(host, IND, [r(t)])).options[0].blocked, [], t);
   const numeric = await rankResults(host, IND, [r(5), r("EQUITY")]);
   assert.deepEqual(numeric.options.map((o) => o.blocked), [[], ["no-canonical"]]);
   // An existing asset's stored type stands for it: EQUITY, confirmable, never preselected.
@@ -987,9 +987,12 @@ test("C22: an entry with an ID and name but no currency, type or tracking mode i
 
 test("C11: confirming a listing a mapping already holds is refused while its owner key is another ISIN's", async () => {
   const { w } = await inception();
-  w.host.storage.set(listingKey(POW), w.host.storage.get(listingKey(IND))!);
-  const s = await suggestListings(w.host, IND);
-  const option = s.options[s.preselected!];
+  const s = await suggestListings(w.host, IND, "EXAMPLE INDUSTRIES LTD");
+  const ranked = s.options[s.preselected!];
+  const option = { ...ranked, listing: { ...ranked.listing!, symbol: "EXSHARED" } };
+  w.host.storage.set(listingKey(IND), serializeListing(option.listing));
+  w.host.storage.set(listingKey(POW), serializeListing(option.listing));
+  w.host.storage.set(listingOwnerKey("XNSE", "EXSHARED"), IND);
   const before = w.host.snapshot();
   assert.deepEqual(await confirmListing(w.host, w.deps.locks, POW, option), { ok: false, reason: "listing-taken" });
   assert.equal(w.host.snapshot(), before);

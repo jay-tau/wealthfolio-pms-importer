@@ -298,7 +298,7 @@ test("an unknown timezone, a missing listing and a missing ISIN are typed proble
   const missing = build(st, noPower, TZ);
   // T3, T6 and S2 are POWER trades, each named by its Transaction Statement record, and nothing else.
   assert.equal(st.trades.filter((t) => t.name === "EXAMPLE POWER LTD").length, 3);
-  assert.deepStrictEqual(missing.problems, at("no-listing", "has a traded security without a confirmed NSE listing; confirm its listing first", "EXAMPLE POWER LTD"));
+  assert.deepStrictEqual(missing.problems, at("no-listing", "has a traded security without a confirmed listing; confirm its listing first", "EXAMPLE POWER LTD"));
   assert.deepEqual(missing.activities, []);
 
   const noIsin = build({ ...st, isinByName: new Map([...st.isinByName].filter(([name]) => name !== "EXAMPLE NIFTY 50 ETF")) }, LISTINGS, TZ);

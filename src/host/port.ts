@@ -118,6 +118,7 @@ export interface HostAsset {
 
 /** Each method is one SDK call (its name in the comment), and nothing else. */
 export interface HostPort {
+  loadExchangeTable?(): Promise<{ date: string; listings: Readonly<Record<string, readonly string[]>> }>;
   /**
    * accounts.getAll(true): archived accounts included (3.13.1 leaves them out without the flag,
    * and the bridge forwards it), so an archived account is reported as archived, not as missing.

@@ -13,6 +13,7 @@ import type { ImportRow } from "../src/host/port.ts";
 import { probe } from "../src/host/probe.ts";
 import { Decimal } from "../src/wealthspectrum/decimal.ts";
 import { IND, TZ, type World, answerFirstRun, statementOf, world } from "./support/host-world.ts";
+import { EXCHANGE_ASSET } from "./support/tickers.ts";
 
 const S01 = ["s01-inception/transaction-statement.csv", "s01-inception/bank-book.csv", "s01-inception/open-lots.csv", "s01-inception/capital-gain-loss.csv", "s01-inception/portfolio-appraisal.csv", "s01-inception/capital-register.csv"];
 const S03 = ["s03-next-day/transaction-statement.csv", "s03-next-day/bank-book.csv", "s03-next-day/open-lots.csv", "s03-next-day/capital-gain-loss.csv"];
@@ -40,6 +41,10 @@ function beforeFinalCheck(w: World, change: (rows: readonly ImportRow[]) => void
 /** A world whose IND listing is a share class written Yahoo's way, `EXI-A`. */
 function shareClassWorld(): World {
   const w = world();
+  w.host.loadExchangeTable = async () => ({
+    ...EXCHANGE_ASSET,
+    listings: { ...EXCHANGE_ASSET.listings, [IND]: ["EXI-A", "", "share"] },
+  });
   const t = w.host.tickers.find((x) => x.isins?.includes(IND))!;
   t.result = { ...t.result, symbol: "EXI-A.NS", canonicalSymbol: "EXI-A", providerSymbol: "EXI-A.NS" };
   return w;

@@ -378,7 +378,7 @@ const checkOnlyId = (n: number) => `check-only:${n}`;
  * anything, whatever has changed:
  * - every trade going out, without its asset ID and with its quote currency, as `import` resolves a
  *   trade whose sent ID it drops (`resolved_submitted_asset_id` → `find_existing_asset_id`): its
- *   reviewed metadata (instrument type, INR, XNSE) is enough to skip the resolver
+ *   reviewed metadata (instrument type, INR, XNSE or XBOM) is enough to skip the resolver
  *   (`reviewed_metadata_is_sufficient`), whose share-class rewrite and provider search could
  *   otherwise pick another listing, and the quote currency it carries skips the provider lookup
  *   for one (`fetch_provider_quote_ccy`). It must resolve, by its instrument key, to exactly the
@@ -450,8 +450,8 @@ async function expectCheckedAgain(host: HostPort, accountId: string, payload: re
       // Going out to a new asset: 3.13.1 makes it under its canonical identity (assets_model.rs,
       // canonicalize_market_identity: the symbol trimmed, a suffix of an INR venue stripped, in
       // capitals: identity.ts), which must be the confirmed listing, or the read-back couldn't match
-      // its trades (a migrated `exind` would become `EXIND`). A listing's exchange is XNSE (§5).
-      else if (createdSymbol(own.symbol) !== own.symbol) respelled.push(id);
+      // its trades (a migrated `exind` would become `EXIND`). The confirmed MIC governs suffix parsing (§5).
+      else if (createdSymbol(own.symbol, own.exchangeMic) !== own.symbol) respelled.push(id);
     } else if (got !== own.assetId || c.quoteMode !== "MARKET") other.push(id);
   });
   // The by-ID copy names the same asset, but 3.13.1 reads it apart (one call, two reads): its quote
@@ -635,7 +635,7 @@ function expectOwnPreparationKeys(payload: readonly ImportRow[], analysis: DropA
   const byKey = new Map<string, { isins: Set<string>; ids: string[] }>();
   for (const r of payload) {
     if (!isTrade(r)) continue;
-    const key = r.assetId ?? `${r.instrumentType}:${checkedSymbol(r.symbol ?? "").toUpperCase()}@${(r.exchangeMic ?? "").trim().toUpperCase()}`;
+    const key = r.assetId ?? `${r.instrumentType}:${checkedSymbol(r.symbol ?? "", r.exchangeMic ?? undefined).toUpperCase()}@${(r.exchangeMic ?? "").trim().toUpperCase()}`;
     const entry = byKey.get(key) ?? { isins: new Set<string>(), ids: [] };
     entry.isins.add(analysis.isinOf[r.sourceRecordId] ?? "");
     entry.ids.push(r.sourceRecordId);

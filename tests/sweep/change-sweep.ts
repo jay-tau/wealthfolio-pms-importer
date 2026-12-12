@@ -292,9 +292,9 @@ const OPS: Op[] = [
     setup: async () => {
       const w = world();
       // Another ISIN's mapping already there, for competing claims.
-      const pow = await suggestListings(w.host, POW);
+      const pow = await suggestListings(w.host, POW, "EXAMPLE POWER LTD");
       assert.equal((await confirmListing(w.host, w.deps.locks, POW, pow.options[pow.preselected!])).ok, true);
-      const s = await suggestListings(w.host, IND);
+      const s = await suggestListings(w.host, IND, "EXAMPLE INDUSTRIES LTD");
       return { w, accountId: "", option: s.options[s.preselected!] };
     },
     targets: (c) => ({ isin: IND, listing: { mic: c.option!.listing!.exchangeMic, symbol: c.option!.listing!.symbol }, other: POW }),

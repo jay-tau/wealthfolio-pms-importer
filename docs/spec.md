@@ -15,7 +15,7 @@ The user's words: "I drag and drop, and it gets fixed."
 - One page inside Wealthfolio. The user drops a period's report CSVs on it.
 - The add-on recognises each file, builds Wealthfolio activities, shows a check screen and imports.
 - Dropping the same period again, or an overlapping one, imports only what's new.
-- The first time only, it asks which Wealthfolio account to use and confirms each NSE listing. It
+- The first time only, it asks which Wealthfolio account to use and confirms each listing. It
   remembers both.
 - It refuses to import when cash, share counts or costs don't match the statements, and says why in
   plain words.
@@ -24,7 +24,7 @@ The user's words: "I drag and drop, and it gets fixed."
 
 - CSV exports from the WealthSpectrum client portal (Applied Software). README wording: "Reads
   WealthSpectrum reports; tested with one PMS." Exact layouts: `docs/wealthspectrum-layouts.md`.
-- Indian listed shares and ETFs, INR, NSE listings.
+- Indian listed shares and ETFs, INR, with NSE preferred and BSE as the fallback.
 - An account imported from the PMS account's inception. Starting mid-life is a later feature.
 - A PMS whose printed prices and charges reproduce its ledger amounts to the paisa (§3.2). Other
   PMS firms may customise WealthSpectrum reports, and firms on other back-office software produce
@@ -149,7 +149,7 @@ PMS rounds a half paisa. If a PMS keeps unprinted decimals
 in its per-share charges so that this fails, the import is refused with "This PMS's printed prices
 don't reproduce its cash; this add-on can't match it exactly." It never guesses a price.
 
-The asset is always the NSE listing (§5). A share bought on BSE is the same holding; the exchange is
+The asset uses the NSE listing when available, and otherwise the BSE listing (§5). A share bought on BSE is the same holding; the exchange is
 in the record ID. Each trade's add-on metadata keeps `{ settlementDate, stt, settlementAmount, nameHash }` (nameHash
 = SHA-256 of the normalised printed name; settlementAmount signed, + for a sale), so later drops can
 rebuild which trades were pending, check them at `to`, and match their settlement rows by name.
@@ -449,7 +449,7 @@ multiplier included), and last, one more `checkImport`, of check-only rows (the 
   the instrument key with symbol and exchange upper-cased, then symbol and exchange matched
   case-insensitively) and takes a sent ID only when that finds nothing, and while its asset still
   has the row's identity (`build_asset_spec`, `resolved_submitted_asset_id`); without an ID,
-  `checkImport` looks up the same way. With its instrument type, INR and XNSE, the row's metadata is
+  `checkImport` looks up the same way. With its instrument type, INR and XNSE or XBOM, the row's metadata is
   enough for 3.13.1 to skip its resolver (`reviewed_metadata_is_sufficient`), whose share-class
   rewrite (`ABC-A` read as `ABC.A`) could pick another listing and whose local miss searches a
   provider; and with a quote currency it skips the provider lookup for one
@@ -462,8 +462,8 @@ multiplier included), and last, one more `checkImport`, of check-only rows (the 
   for `import` to make its asset, must have a confirmed listing 3.13.1 would make the asset under:
   it makes a new equity under its canonical identity (assets_model.rs,
   `canonicalize_market_identity`, used by assets_service.rs, `new_asset_from_spec`): the symbol
-  trimmed (Rust's rule: U+0085 too) and in capitals, then on XNSE a Yahoo exchange suffix stripped
-  when its venue trades in INR or names XNSE (`parse_symbol_with_known_exchange`: from 3.13.1's
+  trimmed (Rust's rule: U+0085 too) and in capitals, then a Yahoo exchange suffix stripped
+  when its venue trades in INR or matches the confirmed MIC (`parse_symbol_with_known_exchange`: from 3.13.1's
   exchanges.json, `.NS` and `.BO`; and Yahoo's `=X` and `=F`), then in capitals again (identity.ts
   ports it, with the suffix list). A listing confirmed as a migrated existing asset whose symbol
   isn't that (`exind`, `EXIND.NS`, which a search can return) and whose asset is gone would get
@@ -508,7 +508,7 @@ refuses that substitution (`check-import-asset`). Before the final guard, the ou
 preparation keys are compared: 3.13.1's `import` keeps one asset spec per key before it finds or
 makes any asset (activities_service.rs, the dedupe ahead of `ensure_assets`), the asset ID a trade
 goes with or else the instrument key of the asset it would make (`EQUITY:<symbol as the check reads
-it, in capitals>@XNSE`), so an existing asset whose ID is another security's new instrument key (an
+it, in capitals>@<confirmed MIC>`), so an existing asset whose ID is another security's new instrument key (an
 ID made by hand) would take both securities' trades; two securities sharing a key are refused before
 the mark ("Wealthfolio would store two securities' trades on one asset …", `asset-key-shared`,
 naming every trade of the key). Then the batch is marked submitted with the asset each ISIN's trades
@@ -597,16 +597,23 @@ order, starting at 0; a day is always complete in any export that covers it, so 
 
 ## 5. Securities and listings
 
+A repair restores the owner key of the exact persisted listing and checks any bound asset.
+It does not select a listing or consult the exchange table. After confirming a BSE listing,
+do not downgrade to 0.1.0, whose reader rejects BSE mappings. Reinstall the newer version
+to regain access.
+
 - Trade and ledger rows name securities only by name. Open Lots and Capital Gain/Loss give the
   ISIN. A name mapped to two ISINs, or a traded name with no ISIN in the drop, blocks the import.
   For a traded name with no ISIN, the user is directed to drop the complete set for the same period
   again, with an Open Lots report or Statement of Capital Gain/Loss that lists the security; a name
   mapped to two ISINs gets its own conflict message. The Bank Book's Symbol Code is never used.
-- First time per ISIN: `searchTicker(ISIN)` (only valid ISINs are sent automatically). Results
-  don't carry the ISIN, so the user confirms the NSE listing on a card showing the printed name and
-  ISIN, with a result preselected by the ranking rule below (never just the top `.NS` result). If the
-  search finds nothing suitable (common for ETFs), the user types a search on the card. Known traps:
-  look-alike names (an AMC versus an ETF it runs) and a BSE listing ranked first.
+- For a valid ISIN, look up the exchange table on demand and search Wealthfolio for the NSE symbol
+  or BSE scrip code. Use the NSE symbol when the loaded row contains one. BSE is eligible only
+  when the loaded row contains a BSE scrip code and no NSE symbol. Search results do not affect venue
+  eligibility. The bundled snapshot covers NSE equity series EQ, BE and BZ. An unavailable table
+  or missing row leaves manual NSE selection. If no exact eligible table match is found, search
+  the ISIN, provider symbols and printed name, then rank the merged results.
+
 - Each listing maps to exactly one ISIN, and each Wealthfolio asset to one ISIN; a second ISIN on
   the same listing or asset is refused. Storage can't list keys, so each has an owner key naming its
   ISIN: `listing:<hex MIC>:<hex symbol>` and `asset:<hex asset ID>` (hex of the UTF-8 text, since a
@@ -655,8 +662,8 @@ order, starting at 0; a day is always complete in any export that covers it, so 
 - One validator decides what's a listing, for what's confirmed and what's read back: a symbol,
   exchange, quote currency and type that are non-empty with no surrounding whitespace (by Rust's
   rule too: 3.13.1 trims a symbol with `str::trim`, so one with U+0085 around it is refused when
-  it's confirmed, not at `checkImport`), exchange XNSE, quote currency INR, type EQUITY
-  (Wealthfolio's canonical type for NSE shares and ETFs), and tidy optional fields. A stored mapping
+  it's confirmed, not at `checkImport`), exchange XNSE or XBOM, quote currency INR, type EQUITY
+  (Wealthfolio's canonical type for shares and ETFs), and tidy optional fields. A stored mapping
   that fails it is a host error; a search result that fails it can't be confirmed. One decision says
   what a provider result is: its quote type (upper case, spaces and hyphens as underscores) EQUITY,
   STOCK, COMMON_STOCK or SHARE is a share, ETF an ETF; anything else (an index, a future, a mutual
@@ -716,7 +723,7 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   activities, while the add-on read them: drop the files again"), and the next read no longer sees
   either.
 - Before each import, every stored asset is re-read and must still be the confirmed listing: same
-  canonical symbol, exchange XNSE, quote currency INR and instrument type, a contract multiplier of
+  canonical symbol, exchange XNSE or XBOM, quote currency INR and instrument type, a contract multiplier of
   1, and priced by the market. 3.13.1 reads an asset's multiplier from its
   `metadata.contractMultiplier` (assets_model.rs: a JSON number through rust_decimal 1.43.0's
   `Decimal::from_f64`, which rounds a double's excess bits away, so 1.0000000000000002 is 1; text
@@ -758,19 +765,21 @@ order, starting at 0; a day is always complete in any export that covers it, so 
 - Stored listing fields are Wealthfolio's canonical ones from the search result (`canonicalSymbol`,
   `canonicalExchangeMic`), not the provider's `.NS` symbol. The instrument type is Wealthfolio's
   canonical one (an ETF or a fund's quote type is EQUITY, as Wealthfolio stores it); a result
-  without tidy canonical fields, not on XNSE, not in INR or of another type can't be confirmed.
-- Ranking on the card: XNSE INR results first, in Wealthfolio's order, then the rest; the
-  preselected one is the first XNSE INR result that can be confirmed and whose class fits the
-  ISIN's. An ISIN's class: `INE…` a company's share, `INF…` a fund (ETFs included), any other
-  unknown. A result's class is the one decision above (a share, or an ETF, which is a fund), and
-  unknown for anything else, and for a result for an existing asset: 3.13.1 gives it the asset's
-  stored type (an ETF reads EQUITY) and drops the provider's result for the same listing. 3.13.1
-  lists existing assets first (a substring of their symbol or name, by display code, the first 50; a
-  query whose exchange suffix such as `.NS` names their symbol and exchange, or one of their
-  provider aliases), then provider results by score, highest first. So neither a BSE listing nor an
-  XNSE listing in another currency ranked first, nor a look-alike of the other class (an asset
-  manager's share for its ETF), nor an existing asset of unknown class is preselected; without a
-  fitting result, nothing is, and the card shows why for each result.
+  without tidy canonical fields, outside XNSE or XBOM, not in INR or of another type can't be confirmed.
+- Prefer INR listings on XNSE. Allow INR listings on XBOM only for a BSE-only table row. Preselect
+  a unique result only with the exact eligible table symbol and provider name agreement, after normalizing case, punctuation,
+  ampersands and Ltd or Limited. Allow Wealthfolio's Yahoo share-class spelling.
+  Conflicting identities for the same provider ticker or asset leave the card unselected. Refuse symbols assigned to another ISIN and leave
+  ambiguous share classes for explicit review. Preselection requires a verified kind. An INF
+  security listed as an ETF or named with ETF or BEES can match a provider result labeled as a
+  share. Existing assets of unknown kind require explicit confirmation.
+- Confirm all matched applies each eligible card's own confirmation in order. Eligible cards
+  have a confident preselection from completed automatic discovery and no manual search,
+  manual pick, or existing mapping to repair. After each confirmation it reads and reranks again.
+  It checks that the saved listing still stands, then derives the next eligible card from the new
+  rankings. It stops at the first refusal, change, failed read, or uncertain result and shows the card's
+  message after reconciliation. §7.2's accepted race between a validation read and its write
+  applies to every confirmation.
 
 ## 6. Checks
 
@@ -1551,7 +1560,7 @@ Step 8's reading of the page:
   independently. After 30 seconds without a result, or on a rejected read, the affected section
   clears its rows and offers "Read Wealthfolio again". A refresh requested during an action's
   read-back runs after that read-back. Below the accounts are the
-  confirmed listings (§5, the `isins` index's mappings): each ISIN with its listing's symbol on NSE,
+  confirmed listings (§5, the `isins` index's mappings): each ISIN with its listing's symbol and exchange,
   and "Change listing…", which first asks whether the listing can change (`changeBlock`: imported
   activities, an unfinished import, or an account that can't show its trades) and, when it can't,
   shows that reason's fixed text; when it can, it opens the first run's listing card, searching by
@@ -1586,10 +1595,12 @@ Each is added only with a real export, a made-up fixture in the same layout, and
 
 ## 10. Privacy
 
-- Everything runs inside Wealthfolio. Outside requests: Wealthfolio's ticker search (ISINs, or text
-  the user types on a listing card) and Wealthfolio's own quote updates for confirmed listings. No
+- Everything runs inside Wealthfolio. Outside requests: Wealthfolio's ticker search (ISINs, NSE symbols and BSE scrip codes from the exchange table,
+  canonical or provider-form symbols returned by earlier market-data searches, printed security
+  names, and typed queries) and Wealthfolio's own quote updates for confirmed listings. Automatic
+  follow-ups exclude existing assets' stored symbols. No
   `checkImport` the add-on makes sends one: its rows carry an asset ID, or an instrument type, INR
-  and XNSE, which 3.13.1 takes as enough to skip its resolver's provider search, and a quote
+  and XNSE or XBOM, which 3.13.1 takes as enough to skip its resolver's provider search, and a quote
   currency, which skips its provider lookup for one (§4.1). Creating the PMS account in a profile
   whose base currency isn't INR has 3.13.1 register the INR pair (an FX asset, §7.2), as its own Add
   Account does; no import of the add-on's writes one.
@@ -1608,8 +1619,8 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   listing, where the user must know which security it is: a listing card of the first-run questions
   (§5) shows the security's printed name and ISIN, without which the user couldn't confirm its
   listing; and Settings' confirmed listings show each mapping's ISIN and its listing's symbol, and a
-  listing change's card that ISIN and symbol (it has no printed name: no drop is needed). Logs, error
-  messages, parser problems and host errors carry only file positions, rows, columns and fixed
+  listing change's card that ISIN and symbol (it has no printed name: no drop is needed). Add-on logs,
+  error messages, parser problems and host errors carry only file positions, rows, columns and fixed
   labels, with the compared dates allowed in C2 parser findings about periods and as-of dates.
   File names and other cell values are excluded. A host error (step 7) is a fixed description
   with, at most, the position of
@@ -1626,9 +1637,8 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   (`Search: provider '…' failed to look up '…'`). These go to Wealthfolio's own local log: the
   desktop build writes debug lines only in debug builds (release builds log at info, so the first
   line isn't written there, but the warning is), and the server logs to its standard output at its
-  `info` default unless set lower. The automatic search sends only an ISIN. A typed search sends
-  whatever the user types on a listing card, so any typed text can reach Wealthfolio's own log;
-  the add-on never pre-fills it (it starts empty) and never types anything itself.
+  `info` default unless set lower. Automatic discovery queries, including the printed security name, can reach Wealthfolio's log.
+  The listing card's search box starts empty and a typed search sends the text entered there.
 
 ## 11. Tests
 
@@ -1771,7 +1781,7 @@ Each is added only with a real export, a made-up fixture in the same layout, and
     instrument finds (the upper-cased key, then each asset's stored symbol upper-cased and its
     exchange compared ignoring ASCII case, neither stored field trimmed; 3.13.1's fallback to a sent
     ID still naming the row's identity never applies in the fake, its lookup finding any such
-    asset), reads an XNSE trade's symbol in `checkImport`, and in its lookups, as 3.13.1 does
+    asset), reads an XNSE or XBOM trade's symbol in `checkImport`, and in its lookups, as 3.13.1 does
     (trimmed, an INR venue's suffix stripped), makes a new asset under the canonical identity of
     that symbol (in capitals, a suffix stripped again: `EXIND.NS.NS` makes `EXIND`), fills a blank
     row currency, whitespace-only too, from the account in `import`, before the row is prepared,

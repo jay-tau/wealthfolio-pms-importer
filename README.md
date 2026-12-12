@@ -18,7 +18,7 @@ It refuses to import when cash, share counts or costs don't match the statements
 
 - Reads WealthSpectrum reports; tested with one PMS. Other PMS firms may customise these reports,
   and firms on other back-office software produce different files.
-- Indian listed shares and ETFs, in INR, on NSE.
+- Indian listed shares and ETFs, in INR, with BSE available only when the loaded exchange table shows the security as BSE-only. The bundled snapshot covers NSE equity series EQ, BE and BZ. A missing row or unavailable table leaves manual NSE selection.
 - It needs a fresh INR account, imported from the PMS account's inception. Starting part-way
   through an account's life isn't supported.
 - Import into an account from one device only. Two devices importing into the same account can
@@ -26,6 +26,11 @@ It refuses to import when cash, share counts or costs don't match the statements
   right before every write, and stops when it detects that another tab changed it.
 - Everything runs inside Wealthfolio. Like any Wealthfolio data, the imported activities and the
   add-on's saved settings sync to your paired devices.
+
+### Upgrading
+
+After you confirm a BSE listing, don't go back to 0.1.0: it can't read BSE listings.
+Reinstall the newer version to regain access.
 
 ## Install
 
@@ -69,8 +74,7 @@ Replace `<version>` with the downloaded version in the command for your platform
    or drop replaces the previous one. If a report is missing or needs replacing, drop the complete
    set for the same period again, including that report.
 3. **The first time**, answer the questions: which Wealthfolio account the statements go to (an
-   empty INR securities account, or a new one named PMS), and each security's NSE listing (search for
-   it if the right one isn't found). Each question is asked once.
+   empty INR securities account, or a new one named PMS), and each security's listing. Confirm all matched listings together, then review the remaining cards. Search by NSE symbol or BSE scrip code if a listing is missing.
 4. **Read the check screen.** Every check (files, period, account, ledger, cash, pending trades,
    holdings, lots, realised gains, deposits, overlap) shows Passes, Fails, Nothing to check or Not
    checked. A failing check explains the problem and, where it can, what to do or compare. The
@@ -86,6 +90,23 @@ Replace `<version>` with the downloaded version in the command for your platform
    account's activities from this add-on in Wealthfolio, press **Forget this account…** under
    Settings on the add-on's page and confirm, then drop the files from the account's inception. An
    unfinished import that sent nothing can be released there too.
+
+### Privacy
+
+Wealthfolio's ticker search can send ISINs, printed security names, NSE symbols and BSE scrip codes
+from the exchange table, canonical or provider-form symbols returned by earlier market-data
+searches, and queries you type to market-data providers. Automatic follow-ups exclude existing
+assets' stored symbols.
+
+### Refresh the listing table
+
+Save the equity and ETF CSVs from [NSE Securities available for trading](https://www.nseindia.com/market-data/securities-available-for-trading)
+as `EQUITY_L.csv` and `eq_etfseclist.csv`. From [BSE List of Scrips](https://www.bseindia.com/corporates/List_Scrips.html),
+export Equity T+1 and MF/ETF with Active selected as `bse-Equity.csv` and `bse-MF.csv`.
+Put all four files in `/var/tmp/pms-isin-lists/` and run `node scripts/refresh-listings.mjs --as-of YYYY-MM-DD` with the date you downloaded the lists.
+The script also accepts four explicit paths in that order. It includes NSE equity series EQ, BE and BZ.
+Dedicated NSE SME series such as SM and ST are outside this table. The BSE fund export contributes
+ETFs identified by the NSE ETF list or by their name or security ID. Rebuild the add-on after refreshing.
 
 ## Development
 

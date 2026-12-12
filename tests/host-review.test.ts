@@ -79,8 +79,9 @@ test("review: an activity list with a null in it is a host error, never 'no add-
 
 test("review: two ISINs confirming one listing at once: one wins, the other is told it's taken", async () => {
   const w = world();
-  const s = await suggestListings(w.host, IND);
-  const option = s.options[s.preselected!];
+  w.host.loadExchangeTable = async () => ({ date: "2026-12-12", listings: {} });
+  const s = await suggestListings(w.host, IND, "EXAMPLE INDUSTRIES LTD");
+  const option = s.options.find((item) => item.listing?.symbol === "EXIND")!;
   const [a, b] = await Promise.all([confirmListing(w.host, w.deps.locks, IND, option), confirmListing(w.host, w.deps.locks, POW, { ...option, blocked: [] })]);
   assert.deepEqual([a.ok, b.ok ? "ok" : b.reason], [true, "listing-taken"]);
   assert.equal(w.host.storage.get(listingOwnerKey("XNSE", "EXIND")), IND);
@@ -296,9 +297,9 @@ test("review: an asset whose profile comes back null or as another asset counts 
 // ---------------------------------------------------------------------------------------------------
 // Codex 10: one validator for listings, owners as ISINs
 
-test("review: a stored BSE, USD or non-equity mapping, or one with untidy fields, is never read as a listing", async () => {
+test("review: a stored foreign exchange, USD or non-equity mapping, or one with untidy fields, is never read as a listing", async () => {
   const host = new FakeHost();
-  for (const bad of [{ ...EXIND, exchangeMic: "XBOM" }, { ...EXIND, quoteCcy: "USD" }, { ...EXIND, instrumentType: "BOND" }, { ...EXIND, symbol: " EXIND" }, { ...EXIND, providerId: " " }]) {
+  for (const bad of [{ ...EXIND, exchangeMic: "XNYS" }, { ...EXIND, quoteCcy: "USD" }, { ...EXIND, instrumentType: "BOND" }, { ...EXIND, symbol: " EXIND" }, { ...EXIND, providerId: " " }]) {
     host.storage.set(listingKey(IND), serializeListing(bad));
     await assert.rejects(readListing(host, IND), (e: unknown) => (e as { code?: string }).code === "listing-malformed", JSON.stringify(bad));
   }
@@ -628,7 +629,7 @@ test("review: ranking puts XNSE INR first (an XNSE USD result ranked first isn't
   const r = (over: object) => ({ symbol: "X.NS", canonicalSymbol: "X", canonicalExchangeMic: "XNSE", currency: "INR", quoteType: "EQUITY", ...over });
   const s = await rankResults(host, IND, [r({ canonicalSymbol: "XUSD", currency: "USD" }), r({})]);
   assert.deepEqual(s.options.map((o) => o.listing?.symbol), ["X", "XUSD"]);
-  assert.equal(s.preselected, 0);
+  assert.equal(s.preselected, undefined);
   // 3.13.1 returns an existing ETF as EQUITY and drops the provider's ETF result: the fake does too.
   const w = world();
   w.host.addAsset({ symbol: "EXETF", name: "EXAMPLE NIFTY ETF" });
@@ -689,11 +690,12 @@ test("review: every confirmed ISIN is in the index, written before its mapping, 
   assert.deepEqual((await listMappings(w.host)).map((m) => [m.isin, m.listing.symbol]), [[IND, "EXIND"], [POW, "EXPOW"], [ETF, "EXETF"]].sort());
   // The index first: a crash after it leaves an ISIN without a mapping, left out of the list.
   const host = new FakeHost();
+  host.loadExchangeTable = w.host.loadExchangeTable;
   host.tickers = w.host.tickers;
   host.hooks.push((e) => {
     if (e.name === "storageSet" && e.phase === "before" && String(e.args[0]).startsWith("listing:")) throw new Error("crash");
   });
-  const s = await suggestListings(host, IND);
+  const s = await suggestListings(host, IND, "EXAMPLE INDUSTRIES LTD");
   await assert.rejects(confirmListing(host, new KeyedQueue(), IND, s.options[s.preselected!]));
   assert.deepEqual(JSON.parse(host.storage.get(INDEX_KEY)!), [IND]);
   assert.deepEqual(await listMappings(host), []);

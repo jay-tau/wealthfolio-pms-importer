@@ -9,7 +9,7 @@ import type { CheckedRow, HostAccount, HostActivity, HostAsset, HostHolding, Hos
 
 type Api = AddonContext["api"];
 
-export function sdkPort(api: Api): HostPort {
+export function sdkPort(api: Api, assets?: Pick<NonNullable<AddonContext["assets"]>, "has" | "getBlob">): HostPort {
   return {
     // The SDK's type has no parameter, but 3.13.1's bridge forwards `includeArchived`.
     listAccounts: async () => (await (api.accounts.getAll as unknown as (includeArchived: boolean) => Promise<unknown>)(true)) as HostAccount[],
@@ -20,6 +20,12 @@ export function sdkPort(api: Api): HostPort {
     holdings: async (accountId) => (await api.portfolio.getHoldings(accountId)) as unknown as HostHolding[],
     onUpdateComplete: (handler) => api.events.portfolio.onUpdateComplete(() => handler()),
     onUpdateError: (handler) => api.events.portfolio.onUpdateError(() => handler()),
+    loadExchangeTable: async () => {
+      if (!assets) throw new Error("Packaged assets unavailable");
+      const path = "dist/assets/exchange-listings.json";
+      if (!assets.has(path)) throw new SyntaxError("Packaged exchange data is missing");
+      return JSON.parse(await (await assets.getBlob(path)).text());
+    },
     searchTicker: async (query) => (await api.market.searchTicker(query)) as unknown as SearchResult[],
     assetProfile: async (assetId) => (await api.assets.getProfile(assetId)) as unknown as HostAsset,
     timezone: async () => (await api.settings.get()).timezone,
