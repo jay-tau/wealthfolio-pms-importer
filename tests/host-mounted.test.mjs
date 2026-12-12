@@ -1920,3 +1920,42 @@ test("mounted: a pending search reranks against a mapping saved during the read"
   await p.close();
   assert.deepEqual(errors, []);
 });
+
+test("mounted: a pending unrelated search failure does not stop approved pairs", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a, b]) => {
+    const { host } = window.harness;
+    const third = ["EXAMPLE NIFTY 50 ETF", "INF000Z01018"];
+    const search = host.searchTicker.bind(host);
+    const held = new Promise((resolve) => { window.releaseThird = resolve; });
+    host.searchTicker = async (query) => {
+      if (query === "EXETF") {
+        await held;
+        throw new Error("search failed");
+      }
+      return search(query);
+    };
+    host.hooks.push(async ({ name, phase, args }) => {
+      if (name !== "storageSet" || phase !== "after" || args[0] !== "isin:" + a[1]) return;
+      const shown = new Promise((resolve) => {
+        const observer = new MutationObserver(() => {
+          if (!document.body.textContent.includes("A call to Wealthfolio failed")) return;
+          observer.disconnect();
+          resolve();
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+      });
+      window.releaseThird();
+      await shown;
+    });
+    window.harness.firstRun(c, [a, b, third]);
+  }, [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => document.querySelectorAll("input[type=radio]:checked").length === 2);
+  await p.getByRole("button", { name: "Confirm all matched" }).click();
+  await p.getByText("ISIN INE000Y01012").waitFor({ state: "detached" });
+  assert.equal(await p.evaluate(() => window.harness.host.storage.has("isin:INE000Y01012")), true);
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});

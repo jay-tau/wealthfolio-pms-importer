@@ -185,9 +185,10 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       // Each open card's results ranked again against what storage says now (another card's
       // confirmation may have taken a listing it preselected), without asking the provider again.
       // A card still searching ranks its results again when they come (searchFor).
+      const settled = new Map(settledNow.current);
       const rankings = [];
       for (const q of fresh.listingQuestions) {
-        const cached = settledNow.current.get(q.isin);
+        const cached = settled.get(q.isin);
         if (cached === undefined || cached === "searching" || cached.options.length === 0) continue;
         rankings.push(searchFor(q.isin, () => rankResults(deps.host, q.isin, cached.options.map((o) => o.result), q.name, undefined, q.mapping), false, q.name));
       }
@@ -235,7 +236,8 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       if (searchedCards.current.has(q.isin)) continue;
       const searchId = (latest.current.get(q.isin) ?? 0) + 1;
       searchedCards.current.add(q.isin);
-      searchFor(q.isin, () => suggestListings(deps.host, q.isin, q.name, undefined, q.mapping,
+      searchFor(q.isin, () => suggestListings(deps.host, q.isin, q.name, undefined,
+        () => currentQuestions.current.find((question) => question.isin === q.isin)?.mapping,
         () => !retired.current && latest.current.get(q.isin) === searchId), true, q.name);
     }
   }, [deps, state, searchFor]);
@@ -320,7 +322,12 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       try {
         const saved = await readListing(deps.host, isin);
         if (!saved || !confirmed || serializeListing(saved) !== serializeListing(confirmed)) refusal = CONFIRM_REFUSED.changed;
-        else if (refreshed !== "read-failed" && currentQuestions.current.some((open) => open.isin === isin)) refusal = CONFIRM_REFUSED["listing-taken"];
+        else if (refreshed !== "read-failed") {
+          const reopened = currentQuestions.current.find((open) => open.isin === isin);
+          if (reopened) refusal = reopened.repairable
+            ? "The listing's owner is missing. Repair the saved listing."
+            : CONFIRM_REFUSED["listing-taken"];
+        }
       } catch (error) {
         refusal = problemText(error);
       }

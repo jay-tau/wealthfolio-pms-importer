@@ -613,7 +613,7 @@ without uninstalling it to regain access.
   again, with an Open Lots report or Statement of Capital Gain/Loss that lists the security; a name
   mapped to two ISINs gets its own conflict message. The Bank Book's Symbol Code is never used.
 - For a valid ISIN, look up the exchange table on demand and search Wealthfolio for the NSE symbol
-  or BSE scrip code. Use the NSE symbol when the loaded row contains one. BSE is eligible only
+  or BSE scrip code. Use the NSE symbol when the loaded row contains one. For new selections, BSE is eligible only
   when the loaded row contains a BSE scrip code and no NSE symbol. Search results do not affect venue
   eligibility. The bundled snapshot covers NSE equity series EQ, BE and BZ. An unavailable table
   or missing row leaves manual NSE selection. If no confirmable exact table-symbol and venue match is found, search
@@ -780,10 +780,11 @@ without uninstalling it to regain access.
   ambiguous share classes for explicit review. Preselection requires a verified kind. An INF
   security listed as an ETF or named with ETF or BEES can match a provider result labeled as a
   share. Existing assets of unknown kind require explicit confirmation.
-- Confirm all matched captures the visibly preselected ISIN and listing pairs at the click,
-  excluding cards with a manual search or pick or an existing mapping, then revalidates each pair
-  in order and uses the individual confirmation handler. The batch stops at the first invalidated
-  pair, refusal, failed write read-back, page read or rerank, and always re-reads Wealthfolio at the end.
+- Confirm all matched captures visibly preselected ISIN and listing pairs at the click, excluding
+  cards with a manual search or pick or an existing mapping, and stops at the first invalidated
+  pair, refusal, failed write read-back or failed page read, including reranking cards settled
+  when that read ran. It re-reads Wealthfolio at the end while the originating screen is still
+  shown, and pending searches report failures on their own cards.
 
 ## 6. Checks
 

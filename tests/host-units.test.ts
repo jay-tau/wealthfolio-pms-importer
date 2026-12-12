@@ -1212,3 +1212,19 @@ test("listings: a saved BSE listing can be selected despite a table reassignment
   host.storage.set(listingOwnerKey("XBOM", saved.symbol), POW);
   assert.deepEqual((await rankResults(host, IND, [result], "", table, saved)).options[0]?.blocked, ["listing-taken"]);
 });
+
+test("listings: discovery uses a mapping saved during a held query", async () => {
+  const { host } = world();
+  const saved = { symbol: "999901", exchangeMic: "XBOM", quoteCcy: "INR", instrumentType: "EQUITY" };
+  let mapping: typeof saved | undefined;
+  host.searchTicker = async (query) => {
+    assert.equal(query, "EXIND");
+    await Promise.resolve();
+    mapping = saved;
+    return [{ symbol: "999901.BO", canonicalSymbol: saved.symbol, canonicalExchangeMic: saved.exchangeMic,
+      currency: "INR", quoteType: "EQUITY" }];
+  };
+  const result = await suggestListings(host, IND, "EXAMPLE INDUSTRIES LTD",
+    { [IND]: ["EXIND", saved.symbol, "share"] }, () => mapping);
+  assert.deepEqual(result.options[0]?.blocked, []);
+});

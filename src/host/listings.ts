@@ -547,15 +547,18 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
   return { options: ordered, ...(tableDate ? { tableDate } : {}), ...(!loaded ? { tableUnavailable: true, ...(damagedExchangeData.has(host) ? { tableDamaged: true } : {}) } : {}), ...(pre >= 0 ? { preselected: pre } : {}), searched: true };
 }
 
-export async function suggestListings(host: HostPort, isin: string, name = "", sourceTable?: ExchangeTable, saved?: StoredListing, active = () => true): Promise<ListingSuggestions> {
+export async function suggestListings(host: HostPort, isin: string, name = "", sourceTable?: ExchangeTable, saved?: StoredListing | (() => StoredListing | undefined), active = () => true): Promise<ListingSuggestions> {
   if (!isIsin(isin)) return { options: [], searched: false };
   const loaded = sourceTable ?? await loadExchangeTable(host);
   const table = loaded ?? {};
   const results: SearchResult[] = [];
   const queries = new Set<string>();
   const [nse, bse] = exchangeEntry(isin, table) ?? [];
+  const currentMapping = () => typeof saved === "function" ? saved() : saved;
+  let rankedMapping: StoredListing | undefined;
   const rank = async () => {
-    const ranked = await rankResults(host, isin, results, name, table, saved);
+    rankedMapping = currentMapping();
+    const ranked = await rankResults(host, isin, results, name, table, rankedMapping);
     return loaded ? ranked : { ...ranked, tableUnavailable: true, ...(damagedExchangeData.has(host) ? { tableDamaged: true } : {}) };
   };
   const exact = (ranked: ListingSuggestions) => ranked.options.some(({ listing, blocked }) =>
@@ -564,6 +567,11 @@ export async function suggestListings(host: HostPort, isin: string, name = "", s
   let ranked: ListingSuggestions = { options: [], searched: true };
   const append = async (query: string) => {
     if (!active() || !query || queries.has(query)) return;
+    while (rankedMapping !== currentMapping() && results.length > 0) {
+      ranked = await rank();
+      if (!active()) return;
+      if (rankedMapping === currentMapping() && exact(ranked)) return true;
+    }
     queries.add(query);
     for (const result of await queryListings(host, query)) {
       if (!isObject(result)) continue;
@@ -581,7 +589,7 @@ export async function suggestListings(host: HostPort, isin: string, name = "", s
       }
     }
     ranked = await rank();
-    return exact(ranked);
+    return rankedMapping === currentMapping() && exact(ranked);
   };
   if (await append(nse || bse || "") || await append(isin)) return ranked;
   for (const result of [...results]) {
