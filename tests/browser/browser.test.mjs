@@ -1567,10 +1567,6 @@ async function cleanRun() {
   assert.equal(await h(() => window.harness.refusedWrites()), 0);
 }
 
-test("browser: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);
-test("browser turns: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);
-test("browser s01–s12: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);
-
 test("browser: files accumulate, replace in place, and can be removed or cleared", { skip }, async () => {
   await reset();
   const list = frame.getByRole("list", { name: "Selected files" });
@@ -1660,9 +1656,13 @@ test("browser: two fresh reports of the same kind keep the corrected bytes", { s
   const list = frame.getByRole("list", { name: "Selected files" });
   assert.equal(await list.getByRole("listitem").count(), 1);
   await frame.getByText(/Replaced the Bank Book/).waitFor();
-  assert.doesNotMatch(await list.textContent(), /private-statement/);
+  for (const name of droppedNames) assert.ok(!(await screenText()).includes(name));
   await dropFiles(Object.values(S01()).filter((file) => file !== S01().bankBook), { append: true });
   if (await settle() === "first-run") await answerFirstRun();
   await settleChecked();
   assert.equal((await screen()).importEnabled, true);
 });
+
+test("browser: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);
+test("browser turns: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);
+test("browser s01–s12: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);
