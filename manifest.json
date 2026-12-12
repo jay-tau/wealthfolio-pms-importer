@@ -61,7 +61,7 @@
     {
       "category": "assets",
       "functions": ["getProfile"],
-      "purpose": "Check that each security's Wealthfolio asset is still the NSE listing you confirmed"
+      "purpose": "Check that each security's Wealthfolio asset is still the listing you confirmed"
     },
     {
       "category": "settings",

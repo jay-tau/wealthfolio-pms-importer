@@ -458,7 +458,7 @@ function matchingKind(isin: string, result: SearchResult, name: string, table: E
   const listing = listingOf(result);
   const etf = isin.startsWith("INF") && (kind === "fund" || /ETF|BEES/i.test(name));
   const namedEtf = [result.longName, result.shortName].some((value) =>
-    typeof value === "string" && (/ETF|BEES/i.test(value) || normalizeName(value) === normalizeName(name)));
+    typeof value === "string" && /ETF|BEES/i.test(value)) || nameMatches(result, normalizeName(name));
   const exactEtf = listing !== undefined && matchesTableSymbol(listing, nse, bse);
   return etf && !isExistingResult(result) && (namedEtf || exactEtf) && supportedKind(result) ? "fits" : kindOf(isin, result);
 }

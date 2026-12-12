@@ -744,11 +744,11 @@ test("listings: BSE requires a BSE-only row even when search finds NSE", async (
 
 test("listings: malformed Blob date is reported as damaged and is not retried", async () => {
   let loads = 0;
-  const host = sdkPort({ storage: { get: async () => null } } as unknown as Parameters<typeof sdkPort>[0], async (path) => {
+  const host = sdkPort({ storage: { get: async () => null } } as unknown as Parameters<typeof sdkPort>[0], { has: () => true, async getBlob(path) {
     assert.equal(path, "dist/assets/exchange-listings.json");
     const date = "2026-12-12";
     return new Blob([JSON.stringify({ date: ++loads === 1 ? [date] : date, listings: {} })]);
-  });
+  } });
   assert.equal((await rankResults(host, IND, [])).tableUnavailable, true);
   const ranked = await rankResults(host, IND, [{
     symbol: "EXIND.NS", canonicalSymbol: "EXIND", canonicalExchangeMic: "XNSE",
@@ -950,11 +950,11 @@ test("listings: an exact index hit does not stop the ISIN search", async () => {
 test("listings: missing packaged asset and invalid JSON both require reinstall", async () => {
   for (const present of [false, true]) {
     let reads = 0;
-    const host = sdkPort({} as Parameters<typeof sdkPort>[0], async () => {
+    const host = sdkPort({} as Parameters<typeof sdkPort>[0], { has: () => present, async getBlob() {
       reads++;
       if (!present) throw new Error("not registered");
       return new Blob(["broken JSON"]);
-    }, () => present);
+    } });
     assert.equal((await rankResults(host, IND, [])).tableDamaged, true);
     assert.equal((await rankResults(host, IND, [])).tableDamaged, true);
     assert.equal(reads, Number(present));
@@ -976,4 +976,26 @@ test("listings: an exact hit from the last symbol query skips the printed name",
   const ranked = await suggestListings(host, IND, name);
   assert.deepEqual(queries, ["EXIND", IND, "EXALT"]);
   assert.equal(ranked.options[ranked.preselected!]?.listing?.symbol, "EXIND");
+});
+
+test("listings: SDK asset methods retain their receiver", async () => {
+  const assets = {
+    path: "dist/assets/exchange-listings.json",
+    has(path: string) { return path === this.path; },
+    async getBlob(path: string) {
+      assert.equal(path, this.path);
+      return new Blob(['{"date":"2026-12-12","listings":{}}']);
+    },
+  };
+  const host = sdkPort({} as Parameters<typeof sdkPort>[0], assets);
+  assert.equal((await rankResults(host, IND, [])).tableDate, "2026-12-12");
+});
+
+test("listings: an empty statement name does not identify an ETF", async () => {
+  const { host } = world();
+  const ranked = await rankResults(host, ETF, [{
+    symbol: "EXAMC.NS", canonicalSymbol: "EXAMC", canonicalExchangeMic: "XNSE",
+    currency: "INR", quoteType: "EQUITY", shortName: "...",
+  }]);
+  assert.equal(ranked.options[0]?.kind, "differs");
 });

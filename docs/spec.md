@@ -658,7 +658,7 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   exchange, quote currency and type that are non-empty with no surrounding whitespace (by Rust's
   rule too: 3.13.1 trims a symbol with `str::trim`, so one with U+0085 around it is refused when
   it's confirmed, not at `checkImport`), exchange XNSE or XBOM, quote currency INR, type EQUITY
-  (Wealthfolio's canonical type for NSE shares and ETFs), and tidy optional fields. A stored mapping
+  (Wealthfolio's canonical type for shares and ETFs), and tidy optional fields. A stored mapping
   that fails it is a host error; a search result that fails it can't be confirmed. One decision says
   what a provider result is: its quote type (upper case, spaces and hyphens as underscores) EQUITY,
   STOCK, COMMON_STOCK or SHARE is a share, ETF an ETF; anything else (an index, a future, a mutual
