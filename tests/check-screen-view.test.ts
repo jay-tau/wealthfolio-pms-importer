@@ -269,7 +269,7 @@ test("a numeric refusal keeps the standard hint for a missing report", () => {
 });
 
 test("layout failures point to the required export variant", () => {
-  for (const code of ["field-count", "period-line"] as const) {
+  for (const code of ["header-changed", "title-changed", "field-count", "period-line"] as const) {
     const hint = checkViews(problemReport([problem(code, { file: 1, report: "openLots" })]))[0].hint!;
     assert.match(hint, /How to export.*required variant/);
   }
