@@ -263,14 +263,15 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
           assert.ok(options.args.includes(`--proxy-bypass-list=<-loopback>;127.0.0.1:${port}`));
           calls.push("launch");
           await onLaunch(options);
-          const browser = {
+          const browser = Object.assign(new EventEmitter(), {
             newContext: async () => { calls.push("context open"); return context; },
-            async close() {
+            async close(options) {
               assert.equal(this, browser);
+              assert.ok(options === undefined || (options !== null && Object.getPrototypeOf(options) === Object.prototype));
               calls.push("browser close");
-              await onBrowserClose?.();
+              await onBrowserClose?.(browser);
             },
-          };
+          });
           return browser;
         },
       };
@@ -1274,6 +1275,7 @@ if (!rejectedLaunchBinary) {
         write: async (_path, data) => { results = JSON.parse(data); },
       });
       assert.equal(exit, 1);
+      assert.equal(host.calls.filter((call) => call === "launch").length, 1);
       assert.deepEqual(host.recovery, []);
       assert.ok(!output.join("\n").includes(marker));
       assert.ok(!stderr.join("\n").includes(marker));
@@ -1381,20 +1383,23 @@ for (const resolveOnAbort of [false, true]) {
     const controller = new AbortController();
     const started = Promise.withResolvers();
     const close = Promise.withResolvers();
-    const host = fakeHost({ onBrowserClose: () => {
+    const host = fakeHost({ onBrowserClose: (browser) => {
       t.mock.timers.enable({ apis: ["setTimeout"] });
-      started.resolve();
+      started.resolve(browser);
       return close.promise;
     } });
     const runner = await realhost(work, { privateRun: true, port: 18088, signal: controller.signal, dependencies: host.dependencies });
     try {
       const rejected = assert.rejects(runner.withServer("ui", Buffer.alloc(0), async () => {}, { symbols: [] }),
         { message: "browser-close" });
-      await Promise.race([started.promise, rejected.then(() => assert.fail("browser close did not start"))]);
+      const browser = await Promise.race([started.promise, rejected.then(() => assert.fail("browser close did not start"))]);
+      browser.emit("disconnected");
+      assert.equal(await Promise.race([rejected, nextTurn("pending")]), "pending");
       t.mock.timers.tick(10_000);
       await rejected;
       for (const ms of [1_000, 35_000]) {
         const stopped = runner.browserStopped(ms);
+        browser.emit("disconnected");
         t.mock.timers.tick(ms - 1);
         assert.equal(await Promise.race([stopped, nextTurn("pending")]), "pending");
         t.mock.timers.tick(1);
