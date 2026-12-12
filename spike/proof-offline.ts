@@ -1,3 +1,6 @@
+import { sha256Bytes } from "../src/core/sha256.ts";
+import { readReport } from "../src/wealthspectrum/detect.ts";
+import { selectReport } from "../src/wealthspectrum/selection.ts";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { constants } from "node:fs";
 import { open, readdir, realpath } from "node:fs/promises";
@@ -87,13 +90,22 @@ export async function offlineProof(directory: string, now = Date.now(), signal?:
     const files = sorted((await readdir(path, { withFileTypes: true })).filter((e) => e.isFile() && /\.csv$/i.test(e.name)));
     if (!files.length) throw new Error("empty-drop");
     const buffers = [];
-    for (const [index, file] of files.slice(0, LIMITS.files + 1).entries()) {
+    const selected: { digest: string; kind: ReportKind | undefined; text: DropText }[] = [];
+    let overflow = false;
+    for (const [index, file] of files.entries()) {
       signal?.throwIfAborted();
-      const buffer = files.length > LIMITS.files ? Buffer.alloc(0) : await readCsv(join(path, file.name), signal);
+      if (selected.length >= LIMITS.files) {
+        overflow = true;
+        buffers.push({ name: `file-${index + 1}.csv`, mimeType: "text/csv", buffer: Buffer.from("overflow") });
+        break;
+      }
+      const buffer = await readCsv(join(path, file.name), signal);
+      const text = decode(buffer);
+      selectReport(selected, { digest: sha256Bytes(buffer).join(","), kind: typeof text === "string" ? readReport(text, 1).kind : undefined, text });
       buffers.push({ name: `file-${index + 1}.csv`, mimeType: "text/csv", buffer });
     }
     signal?.throwIfAborted();
-    const texts = buffers.map(({ buffer }) => decode(buffer));
+    const texts = overflow ? Array<string>(LIMITS.files + 1).fill("") : selected.map(({ text }) => text);
     const parsed = readDrop(texts);
     input.push({ fileCount: files.length, buffers, texts, names: files.map((f) => f.name), parsed });
   }

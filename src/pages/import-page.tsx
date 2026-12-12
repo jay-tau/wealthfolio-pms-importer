@@ -21,6 +21,7 @@ import {
   type Evaluation, type HostDeps, type ImportOutcome, type ImportStage, HostError, clearDeletedAsset, evaluateDrop, importDrop, periodGateReport,
 } from "../host/index.ts";
 import { LIMITS } from "../wealthspectrum/limits.ts";
+import { selectReport } from "../wealthspectrum/selection.ts";
 import { readReport } from "../wealthspectrum/detect.ts";
 import { REPORT_NAMES } from "../wealthspectrum/problems.ts";
 import type { Drop, DropText } from "../wealthspectrum/index.ts";
@@ -238,14 +239,8 @@ export function ImportPage({ deps, spawn }: {
           incoming = { digest: id, text: { refused: "file-unreadable" }, kind: undefined };
         }
         if (!live()) return;
-        if (next.some((entry) => entry.digest === incoming.digest)) continue;
-        const kind = incoming.kind;
-        const index = kind === undefined ? -1 : next.findIndex((entry) => entry.kind === kind);
-        if (index < 0) next.push(incoming);
-        else {
-          next[index] = incoming;
-          if (kind) replaced.push(`Replaced the ${REPORT_NAMES[kind]} (file ${index + 1}).`);
-        }
+        const position = selectReport(next, incoming);
+        if (position && incoming.kind) replaced.push(`Replaced the ${REPORT_NAMES[incoming.kind]} (file ${position}).`);
       }
       selected.current = [...next, ...overflow];
       pending.current = [];
