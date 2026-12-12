@@ -794,7 +794,7 @@ test("listings: discovery reads ownership once for each merged result", async ()
   assert.equal(ownerReads, 1);
 });
 
-test("listings: an ambiguous share-class name alone cannot identify an unknown symbol", async () => {
+test("listings: a share-class name tied to another ISIN cannot identify an unknown symbol", async () => {
   const { host } = world();
   const result = {
     symbol: "OTHER.NS", canonicalSymbol: "OTHER", canonicalExchangeMic: "XNSE",
@@ -802,7 +802,6 @@ test("listings: an ambiguous share-class name alone cannot identify an unknown s
   };
   const table = {
     INE98ZZ01017: ["MOONWORK-DVR", "", "share", "Moonwork Limited"],
-    INE97ZZ01019: ["MOONWORK", "", "share", "Moonwork Limited"],
   };
   const ranked = await rankResults(host, "INE99ZZ01015", [result], "Moonwork Ltd", table);
   assert.deepEqual(ranked.options[0]?.blocked, []);
