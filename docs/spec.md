@@ -598,9 +598,10 @@ order, starting at 0; a day is always complete in any export that covers it, so 
 ## 5. Securities and listings
 
 - Trade and ledger rows name securities only by name. Open Lots and Capital Gain/Loss give the
-  ISIN. A name mapped to two ISINs, or a traded name with no ISIN in the drop, blocks the import and
-  directs the user to drop the complete set for the same period again, with an Open Lots report or
-  Statement of Capital Gain/Loss that lists the security. The Bank Book's Symbol Code is never used.
+  ISIN. A name mapped to two ISINs, or a traded name with no ISIN in the drop, blocks the import.
+  For a traded name with no ISIN, the user is directed to drop the complete set for the same period
+  again, with an Open Lots report or Statement of Capital Gain/Loss that lists the security; a name
+  mapped to two ISINs gets its own conflict message. The Bank Book's Symbol Code is never used.
 - First time per ISIN: `searchTicker(ISIN)` (only valid ISINs are sent automatically). Results
   don't carry the ISIN, so the user confirms the NSE listing on a card showing the printed name and
   ISIN, with a result preselected by the ranking rule below (never just the top `.NS` result). If the
