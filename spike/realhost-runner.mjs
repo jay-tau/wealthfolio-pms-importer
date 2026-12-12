@@ -444,6 +444,20 @@ export async function realhost(work, {
         throw error;
       }
     };
+    let publishedBeforeScan;
+    const publishUnconfirmed = () => {
+      const containerId = cleanup.recoveryId();
+      const notice = { code: "docker-recovery", daemonId };
+      try {
+        writeRecovery("unconfirmed", containerId ?? undefined);
+        notice.details = details;
+      } catch {
+        Object.assign(notice, { containerId, ...names });
+      }
+      const line = JSON.stringify(notice);
+      if (line !== publishedBeforeScan) report(line);
+      return line;
+    };
     cleanups.push(privateRun ? { run: () => {
       if (!retainRelay) void forward?.stop();
       const confirmed = removalConfirmed || (removePrivate().ok && !unknownCreate);
@@ -461,15 +475,7 @@ export async function realhost(work, {
           return { ok: false };
         }
       } else if (recoveryWritten) {
-        const containerId = cleanup.recoveryId();
-        const notice = { code: "docker-recovery", daemonId };
-        try {
-          writeRecovery("unconfirmed", containerId ?? undefined);
-          notice.details = details;
-        } catch {
-          Object.assign(notice, { containerId, ...names });
-        }
-        report(JSON.stringify(notice));
+        publishUnconfirmed();
       }
       return { ok: confirmed };
     } } : cleanup);
@@ -742,7 +748,7 @@ export async function realhost(work, {
                   onCleanupFailure?.();
                   retainRelay = true;
                   forward?.rejectUntilExit();
-                  removePrivate();
+                  removed = removePrivate();
                   throw new Error("browser-close");
                 }
               }
@@ -751,10 +757,11 @@ export async function realhost(work, {
             } catch (error) {
               closeError = error;
             }
-          }, finishConsole, onConsole && (async (messages, incomplete) => {
-            if (removed && !removed.ok) removed = removePrivate();
-            await onConsole(messages, incomplete);
-          }));
+            if (onConsole && removed && !removed.ok) {
+              removed = removePrivate();
+              if (!removed.ok && recoveryWritten) publishedBeforeScan = publishUnconfirmed();
+            }
+          }, finishConsole, onConsole);
         } catch (error) {
           if (!failed && !retainRelay) throw error;
         }

@@ -173,6 +173,8 @@ If `chromium.launch()` rejects, the proof keeps its build folder.
 Before removing any leftover `/var/tmp/pms-proof-build-*` folder, check that no Chromium process
 still uses it. Results report retained scratch as `phaseB.scratch: "retained"`. If removal
 continues to fail after the pre-scan retry, the server may remain running until recovery.
+The proof marks the recovery record `unconfirmed` and prints the `docker-recovery`
+notice before console scoring starts.
 
 The proof trusts the root-owned Docker socket to serve the same daemon throughout the run and
 recovery. Engine-ID checks catch accidental changes, such as a different context, a repointed

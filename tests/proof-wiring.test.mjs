@@ -1311,6 +1311,75 @@ for (const closeRejects of [false, true]) {
   });
 }
 
+for (const scenario of ["persistent", "retry succeeds", "write fails", "fallback timeout"]) {
+  test(`private recovery before console scoring (${scenario})`, linuxDocker, async (t) => {
+    const work = await scratch(t);
+    const path = join(work, "docker-recovery.json");
+    const fallback = scenario === "fallback timeout";
+    const succeeds = scenario === "retry succeeds";
+    const host = fakeHost({
+      failCleanup: succeeds ? "network-once" : "network",
+      onContextClose: fallback ? async () => { throw new Error("fixture context close"); } : undefined,
+      onBrowserClose: fallback ? () => {
+        t.mock.timers.enable({ apis: ["setTimeout"] });
+        queueMicrotask(() => t.mock.timers.tick(10_000));
+        return new Promise(() => {});
+      } : undefined,
+    });
+    let stage = 0;
+    host.dependencies.openRecovery = (file, flags, mode) => {
+      if (file.endsWith(".tmp")) {
+        stage++;
+        if (stage === 2 && scenario === "write fails") throw new Error("fixture write failure");
+      }
+      return openSync(file, flags, mode);
+    };
+    const report = host.dependencies.report;
+    host.dependencies.report = (line) => {
+      host.calls.push("recovery notice");
+      report(line);
+    };
+    const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
+    let cleanupFailed = false;
+    let scored = false;
+    const run = runner.withServer("ui", Buffer.alloc(0), async () => {}, {
+      symbols: [],
+      onCleanupFailure: () => { cleanupFailed = true; },
+      async onConsole() {
+        host.calls.push("console scoring");
+        scored = true;
+        assert.equal(JSON.parse(await readFile(path, "utf8")).state,
+          succeeds || scenario === "write fails" ? "pending" : "unconfirmed");
+        assert.equal(host.recovery.length, succeeds ? 0 : 1);
+      },
+    });
+    if (fallback) {
+      await assert.rejects(run, { message: "browser-close" });
+      assert.equal(cleanupFailed, true);
+    } else {
+      await run;
+    }
+    assert.equal(scored, !fallback);
+    assert.deepEqual(host.calls.filter((call) => ["network remove", "recovery notice", "console scoring"].includes(call)),
+      ["network remove", "network remove", ...succeeds ? [] : ["recovery notice"], ...fallback ? [] : ["console scoring"]]);
+    if (scenario === "write fails") {
+      assert.deepEqual(JSON.parse(host.recovery[0]), {
+        code: "docker-recovery", daemonId, containerId: container,
+        containerName: host.containerName, networkName: host.networkName,
+      });
+    }
+    assert.equal(runner.cleanup(), succeeds);
+    assert.equal(host.recovery.length, succeeds ? 0 : scenario === "write fails" ? 2 : 1);
+    if (succeeds) {
+      assert.equal(stage, 1);
+      await assert.rejects(stat(path), { code: "ENOENT" });
+    } else {
+      assert.equal(JSON.parse(await readFile(path, "utf8")).state, "unconfirmed");
+      assert.equal(JSON.parse(host.recovery.at(-1)).details, "docker-recovery.json");
+    }
+  });
+}
+
 test("empty console capture is scored after retrying private removal", linuxDocker, async (t) => {
   const work = await scratch(t);
   const host = fakeHost({ failCleanup: "network-once", onBrowserClose: async () => { throw new Error("fixture close failure"); } });
