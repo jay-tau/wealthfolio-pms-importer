@@ -135,7 +135,7 @@ export function ImportPage({ deps, spawn }: {
     if (s.id !== dropId || !s.drop?.statement || s.accountId === undefined) return;
     const statement = s.drop.statement;
     const mine = newJob();
-    const live = () => current(mine.id) && shown.current.id === dropId;
+    const live = () => current(mine.id) && shown.current.id === dropId && !mine.controller.signal.aborted;
     setEvaluation(undefined);
     setOutcome(undefined);
     setProblem(undefined);
@@ -164,7 +164,7 @@ export function ImportPage({ deps, spawn }: {
       if (!live() || e instanceof Cancelled) return;
       setProblem(e instanceof AnalysisFailed ? { text: e.message, retry: "check" } : { text: errorText(e), retry: "read" });
     } finally {
-      if (live()) {
+      if (current(mine.id)) {
         job.current = undefined;
         setBusy(undefined);
       }
@@ -208,7 +208,7 @@ export function ImportPage({ deps, spawn }: {
     setProblem(undefined);
     setClearText(undefined);
     setBusy({ kind: "reading", stage: "read", since: Date.now() });
-    const live = () => current(mine.id) && shown.current.id === dropId;
+    const live = () => current(mine.id) && shown.current.id === dropId && !mine.controller.signal.aborted;
     try {
       const next = new Map(selected.current.filter(({ digest }) => digest !== remove).map((entry) => [entry.digest, entry]));
       for (const file of files) {
@@ -245,7 +245,7 @@ export function ImportPage({ deps, spawn }: {
       if (!live() || e instanceof Cancelled) return;
       setProblem({ text: e instanceof AnalysisFailed ? e.message : errorText(e), retry: "selection" });
     } finally {
-      if (live()) {
+      if (current(mine.id)) {
         job.current = undefined;
         setBusy(undefined);
       }
@@ -261,7 +261,7 @@ export function ImportPage({ deps, spawn }: {
   const cancel = (kind: Busy["kind"], dropId: number) => {
     if (shown.current.id !== dropId) return;
     job.current?.controller.abort();
-    job.current = undefined;
+    if (kind !== "reading") job.current = undefined;
     // Whatever the cancelled job already set and React hasn't shown yet goes with it: a check's
     // verdict or problem, and a read's drop (so nothing it read starts a first run or a check).
     setEvaluation(undefined);
@@ -275,7 +275,7 @@ export function ImportPage({ deps, spawn }: {
       setAccountId(undefined);
     }
     shown.current.cancelled = true;
-    setBusy(undefined);
+    if (kind !== "reading" || !job.current) setBusy(undefined);
     setNotice(TEXT.cancelled);
   };
 

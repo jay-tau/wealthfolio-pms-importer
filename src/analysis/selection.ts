@@ -9,12 +9,28 @@ export interface Selection {
   replacements: number[];
 }
 
-async function decode(file: Blob | undefined): Promise<DropText> {
+function readBytes(file: Blob, signal?: AbortSignal): Promise<ArrayBuffer> {
+  if (!signal || typeof FileReader === "undefined") return file.arrayBuffer();
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    const reader = new FileReader();
+    const abort = () => reader.abort();
+    reader.onloadend = () => {
+      signal.removeEventListener("abort", abort);
+      if (reader.result instanceof ArrayBuffer) resolve(reader.result);
+      else reject(reader.error ?? signal.reason);
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+async function decode(file: Blob | undefined, signal?: AbortSignal): Promise<DropText> {
   if (!file) return { refused: "file-unreadable" };
   if (file.size > LIMITS.bytes) return { refused: "file-too-large" };
   let bytes: ArrayBuffer;
   try {
-    bytes = await file.arrayBuffer();
+    bytes = await readBytes(file, signal);
   } catch {
     return { refused: "file-unreadable" };
   }
@@ -31,7 +47,8 @@ export async function readSelection(candidates: readonly (Blob | undefined)[], s
   const texts: DropText[] = [];
   for (const [index, file] of candidates.entries()) {
     signal?.throwIfAborted();
-    const text = await decode(file);
+    const text = await decode(file, signal);
+    signal?.throwIfAborted();
     const kind = typeof text === "string" ? selectionKind(text) : undefined;
     const previous = kind === undefined ? -1 : files.findIndex((entry) => entry.kind === kind);
     const position = previous === -1 ? files.length : previous;
