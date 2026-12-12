@@ -65,7 +65,9 @@ Replace `<version>` with the downloaded version in the command for your platform
    | Capital Register | Set **From Date** and **To Date**. Optional. Checks deposits. |
 
 2. **Drop them all at once** on the add-on's page (or choose them). The checklist ticks each report
-   as it's recognised; a file it doesn't recognise is named by its position only.
+   as it's recognised; a file it doesn't recognise is named by its position only. Each selection
+   or drop replaces the previous one. If a report is missing or needs replacing, drop the complete
+   set for the same period again, including that report.
 3. **The first time**, answer the questions: which Wealthfolio account the statements go to (an
    empty INR securities account, or a new one named PMS), and each security's NSE listing (search for
    it if the right one isn't found). Each question is asked once.

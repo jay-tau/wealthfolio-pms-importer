@@ -11,7 +11,7 @@ import type { CheckId, CheckStatus, Finding } from "../../core/index.ts";
 import { type Blocker, type ChangeBlock, type ConfirmResult, type Evaluation, type ForgetOutcome, type HostDeps, type ReleaseOutcome, PendingHolds, blockerText } from "../../host/index.ts";
 import { CONFIRM_REFUSED } from "../first-run/texts.ts";
 import { type Drop, REPORT_NAMES, type ReportKind } from "../../wealthspectrum/index.ts";
-import { CHECK_HINTS, FINDING_HINTS, MISSING_REPORT_HINT, MISSING_REPORT_WITH_LIMIT_HINT, FORGET_OUTCOMES, RELEASE_OUTCOMES, STATUS_LABELS, TEXT, plural } from "./texts.ts";
+import { CHECK_HINTS, FINDING_HINTS, FORGET_OUTCOMES, RELEASE_OUTCOMES, STATUS_LABELS, TEXT, plural } from "./texts.ts";
 
 /** A day as the screen shows it: DD/MM/YYYY. */
 export const day = (d: string): string => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
@@ -76,13 +76,9 @@ const findingView = (f: Finding): FindingView => ({ code: f.code, message: f.mes
 
 /** A finding's own hint, when its code has one; else its check's. */
 function hintFor(check: CheckId, findings: readonly Finding[], evaluation: Evaluation | undefined): string | undefined {
-  const limited = findings.some((f) =>
-    ["file-too-large", "too-many-records", "too-many-fields"].includes(f.code));
-  const own = findings.map((f) => {
-    const hint = specialHint(f, evaluation) ?? FINDING_HINTS[f.code];
-    if (limited && hint === MISSING_REPORT_HINT) return MISSING_REPORT_WITH_LIMIT_HINT;
-    return hint ?? (check === "C1" ? CHECK_HINTS.C1 : undefined);
-  }).filter((h): h is string => h !== undefined);
+  const own = findings.map((f) =>
+    specialHint(f, evaluation) ?? FINDING_HINTS[f.code] ?? (check === "C1" ? CHECK_HINTS.C1 : undefined)
+  ).filter((h): h is string => h !== undefined);
   return own.length ? [...new Set(own)].join(" ") : CHECK_HINTS[check];
 }
 

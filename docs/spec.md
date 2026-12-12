@@ -1414,6 +1414,8 @@ Forget the account.
 
 1. **Drop.** One drop zone and a checklist of the reports needed, ticked as recognised.
    Unrecognised files are listed by position ("file 3") and kind of problem, without quoting them.
+   Each selection or drop replaces the previous set. C1 names missing reports and directs the user
+   to drop one complete, aligned set again, including any missing or replaced report.
 2. **First time only.** Not for files whose period is outside 1 January 1990 … 31 December 2099
    (C2's period gate comes first, as in evaluation): they're refused, with C2's description, before
    anything is read or written, the salt included.

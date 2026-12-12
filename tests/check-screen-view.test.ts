@@ -235,7 +235,7 @@ test("report limits distinguish range exports from required snapshots", () => {
   }
 });
 
-test("combined limit and missing-report guidance only asks for reports still to drop", () => {
+test("combined limit and missing-report guidance asks for the complete set again", () => {
   const files = Object.entries(S01());
   for (const [extra, code] of [
     ["x".repeat(LIMITS.bytes), "file-too-large"],
@@ -246,26 +246,26 @@ test("combined limit and missing-report guidance only asks for reports still to 
     const oversized = files.filter(([kind]) => !missingBankBook || kind !== "bankBook")
       .map(([kind, path]) => read(path) + (kind === "openLots" ? extra : ""));
     const expected = missingBankBook ? [code, "missing-bank-book", "missing-open-lots"] : [code, "missing-open-lots"];
-    const { problems } = readDrop(oversized);
+    const { problems, statement } = readDrop(oversized);
+    assert.equal(statement, undefined);
     assert.deepEqual(problems.filter((p) => p.check === "C1").map((p) => p.code), expected);
     const c1 = checkViews(problemReport(problems))[0];
     if (missingBankBook) assert.ok(c1.findings.some(({ message }) => /Bank Book.*is missing/.test(message)));
     const hint = c1.hint!;
     if (code !== "too-many-fields") assert.match(hint, /required Open Lots or Portfolio Appraisal snapshot exceeds the limit/);
-    assert.match(hint, /add only required reports you haven’t dropped yet/);
-    assert.doesNotMatch(hint, /Add the missing report for the same period/);
+    assert.match(hint, /Drop all reports for the same period together again, including any missing or replaced report/);
   }
-  const { problems } = readDrop(files.filter(([kind]) => kind !== "openLots").map(([, path]) => read(path)));
-  assert.match(checkViews(problemReport(problems))[0].hint!, /Add the missing report for the same period/);
+  const { problems, statement } = readDrop(files.filter(([kind]) => kind !== "openLots").map(([, path]) => read(path)));
+  assert.equal(statement, undefined);
+  assert.match(checkViews(problemReport(problems))[0].hint!, /Drop all reports for the same period together again, including any missing or replaced report/);
 });
 
-test("a numeric refusal keeps the standard hint for a missing report", () => {
+test("a numeric refusal with a missing report still asks for the complete set again", () => {
   const c1 = checkViews(problemReport([
     problem("number-too-large", { file: 1, report: "openLots" }),
     problem("missing-bank-book"),
   ]))[0];
-  assert.match(c1.hint!, /Add the missing report for the same period/);
-  assert.doesNotMatch(c1.hint!, /add only required reports you haven’t dropped yet/);
+  assert.match(c1.hint!, /Drop all reports for the same period together again, including any missing or replaced report/);
 });
 
 test("layout failures point to the required export variant", () => {

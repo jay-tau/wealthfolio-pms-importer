@@ -35,8 +35,7 @@ export const EXPORT_HINT = "Check the settings under How to export above. Choose
 const REPORT_LIMIT_HINT = "For an oversized date-range report, export a shorter period and align all the reports to it. If a required Open Lots or Portfolio Appraisal snapshot exceeds the limit, the import cannot proceed for that To Date.";
 const LAYOUT_HINT = "Check How to export above and re-export the named report in the required variant.";
 
-export const MISSING_REPORT_HINT = "Add the missing report for the same period.";
-export const MISSING_REPORT_WITH_LIMIT_HINT = "For the same period, add only required reports you haven’t dropped yet.";
+const MISSING_REPORT_HINT = "Drop all reports for the same period together again, including any missing or replaced report.";
 
 /** Hints for findings that need their own (others take their check's). */
 export const FINDING_HINTS: Partial<Record<string, string>> = {
