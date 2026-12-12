@@ -743,7 +743,7 @@ test("listings: BSE requires a BSE-only row even when search finds NSE", async (
   assert.equal(ranked.options[ranked.preselected!]?.listing?.exchangeMic, "XBOM");
 });
 
-test("listings: malformed Blob date is discarded and the SDK asset is retried", async () => {
+test("listings: malformed Blob date is reported as damaged and is not retried", async () => {
   let loads = 0;
   const host = sdkPort({} as Parameters<typeof sdkPort>[0], async (path) => {
     assert.equal(path, "dist/assets/exchange-listings.json");
@@ -751,9 +751,8 @@ test("listings: malformed Blob date is discarded and the SDK asset is retried", 
     return new Blob([JSON.stringify({ date: ++loads === 1 ? [date] : date, listings: {} })]);
   });
   assert.equal((await rankResults(host, IND, [])).tableUnavailable, true);
-  assert.equal((await rankResults(host, IND, [])).tableDate, "2026-12-12");
-  assert.equal((await rankResults(host, IND, [])).tableDate, "2026-12-12");
-  assert.equal(loads, 2);
+  assert.equal((await rankResults(host, IND, [])).tableDamaged, true);
+  assert.equal(loads, 1);
 });
 
 test("listings: an existing generic equity needs explicit review even for an exact ETF name", async () => {

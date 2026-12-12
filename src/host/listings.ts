@@ -40,20 +40,27 @@ export const NSE_MIC = "XNSE";
 const BSE_MIC = "XBOM";
 type ExchangeTable = Readonly<Record<string, readonly string[]>>;
 const exchangeTables = new WeakMap<HostPort, ExchangeTable>();
+const damagedExchangeData = new WeakSet<HostPort>();
 const exchangeDates = new WeakMap<ExchangeTable, string>();
 async function loadExchangeTable(host: HostPort): Promise<ExchangeTable | undefined> {
   const cached = exchangeTables.get(host);
   if (cached) return cached;
+  if (damagedExchangeData.has(host)) return undefined;
   try {
     const asset = await host.loadExchangeTable?.();
-    const table = asset?.listings;
+    if (!asset) return undefined;
+    const table = asset.listings;
     if (!isObject(table) || !Object.values(table).every((row) =>
-      Array.isArray(row) && row.length === 4 && row.every((cell) => typeof cell === "string"))) return undefined;
-    if (typeof asset?.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(asset.date)) return undefined;
+      Array.isArray(row) && row.length === 4 && row.every((cell) => typeof cell === "string")) ||
+      typeof asset.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(asset.date)) {
+      damagedExchangeData.add(host);
+      return undefined;
+    }
     exchangeDates.set(table, asset.date);
     exchangeTables.set(host, table);
     return table;
-  } catch {
+  } catch (error) {
+    if (error instanceof SyntaxError) damagedExchangeData.add(host);
     return undefined;
   }
 }
@@ -407,6 +414,7 @@ export interface ListingSuggestions {
   /** The option preselected on the card: a unique, verified result for the preferred exchange. */
   preselected?: number;
   tableUnavailable?: boolean;
+  tableDamaged?: boolean;
   tableDate?: string;
   /** False when nothing was searched (an ISIN that isn't valid is never sent). */
   searched: boolean;
@@ -533,7 +541,7 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
   const pre = !conflict && matches.length === 1 && match?.blocked.length === 0 && match.kind === "fits"
     ? ordered.indexOf(match) : -1;
   const tableDate = exchangeDates.get(table);
-  return { options: ordered, ...(tableDate ? { tableDate } : {}), ...(!loaded ? { tableUnavailable: true } : {}), ...(pre >= 0 ? { preselected: pre } : {}), searched: true };
+  return { options: ordered, ...(tableDate ? { tableDate } : {}), ...(!loaded ? { tableUnavailable: true, ...(damagedExchangeData.has(host) ? { tableDamaged: true } : {}) } : {}), ...(pre >= 0 ? { preselected: pre } : {}), searched: true };
 }
 
 export async function suggestListings(host: HostPort, isin: string, name = "", sourceTable?: ExchangeTable): Promise<ListingSuggestions> {
@@ -574,7 +582,7 @@ export async function suggestListings(host: HostPort, isin: string, name = "", s
   }
   if (!exact()) await append(name);
   const ranked = await rankResults(host, isin, results, name, table);
-  return loaded ? ranked : { ...ranked, tableUnavailable: true };
+  return loaded ? ranked : { ...ranked, tableUnavailable: true, ...(damagedExchangeData.has(host) ? { tableDamaged: true } : {}) };
 }
 
 /** A search the user typed on the card. */
