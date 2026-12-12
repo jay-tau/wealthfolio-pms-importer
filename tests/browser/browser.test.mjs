@@ -139,6 +139,12 @@ async function answerFirstRun({ create = true, until = "[data-verdict]" } = {}) 
       await sleep(30);
       continue;
     }
+    const matched = button("Confirm all matched");
+    if (await matched.count() && await matched.isEnabled()) {
+      await matched.click();
+      await sleep(30);
+      continue;
+    }
     let clicked = false;
     for (const b of await button("Confirm this listing").all()) {
       if (await b.isEnabled()) {

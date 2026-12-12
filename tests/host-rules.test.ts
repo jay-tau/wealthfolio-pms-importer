@@ -182,7 +182,7 @@ test("listings: confirmation refuses a blocked option, a listing off XNSE or not
 
 test("listings: a change releases only its own old listing, never one another ISIN owns since", async () => {
   const w = world();
-  const s = await suggestListings(w.host, IND, "MADE-UP INDUSTRIES");
+  const s = await suggestListings(w.host, IND, "EXAMPLE INDUSTRIES LTD");
   const ind = s.options[s.preselected!];
   await confirmListing(w.host, w.deps.locks, IND, ind);
   // Another ISIN took the owner key of IND's listing (as after a crash and a repair).

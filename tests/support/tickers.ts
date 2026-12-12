@@ -18,7 +18,7 @@ const result = (symbol: string, quoteType: string, name: string, mic = "XNSE", s
 export const TICKERS: FakeTicker[] = [
   { isins: [IND], result: result("EXIND", "EQUITY", "EXAMPLE INDUSTRIES LTD") },
   { isins: [POW], result: result("EXPOW", "EQUITY", "EXAMPLE POWER LTD", "XBOM", ".BO") },
-  { isins: [POW], result: result("EXPOW", "EQUITY", "EXAMPLE POWER LTD") },
+  { result: result("EXPOW", "EQUITY", "EXAMPLE POWER LTD") },
   { isins: [ETF], result: result("EXAMC", "EQUITY", "EXAMPLE ASSET MANAGEMENT LTD") },
   { isins: [ETF], result: result("EXETF", "ETF", "EXAMPLE NIFTY ETF") },
   { isins: [TEX], result: result("EXTEX", "EQUITY", "EXAMPLE TEXTILES LTD") },
