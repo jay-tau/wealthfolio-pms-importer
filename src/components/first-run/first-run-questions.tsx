@@ -236,7 +236,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   // Local answers are set only during a write and cleared by the read after it: they stand in for
   // storage only while that read fails.
   const listingQuestions = (state?.listingQuestions ?? []).filter((q) => !answered.has(q.isin));
-  const finished = state !== undefined && !stale && account !== undefined && listingQuestions.length === 0;
+  const finished = state !== undefined && !busy && !listingRefusal && !stale && account !== undefined && listingQuestions.length === 0;
   useEffect(() => {
     if (finished && account && !done.current) {
       done.current = true;
@@ -329,7 +329,9 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
     <div className="flex flex-col gap-4">
       {loadProblem && <p role="alert" className="text-destructive text-sm">{loadProblem}</p>}
       {listingRefusal && !listingQuestions.some(({ isin }) => isin === listingRefusal.isin) &&
-        <p role="alert" className="text-destructive text-sm">{listingRefusal.text}</p>}
+        <p role="alert" className="text-destructive text-sm">{listingRefusal.text}{" "}
+          <button type="button" className="underline" onClick={() => setListingRefusal(undefined)}>Dismiss</button>
+        </p>}
       {shownNotice && <p role="status" className="text-sm">{shownNotice}</p>}
       {(stale || createHeld) && !busy && (
         <p className="flex flex-wrap items-center gap-2 text-sm">
