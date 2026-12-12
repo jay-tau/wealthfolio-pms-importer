@@ -77,7 +77,7 @@ const findingView = (f: Finding): FindingView => ({ code: f.code, message: f.mes
 /** A finding's own hint, when its code has one; else its check's. */
 function hintFor(check: CheckId, findings: readonly Finding[], evaluation: Evaluation | undefined): string | undefined {
   const limited = findings.some((f) =>
-    ["file-too-large", "too-many-records", "too-many-fields", "number-too-large"].includes(f.code));
+    ["file-too-large", "too-many-records", "too-many-fields"].includes(f.code));
   const own = findings.map((f) => {
     const hint = specialHint(f, evaluation) ?? FINDING_HINTS[f.code];
     if (limited && hint === MISSING_REPORT_HINT) return MISSING_REPORT_WITH_LIMIT_HINT;

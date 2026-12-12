@@ -245,16 +245,30 @@ test("combined limit and missing-report guidance only asks for reports still to 
     ["synthetic row\n".repeat(LIMITS.records + 1), "too-many-records"],
     [",".repeat(LIMITS.fields), "too-many-fields"],
   ]) {
-    const oversized = files.map((csv, i) => i === lots ? header + extra : csv);
+    const missingBankBook = code === "file-too-large";
+    const oversized = files.map((csv, i) => i === lots ? header + extra : csv)
+      .filter((csv) => !missingBankBook || !csv.includes("BANK BOOK"));
+    const expected = missingBankBook ? [code, "missing-bank-book", "missing-open-lots"] : [code, "missing-open-lots"];
     const { problems } = readDrop(oversized);
-    assert.deepEqual(problems.filter((p) => p.check === "C1").map((p) => p.code), [code, "missing-open-lots"]);
-    const hint = checkViews(problemReport(problems))[0].hint!;
+    assert.deepEqual(problems.filter((p) => p.check === "C1").map((p) => p.code), expected);
+    const c1 = checkViews(problemReport(problems))[0];
+    if (missingBankBook) assert.ok(c1.findings.some(({ message }) => /Bank Book.*is missing/.test(message)));
+    const hint = c1.hint!;
     if (code !== "too-many-fields") assert.match(hint, /required Open Lots or Portfolio Appraisal snapshot exceeds the limit/);
     assert.match(hint, /add only required reports you haven’t dropped yet/);
     assert.doesNotMatch(hint, /Add the missing report for the same period/);
   }
   const { problems } = readDrop(files.filter((_, i) => i !== lots));
   assert.match(checkViews(problemReport(problems))[0].hint!, /Add the missing report for the same period/);
+});
+
+test("a numeric refusal keeps the standard hint for a missing report", () => {
+  const c1 = checkViews(problemReport([
+    problem("number-too-large", { file: 1, report: "openLots" }),
+    problem("missing-bank-book"),
+  ]))[0];
+  assert.match(c1.hint!, /Add the missing report for the same period/);
+  assert.doesNotMatch(c1.hint!, /add only required reports you haven’t dropped yet/);
 });
 
 test("layout failures point to the required export variant", () => {
