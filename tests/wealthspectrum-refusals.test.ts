@@ -277,3 +277,43 @@ test("a wrong as-of date is named even when the file's body stops early", () => 
   const pa = s01({ "portfolio-appraisal": (ls) => ls.map((l) => (l.startsWith("As of 19/11/2026,") ? "As of 18/11/2026,,,,,,,," : l.startsWith("Cash,") ? `${l},` : l)) });
   assert.deepEqual(codes(pa.problems), [["as-of-differs", 5, undefined], ["field-count", 5, 15]]);
 });
+
+test("Appraisal requires Cash first and allows Cash Rec/Payable to be absent", () => {
+  const path = "s01-inception/portfolio-appraisal.csv";
+  const cash = (line: string) => line.startsWith("Cash,");
+  const payable = (line: string) => line.startsWith("Cash Rec/Payable,");
+  assert.deepEqual(edited(path, (ls) => ls.filter((l) => !payable(l))), []);
+  assert.deepEqual(edited(path, (ls) => ls.flatMap((l) => payable(l) ? [l, l] : [l])), [["unexpected-row", 17, undefined]]);
+  assert.equal(edited(path, (ls) => ls.filter((l) => !cash(l) && !payable(l)))[0]?.[0], "missing-row");
+  assert.equal(edited(path, (ls) => ls.filter((l) => !cash(l)))[0]?.[0], "unexpected-row");
+  assert.equal(edited(path, (ls) => ls.map((l) => cash(l) ? ls.find(payable)! : payable(l) ? ls.find(cash)! : l))[0]?.[0], "unexpected-row");
+  assert.equal(edited(path, on("Cash Rec/Payable,", "Cash Rec/Payable", "Other"))[0]?.[0], "unknown-row-kind");
+});
+
+test("Capital Register allows one well-formed Opening Balance before deposits", () => {
+  const path = "s01-inception/capital-register.csv";
+  const opening = ["Opening Balance", "16/11/2026", "16/11/2026", "", "0.00", "0.00", "250.00", "0.00", "0.00", "250.00"];
+  const row = opening.join(",");
+  const insert = (index: number, ...rows: string[]): Edit => (ls) => [...ls.slice(0, index), ...rows, ...ls.slice(index)];
+  assert.deepEqual(edited(path, insert(6, row)), []);
+  assert.deepEqual(edited(path, (ls) => [...ls.slice(0, 6), row, "Total,,,Closing Balance,0.00,0.00,250.00,0.00,0.00,250.00"]), []);
+  assert.equal(edited(path, insert(6, row, row))[0]?.[0], "unknown-row-kind");
+  assert.equal(edited(path, insert(7, row))[0]?.[0], "unknown-row-kind");
+  assert.equal(edited(path, insert(5, row))[0]?.[0], "header-changed");
+  for (const index of [1, 2]) {
+    for (const [value, code] of [["15/11/2026", "opening-date"], ["17/11/2026", "opening-date"], ["invalid", "bad-date"]]) {
+      const malformed = opening.map((cell, i) => i === index ? value : cell);
+      assert.deepEqual(edited(path, insert(6, malformed.join(","))), [[code, 7, index + 1]]);
+    }
+  }
+  for (const index of [4, 5, 7, 8]) {
+    for (const value of ["1.00", "-1.00"]) {
+      const malformed = opening.map((cell, i) => i === index ? value : cell);
+      assert.deepEqual(edited(path, insert(6, malformed.join(","))), [["row-shape", 7, index + 1]]);
+    }
+  }
+  for (const [index, value] of [ [3, "Notes"], [6, "invalid"], [9, "invalid"]] as const) {
+    const malformed = opening.map((cell, i) => i === index ? value : cell);
+    assert.ok(edited(path, insert(6, malformed.join(","))).length > 0, String(index));
+  }
+});

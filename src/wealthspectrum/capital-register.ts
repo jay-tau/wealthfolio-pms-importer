@@ -3,7 +3,7 @@
 
 import { FileReader, type Rec, captionCode, isLabel, isRow } from "./csv.ts";
 import { periodLine } from "./transaction-statement.ts";
-import type { CapitalFlow, LocalDate } from "./types.ts";
+import type { CapitalFlow, LocalDate, Source } from "./types.ts";
 
 export const CR_TITLE = "Capital Register";
 export const CR_HEADER = "Transaction Description,Tran Date,Set Date,Desc/Notes,Credit,Debit,Balance,Credit,Debit,Balance";
@@ -14,6 +14,7 @@ export interface CapitalRegisterFile {
   to: LocalDate;
   clientCode: string;
   flows: CapitalFlow[];
+  openingSource?: Source;
 }
 
 export function parseCapitalRegister(recs: Rec[], r: FileReader): CapitalRegisterFile | undefined {
@@ -27,6 +28,20 @@ export function parseCapitalRegister(recs: Rec[], r: FileReader): CapitalRegiste
 
   const flows: CapitalFlow[] = [];
   let i = 6;
+  const opening = recs[i]?.cells[0] === "Opening Balance" ? recs[i++] : undefined;
+  if (opening) {
+    const tranDate = r.date(opening, 1);
+    const setDate = r.date(opening, 2);
+    for (const [date, column] of [[tranDate, 2], [setDate, 3]] as const) {
+      if (period && date && date !== period.from) r.add("opening-date", opening, column);
+    }
+    r.fixed(opening, [3]);
+    for (const column of [4, 5, 7, 8]) {
+      const amount = r.num(opening, column, 2);
+      if (amount && amount.sign() !== 0) r.add("row-shape", opening, column + 1);
+    }
+    for (const column of [6, 9]) r.num(opening, column, 2);
+  }
   for (; i < recs.length && recs[i].cells[0] !== "Total"; i++) {
     const rec = recs[i];
     if (rec.cells[0] !== "Cash Deposits") {
@@ -51,7 +66,7 @@ export function parseCapitalRegister(recs: Rec[], r: FileReader): CapitalRegiste
     if (r.fixed(total, [1, 2]) && r.fixed(total, [3], "Closing Balance")) for (const c of [4, 5, 6, 7, 8, 9]) r.num(total, c, 2);
     if (recs.length > i + 1) r.add("unexpected-row", recs[i + 1]);
   }
-  if (flows.length === 0 && r.problems.length === 0) r.add("empty-report", recs[6] ?? recs[recs.length - 1]);
+  if (!opening && flows.length === 0 && r.problems.length === 0) r.add("empty-report", recs[6] ?? recs[recs.length - 1]);
   if (!period || !clientCode) return undefined;
-  return { ...period, clientCode, flows };
+  return { ...period, clientCode, flows, openingSource: opening && r.source(opening) };
 }

@@ -201,7 +201,7 @@ function injectDiscarded(files: Rendered, tc: TestCase): { files: Rendered; mark
 
 /** Each part of the statement has exactly the allowlisted keys of spec §2.1 (plus file positions):
  * a parser that keeps another column fails here even if the value is equal in every drop. */
-function assertKeys(st: Statement) {
+function assertKeys(st: Statement, files: Rendered) {
   const keys = (x: object) => Object.keys(x).sort();
   const want = (...k: string[]) => k.sort();
   const top = ["period", "clientCode", "trades", "ledger", "footers", "sources", "openLots", "openLotTotals", "realised", "isinByName", "files"];
@@ -224,8 +224,8 @@ function assertKeys(st: Statement) {
   if (st.appraisal) assert.deepEqual(keys(st.appraisal), want("cash", "recPayable"), "appraisal");
   // Positions of the single-row figures only: the footers always, the Opening Balance and the
   // Appraisal's cash rows when there are.
-  const sourceKeys = ["bankTotal", "grandTotal", ...("openingBalance" in st ? ["opening"] : []), ...(st.appraisal ? ["appraisalCash", "appraisalRecPayable"] : [])];
-  assert.deepEqual(keys(st.sources), want(...sourceKeys), "sources");
+  const sourceKeys = ["bankTotal", "grandTotal", ...("openingBalance" in st ? ["opening"] : []), ...(st.appraisal ? ["appraisalCash", ...(/^Cash Rec\/Payable,/m.test(files.portfolioAppraisal ?? "") ? ["appraisalRecPayable"] : [])] : [])];
+  assert.deepEqual(keys(st.sources), want(...sourceKeys, ...(/^Opening Balance,/m.test(files.capitalRegister ?? "") ? ["capitalOpening"] : [])), "sources");
   for (const src of Object.values(st.sources)) assert.deepEqual(keys(src), want("file", "record", "line"), "source");
   for (const c of st.capitalFlows ?? []) assert.deepEqual(keys(c), want("kind", "tranDate", "setDate", "credit", "debit", "source"), "capital flow");
   for (const s of [...st.trades, ...st.ledger, ...st.openLots, ...st.realised, ...(st.capitalFlows ?? [])]) assert.deepEqual(keys(s.source), want("file", "record", "line"));
@@ -245,7 +245,7 @@ test("synthetic values in discarded fields change nothing in the result and appe
     assert.deepEqual(plainJson(parsed(d.statement!)), plainJson(expected(p)));
     const json = JSON.stringify(d, (_, v) => (v instanceof Map ? [...v] : v));
     for (const m of markers) assert.ok(!json.includes(m), `${m} reached the result`);
-    assertKeys(d.statement!);
+    assertKeys(d.statement!, files);
     tc.note(`${markers.length} synthetic values`);
   }));
 
@@ -488,11 +488,6 @@ const TAMPERINGS: Tampering[] = [
     name: "Capital Gain/Loss: a Security whose ISIN suffix differs",
     codes: ["security-isin-mismatch"],
     apply: editLine("capitalGainLoss", (ls) => ls.map((_, i) => i).filter((i) => i > 0), (l) => l.replace(/-IN([EF])000/, "-IN$1111")),
-  },
-  {
-    name: "Portfolio Appraisal: no Cash Rec/Payable row",
-    codes: ["missing-row"],
-    apply: editLine("portfolioAppraisal", (ls) => ls.map((_, i) => i).filter((i) => ls[i].startsWith("Cash Rec/Payable,")), () => null),
   },
   {
     name: "Portfolio Appraisal: an unknown cash row",

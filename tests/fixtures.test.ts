@@ -511,7 +511,7 @@ test("the layout validator compares header rows field by field, keeps total rows
   has(problems("s01-inception/open-lots.csv", (ls) => ls.filter((l) => !l.startsWith("EXAMPLE NIFTY 50 ETF,"))), /group Shares-Equity ETF has no lots/, "Open Lots group");
   has(problems("s01-inception/capital-gain-loss.csv", (ls) => [ls[0], ""]), /no gains rows/, "Capital Gain/Loss");
   has(problems("s01-inception/bank-book.csv", (ls) => ls.filter((l) => !l.startsWith("ZZ0001,"))), /no detail rows/, "Bank Book");
-  has(problems("s01-inception/capital-register.csv", (ls) => ls.filter((l) => !l.startsWith("Cash Deposits,"))), /no deposit rows/, "Capital Register");
+  has(problems("s01-inception/capital-register.csv", (ls) => ls.filter((l) => !l.startsWith("Cash Deposits,"))), /no opening balance or deposit rows/, "Capital Register");
 });
 
 test("the layout validator checks Opening Balance movements, lot securities and the Appraisal's cash unit prices", () => {

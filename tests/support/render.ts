@@ -133,7 +133,7 @@ function portfolioAppraisal(p: Period): string {
   out.push(`,,,${n2(eqCost)},,${n2(eqValue)},${whole(eqValue - eqCost)},${pct(eqValue - eqCost, eqCost)},${pct(eqValue, total)}`);
   out.push(pad("Cash and Equivalent", 9));
   out.push(`Cash,${csvNum(a.cash, 3)},1.00,${n2(a.cash)},1.00,${n2(a.cash)},0,0.00%,${pct(a.cash, total)}`);
-  out.push(`Cash Rec/Payable,${csvNum(a.recPayableQuantity, 3)},1.00,${n2(a.recPayable)},1.00,${n2(a.recPayable)},0,0.00%,${pct(a.recPayable, total)}`);
+  if (a.recPayable !== 0n) out.push(`Cash Rec/Payable,${csvNum(a.recPayableQuantity, 3)},1.00,${n2(a.recPayable)},1.00,${n2(a.recPayable)},0,0.00%,${pct(a.recPayable, total)}`);
   out.push(`,,,${n2(cashValue)},,${n2(cashValue)},0,0.00%,${pct(cashValue, total)}`);
   const cost = eqCost + cashValue;
   out.push(`,,,${n2(cost)},,${n2(total)},${whole(total - cost)},${pct(total - cost, cost)},100.00%`);
@@ -145,17 +145,22 @@ function capitalRegister(p: Period): string {
   out.push(",,,,<---------- Capital at Cost ----------->,,,<---- Capital flow at market value ----->,,");
   out.push("Transaction Description,Tran Date,Set Date,Desc/Notes,Credit,Debit,Balance,Credit,Debit,Balance");
   const rows = p.capital!;
+  const opening = p.history.deposits.filter((d) => d.date < p.from).reduce((sum, d) => sum + d.amount, 0n);
+  if (opening !== 0n) out.push(`Opening Balance,${dmy(p.from)},${dmy(p.from)},,0.00,0.00,${n2(opening)},0.00,0.00,${n2(opening)}`);
   for (const r of rows) {
     const d: Day = r.date;
     out.push(`Cash Deposits,${dmy(d)},${dmy(d)},FUNDS FROM CLIENT,${n2(r.credit)},0.00,${n2(r.balance)},${n2(r.credit)},0.00,${n2(r.balance)}`);
   }
   const sum = rows.reduce((s, r) => s + r.credit, 0n);
-  out.push(`Total,,,Closing Balance,${n2(sum)},0.00,${n2(sum)},${n2(sum)},0.00,${n2(sum)}`);
+  const closing = opening + sum;
+  out.push(`Total,,,Closing Balance,${n2(sum)},0.00,${n2(closing)},${n2(sum)},0.00,${n2(closing)}`);
   return lines(out);
 }
 
 /** Every report the period needs (spec §3.1): Capital Gain/Loss only with a sale, the Appraisal only
- * with something pending, the Capital Register only for an inception period with deposits. */
+ * with something pending or when generated for a settled period, and the optional Capital Register:
+ * an inception period's lists its deposits; a later period's starts with a brought-forward
+ * balance and can contain just that balance and its footer. */
 export function render(p: Period): Rendered {
   const out: Rendered = {
     transactionStatement: transactionStatement(p),

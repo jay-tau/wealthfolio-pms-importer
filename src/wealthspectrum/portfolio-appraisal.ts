@@ -3,7 +3,7 @@
 // from 1,000%) aren't read.
 
 import { FileReader, type Rec, captionCode, isLabel, isRow, parseDate } from "./csv.ts";
-import type { Decimal } from "./decimal.ts";
+import { Decimal } from "./decimal.ts";
 import type { LocalDate, Source } from "./types.ts";
 
 export const PA_TITLE = "Portfolio Appraisal";
@@ -16,7 +16,7 @@ export interface PortfolioAppraisalFile {
   recPayable: Decimal;
   /** The Cash and Cash Rec/Payable rows. */
   cashSource: Source;
-  recPayableSource: Source;
+  recPayableSource?: Source;
 }
 
 const CASH_ROWS = ["Cash", "Cash Rec/Payable"];
@@ -82,7 +82,7 @@ export function parsePortfolioAppraisal(recs: Rec[], r: FileReader): PortfolioAp
   // Cash, then Cash Rec/Payable. A row that's there but unreadable still counts as seen, so the next
   // one isn't reported as unknown too.
   let cash: Decimal | undefined;
-  let recPayable: Decimal | undefined;
+  let recPayable: Decimal | undefined = Decimal.ZERO;
   let cashSource: Source | undefined;
   let recPayableSource: Source | undefined;
   let seen: "none" | "cash" | "both" = "none";
@@ -100,10 +100,9 @@ export function parsePortfolioAppraisal(recs: Rec[], r: FileReader): PortfolioAp
     else if (isLabel(rec)) r.add("unknown-section", rec);
     else r.add("unknown-row-kind", rec);
   }
-  // An Appraisal without both rows hasn't been seen.
-  if (seen !== "both" && r.problems.length === 0) r.add("missing-row", recs[i] ?? recs[recs.length - 1]);
+  if (seen === "none" && r.problems.length === 0) r.add("missing-row", recs[i] ?? recs[recs.length - 1]);
   if (!subtotal(recs[i]) || !subtotal(recs[i + 1])) return undefined;
   if (recs.length > i + 2) r.add("unexpected-row", recs[i + 2]);
   if (!asOf || !clientCode || cash === undefined || recPayable === undefined) return undefined;
-  return { asOf, clientCode, cash, recPayable, cashSource: cashSource!, recPayableSource: recPayableSource! };
+  return { asOf, clientCode, cash, recPayable, cashSource: cashSource!, recPayableSource };
 }

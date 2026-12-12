@@ -112,7 +112,7 @@ const TAMPERS: Record<CheckId, Tamper | undefined> = {
     return { mustFail: ["C9"], description: "a Capital Gain/Loss row's Realized Gain/Loss is 0.20 higher" };
   },
   C10: (p) => {
-    if (!p.capital) return undefined;
+    if (!p.capital?.length) return undefined;
     p.capital[0].credit += units(10, 0);
     for (const r of p.capital) r.balance += units(10, 0);
     return { mustFail: ["C10"], description: "the first Capital Register credit is 10 more than the deposit" };
