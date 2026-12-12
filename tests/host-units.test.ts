@@ -808,3 +808,16 @@ test("listings: an ambiguous share-class name alone cannot identify an unknown s
   assert.deepEqual(ranked.options[0]?.blocked, []);
   assert.equal(ranked.preselected, undefined);
 });
+
+test("listings: an opposite-kind NSE hit leaves the BSE share eligible", async () => {
+  const { host } = world();
+  const isin = "INE99ZZ01015";
+  const name = "Moonwork Limited";
+  const table = { [isin]: ["", "999901", "share", name] };
+  const ranked = await rankResults(host, isin, [
+    { symbol: "MOONWORK.NS", canonicalSymbol: "MOONWORK", canonicalExchangeMic: "XNSE", currency: "INR", quoteType: "ETF", shortName: name },
+    { symbol: "999901.BO", canonicalSymbol: "999901", canonicalExchangeMic: "XBOM", currency: "INR", quoteType: "EQUITY", shortName: name },
+  ], name, table);
+  assert.equal(ranked.options[0]?.kind, "differs");
+  assert.equal(ranked.options[ranked.preselected!]?.listing?.exchangeMic, "XBOM");
+});
