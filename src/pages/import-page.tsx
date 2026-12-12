@@ -117,7 +117,7 @@ export function ImportPage({ deps, spawn }: {
   const pending = useRef<File[]>([]);
   const [replacement, setReplacement] = useState("");
   /** Who is writing now, set synchronously: Import, Settings' actions and Clear take turns. */
-  const writing = useRef<"import" | "settings" | "clear" | undefined>(undefined);
+  const writing = useRef<"import" | "settings" | "clear" | "first-run" | undefined>(undefined);
 
   const newJob = (kind: "read" | "check") => {
     job.current?.controller.abort();
@@ -353,7 +353,8 @@ export function ImportPage({ deps, spawn }: {
   const importable = evaluation?.importable === true;
   const shownId = shown.current.id;
   // One of the page's writes is running (an import, a Settings action, a clear): the others wait.
-  const writingNow = importing !== undefined || settingsBusy || clearing;
+  const [firstRunBusy, setFirstRunBusy] = useState(false);
+  const writingNow = firstRunBusy || importing !== undefined || settingsBusy || clearing;
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-6 p-6" data-drop-id={shownId} data-writing={writingNow ? "" : undefined}>
@@ -397,7 +398,12 @@ export function ImportPage({ deps, spawn }: {
       {parserReport && <CheckScreen report={parserReport} />}
       {periodReport && <CheckScreen report={periodReport} reason="period" />}
       {statement && !periodReport && accountId === undefined && (
-        <FirstRunQuestions deps={deps} statement={statement} onDone={(id) => {
+        <FirstRunQuestions deps={deps} statement={statement} onBusy={(b) => {
+          if (b && writing.current !== undefined) return false;
+          if (b || writing.current === "first-run") writing.current = b ? "first-run" : undefined;
+          setFirstRunBusy(b);
+          return true;
+        }} onDone={(id) => {
           // Only the first run of the drop still shown settles its account.
           if (shown.current.id !== shownId || shown.current.drop?.statement !== statement) return;
           shown.current.accountId = id;
@@ -430,7 +436,7 @@ export function ImportPage({ deps, spawn }: {
       {outcome && <Outcome outcome={outcome} onCheckAgain={checkAgain} writing={writingNow} />}
       <SettingsPanel
         deps={deps}
-        disabled={importing !== undefined || clearing}
+        disabled={firstRunBusy || importing !== undefined || clearing}
         refresh={refresh}
         dropId={shownId}
         onBusy={(b) => {

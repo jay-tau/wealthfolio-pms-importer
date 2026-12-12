@@ -69,11 +69,11 @@ const idOf = (o: object) => {
   return id;
 };
 
-export function FirstRunQuestions(props: { deps: HostDeps; statement: Statement; onDone: (accountId: string) => void }) {
+export function FirstRunQuestions(props: { deps: HostDeps; statement: Statement; onDone: (accountId: string) => void; onBusy?: (busy: boolean) => boolean }) {
   return <Session key={`${idOf(props.deps)}:${idOf(props.statement)}`} {...props} />;
 }
 
-function Session({ deps, statement, onDone }: { deps: HostDeps; statement: Statement; onDone: (accountId: string) => void }) {
+function Session({ deps, statement, onDone, onBusy }: { deps: HostDeps; statement: Statement; onDone: (accountId: string) => void; onBusy?: (busy: boolean) => boolean }) {
   const [state, setState] = useState<FirstRunState | undefined>(undefined);
   const [loadProblem, setLoadProblem] = useState<string | undefined>(undefined);
   /** A refusal or caution about the last answer: kept through the refresh that follows it. */
@@ -238,7 +238,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
 
   /** An answer: a write, then the state read again whatever happened. */
   const act = async (f: () => Promise<void>) => {
-    if (acting.current) return;
+    if (acting.current || onBusy?.(true) === false) return;
     acting.current = true;
     // A read still in flight began before this answer: its reply is dropped, and the read after the
     // answer waits for it to settle (one at a time).
@@ -254,6 +254,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       if (!retired.current) await reload();
       setBusy(false);
       acting.current = false;
+      onBusy?.(false);
     }
   };
   const locked = busy || stale;
