@@ -81,6 +81,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   const [noticeState, setNoticeState] = useState<{ text: string; account?: string } | undefined>(undefined);
   const setNotice = (text: string | undefined, account?: string) => setNoticeState(text === undefined ? undefined : { text, ...(account !== undefined ? { account } : {}) });
   const [busy, setBusy] = useState(false);
+  const [manualCards, setManualCards] = useState<ReadonlySet<string>>(new Set());
   const [cards, setCards] = useState<Record<string, CardState>>({});
   /** Answers seen to succeed since the last successful read: shown as answered only until a read succeeds. */
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set());
@@ -281,17 +282,17 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
         const r = await confirmListing(deps.host, deps.locks, isin, option, deps);
         if (!r.ok) setCards((c) => ({ ...c, [isin]: { ...c[isin], refusal: CONFIRM_REFUSED[r.reason] } }));
         else setAnswered((a) => new Set([...a, isin]));
+        return r.ok;
       } catch (e) {
         setCards((c) => ({ ...c, [isin]: { ...c[isin], refusal: problemText(e) } }));
         return false;
       }
-      return true;
   };
   const matched = listingQuestions.flatMap(({ isin }) => {
     const card = cards[isin];
     const index = card?.suggestions?.preselected;
     const option = index === undefined ? undefined : card?.suggestions?.options[index];
-    return !card?.searching && option && option.blocked.length === 0 ? [{ isin, option }] : [];
+    return !manualCards.has(isin) && !card?.searching && option && option.blocked.length === 0 ? [{ isin, option }] : [];
   });
 
   // The notice reconciled with the choice storage shows now. "That choice stands" only while a choice
@@ -388,6 +389,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
             searchId={card.search}
             {...(problem ? { problem } : {})}
             onSearch={(text) => searchFor(q.isin, () => searchListings(deps.host, q.isin, text, q.name), true, q.name)}
+            onPick={() => setManualCards((current) => new Set([...current, q.isin]))}
             onConfirm={(option) => void act(async () => { await confirm(q.isin, option); })}
           />
         );

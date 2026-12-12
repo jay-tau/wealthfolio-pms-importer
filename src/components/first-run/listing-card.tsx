@@ -27,7 +27,7 @@ const describe = (o: ListingOption) => {
 };
 
 export function ListingCard({
-  isin, name, suggestions, searching, searchId, busy, problem, onSearch, onConfirm,
+  isin, name, suggestions, searching, searchId, busy, problem, onSearch, onConfirm, onPick,
 }: {
   isin: string;
   /** The name the reports print. */
@@ -41,6 +41,7 @@ export function ListingCard({
   /** Why the last confirmation or search didn't work, as fixed text. */
   problem?: string;
   onSearch: (text: string) => void;
+  onPick?: (option: ListingOption) => void;
   onConfirm: (option: ListingOption) => void;
 }) {
   const group = useId();
@@ -76,7 +77,10 @@ export function ListingCard({
               const notes = [...o.blocked.map((b) => OPTION_ISSUES[b]), ...(o.kind === "differs" ? [KIND_MISMATCH] : o.kind === "unknown" ? [existing(o) ? KIND_UNKNOWN : KIND_UNKNOWN_RESULT] : [])];
               return (
                 <label key={i} className="flex items-start gap-2">
-                  <input type="radio" name={group} checked={picked === i} disabled={busy || o.blocked.length > 0} onChange={() => setPick({ search: searchId, result: o.result })} />
+                  <input type="radio" name={group} checked={picked === i} disabled={busy || o.blocked.length > 0} onChange={() => {
+                    setPick({ search: searchId, result: o.result });
+                    onPick?.(o);
+                  }} />
                   <span className="flex flex-col">
                     <span>{describe(o)}</span>
                     {notes.length > 0 && <span className="text-muted-foreground text-sm">{notes.join("; ")}</span>}
