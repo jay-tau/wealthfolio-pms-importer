@@ -39,7 +39,7 @@ async function afterS01() {
 }
 /** IND confirmed as the existing EXIND asset (an existing asset is never preselected), then the rest of the first run. */
 async function answerWithExisting(w: World): Promise<string> {
-  const s = await suggestListings(w.host, IND);
+  const s = await suggestListings(w.host, IND, "EXAMPLE INDUSTRIES LTD");
   const existing = s.options.findIndex((o) => o.result.existingAssetId !== undefined);
   assert.ok(existing >= 0);
   assert.equal((await confirmListing(w.host, w.deps.locks, IND, s.options[existing])).ok, true);
@@ -554,7 +554,7 @@ test("C11: two ISINs whose mappings name one listing: only the one its owner key
   const indListing = (await readListing(w2.host, IND))!;
   w2.host.storage.delete([...w2.host.storage.keys()].find((k) => k.startsWith("listing:") && w2.host.storage.get(k) === IND)!);
   assert.deepEqual((await evaluateDrop(w2.deps, a2, statementOf(S01))).blockers, [{ code: "listing-taken", security: 0 }]);
-  const s = await suggestListings(w2.host, IND);
+  const s = await suggestListings(w2.host, IND, "EXAMPLE INDUSTRIES LTD");
   assert.deepEqual(await confirmListing(w2.host, w2.deps.locks, IND, s.options[s.preselected!]), { ok: true, listing: indListing });
   assert.deepEqual((await evaluateDrop(w2.deps, a2, statementOf(S01))).blockers, []);
 });
@@ -988,7 +988,7 @@ test("C22: an entry with an ID and name but no currency, type or tracking mode i
 test("C11: confirming a listing a mapping already holds is refused while its owner key is another ISIN's", async () => {
   const { w } = await inception();
   w.host.storage.set(listingKey(POW), w.host.storage.get(listingKey(IND))!);
-  const s = await suggestListings(w.host, IND);
+  const s = await suggestListings(w.host, IND, "EXAMPLE INDUSTRIES LTD");
   const option = s.options[s.preselected!];
   const before = w.host.snapshot();
   assert.deepEqual(await confirmListing(w.host, w.deps.locks, POW, option), { ok: false, reason: "listing-taken" });

@@ -34,7 +34,7 @@ async function afterS01() {
 }
 /** IND confirmed as the existing EXIND asset (never preselected), then the rest of the first run. */
 async function answerWithExisting(w: World): Promise<string> {
-  const s = await suggestListings(w.host, IND);
+  const s = await suggestListings(w.host, IND, "EXAMPLE INDUSTRIES LTD");
   const existing = s.options.findIndex((o) => o.result.existingAssetId !== undefined);
   assert.ok(existing >= 0);
   assert.equal((await confirmListing(w.host, w.deps.locks, IND, s.options[existing])).ok, true);
@@ -373,7 +373,7 @@ test("C9: an error event during that second look fails the import; a completion 
 
 test("C10: another tab confirming the same listing for another ISIN while this one indexes: this one is refused, the other's owner key kept", async () => {
   const w = world();
-  const s = await suggestListings(w.host, IND);
+  const s = await suggestListings(w.host, IND, "EXAMPLE INDUSTRIES LTD");
   const option = s.options[s.preselected!];
   let other: Promise<unknown> | undefined;
   w.host.hooks.push(async (e) => {
@@ -703,7 +703,7 @@ test("C9: a mismatch between two matches starts the second look over", async () 
 test("tab rule: confirming re-reads the owner key and the mapping right before the mapping's write", async () => {
   for (const what of ["owner", "mapping"] as const) {
     const w = world();
-    const s = await suggestListings(w.host, IND);
+    const s = await suggestListings(w.host, IND, "EXAMPLE INDUSTRIES LTD");
     const option = s.options[s.preselected!];
     w.host.hooks.push((e) => {
       if (e.name === "storageSet" && e.phase === "after" && e.args[0] === listingOwnerKey("XNSE", "EXIND")) {
