@@ -40,7 +40,7 @@ import { type Session, readRecord, storageDelete, storageRead, storageWrite } fr
 export const NSE_MIC = "XNSE";
 const BSE_MIC = "XBOM";
 const exchangeTable: Readonly<Record<string, readonly string[]>> = exchangeListings;
-const exchangeEntry = (isin: string) => Object.prototype.hasOwnProperty.call(exchangeTable, isin) ? exchangeTable[isin] : undefined;
+const exchangeEntry = (isin: string, table = exchangeTable) => Object.prototype.hasOwnProperty.call(table, isin) ? table[isin] : undefined;
 export const INR = "INR";
 /** The instrument types a listing may have: Wealthfolio's canonical type for NSE shares and ETFs. */
 export const SUPPORTED_TYPES: readonly string[] = ["EQUITY"];
@@ -426,9 +426,9 @@ const normalizeName = (name: string) => name.toUpperCase().replace(/&/g, " AND "
 
 const isNse = (result: SearchResult) => result?.canonicalExchangeMic === NSE_MIC && result.currency === INR;
 
-export async function rankResults(host: HostPort, isin: string, results: readonly SearchResult[], name = ""): Promise<ListingSuggestions> {
+export async function rankResults(host: HostPort, isin: string, results: readonly SearchResult[], name = "", table = exchangeTable): Promise<ListingSuggestions> {
   const options: ListingOption[] = [];
-  const [nse, bse, kind] = exchangeEntry(isin) ?? [];
+  const [nse, bse, kind] = exchangeEntry(isin, table) ?? [];
   const hasNse = Boolean(nse) || results.some(isNse);
   const etf = isin.startsWith("INF") && (kind === "fund" || /ETF|BEES/i.test(name));
   for (const result of results) {
@@ -463,7 +463,7 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
   return { options: ordered, ...(pre >= 0 ? { preselected: pre } : {}), searched: true };
 }
 
-export async function suggestListings(host: HostPort, isin: string, name = ""): Promise<ListingSuggestions> {
+export async function suggestListings(host: HostPort, isin: string, name = "", table = exchangeTable): Promise<ListingSuggestions> {
   if (!isIsin(isin)) return { options: [], searched: false };
   const results: SearchResult[] = [];
   const queries = new Set<string>();
@@ -476,10 +476,10 @@ export async function suggestListings(host: HostPort, isin: string, name = ""): 
         && r.providerId === result.providerId && r.existingAssetId === result.existingAssetId)) results.push(result);
     }
   };
-  const [nse, bse] = exchangeEntry(isin) ?? [];
+  const [nse, bse] = exchangeEntry(isin, table) ?? [];
   if (nse || bse) {
     await append(nse || bse);
-    const ranked = await rankResults(host, isin, results, name);
+    const ranked = await rankResults(host, isin, results, name, table);
     if (ranked.preselected !== undefined) return ranked;
   }
   await append(isin);
@@ -489,7 +489,7 @@ export async function suggestListings(host: HostPort, isin: string, name = ""): 
     }
   }
   if (!results.some(isNse)) await append(name);
-  return rankResults(host, isin, results, name);
+  return rankResults(host, isin, results, name, table);
 }
 
 /** A search the user typed on the card. */

@@ -88,12 +88,11 @@ Replace `<version>` with the downloaded version in the command for your platform
 
 ### Refresh the listing table
 
-The bundled table currently contains made-up sample rows. To populate it, save the equity
-and ETF CSVs from [NSE Securities available for trading](https://www.nseindia.com/market-data/securities-available-for-trading)
-as `EQUITY_L.csv` and `eq_etfseclist.csv`. Export active equity from [BSE List of Scrips](https://www.bseindia.com/corporates/List_Scrips.html)
-as `bse.csv`. Put all three files in `/var/tmp/pms-isin-lists/` and run
-`node scripts/refresh-listings.mjs`. The script also accepts three explicit paths in equity, ETF,
-BSE order. Rebuild the add-on after refreshing.
+Save the equity and ETF CSVs from [NSE Securities available for trading](https://www.nseindia.com/market-data/securities-available-for-trading)
+as `EQUITY_L.csv` and `eq_etfseclist.csv`. From [BSE List of Scrips](https://www.bseindia.com/corporates/List_Scrips.html),
+export Equity T+1 and MF/ETF with Active selected as `bse-Equity.csv` and `bse-MF.csv`.
+Put all four files in `/var/tmp/pms-isin-lists/` and run `node scripts/refresh-listings.mjs`.
+The script also accepts four explicit paths in that order. Rebuild the add-on after refreshing.
 
 ## Development
 

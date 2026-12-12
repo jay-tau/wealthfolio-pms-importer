@@ -667,10 +667,14 @@ test("listings: exchange table searches the NSE symbol and allows an exact BSE-o
     ];
     return [{ symbol: "999902.BO", canonicalSymbol: "999902", canonicalExchangeMic: "XBOM", currency: "INR", quoteType: "EQUITY" }];
   };
-  const nse = await suggestListings(host, "INE99ZZ01015");
+  const table = {
+    INE99ZZ01015: ["MOONWORK", "999901", "share", "Moonwork Limited"],
+    INE98ZZ01017: ["", "999902", "share", "Cloudwork Limited"],
+  };
+  const nse = await suggestListings(host, "INE99ZZ01015", "", table);
   assert.equal(nse.options[nse.preselected!]?.listing?.exchangeMic, "XNSE");
   assert.deepEqual(nse.options[1]?.blocked, ["not-nse"]);
-  const bse = await suggestListings(host, "INE98ZZ01017");
+  const bse = await suggestListings(host, "INE98ZZ01017", "", table);
   assert.deepEqual(queries, ["MOONWORK", "999902"]);
   assert.equal(bse.options[bse.preselected!]?.listing?.exchangeMic, "XBOM");
   assert.equal((await confirmListing(host, deps.locks, "INE98ZZ01017", bse.options[bse.preselected!])).ok, true);

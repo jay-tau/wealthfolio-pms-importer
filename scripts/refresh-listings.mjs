@@ -1,12 +1,16 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { readCsv, isIsin } from "../src/wealthspectrum/csv.ts";
 
-const defaults = ["EQUITY_L.csv", "eq_etfseclist.csv", "bse.csv"].map((name) => `/var/tmp/pms-isin-lists/${name}`);
+const defaults = ["EQUITY_L.csv", "eq_etfseclist.csv", "bse-Equity.csv", "bse-MF.csv"].map((name) => `/var/tmp/pms-isin-lists/${name}`);
 
 export function buildTable(sources) {
   const table = new Map();
   for (const [file, { path, text }] of sources.entries()) {
-    const { records, problems } = readCsv(text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n"), file + 1);
+    const bse = file >= 2;
+    const source = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+    // BSE exports also contain inactive rows, some with unescaped quotes in the security name.
+    const input = bse ? source.split("\n").filter((line, index) => index === 0 || /,Active,/i.test(line)).join("\n") : source;
+    const { records, problems } = readCsv(input, file + 1);
     if (problems.length) throw new Error(`${path}: invalid CSV`);
     const [header, ...rows] = records;
     const headers = header?.cells.map((cell) => cell.toUpperCase().replace(/[^A-Z0-9]/g, "")) ?? [];
@@ -17,17 +21,28 @@ export function buildTable(sources) {
       }
       throw new Error(`${path}: missing column (${names.join(", ")})`);
     };
-    const bse = file === 2;
+    const bseFunds = file === 3;
     const isinCol = column("ISINNUMBER", "ISIN", "ISINNO");
     const symbolCol = bse ? column("SECURITYCODE", "SCRIPCODE", "SECURITYID") : column("SYMBOL");
     const nameCol = column("SECURITYNAME", "ISSUERNAME", "NAMEOFCOMPANY", "COMPANYNAME", "NAME", "ETFNAME", "SCHEMENAME");
+    const statusCol = bse ? column("STATUS") : -1;
+    const instrumentCol = bse ? column("INSTRUMENT") : -1;
+    const idCol = bseFunds ? column("SECURITYID") : -1;
     let count = 0;
     for (const { cells } of rows) {
       const [isin, symbol, name] = [isinCol, symbolCol, nameCol].map((index) => cells[index]?.trim() ?? "");
       if (!isIsin(isin) || !symbol || !name) continue;
-      const kind = file === 1 ? "fund" : "share";
+      if (bse && (cells[statusCol]?.trim().toUpperCase() !== "ACTIVE" || cells[instrumentCol]?.trim().toUpperCase() !== "EQUITY")) continue;
+      // The mixed segment also labels legacy non-ETF units Equity. Require independent ETF evidence.
+      if (bseFunds && table.get(isin)?.[2] !== "fund" &&
+        !/\bETF\b|BEES\b/i.test(name + " " + (cells[idCol] ?? "").replace(/ETF$/i, " ETF"))) continue;
+      if (file === 2 && !isin.startsWith("INE") && !table.has(isin)) continue;
+      const kind = file === 1 || bseFunds ? "fund" : "share";
       const entry = table.get(isin) ?? ["", "", kind, name];
-      if (bse) entry[1] = symbol;
+      if (bse) {
+        entry[1] = symbol;
+        if (bseFunds && !entry[0]) entry[2] = "fund";
+      }
       else {
         entry[0] = symbol;
         entry[2] = kind;
@@ -44,7 +59,7 @@ export function buildTable(sources) {
 if (import.meta.main) {
   try {
     const paths = process.argv.length > 2 ? process.argv.slice(2) : defaults;
-    if (paths.length !== 3) throw new Error("Usage: node scripts/refresh-listings.mjs [EQUITY_L.csv eq_etfseclist.csv bse.csv]");
+    if (paths.length !== 4) throw new Error("Usage: node scripts/refresh-listings.mjs [EQUITY_L.csv eq_etfseclist.csv bse-Equity.csv bse-MF.csv]");
     const sources = await Promise.all(paths.map(async (path) => {
       try {
         return { path, text: await readFile(path, "utf8") };
