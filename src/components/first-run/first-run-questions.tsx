@@ -184,16 +184,18 @@ function Session({ deps, statement, onDone, onBusy, isCurrent }: { deps: HostDep
   const readOnce = useCallback(async () => {
     // A read queued before the screen was retired doesn't start.
     if (retired.current || isCurrent?.() === false) return "read-failed" as const;
+    if (!acting.current && onBusy?.(true) === false) {
+      setLoadProblem("Wait until the current operation finishes, then read Wealthfolio again.");
+      return "read-failed" as const;
+    }
+    const ownsTurn = !acting.current;
     const mine = ++epoch.current;
     setReading(true);
     try {
       const startedAt = deps.clock.monotonic();
       const fresh = await firstRunState(deps, statement, () => {
         if (retired.current || epoch.current !== mine || isCurrent?.() === false) throw new Error("selection-retired");
-      }, !acting.current && onBusy ? () => {
-        if (!onBusy(true)) throw new Error("salt-write-busy");
-        return () => { onBusy(false); };
-      } : undefined);
+      });
       if (retired.current || epoch.current !== mine || isCurrent?.() === false) return "read-failed" as const;
       for (const { isin } of currentQuestions.current) {
         if (!fresh.listingQuestions.some((question) => question.isin === isin)) closeCard(isin);
@@ -221,14 +223,13 @@ function Session({ deps, statement, onDone, onBusy, isCurrent }: { deps: HostDep
       return (await Promise.all(rankings)).every(Boolean) ? "ok" as const : "rerank-failed" as const;
     } catch (e) {
       if (epoch.current === mine) {
-        pageReadProblem.current = e instanceof Error && e.message === "salt-write-busy"
-          ? "Wait until the current operation finishes, then read Wealthfolio again."
-          : problemText(e);
+        pageReadProblem.current = problemText(e);
         setLoadProblem(pageReadProblem.current);
       }
       return "read-failed" as const;
     } finally {
       if (epoch.current === mine) setReading(false);
+      if (ownsTurn) onBusy?.(false);
     }
   }, [deps, statement, searchFor, closeCard, onBusy, isCurrent]);
 
@@ -258,9 +259,8 @@ function Session({ deps, statement, onDone, onBusy, isCurrent }: { deps: HostDep
     };
   }, []);
 
-  // Each card's automatic search runs once unless a write invalidates it.
+  // Each card's automatic search runs once.
   useEffect(() => {
-    if (onBusy && acting.current) return;
     for (const q of currentQuestions.current) {
       if (searchedCards.current.has(q.isin)) continue;
       searchedCards.current.add(q.isin);
@@ -269,7 +269,7 @@ function Session({ deps, statement, onDone, onBusy, isCurrent }: { deps: HostDep
         () => active() &&
           currentQuestions.current.some((question) => question.isin === q.isin)), true, q.name);
     }
-  }, [deps, state, searchFor, isCurrent, busy, onBusy]);
+  }, [deps, state, searchFor, isCurrent]);
 
   const account = state?.account;
   // Local answers are set only during a write and cleared by the read after it: they stand in for
@@ -287,12 +287,6 @@ function Session({ deps, statement, onDone, onBusy, isCurrent }: { deps: HostDep
   const act = async (f: () => Promise<void>, reconcile = true) => {
     if (retired.current || acting.current || onBusy?.(true) === false) return;
     acting.current = true;
-    for (const isin of searchedCards.current) {
-      if (onBusy && !manualCards.has(isin) && settledNow.current.get(isin) === "searching") {
-        latest.current.set(isin, (latest.current.get(isin) ?? 0) + 1);
-        searchedCards.current.delete(isin);
-      }
-    }
     // A read still in flight began before this answer: its reply is dropped, and the read after the
     // answer waits for it to settle (one at a time).
     epoch.current += 1;

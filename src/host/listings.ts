@@ -167,10 +167,9 @@ export function tradedIsins(statement: { trades: readonly { name: string }[]; is
 }
 
 /** The confirmed listings of `isins` as stored, ISINs without one left out. */
-export async function readListings(host: HostPort, isins: readonly string[], assertCurrent?: () => void): Promise<Record<string, StoredListing>> {
+export async function readListings(host: HostPort, isins: readonly string[]): Promise<Record<string, StoredListing>> {
   const out: Record<string, StoredListing> = {};
   for (const isin of isins) {
-    assertCurrent?.();
     const l = await readListing(host, isin);
     if (l) out[isin] = l;
   }
@@ -285,11 +284,8 @@ export async function assetOwner(host: HostPort, assetId: string, active = () =>
 }
 
 /** The ISIN whose mapping is this listing, believed only while that valid ISIN's mapping still names it. */
-export async function listingOwner(host: HostPort, listing: StoredListing, assertCurrent?: () => void): Promise<string | undefined> {
-  return (await listingOwnership(host, listing, () => {
-    assertCurrent?.();
-    return true;
-  })).owner;
+export async function listingOwner(host: HostPort, listing: StoredListing): Promise<string | undefined> {
+  return (await listingOwnership(host, listing)).owner;
 }
 
 async function listingOwnership(host: HostPort, listing: StoredListing, active = () => true): Promise<{ keyValue: string | null; owner?: string }> {

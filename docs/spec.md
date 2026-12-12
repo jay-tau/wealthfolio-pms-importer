@@ -1548,18 +1548,19 @@ Step 8's reading of the page:
   the analysis worker (§2). Cancel aborts that read and releases the file controls once it stops.
   The page shows the current stage (reading the files,
   reading Wealthfolio, pairing and replaying, checking), the seconds taken and Cancel. File controls
-  are disabled while files are read, a check runs, or a write holds the turn. A drop during that time shows a wait
+  are disabled while files are read, a check runs, or the page-wide turn is held. A drop during that time shows a wait
   notice. Cancelling a check keeps the committed selection and its Settings picker. Starting a
   replacement read closes the previous picker. Cancelling that read keeps the committed files
   with the picker closed. Selection changes retire the previous first-run screen.
   A cancelled check shows nothing of its result and offers to check again,
   and nothing checks that drop again (a Settings change included) until "Check again" or a new drop.
   A host error while checking shows its fixed text and "Read Wealthfolio again".
-- **First run.** Step 7's questions come between reading the files and checking them; when nothing
-  is left to ask (a remembered account, every listing confirmed), the check starts after discovery
-  finishes and the write turn is free. The
-  account the questions settle is the one checked and imported into. Read-only discovery leaves
-  file controls enabled. Creating the salt holds the write turn through its read-back.
+- **First run.** Step 7's questions come between reading the files and checking them. The lookup
+  holds the page-wide turn through first-run state reads and local re-ranking of cached results.
+  Wealthfolio's client deadlines bound each command. A failed lookup offers "Read Wealthfolio again".
+  Provider searches run outside the lookup turn. When nothing is left to ask (a remembered account,
+  every listing confirmed), the check starts after the turn is released. The account the questions
+  settle is the one checked and imported into.
 - **Check screen.** As in step 3 above and §6: every check C1–C11, the refusals of no check, and
   the host's refusals (a deleted asset's with a button that clears it, §5, then the files are
   dropped again). A drop the import would recover (§7.2) says it finishes an unfinished import, and
@@ -1595,13 +1596,12 @@ Step 8's reading of the page:
   unsent import, change the listing, drop the files again. The panel is off while an import runs,
   and while a change is being confirmed. A listing card's button or Enter outside input method
   composition starts a search. The iframe's sandbox omits `allow-forms` in 3.13.1.
-- **Writes take turns.** An import holds the turn until its outcome shows. Settings actions and
-  first-run answers, including Repair and single or bulk listing confirmation, hold it through
-  read-back. Clearing a deleted asset holds it until its outcome shows. While a write holds the turn,
-  the page rejects competing writes and disables file controls. A check waits for the turn to end,
-  including a check requested by first-run discovery or by a Settings change. Claiming the write
-  turn invalidates earlier discovery and queued automatic checks. First-run answers reconcile
-  with a fresh read, and a Settings write restarts discovery after read-back if still needed.
+- **Writes take turns.** The page's writes (an import, a Settings action, a deleted asset's clear, or a
+  first-run answer such as Repair or single or bulk listing confirmation) run one at a time, each holding the turn to its end: an import until its outcome shows, a Settings
+  action until the panel is read again and the drop's re-check has started, a first-run answer through
+  its read-back, and a clear until it says
+  so. While one holds the turn, the page rejects competing writes and disables file controls.
+  This keeps the selection in place through each write and its follow-up.
 
 ## 9. Unsupported rows
 

@@ -842,6 +842,7 @@ test("browser turns: unmount aborts the Settings deadline", { skip }, async () =
   await h(() => window.harness.failNext("checkImport"));
   assert.equal((await pressImport("unmount: staged")).batchOpen, "true");
   await h(() => window.harness.reload());
+  await frame.locator('[data-drop-id="0"] input[type="file"]').waitFor();
   await frame.locator("[data-outcome]").waitFor({ state: "detached" });
   const release = accountRow().getByRole("button", { name: "Release the unfinished import" });
   await release.waitFor();
@@ -1989,100 +1990,6 @@ test("browser: two fresh reports of the same kind keep the corrected bytes", { s
   for (const name of droppedNames) assert.ok(!(await screenText()).includes(name));
   await dropFiles(Object.values(S01()).filter((file) => file !== S01().bankBook), { append: true });
   if (await settle() === "first-run") await answerFirstRun();
-  await settleChecked();
-  assert.equal((await screen()).importEnabled, true);
-});
-
-test("browser turns: Clear all retires a held first-run lookup", { skip }, async () => {
-  await reset();
-  await h((isin) => window.harness.holdCalls("storageGet", `isin:${isin}`, "discovery"), ISIN.IND);
-  await h(() => window.harness.holdCalls("storageSet", "salt", "salt write"));
-  await dropFiles(S01());
-  const filesLocked = async () => {
-    assert.equal(await button("Clear all").isDisabled(), true);
-    assert.equal(await button("Remove file 1").isDisabled(), true);
-    assert.equal(await frame.locator('input[type="file"]').isDisabled(), true);
-  };
-  await frame.waitForFunction(() => window.harness.heldCalls("salt write") === 1);
-  await frame.locator("[data-writing]").waitFor();
-  await filesLocked();
-  await h(() => {
-    window.harness.holdCalls("storageGet", "salt", "salt read-back");
-    window.harness.releaseCalls("salt write");
-  });
-  await frame.waitForFunction(() => window.harness.heldCalls("salt read-back") === 1);
-  await frame.locator("[data-writing]").waitFor();
-  await filesLocked();
-  await h(() => window.harness.releaseCalls("salt read-back"));
-  await frame.waitForFunction(() => window.harness.heldCalls("discovery") > 0);
-  await frame.locator("[data-writing]").waitFor({ state: "detached" });
-  assert.equal(await button("Clear all").isEnabled(), true);
-  assert.equal(await button("Remove file 1").isEnabled(), true);
-  assert.equal(await frame.locator('input[type="file"]').isEnabled(), true);
-  await button("Clear all").click();
-  await frame.getByRole("list", { name: "Selected files" }).waitFor({ state: "detached" });
-  const calls = await h(async () => {
-    const before = window.harness.calls().length;
-    window.harness.releaseCalls("discovery");
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    return window.harness.calls().slice(before);
-  });
-  assert.deepEqual(calls, []);
-  assert.equal(await button("Create an account named PMS").count(), 0);
-  assert.equal(await frame.locator("[data-verdict]").count(), 0);
-});
-
-test("browser turns: a Settings listing write restarts discovery from the fresh mapping", { skip }, async () => {
-  await reset();
-  await check(S01(), "discovery before listing change");
-  const checks = await h(() => window.harness.calls().filter((name) => name === "timezone").length);
-  await h(() => window.harness.holdCalls("storageGet", "listing:584e5345:4558494e44", "old owner"));
-  await dropFiles(S01());
-  await frame.waitForFunction(() => window.harness.heldCalls("old owner") === 1);
-  await h(() => window.harness.clearHooks());
-  await changeListing(ISIN.IND);
-  const picker = mappingRow(ISIN.IND).locator("[data-listing-card]");
-  await h(() => window.harness.addAsset({ symbol: "EXALTERNATE" }));
-  await picker.getByRole("textbox").fill("EXALTERNATE");
-  await picker.getByRole("button", { name: "Search", exact: true }).click();
-  await picker.getByRole("radio", { name: /^EXALTERNATE\b/ }).check();
-  await h((isin) => window.harness.holdCalls("storageSet", `isin:${isin}`, "listing write", "after"), ISIN.IND);
-  await picker.getByRole("button", { name: "Confirm this listing" }).click();
-  await frame.waitForFunction(() => window.harness.heldCalls("listing write") === 1);
-  await frame.locator("p").and(frame.getByText("Reading Wealthfolio…", { exact: true })).waitFor({ state: "detached" });
-  assert.equal((await h((isin) => window.harness.mapping(isin), ISIN.IND)).symbol, "EXALTERNATE");
-  await h(async () => {
-    window.harness.releaseCalls("old owner");
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-  await h(() => window.harness.releaseCalls("listing write"));
-  await settleChecked();
-  assert.equal(await frame.getByRole("button", { name: /^Repair / }).count(), 0);
-  assert.equal(await h(() => window.harness.calls().filter((name) => name === "timezone").length), checks + 1);
-});
-
-test("browser turns: the automatic check waits for Settings release read-back", { skip }, async () => {
-  await reset();
-  await check(S01(), "discovery before Settings release");
-  await h(() => window.harness.failNext("checkImport"));
-  assert.equal((await pressImport("stage for Settings release")).batchOpen, "true");
-  await h(() => window.harness.reload());
-  await frame.locator('[data-drop-id="0"] input[type="file"]').waitFor();
-  const release = accountRow().getByRole("button", { name: "Release the unfinished import" });
-  await release.waitFor();
-  await h((isin) => window.harness.holdCalls("storageGet", `isin:${isin}`, "discovery overlap"), ISIN.IND);
-  await dropFiles(S01());
-  await frame.waitForFunction(() => window.harness.heldCalls("discovery overlap") === 1);
-  await frame.locator("p").and(frame.getByText("Reading Wealthfolio…", { exact: true })).waitFor();
-  await h(() => window.harness.holdCalls("storageGet", "isins", "release read-back"));
-  await release.click();
-  await frame.waitForFunction(() => window.harness.heldCalls("release read-back") === 1);
-  const calls = await h(() => window.harness.calls().filter((name) => name === "storageGet").length);
-  await h(() => window.harness.releaseCalls("discovery overlap"));
-  await frame.locator("p").and(frame.getByText("Reading Wealthfolio…", { exact: true })).waitFor({ state: "detached" });
-  assert.equal(await h(() => window.harness.calls().filter((name) => name === "storageGet").length), calls);
-  assert.equal(await frame.locator("[data-verdict]").count(), 0);
-  await h(() => window.harness.releaseCalls("release read-back"));
   await settleChecked();
   assert.equal((await screen()).importEnabled, true);
 });

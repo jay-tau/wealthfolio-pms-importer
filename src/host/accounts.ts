@@ -305,8 +305,7 @@ export interface AccountChoices {
 }
 
 /** One account's place on the first-run screen. */
-async function choiceOf(host: HostPort, account: HostAccount, fingerprint: string, session?: Session, assertCurrent?: () => void): Promise<{ offered: "empty" | "this-client" } | { reason: NotOfferedReason }> {
-  assertCurrent?.();
+async function choiceOf(host: HostPort, account: HostAccount, fingerprint: string, session?: Session): Promise<{ offered: "empty" | "this-client" } | { reason: NotOfferedReason }> {
   const record = await readRecord(host, account.id, session);
   if (record.kind === "unreadable") return { reason: "unreadable-record" };
   if (record.kind === "ok") return record.record.fingerprint === fingerprint ? { offered: "this-client" } : { reason: "other-client" };
@@ -315,7 +314,6 @@ async function choiceOf(host: HostPort, account: HostAccount, fingerprint: strin
   if (accountFindings(facts).length > 0) return { reason: "account-rules" };
   let rows: unknown[];
   try {
-    assertCurrent?.();
     rows = await listActivitiesOf(host, account.id);
   } catch (e) {
     if (e instanceof HostError && e.code === "activity-malformed") return { reason: "unreadable-account" };
@@ -325,7 +323,6 @@ async function choiceOf(host: HostPort, account: HostAccount, fingerprint: strin
   // An empty read proves emptiness only for an account still listed, active and not archived (3.13.1
   // hides an archived account's rows) with the facts C3 passed: archived while the rows were read,
   // it would read as empty.
-  assertCurrent?.();
   const again = (await readAccounts(host)).accounts.find((a) => a.id === account.id);
   if (!again || canonical(accountFacts(again, 0)) !== canonical(facts)) return { reason: "account-rules" };
   return { offered: "empty" };
@@ -338,12 +335,11 @@ async function choiceOf(host: HostPort, account: HostAccount, fingerprint: strin
  * An entry Wealthfolio returns in a form the add-on can't use (wellFormedAccount) is only counted,
  * and doesn't stop the others.
  */
-export async function accountChoices(host: HostPort, fingerprint: string, session?: Session, assertCurrent?: () => void): Promise<AccountChoices> {
-  assertCurrent?.();
+export async function accountChoices(host: HostPort, fingerprint: string, session?: Session): Promise<AccountChoices> {
   const list = await readAccounts(host);
   const out: AccountChoices = { offered: [], notOffered: [], unreadable: list.unusable };
   for (const account of list.accounts) {
-    const c = await choiceOf(host, account, fingerprint, session, assertCurrent);
+    const c = await choiceOf(host, account, fingerprint, session);
     if ("offered" in c) out.offered.push({ account, kind: c.offered });
     else out.notOffered.push({ account, reason: c.reason });
   }
@@ -355,16 +351,13 @@ export async function accountChoices(host: HostPort, fingerprint: string, sessio
  * two clients can pick one empty account before either imports, and once the other client's record
  * is there, this one's choice is asked again (spec §8 step 2).
  */
-export async function rememberedAccount(host: HostPort, fingerprint: string, session?: Session, assertCurrent?: () => void): Promise<HostAccount | undefined> {
-  assertCurrent?.();
+export async function rememberedAccount(host: HostPort, fingerprint: string, session?: Session): Promise<HostAccount | undefined> {
   const id = await storageRead(host, clientKey(fingerprint));
   // (Equivalent mutant, step 7 round 2 sweep A26: only well-formed accounts, whose IDs are valid,
   // are looked through below; this only saves listing the accounts.)
   if (id === null || !validAccountId(id)) return undefined;
-  assertCurrent?.();
   const account = (await readAccounts(host)).accounts.find((a) => a.id === id);
   if (!account) return undefined;
-  assertCurrent?.();
   const record = await readRecord(host, id, session);
   if (record.kind === "ok" && record.record.fingerprint !== fingerprint) return undefined;
   return account;

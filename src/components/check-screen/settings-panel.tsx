@@ -75,7 +75,7 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
   onConfirmation: (result?: Confirmation) => void;
   /** Claims the page's write turn (true when granted), or gives it back. */
   onBusy: (busy: boolean) => boolean;
-  /** Read the panel again and request a drop re-check before giving back the turn. */
+  /** The panel read again and the drop's re-check started: the turn is held until it resolves. */
   onChanged: () => Promise<void>;
 }) {
   const [phase, setPhase] = useState<"idle" | "checking" | "open">("idle");
@@ -159,7 +159,7 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
     } catch (e) {
       onConfirmation({ ok: false, text: errorText(e) });
     } finally {
-      // The turn is given back only after the panel is read again.
+      // The turn is given back only once the panel is read again and the drop's re-check has started.
       try {
         await onChanged();
       } finally {
@@ -300,7 +300,7 @@ export function SettingsPanel({ deps, disabled, refresh, dropId, onBusy, onChang
     else void read();
   }, [read, refresh]);
 
-  /** After any action here: the panel read again, then request a page re-check for when the turn ends. */
+  /** After any action here: the panel read again, then the page's re-check started (still in turn). */
   const followUp = async () => {
     const signal = lifetime.current?.signal;
     if (!signal || signal.aborted) return;

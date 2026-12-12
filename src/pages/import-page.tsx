@@ -4,15 +4,17 @@
 // for the running operation. Everything asynchronous is bound to the drop
 // it started for: a check, an import's outcome, a cleared asset or a Settings change lands only while
 // that drop is still the one shown, and a new drop voids the old one's evaluation. The page's writes
-// (an import, a Settings action, a clear) take turns, each holding the turn to its end: an import
-// until its outcome is set, a Settings action through panel read-back, a clear until it says so.
-// Discovery resumes after the turn is free. While one runs, nothing else that writes can be pressed and
+// (an import, a Settings action, a clear, or a first-run answer) take turns, each holding the turn to its end: an import
+// until its outcome is set, a Settings action until the panel is read again and the drop's re-check
+// has started, a clear until it says so. While one runs, nothing else that writes can be pressed and
 // nothing can be dropped, so no drop is replaced under a write. A Settings change checks the drop
 // again unless its check was cancelled (until Check again or a new drop) or it was imported. The page
-// shows positions, counts and fixed text only (components/check-screen/view.ts).
+// also holds the same turn during initial first-run state reads and cached re-ranking. Wealthfolio
+// commands have client deadlines; a failed lookup can be retried. Provider searches run outside
+// that lookup turn. The page shows positions, counts and fixed text only (components/check-screen/view.ts).
 
 import { Button } from "@wealthfolio/ui";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Compute, type ComputeStage, inlineCompute } from "../analysis/compute.ts";
 import { AnalysisFailed, Cancelled, type WorkerLike, workerCompute } from "../analysis/worker-client.ts";
 import { problemReport } from "../core/index.ts";
@@ -126,28 +128,15 @@ export function ImportPage({ deps, spawn }: {
   }, [busy, evaluation]);
 
   // The page goes: its job ends with it (its worker too), and nothing it started lands.
-  const discovery = useRef(0);
-  const pendingCheck = useRef<number | undefined>(undefined);
-  useLayoutEffect(() => () => {
-    pendingCheck.current = undefined;
+  useEffect(() => () => {
     job.current?.controller.abort();
     shown.current = { id: -1 };
   }, []);
 
-  const claimWrite = (owner: NonNullable<typeof writing.current>) => {
-    writing.current = owner;
-    pendingCheck.current = undefined;
-    if (owner !== "first-run") discovery.current++;
-  };
-
   /** Checks the shown drop against Wealthfolio (evaluateDrop), its analysis in the worker. */
   const check = useCallback(async (dropId: number) => {
     const s = shown.current;
-    if (s.id !== dropId || !s.drop?.statement || s.accountId === undefined || job.current) return;
-    if (writing.current !== undefined) {
-      pendingCheck.current = dropId;
-      return;
-    }
+    if (s.id !== dropId || !s.drop?.statement || s.accountId === undefined) return;
     const statement = s.drop.statement;
     const mine = newJob();
     const live = () => current(mine.id) && shown.current.id === dropId && !mine.controller.signal.aborted;
@@ -306,7 +295,7 @@ export function ImportPage({ deps, spawn }: {
   const onImport = async (dropId: number) => {
     if (shown.current.id !== dropId) return;
     if (!evaluation || !evaluation.importable || job.current || writing.current !== undefined) return;
-    claimWrite("import");
+    writing.current = "import";
     setImporting("rerun");
     setNotice(undefined);
     try {
@@ -345,7 +334,7 @@ export function ImportPage({ deps, spawn }: {
   const onClearAsset = async (dropId: number, security: number) => {
     if (shown.current.id !== dropId) return;
     if (!evaluation || job.current || writing.current !== undefined) return;
-    claimWrite("clear");
+    writing.current = "clear";
     setClearing(true);
     try {
       const isin = evaluation.isins[security];
@@ -375,12 +364,10 @@ export function ImportPage({ deps, spawn }: {
   const shownId = shown.current.id;
   // One of the page's writes is running (an import, a Settings action, a clear): the others wait.
   const [firstRunBusy, setFirstRunBusy] = useState(false);
-  const discoveryId = discovery.current;
-  const firstRunCurrent = useCallback(() => shown.current.id === shownId && !shown.current.cancelled && discovery.current === discoveryId, [shownId, discoveryId]);
+  const firstRunCurrent = useCallback(() => shown.current.id === shownId && !shown.current.cancelled, [shownId]);
   const firstRunTurn = useCallback((b: boolean) => {
     if (b && (!firstRunCurrent() || job.current || writing.current !== undefined)) return false;
-    if (b) claimWrite("first-run");
-    else if (writing.current === "first-run") writing.current = undefined;
+    if (b || writing.current === "first-run") writing.current = b ? "first-run" : undefined;
     setFirstRunBusy(b);
     return true;
   }, [firstRunCurrent]);
@@ -436,10 +423,10 @@ export function ImportPage({ deps, spawn }: {
       )}
       {parserReport && <CheckScreen report={parserReport} />}
       {periodReport && <CheckScreen report={periodReport} reason="period" />}
-      {statement && !periodReport && accountId === undefined && !settingsBusy && !clearing && !importing && (
-        <FirstRunQuestions key={`${shownId}:${discoveryId}`} deps={deps} statement={statement} isCurrent={firstRunCurrent} onBusy={firstRunTurn} onDone={(id) => {
+      {statement && !periodReport && accountId === undefined && (
+        <FirstRunQuestions key={shownId} deps={deps} statement={statement} isCurrent={firstRunCurrent} onBusy={firstRunTurn} onDone={(id) => {
           // Only the first run of the drop still shown settles its account.
-          if (!firstRunCurrent() || shown.current.drop?.statement !== statement) return;
+          if (shown.current.id !== shownId || shown.current.drop?.statement !== statement) return;
           shown.current.accountId = id;
           setAccountId(id);
           void check(shownId);
@@ -480,14 +467,8 @@ export function ImportPage({ deps, spawn }: {
           // (Equivalent mutant, step 8 sweep round 3 R8: Settings is disabled while an import or a
           // clear holds the turn, so none of its actions can ask then; the guard states the rule.)
           if (b && (shown.current.id !== shownId || job.current || writing.current !== undefined)) return false;
-          if (b) claimWrite("settings");
-          else if (writing.current === "settings") writing.current = undefined;
+          if (b || writing.current === "settings") writing.current = b ? "settings" : undefined;
           setSettingsBusy(b);
-          if (!b && pendingCheck.current !== undefined) {
-            const dropId = pendingCheck.current;
-            pendingCheck.current = undefined;
-            void check(dropId);
-          }
           return true;
         }}
         onChanged={recheckAfterSettings}
