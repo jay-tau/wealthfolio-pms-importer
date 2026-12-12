@@ -75,7 +75,7 @@ test("a drop of more than 12 files is refused before any file is read", () => {
   const d = readDrop(untouchable);
   assert.deepStrictEqual(d, {
     files: [],
-    problems: [{ code: "too-many-files", check: "C1", message: "More than 12 files were dropped at once; drop one file per report." }],
+    problems: [{ code: "too-many-files", check: "C1", message: "More than 12 files are selected; remove files to continue." }],
   });
   // Twelve are read: each gets its own result.
   const twelve = readDrop(files(12));

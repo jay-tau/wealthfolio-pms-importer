@@ -425,7 +425,7 @@ test("browser s10 a–c: an interrupted import is held, then recovered by the sa
   const first = await pressImport("s10 crash");
   assert.equal(first.kind, "failed");
   assert.equal(first.batchOpen, "true");
-  assert.match(first.text, /drop the same files again to finish it/);
+  assert.match(first.text, /Use Clear all before switching periods/);
   await h(() => window.harness.clearHooks());
   const accountId = await accountOf();
   assert.equal(await h((x) => window.harness.addonRows(x), accountId), 10);
@@ -999,7 +999,7 @@ test("browser turns: a failed release read-back can clear stale account rows and
   assert.equal(await settings.getByRole("button", { name: "Change listing…" }).first().isEnabled(), true);
 });
 
-test("browser race: a check past its analysis, still reading Wealthfolio when a new drop comes, shows nothing", { skip }, async () => {
+test("browser race: a cancelled check past its analysis, still reading Wealthfolio, shows nothing", { skip }, async () => {
   await reset();
   await imports("s01-inception", "s01");
   // The next day's files, Wealthfolio's asset profiles held: the check reads the profiles of the
@@ -1012,6 +1012,7 @@ test("browser race: a check past its analysis, still reading Wealthfolio when a 
   const jobs = await h(() => window.harness.workers());
   assert.ok(jobs.started >= before + 2 && jobs.live === 0, `the drop's read and analysis ended in workers first (${JSON.stringify(jobs)})`);
   assert.equal(await frame.locator("[data-verdict]").count(), 0, "the check is still running");
+  await button("Cancel").click();
   await dropFiles(["not,a,report\n"], { append: true });
   await frame.locator('[data-verdict="differs"]').waitFor();
   await h(() => window.harness.releaseCalls());
@@ -1195,7 +1196,7 @@ test("browser turns: a Cancel that lands after the files are read, before they s
   const before = (await h(() => window.harness.workers())).started;
   // A first drop: its files read, React's renders held from then, so the read drop is set but not
   // shown when Cancel is pressed.
-  await h(() => window.harness.holdRendersOnResult("parse"));
+  await h(() => window.harness.holdRendersOnResult("selection"));
   await dropFiles(S01());
   await frame.waitForFunction(() => window.harness.rendersHeld(), null, { timeout: 60_000 });
   await sleep(300);
@@ -1496,7 +1497,7 @@ test("browser: a pairing stress case near the parser's limit runs in its worker,
   assert.equal((await h(() => window.harness.workers())).live, 0);
 });
 
-test("browser: a long analysis leaves the page responsive and cancellable; a new drop cancels the running one", { skip }, async () => {
+test("browser: a long analysis leaves the page responsive and cancellable; drops during it are ignored", { skip }, async () => {
   // The harness keeps each job started in its worker and running until it's cancelled.
   const long = async () => {
     await dropFiles(S01());
@@ -1534,12 +1535,22 @@ test("browser: a long analysis leaves the page responsive and cancellable; a new
   assert.ok(Date.now() - t0 < 2_000);
   assert.equal((await h(() => window.harness.workers())).live, 0);
   assert.equal(await frame.locator("[data-verdict]").count(), 0, "a cancelled check shows no result");
-  // Check again restarts it; a new drop then cancels it and checks the new files instead.
+  // Check again restarts it, and only Cancel can end that check.
   await button("Check again").click();
   await frame.getByText("Pairing the Bank Book with the trades and replaying the lots…").waitFor({ timeout: 30_000 });
   // The check, started again, takes the notice and its button away: no second restart meanwhile.
   assert.equal(await frame.getByText("Stopped. Drop the files again to check them.").count(), 0, "the notice goes once the check starts again");
   assert.equal(await button("Check again").count(), 0, "and its button with it");
+  const id = await frame.locator("[data-drop-id]").getAttribute("data-drop-id");
+  await h(() => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File(["made,up"], "example.csv"));
+    document.querySelector('[aria-label="Drop zone"]').dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true }));
+  });
+  await frame.getByRole("status").getByText("Wait until the current operation finishes before adding files.").waitFor();
+  assert.equal(await frame.locator("[data-drop-id]").getAttribute("data-drop-id"), id);
+  assert.equal(await button("Clear all").isDisabled(), true);
+  await button("Cancel").click();
   await dropFiles(S01());
   // The same files: the account and its listings, answered for the cancelled drop, don't ask again.
   const state = await settle();
@@ -1616,34 +1627,50 @@ test("browser turns: Clear all invalidates Import in the same turn", { skip }, a
   assert.equal(await frame.locator("[data-writing]").count(), 0);
 });
 
-test("browser: overlapping uploads preserve removals and unreadable files can be removed", { skip }, async () => {
+test("browser turns: Clear all invalidates Create in the same turn", { skip }, async () => {
   await reset();
-  await dropFiles([S01().bankBook]);
-  await settleChecked();
+  await dropFiles(S01());
+  await button("Create an account named PMS").waitFor();
+  const before = await h(() => window.harness.snapshot());
   await h(() => {
-    const read = File.prototype.arrayBuffer;
-    File.prototype.arrayBuffer = function () {
-      if (this.size === 7) return Promise.reject(new Error("private read failure"));
-      if (this.size !== 8) return read.call(this);
-      return new Promise((resolve) => {
-        (window.releaseUploads ??= []).push(() => resolve(read.call(this)));
-      });
-    };
+    const buttons = [...document.querySelectorAll("button")];
+    const oldCreate = buttons.find((b) => b.textContent === "Create an account named PMS");
+    buttons.find((b) => b.textContent === "Clear all").click();
+    oldCreate.click();
   });
-  await dropFiles(["held,csv"], { append: true });
-  await frame.waitForFunction(() => window.releaseUploads?.length === 1);
-  await button("Remove file 1").click();
-  await dropFiles(["bad,csv"], { append: true });
-  await frame.waitForFunction(() => window.releaseUploads?.length >= 2);
-  await h(() => window.releaseUploads.splice(0).forEach((release) => release()));
+  await frame.getByRole("list", { name: "Selected files" }).waitFor({ state: "detached" });
+  assert.equal(await h(() => window.harness.snapshot()), before);
+});
+
+test("browser turns: Clear all invalidates Check again in the same turn", { skip }, async () => {
+  await reset();
+  await h(() => window.harness.longAnalyses(1));
+  await dropFiles(S01());
+  if (await settle() === "first-run") await answerFirstRun({ until: "[data-elapsed]" });
+  await frame.getByText("Pairing the Bank Book with the trades and replaying the lots…").waitFor();
+  await button("Cancel").click();
+  const page = frame.locator("[data-drop-id]");
+  const id = Number(await page.getAttribute("data-drop-id"));
+  await h(() => {
+    const buttons = [...document.querySelectorAll("button")];
+    const oldCheck = buttons.find((b) => b.textContent === "Check again");
+    buttons.find((b) => b.textContent === "Clear all").click();
+    oldCheck.click();
+  });
+  await frame.getByRole("list", { name: "Selected files" }).waitFor({ state: "detached" });
+  assert.equal(Number(await page.getAttribute("data-drop-id")), id + 1);
+});
+
+test("browser: file count follows deduplication and worker replacement", { skip }, async () => {
+  await reset();
+  const good = read(S01().bankBook);
+  await dropFiles([...Array(13).fill(Buffer.from(good)), Buffer.from(good + "\r")]);
   await settleChecked();
   const list = frame.getByRole("list", { name: "Selected files" });
-  assert.equal(await list.getByRole("listitem").count(), 2);
-  assert.doesNotMatch(await list.textContent(), /Bank Book/);
-  assert.match((await screen()).text, /File 2 could not be read/);
-  await button("Remove file 2").click();
-  await settleChecked();
   assert.equal(await list.getByRole("listitem").count(), 1);
+  assert.match(await list.textContent(), /File 1: Bank Book/);
+  assert.match((await screen()).text, /File 1/i);
+  assert.doesNotMatch((await screen()).text, /More than 12 files/);
 });
 
 test("browser: two fresh reports of the same kind keep the corrected bytes", { skip }, async () => {
@@ -1674,7 +1701,13 @@ test("browser turns: first-run writes lock the selected files", { skip }, async 
   assert.equal(await frame.locator('input[type="file"]').isDisabled(), true);
   assert.equal(await button("Remove file 1").isDisabled(), true);
   assert.equal(await button("Clear all").isDisabled(), true);
-  await h(() => window.harness.releaseCalls());
+  await h(() => {
+    window.harness.holdCalls("storageGet", `isin:${ISIN.IND}`, "first-run read");
+    window.harness.releaseCalls();
+  });
+  await frame.waitForFunction(() => window.harness.heldCalls("first-run read") > 0);
+  assert.equal(await button("Clear all").isDisabled(), true);
+  await h(() => window.harness.releaseCalls("first-run read"));
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
   assert.equal(await button("Clear all").isEnabled(), true);
 });

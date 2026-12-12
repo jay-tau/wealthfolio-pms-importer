@@ -122,7 +122,7 @@ test("refusals: the gap names the days to download, an open batch its period, ea
   const other = await evaluateDrop(w.deps, accountId, statementOf(filesOf("s12-pending-across", "a")));
   const c3 = checkViews(other.report, other).find((c) => c.check === "C3")!;
   assert.equal(c3.status, "fail");
-  assert.match(c3.hint!, /^An import of 20\/11\/2026 to 25\/11\/2026 didn't finish: drop those files again to finish it, or, if it was never handed to Wealthfolio, release it in Settings below\.$/);
+  assert.match(c3.hint!, /^An import of 20\/11\/2026 to 25\/11\/2026 didn't finish: use Clear all before switching periods, then add those files to finish it, or, if it was never handed to Wealthfolio, release it in Settings below\.$/);
   // The same files again: held until the crashed submission can't land, with the time left.
   const held = await evaluateDrop(w.deps, accountId, s03);
   assert.deepEqual(held.blockers.map((b) => b.code), ["import-pending"]);

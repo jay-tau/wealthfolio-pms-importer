@@ -799,7 +799,6 @@ export async function driveDrop(frame, files, symbols, { pressImport = true, det
   const clear = frame.getByRole("button", { name: "Clear all", exact: true });
   if (await clear.count()) {
     await clear.click();
-    await clear.waitFor({ state: "detached" });
   }
   const previous = detail ? undefined : await frame.locator("[data-drop-id]").getAttribute("data-drop-id");
   await frame.locator('input[type="file"]').setInputFiles(files);

@@ -1521,16 +1521,17 @@ Step 8's reading of the page:
 - **Drop.** The drop zone takes files by drag or a file chooser; the checklist names each report,
   whether it's required, needed only with a sale (Capital Gain/Loss) or with trades pending at `to`
   (Portfolio Appraisal), or optional (Capital Register), and ticks it with the position of the file
-  recognised as it. Invalid UTF-8 and oversized files are each refused by position. The page
-  keeps byte-order marks for the parser to refuse and applies the parser input limits to the set.
+  recognised as it. The worker refuses invalid UTF-8 and oversized files by position and keeps
+  byte-order marks for the parser to refuse.
   The selection limit is 12 files after byte deduplication and same-kind replacement. The worker
   decodes one candidate at a time for classification, within the per-file byte limit. It retains
   at most 12 decoded reports for analysis. A same-kind replacement can succeed at capacity. A
   genuine 13th entry remains removable and causes the selection to be refused. Its decoded text
   is discarded after classification.
 - **Reading and checking** run in the analysis worker (§2) and show their stage (reading the files,
-  reading Wealthfolio, pairing and replaying, checking), the seconds taken and Cancel. A change
-  to the file set cancels the running job and retires its results; a cancelled check shows nothing of its result and offers to check again,
+  reading Wealthfolio, pairing and replaying, checking), the seconds taken and Cancel. File controls
+  are disabled while a read, check or write is running. A drop during that time shows a wait
+  notice. A cancelled check shows nothing of its result and offers to check again,
   and nothing checks that drop again (a Settings change included) until "Check again" or a new drop.
   A host error while checking shows its fixed text and "Read Wealthfolio again".
 - **First run.** Step 7's questions come between reading the files and checking them; when nothing

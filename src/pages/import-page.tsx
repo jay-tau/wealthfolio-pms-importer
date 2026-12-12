@@ -1,7 +1,7 @@
 // The add-on's page (spec §8): drop the reports, answer the first-run questions, read the check
 // screen, import. Each drop is a job of its own: reading its files and checking it run in the analysis
-// worker (src/analysis), with their stage, the seconds they've taken, and Cancel; a new drop cancels
-// the running one, whose results are then never shown. Everything asynchronous is bound to the drop
+// worker (src/analysis), with their stage, the seconds they've taken, and Cancel. File controls wait
+// for the running operation. Everything asynchronous is bound to the drop
 // it started for: a check, an import's outcome, a cleared asset or a Settings change lands only while
 // that drop is still the one shown, and a new drop voids the old one's evaluation. The page's writes
 // (an import, a Settings action, a clear) take turns, each holding the turn to its end: an import
@@ -90,8 +90,8 @@ export function ImportPage({ deps, spawn }: {
   /** A deleted asset is being cleared from its listing (a write, offered by its refusal). */
   const [clearing, setClearing] = useState(false);
   const [, setTick] = useState(0);
-  /** The running job, reading a drop's files or checking it: a new drop or Cancel aborts it, and only its own results land. */
-  const job = useRef<{ id: number; kind: "read" | "check"; controller: AbortController } | undefined>(undefined);
+  /** The running job, reading a drop's files or checking it: Cancel aborts it, and only its own results land. */
+  const job = useRef<{ id: number; controller: AbortController } | undefined>(undefined);
   const jobs = useRef(0);
   const shown = useRef<Shown>({ id: 0 });
   const drops = useRef(0);
@@ -103,9 +103,9 @@ export function ImportPage({ deps, spawn }: {
   /** Who is writing now, set synchronously: Import, Settings' actions and Clear take turns. */
   const writing = useRef<"import" | "settings" | "clear" | "first-run" | undefined>(undefined);
 
-  const newJob = (kind: "read" | "check") => {
+  const newJob = () => {
     job.current?.controller.abort();
-    const next = { id: ++jobs.current, kind, controller: new AbortController() };
+    const next = { id: ++jobs.current, controller: new AbortController() };
     job.current = next;
     return next;
   };
@@ -133,7 +133,7 @@ export function ImportPage({ deps, spawn }: {
     const s = shown.current;
     if (s.id !== dropId || !s.drop?.statement || s.accountId === undefined) return;
     const statement = s.drop.statement;
-    const mine = newJob("check");
+    const mine = newJob();
     const live = () => current(mine.id) && shown.current.id === dropId;
     setEvaluation(undefined);
     setOutcome(undefined);
@@ -190,11 +190,11 @@ export function ImportPage({ deps, spawn }: {
   const onFiles = useCallback(async (files: File[], remove?: string) => {
     // Nothing is dropped while one of the page's writes runs (the drop zone is off too).
     if (job.current || writing.current !== undefined) {
-      if (files.length) setNotice("Wait until the current operation finishes before adding files.");
+      if (files.length) setNotice(TEXT.dropDisabled);
       return;
     }
     selected.current = selected.current.filter(({ digest }) => digest !== remove);
-    const mine = newJob("read");
+    const mine = newJob();
     const dropId = ++drops.current;
     // From here the old drop's evaluation, outcome and follow-ups are void.
     shown.current = { id: dropId };
@@ -252,15 +252,15 @@ export function ImportPage({ deps, spawn }: {
     void onFiles([]);
   };
 
-  const cancel = () => {
-    const kind = job.current?.kind;
+  const cancel = (kind: Busy["kind"], dropId: number) => {
+    if (shown.current.id !== dropId) return;
     job.current?.controller.abort();
     job.current = undefined;
     // Whatever the cancelled job already set and React hasn't shown yet goes with it: a check's
     // verdict or problem, and a read's drop (so nothing it read starts a first run or a check).
     setEvaluation(undefined);
     setProblem(undefined);
-    if (kind === "read") {
+    if (kind === "reading") {
       // (Equivalent mutant, step 8 sweep round 5 L4: with the drop's state gone, nothing reads the
       // ref's drop: a check needs the account the first run settles, and the first run never mounts.
       // The ref is the drop shown, so it goes too.)
@@ -368,7 +368,7 @@ export function ImportPage({ deps, spawn }: {
         <div role="status" aria-busy="true" className="flex items-center gap-3 text-sm">
           <span>{STAGE_TEXT[busy.stage]}</span>
           <span className="text-muted-foreground" data-elapsed>{TEXT.elapsed(Math.floor((Date.now() - busy.since) / 1000))}</span>
-          <Button type="button" variant="outline" onClick={cancel}>{TEXT.cancel}</Button>
+          <Button type="button" variant="outline" onClick={() => cancel(busy.kind, shownId)}>{TEXT.cancel}</Button>
         </div>
       )}
       {notice && <p role="status" className="text-sm" data-rerun-notice={notice === TEXT.changed || notice === TEXT.refusedOnRerun ? "" : undefined}>{notice}</p>}
@@ -431,7 +431,7 @@ export function ImportPage({ deps, spawn }: {
           // Settings' writes and Import take turns: whichever starts first holds the other off.
           // (Equivalent mutant, step 8 sweep round 3 R8: Settings is disabled while an import or a
           // clear holds the turn, so none of its actions can ask then; the guard states the rule.)
-          if (b && (shown.current.id !== shownId || job.current || writing.current !== undefined)) return false;
+          if (b && (shown.current.id !== shownId || writing.current !== undefined)) return false;
           if (b || writing.current === "settings") writing.current = b ? "settings" : undefined;
           setSettingsBusy(b);
           return true;

@@ -309,7 +309,7 @@ const harness = {
    * React's renders are held from the moment the next result of this job kind ("parse" or
    * "analyse") reaches the page, until releaseRenders: what the page sets from it waits unshown.
    */
-  holdRendersOnResult(kind: "parse" | "analyse") {
+  holdRendersOnResult(kind: "selection" | "analyse") {
     holdOnResult = kind;
   },
   rendersHeld: () => renderGate.held(),
