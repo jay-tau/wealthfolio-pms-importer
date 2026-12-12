@@ -796,6 +796,10 @@ export async function realhost(work, {
 }
 
 export async function driveDrop(frame, files, symbols, { pressImport = true, detail = false } = {}) {
+  const clear = frame.getByRole("button", { name: "Clear all", exact: true });
+  if (await clear.count()) {
+    await clear.click();
+  }
   const previous = detail ? undefined : await frame.locator("[data-drop-id]").getAttribute("data-drop-id");
   await frame.locator('input[type="file"]').setInputFiles(files);
   if (!detail) await frame.waitForFunction((id) => {
@@ -871,7 +875,12 @@ export async function driveDrop(frame, files, symbols, { pressImport = true, det
   const settled = frame.locator("[data-outcome], [data-rerun-notice], [data-import-error]");
   await settled.waitFor({ timeout: 300_000 });
   const kind = await settled.getAttribute("data-outcome");
-  if (!detail && await frame.locator("[data-drop-id]").getAttribute("data-drop-id") !== check.dropId) throw new Error("stale-outcome");
+  if (!detail) {
+    const outcomeDropId = kind === "imported"
+      ? await settled.getAttribute("data-outcome-drop-id")
+      : await frame.locator("[data-drop-id]").getAttribute("data-drop-id");
+    if (outcomeDropId !== check.dropId) throw new Error("stale-outcome");
+  }
   return {
     check,
     outcome: kind === "imported" || kind === "failed" ? kind : "rerun",

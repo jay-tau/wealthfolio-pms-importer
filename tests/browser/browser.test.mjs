@@ -98,8 +98,24 @@ async function reset() {
 }
 const button = (name) => frame.getByRole("button", { name, exact: true });
 
+async function clearThenClickOldAction(label) {
+  const before = await h(() => window.harness.snapshot());
+  await h((text) => {
+    const buttons = [...document.querySelectorAll("button")];
+    const old = buttons.find((button) => button.textContent === text || button.getAttribute("aria-label") === text);
+    if (!old || old.disabled) throw new Error("stale-action setup");
+    buttons.find((button) => button.textContent === "Clear all").click();
+    old.click();
+  }, label);
+  await frame.getByRole("list", { name: "Selected files" }).waitFor({ state: "detached" });
+  assert.equal(await h(() => window.harness.snapshot()), before);
+  assert.equal(await frame.locator("[data-writing]").count(), 0);
+}
+
 /** Drops the files (by kind → fixture path) through the page's file input, each under a made-up name. */
-async function dropFiles(files) {
+async function dropFiles(files, { append = false } = {}) {
+  const clear = button("Clear all");
+  if (!append && await clear.count() && await clear.isEnabled()) await clear.click();
   const paths = Array.isArray(files) ? files : Object.values(files);
   const payload = paths.map((p, i) => {
     const name = `private-statement-${++drops}-${i}.csv`;
@@ -377,9 +393,9 @@ test("browser s06, s07: each tampering refuses with its check; the parser's refu
   const inception = S01();
   const duplicate = Object.values(inception).find((path) => path.endsWith("/bank-book.csv"));
   assert.ok(duplicate);
-  await refused([...Object.values(inception), duplicate], "duplicate Bank Book", undefined, { firstRun: false });
+  await check([...Object.values(inception), duplicate], "duplicate Bank Book");
   const bankBook = frame.locator('[data-report="bankBook"][data-recognised="true"]');
-  assert.equal(await bankBook.getAttribute("data-report-count"), "2");
+  assert.equal(await bankBook.getAttribute("data-report-count"), "1");
   for (const s of json("s06-each-check/expected.json").steps) {
     if (!s.checks || !s.files) continue;
     await reset();
@@ -428,7 +444,7 @@ test("browser s10 a–c: an interrupted import is held, then recovered by the sa
   const first = await pressImport("s10 crash");
   assert.equal(first.kind, "failed");
   assert.equal(first.batchOpen, "true");
-  assert.match(first.text, /drop the same files again to finish it/);
+  assert.match(first.text, /Use Clear all before switching periods/);
   await h(() => window.harness.clearHooks());
   const accountId = await accountOf();
   assert.equal(await h((x) => window.harness.addonRows(x), accountId), 10);
@@ -457,6 +473,8 @@ test("browser s10 a–c: an interrupted import is held, then recovered by the sa
   assert.equal(recovery.importEnabled, true);
   assert.equal(recovery.importText, "Finish the import");
   assert.match(recovery.summary, /finish an import of the same files/);
+  await clearThenClickOldAction("Finish the import");
+  await check(S01(), "s10 recovery after clearing", { firstRun: false });
   const o = await pressImport("s10 a");
   assert.equal(o.kind, "imported", o.text);
   assert.match(o.text, /Imported 10 activities/);
@@ -681,12 +699,8 @@ test("browser listings: Settings refuses a mapping changed after opening the car
   const card = mappingRow(ISIN.IND).locator("[data-listing-card]");
   await card.getByRole("radio", { name: /^EXIND/ }).check();
   await h((isin) => window.harness.claimListing(isin, "EXOTHER", "XNSE"), ISIN.IND);
-  if (process.env.PMS_SETTINGS_REFRESH_DELAY) {
-    await h((delay) => window.harness.setLatency(delay), Number(process.env.PMS_SETTINGS_REFRESH_DELAY));
-  }
-  await dropFiles(S01());
-  await settleChecked();
-  if (process.env.PMS_SETTINGS_REFRESH_DELAY) await h(() => window.harness.clearHooks());
+  await frame.locator("[data-import]").click();
+  await frame.locator("[data-rerun-notice]").waitFor();
   await mappingRow(ISIN.IND).getByText(/EXOTHER on NSE/).waitFor();
   assert.equal(await card.getByRole("radio", { name: /^EXIND/ }).isChecked(), true);
   await card.getByRole("button", { name: "Confirm this listing" }).click();
@@ -786,7 +800,7 @@ test("browser race: no drop replaces the one shown while a Settings release runs
   assert.equal(await h((id) => window.harness.addonRows(id), accountId), 0, "nothing imported");
 });
 
-test("browser turns: release defers the Settings read triggered by a finishing check", { skip }, async () => {
+test("browser turns: release waits for a check to finish", { skip }, async () => {
   await reset();
   await check(S01(), "post-release refresh: first run");
   await h(() => window.harness.failNext("checkImport"));
@@ -799,47 +813,42 @@ test("browser turns: release defers the Settings read triggered by a finishing c
   await h(() => window.harness.holdCalls("timezone", undefined, "check"));
   await dropFiles(S01());
   await frame.waitForFunction(() => window.harness.heldCalls("check") > 0);
-  await h(() => window.harness.holdCalls("storageGet", "isins"));
-  await release.click();
-  await frame.waitForFunction(() => window.harness.heldCalls() === 1);
+  await button("Cancel").click();
   await h(() => window.harness.releaseCalls("check"));
-  await settleChecked();
-  assert.equal(await h(() => window.harness.heldCalls()), 1, "the finishing check defers its refresh");
-  assert.equal(await frame.locator('input[type="file"]').isDisabled(), true);
-  assert.equal(await frame.locator("[data-import]").isDisabled(), true);
+  await h(() => window.harness.holdCalls("timezone", undefined, "retry"));
   await h(() => {
-    window.harness.clearHooks();
-    window.harness.releaseCalls();
-    window.harness.holdCalls("storageGet", "isins", "deferred");
-    window.harness.holdCalls("timezone", undefined, "follow-up check");
+    const buttons = [...document.querySelectorAll("button")];
+    const retry = buttons.find((button) => button.textContent === "Check again");
+    const row = [...document.querySelectorAll('ul[aria-label="Accounts with a saved history"] > li')].find((item) => item.textContent.includes("Alpha"));
+    const release = [...row.querySelectorAll("button")]
+      .find((button) => button.textContent === "Release the unfinished import");
+    retry.click();
+    release.click();
   });
-  await frame.waitForFunction(() => window.harness.heldCalls("deferred") > 0, null, { timeout: 4_000 });
+  await frame.waitForFunction(() => window.harness.heldCalls("retry") > 0);
+  assert.equal(await release.isDisabled(), true);
+  assert.equal(await frame.locator("[data-writing]").count(), 0);
+  await h(() => window.harness.releaseCalls("retry"));
+  await settleChecked();
+  assert.equal(await release.isEnabled(), true);
+  await release.click();
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
-  await h(() => {
-    window.harness.releaseCalls("deferred");
-    window.harness.releaseCalls("follow-up check");
-  });
   await settleChecked();
-  assert.equal(await namedRow("Alpha").count(), 0);
 });
 
-test("browser turns: unmount aborts the Settings deadline and discards a deferred refresh", { skip }, async () => {
+test("browser turns: unmount aborts the Settings deadline", { skip }, async () => {
   await reset();
   await check(S01(), "unmount: first run");
   await h(() => window.harness.failNext("checkImport"));
   assert.equal((await pressImport("unmount: staged")).batchOpen, "true");
-  await h((id) => window.harness.addSavedAccount(id, "Alpha", 1), await accountOf());
-  await check(S01(), "unmount: show Alpha", { firstRun: false });
-  const release = namedRow("Alpha").getByRole("button", { name: "Release the unfinished import" });
+  await h(() => window.harness.reload());
+  await frame.locator('[data-drop-id="0"] input[type="file"]').waitFor();
+  await frame.locator("[data-outcome]").waitFor({ state: "detached" });
+  const release = accountRow().getByRole("button", { name: "Release the unfinished import" });
   await release.waitFor();
-  await h(() => window.harness.holdCalls("timezone", undefined, "check"));
-  await dropFiles(S01());
-  await frame.waitForFunction(() => window.harness.heldCalls("check") > 0);
   await h(() => window.harness.holdCalls("storageGet", "isins"));
   await release.click();
   await frame.waitForFunction(() => window.harness.heldCalls() === 1);
-  await h(() => window.harness.releaseCalls("check"));
-  await settleChecked();
   assert.equal(await h(() => window.harness.settingsDeadlines()), 1);
   await h(() => window.harness.unmount());
   await frame.getByRole("region", { name: "Settings" }).waitFor({ state: "detached" });
@@ -900,13 +909,14 @@ for (const retireBy of ["release", "new drop"]) test(`browser: a listing confirm
 test("browser turns: the old listing row's automatic search leaves the replacement card's refusal alone", { skip }, async () => {
   await reset();
   await check(S01(), "listing row race: first run");
-  await h(() => window.harness.holdCalls("timezone", undefined, "check"));
-  await dropFiles(S01());
-  await frame.waitForFunction(() => window.harness.heldCalls("check") > 0);
   await h(() => window.harness.holdCalls("listAccounts", undefined, "old row"));
   const row = mappingRow(ISIN.IND);
   await row.getByRole("button", { name: "Change listing…" }).click();
   await frame.waitForFunction(() => window.harness.heldCalls("old row") === 1);
+  await h(() => window.harness.clearHooks());
+  await h(() => window.harness.holdCalls("timezone", undefined, "check"));
+  await dropFiles(S01());
+  await frame.waitForFunction(() => window.harness.heldCalls("check") > 0);
   await h(() => {
     window.harness.clearHooks();
     window.harness.failListingsIndex();
@@ -1052,7 +1062,7 @@ test("browser turns: a failed release read-back can clear stale account rows and
   assert.equal(await settings.getByRole("button", { name: "Change listing…" }).first().isEnabled(), true);
 });
 
-test("browser race: a check past its analysis, still reading Wealthfolio when a new drop comes, shows nothing", { skip }, async () => {
+test("browser race: a cancelled check past its analysis, still reading Wealthfolio, shows nothing", { skip }, async () => {
   await reset();
   await imports("s01-inception", "s01");
   // The next day's files, Wealthfolio's asset profiles held: the check reads the profiles of the
@@ -1065,7 +1075,8 @@ test("browser race: a check past its analysis, still reading Wealthfolio when a 
   const jobs = await h(() => window.harness.workers());
   assert.ok(jobs.started >= before + 2 && jobs.live === 0, `the drop's read and analysis ended in workers first (${JSON.stringify(jobs)})`);
   assert.equal(await frame.locator("[data-verdict]").count(), 0, "the check is still running");
-  await dropFiles(["not,a,report\n"]);
+  await button("Cancel").click();
+  await dropFiles(["not,a,report\n"], { append: true });
   await frame.locator('[data-verdict="differs"]').waitFor();
   await h(() => window.harness.releaseCalls());
   await sleep(1_500);
@@ -1221,7 +1232,7 @@ test("browser turns: a Cancel that lands after the check's result is set, before
   await sleep(300);
   await button("Cancel").click();
   await h(() => window.harness.releaseRenders());
-  await frame.getByText("Stopped. Drop the files again to check them.").waitFor();
+  await frame.getByText("Stopped. Your files are still selected.").waitFor();
   await sleep(500);
   assert.equal(await frame.locator("[data-verdict]").count(), 0, "no verdict beside Stopped");
   assert.equal(await frame.locator("[data-import]").count(), 0, "no Import");
@@ -1237,9 +1248,9 @@ test("browser turns: a Cancel that lands after the check's result is set, before
   await sleep(300);
   await button("Cancel").click();
   await h(() => window.harness.releaseRenders());
-  await frame.getByText("Stopped. Drop the files again to check them.").waitFor();
+  await frame.getByText("Stopped. Your files are still selected.").waitFor();
   await sleep(500);
-  assert.equal(await frame.getByText("The add-on couldn't finish reading these files. Drop them again.").count(), 0, "no failure beside Stopped");
+  assert.equal(await frame.getByText("The add-on couldn't finish processing these files.").count(), 0, "no failure beside Stopped");
   assert.equal(await frame.locator("[data-verdict]").count(), 0);
 });
 
@@ -1248,13 +1259,13 @@ test("browser turns: a Cancel that lands after the files are read, before they s
   const before = (await h(() => window.harness.workers())).started;
   // A first drop: its files read, React's renders held from then, so the read drop is set but not
   // shown when Cancel is pressed.
-  await h(() => window.harness.holdRendersOnResult("parse"));
+  await h(() => window.harness.holdRendersOnResult("selection"));
   await dropFiles(S01());
   await frame.waitForFunction(() => window.harness.rendersHeld(), null, { timeout: 60_000 });
   await sleep(300);
   await button("Cancel").click();
   await h(() => window.harness.releaseRenders());
-  await frame.getByText("Stopped. Drop the files again to check them.").waitFor();
+  await frame.getByText("Stopped. No files are selected.").waitFor();
   await sleep(500);
   assert.equal(await button("Create an account named PMS").count(), 0, "no first-run question for the cancelled read");
   assert.equal(await frame.locator("[data-verdict]").count(), 0);
@@ -1275,7 +1286,7 @@ test("browser turns: after Cancel, a Settings change checks nothing until Check 
   await h(() => window.harness.setLatency(100));
   await etf.getByRole("button", { name: "Confirm this listing" }).click();
   await button("Cancel").click({ timeout: 30_000 });
-  await frame.getByText("Stopped. Drop the files again to check them.").waitFor();
+  await frame.getByText("Stopped. Your files are still selected.").waitFor();
   await h(() => window.harness.clearHooks());
   await frame.locator("[data-writing]").waitFor({ state: "detached", timeout: 30_000 });
   // Another listing change: its follow-up leaves the cancelled drop alone.
@@ -1294,7 +1305,7 @@ test("browser turns: after Cancel, a Settings change checks nothing until Check 
   await mappingRow(ISIN.IND).getByRole("status").waitFor();
   await frame.locator("[data-writing]").waitFor({ state: "detached", timeout: 30_000 });
   await sleep(500);
-  assert.equal(await frame.getByText("Stopped. Drop the files again to check them.").count(), 1, "Stopped stays");
+  assert.equal(await frame.getByText("Stopped. Your files are still selected.").count(), 1, "Stopped stays");
   assert.equal(await frame.locator("[data-verdict]").count(), 0, "no check ran");
   assert.equal(await frame.locator('[role="status"][aria-busy="true"]').count(), 0);
   // Check again checks it.
@@ -1367,10 +1378,15 @@ test("browser: Clear removes the deleted asset of the security its refusal names
   assert.ok(ind);
   await h(() => window.harness.dropOwnershipKeys(window.harness.mapping("INE000Y01012").assetId, "EXPOW"));
   await dropFiles(S01());
-  await frame.getByRole("button", { name: "Repair EXPOW on NSE" }).click();
+  await button("Repair EXPOW on NSE").waitFor();
+  await clearThenClickOldAction("Repair EXPOW on NSE");
+  await dropFiles(S01());
+  await button("Repair EXPOW on NSE").click();
   await settleChecked();
   const scr = await screen();
   assert.deepEqual(scr.blockers.filter((b) => b === "asset-deleted").length, 2, JSON.stringify(scr.blockers));
+  await clearThenClickOldAction("Clear the deleted asset from this security's listing");
+  await check(S01(), "deleted assets after clearing", { firstRun: false });
   // The second refusal's button: POW's (the securities in ISIN order). The clear, slowed: while it
   // writes, the other Clear, Settings and the drop zone are off (no drop replaces this one under it).
   await h(() => window.harness.setLatency(150));
@@ -1471,7 +1487,7 @@ test("browser: the chooser preserves the parser's BOM and size refusals", { skip
   assert.equal(await h(() => {
     const file = new File([new Uint8Array(5 * 1024 * 1024 + 1)], "test.csv");
     try {
-      file.slice(0, 1);
+      file.slice();
       return false;
     } catch {
       return true;
@@ -1496,7 +1512,7 @@ test("browser: a silent analysis worker releases the check and leaves a sent imp
   const accountId = await accountOf();
   await h(() => window.harness.hangAnalysis());
   await dropFiles(S01());
-  const alert = frame.getByRole("alert").filter({ hasText: "The add-on couldn't finish reading these files." });
+  const alert = frame.getByRole("alert").filter({ hasText: "The add-on couldn't finish processing these files." });
   await alert.waitFor({ timeout: 4_000 });
   assert.equal((await h(() => window.harness.workers())).live, 0);
   await alert.getByRole("button", { name: "Check again" }).click();
@@ -1526,7 +1542,7 @@ test("browser: an analysis that fails in its worker says so, not Wealthfolio, an
   assert.equal(await settle(), "first-run");
   await answerFirstRun({ until: '[role="alert"]' });
   const alert = frame.locator('[role="alert"]');
-  await alert.getByText("The add-on couldn't finish reading these files. Drop them again.").waitFor();
+  await alert.getByText("The add-on couldn't finish processing these files.").waitFor();
   assert.equal(await alert.getByRole("button", { name: "Check again" }).count(), 1);
   assert.equal(await alert.getByRole("button", { name: "Read Wealthfolio again" }).count(), 0);
   await alert.getByRole("button", { name: "Check again" }).click();
@@ -1553,7 +1569,7 @@ test("browser: a pairing stress case near the parser's limit runs in its worker,
   assert.equal((await h(() => window.harness.workers())).live, 0);
 });
 
-test("browser: a long analysis leaves the page responsive and cancellable; a new drop cancels the running one", { skip }, async () => {
+test("browser: a long analysis leaves the page responsive and cancellable; drops during it are ignored", { skip }, async () => {
   // The harness keeps each job started in its worker and running until it's cancelled.
   const long = async () => {
     await dropFiles(S01());
@@ -1587,16 +1603,26 @@ test("browser: a long analysis leaves the page responsive and cancellable; a new
   // Cancel ends the worker at once, and the page says so.
   const t0 = Date.now();
   await button("Cancel").click();
-  await frame.getByText("Stopped. Drop the files again to check them.").waitFor({ timeout: 2_000 });
+  await frame.getByText("Stopped. Your files are still selected.").waitFor({ timeout: 2_000 });
   assert.ok(Date.now() - t0 < 2_000);
   assert.equal((await h(() => window.harness.workers())).live, 0);
   assert.equal(await frame.locator("[data-verdict]").count(), 0, "a cancelled check shows no result");
-  // Check again restarts it; a new drop then cancels it and checks the new files instead.
+  // Check again restarts it, and only Cancel can end that check.
   await button("Check again").click();
   await frame.getByText("Pairing the Bank Book with the trades and replaying the lots…").waitFor({ timeout: 30_000 });
   // The check, started again, takes the notice and its button away: no second restart meanwhile.
-  assert.equal(await frame.getByText("Stopped. Drop the files again to check them.").count(), 0, "the notice goes once the check starts again");
+  assert.equal(await frame.getByText("Stopped. Your files are still selected.").count(), 0, "the notice goes once the check starts again");
   assert.equal(await button("Check again").count(), 0, "and its button with it");
+  const id = await frame.locator("[data-drop-id]").getAttribute("data-drop-id");
+  await h(() => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File(["made,up"], "example.csv"));
+    document.querySelector('[aria-label="Drop zone"]').dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true }));
+  });
+  await frame.locator('[role="status"]').filter({ hasText: "Wait until the current operation finishes before adding files." }).waitFor();
+  assert.equal(await frame.locator("[data-drop-id]").getAttribute("data-drop-id"), id);
+  assert.equal(await button("Clear all").isDisabled(), true);
+  await button("Cancel").click();
   await dropFiles(S01());
   // The same files: the account and its listings, answered for the cancelled drop, don't ask again.
   const state = await settle();
@@ -1623,6 +1649,406 @@ async function cleanRun() {
   // Bombadil's write watch (tests/bombadil/spec.ts) saw nothing written while a refusal showed.
   assert.equal(await h(() => window.harness.refusedWrites()), 0);
 }
+
+test("browser: files accumulate, replace in place, and can be removed or cleared", { skip }, async () => {
+  await reset();
+  const list = frame.getByRole("list", { name: "Selected files" });
+  const [first, ...rest] = Object.values(S01());
+  await dropFiles([first]);
+  await settleChecked();
+  assert.equal(await list.getByRole("listitem").count(), 1);
+  await dropFiles([first, "unknown,fixture\n"], { append: true });
+  await settleChecked();
+  assert.equal(await list.getByRole("listitem").count(), 2);
+  assert.match(await list.textContent(), /File 2: not recognised/);
+  await button("Remove file 2").click();
+  await settleChecked();
+  assert.equal(await list.getByRole("listitem").count(), 1);
+  await dropFiles([Buffer.from(read(first).replace("EXAMPLE CITY", "FIXTURE CITY"))], { append: true });
+  await settleChecked();
+  assert.equal(await list.getByRole("listitem").count(), 1);
+  await frame.getByText(/Replaced the .* \(file 1\)/).waitFor();
+  for (const file of rest) {
+    await dropFiles([file], { append: true });
+    await frame.waitForFunction(() => !document.querySelector('[role="status"][aria-busy="true"]'));
+  }
+  if (await settle() === "first-run") await answerFirstRun();
+  await settleChecked();
+  assert.equal((await screen()).importEnabled, true);
+  await button("Remove file 1").click();
+  await settleChecked();
+  assert.equal((await screen()).importEnabled, false);
+  await button("Clear all").click();
+  await list.waitFor({ state: "detached" });
+  assert.equal(await frame.locator("[data-verdict]").count(), 0);
+  await imports("s01-inception", "s01");
+  assert.equal(await list.count(), 0);
+});
+
+test("browser turns: Clear all invalidates Import in the same turn", { skip }, async () => {
+  await reset();
+  await check(S01(), "same-turn clear");
+  await clearThenClickOldAction("Import");
+});
+
+test("browser turns: Clear all invalidates Create in the same turn", { skip }, async () => {
+  await reset();
+  await dropFiles(S01());
+  await button("Create an account named PMS").waitFor();
+  await clearThenClickOldAction("Create an account named PMS");
+});
+
+test("browser turns: Clear all invalidates Confirm all in the same turn", { skip }, async () => {
+  await reset();
+  await dropFiles(S01());
+  await button("Create an account named PMS").click();
+  await button("Confirm all matched").and(frame.locator("button:enabled")).waitFor();
+  await button("Clear all").and(frame.locator("button:enabled")).waitFor();
+  await clearThenClickOldAction("Confirm all matched");
+});
+
+test("browser turns: Confirm all locks file controls through read-back", { skip }, async () => {
+  await reset();
+  await dropFiles(S01());
+  await button("Create an account named PMS").click();
+  const confirm = button("Confirm all matched");
+  await confirm.waitFor();
+  await h(() => window.harness.holdCalls("storageGet", "salt", "bulk read-back"));
+  await confirm.click();
+  await frame.waitForFunction(() => window.harness.heldCalls("bulk read-back") > 0);
+  assert.equal(await frame.locator('input[type="file"]').isDisabled(), true);
+  assert.equal(await button("Remove file 1").isDisabled(), true);
+  assert.equal(await button("Clear all").isDisabled(), true);
+  await h(() => window.harness.releaseCalls("bulk read-back"));
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  await settleChecked();
+  assert.equal(await frame.locator('input[type="file"]').isEnabled(), true);
+});
+
+test("browser turns: Clear all rejects a same-turn typed listing search", { skip }, async () => {
+  await reset();
+  await dropFiles(S01());
+  const listing = card(ISIN.IND);
+  await listing.getByRole("textbox").fill("EXSTALE");
+  await h(() => { window.staleSearch = window.harness.holdEmptyListingSearch("EXSTALE"); });
+  await listing.getByRole("button", { name: "Search", exact: true }).evaluate((search) => {
+    [...document.querySelectorAll("button")].find((item) => item.textContent === "Clear all").click();
+    search.click();
+  });
+  assert.equal(await h(() => window.staleSearch.queries.includes("EXSTALE")), false);
+});
+
+for (const heldPhase of ["change check", "discovery"]) {
+  test(`browser listings: Clear all retires Settings ${heldPhase}`, { skip }, async () => {
+    await reset();
+    await check(S01(), "Settings selection lifetime");
+    const row = mappingRow(ISIN.IND);
+    await h((phase) => {
+      window.staleSettingsSearch = window.harness.holdEmptyListingSearch("EXIND");
+      if (phase === "change check") window.harness.holdCalls("listAccounts", undefined, "change check");
+    }, heldPhase);
+    await row.getByRole("button", { name: "Change listing…" }).click();
+    await frame.waitForFunction((phase) => phase === "change check"
+      ? window.harness.heldCalls("change check") > 0
+      : window.staleSettingsSearch.queries.includes("EXIND"), heldPhase);
+    await button("Clear all").click();
+    await row.getByRole("button", { name: "Change listing…" }).waitFor();
+    const before = (await h(() => window.harness.calls())).length;
+    await h(async () => {
+      window.harness.releaseCalls("change check");
+      window.staleSettingsSearch.release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    if (heldPhase === "change check") {
+      const calls = (await h(() => window.harness.calls())).slice(before);
+      assert.deepEqual(calls.filter((name) => name === "listAccounts" || name === "storageGet"), []);
+    }
+    assert.deepEqual(await h(() => window.staleSettingsSearch.queries), heldPhase === "discovery" ? ["EXIND"] : []);
+    assert.equal(await row.locator("[data-listing-card]").count(), 0);
+  });
+}
+
+test("browser listings: Clear all stops ranking a held ticker reply", { skip }, async () => {
+  await reset();
+  await check(S01(), "retired ranking setup");
+  await changeListing(ISIN.IND);
+  const picker = mappingRow(ISIN.IND).locator("[data-listing-card]");
+  await picker.getByRole("radio", { name: /^EXIND/ }).waitFor();
+  await h(() => window.harness.holdCalls("searchTicker", "EXIND.NS", "ranking"));
+  await picker.getByRole("textbox").fill("EXIND.NS");
+  await picker.getByRole("button", { name: "Search", exact: true }).click();
+  await frame.waitForFunction(() => window.harness.heldCalls("ranking") === 1);
+  await button("Clear all").click();
+  await picker.waitFor({ state: "detached" });
+  const calls = await h(async () => {
+    const before = window.harness.calls().length;
+    window.harness.releaseCalls("ranking");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return window.harness.calls().slice(before);
+  });
+  assert.deepEqual(calls.filter((name) => name === "storageGet"), []);
+});
+
+test("browser turns: Clear all stops first-run discovery after a held query", { skip }, async () => {
+  await reset();
+  await h(() => { window.heldListingSearch = window.harness.holdEmptyListingSearch("EXIND"); });
+  await dropFiles(S01());
+  await frame.waitForFunction(() => window.heldListingSearch.queries.includes("EXIND"));
+  await button("Clear all").click();
+  await frame.locator("[data-listing-card]").first().waitFor({ state: "detached" });
+  const queries = await h(async () => {
+    const held = window.heldListingSearch;
+    const before = [...held.queries];
+    held.release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return { before, after: held.queries };
+  });
+  assert.deepEqual(queries.after, queries.before);
+});
+
+test("browser turns: Clear all invalidates Settings release in the same turn", { skip }, async () => {
+  await reset();
+  await check(S01(), "stale release setup");
+  await h(() => window.harness.failNext("checkImport"));
+  assert.equal((await pressImport("stale release: staged")).batchOpen, "true");
+  await button("Release the unfinished import").waitFor();
+  await clearThenClickOldAction("Release the unfinished import");
+  await button("Release the unfinished import").waitFor();
+});
+
+test("browser turns: Clear all invalidates Check again in the same turn", { skip }, async () => {
+  await reset();
+  await h(() => window.harness.longAnalyses(1));
+  await dropFiles(S01());
+  if (await settle() === "first-run") await answerFirstRun({ until: "[data-elapsed]" });
+  await frame.getByText("Pairing the Bank Book with the trades and replaying the lots…").waitFor();
+  await button("Cancel").click();
+  const page = frame.locator("[data-drop-id]");
+  const id = Number(await page.getAttribute("data-drop-id"));
+  await h(() => {
+    const buttons = [...document.querySelectorAll("button")];
+    const oldCheck = buttons.find((b) => b.textContent === "Check again");
+    buttons.find((b) => b.textContent === "Clear all").click();
+    oldCheck.click();
+  });
+  await frame.getByRole("list", { name: "Selected files" }).waitFor({ state: "detached" });
+  assert.equal(Number(await page.getAttribute("data-drop-id")), id + 1);
+});
+
+test("browser: oversized files are removable without reading their bytes", { skip }, async () => {
+  await reset();
+  await h(() => {
+    const slice = File.prototype.slice;
+    window.oversizedSlices = 0;
+    window.restoreOversizedSlice = () => { File.prototype.slice = slice; };
+    File.prototype.slice = function (...args) {
+      if (this.size <= 5 * 1024 * 1024) return slice.apply(this, args);
+      window.oversizedSlices++;
+      throw new Error("oversized read attempted");
+    };
+  });
+  try {
+    const oversized = Buffer.alloc(5 * 1024 * 1024 + 1);
+    await dropFiles([oversized, oversized]);
+    await settleChecked();
+    assert.match((await screen()).text, /File 1 is larger than 5 MiB/);
+    assert.match((await screen()).text, /File 2 is larger than 5 MiB/);
+    assert.equal(await h(() => window.oversizedSlices), 0);
+    await button("Remove file 2").click();
+    await settleChecked();
+    assert.equal(await frame.getByRole("list", { name: "Selected files" }).getByRole("listitem").count(), 1);
+  } finally {
+    await h(() => {
+      window.restoreOversizedSlice();
+      delete window.restoreOversizedSlice;
+      delete window.oversizedSlices;
+    });
+  }
+});
+
+test("browser: cancelling a hung digest unlocks the chooser without recording an unreadable file", { skip }, async () => {
+  await reset();
+  await dropFiles([S01().bankBook]);
+  await settleChecked();
+  let unreadable;
+  try {
+    await h(() => {
+      const file = new File(["x".repeat(65537)], "held-digest.csv");
+      const chunk = new Blob(["held"]);
+      const set = WeakMap.prototype.set;
+      const read = FileReader.prototype.readAsArrayBuffer;
+      const abort = FileReader.prototype.abort;
+      let unreadable = 0;
+      let heldReader;
+      let aborted = false;
+      window.stopWatchingDigest = () => {
+        WeakMap.prototype.set = set;
+        FileReader.prototype.readAsArrayBuffer = read;
+        FileReader.prototype.abort = abort;
+        return { unreadable, aborted };
+      };
+      WeakMap.prototype.set = function (key, value) {
+        if (key === file) unreadable++;
+        return set.call(this, key, value);
+      };
+      FileReader.prototype.readAsArrayBuffer = function (blob) {
+        if (blob !== chunk) return read.call(this, blob);
+        heldReader = this;
+        window.digestPending = true;
+      };
+      FileReader.prototype.abort = function () {
+        if (this !== heldReader) return abort.call(this);
+        aborted = true;
+      };
+      chunk.arrayBuffer = () => {
+        window.digestPending = true;
+        return new Promise(() => {});
+      };
+      file.slice = () => chunk;
+      const drop = new DragEvent("drop", { bubbles: true, cancelable: true });
+      Object.defineProperty(drop, "dataTransfer", { value: { files: [file] } });
+      document.querySelector('[aria-label="Drop zone"]').dispatchEvent(drop);
+    });
+    await frame.waitForFunction(() => window.digestPending);
+    const chooser = frame.locator('input[type="file"]');
+    assert.equal(await chooser.isDisabled(), true);
+    await button("Cancel").click();
+    await frame.getByText("Stopped. Your files are still selected.").waitFor({ timeout: 4_000 });
+    assert.equal(await chooser.isEnabled(), true);
+  } finally {
+    unreadable = await h(() => {
+      const result = window.stopWatchingDigest?.();
+      delete window.digestPending;
+      delete window.stopWatchingDigest;
+      return result;
+    });
+  }
+  assert.deepEqual(unreadable, { unreadable: 0, aborted: true });
+  assert.equal(await frame.getByRole("list", { name: "Selected files" }).getByRole("listitem").count(), 1);
+});
+
+test("browser: cancelling a replacement preserves the committed selection", { skip }, async () => {
+  await reset();
+  await dropFiles([S01().bankBook]);
+  await settleChecked();
+  const started = (await h(() => window.harness.workers())).started;
+  await h(() => window.harness.holdNextSelection());
+  await dropFiles([Buffer.from(read(S01().bankBook) + "\n")], { append: true });
+  await frame.waitForFunction((count) => window.harness.workers().started > count, started);
+  await button("Cancel").click();
+  await button("Remove file 1").click();
+  await frame.getByRole("list", { name: "Selected files" }).waitFor({ state: "detached" });
+});
+
+test("browser: worker clears a stale report kind when a file becomes unreadable", { skip }, async () => {
+  await reset();
+  await dropFiles([S01().bankBook]);
+  await settleChecked();
+  await h(() => window.harness.refuseFirstSelectedFile());
+  await dropFiles(["example,extra"], { append: true });
+  await settleChecked();
+  const list = frame.getByRole("list", { name: "Selected files" });
+  assert.match(await list.getByRole("listitem").first().textContent(), /File 1: not recognised/);
+  assert.match((await screen()).text, /File 1 could not be read/);
+});
+
+test("browser: an over-cap addition is refused without reading any chunks", { skip }, async () => {
+  await reset();
+  await dropFiles(Array.from({ length: 12 }, (_, i) => `example,${i}`));
+  await settleChecked();
+  const list = frame.getByRole("list", { name: "Selected files" });
+  assert.equal(await list.getByRole("listitem").count(), 12);
+  const before = await list.textContent();
+  const page = frame.locator("[data-drop-id]");
+  const dropId = await page.getAttribute("data-drop-id");
+  await h(() => {
+    const slice = File.prototype.slice;
+    let reads = 0;
+    window.restoreCapSlice = () => {
+      File.prototype.slice = slice;
+      delete window.restoreCapSlice;
+      return reads;
+    };
+    File.prototype.slice = function (...args) {
+      reads++;
+      return slice.apply(this, args);
+    };
+  });
+  let reads;
+  try {
+    await dropFiles(Array.from({ length: 13 }, (_, i) => `added,${i}`), { append: true });
+    await frame.getByText("Too many files. Remove some before adding more.").waitFor({ timeout: 4_000 });
+  } finally {
+    reads = await h(() => window.restoreCapSlice());
+  }
+  assert.equal(reads, 0);
+  assert.equal(await list.textContent(), before);
+  assert.equal(await page.getAttribute("data-drop-id"), dropId);
+});
+
+test("browser: overflow file 13 remains removable", { skip }, async () => {
+  await reset();
+  await dropFiles(Array.from({ length: 13 }, (_, i) => `example,${i}`));
+  await settleChecked();
+  const list = frame.getByRole("list", { name: "Selected files" });
+  assert.equal(await list.getByRole("listitem").count(), 13);
+  assert.match((await screen()).text, /More than 12 files are selected/);
+  await button("Remove file 13").click();
+  await settleChecked();
+  assert.equal(await list.getByRole("listitem").count(), 12);
+  assert.doesNotMatch((await screen()).text, /More than 12 files are selected/);
+});
+
+test("browser: file count follows deduplication and worker replacement", { skip }, async () => {
+  await reset();
+  const good = read(S01().bankBook);
+  await dropFiles([...Array(13).fill(Buffer.from(good)), Buffer.from(good + "\r")]);
+  await settleChecked();
+  const list = frame.getByRole("list", { name: "Selected files" });
+  assert.equal(await list.getByRole("listitem").count(), 1);
+  assert.match(await list.textContent(), /File 1: Bank Book/);
+  assert.match((await screen()).text, /File 1/i);
+  assert.doesNotMatch((await screen()).text, /More than 12 files/);
+});
+
+test("browser: two fresh reports of the same kind keep the corrected bytes", { skip }, async () => {
+  await reset();
+  const good = read(S01().bankBook);
+  const bad = good.replace(/From \d\d\/\d\d\/\d{4}/, "From 01/01/2020");
+  assert.notEqual(bad, good);
+  await dropFiles([Buffer.from(bad), Buffer.from(good)]);
+  await settleChecked();
+  const list = frame.getByRole("list", { name: "Selected files" });
+  assert.equal(await list.getByRole("listitem").count(), 1);
+  await frame.getByText(/Replaced the Bank Book/).waitFor();
+  for (const name of droppedNames) assert.ok(!(await screenText()).includes(name));
+  await dropFiles(Object.values(S01()).filter((file) => file !== S01().bankBook), { append: true });
+  if (await settle() === "first-run") await answerFirstRun();
+  await settleChecked();
+  assert.equal((await screen()).importEnabled, true);
+});
+
+test("browser turns: first-run writes lock the selected files", { skip }, async () => {
+  await reset();
+  await dropFiles(S01());
+  const create = button("Create an account named PMS");
+  await create.waitFor();
+  await h(() => window.harness.holdCalls("createAccount"));
+  await create.click();
+  await frame.waitForFunction(() => window.harness.heldCalls() > 0);
+  assert.equal(await frame.locator('input[type="file"]').isDisabled(), true);
+  assert.equal(await button("Remove file 1").isDisabled(), true);
+  assert.equal(await button("Clear all").isDisabled(), true);
+  await h((isin) => {
+    window.harness.holdCalls("storageGet", `isin:${isin}`, "first-run read");
+    window.harness.releaseCalls();
+  }, ISIN.IND);
+  await frame.waitForFunction(() => window.harness.heldCalls("first-run read") > 0);
+  assert.equal(await button("Clear all").isDisabled(), true);
+  await h(() => window.harness.releaseCalls("first-run read"));
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  assert.equal(await button("Clear all").isEnabled(), true);
+});
 
 test("browser: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);
 test("browser turns: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);

@@ -206,3 +206,34 @@ test("worker compute: a worker that can't start leaves the job to this thread; o
   };
   assert.ok((await workerCompute(() => stray).parse(S01.map(read))).statement);
 });
+
+test("worker selects the newest kind at capacity and keeps overflow removable", async () => {
+  const bank = read(S01[1]);
+  const candidates = [new Blob([bank]), ...Array.from({ length: 11 }, (_, i) => new Blob([`fake,${i}`]))];
+  const worker = workerCompute(() => new LocalWorker());
+  const corrected = new Blob([bank + "\r"]);
+  const selection = await worker.select([...candidates, corrected]);
+  assert.deepEqual(selection.replacements, [0]);
+  assert.deepEqual(selection.files[0], { index: 12, kind: "bankBook" });
+  assert.equal(selection.files.length, 12);
+  assert.equal(selection.drop.files[0].kind, "bankBook");
+  assert.equal(selection.drop.files[0].file, 1);
+  assert.ok(selection.drop.files[0].problems.some(({ file }) => file === 1));
+
+  const overflow = await worker.select([...candidates, corrected, new Blob(["fake,overflow"])]);
+  assert.deepEqual(overflow.files[12], { index: 13, kind: undefined });
+  assert.deepEqual(overflow.drop.problems.map(({ code }) => code), ["too-many-files"]);
+});
+
+test("an aborted final inline candidate cannot return a selection", async () => {
+  const { readSelection } = await import("../src/analysis/selection.ts");
+  const controller = new AbortController();
+  const file = new Blob(["example"]);
+  const bytes = await file.arrayBuffer();
+  let release!: () => void;
+  file.arrayBuffer = () => new Promise((resolve) => { release = () => resolve(bytes); });
+  const result = readSelection([file], controller.signal);
+  controller.abort();
+  release();
+  await assert.rejects(result, { name: "AbortError" });
+});

@@ -275,10 +275,10 @@ export async function assetIssue(host: HostPort, assetId: string, listing: Store
 }
 
 /** The ISIN whose mapping records this asset, believed only while that valid ISIN's mapping still names it. */
-export async function assetOwner(host: HostPort, assetId: string): Promise<string | undefined> {
-  if (!validAssetId(assetId)) return undefined;
+export async function assetOwner(host: HostPort, assetId: string, active = () => true): Promise<string | undefined> {
+  if (!active() || !validAssetId(assetId)) return undefined;
   const owner = await storageRead(host, assetOwnerKey(assetId));
-  if (owner === null || !isIsin(owner)) return undefined;
+  if (!active() || owner === null || !isIsin(owner)) return undefined;
   const mapping = await readListing(host, owner);
   return mapping?.assetId === assetId ? owner : undefined;
 }
@@ -288,9 +288,10 @@ export async function listingOwner(host: HostPort, listing: StoredListing): Prom
   return (await listingOwnership(host, listing)).owner;
 }
 
-async function listingOwnership(host: HostPort, listing: StoredListing): Promise<{ keyValue: string | null; owner?: string }> {
+async function listingOwnership(host: HostPort, listing: StoredListing, active = () => true): Promise<{ keyValue: string | null; owner?: string }> {
+  if (!active()) return { keyValue: null };
   const keyValue = await storageRead(host, listingOwnerKey(listing.exchangeMic, listing.symbol));
-  if (keyValue === null || !isIsin(keyValue)) return { keyValue };
+  if (!active() || keyValue === null || !isIsin(keyValue)) return { keyValue };
   const mapping = await readListing(host, keyValue);
   return mapping?.symbol === listing.symbol && mapping.exchangeMic === listing.exchangeMic
     ? { keyValue, owner: keyValue } : { keyValue };
@@ -505,7 +506,8 @@ function belongsToAnotherIsin(table: ExchangeTable, isin: string, listing: Store
   return owner !== undefined && owner !== isin;
 }
 
-export async function rankResults(host: HostPort, isin: string, results: readonly SearchResult[], name = "", sourceTable?: ExchangeTable, saved?: StoredListing): Promise<ListingSuggestions> {
+export async function rankResults(host: HostPort, isin: string, results: readonly SearchResult[], name = "", sourceTable?: ExchangeTable, saved?: StoredListing, active = () => true): Promise<ListingSuggestions> {
+  if (!active()) return { options: [], searched: false };
   const loaded = sourceTable ?? await loadExchangeTable(host);
   const table = loaded ?? {};
   const options: ListingOption[] = [];
@@ -520,10 +522,11 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
       if (nse || !bse) blocked.push("not-nse");
       else if (!matchesTableSymbol(listing, undefined, bse)) blocked.push("bse-scrip");
     }
-    const ownership = listing && blocked.length === 0 ? await listingOwnership(host, listing) : undefined;
+    if (!active()) return { options: [], searched: false };
+    const ownership = listing && blocked.length === 0 ? await listingOwnership(host, listing, active) : undefined;
     if (ownership?.owner !== undefined && ownership.owner !== isin) blocked.push("listing-taken");
     if (result.existingAssetId) {
-      const owner = await assetOwner(host, result.existingAssetId);
+      const owner = await assetOwner(host, result.existingAssetId, active);
       if (owner !== undefined && owner !== isin) blocked.push("asset-taken");
     }
     options.push({ result, listing, blocked, ownerKeyValue: ownership?.keyValue, kind: matchingKind(isin, result, name, table) });
@@ -549,6 +552,7 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
 
 export async function suggestListings(host: HostPort, isin: string, name = "", sourceTable?: ExchangeTable, saved?: StoredListing | (() => StoredListing | undefined), active = () => true): Promise<ListingSuggestions> {
   if (!isIsin(isin)) return { options: [], searched: false };
+  if (!active()) return { options: [], searched: false };
   const loaded = sourceTable ?? await loadExchangeTable(host);
   const table = loaded ?? {};
   const results: SearchResult[] = [];
@@ -558,7 +562,7 @@ export async function suggestListings(host: HostPort, isin: string, name = "", s
   let rankedMapping: StoredListing | undefined;
   const rank = async () => {
     rankedMapping = currentMapping();
-    const ranked = await rankResults(host, isin, results, name, table, rankedMapping);
+    const ranked = await rankResults(host, isin, results, name, table, rankedMapping, active);
     return loaded ? ranked : { ...ranked, tableUnavailable: true, ...(damagedExchangeData.has(host) ? { tableDamaged: true } : {}) };
   };
   const exact = (ranked: ListingSuggestions) => ranked.options.some(({ listing, blocked }) =>
@@ -600,10 +604,10 @@ export async function suggestListings(host: HostPort, isin: string, name = "", s
 }
 
 /** A search the user typed on the card. */
-export async function searchListings(host: HostPort, isin: string, text: string, name = "", saved?: StoredListing): Promise<ListingSuggestions> {
+export async function searchListings(host: HostPort, isin: string, text: string, name = "", saved?: StoredListing, active = () => true): Promise<ListingSuggestions> {
   const query = text.trim();
-  if (!query) return { options: [], searched: false };
-  return rankResults(host, isin, await queryListings(host, query), name, undefined, saved);
+  if (!query || !active()) return { options: [], searched: false };
+  return rankResults(host, isin, await queryListings(host, query), name, undefined, saved, active);
 }
 
 async function queryListings(host: HostPort, query: string): Promise<SearchResult[]> {
@@ -638,8 +642,9 @@ const identity = (v: unknown): v is string => tidy(v);
  * restarts), and not when absence can't be proven (ChangeBlock's "unprovable"). A stored add-on trade
  * on an asset whose profile can't be read counts as this listing's. Undefined when it can change.
  */
-export async function changeBlock(host: HostPort, mapping: StoredListing, session?: Session): Promise<ChangeBlock | undefined> {
+export async function changeBlock(host: HostPort, mapping: StoredListing, session?: Session, active = () => true): Promise<ChangeBlock | undefined> {
   if (mapping.assetId !== undefined) return "imported";
+  if (!active()) return;
   const list = await readAccounts(host);
   // An entry the add-on can't read blocks only if it could have a record: one whose ID could name
   // storage keys (the add-on never imports into any other). Needed here, not only after the reads:
@@ -649,11 +654,13 @@ export async function changeBlock(host: HostPort, mapping: StoredListing, sessio
   const assets = new Set<string>();
   const read: string[] = [];
   for (const account of list.accounts) {
+    if (!active()) return;
     const record = await readRecord(host, account.id, session);
     if (record.kind === "none") continue;
     if (record.kind === "unreadable") return "unprovable";
     if (record.record.batch) return "open-batch";
     if (account.isArchived !== false) return "unprovable";
+    if (!active()) return;
     for (const row of await listActivitiesOf(host, account.id)) {
       if (!isAddonRow(row)) continue;
       const r = row as Record<string, unknown>;
@@ -665,10 +672,12 @@ export async function changeBlock(host: HostPort, mapping: StoredListing, sessio
   }
   // Archived while its activities were read, the account's rows would have been hidden; one listed
   // (or readable) only now had none of its activities read.
+  if (!active()) return;
   const again = await readAccounts(host);
   if (unreadable(again) || read.some((id) => again.accounts.find((a) => a.id === id)?.isArchived !== false)) return "unprovable";
   if (again.accounts.some((a) => !list.accounts.some((b) => b.id === a.id))) return "unprovable";
   for (const id of [...assets].sort()) {
+    if (!active()) return;
     const profile = await readProfile(host, id);
     if (profile.kind !== "ok") return "imported";
     const { instrumentSymbol: symbol, instrumentExchangeMic: mic } = profile.profile;

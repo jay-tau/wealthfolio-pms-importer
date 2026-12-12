@@ -27,6 +27,7 @@ await writeFile(entry, `
 import { useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { FirstRunQuestions, ListingCard } from ${src("src/components/first-run/index.ts")};
+import { ImportPage } from ${src("src/pages/import-page.tsx")};
 import { FakeHost, fakeRandom } from ${src("src/host/fake.ts")};
 import { accountKey, digestOf, fingerprintOf, serializeRecord } from ${src("src/core/index.ts")};
 import { KeyedQueue } from ${src("src/host/lock.ts")};
@@ -73,6 +74,7 @@ const searches = [];
 window.done = [];
 window.harness = {
   host, deps, statement,
+  importer() { root.render(<ImportPage deps={deps} />); },
   /** Another client's record on an account, as its first import stages it. */
   otherClientRecord(accountId) {
     host.storage.set(accountKey(accountId), serializeRecord({
@@ -120,9 +122,9 @@ window.harness = {
     const i = searches.findIndex((s) => s.q === q);
     searches.splice(i, 1)[0].release();
   },
-  firstRun(code, names, period) {
+  firstRun(code, names, period, onBusy) {
     const st = statement(code, names, period);
-    root.render(<FirstRunQuestions deps={deps} statement={st} onDone={(id) => window.done.push(id)} />);
+    root.render(<FirstRunQuestions deps={deps} statement={st} onBusy={onBusy} onDone={(id) => window.done.push(id)} />);
   },
   /** A card on its own; \`suggestions: "same"\` ranks the last set's results again (a new set object, the same results). */
   card(props) {
@@ -146,7 +148,7 @@ await esbuild.build({
         return { loader: "tsx", contents: source.replace(marker, marker + "\nwindow.beforeSearchRender?.(isin);")
           .replace('const approved = renderedMatches;', 'const approved = renderedMatches; window.beforeBatchValidation?.(settledNow.current);')
           .replace("  // Each card's automatic search runs once.\n  useEffect(() => {", "  // Each card's automatic search runs once.\n  const discover = () => {")
-          .replace("  }, [deps, state, searchFor]);", "  };\n  useEffect(() => { discover(); window.captureDiscoveryEffect?.(discover); }, [deps, state, searchFor]);")
+          .replace("  }, [deps, state, searchFor, isCurrent]);", "  };\n  useEffect(() => { discover(); window.captureDiscoveryEffect?.(discover); }, [deps, state, searchFor, isCurrent]);")
           .replace("        closeCard(isin);", "        closeCard(isin); window.afterCloseCard?.(isin);") };
       });
     },
@@ -878,6 +880,23 @@ test("mounted: a drop outside the dates the add-on handles asks nothing and call
   await p.close();
 });
 
+test("mounted: a denied first-run lookup can be retried", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([code, name]) => {
+    let denied = true;
+    window.harness.firstRun(code, [name], undefined, (busy) => {
+      if (!busy || !denied) return true;
+      denied = false;
+      return false;
+    });
+  }, [CLIENT, IND]);
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor();
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
 test("mounted: a first read that fails can be retried without dropping the files again", { skip }, async () => {
   const { p, errors, quiet } = await page();
   await p.evaluate(() => {
@@ -1453,8 +1472,7 @@ test("mounted: a retired screen's search that comes back after a read ranks noth
   });
   await p.evaluate(() => window.harness.release("MADE-UP"));
   await p.waitForTimeout(300);
-  // The search's own ranking (it was in flight, one owner read per result) finishes; no second one starts.
-  assert.equal(await p.evaluate(() => window.ownerReads), 2, "no ranking again after the screen was retired");
+  assert.equal(await p.evaluate(() => window.ownerReads), 0, "no ownership reads after the screen was retired");
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();
@@ -1486,8 +1504,32 @@ test("mounted: a retired screen's search released by its replacement's layout ef
   });
   await p.getByText("ISIN INE000Y01012").waitFor({ state: "detached" });
   await p.waitForTimeout(300);
-  // The search's own ranking (it was in flight, one owner read per result) finishes; no second one starts.
-  assert.equal(await p.evaluate(() => window.ownerReads), 2, "no ranking again after the screen was retired");
+  assert.equal(await p.evaluate(() => window.ownerReads), 0, "no ownership reads after the screen was retired");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+
+test("mounted: selected files accumulate and removal rechecks their positions", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => window.harness.importer());
+  const input = p.locator('input[type="file"]');
+  const list = p.getByRole("list", { name: "Selected files" });
+  const upload = (text) => input.setInputFiles({
+    name: "private-fixture.csv", mimeType: "text/csv", buffer: Buffer.from(text),
+  });
+  await upload("unknown,first");
+  await list.getByText("File 1: not recognised").waitFor();
+  await upload("unknown,second");
+  await list.getByText("File 2: not recognised").waitFor();
+  await p.getByRole("button", { name: "Remove file 1" }).click();
+  await p.locator("[data-verdict]").waitFor();
+  assert.equal(await list.getByRole("listitem").count(), 1);
+  assert.doesNotMatch(await p.locator("body").innerText(), /private-fixture|File 2/);
+  await p.getByRole("button", { name: "Clear all" }).click();
+  await list.waitFor({ state: "detached" });
+  assert.equal(await p.locator("[data-verdict]").count(), 0);
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();

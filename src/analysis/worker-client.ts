@@ -1,6 +1,6 @@
 // The analysis off the page's thread (spec §2; step 8): each job (reading a drop's files, or
 // analysing and checking it) runs in a worker of its own, started for it and ended when it settles.
-// Cancelling a job (its AbortSignal: a new drop, or the user's Cancel) ends its worker at once,
+// Cancelling a job (its AbortSignal: the user's Cancel or the page unmounting) ends its worker at once,
 // wherever the work is, even inside a pairing's long augmenting search, and the job rejects with
 // `Cancelled`. Values cross by structured clone and are made whole again (revive.ts).
 //
@@ -10,6 +10,7 @@
 // job throws, rejects with `AnalysisFailed`, a fixed text (the error's own could quote a value).
 
 import { type AnalyseInput, type Analysed, type Compute, type ComputeStage, analyseAndCheck, parseTexts } from "./compute.ts";
+import { readSelection, type Selection } from "./selection.ts";
 import { revive } from "./revive.ts";
 import type { WorkerReply, WorkerRequest } from "./worker-core.ts";
 import type { Drop } from "../wealthspectrum/index.ts";
@@ -27,7 +28,7 @@ export interface WorkerLike {
   onmessageerror?: ((event: unknown) => void) | null;
 }
 
-/** The job was cancelled: a new drop, or the user's Cancel. Nothing it would have returned is used. */
+/** The job was cancelled: the user's Cancel or the page unmounting. Nothing it would have returned is used. */
 export class Cancelled extends Error {
   constructor() {
     super("The check was cancelled.");
@@ -38,7 +39,7 @@ export class Cancelled extends Error {
 /** The worker stopped, or the job failed, after it started: a fixed text. */
 export class AnalysisFailed extends Error {
   constructor() {
-    super("The add-on couldn't finish reading these files. Drop them again.");
+    super("The add-on couldn't finish processing these files.");
     this.name = "AnalysisFailed";
   }
 }
@@ -58,17 +59,17 @@ let nextId = 0;
  * before it starts: once it runs, it runs to the end in one task (nothing it calls aborts), and
  * its result is the job's.
  */
-async function inline<T>(run: (stage: (s: ComputeStage) => void) => T, signal: AbortSignal | undefined, onStage: (s: ComputeStage) => void): Promise<T> {
+async function inline<T>(run: (stage: (s: ComputeStage) => void) => T | Promise<T>, signal: AbortSignal | undefined, onStage: (s: ComputeStage) => void): Promise<T> {
   await new Promise((resolve) => setTimeout(resolve, 0));
   if (signal?.aborted) throw new Cancelled();
   onStage("start");
   return run(onStage);
 }
 
-export function workerCompute(spawn: () => WorkerLike, options: WorkerComputeOptions = {}): Compute {
+export function workerCompute(spawn: () => WorkerLike, options: WorkerComputeOptions = {}): Compute & { select(files: (Blob | undefined)[]): Promise<Selection> } {
   const { signal, sleep = realClock.sleep } = options;
   const onStage = options.onStage ?? (() => {});
-  function job<T>(request: (id: number) => WorkerRequest, local: (stage: (s: ComputeStage) => void) => T): Promise<T> {
+  function job<T>(request: (id: number) => WorkerRequest, local: (stage: (s: ComputeStage) => void) => T | Promise<T>): Promise<T> {
     if (signal?.aborted) return Promise.reject(new Cancelled());
     let worker: WorkerLike;
     try {
@@ -144,6 +145,10 @@ export function workerCompute(spawn: () => WorkerLike, options: WorkerComputeOpt
     });
   }
   return {
+    select: (files) => job<Selection>((id) => ({ id, kind: "selection", files }), (stage) => {
+      stage("read");
+      return readSelection(files, signal);
+    }),
     parse: (texts) => job<Drop>((id) => ({ id, kind: "parse", texts: [...texts] }), (stage) => parseTexts(texts, stage)),
     analyse: (input: AnalyseInput) => job<Analysed>((id) => ({ id, kind: "analyse", input }), (stage) => analyseAndCheck(input, stage)),
   };

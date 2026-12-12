@@ -61,6 +61,8 @@ URL.revokeObjectURL = (url: string) => {
 };
 /** Analysis jobs ("analyse", not "parse") still to fail, as a worker that runs out of memory would. */
 let failAnalyses = 0;
+let holdSelection = false;
+let unreadableSelectionFile = false;
 /** Analysis jobs still to start and then run on until cancelled (no analysis takes long by itself). */
 let longAnalyses = 0;
 /** Calls held by holdCalls until releaseCalls. */
@@ -94,6 +96,15 @@ const spawn = (): WorkerLike => {
   w.postMessage = (message: unknown) => {
     const m = message as { id: number; kind: string };
     kinds.set(m.id, m.kind);
+    if (unreadableSelectionFile && m.kind === "selection") {
+      unreadableSelectionFile = false;
+      const selection = message as { files: (Blob | undefined)[] };
+      selection.files[0] = undefined;
+    }
+    if (holdSelection && m.kind === "selection") {
+      holdSelection = false;
+      return;
+    }
     if (m.kind === "analyse" && analysesUntilHang !== undefined && analysesUntilHang-- === 0) {
       analysesUntilHang = undefined;
       return;
@@ -327,7 +338,7 @@ const harness = {
    * React's renders are held from the moment the next result of this job kind ("parse" or
    * "analyse") reaches the page, until releaseRenders: what the page sets from it waits unshown.
    */
-  holdRendersOnResult(kind: "parse" | "analyse") {
+  holdRendersOnResult(kind: "selection" | "analyse") {
     holdOnResult = kind;
   },
   rendersHeld: () => renderGate.held(),
@@ -408,6 +419,8 @@ const harness = {
   /** Analysis workers alive now, and started so far; blob URLs made and not revoked from this frame. */
   workers: () => ({ live: live.size, started, blobsLeft: blobs.size }),
   /** The next `n` analysis jobs fail in their worker. */
+  refuseFirstSelectedFile() { unreadableSelectionFile = true; },
+  holdNextSelection() { holdSelection = true; },
   failAnalyses(n: number) {
     failAnalyses = n;
   },
@@ -428,7 +441,9 @@ const harness = {
       return readFileBytes.call(this);
     };
     File.prototype.slice = function (...args) {
-      if (this.size > 5 * 1024 * 1024) throw new Error("oversized file was sliced");
+      if (this.size > 5 * 1024 * 1024 && (args[1] ?? this.size) - (args[0] ?? 0) > 5 * 1024 * 1024) {
+        throw new Error("oversized slice was requested");
+      }
       return sliceFile.apply(this, args);
     };
   },

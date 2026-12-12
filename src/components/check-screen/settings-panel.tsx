@@ -62,13 +62,16 @@ function ConfirmationNotice({ result, isin, off, onDismiss }: { result: Confirma
  * search too; only the card's latest search shows. A confirmation's refusal stays on the card until
  * the next search or confirmation; a change closes it.
  */
-function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirmation, onBusy, onChanged }: {
+function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirmation, onBusy, onChanged, isCurrent, canOpen, dropId }: {
   deps: HostDeps;
   isin: string;
   listing: StoredListing;
   off: boolean;
   confirmation: Confirmation | undefined;
   onOpen: () => void;
+  isCurrent: () => boolean;
+  canOpen: () => boolean;
+  dropId: number;
   onConfirmation: (result?: Confirmation) => void;
   /** Claims the page's write turn (true when granted), or gives it back. */
   onBusy: (busy: boolean) => boolean;
@@ -97,6 +100,13 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
       latest.current++;
     };
   }, []);
+  useLayoutEffect(() => {
+    latest.current++;
+    expected.current = undefined;
+    setPhase("idle");
+    setSaid(undefined);
+    setCard({ searching: false, search: 0 });
+  }, [dropId]);
   const close = () => {
     latest.current++;
     setPhase("idle");
@@ -105,20 +115,21 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
   const search = (run: (active: () => boolean) => Promise<ListingSuggestions>) => {
     const id = ++latest.current;
     setCard((c) => ({ ...c, searching: true, search: c.search + 1, problem: undefined }));
-    const active = () => !retired.current && latest.current === id;
+    const active = () => !retired.current && isCurrent() && latest.current === id;
     run(active).then(
       (suggestions) => active() && setCard((c) => ({ ...c, suggestions, searching: false })),
       (e) => active() && setCard((c) => ({ ...c, suggestions: { options: [], searched: true }, searching: false, problem: errorText(e) })),
     );
   };
   const open = async () => {
+    if (!canOpen()) return;
     expected.current = listing;
     setSaid(undefined);
     setPhase("checking");
     onOpen();
     try {
-      const block = await changeBlock(deps.host, listing, deps);
-      if (retired.current) return;
+      const block = await changeBlock(deps.host, listing, deps, () => !retired.current && isCurrent());
+      if (retired.current || !isCurrent()) return;
       if (block) {
         setSaid(changeBlockText(block));
         setPhase("idle");
@@ -127,6 +138,7 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
       setPhase("open");
       search((active) => suggestListings(deps.host, isin, "", undefined, undefined, active));
     } catch (e) {
+      if (retired.current || !isCurrent()) return;
       setSaid(errorText(e));
       setPhase("idle");
     }
@@ -182,8 +194,9 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
             busy={off || busy}
             problem={confirmation?.text ?? card.problem}
             onSearch={(text) => {
+              if (!isCurrent()) return;
               onConfirmation();
-              search(() => searchListings(deps.host, isin, text));
+              search((active) => searchListings(deps.host, isin, text, "", undefined, active));
             }}
             onConfirm={(option) => void confirm(option)}
           />
@@ -219,13 +232,15 @@ async function readRows(deps: HostDeps): Promise<Row[]> {
   return rows;
 }
 
-export function SettingsPanel({ deps, disabled, refresh, dropId, onBusy, onChanged }: {
+export function SettingsPanel({ deps, disabled, refresh, dropId, onBusy, onChanged, isCurrent, canOpen }: {
   deps: HostDeps;
   /** An import is running: nothing here can be pressed. */
   disabled: boolean;
   /** Bumped by the page when what's stored may have changed (an import ran): the panel reads again. */
   refresh: number;
   dropId: number;
+  isCurrent: () => boolean;
+  canOpen: () => boolean;
   /**
    * Claims the page's write turn before an action writes (true when granted: no import is running),
    * and gives it back after: Settings' writes and Import never overlap.
@@ -386,7 +401,7 @@ export function SettingsPanel({ deps, disabled, refresh, dropId, onBusy, onChang
       {mappings && mappings.length === 0 && <p className="text-sm">{TEXT.noListings}</p>}
       <ul className="flex flex-col gap-3" aria-label={TEXT.listingsTitle}>
         {(mappings ?? []).map(({ isin, listing }) => (
-          <MappingRow key={isin} deps={deps} isin={isin} listing={listing} off={off} onBusy={changeTurn} onChanged={followUp}
+          <MappingRow key={isin} deps={deps} isin={isin} listing={listing} off={off} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} onChanged={followUp}
             confirmation={confirmation?.isin === isin ? confirmation : undefined}
             onOpen={() => setConfirmation(undefined)}
             onConfirmation={(result) => setConfirmation((previous) =>

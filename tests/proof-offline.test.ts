@@ -26,13 +26,23 @@ test("offline proof stops after an abort during the first CSV read", async (t) =
   await sample.close();
   const controller = new AbortController();
   let reads = 0;
+  let closed = false;
   t.mock.method(prototype, "read", async function (this: typeof sample, ...args: unknown[]) {
-    const result = await Reflect.apply(read, this, args);
+    const close = this.close.bind(this);
+    this.close = async () => {
+      await close();
+      closed = true;
+    };
+    await Reflect.apply(read, this, args);
     reads++;
     controller.abort(new Error("interrupted"));
-    return result;
+    throw Object.assign(new Error("The operation was aborted"), { name: "AbortError" });
   });
-  await assert.rejects(offlineProof(root, now, controller.signal), { message: "interrupted" });
+  await assert.rejects(offlineProof(root, now, controller.signal), (error) => {
+    assert.equal(error, controller.signal.reason);
+    assert.equal(closed, true, "the input handle close fulfilled");
+    return true;
+  });
   assert.equal(reads, 1);
 });
 
@@ -300,4 +310,42 @@ test("default console scan matches printed numeric forms with digit boundaries",
     ["12,345", "12,345.678ms"],
   ];
   for (const [value, text] of misses) assert.equal(await matches(value, text), 0, `${value} in ${text}`);
+});
+
+test("offline proof refuses duplicate kinds and identical bytes", async (t) => {
+  const root = await mkdtemp("/var/tmp/pms-proof-fixtures-");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await copy(first, root);
+  const source = join(root, first, "bank-book.csv");
+  const good = await readFile(source, "utf8");
+  const duplicate = join(root, first, "zz-duplicate.csv");
+  await writeFile(duplicate, good + "\n");
+  await assert.rejects(offlineProof(root, now), { message: "unclean-drop" });
+  await writeFile(duplicate, "made,up");
+  await writeFile(join(root, first, "zz-identical.csv"), "made,up");
+  await assert.rejects(offlineProof(root, now), { message: "unclean-drop" });
+  await writeFile(duplicate, "made,unique");
+  for (let n = 0; n < 13; n++) {
+    await writeFile(join(root, first, `zz-extra-${n}.csv`), `made,${n}`);
+  }
+  await assert.rejects(offlineProof(root, now), { message: "unclean-drop" });
+});
+
+test("proof gives distinct oversized inputs distinct replay bytes", async (t) => {
+  const root = await mkdtemp("/var/tmp/pms-proof-fixtures-");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, first));
+  await writeFile(join(root, first, "oversized-a.csv"), Buffer.alloc(5 * 1024 * 1024 + 1, 1));
+  await writeFile(join(root, first, "oversized-b.csv"), Buffer.alloc(5 * 1024 * 1024 + 1, 1));
+  const handle = await open(join(root, first, "oversized-a.csv"));
+  const prototype = Object.getPrototypeOf(handle);
+  await handle.close();
+  const failRead = () => assert.fail("oversized bytes must not be read");
+  t.mock.method(prototype, "read", failRead);
+  t.mock.method(prototype, "createReadStream", failRead);
+  const { input } = await offlineProof(root, now);
+  const large = input[0].buffers.filter(({ buffer }) => buffer.length > 5 * 1024 * 1024);
+  assert.equal(large.length, 2);
+  assert.notDeepEqual(large.map(({ buffer }) => buffer[0]), [large[0].buffer[0], large[0].buffer[0]]);
+  assert.equal(input[0].parsed.problems.filter(({ code }) => code === "file-too-large").length, 2);
 });

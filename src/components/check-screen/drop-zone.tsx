@@ -35,7 +35,7 @@ export function DropZone({ disabled, onFiles }: { disabled: boolean; onFiles: (f
       onDrop={(event) => {
         stop(event);
         setHover(false);
-        if (!disabled && event.dataTransfer.files.length) onFiles([...event.dataTransfer.files]);
+        if (event.dataTransfer.files.length) onFiles([...event.dataTransfer.files]);
       }}
     >
       <p className="text-muted-foreground">{disabled ? TEXT.dropDisabled : TEXT.dropHere}</p>

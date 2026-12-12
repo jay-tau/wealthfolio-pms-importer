@@ -159,3 +159,15 @@ test("messages: the salt writer refuses what the reader would, a non-string incl
   await assert.rejects(ensureSalt(host, random, new KeyedQueue()), RangeError);
   assert.equal(host.storage.has("salt"), false);
 });
+
+test("a retired first-run salt lookup cannot write after its read", async () => {
+  const host = new FakeHost();
+  const queue = new KeyedQueue();
+  const controller = new AbortController();
+  host.hooks.push((event) => {
+    if (event.name === "storageGet" && event.phase === "after") controller.abort();
+  });
+  const random = { salt: () => "a".repeat(64), generation: () => "g", submission: () => "s" };
+  await assert.rejects(ensureSalt(host, random, queue, () => controller.signal.throwIfAborted()), { name: "AbortError" });
+  assert.equal(await host.storageGet("salt"), null);
+});

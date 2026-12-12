@@ -205,7 +205,10 @@ until a real export shows their shape.
 
 The parser refuses input larger than any report it reads before decoding it as CSV:
 
-- a drop of more than 12 files (none of them is read);
+- a selection of more than 12 files after byte deduplication and same-kind replacement. The worker
+  decodes one candidate at a time within the per-file byte limit. It retains at most 12 decoded
+  reports for analysis. A same-kind replacement can succeed at capacity. A genuine overflow
+  entry stays removable and its decoded text is discarded after classification;
 - a file larger than 5 MiB (5,242,880 bytes in UTF-8) or with more than 20,000 records (a quoted
   multi-line field is one record). These two checks scan the file's whole text, counting bytes and
   record ends, and stop as soon as a limit is passed; they don't decode it.
@@ -214,7 +217,7 @@ Then each file is decoded. A full read first checks the whole text for a byte-or
 (an encoding problem, whatever else the file holds). Once decoding begins, a record is refused as
 soon as its 65th field starts (more than 64 fields; the widest report, the Statement of Capital
 Gain/Loss, has 26), before any of that field is decoded, in a full read and in the kind check
-below. A second file of a kind already dropped is decoded
+below. The raw parser refuses duplicate report kinds. It reads a second file of the same kind
 only until its title and header (or the Capital Gain/Loss header) identify it, and refused without
 decoding the rest: a problem further on in it (a CR, broken quoting) doesn't hide that it's a second
 file of a kind.

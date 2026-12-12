@@ -27,15 +27,15 @@ export const CHECK_HINTS: Record<CheckId, string> = {
   C8: "Compare the named Open Lots rows with the buys they came from.",
   C9: "Compare the named Statement of Capital Gain/Loss rows with the sales and the lots they relieve.",
   C10: "Compare the Capital Register's credits with the Bank Book's Cash Deposits rows.",
-  C11: "These files give different activities for days already imported, or imported activities were changed or deleted in Wealthfolio. To start over: delete this account's activities from this add-on in Wealthfolio, forget the account in Settings below, then drop files from the account's inception.",
+  C11: "These files give different activities for days already imported, or imported activities were changed or deleted in Wealthfolio. To start over: delete this account's activities from this add-on in Wealthfolio, forget the account in Settings below, then use Clear all and add files from the account's inception.",
 };
 
-export const EXPORT_HINT = "Check the settings under How to export above. Choose Output: CSV instead of PDF or Excel, then drop all the files again.";
+export const EXPORT_HINT = "Check the settings under How to export above. Choose Output: CSV instead of PDF or Excel, then remove the file and add a corrected export.";
 
-const REPORT_LIMIT_HINT = "For an oversized date-range report, export a shorter period and align all the reports to it. If a required Open Lots or Portfolio Appraisal snapshot exceeds the limit, the import cannot proceed for that To Date.";
+const REPORT_LIMIT_HINT = "Remove the oversized file. For a date-range report, export a shorter period and align all the reports to it. If a required Open Lots or Portfolio Appraisal snapshot exceeds the limit, the import cannot proceed for that To Date.";
 const LAYOUT_HINT = "Check How to export above and re-export the named report in the required variant.";
 
-const MISSING_REPORT_HINT = "Drop all reports for the same period together again, including any missing or replaced report.";
+const MISSING_REPORT_HINT = "Add the missing report for the same period.";
 
 /** Hints for findings that need their own (others take their check's). */
 export const FINDING_HINTS: Partial<Record<string, string>> = {
@@ -47,10 +47,10 @@ export const FINDING_HINTS: Partial<Record<string, string>> = {
   "title-changed": LAYOUT_HINT,
   "field-count": LAYOUT_HINT,
   "period-line": LAYOUT_HINT,
-  "standard-open-lots": "After re-exporting Open Lots with the named settings, drop the complete set again.",
+  "standard-open-lots": "Remove the file and add Open Lots exported with the named settings.",
   "group-total": "Compare the named total with its lots in a fresh Open Lots export. If it still differs, ask the report provider to check the totals.",
   "duplicate-kind": "Remove the duplicate and drop one file per report.",
-  "too-many-files": "Drop only one file per report for the period.",
+  "too-many-files": "Remove extra files until at most 12 remain.",
   "file-too-large": REPORT_LIMIT_HINT,
   "too-many-records": REPORT_LIMIT_HINT,
   "too-many-fields": "Check that the named file came directly from the portal.",
@@ -65,8 +65,8 @@ export const FINDING_HINTS: Partial<Record<string, string>> = {
   "first-import-opening": "This is the account's first import: drop reports that start at the account's inception.",
   "first-import-lot": "This is the account's first import: drop reports that start at the account's inception.",
   "first-import-purchase": "This is the account's first import: drop reports that start at the account's inception.",
-  digest: "Activities this add-on imported were changed or deleted in Wealthfolio. Undo the change, or start over: delete this account's activities from this add-on, forget the account in Settings below, and drop files from its inception.",
-  generation: "The add-on's saved record of this account can't be read. Delete this account's activities from this add-on in Wealthfolio, forget the account in Settings below, then drop files from its inception.",
+  digest: "Activities this add-on imported were changed or deleted in Wealthfolio. Undo the change, or start over: delete this account's activities from this add-on, forget the account in Settings below, and use Clear all before adding files from its inception.",
+  generation: "The add-on's saved record of this account can't be read. Delete this account's activities from this add-on in Wealthfolio, forget the account in Settings below, then use Clear all and add files from its inception.",
   "not-posted": "Post or delete this add-on's draft activities in Wealthfolio, then drop the files again.",
   "foreign-activity": "Use an account that only this add-on imports into.",
   forgetting: "Press Forget this account in Settings below again; it finishes what it started.",
@@ -101,9 +101,9 @@ export const rowText = (file: number | undefined, report: keyof typeof REPORT_NA
 
 export const TEXT = {
   title: "PMS Importer",
-  dropHere: "Drop all the reports of one period here, or choose them",
+  dropHere: "Drop reports for one period here, or choose them",
   choose: "Choose files",
-  dropDisabled: "Wealthfolio is being written to; drop files once that's done.",
+  dropDisabled: "Wait until the current operation finishes before adding files.",
   checklistTitle: "Reports",
   required: "required",
   sale: "needed when the period has a sale",
@@ -118,9 +118,9 @@ export const TEXT = {
   checking: "Checking the reports against each other…",
   elapsed: (s: number) => `${s} s`,
   cancel: "Cancel",
-  cancelled: "Stopped. Drop the files again to check them.",
+  cancelled: "Stopped. Your files are still selected.",
   filesRefused: "These files can't be read as they are, so nothing else was checked:",
-  notChecked: "The checks after these weren't run, because the files didn't read. Fix what's named above and drop all the files again.",
+  notChecked: "The checks after these weren't run, because the files didn't read. Add missing reports or remove and replace the files named above.",
   periodRefused: "These files cover dates this add-on doesn't handle, so nothing else was checked, and nothing was read from Wealthfolio:",
   notCheckedPeriod: "The checks after this one weren't run. Drop reports of a period within the dates named above.",
   checksTitle: "Checks",
@@ -147,7 +147,7 @@ export const TEXT = {
   holdingsAfter: "After the import, the add-on waits for Wealthfolio's holdings to match the statement.",
   noHoldingsCheck: "This import doesn't extend the account's history, so Wealthfolio's holdings aren't compared after it.",
   gap: (lastTo: string, from: string, downloadFrom: string) => `Your last import ended ${lastTo}. These files start ${from}. Download them from ${downloadFrom}.`,
-  openBatch: (from: string, to: string) => `An import of ${from} to ${to} didn't finish: drop those files again to finish it, or, if it was never handed to Wealthfolio, release it in Settings below.`,
+  openBatch: (from: string, to: string) => `An import of ${from} to ${to} didn't finish: use Clear all before switching periods, then add those files to finish it, or, if it was never handed to Wealthfolio, release it in Settings below.`,
   importButton: "Import",
   finishButton: "Finish the import",
   importDisabled: "Import is off while any check fails.",
@@ -161,7 +161,7 @@ export const TEXT = {
   changed: "Something changed in Wealthfolio since the check, so nothing was imported. These are the new results.",
   refusedOnRerun: "The check found a problem when it ran again under the import's lock, so nothing was imported.",
   failedTitle: "The import didn't finish",
-  batchOpen: "The import is unfinished: drop the same files again to finish it.",
+  batchOpen: "The import is unfinished. Use Clear all before switching periods, then add the unfinished period’s files to finish it.",
   batchClosed: "Nothing was left unfinished.",
   batchUnknown: "The add-on couldn't read whether the import is unfinished.",
   evaluationFailed: "Wealthfolio couldn't be read for this check.",
@@ -194,7 +194,7 @@ export const TEXT = {
 };
 
 export const FORGET_OUTCOMES = {
-  forgotten: "Forgotten: the add-on's saved history of this account is gone. Drop files from the account's inception to import into it again.",
+  forgotten: "Forgotten: the add-on's saved history of this account is gone. Use Clear all before adding files from the account's inception.",
   nothing: "There's nothing to forget for this account.",
   activitiesRemain: (n: number) => `The account still has ${plural(n, "activity", "activities")} from this add-on. Delete this add-on's activities in Wealthfolio first, then forget it.`,
   accountHidden: "Wealthfolio doesn't list this account as active and not archived, so the add-on can't see that its activities are gone. Unarchive it, or make it active, first.",

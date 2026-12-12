@@ -69,11 +69,11 @@ const idOf = (o: object) => {
   return id;
 };
 
-export function FirstRunQuestions(props: { deps: HostDeps; statement: Statement; onDone: (accountId: string) => void }) {
+export function FirstRunQuestions(props: { deps: HostDeps; statement: Statement; onDone: (accountId: string) => void; isCurrent?: () => boolean; onBusy?: (busy: boolean) => boolean }) {
   return <Session key={`${idOf(props.deps)}:${idOf(props.statement)}`} {...props} />;
 }
 
-function Session({ deps, statement, onDone }: { deps: HostDeps; statement: Statement; onDone: (accountId: string) => void }) {
+function Session({ deps, statement, onDone, onBusy, isCurrent }: { deps: HostDeps; statement: Statement; onDone: (accountId: string) => void; isCurrent?: () => boolean; onBusy?: (busy: boolean) => boolean }) {
   const [state, setState] = useState<FirstRunState | undefined>(undefined);
   const [loadProblem, setLoadProblem] = useState<string | undefined>(undefined);
   /** A refusal or caution about the last answer: kept through the refresh that follows it. */
@@ -124,8 +124,8 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
    * A ranking whose ownership reads a read landed during is ranked again before it shows, so a
    * listing another card took meanwhile never shows as free.
    */
-  const searchFor = useCallback((isin: string, run: () => Promise<ListingSuggestions>, fresh: boolean, name: string) => {
-    const start = (run: () => Promise<ListingSuggestions>, fresh: boolean): Promise<boolean> => {
+  const searchFor = useCallback((isin: string, run: (active: () => boolean) => Promise<ListingSuggestions>, fresh: boolean, name: string) => {
+    const start = (run: (active: () => boolean) => Promise<ListingSuggestions>, fresh: boolean): Promise<boolean> => {
       const id = (latest.current.get(isin) ?? 0) + 1;
       latest.current.set(isin, id);
       settledNow.current.set(isin, "searching");
@@ -134,13 +134,14 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
         const was = c[isin] ?? { searching: true, search: 0 };
         return { ...c, [isin]: { ...was, searching: true, searchProblem: undefined, search: was.search + (fresh ? 1 : 0), ...(fresh ? { refusal: undefined } : {}) } };
       });
-      return run().then(
+      const active = () => !retired.current && isCurrent?.() !== false && latest.current.get(isin) === id;
+      return run(active).then(
         (suggestions) => {
           // A retired screen applies nothing and ranks nothing again.
-          if (retired.current || latest.current.get(isin) !== id) return false;
+          if (!active()) return false;
           if (readsLanded.current !== since && suggestions.options.length > 0) {
             const results = suggestions.options.map((o) => o.result);
-            return start(() => rankResults(deps.host, isin, results, name, undefined, currentQuestions.current.find((q) => q.isin === isin)?.mapping), false);
+            return start((current) => rankResults(deps.host, isin, results, name, undefined, currentQuestions.current.find((q) => q.isin === isin)?.mapping, current), false);
           } else {
             settledNow.current.set(isin, suggestions);
             setCards((c) => ({ ...c, [isin]: { ...c[isin], suggestions, searching: false } }));
@@ -152,7 +153,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
           // error, and the search controls.
           // (Equivalent mutant, step 7 round 11 sweep Q4: a failure ranks nothing, and a retired
           // screen's state goes nowhere; checked as the result is.)
-          if (retired.current || latest.current.get(isin) !== id) return false;
+          if (!active()) return false;
           const none: ListingSuggestions = { options: [], searched: true };
           settledNow.current.set(isin, none);
           setCards((c) => ({ ...c, [isin]: { ...c[isin], suggestions: none, searching: false, searchProblem: problemText(e) } }));
@@ -161,7 +162,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       );
     };
     return start(run, fresh);
-  }, [deps]);
+  }, [deps, isCurrent]);
 
   const closeCard = useCallback((isin: string) => {
     currentQuestions.current = currentQuestions.current.filter((question) => question.isin !== isin);
@@ -182,13 +183,20 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
 
   const readOnce = useCallback(async () => {
     // A read queued before the screen was retired doesn't start.
-    if (retired.current) return;
+    if (retired.current || isCurrent?.() === false) return "read-failed" as const;
+    if (!acting.current && onBusy?.(true) === false) {
+      setLoadProblem("Wait until the current operation finishes, then read Wealthfolio again.");
+      return "read-failed" as const;
+    }
+    const ownsTurn = !acting.current;
     const mine = ++epoch.current;
     setReading(true);
     try {
       const startedAt = deps.clock.monotonic();
-      const fresh = await firstRunState(deps, statement);
-      if (retired.current || epoch.current !== mine) return "read-failed" as const;
+      const fresh = await firstRunState(deps, statement, () => {
+        if (retired.current || epoch.current !== mine || isCurrent?.() === false) throw new Error("selection-retired");
+      });
+      if (retired.current || epoch.current !== mine || isCurrent?.() === false) return "read-failed" as const;
       for (const { isin } of currentQuestions.current) {
         if (!fresh.listingQuestions.some((question) => question.isin === isin)) closeCard(isin);
       }
@@ -210,7 +218,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       for (const q of fresh.listingQuestions) {
         const cached = settled.get(q.isin);
         if (cached === undefined || cached === "searching" || cached.options.length === 0) continue;
-        rankings.push(searchFor(q.isin, () => rankResults(deps.host, q.isin, cached.options.map((o) => o.result), q.name, undefined, q.mapping), false, q.name));
+        rankings.push(searchFor(q.isin, (active) => rankResults(deps.host, q.isin, cached.options.map((o) => o.result), q.name, undefined, q.mapping, active), false, q.name));
       }
       return (await Promise.all(rankings)).every(Boolean) ? "ok" as const : "rerank-failed" as const;
     } catch (e) {
@@ -221,8 +229,9 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       return "read-failed" as const;
     } finally {
       if (epoch.current === mine) setReading(false);
+      if (ownsTurn) onBusy?.(false);
     }
-  }, [deps, statement, searchFor, closeCard]);
+  }, [deps, statement, searchFor, closeCard, onBusy, isCurrent]);
 
   /** A read, queued behind any read in flight. */
   const reload = useCallback(() => {
@@ -254,14 +263,13 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   useEffect(() => {
     for (const q of currentQuestions.current) {
       if (searchedCards.current.has(q.isin)) continue;
-      const searchId = (latest.current.get(q.isin) ?? 0) + 1;
       searchedCards.current.add(q.isin);
-      searchFor(q.isin, () => suggestListings(deps.host, q.isin, q.name, undefined,
+      searchFor(q.isin, (active) => suggestListings(deps.host, q.isin, q.name, undefined,
         () => currentQuestions.current.find((question) => question.isin === q.isin)?.mapping,
-        () => !retired.current && latest.current.get(q.isin) === searchId &&
+        () => active() &&
           currentQuestions.current.some((question) => question.isin === q.isin)), true, q.name);
     }
-  }, [deps, state, searchFor]);
+  }, [deps, state, searchFor, isCurrent]);
 
   const account = state?.account;
   // Local answers are set only during a write and cleared by the read after it: they stand in for
@@ -277,7 +285,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
 
   /** An answer: a write, then the state read again whatever happened. */
   const act = async (f: () => Promise<void>, reconcile = true) => {
-    if (acting.current) return;
+    if (retired.current || acting.current || onBusy?.(true) === false) return;
     acting.current = true;
     // A read still in flight began before this answer: its reply is dropped, and the read after the
     // answer waits for it to settle (one at a time).
@@ -293,6 +301,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       if (reconcile && !retired.current) await reload();
       setBusy(false);
       acting.current = false;
+      onBusy?.(false);
     }
   };
   const locked = busy || stale;
@@ -477,8 +486,9 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
               searchId={card.search}
               {...(problem ? { problem } : {})}
               onSearch={(text) => {
+                if (retired.current || isCurrent?.() === false) return;
                 setManualCards((current) => new Set([...current, q.isin]));
-                void searchFor(q.isin, () => searchListings(deps.host, q.isin, text, q.name, q.mapping), true, q.name);
+                void searchFor(q.isin, (active) => searchListings(deps.host, q.isin, text, q.name, q.mapping, active), true, q.name);
               }}
               onPick={() => setManualCards((current) => new Set([...current, q.isin]))}
               onConfirm={(option) => void act(async () => { await confirm(q, option); }, false)}

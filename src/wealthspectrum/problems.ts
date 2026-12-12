@@ -21,13 +21,14 @@ export const REPORT_NAMES: Record<ReportKind, string> = {
 };
 
 export const MISSING_TRADE_ISIN_TEXT =
-  "has a traded security whose ISIN isn't in the dropped files. Drop the complete set for the same period again, including an Open Lots report or Statement of Capital Gain/Loss that lists the security";
+  "has a traded security whose ISIN isn't in the dropped files. Add a corrected report for the same period: an Open Lots report or Statement of Capital Gain/Loss that lists the security";
 
 /** Each code has one fixed description. `unsupported` ones end with spec §9's sentence. */
 const CODES = {
   // The input budget (limits.ts), checked before a file is read
-  "too-many-files": { check: "C1", unsupported: false, text: "More than 12 files were dropped at once; drop one file per report" },
+  "too-many-files": { check: "C1", unsupported: false, text: "More than 12 files are selected; remove files to continue" },
   "file-too-large": { check: "C1", unsupported: false, text: "is larger than 5 MiB, more than any report this add-on reads" },
+  "file-unreadable": { check: "C1", unsupported: false, text: "could not be read. Remove it and add a fresh export" },
   "too-many-records": { check: "C1", unsupported: false, text: "has more than 20,000 records, more than any report this add-on reads" },
   "too-many-fields": { check: "C1", unsupported: false, text: "has more than 64 fields, more than any report this add-on reads" },
   "number-too-large": { check: "C1", unsupported: false, text: "has a number with more than 15 digits before the decimal point" },

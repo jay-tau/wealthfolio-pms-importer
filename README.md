@@ -70,12 +70,14 @@ Replace `<version>` with the downloaded version in the command for your platform
    | Portfolio Appraisal | Set **As on date** to the period’s **To Date**. Keep **Show report for: Detail** and **Group by: Asset Class**. Checks cash and is needed when trades are still settling at the period’s end. |
    | Capital Register | Set **From Date** and **To Date**. Optional. Checks deposits. |
 
-2. **Drop them all at once** on the add-on's page (or choose them). The checklist ticks each report
-   as it's recognised; a file it doesn't recognise is named by its position only. Each selection
-   or drop replaces the previous one. If a report is missing or needs replacing, drop the complete
-   set for the same period again, including that report.
+2. **Add the reports** on the add-on's page by dropping or choosing them together or one at a time.
+   Use the same period for every export. Adding a new export of the same report replaces its file.
+   The page refuses an addition unread if the listed and incoming files would total more than 24.
+   The list shows positions and report kinds. Use **×** to remove a file or **Clear all** to empty
+   the list. Use **Clear all** before switching periods. A successful import clears the list automatically.
 3. **The first time**, answer the questions: which Wealthfolio account the statements go to (an
    empty INR securities account, or a new one named PMS), and each security's listing. Confirm all matched listings together, then review the remaining cards. Search by NSE symbol or BSE scrip code if a listing is missing.
+   While the add-on reads Wealthfolio for these questions, the file controls wait. Each Wealthfolio call has its own time limit.
 4. **Read the check screen.** Every check (files, period, account, ledger, cash, pending trades,
    holdings, lots, realised gains, deposits, overlap) shows Passes, Fails, Nothing to check or Not
    checked. A failing check explains the problem and, where it can, what to do or compare. The
@@ -84,12 +86,12 @@ Replace `<version>` with the downloaded version in the command for your platform
 5. **Import.** The button is on only when every check shows Passes or Nothing to check and nothing
    else blocks it. The page shows each stage. When the check screen says it will wait for
    Wealthfolio's holdings, it waits up to two minutes for them to match the statement before it
-   saves its checkpoint. Large drops are checked off the page's thread: you can cancel, or drop other files.
+   saves its checkpoint. Large drops are checked off the page's thread: you can cancel the check before adding other files.
 6. **If an import doesn't finish**, drop the same files again: it finishes what's missing. If
    Wealthfolio didn't answer, it waits ten minutes first, and says how long is left.
 7. **Starting over** (a restated period, or an imported activity changed in Wealthfolio): delete the
    account's activities from this add-on in Wealthfolio, press **Forget this account…** under
-   Settings on the add-on's page and confirm, then drop the files from the account's inception. An
+   Settings on the add-on's page and confirm, then use **Clear all** and add files from the account's inception. An
    unfinished import that sent nothing can be released there too.
 
 ### Privacy
@@ -162,6 +164,8 @@ containers. Not in CI.
 
 `PMS_PROOF_DIR=/absolute/path/to/drops pnpm proof` runs the private proof with the same Docker,
 Chromium and port requirements, reading one drop per immediate subfolder in name order.
+Each subfolder must contain 1–12 CSVs and at most one file per report kind. Files within the size
+limit must have unique bytes. Oversized files are refused based on size alone.
 It evaluates and imports through the fake host, repeats the drops on one throwaway server,
 and prints the mode-0700 run folder under `/var/tmp` containing counts, verdicts and the add-on build. Set
 `PMS_PROOF_DEBUG_CONSOLE=1` to save matching console messages and their value locations in a

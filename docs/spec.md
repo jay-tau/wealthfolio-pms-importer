@@ -68,7 +68,7 @@ CSV files ─▶ detect + parse (WealthSpectrum) ─▶ Statement
   the built activities, the stored state, the listings, the salt, the zone and the account's facts,
   and gets the analysis and the report back; `build`, the asset and blocker reads, the holdings
   limit and the evaluation's canonical text stay in the frame (each linear in the drop). Each job
-  runs in a worker of its own, started for it and ended when it settles: a new drop, or Cancel,
+  runs in a worker of its own, started for it and ended when it settles. Cancel
   ends the job's worker wherever its work is, and the job's result is never used. Values cross by
   structured clone, Decimals and Fractions given their prototypes back on arrival, so a worker's
   evaluation is the frame's, canonical text and all. The worker is a classic one started from a blob
@@ -609,8 +609,7 @@ without uninstalling it to regain access.
 
 - Trade and ledger rows name securities only by name. Open Lots and Capital Gain/Loss give the
   ISIN. A name mapped to two ISINs, or a traded name with no ISIN in the drop, blocks the import.
-  For a traded name with no ISIN, the user is directed to drop the complete set for the same period
-  again, with an Open Lots report or Statement of Capital Gain/Loss that lists the security; a name
+  For a traded name with no ISIN, the user is directed to add a corrected report for the same period, either an Open Lots report or Statement of Capital Gain/Loss that lists the security; a name
   mapped to two ISINs gets its own conflict message. The Bank Book's Symbol Code is never used.
 - For a valid ISIN, look up the exchange table on demand and search Wealthfolio for the NSE symbol
   or BSE scrip code. Use the NSE symbol when the loaded row contains one. For new selections, BSE is eligible only
@@ -833,8 +832,7 @@ download and an unfinished import's period from the analysis. When the
 parser refuses a file (C1, or C2's file rules), it returns no statement, so the checks after it
 are "not evaluated", C2 too after a C1 failure; a C1 failure comes first. The screen then shows
 the refusing check's findings and what to do, lists every later check as "Not checked", with one
-line saying they weren't run because the files didn't read (fix what's named, drop all the files
-again), shows Import disabled, and asks no first-run question: with no statement there's no client
+line saying they weren't run because the files didn't read (add missing reports or remove and replace the files named above), shows Import disabled, and asks no first-run question: with no statement there's no client
 to choose an account for, and no security to confirm (step 8's reading). A drop refused by its
 build or by §5's securities before its analysis has C2 "not evaluated" too: C2's rules on the
 stored record never ran. When the client fingerprint or
@@ -1432,8 +1430,15 @@ Forget the account.
 
 1. **Drop.** One drop zone and a checklist of the reports needed, ticked as recognised.
    Unrecognised files are listed by position ("file 3") and kind of problem, without quoting them.
-   Each selection or drop replaces the previous set. C1 names missing reports and directs the user
-   to drop one complete, aligned set again, including any missing or replaced report.
+   Each selection or drop adds files. Files within the per-file size limit are deduplicated when
+   their bytes can be read. Oversized files and distinct unreadable file objects are listed
+   separately and each counts toward the selection limit. A new file of an already
+   selected report kind takes its position, and the page announces the replacement.
+   The list shows each file's current position and report kind or “not recognised”, with no
+   filenames. Removing a file renumbers later positions and rechecks the set. Findings use
+   those same positions. Clear all empties the selection. A successful import clears the
+   selection and keeps the import outcome visible. C1 directs the user to add missing reports
+   for the same period.
 2. **First time only.** Not for files whose period is outside 1 January 1990 … 31 December 2099
    (C2's period gate comes first, as in evaluation): they're refused, with C2's description, before
    anything is read or written, the salt included.
@@ -1533,17 +1538,35 @@ Step 8's reading of the page:
 - **Drop.** The drop zone takes files by drag or a file chooser; the checklist names each report,
   whether it's required, needed only with a sale (Capital Gain/Loss) or with trades pending at `to`
   (Portfolio Appraisal), or optional (Capital Register), and ticks it with the position of the file
-  recognised as it. Invalid UTF-8 and oversized files are each refused by position. The page
-  keeps byte-order marks for the parser to refuse and skips reading oversized files or a drop
-  with more files than the parser takes.
-- **Reading and checking** run in the analysis worker (§2) and show their stage (reading the files,
-  reading Wealthfolio, pairing and replaying, checking), the seconds taken and Cancel. A new drop
-  cancels a running one; a cancelled check shows nothing of its result and offers to check again,
+  recognised as it. The worker refuses invalid UTF-8 and oversized files by position and keeps
+  byte-order marks for the parser to refuse. Oversized files skip byte deduplication and remain
+  individually removable without reading their bytes.
+  The page refuses an addition unread if the listed and incoming files would total more than 24.
+  The selection limit is 12 files after byte deduplication and same-kind replacement. The worker
+  decodes one candidate at a time for classification, within the per-file byte limit. It retains
+  at most 12 decoded reports for analysis. A same-kind replacement can succeed at capacity. A
+  genuine 13th entry remains removable and causes the selection to be refused. Its decoded text
+  is discarded after classification.
+- **Reading and checking.** The page reads file chunks to detect duplicates before passing files to
+  the analysis worker (§2). Cancel aborts that read and releases the file controls once it stops.
+  The page shows the current stage (reading the files,
+  reading Wealthfolio, pairing and replaying, checking), the seconds taken and Cancel. File controls
+  are disabled while files are read, a check runs, or the page-wide turn is held. A drop during that time shows a wait
+  notice. Cancelling a check keeps the committed selection and its Settings picker. Starting a
+  replacement read closes the previous picker. Cancelling that read keeps the committed files
+  with the picker closed. Selection changes retire the previous first-run screen.
+  A cancelled check shows nothing of its result and offers to check again,
   and nothing checks that drop again (a Settings change included) until "Check again" or a new drop.
   A host error while checking shows its fixed text and "Read Wealthfolio again".
-- **First run.** Step 7's questions come between reading the files and checking them; when nothing
-  is left to ask (a remembered account, every listing confirmed), the check starts at once. The
-  account the questions settle is the one checked and imported into.
+- **First run.** Step 7's questions come between reading the files and checking them. The lookup
+  holds the page-wide turn through first-run state reads and local re-ranking of cached results.
+  Wealthfolio's client deadlines bound each command. A failed initial read, or a failed refresh that
+  leaves an answer awaiting reconciliation, offers "Read Wealthfolio again"; other failed refreshes
+  show their error, and the cards keep their Search. The button also stays available after a
+  refresh if account creation is still pending.
+  Provider searches run outside the lookup turn. When nothing is left to ask (a remembered account,
+  every listing confirmed), the check starts after the turn is released. The account the questions
+  settle is the one checked and imported into.
 - **Check screen.** As in step 3 above and §6: every check C1–C11, the refusals of no check, and
   the host's refusals (a deleted asset's with a button that clears it, §5, then the files are
   dropped again). A drop the import would recover (§7.2) says it finishes an unfinished import, and
@@ -1579,11 +1602,12 @@ Step 8's reading of the page:
   unsent import, change the listing, drop the files again. The panel is off while an import runs,
   and while a change is being confirmed. A listing card's button or Enter outside input method
   composition starts a search. The iframe's sandbox omits `allow-forms` in 3.13.1.
-- **Writes take turns.** The page's writes (an import, a Settings action, a deleted asset's clear)
-  run one at a time, each holding the turn to its end: an import until its outcome shows, a Settings
-  action until the panel is read again and the drop's re-check has started, a clear until it says
-  so. While one runs, the others' buttons and the drop zone are off, so no drop is replaced under a
-  write and no write's follow-up lands on another drop.
+- **Writes take turns.** The page's writes (an import, a Settings action, a deleted asset's clear, or a
+  first-run answer such as Repair or single or bulk listing confirmation) run one at a time, each holding the turn to its end: an import until its outcome shows, a Settings
+  action until the panel is read again and the drop's re-check has started, a first-run answer through
+  its read-back, and a clear until it says
+  so. While one holds the turn, the page rejects competing writes and disables file controls.
+  This keeps the selection in place through each write and its follow-up.
 
 ## 9. Unsupported rows
 

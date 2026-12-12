@@ -1890,9 +1890,10 @@ test("private build deadline kills the subprocess group and waits for exit", asy
 
 function importableFrame(uploads, scenario, onImport) {
   let drop = 0;
+  let selected = true;
   let imported = false;
   let displaced = false;
-  const id = () => String(scenario === "fresh" ? 0 : displaced ? drop + 10 : drop);
+  const id = () => String(scenario === "fresh" ? 0 : 2 * drop + Number(imported));
   const element = (attributes, textContent) => ({
     getAttribute: (name) => String(attributes[name] ?? "") || null,
     querySelectorAll: () => [],
@@ -1914,8 +1915,15 @@ function importableFrame(uploads, scenario, onImport) {
   return {
     evaluate: (callback, arg) => structuredClone(evaluate(callback, arg)),
     waitForFunction: async (callback, arg) => { assert.ok(evaluate(callback, arg)); },
+    getByRole(role, options) {
+      assert.equal(role, "button");
+      assert.deepEqual(options, { name: "Clear all", exact: true });
+      return { count: async () => Number(selected), click: async () => { selected = false; } };
+    },
     locator(selector) {
       if (selector === 'input[type="file"]') return { setInputFiles: async (files) => {
+        assert.equal(selected, false);
+        selected = true;
         assert.equal(files, uploads[drop].buffers);
         drop++;
         imported = false;
@@ -1929,7 +1937,11 @@ function importableFrame(uploads, scenario, onImport) {
         if (scenario === "stale" && drop === 1) displaced = true;
       } };
       assert.equal(selector, "[data-outcome], [data-rerun-notice], [data-import-error]");
-      return { count: async () => Number(imported), waitFor: async () => { assert.equal(imported, true); }, getAttribute: async () => "imported" };
+      return {
+        count: async () => Number(imported),
+        waitFor: async () => { assert.equal(imported, true); },
+        getAttribute: async (name) => name === "data-outcome" ? "imported" : String(2 * drop + (displaced ? 10 : 0)),
+      };
     },
   };
 }

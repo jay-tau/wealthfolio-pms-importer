@@ -81,9 +81,10 @@ export async function readSalt(host: HostPort): Promise<string | undefined> {
  * The salt, created once: read, and made only when there's none. Serialised in-process on the queue's
  * "salt" key, so two first runs can't make two.
  */
-export function ensureSalt(host: HostPort, random: Random, locks: KeyedQueue): Promise<string> {
+export function ensureSalt(host: HostPort, random: Random, locks: KeyedQueue, assertCurrent?: () => void): Promise<string> {
   return locks.run(SALT_KEY, async () => {
     const stored = await readSalt(host);
+    assertCurrent?.();
     if (stored !== undefined) return stored;
     const salt: unknown = random.salt();
     if (!isSalt(salt)) throw new RangeError("a salt is 64 lowercase hex characters");

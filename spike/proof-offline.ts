@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { selectionKind } from "../src/wealthspectrum/detect.ts";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { constants } from "node:fs";
 import { open, readdir, realpath } from "node:fs/promises";
@@ -14,12 +16,12 @@ import { checkpointOf } from "./proof-accounts.ts";
 const sorted = <T extends { name: string }>(items: T[]) => items.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
-async function readCsv(path: string, signal?: AbortSignal) {
+async function readCsv(path: string, index: number, signal?: AbortSignal) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = await file.stat();
     if (!stat.isFile()) throw new Error("input-file");
-    if (stat.size > LIMITS.bytes) return Buffer.alloc(LIMITS.bytes + 1);
+    if (stat.size > LIMITS.bytes) return { buffer: Buffer.alloc(LIMITS.bytes + 1, index), digest: undefined };
     const buffer = Buffer.alloc(stat.size + 1);
     let length = 0;
     while (length < buffer.length) {
@@ -29,7 +31,11 @@ async function readCsv(path: string, signal?: AbortSignal) {
       length += bytesRead;
     }
     if (length > stat.size) throw new Error("input-changed");
-    return buffer.subarray(0, length);
+    const content = buffer.subarray(0, length);
+    return { buffer: content, digest: createHash("sha256").update(content).digest("hex") };
+  } catch (error) {
+    signal?.throwIfAborted();
+    throw error;
   } finally {
     await file.close();
   }
@@ -86,15 +92,24 @@ export async function offlineProof(directory: string, now = Date.now(), signal?:
     if (await realpath(path) !== path) throw new Error("input-directory");
     const files = sorted((await readdir(path, { withFileTypes: true })).filter((e) => e.isFile() && /\.csv$/i.test(e.name)));
     if (!files.length) throw new Error("empty-drop");
+    if (files.length > LIMITS.files) throw new Error("unclean-drop");
+    const digests = new Set<string>();
+    const kinds: (ReportKind | undefined)[] = [];
+    const texts: DropText[] = [];
     const buffers = [];
-    for (const [index, file] of files.slice(0, LIMITS.files + 1).entries()) {
+    for (const [index, file] of files.entries()) {
       signal?.throwIfAborted();
-      const buffer = files.length > LIMITS.files ? Buffer.alloc(0) : await readCsv(join(path, file.name), signal);
+      const { buffer, digest } = await readCsv(join(path, file.name), index, signal);
+      const text = decode(buffer);
+      const kind = typeof text === "string" ? selectionKind(text) : undefined;
+      if ((digest !== undefined && digests.has(digest)) || (kind !== undefined && kinds.includes(kind))) throw new Error("unclean-drop");
+      if (digest !== undefined) digests.add(digest);
+      kinds.push(kind);
+      texts.push(text);
       buffers.push({ name: `file-${index + 1}.csv`, mimeType: "text/csv", buffer });
     }
     signal?.throwIfAborted();
-    const texts = buffers.map(({ buffer }) => decode(buffer));
-    const parsed = readDrop(texts);
+    const parsed = readDrop(texts, kinds);
     input.push({ fileCount: files.length, buffers, texts, names: files.map((f) => f.name), parsed });
   }
   const isins = [...new Set(input.flatMap(({ parsed }) => parsed.statement ? tradedIsins(parsed.statement) : []))].sort();

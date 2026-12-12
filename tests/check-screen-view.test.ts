@@ -122,7 +122,7 @@ test("refusals: the gap names the days to download, an open batch its period, ea
   const other = await evaluateDrop(w.deps, accountId, statementOf(filesOf("s12-pending-across", "a")));
   const c3 = checkViews(other.report, other).find((c) => c.check === "C3")!;
   assert.equal(c3.status, "fail");
-  assert.match(c3.hint!, /^An import of 20\/11\/2026 to 25\/11\/2026 didn't finish: drop those files again to finish it, or, if it was never handed to Wealthfolio, release it in Settings below\.$/);
+  assert.match(c3.hint!, /^An import of 20\/11\/2026 to 25\/11\/2026 didn't finish: use Clear all before switching periods, then add those files to finish it, or, if it was never handed to Wealthfolio, release it in Settings below\.$/);
   // The same files again: held until the crashed submission can't land, with the time left.
   const held = await evaluateDrop(w.deps, accountId, s03);
   assert.deepEqual(held.blockers.map((b) => b.code), ["import-pending"]);
@@ -236,7 +236,7 @@ test("report limits distinguish range exports from required snapshots", () => {
   }
 });
 
-test("combined limit and missing-report guidance asks for the complete set again", () => {
+test("combined limit and missing-report guidance asks for the missing report", () => {
   const files = Object.entries(S01());
   for (const [extra, code] of [
     ["x".repeat(LIMITS.bytes), "file-too-large"],
@@ -254,19 +254,19 @@ test("combined limit and missing-report guidance asks for the complete set again
     if (missingBankBook) assert.ok(c1.findings.some(({ message }) => /Bank Book.*is missing/.test(message)));
     const hint = c1.hint!;
     if (code !== "too-many-fields") assert.match(hint, /required Open Lots or Portfolio Appraisal snapshot exceeds the limit/);
-    assert.match(hint, /Drop all reports for the same period together again, including any missing or replaced report/);
+    assert.match(hint, /Add the missing report for the same period/);
   }
   const { problems, statement } = readDrop(files.filter(([kind]) => kind !== "openLots").map(([, path]) => read(path)));
   assert.equal(statement, undefined);
-  assert.match(checkViews(problemReport(problems))[0].hint!, /Drop all reports for the same period together again, including any missing or replaced report/);
+  assert.match(checkViews(problemReport(problems))[0].hint!, /Add the missing report for the same period/);
 });
 
-test("a numeric refusal with a missing report still asks for the complete set again", () => {
+test("a numeric refusal with a missing report still asks for the missing report", () => {
   const c1 = checkViews(problemReport([
     problem("number-too-large", { file: 1, report: "openLots" }),
     problem("missing-bank-book"),
   ]))[0];
-  assert.match(c1.hint!, /Drop all reports for the same period together again, including any missing or replaced report/);
+  assert.match(c1.hint!, /Add the missing report for the same period/);
 });
 
 test("layout failures point to the required export variant", () => {
