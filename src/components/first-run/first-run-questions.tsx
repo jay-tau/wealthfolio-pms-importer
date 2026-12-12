@@ -285,7 +285,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   // C2's period gate: nothing is asked for files outside the dates the add-on handles.
   if (state.outOfRange) return <p role="alert" className="text-destructive text-sm">{OUT_OF_RANGE}</p>;
   // A refusal is the card's own (not a search's): rankings and reads after it keep it.
-  const confirm = async (question: ListingQuestion, option: ListingOption) => {
+  const confirm = async (question: ListingQuestion, option: ListingOption, batch = false) => {
     const { isin, mapping } = question;
     setCards((current) => ({ ...current, [isin]: { ...current[isin], refusal: undefined } }));
     setListingRefusal(undefined);
@@ -304,7 +304,8 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       refusal = problemText(error);
     }
     const refreshed = await reload();
-    if (!refusal) {
+    if (retired.current) return false;
+    if (batch && !refusal) {
       try {
         const saved = refreshed && await readListing(deps.host, isin);
         if (!saved || !option.listing || !sameListing(saved, option.listing) ||
@@ -405,7 +406,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
         <button type="button" disabled={locked} onClick={() => void act(async () => {
           while (!retired.current) {
             const next = matched(currentQuestions.current)[0];
-            if (!next || !await confirm(next.question, next.option)) break;
+            if (!next || !await confirm(next.question, next.option, true)) break;
           }
         }, false)}>Confirm all matched</button>
       )}

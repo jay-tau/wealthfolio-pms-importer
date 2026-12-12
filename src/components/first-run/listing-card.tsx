@@ -7,7 +7,7 @@ import type { ListingOption, ListingSuggestions, OptionIssue } from "../../host/
 
 export const OPTION_ISSUES: Record<OptionIssue, string> = {
   "other-isin": "exchange symbol assigned to another ISIN",
-  "not-nse": "requires NSE, or BSE when no NSE listing is known",
+  "not-nse": "requires NSE, or a BSE-only row in the exchange table",
   "not-inr": "not quoted in INR",
   "no-canonical": "Wealthfolio didn't give this result's listing",
   "listing-taken": "already confirmed for another security",

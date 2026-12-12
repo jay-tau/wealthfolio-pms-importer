@@ -605,8 +605,7 @@ order, starting at 0; a day is always complete in any export that covers it, so 
 - For a valid ISIN, look up the exchange table on demand and search Wealthfolio for the NSE symbol
   or BSE scrip code. Use NSE whenever the official lists show an NSE listing. BSE is eligible
   only when the loaded table identifies the ISIN as BSE-only. Search results do not affect venue
-  eligibility. If the symbol search needs more results, search the ISIN, returned symbols and
-  printed name, then rank the merged results.
+  eligibility. Search the ISIN, returned symbols and printed name, then rank the merged results.
 
 - Each listing maps to exactly one ISIN, and each Wealthfolio asset to one ISIN; a second ISIN on
   the same listing or asset is refused. Storage can't list keys, so each has an owner key naming its
@@ -770,7 +769,8 @@ order, starting at 0; a day is always complete in any export that covers it, so 
 - Confirm all matched applies each eligible card's own confirmation in order. Eligible cards
   have a confident preselection from completed automatic discovery and no manual search,
   manual pick, or existing mapping to repair. After each confirmation it reads and reranks again.
-  It stops at the first refusal, change, failed read, or uncertain result and shows the card's
+  It checks that the saved listing still stands, then derives the next eligible card from the new
+  rankings. It stops at the first refusal, change, failed read, or uncertain result and shows the card's
   message after reconciliation. §7.2's accepted race between a validation read and its write
   applies to every confirmation.
 

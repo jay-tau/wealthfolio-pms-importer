@@ -460,7 +460,7 @@ const identityFields = ["canonicalSymbol", "canonicalExchangeMic", "currency", "
 
 function sameResult(a: SearchResult, b: SearchResult): boolean {
   if (a.existingAssetId || b.existingAssetId) return Boolean(a.existingAssetId && a.existingAssetId === b.existingAssetId);
-  return a.symbol === b.symbol && a.providerId === b.providerId;
+  return (a.providerSymbol ?? a.symbol) === (b.providerSymbol ?? b.symbol) && a.providerId === b.providerId;
 }
 
 function matchesTableSymbol(listing: StoredListing, nse?: string, bse?: string): boolean {

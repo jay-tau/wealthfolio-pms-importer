@@ -12,7 +12,7 @@ export const CONFIRM_REFUSED: Record<Refusal, string> = {
   "listing-taken": "That listing is already confirmed for another security.",
   "asset-taken": "That Wealthfolio asset is already another security's.",
   "other-isin": "The exchange table assigns that symbol to another ISIN.",
-  "not-nse": "Choose an NSE listing, or a BSE listing when no NSE listing is known.",
+  "not-nse": "Choose an NSE listing, or a BSE listing for an ISIN the exchange table lists only on BSE.",
   "not-inr": "That listing isn't quoted in INR.",
   "no-canonical": "Wealthfolio didn't give that result's listing.",
   "unsupported-type": "That listing isn't a share or ETF this add-on imports.",
