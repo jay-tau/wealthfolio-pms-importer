@@ -1565,7 +1565,7 @@ test("browser: a long analysis leaves the page responsive and cancellable; drops
     dataTransfer.items.add(new File(["made,up"], "example.csv"));
     document.querySelector('[aria-label="Drop zone"]').dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true }));
   });
-  await frame.getByRole("status").getByText("Wait until the current operation finishes before adding files.").waitFor();
+  await frame.locator('[role="status"]').filter({ hasText: "Wait until the current operation finishes before adding files." }).waitFor();
   assert.equal(await frame.locator("[data-drop-id]").getAttribute("data-drop-id"), id);
   assert.equal(await button("Clear all").isDisabled(), true);
   await button("Cancel").click();

@@ -98,6 +98,7 @@ export function ImportPage({ deps, spawn }: {
   const unreadable = useRef(new WeakMap<File, string>());
   const failures = useRef(0);
   const selected = useRef<Entry[]>([]);
+  const [shownFiles, setShownFiles] = useState<Entry[]>([]);
 
   const [replacement, setReplacement] = useState("");
   /** Who is writing now, set synchronously: Import, Settings' actions and Clear take turns. */
@@ -193,7 +194,10 @@ export function ImportPage({ deps, spawn }: {
       if (files.length) setNotice(TEXT.dropDisabled);
       return;
     }
-    selected.current = selected.current.filter(({ digest }) => digest !== remove);
+    if (remove !== undefined) {
+      selected.current = selected.current.filter(({ digest }) => digest !== remove);
+      setShownFiles((files) => files.filter(({ digest }) => digest !== remove));
+    }
     const mine = newJob();
     const dropId = ++drops.current;
     // From here the old drop's evaluation, outcome and follow-ups are void.
@@ -224,10 +228,14 @@ export function ImportPage({ deps, spawn }: {
       const candidates = [...next.values()];
       selected.current = candidates;
       setReplacement("");
-      if (!candidates.length) return;
+      if (!candidates.length) {
+        setShownFiles([]);
+        return;
+      }
       const result = await compute(mine.controller.signal, (stage) => live() && setBusy((b) => (b ? { ...b, stage } : b))).select(candidates.map(({ file }) => file));
       if (!live()) return;
       selected.current = result.files.map(({ index, kind }) => ({ ...candidates[index], ...(kind === undefined ? {} : { kind }) }));
+      setShownFiles(selected.current);
       setReplacement(result.replacements.map((index) => {
         const kind = result.files[index].kind!;
         return `Replaced the ${REPORT_NAMES[kind]} (file ${index + 1}).`;
@@ -290,6 +298,7 @@ export function ImportPage({ deps, spawn }: {
       } else {
         if (o.kind === "imported") {
           selected.current = [];
+          setShownFiles([]);
           shown.current = { id: ++drops.current, imported: true };
           setReplacement("");
           setDrop(undefined);
@@ -350,19 +359,23 @@ export function ImportPage({ deps, spawn }: {
       <DropZone disabled={filesDisabled} onFiles={(f) => void onFiles(f)} />
       <ReportChecklist drop={drop} />
       {replacement && <p role="status">{replacement}</p>}
-      {selected.current.length > 0 && (
+      {shownFiles.length > 0 && (
         <ul aria-label="Selected files">
-          {selected.current.map(({ digest, kind }, index) => (
+          {shownFiles.map(({ digest, kind }, index) => (
             <li key={digest}>
               File {index + 1}: {kind ? REPORT_NAMES[kind] : "not recognised"}{" "}
               <Button type="button" variant="outline" disabled={filesDisabled}
-                aria-label={`Remove file ${index + 1}`} onClick={() => void onFiles([], digest)}>×</Button>
+                aria-label={`Remove file ${index + 1}`} onClick={() => {
+                  if (shown.current.id === shownId) void onFiles([], digest);
+                }}>×</Button>
             </li>
           ))}
         </ul>
       )}
-      {selected.current.length > 0 && (
-        <div><Button type="button" variant="outline" disabled={filesDisabled} onClick={clearFiles}>Clear all</Button></div>
+      {shownFiles.length > 0 && (
+        <div><Button type="button" variant="outline" disabled={filesDisabled} onClick={() => {
+          if (shown.current.id === shownId) clearFiles();
+        }}>Clear all</Button></div>
       )}
       {busy && (
         <div role="status" aria-busy="true" className="flex items-center gap-3 text-sm">
