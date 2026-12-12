@@ -1660,6 +1660,19 @@ test("browser turns: Clear all invalidates Check again in the same turn", { skip
   assert.equal(Number(await page.getAttribute("data-drop-id")), id + 1);
 });
 
+test("browser: cancelling a replacement preserves the committed selection", { skip }, async () => {
+  await reset();
+  await dropFiles([S01().bankBook]);
+  await settleChecked();
+  const started = (await h(() => window.harness.workers())).started;
+  await h(() => window.harness.holdNextSelection());
+  await dropFiles([Buffer.from(read(S01().bankBook) + "\n")], { append: true });
+  await frame.waitForFunction((count) => window.harness.workers().started > count, started);
+  await button("Cancel").click();
+  await button("Remove file 1").click();
+  await frame.getByRole("list", { name: "Selected files" }).waitFor({ state: "detached" });
+});
+
 test("browser: overflow file 13 remains removable", { skip }, async () => {
   await reset();
   await dropFiles(Array.from({ length: 13 }, (_, i) => `example,${i}`));

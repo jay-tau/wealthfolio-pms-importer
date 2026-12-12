@@ -61,6 +61,7 @@ URL.revokeObjectURL = (url: string) => {
 };
 /** Analysis jobs ("analyse", not "parse") still to fail, as a worker that runs out of memory would. */
 let failAnalyses = 0;
+let holdSelection = false;
 /** Analysis jobs still to start and then run on until cancelled (no analysis takes long by itself). */
 let longAnalyses = 0;
 /** Calls held by holdCalls until releaseCalls. */
@@ -94,6 +95,10 @@ const spawn = (): WorkerLike => {
   w.postMessage = (message: unknown) => {
     const m = message as { id: number; kind: string };
     kinds.set(m.id, m.kind);
+    if (holdSelection && m.kind === "selection") {
+      holdSelection = false;
+      return;
+    }
     if (m.kind === "analyse" && analysesUntilHang !== undefined && analysesUntilHang-- === 0) {
       analysesUntilHang = undefined;
       return;
@@ -390,6 +395,7 @@ const harness = {
   /** Analysis workers alive now, and started so far; blob URLs made and not revoked from this frame. */
   workers: () => ({ live: live.size, started, blobsLeft: blobs.size }),
   /** The next `n` analysis jobs fail in their worker. */
+  holdNextSelection() { holdSelection = true; },
   failAnalyses(n: number) {
     failAnalyses = n;
   },
