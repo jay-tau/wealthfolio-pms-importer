@@ -28,6 +28,7 @@ export function buildTable(sources) {
     const isinCol = column("ISINNUMBER", "ISIN", "ISINNO");
     const symbolCol = bse ? column("SECURITYCODE", "SCRIPCODE", "SECURITYID") : column("SYMBOL");
     const nameCol = column("SECURITYNAME", "ISSUERNAME", "NAMEOFCOMPANY", "COMPANYNAME", "NAME", "ETFNAME", "SCHEMENAME");
+    const seriesCol = file === 0 ? column("SERIES") : -1;
     const statusCol = bse ? column("STATUS") : -1;
     const instrumentCol = bse ? column("INSTRUMENT") : -1;
     const idCol = bseFunds ? column("SECURITYID") : -1;
@@ -35,8 +36,11 @@ export function buildTable(sources) {
     for (const { cells } of rows) {
       const [isin, symbol, name] = [isinCol, symbolCol, nameCol].map((index) => cells[index]?.trim() ?? "");
       if (!isIsin(isin) || !symbol || !name) continue;
-      if (bse && (cells[statusCol]?.trim().toUpperCase() !== "ACTIVE" || cells[instrumentCol]?.trim().toUpperCase() !== "EQUITY")) continue;
-      // The mixed segment also labels legacy non-ETF units Equity. Require independent ETF evidence.
+      if (file === 0 && !["EQ", "BE", "BZ"].includes(cells[seriesCol]?.trim().toUpperCase())) continue;
+      if (bse && cells[statusCol]?.trim().toUpperCase() !== "ACTIVE") continue;
+      const instrument = cells[instrumentCol]?.trim().toUpperCase();
+      if (bse && instrument !== "EQUITY" && !(bseFunds && instrument === "MF")) continue;
+      // The mixed segment uses both Equity and MF for ETFs and also contains ordinary funds. Require independent ETF evidence.
       if (bseFunds && table.get(isin)?.[2] !== "fund" &&
         !/\bETF\b|BEES\b/i.test(name + " " + (cells[idCol] ?? "").replace(/ETF$/i, " ETF"))) continue;
       if (file === 2 && !isin.startsWith("INE") && !table.has(isin)) continue;
