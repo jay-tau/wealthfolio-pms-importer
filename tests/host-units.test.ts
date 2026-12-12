@@ -13,7 +13,7 @@ import {
   type HostAccount, type ImportRow, type ListingOption, HostError, KeyedQueue, NEW_ACCOUNT, RECORD_PREFIX, accountChoices, accountFacts, assetOwnerKey, canonicalInstrumentType,
   checkSummary, chooseAccount, clientKey, confirmListing, createAccount, ensureSalt, evaluateDrop, floatDecimal, hasImportedActivities, holdingsMatch, hostErrorTexts,
   importPayload, isinClass, kindOf, listingKey, parseAccounting, listingOwnerKey, normaliseActivities, parseInterval, parseListing, rankResults, readIntervals, readRecord, recordAssetId,
-  serializeInterval, serializeListing, storageWrite, suggestListings,
+  serializeInterval, serializeListing, storageWrite, searchListings, suggestListings,
 } from "../src/host/index.ts";
 import { ETF, IND, POW, TZ, statementOf, world } from "./support/host-world.ts";
 import { fakeRandom } from "../src/host/fake.ts";
@@ -675,7 +675,7 @@ test("listings: exchange table searches the NSE symbol and allows an exact BSE-o
   assert.equal(nse.options[nse.preselected!]?.listing?.exchangeMic, "XNSE");
   assert.deepEqual(nse.options[1]?.blocked, ["not-nse"]);
   const bse = await suggestListings(host, "INE98ZZ01017", "Cloudwork Ltd", table);
-  assert.deepEqual(queries, ["MOONWORK", "999902"]);
+  assert.deepEqual(queries, ["MOONWORK", "999902", "INE98ZZ01017", "Cloudwork Ltd"]);
   assert.equal(bse.options[bse.preselected!]?.listing?.exchangeMic, "XBOM");
   assert.equal((await confirmListing(host, deps.locks, "INE98ZZ01017", bse.options[bse.preselected!])).ok, true);
 });
@@ -715,4 +715,25 @@ test("listings: an exact table symbol needs a matching provider name", async () 
     const ranked = await rankResults(host, "INE99ZZ01015", [{ ...result, shortName: providerName }], "Moonwork Ltd", table);
     assert.equal(ranked.preselected, expected, providerName ?? "missing provider name");
   }
+});
+
+test("listings: an exact BSE table hit waits for same-security NSE discovery", async () => {
+  const { host } = world();
+  const bse = {
+    symbol: "999901.BO", canonicalSymbol: "999901", canonicalExchangeMic: "XBOM",
+    currency: "INR", quoteType: "EQUITY", shortName: "Moonwork Limited",
+  };
+  const nse = { ...bse, symbol: "MOONWORK.NS", canonicalSymbol: "MOONWORK", canonicalExchangeMic: "XNSE" };
+  const isin = "INE99ZZ01015";
+  const table = { [isin]: ["", "999901", "share", "Moonwork Limited"] };
+  host.searchTicker = async (query) => query === isin ? [nse] : [bse];
+  const matched = await suggestListings(host, isin, "Moonwork Ltd", table);
+  assert.equal(matched.options[matched.preselected!]?.listing?.exchangeMic, "XNSE");
+  host.searchTicker = async () => [bse];
+  const typed = await searchListings(host, isin, "999901.BO", "Moonwork Ltd", matched.hasNse);
+  assert.deepEqual(typed.options[0]?.blocked, ["not-nse"]);
+
+  host.searchTicker = async (query) => query === isin ? [{ ...nse, shortName: "Cloudwork Limited" }] : [bse];
+  const fallback = await suggestListings(host, isin, "Moonwork Ltd", table);
+  assert.equal(fallback.options[fallback.preselected!]?.listing?.exchangeMic, "XBOM");
 });

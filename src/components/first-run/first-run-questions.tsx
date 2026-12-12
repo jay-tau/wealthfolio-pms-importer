@@ -137,7 +137,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
           if (retired.current || latest.current.get(isin) !== id) return;
           if (readsLanded.current !== since && suggestions.options.length > 0) {
             const results = suggestions.options.map((o) => o.result);
-            start(() => rankResults(deps.host, isin, results, name), false);
+            start(() => rankResults(deps.host, isin, results, name, undefined, suggestions.hasNse), false);
           } else {
             settledNow.current.set(isin, suggestions);
             setCards((c) => ({ ...c, [isin]: { ...c[isin], suggestions, searching: false } }));
@@ -151,7 +151,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
           if (retired.current || latest.current.get(isin) !== id) return;
           const none: ListingSuggestions = { options: [], searched: true };
           settledNow.current.set(isin, none);
-          setCards((c) => ({ ...c, [isin]: { ...c[isin], suggestions: none, searching: false, searchProblem: problemText(e) } }));
+          setCards((c) => ({ ...c, [isin]: { ...c[isin], suggestions: { ...none, hasNse: c[isin]?.suggestions?.hasNse }, searching: false, searchProblem: problemText(e) } }));
         },
       );
     };
@@ -181,7 +181,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       for (const q of fresh.listingQuestions) {
         const cached = settledNow.current.get(q.isin);
         if (cached === undefined || cached === "searching" || cached.options.length === 0) continue;
-        searchFor(q.isin, () => rankResults(deps.host, q.isin, cached.options.map((o) => o.result), q.name), false, q.name);
+        searchFor(q.isin, () => rankResults(deps.host, q.isin, cached.options.map((o) => o.result), q.name, undefined, cached.hasNse), false, q.name);
       }
     } catch (e) {
       if (epoch.current === mine) setLoadProblem(problemText(e));
@@ -374,7 +374,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
               if (retired.current) break;
               const fresh = await firstRunState(deps, statement);
               if (!fresh.listingQuestions.some((q) => q.isin === isin)) break;
-              const ranked = await rankResults(deps.host, isin, suggestions?.options.map((o) => o.result) ?? [], name);
+              const ranked = await rankResults(deps.host, isin, suggestions?.options.map((o) => o.result) ?? [], name, undefined, suggestions?.hasNse);
               if (retired.current || ranked.preselected === undefined || ranked.options[ranked.preselected]?.result !== option.result) break;
               if (!await confirm(isin, option, true)) break;
             }
@@ -396,7 +396,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
             busy={locked}
             searchId={card.search}
             {...(problem ? { problem } : {})}
-            onSearch={(text) => searchFor(q.isin, () => searchListings(deps.host, q.isin, text, q.name), true, q.name)}
+            onSearch={(text) => searchFor(q.isin, () => searchListings(deps.host, q.isin, text, q.name, card.suggestions?.hasNse), true, q.name)}
             onPick={() => setManualCards((current) => new Set([...current, q.isin]))}
             onConfirm={(option) => void act(async () => { await confirm(q.isin, option); })}
           />

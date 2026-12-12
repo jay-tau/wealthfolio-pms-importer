@@ -384,6 +384,7 @@ export interface ListingSuggestions {
   options: ListingOption[];
   /** The option preselected on the card: the top XNSE INR result whose class fits the ISIN's. */
   preselected?: number;
+  hasNse?: boolean;
   /** False when nothing was searched (an ISIN that isn't valid is never sent). */
   searched: boolean;
 }
@@ -425,12 +426,17 @@ function listingIssues(listing: StoredListing | undefined): OptionIssue[] {
 const normalizeName = (name: string) => name.toUpperCase().replace(/&/g, " AND ")
   .replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/ (?:LTD|LIMITED)$/, "");
 
-const isNse = (result: SearchResult) => result?.canonicalExchangeMic === NSE_MIC && result.currency === INR;
+const nameMatches = (result: SearchResult, normalized: string) => Boolean(normalized) &&
+  [result.longName, result.shortName].some((value) => typeof value === "string" && normalizeName(value) === normalized);
 
-export async function rankResults(host: HostPort, isin: string, results: readonly SearchResult[], name = "", table = exchangeTable): Promise<ListingSuggestions> {
+const isNse = (result: SearchResult, normalized: string) =>
+  result?.canonicalExchangeMic === NSE_MIC && result.currency === INR && nameMatches(result, normalized);
+
+export async function rankResults(host: HostPort, isin: string, results: readonly SearchResult[], name = "", table = exchangeTable, priorNse = false): Promise<ListingSuggestions> {
   const options: ListingOption[] = [];
   const [nse, bse, kind] = exchangeEntry(isin, table) ?? [];
-  const hasNse = Boolean(nse) || results.some(isNse);
+  const normalized = normalizeName(name);
+  const hasNse = priorNse || Boolean(nse) || results.some((result) => isNse(result, normalized));
   const etf = isin.startsWith("INF") && (kind === "fund" || /ETF|BEES/i.test(name));
   for (const result of results) {
     if (!isObject(result)) continue;
@@ -453,18 +459,16 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
   }
   const top = (o: ListingOption) => o.listing?.exchangeMic === NSE_MIC && o.listing.quoteCcy === INR;
   const ordered = [...options.filter(top), ...options.filter((o) => !top(o))];
-  const normalized = normalizeName(name);
-  const symbol = nse || bse;
+  const symbol = nse || (!hasNse ? bse : undefined);
   const matches = ordered.filter(({ listing, result }) => {
     const identity = symbol
       ? listing?.exchangeMic === (nse ? NSE_MIC : BSE_MIC) && listing.symbol.toUpperCase() === symbol.toUpperCase()
       : listing?.exchangeMic === NSE_MIC && listing.quoteCcy === INR;
-    return identity && normalized && [result.longName, result.shortName]
-      .some((value) => typeof value === "string" && normalizeName(value) === normalized);
+    return identity && nameMatches(result, normalized);
   });
   const pre = matches.length === 1 && matches[0]?.blocked.length === 0 && matches[0].kind !== "differs"
     ? ordered.indexOf(matches[0]) : -1;
-  return { options: ordered, ...(pre >= 0 ? { preselected: pre } : {}), searched: true };
+  return { options: ordered, ...(hasNse ? { hasNse } : {}), ...(pre >= 0 ? { preselected: pre } : {}), searched: true };
 }
 
 export async function suggestListings(host: HostPort, isin: string, name = "", table = exchangeTable): Promise<ListingSuggestions> {
@@ -484,20 +488,21 @@ export async function suggestListings(host: HostPort, isin: string, name = "", t
   if (nse || bse) {
     await append(nse || bse);
     const ranked = await rankResults(host, isin, results, name, table);
-    if (ranked.preselected !== undefined) return ranked;
+    if (nse && ranked.preselected !== undefined) return ranked;
   }
   await append(isin);
-  if (!results.some(isNse)) {
+  const foundNse = () => results.some((result) => isNse(result, normalizeName(name)));
+  if (!foundNse()) {
     for (const result of [...results]) {
       await append(result.canonicalSymbol ?? result.symbol);
     }
   }
-  if (!results.some(isNse)) await append(name);
+  if (!foundNse()) await append(name);
   return rankResults(host, isin, results, name, table);
 }
 
 /** A search the user typed on the card. */
-export async function searchListings(host: HostPort, isin: string, text: string, name = ""): Promise<ListingSuggestions> {
+export async function searchListings(host: HostPort, isin: string, text: string, name = "", priorNse = false): Promise<ListingSuggestions> {
   const query = text.trim();
   if (!query) return { options: [], searched: false };
   let results: SearchResult[];
@@ -506,7 +511,7 @@ export async function searchListings(host: HostPort, isin: string, text: string,
   } catch (e) {
     throw asHostError(e, "market.searchTicker");
   }
-  return rankResults(host, isin, Array.isArray(results) ? results : [], name);
+  return rankResults(host, isin, Array.isArray(results) ? results : [], name, undefined, priorNse);
 }
 
 /** Why an ISIN's mapping can't change now. */
