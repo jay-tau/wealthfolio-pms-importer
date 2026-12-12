@@ -517,7 +517,7 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
   return { options: ordered, ...(hasNse ? { hasNse } : {}), ...(pre >= 0 ? { preselected: pre } : {}), searched: true };
 }
 
-export async function suggestListings(host: HostPort, isin: string, name = "", sourceTable?: ExchangeTable): Promise<ListingSuggestions> {
+export async function suggestListings(host: HostPort, isin: string, name = "", sourceTable?: ExchangeTable, priorNse = false): Promise<ListingSuggestions> {
   if (!isIsin(isin)) return { options: [], searched: false };
   const table = sourceTable ?? await loadExchangeTable();
   const results: SearchResult[] = [];
@@ -548,7 +548,7 @@ export async function suggestListings(host: HostPort, isin: string, name = "", s
   if (nse && results.some((result) => {
     const listing = listingOf(result);
     return listing && matchesTableSymbol(listing, nse) && isNse(result, normalized, isin, table, name);
-  })) return rankResults(host, isin, results, name, table);
+  })) return rankResults(host, isin, results, name, table, priorNse);
   await append(isin);
   const foundNse = () => results.some((result) => isNse(result, normalized, isin, table, name));
   if (!foundNse()) {
@@ -557,7 +557,7 @@ export async function suggestListings(host: HostPort, isin: string, name = "", s
     }
   }
   if (!foundNse()) await append(name);
-  return rankResults(host, isin, results, name, table);
+  return rankResults(host, isin, results, name, table, priorNse);
 }
 
 /** A search the user typed on the card. */
@@ -671,6 +671,7 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     const fixed = listingIssues(listing)[0] ?? option.blocked.find((b) => b === "not-nse" || b === "not-inr" || b === "no-canonical" || b === "unsupported-type" || b === "other-isin");
     if (fixed || !listing) return { ok: false, reason: fixed ?? "no-canonical" };
     const existing = await readListing(host, isin);
+    if (listing.exchangeMic === BSE_MIC && existing?.exchangeMic === NSE_MIC) return { ok: false, reason: "not-nse" };
     if (requireUnmapped && existing) return { ok: false, reason: "changed" };
     if (existing && sameListing(existing, listing)) {
       // The same listing again: it's this ISIN's, so what an interrupted confirmation left out is
