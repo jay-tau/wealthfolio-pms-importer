@@ -1472,6 +1472,11 @@ test("mounted: confirm all skips doubtful cards and stops after an uncertain wri
   await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
   await bulk.click();
   await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await p.waitForFunction(() => {
+    const search = document.querySelector('input[aria-label^="Search for"]');
+    return search && !search.disabled;
+  });
+  assert.equal(await p.evaluate(() => window.harness.host.storage.has("isin:INE000Y01012")), false);
   assert.equal(await p.getByText("ISIN INE000Y01012").count(), 1);
   assert.equal(await p.getByRole("button", { name: "Confirm this listing" }).isDisabled(), true);
   await quiet();
@@ -1494,6 +1499,11 @@ test("mounted: confirm all skips doubtful cards and stops after an uncertain wri
   });
   await second.p.getByRole("button", { name: "Confirm all matched" }).click();
   await second.p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await second.p.waitForFunction(() => {
+    const search = document.querySelector('input[aria-label^="Search for"]');
+    return search && !search.disabled;
+  });
+  assert.equal(await second.p.evaluate(() => window.harness.host.storage.has("isin:INE000Y01012")), false);
   assert.equal(await second.p.getByText("ISIN INE000Y01012").count(), 1);
   await second.quiet();
   await second.p.close();
