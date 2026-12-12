@@ -70,7 +70,7 @@ export async function answerFirstRun(w: World, statement: Statement, typed: Reco
       option = s.options.find((o) => o.result.isExisting === true && o.result.canonicalSymbol === symbol);
       if (!option) throw new Error("the typed search didn't find the asset");
     } else {
-      const s = await suggestListings(w.host, q.isin);
+      const s = await suggestListings(w.host, q.isin, q.name);
       if (s.preselected === undefined) throw new Error("no preselected listing");
       option = s.options[s.preselected];
     }
