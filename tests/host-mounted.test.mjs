@@ -1601,12 +1601,19 @@ test("mounted: confirm all leaves a repair card for individual confirmation", { 
   assert.deepEqual(errors, []);
 });
 
-for (const outcome of ["read failed", "mapping reopened", "next card lost its match", "owner changed after index"]) {
+for (const outcome of ["read failed", "second read failed", "mapping replaced", "mapping reopened", "next card lost its match", "owner changed after index"]) {
   test("mounted: confirm all handles " + outcome, { skip }, async () => {
     const { p, errors, quiet } = await page();
     await p.evaluate(([c, a, b, outcome]) => {
       const { host } = window.harness;
-      window.harness.firstRun(c, [a, b]);
+      const third = ["EXAMPLE TEXTILES LTD", "INE000W01016"];
+      if (outcome === "second read failed") {
+        host.tickers.push({ isins: [third[1]], result: {
+          symbol: "EXTEX.NS", canonicalSymbol: "EXTEX", canonicalExchangeMic: "XNSE",
+          currency: "INR", quoteType: "EQUITY", shortName: third[0],
+        } });
+      }
+      window.harness.firstRun(c, outcome === "second read failed" ? [a, b, third] : [a, b]);
       const first = "isin:" + a[1];
       const owner = "listing:584e5345:4558494e44";
       let written = false;
@@ -1625,14 +1632,23 @@ for (const outcome of ["read failed", "mapping reopened", "next card lost its ma
         if (outcome === "owner changed after index" && phase === "after" && name === "storageSet" && args[0] === "isins") {
           host.storage.set(owner, b[1]);
         }
-        if (outcome === "read failed" && written && !failed && name === "listAccounts" && phase === "before") {
+        if (outcome === "mapping replaced" && written && !failed && name === "listAccounts" && phase === "before") {
+          failed = true;
+          host.storage.set("listing:584e5345:4558414c54", a[1]);
+          host.storage.set(first, JSON.stringify({
+            symbol: "EXALT", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY",
+          }));
+        }
+        if (((outcome === "read failed" && written) ||
+          (outcome === "second read failed" && host.storage.has("isin:" + b[1]))) &&
+          !failed && name === "listAccounts" && phase === "before") {
           failed = true;
           throw new Error("read-back failed");
         }
       });
     }, [CLIENT, IND, POW, outcome]);
     await p.getByRole("button", { name: "Create an account named PMS" }).click();
-    await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
+    await p.waitForFunction((count) => document.querySelectorAll("fieldset").length === count, outcome === "second read failed" ? 3 : 2);
     const bulk = p.getByRole("button", { name: "Confirm all matched" });
     await bulk.click();
     if (outcome === "next card lost its match") {
@@ -1652,7 +1668,13 @@ for (const outcome of ["read failed", "mapping reopened", "next card lost its ma
       const { storage } = window.harness.host;
       return [storage.get("listing:584e5345:4558494e44"), storage.has("isin:INE000Y01012"), storage.has("isin:INE000X01014")];
     });
-    assert.equal(saved[1], false);
+    if (outcome === "second read failed") {
+      assert.equal(saved[1], true);
+      assert.equal(await p.evaluate(() => window.harness.host.storage.has("isin:INE000W01016")), false);
+      assert.equal(await p.getByRole("button", { name: "Confirm this listing" }).isDisabled(), true);
+    } else {
+      assert.equal(saved[1], false);
+    }
     if (outcome === "owner changed after index") assert.deepEqual(saved, ["INE000Y01012", false, false]);
     await quiet();
     await p.close();
