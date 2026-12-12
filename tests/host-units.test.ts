@@ -906,3 +906,23 @@ test("listings: two exact provider hits leave the card unselected", async () => 
   assert.equal(ranked.options.length, 2);
   assert.equal(ranked.preselected, undefined);
 });
+
+test("listings: automatic follow-ups never query an existing asset's symbol", async () => {
+  const { host } = world();
+  const local = {
+    symbol: "PRIVATE-MADE-UP", canonicalSymbol: "PRIVATE-MADE-UP", canonicalExchangeMic: "XNSE",
+    currency: "INR", quoteType: "EQUITY", existingAssetId: "local-made-up",
+  };
+  const exact = { ...local, symbol: "EXIND.NS", canonicalSymbol: "EXIND", existingAssetId: undefined, shortName: "EXAMPLE INDUSTRIES LTD" };
+  for (const found of [false, true]) {
+    const queries: string[] = [];
+    host.searchTicker = async (query) => {
+      queries.push(query);
+      return found ? [local, exact] : [local];
+    };
+    const ranked = await suggestListings(host, IND, "EXAMPLE INDUSTRIES LTD");
+    assert.ok(ranked.options.some(({ result }) => result.existingAssetId === local.existingAssetId));
+    assert.ok(!queries.includes(local.symbol));
+    if (found) assert.deepEqual(queries, ["EXIND"]);
+  }
+});

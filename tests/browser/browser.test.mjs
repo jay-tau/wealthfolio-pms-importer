@@ -674,6 +674,19 @@ test("browser listings: Settings applies the table venue rule in both searches",
   assert.equal(await card.getByRole("button", { name: "Confirm this listing" }).isDisabled(), true);
 });
 
+test("browser listings: Settings refuses a mapping changed after opening the card", { skip }, async () => {
+  await reset();
+  await check(S01(), "Settings stale mapping: first run");
+  await changeListing(ISIN.IND);
+  const card = mappingRow(ISIN.IND).locator("[data-listing-card]");
+  await card.getByRole("radio", { name: /^EXIND/ }).check();
+  await h((isin) => window.harness.claimListing(isin, "EXOTHER", "XNSE"), ISIN.IND);
+  await card.getByRole("button", { name: "Confirm this listing" }).click();
+  await mappingRow(ISIN.IND).getByText(/EXOTHER on NSE/).waitFor();
+  await card.getByRole("radio", { name: /^EXIND/ }).waitFor();
+  assert.equal((await h((isin) => window.harness.mapping(isin), ISIN.IND)).symbol, "EXOTHER");
+});
+
 test("browser listings: Settings shows the exchange of a saved BSE listing", { skip }, async () => {
   await reset();
   await check(S01(), "BSE settings: first run");
