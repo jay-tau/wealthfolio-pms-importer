@@ -128,7 +128,7 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
     setPhase("checking");
     onOpen();
     try {
-      const block = await changeBlock(deps.host, listing, deps);
+      const block = await changeBlock(deps.host, listing, deps, () => !retired.current && isCurrent());
       if (retired.current || !isCurrent()) return;
       if (block) {
         setSaid(changeBlockText(block));
@@ -196,7 +196,7 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
             onSearch={(text) => {
               if (!isCurrent()) return;
               onConfirmation();
-              search(() => searchListings(deps.host, isin, text));
+              search((active) => searchListings(deps.host, isin, text, "", undefined, active));
             }}
             onConfirm={(option) => void confirm(option)}
           />

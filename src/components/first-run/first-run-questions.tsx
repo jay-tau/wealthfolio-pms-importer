@@ -124,8 +124,8 @@ function Session({ deps, statement, onDone, onBusy, isCurrent }: { deps: HostDep
    * A ranking whose ownership reads a read landed during is ranked again before it shows, so a
    * listing another card took meanwhile never shows as free.
    */
-  const searchFor = useCallback((isin: string, run: () => Promise<ListingSuggestions>, fresh: boolean, name: string) => {
-    const start = (run: () => Promise<ListingSuggestions>, fresh: boolean): Promise<boolean> => {
+  const searchFor = useCallback((isin: string, run: (active: () => boolean) => Promise<ListingSuggestions>, fresh: boolean, name: string) => {
+    const start = (run: (active: () => boolean) => Promise<ListingSuggestions>, fresh: boolean): Promise<boolean> => {
       const id = (latest.current.get(isin) ?? 0) + 1;
       latest.current.set(isin, id);
       settledNow.current.set(isin, "searching");
@@ -134,13 +134,14 @@ function Session({ deps, statement, onDone, onBusy, isCurrent }: { deps: HostDep
         const was = c[isin] ?? { searching: true, search: 0 };
         return { ...c, [isin]: { ...was, searching: true, searchProblem: undefined, search: was.search + (fresh ? 1 : 0), ...(fresh ? { refusal: undefined } : {}) } };
       });
-      return run().then(
+      const active = () => !retired.current && isCurrent?.() !== false && latest.current.get(isin) === id;
+      return run(active).then(
         (suggestions) => {
           // A retired screen applies nothing and ranks nothing again.
-          if (retired.current || latest.current.get(isin) !== id) return false;
+          if (!active()) return false;
           if (readsLanded.current !== since && suggestions.options.length > 0) {
             const results = suggestions.options.map((o) => o.result);
-            return start(() => rankResults(deps.host, isin, results, name, undefined, currentQuestions.current.find((q) => q.isin === isin)?.mapping), false);
+            return start((current) => rankResults(deps.host, isin, results, name, undefined, currentQuestions.current.find((q) => q.isin === isin)?.mapping, current), false);
           } else {
             settledNow.current.set(isin, suggestions);
             setCards((c) => ({ ...c, [isin]: { ...c[isin], suggestions, searching: false } }));
@@ -152,7 +153,7 @@ function Session({ deps, statement, onDone, onBusy, isCurrent }: { deps: HostDep
           // error, and the search controls.
           // (Equivalent mutant, step 7 round 11 sweep Q4: a failure ranks nothing, and a retired
           // screen's state goes nowhere; checked as the result is.)
-          if (retired.current || latest.current.get(isin) !== id) return false;
+          if (!active()) return false;
           const none: ListingSuggestions = { options: [], searched: true };
           settledNow.current.set(isin, none);
           setCards((c) => ({ ...c, [isin]: { ...c[isin], suggestions: none, searching: false, searchProblem: problemText(e) } }));
@@ -161,7 +162,7 @@ function Session({ deps, statement, onDone, onBusy, isCurrent }: { deps: HostDep
       );
     };
     return start(run, fresh);
-  }, [deps]);
+  }, [deps, isCurrent]);
 
   const closeCard = useCallback((isin: string) => {
     currentQuestions.current = currentQuestions.current.filter((question) => question.isin !== isin);
@@ -217,7 +218,7 @@ function Session({ deps, statement, onDone, onBusy, isCurrent }: { deps: HostDep
       for (const q of fresh.listingQuestions) {
         const cached = settled.get(q.isin);
         if (cached === undefined || cached === "searching" || cached.options.length === 0) continue;
-        rankings.push(searchFor(q.isin, () => rankResults(deps.host, q.isin, cached.options.map((o) => o.result), q.name, undefined, q.mapping), false, q.name));
+        rankings.push(searchFor(q.isin, (active) => rankResults(deps.host, q.isin, cached.options.map((o) => o.result), q.name, undefined, q.mapping, active), false, q.name));
       }
       return (await Promise.all(rankings)).every(Boolean) ? "ok" as const : "rerank-failed" as const;
     } catch (e) {
@@ -262,11 +263,10 @@ function Session({ deps, statement, onDone, onBusy, isCurrent }: { deps: HostDep
   useEffect(() => {
     for (const q of currentQuestions.current) {
       if (searchedCards.current.has(q.isin)) continue;
-      const searchId = (latest.current.get(q.isin) ?? 0) + 1;
       searchedCards.current.add(q.isin);
-      searchFor(q.isin, () => suggestListings(deps.host, q.isin, q.name, undefined,
+      searchFor(q.isin, (active) => suggestListings(deps.host, q.isin, q.name, undefined,
         () => currentQuestions.current.find((question) => question.isin === q.isin)?.mapping,
-        () => !retired.current && isCurrent?.() !== false && latest.current.get(q.isin) === searchId &&
+        () => active() &&
           currentQuestions.current.some((question) => question.isin === q.isin)), true, q.name);
     }
   }, [deps, state, searchFor, isCurrent]);
@@ -488,7 +488,7 @@ function Session({ deps, statement, onDone, onBusy, isCurrent }: { deps: HostDep
               onSearch={(text) => {
                 if (retired.current || isCurrent?.() === false) return;
                 setManualCards((current) => new Set([...current, q.isin]));
-                void searchFor(q.isin, () => searchListings(deps.host, q.isin, text, q.name, q.mapping), true, q.name);
+                void searchFor(q.isin, (active) => searchListings(deps.host, q.isin, text, q.name, q.mapping, active), true, q.name);
               }}
               onPick={() => setManualCards((current) => new Set([...current, q.isin]))}
               onConfirm={(option) => void act(async () => { await confirm(q, option); }, false)}

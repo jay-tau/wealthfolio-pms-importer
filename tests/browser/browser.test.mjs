@@ -699,6 +699,10 @@ test("browser listings: Settings refuses a mapping changed after opening the car
   const card = mappingRow(ISIN.IND).locator("[data-listing-card]");
   await card.getByRole("radio", { name: /^EXIND/ }).check();
   await h((isin) => window.harness.claimListing(isin, "EXOTHER", "XNSE"), ISIN.IND);
+  await frame.locator("[data-import]").click();
+  await frame.locator("[data-rerun-notice]").waitFor();
+  await mappingRow(ISIN.IND).getByText(/EXOTHER on NSE/).waitFor();
+  assert.equal(await card.getByRole("radio", { name: /^EXIND/ }).isChecked(), true);
   await card.getByRole("button", { name: "Confirm this listing" }).click();
   await mappingRow(ISIN.IND).getByText(/EXOTHER on NSE/).waitFor();
   await card.getByText("Something this confirmation depends on changed").waitFor();
@@ -1748,15 +1752,41 @@ for (const heldPhase of ["change check", "discovery"]) {
       : window.staleSettingsSearch.queries.includes("EXIND"), heldPhase);
     await button("Clear all").click();
     await row.getByRole("button", { name: "Change listing…" }).waitFor();
+    const before = (await h(() => window.harness.calls())).length;
     await h(async () => {
       window.harness.releaseCalls("change check");
       window.staleSettingsSearch.release();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
+    if (heldPhase === "change check") {
+      const calls = (await h(() => window.harness.calls())).slice(before);
+      assert.deepEqual(calls.filter((name) => name === "listAccounts" || name === "storageGet"), []);
+    }
     assert.deepEqual(await h(() => window.staleSettingsSearch.queries), heldPhase === "discovery" ? ["EXIND"] : []);
     assert.equal(await row.locator("[data-listing-card]").count(), 0);
   });
 }
+
+test("browser listings: Clear all stops ranking a held ticker reply", { skip }, async () => {
+  await reset();
+  await check(S01(), "retired ranking setup");
+  await changeListing(ISIN.IND);
+  const picker = mappingRow(ISIN.IND).locator("[data-listing-card]");
+  await picker.getByRole("radio", { name: /^EXIND/ }).waitFor();
+  await h(() => window.harness.holdCalls("searchTicker", "EXIND.NS", "ranking"));
+  await picker.getByRole("textbox").fill("EXIND.NS");
+  await picker.getByRole("button", { name: "Search", exact: true }).click();
+  await frame.waitForFunction(() => window.harness.heldCalls("ranking") === 1);
+  await button("Clear all").click();
+  await picker.waitFor({ state: "detached" });
+  const calls = await h(async () => {
+    const before = window.harness.calls().length;
+    window.harness.releaseCalls("ranking");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return window.harness.calls().slice(before);
+  });
+  assert.deepEqual(calls.filter((name) => name === "storageGet"), []);
+});
 
 test("browser turns: Clear all stops first-run discovery after a held query", { skip }, async () => {
   await reset();

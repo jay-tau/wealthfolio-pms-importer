@@ -1472,8 +1472,7 @@ test("mounted: a retired screen's search that comes back after a read ranks noth
   });
   await p.evaluate(() => window.harness.release("MADE-UP"));
   await p.waitForTimeout(300);
-  // The search's own ranking (it was in flight, one owner read per result) finishes; no second one starts.
-  assert.equal(await p.evaluate(() => window.ownerReads), 2, "no ranking again after the screen was retired");
+  assert.equal(await p.evaluate(() => window.ownerReads), 0, "no ownership reads after the screen was retired");
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();
@@ -1505,8 +1504,7 @@ test("mounted: a retired screen's search released by its replacement's layout ef
   });
   await p.getByText("ISIN INE000Y01012").waitFor({ state: "detached" });
   await p.waitForTimeout(300);
-  // The search's own ranking (it was in flight, one owner read per result) finishes; no second one starts.
-  assert.equal(await p.evaluate(() => window.ownerReads), 2, "no ranking again after the screen was retired");
+  assert.equal(await p.evaluate(() => window.ownerReads), 0, "no ownership reads after the screen was retired");
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();

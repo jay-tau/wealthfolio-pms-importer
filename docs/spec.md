@@ -1593,8 +1593,8 @@ Step 8's reading of the page:
   first-run answer such as Repair or single or bulk listing confirmation) run one at a time, each holding the turn to its end: an import until its outcome shows, a Settings
   action until the panel is read again and the drop's re-check has started, a first-run answer through
   its read-back, and a clear until it says
-  so. While one runs, the others' buttons and file selection controls are off, so no drop is replaced under a
-  write and no write's follow-up lands on another drop.
+  so. While one holds the turn, the page rejects competing writes and disables file controls.
+  This keeps the selection in place through each write and its follow-up.
 
 ## 9. Unsupported rows
 
