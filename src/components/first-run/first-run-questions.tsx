@@ -15,7 +15,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  type FirstRunState, type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, HostError, chooseAccount, confirmListing,
+  type FirstRunState, type HostAccount, type HostDeps, type ListingOption, type ListingQuestion, type ListingSuggestions, HostError, chooseAccount, confirmListing,
   createAccount, firstRunState, rankResults, reconcileCreate, searchListings, suggestListings,
 } from "../../host/index.ts";
 import type { Statement } from "../../wealthspectrum/types.ts";
@@ -103,7 +103,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   /** The screen was retired (a new drop's questions replaced it): it starts no read and lands none. */
   const retired = useRef(false);
   /** The read in flight, which the next one waits for: one read at a time. */
-  const inflight = useRef<Promise<void> | undefined>(undefined);
+  const inflight = useRef<Promise<boolean | undefined> | undefined>(undefined);
   /** An answer in progress (set synchronously, before React re-renders): a second click waits for nothing. */
   const acting = useRef(false);
   /**
@@ -122,7 +122,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
    * listing another card took meanwhile never shows as free.
    */
   const searchFor = useCallback((isin: string, run: () => Promise<ListingSuggestions>, fresh: boolean, name: string) => {
-    const start = (run: () => Promise<ListingSuggestions>, fresh: boolean) => {
+    const start = (run: () => Promise<ListingSuggestions>, fresh: boolean): Promise<boolean> => {
       const id = (latest.current.get(isin) ?? 0) + 1;
       latest.current.set(isin, id);
       settledNow.current.set(isin, "searching");
@@ -131,16 +131,17 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
         const was = c[isin] ?? { searching: true, search: 0 };
         return { ...c, [isin]: { ...was, searching: true, searchProblem: undefined, search: was.search + (fresh ? 1 : 0), ...(fresh ? { refusal: undefined } : {}) } };
       });
-      run().then(
+      return run().then(
         (suggestions) => {
           // A retired screen applies nothing and ranks nothing again.
-          if (retired.current || latest.current.get(isin) !== id) return;
+          if (retired.current || latest.current.get(isin) !== id) return false;
           if (readsLanded.current !== since && suggestions.options.length > 0) {
             const results = suggestions.options.map((o) => o.result);
-            start(() => rankResults(deps.host, isin, results, name, undefined, suggestions.hasNse), false);
+            return start(() => rankResults(deps.host, isin, results, name, undefined, suggestions.hasNse), false);
           } else {
             settledNow.current.set(isin, suggestions);
             setCards((c) => ({ ...c, [isin]: { ...c[isin], suggestions, searching: false } }));
+            return true;
           }
         },
         (e) => {
@@ -148,14 +149,15 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
           // error, and the search controls.
           // (Equivalent mutant, step 7 round 11 sweep Q4: a failure ranks nothing, and a retired
           // screen's state goes nowhere; checked as the result is.)
-          if (retired.current || latest.current.get(isin) !== id) return;
+          if (retired.current || latest.current.get(isin) !== id) return false;
           const none: ListingSuggestions = { options: [], searched: true };
           settledNow.current.set(isin, none);
           setCards((c) => ({ ...c, [isin]: { ...c[isin], suggestions: { ...none, hasNse: c[isin]?.suggestions?.hasNse }, searching: false, searchProblem: problemText(e) } }));
+          return false;
         },
       );
     };
-    start(run, fresh);
+    return start(run, fresh);
   }, [deps]);
 
   const readOnce = useCallback(async () => {
@@ -166,7 +168,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
     try {
       const startedAt = deps.clock.monotonic();
       const fresh = await firstRunState(deps, statement);
-      if (retired.current || epoch.current !== mine) return;
+      if (retired.current || epoch.current !== mine) return false;
       setState(fresh);
       setLoadProblem(undefined);
       // Storage is the truth now: local answers no longer stand in for it.
@@ -178,13 +180,16 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       // Each open card's results ranked again against what storage says now (another card's
       // confirmation may have taken a listing it preselected), without asking the provider again.
       // A card still searching ranks its results again when they come (searchFor).
+      const rankings = [];
       for (const q of fresh.listingQuestions) {
         const cached = settledNow.current.get(q.isin);
         if (cached === undefined || cached === "searching" || cached.options.length === 0) continue;
-        searchFor(q.isin, () => rankResults(deps.host, q.isin, cached.options.map((o) => o.result), q.name, undefined, cached.hasNse), false, q.name);
+        rankings.push(searchFor(q.isin, () => rankResults(deps.host, q.isin, cached.options.map((o) => o.result), q.name, undefined, cached.hasNse), false, q.name));
       }
+      return (await Promise.all(rankings)).every(Boolean);
     } catch (e) {
       if (epoch.current === mine) setLoadProblem(problemText(e));
+      return false;
     } finally {
       if (epoch.current === mine) setReading(false);
     }
@@ -277,23 +282,32 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   // C2's period gate: nothing is asked for files outside the dates the add-on handles.
   if (state.outOfRange) return <p role="alert" className="text-destructive text-sm">{OUT_OF_RANGE}</p>;
   // A refusal is the card's own (not a search's): rankings and reads after it keep it.
-  const confirm = async (isin: string, option: ListingOption, requireUnmapped = false) => {
-      setCards((c) => ({ ...c, [isin]: { ...c[isin], refusal: undefined } }));
-      try {
-        const r = await confirmListing(deps.host, deps.locks, isin, option, deps, requireUnmapped);
-        if (!r.ok) setCards((c) => ({ ...c, [isin]: { ...c[isin], refusal: CONFIRM_REFUSED[r.reason] } }));
-        else setAnswered((a) => new Set([...a, isin]));
-        return r.ok;
-      } catch (e) {
-        setCards((c) => ({ ...c, [isin]: { ...c[isin], refusal: problemText(e) } }));
-        return false;
+  const confirm = async (question: ListingQuestion, option: ListingOption) => {
+    const { isin, mapping } = question;
+    let refusal: string | undefined;
+    try {
+      const current = settledNow.current.get(isin);
+      const latestOption = current && current !== "searching" && current.options.find((item) => item.result === option.result);
+      if (!latestOption || latestOption.blocked.length > 0) refusal = CONFIRM_REFUSED.changed;
+      else {
+        const result = await confirmListing(deps.host, deps.locks, isin, option, deps, { mapping });
+        if (!result.ok) refusal = CONFIRM_REFUSED[result.reason];
+        else setAnswered((answers) => new Set([...answers, isin]));
       }
+    } catch (error) {
+      refusal = problemText(error);
+    }
+    const refreshed = await reload();
+    setCards((current) => ({ ...current, [isin]: { ...current[isin], refusal } }));
+    if (refusal) setNotice(refusal);
+    return refreshed && !refusal;
   };
-  const matched = listingQuestions.flatMap(({ isin, name }) => {
-    const card = cards[isin];
+  const matched = listingQuestions.flatMap((question) => {
+    const card = cards[question.isin];
     const index = card?.suggestions?.preselected;
     const option = index === undefined ? undefined : card?.suggestions?.options[index];
-    return !manualCards.has(isin) && !card?.searching && option && option.blocked.length === 0 ? [{ isin, name, option, suggestions: card.suggestions }] : [];
+    return !question.mapping && !manualCards.has(question.isin) && !card?.searching && option && option.blocked.length === 0
+      ? [{ question, option }] : [];
   });
 
   // The notice reconciled with the choice storage shows now. "That choice stands" only while a choice
@@ -370,17 +384,8 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       {listingQuestions.length > 0 && <p>An ISIN is shared by the NSE and BSE listings of the same security.</p>}
       {matched.length > 0 && (
         <button type="button" disabled={locked} onClick={() => void act(async () => {
-          try {
-            for (const { isin, name, option, suggestions } of matched) {
-              if (retired.current) break;
-              const fresh = await firstRunState(deps, statement);
-              if (!fresh.listingQuestions.some((q) => q.isin === isin)) break;
-              const ranked = await rankResults(deps.host, isin, suggestions?.options.map((o) => o.result) ?? [], name, undefined, suggestions?.hasNse);
-              if (retired.current || ranked.preselected === undefined || ranked.options[ranked.preselected]?.result !== option.result) break;
-              if (!await confirm(isin, option, true)) break;
-            }
-          } catch (e) {
-            setLoadProblem(problemText(e));
+          for (const { question, option } of matched) {
+            if (retired.current || !await confirm(question, option)) break;
           }
         })}>Confirm all matched</button>
       )}
@@ -404,7 +409,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
               return searchListings(deps.host, q.isin, text, q.name, (evidence ?? true) || Boolean(card.suggestions?.hasNse));
             }, true, q.name)}
             onPick={() => setManualCards((current) => new Set([...current, q.isin]))}
-            onConfirm={(option) => void act(async () => { await confirm(q.isin, option); })}
+            onConfirm={(option) => void act(async () => { await confirm(q, option); })}
           />
         );
       })}

@@ -660,7 +660,7 @@ export type ConfirmResult =
  * mapping (still the new listing), before the old key's delete; and the listing's owner, then the
  * mapping, before an owner key's repair. "changed" when one of them isn't what it was.
  */
-export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, option: ListingOption, session?: Session, requireUnmapped = false): Promise<ConfirmResult> {
+export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, option: ListingOption, session?: Session, expected?: { mapping: StoredListing | undefined }): Promise<ConfirmResult> {
   return locks.run(LISTINGS_LOCK, async () => {
     // Only a valid ISIN is ever written to the index (readIndex refuses anything else).
     if (!isIsin(isin)) return { ok: false, reason: "not-isin" };
@@ -672,7 +672,7 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     if (fixed || !listing) return { ok: false, reason: fixed ?? "no-canonical" };
     const existing = await readListing(host, isin);
     if (listing.exchangeMic === BSE_MIC && existing?.exchangeMic === NSE_MIC) return { ok: false, reason: "not-nse" };
-    if (requireUnmapped && existing) return { ok: false, reason: "changed" };
+    if (expected && (existing && serializeListing(existing)) !== (expected.mapping && serializeListing(expected.mapping))) return { ok: false, reason: "changed" };
     if (existing && sameListing(existing, listing)) {
       // The same listing again: it's this ISIN's, so what an interrupted confirmation left out is
       // written again: the index entry, and the owner key if it's missing.
@@ -685,7 +685,7 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
       if (block) return { ok: false, reason: block };
     }
     const { owner, keyValue } = await listingOwnership(host, listing);
-    if (requireUnmapped && keyValue !== option.ownerKeyValue) return { ok: false, reason: "changed" };
+    if (expected && keyValue !== option.ownerKeyValue) return { ok: false, reason: "changed" };
     if (owner !== undefined && owner !== isin) return { ok: false, reason: "listing-taken" };
     if (option.result.existingAssetId) {
       const assetHolder = await assetOwner(host, option.result.existingAssetId);
@@ -696,9 +696,9 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     const ownerKey = listingOwnerKey(listing.exchangeMic, listing.symbol);
     groupStarts("listing-owner");
     // The final read and write still have the single-call race accepted in §7.2.
-    if (requireUnmapped && await readListing(host, isin)) return { ok: false, reason: "changed" };
+    if (expected && await storageRead(host, listingKey(isin)) !== (existing ? serializeListing(existing) : null)) return { ok: false, reason: "changed" };
     const { owner: ownerNow, keyValue: keyValueNow } = await listingOwnership(host, listing);
-    if (requireUnmapped && keyValueNow !== option.ownerKeyValue) return { ok: false, reason: "changed" };
+    if (expected && keyValueNow !== option.ownerKeyValue) return { ok: false, reason: "changed" };
     if (ownerNow !== undefined && ownerNow !== isin) return { ok: false, reason: "listing-taken" };
     await storageWrite(host, ownerKey, isin);
     // The mapping's own validation group: on a change, the whole guard again (accounts, records,

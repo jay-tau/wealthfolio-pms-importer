@@ -15,6 +15,7 @@ export interface ListingQuestion {
   isin: string;
   /** The name the reports print for it (shown on the card with the ISIN). */
   name: string;
+  mapping?: NonNullable<Awaited<ReturnType<typeof readListings>>[string]>;
 }
 
 export interface FirstRunState {
@@ -60,7 +61,7 @@ export async function firstRunState(deps: HostDeps, statement: Pick<Statement, "
   const listingQuestions: ListingQuestion[] = [];
   for (const [isin, name] of traded) {
     const l = listings[isin];
-    if (l === undefined || (await listingOwner(deps.host, l)) !== isin) listingQuestions.push({ isin, name });
+    if (l === undefined || (await listingOwner(deps.host, l)) !== isin) listingQuestions.push(l ? { isin, name, mapping: l } : { isin, name });
   }
   return {
     fingerprint, ...(account ? { account } : {}), ...(accountQuestion ? { accountQuestion } : {}),
