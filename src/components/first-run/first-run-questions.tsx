@@ -15,8 +15,8 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  type FirstRunState, type HostAccount, type HostDeps, type ListingOption, type ListingQuestion, type ListingSuggestions, HostError, chooseAccount, confirmListing,
-  createAccount, firstRunState, rankResults, readListing, reconcileCreate, sameListing, searchListings, suggestListings,
+  type FirstRunState, type HostAccount, type HostDeps, type ListingOption, type ListingQuestion, type ListingSuggestions, type StoredListing, HostError, chooseAccount, confirmListing,
+  createAccount, firstRunState, rankResults, readListing, reconcileCreate, searchListings, serializeListing, suggestListings,
 } from "../../host/index.ts";
 import type { Statement } from "../../wealthspectrum/types.ts";
 import { AccountPicker } from "./account-picker.tsx";
@@ -290,6 +290,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
     setCards((current) => ({ ...current, [isin]: { ...current[isin], refusal: undefined } }));
     setListingRefusal(undefined);
     let refusal: string | undefined;
+    let confirmed: StoredListing | undefined;
     setStale(true);
     try {
       const current = settledNow.current.get(isin);
@@ -298,7 +299,10 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       else {
         const result = await confirmListing(deps.host, deps.locks, isin, latestOption, deps, { mapping });
         if (!result.ok) refusal = CONFIRM_REFUSED[result.reason];
-        else setAnswered((answers) => new Set([...answers, isin]));
+        else {
+          confirmed = result.listing;
+          setAnswered((answers) => new Set([...answers, isin]));
+        }
       }
     } catch (error) {
       refusal = problemText(error);
@@ -308,7 +312,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
     if (batch && !refusal) {
       try {
         const saved = refreshed && await readListing(deps.host, isin);
-        if (!saved || !option.listing || !sameListing(saved, option.listing) ||
+        if (!saved || !confirmed || serializeListing(saved) !== serializeListing(confirmed) ||
           currentQuestions.current.some((open) => open.isin === isin)) refusal = CONFIRM_REFUSED.changed;
       } catch (error) {
         refusal = problemText(error);

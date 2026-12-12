@@ -109,7 +109,7 @@ window.harness = {
     const real = host.searchTicker.bind(host);
     const automatic = new Set([
       ...Object.values(EXCHANGE_ASSET.listings).flatMap(([symbol, , , name]) => [symbol, name]),
-      ...host.tickers.map(({ result }) => result.canonicalSymbol),
+      ...host.tickers.filter(({ isins }) => isins?.length).map(({ result }) => result.canonicalSymbol),
     ]);
     host.searchTicker = (q) => /^IN[A-Z0-9]{10}$/.test(q) || automatic.has(q)
       ? real(q) : new Promise((resolve) => searches.push({ q, release: () => resolve(real(q)) }));
