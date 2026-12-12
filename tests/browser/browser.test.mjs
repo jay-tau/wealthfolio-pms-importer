@@ -1619,3 +1619,50 @@ test("browser turns: Clear all invalidates Import in the same turn", { skip }, a
   assert.equal(await h(() => window.harness.snapshot()), before);
   assert.equal(await frame.locator("[data-writing]").count(), 0);
 });
+
+test("browser: overlapping uploads preserve removals and unreadable files can be removed", { skip }, async () => {
+  await reset();
+  await dropFiles([S01().bankBook]);
+  await settleChecked();
+  await h(() => {
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function () {
+      if (this.size === 7) return Promise.reject(new Error("private read failure"));
+      if (this.size !== 8) return read.call(this);
+      return new Promise((resolve) => {
+        (window.releaseUploads ??= []).push(() => resolve(read.call(this)));
+      });
+    };
+  });
+  await dropFiles(["held,csv"], { append: true });
+  await frame.waitForFunction(() => window.releaseUploads?.length === 1);
+  await button("Remove file 1").click();
+  await dropFiles(["bad,csv"], { append: true });
+  await frame.waitForFunction(() => window.releaseUploads?.length >= 2);
+  await h(() => window.releaseUploads.splice(0).forEach((release) => release()));
+  await settleChecked();
+  const list = frame.getByRole("list", { name: "Selected files" });
+  assert.equal(await list.getByRole("listitem").count(), 2);
+  assert.doesNotMatch(await list.textContent(), /Bank Book/);
+  assert.match((await screen()).text, /File 2 could not be read/);
+  await button("Remove file 2").click();
+  await settleChecked();
+  assert.equal(await list.getByRole("listitem").count(), 1);
+});
+
+test("browser: two fresh reports of the same kind keep the corrected bytes", { skip }, async () => {
+  await reset();
+  const good = read(S01().bankBook);
+  const bad = good.replace(/From \d\d\/\d\d\/\d{4}/, "From 01/01/2020");
+  assert.notEqual(bad, good);
+  await dropFiles([Buffer.from(bad), Buffer.from(good)]);
+  await settleChecked();
+  const list = frame.getByRole("list", { name: "Selected files" });
+  assert.equal(await list.getByRole("listitem").count(), 1);
+  await frame.getByText(/Replaced the Bank Book/).waitFor();
+  assert.doesNotMatch(await list.textContent(), /private-statement/);
+  await dropFiles(Object.values(S01()).filter((file) => file !== S01().bankBook), { append: true });
+  if (await settle() === "first-run") await answerFirstRun();
+  await settleChecked();
+  assert.equal((await screen()).importEnabled, true);
+});

@@ -221,7 +221,7 @@ export function ImportPage({ deps, spawn }: {
     setBusy({ kind: "reading", stage: "read", since: Date.now() });
     const live = () => current(mine.id) && shown.current.id === dropId;
     try {
-      const next = selected.current.filter((entry) => !("overflow" in entry));
+      const next = selected.current.filter((entry): entry is SelectedFile => !("overflow" in entry));
       const queue = [...selected.current.flatMap((entry) => "overflow" in entry ? [entry.overflow] : []), ...pending.current];
       const overflow: Entry[] = [];
       const replaced: string[] = [];
