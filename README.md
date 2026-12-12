@@ -175,8 +175,8 @@ still uses it. Results report retained scratch as `phaseB.scratch: "retained"`. 
 continues to fail after the pre-scan retry, the server may remain running until recovery.
 The proof then rewrites the recovery record as `unconfirmed` and prints the `docker-recovery`
 notice before console scoring starts. If that rewrite fails, the record may still say `pending`;
-the notice then carries the engine ID and the container and network names itself, and the final
-cleanup retries the rewrite.
+the notice then carries the engine ID and the container and network names itself, and, if removal
+remains unconfirmed, the final cleanup retries the rewrite.
 
 The proof trusts the root-owned Docker socket to serve the same daemon throughout the run and
 recovery. Engine-ID checks catch accidental changes, such as a different context, a repointed

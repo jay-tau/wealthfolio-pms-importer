@@ -1343,6 +1343,7 @@ for (const scenario of ["persistent", "retry succeeds", "write fails", "fallback
     let cleanupFailed = false;
     let scored = false;
     let cleanedUp;
+    let bodyPassed = false;
     try {
       const run = runner.withServer("ui", Buffer.alloc(0), async () => {}, {
         symbols: [],
@@ -1373,9 +1374,12 @@ for (const scenario of ["persistent", "retry succeeds", "write fails", "fallback
           containerName: host.containerName, networkName: host.networkName,
         });
       }
+      bodyPassed = true;
     } finally {
-      // Always restore TMPDIR and run the final cleanup, even after a failed assertion above.
-      cleanedUp = runner.cleanup();
+      // Always restore TMPDIR and run the final cleanup, even after a failed assertion above,
+      // without letting a cleanup error replace that earlier failure.
+      try { cleanedUp = runner.cleanup(); }
+      catch (error) { if (bodyPassed) throw error; }
     }
     assert.equal(cleanedUp, succeeds);
     assert.equal(host.recovery.length, succeeds ? 0 : scenario === "write fails" ? 2 : 1);
