@@ -737,3 +737,17 @@ test("listings: an exact BSE table hit waits for same-security NSE discovery", a
   const fallback = await suggestListings(host, isin, "Moonwork Ltd", table);
   assert.equal(fallback.options[fallback.preselected!]?.listing?.exchangeMic, "XBOM");
 });
+
+test("listings: an existing generic equity needs explicit review even for an exact ETF name", async () => {
+  const { host } = world();
+  const result = {
+    symbol: "CLOUDETF.NS", canonicalSymbol: "CLOUDETF", canonicalExchangeMic: "XNSE",
+    currency: "INR", quoteType: "EQUITY", shortName: "Cloud ETF", existingAssetId: "asset-cloud",
+  };
+  for (const [isin, name] of [["INF000Z01018", "Cloud ETF"], ["INE99ZZ01015", "Cloud ETF"]]) {
+    const ranked = await rankResults(host, isin!, [result], name);
+    assert.deepEqual(ranked.options[0]?.blocked, []);
+    assert.equal(ranked.options[0]?.kind, "unknown");
+    assert.equal(ranked.preselected, undefined);
+  }
+});

@@ -455,7 +455,7 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
       typeof value === "string" && (/ETF|BEES/i.test(value) || normalizeName(value) === normalizeName(name)));
     const exactEtf = listing !== undefined && ((listing.exchangeMic === NSE_MIC && listing.symbol === nse)
       || (listing.exchangeMic === BSE_MIC && listing.symbol === bse));
-    options.push({ result, listing, blocked, owner, kind: etf && (namedEtf || exactEtf) && supportedKind(result) ? "fits" : kindOf(isin, result) });
+    options.push({ result, listing, blocked, owner, kind: etf && !isExistingResult(result) && (namedEtf || exactEtf) && supportedKind(result) ? "fits" : kindOf(isin, result) });
   }
   const top = (o: ListingOption) => o.listing?.exchangeMic === NSE_MIC && o.listing.quoteCcy === INR;
   const ordered = [...options.filter(top), ...options.filter((o) => !top(o))];
@@ -466,7 +466,7 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
       : listing?.exchangeMic === NSE_MIC && listing.quoteCcy === INR;
     return identity && nameMatches(result, normalized);
   });
-  const pre = matches.length === 1 && matches[0]?.blocked.length === 0 && matches[0].kind !== "differs"
+  const pre = matches.length === 1 && matches[0]?.blocked.length === 0 && matches[0].kind === "fits"
     ? ordered.indexOf(matches[0]) : -1;
   return { options: ordered, ...(hasNse ? { hasNse } : {}), ...(pre >= 0 ? { preselected: pre } : {}), searched: true };
 }
