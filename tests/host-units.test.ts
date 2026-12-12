@@ -1127,3 +1127,64 @@ test("listings: repair refuses an intervening clear even when ownership was rest
   assert.deepEqual(await repairListing(host, deps.locks, IND, saved), { ok: false, reason: "changed" });
   assert.equal(host.storage.get(key), serializeListing(listing));
 });
+
+test("listings: conflicting exact names stop discovery without preselection", async () => {
+  const { host } = world();
+  host.searchTicker = async (query) => {
+    assert.equal(query, "EXIND");
+    const result = { symbol: "EXIND.NS", canonicalSymbol: "EXIND", canonicalExchangeMic: "XNSE",
+      currency: "INR", quoteType: "EQUITY", shortName: "EXAMPLE INDUSTRIES LTD" };
+    return [result, { ...result, shortName: "ANOTHER EXAMPLE LTD" }];
+  };
+  const ranked = await suggestListings(host, IND, "EXAMPLE INDUSTRIES LTD");
+  assert.deepEqual(ranked.options[0]?.blocked, []);
+  assert.equal(ranked.preselected, undefined);
+});
+
+test("listings: first-run ranking allows the saved BSE scrip to be reconfirmed", async () => {
+  const { host } = world();
+  const result = { symbol: "999902.BO", canonicalSymbol: "999902", canonicalExchangeMic: "XBOM",
+    currency: "INR", quoteType: "EQUITY" };
+  const table = { [IND]: ["", "999901", "share"] };
+  const saved = { symbol: "999902", exchangeMic: "XBOM", quoteCcy: "INR", instrumentType: "EQUITY" };
+  assert.deepEqual((await rankResults(host, IND, [result], "", table)).options[0]?.blocked, ["bse-scrip"]);
+  assert.deepEqual((await rankResults(host, IND, [result], "", table, saved)).options[0]?.blocked, []);
+});
+
+test("listings: retiring discovery during a held query prevents follow-up queries", async () => {
+  const { host } = world();
+  let active = true;
+  let entered!: () => void;
+  let release!: () => void;
+  const searching = new Promise<void>((resolve) => { entered = resolve; });
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const queries: string[] = [];
+  host.searchTicker = async (query) => {
+    queries.push(query);
+    entered();
+    await held;
+    return [];
+  };
+  const lookup = suggestListings(host, IND, "EXAMPLE INDUSTRIES LTD", undefined, undefined, () => active);
+  await searching;
+  active = false;
+  release();
+  await lookup;
+  assert.deepEqual(queries, ["EXIND"]);
+});
+
+test("listings: Clear refuses a deleted successor binding", async () => {
+  const { clearDeletedAsset } = await import("../src/host/index.ts");
+  const { host, deps } = world();
+  host.build = "web";
+  const old = host.addAsset({ symbol: "EXIND" });
+  const next = host.addAsset({ symbol: "EXIND" });
+  host.deleteAsset(old.id);
+  host.deleteAsset(next.id);
+  const expected = { symbol: "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY", assetId: old.id };
+  const key = listingKey(IND);
+  const successor = serializeListing({ ...expected, assetId: next.id });
+  host.storage.set(key, successor);
+  assert.deepEqual(await clearDeletedAsset(host, deps.locks, IND, expected), { ok: false, reason: "changed" });
+  assert.equal(host.storage.get(key), successor);
+});

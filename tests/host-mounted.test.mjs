@@ -135,6 +135,18 @@ window.harness = {
 const bundle = join(temporary, "bundle.js");
 await esbuild.build({
   entryPoints: [entry], outfile: bundle, bundle: true, format: "iife", platform: "browser", jsx: "automatic", logLevel: "silent",
+  plugins: [{
+    name: "observe-settled-search-before-render",
+    setup(build) {
+      build.onLoad({ filter: /first-run-questions\.tsx$/ }, async ({ path }) => {
+        const { readFile } = await import("node:fs/promises");
+        const source = await readFile(path, "utf8");
+        const marker = "settledNow.current.set(isin, suggestions);";
+        assert.ok(source.includes(marker));
+        return { loader: "tsx", contents: source.replace(marker, marker + "\nwindow.beforeSearchRender?.(isin);") };
+      });
+    },
+  }],
   define: { "process.env.NODE_ENV": '"production"' },
 });
 const script = (await import("node:fs/promises")).readFile(bundle, "utf8");
@@ -1746,7 +1758,14 @@ test("mounted: a match that settles mid-batch requires separate confirmation", {
     host.hooks.push(async ({ name, phase, args }) => {
       if (name === "storageSet" && phase === "before" && args[0] === "isin:" + a[1]) {
         release();
-        await new Promise((resolve) => setTimeout(resolve, 200));
+        await new Promise((resolve) => {
+          const observer = new MutationObserver(() => {
+            if (![...document.querySelectorAll('input[type="radio"]:checked')].some((input) => input.closest("label")?.textContent.includes("EXPOW"))) return;
+            observer.disconnect();
+            resolve();
+          });
+          observer.observe(document.body, { childList: true, subtree: true });
+        });
       }
     });
     window.harness.firstRun(c, [a, b]);
@@ -1757,6 +1776,92 @@ test("mounted: a match that settles mid-batch requires separate confirmation", {
   await p.waitForFunction(() => [...document.querySelectorAll("button")].some(
     (button) => button.textContent === "Confirm this listing" && !button.disabled));
   assert.equal(await p.evaluate(() => window.harness.host.storage.has("isin:INE000Y01012")), false);
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
+test("mounted: an unrendered match cannot join a batch", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a, b]) => {
+    const { host } = window.harness;
+    const search = host.searchTicker.bind(host);
+    const pending = new Promise((resolve) => { window.releasePower = resolve; });
+    host.searchTicker = async (query) => {
+      if (query === "EXPOW") await pending;
+      return search(query);
+    };
+    window.beforeSearchRender = (isin) => {
+      if (isin !== b[1]) return;
+      delete window.beforeSearchRender;
+      window.wasSearching = document.body.textContent.includes("Searching…");
+      [...document.querySelectorAll("button")].find((button) => button.textContent === "Confirm all matched").click();
+    };
+    window.harness.firstRun(c, [a, b]);
+  }, [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByRole("button", { name: "Confirm all matched" }).waitFor();
+  await p.waitForFunction(() => [...document.querySelectorAll("button")].some(
+    (button) => button.textContent === "Confirm all matched" && !button.disabled));
+  await p.evaluate(() => window.releasePower());
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await p.waitForFunction(() => [...document.querySelectorAll("button")].some(
+    (button) => button.textContent === "Confirm this listing" && !button.disabled));
+  assert.equal(await p.evaluate(() => window.wasSearching), true);
+  assert.equal(await p.evaluate(() => window.harness.host.storage.has("isin:INE000Y01012")), false);
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
+test("mounted: a bulk write is acknowledged when another card cannot rerank", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a, b]) => {
+    const { host } = window.harness;
+    let written = false;
+    host.hooks.push(({ name, phase, args }) => {
+      if (name === "storageSet" && phase === "after" && args[0] === "isin:" + a[1]) written = true;
+      if (written && name === "storageGet" && phase === "before" && args[0] === "listing:584e5345:4558504f57") {
+        throw new Error("rerank failed");
+      }
+    });
+    window.harness.firstRun(c, [a, b]);
+  }, [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => document.querySelectorAll("input[type=radio]:checked").length === 2);
+  await p.getByRole("button", { name: "Confirm all matched" }).click();
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await p.getByText("A call to Wealthfolio failed").waitFor();
+  await p.waitForFunction(() => !document.querySelector('input[aria-label^="Search for"]')?.disabled);
+  assert.equal(await p.getByText("Something this confirmation depends on changed").count(), 0);
+  assert.deepEqual(await p.evaluate(() => ["INE000X01014", "INE000Y01012"].map(
+    (isin) => window.harness.host.storage.has("isin:" + isin))), [true, false]);
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
+test("mounted: replacing a statement stops its held discovery from sending another query", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => {
+    const { host } = window.harness;
+    window.oldQueries = [];
+    const held = new Promise((resolve) => { window.releaseOldDiscovery = resolve; });
+    host.searchTicker = async (query) => {
+      window.oldQueries.push(query);
+      await held;
+      return [];
+    };
+    window.harness.firstRun(c, [a]);
+  }, [CLIENT, IND]);
+  await p.waitForFunction(() => window.oldQueries.length === 1);
+  await p.evaluate(() => window.harness.firstRun("MADE-UP REPLACEMENT", []));
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await p.evaluate(async () => {
+    window.releaseOldDiscovery();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  assert.deepEqual(await p.evaluate(() => window.oldQueries), ["EXIND"]);
   await quiet();
   await p.close();
   assert.deepEqual(errors, []);

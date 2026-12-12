@@ -505,7 +505,7 @@ function belongsToAnotherIsin(table: ExchangeTable, isin: string, listing: Store
   return owner !== undefined && owner !== isin;
 }
 
-export async function rankResults(host: HostPort, isin: string, results: readonly SearchResult[], name = "", sourceTable?: ExchangeTable): Promise<ListingSuggestions> {
+export async function rankResults(host: HostPort, isin: string, results: readonly SearchResult[], name = "", sourceTable?: ExchangeTable, saved?: StoredListing): Promise<ListingSuggestions> {
   const loaded = sourceTable ?? await loadExchangeTable(host);
   const table = loaded ?? {};
   const options: ListingOption[] = [];
@@ -516,7 +516,7 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
     const listing = listingOf(result);
     const blocked = listingIssues(listing);
     if (listing && belongsToAnotherIsin(table, isin, listing)) blocked.push("other-isin");
-    if (listing?.exchangeMic === BSE_MIC) {
+    if (listing?.exchangeMic === BSE_MIC && !(saved && sameListing(saved, listing))) {
       if (nse || !bse) blocked.push("not-nse");
       else if (!matchesTableSymbol(listing, undefined, bse)) blocked.push("bse-scrip");
     }
@@ -547,7 +547,7 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
   return { options: ordered, ...(tableDate ? { tableDate } : {}), ...(!loaded ? { tableUnavailable: true, ...(damagedExchangeData.has(host) ? { tableDamaged: true } : {}) } : {}), ...(pre >= 0 ? { preselected: pre } : {}), searched: true };
 }
 
-export async function suggestListings(host: HostPort, isin: string, name = "", sourceTable?: ExchangeTable): Promise<ListingSuggestions> {
+export async function suggestListings(host: HostPort, isin: string, name = "", sourceTable?: ExchangeTable, saved?: StoredListing, active = () => true): Promise<ListingSuggestions> {
   if (!isIsin(isin)) return { options: [], searched: false };
   const loaded = sourceTable ?? await loadExchangeTable(host);
   const table = loaded ?? {};
@@ -555,15 +555,15 @@ export async function suggestListings(host: HostPort, isin: string, name = "", s
   const queries = new Set<string>();
   const [nse, bse] = exchangeEntry(isin, table) ?? [];
   const rank = async () => {
-    const ranked = await rankResults(host, isin, results, name, table);
+    const ranked = await rankResults(host, isin, results, name, table, saved);
     return loaded ? ranked : { ...ranked, tableUnavailable: true, ...(damagedExchangeData.has(host) ? { tableDamaged: true } : {}) };
   };
-  const exact = (ranked: ListingSuggestions) => ranked.options.some(({ listing, blocked, result }) =>
-    listing && blocked.length === 0 && !conflictingIdentity.has(result) &&
+  const exact = (ranked: ListingSuggestions) => ranked.options.some(({ listing, blocked }) =>
+    listing && blocked.length === 0 &&
     matchesTableSymbol(listing, nse, nse ? undefined : bse));
   let ranked: ListingSuggestions = { options: [], searched: true };
   const append = async (query: string) => {
-    if (!query || queries.has(query)) return;
+    if (!active() || !query || queries.has(query)) return;
     queries.add(query);
     for (const result of await queryListings(host, query)) {
       if (!isObject(result)) continue;
@@ -592,10 +592,10 @@ export async function suggestListings(host: HostPort, isin: string, name = "", s
 }
 
 /** A search the user typed on the card. */
-export async function searchListings(host: HostPort, isin: string, text: string, name = ""): Promise<ListingSuggestions> {
+export async function searchListings(host: HostPort, isin: string, text: string, name = "", saved?: StoredListing): Promise<ListingSuggestions> {
   const query = text.trim();
   if (!query) return { options: [], searched: false };
-  return rankResults(host, isin, await queryListings(host, query), name);
+  return rankResults(host, isin, await queryListings(host, query), name, undefined, saved);
 }
 
 async function queryListings(host: HostPort, query: string): Promise<SearchResult[]> {
@@ -814,7 +814,7 @@ async function repairListingOwner(host: HostPort, isin: string, listing: StoredL
   return "ok";
 }
 
-export type ClearResult = { ok: true } | { ok: false; reason: "no-asset" | "not-deleted" };
+export type ClearResult = { ok: true } | { ok: false; reason: "no-asset" | "not-deleted" | "changed" };
 
 /**
  * Clears an ISIN's asset binding once Wealthfolio says for certain the asset is gone (spec §5), on
@@ -826,16 +826,17 @@ export type ClearResult = { ok: true } | { ok: false; reason: "no-asset" | "not-
  * there ("not-deleted"). The mapping is written first, then the old owner key deleted if it's still
  * this ISIN's: a crash between leaves an owner key no mapping names, which isn't believed.
  */
-export function clearDeletedAsset(host: HostPort, locks: KeyedQueue, isin: string): Promise<ClearResult> {
+export function clearDeletedAsset(host: HostPort, locks: KeyedQueue, isin: string, expected?: StoredListing): Promise<ClearResult> {
   return locks.run(LISTINGS_LOCK, async () => {
     if (!isIsin(isin)) return { ok: false, reason: "no-asset" };
     const mapping = await readListing(host, isin);
+    if (expected && (!mapping || serializeListing(mapping) !== serializeListing(expected))) return { ok: false, reason: "changed" };
     if (!mapping || mapping.assetId === undefined) return { ok: false, reason: "no-asset" };
     groupStarts("clear");
     if ((await readProfile(host, mapping.assetId)).kind !== "not-found") return { ok: false, reason: "not-deleted" };
     const { assetId, ...listing } = mapping;
     // The tab rule: the mapping re-read right before it's written.
-    if ((await storageRead(host, listingKey(isin))) !== serializeListing(mapping)) return { ok: false, reason: "not-deleted" };
+    if ((await storageRead(host, listingKey(isin))) !== serializeListing(mapping)) return { ok: false, reason: expected ? "changed" : "not-deleted" };
     await storageWrite(host, listingKey(isin), serializeListing(listing));
     if ((await storageRead(host, assetOwnerKey(assetId))) === isin) await storageDelete(host, assetOwnerKey(assetId));
     return { ok: true };

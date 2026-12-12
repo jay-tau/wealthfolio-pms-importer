@@ -123,7 +123,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
    * A ranking whose ownership reads a read landed during is ranked again before it shows, so a
    * listing another card took meanwhile never shows as free.
    */
-  const searchFor = useCallback((isin: string, run: () => Promise<ListingSuggestions>, fresh: boolean, name: string) => {
+  const searchFor = useCallback((isin: string, run: () => Promise<ListingSuggestions>, fresh: boolean, name: string, mapping?: StoredListing) => {
     const start = (run: () => Promise<ListingSuggestions>, fresh: boolean): Promise<boolean> => {
       const id = (latest.current.get(isin) ?? 0) + 1;
       latest.current.set(isin, id);
@@ -139,7 +139,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
           if (retired.current || latest.current.get(isin) !== id) return false;
           if (readsLanded.current !== since && suggestions.options.length > 0) {
             const results = suggestions.options.map((o) => o.result);
-            return start(() => rankResults(deps.host, isin, results, name), false);
+            return start(() => rankResults(deps.host, isin, results, name, undefined, mapping), false);
           } else {
             settledNow.current.set(isin, suggestions);
             setCards((c) => ({ ...c, [isin]: { ...c[isin], suggestions, searching: false } }));
@@ -187,9 +187,10 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       for (const q of fresh.listingQuestions) {
         const cached = settledNow.current.get(q.isin);
         if (cached === undefined || cached === "searching" || cached.options.length === 0) continue;
-        rankings.push(searchFor(q.isin, () => rankResults(deps.host, q.isin, cached.options.map((o) => o.result), q.name), false, q.name));
+        rankings.push(searchFor(q.isin, () => rankResults(deps.host, q.isin, cached.options.map((o) => o.result), q.name, undefined, q.mapping), false, q.name, q.mapping));
       }
-      return (await Promise.all(rankings)).every(Boolean);
+      await Promise.all(rankings);
+      return true;
     } catch (e) {
       if (epoch.current === mine) setLoadProblem(problemText(e));
       return false;
@@ -228,9 +229,10 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   useEffect(() => {
     for (const q of state?.listingQuestions ?? []) {
       if (searchedCards.current.has(q.isin)) continue;
-      const automatic = suggestListings(deps.host, q.isin, q.name);
+      const searchId = (latest.current.get(q.isin) ?? 0) + 1;
       searchedCards.current.add(q.isin);
-      searchFor(q.isin, () => automatic, true, q.name);
+      searchFor(q.isin, () => suggestListings(deps.host, q.isin, q.name, undefined, q.mapping,
+        () => !retired.current && latest.current.get(q.isin) === searchId), true, q.name, q.mapping);
     }
   }, [deps, state, searchFor]);
 
@@ -323,13 +325,16 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
     setListingRefusal(refusal ? { isin, text: refusal } : undefined);
     return refreshed && !refusal;
   };
-  const matched = (questions: readonly ListingQuestion[]) => questions.flatMap((question) => {
-    const suggestions = settledNow.current.get(question.isin);
+  const matched = (questions: readonly ListingQuestion[], rendered = false) => questions.flatMap((question) => {
+    const card = cards[question.isin];
+    const suggestions = rendered ? (card?.searching ? undefined : card?.suggestions) : settledNow.current.get(question.isin);
     if (!suggestions || suggestions === "searching" || suggestions.preselected === undefined ||
       question.mapping || manualCards.has(question.isin)) return [];
     const option = suggestions.options[suggestions.preselected];
     return option && option.blocked.length === 0 ? [{ question, option }] : [];
   });
+
+  const renderedMatches = matched(listingQuestions, true);
 
   // The notice reconciled with the choice storage shows now. "That choice stands" only while a choice
   // does (one gone unusable since reopens the picker). A notice asking to choose below gives way,
@@ -407,9 +412,9 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
         </>
       )}
       {listingQuestions.length > 0 && <p>An ISIN is shared by the NSE and BSE listings of the same security.</p>}
-      {matched(listingQuestions).length > 0 && (
+      {renderedMatches.length > 0 && (
         <button type="button" disabled={locked} onClick={() => void act(async () => {
-          const approved = matched(currentQuestions.current);
+          const approved = renderedMatches;
           for (const { question, option } of approved) {
             if (retired.current) break;
             const next = matched(currentQuestions.current).find((candidate) => candidate.question.isin === question.isin);
@@ -439,7 +444,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
               {...(problem ? { problem } : {})}
               onSearch={(text) => {
                 setManualCards((current) => new Set([...current, q.isin]));
-                void searchFor(q.isin, () => searchListings(deps.host, q.isin, text, q.name), true, q.name);
+                void searchFor(q.isin, () => searchListings(deps.host, q.isin, text, q.name, q.mapping), true, q.name, q.mapping);
               }}
               onPick={() => setManualCards((current) => new Set([...current, q.isin]))}
               onConfirm={(option) => void act(async () => { await confirm(q, option); }, false)}

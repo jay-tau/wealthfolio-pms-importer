@@ -599,7 +599,7 @@ order, starting at 0; a day is always complete in any export that covers it, so 
 
 A repair restores ownership for the exact persisted mapping. It checks any bound asset and keeps
 a definitively deleted binding intact so the Check Screen can clear it. An unreadable or otherwise
-invalid binding prevents repair. A BSE confirmation requires the scrip in the loaded BSE-only row.
+invalid binding prevents repair. A new BSE selection requires the scrip in the loaded BSE-only row.
 Repair and same-listing confirmation restore the saved scrip without applying table selection rules.
 Settings shows a discrepancy when the loaded table specifies a different BSE scrip.
 
@@ -712,7 +712,8 @@ without uninstalling it to regain access.
   web build passes on: 3.13.1's desktop commands turn every error into text, which the frontend
   reports as `internal_error`, so on desktop a deleted asset reads as one that can't be read
   (`asset-missing`) and nothing is cleared. On the web build the drop is refused with
-  `asset-deleted`, and the screen offers to clear the binding: under the listings lock, with the
+  `asset-deleted`, and the screen offers Clear when the asset owner key is absent or belongs to the
+  same ISIN. Clear checks the exact binding shown on the screen. Under the listings lock, with the
   profile read again, the mapping is written without its asset ID (the confirmed listing stays),
   then the asset's owner key is deleted if it's still this ISIN's (a crash between leaves an owner
   key no mapping names, which isn't believed); the mapping is re-read right before its write. The
@@ -779,13 +780,10 @@ without uninstalling it to regain access.
   ambiguous share classes for explicit review. Preselection requires a verified kind. An INF
   security listed as an ETF or named with ETF or BEES can match a provider result labeled as a
   share. Existing assets of unknown kind require explicit confirmation.
-- Confirm all matched applies each eligible card's own confirmation in order. Eligible cards
-  have a confident preselection from completed automatic discovery and no manual search,
-  manual pick, or existing mapping to repair. After each confirmation it reads and reranks again.
-  It checks that the saved listing still stands, then derives the next eligible card from the new
-  rankings. It stops at the first refusal, change, failed read, or uncertain result and shows the card's
-  message after reconciliation. §7.2's accepted race between a validation read and its write
-  applies to every confirmation.
+- Confirm all matched captures the ISIN and listing pairs visibly preselected at the click. It
+  revalidates each pair in order and uses the same confirmation handler as an individual card.
+  An invalidated pair stops the batch without a new message. A refusal from the handler shows
+  the card's message and stops the batch.
 
 ## 6. Checks
 
