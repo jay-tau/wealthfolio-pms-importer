@@ -49,7 +49,7 @@ async function loadExchangeTable(host: HostPort): Promise<ExchangeTable | undefi
     const table = asset?.listings;
     if (!isObject(table) || !Object.values(table).every((row) =>
       Array.isArray(row) && row.length === 4 && row.every((cell) => typeof cell === "string"))) return undefined;
-    if (!asset || !/^\d{4}-\d{2}-\d{2}$/.test(asset.date)) return undefined;
+    if (typeof asset?.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(asset.date)) return undefined;
     exchangeDates.set(table, asset.date);
     exchangeTables.set(host, table);
     return table;
@@ -535,10 +535,6 @@ export async function suggestListings(host: HostPort, isin: string, name = "", s
   if (!isIsin(isin)) return { options: [], searched: false };
   const loaded = sourceTable ?? await loadExchangeTable(host);
   const table = loaded ?? {};
-  const rank = async () => ({
-    ...await rankResults(host, isin, results, name, table),
-    ...(!loaded ? { tableUnavailable: true } : {}),
-  });
   const results: SearchResult[] = [];
   const queries = new Set<string>();
   const append = async (query: string) => {
@@ -562,12 +558,11 @@ export async function suggestListings(host: HostPort, isin: string, name = "", s
   };
   const [nse, bse] = exchangeEntry(isin, table) ?? [];
   if (nse || bse) await append(nse || bse);
-  const initial = await rank();
-  if (initial.preselected !== undefined) return initial;
   await append(isin);
   for (const result of [...results]) await append(result.canonicalSymbol ?? result.symbol);
   await append(name);
-  return rank();
+  const ranked = await rankResults(host, isin, results, name, table);
+  return loaded ? ranked : { ...ranked, tableUnavailable: true };
 }
 
 /** A search the user typed on the card. */
@@ -676,15 +671,14 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     if (!isIsin(isin)) return { ok: false, reason: "not-isin" };
     const listing = option.listing;
     const table = await loadExchangeTable(host) ?? {};
-    if (listing?.exchangeMic === BSE_MIC && exchangeEntry(isin, table)?.[0]) return { ok: false, reason: "not-nse" };
+    if (listing?.exchangeMic === BSE_MIC) {
+      const [nse, bse] = exchangeEntry(isin, table) ?? [];
+      if (nse || !bse) return { ok: false, reason: "not-nse" };
+    }
     if (listing && belongsToAnotherIsin(table, isin, listing)) return { ok: false, reason: "other-isin" };
     const fixed = listingIssues(listing)[0] ?? option.blocked.find((b) => b === "not-nse" || b === "not-inr" || b === "no-canonical" || b === "unsupported-type" || b === "other-isin");
     if (fixed || !listing) return { ok: false, reason: fixed ?? "no-canonical" };
     const existing = await readListing(host, isin);
-    if (listing.exchangeMic === BSE_MIC) {
-      const [nse, bse] = exchangeEntry(isin, await loadExchangeTable(host) ?? {}) ?? [];
-      if (nse || !bse) return { ok: false, reason: "not-nse" };
-    }
     if (expected && (existing && serializeListing(existing)) !== (expected.mapping && serializeListing(expected.mapping))) return { ok: false, reason: "changed" };
     if (existing && sameListing(existing, listing)) {
       // The same listing again: it's this ISIN's, so what an interrupted confirmation left out is

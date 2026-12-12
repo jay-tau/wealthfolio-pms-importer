@@ -32,6 +32,7 @@ import { accountKey, digestOf, fingerprintOf, serializeRecord } from ${src("src/
 import { KeyedQueue } from ${src("src/host/lock.ts")};
 import { PendingHolds } from ${src("src/host/deps.ts")};
 import { createPending } from ${src("src/host/accounts.ts")};
+import { EXCHANGE_ASSET } from ${src("tests/support/tickers.ts")};
 
 const ticker = (symbol, quoteType, name, mic = "XNSE") => ({
   symbol: symbol + (mic === "XNSE" ? ".NS" : ".BO"), canonicalSymbol: symbol, canonicalExchangeMic: mic, exchangeMic: mic,
@@ -41,6 +42,7 @@ const statement = (code, names, period = { from: "2026-11-16", to: "2026-11-19" 
   clientCode: code, trades: names.map(([name]) => ({ name })), isinByName: new Map(names), period,
 });
 const host = new FakeHost();
+host.loadExchangeTable = async () => EXCHANGE_ASSET;
 host.timezoneSetting = "Asia/Kolkata";
 host.tickers = [
   { isins: ["INE000X01014"], result: ticker("EXIND", "EQUITY", "EXAMPLE INDUSTRIES LTD") },
@@ -1569,33 +1571,6 @@ test("mounted: confirm all preserves a mapping another tab saved before the fina
   assert.deepEqual(errors, []);
 });
 
-test("mounted: typed BSE search waits for independently running NSE discovery", { skip }, async () => {
-  const { p, errors, quiet } = await page();
-  await p.evaluate(([c, power]) => {
-    const { host } = window.harness;
-    const search = host.searchTicker.bind(host);
-    const held = new Promise((resolve) => { window.releaseNse = resolve; });
-    host.searchTicker = async (query) => {
-      if (query === power[1]) await held;
-      if (query === "999901") return [host.tickers.find(({ result }) => result.canonicalExchangeMic === "XBOM").result];
-      return search(query);
-    };
-    window.harness.firstRun(c, [power]);
-  }, [CLIENT, POW]);
-  await p.getByRole("button", { name: "Create an account named PMS" }).click();
-  await p.getByRole("textbox", { name: /^Search for/ }).fill("999901");
-  await p.getByRole("button", { name: "Search", exact: true }).click();
-  assert.equal(await p.getByRole("button", { name: "Confirm this listing" }).isDisabled(), true);
-  assert.equal(await p.getByRole("button", { name: "Confirm all matched" }).count(), 0);
-  await p.evaluate(() => window.releaseNse());
-  await p.getByText("requires NSE, or BSE when no NSE listing is known").waitFor();
-  assert.equal(await p.getByRole("button", { name: "Confirm this listing" }).isDisabled(), true);
-  assert.equal(await p.getByRole("button", { name: "Confirm all matched" }).count(), 0);
-  await quiet();
-  await p.close();
-  assert.deepEqual(errors, []);
-});
-
 test("mounted: confirm all leaves a repair card for individual confirmation", { skip }, async () => {
   const { p, errors, quiet } = await page();
   await p.evaluate(([c, a, b]) => {
@@ -1615,6 +1590,58 @@ test("mounted: confirm all leaves a repair card for individual confirmation", { 
   await p.close();
   assert.deepEqual(errors, []);
 });
+
+for (const outcome of ["read failed", "mapping reopened", "next card lost its match", "owner changed after index"]) {
+  test("mounted: confirm all handles " + outcome, { skip }, async () => {
+    const { p, errors, quiet } = await page();
+    await p.evaluate(([c, a, b, outcome]) => {
+      const { host } = window.harness;
+      window.harness.firstRun(c, [a, b]);
+      const first = "isin:" + a[1];
+      const owner = "listing:584e5345:4558494e44";
+      let written = false;
+      let failed = false;
+      host.hooks.push(({ name, phase, args }) => {
+        if (phase === "after" && name === "storageSet" && args[0] === first) {
+          written = true;
+          if (outcome === "mapping reopened") host.storage.delete(first);
+          if (outcome === "next card lost its match") {
+            host.storage.set("listing:584e5345:4558504f57", "INE000W01016");
+            host.storage.set("isin:INE000W01016", JSON.stringify({
+              symbol: "EXPOW", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY",
+            }));
+          }
+        }
+        if (outcome === "owner changed after index" && phase === "after" && name === "storageSet" && args[0] === "isins") {
+          host.storage.set(owner, b[1]);
+        }
+        if (outcome === "read failed" && written && !failed && name === "storageGet" && phase === "before") {
+          failed = true;
+          throw new Error("read-back failed");
+        }
+      });
+    }, [CLIENT, IND, POW, outcome]);
+    await p.getByRole("button", { name: "Create an account named PMS" }).click();
+    await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
+    const bulk = p.getByRole("button", { name: "Confirm all matched" });
+    await bulk.click();
+    if (outcome === "next card lost its match") {
+      await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+      await bulk.waitFor({ state: "detached" });
+    } else {
+      await p.getByRole("alert").filter({ hasText: "Something this confirmation depends on changed" }).waitFor();
+    }
+    const saved = await p.evaluate(() => {
+      const { storage } = window.harness.host;
+      return [storage.get("listing:584e5345:4558494e44"), storage.has("isin:INE000Y01012")];
+    });
+    assert.equal(saved[1], false);
+    if (outcome === "owner changed after index") assert.equal(saved[0], "INE000Y01012");
+    await quiet();
+    await p.close();
+    assert.deepEqual(errors, []);
+  });
+}
 
 for (const timing of ["before the owner re-read", "after the owner re-read"]) {
   test("mounted: confirm all preserves an owner changed " + timing, { skip }, async () => {

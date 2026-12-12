@@ -91,7 +91,7 @@ Replace `<version>` with the downloaded version in the command for your platform
 Save the equity and ETF CSVs from [NSE Securities available for trading](https://www.nseindia.com/market-data/securities-available-for-trading)
 as `EQUITY_L.csv` and `eq_etfseclist.csv`. From [BSE List of Scrips](https://www.bseindia.com/corporates/List_Scrips.html),
 export Equity T+1 and MF/ETF with Active selected as `bse-Equity.csv` and `bse-MF.csv`.
-Put all four files in `/var/tmp/pms-isin-lists/` and run `node scripts/refresh-listings.mjs`.
+Put all four files in `/var/tmp/pms-isin-lists/` and run `node scripts/refresh-listings.mjs --as-of YYYY-MM-DD` with the date you downloaded the lists.
 The script also accepts four explicit paths in that order. It includes NSE equity series EQ, BE and BZ.
 Dedicated NSE SME series such as SM and ST are outside this table. The BSE fund export contributes
 ETFs identified by the NSE ETF list or by their name or security ID. Rebuild the add-on after refreshing.

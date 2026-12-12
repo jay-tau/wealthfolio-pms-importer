@@ -24,3 +24,13 @@ export const TICKERS: FakeTicker[] = [
   { isins: [TEX], result: result("EXTEX", "EQUITY", "EXAMPLE TEXTILES LTD") },
 ];
 
+
+export const EXCHANGE_ASSET = {
+  date: "2026-12-12",
+  listings: {
+    [IND]: ["EXIND", "", "share", "EXAMPLE INDUSTRIES LTD"],
+    [POW]: ["EXPOW", "EXPOW", "share", "EXAMPLE POWER LTD"],
+    [ETF]: ["EXETF", "", "fund", "EXAMPLE NIFTY 50 ETF"],
+    [TEX]: ["EXTEX", "", "share", "EXAMPLE TEXTILES LTD"],
+  },
+};

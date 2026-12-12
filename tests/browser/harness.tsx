@@ -13,7 +13,7 @@ import { accountKey, parseRecord } from "../../src/core/index.ts";
 import { FakeHost, fakeRandom } from "../../src/host/fake.ts";
 import { type HostDeps, KeyedQueue, PendingHolds, listingKey, listingOwnerKey, realClock } from "../../src/host/index.ts";
 import { ImportPage } from "../../src/pages/import-page.tsx";
-import { TICKERS, TZ } from "../support/tickers.ts";
+import { EXCHANGE_ASSET, TICKERS, TZ } from "../support/tickers.ts";
 
 /** Today, for the fake and the evaluation: after every fixture date, so nothing is future-dated. */
 const BASE = Date.parse("2027-06-01T00:00:00Z");
@@ -158,6 +158,7 @@ function reset(): void {
   gates.clear();
   host = new FakeHost();
   host.timezoneSetting = TZ;
+  host.loadExchangeTable = async () => EXCHANGE_ASSET;
   host.tickers = TICKERS.map((t) => ({ ...t, result: { ...t.result } }));
   host.now = clock.now;
   host.hooks.push((e) => {

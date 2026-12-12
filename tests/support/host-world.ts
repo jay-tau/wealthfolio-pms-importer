@@ -11,7 +11,7 @@ import {
 } from "../../src/host/index.ts";
 
 export { ETF, IND, POW, TEX, TICKERS, TZ } from "./tickers.ts";
-import { TICKERS, TZ } from "./tickers.ts";
+import { EXCHANGE_ASSET, TICKERS, TZ } from "./tickers.ts";
 
 export interface World {
   host: FakeHost;
@@ -22,6 +22,7 @@ export interface World {
 export function world(): World {
   const host = new FakeHost();
   host.timezoneSetting = TZ;
+  host.loadExchangeTable = async () => EXCHANGE_ASSET;
   host.tickers = TICKERS.map((t) => ({ ...t, result: { ...t.result } }));
   // Today is after every fixture and generated date: nothing is future-dated unless a test says so.
   const clock = fakeClock(Date.parse("2027-06-01T00:00:00Z"));
