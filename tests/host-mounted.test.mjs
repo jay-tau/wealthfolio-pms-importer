@@ -27,6 +27,7 @@ await writeFile(entry, `
 import { useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { FirstRunQuestions, ListingCard } from ${src("src/components/first-run/index.ts")};
+import { ImportPage } from ${src("src/pages/import-page.tsx")};
 import { FakeHost, fakeRandom } from ${src("src/host/fake.ts")};
 import { accountKey, digestOf, fingerprintOf, serializeRecord } from ${src("src/core/index.ts")};
 import { KeyedQueue } from ${src("src/host/lock.ts")};
@@ -71,6 +72,7 @@ const searches = [];
 window.done = [];
 window.harness = {
   host, deps, statement,
+  importer() { root.render(<ImportPage deps={deps} />); },
   /** Another client's record on an account, as its first import stages it. */
   otherClientRecord(accountId) {
     host.storage.set(accountKey(accountId), serializeRecord({
@@ -1459,6 +1461,31 @@ test("mounted: a retired screen's search released by its replacement's layout ef
   await p.waitForTimeout(300);
   // The search's own ranking (it was in flight, one owner read per result) finishes; no second one starts.
   assert.equal(await p.evaluate(() => window.ownerReads), 2, "no ranking again after the screen was retired");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+
+test("mounted: selected files accumulate and removal rechecks their positions", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(() => window.harness.importer());
+  const input = p.locator('input[type="file"]');
+  const list = p.getByRole("list", { name: "Selected files" });
+  const upload = (text) => input.setInputFiles({
+    name: "private-fixture.csv", mimeType: "text/csv", buffer: Buffer.from(text),
+  });
+  await upload("unknown,first");
+  await list.getByText("File 1: not recognised").waitFor();
+  await upload("unknown,second");
+  await list.getByText("File 2: not recognised").waitFor();
+  await p.getByRole("button", { name: "Remove file 1" }).click();
+  await p.locator("[data-verdict]").waitFor();
+  assert.equal(await list.getByRole("listitem").count(), 1);
+  assert.doesNotMatch(await p.locator("body").innerText(), /private-fixture|File 2/);
+  await p.getByRole("button", { name: "Clear all" }).click();
+  await list.waitFor({ state: "detached" });
+  assert.equal(await p.locator("[data-verdict]").count(), 0);
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();

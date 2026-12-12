@@ -374,9 +374,9 @@ test("browser s06, s07: each tampering refuses with its check; the parser's refu
   const inception = S01();
   const duplicate = Object.values(inception).find((path) => path.endsWith("/bank-book.csv"));
   assert.ok(duplicate);
-  await refused([...Object.values(inception), duplicate], "duplicate Bank Book", undefined, { firstRun: false });
+  await check([...Object.values(inception), duplicate], "duplicate Bank Book");
   const bankBook = frame.locator('[data-report="bankBook"][data-recognised="true"]');
-  assert.equal(await bankBook.getAttribute("data-report-count"), "2");
+  assert.equal(await bankBook.getAttribute("data-report-count"), "1");
   for (const s of json("s06-each-check/expected.json").steps) {
     if (!s.checks || !s.files) continue;
     await reset();
