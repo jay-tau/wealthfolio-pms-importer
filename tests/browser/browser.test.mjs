@@ -1180,7 +1180,7 @@ test("browser turns: a Cancel that lands after the check's result is set, before
   await sleep(300);
   await button("Cancel").click();
   await h(() => window.harness.releaseRenders());
-  await frame.getByText("Stopped. Press Check again to check these files.").waitFor();
+  await frame.getByText("Stopped. Your files are still selected.").waitFor();
   await sleep(500);
   assert.equal(await frame.locator("[data-verdict]").count(), 0, "no verdict beside Stopped");
   assert.equal(await frame.locator("[data-import]").count(), 0, "no Import");
@@ -1196,9 +1196,9 @@ test("browser turns: a Cancel that lands after the check's result is set, before
   await sleep(300);
   await button("Cancel").click();
   await h(() => window.harness.releaseRenders());
-  await frame.getByText("Stopped. Press Check again to check these files.").waitFor();
+  await frame.getByText("Stopped. Your files are still selected.").waitFor();
   await sleep(500);
-  assert.equal(await frame.getByText("The add-on couldn't finish reading these files. Press Check again.").count(), 0, "no failure beside Stopped");
+  assert.equal(await frame.getByText("The add-on couldn't finish reading these files.").count(), 0, "no failure beside Stopped");
   assert.equal(await frame.locator("[data-verdict]").count(), 0);
 });
 
@@ -1234,7 +1234,7 @@ test("browser turns: after Cancel, a Settings change checks nothing until Check 
   await h(() => window.harness.setLatency(100));
   await etf.getByRole("button", { name: "Confirm this listing" }).click();
   await button("Cancel").click({ timeout: 30_000 });
-  await frame.getByText("Stopped. Press Check again to check these files.").waitFor();
+  await frame.getByText("Stopped. Your files are still selected.").waitFor();
   await h(() => window.harness.clearHooks());
   await frame.locator("[data-writing]").waitFor({ state: "detached", timeout: 30_000 });
   // Another listing change: its follow-up leaves the cancelled drop alone.
@@ -1253,7 +1253,7 @@ test("browser turns: after Cancel, a Settings change checks nothing until Check 
   await mappingRow(ISIN.IND).getByRole("status").waitFor();
   await frame.locator("[data-writing]").waitFor({ state: "detached", timeout: 30_000 });
   await sleep(500);
-  assert.equal(await frame.getByText("Stopped. Press Check again to check these files.").count(), 1, "Stopped stays");
+  assert.equal(await frame.getByText("Stopped. Your files are still selected.").count(), 1, "Stopped stays");
   assert.equal(await frame.locator("[data-verdict]").count(), 0, "no check ran");
   assert.equal(await frame.locator('[role="status"][aria-busy="true"]').count(), 0);
   // Check again checks it.
@@ -1483,7 +1483,7 @@ test("browser: an analysis that fails in its worker says so, not Wealthfolio, an
   assert.equal(await settle(), "first-run");
   await answerFirstRun({ until: '[role="alert"]' });
   const alert = frame.locator('[role="alert"]');
-  await alert.getByText("The add-on couldn't finish reading these files. Press Check again.").waitFor();
+  await alert.getByText("The add-on couldn't finish reading these files.").waitFor();
   assert.equal(await alert.getByRole("button", { name: "Check again" }).count(), 1);
   assert.equal(await alert.getByRole("button", { name: "Read Wealthfolio again" }).count(), 0);
   await alert.getByRole("button", { name: "Check again" }).click();
@@ -1544,7 +1544,7 @@ test("browser: a long analysis leaves the page responsive and cancellable; drops
   // Cancel ends the worker at once, and the page says so.
   const t0 = Date.now();
   await button("Cancel").click();
-  await frame.getByText("Stopped. Press Check again to check these files.").waitFor({ timeout: 2_000 });
+  await frame.getByText("Stopped. Your files are still selected.").waitFor({ timeout: 2_000 });
   assert.ok(Date.now() - t0 < 2_000);
   assert.equal((await h(() => window.harness.workers())).live, 0);
   assert.equal(await frame.locator("[data-verdict]").count(), 0, "a cancelled check shows no result");
@@ -1552,7 +1552,7 @@ test("browser: a long analysis leaves the page responsive and cancellable; drops
   await button("Check again").click();
   await frame.getByText("Pairing the Bank Book with the trades and replaying the lots…").waitFor({ timeout: 30_000 });
   // The check, started again, takes the notice and its button away: no second restart meanwhile.
-  assert.equal(await frame.getByText("Stopped. Press Check again to check these files.").count(), 0, "the notice goes once the check starts again");
+  assert.equal(await frame.getByText("Stopped. Your files are still selected.").count(), 0, "the notice goes once the check starts again");
   assert.equal(await button("Check again").count(), 0, "and its button with it");
   const id = await frame.locator("[data-drop-id]").getAttribute("data-drop-id");
   await h(() => {
@@ -1672,35 +1672,42 @@ test("browser: cancelling a digest does not record an unreadable file", { skip }
   await reset();
   await dropFiles([S01().bankBook]);
   await settleChecked();
-  await h(() => {
-    const file = new File(["x".repeat(65537)], "held-digest.csv");
-    const set = WeakMap.prototype.set;
-    let unreadable = 0;
-    WeakMap.prototype.set = function (key, value) {
-      if (key === file) unreadable++;
-      return set.call(this, key, value);
-    };
-    file.slice = () => ({
-      arrayBuffer: () => new Promise((resolve) => {
-        window.finishDigest = () => resolve(new ArrayBuffer(65536));
-      }),
-    });
-    window.stopWatchingDigest = () => {
-      WeakMap.prototype.set = set;
-      return unreadable;
-    };
-    const drop = new DragEvent("drop", { bubbles: true, cancelable: true });
-    Object.defineProperty(drop, "dataTransfer", { value: { files: [file] } });
-    document.querySelector('[aria-label="Drop zone"]').dispatchEvent(drop);
-  });
-  await frame.waitForFunction(() => window.finishDigest !== undefined);
+  let unreadable;
   try {
+    await h(() => {
+      const file = new File(["x".repeat(65537)], "held-digest.csv");
+      const set = WeakMap.prototype.set;
+      let unreadable = 0;
+      window.stopWatchingDigest = () => {
+        WeakMap.prototype.set = set;
+        return unreadable;
+      };
+      WeakMap.prototype.set = function (key, value) {
+        if (key === file) unreadable++;
+        return set.call(this, key, value);
+      };
+      file.slice = () => ({
+        arrayBuffer: () => new Promise((resolve) => {
+          window.finishDigest = () => resolve(new ArrayBuffer(65536));
+        }),
+      });
+      const drop = new DragEvent("drop", { bubbles: true, cancelable: true });
+      Object.defineProperty(drop, "dataTransfer", { value: { files: [file] } });
+      document.querySelector('[aria-label="Drop zone"]').dispatchEvent(drop);
+    });
+    await frame.waitForFunction(() => window.finishDigest !== undefined);
     await button("Cancel").click();
     await h(() => window.finishDigest());
     await frame.locator('[aria-busy="true"]').waitFor({ state: "detached" });
   } finally {
-    assert.equal(await h(() => window.stopWatchingDigest()), 0);
+    unreadable = await h(() => {
+      const count = window.stopWatchingDigest?.();
+      delete window.finishDigest;
+      delete window.stopWatchingDigest;
+      return count;
+    });
   }
+  assert.equal(unreadable, 0);
   assert.equal(await frame.getByRole("list", { name: "Selected files" }).getByRole("listitem").count(), 1);
 });
 

@@ -39,7 +39,7 @@ export class Cancelled extends Error {
 /** The worker stopped, or the job failed, after it started: a fixed text. */
 export class AnalysisFailed extends Error {
   constructor() {
-    super("The add-on couldn't finish reading these files. Press Check again.");
+    super("The add-on couldn't finish reading these files.");
     this.name = "AnalysisFailed";
   }
 }
