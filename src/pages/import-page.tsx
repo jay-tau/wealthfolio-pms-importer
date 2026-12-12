@@ -38,15 +38,17 @@ const errorText = (e: unknown) => (e instanceof HostError ? e.message : "Wealthf
  * one). Preflight refusals go to the parser in the file's original position.
  */
 async function readFile(file: File) {
+  if (file.size > LIMITS.bytes) {
+    // shortcut: deduplicate oversized files by object identity to preserve the read limit.
+    return { digest: file, text: { refused: "file-too-large" } as DropText, kind: undefined };
+  }
   const bytes = await file.arrayBuffer();
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).join(",");
-  let text: DropText = { refused: "file-too-large" };
-  if (file.size <= LIMITS.bytes) {
-    try {
-      text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-    } catch {
-      text = { refused: "invalid-utf8" };
-    }
+  let text: DropText;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    text = { refused: "invalid-utf8" };
   }
   return { digest, text, kind: typeof text === "string" ? sniffKind(text, 1) : undefined };
 }
@@ -342,7 +344,7 @@ export function ImportPage({ deps, spawn }: {
       {selected.current.length > 0 && (
         <ul aria-label="Selected files">
           {selected.current.map(({ digest, kind }, index) => (
-            <li key={digest}>
+            <li key={typeof digest === "string" ? digest : index}>
               File {index + 1}: {kind ? REPORT_NAMES[kind] : "not recognised"}{" "}
               <Button type="button" variant="outline" disabled={writingNow}
                 aria-label={`Remove file ${index + 1}`} onClick={() => void onFiles([], index)}>×</Button>

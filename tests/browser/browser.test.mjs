@@ -101,7 +101,7 @@ const button = (name) => frame.getByRole("button", { name, exact: true });
 /** Drops the files (by kind → fixture path) through the page's file input, each under a made-up name. */
 async function dropFiles(files, { append = false } = {}) {
   const clear = button("Clear all");
-  if (!append && await clear.count()) await clear.click();
+  if (!append && await clear.count() && await clear.isEnabled()) await clear.click();
   const paths = Array.isArray(files) ? files : Object.values(files);
   const payload = paths.map((p, i) => {
     const name = `private-statement-${++drops}-${i}.csv`;
@@ -1012,7 +1012,7 @@ test("browser race: a check past its analysis, still reading Wealthfolio when a 
   const jobs = await h(() => window.harness.workers());
   assert.ok(jobs.started >= before + 2 && jobs.live === 0, `the drop's read and analysis ended in workers first (${JSON.stringify(jobs)})`);
   assert.equal(await frame.locator("[data-verdict]").count(), 0, "the check is still running");
-  await dropFiles(["not,a,report\n"]);
+  await dropFiles(["not,a,report\n"], { append: true });
   await frame.locator('[data-verdict="differs"]').waitFor();
   await h(() => window.harness.releaseCalls());
   await sleep(1_500);
@@ -1570,3 +1570,38 @@ async function cleanRun() {
 test("browser: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);
 test("browser turns: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);
 test("browser s01–s12: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);
+
+test("browser: files accumulate, replace in place, and can be removed or cleared", { skip }, async () => {
+  await reset();
+  const list = frame.getByRole("list", { name: "Selected files" });
+  const [first, ...rest] = Object.values(S01());
+  await dropFiles([first]);
+  await settleChecked();
+  assert.equal(await list.getByRole("listitem").count(), 1);
+  await dropFiles([first, "unknown,fixture\n"], { append: true });
+  await settleChecked();
+  assert.equal(await list.getByRole("listitem").count(), 2);
+  assert.match(await list.textContent(), /File 2: not recognised/);
+  await button("Remove file 2").click();
+  await settleChecked();
+  assert.equal(await list.getByRole("listitem").count(), 1);
+  await dropFiles([Buffer.from(read(first) + "\n")], { append: true });
+  await settleChecked();
+  assert.equal(await list.getByRole("listitem").count(), 1);
+  await frame.getByText(/Replaced the .* \(file 1\)/).waitFor();
+  for (const file of rest) {
+    await dropFiles([file], { append: true });
+    await frame.waitForFunction(() => !document.querySelector('[role="status"][aria-busy="true"]'));
+  }
+  if (await settle() === "first-run") await answerFirstRun();
+  await settleChecked();
+  assert.equal((await screen()).importEnabled, true);
+  await button("Remove file 1").click();
+  await settleChecked();
+  assert.equal((await screen()).importEnabled, false);
+  await button("Clear all").click();
+  await list.waitFor({ state: "detached" });
+  assert.equal(await frame.locator("[data-verdict]").count(), 0);
+  await imports("s01-inception", "s01");
+  assert.equal(await list.count(), 0);
+});
