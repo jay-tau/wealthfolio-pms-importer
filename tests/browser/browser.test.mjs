@@ -857,13 +857,14 @@ for (const retireBy of ["release", "new drop"]) test(`browser: a listing confirm
 test("browser turns: the old listing row's automatic search leaves the replacement card's refusal alone", { skip }, async () => {
   await reset();
   await check(S01(), "listing row race: first run");
-  await h(() => window.harness.holdCalls("timezone", undefined, "check"));
-  await dropFiles(S01());
-  await frame.waitForFunction(() => window.harness.heldCalls("check") > 0);
   await h(() => window.harness.holdCalls("listAccounts", undefined, "old row"));
   const row = mappingRow(ISIN.IND);
   await row.getByRole("button", { name: "Change listing…" }).click();
   await frame.waitForFunction(() => window.harness.heldCalls("old row") === 1);
+  await h(() => window.harness.clearHooks());
+  await h(() => window.harness.holdCalls("timezone", undefined, "check"));
+  await dropFiles(S01());
+  await frame.waitForFunction(() => window.harness.heldCalls("check") > 0);
   await h(() => {
     window.harness.clearHooks();
     window.harness.failListingsIndex();
