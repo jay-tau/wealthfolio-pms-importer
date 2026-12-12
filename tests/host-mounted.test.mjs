@@ -1641,7 +1641,7 @@ for (const outcome of ["read failed", "second read failed", "mapping replaced", 
           }));
         }
         if (((outcome === "read failed" && written) ||
-          (outcome === "second read failed" && host.storage.has("isin:" + b[1]))) &&
+          (outcome === "second read failed" && written)) &&
           !failed && name === "listAccounts" && phase === "before") {
           failed = true;
           throw new Error("read-back failed");
@@ -1670,8 +1670,8 @@ for (const outcome of ["read failed", "second read failed", "mapping replaced", 
       return [storage.get("listing:584e5345:4558494e44"), storage.has("isin:INE000Y01012"), storage.has("isin:INE000X01014")];
     });
     if (outcome === "second read failed") {
-      assert.equal(saved[1], true);
-      assert.equal(await p.evaluate(() => window.harness.host.storage.has("isin:INE000W01016")), false);
+      assert.deepEqual(saved.slice(1), [false, true]);
+      assert.equal(await p.evaluate(() => window.harness.host.storage.has("isin:INE000W01016")), true);
       assert.equal(await p.getByRole("button", { name: "Confirm this listing" }).isDisabled(), true);
     } else {
       assert.equal(saved[1], false);
