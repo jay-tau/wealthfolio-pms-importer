@@ -550,6 +550,15 @@ export async function suggestListings(host: HostPort, isin: string, name = "", s
   const table = loaded ?? {};
   const results: SearchResult[] = [];
   const queries = new Set<string>();
+  const [nse, bse] = exchangeEntry(isin, table) ?? [];
+  const rank = async () => {
+    const ranked = await rankResults(host, isin, results, name, table);
+    return loaded ? ranked : { ...ranked, tableUnavailable: true, ...(damagedExchangeData.has(host) ? { tableDamaged: true } : {}) };
+  };
+  const exact = (ranked: ListingSuggestions) => ranked.options.some(({ listing, blocked, kind, result }) =>
+    listing && blocked.length === 0 && kind === "fits" && !conflictingIdentity.has(result) &&
+    matchesTableSymbol(listing, nse, nse ? undefined : bse));
+  let ranked: ListingSuggestions = { options: [], searched: true };
   const append = async (query: string) => {
     if (!query || queries.has(query)) return;
     queries.add(query);
@@ -568,30 +577,15 @@ export async function suggestListings(host: HostPort, isin: string, name = "", s
         else if (!sameIdentityField(field, earlier, value)) conflictingIdentity.add(previous);
       }
     }
+    ranked = await rank();
+    return exact(ranked);
   };
-  const [nse, bse] = exchangeEntry(isin, table) ?? [];
-  const rank = async () => {
-    const ranked = await rankResults(host, isin, results, name, table);
-    return loaded ? ranked : { ...ranked, tableUnavailable: true, ...(damagedExchangeData.has(host) ? { tableDamaged: true } : {}) };
-  };
-  const exact = (ranked: ListingSuggestions) => ranked.options.some(({ listing, blocked, kind, result }) =>
-    listing && blocked.length === 0 && kind === "fits" && !conflictingIdentity.has(result) &&
-    matchesTableSymbol(listing, nse, nse ? undefined : bse));
-  if (nse || bse) {
-    await append(nse || bse);
-    const ranked = await rank();
-    if (exact(ranked)) return ranked;
-  }
-  await append(isin);
+  if (await append(nse || bse || "") || await append(isin)) return ranked;
   for (const result of [...results]) {
-    if (nse || bse) {
-      const ranked = await rank();
-      if (exact(ranked)) return ranked;
-    }
-    if (!isExistingResult(result)) await append(result.canonicalSymbol ?? result.symbol);
+    if (!isExistingResult(result) && await append(result.canonicalSymbol ?? result.symbol)) return ranked;
   }
   await append(name);
-  return rank();
+  return ranked;
 }
 
 /** A search the user typed on the card. */

@@ -681,7 +681,12 @@ test("browser listings: Settings refuses a mapping changed after opening the car
   const card = mappingRow(ISIN.IND).locator("[data-listing-card]");
   await card.getByRole("radio", { name: /^EXIND/ }).check();
   await h((isin) => window.harness.claimListing(isin, "EXOTHER", "XNSE"), ISIN.IND);
-  await check(S01(), "Settings stale mapping: refresh", { firstRun: false });
+  if (process.env.PMS_SETTINGS_REFRESH_DELAY) {
+    await h((delay) => window.harness.setLatency(delay), Number(process.env.PMS_SETTINGS_REFRESH_DELAY));
+  }
+  await dropFiles(S01());
+  await settleChecked();
+  if (process.env.PMS_SETTINGS_REFRESH_DELAY) await h(() => window.harness.clearHooks());
   await mappingRow(ISIN.IND).getByText(/EXOTHER on NSE/).waitFor();
   assert.equal(await card.getByRole("radio", { name: /^EXIND/ }).isChecked(), true);
   await card.getByRole("button", { name: "Confirm this listing" }).click();

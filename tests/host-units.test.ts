@@ -960,3 +960,20 @@ test("listings: missing packaged asset and invalid JSON both require reinstall",
     assert.equal(reads, Number(present));
   }
 });
+
+test("listings: an exact hit from the last symbol query skips the printed name", async () => {
+  const { host } = world();
+  const name = "EXAMPLE INDUSTRIES LTD";
+  const share = { symbol: "EXIND.NS", canonicalSymbol: "EXIND", canonicalExchangeMic: "XNSE",
+    currency: "INR", quoteType: "EQUITY", shortName: name };
+  const queries: string[] = [];
+  host.searchTicker = async (query) => {
+    queries.push(query);
+    if (query === name) throw new Error("name lookup failed");
+    if (query === IND) return [{ ...share, symbol: "EXALT.NS", canonicalSymbol: "EXALT" }];
+    return query === "EXALT" ? [share] : [];
+  };
+  const ranked = await suggestListings(host, IND, name);
+  assert.deepEqual(queries, ["EXIND", IND, "EXALT"]);
+  assert.equal(ranked.options[ranked.preselected!]?.listing?.symbol, "EXIND");
+});
