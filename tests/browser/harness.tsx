@@ -11,9 +11,9 @@ import { spawnAnalysisWorker } from "../../src/analysis/spawn.ts";
 import type { WorkerLike } from "../../src/analysis/worker-client.ts";
 import { accountKey, parseRecord } from "../../src/core/index.ts";
 import { FakeHost, fakeRandom } from "../../src/host/fake.ts";
-import { type HostDeps, KeyedQueue, PendingHolds, listingKey, listingOwnerKey, realClock } from "../../src/host/index.ts";
+import { type HostDeps, KeyedQueue, PendingHolds, assetOwnerKey, listingKey, listingOwnerKey, realClock } from "../../src/host/index.ts";
 import { ImportPage } from "../../src/pages/import-page.tsx";
-import { TICKERS, TZ } from "../support/tickers.ts";
+import { EXCHANGE_ASSET, TICKERS, TZ } from "../support/tickers.ts";
 
 /** Today, for the fake and the evaluation: after every fixture date, so nothing is future-dated. */
 const BASE = Date.parse("2027-06-01T00:00:00Z");
@@ -169,6 +169,7 @@ function reset(): void {
   gates.clear();
   host = new FakeHost();
   host.timezoneSetting = TZ;
+  host.loadExchangeTable = async () => EXCHANGE_ASSET;
   host.tickers = TICKERS.map((t) => ({ ...t, result: { ...t.result } }));
   host.now = clock.now;
   host.hooks.push((e) => {
@@ -201,6 +202,19 @@ const harness = {
   },
   /** What Wealthfolio's state is, as text: "nothing written" checks compare two of these. */
   snapshot: () => host.snapshot(),
+  holdEmptyListingSearch(query: string) {
+    const search = host.searchTicker.bind(host);
+    const queries: string[] = [];
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    host.searchTicker = async (text) => {
+      queries.push(text);
+      if (text !== query) return search(text);
+      await held;
+      return [];
+    };
+    return { queries, release };
+  },
   calls: () => [...host.calls],
   accounts: () => host.accounts.map((a) => ({ id: a.id, name: a.name })),
   addonRows: (accountId: string) => host.addonRows(accountId).length,
@@ -215,10 +229,10 @@ const harness = {
   addAsset(over: { symbol: string; name?: string }) {
     return host.addAsset(over).id;
   },
-  claimListing(isin: string, symbol: string) {
+  claimListing(isin: string, symbol: string, exchangeMic = "XNSE") {
     const key = listingKey(isin);
-    host.storage.set(key, JSON.stringify({ ...JSON.parse(host.storage.get(key)!), symbol }));
-    host.storage.set(listingOwnerKey("XNSE", symbol), isin);
+    host.storage.set(key, JSON.stringify({ ...JSON.parse(host.storage.get(key)!), symbol, exchangeMic }));
+    host.storage.set(listingOwnerKey(exchangeMic, symbol), isin);
   },
   /** The user deletes every asset no activity is on (Wealthfolio refuses the rest). */
   deleteUnusedAssets() {
@@ -227,6 +241,10 @@ const harness = {
   /** The user deletes an asset in Wealthfolio (refused while an activity is on it). */
   deleteAsset(assetId: string) {
     host.deleteAsset(assetId);
+  },
+  dropOwnershipKeys(assetId: string, symbol: string) {
+    host.storage.delete(listingOwnerKey("XNSE", symbol));
+    host.storage.delete(assetOwnerKey(assetId));
   },
   /** An ISIN's confirmed listing as stored: its symbol and recorded asset, or null. */
   mapping(isin: string) {

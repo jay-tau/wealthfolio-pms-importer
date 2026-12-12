@@ -334,8 +334,11 @@ export function ImportPage({ deps, spawn }: {
     writing.current = "clear";
     setClearing(true);
     try {
-      const r = await clearDeletedAsset(deps.host, deps.locks, evaluation.isins[security]);
-      if (shown.current.id === dropId) setClearText(r.ok ? TEXT.cleared : TEXT.notCleared);
+      const isin = evaluation.isins[security];
+      const binding = evaluation.listings[isin];
+      if (!binding?.assetId) return;
+      const r = await clearDeletedAsset(deps.host, deps.locks, isin, binding);
+      if (shown.current.id === dropId) setClearText(r.ok ? TEXT.cleared : r.reason === "changed" ? "The listing changed. Drop the files again." : TEXT.notCleared);
     } catch (e) {
       if (shown.current.id === dropId) setClearText(errorText(e));
     } finally {
@@ -358,7 +361,7 @@ export function ImportPage({ deps, spawn }: {
   const shownId = shown.current.id;
   // One of the page's writes is running (an import, a Settings action, a clear): the others wait.
   const [firstRunBusy, setFirstRunBusy] = useState(false);
-  const firstRunCurrent = useCallback(() => shown.current.id === shownId, [shownId]);
+  const firstRunCurrent = useCallback(() => shown.current.id === shownId && !shown.current.cancelled, [shownId]);
   const firstRunTurn = useCallback((b: boolean) => {
     if (b && (!firstRunCurrent() || job.current || writing.current !== undefined)) return false;
     if (b || writing.current === "first-run") writing.current = b ? "first-run" : undefined;
@@ -418,7 +421,7 @@ export function ImportPage({ deps, spawn }: {
       {parserReport && <CheckScreen report={parserReport} />}
       {periodReport && <CheckScreen report={periodReport} reason="period" />}
       {statement && !periodReport && accountId === undefined && (
-        <FirstRunQuestions deps={deps} statement={statement} isCurrent={firstRunCurrent} onBusy={firstRunTurn} onDone={(id) => {
+        <FirstRunQuestions key={shownId} deps={deps} statement={statement} isCurrent={firstRunCurrent} onBusy={firstRunTurn} onDone={(id) => {
           // Only the first run of the drop still shown settles its account.
           if (shown.current.id !== shownId || shown.current.drop?.statement !== statement) return;
           shown.current.accountId = id;
@@ -454,6 +457,7 @@ export function ImportPage({ deps, spawn }: {
         disabled={firstRunBusy || importing !== undefined || clearing || busy !== undefined}
         refresh={refresh}
         dropId={shownId}
+        isCurrent={() => shown.current.id === shownId}
         onBusy={(b) => {
           // Settings' writes and Import take turns: whichever starts first holds the other off.
           // (Equivalent mutant, step 8 sweep round 3 R8: Settings is disabled while an import or a

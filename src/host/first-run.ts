@@ -12,9 +12,11 @@ import type { HostAccount } from "./port.ts";
 import { ensureSalt } from "./storage.ts";
 
 export interface ListingQuestion {
+  repairable?: true;
   isin: string;
   /** The name the reports print for it (shown on the card with the ISIN). */
   name: string;
+  mapping?: NonNullable<Awaited<ReturnType<typeof readListings>>[string]>;
 }
 
 export interface FirstRunState {
@@ -60,7 +62,9 @@ export async function firstRunState(deps: HostDeps, statement: Pick<Statement, "
   const listingQuestions: ListingQuestion[] = [];
   for (const [isin, name] of traded) {
     const l = listings[isin];
-    if (l === undefined || (await listingOwner(deps.host, l)) !== isin) listingQuestions.push({ isin, name });
+    const owner = l && await listingOwner(deps.host, l);
+    if (!l) listingQuestions.push({ isin, name });
+    else if (owner !== isin) listingQuestions.push({ isin, name, mapping: l, ...(owner === undefined ? { repairable: true } : {}) });
   }
   return {
     fingerprint, ...(account ? { account } : {}), ...(accountQuestion ? { accountQuestion } : {}),

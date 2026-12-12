@@ -147,23 +147,28 @@ async function settle(timeout = 60_000) {
 /** Answers the first-run questions as a user would: a new account, then each card's preselected listing. */
 async function answerFirstRun({ create = true, until = "[data-verdict]" } = {}) {
   const end = Date.now() + 60_000;
+  const enabled = frame.locator("button:enabled");
   while (Date.now() < end) {
     if (await frame.locator(until).count()) return;
-    const createButton = button("Create an account named PMS");
-    if (create && (await createButton.count()) && (await createButton.isEnabled())) {
+    const createButton = button("Create an account named PMS").and(enabled);
+    if (create && await createButton.count()) {
       await createButton.click();
       await sleep(30);
       continue;
     }
-    let clicked = false;
-    for (const b of await button("Confirm this listing").all()) {
-      if (await b.isEnabled()) {
-        await b.click();
-        clicked = true;
-        break;
-      }
+    const matched = button("Confirm all matched").and(enabled);
+    if (await matched.count()) {
+      await matched.click();
+      await sleep(30);
+      continue;
     }
-    await sleep(clicked ? 30 : 50);
+    const confirm = button("Confirm this listing").and(enabled).first();
+    if (await confirm.count()) {
+      await confirm.click();
+      await sleep(30);
+      continue;
+    }
+    await sleep(50);
   }
   throw new Error("the first run didn't finish");
 }
@@ -613,7 +618,7 @@ test("browser listings: a wrong listing confirmed in the first run is changed in
   await dropFiles(S01());
   assert.equal(await settle(), "first-run");
   // The ETF confirmed as its asset manager's share: a listing whose kind differs, confirmable.
-  await firstRunPicking({ [ISIN.ETF]: { pick: /^EXAMC\b/ } });
+  await firstRunPicking({ [ISIN.ETF]: { search: "EXAMC", pick: /^EXAMC\b/ } });
   await settleChecked();
   assert.equal((await h((i) => window.harness.mapping(i), ISIN.ETF)).symbol, "EXAMC");
   // Settings lists the ISIN and its listing; changing it searches by the ISIN, and the right one is confirmed.
@@ -671,6 +676,55 @@ test("browser listings: after the import, a listing change is blocked with its f
   assert.equal(await h(() => window.harness.snapshot()), before, "nothing written");
 });
 
+test("browser listings: Settings applies the table venue rule in both searches", { skip }, async () => {
+  await reset();
+  await check(S01(), "NSE settings: first run");
+  await h((isin) => window.harness.claimListing(isin, "EXPOW", "XNSE"), ISIN.POW);
+  await check(S01(), "NSE settings: recheck", { firstRun: false });
+  await changeListing(ISIN.POW);
+  const card = mappingRow(ISIN.POW).locator("[data-listing-card]");
+  const reason = card.getByText("requires NSE, or a BSE-only row in the exchange table");
+  await reason.waitFor();
+  await card.getByRole("textbox").fill("EXPOW.BO");
+  await card.getByRole("button", { name: "Search", exact: true }).click();
+  await reason.waitFor();
+  assert.equal(await card.getByRole("radio").isDisabled(), true);
+  assert.equal(await card.getByRole("button", { name: "Confirm this listing" }).isDisabled(), true);
+});
+
+test("browser listings: Settings refuses a mapping changed after opening the card", { skip }, async () => {
+  await reset();
+  await check(S01(), "Settings stale mapping: first run");
+  await changeListing(ISIN.IND);
+  const card = mappingRow(ISIN.IND).locator("[data-listing-card]");
+  await card.getByRole("radio", { name: /^EXIND/ }).check();
+  await h((isin) => window.harness.claimListing(isin, "EXOTHER", "XNSE"), ISIN.IND);
+  if (process.env.PMS_SETTINGS_REFRESH_DELAY) {
+    await h((delay) => window.harness.setLatency(delay), Number(process.env.PMS_SETTINGS_REFRESH_DELAY));
+  }
+  await dropFiles(S01());
+  await settleChecked();
+  if (process.env.PMS_SETTINGS_REFRESH_DELAY) await h(() => window.harness.clearHooks());
+  await mappingRow(ISIN.IND).getByText(/EXOTHER on NSE/).waitFor();
+  assert.equal(await card.getByRole("radio", { name: /^EXIND/ }).isChecked(), true);
+  await card.getByRole("button", { name: "Confirm this listing" }).click();
+  await mappingRow(ISIN.IND).getByText(/EXOTHER on NSE/).waitFor();
+  await card.getByText("Something this confirmation depends on changed").waitFor();
+  await frame.waitForFunction(() => {
+    const radio = document.querySelector('[data-mapping="INE000X01014"] input[type="radio"]');
+    return radio && !radio.checked;
+  });
+  assert.equal((await h((isin) => window.harness.mapping(isin), ISIN.IND)).symbol, "EXOTHER");
+});
+
+test("browser listings: Settings shows the exchange of a saved BSE listing", { skip }, async () => {
+  await reset();
+  await check(S01(), "BSE settings: first run");
+  await h((isin) => window.harness.claimListing(isin, "999901", "XBOM"), ISIN.IND);
+  await check(S01(), "BSE settings: recheck", { firstRun: false });
+  await mappingRow(ISIN.IND).getByText(`ISIN ${ISIN.IND}: 999901 on BSE`).waitFor();
+});
+
 test("browser listings: listing-spelling's way out: release the unsent import, change the listing in Settings, drop again", { skip }, async () => {
   await reset();
   // A migrated asset whose symbol Wealthfolio would respell (lower case), confirmed by a typed search.
@@ -700,7 +754,7 @@ test("browser listings: listing-spelling's way out: release the unsent import, c
   await frame.locator('section[aria-label="Settings"]').getByText("Released: the unfinished import is cleared.").waitFor();
   await changeListing(ISIN.IND);
   const c = mappingRow(ISIN.IND).locator("[data-listing-card]");
-  await c.getByRole("radio", { name: /^EXIND\b/ }).waitFor();
+  await c.getByRole("radio", { name: /^EXIND\b/ }).check();
   await c.getByRole("button", { name: "Confirm this listing" }).click();
   await mappingRow(ISIN.IND).getByText("Listing changed. Drop the files again to check them with it.").waitFor();
   assert.equal((await h((i) => window.harness.mapping(i), ISIN.IND)).symbol, "EXIND");
@@ -887,13 +941,14 @@ test("browser turns: the old listing row's automatic search leaves the replaceme
     window.harness.failListingsIndex();
   });
   await card.getByRole("button", { name: "Confirm this listing" }).click();
-  const reason = "That listing is already confirmed for another security.";
+  const reason = "Something this confirmation depends on changed";
   const refusal = card.getByText(reason);
   await refusal.waitFor();
   await frame.waitForFunction(() => window.harness.heldCalls("read-back") === 1);
   const searches = await h(() => window.harness.calls().filter((name) => name === "searchTicker").length);
   await h(() => window.harness.releaseCalls("old row"));
-  await frame.waitForFunction((n) => window.harness.calls().filter((name) => name === "searchTicker").length > n, searches);
+  await h(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  assert.equal(await h(() => window.harness.calls().filter((name) => name === "searchTicker").length), searches);
   assert.equal(await refusal.count(), 1);
   await h(() => window.harness.releaseCalls("read-back"));
   await settings.getByText("Couldn't read the confirmed listings.").waitFor();
@@ -1324,7 +1379,14 @@ test("browser: Clear removes the deleted asset of the security its refusal names
   for (const symbol of ["EXIND", "EXPOW"]) await h((s) => window.harness.deleteAsset(window.harness.assetIdOf(s)), symbol);
   const ind = (await h((i) => window.harness.mapping(i), ISIN.IND)).assetId;
   assert.ok(ind);
-  const scr = await check(S01(), "deleted assets", { firstRun: false });
+  await h(() => window.harness.dropOwnershipKeys(window.harness.mapping("INE000Y01012").assetId, "EXPOW"));
+  await dropFiles(S01());
+  await button("Repair EXPOW on NSE").waitFor();
+  await clearThenClickOldAction("Repair EXPOW on NSE");
+  await dropFiles(S01());
+  await button("Repair EXPOW on NSE").click();
+  await settleChecked();
+  const scr = await screen();
   assert.deepEqual(scr.blockers.filter((b) => b === "asset-deleted").length, 2, JSON.stringify(scr.blockers));
   await clearThenClickOldAction("Clear the deleted asset from this security's listing");
   await check(S01(), "deleted assets after clearing", { firstRun: false });
@@ -1639,6 +1701,49 @@ test("browser turns: Clear all invalidates Create in the same turn", { skip }, a
   await clearThenClickOldAction("Create an account named PMS");
 });
 
+test("browser turns: Clear all invalidates Confirm all in the same turn", { skip }, async () => {
+  await reset();
+  await dropFiles(S01());
+  await button("Create an account named PMS").click();
+  await button("Confirm all matched").waitFor();
+  await clearThenClickOldAction("Confirm all matched");
+});
+
+test("browser turns: Confirm all locks file controls through read-back", { skip }, async () => {
+  await reset();
+  await dropFiles(S01());
+  await button("Create an account named PMS").click();
+  const confirm = button("Confirm all matched");
+  await confirm.waitFor();
+  await h(() => window.harness.holdCalls("storageGet", "salt", "bulk read-back"));
+  await confirm.click();
+  await frame.waitForFunction(() => window.harness.heldCalls("bulk read-back") > 0);
+  assert.equal(await frame.locator('input[type="file"]').isDisabled(), true);
+  assert.equal(await button("Remove file 1").isDisabled(), true);
+  assert.equal(await button("Clear all").isDisabled(), true);
+  await h(() => window.harness.releaseCalls("bulk read-back"));
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  await settleChecked();
+  assert.equal(await frame.locator('input[type="file"]').isEnabled(), true);
+});
+
+test("browser turns: Clear all stops first-run discovery after a held query", { skip }, async () => {
+  await reset();
+  await h(() => { window.heldListingSearch = window.harness.holdEmptyListingSearch("EXIND"); });
+  await dropFiles(S01());
+  await frame.waitForFunction(() => window.heldListingSearch.queries.includes("EXIND"));
+  await button("Clear all").click();
+  await frame.locator("[data-listing-card]").first().waitFor({ state: "detached" });
+  const queries = await h(async () => {
+    const held = window.heldListingSearch;
+    const before = [...held.queries];
+    held.release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return { before, after: held.queries };
+  });
+  assert.deepEqual(queries.after, queries.before);
+});
+
 test("browser turns: Clear all invalidates Settings release in the same turn", { skip }, async () => {
   await reset();
   await check(S01(), "stale release setup");
@@ -1821,3 +1926,27 @@ test("browser turns: first-run writes lock the selected files", { skip }, async 
 test("browser: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);
 test("browser turns: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);
 test("browser s01–s12: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);
+
+for (const typed of [false, true]) {
+  test("browser listings: Settings " + (typed ? "typed search supersedes" : "close retires") + " held discovery", { skip }, async () => {
+    await reset();
+    await check(S01(), "Settings discovery lifetime");
+    await h(() => { window.heldListingSearch = window.harness.holdEmptyListingSearch("EXIND"); });
+    await changeListing(ISIN.IND);
+    await frame.waitForFunction(() => window.heldListingSearch.queries.length === 1);
+    const card = mappingRow(ISIN.IND).locator("[data-listing-card]");
+    if (typed) {
+      await card.getByRole("textbox").fill("EXIND.NS");
+      await card.getByRole("button", { name: "Search", exact: true }).click();
+      await card.getByRole("radio", { name: /^EXIND/ }).waitFor();
+    } else {
+      await mappingRow(ISIN.IND).getByRole("button", { name: "Close", exact: true }).click();
+      await card.waitFor({ state: "detached" });
+    }
+    await h(async () => {
+      window.heldListingSearch.release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    assert.deepEqual(await h(() => window.heldListingSearch.queries), typed ? ["EXIND", "EXIND.NS"] : ["EXIND"]);
+  });
+}

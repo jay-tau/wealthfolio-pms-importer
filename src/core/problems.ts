@@ -5,7 +5,7 @@ import { MISSING_TRADE_ISIN_TEXT, REPORT_NAMES, type ReportKind } from "../wealt
 
 const CODES = {
   "no-isin": MISSING_TRADE_ISIN_TEXT,
-  "no-listing": "has a traded security without a confirmed NSE listing; confirm its listing first",
+  "no-listing": "has a traded security without a confirmed listing; confirm its listing first",
   "order-ambiguous":
     "has two same-day trades of one security on the same side with different settlement dates and different prices or quantities, so their order can't be fixed across imports",
   "date-out-of-range": "has an activity dated before 1 January 1990 or after 31 December 2099, outside the dates this add-on handles",

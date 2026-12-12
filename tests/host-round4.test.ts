@@ -183,7 +183,7 @@ test("C5: a recovery that sends nothing needs two matching reads a poll apart, e
 
 test("C6: another tab taking the listing while this confirmation re-reads its mapping stops it; asset recording likewise", async () => {
   const w = world();
-  const s = await suggestListings(w.host, IND);
+  const s = await suggestListings(w.host, IND, "EXAMPLE INDUSTRIES LTD");
   const option = s.options[s.preselected!];
   w.host.hooks.push((e) => {
     // The final mapping re-read: another tab publishes the same listing for POW meanwhile.
@@ -350,7 +350,7 @@ test("C15: a confirmed listing whose owner key is missing gets its card again, a
   w.host.storage.delete(listingOwnerKey("XNSE", "EXIND"));
   const st = await firstRunState(w.deps, statementOf(S01));
   assert.deepEqual(st.listingQuestions.map((q) => q.isin), [IND]);
-  const s = await suggestListings(w.host, IND);
+  const s = await suggestListings(w.host, IND, "EXAMPLE INDUSTRIES LTD");
   assert.equal((await confirmListing(w.host, w.deps.locks, IND, s.options[s.preselected!])).ok, true);
   assert.equal(w.host.storage.get(listingOwnerKey("XNSE", "EXIND")), IND);
   assert.deepEqual((await firstRunState(w.deps, statementOf(S01))).listingQuestions, []);
