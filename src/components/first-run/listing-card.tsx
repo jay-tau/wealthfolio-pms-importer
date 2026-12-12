@@ -63,6 +63,7 @@ export function ListingCard({
         <CardDescription>
           ISIN {isin}. Choose its NSE listing, or its BSE listing if it only trades on BSE.
         </CardDescription>
+        {suggestions?.tableDate && <p className="text-muted-foreground text-sm">Exchange data from {suggestions.tableDate.split("-").reverse().join("/")}</p>}
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {suggestions === undefined || searching ? (

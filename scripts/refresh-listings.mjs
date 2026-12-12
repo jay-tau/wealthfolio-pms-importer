@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { readCsv, isIsin } from "../src/wealthspectrum/csv.ts";
 
 const defaults = ["EQUITY_L.csv", "eq_etfseclist.csv", "bse-Equity.csv", "bse-MF.csv"].map((name) => `/var/tmp/pms-isin-lists/${name}`);
@@ -69,13 +69,14 @@ if (import.meta.main) {
     if (paths.length !== 4) throw new Error("Usage: node scripts/refresh-listings.mjs [EQUITY_L.csv eq_etfseclist.csv bse-Equity.csv bse-MF.csv]");
     const sources = await Promise.all(paths.map(async (path) => {
       try {
-        return { path, text: await readFile(path, "utf8") };
+        return { path, text: await readFile(path, "utf8"), modified: (await stat(path)).mtimeMs };
       } catch (error) {
         if (error.code === "ENOENT") throw new Error(`Missing exchange CSV: ${path}`);
         throw error;
       }
     }));
-    await writeFile(new URL("../src/host/exchange-listings.json", import.meta.url), JSON.stringify(buildTable(sources)) + "\n");
+    const date = new Date(Math.max(...sources.map(({ modified }) => modified || Date.now()))).toISOString().slice(0, 10);
+    await writeFile(new URL("../src/host/exchange-listings.json", import.meta.url), JSON.stringify({ date, listings: buildTable(sources) }) + "\n");
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

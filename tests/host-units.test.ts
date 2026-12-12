@@ -843,12 +843,14 @@ test("listings: an unavailable table leaves search usable and retries the next l
   let loads = 0;
   host.loadExchangeTable = async () => {
     if (++loads === 1) throw new Error("asset unavailable");
-    return {};
+    return { date: "2026-12-12", listings: {} };
   };
   const failed = await suggestListings(host, "INE000X01014", "Example Industries Ltd");
   assert.equal(failed.tableUnavailable, true);
   assert.ok(failed.options.length > 0);
-  assert.equal((await suggestListings(host, "INE000X01014")).tableUnavailable, undefined);
+  const retried = await suggestListings(host, "INE000X01014");
+  assert.equal(retried.tableUnavailable, undefined);
+  assert.equal(retried.tableDate, "2026-12-12");
   await suggestListings(host, "INE000X01014");
   assert.equal(loads, 2);
 });

@@ -40,13 +40,17 @@ export const NSE_MIC = "XNSE";
 const BSE_MIC = "XBOM";
 type ExchangeTable = Readonly<Record<string, readonly string[]>>;
 const exchangeTables = new WeakMap<HostPort, ExchangeTable>();
+const exchangeDates = new WeakMap<ExchangeTable, string>();
 async function loadExchangeTable(host: HostPort): Promise<ExchangeTable | undefined> {
   const cached = exchangeTables.get(host);
   if (cached) return cached;
   try {
-    const table = await host.loadExchangeTable?.();
+    const asset = await host.loadExchangeTable?.();
+    const table = asset?.listings;
     if (!isObject(table) || !Object.values(table).every((row) =>
       Array.isArray(row) && row.length === 4 && row.every((cell) => typeof cell === "string"))) return undefined;
+    if (!asset || !/^\d{4}-\d{2}-\d{2}$/.test(asset.date)) return undefined;
+    exchangeDates.set(table, asset.date);
     exchangeTables.set(host, table);
     return table;
   } catch {
@@ -404,6 +408,7 @@ export interface ListingSuggestions {
   preselected?: number;
   hasNse?: boolean;
   tableUnavailable?: boolean;
+  tableDate?: string;
   /** False when nothing was searched (an ISIN that isn't valid is never sent). */
   searched: boolean;
 }
@@ -528,7 +533,8 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
   });
   const pre = !results.some((result) => conflictingIdentity.has(result)) && matches.length === 1 && matches[0]?.blocked.length === 0 && matches[0].kind === "fits"
     ? ordered.indexOf(matches[0]) : -1;
-  return { options: ordered, ...(!loaded ? { tableUnavailable: true } : {}), ...(hasNse ? { hasNse } : {}), ...(pre >= 0 ? { preselected: pre } : {}), searched: true };
+  const tableDate = exchangeDates.get(table);
+  return { options: ordered, ...(tableDate ? { tableDate } : {}), ...(!loaded ? { tableUnavailable: true } : {}), ...(hasNse ? { hasNse } : {}), ...(pre >= 0 ? { preselected: pre } : {}), searched: true };
 }
 
 export async function suggestListings(host: HostPort, isin: string, name = "", sourceTable?: ExchangeTable, priorNse = false): Promise<ListingSuggestions> {
