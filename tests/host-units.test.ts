@@ -931,3 +931,32 @@ test("listings: automatic follow-ups never query an existing asset's symbol", as
     if (found) assert.deepEqual(queries, ["EXIND"]);
   }
 });
+
+test("listings: an exact index hit does not stop the ISIN search", async () => {
+  const { host } = world();
+  const name = "EXAMPLE INDUSTRIES LTD";
+  const share = { symbol: "EXIND.NS", canonicalSymbol: "EXIND", canonicalExchangeMic: "XNSE",
+    currency: "INR", quoteType: "EQUITY", shortName: name };
+  const queries: string[] = [];
+  host.searchTicker = async (query) => {
+    queries.push(query);
+    return query === IND ? [share] : [{ ...share, symbol: "EXINDEX", quoteType: "INDEX" }];
+  };
+  const ranked = await suggestListings(host, IND, name);
+  assert.deepEqual(queries, ["EXIND", IND]);
+  assert.equal(ranked.options[ranked.preselected!]?.result.quoteType, "EQUITY");
+});
+
+test("listings: missing packaged asset and invalid JSON both require reinstall", async () => {
+  for (const present of [false, true]) {
+    let reads = 0;
+    const host = sdkPort({} as Parameters<typeof sdkPort>[0], async () => {
+      reads++;
+      if (!present) throw new Error("not registered");
+      return new Blob(["broken JSON"]);
+    }, () => present);
+    assert.equal((await rankResults(host, IND, [])).tableDamaged, true);
+    assert.equal((await rankResults(host, IND, [])).tableDamaged, true);
+    assert.equal(reads, Number(present));
+  }
+});
