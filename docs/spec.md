@@ -599,8 +599,7 @@ order, starting at 0; a day is always complete in any export that covers it, so 
 
 - Trade and ledger rows name securities only by name. Open Lots and Capital Gain/Loss give the
   ISIN. A name mapped to two ISINs, or a traded name with no ISIN in the drop, blocks the import.
-  For a traded name with no ISIN, the user is directed to drop the complete set for the same period
-  again, with an Open Lots report or Statement of Capital Gain/Loss that lists the security; a name
+  For a traded name with no ISIN, the user is directed to add a corrected report for the same period, either an Open Lots report or Statement of Capital Gain/Loss that lists the security; a name
   mapped to two ISINs gets its own conflict message. The Bank Book's Symbol Code is never used.
 - First time per ISIN: `searchTicker(ISIN)` (only valid ISINs are sent automatically). Results
   don't carry the ISIN, so the user confirms the NSE listing on a card showing the printed name and
@@ -1416,8 +1415,13 @@ Forget the account.
 
 1. **Drop.** One drop zone and a checklist of the reports needed, ticked as recognised.
    Unrecognised files are listed by position ("file 3") and kind of problem, without quoting them.
-   Each selection or drop replaces the previous set. C1 names missing reports and directs the user
-   to drop one complete, aligned set again, including any missing or replaced report.
+   Each selection or drop adds files. Identical bytes are ignored. A new file of an already
+   selected report kind takes its position, and the page announces the replacement.
+   The list shows each file's current position and report kind or “not recognised”, with no
+   filenames. Removing a file renumbers later positions and rechecks the set. Findings use
+   those same positions. Clear all empties the selection. A successful import clears the
+   selection and keeps the import outcome visible. C1 directs the user to add missing reports
+   for the same period.
 2. **First time only.** Not for files whose period is outside 1 January 1990 … 31 December 2099
    (C2's period gate comes first, as in evaluation): they're refused, with C2's description, before
    anything is read or written, the salt included.
@@ -1518,11 +1522,10 @@ Step 8's reading of the page:
   whether it's required, needed only with a sale (Capital Gain/Loss) or with trades pending at `to`
   (Portfolio Appraisal), or optional (Capital Register), and ticks it with the position of the file
   recognised as it. Invalid UTF-8 and oversized files are each refused by position. The page
-  keeps byte-order marks for the parser to refuse and skips reading oversized files or a drop
-  with more files than the parser takes.
+  keeps byte-order marks for the parser to refuse and applies the parser input limits to the set.
 - **Reading and checking** run in the analysis worker (§2) and show their stage (reading the files,
-  reading Wealthfolio, pairing and replaying, checking), the seconds taken and Cancel. A new drop
-  cancels a running one; a cancelled check shows nothing of its result and offers to check again,
+  reading Wealthfolio, pairing and replaying, checking), the seconds taken and Cancel. A change
+  to the file set cancels the running job and retires its results; a cancelled check shows nothing of its result and offers to check again,
   and nothing checks that drop again (a Settings change included) until "Check again" or a new drop.
   A host error while checking shows its fixed text and "Read Wealthfolio again".
 - **First run.** Step 7's questions come between reading the files and checking them; when nothing
@@ -1566,7 +1569,7 @@ Step 8's reading of the page:
 - **Writes take turns.** The page's writes (an import, a Settings action, a deleted asset's clear)
   run one at a time, each holding the turn to its end: an import until its outcome shows, a Settings
   action until the panel is read again and the drop's re-check has started, a clear until it says
-  so. While one runs, the others' buttons and the drop zone are off, so no drop is replaced under a
+  so. While one runs, the others' buttons and file selection controls are off, so no drop is replaced under a
   write and no write's follow-up lands on another drop.
 
 ## 9. Unsupported rows
