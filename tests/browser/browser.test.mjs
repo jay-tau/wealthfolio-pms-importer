@@ -1585,7 +1585,7 @@ test("browser: files accumulate, replace in place, and can be removed or cleared
   await button("Remove file 2").click();
   await settleChecked();
   assert.equal(await list.getByRole("listitem").count(), 1);
-  await dropFiles([Buffer.from(read(first) + "\n")], { append: true });
+  await dropFiles([Buffer.from(read(first).replace("EXAMPLE CITY", "FIXTURE CITY"))], { append: true });
   await settleChecked();
   assert.equal(await list.getByRole("listitem").count(), 1);
   await frame.getByText(/Replaced the .* \(file 1\)/).waitFor();
