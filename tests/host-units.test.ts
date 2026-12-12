@@ -357,7 +357,7 @@ test("listings: only valid ISINs are searched; the top NSE INR result is presele
   const pow = await suggestListings(w.host, POW, "EXAMPLE POWER LTD");
   assert.deepEqual(pow.options.map((o) => [o.listing?.symbol, o.listing?.exchangeMic, o.blocked]), [["EXPOW", "XNSE", []], ["EXPOW", "XBOM", ["not-nse"]]]);
   assert.equal(pow.preselected, 0);
-  const etf = await suggestListings(w.host, ETF, "EXAMPLE NIFTY ETF");
+  const etf = await suggestListings(w.host, ETF, "EXAMPLE NIFTY 50 ETF");
   assert.deepEqual(etf.options.map((o) => [o.listing?.symbol, o.kind]), [["EXAMC", "differs"], ["EXETF", "fits"]]);
   assert.equal(etf.preselected, 1, "the ETF, not its asset manager's share");
   assert.equal(etf.options[1].listing?.instrumentType, "EQUITY", "stored as Wealthfolio's canonical type");

@@ -20,7 +20,7 @@ export const TICKERS: FakeTicker[] = [
   { isins: [POW], result: result("EXPOW", "EQUITY", "EXAMPLE POWER LTD", "XBOM", ".BO") },
   { result: result("EXPOW", "EQUITY", "EXAMPLE POWER LTD") },
   { isins: [ETF], result: result("EXAMC", "EQUITY", "EXAMPLE ASSET MANAGEMENT LTD") },
-  { isins: [ETF], result: result("EXETF", "ETF", "EXAMPLE NIFTY ETF") },
+  { isins: [ETF], result: result("EXETF", "ETF", "EXAMPLE NIFTY 50 ETF") },
   { isins: [TEX], result: result("EXTEX", "EQUITY", "EXAMPLE TEXTILES LTD") },
 ];
 
