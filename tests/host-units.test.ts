@@ -854,3 +854,15 @@ test("listings: an unavailable table leaves search usable and retries the next l
   await suggestListings(host, "INE000X01014");
   assert.equal(loads, 2);
 });
+
+test("listings: even an exact table symbol and name need the right kind for preselection", async () => {
+  const { host } = world();
+  const isin = "INE99ZZ01015";
+  const name = "Moonwork Limited";
+  const table = { [isin]: ["MOONWORK", "", "share", name] };
+  const ranked = await rankResults(host, isin, [
+    { symbol: "MOONWORK.NS", canonicalSymbol: "MOONWORK", canonicalExchangeMic: "XNSE", currency: "INR", quoteType: "ETF", shortName: name },
+  ], name, table);
+  assert.equal(ranked.options[0]?.kind, "differs");
+  assert.equal(ranked.preselected, undefined);
+});
