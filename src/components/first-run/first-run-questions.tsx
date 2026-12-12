@@ -238,7 +238,8 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       searchedCards.current.add(q.isin);
       searchFor(q.isin, () => suggestListings(deps.host, q.isin, q.name, undefined,
         () => currentQuestions.current.find((question) => question.isin === q.isin)?.mapping,
-        () => !retired.current && latest.current.get(q.isin) === searchId), true, q.name);
+        () => !retired.current && latest.current.get(q.isin) === searchId &&
+          currentQuestions.current.some((question) => question.isin === q.isin)), true, q.name);
     }
   }, [deps, state, searchFor]);
 

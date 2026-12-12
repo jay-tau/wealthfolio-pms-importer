@@ -1959,3 +1959,45 @@ test("mounted: a pending unrelated search failure does not stop approved pairs",
   await p.close();
   assert.deepEqual(errors, []);
 });
+
+for (const external of [false, true]) {
+  test("mounted: " + (external ? "external storage resolving a card" : "repair closing a card") + " stops its pending discovery", { skip }, async () => {
+    const { p, errors, quiet } = await page();
+    await p.evaluate(([c, a, b, external]) => {
+      const { host } = window.harness;
+      host.storage.set("isin:" + b[1], JSON.stringify({
+        symbol: "EXPOW", exchangeMic: "XBOM", quoteCcy: "INR", instrumentType: "EQUITY",
+      }));
+      const search = host.searchTicker.bind(host);
+      window.powerQueries = [];
+      const held = new Promise((resolve) => { window.releasePowerDiscovery = resolve; });
+      host.searchTicker = async (query) => {
+        if (["EXIND", "EXTEX", "INE000W01016", "EXAMPLE TEXTILES LTD"].includes(query)) return search(query);
+        window.powerQueries.push(query);
+        if (query === "EXPOW") await held;
+        return host.tickers.filter(({ result }) => result.canonicalExchangeMic === "XBOM").map(({ result }) => result);
+      };
+      const third = ["EXAMPLE TEXTILES LTD", "INE000W01016"];
+      if (external) host.hooks.push(({ name, phase, args }) => {
+        if (name === "storageSet" && phase === "after" && args[0] === "isin:" + a[1]) {
+          host.storage.set("listing:58424f4d:4558504f57", b[1]);
+        }
+      });
+      window.harness.firstRun(c, external ? [a, b, third] : [a, b]);
+    }, [CLIENT, IND, POW, external]);
+    await p.getByRole("button", { name: "Create an account named PMS" }).click();
+    await p.waitForFunction(() => window.powerQueries.length === 1);
+    if (external) await p.getByRole("button", { name: "Confirm all matched" }).click();
+    else await p.getByRole("button", { name: "Repair EXPOW on BSE" }).click();
+    await p.getByText("ISIN INE000Y01012").waitFor({ state: "detached" });
+    await p.getByText(external ? "ISIN INE000W01016" : "ISIN INE000X01014").waitFor();
+    await p.evaluate(async () => {
+      window.releasePowerDiscovery();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    assert.deepEqual(await p.evaluate(() => window.powerQueries), ["EXPOW"]);
+    await quiet();
+    await p.close();
+    assert.deepEqual(errors, []);
+  });
+}

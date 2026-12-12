@@ -783,7 +783,7 @@ without uninstalling it to regain access.
 - Confirm all matched captures visibly preselected ISIN and listing pairs at the click, excluding
   cards with a manual search or pick or an existing mapping, and stops at the first invalidated
   pair, refusal, failed write read-back or failed page read, including reranking cards settled
-  when that read ran. It re-reads Wealthfolio at the end while the originating screen is still
+  when that read landed. It re-reads Wealthfolio at the end while the originating screen is still
   shown, and pending searches report failures on their own cards.
 
 ## 6. Checks
