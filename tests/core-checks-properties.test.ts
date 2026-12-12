@@ -66,6 +66,19 @@ function draw(tc: TestCase) {
   return { h, f: stored(h, k), p: slice(h, from, to), committedTo: h.days[k] };
 }
 
+function drawOverlapping(tc: TestCase) {
+  const h = tc.draw(histories({ minDays: 2 }));
+  const n = h.days.length;
+  const k = tc.draw(gs.integers({ minValue: 0, maxValue: n - 2 }));
+  const to = h.days[tc.draw(gs.integers({ minValue: k + 1, maxValue: n - 1 }))];
+  const committedTo = h.days[k];
+  const f = stored(h, k);
+  const fromDays = [h.inception, ...h.days.slice(0, k + 1)]
+    .filter((day) => f.activities.some((a) => day <= a.localDate && a.localDate <= committedTo));
+  const from = tc.draw(gs.sampledFrom(fromDays));
+  return { f, p: slice(h, from, to), committedTo };
+}
+
 const statusOf = (r: CheckReport) => Object.fromEntries(r.checks.map((c) => [c.check, c.status]));
 
 test("a valid drop fails no check, at the first import and later", () =>
@@ -120,10 +133,8 @@ test("an activity the add-on didn't write fails C3 alone", () =>
 
 test("a committed row edited on a day the drop overlaps (its digest recomputed) fails C11 alone", () =>
   hegel.test((tc) => {
-    const { f, p, committedTo } = draw(tc);
-    tc.assume(committedTo !== undefined);
-    const overlapped = f.activities.map((a, i) => [a, i] as const).filter(([a]) => a.localDate >= p.from && a.localDate <= committedTo!);
-    tc.assume(overlapped.length > 0);
+    const { f, p, committedTo } = drawOverlapping(tc);
+    const overlapped = f.activities.map((a, i) => [a, i] as const).filter(([a]) => a.localDate >= p.from && a.localDate <= committedTo);
     const [row, i] = tc.draw(gs.sampledFrom(overlapped));
     // An importable baseline: C11 passes before the edit (round 5).
     const before = reportOf(f, p);
