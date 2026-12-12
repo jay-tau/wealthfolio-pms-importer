@@ -301,3 +301,18 @@ test("default console scan matches printed numeric forms with digit boundaries",
   ];
   for (const [value, text] of misses) assert.equal(await matches(value, text), 0, `${value} in ${text}`);
 });
+
+test("offline proof selects the corrected report and ignores identical bytes", async (t) => {
+  const root = await mkdtemp("/var/tmp/pms-proof-fixtures-");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await copy(first, root);
+  const source = join(root, first, "bank-book.csv");
+  const good = await readFile(source, "utf8");
+  await writeFile(source, good.replace("From 16/11/2026", "From 01/01/2020"));
+  await writeFile(join(root, first, "zz-corrected.csv"), good);
+  await writeFile(join(root, first, "zzz-duplicate.csv"), good);
+  const { input, drops } = await offlineProof(root, now);
+  assert.ok(input[0].parsed.statement);
+  assert.equal(input[0].buffers.length, input[0].parsed.files.length);
+  assert.equal(drops[0].importable, true);
+});

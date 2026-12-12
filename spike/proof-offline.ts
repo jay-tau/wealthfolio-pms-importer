@@ -89,23 +89,23 @@ export async function offlineProof(directory: string, now = Date.now(), signal?:
     if (await realpath(path) !== path) throw new Error("input-directory");
     const files = sorted((await readdir(path, { withFileTypes: true })).filter((e) => e.isFile() && /\.csv$/i.test(e.name)));
     if (!files.length) throw new Error("empty-drop");
-    const buffers = [];
-    const selected: { digest: string; kind: ReportKind | undefined; text: DropText }[] = [];
+    const selected: { digest: string; kind: ReportKind | undefined; text: DropText; buffer: Buffer }[] = [];
     let overflow = false;
-    for (const [index, file] of files.entries()) {
+    for (const file of files) {
       signal?.throwIfAborted();
       if (selected.length >= LIMITS.files) {
         overflow = true;
-        buffers.push({ name: `file-${index + 1}.csv`, mimeType: "text/csv", buffer: Buffer.from("overflow") });
         break;
       }
       const buffer = await readCsv(join(path, file.name), signal);
       const text = decode(buffer);
-      selectReport(selected, { digest: sha256Bytes(buffer).join(","), kind: typeof text === "string" ? readReport(text, 1).kind : undefined, text });
-      buffers.push({ name: `file-${index + 1}.csv`, mimeType: "text/csv", buffer });
+      selectReport(selected, { digest: sha256Bytes(buffer).join(","), kind: typeof text === "string" ? readReport(text, 1).kind : undefined, text, buffer });
     }
     signal?.throwIfAborted();
     const texts = overflow ? Array<string>(LIMITS.files + 1).fill("") : selected.map(({ text }) => text);
+    const payload = selected.map(({ buffer }) => buffer);
+    if (overflow) payload.push(Buffer.from("overflow"));
+    const buffers = payload.map((buffer, index) => ({ name: `file-${index + 1}.csv`, mimeType: "text/csv", buffer }));
     const parsed = readDrop(texts);
     input.push({ fileCount: files.length, buffers, texts, names: files.map((f) => f.name), parsed });
   }
