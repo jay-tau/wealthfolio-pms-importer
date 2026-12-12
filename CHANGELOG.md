@@ -35,25 +35,29 @@ at a fence of the same character at the start of a line, at least as long.
 
 ## [0.1.0] - 2026-12-12
 
-The first release: drop a period's WealthSpectrum report CSVs on the add-on's page, and it imports
-them into Wealthfolio only once they agree with the statements.
+The first release: drop a period's WealthSpectrum report CSVs on the add-on's page, review its
+checks against the statements, and import them into Wealthfolio once every check passes.
 
 ### Highlights
 
 - **Checked imports from a PMS's reports.** Drop one period's CSVs on the add-on's page. It builds
-  Wealthfolio activities (trades, deposits, STT and small rounding entries) and imports them only
-  when cash, share counts, lot costs and realised gains match the statements. (#3, #4, #6, #7, #9)
-- **Eleven checks, with the rows to compare.** The check screen shows each check passing, failing or
-  not applying, and a failing check names the rows to compare by file, record and line, without
-  showing your figures. (#7, #9)
-- **Safe to drop again.** The same or an overlapping period imports only what's new, an import that
-  didn't finish completes when you drop the files again, and **Forget this account…** starts over.
-  (#6, #8, #9)
+  Wealthfolio activities (trades, deposits, STT and small rounding entries), checks them against
+  the statements, and turns **Import** on only when cash, share counts, lot costs and realised gains
+  match. (#3, #4, #6, #7, #8, #9)
+- **Eleven checks, with what to compare.** The check screen marks each check Passes, Fails, Nothing
+  to check or Not checked. A failing check says what to do and what to compare, by file, record and
+  line where it can, without showing your figures. (#7, #9)
+- **Safe to drop again.** On one device, dropping the same or an overlapping period again skips what's
+  already imported. An import that didn't finish resumes when you drop the same files and select
+  **Finish the import**. To start over, delete the add-on's activities in Wealthfolio, then use
+  **Forget this account…** and import again from inception. (#6, #8, #9)
 
 ### Upgrading
 
-- **What it needs.** Wealthfolio 3.13.0 or later, and a fresh INR securities account imported from
-  the PMS account's inception. It reads WealthSpectrum reports and has been tested with one PMS.
+- **The account to import into.** Wealthfolio 3.13.0 or later. Let the add-on create an account named
+  PMS, or choose an empty INR securities account that's active, not archived, tracks transactions
+  and uses Wealthfolio's default FIFO accounting settings. The first import starts at the PMS
+  account's inception. (#8)
 
 <!-- begin generated: upgrading -->
 <!-- end generated: upgrading -->
