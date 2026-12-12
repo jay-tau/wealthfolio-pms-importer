@@ -443,7 +443,7 @@ function isNse(result: SearchResult, normalized: string, isin: string, table: Ex
   const listing = listingOf(result);
   if (!listing || listingIssues(listing).length > 0 || belongsToAnotherIsin(table, isin, listing)) return false;
   const [nse] = exchangeEntry(isin, table) ?? [];
-  return nse ? matchesTableSymbol(listing, nse) : !exchangeIndex(table).ambiguousNames.has(normalized);
+  return nse ? matchesTableSymbol(listing, nse) : (exchangeIndex(table).nameOwners.get(normalized) ?? isin) === isin;
 }
 
 function matchesTableSymbol(listing: StoredListing, nse?: string, bse?: string): boolean {
@@ -452,18 +452,16 @@ function matchesTableSymbol(listing: StoredListing, nse?: string, bse?: string):
   return Boolean(symbol && exchangeSymbol(listing.symbol, mic) === exchangeSymbol(symbol, mic));
 }
 
-const exchangeIndexes = new WeakMap<ExchangeTable, { owners: Map<string, string>; ambiguousNames: Set<string> }>();
+const exchangeIndexes = new WeakMap<ExchangeTable, { owners: Map<string, string>; nameOwners: Map<string, string> }>();
 function exchangeIndex(table: ExchangeTable) {
   let index = exchangeIndexes.get(table);
   if (!index) {
     const owners = new Map<string, string>();
-    const names = new Set<string>();
-    const ambiguousNames = new Set<string>();
+    const nameOwners = new Map<string, string>();
     for (const [owner, [nse, bse, kind, name]] of Object.entries(table)) {
       if (kind === "share" && name) {
         const normalized = normalizeName(name);
-        if (names.has(normalized)) ambiguousNames.add(normalized);
-        names.add(normalized);
+        nameOwners.set(normalized, nameOwners.has(normalized) ? "" : owner);
       }
       for (const [mic, symbol] of [[NSE_MIC, nse], [BSE_MIC, bse]]) {
         if (!symbol) continue;
@@ -471,7 +469,7 @@ function exchangeIndex(table: ExchangeTable) {
         owners.set(key, owners.has(key) ? "" : owner);
       }
     }
-    index = { owners, ambiguousNames };
+    index = { owners, nameOwners };
     exchangeIndexes.set(table, index);
   }
   return index;
