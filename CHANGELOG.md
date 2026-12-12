@@ -33,13 +33,31 @@ marker lines (`<!--` in a code span is text); no line is only `=` or `-`. Code b
 with ```` ``` ```` or `~~~` at the start of the line, never indented or inside a list item, and end
 at a fence of the same character at the start of a line, at least as long.
 
-## [Unreleased]
+## [0.1.0] - 2026-12-12
+
+The first release: drop a period's WealthSpectrum report CSVs on the add-on's page, review its
+checks against the statements, and select **Import** when it becomes available.
 
 ### Highlights
 
-- **The add-on's page.** It shows a drop zone that doesn't read files yet. (#1)
+- **Checked imports from a PMS's reports.** Drop one period's CSVs on the add-on's page. It builds
+  Wealthfolio activities (trades, deposits, STT and small rounding entries) and checks them against
+  the statements. **Import** turns on only when every check shows Passes or Nothing to check and
+  nothing else blocks it. (#3, #4, #6, #7, #8, #9)
+- **Eleven checks, with the rows to compare.** The check screen marks each check Passes, Fails,
+  Nothing to check or Not checked. A failing check explains the problem and, where it can, names the
+  rows to compare by file, record and line, without showing your figures. (#7, #9)
+- **Safe to drop again.** On the same device, importing an overlapping period again sends only new
+  activities when the overlapping history matches, and an import that stopped can be finished from
+  the same files. **Forget this account…** (under Settings on the add-on's page) clears the add-on's
+  saved import history for an account. (#6, #8, #9)
 
 ### Upgrading
+
+- **The account to import into.** Wealthfolio 3.13.0 or later. Let the add-on create an account named
+  PMS, or choose an empty INR securities account that's active, not archived, tracks transactions
+  and uses Wealthfolio's default FIFO accounting settings. The first import starts at the PMS
+  account's inception. (#8)
 
 <!-- begin generated: upgrading -->
 <!-- end generated: upgrading -->
@@ -47,9 +65,17 @@ at a fence of the same character at the start of a line, at least as long.
 ### Improvements
 
 <!-- begin generated: improvements -->
+- **parser:** read WealthSpectrum report CSVs (#3)
+- **core:** build activities from a parsed drop (#4)
+- **core:** pair settlements, round daily and check overlaps (#6)
+- **core:** check a drop against C1–C11 with an exact FIFO replay (#7)
+- **host:** read Wealthfolio, import safely and ask first-run questions (#8)
+- **ui:** check dropped files and import them from the add-on's page (#9)
 <!-- end generated: improvements -->
 
 ### Fixes
 
 <!-- begin generated: fixes -->
+- **core:** let C5 walk each Bank Book row's printed amount ± ₹0.005 (#10)
+- **parser:** read later-period Capital Registers and Appraisals with nothing pending (#13)
 <!-- end generated: fixes -->

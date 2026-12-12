@@ -4,15 +4,16 @@ Import the reports a portfolio management service (PMS) gives its clients into
 [Wealthfolio](https://wealthfolio.app), so that Wealthfolio shows the same cash, share counts, lot
 costs and realised gains as the PMS's own statements.
 
-**Not released yet.** The add-on reads the reports, checks them and imports them; it hasn't been
-released, and it hasn't yet been run on a PMS's real exports. The design is in
-[docs/spec.md](docs/spec.md) and the build order in [docs/plan.md](docs/plan.md).
+**Early release (0.1.0).** The add-on reads the reports, checks them and imports them; its limits
+are listed below. The design is in [docs/spec.md](docs/spec.md) and the build order in
+[docs/plan.md](docs/plan.md).
 
 ## What it does
 
 You drop a period's report CSVs on the add-on's page. It recognises each report, builds Wealthfolio
 activities (trades, deposits, STT and small rounding entries), checks them against the statements
-and imports them. Dropping the same period again, or an overlapping one, imports only what's new.
+and imports them. When you import the same or an overlapping period again on the same device, it
+sends only new activities if the overlapping history matches.
 It refuses to import when cash, share counts or costs don't match the statements, and says why.
 
 - Reads WealthSpectrum reports; tested with one PMS. Other PMS firms may customise these reports,
@@ -40,12 +41,14 @@ It refuses to import when cash, share counts or costs don't match the statements
    empty INR securities account, or a new one named PMS), and each security's NSE listing (search for
    it if the right one isn't found). Each question is asked once.
 4. **Read the check screen.** Every check (files, period, account, ledger, cash, pending trades,
-   holdings, lots, realised gains, deposits, overlap) passes, fails or doesn't apply. A failing check
-   names the rows to compare, by file, record and line, and says what to do. The page never shows
-   your figures, names or file names: compare them in the files at the rows it names.
-5. **Import.** The button is on only when every check passes. The page shows each stage, then waits
-   for Wealthfolio's holdings to match the statement (up to two minutes) before it saves its
-   checkpoint. Large drops are checked off the page's thread: you can cancel, or drop other files.
+   holdings, lots, realised gains, deposits, overlap) shows Passes, Fails, Nothing to check or Not
+   checked. A failing check explains the problem and, where it can, what to do or compare. The
+   check results hide the statements' figures, names and the uploaded files' names: use any file,
+   record and line references shown to compare figures in the reports.
+5. **Import.** The button is on only when every check shows Passes or Nothing to check and nothing
+   else blocks it. The page shows each stage. When the check screen says it will wait for
+   Wealthfolio's holdings, it waits up to two minutes for them to match the statement before it
+   saves its checkpoint. Large drops are checked off the page's thread: you can cancel, or drop other files.
 6. **If an import doesn't finish**, drop the same files again: it finishes what's missing. If
    Wealthfolio didn't answer, it waits ten minutes first, and says how long is left.
 7. **Starting over** (a restated period, or an imported activity changed in Wealthfolio): delete the
