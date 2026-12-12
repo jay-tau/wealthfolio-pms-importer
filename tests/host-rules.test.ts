@@ -218,6 +218,18 @@ test("listings: a blank typed search isn't sent", async () => {
   assert.deepEqual(host.calls, []);
 });
 
+test("rankResults: an exact table and name match of the opposite kind needs review", async () => {
+  const host = new FakeHost();
+  const result = {
+    symbol: "MOONWORK.NS", canonicalSymbol: "MOONWORK", canonicalExchangeMic: "XNSE",
+    currency: "INR", quoteType: "ETF", shortName: "Moonwork Limited",
+  };
+  const table = { INE99ZZ01015: ["MOONWORK", "", "share", "Moonwork Limited"] };
+  const ranked = await rankResults(host, "INE99ZZ01015", [result], "Moonwork Ltd", table);
+  assert.equal(ranked.options[0]?.kind, "differs");
+  assert.equal(ranked.preselected, undefined);
+});
+
 test("rankResults: the ISIN's class (INE a share, INF a fund) picks the preselection; an ISIN of neither class preselects nothing", async () => {
   const host = new FakeHost();
   const r = (quoteType: string) => ({ symbol: "X.NS", canonicalSymbol: "X", canonicalExchangeMic: "XNSE", currency: "INR", quoteType });

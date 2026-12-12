@@ -680,6 +680,18 @@ test("listings: exchange table searches the NSE symbol and allows an exact BSE-o
   assert.equal((await confirmListing(host, deps.locks, "INE98ZZ01017", bse.options[bse.preselected!])).ok, true);
 });
 
+test("listings: a table search does not preselect a different symbol on the same exchange", async () => {
+  const { host } = world();
+  host.searchTicker = async () => [{
+    symbol: "OTHER.NS", canonicalSymbol: "OTHER", canonicalExchangeMic: "XNSE",
+    currency: "INR", quoteType: "EQUITY", shortName: "Moonwork Limited",
+  }];
+  const table = { INE99ZZ01015: ["MOONWORK", "", "share", "Moonwork Limited"] };
+  const ranked = await suggestListings(host, "INE99ZZ01015", "Moonwork Ltd", table);
+  assert.equal(ranked.options.length, 1);
+  assert.equal(ranked.preselected, undefined);
+});
+
 test("listings: normalized names identify a unique INR NSE ETF even with an equity quote type", async () => {
   const { host } = world();
   const result = {
