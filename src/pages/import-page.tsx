@@ -65,6 +65,8 @@ async function readFile(file: File, signal: AbortSignal) {
 
 type SelectedFile = Awaited<ReturnType<typeof readFile>>;
 
+type Entry = SelectedFile | { digest: string; overflow: File; kind: undefined };
+
 type Busy = { kind: "reading" | "checking"; stage: ComputeStage | "host"; since: number };
 
 const STAGE_TEXT: Record<Busy["stage"], string> = {
@@ -113,7 +115,7 @@ export function ImportPage({ deps, spawn }: {
   const drops = useRef(0);
   const unreadable = useRef(new WeakMap<File, string>());
   const failures = useRef(0);
-  const selected = useRef<SelectedFile[]>([]);
+  const selected = useRef<Entry[]>([]);
   const pending = useRef<File[]>([]);
   const [replacement, setReplacement] = useState("");
   /** Who is writing now, set synchronously: Import, Settings' actions and Clear take turns. */
@@ -218,34 +220,38 @@ export function ImportPage({ deps, spawn }: {
     setBusy({ kind: "reading", stage: "read", since: Date.now() });
     const live = () => current(mine.id) && shown.current.id === dropId;
     try {
-      const incoming = [];
-      for (const file of pending.current) {
+      const next = selected.current.filter((entry) => !("overflow" in entry));
+      const queue = [...selected.current.flatMap((entry) => "overflow" in entry ? [entry.overflow] : []), ...pending.current];
+      const overflow: Entry[] = [];
+      const replaced: string[] = [];
+      for (const file of queue) {
+        const id = unreadable.current.get(file) ?? `file:${++failures.current}`;
+        unreadable.current.set(file, id);
+        if (next.length >= LIMITS.files) {
+          if (!overflow.some((entry) => entry.digest === id)) overflow.push({ digest: id, overflow: file, kind: undefined });
+          continue;
+        }
+        let incoming: SelectedFile;
         try {
-          incoming.push(await readFile(file, mine.controller.signal));
+          incoming = await readFile(file, mine.controller.signal);
         } catch {
-          if (!live()) return;
-          const digest = unreadable.current.get(file) ?? `unreadable:${++failures.current}`;
-          unreadable.current.set(file, digest);
-          incoming.push({ digest, text: { refused: "file-unreadable" } as DropText, kind: undefined });
+          incoming = { digest: id, text: { refused: "file-unreadable" }, kind: undefined };
         }
         if (!live()) return;
-      }
-      const next = [...selected.current];
-      const replaced: string[] = [];
-      for (const file of incoming) {
-        if (next.some((entry) => entry.digest === file.digest)) continue;
-        const index = file.kind === undefined ? -1 : next.findIndex((entry) => entry.kind === file.kind);
-        if (index < 0) next.push(file);
+        if (next.some((entry) => entry.digest === incoming.digest)) continue;
+        const kind = incoming.kind;
+        const index = kind === undefined ? -1 : next.findIndex((entry) => entry.kind === kind);
+        if (index < 0) next.push(incoming);
         else {
-          next[index] = file;
-          if (file.kind) replaced.push(`Replaced the ${REPORT_NAMES[file.kind]} (file ${index + 1}).`);
+          next[index] = incoming;
+          if (kind) replaced.push(`Replaced the ${REPORT_NAMES[kind]} (file ${index + 1}).`);
         }
       }
-      selected.current = next;
+      selected.current = [...next, ...overflow];
       pending.current = [];
       setReplacement(replaced.join(" "));
-      if (!next.length) return;
-      const read = await compute(mine.controller.signal, (stage) => live() && setBusy((b) => (b ? { ...b, stage } : b))).parse(next.map(({ text }) => text));
+      if (!next.length && !overflow.length) return;
+      const read = await compute(mine.controller.signal, (stage) => live() && setBusy((b) => (b ? { ...b, stage } : b))).parse(overflow.length ? Array<string>(LIMITS.files + 1).fill("") : next.map(({ text }) => text));
       if (!live()) return;
       shown.current = { id: dropId, drop: read };
       setDrop(read);
