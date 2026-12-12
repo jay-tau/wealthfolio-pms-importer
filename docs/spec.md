@@ -1430,7 +1430,9 @@ Forget the account.
 
 1. **Drop.** One drop zone and a checklist of the reports needed, ticked as recognised.
    Unrecognised files are listed by position ("file 3") and kind of problem, without quoting them.
-   Each selection or drop adds files. Identical bytes are ignored. A new file of an already
+   Each selection or drop adds files. Identical bytes within the per-file size limit are ignored;
+   oversized files are never read, so identical ones stay listed separately and each counts toward
+   the selection limit. A new file of an already
    selected report kind takes its position, and the page announces the replacement.
    The list shows each file's current position and report kind or “not recognised”, with no
    filenames. Removing a file renumbers later positions and rechecks the set. Findings use
@@ -1557,7 +1559,9 @@ Step 8's reading of the page:
   A host error while checking shows its fixed text and "Read Wealthfolio again".
 - **First run.** Step 7's questions come between reading the files and checking them. The lookup
   holds the page-wide turn through first-run state reads and local re-ranking of cached results.
-  Wealthfolio's client deadlines bound each command. A failed lookup offers "Read Wealthfolio again".
+  Wealthfolio's client deadlines bound each command. A failed state read offers "Read Wealthfolio
+  again"; when the state read succeeds but re-ranking a card's cached results fails, that card shows
+  the error and its Search.
   Provider searches run outside the lookup turn. When nothing is left to ask (a remembered account,
   every listing confirmed), the check starts after the turn is released. The account the questions
   settle is the one checked and imported into.
