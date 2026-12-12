@@ -760,10 +760,10 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   `canonicalExchangeMic`), not the provider's `.NS` symbol. The instrument type is Wealthfolio's
   canonical one (an ETF or a fund's quote type is EQUITY, as Wealthfolio stores it); a result
   without tidy canonical fields, outside XNSE or XBOM, not in INR or of another type can't be confirmed.
-- Prefer INR listings on XNSE. Allow INR listings on XBOM when no NSE listing is known. Preselect
-  a unique result only with provider name agreement, after normalizing case, punctuation,
-  ampersands and Ltd or Limited. Use the table symbol and exchange when available, allowing
-  Wealthfolio's Yahoo share-class spelling. Refuse symbols assigned to another ISIN and leave
+- Prefer INR listings on XNSE. Allow INR listings on XBOM only for a BSE-only table row. Preselect
+  a unique result only with the exact eligible table symbol and provider name agreement, after normalizing case, punctuation,
+  ampersands and Ltd or Limited. Allow Wealthfolio's Yahoo share-class spelling.
+  Conflicting identities for the same provider ticker or asset leave the card unselected. Refuse symbols assigned to another ISIN and leave
   ambiguous share classes for explicit review. Preselection requires a verified kind. An INF
   security listed as an ETF or named with ETF or BEES can match a provider result labeled as a
   share. Existing assets of unknown kind require explicit confirmation.

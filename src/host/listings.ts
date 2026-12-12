@@ -458,12 +458,9 @@ function matchingKind(isin: string, result: SearchResult, name: string, table: E
 const conflictingIdentity = new WeakSet<SearchResult>();
 const identityFields = ["canonicalSymbol", "canonicalExchangeMic", "currency", "quoteType", "shortName", "longName"] as const;
 
-function isNse(result: SearchResult, normalized: string, isin: string, table: ExchangeTable, name: string): boolean {
-  if (conflictingIdentity.has(result) || result?.canonicalExchangeMic !== NSE_MIC || !nameMatches(result, normalized) || matchingKind(isin, result, name, table) !== "fits") return false;
-  const listing = listingOf(result);
-  if (!listing || listingIssues(listing).length > 0 || belongsToAnotherIsin(table, isin, listing)) return false;
-  const [nse] = exchangeEntry(isin, table) ?? [];
-  return nse ? matchesTableSymbol(listing, nse) : (exchangeIndex(table).nameOwners.get(normalized) ?? isin) === isin;
+function sameResult(a: SearchResult, b: SearchResult): boolean {
+  if (a.existingAssetId || b.existingAssetId) return Boolean(a.existingAssetId && a.existingAssetId === b.existingAssetId);
+  return a.symbol === b.symbol && a.providerId === b.providerId;
 }
 
 function matchesTableSymbol(listing: StoredListing, nse?: string, bse?: string): boolean {
@@ -472,31 +469,26 @@ function matchesTableSymbol(listing: StoredListing, nse?: string, bse?: string):
   return Boolean(symbol && exchangeSymbol(listing.symbol, mic) === exchangeSymbol(symbol, mic));
 }
 
-const exchangeIndexes = new WeakMap<ExchangeTable, { owners: Map<string, string>; nameOwners: Map<string, string> }>();
+const exchangeIndexes = new WeakMap<ExchangeTable, Map<string, string>>();
 function exchangeIndex(table: ExchangeTable) {
   let index = exchangeIndexes.get(table);
   if (!index) {
     const owners = new Map<string, string>();
-    const nameOwners = new Map<string, string>();
-    for (const [owner, [nse, bse, kind, name]] of Object.entries(table)) {
-      if (kind === "share" && name) {
-        const normalized = normalizeName(name);
-        nameOwners.set(normalized, nameOwners.has(normalized) ? "" : owner);
-      }
+    for (const [owner, [nse, bse]] of Object.entries(table)) {
       for (const [mic, symbol] of [[NSE_MIC, nse], [BSE_MIC, bse]]) {
         if (!symbol) continue;
         const key = `${mic}:${exchangeSymbol(symbol, mic)}`;
         owners.set(key, owners.has(key) ? "" : owner);
       }
     }
-    index = { owners, nameOwners };
+    index = owners;
     exchangeIndexes.set(table, index);
   }
   return index;
 }
 
 function belongsToAnotherIsin(table: ExchangeTable, isin: string, listing: StoredListing): boolean {
-  const owner = exchangeIndex(table).owners.get(`${listing.exchangeMic}:${exchangeSymbol(listing.symbol, listing.exchangeMic)}`);
+  const owner = exchangeIndex(table).get(`${listing.exchangeMic}:${exchangeSymbol(listing.symbol, listing.exchangeMic)}`);
   return owner !== undefined && owner !== isin;
 }
 
@@ -522,15 +514,19 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
   }
   const top = (o: ListingOption) => o.listing?.exchangeMic === NSE_MIC && o.listing.quoteCcy === INR;
   const ordered = [...options.filter(top), ...options.filter((o) => !top(o))];
-  const symbol = nse || bse;
-  const matches = ordered.filter(({ listing, result }) => {
-    const identity = symbol
-      ? listing !== undefined && listing.exchangeMic === (nse ? NSE_MIC : BSE_MIC) && matchesTableSymbol(listing, nse, bse)
-      : isNse(result, normalized, isin, table, name);
-    return identity && nameMatches(result, normalized);
-  });
-  const pre = !results.some((result) => conflictingIdentity.has(result)) && matches.length === 1 && matches[0]?.blocked.length === 0 && matches[0].kind === "fits"
-    ? ordered.indexOf(matches[0]) : -1;
+  const matches = ordered.filter(({ listing, result }) =>
+    loaded && listing && listing.exchangeMic === (nse ? NSE_MIC : BSE_MIC) &&
+    matchesTableSymbol(listing, nse, bse) && nameMatches(result, normalized));
+  const conflict = results.some((result, index) => conflictingIdentity.has(result) ||
+    (isObject(result) && results.slice(0, index).some((other) => isObject(other) &&
+      sameResult(result, other) && identityFields.some((field) => {
+        const left = result[field];
+        const right = other[field];
+        return tidy(left) && tidy(right) && normalizeName(left) !== normalizeName(right);
+      }))));
+  const match = matches[0];
+  const pre = !conflict && matches.length === 1 && match?.blocked.length === 0 && match.kind === "fits"
+    ? ordered.indexOf(match) : -1;
   const tableDate = exchangeDates.get(table);
   return { options: ordered, ...(tableDate ? { tableDate } : {}), ...(!loaded ? { tableUnavailable: true } : {}), ...(pre >= 0 ? { preselected: pre } : {}), searched: true };
 }
@@ -550,8 +546,7 @@ export async function suggestListings(host: HostPort, isin: string, name = "", s
     queries.add(query);
     for (const result of await queryListings(host, query)) {
       if (!isObject(result)) continue;
-      const previous = results.find((r) => r.symbol === result.symbol && r.canonicalExchangeMic === result.canonicalExchangeMic
-        && r.providerId === result.providerId && r.existingAssetId === result.existingAssetId);
+      const previous = results.find((r) => sameResult(r, result));
       if (!previous) {
         results.push({ ...result });
         continue;
@@ -567,19 +562,11 @@ export async function suggestListings(host: HostPort, isin: string, name = "", s
   };
   const [nse, bse] = exchangeEntry(isin, table) ?? [];
   if (nse || bse) await append(nse || bse);
-  const normalized = normalizeName(name);
-  if (nse && results.some((result) => {
-    const listing = listingOf(result);
-    return listing && matchesTableSymbol(listing, nse) && isNse(result, normalized, isin, table, name);
-  })) return rank();
+  const initial = await rank();
+  if (initial.preselected !== undefined) return initial;
   await append(isin);
-  const foundNse = () => results.some((result) => isNse(result, normalized, isin, table, name));
-  if (!foundNse()) {
-    for (const result of [...results]) {
-      await append(result.canonicalSymbol ?? result.symbol);
-    }
-  }
-  if (!foundNse()) await append(name);
+  for (const result of [...results]) await append(result.canonicalSymbol ?? result.symbol);
+  await append(name);
   return rank();
 }
 
