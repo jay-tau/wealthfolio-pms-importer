@@ -363,7 +363,7 @@ export function kindOf(isin: string, r: SearchResult): "fits" | "differs" | "unk
 }
 
 /** Why a result can't be confirmed as the ISIN's NSE listing. */
-export type OptionIssue = "not-nse" | "not-inr" | "no-canonical" | "unsupported-type" | "listing-taken" | "asset-taken";
+export type OptionIssue = "not-nse" | "not-inr" | "no-canonical" | "unsupported-type" | "listing-taken" | "asset-taken" | "other-isin";
 
 export interface ListingOption {
   result: SearchResult;
@@ -429,19 +429,41 @@ const normalizeName = (name: string) => name.toUpperCase().replace(/&/g, " AND "
 const nameMatches = (result: SearchResult, normalized: string) => Boolean(normalized) &&
   [result.longName, result.shortName].some((value) => typeof value === "string" && normalizeName(value) === normalized);
 
-const isNse = (result: SearchResult, normalized: string) =>
-  result?.canonicalExchangeMic === NSE_MIC && result.currency === INR && nameMatches(result, normalized);
+function isNse(result: SearchResult, normalized: string, isin: string, table: typeof exchangeTable): boolean {
+  if (result?.canonicalExchangeMic !== NSE_MIC || !nameMatches(result, normalized)) return false;
+  const listing = listingOf(result);
+  return listing !== undefined && listingIssues(listing).length === 0 && !belongsToAnotherIsin(table, isin, listing);
+}
+
+const symbolOwners = new WeakMap<typeof exchangeTable, Map<string, string>>();
+function belongsToAnotherIsin(table: typeof exchangeTable, isin: string, listing: StoredListing): boolean {
+  let owners = symbolOwners.get(table);
+  if (!owners) {
+    owners = new Map();
+    for (const [owner, [nse, bse]] of Object.entries(table)) {
+      for (const [mic, symbol] of [[NSE_MIC, nse], [BSE_MIC, bse]]) {
+        if (!symbol) continue;
+        const key = `${mic}:${symbol.toUpperCase()}`;
+        owners.set(key, owners.has(key) ? "" : owner);
+      }
+    }
+    symbolOwners.set(table, owners);
+  }
+  const owner = owners.get(`${listing.exchangeMic}:${listing.symbol.toUpperCase()}`);
+  return owner !== undefined && owner !== isin;
+}
 
 export async function rankResults(host: HostPort, isin: string, results: readonly SearchResult[], name = "", table = exchangeTable, priorNse = false): Promise<ListingSuggestions> {
   const options: ListingOption[] = [];
   const [nse, bse, kind] = exchangeEntry(isin, table) ?? [];
   const normalized = normalizeName(name);
-  const hasNse = priorNse || Boolean(nse) || results.some((result) => isNse(result, normalized));
+  const hasNse = priorNse || Boolean(nse) || results.some((result) => isNse(result, normalized, isin, table));
   const etf = isin.startsWith("INF") && (kind === "fund" || /ETF|BEES/i.test(name));
   for (const result of results) {
     if (!isObject(result)) continue;
     const listing = listingOf(result);
     const blocked = listingIssues(listing);
+    if (listing && belongsToAnotherIsin(table, isin, listing)) blocked.push("other-isin");
     if (hasNse && listing?.exchangeMic === BSE_MIC) blocked.push("not-nse");
     const owner = listing && blocked.length === 0 ? await listingOwner(host, listing) : undefined;
     if (listing && blocked.length === 0) {
@@ -491,7 +513,7 @@ export async function suggestListings(host: HostPort, isin: string, name = "", t
     if (nse && ranked.preselected !== undefined) return ranked;
   }
   await append(isin);
-  const foundNse = () => results.some((result) => isNse(result, normalizeName(name)));
+  const foundNse = () => results.some((result) => isNse(result, normalizeName(name), isin, table));
   if (!foundNse()) {
     for (const result of [...results]) {
       await append(result.canonicalSymbol ?? result.symbol);
@@ -604,7 +626,8 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     if (!isIsin(isin)) return { ok: false, reason: "not-isin" };
     const listing = option.listing;
     if (listing?.exchangeMic === BSE_MIC && exchangeEntry(isin)?.[0]) return { ok: false, reason: "not-nse" };
-    const fixed = listingIssues(listing)[0] ?? option.blocked.find((b) => b === "not-nse" || b === "not-inr" || b === "no-canonical" || b === "unsupported-type");
+    if (listing && belongsToAnotherIsin(exchangeTable, isin, listing)) return { ok: false, reason: "other-isin" };
+    const fixed = listingIssues(listing)[0] ?? option.blocked.find((b) => b === "not-nse" || b === "not-inr" || b === "no-canonical" || b === "unsupported-type" || b === "other-isin");
     if (fixed || !listing) return { ok: false, reason: fixed ?? "no-canonical" };
     const existing = await readListing(host, isin);
     if (requireUnmapped && existing) return { ok: false, reason: "changed" };

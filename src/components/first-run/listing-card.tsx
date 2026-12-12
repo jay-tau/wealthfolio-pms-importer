@@ -6,6 +6,7 @@ import { useId, useState } from "react";
 import type { ListingOption, ListingSuggestions, OptionIssue } from "../../host/index.ts";
 
 export const OPTION_ISSUES: Record<OptionIssue, string> = {
+  "other-isin": "exchange symbol assigned to another ISIN",
   "not-nse": "not an NSE listing (NSE is preferred when available)",
   "not-inr": "not quoted in INR",
   "no-canonical": "Wealthfolio didn't give this result's listing",

@@ -751,3 +751,15 @@ test("listings: an existing generic equity needs explicit review even for an exa
     assert.equal(ranked.preselected, undefined);
   }
 });
+
+test("listings: an exchange symbol assigned to another share class cannot be confirmed", async () => {
+  const { host } = world();
+  const result = {
+    symbol: "MOONWORK-DVR.NS", canonicalSymbol: "MOONWORK-DVR", canonicalExchangeMic: "XNSE",
+    currency: "INR", quoteType: "EQUITY", shortName: "Moonwork Limited",
+  };
+  const table = { INE98ZZ01017: ["MOONWORK-DVR", "", "share", "Moonwork Limited"] };
+  const ranked = await rankResults(host, "INE99ZZ01015", [result], "Moonwork Ltd", table);
+  assert.deepEqual(ranked.options[0]?.blocked, ["other-isin"]);
+  assert.equal(ranked.preselected, undefined);
+});
