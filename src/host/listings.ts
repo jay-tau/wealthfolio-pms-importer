@@ -676,6 +676,23 @@ export type ConfirmResult =
   /** "changed": what the confirmation depends on changed while it ran (another tab, say): nothing more was written; try again. */
   | { ok: false; reason: OptionIssue | ChangeBlock | "not-isin" | "changed" };
 
+/** Restore ownership of the exact persisted mapping without making a listing selection. */
+export function repairListing(host: HostPort, locks: KeyedQueue, isin: string, listing: StoredListing): Promise<ConfirmResult> {
+  return locks.run(LISTINGS_LOCK, async () => {
+    if (!isIsin(isin)) return { ok: false, reason: "not-isin" };
+    const saved = await readListing(host, isin);
+    if (!saved || serializeListing(saved) !== serializeListing(listing)) return { ok: false, reason: "changed" };
+    if (saved.assetId) {
+      if (await assetIssue(host, saved.assetId, saved)) return { ok: false, reason: "changed" };
+      const owner = await assetOwner(host, saved.assetId);
+      if (owner !== undefined && owner !== isin) return { ok: false, reason: "asset-taken" };
+    }
+    await addToIndex(host, isin);
+    const repaired = await repairListingOwner(host, isin, saved);
+    return repaired === "ok" ? { ok: true, listing: saved } : { ok: false, reason: repaired };
+  });
+}
+
 /**
  * Confirms (or changes) an ISIN's listing on LISTINGS_LOCK: the index (for a new ISIN), the
  * listing's owner key, then the mapping, then (on a change) the old listing's owner key, if it's
@@ -779,7 +796,7 @@ async function repairListingOwner(host: HostPort, isin: string, listing: StoredL
   const owner = await listingOwner(host, listing);
   if (owner === isin) return "ok";
   if (owner !== undefined) return "listing-taken";
-  if (!(await mapsTo(host, isin, listing))) return "changed";
+  if (await storageRead(host, listingKey(isin)) !== serializeListing(listing)) return "changed";
   await storageWrite(host, listingOwnerKey(listing.exchangeMic, listing.symbol), isin);
   return "ok";
 }

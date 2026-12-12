@@ -999,3 +999,22 @@ test("listings: an empty statement name does not identify an ETF", async () => {
   }]);
   assert.equal(ranked.options[0]?.kind, "differs");
 });
+
+test("listings: repair preserves the exact saved mapping independently of the exchange table", async () => {
+  const { repairListing } = await import("../src/host/index.ts");
+  for (const exchangeMic of ["XBOM", "XNSE"]) {
+    const { host, deps } = world();
+    host.loadExchangeTable = async () => {
+      if (exchangeMic === "XBOM") throw new Error("unavailable");
+      return { date: "2026-12-12", listings: { [POW]: ["SAVED", "", "share"] } };
+    };
+    const mapping = { symbol: "SAVED", exchangeMic, quoteCcy: "INR", instrumentType: "EQUITY" };
+    const key = listingKey(IND);
+    host.storage.set(key, serializeListing(mapping));
+    assert.deepEqual(await repairListing(host, deps.locks, IND, { ...mapping, symbol: "OTHER" }), { ok: false, reason: "changed" });
+    assert.equal(host.storage.has(listingOwnerKey(exchangeMic, mapping.symbol)), false);
+    assert.deepEqual(await repairListing(host, deps.locks, IND, mapping), { ok: true, listing: mapping });
+    assert.equal(host.storage.get(key), serializeListing(mapping));
+    assert.equal(host.storage.get(listingOwnerKey(exchangeMic, mapping.symbol)), IND);
+  }
+});

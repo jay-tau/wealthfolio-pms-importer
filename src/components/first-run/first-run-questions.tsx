@@ -16,7 +16,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type FirstRunState, type HostAccount, type HostDeps, type ListingOption, type ListingQuestion, type ListingSuggestions, type StoredListing, HostError, chooseAccount, confirmListing,
-  createAccount, firstRunState, rankResults, readListing, reconcileCreate, searchListings, serializeListing, suggestListings,
+  createAccount, firstRunState, rankResults, readListing, repairListing, reconcileCreate, searchListings, serializeListing, suggestListings,
 } from "../../host/index.ts";
 import type { Statement } from "../../wealthspectrum/types.ts";
 import { AccountPicker } from "./account-picker.tsx";
@@ -285,7 +285,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   // C2's period gate: nothing is asked for files outside the dates the add-on handles.
   if (state.outOfRange) return <p role="alert" className="text-destructive text-sm">{OUT_OF_RANGE}</p>;
   // A refusal is the card's own (not a search's): rankings and reads after it keep it.
-  const confirm = async (question: ListingQuestion, option: ListingOption, batch = false) => {
+  const confirm = async (question: ListingQuestion, option?: ListingOption, batch = false) => {
     const { isin, mapping } = question;
     setCards((current) => ({ ...current, [isin]: { ...current[isin], refusal: undefined } }));
     setListingRefusal(undefined);
@@ -294,15 +294,16 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
     setStale(true);
     try {
       const current = settledNow.current.get(isin);
-      const latestOption = current && current !== "searching" && current.options.find((item) => item.result === option.result);
-      if (!latestOption || latestOption.blocked.length > 0) refusal = CONFIRM_REFUSED.changed;
+      const latestOption = current && current !== "searching" && current.options.find((item) => item.result === option?.result);
+      const result = !option && mapping
+        ? await repairListing(deps.host, deps.locks, isin, mapping)
+        : latestOption && latestOption.blocked.length === 0
+          ? await confirmListing(deps.host, deps.locks, isin, latestOption, deps, { mapping })
+          : { ok: false, reason: "changed" } as const;
+      if (!result.ok) refusal = CONFIRM_REFUSED[result.reason];
       else {
-        const result = await confirmListing(deps.host, deps.locks, isin, latestOption, deps, { mapping });
-        if (!result.ok) refusal = CONFIRM_REFUSED[result.reason];
-        else {
-          confirmed = result.listing;
-          setAnswered((answers) => new Set([...answers, isin]));
-        }
+        confirmed = result.listing;
+        setAnswered((answers) => new Set([...answers, isin]));
       }
     } catch (error) {
       refusal = problemText(error);
@@ -418,22 +419,28 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
         const card = cards[q.isin] ?? { searching: true, search: 0 };
         const problem = [card.refusal, card.searchProblem].filter(Boolean).join(" ");
         return (
-          <ListingCard
-            key={q.isin}
-            isin={q.isin}
-            name={q.name}
-            suggestions={card.suggestions}
-            searching={card.searching}
-            busy={locked}
-            searchId={card.search}
-            {...(problem ? { problem } : {})}
-            onSearch={(text) => {
-              setManualCards((current) => new Set([...current, q.isin]));
-              void searchFor(q.isin, () => searchListings(deps.host, q.isin, text, q.name), true, q.name);
-            }}
-            onPick={() => setManualCards((current) => new Set([...current, q.isin]))}
-            onConfirm={(option) => void act(async () => { await confirm(q, option); }, false)}
-          />
+          <div key={q.isin}>
+            {q.mapping && (
+              <button type="button" disabled={locked} onClick={() => void act(async () => { await confirm(q); }, false)}>
+                Repair {q.mapping.symbol} on {q.mapping.exchangeMic === "XBOM" ? "BSE" : "NSE"}
+              </button>
+            )}
+            <ListingCard
+              isin={q.isin}
+              name={q.name}
+              suggestions={card.suggestions}
+              searching={card.searching}
+              busy={locked}
+              searchId={card.search}
+              {...(problem ? { problem } : {})}
+              onSearch={(text) => {
+                setManualCards((current) => new Set([...current, q.isin]));
+                void searchFor(q.isin, () => searchListings(deps.host, q.isin, text, q.name), true, q.name);
+              }}
+              onPick={() => setManualCards((current) => new Set([...current, q.isin]))}
+              onConfirm={(option) => void act(async () => { await confirm(q, option); }, false)}
+            />
+          </div>
         );
       })}
     </div>

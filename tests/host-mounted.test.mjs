@@ -1597,6 +1597,9 @@ test("mounted: confirm all leaves a repair card for individual confirmation", { 
   await p.getByText("ISIN INE000Y01012").waitFor({ state: "detached" });
   assert.equal(await p.getByText("ISIN INE000X01014").count(), 1);
   assert.equal(await p.evaluate(() => window.harness.host.storage.has("listing:584e5345:4558494e44")), false);
+  await p.getByRole("button", { name: "Repair EXIND on NSE" }).click();
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  assert.equal(await p.evaluate(() => window.harness.host.storage.get("listing:584e5345:4558494e44")), "INE000X01014");
   await quiet();
   await p.close();
   assert.deepEqual(errors, []);

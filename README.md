@@ -27,6 +27,11 @@ It refuses to import when cash, share counts or costs don't match the statements
 - Everything runs inside Wealthfolio. Like any Wealthfolio data, the imported activities and the
   add-on's saved settings sync to your paired devices.
 
+### Upgrading
+
+After you confirm a BSE listing, don't go back to 0.1.0: it can't read BSE listings.
+Reinstall the newer version to regain access.
+
 ## Install
 
 Download `wealthfolio-pms-importer-<version>.zip` and its matching `.sha256` file from the GitHub release. In the download directory, run:
