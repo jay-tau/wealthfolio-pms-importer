@@ -20,6 +20,7 @@ import { sha256Bytes } from "../core/sha256.ts";
 import {
   type Evaluation, type HostDeps, type ImportOutcome, type ImportStage, HostError, clearDeletedAsset, evaluateDrop, importDrop, periodGateReport,
 } from "../host/index.ts";
+import { LIMITS } from "../wealthspectrum/limits.ts";
 import { readBytes, readSelection } from "../analysis/selection.ts";
 import type { ReportKind } from "../wealthspectrum/problems.ts";
 import { REPORT_NAMES } from "../wealthspectrum/problems.ts";
@@ -216,7 +217,7 @@ export function ImportPage({ deps, spawn }: {
       for (const file of files) {
         let entry: Entry;
         try {
-          entry = { digest: await digestFile(file, mine.controller.signal), file };
+          entry = { digest: file.size > LIMITS.bytes ? `file:${++failures.current}` : await digestFile(file, mine.controller.signal), file };
         } catch {
           if (!live()) return;
           const digest = unreadable.current.get(file) ?? `file:${++failures.current}`;

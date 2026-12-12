@@ -184,18 +184,16 @@ function Session({ deps, statement, onDone, onBusy, isCurrent }: { deps: HostDep
   const readOnce = useCallback(async () => {
     // A read queued before the screen was retired doesn't start.
     if (retired.current || isCurrent?.() === false) return "read-failed" as const;
-    if (!acting.current && onBusy?.(true) === false) {
-      setLoadProblem("Wait until the current operation finishes, then read Wealthfolio again.");
-      return "read-failed" as const;
-    }
-    const ownsTurn = !acting.current;
     const mine = ++epoch.current;
     setReading(true);
     try {
       const startedAt = deps.clock.monotonic();
       const fresh = await firstRunState(deps, statement, () => {
         if (retired.current || epoch.current !== mine || isCurrent?.() === false) throw new Error("selection-retired");
-      });
+      }, !acting.current && onBusy ? () => {
+        if (!onBusy(true)) throw new Error("salt-write-busy");
+        return () => { onBusy(false); };
+      } : undefined);
       if (retired.current || epoch.current !== mine || isCurrent?.() === false) return "read-failed" as const;
       for (const { isin } of currentQuestions.current) {
         if (!fresh.listingQuestions.some((question) => question.isin === isin)) closeCard(isin);
@@ -223,13 +221,14 @@ function Session({ deps, statement, onDone, onBusy, isCurrent }: { deps: HostDep
       return (await Promise.all(rankings)).every(Boolean) ? "ok" as const : "rerank-failed" as const;
     } catch (e) {
       if (epoch.current === mine) {
-        pageReadProblem.current = problemText(e);
+        pageReadProblem.current = e instanceof Error && e.message === "salt-write-busy"
+          ? "Wait until the current operation finishes, then read Wealthfolio again."
+          : problemText(e);
         setLoadProblem(pageReadProblem.current);
       }
       return "read-failed" as const;
     } finally {
       if (epoch.current === mine) setReading(false);
-      if (ownsTurn) onBusy?.(false);
     }
   }, [deps, statement, searchFor, closeCard, onBusy, isCurrent]);
 

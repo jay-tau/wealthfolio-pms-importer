@@ -1834,6 +1834,37 @@ test("browser turns: Clear all invalidates Check again in the same turn", { skip
   assert.equal(Number(await page.getAttribute("data-drop-id")), id + 1);
 });
 
+test("browser: oversized files are removable without reading their bytes", { skip }, async () => {
+  await reset();
+  await h(() => {
+    const slice = File.prototype.slice;
+    window.oversizedSlices = 0;
+    window.restoreOversizedSlice = () => { File.prototype.slice = slice; };
+    File.prototype.slice = function (...args) {
+      if (this.size <= 5 * 1024 * 1024) return slice.apply(this, args);
+      window.oversizedSlices++;
+      throw new Error("oversized read attempted");
+    };
+  });
+  try {
+    const oversized = Buffer.alloc(5 * 1024 * 1024 + 1);
+    await dropFiles([oversized, oversized]);
+    await settleChecked();
+    assert.match((await screen()).text, /File 1 is larger than 5 MiB/);
+    assert.match((await screen()).text, /File 2 is larger than 5 MiB/);
+    assert.equal(await h(() => window.oversizedSlices), 0);
+    await button("Remove file 2").click();
+    await settleChecked();
+    assert.equal(await frame.getByRole("list", { name: "Selected files" }).getByRole("listitem").count(), 1);
+  } finally {
+    await h(() => {
+      window.restoreOversizedSlice();
+      delete window.restoreOversizedSlice;
+      delete window.oversizedSlices;
+    });
+  }
+});
+
 test("browser: cancelling a hung digest unlocks the chooser without recording an unreadable file", { skip }, async () => {
   await reset();
   await dropFiles([S01().bankBook]);
@@ -1960,6 +1991,27 @@ test("browser: two fresh reports of the same kind keep the corrected bytes", { s
   if (await settle() === "first-run") await answerFirstRun();
   await settleChecked();
   assert.equal((await screen()).importEnabled, true);
+});
+
+test("browser turns: Clear all retires a held first-run lookup", { skip }, async () => {
+  await reset();
+  await h((isin) => window.harness.holdCalls("storageGet", `isin:${isin}`, "discovery"), ISIN.IND);
+  await dropFiles(S01());
+  await frame.waitForFunction(() => window.harness.heldCalls("discovery") > 0);
+  assert.equal(await button("Clear all").isEnabled(), true);
+  assert.equal(await button("Remove file 1").isEnabled(), true);
+  assert.equal(await frame.locator('input[type="file"]').isEnabled(), true);
+  await button("Clear all").click();
+  await frame.getByRole("list", { name: "Selected files" }).waitFor({ state: "detached" });
+  const calls = await h(async () => {
+    const before = window.harness.calls().length;
+    window.harness.releaseCalls("discovery");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return window.harness.calls().slice(before);
+  });
+  assert.deepEqual(calls, []);
+  assert.equal(await button("Create an account named PMS").count(), 0);
+  assert.equal(await frame.locator("[data-verdict]").count(), 0);
 });
 
 test("browser turns: first-run writes lock the selected files", { skip }, async () => {

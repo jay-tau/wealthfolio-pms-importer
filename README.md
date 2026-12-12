@@ -162,7 +162,8 @@ containers. Not in CI.
 
 `PMS_PROOF_DIR=/absolute/path/to/drops pnpm proof` runs the private proof with the same Docker,
 Chromium and port requirements, reading one drop per immediate subfolder in name order.
-Each subfolder must contain 1–12 CSVs, with unique bytes and at most one file per report kind.
+Each subfolder must contain 1–12 CSVs and at most one file per report kind. Files within the size
+limit must have unique bytes. Oversized files are refused based on size alone.
 It evaluates and imports through the fake host, repeats the drops on one throwaway server,
 and prints the mode-0700 run folder under `/var/tmp` containing counts, verdicts and the add-on build. Set
 `PMS_PROOF_DEBUG_CONSOLE=1` to save matching console messages and their value locations in a

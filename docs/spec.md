@@ -1537,7 +1537,8 @@ Step 8's reading of the page:
   whether it's required, needed only with a sale (Capital Gain/Loss) or with trades pending at `to`
   (Portfolio Appraisal), or optional (Capital Register), and ticks it with the position of the file
   recognised as it. The worker refuses invalid UTF-8 and oversized files by position and keeps
-  byte-order marks for the parser to refuse.
+  byte-order marks for the parser to refuse. Oversized files skip byte deduplication and remain
+  individually removable without reading their bytes.
   The selection limit is 12 files after byte deduplication and same-kind replacement. The worker
   decodes one candidate at a time for classification, within the per-file byte limit. It retains
   at most 12 decoded reports for analysis. A same-kind replacement can succeed at capacity. A
@@ -1547,13 +1548,16 @@ Step 8's reading of the page:
   the analysis worker (§2). Cancel aborts that read and releases the file controls once it stops.
   The page shows the current stage (reading the files,
   reading Wealthfolio, pairing and replaying, checking), the seconds taken and Cancel. File controls
-  are disabled while a read, check or write is running. A drop during that time shows a wait
-  notice. A cancelled check shows nothing of its result and offers to check again,
+  are disabled while files are read, a check runs, or a write holds the turn. A drop during that time shows a wait
+  notice. Cancel keeps the committed selection and its Settings picker. Adding, removing, or
+  clearing files retires any picker and first-run screen for the previous selection.
+  A cancelled check shows nothing of its result and offers to check again,
   and nothing checks that drop again (a Settings change included) until "Check again" or a new drop.
   A host error while checking shows its fixed text and "Read Wealthfolio again".
 - **First run.** Step 7's questions come between reading the files and checking them; when nothing
   is left to ask (a remembered account, every listing confirmed), the check starts at once. The
-  account the questions settle is the one checked and imported into.
+  account the questions settle is the one checked and imported into. Read-only discovery leaves
+  file controls enabled. Creating the salt holds the write turn through its read-back.
 - **Check screen.** As in step 3 above and §6: every check C1–C11, the refusals of no check, and
   the host's refusals (a deleted asset's with a button that clears it, §5, then the files are
   dropped again). A drop the import would recover (§7.2) says it finishes an unfinished import, and

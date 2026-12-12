@@ -21,11 +21,7 @@ async function readCsv(path: string, index: number, signal?: AbortSignal) {
   try {
     const stat = await file.stat();
     if (!stat.isFile()) throw new Error("input-file");
-    if (stat.size > LIMITS.bytes) {
-      const hash = createHash("sha256");
-      for await (const chunk of file.createReadStream({ autoClose: false, ...(signal ? { signal } : {}) })) hash.update(chunk);
-      return { buffer: Buffer.alloc(LIMITS.bytes + 1, index), digest: hash.digest("hex") };
-    }
+    if (stat.size > LIMITS.bytes) return { buffer: Buffer.alloc(LIMITS.bytes + 1, index), digest: undefined };
     const buffer = Buffer.alloc(stat.size + 1);
     let length = 0;
     while (length < buffer.length) {
@@ -37,6 +33,9 @@ async function readCsv(path: string, index: number, signal?: AbortSignal) {
     if (length > stat.size) throw new Error("input-changed");
     const content = buffer.subarray(0, length);
     return { buffer: content, digest: createHash("sha256").update(content).digest("hex") };
+  } catch (error) {
+    signal?.throwIfAborted();
+    throw error;
   } finally {
     await file.close();
   }
@@ -103,8 +102,8 @@ export async function offlineProof(directory: string, now = Date.now(), signal?:
       const { buffer, digest } = await readCsv(join(path, file.name), index, signal);
       const text = decode(buffer);
       const kind = typeof text === "string" ? selectionKind(text) : undefined;
-      if (digests.has(digest) || (kind !== undefined && kinds.includes(kind))) throw new Error("unclean-drop");
-      digests.add(digest);
+      if ((digest !== undefined && digests.has(digest)) || (kind !== undefined && kinds.includes(kind))) throw new Error("unclean-drop");
+      if (digest !== undefined) digests.add(digest);
       kinds.push(kind);
       texts.push(text);
       buffers.push({ name: `file-${index + 1}.csv`, mimeType: "text/csv", buffer });

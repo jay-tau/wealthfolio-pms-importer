@@ -39,15 +39,15 @@ export interface FirstRunState {
   outOfRange?: true;
 }
 
-export async function firstRunState(deps: HostDeps, statement: Pick<Statement, "clientCode" | "trades" | "isinByName" | "period">, assertCurrent?: () => void): Promise<FirstRunState> {
+export async function firstRunState(deps: HostDeps, statement: Pick<Statement, "clientCode" | "trades" | "isinByName" | "period">, assertCurrent?: () => void, claimSaltWrite?: () => (() => void)): Promise<FirstRunState> {
   // C2's period gate first, as evaluateDrop has it: nothing is read or written for such a drop.
   if (!inDateRange(statement.period.from) || !inDateRange(statement.period.to)) {
     return { fingerprint: "", oneDeviceNote: false, listingQuestions: [], done: false, outOfRange: true };
   }
-  const salt = await ensureSalt(deps.host, deps.random, deps.locks, assertCurrent);
+  const salt = await ensureSalt(deps.host, deps.random, deps.locks, assertCurrent, claimSaltWrite);
   const fingerprint = fingerprintOf(salt, statement.clientCode);
-  const account = await rememberedAccount(deps.host, fingerprint, deps);
-  const accountQuestion = account ? undefined : await accountChoices(deps.host, fingerprint, deps);
+  const account = await rememberedAccount(deps.host, fingerprint, deps, assertCurrent);
+  const accountQuestion = account ? undefined : await accountChoices(deps.host, fingerprint, deps, assertCurrent);
   // Each traded ISIN with its first trade's name (the name its card shows), in one pass, in ISIN order.
   const firstName = new Map<string, string>();
   for (const t of statement.trades) {
@@ -55,14 +55,14 @@ export async function firstRunState(deps: HostDeps, statement: Pick<Statement, "
     if (isin !== undefined && !firstName.has(isin)) firstName.set(isin, t.name);
   }
   const traded = [...firstName].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  const listings = await readListings(deps.host, traded.map(([isin]) => isin));
+  const listings = await readListings(deps.host, traded.map(([isin]) => isin), assertCurrent);
   // A card for each ISIN without a mapping, and for one whose listing isn't its own (its owner key
   // missing or stale, which confirming the same listing again claims, or another ISIN's, which only a
   // listing change can settle, as far as the change guard allows): the import needs it (§5).
   const listingQuestions: ListingQuestion[] = [];
   for (const [isin, name] of traded) {
     const l = listings[isin];
-    const owner = l && await listingOwner(deps.host, l);
+    const owner = l && await listingOwner(deps.host, l, assertCurrent);
     if (!l) listingQuestions.push({ isin, name });
     else if (owner !== isin) listingQuestions.push({ isin, name, mapping: l, ...(owner === undefined ? { repairable: true } : {}) });
   }

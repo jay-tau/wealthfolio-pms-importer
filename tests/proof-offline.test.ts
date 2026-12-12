@@ -27,10 +27,10 @@ test("offline proof stops after an abort during the first CSV read", async (t) =
   const controller = new AbortController();
   let reads = 0;
   t.mock.method(prototype, "read", async function (this: typeof sample, ...args: unknown[]) {
-    const result = await Reflect.apply(read, this, args);
+    await Reflect.apply(read, this, args);
     reads++;
     controller.abort(new Error("interrupted"));
-    return result;
+    throw Object.assign(new Error("The operation was aborted"), { name: "AbortError" });
   });
   await assert.rejects(offlineProof(root, now, controller.signal), { message: "interrupted" });
   assert.equal(reads, 1);
@@ -324,9 +324,15 @@ test("offline proof refuses duplicate kinds and identical bytes", async (t) => {
 test("proof gives distinct oversized inputs distinct replay bytes", async (t) => {
   const root = await mkdtemp("/var/tmp/pms-proof-fixtures-");
   t.after(() => rm(root, { recursive: true, force: true }));
-  await copy(first, root);
+  await mkdir(join(root, first));
   await writeFile(join(root, first, "oversized-a.csv"), Buffer.alloc(5 * 1024 * 1024 + 1, 1));
-  await writeFile(join(root, first, "oversized-b.csv"), Buffer.alloc(5 * 1024 * 1024 + 1, 2));
+  await writeFile(join(root, first, "oversized-b.csv"), Buffer.alloc(5 * 1024 * 1024 + 1, 1));
+  const handle = await open(join(root, first, "oversized-a.csv"));
+  const prototype = Object.getPrototypeOf(handle);
+  await handle.close();
+  const failRead = () => assert.fail("oversized bytes must not be read");
+  t.mock.method(prototype, "read", failRead);
+  t.mock.method(prototype, "createReadStream", failRead);
   const { input } = await offlineProof(root, now);
   const large = input[0].buffers.filter(({ buffer }) => buffer.length > 5 * 1024 * 1024);
   assert.equal(large.length, 2);
