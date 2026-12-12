@@ -77,8 +77,9 @@ export const amount = (t: Trade): Dec => mul(t.quantity, netUnit(t));
 export const settlementExact = (t: Trade): Dec => (t.side === "Buy" ? amount(t) + t.sttExact : amount(t) - t.sttExact);
 
 export interface HistoryOptions {
+  /** Fewest trading days, inclusive (default 1). */
   minDays?: number;
-  /** Trading days, 1 to this (default 6). */
+  /** Most trading days, inclusive (default 6). */
   maxDays?: number;
   /** Draw some buys whose amount is an exact half paisa (default true). */
   ties?: boolean;
