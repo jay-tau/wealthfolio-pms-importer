@@ -775,3 +775,21 @@ test("listings: Yahoo share-class spelling matches the exchange symbol with prov
   assert.equal((await rankResults(host, isin, [result], "Moonwork Ltd", table)).preselected, 0);
   assert.equal((await rankResults(host, isin, [result], "Cloudwork Ltd", table)).preselected, undefined);
 });
+
+test("listings: discovery reads ownership once for each merged result", async () => {
+  const { host } = world();
+  const result = {
+    symbol: "999901.BO", canonicalSymbol: "999901", canonicalExchangeMic: "XBOM",
+    currency: "INR", quoteType: "EQUITY", shortName: "Moonwork Limited",
+  };
+  host.searchTicker = async () => [result];
+  const isin = "INE99ZZ01015";
+  const table = { [isin]: ["", "999901", "share", "Moonwork Limited"] };
+  let ownerReads = 0;
+  host.hooks.push(({ name, phase, args }) => {
+    if (name === "storageGet" && phase === "before" && String(args[0]).startsWith("listing:")) ownerReads++;
+  });
+  const ranked = await suggestListings(host, isin, "Moonwork Ltd", table);
+  assert.equal(ranked.preselected, 0);
+  assert.equal(ownerReads, 1);
+});

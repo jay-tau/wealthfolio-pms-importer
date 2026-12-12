@@ -508,20 +508,21 @@ export async function suggestListings(host: HostPort, isin: string, name = "", s
   const append = async (query: string) => {
     if (!query || queries.has(query)) return;
     queries.add(query);
-    const { options } = await searchListings(host, isin, query, name);
-    for (const { result } of options) {
+    for (const result of await queryListings(host, query)) {
+      if (!isObject(result)) continue;
       if (!results.some((r) => r.symbol === result.symbol && r.canonicalExchangeMic === result.canonicalExchangeMic
         && r.providerId === result.providerId && r.existingAssetId === result.existingAssetId)) results.push(result);
     }
   };
   const [nse, bse] = exchangeEntry(isin, table) ?? [];
-  if (nse || bse) {
-    await append(nse || bse);
-    const ranked = await rankResults(host, isin, results, name, table);
-    if (nse && ranked.preselected !== undefined) return ranked;
-  }
+  if (nse || bse) await append(nse || bse);
+  const normalized = normalizeName(name);
+  if (nse && results.some((result) => {
+    const listing = listingOf(result);
+    return listing && matchesTableSymbol(listing, nse) && isNse(result, normalized, isin, table);
+  })) return rankResults(host, isin, results, name, table);
   await append(isin);
-  const foundNse = () => results.some((result) => isNse(result, normalizeName(name), isin, table));
+  const foundNse = () => results.some((result) => isNse(result, normalized, isin, table));
   if (!foundNse()) {
     for (const result of [...results]) {
       await append(result.canonicalSymbol ?? result.symbol);
@@ -535,13 +536,16 @@ export async function suggestListings(host: HostPort, isin: string, name = "", s
 export async function searchListings(host: HostPort, isin: string, text: string, name = "", priorNse = false): Promise<ListingSuggestions> {
   const query = text.trim();
   if (!query) return { options: [], searched: false };
-  let results: SearchResult[];
+  return rankResults(host, isin, await queryListings(host, query), name, undefined, priorNse);
+}
+
+async function queryListings(host: HostPort, query: string): Promise<SearchResult[]> {
   try {
-    results = await host.searchTicker(query);
+    const results = await host.searchTicker(query);
+    return Array.isArray(results) ? results : [];
   } catch (e) {
     throw asHostError(e, "market.searchTicker");
   }
-  return rankResults(host, isin, Array.isArray(results) ? results : [], name, undefined, priorNse);
 }
 
 /** Why an ISIN's mapping can't change now. */
