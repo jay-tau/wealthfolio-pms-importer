@@ -93,11 +93,7 @@ after(async () => {
 const h = (fn, arg) => frame.evaluate(fn, arg);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function reset() {
-  const previous = await frame.$('input[type="file"]');
   await h(() => window.harness.reset());
-  // An unused page can already have drop ID 0 while the keyed remount is pending.
-  await frame.waitForFunction((input) => !input?.isConnected, previous);
-  await previous?.dispose();
   await frame.locator('[data-drop-id="0"] input[type="file"]').waitFor({ state: "attached" });
 }
 const button = (name) => frame.getByRole("button", { name, exact: true });

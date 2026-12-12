@@ -236,18 +236,15 @@ test("report limits distinguish range exports from required snapshots", () => {
 });
 
 test("combined limit and missing-report guidance only asks for reports still to drop", () => {
-  const files = Object.values(S01()).map(read);
-  const lots = files.findIndex((csv) => csv.includes("OPEN LOTS"));
-  assert.ok(lots >= 0);
-  const header = files[lots];
+  const files = Object.entries(S01());
   for (const [extra, code] of [
     ["x".repeat(LIMITS.bytes), "file-too-large"],
     ["synthetic row\n".repeat(LIMITS.records + 1), "too-many-records"],
     [",".repeat(LIMITS.fields), "too-many-fields"],
   ]) {
     const missingBankBook = code === "file-too-large";
-    const oversized = files.map((csv, i) => i === lots ? header + extra : csv)
-      .filter((csv) => !missingBankBook || !csv.includes("BANK BOOK"));
+    const oversized = files.filter(([kind]) => !missingBankBook || kind !== "bankBook")
+      .map(([kind, path]) => read(path) + (kind === "openLots" ? extra : ""));
     const expected = missingBankBook ? [code, "missing-bank-book", "missing-open-lots"] : [code, "missing-open-lots"];
     const { problems } = readDrop(oversized);
     assert.deepEqual(problems.filter((p) => p.check === "C1").map((p) => p.code), expected);
@@ -258,7 +255,7 @@ test("combined limit and missing-report guidance only asks for reports still to 
     assert.match(hint, /add only required reports you haven’t dropped yet/);
     assert.doesNotMatch(hint, /Add the missing report for the same period/);
   }
-  const { problems } = readDrop(files.filter((_, i) => i !== lots));
+  const { problems } = readDrop(files.filter(([kind]) => kind !== "openLots").map(([, path]) => read(path)));
   assert.match(checkViews(problemReport(problems))[0].hint!, /Add the missing report for the same period/);
 });
 

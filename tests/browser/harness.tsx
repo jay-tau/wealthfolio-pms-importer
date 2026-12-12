@@ -5,6 +5,7 @@
 // to change or inspect goes through `window.harness`, which the test drives with frame.evaluate.
 
 import { renderGate } from "./render-gate.ts";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { spawnAnalysisWorker } from "../../src/analysis/spawn.ts";
 import type { WorkerLike } from "../../src/analysis/worker-client.ts";
@@ -164,7 +165,8 @@ function reset(): void {
   });
   deps = { host, clock, random: fakeRandom(), locks: new KeyedQueue(), holds: new PendingHolds() };
   generation++;
-  root.render(<ImportPage key={generation} deps={deps} spawn={spawn} />);
+  // Tests can upload as soon as reset returns, so commit the new chooser before returning.
+  flushSync(() => root.render(<ImportPage key={generation} deps={deps} spawn={spawn} />));
 }
 
 /** The page reloaded on the same Wealthfolio: a new lock queue and holds, the listeners gone. */
