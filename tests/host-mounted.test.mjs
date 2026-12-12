@@ -1714,3 +1714,20 @@ for (const timing of ["before the owner re-read", "after the owner re-read"]) {
     assert.deepEqual(errors, []);
   });
 }
+
+test("mounted: a listing owned by another ISIN offers no Repair button", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a, b]) => {
+    const { host } = window.harness;
+    const mapping = JSON.stringify({ symbol: "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" });
+    host.storage.set("isin:" + a[1], mapping);
+    host.storage.set("isin:" + b[1], mapping);
+    host.storage.set("listing:584e5345:4558494e44", b[1]);
+    window.harness.firstRun(c, [a]);
+  }, [CLIENT, IND, POW]);
+  await p.getByText("ISIN INE000X01014").waitFor();
+  assert.equal(await p.getByRole("button", { name: /^Repair / }).count(), 0);
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});

@@ -599,8 +599,8 @@ order, starting at 0; a day is always complete in any export that covers it, so 
 
 A repair restores the owner key of the exact persisted listing and checks any bound asset.
 It does not select a listing or consult the exchange table. After confirming a BSE listing,
-do not downgrade to 0.1.0, whose reader rejects BSE mappings. Reinstall the newer version
-to regain access.
+do not downgrade to 0.1.0, whose reader rejects BSE mappings. Use **Install from File** to install the newer zip
+over the existing add-on without uninstalling it.
 
 - Trade and ledger rows name securities only by name. Open Lots and Capital Gain/Loss give the
   ISIN. A name mapped to two ISINs, or a traded name with no ISIN in the drop, blocks the import.

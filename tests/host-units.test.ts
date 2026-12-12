@@ -408,8 +408,8 @@ test("listings: each listing and each asset maps to one ISIN; a mapping with imp
   // Also when the asset was deleted since.
   host.assets = host.assets.filter((a) => a.id !== asset.id);
   assert.deepEqual(await confirmListing(host, locks, IND, ind), { ok: false, reason: "imported" });
-  // Re-confirming the same listing is a no-op.
-  assert.equal((await confirmListing(host, locks, IND, other)).ok, true);
+  // The same listing also requires a valid bound asset.
+  assert.deepEqual(await confirmListing(host, locks, IND, other), { ok: false, reason: "changed" });
 });
 
 test("listings: an ISIN whose trades were stored before its asset was recorded counts as having imported activities", async () => {
@@ -1016,5 +1016,24 @@ test("listings: repair preserves the exact saved mapping independently of the ex
     assert.deepEqual(await repairListing(host, deps.locks, IND, mapping), { ok: true, listing: mapping });
     assert.equal(host.storage.get(key), serializeListing(mapping));
     assert.equal(host.storage.get(listingOwnerKey(exchangeMic, mapping.symbol)), IND);
+  }
+});
+
+test("listings: an asset changed during indexing prevents the owner repair write", async () => {
+  const { repairListing, INDEX_KEY } = await import("../src/host/index.ts");
+  for (const confirm of [false, true]) {
+    const { host, deps } = world();
+    const asset = host.addAsset({ symbol: "EXIND" });
+    const listing = { symbol: "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY", assetId: asset.id };
+    host.storage.set(listingKey(IND), serializeListing(listing));
+    const ranked = await suggestListings(host, IND, "EXAMPLE INDUSTRIES LTD");
+    host.hooks.push(({ name, phase, args }) => {
+      if (name === "storageSet" && phase === "after" && args[0] === INDEX_KEY) host.deleteAsset(asset.id);
+    });
+    const result = confirm
+      ? await confirmListing(host, deps.locks, IND, ranked.options[0]!)
+      : await repairListing(host, deps.locks, IND, listing);
+    assert.deepEqual(result, { ok: false, reason: "changed" });
+    assert.equal(host.storage.has(listingOwnerKey("XNSE", "EXIND")), false);
   }
 });

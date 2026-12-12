@@ -682,11 +682,6 @@ export function repairListing(host: HostPort, locks: KeyedQueue, isin: string, l
     if (!isIsin(isin)) return { ok: false, reason: "not-isin" };
     const saved = await readListing(host, isin);
     if (!saved || serializeListing(saved) !== serializeListing(listing)) return { ok: false, reason: "changed" };
-    if (saved.assetId) {
-      if (await assetIssue(host, saved.assetId, saved)) return { ok: false, reason: "changed" };
-      const owner = await assetOwner(host, saved.assetId);
-      if (owner !== undefined && owner !== isin) return { ok: false, reason: "asset-taken" };
-    }
     await addToIndex(host, isin);
     const repaired = await repairListingOwner(host, isin, saved);
     return repaired === "ok" ? { ok: true, listing: saved } : { ok: false, reason: repaired };
@@ -787,12 +782,17 @@ async function mapsTo(host: HostPort, isin: string, listing: StoredListing): Pro
 
 /**
  * The listing's owner key, written again should it be missing (or name an ISIN whose mapping isn't
- * this listing), on LISTINGS_LOCK: its own validation group the owner, then the ISIN's mapping,
+ * this listing), on LISTINGS_LOCK: its own validation group checks the bound asset and its owner, then the listing owner and exact mapping,
  * right before the write (spec §7.2's tab rule). "listing-taken" when another ISIN owns the listing;
  * "changed" when the mapping no longer names it (another tab changed it): nothing is written then.
  */
-async function repairListingOwner(host: HostPort, isin: string, listing: StoredListing): Promise<"ok" | "listing-taken" | "changed"> {
+async function repairListingOwner(host: HostPort, isin: string, listing: StoredListing): Promise<"ok" | "listing-taken" | "asset-taken" | "changed"> {
   groupStarts("listing-owner");
+  if (listing.assetId) {
+    if (await assetIssue(host, listing.assetId, listing)) return "changed";
+    const owner = await assetOwner(host, listing.assetId);
+    if (owner !== undefined && owner !== isin) return "asset-taken";
+  }
   const owner = await listingOwner(host, listing);
   if (owner === isin) return "ok";
   if (owner !== undefined) return "listing-taken";

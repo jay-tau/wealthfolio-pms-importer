@@ -295,7 +295,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
     try {
       const current = settledNow.current.get(isin);
       const latestOption = current && current !== "searching" && current.options.find((item) => item.result === option?.result);
-      const result = !option && mapping
+      const result = !option && question.repairable && mapping
         ? await repairListing(deps.host, deps.locks, isin, mapping)
         : latestOption && latestOption.blocked.length === 0
           ? await confirmListing(deps.host, deps.locks, isin, latestOption, deps, { mapping })
@@ -420,7 +420,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
         const problem = [card.refusal, card.searchProblem].filter(Boolean).join(" ");
         return (
           <div key={q.isin}>
-            {q.mapping && (
+            {q.repairable && q.mapping && (
               <button type="button" disabled={locked} onClick={() => void act(async () => { await confirm(q); }, false)}>
                 Repair {q.mapping.symbol} on {q.mapping.exchangeMic === "XBOM" ? "BSE" : "NSE"}
               </button>

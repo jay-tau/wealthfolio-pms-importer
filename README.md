@@ -30,7 +30,7 @@ It refuses to import when cash, share counts or costs don't match the statements
 ### Upgrading
 
 After you confirm a BSE listing, don't go back to 0.1.0: it can't read BSE listings.
-Reinstall the newer version to regain access.
+Use **Install from File** to install the newer zip over the existing add-on without uninstalling it.
 
 ## Install
 
