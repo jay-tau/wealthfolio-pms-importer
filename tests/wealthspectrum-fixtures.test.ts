@@ -458,7 +458,12 @@ test("period and as-of findings name the exact dates and reference report", () =
   const pa = read("s01-inception/portfolio-appraisal.csv").replace("As of 19/11/2026", "As of 20/11/2026");
   const messages = (files: string[]) => readDrop(files).problems
     .filter((p) => p.code === "period-differs" || p.code === "as-of-differs").map((p) => p.message);
-  assert.deepEqual(messages([ts, bb, cr, ol, pa]), [
+  const gains = read("s01-inception/capital-gain-loss.csv");
+  const main = readDrop([ts, bb, cr, ol, pa, gains]).problems;
+  assert.deepEqual(main.map(({ check, code }) => [check, code]), [
+    ["C2", "period-differs"], ["C2", "period-differs"], ["C2", "as-of-differs"], ["C2", "as-of-differs"],
+  ]);
+  assert.deepEqual(main.map((p) => p.message), [
     "File 2 (Bank Book) covers a different period. Bank Book covers 19/11/2026–25/11/2026; the Transaction Statement covers 16/11/2026–19/11/2026.",
     "File 3 (Capital Register) covers a different period. Capital Register covers 15/11/2026–19/11/2026; the Transaction Statement covers 16/11/2026–19/11/2026.",
     "File 4 (Open Lots) isn't as of the period's last day. Open Lots is as of 25/11/2026; the Transaction Statement ends 19/11/2026.",

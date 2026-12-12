@@ -221,6 +221,23 @@ test("listing changes: a block's fixed reason, a change's outcome, in the confir
 
 test("export guidance names the upload field and C1 points to the settings", () => {
   assert.match(EXPORT_REPORTS.openLots[1], /Generate Upload File: With Gain \/ Load/);
-  assert.match(checkViews(problemReport([problem("unrecognised", { file: 1 })]))[0].hint!, /How to export/);
-  assert.doesNotMatch(CHECK_HINTS.C1, /unchanged/);
+  const hint = checkViews(problemReport([problem("unrecognised", { file: 1 })]))[0].hint!;
+  assert.match(hint, /How to export/);
+  assert.doesNotMatch(hint, /unchanged/);
+});
+
+
+test("report limits distinguish range exports from required snapshots", () => {
+  for (const code of ["file-too-large", "too-many-records"] as const) {
+    const hint = checkViews(problemReport([problem(code, { file: 1 })]))[0].hint!;
+    assert.match(hint, /date-range report, export a shorter period and align all the reports/);
+    assert.match(hint, /required Open Lots or Portfolio Appraisal snapshot exceeds the limit, the import cannot proceed for that To Date/);
+  }
+});
+
+test("layout failures point to the required export variant", () => {
+  for (const code of ["field-count", "period-line"] as const) {
+    const hint = checkViews(problemReport([problem(code, { file: 1, report: "openLots" })]))[0].hint!;
+    assert.match(hint, /How to export.*required variant/);
+  }
 });

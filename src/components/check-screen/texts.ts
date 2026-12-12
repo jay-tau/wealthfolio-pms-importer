@@ -32,6 +32,9 @@ export const CHECK_HINTS: Record<CheckId, string> = {
 
 export const EXPORT_HINT = "Check the settings under How to export above. Choose Output: CSV instead of PDF or Excel, then drop all the files again.";
 
+const REPORT_LIMIT_HINT = "For an oversized date-range report, export a shorter period and align all the reports to it. If a required Open Lots or Portfolio Appraisal snapshot exceeds the limit, the import cannot proceed for that To Date.";
+const LAYOUT_HINT = "Check How to export above and re-export the named report in the required variant.";
+
 /** Hints for findings that need their own (others take their check's). */
 export const FINDING_HINTS: Partial<Record<string, string>> = {
   "invalid-utf8": EXPORT_HINT,
@@ -40,12 +43,14 @@ export const FINDING_HINTS: Partial<Record<string, string>> = {
   unrecognised: EXPORT_HINT,
   "header-changed": EXPORT_HINT,
   "title-changed": EXPORT_HINT,
+  "field-count": LAYOUT_HINT,
+  "period-line": LAYOUT_HINT,
   "standard-open-lots": "After re-exporting Open Lots with the named settings, drop the complete set again.",
   "group-total": "Compare the named total with its lots in a fresh Open Lots export. If it still differs, ask the report provider to check the totals.",
   "duplicate-kind": "Remove the duplicate and drop one file per report.",
   "too-many-files": "Drop only one file per report for the period.",
-  "file-too-large": "Use a shorter period in every report and drop the complete set again.",
-  "too-many-records": "Use a shorter period in every report and drop the complete set again.",
+  "file-too-large": REPORT_LIMIT_HINT,
+  "too-many-records": REPORT_LIMIT_HINT,
   "too-many-fields": "Check that the named file came directly from the portal.",
   "number-too-large": "Check the named field in the portal's report. If the value is correct, this export is outside the add-on's limits.",
   "missing-transaction-statement": "Add the missing report for the same period.",
