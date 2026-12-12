@@ -196,6 +196,7 @@ export function ImportPage({ deps, spawn }: {
       return;
     }
     retrySelection.current = () => void selectFiles(files, remove);
+    setReplacement("");
     const mine = newJob();
     const dropId = ++drops.current;
     // From here the old drop's evaluation, outcome and follow-ups are void.
@@ -224,7 +225,6 @@ export function ImportPage({ deps, spawn }: {
         if (!next.has(entry.digest)) next.set(entry.digest, entry);
       }
       const candidates = [...next.values()];
-      setReplacement("");
       if (!candidates.length) {
         selected.current = [];
         setShownFiles([]);
@@ -297,8 +297,8 @@ export function ImportPage({ deps, spawn }: {
         if (o.kind === "imported") {
           selected.current = [];
           setShownFiles([]);
-          shown.current = { id: ++drops.current, imported: true };
           setReplacement("");
+          shown.current = { id: ++drops.current, imported: true };
           setDrop(undefined);
           setAccountId(undefined);
           setEvaluation(undefined);
