@@ -458,6 +458,11 @@ function matchingKind(isin: string, result: SearchResult, name: string, table: E
 const conflictingIdentity = new WeakSet<SearchResult>();
 const identityFields = ["canonicalSymbol", "canonicalExchangeMic", "currency", "quoteType", "shortName", "longName"] as const;
 
+function sameIdentityField(field: typeof identityFields[number], left: string, right: string): boolean {
+  if (field === "shortName" || field === "longName") return normalizeName(left) === normalizeName(right);
+  return left === right;
+}
+
 function sameResult(a: SearchResult, b: SearchResult): boolean {
   if (a.existingAssetId || b.existingAssetId) return Boolean(a.existingAssetId && a.existingAssetId === b.existingAssetId);
   return (a.providerSymbol ?? a.symbol) === (b.providerSymbol ?? b.symbol) && a.providerId === b.providerId;
@@ -522,7 +527,7 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
       sameResult(result, other) && identityFields.some((field) => {
         const left = result[field];
         const right = other[field];
-        return tidy(left) && tidy(right) && normalizeName(left) !== normalizeName(right);
+        return tidy(left) && tidy(right) && !sameIdentityField(field, left, right);
       }))));
   const match = matches[0];
   const pre = !conflict && matches.length === 1 && match?.blocked.length === 0 && match.kind === "fits"
@@ -552,7 +557,7 @@ export async function suggestListings(host: HostPort, isin: string, name = "", s
         if (!tidy(value)) continue;
         const earlier = previous[field];
         if (!tidy(earlier)) previous[field] = value;
-        else if (normalizeName(earlier) !== normalizeName(value)) conflictingIdentity.add(previous);
+        else if (!sameIdentityField(field, earlier, value)) conflictingIdentity.add(previous);
       }
     }
   };

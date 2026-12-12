@@ -845,8 +845,12 @@ test("listings: conflicting duplicate identities prevent preselection", async ()
   const name = "Moonwork Limited";
   const table = { [isin]: ["MOONWORK", "", "share", name] };
   const nse = { symbol: "MOONWORK.NS", canonicalSymbol: "MOONWORK", canonicalExchangeMic: "XNSE", currency: "INR", quoteType: "EQUITY", shortName: name };
-  host.searchTicker = async () => [nse, { ...nse, shortName: "Cloudwork Limited" }];
-  assert.equal((await suggestListings(host, isin, name, table)).preselected, undefined);
+  for (const conflict of [{ shortName: "Cloudwork Limited" }, { canonicalSymbol: "MOONWORK-LTD" }]) {
+    const duplicate = { ...nse, ...conflict };
+    host.searchTicker = async () => [nse, duplicate];
+    assert.equal((await suggestListings(host, isin, name, table)).preselected, undefined);
+    assert.equal((await rankResults(host, isin, [nse, duplicate], name, table)).preselected, undefined);
+  }
 });
 
 test("listings: an unavailable table leaves search usable and retries the next lookup", async () => {
