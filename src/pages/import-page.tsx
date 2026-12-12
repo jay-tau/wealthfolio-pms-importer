@@ -458,6 +458,7 @@ export function ImportPage({ deps, spawn }: {
         refresh={refresh}
         dropId={shownId}
         isCurrent={() => shown.current.id === shownId}
+        canOpen={() => shown.current.id === shownId && !job.current && !writing.current}
         onBusy={(b) => {
           // Settings' writes and Import take turns: whichever starts first holds the other off.
           // (Equivalent mutant, step 8 sweep round 3 R8: Settings is disabled while an import or a

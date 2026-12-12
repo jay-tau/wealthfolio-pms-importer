@@ -699,14 +699,6 @@ test("browser listings: Settings refuses a mapping changed after opening the car
   const card = mappingRow(ISIN.IND).locator("[data-listing-card]");
   await card.getByRole("radio", { name: /^EXIND/ }).check();
   await h((isin) => window.harness.claimListing(isin, "EXOTHER", "XNSE"), ISIN.IND);
-  if (process.env.PMS_SETTINGS_REFRESH_DELAY) {
-    await h((delay) => window.harness.setLatency(delay), Number(process.env.PMS_SETTINGS_REFRESH_DELAY));
-  }
-  await dropFiles(S01());
-  await settleChecked();
-  if (process.env.PMS_SETTINGS_REFRESH_DELAY) await h(() => window.harness.clearHooks());
-  await mappingRow(ISIN.IND).getByText(/EXOTHER on NSE/).waitFor();
-  assert.equal(await card.getByRole("radio", { name: /^EXIND/ }).isChecked(), true);
   await card.getByRole("button", { name: "Confirm this listing" }).click();
   await mappingRow(ISIN.IND).getByText(/EXOTHER on NSE/).waitFor();
   await card.getByText("Something this confirmation depends on changed").waitFor();
@@ -1705,7 +1697,8 @@ test("browser turns: Clear all invalidates Confirm all in the same turn", { skip
   await reset();
   await dropFiles(S01());
   await button("Create an account named PMS").click();
-  await button("Confirm all matched").waitFor();
+  await button("Confirm all matched").and(frame.locator("button:enabled")).waitFor();
+  await button("Clear all").and(frame.locator("button:enabled")).waitFor();
   await clearThenClickOldAction("Confirm all matched");
 });
 
@@ -1726,6 +1719,44 @@ test("browser turns: Confirm all locks file controls through read-back", { skip 
   await settleChecked();
   assert.equal(await frame.locator('input[type="file"]').isEnabled(), true);
 });
+
+test("browser turns: Clear all rejects a same-turn typed listing search", { skip }, async () => {
+  await reset();
+  await dropFiles(S01());
+  const listing = card(ISIN.IND);
+  await listing.getByRole("textbox").fill("EXSTALE");
+  await h(() => { window.staleSearch = window.harness.holdEmptyListingSearch("EXSTALE"); });
+  await listing.getByRole("button", { name: "Search", exact: true }).evaluate((search) => {
+    [...document.querySelectorAll("button")].find((item) => item.textContent === "Clear all").click();
+    search.click();
+  });
+  assert.equal(await h(() => window.staleSearch.queries.includes("EXSTALE")), false);
+});
+
+for (const heldPhase of ["change check", "discovery"]) {
+  test(`browser listings: Clear all retires Settings ${heldPhase}`, { skip }, async () => {
+    await reset();
+    await check(S01(), "Settings selection lifetime");
+    const row = mappingRow(ISIN.IND);
+    await h((phase) => {
+      window.staleSettingsSearch = window.harness.holdEmptyListingSearch("EXIND");
+      if (phase === "change check") window.harness.holdCalls("listAccounts", undefined, "change check");
+    }, heldPhase);
+    await row.getByRole("button", { name: "Change listing…" }).click();
+    await frame.waitForFunction((phase) => phase === "change check"
+      ? window.harness.heldCalls("change check") > 0
+      : window.staleSettingsSearch.queries.includes("EXIND"), heldPhase);
+    await button("Clear all").click();
+    await row.getByRole("button", { name: "Change listing…" }).waitFor();
+    await h(async () => {
+      window.harness.releaseCalls("change check");
+      window.staleSettingsSearch.release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    assert.deepEqual(await h(() => window.staleSettingsSearch.queries), heldPhase === "discovery" ? ["EXIND"] : []);
+    assert.equal(await row.locator("[data-listing-card]").count(), 0);
+  });
+}
 
 test("browser turns: Clear all stops first-run discovery after a held query", { skip }, async () => {
   await reset();

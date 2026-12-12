@@ -486,6 +486,7 @@ function Session({ deps, statement, onDone, onBusy, isCurrent }: { deps: HostDep
               searchId={card.search}
               {...(problem ? { problem } : {})}
               onSearch={(text) => {
+                if (retired.current || isCurrent?.() === false) return;
                 setManualCards((current) => new Set([...current, q.isin]));
                 void searchFor(q.isin, () => searchListings(deps.host, q.isin, text, q.name, q.mapping), true, q.name);
               }}

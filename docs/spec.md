@@ -1589,9 +1589,10 @@ Step 8's reading of the page:
   unsent import, change the listing, drop the files again. The panel is off while an import runs,
   and while a change is being confirmed. A listing card's button or Enter outside input method
   composition starts a search. The iframe's sandbox omits `allow-forms` in 3.13.1.
-- **Writes take turns.** The page's writes (an import, a Settings action, a deleted asset's clear)
-  run one at a time, each holding the turn to its end: an import until its outcome shows, a Settings
-  action until the panel is read again and the drop's re-check has started, a clear until it says
+- **Writes take turns.** The page's writes (an import, a Settings action, a deleted asset's clear, or a
+  first-run answer such as Repair or single or bulk listing confirmation) run one at a time, each holding the turn to its end: an import until its outcome shows, a Settings
+  action until the panel is read again and the drop's re-check has started, a first-run answer through
+  its read-back, and a clear until it says
   so. While one runs, the others' buttons and file selection controls are off, so no drop is replaced under a
   write and no write's follow-up lands on another drop.
 
