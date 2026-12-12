@@ -1673,6 +1673,18 @@ test("browser: cancelling a replacement preserves the committed selection", { sk
   await frame.getByRole("list", { name: "Selected files" }).waitFor({ state: "detached" });
 });
 
+test("browser: worker clears a stale report kind when a file becomes unreadable", { skip }, async () => {
+  await reset();
+  await dropFiles([S01().bankBook]);
+  await settleChecked();
+  await h(() => window.harness.refuseFirstSelectedFile());
+  await dropFiles(["example,extra"], { append: true });
+  await settleChecked();
+  const list = frame.getByRole("list", { name: "Selected files" });
+  assert.match(await list.getByRole("listitem").first().textContent(), /File 1: not recognised/);
+  assert.match((await screen()).text, /File 1 could not be read/);
+});
+
 test("browser: overflow file 13 remains removable", { skip }, async () => {
   await reset();
   await dropFiles(Array.from({ length: 13 }, (_, i) => `example,${i}`));
