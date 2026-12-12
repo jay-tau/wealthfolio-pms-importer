@@ -1073,6 +1073,36 @@ test("listings: BSE confirmation refuses a different scrip from the loaded row",
   const { repairListing } = await import("../src/host/index.ts");
   const saved = ranked.options[0]!.listing!;
   host.storage.set(listingKey(IND), serializeListing(saved));
-  assert.deepEqual(await repairListing(host, deps.locks, IND, saved), { ok: false, reason: "bse-scrip" });
-  assert.equal(host.storage.has(listingOwnerKey("XBOM", saved.symbol)), false);
+  assert.deepEqual(await repairListing(host, deps.locks, IND, saved), { ok: true, listing: saved });
+  const ownerKey = listingOwnerKey("XBOM", saved.symbol);
+  assert.equal(host.storage.get(ownerKey), IND);
+  host.storage.delete(ownerKey);
+  assert.deepEqual(await confirmListing(host, deps.locks, IND, ranked.options[0]!), { ok: true, listing: saved });
+  assert.equal(host.storage.get(ownerKey), IND);
+});
+
+test("listings: an exact existing asset stops discovery without preselection", async () => {
+  const { host } = world();
+  host.addAsset({ symbol: "EXIND", name: "EXAMPLE INDUSTRIES LTD" });
+  const original = host.searchTicker.bind(host);
+  host.searchTicker = async (query) => {
+    assert.equal(query, "EXIND");
+    return original(query);
+  };
+  const ranked = await suggestListings(host, IND, "EXAMPLE INDUSTRIES LTD");
+  assert.equal(ranked.options[0]?.kind, "unknown");
+  assert.equal(ranked.preselected, undefined);
+});
+
+test("listings: same-listing confirmation restores ownership for a deleted binding", async () => {
+  const { host, deps } = world();
+  host.build = "web";
+  const asset = host.addAsset({ symbol: "EXIND" });
+  const ranked = await suggestListings(host, IND, "EXAMPLE INDUSTRIES LTD");
+  const option = ranked.options[0]!;
+  const listing = { ...option.listing!, assetId: asset.id };
+  host.storage.set(listingKey(IND), serializeListing(listing));
+  host.deleteAsset(asset.id);
+  assert.deepEqual(await confirmListing(host, deps.locks, IND, option), { ok: true, listing });
+  assert.equal(host.storage.get(listingOwnerKey("XNSE", "EXIND")), IND);
 });

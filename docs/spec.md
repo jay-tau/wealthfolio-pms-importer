@@ -600,8 +600,8 @@ order, starting at 0; a day is always complete in any export that covers it, so 
 A repair restores ownership for the exact persisted mapping. It checks any bound asset and keeps
 a definitively deleted binding intact so the Check Screen can clear it. An unreadable or otherwise
 invalid binding prevents repair. A BSE confirmation requires the scrip in the loaded BSE-only row.
-Repair restores the saved scrip without selecting or changing it and refuses a mismatch when a
-loaded BSE-only row specifies a different scrip.
+Repair and same-listing confirmation restore the saved scrip without applying table selection rules.
+Settings shows a discrepancy when the loaded table specifies a different BSE scrip.
 
 Downgrading to 0.1.0 is unsupported after confirming a BSE listing because its reader rejects BSE
 mappings. Keep the newer zip and use **Install from File** to install it over the existing add-on
@@ -616,8 +616,9 @@ without uninstalling it to regain access.
   or BSE scrip code. Use the NSE symbol when the loaded row contains one. BSE is eligible only
   when the loaded row contains a BSE scrip code and no NSE symbol. Search results do not affect venue
   eligibility. The bundled snapshot covers NSE equity series EQ, BE and BZ. An unavailable table
-  or missing row leaves manual NSE selection. If no exact eligible table match is found, search
-  the ISIN, provider symbols and printed name, then rank the merged results.
+  or missing row leaves manual NSE selection. If no confirmable exact table-symbol and venue match is found, search
+  the ISIN, provider symbols and printed name. An exact match of unknown kind ends discovery but
+  still requires a manual pick.
 
 - Each listing maps to exactly one ISIN, and each Wealthfolio asset to one ISIN; a second ISIN on
   the same listing or asset is refused. Storage can't list keys, so each has an owner key naming its
@@ -650,9 +651,9 @@ without uninstalling it to regain access.
   mapping, which must still be the new listing, before the old key's delete (a tab that has set the
   mapping back to the old listing meanwhile keeps its key); and last, what a confirmation of the
   same listing repairs, should it have gone since it was written: the index entry, and the owner
-  key, written again only after the listing's owner, then the mapping, which must still name the
-  listing, are read (another tab's change meanwhile: "changed", nothing written). A confirmation of
-  the same listing repairs both too, the owner key the same way. A change found refuses the
+  key. Repair and same-listing confirmation check the bound asset's profile, its owner, the listing
+  owner, then the exact persisted mapping immediately before writing the owner key. A definitive
+  deletion permits that repair while preserving the binding for Clear. A change found refuses the
   confirmation ("changed", or the guard's reason; try again).
 - Ownership spans ISINs, so every read-then-write of owner keys and mappings runs on one lock shared
   by all ISINs (the listings lock, §7.2's locks): confirmations, asset recording, clearing a deleted
@@ -1228,7 +1229,9 @@ the `isins` index for the mapped ISINs).
     after the index write); the mapping (on a change, the whole guard again; the chosen existing
     asset's owner; the index; the mapping; the owner key as stored); the old owner key's delete (the
     old owner key, then the mapping); then what a confirmation of the same listing repairs (the
-    index; the owner key: the listing's owner, then the mapping); clearing a deleted asset: the
+    index; for Repair and same-listing confirmation, the owner key: bound-asset profile, asset owner,
+    listing owner, then exact persisted mapping. A definitive deletion permits ownership repair
+    while preserving the binding); clearing a deleted asset: the
     mapping (the mapping, after the profile read), then the owner key's delete (the owner key);
   - the first run: remembering a chosen account (the account read again and judged again, its
     emptiness included, then its record, then this client's saved choice: another account this

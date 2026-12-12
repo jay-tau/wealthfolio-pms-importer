@@ -414,11 +414,11 @@ async function assetBlockers(
     const l = listings[isin];
     if (!l?.assetId || checked.has(checkKey(l.assetId, isin))) continue;
     const owner = owners.has(l.assetId) ? owners.get(l.assetId) : await assetOwner(host, l.assetId);
-    if (owner !== isin) {
+    const issue = owner === undefined || owner === isin ? await assetIssue(host, l.assetId, l) : undefined;
+    if (owner !== isin && !(owner === undefined && issue === "deleted")) {
       out.push({ code: "asset-taken", security });
       continue;
     }
-    const issue = await assetIssue(host, l.assetId, l);
     checked.set(checkKey(l.assetId, isin), issue);
     if (issue) out.push({ code: issueBlocker[issue], security });
   }

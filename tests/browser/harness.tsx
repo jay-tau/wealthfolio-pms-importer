@@ -11,7 +11,7 @@ import { spawnAnalysisWorker } from "../../src/analysis/spawn.ts";
 import type { WorkerLike } from "../../src/analysis/worker-client.ts";
 import { accountKey, parseRecord } from "../../src/core/index.ts";
 import { FakeHost, fakeRandom } from "../../src/host/fake.ts";
-import { type HostDeps, KeyedQueue, PendingHolds, listingKey, listingOwnerKey, realClock } from "../../src/host/index.ts";
+import { type HostDeps, KeyedQueue, PendingHolds, assetOwnerKey, listingKey, listingOwnerKey, realClock } from "../../src/host/index.ts";
 import { ImportPage } from "../../src/pages/import-page.tsx";
 import { EXCHANGE_ASSET, TICKERS, TZ } from "../support/tickers.ts";
 
@@ -217,6 +217,10 @@ const harness = {
   /** The user deletes an asset in Wealthfolio (refused while an activity is on it). */
   deleteAsset(assetId: string) {
     host.deleteAsset(assetId);
+  },
+  dropOwnershipKeys(assetId: string, symbol: string) {
+    host.storage.delete(listingOwnerKey("XNSE", symbol));
+    host.storage.delete(assetOwnerKey(assetId));
   },
   /** An ISIN's confirmed listing as stored: its symbol and recorded asset, or null. */
   mapping(isin: string) {

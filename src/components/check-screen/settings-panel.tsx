@@ -10,7 +10,7 @@
 import { Button } from "@wealthfolio/ui";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, type StoredListing, HostError, changeBlock, confirmListing, forgetAccount,
+  type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, type StoredListing, HostError, changeBlock, confirmListing, currentBseScrip, forgetAccount,
   listMappings, readAccounts, readListing, readRecord, releaseBatch, searchListings, suggestListings, validAccountId,
 } from "../../host/index.ts";
 import { ListingCard } from "../first-run/listing-card.tsx";
@@ -79,6 +79,14 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
   const [said, setSaid] = useState<string | undefined>(undefined);
   const [card, setCard] = useState<{ suggestions?: ListingSuggestions; searching: boolean; search: number; problem?: string }>({ searching: false, search: 0 });
   const [busy, setBusy] = useState(false);
+  const [discrepancy, setDiscrepancy] = useState<{ listing: StoredListing; scrip: string }>();
+  useEffect(() => {
+    let current = true;
+    void currentBseScrip(deps.host, isin, listing).then((scrip) => {
+      if (current) setDiscrepancy(scrip ? { listing, scrip } : undefined);
+    });
+    return () => { current = false; };
+  }, [deps.host, isin, listing]);
   const latest = useRef(0);
   const expected = useRef<StoredListing | undefined>(undefined);
 
@@ -138,6 +146,9 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
   return (
     <li data-mapping={isin} className="flex flex-col gap-2">
       <span>{TEXT.mapping(isin, listing.symbol, listing.exchangeMic)}</span>
+      {discrepancy?.listing === listing && (
+        <p className="text-sm text-muted-foreground">The current exchange table lists BSE scrip {discrepancy.scrip} for this ISIN.</p>
+      )}
       {phase !== "open" && (
         <div>
           <Button type="button" variant="outline" data-change-listing disabled={off || phase === "checking"} onClick={() => void open()}>

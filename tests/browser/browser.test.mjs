@@ -1364,7 +1364,11 @@ test("browser: Clear removes the deleted asset of the security its refusal names
   for (const symbol of ["EXIND", "EXPOW"]) await h((s) => window.harness.deleteAsset(window.harness.assetIdOf(s)), symbol);
   const ind = (await h((i) => window.harness.mapping(i), ISIN.IND)).assetId;
   assert.ok(ind);
-  const scr = await check(S01(), "deleted assets", { firstRun: false });
+  await h(() => window.harness.dropOwnershipKeys(window.harness.mapping("INE000Y01012").assetId, "EXPOW"));
+  await dropFiles(S01());
+  await frame.getByRole("button", { name: "Repair EXPOW on NSE" }).click();
+  await settleChecked();
+  const scr = await screen();
   assert.deepEqual(scr.blockers.filter((b) => b === "asset-deleted").length, 2, JSON.stringify(scr.blockers));
   // The second refusal's button: POW's (the securities in ISIN order). The clear, slowed: while it
   // writes, the other Clear, Settings and the drop zone are off (no drop replaces this one under it).

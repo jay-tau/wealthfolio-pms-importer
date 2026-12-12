@@ -558,8 +558,8 @@ export async function suggestListings(host: HostPort, isin: string, name = "", s
     const ranked = await rankResults(host, isin, results, name, table);
     return loaded ? ranked : { ...ranked, tableUnavailable: true, ...(damagedExchangeData.has(host) ? { tableDamaged: true } : {}) };
   };
-  const exact = (ranked: ListingSuggestions) => ranked.options.some(({ listing, blocked, kind, result }) =>
-    listing && blocked.length === 0 && kind === "fits" && !conflictingIdentity.has(result) &&
+  const exact = (ranked: ListingSuggestions) => ranked.options.some(({ listing, blocked, result }) =>
+    listing && blocked.length === 0 && !conflictingIdentity.has(result) &&
     matchesTableSymbol(listing, nse, nse ? undefined : bse));
   let ranked: ListingSuggestions = { options: [], searched: true };
   const append = async (query: string) => {
@@ -679,17 +679,19 @@ export type ConfirmResult =
   /** "changed": what the confirmation depends on changed while it ran (another tab, say): nothing more was written; try again. */
   | { ok: false; reason: OptionIssue | ChangeBlock | "not-isin" | "changed" };
 
+export async function currentBseScrip(host: HostPort, isin: string, listing: StoredListing): Promise<string | undefined> {
+  if (listing.exchangeMic !== BSE_MIC) return undefined;
+  const table = await loadExchangeTable(host);
+  const [, bse] = table ? exchangeEntry(isin, table) ?? [] : [];
+  return bse && !matchesTableSymbol(listing, undefined, bse) ? bse : undefined;
+}
+
 /** Restore ownership of the exact persisted mapping without making a listing selection. */
 export function repairListing(host: HostPort, locks: KeyedQueue, isin: string, listing: StoredListing): Promise<ConfirmResult> {
   return locks.run(LISTINGS_LOCK, async () => {
     if (!isIsin(isin)) return { ok: false, reason: "not-isin" };
     const saved = await readListing(host, isin);
     if (!saved || serializeListing(saved) !== serializeListing(listing)) return { ok: false, reason: "changed" };
-    if (saved.exchangeMic === BSE_MIC) {
-      const table = await loadExchangeTable(host);
-      const [nse, bse] = table ? exchangeEntry(isin, table) ?? [] : [];
-      if (!nse && bse && !matchesTableSymbol(saved, undefined, bse)) return { ok: false, reason: "bse-scrip" };
-    }
     await addToIndex(host, isin);
     const repaired = await repairListingOwner(host, isin, saved, true);
     return repaired === "ok" ? { ok: true, listing: saved } : { ok: false, reason: repaired };
@@ -713,6 +715,15 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     // Only a valid ISIN is ever written to the index (readIndex refuses anything else).
     if (!isIsin(isin)) return { ok: false, reason: "not-isin" };
     const listing = option.listing;
+    const existing = await readListing(host, isin);
+    if (expected && (existing && serializeListing(existing)) !== (expected.mapping && serializeListing(expected.mapping))) return { ok: false, reason: "changed" };
+    if (existing && listing && sameListing(existing, listing)) {
+      // The same listing again: it's this ISIN's, so what an interrupted confirmation left out is
+      // written again: the index entry, and the owner key if it's missing.
+      await addToIndex(host, isin);
+      const repaired = await repairListingOwner(host, isin, existing, true);
+      return repaired === "ok" ? { ok: true, listing: existing } : { ok: false, reason: repaired };
+    }
     const table = await loadExchangeTable(host) ?? {};
     if (listing?.exchangeMic === BSE_MIC) {
       const [nse, bse] = exchangeEntry(isin, table) ?? [];
@@ -722,15 +733,6 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     if (listing && belongsToAnotherIsin(table, isin, listing)) return { ok: false, reason: "other-isin" };
     const fixed = listingIssues(listing)[0] ?? option.blocked.find((b) => b === "not-nse" || b === "not-inr" || b === "no-canonical" || b === "unsupported-type" || b === "other-isin" || b === "bse-scrip");
     if (fixed || !listing) return { ok: false, reason: fixed ?? "no-canonical" };
-    const existing = await readListing(host, isin);
-    if (expected && (existing && serializeListing(existing)) !== (expected.mapping && serializeListing(expected.mapping))) return { ok: false, reason: "changed" };
-    if (existing && sameListing(existing, listing)) {
-      // The same listing again: it's this ISIN's, so what an interrupted confirmation left out is
-      // written again: the index entry, and the owner key if it's missing.
-      await addToIndex(host, isin);
-      const repaired = await repairListingOwner(host, isin, existing);
-      return repaired === "ok" ? { ok: true, listing: existing } : { ok: false, reason: repaired };
-    }
     if (existing) {
       const block = await changeBlock(host, existing, session);
       if (block) return { ok: false, reason: block };
