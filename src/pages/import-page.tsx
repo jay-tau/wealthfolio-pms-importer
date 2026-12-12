@@ -188,7 +188,7 @@ export function ImportPage({ deps, spawn }: {
     if (!s.cancelled && !s.imported) void check(s.id);
   };
 
-  const retrySelection = useRef<() => void>(() => {});
+  const retrySelection = useRef<(() => void) | undefined>(undefined);
   const onFiles = useCallback(async function selectFiles(files: File[], remove?: string) {
     // Nothing is dropped while one of the page's writes runs (the drop zone is off too).
     if (job.current || writing.current !== undefined) {
@@ -227,11 +227,13 @@ export function ImportPage({ deps, spawn }: {
       const candidates = [...next.values()];
       if (!candidates.length) {
         selected.current = [];
+        retrySelection.current = undefined;
         setShownFiles([]);
         return;
       }
       const result = await compute(mine.controller.signal, (stage) => live() && setBusy((b) => (b ? { ...b, stage } : b))).select(candidates.map(({ file }) => file));
       if (!live()) return;
+      retrySelection.current = undefined;
       selected.current = result.files.map(({ index, kind }) => ({ ...candidates[index], kind }));
       setShownFiles(selected.current);
       setReplacement(result.replacements.map((index) => {
@@ -267,6 +269,7 @@ export function ImportPage({ deps, spawn }: {
     setEvaluation(undefined);
     setProblem(undefined);
     if (kind === "reading") {
+      retrySelection.current = undefined;
       if (!job.current) selected.current = shownFiles;
       setShownFiles(shownFiles);
       setReplacement("");
@@ -402,7 +405,7 @@ export function ImportPage({ deps, spawn }: {
           {(problem.retry === "selection" || (statement && accountId !== undefined)) && !busy && (
             <div><Button type="button" variant="outline" disabled={filesDisabled} onClick={() => {
               if (shown.current.id !== shownId || job.current || writing.current) return;
-              if (problem.retry === "selection") retrySelection.current();
+              if (problem.retry === "selection") retrySelection.current?.();
               else checkAgain();
             }}>{problem.retry === "read" ? TEXT.readAgain : TEXT.checkAgain}</Button></div>
           )}

@@ -1,6 +1,6 @@
 // The analysis off the page's thread (spec §2; step 8): each job (reading a drop's files, or
 // analysing and checking it) runs in a worker of its own, started for it and ended when it settles.
-// Cancelling a job (its AbortSignal: a new drop, or the user's Cancel) ends its worker at once,
+// Cancelling a job (its AbortSignal: the user's Cancel or the page unmounting) ends its worker at once,
 // wherever the work is, even inside a pairing's long augmenting search, and the job rejects with
 // `Cancelled`. Values cross by structured clone and are made whole again (revive.ts).
 //
@@ -28,7 +28,7 @@ export interface WorkerLike {
   onmessageerror?: ((event: unknown) => void) | null;
 }
 
-/** The job was cancelled: a new drop, or the user's Cancel. Nothing it would have returned is used. */
+/** The job was cancelled: the user's Cancel or the page unmounting. Nothing it would have returned is used. */
 export class Cancelled extends Error {
   constructor() {
     super("The check was cancelled.");
