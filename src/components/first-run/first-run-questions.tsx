@@ -276,10 +276,10 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   // C2's period gate: nothing is asked for files outside the dates the add-on handles.
   if (state.outOfRange) return <p role="alert" className="text-destructive text-sm">{OUT_OF_RANGE}</p>;
   // A refusal is the card's own (not a search's): rankings and reads after it keep it.
-  const confirm = async (isin: string, option: ListingOption) => {
+  const confirm = async (isin: string, option: ListingOption, requireUnmapped = false) => {
       setCards((c) => ({ ...c, [isin]: { ...c[isin], refusal: undefined } }));
       try {
-        const r = await confirmListing(deps.host, deps.locks, isin, option, deps);
+        const r = await confirmListing(deps.host, deps.locks, isin, option, deps, requireUnmapped);
         if (!r.ok) setCards((c) => ({ ...c, [isin]: { ...c[isin], refusal: CONFIRM_REFUSED[r.reason] } }));
         else setAnswered((a) => new Set([...a, isin]));
         return r.ok;
@@ -288,11 +288,11 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
         return false;
       }
   };
-  const matched = listingQuestions.flatMap(({ isin }) => {
+  const matched = listingQuestions.flatMap(({ isin, name }) => {
     const card = cards[isin];
     const index = card?.suggestions?.preselected;
     const option = index === undefined ? undefined : card?.suggestions?.options[index];
-    return !manualCards.has(isin) && !card?.searching && option && option.blocked.length === 0 ? [{ isin, option }] : [];
+    return !manualCards.has(isin) && !card?.searching && option && option.blocked.length === 0 ? [{ isin, name, option, suggestions: card.suggestions }] : [];
   });
 
   // The notice reconciled with the choice storage shows now. "That choice stands" only while a choice
@@ -369,9 +369,17 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       {listingQuestions.length > 0 && <p>An ISIN is shared by the NSE and BSE listings of the same security.</p>}
       {matched.length > 0 && (
         <button type="button" disabled={locked} onClick={() => void act(async () => {
-          for (const { isin, option } of matched) {
-            if (retired.current) break;
-            if (!await confirm(isin, option)) break;
+          try {
+            for (const { isin, name, option, suggestions } of matched) {
+              if (retired.current) break;
+              const fresh = await firstRunState(deps, statement);
+              if (!fresh.listingQuestions.some((q) => q.isin === isin)) break;
+              const ranked = await rankResults(deps.host, isin, suggestions?.options.map((o) => o.result) ?? [], name);
+              if (retired.current || ranked.preselected === undefined || ranked.options[ranked.preselected]?.result !== option.result) break;
+              if (!await confirm(isin, option, true)) break;
+            }
+          } catch (e) {
+            setLoadProblem(problemText(e));
           }
         })}>Confirm all matched</button>
       )}

@@ -663,18 +663,18 @@ test("listings: exchange table searches the NSE symbol and allows an exact BSE-o
     queries.push(query);
     if (query === "MOONWORK") return [
       { symbol: "999901.BO", canonicalSymbol: "999901", canonicalExchangeMic: "XBOM", currency: "INR", quoteType: "EQUITY" },
-      { symbol: "MOONWORK.NS", canonicalSymbol: "MOONWORK", canonicalExchangeMic: "XNSE", currency: "INR", quoteType: "EQUITY" },
+      { symbol: "MOONWORK.NS", shortName: "Moonwork Limited", canonicalSymbol: "MOONWORK", canonicalExchangeMic: "XNSE", currency: "INR", quoteType: "EQUITY" },
     ];
-    return [{ symbol: "999902.BO", canonicalSymbol: "999902", canonicalExchangeMic: "XBOM", currency: "INR", quoteType: "EQUITY" }];
+    return [{ symbol: "999902.BO", shortName: "Cloudwork Limited", canonicalSymbol: "999902", canonicalExchangeMic: "XBOM", currency: "INR", quoteType: "EQUITY" }];
   };
   const table = {
     INE99ZZ01015: ["MOONWORK", "999901", "share", "Moonwork Limited"],
     INE98ZZ01017: ["", "999902", "share", "Cloudwork Limited"],
   };
-  const nse = await suggestListings(host, "INE99ZZ01015", "", table);
+  const nse = await suggestListings(host, "INE99ZZ01015", "Moonwork Ltd", table);
   assert.equal(nse.options[nse.preselected!]?.listing?.exchangeMic, "XNSE");
   assert.deepEqual(nse.options[1]?.blocked, ["not-nse"]);
-  const bse = await suggestListings(host, "INE98ZZ01017", "", table);
+  const bse = await suggestListings(host, "INE98ZZ01017", "Cloudwork Ltd", table);
   assert.deepEqual(queries, ["MOONWORK", "999902"]);
   assert.equal(bse.options[bse.preselected!]?.listing?.exchangeMic, "XBOM");
   assert.equal((await confirmListing(host, deps.locks, "INE98ZZ01017", bse.options[bse.preselected!])).ok, true);

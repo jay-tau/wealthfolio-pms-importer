@@ -454,10 +454,13 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
   const ordered = [...options.filter(top), ...options.filter((o) => !top(o))];
   const normalized = normalizeName(name);
   const symbol = nse || bse;
-  const matches = symbol ? ordered.filter(({ listing }) =>
-    listing?.exchangeMic === (nse ? NSE_MIC : BSE_MIC) && listing.symbol.toUpperCase() === symbol.toUpperCase()
-  ) : ordered.filter((o) => top(o) && normalized && [o.result.longName, o.result.shortName]
-    .some((value) => typeof value === "string" && normalizeName(value) === normalized));
+  const matches = ordered.filter(({ listing, result }) => {
+    const identity = symbol
+      ? listing?.exchangeMic === (nse ? NSE_MIC : BSE_MIC) && listing.symbol.toUpperCase() === symbol.toUpperCase()
+      : listing?.exchangeMic === NSE_MIC && listing.quoteCcy === INR;
+    return identity && normalized && [result.longName, result.shortName]
+      .some((value) => typeof value === "string" && normalizeName(value) === normalized);
+  });
   const pre = matches.length === 1 && matches[0]?.blocked.length === 0 && matches[0].kind !== "differs"
     ? ordered.indexOf(matches[0]) : -1;
   return { options: ordered, ...(pre >= 0 ? { preselected: pre } : {}), searched: true };
@@ -589,7 +592,7 @@ export type ConfirmResult =
  * mapping (still the new listing), before the old key's delete; and the listing's owner, then the
  * mapping, before an owner key's repair. "changed" when one of them isn't what it was.
  */
-export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, option: ListingOption, session?: Session): Promise<ConfirmResult> {
+export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, option: ListingOption, session?: Session, requireUnmapped = false): Promise<ConfirmResult> {
   return locks.run(LISTINGS_LOCK, async () => {
     // Only a valid ISIN is ever written to the index (readIndex refuses anything else).
     if (!isIsin(isin)) return { ok: false, reason: "not-isin" };
@@ -598,6 +601,7 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     const fixed = listingIssues(listing)[0] ?? option.blocked.find((b) => b === "not-nse" || b === "not-inr" || b === "no-canonical" || b === "unsupported-type");
     if (fixed || !listing) return { ok: false, reason: fixed ?? "no-canonical" };
     const existing = await readListing(host, isin);
+    if (requireUnmapped && existing) return { ok: false, reason: "changed" };
     if (existing && sameListing(existing, listing)) {
       // The same listing again: it's this ISIN's, so what an interrupted confirmation left out is
       // written again: the index entry, and the owner key if it's missing.
