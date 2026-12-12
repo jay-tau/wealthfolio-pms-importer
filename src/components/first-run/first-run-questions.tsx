@@ -409,12 +409,15 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
             busy={locked}
             searchId={card.search}
             {...(problem ? { problem } : {})}
-            onSearch={(text) => searchFor(q.isin, async () => {
-              const evidence = await discovery.current.get(q.isin)?.then(
-                (result) => Boolean(result.hasNse), () => true,
-              );
-              return searchListings(deps.host, q.isin, text, q.name, (evidence ?? true) || Boolean(card.suggestions?.hasNse));
-            }, true, q.name)}
+            onSearch={(text) => {
+              setManualCards((current) => new Set([...current, q.isin]));
+              void searchFor(q.isin, async () => {
+                const evidence = await discovery.current.get(q.isin)?.then(
+                  (result) => Boolean(result.hasNse), () => true,
+                );
+                return searchListings(deps.host, q.isin, text, q.name, (evidence ?? true) || Boolean(card.suggestions?.hasNse));
+              }, true, q.name);
+            }}
             onPick={() => setManualCards((current) => new Set([...current, q.isin]))}
             onConfirm={(option) => void act(async () => { await confirm(q, option); }, false)}
           />

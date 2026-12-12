@@ -768,8 +768,8 @@ order, starting at 0; a day is always complete in any export that covers it, so 
   security listed as an ETF or named with ETF or BEES can match a provider result labeled as a
   share. Existing assets of unknown kind require explicit confirmation.
 - Confirm all matched applies each eligible card's own confirmation in order. Eligible cards
-  have a confident preselection, no manual pick, no existing mapping to repair, and no pending
-  or failed NSE discovery for a BSE choice. After each confirmation it reads and reranks again.
+  have a confident preselection from completed automatic discovery and no manual search,
+  manual pick, or existing mapping to repair. After each confirmation it reads and reranks again.
   It stops at the first refusal, change, failed read, or uncertain result and shows the card's
   message after reconciliation. §7.2's accepted race between a validation read and its write
   applies to every confirmation.
