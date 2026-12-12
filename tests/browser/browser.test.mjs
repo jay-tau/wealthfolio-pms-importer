@@ -1713,10 +1713,10 @@ test("browser turns: first-run writes lock the selected files", { skip }, async 
   assert.equal(await frame.locator('input[type="file"]').isDisabled(), true);
   assert.equal(await button("Remove file 1").isDisabled(), true);
   assert.equal(await button("Clear all").isDisabled(), true);
-  await h(() => {
-    window.harness.holdCalls("storageGet", `isin:${ISIN.IND}`, "first-run read");
+  await h((isin) => {
+    window.harness.holdCalls("storageGet", `isin:${isin}`, "first-run read");
     window.harness.releaseCalls();
-  });
+  }, ISIN.IND);
   await frame.waitForFunction(() => window.harness.heldCalls("first-run read") > 0);
   assert.equal(await button("Clear all").isDisabled(), true);
   await h(() => window.harness.releaseCalls("first-run read"));
