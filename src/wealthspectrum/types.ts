@@ -121,7 +121,7 @@ export interface Statement {
    * Where the single-row figures came from, so checks can name them (spec §6): the Opening Balance
    * row, the two footers and the Appraisal's Cash and Cash Rec/Payable rows. Positions only.
    */
-  sources: { opening?: Source; bankTotal: Source; grandTotal: Source; appraisalCash?: Source; appraisalRecPayable?: Source };
+  sources: { opening?: Source; bankTotal: Source; grandTotal: Source; appraisalCash?: Source; appraisalRecPayable?: Source; capitalOpening?: Source };
   /** Normalised name → ISIN, from Open Lots and Capital Gain/Loss. */
   isinByName: Map<string, string>;
   /** Which file of the drop each report came from (1-based positions). */

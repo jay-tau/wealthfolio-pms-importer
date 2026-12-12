@@ -34,7 +34,8 @@ test("every generated period renders in the exact layouts", () =>
     assertLayout(files);
     assert.ok(files.transactionStatement && files.bankBook && files.openLots);
     assert.equal(!!files.capitalGainLoss, p.gains.length > 0);
-    assert.equal(!!files.portfolioAppraisal, p.pending.length > 0);
+    if (p.pending.length > 0) assert.ok(files.portfolioAppraisal);
+    else if (files.portfolioAppraisal) assert.doesNotMatch(files.portfolioAppraisal, /^Cash Rec\/Payable,/m);
   }));
 
 /** Feasibility interval (spec §3.4) over the period's rows. A later period starts from the printed

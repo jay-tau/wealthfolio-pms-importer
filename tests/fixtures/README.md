@@ -92,9 +92,9 @@ These shape the expected values. Each is noted where it applies.
    has been observed.
 3. The Bank Total and Grand Total amounts are the rounded exact column sums. That can differ from
    the sum of the printed rows (scenario 1: Expenses rows add up to 4.91 but the total says 4.90).
-4. A later period's Capital Register (its opening row) hasn't been seen, so only inception periods
-   with deposits include one. Periods with nothing pending at `to` have no Portfolio Appraisal,
-   because an Appraisal without a `Cash Rec/Payable` row hasn't been seen either.
+4. The hand-written base chain uses Capital Registers with deposits at inception and Appraisals
+   with both cash rows when trades are pending. Generated cases also cover later registers with
+   an Opening Balance and Appraisals with only Cash when nothing is pending.
 5. Scenario 12 needs a sale that settles two business days after its trade date (a settlement holiday
    on 27/11). With strict T+1 settlement, S4 (sold Thu 26/11) would settle Fri 27/11, during drop b,
    and would no longer be pending at b's close. The holiday delays sale settlements only: buys settle on their trade date.

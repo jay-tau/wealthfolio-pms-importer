@@ -3,7 +3,7 @@
 
 import { FileReader, type Rec, captionCode, isLabel, isRow } from "./csv.ts";
 import { periodLine } from "./transaction-statement.ts";
-import type { CapitalFlow, LocalDate } from "./types.ts";
+import type { CapitalFlow, LocalDate, Source } from "./types.ts";
 
 export const CR_TITLE = "Capital Register";
 export const CR_HEADER = "Transaction Description,Tran Date,Set Date,Desc/Notes,Credit,Debit,Balance,Credit,Debit,Balance";
@@ -14,6 +14,7 @@ export interface CapitalRegisterFile {
   to: LocalDate;
   clientCode: string;
   flows: CapitalFlow[];
+  openingSource?: Source;
 }
 
 export function parseCapitalRegister(recs: Rec[], r: FileReader): CapitalRegisterFile | undefined {
@@ -31,7 +32,9 @@ export function parseCapitalRegister(recs: Rec[], r: FileReader): CapitalRegiste
   if (opening) {
     const tranDate = r.date(opening, 1);
     const setDate = r.date(opening, 2);
-    if (period && (tranDate !== period.from || setDate !== period.from)) r.add("row-shape", opening);
+    for (const [date, column] of [[tranDate, 2], [setDate, 3]] as const) {
+      if (period && date && date !== period.from) r.add("opening-date", opening, column);
+    }
     r.fixed(opening, [3]);
     for (const column of [4, 5, 7, 8]) {
       const amount = r.num(opening, column, 2);
@@ -65,5 +68,5 @@ export function parseCapitalRegister(recs: Rec[], r: FileReader): CapitalRegiste
   }
   if (!opening && flows.length === 0 && r.problems.length === 0) r.add("empty-report", recs[6] ?? recs[recs.length - 1]);
   if (!period || !clientCode) return undefined;
-  return { ...period, clientCode, flows };
+  return { ...period, clientCode, flows, openingSource: opening && r.source(opening) };
 }

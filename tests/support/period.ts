@@ -237,7 +237,7 @@ export interface Period {
   gains: GainRow[];
   /** Trades with trade date ≤ to < settlement date, including ones traded before `from`. */
   pending: Trade[];
-  /** Present when something is pending at `to`. */
+  /** Required when trades are pending at `to`; otherwise may print Cash alone. */
   appraisal?: Appraisal;
   /** Present for an inception period with deposits (a later period's register isn't seen). */
   capital?: CapitalRow[];
@@ -287,7 +287,7 @@ function totals(rows: OpenLotRow[], mode: Rounding): Totals {
 
 /** The statement data of [from, to] cut from a history: `from` any day from inception on (a weekend
  * start prints an Opening Balance dated that day), `to` a trading day (its closes are needed). */
-export function slice(h: History, from: Day, to: Day, includeLaterRegister = false): Period {
+export function slice(h: History, from: Day, to: Day, includeLaterRegister = false, includeSettledAppraisal = false): Period {
   const mode = h.rounding;
   const ts = h.trades
     .filter((t) => t.tradeDate >= from && t.tradeDate <= to)
@@ -376,7 +376,7 @@ export function slice(h: History, from: Day, to: Day, includeLaterRegister = fal
 
   const pending = h.trades.filter((t) => t.tradeDate <= to && to < t.settlementDate).sort(byFileOrder);
   let appraisal: Appraisal | undefined;
-  if (pending.length > 0) {
+  if (pending.length > 0 || (includeSettledAppraisal && lotRows.length > 0)) {
     const rec = sumOf(pending, (t) => (t.side === "Sell" ? settlementExact(t) : -settlementExact(t)));
     const equity = new Map<string, AppraisalRow>();
     for (const r of lotRows) {
@@ -424,7 +424,7 @@ export function periods(opts: HistoryOptions = {}) {
     const h = drawHistory(tc, opts);
     const a = tc.draw(int(0, h.days.length - 1));
     const b = tc.draw(int(a, h.days.length - 1));
-    return slice(h, h.days[a], h.days[b], tc.draw(gs.booleans()));
+    return slice(h, h.days[a], h.days[b], tc.draw(gs.booleans()), tc.draw(gs.booleans()));
   });
 }
 

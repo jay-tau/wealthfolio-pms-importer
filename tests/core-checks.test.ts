@@ -3432,8 +3432,48 @@ test("C6 compares an omitted Appraisal Cash Rec/Payable as zero", () => {
   assert.deepEqual(pending.at[0], { report: "portfolioAppraisal", file: 5 });
   assert.ok(pending.at.length > 1);
 
-  const settled = run(afterS01(), S03());
-  assert.equal(settled.analysis.pendingAtTo.length, 0);
-  const appraisal = { ...st.appraisal!, cash: settled.st.footers.grandTotal.balance };
-  assert.deepEqual(codes(check(settled, { st: { ...settled.st, appraisal } }), "C6"), []);
+  const settled = S03();
+  const asOf = settled.period.to.split("-").reverse().join("/");
+  const cash = `"${settled.footers.grandTotal.balance.toFixed(2).replace(/\B(?=(\d{3})+\.)/g, ",")}"`;
+  const appraisal = read(`${dir}/portfolio-appraisal.csv`)
+    .replace(/^As of [^,]+/m, `As of ${asOf}`)
+    .replace(/^Cash,.*$/m, `Cash,1.000,1.00,${cash},1.00,${cash},0,0.00%,0.00%`)
+    .replace(/^Cash Rec\/Payable,.*\r?\n/m, "");
+  const parsedSettled = readDrop([...["transaction-statement", "bank-book", "open-lots", "capital-gain-loss"].map((name) =>
+    read(`s03-next-day/${name}.csv`)), appraisal]);
+  assert.deepEqual(parsedSettled.problems, []);
+  const runSettled = run(afterS01(), parsedSettled.statement!);
+  assert.equal(runSettled.analysis.pendingAtTo.length, 0);
+  assert.equal(result(check(runSettled), "C6").status, "pass");
+});
+
+test("Capital Register Opening Balance fails C2 on first import and contributes no later C10 flow", () => {
+  const names = ["transaction-statement", "bank-book", "open-lots", "capital-gain-loss"];
+  const register = read("s01-inception/capital-register.csv");
+  const addOpening = (from: string, to: string, deposits: boolean) => {
+    const lines = register.split(/\r?\n/);
+    const date = (day: string) => day.split("-").reverse().join("/");
+    lines[3] = lines[3].replace(/From .*?(?=,)/, `From ${date(from)} to ${date(to)}`);
+    const opening = `Opening Balance,${date(from)},${date(from)},,0.00,0.00,250.00,0.00,0.00,250.00`;
+    return [...lines.slice(0, 6), opening, ...(deposits ? lines.slice(6) :
+      ["Total,,,Closing Balance,0.00,0.00,250.00,0.00,0.00,250.00"])].join("\n");
+  };
+  const first = S01();
+  const firstDrop = readDrop([...names.concat("portfolio-appraisal").map((name) => read(`s01-inception/${name}.csv`)),
+    addOpening(first.period.from, first.period.to, true)]);
+  assert.deepEqual(firstDrop.problems, []);
+  const c2 = result(check(s01(), { st: firstDrop.statement! }), "C2");
+  assert.equal(c2.status, "fail");
+  assert.deepEqual(c2.findings.map((f) => [f.code, f.at]), [
+    ["first-import-opening", [{ file: 6, report: "capitalRegister", record: 7, line: 7 }]],
+  ]);
+
+  const later = S03();
+  const laterDrop = readDrop([...names.map((name) => read(`s03-next-day/${name}.csv`)), addOpening(later.period.from, later.period.to, false)]);
+  assert.deepEqual(laterDrop.problems, []);
+  const statement = laterDrop.statement!;
+  assert.deepEqual(statement.capitalFlows, []);
+  const report = check(run(afterS01(), statement));
+  assert.equal(result(report, "C2").status, "pass");
+  assert.equal(result(report, "C10").status, "pass");
 });

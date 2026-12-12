@@ -141,7 +141,7 @@ const CODES = {
   // C6
   "appraisal-missing": { check: "C6", text: "Trades are pending at the period's end, but the Portfolio Appraisal is missing" },
   "appraisal-cash": { check: "C6", text: "has a Cash that isn't the Bank Book's closing balance" },
-  "appraisal-rec-payable": { check: "C6", text: "has a Cash Rec/Payable that doesn't match the pending trades' Settlement Amounts" },
+  "appraisal-rec-payable": { check: "C6", text: "has a Cash Rec/Payable amount that doesn't match the pending trades' Settlement Amounts (an omitted row counts as zero)" },
   "replay-cash": { check: "C6", text: "The replayed cash at the period's end doesn't match the settled cash it's compared with and the pending trades" },
   // C7
   "holding-differs": { check: "C7", text: "has a security whose quantity differs from the replay's" },
@@ -478,6 +478,7 @@ function firstImportFindings(statement: Statement, analysis: DropAnalysis): Find
   const { from } = statement.period;
   const out: Finding[] = [];
   if (statement.openingBalance !== undefined) out.push(finding("first-import-opening", [rowPos(statement, "bankBook", statement.sources.opening)]));
+  if (statement.sources.capitalOpening) out.push(finding("first-import-opening", [pos("capitalRegister", statement.sources.capitalOpening)]));
   for (const l of statement.openLots) if (l.buyDate < from) out.push(finding("first-import-lot", [pos("openLots", l.source)]));
   for (const g of statement.realised) if (g.purchaseDate < from) out.push(finding("first-import-purchase", [pos("capitalGainLoss", g.source)]));
   return out;
