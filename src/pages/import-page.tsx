@@ -191,7 +191,7 @@ export function ImportPage({ deps, spawn }: {
 
   /** The shown drop checked again at the user's word (Check again): never another drop. */
   const checkAgain = () => {
-    if (writing.current !== undefined) return;
+    if (shown.current.id !== shownId || job.current || writing.current !== undefined) return;
     shown.current.cancelled = false;
     if (shown.current.drop?.statement) void check(shown.current.id);
     else void onFiles([]);
@@ -202,6 +202,7 @@ export function ImportPage({ deps, spawn }: {
    */
   const recheckAfterSettings = () => {
     const s = shown.current;
+    if (s.id !== shownId) return;
     if (!s.cancelled && !s.imported) void check(s.id);
   };
 
@@ -294,7 +295,7 @@ export function ImportPage({ deps, spawn }: {
 
   const onImport = async (dropId: number) => {
     if (shown.current.id !== dropId) return;
-    if (!evaluation || !evaluation.importable || writing.current !== undefined) return;
+    if (!evaluation || !evaluation.importable || job.current || writing.current !== undefined) return;
     writing.current = "import";
     setImporting("rerun");
     setNotice(undefined);
@@ -309,7 +310,7 @@ export function ImportPage({ deps, spawn }: {
       } else {
         if (o.kind === "imported") {
           selected.current = [];
-          shown.current = { id: dropId, imported: true };
+          shown.current = { id: ++drops.current, imported: true };
           setReplacement("");
           setDrop(undefined);
           setAccountId(undefined);
@@ -332,7 +333,7 @@ export function ImportPage({ deps, spawn }: {
 
   const onClearAsset = async (dropId: number, security: number) => {
     if (shown.current.id !== dropId) return;
-    if (!evaluation || writing.current !== undefined) return;
+    if (!evaluation || job.current || writing.current !== undefined) return;
     writing.current = "clear";
     setClearing(true);
     try {
@@ -406,7 +407,7 @@ export function ImportPage({ deps, spawn }: {
       {periodReport && <CheckScreen report={periodReport} reason="period" />}
       {statement && !periodReport && accountId === undefined && (
         <FirstRunQuestions deps={deps} statement={statement} onBusy={(b) => {
-          if (b && writing.current !== undefined) return false;
+          if (b && (shown.current.id !== shownId || job.current || writing.current !== undefined)) return false;
           if (b || writing.current === "first-run") writing.current = b ? "first-run" : undefined;
           setFirstRunBusy(b);
           return true;
@@ -450,7 +451,7 @@ export function ImportPage({ deps, spawn }: {
           // Settings' writes and Import take turns: whichever starts first holds the other off.
           // (Equivalent mutant, step 8 sweep round 3 R8: Settings is disabled while an import or a
           // clear holds the turn, so none of its actions can ask then; the guard states the rule.)
-          if (b && writing.current !== undefined) return false;
+          if (b && (shown.current.id !== shownId || job.current || writing.current !== undefined)) return false;
           if (b || writing.current === "settings") writing.current = b ? "settings" : undefined;
           setSettingsBusy(b);
           return true;
