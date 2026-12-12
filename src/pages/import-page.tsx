@@ -68,7 +68,7 @@ interface Shown {
 }
 
 /** What went wrong with the last read or check, and how to try again. */
-type Problem = { text: string; retry: "read" | "check"; importError?: true };
+type Problem = { text: string; retry: "read" | "check" | "selection"; importError?: true };
 
 export function ImportPage({ deps, spawn }: {
   deps: HostDeps;
@@ -188,16 +188,14 @@ export function ImportPage({ deps, spawn }: {
     if (!s.cancelled && !s.imported) void check(s.id);
   };
 
-  const onFiles = useCallback(async (files: File[], remove?: string) => {
+  const retrySelection = useRef<() => void>(() => {});
+  const onFiles = useCallback(async function selectFiles(files: File[], remove?: string) {
     // Nothing is dropped while one of the page's writes runs (the drop zone is off too).
     if (job.current || writing.current !== undefined) {
       if (files.length) setNotice(TEXT.dropDisabled);
       return;
     }
-    if (remove !== undefined) {
-      selected.current = selected.current.filter(({ digest }) => digest !== remove);
-      setShownFiles((files) => files.filter(({ digest }) => digest !== remove));
-    }
+    retrySelection.current = () => void selectFiles(files, remove);
     const mine = newJob();
     const dropId = ++drops.current;
     // From here the old drop's evaluation, outcome and follow-ups are void.
@@ -212,7 +210,7 @@ export function ImportPage({ deps, spawn }: {
     setBusy({ kind: "reading", stage: "read", since: Date.now() });
     const live = () => current(mine.id) && shown.current.id === dropId;
     try {
-      const next = new Map(selected.current.map((entry) => [entry.digest, entry]));
+      const next = new Map(selected.current.filter(({ digest }) => digest !== remove).map((entry) => [entry.digest, entry]));
       for (const file of files) {
         let entry: Entry;
         try {
@@ -226,9 +224,9 @@ export function ImportPage({ deps, spawn }: {
         if (!next.has(entry.digest)) next.set(entry.digest, entry);
       }
       const candidates = [...next.values()];
-      selected.current = candidates;
       setReplacement("");
       if (!candidates.length) {
+        selected.current = [];
         setShownFiles([]);
         return;
       }
@@ -245,7 +243,7 @@ export function ImportPage({ deps, spawn }: {
       setDrop(read);
     } catch (e) {
       if (!live() || e instanceof Cancelled) return;
-      setProblem({ text: e instanceof AnalysisFailed ? e.message : errorText(e), retry: "check" });
+      setProblem({ text: e instanceof AnalysisFailed ? e.message : errorText(e), retry: "selection" });
     } finally {
       if (live()) {
         job.current = undefined;
@@ -391,8 +389,12 @@ export function ImportPage({ deps, spawn }: {
       {problem && (
         <div role="alert" data-import-error={problem.importError ? "" : undefined} className="flex flex-col gap-2 text-sm text-destructive">
           <p>{problem.text}</p>
-          {statement && accountId !== undefined && !busy && (
-            <div><Button type="button" variant="outline" disabled={filesDisabled} onClick={checkAgain}>{problem.retry === "read" ? TEXT.readAgain : TEXT.checkAgain}</Button></div>
+          {(problem.retry === "selection" || (statement && accountId !== undefined)) && !busy && (
+            <div><Button type="button" variant="outline" disabled={filesDisabled} onClick={() => {
+              if (shown.current.id !== shownId || job.current || writing.current) return;
+              if (problem.retry === "selection") retrySelection.current();
+              else checkAgain();
+            }}>{problem.retry === "read" ? TEXT.readAgain : TEXT.checkAgain}</Button></div>
           )}
         </div>
       )}
