@@ -29,7 +29,7 @@ const at = (kind: ReportKind, s: Source) => ({ file: s.file, report: kind, recor
  * more than 12 files are refused before any is read; each file over the per-file limits is refused
  * before it's read; and a second file of a kind, recognised from its first records, is refused
  * without reading the rest of it. */
-export function readDrop(texts: readonly DropText[]): Drop {
+export function readDrop(texts: readonly DropText[], selectedKinds?: readonly (ReportKind | undefined)[]): Drop {
   if (texts.length > LIMITS.files) return { files: [], problems: [problem("too-many-files")] };
   const setProblems: Problem[] = [];
   const reports: Reports = {};
@@ -41,12 +41,14 @@ export function readDrop(texts: readonly DropText[]): Drop {
     if (typeof text !== "string") return { file, problems: [problem(text.refused, { file })] };
     const over = limitProblem(text, file);
     if (over) return { file, problems: [over] };
-    const sniffed = sniffKind(text, file);
+    const sniffed = selectedKinds ? undefined : sniffKind(text, file);
     if (sniffed !== undefined && position[sniffed] !== undefined) {
       setProblems.push(problem("duplicate-kind", { file, report: sniffed }));
       return { file, kind: sniffed, problems: [] };
     }
     const f = parseReport(text, file);
+    const kind = selectedKinds?.[i];
+    if (kind !== undefined && f.kind === undefined) f.kind = kind;
     if (f.kind) {
       position[f.kind] = file;
       if (f.asOf !== undefined) asOfDates[f.kind] = f.asOf;

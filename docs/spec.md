@@ -1523,6 +1523,11 @@ Step 8's reading of the page:
   (Portfolio Appraisal), or optional (Capital Register), and ticks it with the position of the file
   recognised as it. Invalid UTF-8 and oversized files are each refused by position. The page
   keeps byte-order marks for the parser to refuse and applies the parser input limits to the set.
+  The selection limit is 12 files after byte deduplication and same-kind replacement. The worker
+  decodes one candidate at a time for classification, within the per-file byte limit. It retains
+  at most 12 decoded reports for analysis. A same-kind replacement can succeed at capacity. A
+  genuine 13th entry remains removable and causes the selection to be refused. Its decoded text
+  is discarded after classification.
 - **Reading and checking** run in the analysis worker (§2) and show their stage (reading the files,
   reading Wealthfolio, pairing and replaying, checking), the seconds taken and Cancel. A change
   to the file set cancels the running job and retires its results; a cancelled check shows nothing of its result and offers to check again,

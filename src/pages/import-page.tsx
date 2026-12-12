@@ -20,11 +20,10 @@ import { sha256Bytes } from "../core/sha256.ts";
 import {
   type Evaluation, type HostDeps, type ImportOutcome, type ImportStage, HostError, clearDeletedAsset, evaluateDrop, importDrop, periodGateReport,
 } from "../host/index.ts";
-import { LIMITS } from "../wealthspectrum/limits.ts";
-import { selectReport } from "../wealthspectrum/selection.ts";
-import { readReport } from "../wealthspectrum/detect.ts";
+import { readSelection } from "../analysis/selection.ts";
+import type { ReportKind } from "../wealthspectrum/problems.ts";
 import { REPORT_NAMES } from "../wealthspectrum/problems.ts";
-import type { Drop, DropText } from "../wealthspectrum/index.ts";
+import type { Drop } from "../wealthspectrum/index.ts";
 import { FirstRunQuestions } from "../components/first-run/index.ts";
 import { CheckScreen } from "../components/check-screen/check-screen.tsx";
 import { DropZone, ReportChecklist } from "../components/check-screen/drop-zone.tsx";
@@ -35,39 +34,21 @@ import { duration, holdLeft } from "../components/check-screen/view.ts";
 /** A fixed text for an error: a host error's own, or a fixed sentence (never a thrown value's text). */
 const errorText = (e: unknown) => (e instanceof HostError ? e.message : "Wealthfolio couldn't be reached. Try again.");
 
-/**
- * A dropped file's text, read as the portal's UTF-8 with any byte-order mark kept (the parser refuses
- * one). Preflight refusals go to the parser in the file's original position.
- */
-async function readFile(file: File, signal: AbortSignal) {
-  if (file.size > LIMITS.bytes) {
-    // Chain fixed-size chunks so deduplication does not allocate the whole oversized file.
-    let hash: Uint8Array = new Uint8Array(32);
-    for (let offset = 0; offset < file.size; offset += LIMITS.bytes) {
-      signal.throwIfAborted();
-      const chunk = new Uint8Array(await file.slice(offset, offset + LIMITS.bytes).arrayBuffer());
-      const block = new Uint8Array(hash.length + chunk.length);
-      block.set(hash);
-      block.set(chunk, hash.length);
-      hash = sha256Bytes(block);
-    }
-    return { digest: `${file.size}:${hash.join(",")}`, text: { refused: "file-too-large" } as DropText, kind: undefined };
+async function digestFile(file: File, signal: AbortSignal): Promise<string> {
+  const chunkSize = 64 * 1024;
+  let hash: Uint8Array = new Uint8Array(32);
+  for (let offset = 0; offset < file.size; offset += chunkSize) {
+    signal.throwIfAborted();
+    const chunk = new Uint8Array(await file.slice(offset, offset + chunkSize).arrayBuffer());
+    const block = new Uint8Array(hash.length + chunk.length);
+    block.set(hash);
+    block.set(chunk, hash.length);
+    hash = sha256Bytes(block);
   }
-  const bytes = await file.arrayBuffer();
-  const digest = sha256Bytes(new Uint8Array(bytes)).join(",");
-  let text: DropText;
-  try {
-    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-  } catch {
-    text = { refused: "invalid-utf8" };
-  }
-  return { digest, text, kind: typeof text === "string" ? readReport(text, 1).kind : undefined };
+  return `${file.size}:${hash.join(",")}`;
 }
 
-type SelectedFile = Awaited<ReturnType<typeof readFile>>;
-
-type Entry = SelectedFile | { digest: string; overflow: File; kind: undefined };
-
+type Entry = { digest: string; file?: File; kind?: ReportKind };
 type Busy = { kind: "reading" | "checking"; stage: ComputeStage | "host"; since: number };
 
 const STAGE_TEXT: Record<Busy["stage"], string> = {
@@ -129,8 +110,8 @@ export function ImportPage({ deps, spawn }: {
     return next;
   };
   const current = (id: number) => job.current?.id === id;
-  const compute = useCallback((signal: AbortSignal | undefined, onStage: (s: ComputeStage) => void): Compute => {
-    if (!spawn) return inlineCompute;
+  const compute = useCallback((signal: AbortSignal | undefined, onStage: (s: ComputeStage) => void) => {
+    if (!spawn) return { ...inlineCompute, select: (files: (Blob | undefined)[]) => readSelection(files, signal) };
     return workerCompute(spawn, { ...(signal ? { signal } : {}), onStage, sleep: deps.clock.sleep });
   }, [spawn, deps.clock]);
 
@@ -227,32 +208,31 @@ export function ImportPage({ deps, spawn }: {
     setBusy({ kind: "reading", stage: "read", since: Date.now() });
     const live = () => current(mine.id) && shown.current.id === dropId;
     try {
-      const next = selected.current.filter((entry): entry is SelectedFile => !("overflow" in entry));
-      const queue = [...selected.current.flatMap((entry) => "overflow" in entry ? [entry.overflow] : []), ...files];
-      const overflow: Entry[] = [];
-      const replaced: string[] = [];
-      for (const file of queue) {
-        const id = unreadable.current.get(file) ?? `file:${++failures.current}`;
-        unreadable.current.set(file, id);
-        if (next.length >= LIMITS.files) {
-          if (!overflow.some((entry) => entry.digest === id)) overflow.push({ digest: id, overflow: file, kind: undefined });
-          continue;
-        }
-        let incoming: SelectedFile;
+      const next = new Map(selected.current.map((entry) => [entry.digest, entry]));
+      for (const file of files) {
+        let entry: Entry;
         try {
-          incoming = await readFile(file, mine.controller.signal);
+          entry = { digest: await digestFile(file, mine.controller.signal), file };
         } catch {
-          incoming = { digest: id, text: { refused: "file-unreadable" }, kind: undefined };
+          const digest = unreadable.current.get(file) ?? `file:${++failures.current}`;
+          unreadable.current.set(file, digest);
+          entry = { digest };
         }
         if (!live()) return;
-        const position = selectReport(next, incoming);
-        if (position && incoming.kind) replaced.push(`Replaced the ${REPORT_NAMES[incoming.kind]} (file ${position}).`);
+        if (!next.has(entry.digest)) next.set(entry.digest, entry);
       }
-      selected.current = [...next, ...overflow];
-      setReplacement(replaced.join(" "));
-      if (!next.length && !overflow.length) return;
-      const read = await compute(mine.controller.signal, (stage) => live() && setBusy((b) => (b ? { ...b, stage } : b))).parse(overflow.length ? Array<string>(LIMITS.files + 1).fill("") : next.map(({ text }) => text));
+      const candidates = [...next.values()];
+      selected.current = candidates;
+      setReplacement("");
+      if (!candidates.length) return;
+      const result = await compute(mine.controller.signal, (stage) => live() && setBusy((b) => (b ? { ...b, stage } : b))).select(candidates.map(({ file }) => file));
       if (!live()) return;
+      selected.current = result.files.map(({ index, kind }) => ({ ...candidates[index], ...(kind === undefined ? {} : { kind }) }));
+      setReplacement(result.replacements.map((index) => {
+        const kind = result.files[index].kind!;
+        return `Replaced the ${REPORT_NAMES[kind]} (file ${index + 1}).`;
+      }).join(" "));
+      const read = result.drop;
       shown.current = { id: dropId, drop: read };
       setDrop(read);
     } catch (e) {

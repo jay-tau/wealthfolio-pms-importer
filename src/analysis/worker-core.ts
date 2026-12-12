@@ -7,14 +7,17 @@ import { type AnalyseInput, type Analysed, type ComputeStage, analyseAndCheck, p
 import { revive } from "./revive.ts";
 import type { Drop, DropText } from "../wealthspectrum/index.ts";
 
+import { readSelection, type Selection } from "./selection.ts";
+
 export type WorkerRequest =
   | { id: number; kind: "parse"; texts: DropText[] }
+  | { id: number; kind: "selection"; files: (Blob | undefined)[] }
   | { id: number; kind: "analyse"; input: AnalyseInput };
 
 export type WorkerReply =
   /** Where the job is; "start" comes first, as soon as the worker has the job. */
   | { id: number; stage: ComputeStage }
-  | { id: number; result: Drop | Analysed }
+  | { id: number; result: Drop | Analysed | Selection }
   /** The job threw: a fixed reply, never the error's text. */
   | { id: number; failed: true };
 
@@ -23,6 +26,14 @@ export function handleRequest(request: WorkerRequest, post: (reply: WorkerReply)
   const { id } = request;
   post({ id, stage: "start" });
   const stage = (s: ComputeStage) => post({ id, stage: s });
+  if (request.kind === "selection") {
+    stage("read");
+    void readSelection(request.files).then(
+      (result) => post({ id, result }),
+      () => post({ id, failed: true }),
+    );
+    return;
+  }
   let result: Drop | Analysed;
   try {
     result = request.kind === "parse" ? parseTexts(request.texts, stage) : analyseAndCheck(revive(request.input), stage);
