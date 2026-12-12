@@ -1643,6 +1643,11 @@ for (const outcome of ["read failed", "mapping reopened", "next card lost its ma
     } else {
       await p.getByRole("alert").filter({ hasText: "Something this confirmation depends on changed" }).waitFor();
     }
+    await p.waitForFunction(() => {
+      const field = document.querySelector('input[aria-label^="Search for"]');
+      const retry = [...document.querySelectorAll("button")].find((button) => button.textContent === "Read Wealthfolio again");
+      return (field && !field.disabled) || (retry && !retry.disabled);
+    });
     const saved = await p.evaluate(() => {
       const { storage } = window.harness.host;
       return [storage.get("listing:584e5345:4558494e44"), storage.has("isin:INE000Y01012"), storage.has("isin:INE000X01014")];
