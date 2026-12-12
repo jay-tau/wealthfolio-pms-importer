@@ -275,8 +275,8 @@ export function ImportPage({ deps, spawn }: {
     setNotice(TEXT.cancelled);
   };
 
-  const onImport = async () => {
-    const dropId = shown.current.id;
+  const onImport = async (dropId: number) => {
+    if (shown.current.id !== dropId) return;
     if (!evaluation || !evaluation.importable || writing.current !== undefined) return;
     writing.current = "import";
     setImporting("rerun");
@@ -314,8 +314,8 @@ export function ImportPage({ deps, spawn }: {
     }
   };
 
-  const onClearAsset = async (security: number) => {
-    const dropId = shown.current.id;
+  const onClearAsset = async (dropId: number, security: number) => {
+    if (shown.current.id !== dropId) return;
     if (!evaluation || writing.current !== undefined) return;
     writing.current = "clear";
     setClearing(true);
@@ -395,7 +395,7 @@ export function ImportPage({ deps, spawn }: {
           void check(shownId);
         }} />
       )}
-      {evaluation && <CheckScreen report={evaluation.report} evaluation={evaluation} onClearAsset={(s) => void onClearAsset(s)} writing={writingNow} />}
+      {evaluation && <CheckScreen report={evaluation.report} evaluation={evaluation} onClearAsset={(s) => void onClearAsset(shownId, s)} writing={writingNow} />}
       {clearText && <p role="status" className="text-sm">{clearText}</p>}
       {evaluation && left !== undefined && (
         <div className="flex flex-col gap-2 text-sm" data-hold>
@@ -407,7 +407,7 @@ export function ImportPage({ deps, spawn }: {
       {showImport && (
         <div className="flex flex-col gap-2">
           <div>
-            <Button type="button" data-import disabled={!importable || busy !== undefined || writingNow} onClick={() => void onImport()}>
+            <Button type="button" data-import disabled={!importable || busy !== undefined || writingNow} onClick={() => void onImport(shownId)}>
               {recovery ? TEXT.finishButton : TEXT.importButton}
             </Button>
           </div>

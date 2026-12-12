@@ -1605,3 +1605,17 @@ test("browser: files accumulate, replace in place, and can be removed or cleared
   await imports("s01-inception", "s01");
   assert.equal(await list.count(), 0);
 });
+
+test("browser turns: Clear all invalidates Import in the same turn", { skip }, async () => {
+  await reset();
+  await check(S01(), "same-turn clear");
+  const before = await h(() => window.harness.snapshot());
+  await h(() => {
+    const oldImport = document.querySelector("[data-import]");
+    [...document.querySelectorAll("button")].find((b) => b.textContent === "Clear all").click();
+    oldImport.click();
+  });
+  await frame.getByRole("list", { name: "Selected files" }).waitFor({ state: "detached" });
+  assert.equal(await h(() => window.harness.snapshot()), before);
+  assert.equal(await frame.locator("[data-writing]").count(), 0);
+});
