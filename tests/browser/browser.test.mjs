@@ -600,7 +600,7 @@ test("browser listings: a wrong listing confirmed in the first run is changed in
   await dropFiles(S01());
   assert.equal(await settle(), "first-run");
   // The ETF confirmed as its asset manager's share: a listing whose kind differs, confirmable.
-  await firstRunPicking({ [ISIN.ETF]: { pick: /^EXAMC\b/ } });
+  await firstRunPicking({ [ISIN.ETF]: { search: "EXAMC", pick: /^EXAMC\b/ } });
   await settleChecked();
   assert.equal((await h((i) => window.harness.mapping(i), ISIN.ETF)).symbol, "EXAMC");
   // Settings lists the ISIN and its listing; changing it searches by the ISIN, and the right one is confirmed.

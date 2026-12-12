@@ -108,7 +108,8 @@ window.harness = {
   holdSearches() {
     const real = host.searchTicker.bind(host);
     const automatic = new Set([
-      ...Object.values(EXCHANGE_ASSET.listings).flatMap(([symbol, , , name]) => [symbol, name]),
+      ...Object.values(EXCHANGE_ASSET.listings).map(([symbol]) => symbol),
+      ...host.tickers.map(({ result }) => result.shortName),
       ...host.tickers.filter(({ isins }) => isins?.length).map(({ result }) => result.canonicalSymbol),
     ]);
     host.searchTicker = (q) => /^IN[A-Z0-9]{10}$/.test(q) || automatic.has(q)
@@ -825,7 +826,7 @@ test("mounted: a listing another card confirms is ranked again on the cards that
     });
     // Both ISINs' searches find the shared listing first; the second also finds one of its own.
     window.harness.host.tickers = [
-      { isins: ["INE000X01014", "INE000Y01012"], result: { ...t("EXSHR", "SHARED MADE-UP LTD"), shortName: "EXAMPLE INDUSTRIES LTD" } },
+      { isins: ["INE000X01014", "INE000Y01012"], result: { ...t("EXSHR", "SHARED MADE-UP LTD"), shortName: "EXAMPLE INDUSTRIES LTD", longName: "SHARED MADE-UP LTD EXPOW" } },
       { isins: ["INE000Y01012"], result: t("EXPOW", "EXAMPLE POWER LTD") },
     ];
   });
@@ -1529,7 +1530,7 @@ test("mounted: confirm all leaves a manually changed card for individual confirm
     const original = host.tickers.find(({ isins }) => isins?.includes(a[1]));
     host.tickers.push({
       isins: [a[1]],
-      result: { ...original.result, symbol: "EXALT.NS", canonicalSymbol: "EXALT", longName: "Alternate Example", shortName: "Alternate Example" },
+      result: { ...original.result, symbol: "EXALT.NS", canonicalSymbol: "EXALT", longName: "Alternate Example EXIND", shortName: "Alternate Example" },
     });
     window.harness.firstRun(c, [a, b]);
   }, [CLIENT, IND, POW]);

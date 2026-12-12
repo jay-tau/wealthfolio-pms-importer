@@ -359,7 +359,6 @@ test("listings: only valid ISINs are searched; the top NSE INR result is presele
   assert.deepEqual(pow.options.map((o) => [o.listing?.symbol, o.listing?.exchangeMic, o.blocked]), [["EXPOW", "XNSE", []], ["EXPOW", "XBOM", ["not-nse"]]]);
   assert.equal(pow.preselected, 0);
   const etf = await suggestListings(w.host, ETF, "EXAMPLE NIFTY 50 ETF");
-  assert.equal(etf.options.find((o) => o.listing?.symbol === "EXAMC")?.kind, "differs");
   const etfMatch = etf.options[etf.preselected!];
   assert.equal(etfMatch?.kind, "fits");
   assert.equal(etfMatch?.listing?.instrumentType, "EQUITY");
@@ -745,13 +744,19 @@ test("listings: BSE requires a BSE-only row even when search finds NSE", async (
 
 test("listings: malformed Blob date is reported as damaged and is not retried", async () => {
   let loads = 0;
-  const host = sdkPort({} as Parameters<typeof sdkPort>[0], async (path) => {
+  const host = sdkPort({ storage: { get: async () => null } } as unknown as Parameters<typeof sdkPort>[0], async (path) => {
     assert.equal(path, "dist/assets/exchange-listings.json");
     const date = "2026-12-12";
     return new Blob([JSON.stringify({ date: ++loads === 1 ? [date] : date, listings: {} })]);
   });
   assert.equal((await rankResults(host, IND, [])).tableUnavailable, true);
-  assert.equal((await rankResults(host, IND, [])).tableDamaged, true);
+  const ranked = await rankResults(host, IND, [{
+    symbol: "EXIND.NS", canonicalSymbol: "EXIND", canonicalExchangeMic: "XNSE",
+    currency: "INR", quoteType: "EQUITY", shortName: "Example Industries Ltd",
+  }], "Example Industries Ltd");
+  assert.equal(ranked.tableDamaged, true);
+  assert.equal(ranked.preselected, undefined);
+  assert.deepEqual(ranked.options[0]?.blocked, []);
   assert.equal(loads, 1);
 });
 
