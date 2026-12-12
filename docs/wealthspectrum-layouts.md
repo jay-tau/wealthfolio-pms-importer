@@ -150,7 +150,8 @@ Cash Rec/Payable,439.296,1.00,439.30,1.00,439.30,0,0.00%,4.00%
 - % G/L and % Assets have 2 decimals and a `%` sign, grouped like the other amounts and quoted when
   that adds a comma (`"1,994.21%"`).
 - `Cash` = Bank Book closing balance. `Cash Rec/Payable` = net cash of unsettled trades (sales net
-  of STT, less purchases). Its quantity has 3 decimals, its Cost 2.
+  of STT, less purchases). Its quantity has 3 decimals, its Cost 2. The portal can omit this row
+  when its amount is zero. Cash is required and comes first.
 
 ## Statement of Capital Gain/Loss
 
@@ -182,10 +183,14 @@ Total,,,Closing Balance,"5,000.00",0.00,"5,000.00","5,000.00",0.00,"5,000.00"
 ```
 
 - The period line uses lower-case `to`, unlike the other reports.
+- A later period can start with one `Opening Balance` immediately after the column header.
+  Both dates equal the From date, Desc/Notes is empty, and both Credits and Debits are zero.
+  The two Balances are amounts brought forward. A register can contain this row and the Total
+  with no deposit rows.
 
 ## Not yet observed
 
-Empty reports (a period with no trades, no open lots, or no Cash Rec/Payable row), and any row kind
+Empty reports (a period with no trades or no open lots), and any row kind
 not listed above. The parser refuses them
 until a real export shows their shape.
 

@@ -237,7 +237,7 @@ export interface Period {
   gains: GainRow[];
   /** Trades with trade date ≤ to < settlement date, including ones traded before `from`. */
   pending: Trade[];
-  /** Present when something is pending at `to` (an Appraisal without Cash Rec/Payable isn't seen). */
+  /** Present when something is pending at `to`. */
   appraisal?: Appraisal;
   /** Present for an inception period with deposits (a later period's register isn't seen). */
   capital?: CapitalRow[];
@@ -287,7 +287,7 @@ function totals(rows: OpenLotRow[], mode: Rounding): Totals {
 
 /** The statement data of [from, to] cut from a history: `from` any day from inception on (a weekend
  * start prints an Opening Balance dated that day), `to` a trading day (its closes are needed). */
-export function slice(h: History, from: Day, to: Day): Period {
+export function slice(h: History, from: Day, to: Day, includeLaterRegister = false): Period {
   const mode = h.rounding;
   const ts = h.trades
     .filter((t) => t.tradeDate >= from && t.tradeDate <= to)
@@ -399,8 +399,9 @@ export function slice(h: History, from: Day, to: Day): Period {
 
   let capital: CapitalRow[] | undefined;
   const periodDeposits = h.deposits.filter((d) => d.date >= from && d.date <= to);
-  if (from === h.inception && periodDeposits.length > 0) {
-    let bal = 0n;
+  const broughtForward = sumOf(h.deposits.filter((d) => d.date < from), (d) => d.amount);
+  if (from === h.inception ? periodDeposits.length > 0 : includeLaterRegister && broughtForward !== 0n) {
+    let bal = broughtForward;
     capital = periodDeposits.map((d) => ({ date: d.date, credit: d.amount, balance: (bal += d.amount) }));
   }
 
@@ -423,7 +424,7 @@ export function periods(opts: HistoryOptions = {}) {
     const h = drawHistory(tc, opts);
     const a = tc.draw(int(0, h.days.length - 1));
     const b = tc.draw(int(a, h.days.length - 1));
-    return slice(h, h.days[a], h.days[b]);
+    return slice(h, h.days[a], h.days[b], tc.draw(gs.booleans()));
   });
 }
 

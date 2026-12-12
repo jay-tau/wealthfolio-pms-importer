@@ -158,7 +158,7 @@ export function readDrop(texts: readonly DropText[]): Drop {
   if (pa) {
     statement.appraisal = { cash: pa.cash, recPayable: pa.recPayable };
     statement.sources.appraisalCash = pa.cashSource;
-    statement.sources.appraisalRecPayable = pa.recPayableSource;
+    if (pa.recPayableSource) statement.sources.appraisalRecPayable = pa.recPayableSource;
   }
   if (cr) statement.capitalFlows = cr.flows;
   return { files, problems, statement };

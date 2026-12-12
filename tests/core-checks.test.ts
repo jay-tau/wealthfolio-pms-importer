@@ -3419,3 +3419,21 @@ test("round 28, the drop/periods sweep: an add-on row after the checkpoint isn't
   const rep = check(run(f, st));
   assert.deepEqual(codes(rep, "C11"), ["overlap-after-to"]);
 });
+
+test("C6 compares an omitted Appraisal Cash Rec/Payable as zero", () => {
+  const dir = "s01-inception";
+  const parsed = readDrop(["transaction-statement", "bank-book", "open-lots", "capital-gain-loss", "portfolio-appraisal"].map((name) =>
+    read(`${dir}/${name}.csv`).replace(/^Cash Rec\/Payable,.*\r?\n/m, "")));
+  const st = parsed.statement!;
+  assert.equal(st.appraisal!.recPayable.toString(), "0");
+  assert.equal(st.sources.appraisalRecPayable, undefined);
+
+  const pending = result(check(s01(), { st }), "C6").findings.find((f) => f.code === "appraisal-rec-payable")!;
+  assert.deepEqual(pending.at[0], { report: "portfolioAppraisal", file: 5 });
+  assert.ok(pending.at.length > 1);
+
+  const settled = run(afterS01(), S03());
+  assert.equal(settled.analysis.pendingAtTo.length, 0);
+  const appraisal = { ...st.appraisal!, cash: settled.st.footers.grandTotal.balance };
+  assert.deepEqual(codes(check(settled, { st: { ...settled.st, appraisal } }), "C6"), []);
+});

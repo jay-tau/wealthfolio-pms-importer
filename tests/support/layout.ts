@@ -335,12 +335,11 @@ export function validate(text: string): Validation {
       unitOne(i);
     }
     i++;
-    if (vals(i)[0] !== "Cash Rec/Payable") p(i, "Cash Rec/Payable row (an Appraisal without it isn't seen)");
-    else {
+    if (vals(i)[0] === "Cash Rec/Payable") {
       fmtCheck(i, [[1, num(3)], [3, num(2)], [5, num(2)], [6, num(0)], ...percents]);
       unitOne(i);
+      i++;
     }
-    i++;
     if (!subtotal(i) || !subtotal(i + 1) || i + 2 !== records.length) p(i, "cash subtotal and grand total, then the end");
     else {
       checkSubtotal(i);
@@ -355,9 +354,13 @@ export function validate(text: string): Validation {
     fixedRow(4, ",,,,<---------- Capital at Cost ----------->,,,<---- Capital flow at market value ----->,,", "group heading");
     header(5);
     const last = records.length - 1;
-    if (last <= 6) p(6, "no deposit rows");
+    if (last <= 6) p(6, "no opening balance or deposit rows");
     for (let i = 6; i < last; i++) {
-      if (vals(i)[0] !== "Cash Deposits") p(i, "unknown row kind");
+      if (i === 6 && vals(i)[0] === "Opening Balance") {
+        const from = vals(3)[0].slice(5, 15);
+        if (vals(i)[1] !== from || vals(i)[2] !== from || vals(i)[3] !== "" ||
+            [4, 5, 7, 8].some((c) => vals(i)[c] !== "0.00")) p(i, "Opening Balance shape");
+      } else if (vals(i)[0] !== "Cash Deposits") p(i, "unknown row kind");
       fmtCheck(i, [[1, DATE], [2, DATE], [4, num(2)], [5, num(2)], [6, num(2)], [7, num(2)], [8, num(2)], [9, num(2)]]);
     }
     if (vals(last)[0] !== "Total" || vals(last)[3] !== "Closing Balance") p(last, "Total row");
