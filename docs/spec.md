@@ -1431,8 +1431,8 @@ Forget the account.
 1. **Drop.** One drop zone and a checklist of the reports needed, ticked as recognised.
    Unrecognised files are listed by position ("file 3") and kind of problem, without quoting them.
    Each selection or drop adds files. Files within the per-file size limit are deduplicated when
-   their bytes can be read; any other file stays listed separately and counts toward the selection
-   limit. A new file of an already
+   their bytes can be read. Oversized files and distinct unreadable file objects are listed
+   separately and each counts toward the selection limit. A new file of an already
    selected report kind takes its position, and the page announces the replacement.
    The list shows each file's current position and report kind or “not recognised”, with no
    filenames. Removing a file renumbers later positions and rechecks the set. Findings use
