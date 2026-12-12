@@ -221,6 +221,7 @@ export function ImportPage({ deps, spawn }: {
       selected.current = next;
       pending.current = [];
       setReplacement(replaced.join(" "));
+      if (!next.length) return;
       const read = await compute(mine.controller.signal, (stage) => live() && setBusy((b) => (b ? { ...b, stage } : b))).parse(next.map(({ text }) => text));
       if (!live()) return;
       shown.current = { id: dropId, drop: read };
@@ -232,6 +233,13 @@ export function ImportPage({ deps, spawn }: {
       if (live()) setBusy(undefined);
     }
   }, [compute]);
+
+  const clearFiles = () => {
+    if (writing.current !== undefined) return;
+    selected.current = [];
+    pending.current = [];
+    void onFiles([]);
+  };
 
   const cancel = () => {
     const kind = job.current?.kind;
@@ -331,6 +339,9 @@ export function ImportPage({ deps, spawn }: {
             </li>
           ))}
         </ul>
+      )}
+      {(selected.current.length > 0 || pending.current.length > 0) && (
+        <div><Button type="button" variant="outline" disabled={writingNow} onClick={clearFiles}>Clear all</Button></div>
       )}
       {busy && (
         <div role="status" aria-busy="true" className="flex items-center gap-3 text-sm">
