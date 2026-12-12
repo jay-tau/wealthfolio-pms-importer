@@ -1549,8 +1549,9 @@ Step 8's reading of the page:
   The page shows the current stage (reading the files,
   reading Wealthfolio, pairing and replaying, checking), the seconds taken and Cancel. File controls
   are disabled while files are read, a check runs, or a write holds the turn. A drop during that time shows a wait
-  notice. Cancel keeps the committed selection and its Settings picker. Adding, removing, or
-  clearing files retires any picker and first-run screen for the previous selection.
+  notice. Cancelling a check keeps the committed selection and its Settings picker. Starting a
+  replacement read closes the previous picker. Cancelling that read keeps the committed files
+  with the picker closed. Selection changes retire the previous first-run screen.
   A cancelled check shows nothing of its result and offers to check again,
   and nothing checks that drop again (a Settings change included) until "Check again" or a new drop.
   A host error while checking shows its fixed text and "Read Wealthfolio again".
@@ -1593,12 +1594,11 @@ Step 8's reading of the page:
   unsent import, change the listing, drop the files again. The panel is off while an import runs,
   and while a change is being confirmed. A listing card's button or Enter outside input method
   composition starts a search. The iframe's sandbox omits `allow-forms` in 3.13.1.
-- **Writes take turns.** The page's writes (an import, a Settings action, a deleted asset's clear, or a
-  first-run answer such as Repair or single or bulk listing confirmation) run one at a time, each holding the turn to its end: an import until its outcome shows, a Settings
-  action until the panel is read again and the drop's re-check has started, a first-run answer through
-  its read-back, and a clear until it says
-  so. While one holds the turn, the page rejects competing writes and disables file controls.
-  This keeps the selection in place through each write and its follow-up.
+- **Writes take turns.** An import holds the turn until its outcome shows. Settings actions and
+  first-run answers, including Repair and single or bulk listing confirmation, hold it through
+  read-back. Clearing a deleted asset holds it until its outcome shows. While a write holds the turn,
+  the page rejects competing writes and disables file controls. A check waits for the turn to end,
+  including a check requested by first-run discovery or by a Settings change.
 
 ## 9. Unsupported rows
 

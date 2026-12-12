@@ -26,13 +26,19 @@ test("offline proof stops after an abort during the first CSV read", async (t) =
   await sample.close();
   const controller = new AbortController();
   let reads = 0;
+  let held: typeof sample | undefined;
   t.mock.method(prototype, "read", async function (this: typeof sample, ...args: unknown[]) {
+    held = this;
     await Reflect.apply(read, this, args);
     reads++;
     controller.abort(new Error("interrupted"));
     throw Object.assign(new Error("The operation was aborted"), { name: "AbortError" });
   });
-  await assert.rejects(offlineProof(root, now, controller.signal), { message: "interrupted" });
+  await assert.rejects(offlineProof(root, now, controller.signal), (error) => {
+    assert.equal(error, controller.signal.reason);
+    assert.equal(held?.fd, -1, "the input handle was closed");
+    return true;
+  });
   assert.equal(reads, 1);
 });
 

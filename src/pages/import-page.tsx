@@ -131,10 +131,16 @@ export function ImportPage({ deps, spawn }: {
     shown.current = { id: -1 };
   }, []);
 
+  const pendingCheck = useRef<number | undefined>(undefined);
+
   /** Checks the shown drop against Wealthfolio (evaluateDrop), its analysis in the worker. */
   const check = useCallback(async (dropId: number) => {
     const s = shown.current;
-    if (s.id !== dropId || !s.drop?.statement || s.accountId === undefined) return;
+    if (s.id !== dropId || !s.drop?.statement || s.accountId === undefined || job.current) return;
+    if (writing.current !== undefined) {
+      pendingCheck.current = dropId;
+      return;
+    }
     const statement = s.drop.statement;
     const mine = newJob();
     const live = () => current(mine.id) && shown.current.id === dropId && !mine.controller.signal.aborted;
@@ -467,6 +473,11 @@ export function ImportPage({ deps, spawn }: {
           if (b && (shown.current.id !== shownId || job.current || writing.current !== undefined)) return false;
           if (b || writing.current === "settings") writing.current = b ? "settings" : undefined;
           setSettingsBusy(b);
+          if (!b && pendingCheck.current !== undefined) {
+            const dropId = pendingCheck.current;
+            pendingCheck.current = undefined;
+            void check(dropId);
+          }
           return true;
         }}
         onChanged={recheckAfterSettings}
