@@ -21,7 +21,7 @@ import {
   type Evaluation, type HostDeps, type ImportOutcome, type ImportStage, HostError, clearDeletedAsset, evaluateDrop, importDrop, periodGateReport,
 } from "../host/index.ts";
 import { LIMITS } from "../wealthspectrum/limits.ts";
-import { sniffKind } from "../wealthspectrum/detect.ts";
+import { readReport } from "../wealthspectrum/detect.ts";
 import { REPORT_NAMES } from "../wealthspectrum/problems.ts";
 import type { Drop, DropText } from "../wealthspectrum/index.ts";
 import { FirstRunQuestions } from "../components/first-run/index.ts";
@@ -60,7 +60,7 @@ async function readFile(file: File, signal: AbortSignal) {
   } catch {
     text = { refused: "invalid-utf8" };
   }
-  return { digest, text, kind: typeof text === "string" ? sniffKind(text, 1) : undefined };
+  return { digest, text, kind: typeof text === "string" ? readReport(text, 1).kind : undefined };
 }
 
 type SelectedFile = Awaited<ReturnType<typeof readFile>>;
