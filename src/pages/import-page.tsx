@@ -48,7 +48,7 @@ async function digestFile(file: File, signal: AbortSignal): Promise<string> {
   return `${file.size}:${hash.join(",")}`;
 }
 
-type Entry = { digest: string; file?: File; kind?: ReportKind };
+type Entry = { digest: string; file?: File; kind?: ReportKind | undefined };
 type Busy = { kind: "reading" | "checking"; stage: ComputeStage | "host"; since: number };
 
 const STAGE_TEXT: Record<Busy["stage"], string> = {
@@ -232,7 +232,7 @@ export function ImportPage({ deps, spawn }: {
       }
       const result = await compute(mine.controller.signal, (stage) => live() && setBusy((b) => (b ? { ...b, stage } : b))).select(candidates.map(({ file }) => file));
       if (!live()) return;
-      selected.current = result.files.map(({ index, kind }) => ({ ...candidates[index], ...(kind === undefined ? {} : { kind }) }));
+      selected.current = result.files.map(({ index, kind }) => ({ ...candidates[index], kind }));
       setShownFiles(selected.current);
       setReplacement(result.replacements.map((index) => {
         const kind = result.files[index].kind!;
