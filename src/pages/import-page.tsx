@@ -20,7 +20,7 @@ import { sha256Bytes } from "../core/sha256.ts";
 import {
   type Evaluation, type HostDeps, type ImportOutcome, type ImportStage, HostError, clearDeletedAsset, evaluateDrop, importDrop, periodGateReport,
 } from "../host/index.ts";
-import { readSelection } from "../analysis/selection.ts";
+import { readBytes, readSelection } from "../analysis/selection.ts";
 import type { ReportKind } from "../wealthspectrum/problems.ts";
 import { REPORT_NAMES } from "../wealthspectrum/problems.ts";
 import type { Drop } from "../wealthspectrum/index.ts";
@@ -39,7 +39,8 @@ async function digestFile(file: File, signal: AbortSignal): Promise<string> {
   let hash: Uint8Array = new Uint8Array(32);
   for (let offset = 0; offset < file.size; offset += chunkSize) {
     signal.throwIfAborted();
-    const chunk = new Uint8Array(await file.slice(offset, offset + chunkSize).arrayBuffer());
+    const chunk = new Uint8Array(await readBytes(file.slice(offset, offset + chunkSize), signal));
+    signal.throwIfAborted();
     const block = new Uint8Array(hash.length + chunk.length);
     block.set(hash);
     block.set(chunk, hash.length);

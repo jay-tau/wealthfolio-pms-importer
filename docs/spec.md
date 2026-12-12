@@ -1527,7 +1527,9 @@ Step 8's reading of the page:
   at most 12 decoded reports for analysis. A same-kind replacement can succeed at capacity. A
   genuine 13th entry remains removable and causes the selection to be refused. Its decoded text
   is discarded after classification.
-- **Reading and checking** run in the analysis worker (§2) and show their stage (reading the files,
+- **Reading and checking.** The page reads file chunks to detect duplicates before passing files to
+  the analysis worker (§2). Cancel aborts that read and releases the file controls once it stops.
+  The page shows the current stage (reading the files,
   reading Wealthfolio, pairing and replaying, checking), the seconds taken and Cancel. File controls
   are disabled while a read, check or write is running. A drop during that time shows a wait
   notice. A cancelled check shows nothing of its result and offers to check again,

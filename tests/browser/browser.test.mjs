@@ -1668,7 +1668,7 @@ test("browser turns: Clear all invalidates Check again in the same turn", { skip
   assert.equal(Number(await page.getAttribute("data-drop-id")), id + 1);
 });
 
-test("browser: cancelling a digest does not record an unreadable file", { skip }, async () => {
+test("browser: cancelling a hung digest unlocks the chooser without recording an unreadable file", { skip }, async () => {
   await reset();
   await dropFiles([S01().bankBook]);
   await settleChecked();
@@ -1676,40 +1676,56 @@ test("browser: cancelling a digest does not record an unreadable file", { skip }
   try {
     await h(() => {
       const file = new File(["x".repeat(65537)], "held-digest.csv");
+      const chunk = new Blob(["held"]);
       const set = WeakMap.prototype.set;
+      const read = FileReader.prototype.readAsArrayBuffer;
+      const abort = FileReader.prototype.abort;
       let unreadable = 0;
+      let heldReader;
+      let aborted = false;
       window.stopWatchingDigest = () => {
         WeakMap.prototype.set = set;
-        return unreadable;
+        FileReader.prototype.readAsArrayBuffer = read;
+        FileReader.prototype.abort = abort;
+        return { unreadable, aborted };
       };
       WeakMap.prototype.set = function (key, value) {
         if (key === file) unreadable++;
         return set.call(this, key, value);
       };
-      file.slice = () => ({
-        arrayBuffer: () => new Promise((resolve) => {
-          window.finishDigest = () => resolve(new ArrayBuffer(65536));
-        }),
-      });
+      FileReader.prototype.readAsArrayBuffer = function (blob) {
+        if (blob !== chunk) return read.call(this, blob);
+        heldReader = this;
+        window.digestPending = true;
+      };
+      FileReader.prototype.abort = function () {
+        if (this !== heldReader) return abort.call(this);
+        aborted = true;
+      };
+      chunk.arrayBuffer = () => {
+        window.digestPending = true;
+        return new Promise(() => {});
+      };
+      file.slice = () => chunk;
       const drop = new DragEvent("drop", { bubbles: true, cancelable: true });
       Object.defineProperty(drop, "dataTransfer", { value: { files: [file] } });
       document.querySelector('[aria-label="Drop zone"]').dispatchEvent(drop);
     });
-    await frame.waitForFunction(() => window.finishDigest !== undefined);
+    await frame.waitForFunction(() => window.digestPending);
+    const chooser = frame.locator('input[type="file"]');
+    assert.equal(await chooser.isDisabled(), true);
     await button("Cancel").click();
-    const stopped = frame.getByText("Stopped. Your files are still selected.");
-    assert.equal(await stopped.count(), 0);
-    await h(() => window.finishDigest());
-    await stopped.waitFor();
+    await frame.getByText("Stopped. Your files are still selected.").waitFor({ timeout: 4_000 });
+    assert.equal(await chooser.isEnabled(), true);
   } finally {
     unreadable = await h(() => {
-      const count = window.stopWatchingDigest?.();
-      delete window.finishDigest;
+      const result = window.stopWatchingDigest?.();
+      delete window.digestPending;
       delete window.stopWatchingDigest;
-      return count;
+      return result;
     });
   }
-  assert.equal(unreadable, 0);
+  assert.deepEqual(unreadable, { unreadable: 0, aborted: true });
   assert.equal(await frame.getByRole("list", { name: "Selected files" }).getByRole("listitem").count(), 1);
 });
 

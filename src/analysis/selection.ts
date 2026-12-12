@@ -9,19 +9,27 @@ export interface Selection {
   replacements: number[];
 }
 
-function readBytes(file: Blob, signal?: AbortSignal): Promise<ArrayBuffer> {
+export function readBytes(file: Blob, signal?: AbortSignal): Promise<ArrayBuffer> {
   if (!signal || typeof FileReader === "undefined") return file.arrayBuffer();
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
     const reader = new FileReader();
-    const abort = () => reader.abort();
+    const abort = () => {
+      reject(signal.reason);
+      reader.abort();
+    };
     reader.onloadend = () => {
       signal.removeEventListener("abort", abort);
       if (reader.result instanceof ArrayBuffer) resolve(reader.result);
       else reject(reader.error ?? signal.reason);
     };
     signal.addEventListener("abort", abort, { once: true });
-    reader.readAsArrayBuffer(file);
+    try {
+      reader.readAsArrayBuffer(file);
+    } catch (error) {
+      signal.removeEventListener("abort", abort);
+      reject(error);
+    }
   });
 }
 
