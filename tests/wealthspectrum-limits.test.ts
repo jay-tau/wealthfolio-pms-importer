@@ -58,8 +58,8 @@ function bankBookWithRecords(records: number): string {
   return [...lines.slice(0, i), ...Array<string>(extra).fill(lines[i - 1]), ...lines.slice(i)].join("\n") + "\n";
 }
 
-test("the limits are 12 files, 5 MiB, 20,000 records, 64 fields and 15 integer digits", () => {
-  assert.deepEqual(LIMITS, { files: 12, bytes: 5_242_880, records: 20_000, fields: 64, integerDigits: 15 });
+test("the limits are 12 reports, 24 listed and incoming files, 5 MiB, 20,000 records, 64 fields and 15 integer digits", () => {
+  assert.deepEqual(LIMITS, { files: 12, listedFiles: 24, bytes: 5_242_880, records: 20_000, fields: 64, integerDigits: 15 });
 });
 
 test("a drop of more than 12 files is refused before any file is read", () => {

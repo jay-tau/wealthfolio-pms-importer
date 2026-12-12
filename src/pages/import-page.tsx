@@ -192,6 +192,7 @@ export function ImportPage({ deps, spawn }: {
     if (!s.cancelled && !s.imported) void check(s.id);
   };
 
+  const [overFileCap, setOverFileCap] = useState(false);
   const retrySelection = useRef<(() => void) | undefined>(undefined);
   const onFiles = useCallback(async function selectFiles(files: File[], remove?: string) {
     // Nothing is dropped while one of the page's writes runs (the drop zone is off too).
@@ -199,6 +200,11 @@ export function ImportPage({ deps, spawn }: {
       if (files.length) setNotice(TEXT.dropDisabled);
       return;
     }
+    if (selected.current.length + files.length > LIMITS.listedFiles) {
+      setOverFileCap(true);
+      return;
+    }
+    setOverFileCap(false);
     retrySelection.current = () => void selectFiles(files, remove);
     setReplacement("");
     const mine = newJob();
@@ -309,6 +315,7 @@ export function ImportPage({ deps, spawn }: {
       } else {
         if (o.kind === "imported") {
           selected.current = [];
+          setOverFileCap(false);
           setShownFiles([]);
           setReplacement("");
           shown.current = { id: ++drops.current, imported: true };
@@ -378,6 +385,7 @@ export function ImportPage({ deps, spawn }: {
     <div className="mx-auto flex max-w-3xl flex-col gap-6 p-6" data-drop-id={shownId} data-writing={writingNow ? "" : undefined}>
       <h1 className="text-2xl font-semibold">{TEXT.title}</h1>
       <DropZone disabled={filesDisabled} onFiles={(f) => void onFiles(f)} />
+      {overFileCap && <p role="status">Too many files. Remove some before adding more.</p>}
       <ReportChecklist drop={drop} />
       {replacement && <p role="status">{replacement}</p>}
       {shownFiles.length > 0 && (

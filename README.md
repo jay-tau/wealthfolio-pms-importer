@@ -72,6 +72,7 @@ Replace `<version>` with the downloaded version in the command for your platform
 
 2. **Add the reports** on the add-on's page by dropping or choosing them together or one at a time.
    Use the same period for every export. Adding a new export of the same report replaces its file.
+   The page refuses an addition unread if the listed and incoming files would total more than 24.
    The list shows positions and report kinds. Use **×** to remove a file or **Clear all** to empty
    the list. Use **Clear all** before switching periods. A successful import clears the list automatically.
 3. **The first time**, answer the questions: which Wealthfolio account the statements go to (an

@@ -1541,6 +1541,7 @@ Step 8's reading of the page:
   recognised as it. The worker refuses invalid UTF-8 and oversized files by position and keeps
   byte-order marks for the parser to refuse. Oversized files skip byte deduplication and remain
   individually removable without reading their bytes.
+  The page refuses an addition unread if the listed and incoming files would total more than 24.
   The selection limit is 12 files after byte deduplication and same-kind replacement. The worker
   decodes one candidate at a time for classification, within the per-file byte limit. It retains
   at most 12 decoded reports for analysis. A same-kind replacement can succeed at capacity. A

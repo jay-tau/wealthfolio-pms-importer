@@ -1952,6 +1952,40 @@ test("browser: worker clears a stale report kind when a file becomes unreadable"
   assert.match((await screen()).text, /File 1 could not be read/);
 });
 
+test("browser: an over-cap addition is refused without reading any chunks", { skip }, async () => {
+  await reset();
+  await dropFiles(Array.from({ length: 12 }, (_, i) => `example,${i}`));
+  await settleChecked();
+  const list = frame.getByRole("list", { name: "Selected files" });
+  assert.equal(await list.getByRole("listitem").count(), 12);
+  const before = await list.textContent();
+  const page = frame.locator("[data-drop-id]");
+  const dropId = await page.getAttribute("data-drop-id");
+  await h(() => {
+    const slice = File.prototype.slice;
+    let reads = 0;
+    window.restoreCapSlice = () => {
+      File.prototype.slice = slice;
+      delete window.restoreCapSlice;
+      return reads;
+    };
+    File.prototype.slice = function (...args) {
+      reads++;
+      return slice.apply(this, args);
+    };
+  });
+  let reads;
+  try {
+    await dropFiles(Array.from({ length: 13 }, (_, i) => `added,${i}`), { append: true });
+    await frame.getByText("Too many files. Remove some before adding more.").waitFor({ timeout: 4_000 });
+  } finally {
+    reads = await h(() => window.restoreCapSlice());
+  }
+  assert.equal(reads, 0);
+  assert.equal(await list.textContent(), before);
+  assert.equal(await page.getAttribute("data-drop-id"), dropId);
+});
+
 test("browser: overflow file 13 remains removable", { skip }, async () => {
   await reset();
   await dropFiles(Array.from({ length: 13 }, (_, i) => `example,${i}`));

@@ -8,6 +8,8 @@ import { type Problem, problem } from "./problems.ts";
 export const LIMITS = {
   /** Files in one drop. */
   files: 12,
+  /** Listed and incoming files combined, before deduplication or replacement. */
+  listedFiles: 24,
   /** UTF-8 bytes in one file: 5 MiB. */
   bytes: 5 * 1024 * 1024,
   /** CSV records in one file (a quoted multi-line field is one record). */
