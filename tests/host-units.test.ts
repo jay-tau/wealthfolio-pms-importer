@@ -655,3 +655,35 @@ test("the wait gives up at the deadline, with a clock that moves only when told:
   assert.ok(typeof outcome === "object" && (outcome as { kind: string; error: { code: string } }).error.code === "holdings-timeout", "it ended at the deadline");
   assert.equal(clock.sleepers(), 0);
 });
+
+test("listings: exchange table searches the NSE symbol and allows an exact BSE-only match", async () => {
+  const { host, deps } = world();
+  const queries: string[] = [];
+  host.searchTicker = async (query) => {
+    queries.push(query);
+    if (query === "MOONWORK") return [
+      { symbol: "999901.BO", canonicalSymbol: "999901", canonicalExchangeMic: "XBOM", currency: "INR", quoteType: "EQUITY" },
+      { symbol: "MOONWORK.NS", canonicalSymbol: "MOONWORK", canonicalExchangeMic: "XNSE", currency: "INR", quoteType: "EQUITY" },
+    ];
+    return [{ symbol: "999902.BO", canonicalSymbol: "999902", canonicalExchangeMic: "XBOM", currency: "INR", quoteType: "EQUITY" }];
+  };
+  const nse = await suggestListings(host, "INE99ZZ01015");
+  assert.equal(nse.options[nse.preselected!]?.listing?.exchangeMic, "XNSE");
+  assert.deepEqual(nse.options[1]?.blocked, ["not-nse"]);
+  const bse = await suggestListings(host, "INE98ZZ01017");
+  assert.deepEqual(queries, ["MOONWORK", "999902"]);
+  assert.equal(bse.options[bse.preselected!]?.listing?.exchangeMic, "XBOM");
+  assert.equal((await confirmListing(host, deps.locks, "INE98ZZ01017", bse.options[bse.preselected!])).ok, true);
+});
+
+test("listings: normalized names identify a unique INR NSE ETF even with an equity quote type", async () => {
+  const { host } = world();
+  const result = {
+    symbol: "CLOUDETF.NS", canonicalSymbol: "CLOUDETF", canonicalExchangeMic: "XNSE",
+    currency: "INR", quoteType: "EQUITY", shortName: "Cloud and Moon ETF Limited",
+  };
+  const ranked = await rankResults(host, "INF000Z01018", [result], "CLOUD & MOON ETF, Ltd.");
+  assert.equal(ranked.options[0]?.kind, "fits");
+  assert.equal(ranked.preselected, 0);
+  assert.equal((await rankResults(host, "INF000Z01018", [result, { ...result, canonicalSymbol: "OTHER" }], "Cloud & Moon ETF Ltd")).preselected, undefined);
+});
