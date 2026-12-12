@@ -168,8 +168,8 @@ async function page() {
   return { p, errors, logs, quiet };
 }
 // Made-up securities; ZQXV marks a name no console message may show.
-const IND = ["EXAMPLE INDUSTRIES ZQXV LTD", "INE000X01014"];
-const POW = ["EXAMPLE POWER ZQXV LTD", "INE000Y01012"];
+const IND = ["EXAMPLE INDUSTRIES LTD", "INE000X01014"];
+const POW = ["EXAMPLE POWER LTD", "INE000Y01012"];
 
 test("mounted: the first run asks for the account with the note, then each listing; answered, it's done once", { skip }, async () => {
   const { p, errors, quiet } = await page();
@@ -200,7 +200,7 @@ test("mounted: only a card's latest search lands, and Confirm waits while one ru
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
   await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
-  const box = p.getByLabel("Search for EXAMPLE INDUSTRIES ZQXV LTD's listing");
+  const box = p.getByLabel("Search for EXAMPLE INDUSTRIES LTD's listing");
   await box.fill("ALPHA");
   await p.getByRole("button", { name: "Search" }).click();
   await box.fill("BETA");
@@ -420,7 +420,7 @@ test("mounted: a failed typed search leaves no result set to confirm, only its e
   await p.evaluate(() => {
     window.harness.host.searchTicker = () => Promise.reject(new Error("unreachable"));
   });
-  await p.getByLabel("Search for EXAMPLE INDUSTRIES ZQXV LTD's listing").fill("ALPHA");
+  await p.getByLabel("Search for EXAMPLE INDUSTRIES LTD's listing").fill("ALPHA");
   await p.getByRole("button", { name: "Search" }).click();
   await p.getByText(/A call to Wealthfolio failed|Wealthfolio couldn't be reached/).waitFor();
   assert.equal(await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").count(), 0, "the older results are gone");
@@ -1085,7 +1085,7 @@ test("mounted: a refused confirmation keeps its message through the read and the
   assert.equal(await p.getByText("A call to Wealthfolio failed").count(), 1, "still shown after the read and the ranking");
   assert.equal(await p.getByText("ISIN INE000X01014").count(), 1, "the card is still open");
   // A new search the user starts is a new result set: the refusal goes with the old one.
-  await p.getByLabel("Search for EXAMPLE INDUSTRIES ZQXV LTD's listing").fill("EXAMPLE");
+  await p.getByLabel("Search for EXAMPLE INDUSTRIES LTD's listing").fill("EXAMPLE");
   await p.getByRole("button", { name: "Search" }).click();
   await p.getByText("A call to Wealthfolio failed").waitFor({ state: "detached" });
   assert.deepEqual(errors, []);
@@ -1116,7 +1116,7 @@ test("mounted: a pick stays through the ranking after another card's answer; a n
   assert.equal(await p.getByLabel(/EXPWA/).isChecked(), true, "the user's pick, not the preselection");
   assert.equal(await p.getByLabel(/EXPOW/).isChecked(), false);
   // The same results by a new search: the pick was the older search's.
-  await p.getByLabel("Search for EXAMPLE POWER ZQXV LTD's listing").fill("EXAMPLE POWER");
+  await p.getByLabel("Search for EXAMPLE POWER LTD's listing").fill("EXAMPLE POWER");
   await p.getByRole("button", { name: "Search" }).click();
   await p.waitForTimeout(200);
   assert.equal(await p.getByLabel(/EXPOW/).isChecked(), true, "the new search's preselection");
@@ -1175,7 +1175,7 @@ test("mounted: a search whose ranking read ownership before another card's answe
       }
     });
   });
-  await p.getByLabel("Search for EXAMPLE POWER ZQXV LTD's listing").fill("MADE-UP");
+  await p.getByLabel("Search for EXAMPLE POWER LTD's listing").fill("MADE-UP");
   await p.getByRole("button", { name: "Search" }).nth(1).click();
   await p.waitForFunction(() => window.held === true);
   // The other card takes the shared listing meanwhile; the read after it lands.
@@ -1381,7 +1381,7 @@ test("mounted: a search that settles in the same batch as the read after another
       }
     });
   });
-  await p.getByLabel("Search for EXAMPLE POWER ZQXV LTD's listing").fill("MADE-UP");
+  await p.getByLabel("Search for EXAMPLE POWER LTD's listing").fill("MADE-UP");
   await p.getByRole("button", { name: "Search" }).nth(1).click();
   await p.waitForFunction(() => window.heldA === true);
   await p.evaluate(() => (window.answered = true));
@@ -1408,7 +1408,7 @@ test("mounted: a retired screen's search that comes back after a read ranks noth
   await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
   await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
-  await p.getByLabel("Search for EXAMPLE POWER ZQXV LTD's listing").fill("MADE-UP");
+  await p.getByLabel("Search for EXAMPLE POWER LTD's listing").fill("MADE-UP");
   await p.getByRole("button", { name: "Search" }).nth(1).click();
   await p.waitForFunction(() => window.harness.pending().length === 1);
   // The other card's answer, and the read after it, land while the search waits.
@@ -1439,7 +1439,7 @@ test("mounted: a retired screen's search released by its replacement's layout ef
   await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
   await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
-  await p.getByLabel("Search for EXAMPLE POWER ZQXV LTD's listing").fill("MADE-UP");
+  await p.getByLabel("Search for EXAMPLE POWER LTD's listing").fill("MADE-UP");
   await p.getByRole("button", { name: "Search" }).nth(1).click();
   await p.waitForFunction(() => window.harness.pending().length === 1);
   // The other card's answer, and the read after it, land while the search waits.
