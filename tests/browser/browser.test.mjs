@@ -764,6 +764,12 @@ test("browser turns: release waits for a check to finish", { skip }, async () =>
   await dropFiles(S01());
   await frame.waitForFunction(() => window.harness.heldCalls("check") > 0);
   assert.equal(await release.isDisabled(), true);
+  await release.evaluate((element) => {
+    element.disabled = false;
+    element.click();
+    element.disabled = true;
+  });
+  assert.equal(await frame.locator("[data-writing]").count(), 0);
   await h(() => window.harness.releaseCalls("check"));
   await settleChecked();
   assert.equal(await release.isEnabled(), true);
