@@ -791,9 +791,9 @@ test("browser turns: unmount aborts the Settings deadline", { skip }, async () =
   await check(S01(), "unmount: first run");
   await h(() => window.harness.failNext("checkImport"));
   assert.equal((await pressImport("unmount: staged")).batchOpen, "true");
-  await h((id) => window.harness.addSavedAccount(id, "Alpha", 1), await accountOf());
-  await check(S01(), "unmount: show Alpha", { firstRun: false });
-  const release = namedRow("Alpha").getByRole("button", { name: "Release the unfinished import" });
+  await h(() => window.harness.reload());
+  await frame.locator("[data-outcome]").waitFor({ state: "detached" });
+  const release = accountRow().getByRole("button", { name: "Release the unfinished import" });
   await release.waitFor();
   await h(() => window.harness.holdCalls("storageGet", "isins"));
   await release.click();
