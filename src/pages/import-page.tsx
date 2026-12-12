@@ -217,6 +217,7 @@ export function ImportPage({ deps, spawn }: {
         try {
           entry = { digest: await digestFile(file, mine.controller.signal), file };
         } catch {
+          if (!live()) return;
           const digest = unreadable.current.get(file) ?? `file:${++failures.current}`;
           unreadable.current.set(file, digest);
           entry = { digest };
@@ -282,7 +283,7 @@ export function ImportPage({ deps, spawn }: {
     }
     shown.current.cancelled = true;
     if (kind !== "reading" || !job.current) setBusy(undefined);
-    setNotice(TEXT.cancelled);
+    setNotice(selected.current.length ? TEXT.cancelled : "Stopped. No files are selected.");
   };
 
   const onImport = async (dropId: number) => {

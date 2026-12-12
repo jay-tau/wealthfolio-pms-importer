@@ -118,7 +118,7 @@ export const TEXT = {
   checking: "Checking the reports against each other…",
   elapsed: (s: number) => `${s} s`,
   cancel: "Cancel",
-  cancelled: "Stopped. Drop the files again to check them.",
+  cancelled: "Stopped. Press Check again to check these files.",
   filesRefused: "These files can't be read as they are, so nothing else was checked:",
   notChecked: "The checks after these weren't run, because the files didn't read. Add missing reports or remove and replace the files named above.",
   periodRefused: "These files cover dates this add-on doesn't handle, so nothing else was checked, and nothing was read from Wealthfolio:",
