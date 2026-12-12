@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { problemReport } from "../src/core/index.ts";
 import { type Evaluation, type ForgetOutcome, IMPORT_SETTLED_MS, type ReleaseOutcome, HostError, evaluateDrop, importDrop } from "../src/host/index.ts";
 import { problem, readDrop } from "../src/wealthspectrum/index.ts";
+import { LIMITS } from "../src/wealthspectrum/limits.ts";
 import { CHECK_HINTS, FINDING_HINTS, FORGET_OUTCOMES, IMPORT_STAGES, RELEASE_OUTCOMES, STATUS_LABELS, TEXT } from "../src/components/check-screen/texts.ts";
 import {
   blockerViews, changeBlockText, changeText, checkViews, checklist, day, duration, forgetText, holdLeft, otherViews, releaseText, summary, totals, unrecognisedFiles,
@@ -226,13 +227,34 @@ test("export guidance names the upload field and C1 points to the settings", () 
   assert.doesNotMatch(hint, /unchanged/);
 });
 
-
 test("report limits distinguish range exports from required snapshots", () => {
   for (const code of ["file-too-large", "too-many-records"] as const) {
     const hint = checkViews(problemReport([problem(code, { file: 1 })]))[0].hint!;
     assert.match(hint, /date-range report, export a shorter period and align all the reports/);
     assert.match(hint, /required Open Lots or Portfolio Appraisal snapshot exceeds the limit, the import cannot proceed for that To Date/);
   }
+});
+
+test("combined limit and missing-report guidance only asks for reports still to drop", () => {
+  const files = Object.values(S01()).map(read);
+  const lots = files.findIndex((csv) => csv.includes("OPEN LOTS"));
+  assert.ok(lots >= 0);
+  const header = files[lots];
+  for (const [extra, code] of [
+    ["x".repeat(LIMITS.bytes), "file-too-large"],
+    ["synthetic row\n".repeat(LIMITS.records + 1), "too-many-records"],
+    [",".repeat(LIMITS.fields), "too-many-fields"],
+  ]) {
+    const oversized = files.map((csv, i) => i === lots ? header + extra : csv);
+    const { problems } = readDrop(oversized);
+    assert.deepEqual(problems.filter((p) => p.check === "C1").map((p) => p.code), [code, "missing-open-lots"]);
+    const hint = checkViews(problemReport(problems))[0].hint!;
+    if (code !== "too-many-fields") assert.match(hint, /required Open Lots or Portfolio Appraisal snapshot exceeds the limit/);
+    assert.match(hint, /add only required reports you haven’t dropped yet/);
+    assert.doesNotMatch(hint, /Add the missing report for the same period/);
+  }
+  const { problems } = readDrop(files.filter((_, i) => i !== lots));
+  assert.match(checkViews(problemReport(problems))[0].hint!, /Add the missing report for the same period/);
 });
 
 test("layout failures point to the required export variant", () => {

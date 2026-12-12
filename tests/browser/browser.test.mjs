@@ -292,7 +292,6 @@ test("browser s01, s09, s11c–d, s13: inception, first run, check screen, impor
   await frame.locator("details[open]").getByText(/Generate Upload File: With Gain \/ Load/).waitFor({ timeout: 5_000 });
   await frame.locator("details[open]").getByText(/Exclude STT From Cost/).waitFor({ timeout: 5_000 });
   await disclosure.click();
-  await reset();
   // Each call takes a few milliseconds, as a real one does, so every stage is drawn.
   await h(() => window.harness.setLatency(5));
   const workersBefore = await h(() => window.harness.workers());

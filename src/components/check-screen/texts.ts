@@ -35,6 +35,9 @@ export const EXPORT_HINT = "Check the settings under How to export above. Choose
 const REPORT_LIMIT_HINT = "For an oversized date-range report, export a shorter period and align all the reports to it. If a required Open Lots or Portfolio Appraisal snapshot exceeds the limit, the import cannot proceed for that To Date.";
 const LAYOUT_HINT = "Check How to export above and re-export the named report in the required variant.";
 
+export const MISSING_REPORT_HINT = "Add the missing report for the same period.";
+export const MISSING_REPORT_WITH_LIMIT_HINT = "For the same period, add only required reports you haven’t dropped yet.";
+
 /** Hints for findings that need their own (others take their check's). */
 export const FINDING_HINTS: Partial<Record<string, string>> = {
   "invalid-utf8": EXPORT_HINT,
@@ -53,10 +56,10 @@ export const FINDING_HINTS: Partial<Record<string, string>> = {
   "too-many-records": REPORT_LIMIT_HINT,
   "too-many-fields": "Check that the named file came directly from the portal.",
   "number-too-large": "Check the named field in the portal's report. If the value is correct, this export is outside the add-on's limits.",
-  "missing-transaction-statement": "Add the missing report for the same period.",
-  "missing-bank-book": "Add the missing report for the same period.",
-  "missing-open-lots": "Add the missing report for the same period.",
-  "missing-capital-gain-loss": "Add the missing report for the same period.",
+  "missing-transaction-statement": MISSING_REPORT_HINT,
+  "missing-bank-book": MISSING_REPORT_HINT,
+  "missing-open-lots": MISSING_REPORT_HINT,
+  "missing-capital-gain-loss": MISSING_REPORT_HINT,
   "period-out-of-range": "The add-on handles dates from 1 January 1990 to 31 December 2099.",
   timezone: "Set Wealthfolio's timezone back to the one this account's first import was made in, then drop the files again.",
   "client-code": "These files are another client's: drop them for the account chosen for that client.",
