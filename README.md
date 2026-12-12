@@ -92,7 +92,7 @@ The bundled table currently contains made-up sample rows. To populate it, save t
 and ETF CSVs from [NSE Securities available for trading](https://www.nseindia.com/market-data/securities-available-for-trading)
 as `EQUITY_L.csv` and `eq_etfseclist.csv`. Export active equity from [BSE List of Scrips](https://www.bseindia.com/corporates/List_Scrips.html)
 as `bse.csv`. Put all three files in `/var/tmp/pms-isin-lists/` and run
-`python3 scripts/refresh-listings.py`. The script also accepts three explicit paths in equity, ETF,
+`node scripts/refresh-listings.mjs`. The script also accepts three explicit paths in equity, ETF,
 BSE order. Rebuild the add-on after refreshing.
 
 ## Development
