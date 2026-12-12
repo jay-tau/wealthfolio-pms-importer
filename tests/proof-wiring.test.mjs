@@ -256,12 +256,13 @@ function fakeHost({ routeOnUnload = false, onLaunch = async () => {}, missingIma
       const chromium = {
         executablePath: () => fullBinary,
         async launch(options) {
+          // Count every attempt, including one that fails the checks below.
+          calls.push("launch");
           assert.equal(this, chromium);
           assert.equal(options.executablePath, wantedBinary);
           assert.equal(options.handleSIGTERM, false);
           assert.ok(options.args.includes(`--proxy-server=socks5://127.0.0.1:${port}`));
           assert.ok(options.args.includes(`--proxy-bypass-list=<-loopback>;127.0.0.1:${port}`));
-          calls.push("launch");
           await onLaunch(options);
           const browser = Object.assign(new EventEmitter(), {
             newContext: async () => { calls.push("context open"); return context; },
