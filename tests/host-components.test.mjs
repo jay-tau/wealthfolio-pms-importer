@@ -105,3 +105,14 @@ test("a listing card without results says why and offers a typed search", () => 
   assert.ok(empty.includes("Search for EXAMPLE INDUSTRIES LTD"));
   assert.ok(ui.card({ isin: "INE000X01014", name: "X", suggestions: undefined }).includes("Searching…"));
 });
+
+test("exchange data alerts distinguish a read failure from damaged packaged data", () => {
+  for (const tableDamaged of [false, true]) {
+    const html = ui.card({
+      isin: "INE000X01014", name: "EXAMPLE INDUSTRIES LTD",
+      suggestions: { options: [], searched: true, tableUnavailable: true, tableDamaged },
+    });
+    assert.match(html, tableDamaged ? /Reinstall the add-on.*Manual NSE search still works/ : /Search again to retry/);
+    assert.match(html, /aria-label="Search for /);
+  }
+});
