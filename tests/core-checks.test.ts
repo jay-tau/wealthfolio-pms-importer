@@ -3432,13 +3432,16 @@ test("C6 compares an omitted Appraisal Cash Rec/Payable as zero", () => {
   assert.deepEqual(pending.at[0], { report: "portfolioAppraisal", file: 5 });
   assert.ok(pending.at.length > 1);
 
-  const settled = S03();
-  const asOf = settled.period.to.split("-").reverse().join("/");
-  const cash = `"${settled.footers.grandTotal.balance.toFixed(2).replace(/\B(?=(\d{3})+\.)/g, ",")}"`;
-  const appraisal = read(`${dir}/portfolio-appraisal.csv`)
-    .replace(/^As of [^,]+/m, `As of ${asOf}`)
-    .replace(/^Cash,.*$/m, `Cash,1.000,1.00,${cash},1.00,${cash},0,0.00%,0.00%`)
-    .replace(/^Cash Rec\/Payable,.*\r?\n/m, "");
+  const appraisal = [
+    ...read(`${dir}/portfolio-appraisal.csv`).split(/\r?\n/).slice(0, 9)
+      .map((line) => line.replace(/^As of [^,]+/, "As of 25/11/2026")),
+    "EXAMPLE EQUITY,1,100.00,100.00,100.00,100.00,0,0.00%,1.10%",
+    ",,,100.00,,100.00,0,0.00%,1.10%",
+    "Cash and Equivalent,,,,,,,,",
+    'Cash,"8,972.420",1.00,"8,972.42",1.00,"8,972.42",0,0.00%,98.90%',
+    ',,,"8,972.42",,"8,972.42",0,0.00%,98.90%',
+    ',,,"9,072.42",,"9,072.42",0,0.00%,100.00%',
+  ].join("\n");
   const parsedSettled = readDrop([...["transaction-statement", "bank-book", "open-lots", "capital-gain-loss"].map((name) =>
     read(`s03-next-day/${name}.csv`)), appraisal]);
   assert.deepEqual(parsedSettled.problems, []);

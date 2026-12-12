@@ -118,8 +118,8 @@ export interface Statement {
   appraisal?: { cash: Decimal; recPayable: Decimal };
   capitalFlows?: CapitalFlow[];
   /**
-   * Where the single-row figures came from, so checks can name them (spec §6): the Opening Balance
-   * row, the two footers and the Appraisal's Cash and Cash Rec/Payable rows. Positions only.
+   * Where the single-row figures came from, so checks can name them (spec §6): the Bank Book and
+   * Capital Register opening rows, the two Bank Book footers and the Appraisal's Cash and Cash Rec/Payable rows. Positions only.
    */
   sources: { opening?: Source; bankTotal: Source; grandTotal: Source; appraisalCash?: Source; appraisalRecPayable?: Source; capitalOpening?: Source };
   /** Normalised name → ISIN, from Open Lots and Capital Gain/Loss. */

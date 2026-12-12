@@ -239,7 +239,7 @@ export interface Period {
   pending: Trade[];
   /** Required when trades are pending at `to`; otherwise may print Cash alone. */
   appraisal?: Appraisal;
-  /** Present for an inception period with deposits (a later period's register isn't seen). */
+  /** Present for inception deposits or an optional later register, which can have only a brought-forward balance and footer. */
   capital?: CapitalRow[];
 }
 

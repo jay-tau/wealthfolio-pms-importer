@@ -158,7 +158,7 @@ function capitalRegister(p: Period): string {
 }
 
 /** Every report the period needs (spec §3.1): Capital Gain/Loss only with a sale, the Appraisal only
- * with something pending or when generated for a settled period, the Capital Register when capital has been deposited. */
+ * with something pending or when generated for a settled period, and the optional later Capital Register, which can contain just a brought-forward balance and footer. */
 export function render(p: Period): Rendered {
   const out: Rendered = {
     transactionStatement: transactionStatement(p),
