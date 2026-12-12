@@ -26,7 +26,7 @@ export function parsePort(text) {
 // couldn't bind-mount the run's data folder, and would publish the port somewhere else.
 // `dockerHost` is $DOCKER_HOST, `contextHost` the current context's endpoint
 // (`docker context inspect --format '{{.Endpoints.docker.Host}}'`, which honours $DOCKER_CONTEXT).
-const localEndpoint = (host) => /^unix:\/\/\/\S+$/.test(host ?? "");
+export const localEndpoint = (host) => /^unix:\/\/\/\S+$/.test(host ?? "");
 export function dockerEndpointProblem({ dockerHost, contextHost }) {
   if (dockerHost && !localEndpoint(dockerHost)) return `DOCKER_HOST is ${dockerHost}; the spike needs the local Docker daemon (unix://)`;
   if (!dockerHost && !localEndpoint(contextHost)) {
@@ -132,6 +132,7 @@ export function containerCleanup({ remove, find = () => [], host }, report = con
     get id() {
       return id;
     },
+    forgetResult() { result = undefined; },
     run() {
       // A removal that succeeded is remembered; a failed one is tried again on the next run() (the
       // exit path's, say), each failure reported once.

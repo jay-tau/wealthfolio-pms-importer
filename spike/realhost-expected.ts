@@ -4,9 +4,10 @@
 
 import { fifoReplay, instantSeconds } from "../src/core/index.ts";
 import { Fraction } from "../src/core/fraction.ts";
-import { type ExpectedHoldings, evaluateDrop, holdingsMatch, importDrop, rustDecimalF64 } from "../src/host/index.ts";
+import { evaluateDrop, importDrop, rustDecimalF64 } from "../src/host/index.ts";
 import { rustDecimalOf } from "../src/host/fake.ts";
 import { Decimal } from "../src/wealthspectrum/index.ts";
+import { comparePortfolio } from "./realhost-compare.ts";
 import { answerFirstRun, read, statementOf, world } from "../tests/support/host-world.ts";
 
 type Row = Record<string, unknown>;
@@ -27,103 +28,56 @@ const DROPS = [
   { label: "s12b", files: filesOf("s12-pending-across", "b") },
   { label: "s12c", files: filesOf("s12-pending-across", "c") },
 ];
-const SYMBOL: Record<string, string> = { INE000X01014: "EXIND", INE000Y01012: "EXPOW", INF000Z01018: "EXETF" };
 const PREFIX = "addon:pms-importer:";
+export const SYMBOL: Record<string, string> = { INE000X01014: "EXIND", INE000Y01012: "EXPOW", INF000Z01018: "EXETF" };
 
 async function expect() {
   const w = world();
-  const accountId = await answerFirstRun(w, statementOf(DROPS[0].files));
+  const assets = Object.fromEntries(Object.values(SYMBOL).map((symbol) => [
+    w.host.addAsset({ symbol, name: `MADE-UP ${symbol}`, quoteMode: "MARKET" }).id, symbol,
+  ]));
+  const accountId = await answerFirstRun(w, statementOf(DROPS[0].files), SYMBOL);
   let last;
   for (const d of DROPS) {
     last = await evaluateDrop(w.deps, accountId, statementOf(d.files));
     const o = await importDrop(w.deps, last);
     if (o.kind !== "imported") throw new Error(`the expectation's ${d.label} didn't import on the fake: ${o.kind}`);
   }
-  return { drops: DROPS, fifo: fifoReplay(last!.analysis!.replay), sourceRecordIds: w.host.addonRows(accountId).map((row) => row.sourceRecordId!) };
+  const activities = w.host.addonRows(accountId);
+  return { drops: DROPS, fifo: fifoReplay(last!.analysis!.replay), activities, assets,
+    holdings: await w.host.holdings(accountId), sourceRecordIds: activities.map((row) => row.sourceRecordId!) };
 }
 export const expectations = await expect();
 
-const dec = (v: unknown) => Decimal.parse(String(v));
-const TOLERANCE = Fraction.from(Decimal.parse("0.0001"));
-/** |a − b| ≤ ₹0.0001, exactly. */
-const near = (a: Fraction, b: Fraction) => a.sub(b).cmp(TOLERANCE) <= 0 && b.sub(a).cmp(TOLERANCE) <= 0;
-const frac = (v: unknown) => Fraction.from(dec(v));
-
 /** What Wealthfolio stored for the page's account, against the core's replay of the same drops. */
-export function compareStored(stored: { activities: Row[]; lots: Row[]; disposals: Row[] }, holdings: unknown, uiDrops: Row[], seeded: Record<string, string>): Item[] {
-  const out: Item[] = [];
-  const check = (item: string, f: () => string) => {
-    try {
-      out.push({ required: true, item, verdict: "PASS", evidence: f() });
-    } catch (e) {
-      out.push({ required: true, item, verdict: "FAIL", evidence: (e as Error).message });
-    }
-  };
+export function compareStored(stored: { activities: Row[]; lots: Row[]; disposals: Row[] }, holdings: unknown, uiDrops: Row[], seeded: Record<string, string>, full = false): Item[] {
+  const out: Item[] = [{
+    required: true, item: "Each drop imported through the add-on's page, in Wealthfolio's sandboxed frame",
+    verdict: uiDrops.length === DROPS.length && uiDrops.every((d) => d.outcome === "imported") ? "PASS" : "FAIL",
+    evidence: uiDrops.map((d) => `${d.label}: ${d.text} (${d.ms} ms)`).join("; "),
+  }];
+  const [activities, lots, disposals, cash, positions] = comparePortfolio(stored, holdings, full ? expectations : { ...expectations, activities: undefined }, seeded, SYMBOL, expectations.assets);
+  const trades = stored.activities.filter((a) => a.activity_type === "BUY" || a.activity_type === "SELL");
+  const etf = trades.filter((a) => a.asset_id === seeded.EXETF).length;
+  const describe = ({ verdict, count, field, row }: typeof activities) =>
+    verdict === "PASS" ? `${count} stored` : `${field}${row === undefined ? "" : ` at row ${row}`}`;
+  const activitiesEvidence = activities.field === "source_record_id"
+    ? "stored record IDs differ from the expected set"
+    : activities.verdict === "FAIL" ? describe(activities)
+      : etf ? `${activities.count} activities, ${trades.length} trades (${etf} on the ETF's existing EQUITY asset)`
+        : "no trade on the ETF's existing EQUITY asset";
+  const holdingsPass = cash.verdict === "PASS" && positions.verdict === "PASS";
+  out.push(
+    { required: true, item: "Every activity stored once, posted and not flagged for review; the ETF's trades on its existing EQUITY asset",
+      verdict: activities.verdict === "PASS" && etf ? "PASS" : "FAIL", evidence: activitiesEvidence },
+    { required: true, item: "Open lots equal the replay's: remaining quantity exactly, remaining cost within ₹0.0001",
+      verdict: lots.verdict, evidence: describe(lots) },
+    { required: true, item: "Disposals equal the replay's, fully sold lots included: quantity exactly, proceeds and cost within ₹0.0001",
+      verdict: disposals.verdict, evidence: describe(disposals) },
+    { required: true, item: "Cash and holdings (/holdings) equal the replay's within ₹0.0001",
+      verdict: holdingsPass ? "PASS" : "FAIL", evidence: holdingsPass ? `cash and ${positions.count} securities match` : "the holdings differ" },
+  );
   const fifo = expectations.fifo;
-  check("Each drop imported through the add-on's page, in Wealthfolio's sandboxed frame", () => {
-    if (uiDrops.length !== DROPS.length || uiDrops.some((d) => d.outcome !== "imported")) throw new Error(JSON.stringify(uiDrops.map((d) => [d.label, d.outcome])));
-    return uiDrops.map((d) => `${d.label}: ${d.text} (${d.ms} ms)`).join("; ");
-  });
-  const byId = new Map(stored.activities.map((a) => [a.id, a]));
-  const recordOf = (activityId: unknown) => String(byId.get(activityId)?.source_record_id ?? "").replace(PREFIX, "");
-  check("Every activity stored once, posted and not flagged for review; the ETF's trades on its existing EQUITY asset", () => {
-    const expectedIds = expectations.sourceRecordIds;
-    if (stored.activities.length !== expectedIds.length) throw new Error(`${stored.activities.length} stored, ${expectedIds.length} expected`);
-    if (stored.activities.some((a) => a.status !== "POSTED" || a.needs_review !== 0)) throw new Error("a row isn't posted, or is flagged");
-    const ids = new Set(stored.activities.map((a) => a.source_record_id));
-    if (ids.size !== stored.activities.length) throw new Error("a record ID is stored twice");
-    if (!expectedIds.every((id) => ids.has(id))) throw new Error("stored record IDs differ from the expected set");
-    const trades = stored.activities.filter((a) => a.activity_type === "BUY" || a.activity_type === "SELL");
-    if (!trades.every((t) => Object.values(seeded).includes(String(t.asset_id)))) throw new Error("a trade isn't on a seeded asset");
-    const etf = trades.filter((t) => t.asset_id === seeded.EXETF).length;
-    if (!etf) throw new Error("no trade on the ETF's existing EQUITY asset");
-    return `${stored.activities.length} activities, ${trades.length} trades (${etf} on the ETF's existing EQUITY asset)`;
-  });
-  check("Open lots equal the replay's: remaining quantity exactly, remaining cost within ₹0.0001", () => {
-    const open = stored.lots.filter((l) => l.is_closed === 0 && !dec(l.remaining_quantity).isZero());
-    if (open.length !== fifo.lots.length) throw new Error(`${open.length} open lots stored, ${fifo.lots.length} expected`);
-    for (const lot of fifo.lots) {
-      const got = open.find((l) => recordOf(l.open_activity_id) === lot.recordId);
-      if (!got) throw new Error("an expected lot isn't stored open");
-      if (!dec(got.remaining_quantity).eq(lot.quantity)) throw new Error("a lot's remaining quantity differs");
-      if (!near(frac(got.remaining_cost_basis), lot.cost)) throw new Error("a lot's remaining cost differs");
-    }
-    return `${open.length} open lots; ${stored.lots.length - open.length} closed`;
-  });
-  check("Disposals equal the replay's, fully sold lots included: quantity exactly, proceeds and cost within ₹0.0001", () => {
-    const lotRecord = new Map(stored.lots.map((l) => [l.id, recordOf(l.open_activity_id)]));
-    const key = (sale: string, lot: string) => `${sale}|${lot}`;
-    const want = new Map<string, { q: Decimal; p: Fraction; c: Fraction }>();
-    for (const d of fifo.disposals) {
-      const k = key(d.saleRecordId, d.lotRecordId);
-      const w = want.get(k) ?? { q: Decimal.ZERO, p: Fraction.ZERO, c: Fraction.ZERO };
-      want.set(k, { q: w.q.add(d.quantity), p: w.p.add(d.proceeds), c: w.c.add(d.cost) });
-    }
-    const got = new Map<string, { q: Decimal; p: Fraction; c: Fraction }>();
-    for (const d of stored.disposals) {
-      const k = key(recordOf(d.disposal_activity_id), String(lotRecord.get(d.lot_id)));
-      const g = got.get(k) ?? { q: Decimal.ZERO, p: Fraction.ZERO, c: Fraction.ZERO };
-      got.set(k, { q: g.q.add(dec(d.quantity)), p: g.p.add(frac(d.proceeds)), c: g.c.add(frac(d.cost_basis)) });
-    }
-    if (got.size !== want.size) throw new Error(`${got.size} sale and lot pairs stored, ${want.size} expected`);
-    for (const [k, w] of want) {
-      const g = got.get(k);
-      if (!g || !g.q.eq(w.q) || !near(g.p, w.p) || !near(g.c, w.c)) throw new Error("a disposal differs");
-    }
-    const closed = stored.lots.filter((l) => l.is_closed === 1).length;
-    return `${stored.disposals.length} disposals over ${want.size} sale and lot pairs; ${closed} lots fully sold`;
-  });
-  check("Cash and holdings (/holdings) equal the replay's within ₹0.0001", () => {
-    const securities = new Map<string, { quantity: Decimal; cost: Fraction }>();
-    for (const lot of fifo.lots) {
-      const id = seeded[SYMBOL[lot.holding]];
-      const h = securities.get(id) ?? { quantity: Decimal.ZERO, cost: Fraction.ZERO };
-      securities.set(id, { quantity: h.quantity.add(lot.quantity), cost: h.cost.add(lot.cost) });
-    }
-    const expected: ExpectedHoldings = { cash: fifo.cash, securities };
-    if (!holdingsMatch(holdings, expected)) throw new Error("the holdings differ");
-    return `cash and ${securities.size} securities match`;
-  });
   // Holdings floats as rust_decimal 1.43.0's to_f64 converts the exact values (at their least scale).
   const quantity: unknown = Array.isArray(holdings) ? holdings.find((h) => h?.holdingType === "cash")?.quantity : undefined;
   const want = rustDecimalF64(rustDecimalOf(Fraction.from(fifo.cash)));

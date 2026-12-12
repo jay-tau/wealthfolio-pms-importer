@@ -53,6 +53,7 @@ export function unrecognisedFiles(drop: Drop): UnrecognisedFile[] {
 }
 
 export interface FindingView {
+  code: string;
   /** The finding's fixed text with its positions. */
   message: string;
   /** Stored days the finding names (interval keys), as the screen shows them. */
@@ -71,7 +72,7 @@ export interface CheckView {
   hint?: string;
 }
 
-const findingView = (f: Finding): FindingView => ({ message: f.message, days: f.dates.map(day), storedRows: f.recordIds.length });
+const findingView = (f: Finding): FindingView => ({ code: f.code, message: f.message, days: f.dates.map(day), storedRows: f.recordIds.length });
 
 /** A finding's own hint, when its code has one; else its check's. */
 function hintFor(check: CheckId, findings: readonly Finding[], evaluation: Evaluation | undefined): string | undefined {

@@ -288,7 +288,7 @@ export function ImportPage({ deps, spawn }: {
   const writingNow = importing !== undefined || settingsBusy || clearing;
 
   return (
-    <div className="mx-auto flex max-w-3xl flex-col gap-6 p-6" data-writing={writingNow ? "" : undefined}>
+    <div className="mx-auto flex max-w-3xl flex-col gap-6 p-6" data-drop-id={shownId} data-writing={writingNow ? "" : undefined}>
       <h1 className="text-2xl font-semibold">{TEXT.title}</h1>
       <DropZone disabled={writingNow} onFiles={(f) => void onFiles(f)} />
       <ReportChecklist drop={drop} />

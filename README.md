@@ -59,7 +59,8 @@ It refuses to import when cash, share counts or costs don't match the statements
 pnpm install
 pnpm lint       # type-check
 pnpm test       # node --test: the unit and interaction tests, the browser test, then the change sweep
-                # (pnpm test:unit, which is test:core then test:host, itself test:host:replay,
+                # (pnpm test:unit, which is test:core, test:proof (the launcher matrix in
+                # test:proof:launch, then test:proof:rest) and test:host, itself test:host:replay,
                 # the crash and stateful replays, then test:host:rest; pnpm test:browser, every
                 # fixture scenario through the page in headless Chromium, skipped without it; and
                 # pnpm test:sweep, three scripts each under two minutes: test:sweep:first, :next
@@ -102,6 +103,95 @@ add-on's host layer, which times a full first drop from its submitted mark to `i
 checks that no row of that submission lands later, and checks the other items of §11's list it can
 show on the web build. It writes under a new `/var/tmp/pms-realhost-XXXXXX` and removes both
 containers. Not in CI.
+
+`PMS_PROOF_DIR=/absolute/path/to/drops pnpm proof` runs the private proof with the same Docker,
+Chromium and port requirements, reading one drop per immediate subfolder in name order.
+It evaluates and imports through the fake host, repeats the drops on one throwaway server,
+and prints the mode-0700 run folder under `/var/tmp` containing counts, verdicts and the add-on build. Set
+`PMS_PROOF_DEBUG_CONSOLE=1` to save matching console messages and their value locations in a
+mode-0600 `console-matches.json` in that folder. This opt-in file holds private values for local
+diagnosis only. Proof stdout still reports only the match count. The private numeric scan covers
+the trimmed cell, plain and grouped decimals (Indian and western), the two-decimal rounded form,
+omitted leading zeros before the decimal point, exact scientific notation, and a negative value's
+unsigned forms. For finite values in range it also checks JavaScript's `String`, `toFixed(2)`, and
+`Intl.NumberFormat` in `en-IN` and `en-US` with default and two-decimal formatting. Scientific
+forms include upper- and lowercase exponent markers and a leading plus for positive values.
+Exact plain, grouped and rounded decimal forms are skipped when the decimal point position
+relative to the normalized coefficient is outside −1,024 through 1,024, or the coefficient
+has more than 2,048 digits. Exact scientific forms and applicable Number/Intl forms are
+still generated.
+A form counts when it has at least four characters, no digit touches it (trailing fraction zeros
+aside) and it isn't part of a dotted run like a version number. Shorter forms would match
+Wealthfolio's own counters. The forms listed here are the full numeric scan contract.
+The private proof supports rootful Linux Docker only. It requires GNU coreutils `env -S` for its
+launcher and `ip` to verify the route to its Docker bridge. It uses the pinned image and refuses
+a nonempty `PMS_SPIKE_IMAGE`.
+The bridge can still reach services on the host, and the route can change between a check and its
+connection. Eliminating both limits requires a Docker-mediated relay into the container, which
+the pinned image may not support. Empty drop folders fail with `empty-drop`. Drops over Playwright's
+50 MiB aggregate upload limit are unsupported.
+The run prints its results folder at startup. After a hard stop such as SIGKILL, OOM, or power
+loss, look for `docker-recovery.json` in that folder. You can list candidate records with
+`ls -l /var/tmp/pms-proof-*/docker-recovery.json`. Timestamps only narrow the search. Before
+following the recovery steps below, match the record to the folder printed at startup or to
+a container name known from that run's output. If you cannot establish a run-specific match,
+cleanup is unconfirmed. Results folders use `/var/tmp/pms-proof-*`. Build folders use
+`/var/tmp/pms-proof-build-*` and contain no recovery record.
+
+The private server requires login with a generated password kept in memory. When Docker cleanup
+fails, the stderr notice reports the Docker engine's `daemonId` and recovery information.
+
+- With `details`, read `docker-recovery.json` in the printed run folder and start with its `dockerHost`.
+- With identifiers only, try the startup `DOCKER_HOST`, local endpoints from `docker context ls`,
+  and any other known local sockets.
+
+Resolve the socket path with `realpath` and use `unix://<resolved path>` as `<endpoint>` in
+every command. Before removal, verify that `docker -H <endpoint> info --format '{{.ID}}'`
+exits 0 and prints the recorded `daemonId`.
+
+If multiple daemons report the same ID or the engine state may have been cloned, the ID alone
+doesn't identify the original. First identify it independently, for example by the Docker service
+that started the run and the data-root directory it uses (`docker -H <endpoint> info --format
+'{{.DockerRootDir}}'`). Then run the whole sequence on that verified endpoint, from the first ID
+check through both removal commands, both absence checks and the final ID check.
+
+- Run `docker -H <endpoint> rm --force <containerId>` (use `<containerName>` if no ID is available).
+- Run `docker -H <endpoint> network rm <networkName>`.
+- Confirm that `docker -H <endpoint> ps -a --filter id=<containerId> --quiet` and
+  `docker -H <endpoint> network ls --filter name=^<networkName>$ --quiet` both exit 0 with empty output.
+  If no container ID is available, check by its exact name with `--filter name=^/<containerName>$`.
+
+Repeat the ID check after both absence checks. Cleanup is unconfirmed if either ID check fails,
+the ID or resolved path changes between commands, or no reachable endpoint reports the ID.
+Until cleanup is confirmed, the container may still hold the portfolio in tmpfs. An unknown create outcome can follow a timeout, a lost daemon response, or a hard stop.
+Keep the recovery record until the create has settled, then repeat the recovery checks on the
+verified daemon by resource name and, for the container, by the label `pms-realhost=<nonce>`
+using the suffix of the recorded container name. If daemon-side completion cannot be established,
+keep the record and treat cleanup as unconfirmed even if the listings are empty. Process exit or an unbound relay does not prove removal.
+The proof captures console output and attempts private server teardown before scanning that output.
+If `chromium.launch()` rejects, the proof keeps its build folder.
+Before removing any leftover `/var/tmp/pms-proof-build-*` folder, check that no Chromium process
+still uses it. Results report retained scratch as `phaseB.scratch: "retained"`. If removal
+continues to fail after the pre-scan retry, the server may remain running until recovery.
+The proof then rewrites the recovery record as `unconfirmed` and prints the `docker-recovery`
+notice before console scoring starts. If that rewrite fails, the record may still say `pending`;
+the notice then carries the engine ID and the container and network names itself, and, if removal
+remains unconfirmed, the final cleanup retries the rewrite.
+
+The proof trusts the root-owned Docker socket to serve the same daemon throughout the run and
+recovery. Engine-ID checks catch accidental changes, such as a different context, a repointed
+symlink, or another daemon, but cannot detect a deliberate rebind by someone with root access.
+A daemon change can still occur between the identity check and a create command. During cleanup,
+a socket rebound for removal and absence checks and restored before the final ID probe can leave
+the original container running even when both ID checks match. A suspected rebind leaves
+cleanup unconfirmed. Independently verify the original daemon, then repeat the full recovery
+sequence on that daemon. If the rebind could have happened while the run was creating its network
+or container, also check the recorded identifiers on every independently verified daemon that may
+have received a create command, and remove anything found there.
+
+The relay accepts loopback connections from the proof's Linux UID. Other local users can reach
+the bridge address directly, where readiness, login and frontend files are public and portfolio
+data requires authentication. Direct login attempts can exhaust the login rate limit and fail the run.
 
 `pnpm bombadil` runs [Bombadil](https://github.com/antithesishq/bombadil)'s UI properties
 (`tests/bombadil/spec.ts`) on the browser test's harness in Playwright's Chromium, made-up fixtures
