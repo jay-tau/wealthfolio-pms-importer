@@ -8,8 +8,11 @@ export function buildTable(sources) {
   for (const [file, { path, text }] of sources.entries()) {
     const bse = file >= 2;
     const source = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
-    // BSE exports also contain inactive rows, some with unescaped quotes in the security name.
-    const input = bse ? source.split("\n").filter((line, index) => index === 0 || /,Active,/i.test(line)).join("\n") : source;
+    // BSE sometimes emits literal quotes in unquoted fields. Escape those fields without
+    // splitting records, so quoted commas and newlines still belong to their original cells.
+    const input = bse ? source.replace(/(^|[,\n])("(?:[^"]|"")*"(?=[,\n]|$)|[^,\n]*)/g,
+      (field, delimiter, value) => value.includes('"') && !/^"(?:[^"]|"")*"$/.test(value)
+        ? delimiter + '"' + value.replaceAll('"', '""') + '"' : field) : source;
     const { records, problems } = readCsv(input, file + 1);
     if (problems.length) throw new Error(`${path}: invalid CSV`);
     const [header, ...rows] = records;
