@@ -1893,7 +1893,7 @@ function importableFrame(uploads, scenario, onImport) {
   let selected = true;
   let imported = false;
   let displaced = false;
-  const id = () => String(scenario === "fresh" ? 0 : displaced ? drop + 10 : drop);
+  const id = () => String(scenario === "fresh" ? 0 : 2 * drop + Number(imported));
   const element = (attributes, textContent) => ({
     getAttribute: (name) => String(attributes[name] ?? "") || null,
     querySelectorAll: () => [],
@@ -1937,7 +1937,11 @@ function importableFrame(uploads, scenario, onImport) {
         if (scenario === "stale" && drop === 1) displaced = true;
       } };
       assert.equal(selector, "[data-outcome], [data-rerun-notice], [data-import-error]");
-      return { count: async () => Number(imported), waitFor: async () => { assert.equal(imported, true); }, getAttribute: async () => "imported" };
+      return {
+        count: async () => Number(imported),
+        waitFor: async () => { assert.equal(imported, true); },
+        getAttribute: async (name) => name === "data-outcome" ? "imported" : String(2 * drop + (displaced ? 10 : 0)),
+      };
     },
   };
 }

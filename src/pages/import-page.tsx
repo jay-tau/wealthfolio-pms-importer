@@ -82,7 +82,7 @@ export function ImportPage({ deps, spawn }: {
   const [notice, setNotice] = useState<string | undefined>(undefined);
   const [problem, setProblem] = useState<Problem | undefined>(undefined);
   const [importing, setImporting] = useState<ImportStage | undefined>(undefined);
-  const [outcome, setOutcome] = useState<ImportOutcome | undefined>(undefined);
+  const [outcome, setOutcome] = useState<{ value: ImportOutcome; dropId: number } | undefined>(undefined);
   const [clearText, setClearText] = useState<string | undefined>(undefined);
   const [refresh, setRefresh] = useState(0);
   /** A Settings action is writing: Import waits for it (and Settings for an import). */
@@ -306,7 +306,7 @@ export function ImportPage({ deps, spawn }: {
           setEvaluation(undefined);
           setClearText(undefined);
         }
-        setOutcome(o);
+        setOutcome({ value: o, dropId });
       }
     } catch (e) {
       if (shown.current.id === dropId) {
@@ -434,7 +434,7 @@ export function ImportPage({ deps, spawn }: {
       {importing && (
         <p role="status" aria-busy="true" data-stage={importing} className="text-sm">{IMPORT_STAGES[importing]}…</p>
       )}
-      {outcome && <Outcome outcome={outcome} onCheckAgain={checkAgain} writing={filesDisabled} />}
+      {outcome && <Outcome outcome={outcome.value} dropId={outcome.dropId} onCheckAgain={checkAgain} writing={filesDisabled} />}
       <SettingsPanel
         deps={deps}
         disabled={firstRunBusy || importing !== undefined || clearing}
@@ -455,10 +455,10 @@ export function ImportPage({ deps, spawn }: {
   );
 }
 
-function Outcome({ outcome, onCheckAgain, writing }: { outcome: ImportOutcome; onCheckAgain: () => void; writing: boolean }) {
+function Outcome({ outcome, dropId, onCheckAgain, writing }: { outcome: ImportOutcome; dropId: number; onCheckAgain: () => void; writing: boolean }) {
   if (outcome.kind === "imported") {
     return (
-      <div role="status" data-outcome="imported" className="flex flex-col gap-1 text-sm">
+      <div role="status" data-outcome="imported" data-outcome-drop-id={dropId} className="flex flex-col gap-1 text-sm">
         <p className="font-medium">{TEXT.imported(outcome.sent)}</p>
         {outcome.holdingsChecked && <p>{TEXT.holdingsMatched}</p>}
       </div>
