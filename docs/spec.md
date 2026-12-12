@@ -1580,10 +1580,9 @@ Each is added only with a real export, a made-up fixture in the same layout, and
 
 ## 10. Privacy
 
-- Everything runs inside Wealthfolio. Outside requests: Wealthfolio's ticker search (ISINs, or text
-  the user types on a listing card) and Wealthfolio's own quote updates for confirmed listings. No
+- Everything runs inside Wealthfolio. Outside requests: Wealthfolio's ticker search (the ISIN, symbols and scrip codes from the exchange table, symbols returned by earlier searches, the security name printed in the statement, and text the user types on a listing card) and Wealthfolio's own quote updates for confirmed listings. No
   `checkImport` the add-on makes sends one: its rows carry an asset ID, or an instrument type, INR
-  and XNSE, which 3.13.1 takes as enough to skip its resolver's provider search, and a quote
+  and XNSE or XBOM, which 3.13.1 takes as enough to skip its resolver's provider search, and a quote
   currency, which skips its provider lookup for one (§4.1). Creating the PMS account in a profile
   whose base currency isn't INR has 3.13.1 register the INR pair (an FX asset, §7.2), as its own Add
   Account does; no import of the add-on's writes one.
@@ -1620,9 +1619,8 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   (`Search: provider '…' failed to look up '…'`). These go to Wealthfolio's own local log: the
   desktop build writes debug lines only in debug builds (release builds log at info, so the first
   line isn't written there, but the warning is), and the server logs to its standard output at its
-  `info` default unless set lower. The automatic search sends only an ISIN. A typed search sends
-  whatever the user types on a listing card, so any typed text can reach Wealthfolio's own log;
-  the add-on never pre-fills it (it starts empty) and never types anything itself.
+  `info` default unless set lower. Automatic discovery queries, including the printed security name, can reach Wealthfolio's log.
+  The listing card's search box starts empty and a typed search sends the text entered there.
 
 ## 11. Tests
 
