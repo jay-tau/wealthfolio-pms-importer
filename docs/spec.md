@@ -120,14 +120,7 @@ From one PMS's published accounting policy and its exports.
 
 ### 3.1 Files per drop
 
-| Report | Option | Required |
-| --- | --- | --- |
-| Transaction Statement | Regular | Yes |
-| Bank Book | Detail Report | Yes |
-| Open Lots | Generate Upload File = With Gain / Load, Exclude STT From Cost ticked | Yes |
-| Statement of Capital Gain/Loss | default | Yes when the period has a sale |
-| Portfolio Appraisal | Detail, By Asset Class | Recommended |
-| Capital Register | default | Recommended |
+See the [export settings in Using it](../README.md#using-it). The checklist shows the same settings, report purposes and date guidance under “How to export”. A standard Open Lots header (all 11 fields match the observed standard headings in record 8 with the Open Lots title) fails C1 with `standard-open-lots` and names the upload setting and STT checkbox. For other wrong formats or layouts, C1 directs the user to the export settings.
 
 One file per kind. Range reports must have equal `from` and `to`; Open Lots and Appraisal must be as
 of `to`. The Capital Gain/Loss CSV has no title or period; it's recognised by its header and must
@@ -605,8 +598,10 @@ order, starting at 0; a day is always complete in any export that covers it, so 
 ## 5. Securities and listings
 
 - Trade and ledger rows name securities only by name. Open Lots and Capital Gain/Loss give the
-  ISIN. A name mapped to two ISINs, or a traded name with no ISIN in the drop, blocks the import and
-  says which report to add. The Bank Book's Symbol Code is never used.
+  ISIN. A name mapped to two ISINs, or a traded name with no ISIN in the drop, blocks the import.
+  For a traded name with no ISIN, the user is directed to drop the complete set for the same period
+  again, with an Open Lots report or Statement of Capital Gain/Loss that lists the security; a name
+  mapped to two ISINs gets its own conflict message. The Bank Book's Symbol Code is never used.
 - First time per ISIN: `searchTicker(ISIN)` (only valid ISINs are sent automatically). Results
   don't carry the ISIN, so the user confirms the NSE listing on a card showing the printed name and
   ISIN, with a result preselected by the ranking rule below (never just the top `.NS` result). If the
@@ -782,8 +777,9 @@ order, starting at 0; a day is always complete in any export that covers it, so 
 Order: build → rounding (§3.4) → match existing (§7.1) → checks. **Replay** = stored POSTED add-on
 activities dated before `from` + all rebuilt activities in [from, to]; stored rows in [from, to]
 aren't replayed but compared (C11). Any failed check disables Import; the screen gives the rows
-involved, by report and row number. The report itself carries positions and fixed text only, and
-so does the screen (step 8's reading, §10): it shows no figure from the files or the replay, so the
+involved, by report and row number. The report and screen carry positions and fixed text, with
+compared dates in C2 period or as-of mismatches (step 8's reading, §10). The screen shows no
+amounts, quantities, prices or balances from the files or the replay, so the
 user compares the figures in the files, at the rows named. Beside a failing check's findings, the
 screen shows what to compare or what to do: a fixed text per check (C4: the named Bank Book rows
 against the trades, STT and deposits they should settle; C5: the named rows' Balance against the
@@ -809,7 +805,7 @@ drop adds would come before committed history in instant order, §3.7), or
 isn't evaluated because an earlier stage refused the drop. A failing check lists findings: a fixed
 description and where (file, report, record, line and, for a footer, column; rebuilt trades by
 their Transaction Statement row; stored rows by record ID, by their origin even when a stored and a rebuilt trade share one; stored interval keys by date, the key an Opening Balance was compared with included), never a
-value from the files and no date or other figure in its text (§10). A finding that compares two
+value from the files in its text except for the dates in C2 period and as-of mismatches (§10). A finding that compares two
 figures names the rows of both: the Appraisal's Cash and the Grand Total, its Cash Rec/Payable and
 the pending trades (the Appraisal report is named when the row is omitted and counts as zero), an Open Lots quantity and the replay's BUYs still holding it, a footer's Balance and
 the closing row (the last detail row, or the Opening Balance row), a sale's summed amounts and the BUYs it
@@ -836,12 +832,12 @@ its roundings: C6 and C11 aren't evaluated where they would apply, an open batch
 of another period refuses the drop), and C7–C9 run on the built activities. A refusal that belongs
 to no check (a build problem, §5's securities, the record's size, an unfinished Forget) is listed
 apart. Dates the screen words (the day to download from, an unfinished import's period) stay typed
-in the analysis; finding texts carry no figures, tolerances or dates.
+in the analysis; finding texts carry no figures or tolerances. C2 period and as-of mismatches show the compared dates in DD/MM/YYYY format.
 
 | # | Check | Pass when |
 | --- | --- | --- |
 | C1 | Files | Required files present, one per kind; every row, total row and field count understood. Row shapes: Buy has Buy/Sell Amount < 0, Sell > 0, Sec. Tran. Tax Expenses > 0, Cash Deposits Dep/With > 0, each with the other three movement columns 0; Opening Balance has all four 0. Trades have Quantity > 0 and unit price > 0. Gains rows have a seen Remarks and Security Type. Open Lots group totals equal their group's lots (quantity exact; Total Cost within ₹0.005 × lots + ₹0.005), and the overall totals equal all lots |
-| C2 | Period and identity | `from` and `to` within 1 January 1990 … 31 December 2099 (§3.7; otherwise refused with the date-out-of-range description before anything else, the build and any interval read included); equal `from`/`to` across range reports; as-of dates = `to`; client code equal across files and to the stored fingerprint (§7.2). Transaction Statement: from ≤ trade date ≤ to, settlement date ≥ trade date, settled section iff settlement date ≤ to. Bank Book detail rows: from ≤ Set Date ≤ to, Tran Date ≤ Set Date. Pinned timezone equals Wealthfolio's (§3.7). First import: no Opening Balance row in the Bank Book or Capital Register, no Open Lots Buy Date or Capital Gain/Loss Purchase Date before `from`. Later imports: no gap (§7.2: `from` ≤ the record's `to` + 1 calendar day; otherwise "Download them from <to + 1>", which the screen formats from the analysis) |
+| C2 | Period and identity | `from` and `to` within 1 January 1990 … 31 December 2099 (§3.7; otherwise refused with the date-out-of-range description once the drop parser produces a statement, before the build and host reads for that drop); equal `from`/`to` across range reports; as-of dates = `to`; client code equal across files and to the stored fingerprint (§7.2). Transaction Statement: from ≤ trade date ≤ to, settlement date ≥ trade date, settled section iff settlement date ≤ to. Bank Book detail rows: from ≤ Set Date ≤ to, Tran Date ≤ Set Date. Pinned timezone equals Wealthfolio's (§3.7). First import: the common From Date can precede the first activity within the supported date range. No Opening Balance row in the Bank Book or Capital Register, no Open Lots Buy Date or Capital Gain/Loss Purchase Date before `from`. Later imports: no gap (§7.2: `from` ≤ the record's `to` + 1 calendar day; otherwise "Download them from <to + 1>", which the screen formats from the analysis) |
 | C3 | Account | No add-on activity that isn't POSTED; active, not archived, INR, SECURITIES, tracking TRANSACTIONS; `meta.accounting` cost-basis method FIFO, profile generic, scope account, and no lot-selection override (absent means Wealthfolio's defaults, which the spike confirmed are these; read exactly as 3.13.1's `accounting_settings` reads it: `meta` absent, null or blank after Rust's trim (Unicode White_Space: U+0085 is, U+FEFF isn't) is the defaults; JSON with no `accounting` member, including `[]`, `null`, a number or a string, where serde's `get` finds none, is the defaults; each field camelCase or its snake_case alias, a missing or null field its default, enum values case-sensitive, as text or in serde's externally tagged form, an object with the variant as its one key and a null payload (`{"FIFO":null}` is FIFO, as serde_json's `Value` deserializer reads a unit variant; an empty object, a second key or another payload is an error), then judged as text is; `settingsJson` may be any JSON value and `createdAt`/`updatedAt` must be text when present; other members are ignored; `meta` that isn't JSON as 3.13.1's serde_json 1.0.154 reads it (the whole document, before any default applies: also a number out of a double's range such as `1e999`, which `JSON.parse` reads as Infinity, a lone surrogate escape in a key or a value, or arrays and objects nested 128 deep; checked on the raw text, so a value a duplicate key later overwrites counts too: serde parses `{"x":1e999,"x":0}`, and refuses it, before keeping the last), a key in serde_json's reserved namespace (`$serde_json::private::`) at any depth, even one a later duplicate overwrites (3.13.1's build turns on serde_json's `raw_value`, under which an object led by `$serde_json::private::RawValue` is read as the JSON its string holds; the add-on doesn't decode that, and fails closed; duplicate keys themselves keep their last value, as serde_json's `Value` does, and the add-on's reader doesn't see them otherwise), an `accounting` that's null or not an object, any field given with its alias too, a timestamp that isn't text or an unknown value is one 3.13.1 can't calculate with, so C3 fails, as it does for any lot-selection strategy, which 3.13.1's calculator refuses); no activity without this add-on's record ID, at any date; the committed-history digest matches (§7.2) |
 | C4 | Ledger legs | §3.6 pairing complete both ways; each Cash Deposits row has its DEPOSIT; each trade's Settlement Amount is within ₹0.01 of amount + STT (buy) or amount − STT (sell), and within ₹0.005 when STT is 0. An unpaired trade whose Buy or Sell row is there by name, side and dates, only its amount more than ₹0.005 off, is §3.2's printed-prices case: the finding names both rows (a carry-in's trade by its stored record ID) and gives §3.2's explanation |
 | C5 | Ledger cash | The feasibility walk (§3.4) never empties: each Buy/Sell row moves it by its signed printed amount ± ₹0.005 and each STT row by −Expenses ± ₹0.005, each deposit exactly, and each Balance ± ₹0.005 cuts it; it reads the rows, not C4's pairs. Bank Total and Grand Total column sums are within ₹0.005 × rows + ₹0.005 of the rows' sum, and their Balance equals the last row's (the Opening Balance's when there's no detail row: a period whose Bank Book has nothing to settle prints only its Opening Balance and the footers). With no committed ledger date before `from`, the walk starts at [0, 0] and the Opening Balance is absent or 0.00; otherwise the Opening Balance ± ₹0.005 overlaps the stored interval of the last committed ledger date before `from`, and the walk starts from the overlap (§3.4); a drop without an Opening Balance row then fails. On committed ledger dates in [from, to] (≤ the record's `to`), the rebuilt stored-walk keys (§3.4: each date's key from the previous key, the sum of the date's row moves and its closing band, so the order of a date's rows doesn't change it) and the stored keys cover the same dates and are equal (both bounds; when the stored walk empties, the dates before the one it empties on are still compared); every committed date the record lists in `intervalDates` has its key. When the last committed ledger date before `from` is listed but its key is missing, only the missing key is reported: the Opening Balance, the walk's emptiness and the stored-key comparison all start from that key, so they'd be judged against an older key or zero, and aren't evaluated. An empty walk names the first row whose Balance it can't reach. Keys after the record's `to` aren't committed and are ignored |
@@ -1420,6 +1416,8 @@ Forget the account.
 
 1. **Drop.** One drop zone and a checklist of the reports needed, ticked as recognised.
    Unrecognised files are listed by position ("file 3") and kind of problem, without quoting them.
+   Each selection or drop replaces the previous set. C1 names missing reports and directs the user
+   to drop one complete, aligned set again, including any missing or replaced report.
 2. **First time only.** Not for files whose period is outside 1 January 1990 … 31 December 2099
    (C2's period gate comes first, as in evaluation): they're refused, with C2's description, before
    anything is read or written, the salt included.
@@ -1600,7 +1598,8 @@ Each is added only with a real export, a made-up fixture in the same layout, and
 - Record IDs and name hashes are hashes; comments are fixed strings; a created account is named
   "PMS".
 - The page shows positions, days and counts with fixed text only (step 8's reading): the files'
-  positions, reports, records, lines and columns; days (a period's ends, the days to download, an
+  positions, reports, records, lines and columns; days (a period's ends, the compared dates in C2
+  period or as-of mismatches, the days to download, an
   unfinished import's period, a stored balance's date, the days activities are added on, each
   `DD/MM/YYYY`, a day being a position in time); counts the add-on computes; and Wealthfolio's own
   account names. Never a figure from the files (an amount, quantity, price or balance), a name, an
@@ -1609,9 +1608,11 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   listing, where the user must know which security it is: a listing card of the first-run questions
   (§5) shows the security's printed name and ISIN, without which the user couldn't confirm its
   listing; and Settings' confirmed listings show each mapping's ISIN and its listing's symbol, and a
-  listing change's card that ISIN and symbol (it has no printed name: no drop is needed). Logs, error messages, parser
-  problems and host errors carry only file positions, rows, columns and fixed labels, never cell
-  values or file names. A host error (step 7) is a fixed description with, at most, the position of
+  listing change's card that ISIN and symbol (it has no printed name: no drop is needed). Logs, error
+  messages, parser problems and host errors carry only file positions, rows, columns and fixed
+  labels, with the compared dates allowed in C2 parser findings about periods and as-of dates.
+  File names and other cell values are excluded. A host error (step 7) is a fixed description
+  with, at most, the position of
   a row in what Wealthfolio returned, a fixed field label, a stored interval key's date, record IDs
   (hashes) and the name of the SDK call that failed; a rejected SDK call's own text, which can quote
   values, is never kept. Securities are named in host refusals by their index among the drop's

@@ -76,7 +76,9 @@ const findingView = (f: Finding): FindingView => ({ code: f.code, message: f.mes
 
 /** A finding's own hint, when its code has one; else its check's. */
 function hintFor(check: CheckId, findings: readonly Finding[], evaluation: Evaluation | undefined): string | undefined {
-  const own = findings.map((f) => specialHint(f, evaluation) ?? FINDING_HINTS[f.code]).filter((h): h is string => h !== undefined);
+  const own = findings.map((f) =>
+    specialHint(f, evaluation) ?? FINDING_HINTS[f.code] ?? (check === "C1" ? CHECK_HINTS.C1 : undefined)
+  ).filter((h): h is string => h !== undefined);
   return own.length ? [...new Set(own)].join(" ") : CHECK_HINTS[check];
 }
 

@@ -203,7 +203,7 @@ test("a missing ISIN is a problem with positions and a fixed message only", () =
   const { record, line } = etf.source;
   assert.deepStrictEqual(r.problems, [{
     code: "no-isin", file: 1, report: "transactionStatement", record, line,
-    message: `File 1 (Transaction Statement), record ${record} (line ${line}) has a traded security whose ISIN isn't in the dropped files; add Open Lots or the Statement of Capital Gain/Loss that lists it.`,
+    message: `File 1 (Transaction Statement), record ${record} (line ${line}) has a traded security whose ISIN isn't in the dropped files. Drop the complete set for the same period again, including an Open Lots report or Statement of Capital Gain/Loss that lists the security.`,
   }]);
 });
 

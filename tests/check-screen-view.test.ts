@@ -1,3 +1,4 @@
+import { EXPORT_REPORTS } from "../src/components/check-screen/export-settings.ts";
 // The check screen's view model (src/components/check-screen/view.ts): what the page shows, from the
 // parser's drop and the host's evaluation, against the fixtures' hand-calculated results. Every text
 // is fixed or built from positions, days and counts: no figure, name, ISIN or client code from the
@@ -7,7 +8,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { problemReport } from "../src/core/index.ts";
 import { type Evaluation, type ForgetOutcome, IMPORT_SETTLED_MS, type ReleaseOutcome, HostError, evaluateDrop, importDrop } from "../src/host/index.ts";
-import { readDrop } from "../src/wealthspectrum/index.ts";
+import { problem, readDrop } from "../src/wealthspectrum/index.ts";
+import { LIMITS } from "../src/wealthspectrum/limits.ts";
 import { CHECK_HINTS, FINDING_HINTS, FORGET_OUTCOMES, IMPORT_STAGES, RELEASE_OUTCOMES, STATUS_LABELS, TEXT } from "../src/components/check-screen/texts.ts";
 import {
   blockerViews, changeBlockText, changeText, checkViews, checklist, day, duration, forgetText, holdLeft, otherViews, releaseText, summary, totals, unrecognisedFiles,
@@ -70,7 +72,8 @@ test("a parser refusal: C1 fails with its findings and hint, the later checks ar
   const report = problemReport(drop.problems);
   const views = checkViews(report);
   assert.equal(views[0].status, "fail");
-  assert.equal(views[0].hint, CHECK_HINTS.C1);
+  assert.equal(views[0].hint, FINDING_HINTS["group-total"]);
+  assert.doesNotMatch(views[0].hint!, /CSV/);
   assert.ok(views.slice(2).every((c) => c.status === "not-evaluated" && c.statusLabel === STATUS_LABELS["not-evaluated"] && c.hint === undefined));
   const shown = views.flatMap((c) => c.findings.map((f) => f.message)).join("\n");
   for (const v of forbidden(files)) assert.ok(!shown.includes(v));
@@ -215,4 +218,59 @@ test("listing changes: a block's fixed reason, a change's outcome, in the confir
   for (const reason of ["listing-taken", "changed", "imported", "not-nse"] as const) assert.equal(changeText({ ok: false, reason }), CONFIRM_REFUSED[reason]);
   assert.equal(TEXT.mapping("INE000X01014", "EXIND"), "ISIN INE000X01014: EXIND on NSE");
   for (const t of Object.values(CONFIRM_REFUSED)) assert.ok(!/\d\.\d|IN[EF]\d|ZZ\d/.test(t), t);
+});
+
+test("export guidance names the upload field and C1 points to the settings", () => {
+  assert.match(EXPORT_REPORTS.openLots[1], /Generate Upload File: With Gain \/ Load/);
+  const hint = checkViews(problemReport([problem("unrecognised", { file: 1 })]))[0].hint!;
+  assert.match(hint, /How to export/);
+  assert.doesNotMatch(hint, /unchanged/);
+});
+
+test("report limits distinguish range exports from required snapshots", () => {
+  for (const code of ["file-too-large", "too-many-records"] as const) {
+    const hint = checkViews(problemReport([problem(code, { file: 1 })]))[0].hint!;
+    assert.match(hint, /date-range report, export a shorter period and align all the reports/);
+    assert.match(hint, /required Open Lots or Portfolio Appraisal snapshot exceeds the limit, the import cannot proceed for that To Date/);
+  }
+});
+
+test("combined limit and missing-report guidance asks for the complete set again", () => {
+  const files = Object.entries(S01());
+  for (const [extra, code] of [
+    ["x".repeat(LIMITS.bytes), "file-too-large"],
+    ["synthetic row\n".repeat(LIMITS.records + 1), "too-many-records"],
+    [",".repeat(LIMITS.fields), "too-many-fields"],
+  ]) {
+    const missingBankBook = code === "file-too-large";
+    const oversized = files.filter(([kind]) => !missingBankBook || kind !== "bankBook")
+      .map(([kind, path]) => read(path) + (kind === "openLots" ? extra : ""));
+    const expected = missingBankBook ? [code, "missing-bank-book", "missing-open-lots"] : [code, "missing-open-lots"];
+    const { problems, statement } = readDrop(oversized);
+    assert.equal(statement, undefined);
+    assert.deepEqual(problems.filter((p) => p.check === "C1").map((p) => p.code), expected);
+    const c1 = checkViews(problemReport(problems))[0];
+    if (missingBankBook) assert.ok(c1.findings.some(({ message }) => /Bank Book.*is missing/.test(message)));
+    const hint = c1.hint!;
+    if (code !== "too-many-fields") assert.match(hint, /required Open Lots or Portfolio Appraisal snapshot exceeds the limit/);
+    assert.match(hint, /Drop all reports for the same period together again, including any missing or replaced report/);
+  }
+  const { problems, statement } = readDrop(files.filter(([kind]) => kind !== "openLots").map(([, path]) => read(path)));
+  assert.equal(statement, undefined);
+  assert.match(checkViews(problemReport(problems))[0].hint!, /Drop all reports for the same period together again, including any missing or replaced report/);
+});
+
+test("a numeric refusal with a missing report still asks for the complete set again", () => {
+  const c1 = checkViews(problemReport([
+    problem("number-too-large", { file: 1, report: "openLots" }),
+    problem("missing-bank-book"),
+  ]))[0];
+  assert.match(c1.hint!, /Drop all reports for the same period together again, including any missing or replaced report/);
+});
+
+test("layout failures point to the required export variant", () => {
+  for (const code of ["header-changed", "title-changed", "field-count", "period-line"] as const) {
+    const hint = checkViews(problemReport([problem(code, { file: 1, report: "openLots" })]))[0].hint!;
+    assert.match(hint, /How to export.*required variant/);
+  }
 });

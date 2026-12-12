@@ -5,7 +5,7 @@
 
 import { parseReport, sniffKind, type FileResult, type ParsedFile, type ParsedReport } from "./detect.ts";
 import { LIMITS, limitProblem } from "./limits.ts";
-import { type Problem, type ReportKind, problem } from "./problems.ts";
+import { REPORT_NAMES, type Problem, type ReportKind, problem } from "./problems.ts";
 import type { LocalDate, Source, Statement } from "./types.ts";
 
 export interface Drop {
@@ -72,13 +72,16 @@ export function readDrop(texts: readonly DropText[]): Drop {
   // C2: periods and as-of dates against the Transaction Statement's (or the Bank Book's).
   const period = ts ? { from: ts.from, to: ts.to } : bb ? { from: bb.from, to: bb.to } : cr ? { from: cr.from, to: cr.to } : undefined;
   if (period) {
+    const reference = REPORT_NAMES[ts ? "transactionStatement" : bb ? "bankBook" : "capitalRegister"];
+    const day = (d: LocalDate) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
+    const dates = ({ from, to }: typeof period) => `${day(from)}–${day(to)}`;
     const range = (kind: ReportKind, p: { from: LocalDate; to: LocalDate } | undefined) => {
-      if (p && (p.from !== period.from || p.to !== period.to)) problems.push(problem("period-differs", { file: position[kind], report: kind }));
+      if (p && (p.from !== period.from || p.to !== period.to)) problems.push(problem("period-differs", { file: position[kind], report: kind }, `${REPORT_NAMES[kind]} covers ${dates(p)}; the ${reference} covers ${dates(period)}.`));
     };
     range("bankBook", bb);
     range("capitalRegister", cr);
     const asOf = (kind: ReportKind, d: LocalDate | undefined) => {
-      if (d !== undefined && d !== period.to) problems.push(problem("as-of-differs", { file: position[kind], report: kind }));
+      if (d !== undefined && d !== period.to) problems.push(problem("as-of-differs", { file: position[kind], report: kind }, `${REPORT_NAMES[kind]} is as of ${day(d)}; the ${reference} ends ${day(period.to)}.`));
     };
     // Also for a file refused for its own rows: an Open Lots as of the wrong day refuses the lots
     // bought after it (buy-date-after-as-of), and the wrong day is still named.

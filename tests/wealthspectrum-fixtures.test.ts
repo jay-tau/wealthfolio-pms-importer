@@ -1,3 +1,4 @@
+import { assertProblemText } from "./support/problem-text.ts";
 // The real parser (src/wealthspectrum/) against the hand-written fixtures: every drop in every
 // expected.json parses to what the expected file and NOTES.md imply at the statement level, and the
 // refusal fixtures (scenario 7, and scenario 6's C1 and C2 tamperings) give the right problem.
@@ -6,7 +7,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
-import { Decimal, type Drop, type Problem, type Statement, UNSUPPORTED, problem, readDrop, readReport } from "../src/wealthspectrum/index.ts";
+import { Decimal, type Drop, type Problem, type Statement, UNSUPPORTED, readDrop, readReport } from "../src/wealthspectrum/index.ts";
 
 const FIX = "tests/fixtures/";
 const read = (p: string) => readFileSync(FIX + p, "utf8");
@@ -264,8 +265,8 @@ for (const dir of scenarios) {
         for (const s of step.message.mustNotContain) assert.ok(!JSON.stringify(d).includes(s), `the label "${s}" isn't echoed`);
         assert.equal(d.problems.length, 1, "exactly one problem");
       }
-      // The message is built from the fixed description and the position only.
-      for (const q of d.problems) assert.equal(q.message, problem(q.code, q).message);
+      // Messages may include positions and the dates in period mismatches.
+      for (const q of d.problems) assertProblemText(q);
     }
     assert.ok(drops > 0, `${dir}: a drop with files`);
   });
@@ -449,11 +450,30 @@ test("client codes must agree across files (s05's ZZ0002 files mixed with ZZ0001
   assert.ok(!JSON.stringify(d.problems).includes("ZZ000"));
 });
 
-test("periods and as-of dates must agree (s01's Transaction Statement with s02's Bank Book)", () => {
-  const d = readDrop([read("s01-inception/transaction-statement.csv"), read("s02-overlap/bank-book.csv"),
-    read("s02-overlap/open-lots.csv"), read("s01-inception/capital-gain-loss.csv")]);
-  const codes = d.problems.map((p) => `${p.code}@${p.file}`);
-  assert.ok(codes.includes("period-differs@2"), codes.join());
-  assert.ok(codes.includes("as-of-differs@3"), codes.join());
-  assert.ok(d.problems.every((p) => p.check === "C2" || p.check === undefined || p.code === "group-total"), codes.join());
+test("period and as-of findings name the exact dates and reference report", () => {
+  const ts = read("s01-inception/transaction-statement.csv");
+  const bb = read("s02-overlap/bank-book.csv");
+  const cr = read("s01-inception/capital-register.csv").replace("From 16/11/2026", "From 15/11/2026");
+  const ol = read("s02-overlap/open-lots.csv");
+  const pa = read("s01-inception/portfolio-appraisal.csv").replace("As of 19/11/2026", "As of 20/11/2026");
+  const messages = (files: string[]) => readDrop(files).problems
+    .filter((p) => p.code === "period-differs" || p.code === "as-of-differs").map((p) => p.message);
+  const gains = read("s01-inception/capital-gain-loss.csv");
+  const main = readDrop([ts, bb, cr, ol, pa, gains]).problems;
+  assert.deepEqual(main.map(({ check, code }) => [check, code]), [
+    ["C2", "period-differs"], ["C2", "period-differs"], ["C2", "as-of-differs"], ["C2", "as-of-differs"],
+  ]);
+  assert.deepEqual(main.map((p) => p.message), [
+    "File 2 (Bank Book) covers a different period. Bank Book covers 19/11/2026–25/11/2026; the Transaction Statement covers 16/11/2026–19/11/2026.",
+    "File 3 (Capital Register) covers a different period. Capital Register covers 15/11/2026–19/11/2026; the Transaction Statement covers 16/11/2026–19/11/2026.",
+    "File 4 (Open Lots) isn't as of the period's last day. Open Lots is as of 25/11/2026; the Transaction Statement ends 19/11/2026.",
+    "File 5 (Portfolio Appraisal) isn't as of the period's last day. Portfolio Appraisal is as of 20/11/2026; the Transaction Statement ends 19/11/2026.",
+  ]);
+  assert.deepEqual(messages([bb, cr, pa]), [
+    "File 2 (Capital Register) covers a different period. Capital Register covers 15/11/2026–19/11/2026; the Bank Book covers 19/11/2026–25/11/2026.",
+    "File 3 (Portfolio Appraisal) isn't as of the period's last day. Portfolio Appraisal is as of 20/11/2026; the Bank Book ends 25/11/2026.",
+  ]);
+  assert.deepEqual(messages([cr, ol]), [
+    "File 2 (Open Lots) isn't as of the period's last day. Open Lots is as of 25/11/2026; the Capital Register ends 19/11/2026.",
+  ]);
 });

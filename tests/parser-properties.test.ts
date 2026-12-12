@@ -1,3 +1,4 @@
+import { assertProblemText } from "./support/problem-text.ts";
 // Hegel properties of the real parser (spec §11): parse(render(period)) gives back the generated
 // period's statement fields, for any period and for every drop of a consecutive chain, and layouts
 // tampered in ways the layouts doc doesn't allow are refused with a fixed problem that never echoes
@@ -8,7 +9,7 @@ import { test } from "node:test";
 import * as hegel from "@hegeldev/hegel";
 import type { TestCase } from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
-import { type Decimal, type Problem, type ProblemCode, type Statement, problem, readDrop } from "../src/wealthspectrum/index.ts";
+import { type Decimal, type Problem, type ProblemCode, type Statement, readDrop } from "../src/wealthspectrum/index.ts";
 import { addDays, dec, dmy, plain, weekday } from "./support/decimal.ts";
 import { parseCsv } from "./support/layout.ts";
 import { type History, type Period, SECURITIES, consecutive, histories, periods, slice } from "./support/period.ts";
@@ -527,7 +528,7 @@ const TAMPERINGS: Tampering[] = [
 
 function assertFixed(problems: Problem[]) {
   for (const p of problems) {
-    assert.equal(p.message, problem(p.code, p).message, "messages are built from fixed parts only");
+    assertProblemText(p);
     assert.ok(!p.message.includes(MARK) && !p.message.includes("ZZ00") && !p.message.includes("EXAMPLE"));
   }
 }

@@ -27,16 +27,47 @@ It refuses to import when cash, share counts or costs don't match the statements
 - Everything runs inside Wealthfolio. Like any Wealthfolio data, the imported activities and the
   add-on's saved settings sync to your paired devices.
 
+## Install
+
+Download `wealthfolio-pms-importer-<version>.zip` and its matching `.sha256` file from the GitHub release. In the download directory, run:
+
+```sh
+sha256sum -c wealthfolio-pms-importer-<version>.zip.sha256
+```
+
+On macOS, run `shasum -a 256 -c wealthfolio-pms-importer-<version>.zip.sha256`. On Windows, use PowerShell in the download directory:
+
+```powershell
+$zip = 'wealthfolio-pms-importer-<version>.zip'
+$expected = (Get-Content -Raw -LiteralPath "$zip.sha256").Trim().Split()[0]
+if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
+    throw 'SHA-256 checksum mismatch'
+}
+```
+
+Replace `<version>` with the downloaded version in the command for your platform. After the checksum passes, choose Settings → Add-ons → Install from File in Wealthfolio and select the ZIP.
+
 ## Using it
 
-1. **Export the reports** for one period from the PMS's WealthSpectrum portal, as CSV: the
-   Transaction Statement (Regular), the Bank Book (Detail Report) and Open Lots (With Gain / Load)
-   always; the Statement of Capital Gain/Loss when the period has a sale; the Portfolio Appraisal when
-   trades are still pending at the period's end; the Capital Register if you have it. The first
-   import starts at the account's inception; each later one starts no later than the day after the
-   last.
+1. **Export the reports.** Go to Menu → Reports → All Reports, select each report by the name below and check that the form heading matches. Set **Output: CSV** for every report (the default is PDF). Leave **Email** off and keep all other fields at their defaults except where specified below.
+
+   Use the same period for the whole drop. For the first drop, set **From Date** to the account’s start date or any earlier supported date. For later drops, start no later than the day after the last date successfully covered by an import. Overlap is fine.
+
+   Always include Transaction Statement, Bank Book and Open Lots.
+
+   | Report | Fields and purpose |
+   | --- | --- |
+   | Transaction Statement | Set **From Date** and **To Date**. Keep **Report Type: Regular Transaction Statement**. Provides the trades. |
+   | Bank Book | Set **From Date** and **To Date**. Keep **Show report for: Detail Report**. Provides cash movements and checks payments for trades settled in the period. |
+   | Open Lots | Set **As on Date** to the period’s **To Date** and **Generate Upload File: With Gain / Load**. Keep **Exclude STT From Cost** ticked. Provides ISINs and checks holdings and lot costs. |
+   | Statement of Capital Gain/Loss | Set **From Date** and **To Date**. Keep **Price Option: Cost of Acquisition** and leave its checkboxes as they are. Needed when there is a sale to check realised gains. If the portal shows **No Data**, the period has no sale and there is nothing to export. |
+   | Portfolio Appraisal | Set **As on date** to the period’s **To Date**. Keep **Show report for: Detail** and **Group by: Asset Class**. Checks cash and is needed when trades are still settling at the period’s end. |
+   | Capital Register | Set **From Date** and **To Date**. Optional. Checks deposits. |
+
 2. **Drop them all at once** on the add-on's page (or choose them). The checklist ticks each report
-   as it's recognised; a file it doesn't recognise is named by its position only.
+   as it's recognised; a file it doesn't recognise is named by its position only. Each selection
+   or drop replaces the previous one. If a report is missing or needs replacing, drop the complete
+   set for the same period again, including that report.
 3. **The first time**, answer the questions: which Wealthfolio account the statements go to (an
    empty INR securities account, or a new one named PMS), and each security's NSE listing (search for
    it if the right one isn't found). Each question is asked once.

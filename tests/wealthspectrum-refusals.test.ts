@@ -112,23 +112,23 @@ test("ISINs need a valid check digit in Open Lots and Capital Gain/Loss", () => 
 });
 
 test("a refused drop returns file positions, kinds and problems only: no caption text or client-code candidates", () => {
-  // Made-up names in malformed captions: the Appraisal's reads "Ramesh" as its code, the Transaction
+  // Made-up names in malformed captions: the Appraisal's reads "SYNTHETICCODE" as its code, the Transaction
   // Statement's (five spaces) too, and a single-space one reads no code at all.
   const cases: [string, Edit][] = [
-    ["portfolio-appraisal", on("Account : ZZ0001 ", "Account : ZZ0001 EXAMPLE CLIENT", "Account : Ramesh Quixotename")],
-    ["transaction-statement", on("Account : ZZ0001 ", /^Account : ZZ0001 {5}EXAMPLE CLIENT/, "Account : Ramesh     Quixotename")],
-    ["transaction-statement", on("Account : ZZ0001 ", /^Account : ZZ0001 {5}EXAMPLE CLIENT/, "Account : Ramesh Quixotename")],
+    ["portfolio-appraisal", on("Account : ZZ0001 ", "Account : ZZ0001 EXAMPLE CLIENT", "Account : SYNTHETICCODE SYNTHETICCAPTION")],
+    ["transaction-statement", on("Account : ZZ0001 ", /^Account : ZZ0001 {5}EXAMPLE CLIENT/, "Account : SYNTHETICCODE     SYNTHETICCAPTION")],
+    ["transaction-statement", on("Account : ZZ0001 ", /^Account : ZZ0001 {5}EXAMPLE CLIENT/, "Account : SYNTHETICCODE SYNTHETICCAPTION")],
   ];
   for (const [file, edit] of cases) {
     const d = s01({ [file]: edit });
     assert.equal(d.statement, undefined, file);
     assert.ok(d.problems.some((p) => p.code === "client-code-differs" || p.code === "title-changed"), `${file}: ${codes(d.problems)}`);
     const json = JSON.stringify(d);
-    for (const secret of ["Ramesh", "Quixotename", "ZZ0001", "EXAMPLE CLIENT"]) assert.ok(!json.includes(secret), `${file}: "${secret}" in ${json}`);
+    for (const secret of ["SYNTHETICCODE", "SYNTHETICCAPTION", "ZZ0001", "EXAMPLE CLIENT"]) assert.ok(!json.includes(secret), `${file}: "${secret}" in ${json}`);
     // Each file's entry has exactly these keys.
     for (const f of d.files) assert.deepEqual(Object.keys(f).sort(), ["file", "kind", "problems"], `${file}: file ${f.file}`);
   }
-  // readReport on its own: the complete result. The Appraisal's caption yields a code ("Ramesh"), which
+  // readReport on its own: the complete result. The Appraisal's caption yields a code ("SYNTHETICCODE"), which
   // is only compared within a drop, so the file alone has no problem and nothing else is returned.
   const pa = apply("s01-inception/portfolio-appraisal.csv", cases[0][1]);
   assert.deepStrictEqual(readReport(pa, 5), { file: 5, kind: "portfolioAppraisal", problems: [] });
@@ -219,6 +219,7 @@ test("spec §5: one name with two ISINs, and a traded name without an ISIN in th
   // A trade in a security neither Open Lots nor Capital Gain/Loss lists.
   const none = s01({ "transaction-statement": line(14, (l) => l.replace("EXAMPLE INDUSTRIES LTD", "EXAMPLE MYSTERY LTD")) });
   assert.deepEqual(codes(none.problems), [["name-without-isin", 1, 11]]);
+  assert.match(none.problems[0].message, /Drop the complete set for the same period again/);
   assert.ok([...two.problems, ...none.problems].every((p) => p.check === undefined && !p.message.includes("EXAMPLE")));
 });
 
@@ -316,4 +317,25 @@ test("Capital Register allows one well-formed Opening Balance before deposits", 
     const malformed = opening.map((cell, i) => i === index ? value : cell);
     assert.ok(edited(path, insert(6, malformed.join(","))).length > 0, String(index));
   }
+});
+
+test("standard Open Lots names the upload setting and STT default", () => {
+  const csv = `SYNTHETIC EXPORT,,,,,,,,,,
+SYNTHETIC ADDRESS,,,,,,,,,,
+OPEN LOTS,,,,,,,,,,
+19/11/2026,,,,,,,,,,
+Account : ZZ0000     SYNTHETIC CLIENT,,,,,,,,,,
+SYNTHETIC STRATEGY,,,,,,,,,,
+DETAILED REPORT,,,,,,,,,,
+,Account,Buy Date,Quantity,Unit Cost,Total Cost,Price,Market Value,Unrealized Gain/Loss,No.of Days Held,
+Equity,,,,,,,,,,
+Shares-Listed,,,,,,,,,,
+SYNTHETIC SECURITY,ZZ0000,18/11/2026,2,10.00,20.00,12.00,24.00,4.00,1,ST
+`;
+  const [refusal] = readReport(csv, 1).problems;
+  assert.equal(refusal.code, "standard-open-lots");
+  assert.equal(refusal.record, 8);
+  const [changed] = readReport(csv.replace(",Buy Date,", ",Sell Date,"), 1).problems;
+  assert.equal(changed.code, "header-changed");
+  assert.match(refusal.message, /Generate Upload File: With Gain \/ Load \(and Exclude STT From Cost ticked\)/);
 });

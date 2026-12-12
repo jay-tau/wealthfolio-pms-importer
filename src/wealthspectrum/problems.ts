@@ -1,6 +1,7 @@
 // Parser and file-set problems (spec §9, §10). A problem carries only the file's position in the
 // drop, the record and line it was found at, an optional column number and a fixed description.
-// Never a cell value, a label read from the file or a file name: those can hold personal text.
+// C2 period and as-of mismatches may also carry compared dates. Other cell values,
+// labels read from files and file names can hold personal text and are excluded.
 
 export type ReportKind =
   | "transactionStatement"
@@ -19,6 +20,9 @@ export const REPORT_NAMES: Record<ReportKind, string> = {
   capitalRegister: "Capital Register",
 };
 
+export const MISSING_TRADE_ISIN_TEXT =
+  "has a traded security whose ISIN isn't in the dropped files. Drop the complete set for the same period again, including an Open Lots report or Statement of Capital Gain/Loss that lists the security";
+
 /** Each code has one fixed description. `unsupported` ones end with spec §9's sentence. */
 const CODES = {
   // The input budget (limits.ts), checked before a file is read
@@ -32,6 +36,7 @@ const CODES = {
   "not-csv": { check: "C1", unsupported: false, text: "isn't a readable CSV file (a quoted field is broken)" },
   encoding: { check: "C1", unsupported: true, text: "isn't encoded as the portal exports it (a byte-order mark or Windows line endings)" },
   unrecognised: { check: "C1", unsupported: true, text: "isn't a recognised WealthSpectrum report" },
+  "standard-open-lots": { check: "C1", unsupported: false, text: "has the standard layout. Export Open Lots again with Generate Upload File: With Gain / Load (and Exclude STT From Cost ticked)" },
   "header-changed": { check: "C1", unsupported: true, text: "has a column heading row that differs from the known layout" },
   "field-count": { check: "C1", unsupported: true, text: "has a record with an unexpected number of fields" },
   "title-changed": { check: "C1", unsupported: true, text: "has a title line that differs from the known layout" },
@@ -62,7 +67,7 @@ const CODES = {
   "missing-bank-book": { check: "C1", unsupported: false, text: "The Bank Book (Detail Report) is missing" },
   "missing-open-lots": { check: "C1", unsupported: false, text: "The Open Lots report (With Gain / Load) is missing" },
   "missing-capital-gain-loss": { check: "C1", unsupported: false, text: "The Statement of Capital Gain/Loss is missing; it's needed when the period has a sale" },
-  "period-differs": { check: "C2", unsupported: false, text: "covers a different period from the Transaction Statement" },
+  "period-differs": { check: "C2", unsupported: false, text: "covers a different period" },
   "as-of-differs": { check: "C2", unsupported: false, text: "isn't as of the period's last day" },
   "client-code-differs": { check: "C2", unsupported: false, text: "is for a different client code from the other files" },
   "trade-date-outside": { check: "C2", unsupported: false, text: "has a trade dated outside the period" },
@@ -74,7 +79,7 @@ const CODES = {
   "set-date-order": { check: "C1", unsupported: false, text: "has a row whose Set Date is earlier than the row before it; Bank Book rows are in settlement order" },
   // Securities (spec §5)
   "name-two-isins": { check: undefined, unsupported: false, text: "names one security with two different ISINs" },
-  "name-without-isin": { check: undefined, unsupported: false, text: "has a traded security whose ISIN isn't in the dropped files; add Open Lots or the Statement of Capital Gain/Loss that lists it" },
+  "name-without-isin": { check: undefined, unsupported: false, text: MISSING_TRADE_ISIN_TEXT },
 } as const satisfies Record<string, { check: "C1" | "C2" | undefined; unsupported: boolean; text: string }>;
 
 export type ProblemCode = keyof typeof CODES;
@@ -94,7 +99,7 @@ export interface Problem {
   line?: number;
   /** 1-based column (field) number. */
   column?: number;
-  /** Fixed text built only from the fields above. */
+  /** Fixed text with positions and, for period mismatches, the compared dates. */
   message: string;
 }
 
@@ -106,7 +111,7 @@ export interface Position {
   column?: number;
 }
 
-export function problem(code: ProblemCode, at: Position = {}): Problem {
+export function problem(code: ProblemCode, at: Position = {}, detail?: string): Problem {
   const def = CODES[code];
   const where: string[] = [];
   if (at.file !== undefined) where.push(`File ${at.file}${at.report ? ` (${REPORT_NAMES[at.report]})` : ""}`);
@@ -116,6 +121,7 @@ export function problem(code: ProblemCode, at: Position = {}): Problem {
   const startsWithSubject = def.text[0] === def.text[0].toUpperCase();
   let message = startsWithSubject ? `${def.text}.` : `${where.length ? where.join(", ") : "A file"} ${def.text}.`;
   if (startsWithSubject && where.length) message = `${where.join(", ")}: ${message}`;
+  if (detail) message += ` ${detail}`;
   if (def.unsupported) message += ` ${UNSUPPORTED}`;
   const out: Problem = { code, message };
   if (def.check) out.check = def.check;

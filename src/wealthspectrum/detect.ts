@@ -77,6 +77,9 @@ export function detect(recs: Rec[]): { kind: ReportKind; headerOk: boolean; head
   return l && { kind: l.kind, headerOk: l === exact, headerRecord: l.headerRecord };
 }
 
+const STANDARD_OL_HEADER = ",Account,Buy Date,Quantity,Unit Cost,Total Cost,Price,Market Value,Unrealized Gain/Loss,No.of Days Held,";
+const STANDARD_OL_HEADER_RECORD = 7;
+
 /** Reads one dropped file. `file` is its 1-based position in the drop. A file over the input budget
  * (limits.ts) is refused before it's read. */
 export function readReport(text: string, file: number): FileResult {
@@ -128,7 +131,12 @@ export function parseReport(text: string, file: number): ParsedFile {
   const r = new FileReader(file, d.kind);
   if (!d.headerOk) {
     const at = recs[d.headerRecord];
-    r.add("header-changed", at ?? recs[recs.length - 1]);
+    const standardHeader = recs[STANDARD_OL_HEADER_RECORD];
+    if (d.kind === "openLots" && isRow(standardHeader, STANDARD_OL_HEADER)) {
+      r.add("standard-open-lots", standardHeader);
+    } else {
+      r.add("header-changed", at ?? recs[recs.length - 1]);
+    }
     return { file, kind: d.kind, problems: r.problems };
   }
   let report: ParsedReport | undefined;
