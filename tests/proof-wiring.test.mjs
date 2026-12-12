@@ -1342,33 +1342,42 @@ for (const scenario of ["persistent", "retry succeeds", "write fails", "fallback
     const runner = await realhost(work, { privateRun: true, port: 18088, dependencies: host.dependencies });
     let cleanupFailed = false;
     let scored = false;
-    const run = runner.withServer("ui", Buffer.alloc(0), async () => {}, {
-      symbols: [],
-      onCleanupFailure: () => { cleanupFailed = true; },
-      async onConsole() {
-        host.calls.push("console scoring");
-        scored = true;
-        assert.equal(JSON.parse(await readFile(path, "utf8")).state,
-          succeeds || scenario === "write fails" ? "pending" : "unconfirmed");
-        assert.equal(host.recovery.length, succeeds ? 0 : 1);
-      },
-    });
-    if (fallback) {
-      await assert.rejects(run, { message: "browser-close" });
-      assert.equal(cleanupFailed, true);
-    } else {
-      await run;
-    }
-    assert.equal(scored, !fallback);
-    assert.deepEqual(host.calls.filter((call) => ["network remove", "recovery notice", "console scoring"].includes(call)),
-      ["network remove", "network remove", ...succeeds ? [] : ["recovery notice"], ...fallback ? [] : ["console scoring"]]);
-    if (scenario === "write fails") {
-      assert.deepEqual(JSON.parse(host.recovery[0]), {
-        code: "docker-recovery", daemonId, containerId: container,
-        containerName: host.containerName, networkName: host.networkName,
+    let cleanedUp;
+    try {
+      const run = runner.withServer("ui", Buffer.alloc(0), async () => {}, {
+        symbols: [],
+        onCleanupFailure: () => { cleanupFailed = true; },
+        async onConsole() {
+          host.calls.push("console scoring");
+          scored = true;
+          assert.equal(JSON.parse(await readFile(path, "utf8")).state,
+            succeeds || scenario === "write fails" ? "pending" : "unconfirmed");
+          assert.equal(host.recovery.length, succeeds ? 0 : 1);
+        },
       });
+      if (fallback) {
+        await assert.rejects(run, { message: "browser-close" });
+        assert.equal(cleanupFailed, true);
+        // Published by the teardown itself, before the final cleanup could rewrite the record.
+        assert.equal(JSON.parse(await readFile(path, "utf8")).state, "unconfirmed");
+        assert.equal(host.recovery.length, 1);
+      } else {
+        await run;
+      }
+      assert.equal(scored, !fallback);
+      assert.deepEqual(host.calls.filter((call) => ["network remove", "recovery notice", "console scoring"].includes(call)),
+        ["network remove", "network remove", ...succeeds ? [] : ["recovery notice"], ...fallback ? [] : ["console scoring"]]);
+      if (scenario === "write fails") {
+        assert.deepEqual(JSON.parse(host.recovery[0]), {
+          code: "docker-recovery", daemonId, containerId: container,
+          containerName: host.containerName, networkName: host.networkName,
+        });
+      }
+    } finally {
+      // Always restore TMPDIR and run the final cleanup, even after a failed assertion above.
+      cleanedUp = runner.cleanup();
     }
-    assert.equal(runner.cleanup(), succeeds);
+    assert.equal(cleanedUp, succeeds);
     assert.equal(host.recovery.length, succeeds ? 0 : scenario === "write fails" ? 2 : 1);
     if (succeeds) {
       assert.equal(stage, 1);
