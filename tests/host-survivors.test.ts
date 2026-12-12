@@ -92,7 +92,7 @@ test("survivors: the index holds ISINs only, and a confirmation after one interr
   host.storage.delete(INDEX_KEY);
   const w = world();
   host.tickers = w.host.tickers;
-  const s = await suggestListings(host, IND);
+  const s = await suggestListings(host, IND, "MADE-UP INDUSTRIES");
   let crash = true;
   host.hooks.push((e) => {
     if (crash && e.name === "storageSet" && e.phase === "before" && String(e.args[0]).startsWith("listing:")) throw new Error("crash");

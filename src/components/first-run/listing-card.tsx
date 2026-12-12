@@ -6,7 +6,7 @@ import { useId, useState } from "react";
 import type { ListingOption, ListingSuggestions, OptionIssue } from "../../host/index.ts";
 
 export const OPTION_ISSUES: Record<OptionIssue, string> = {
-  "not-nse": "NSE listing preferred when available",
+  "not-nse": "not an NSE listing (NSE is preferred when available)",
   "not-inr": "not quoted in INR",
   "no-canonical": "Wealthfolio didn't give this result's listing",
   "listing-taken": "already confirmed for another security",

@@ -354,11 +354,11 @@ test("listings: canonical instrument types and the ISIN's kind", () => {
 test("listings: only valid ISINs are searched; the top NSE INR result is preselected, never a BSE one ranked first or a look-alike", async () => {
   const w = world();
   // The made-up tickers rank BSE first for POW, and the AMC's share first for the ETF.
-  const pow = await suggestListings(w.host, POW);
+  const pow = await suggestListings(w.host, POW, "EXAMPLE POWER LTD");
   assert.deepEqual(pow.options.map((o) => [o.listing?.symbol, o.listing?.exchangeMic, o.blocked]), [["EXPOW", "XNSE", []], ["EXPOW", "XBOM", ["not-nse"]]]);
   assert.equal(pow.preselected, 0);
-  const etf = await suggestListings(w.host, ETF);
-  assert.deepEqual(etf.options.map((o) => [o.listing?.symbol, o.kind]), [["EXAMC", "differs"], ["EXETF", "fits"]]);
+  const etf = await suggestListings(w.host, ETF, "EXAMPLE NIFTY ETF");
+  assert.deepEqual(etf.options.map((o) => [o.listing?.symbol, o.kind]), [["EXAMC", "fits"], ["EXETF", "fits"]]);
   assert.equal(etf.preselected, 1, "the ETF, not its asset manager's share");
   assert.equal(etf.options[1].listing?.instrumentType, "EQUITY", "stored as Wealthfolio's canonical type");
   assert.equal(etf.options[1].listing?.symbol, "EXETF", "the canonical symbol, not the provider's .NS");
@@ -376,7 +376,7 @@ test("listings: only valid ISINs are searched; the top NSE INR result is presele
 
 const optionFor = async (w: ReturnType<typeof world>, isin: string): Promise<ListingOption> => {
   const s = await suggestListings(w.host, isin);
-  return s.options[s.preselected!];
+  return s.options.find((o) => !o.blocked.length && o.kind === "fits")!;
 };
 
 test("listings: each listing and each asset maps to one ISIN; a mapping with imported activities can't change", async () => {
