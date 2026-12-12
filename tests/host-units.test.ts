@@ -763,3 +763,15 @@ test("listings: an exchange symbol assigned to another share class cannot be con
   assert.deepEqual(ranked.options[0]?.blocked, ["other-isin"]);
   assert.equal(ranked.preselected, undefined);
 });
+
+test("listings: Yahoo share-class spelling matches the exchange symbol with provider-name evidence", async () => {
+  const { host } = world();
+  const result = {
+    symbol: "MOONWORK-B.NS", canonicalSymbol: "MOONWORK.B", canonicalExchangeMic: "XNSE",
+    currency: "INR", quoteType: "EQUITY", shortName: "Moonwork Limited",
+  };
+  const isin = "INE99ZZ01015";
+  const table = { [isin]: ["MOONWORK-B", "", "share", "Moonwork Limited"] };
+  assert.equal((await rankResults(host, isin, [result], "Moonwork Ltd", table)).preselected, 0);
+  assert.equal((await rankResults(host, isin, [result], "Cloudwork Ltd", table)).preselected, undefined);
+});

@@ -27,7 +27,7 @@ import type { Listing, Listings } from "../core/index.ts";
 import { isIsin } from "../wealthspectrum/csv.ts";
 import { type AccountList, listActivitiesOf, readAccounts, validAccountId } from "./accounts.ts";
 import { HostError, asHostError } from "./errors.ts";
-import { rustTrim } from "./identity.ts";
+import { exchangeSymbol, rustTrim } from "./identity.ts";
 import { utf8, validAssetId } from "./ids.ts";
 import type { KeyedQueue } from "./lock.ts";
 import { isAddonRow } from "./normalise.ts";
@@ -436,6 +436,12 @@ function isNse(result: SearchResult, normalized: string, isin: string, table: Ex
   return listing !== undefined && listingIssues(listing).length === 0 && !belongsToAnotherIsin(table, isin, listing);
 }
 
+function matchesTableSymbol(listing: StoredListing, nse?: string, bse?: string): boolean {
+  const mic = listing.exchangeMic;
+  const symbol = mic === NSE_MIC ? nse : mic === BSE_MIC ? bse : undefined;
+  return Boolean(symbol && exchangeSymbol(listing.symbol, mic) === exchangeSymbol(symbol, mic));
+}
+
 const symbolOwners = new WeakMap<ExchangeTable, Map<string, string>>();
 function belongsToAnotherIsin(table: ExchangeTable, isin: string, listing: StoredListing): boolean {
   let owners = symbolOwners.get(table);
@@ -444,13 +450,13 @@ function belongsToAnotherIsin(table: ExchangeTable, isin: string, listing: Store
     for (const [owner, [nse, bse]] of Object.entries(table)) {
       for (const [mic, symbol] of [[NSE_MIC, nse], [BSE_MIC, bse]]) {
         if (!symbol) continue;
-        const key = `${mic}:${symbol.toUpperCase()}`;
+        const key = `${mic}:${exchangeSymbol(symbol, mic)}`;
         owners.set(key, owners.has(key) ? "" : owner);
       }
     }
     symbolOwners.set(table, owners);
   }
-  const owner = owners.get(`${listing.exchangeMic}:${listing.symbol.toUpperCase()}`);
+  const owner = owners.get(`${listing.exchangeMic}:${exchangeSymbol(listing.symbol, listing.exchangeMic)}`);
   return owner !== undefined && owner !== isin;
 }
 
@@ -477,8 +483,7 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
     }
     const namedEtf = [result.longName, result.shortName].some((value) =>
       typeof value === "string" && (/ETF|BEES/i.test(value) || normalizeName(value) === normalizeName(name)));
-    const exactEtf = listing !== undefined && ((listing.exchangeMic === NSE_MIC && listing.symbol === nse)
-      || (listing.exchangeMic === BSE_MIC && listing.symbol === bse));
+    const exactEtf = listing !== undefined && matchesTableSymbol(listing, nse, bse);
     options.push({ result, listing, blocked, owner, kind: etf && !isExistingResult(result) && (namedEtf || exactEtf) && supportedKind(result) ? "fits" : kindOf(isin, result) });
   }
   const top = (o: ListingOption) => o.listing?.exchangeMic === NSE_MIC && o.listing.quoteCcy === INR;
@@ -486,7 +491,7 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
   const symbol = nse || (!hasNse ? bse : undefined);
   const matches = ordered.filter(({ listing, result }) => {
     const identity = symbol
-      ? listing?.exchangeMic === (nse ? NSE_MIC : BSE_MIC) && listing.symbol.toUpperCase() === symbol.toUpperCase()
+      ? listing !== undefined && listing.exchangeMic === (nse ? NSE_MIC : BSE_MIC) && matchesTableSymbol(listing, nse, bse)
       : listing?.exchangeMic === NSE_MIC && listing.quoteCcy === INR;
     return identity && nameMatches(result, normalized);
   });

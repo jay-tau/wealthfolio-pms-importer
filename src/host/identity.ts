@@ -131,3 +131,19 @@ export const checkedSymbol = (symbol: string, mic = "XNSE"): string => parseOnIn
 
 /** The symbol 3.13.1's `import` gives a new equity asset on XNSE or XBOM (canonicalize_market_identity): trimmed and upper-cased, a matching suffix stripped. */
 export const createdSymbol = (symbol: string, mic = "XNSE"): string => parseOnIndianExchange(rustTrim(symbol).toUpperCase(), mic).toUpperCase();
+
+/** Yahoo's share-class notation as 3.13.1's resolver reads it (`yahoo_equity_provider_base_to_canonical`): `ABC-A` is `ABC.A`. */
+export function shareClassSymbol(symbol: string): string {
+  const s = symbol.trim();
+  const at = s.lastIndexOf("-");
+  if (at <= 0) return s;
+  const cls = s.slice(at + 1);
+  return /^[A-Za-z]$/.test(cls) ? `${s.slice(0, at)}.${cls}` : s;
+}
+
+/** Exchange table symbols and provider symbols use the same Yahoo identity for this venue. */
+export function exchangeSymbol(symbol: string, mic: string): string {
+  const suffix = mic === "XNSE" ? ".NS" : mic === "XBOM" ? ".BO" : undefined;
+  const base = suffix ? stripSuffix(symbol, suffix) ?? symbol : symbol;
+  return shareClassSymbol(base).toUpperCase();
+}

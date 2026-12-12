@@ -89,7 +89,7 @@ import { ADDON_ID, STORAGE_PAYLOAD_LIMIT, canonicalSeconds, effectiveTimezone, f
 import { Fraction } from "../core/fraction.ts";
 import { Decimal } from "../wealthspectrum/decimal.ts";
 import { type RustDecimal, effectiveContractMultiplier, rustDecimalF64, rustDecimalFromStr } from "./rust-decimal.ts";
-import { checkedSymbol, createdSymbol, rustTrim } from "./identity.ts";
+import { checkedSymbol, createdSymbol, rustTrim, shareClassSymbol } from "./identity.ts";
 import type {
   CheckedRow, HostAccount, HostActivity, HostAsset, HostHolding, HostPort, ImportResult, ImportRow, NewAccount, SearchResult,
 } from "./port.ts";
@@ -210,15 +210,6 @@ function sufficientMetadata(r: Record<string, unknown>): boolean {
   if (type !== "EQUITY") return true;
   return String(r.exchangeMic ?? "").trim() !== "" || /\.(NS|BO)$/i.test(String(r.symbol ?? "").trim());
 }
-/** Yahoo's share-class notation as 3.13.1's resolver reads it (`yahoo_equity_provider_base_to_canonical`): `ABC-A` is `ABC.A`. */
-function shareClassSymbol(symbol: string): string {
-  const s = symbol.trim();
-  const at = s.lastIndexOf("-");
-  if (at <= 0) return s;
-  const cls = s.slice(at + 1);
-  return /^[A-Za-z]$/.test(cls) ? `${s.slice(0, at)}.${cls}` : s;
-}
-
 /** ASCII letters in capitals, others as they are (SQLite's UPPER, and Rust's `eq_ignore_ascii_case`). */
 const asciiUpper = (v: string) => v.replace(/[a-z]/g, (c) => c.toUpperCase());
 
