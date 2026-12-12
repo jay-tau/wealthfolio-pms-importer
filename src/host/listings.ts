@@ -371,6 +371,7 @@ export interface ListingOption {
   listing: StoredListing | undefined;
   /** Reasons it can't be confirmed; empty when it can. */
   blocked: OptionIssue[];
+  owner?: string;
   /**
    * Whether its class fits the ISIN's: "differs" (an asset manager's share for its ETF) and "unknown"
    * (an existing asset, whose stored type doesn't say) are confirmable, never preselected.
@@ -436,8 +437,8 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
     const listing = listingOf(result);
     const blocked = listingIssues(listing);
     if (hasNse && listing?.exchangeMic === BSE_MIC) blocked.push("not-nse");
+    const owner = listing && blocked.length === 0 ? await listingOwner(host, listing) : undefined;
     if (listing && blocked.length === 0) {
-      const owner = await listingOwner(host, listing);
       if (owner !== undefined && owner !== isin) blocked.push("listing-taken");
     }
     if (result.existingAssetId) {
@@ -448,7 +449,7 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
       typeof value === "string" && (/ETF|BEES/i.test(value) || normalizeName(value) === normalizeName(name)));
     const exactEtf = listing !== undefined && ((listing.exchangeMic === NSE_MIC && listing.symbol === nse)
       || (listing.exchangeMic === BSE_MIC && listing.symbol === bse));
-    options.push({ result, listing, blocked, kind: etf && (namedEtf || exactEtf) && supportedKind(result) ? "fits" : kindOf(isin, result) });
+    options.push({ result, listing, blocked, owner, kind: etf && (namedEtf || exactEtf) && supportedKind(result) ? "fits" : kindOf(isin, result) });
   }
   const top = (o: ListingOption) => o.listing?.exchangeMic === NSE_MIC && o.listing.quoteCcy === INR;
   const ordered = [...options.filter(top), ...options.filter((o) => !top(o))];
@@ -614,6 +615,7 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
       if (block) return { ok: false, reason: block };
     }
     const owner = await listingOwner(host, listing);
+    if (requireUnmapped && owner !== option.owner) return { ok: false, reason: "changed" };
     if (owner !== undefined && owner !== isin) return { ok: false, reason: "listing-taken" };
     if (option.result.existingAssetId) {
       const assetHolder = await assetOwner(host, option.result.existingAssetId);
@@ -623,7 +625,10 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     await addToIndex(host, isin);
     const ownerKey = listingOwnerKey(listing.exchangeMic, listing.symbol);
     groupStarts("listing-owner");
+    // The final read and write still have the single-call race accepted in §7.2.
+    if (requireUnmapped && await readListing(host, isin)) return { ok: false, reason: "changed" };
     const ownerNow = await listingOwner(host, listing);
+    if (requireUnmapped && ownerNow !== option.owner) return { ok: false, reason: "changed" };
     if (ownerNow !== undefined && ownerNow !== isin) return { ok: false, reason: "listing-taken" };
     await storageWrite(host, ownerKey, isin);
     // The mapping's own validation group: on a change, the whole guard again (accounts, records,
