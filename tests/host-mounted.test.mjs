@@ -818,7 +818,7 @@ test("mounted: a listing another card confirms is ranked again on the cards that
     });
     // Both ISINs' searches find the shared listing first; the second also finds one of its own.
     window.harness.host.tickers = [
-      { isins: ["INE000X01014", "INE000Y01012"], result: t("EXSHR", "SHARED MADE-UP LTD") },
+      { isins: ["INE000X01014", "INE000Y01012"], result: { ...t("EXSHR", "SHARED MADE-UP LTD"), shortName: "EXAMPLE INDUSTRIES LTD" } },
       { isins: ["INE000Y01012"], result: t("EXPOW", "EXAMPLE POWER LTD") },
     ];
   });
@@ -829,7 +829,7 @@ test("mounted: a listing another card confirms is ranked again on the cards that
     return [...card.querySelectorAll("label")].map((l) => ({ text: l.textContent.slice(0, 5), checked: l.querySelector("input").checked, disabled: l.querySelector("input").disabled }));
   });
   await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
-  assert.deepEqual((await radios()).map((r) => [r.text, r.checked]), [["EXSHR", true], ["EXPOW", false]], "both cards start on the shared listing");
+  assert.deepEqual((await radios()).map((r) => [r.text, r.checked]), [["EXSHR", false], ["EXPOW", true]], "only the name match is selected");
   const searches = await p.evaluate(() => window.harness.host.calls.filter((c) => c === "searchTicker").length);
   await p.getByRole("button", { name: "Confirm this listing" }).first().click();
   await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 1);
@@ -1153,7 +1153,7 @@ test("mounted: a search whose ranking read ownership before another card's answe
       quoteType: "EQUITY", shortName: name, longName: name, score: 1,
     });
     window.harness.host.tickers = [
-      { isins: ["INE000X01014"], result: t("EXSHR", "SHARED MADE-UP LTD") },
+      { isins: ["INE000X01014"], result: { ...t("EXSHR", "SHARED MADE-UP LTD"), shortName: "EXAMPLE INDUSTRIES LTD" } },
       { result: t("EXSLW", "SLOW MADE-UP LTD") },
       { isins: ["INE000Y01012"], result: t("EXPOW", "EXAMPLE POWER LTD") },
     ];
@@ -1188,7 +1188,7 @@ test("mounted: a search whose ranking read ownership before another card's answe
   await p.getByText("SLOW MADE-UP LTD", { exact: false }).waitFor();
   await p.waitForTimeout(200);
   const radios = await p.evaluate(() => [...document.querySelectorAll("fieldset label")].map((l) => ({ text: l.textContent.slice(0, 5), checked: l.querySelector("input").checked, disabled: l.querySelector("input").disabled })));
-  assert.deepEqual(radios, [{ text: "EXSHR", checked: false, disabled: true }, { text: "EXSLW", checked: true, disabled: false }], "taken meanwhile: shown taken");
+  assert.deepEqual(radios, [{ text: "EXSHR", checked: false, disabled: true }, { text: "EXSLW", checked: false, disabled: false }], "taken meanwhile: shown taken");
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();
@@ -1349,7 +1349,7 @@ const sharedTickers = (p) => p.evaluate(() => {
     quoteType: "EQUITY", shortName: name, longName: name, score: 1,
   });
   window.harness.host.tickers = [
-    { isins: ["INE000X01014"], result: t("EXSHR", "SHARED MADE-UP LTD") },
+    { isins: ["INE000X01014"], result: { ...t("EXSHR", "SHARED MADE-UP LTD"), shortName: "EXAMPLE INDUSTRIES LTD" } },
     { result: t("EXSLW", "SLOW MADE-UP LTD") },
     { isins: ["INE000Y01012"], result: t("EXPOW", "EXAMPLE POWER LTD") },
   ];
@@ -1395,7 +1395,7 @@ test("mounted: a search that settles in the same batch as the read after another
   await p.getByText("SLOW MADE-UP LTD", { exact: false }).waitFor();
   await p.waitForTimeout(300);
   const radios = await p.evaluate(() => [...document.querySelectorAll("fieldset label")].map((l) => ({ text: l.textContent.slice(0, 5), checked: l.querySelector("input").checked, disabled: l.querySelector("input").disabled })));
-  assert.deepEqual(radios, [{ text: "EXSHR", checked: false, disabled: true }, { text: "EXSLW", checked: true, disabled: false }], "taken by the other card: shown taken");
+  assert.deepEqual(radios, [{ text: "EXSHR", checked: false, disabled: true }, { text: "EXSLW", checked: false, disabled: false }], "taken by the other card: shown taken");
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();
