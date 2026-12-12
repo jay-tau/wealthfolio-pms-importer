@@ -99,7 +99,9 @@ async function reset() {
 const button = (name) => frame.getByRole("button", { name, exact: true });
 
 /** Drops the files (by kind → fixture path) through the page's file input, each under a made-up name. */
-async function dropFiles(files) {
+async function dropFiles(files, { append = false } = {}) {
+  const clear = button("Clear all");
+  if (!append && await clear.count()) await clear.click();
   const paths = Array.isArray(files) ? files : Object.values(files);
   const payload = paths.map((p, i) => {
     const name = `private-statement-${++drops}-${i}.csv`;

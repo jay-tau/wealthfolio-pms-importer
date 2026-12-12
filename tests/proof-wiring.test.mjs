@@ -1890,6 +1890,7 @@ test("private build deadline kills the subprocess group and waits for exit", asy
 
 function importableFrame(uploads, scenario, onImport) {
   let drop = 0;
+  let selected = true;
   let imported = false;
   let displaced = false;
   const id = () => String(scenario === "fresh" ? 0 : displaced ? drop + 10 : drop);
@@ -1914,8 +1915,15 @@ function importableFrame(uploads, scenario, onImport) {
   return {
     evaluate: (callback, arg) => structuredClone(evaluate(callback, arg)),
     waitForFunction: async (callback, arg) => { assert.ok(evaluate(callback, arg)); },
+    getByRole(role, options) {
+      assert.equal(role, "button");
+      assert.deepEqual(options, { name: "Clear all", exact: true });
+      return { count: async () => Number(selected), click: async () => { selected = false; } };
+    },
     locator(selector) {
       if (selector === 'input[type="file"]') return { setInputFiles: async (files) => {
+        assert.equal(selected, false);
+        selected = true;
         assert.equal(files, uploads[drop].buffers);
         drop++;
         imported = false;

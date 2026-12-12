@@ -281,7 +281,7 @@ export function ImportPage({ deps, spawn }: {
         if (o.kind === "imported") {
           selected.current = [];
           pending.current = [];
-          shown.current = { id: ++drops.current, imported: true };
+          shown.current = { id: dropId, imported: true };
           setReplacement("");
           setDrop(undefined);
           setAccountId(undefined);
