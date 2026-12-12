@@ -320,6 +320,18 @@ export function ImportPage({ deps, spawn }: {
       <h1 className="text-2xl font-semibold">{TEXT.title}</h1>
       <DropZone disabled={writingNow} onFiles={(f) => void onFiles(f)} />
       <ReportChecklist drop={drop} />
+      {replacement && <p role="status">{replacement}</p>}
+      {selected.current.length > 0 && (
+        <ul aria-label="Selected files">
+          {selected.current.map(({ digest, kind }, index) => (
+            <li key={digest}>
+              File {index + 1}: {kind ? REPORT_NAMES[kind] : "not recognised"}{" "}
+              <Button type="button" variant="outline" disabled={writingNow}
+                aria-label={`Remove file ${index + 1}`} onClick={() => void onFiles([], index)}>×</Button>
+            </li>
+          ))}
+        </ul>
+      )}
       {busy && (
         <div role="status" aria-busy="true" className="flex items-center gap-3 text-sm">
           <span>{STAGE_TEXT[busy.stage]}</span>
