@@ -1556,7 +1556,8 @@ Step 8's reading of the page:
   and nothing checks that drop again (a Settings change included) until "Check again" or a new drop.
   A host error while checking shows its fixed text and "Read Wealthfolio again".
 - **First run.** Step 7's questions come between reading the files and checking them; when nothing
-  is left to ask (a remembered account, every listing confirmed), the check starts at once. The
+  is left to ask (a remembered account, every listing confirmed), the check starts after discovery
+  finishes and the write turn is free. The
   account the questions settle is the one checked and imported into. Read-only discovery leaves
   file controls enabled. Creating the salt holds the write turn through its read-back.
 - **Check screen.** As in step 3 above and §6: every check C1–C11, the refusals of no check, and
@@ -1598,7 +1599,9 @@ Step 8's reading of the page:
   first-run answers, including Repair and single or bulk listing confirmation, hold it through
   read-back. Clearing a deleted asset holds it until its outcome shows. While a write holds the turn,
   the page rejects competing writes and disables file controls. A check waits for the turn to end,
-  including a check requested by first-run discovery or by a Settings change.
+  including a check requested by first-run discovery or by a Settings change. Claiming the write
+  turn invalidates earlier discovery and queued automatic checks. First-run answers reconcile
+  with a fresh read, and a Settings write restarts discovery after read-back if still needed.
 
 ## 9. Unsupported rows
 

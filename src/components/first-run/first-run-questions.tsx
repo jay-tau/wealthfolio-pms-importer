@@ -258,8 +258,9 @@ function Session({ deps, statement, onDone, onBusy, isCurrent }: { deps: HostDep
     };
   }, []);
 
-  // Each card's automatic search runs once.
+  // Each card's automatic search runs once unless a write invalidates it.
   useEffect(() => {
+    if (onBusy && acting.current) return;
     for (const q of currentQuestions.current) {
       if (searchedCards.current.has(q.isin)) continue;
       searchedCards.current.add(q.isin);
@@ -268,7 +269,7 @@ function Session({ deps, statement, onDone, onBusy, isCurrent }: { deps: HostDep
         () => active() &&
           currentQuestions.current.some((question) => question.isin === q.isin)), true, q.name);
     }
-  }, [deps, state, searchFor, isCurrent]);
+  }, [deps, state, searchFor, isCurrent, busy, onBusy]);
 
   const account = state?.account;
   // Local answers are set only during a write and cleared by the read after it: they stand in for
@@ -286,6 +287,12 @@ function Session({ deps, statement, onDone, onBusy, isCurrent }: { deps: HostDep
   const act = async (f: () => Promise<void>, reconcile = true) => {
     if (retired.current || acting.current || onBusy?.(true) === false) return;
     acting.current = true;
+    for (const isin of searchedCards.current) {
+      if (onBusy && !manualCards.has(isin) && settledNow.current.get(isin) === "searching") {
+        latest.current.set(isin, (latest.current.get(isin) ?? 0) + 1);
+        searchedCards.current.delete(isin);
+      }
+    }
     // A read still in flight began before this answer: its reply is dropped, and the read after the
     // answer waits for it to settle (one at a time).
     epoch.current += 1;

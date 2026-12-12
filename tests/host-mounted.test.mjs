@@ -147,8 +147,8 @@ await esbuild.build({
         assert.ok(source.includes(marker));
         return { loader: "tsx", contents: source.replace(marker, marker + "\nwindow.beforeSearchRender?.(isin);")
           .replace('const approved = renderedMatches;', 'const approved = renderedMatches; window.beforeBatchValidation?.(settledNow.current);')
-          .replace("  // Each card's automatic search runs once.\n  useEffect(() => {", "  // Each card's automatic search runs once.\n  const discover = () => {")
-          .replace("  }, [deps, state, searchFor, isCurrent]);", "  };\n  useEffect(() => { discover(); window.captureDiscoveryEffect?.(discover); }, [deps, state, searchFor, isCurrent]);")
+          .replace("  // Each card's automatic search runs once unless a write invalidates it.\n  useEffect(() => {", "  // Each card's automatic search runs once unless a write invalidates it.\n  const discover = () => {")
+          .replace("  }, [deps, state, searchFor, isCurrent, busy, onBusy]);", "  };\n  useEffect(() => { discover(); window.captureDiscoveryEffect?.(discover); }, [deps, state, searchFor, isCurrent, busy, onBusy]);")
           .replace("        closeCard(isin);", "        closeCard(isin); window.afterCloseCard?.(isin);") };
       });
     },
