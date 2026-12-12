@@ -1,6 +1,6 @@
 import { readDrop, type Drop, type DropText } from "../wealthspectrum/index.ts";
-import { readReport, sniffKind } from "../wealthspectrum/detect.ts";
-import { LIMITS, limitProblem } from "../wealthspectrum/limits.ts";
+import { selectionKind } from "../wealthspectrum/detect.ts";
+import { LIMITS } from "../wealthspectrum/limits.ts";
 import { problem, type ReportKind } from "../wealthspectrum/problems.ts";
 
 export interface Selection {
@@ -32,9 +32,7 @@ export async function readSelection(candidates: readonly (Blob | undefined)[], s
   for (const [index, file] of candidates.entries()) {
     signal?.throwIfAborted();
     const text = await decode(file);
-    const kind = typeof text === "string" && !limitProblem(text, 1)
-      ? readReport(text, 1).kind ?? sniffKind(text, 1)
-      : undefined;
+    const kind = typeof text === "string" ? selectionKind(text) : undefined;
     const previous = kind === undefined ? -1 : files.findIndex((entry) => entry.kind === kind);
     const position = previous === -1 ? files.length : previous;
     if (previous !== -1) replacements.add(position);

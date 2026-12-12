@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readReport, sniffKind } from "../src/wealthspectrum/detect.ts";
+import { selectionKind } from "../src/wealthspectrum/detect.ts";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { constants } from "node:fs";
 import { open, readdir, realpath } from "node:fs/promises";
@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { accountKey, intervalKey, parseRecord, fifoReplay, problemReport, replaySet, type ActivityRow, type CheckReport } from "../src/core/index.ts";
 import { evaluateDrop, importDrop, normaliseActivities, periodGateReport, readListings, toCoreListings, tradedIsins, type Evaluation } from "../src/host/index.ts";
 import { readDrop, type Drop, type DropText, type ReportKind } from "../src/wealthspectrum/index.ts";
-import { LIMITS, limitProblem } from "../src/wealthspectrum/limits.ts";
+import { LIMITS } from "../src/wealthspectrum/limits.ts";
 import { answerFirstRun, TZ, world } from "../tests/support/host-world.ts";
 import { summary } from "../src/components/check-screen/view.ts";
 import { TEXT } from "../src/components/check-screen/texts.ts";
@@ -95,24 +95,22 @@ export async function offlineProof(directory: string, now = Date.now(), signal?:
     if (!files.length) throw new Error("empty-drop");
     if (files.length > LIMITS.files) throw new Error("unclean-drop");
     const digests = new Set<string>();
-    const kinds = new Set<ReportKind>();
+    const kinds: (ReportKind | undefined)[] = [];
     const texts: DropText[] = [];
     const buffers = [];
     for (const [index, file] of files.entries()) {
       signal?.throwIfAborted();
       const { buffer, digest } = await readCsv(join(path, file.name), signal);
       const text = decode(buffer);
-      const kind = typeof text === "string" && !limitProblem(text, 1)
-        ? readReport(text, 1).kind ?? sniffKind(text, 1)
-        : undefined;
-      if (digests.has(digest) || (kind !== undefined && kinds.has(kind))) throw new Error("unclean-drop");
+      const kind = typeof text === "string" ? selectionKind(text) : undefined;
+      if (digests.has(digest) || (kind !== undefined && kinds.includes(kind))) throw new Error("unclean-drop");
       digests.add(digest);
-      if (kind !== undefined) kinds.add(kind);
+      kinds.push(kind);
       texts.push(text);
       buffers.push({ name: `file-${index + 1}.csv`, mimeType: "text/csv", buffer });
     }
     signal?.throwIfAborted();
-    const parsed = readDrop(texts);
+    const parsed = readDrop(texts, kinds);
     input.push({ fileCount: files.length, buffers, texts, names: files.map((f) => f.name), parsed });
   }
   const isins = [...new Set(input.flatMap(({ parsed }) => parsed.statement ? tradedIsins(parsed.statement) : []))].sort();

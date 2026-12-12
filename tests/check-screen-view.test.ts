@@ -235,7 +235,7 @@ test("report limits distinguish range exports from required snapshots", () => {
   }
 });
 
-test("combined limit and missing-report guidance asks for the complete set again", () => {
+test("combined limit and missing-report guidance asks for the missing report", () => {
   const files = Object.entries(S01());
   for (const [extra, code] of [
     ["x".repeat(LIMITS.bytes), "file-too-large"],
@@ -260,7 +260,7 @@ test("combined limit and missing-report guidance asks for the complete set again
   assert.match(checkViews(problemReport(problems))[0].hint!, /Add the missing report for the same period/);
 });
 
-test("a numeric refusal with a missing report still asks for the complete set again", () => {
+test("a numeric refusal with a missing report still asks for the missing report", () => {
   const c1 = checkViews(problemReport([
     problem("number-too-large", { file: 1, report: "openLots" }),
     problem("missing-bank-book"),

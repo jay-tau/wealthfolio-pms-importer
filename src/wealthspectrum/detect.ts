@@ -89,6 +89,12 @@ export function readReport(text: string, file: number): FileResult {
   return kind === undefined ? { file, problems } : { file, kind, problems };
 }
 
+/** Classifies a selection candidate, including a report with a recognisable header and invalid body. */
+export function selectionKind(text: string): ReportKind | undefined {
+  if (limitProblem(text, 1)) return undefined;
+  return parseReport(text, 1).kind ?? sniffKind(text, 1);
+}
+
 /** The report kind from as few first records as identify it, so a second file of a kind can be
  * refused without reading the rest. Reading stops at the first exact match: the Capital Gain/Loss
  * header (record 1), or a report's title and header once both are read (by record 9). Only the
