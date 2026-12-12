@@ -164,6 +164,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   }, [deps]);
 
   const closeCard = useCallback((isin: string) => {
+    currentQuestions.current = currentQuestions.current.filter((question) => question.isin !== isin);
     latest.current.set(isin, (latest.current.get(isin) ?? 0) + 1);
     searchedCards.current.delete(isin);
     settledNow.current.delete(isin);
@@ -251,8 +252,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
 
   // Each card's automatic search runs once.
   useEffect(() => {
-    for (const q of state?.listingQuestions ?? []) {
-      if (answered.has(q.isin)) continue;
+    for (const q of currentQuestions.current) {
       if (searchedCards.current.has(q.isin)) continue;
       const searchId = (latest.current.get(q.isin) ?? 0) + 1;
       searchedCards.current.add(q.isin);
@@ -261,7 +261,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
         () => !retired.current && latest.current.get(q.isin) === searchId &&
           currentQuestions.current.some((question) => question.isin === q.isin)), true, q.name);
     }
-  }, [deps, state, searchFor, answered]);
+  }, [deps, state, searchFor]);
 
   const account = state?.account;
   // Local answers are set only during a write and cleared by the read after it: they stand in for
@@ -316,7 +316,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   // A refusal is the card's own (not a search's): rankings and reads after it keep it.
   const confirm = async (question: ListingQuestion, option?: ListingOption, batch = false) => {
     const { isin, mapping } = question;
-    setCards((current) => ({ ...current, [isin]: { ...current[isin], refusal: undefined } }));
+    setCards((current) => ({ ...current, [isin]: { ...(current[isin] ?? { search: 0, searching: true }), refusal: undefined } }));
     setListingRefusal(undefined);
     let refusal: string | undefined;
     let confirmed: StoredListing | undefined;
@@ -355,7 +355,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
       }
     }
     if (batch && refreshed === "read-failed" && !refusal) refusal = pageReadProblem.current;
-    setCards((current) => ({ ...current, [isin]: { ...current[isin], refusal } }));
+    setCards((current) => ({ ...current, [isin]: { ...(current[isin] ?? { search: 0, searching: true }), refusal } }));
     setListingRefusal(refusal ? { isin, text: refusal } : undefined);
     return refreshed === "ok" && !refusal;
   };

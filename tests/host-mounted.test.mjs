@@ -144,7 +144,10 @@ await esbuild.build({
         const marker = "settledNow.current.set(isin, suggestions);";
         assert.ok(source.includes(marker));
         return { loader: "tsx", contents: source.replace(marker, marker + "\nwindow.beforeSearchRender?.(isin);")
-          .replace('const approved = renderedMatches;', 'const approved = renderedMatches; window.beforeBatchValidation?.(settledNow.current);') };
+          .replace('const approved = renderedMatches;', 'const approved = renderedMatches; window.beforeBatchValidation?.(settledNow.current);')
+          .replace("  // Each card's automatic search runs once.\n  useEffect(() => {", "  // Each card's automatic search runs once.\n  const discover = () => {")
+          .replace("  }, [deps, state, searchFor]);", "  };\n  useEffect(() => { discover(); window.captureDiscoveryEffect?.(discover); }, [deps, state, searchFor]);")
+          .replace("        closeCard(isin);", "        closeCard(isin); window.afterCloseCard?.(isin);") };
       });
     },
   }],
@@ -2093,6 +2096,50 @@ test("mounted: reopening a question starts a new lookup and discards the old res
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
   assert.equal(await p.getByText("Old result").count(), 0);
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
+test("mounted: a previous discovery effect cannot restart the second confirmed card", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a, b]) => {
+    const { host } = window.harness;
+    const search = host.searchTicker.bind(host);
+    window.powerSearches = 0;
+    host.searchTicker = async (query) => {
+      if (query === "EXPOW") window.powerSearches++;
+      return search(query);
+    };
+    let previousEffect;
+    window.captureDiscoveryEffect = (discover) => {
+      if (host.storage.has("isin:" + a[1]) && !host.storage.has("isin:" + b[1])) previousEffect = discover;
+    };
+    const read = host.listAccounts.bind(host);
+    const held = new Promise((resolve) => { window.releaseBatchRead = resolve; });
+    host.listAccounts = async () => {
+      if (host.storage.has("isin:" + b[1])) {
+        window.batchReadHeld = true;
+        await held;
+      }
+      return read();
+    };
+    host.hooks.push(async ({ name, phase, args }) => {
+      if (name === "storageSet" && phase === "before" && args[0] === "isin:" + b[1]) {
+        while (!previousEffect) await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+    });
+    window.afterCloseCard = (isin) => {
+      if (isin === b[1]) previousEffect();
+    };
+    window.harness.firstRun(c, [a, b]);
+  }, [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => document.querySelectorAll("input[type=radio]:checked").length === 2);
+  await p.getByRole("button", { name: "Confirm all matched" }).click();
+  await p.waitForFunction(() => window.batchReadHeld);
+  assert.equal(await p.evaluate(() => window.powerSearches), 1);
+  await p.evaluate(() => window.releaseBatchRead());
   await quiet();
   await p.close();
   assert.deepEqual(errors, []);
