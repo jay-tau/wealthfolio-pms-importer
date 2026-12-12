@@ -44,14 +44,12 @@ checks against the statements, and select **Import** when it becomes available.
   Wealthfolio activities (trades, deposits, STT and small rounding entries) and checks them against
   the statements. **Import** turns on only when every check shows Passes or Nothing to check and
   nothing else blocks it. (#3, #4, #6, #7, #8, #9)
-- **Eleven checks, with what to compare.** The check screen marks each check Passes, Fails, Nothing
-  to check or Not checked. A failing check tells you what to do or what to compare, with file,
-  record and line references where available, and the results don't show your figures. (#7, #9)
-- **Safe to drop again.** On the same device, a re-drop skips activities already imported when the
-  overlapping history matches. To finish an import that stopped, drop the same files again, select
-  **Check again** if asked to wait, then **Finish the import** when it becomes available. To start
-  over, delete only the activities the add-on imported into that account, confirm **Forget this
-  account…**, and import again from inception. (#6, #8, #9)
+- **Eleven checks, with the rows to compare.** The check screen marks each check Passes, Fails,
+  Nothing to check or Not checked. A failing check explains the problem and, where it can, names the
+  rows to compare by file, record and line, without showing your figures. (#7, #9)
+- **Safe to drop again.** On the same device, importing an overlapping period again sends only new
+  activities when the overlapping history matches, and an import that stopped can be finished from
+  the same files. **Forget this account…** under Settings starts an account over. (#6, #8, #9)
 
 ### Upgrading
 
