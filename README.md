@@ -88,6 +88,8 @@ Replace `<version>` with the downloaded version in the command for your platform
 
 ### Refresh the listing table
 
+Automatic lookup can send printed security names, exchange identifiers and ISINs to market-data providers.
+
 Save the equity and ETF CSVs from [NSE Securities available for trading](https://www.nseindia.com/market-data/securities-available-for-trading)
 as `EQUITY_L.csv` and `eq_etfseclist.csv`. From [BSE List of Scrips](https://www.bseindia.com/corporates/List_Scrips.html),
 export Equity T+1 and MF/ETF with Active selected as `bse-Equity.csv` and `bse-MF.csv`.

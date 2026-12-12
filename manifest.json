@@ -56,7 +56,7 @@
     {
       "category": "market-data",
       "functions": ["searchTicker"],
-      "purpose": "Find each security's NSE listing by the ISIN printed on the reports, or by what you type"
+      "purpose": "Find listings using printed security names, exchange identifiers, ISINs, or what you type"
     },
     {
       "category": "assets",

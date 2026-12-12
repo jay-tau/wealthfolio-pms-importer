@@ -562,10 +562,17 @@ export async function suggestListings(host: HostPort, isin: string, name = "", s
     }
   };
   const [nse, bse] = exchangeEntry(isin, table) ?? [];
+  const exact = () => results.some((result) => {
+    const listing = listingOf(result);
+    return listing && matchesTableSymbol(listing, nse, nse ? undefined : bse);
+  });
   if (nse || bse) await append(nse || bse);
-  await append(isin);
-  for (const result of [...results]) await append(result.canonicalSymbol ?? result.symbol);
-  await append(name);
+  if (!exact()) await append(isin);
+  for (const result of [...results]) {
+    if (exact()) break;
+    if (!isExistingResult(result)) await append(result.canonicalSymbol ?? result.symbol);
+  }
+  if (!exact()) await append(name);
   const ranked = await rankResults(host, isin, results, name, table);
   return loaded ? ranked : { ...ranked, tableUnavailable: true };
 }
