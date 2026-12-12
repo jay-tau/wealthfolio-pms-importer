@@ -1,10 +1,10 @@
 // Problems the builder finds (spec §3.7, §5). Like the parser's problems, each carries only
 // positions and a fixed description, never a cell value, ISIN, name or timezone text (spec §10).
 
-import { REPORT_NAMES, type ReportKind } from "../wealthspectrum/problems.ts";
+import { MISSING_TRADE_ISIN_TEXT, REPORT_NAMES, type ReportKind } from "../wealthspectrum/problems.ts";
 
 const CODES = {
-  "no-isin": "has a traded security whose ISIN isn't in the dropped files; add Open Lots or the Statement of Capital Gain/Loss that lists it",
+  "no-isin": MISSING_TRADE_ISIN_TEXT,
   "no-listing": "has a traded security without a confirmed NSE listing; confirm its listing first",
   "order-ambiguous":
     "has two same-day trades of one security on the same side with different settlement dates and different prices or quantities, so their order can't be fixed across imports",

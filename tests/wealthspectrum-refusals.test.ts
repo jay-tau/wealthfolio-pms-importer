@@ -219,6 +219,7 @@ test("spec §5: one name with two ISINs, and a traded name without an ISIN in th
   // A trade in a security neither Open Lots nor Capital Gain/Loss lists.
   const none = s01({ "transaction-statement": line(14, (l) => l.replace("EXAMPLE INDUSTRIES LTD", "EXAMPLE MYSTERY LTD")) });
   assert.deepEqual(codes(none.problems), [["name-without-isin", 1, 11]]);
+  assert.match(none.problems[0].message, /Drop the complete set for the same period again/);
   assert.ok([...two.problems, ...none.problems].every((p) => p.check === undefined && !p.message.includes("EXAMPLE")));
 });
 

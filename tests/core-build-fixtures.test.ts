@@ -303,7 +303,7 @@ test("an unknown timezone, a missing listing and a missing ISIN are typed proble
 
   const noIsin = build({ ...st, isinByName: new Map([...st.isinByName].filter(([name]) => name !== "EXAMPLE NIFTY 50 ETF")) }, LISTINGS, TZ);
   assert.deepStrictEqual(noIsin.problems, at("no-isin",
-    "has a traded security whose ISIN isn't in the dropped files; add Open Lots or the Statement of Capital Gain/Loss that lists it", "EXAMPLE NIFTY 50 ETF"));
+    "has a traded security whose ISIN isn't in the dropped files. Drop the complete set for the same period again, including an Open Lots report or Statement of Capital Gain/Loss that lists the security", "EXAMPLE NIFTY 50 ETF"));
   assert.equal(noIsin.problems.length, 2);
 
   const known = buildProblemDescriptions();
