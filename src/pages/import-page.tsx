@@ -144,6 +144,7 @@ export function ImportPage({ deps, spawn }: {
     setOutcome(undefined);
     setProblem(undefined);
     setNotice(undefined);
+    setOverFileCap(false);
     setClearText(undefined);
     setBusy({ kind: "checking", stage: "host", since: Date.now() });
     const onStage = (stage: ComputeStage) => live() && setBusy((b) => (b ? { ...b, stage } : b));
@@ -304,6 +305,7 @@ export function ImportPage({ deps, spawn }: {
     writing.current = "import";
     setImporting("rerun");
     setNotice(undefined);
+    setOverFileCap(false);
     try {
       const o = await importDrop({ ...deps, compute: compute(undefined, () => {}) }, evaluation, setImporting);
       // (Equivalent mutant, step 8 sweep round 4: no drop can replace this one while the import
