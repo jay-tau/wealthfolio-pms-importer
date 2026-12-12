@@ -44,6 +44,7 @@ export default defineConfig({
     sourcemap: false,
     rollupOptions: {
       external: hostProvidedDependencies,
+      output: { chunkFileNames: "[name].js" },
     },
   },
 });

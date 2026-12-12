@@ -1,4 +1,3 @@
-import exchangeListings from "./exchange-listings.json" with { type: "json" };
 // Listings (spec §5): the confirmed NSE listing of each ISIN, its asset, and the rules around them.
 //
 //   isin:<ISIN>                         { symbol, exchangeMic, quoteCcy, instrumentType, providerId?,
@@ -39,8 +38,10 @@ import { type Session, readRecord, storageDelete, storageRead, storageWrite } fr
 
 export const NSE_MIC = "XNSE";
 const BSE_MIC = "XBOM";
-const exchangeTable: Readonly<Record<string, readonly string[]>> = exchangeListings;
-const exchangeEntry = (isin: string, table = exchangeTable) => Object.prototype.hasOwnProperty.call(table, isin) ? table[isin] : undefined;
+type ExchangeTable = Readonly<Record<string, readonly string[]>>;
+let tableLoad: Promise<ExchangeTable> | undefined;
+const loadExchangeTable = () => tableLoad ??= import("./exchange-listings.json", { with: { type: "json" } }).then((module) => module.default);
+const exchangeEntry = (isin: string, table: ExchangeTable) => Object.prototype.hasOwnProperty.call(table, isin) ? table[isin] : undefined;
 export const INR = "INR";
 /** The instrument types a listing may have: Wealthfolio's canonical type for NSE shares and ETFs. */
 export const SUPPORTED_TYPES: readonly string[] = ["EQUITY"];
@@ -429,14 +430,14 @@ const normalizeName = (name: string) => name.toUpperCase().replace(/&/g, " AND "
 const nameMatches = (result: SearchResult, normalized: string) => Boolean(normalized) &&
   [result.longName, result.shortName].some((value) => typeof value === "string" && normalizeName(value) === normalized);
 
-function isNse(result: SearchResult, normalized: string, isin: string, table: typeof exchangeTable): boolean {
+function isNse(result: SearchResult, normalized: string, isin: string, table: ExchangeTable): boolean {
   if (result?.canonicalExchangeMic !== NSE_MIC || !nameMatches(result, normalized)) return false;
   const listing = listingOf(result);
   return listing !== undefined && listingIssues(listing).length === 0 && !belongsToAnotherIsin(table, isin, listing);
 }
 
-const symbolOwners = new WeakMap<typeof exchangeTable, Map<string, string>>();
-function belongsToAnotherIsin(table: typeof exchangeTable, isin: string, listing: StoredListing): boolean {
+const symbolOwners = new WeakMap<ExchangeTable, Map<string, string>>();
+function belongsToAnotherIsin(table: ExchangeTable, isin: string, listing: StoredListing): boolean {
   let owners = symbolOwners.get(table);
   if (!owners) {
     owners = new Map();
@@ -453,7 +454,8 @@ function belongsToAnotherIsin(table: typeof exchangeTable, isin: string, listing
   return owner !== undefined && owner !== isin;
 }
 
-export async function rankResults(host: HostPort, isin: string, results: readonly SearchResult[], name = "", table = exchangeTable, priorNse = false): Promise<ListingSuggestions> {
+export async function rankResults(host: HostPort, isin: string, results: readonly SearchResult[], name = "", sourceTable?: ExchangeTable, priorNse = false): Promise<ListingSuggestions> {
+  const table = sourceTable ?? await loadExchangeTable();
   const options: ListingOption[] = [];
   const [nse, bse, kind] = exchangeEntry(isin, table) ?? [];
   const normalized = normalizeName(name);
@@ -493,8 +495,9 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
   return { options: ordered, ...(hasNse ? { hasNse } : {}), ...(pre >= 0 ? { preselected: pre } : {}), searched: true };
 }
 
-export async function suggestListings(host: HostPort, isin: string, name = "", table = exchangeTable): Promise<ListingSuggestions> {
+export async function suggestListings(host: HostPort, isin: string, name = "", sourceTable?: ExchangeTable): Promise<ListingSuggestions> {
   if (!isIsin(isin)) return { options: [], searched: false };
+  const table = sourceTable ?? await loadExchangeTable();
   const results: SearchResult[] = [];
   const queries = new Set<string>();
   const append = async (query: string) => {
@@ -625,8 +628,9 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     // Only a valid ISIN is ever written to the index (readIndex refuses anything else).
     if (!isIsin(isin)) return { ok: false, reason: "not-isin" };
     const listing = option.listing;
-    if (listing?.exchangeMic === BSE_MIC && exchangeEntry(isin)?.[0]) return { ok: false, reason: "not-nse" };
-    if (listing && belongsToAnotherIsin(exchangeTable, isin, listing)) return { ok: false, reason: "other-isin" };
+    const table = await loadExchangeTable();
+    if (listing?.exchangeMic === BSE_MIC && exchangeEntry(isin, table)?.[0]) return { ok: false, reason: "not-nse" };
+    if (listing && belongsToAnotherIsin(table, isin, listing)) return { ok: false, reason: "other-isin" };
     const fixed = listingIssues(listing)[0] ?? option.blocked.find((b) => b === "not-nse" || b === "not-inr" || b === "no-canonical" || b === "unsupported-type" || b === "other-isin");
     if (fixed || !listing) return { ok: false, reason: fixed ?? "no-canonical" };
     const existing = await readListing(host, isin);
