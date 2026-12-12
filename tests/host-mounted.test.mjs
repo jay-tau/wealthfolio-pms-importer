@@ -1559,6 +1559,7 @@ test("mounted: confirm all preserves a mapping another tab saved before the fina
     const search = document.querySelector('input[aria-label^="Search for"]');
     return search && !search.disabled;
   });
+  await p.getByRole("alert").filter({ hasText: "Something this confirmation depends on changed" }).waitFor();
   assert.deepEqual(await p.evaluate(() => {
     const { storage } = window.harness.host;
     return [JSON.parse(storage.get("isin:INE000X01014")).symbol, storage.has("isin:INE000Y01012")];
@@ -1567,3 +1568,79 @@ test("mounted: confirm all preserves a mapping another tab saved before the fina
   await p.close();
   assert.deepEqual(errors, []);
 });
+
+test("mounted: typed BSE search waits for independently running NSE discovery", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, power]) => {
+    const { host } = window.harness;
+    const search = host.searchTicker.bind(host);
+    const held = new Promise((resolve) => { window.releaseNse = resolve; });
+    host.searchTicker = async (query) => {
+      if (query === power[1]) await held;
+      if (query === "999901") return [host.tickers.find(({ result }) => result.canonicalExchangeMic === "XBOM").result];
+      return search(query);
+    };
+    window.harness.firstRun(c, [power]);
+  }, [CLIENT, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.getByRole("textbox", { name: /^Search for/ }).fill("999901");
+  await p.getByRole("button", { name: "Search", exact: true }).click();
+  assert.equal(await p.getByRole("button", { name: "Confirm this listing" }).isDisabled(), true);
+  assert.equal(await p.getByRole("button", { name: "Confirm all matched" }).count(), 0);
+  await p.evaluate(() => window.releaseNse());
+  await p.getByText("requires NSE, or BSE when no NSE listing is known").waitFor();
+  assert.equal(await p.getByRole("button", { name: "Confirm this listing" }).isDisabled(), true);
+  assert.equal(await p.getByRole("button", { name: "Confirm all matched" }).count(), 0);
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
+test("mounted: confirm all leaves a repair card for individual confirmation", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a, b]) => {
+    const { host } = window.harness;
+    host.storage.set("isin:" + a[1], JSON.stringify({
+      symbol: "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY",
+    }));
+    window.harness.firstRun(c, [a, b]);
+  }, [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
+  await p.getByRole("button", { name: "Confirm all matched" }).click();
+  await p.getByText("ISIN INE000Y01012").waitFor({ state: "detached" });
+  assert.equal(await p.getByText("ISIN INE000X01014").count(), 1);
+  assert.equal(await p.evaluate(() => window.harness.host.storage.has("listing:584e5345:4558494e44")), false);
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
+for (const timing of ["before the owner re-read", "after the owner re-read"]) {
+  test("mounted: confirm all preserves an owner changed " + timing, { skip }, async () => {
+    const { p, errors, quiet } = await page();
+    await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+    await p.getByRole("button", { name: "Create an account named PMS" }).click();
+    await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
+    await p.evaluate((before) => {
+      const { host } = window.harness;
+      const key = "listing:584e5345:4558494e44";
+      let changed = false;
+      host.hooks.push(({ name, phase, args }) => {
+        if (changed || args[0] !== key) return;
+        if (before ? name !== "storageGet" || phase !== "before" : name !== "storageSet" || phase !== "after") return;
+        changed = true;
+        host.storage.set(key, "INE000Y01012");
+      });
+    }, timing.startsWith("before"));
+    await p.getByRole("button", { name: "Confirm all matched" }).click();
+    await p.getByRole("alert").filter({ hasText: "Something this confirmation depends on changed" }).waitFor();
+    assert.deepEqual(await p.evaluate(() => {
+      const { storage } = window.harness.host;
+      return [storage.get("listing:584e5345:4558494e44"), storage.has("isin:INE000X01014"), storage.has("isin:INE000Y01012")];
+    }), ["INE000Y01012", false, false]);
+    await quiet();
+    await p.close();
+    assert.deepEqual(errors, []);
+  });
+}

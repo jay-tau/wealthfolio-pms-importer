@@ -80,6 +80,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   /** The notice, and the account it's about (a create's account, or a choice found saved), if any. */
   const [noticeState, setNoticeState] = useState<{ text: string; account?: string } | undefined>(undefined);
   const setNotice = (text: string | undefined, account?: string) => setNoticeState(text === undefined ? undefined : { text, ...(account !== undefined ? { account } : {}) });
+  const [listingRefusal, setListingRefusal] = useState<{ isin: string; text: string }>();
   const [busy, setBusy] = useState(false);
   const [manualCards, setManualCards] = useState<ReadonlySet<string>>(new Set());
   const [cards, setCards] = useState<Record<string, CardState>>({});
@@ -299,7 +300,7 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
     }
     const refreshed = await reload();
     setCards((current) => ({ ...current, [isin]: { ...current[isin], refusal } }));
-    if (refusal) setNotice(refusal);
+    setListingRefusal(refusal ? { isin, text: refusal } : undefined);
     return refreshed && !refusal;
   };
   const matched = listingQuestions.flatMap((question) => {
@@ -327,6 +328,8 @@ function Session({ deps, statement, onDone }: { deps: HostDeps; statement: State
   return (
     <div className="flex flex-col gap-4">
       {loadProblem && <p role="alert" className="text-destructive text-sm">{loadProblem}</p>}
+      {listingRefusal && !listingQuestions.some(({ isin }) => isin === listingRefusal.isin) &&
+        <p role="alert" className="text-destructive text-sm">{listingRefusal.text}</p>}
       {shownNotice && <p role="status" className="text-sm">{shownNotice}</p>}
       {(stale || createHeld) && !busy && (
         <p className="flex flex-wrap items-center gap-2 text-sm">
