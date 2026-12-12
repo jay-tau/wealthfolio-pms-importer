@@ -784,9 +784,9 @@ test("browser turns: unmount aborts the Settings deadline and discards a deferre
   await h(() => window.harness.holdCalls("timezone", undefined, "check"));
   await dropFiles(S01());
   await frame.waitForFunction(() => window.harness.heldCalls("check") > 0);
-  await h(() => window.harness.holdCalls("storageGet", "isins"));
   await h(() => window.harness.releaseCalls("check"));
   await settleChecked();
+  await h(() => window.harness.holdCalls("storageGet", "isins"));
   await release.click();
   await frame.waitForFunction(() => window.harness.heldCalls() === 1);
   await h(() => window.harness.releaseCalls("check"));
@@ -1658,6 +1658,19 @@ test("browser turns: Clear all invalidates Check again in the same turn", { skip
   });
   await frame.getByRole("list", { name: "Selected files" }).waitFor({ state: "detached" });
   assert.equal(Number(await page.getAttribute("data-drop-id")), id + 1);
+});
+
+test("browser: overflow file 13 remains removable", { skip }, async () => {
+  await reset();
+  await dropFiles(Array.from({ length: 13 }, (_, i) => `example,${i}`));
+  await settleChecked();
+  const list = frame.getByRole("list", { name: "Selected files" });
+  assert.equal(await list.getByRole("listitem").count(), 13);
+  assert.match((await screen()).text, /More than 12 files are selected/);
+  await button("Remove file 13").click();
+  await settleChecked();
+  assert.equal(await list.getByRole("listitem").count(), 12);
+  assert.doesNotMatch((await screen()).text, /More than 12 files are selected/);
 });
 
 test("browser: file count follows deduplication and worker replacement", { skip }, async () => {
