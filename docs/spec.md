@@ -1614,8 +1614,8 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   listing, where the user must know which security it is: a listing card of the first-run questions
   (§5) shows the security's printed name and ISIN, without which the user couldn't confirm its
   listing; and Settings' confirmed listings show each mapping's ISIN and its listing's symbol, and a
-  listing change's card that ISIN and symbol (it has no printed name: no drop is needed). Logs, error
-  messages, parser problems and host errors carry only file positions, rows, columns and fixed
+  listing change's card that ISIN and symbol (it has no printed name: no drop is needed). Add-on logs,
+  error messages, parser problems and host errors carry only file positions, rows, columns and fixed
   labels, with the compared dates allowed in C2 parser findings about periods and as-of dates.
   File names and other cell values are excluded. A host error (step 7) is a fixed description
   with, at most, the position of
