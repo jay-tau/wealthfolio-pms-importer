@@ -1198,7 +1198,7 @@ test("browser turns: a Cancel that lands after the check's result is set, before
   await h(() => window.harness.releaseRenders());
   await frame.getByText("Stopped. Your files are still selected.").waitFor();
   await sleep(500);
-  assert.equal(await frame.getByText("The add-on couldn't finish reading these files.").count(), 0, "no failure beside Stopped");
+  assert.equal(await frame.getByText("The add-on couldn't finish processing these files.").count(), 0, "no failure beside Stopped");
   assert.equal(await frame.locator("[data-verdict]").count(), 0);
 });
 
@@ -1453,7 +1453,7 @@ test("browser: a silent analysis worker releases the check and leaves a sent imp
   const accountId = await accountOf();
   await h(() => window.harness.hangAnalysis());
   await dropFiles(S01());
-  const alert = frame.getByRole("alert").filter({ hasText: "The add-on couldn't finish reading these files." });
+  const alert = frame.getByRole("alert").filter({ hasText: "The add-on couldn't finish processing these files." });
   await alert.waitFor({ timeout: 4_000 });
   assert.equal((await h(() => window.harness.workers())).live, 0);
   await alert.getByRole("button", { name: "Check again" }).click();
@@ -1483,7 +1483,7 @@ test("browser: an analysis that fails in its worker says so, not Wealthfolio, an
   assert.equal(await settle(), "first-run");
   await answerFirstRun({ until: '[role="alert"]' });
   const alert = frame.locator('[role="alert"]');
-  await alert.getByText("The add-on couldn't finish reading these files.").waitFor();
+  await alert.getByText("The add-on couldn't finish processing these files.").waitFor();
   assert.equal(await alert.getByRole("button", { name: "Check again" }).count(), 1);
   assert.equal(await alert.getByRole("button", { name: "Read Wealthfolio again" }).count(), 0);
   await alert.getByRole("button", { name: "Check again" }).click();
@@ -1697,8 +1697,10 @@ test("browser: cancelling a digest does not record an unreadable file", { skip }
     });
     await frame.waitForFunction(() => window.finishDigest !== undefined);
     await button("Cancel").click();
+    const stopped = frame.getByText("Stopped. Your files are still selected.");
+    assert.equal(await stopped.count(), 0);
     await h(() => window.finishDigest());
-    await frame.locator('[aria-busy="true"]').waitFor({ state: "detached" });
+    await stopped.waitFor();
   } finally {
     unreadable = await h(() => {
       const count = window.stopWatchingDigest?.();

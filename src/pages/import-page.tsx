@@ -251,6 +251,7 @@ export function ImportPage({ deps, spawn }: {
       if (current(mine.id)) {
         job.current = undefined;
         setBusy(undefined);
+        if (mine.controller.signal.aborted && shown.current.id === dropId) setNotice(selected.current.length ? TEXT.cancelled : "Stopped. No files are selected.");
       }
     }
   }, [compute]);
@@ -282,7 +283,8 @@ export function ImportPage({ deps, spawn }: {
       setAccountId(undefined);
     }
     shown.current.cancelled = true;
-    if (kind !== "reading" || !job.current) setBusy(undefined);
+    if (kind === "reading" && job.current) return;
+    setBusy(undefined);
     setNotice(selected.current.length ? TEXT.cancelled : "Stopped. No files are selected.");
   };
 
