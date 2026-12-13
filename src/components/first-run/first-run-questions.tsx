@@ -81,7 +81,13 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
   /** The notice, and the account it's about (a create's account, or a choice found saved), if any. */
   const [noticeState, setNoticeState] = useState<{ text: string; account?: string } | undefined>(undefined);
   const setNotice = (text: string | undefined, account?: string) => setNoticeState(text === undefined ? undefined : { text, ...(account !== undefined ? { account } : {}) });
-  const [listingRefusal, setListingRefusal] = useState<{ isin: string; text: string }>();
+  const [listingRefusal, renderListingRefusal] = useState<{ isin: string; text: string }>();
+  const currentRefusal = useRef<typeof listingRefusal>(undefined);
+  const approvedListings = useRef(new Map<string, StoredListing>());
+  const setListingRefusal = useCallback((refusal: typeof listingRefusal) => {
+    currentRefusal.current = refusal;
+    renderListingRefusal(refusal);
+  }, []);
   const [busy, setBusy] = useState(false);
   const [manualCards, setManualCards] = useState<ReadonlySet<string>>(new Set());
   const [cards, setCards] = useState<Record<string, CardState>>({});
@@ -230,7 +236,13 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       for (const { isin } of currentQuestions.current) {
         if (!fresh.listingQuestions.some((question) => question.isin === isin)) closeCard(isin);
       }
-      setListingRefusal((refusal) => fresh.listingQuestions.some(({ isin }) => isin === refusal?.isin) ? refusal : undefined);
+      const refusal = currentRefusal.current;
+      if (refusal && !fresh.listingQuestions.some(({ isin }) => isin === refusal.isin)) {
+        const saved = fresh.listings?.[refusal.isin];
+        const approved = approvedListings.current.get(refusal.isin);
+        setListingRefusal(saved && approved && serializeListing(saved) === serializeListing(approved)
+          ? undefined : { isin: refusal.isin, text: CONFIRM_REFUSED.changed });
+      }
       reconciledListings.current = fresh.listings;
       currentQuestions.current = fresh.listingQuestions;
       setState(fresh);
@@ -262,7 +274,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       }
       const ranked = results?.every(Boolean) === true;
       if (!retired.current && epoch.current === mine && !ranked) setStale(true);
-      if (ranked && fresh.listingQuestions.length === 0) resolvedAccount.current = fresh.account?.id;
+      if (ranked && !currentRefusal.current && fresh.listingQuestions.length === 0) resolvedAccount.current = fresh.account?.id;
       return ranked ? "ok" as const : "rerank-failed" as const;
     } catch (e) {
       if (epoch.current === mine) {
@@ -276,7 +288,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       if (epoch.current === mine) setReading(false);
       if (ownsTurn) onBusy?.(false, resolvedAccount.current);
     }
-  }, [deps, statement, searchFor, closeCard, onBusy, isCurrent]);
+  }, [deps, statement, searchFor, closeCard, onBusy, isCurrent, setListingRefusal]);
 
   /** A read, queued behind any read in flight. */
   const reload = useCallback(() => {
@@ -358,7 +370,9 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       onBusy?.(false, resolvedAccount.current);
     }
   };
-  const locked = disabled || busy || stale;
+  const orphanRefusal = listingRefusal && !listingQuestions.some(({ isin }) => isin === listingRefusal.isin)
+    ? listingRefusal : undefined;
+  const locked = disabled || busy || stale || Boolean(orphanRefusal);
 
   const cancelLookup = reading && <button type="button" onClick={() => cancelRead.current?.()}>Cancel</button>;
   if (!state) {
@@ -385,6 +399,9 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
   // A refusal is the card's own (not a search's): rankings and reads after it keep it.
   const confirm = async (question: ListingQuestion, option?: ListingOption, batch = false) => {
     const { isin, mapping } = question;
+    const approved = option?.listing ?? mapping;
+    if (approved) approvedListings.current.set(isin, approved);
+    else approvedListings.current.delete(isin);
     setCards((current) => ({ ...current, [isin]: { ...(current[isin] ?? { search: 0, searching: true }), refusal: undefined } }));
     setListingRefusal(undefined);
     let lostReply = false;
@@ -430,7 +447,6 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     const resolvedDespiteRefusal = lostReply && refreshed !== "read-failed" &&
       !currentQuestions.current.some((question) => question.isin === isin);
     if (resolvedDespiteRefusal) {
-      const approved = option?.listing ?? mapping;
       const saved = reconciledListings.current?.[isin];
       refusal = approved && saved && serializeListing(approved) === serializeListing(saved)
         ? undefined : CONFIRM_REFUSED.changed;
@@ -481,14 +497,18 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     <div className="flex flex-col gap-4">
       {cancelLookup}
       {loadProblem && <p role="alert" className="text-destructive text-sm">{loadProblem}</p>}
-      {listingRefusal && !listingQuestions.some(({ isin }) => isin === listingRefusal.isin) &&
-        <p role="alert" className="text-destructive text-sm">{listingRefusal.text}{" "}
-          <button type="button" className="underline" onClick={() => setListingRefusal(undefined)}>Dismiss</button>
+      {orphanRefusal &&
+        <p role="alert" className="text-destructive text-sm">{orphanRefusal.text}{" "}
+          <button type="button" className="underline" disabled={disabled || reading || busy} onClick={() => {
+            approvedListings.current.delete(orphanRefusal.isin);
+            setListingRefusal(undefined);
+            if (stale) void reload();
+          }}>Dismiss</button>
         </p>}
       {shownNotice && <p role="status" className="text-sm">{shownNotice}</p>}
-      {(stale || createHeld) && !busy && (
+      {(stale || orphanRefusal || createHeld) && !busy && (
         <p className="flex flex-wrap items-center gap-2 text-sm">
-          {stale ? STALE : CREATE_PENDING}
+          {stale ? STALE : createHeld ? CREATE_PENDING : null}
           <button type="button" className="underline" disabled={disabled || reading} onClick={() => void reload()}>
             {READ_AGAIN}
           </button>

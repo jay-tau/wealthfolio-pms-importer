@@ -1626,11 +1626,12 @@ test("mounted: confirm all preserves a mapping another tab saved before the fina
   });
   await p.getByRole("button", { name: "Confirm all matched" }).click();
   await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await p.getByRole("alert").filter({ hasText: "Something this confirmation depends on changed" }).waitFor();
+  await p.getByRole("button", { name: "Dismiss" }).click();
   await p.waitForFunction(() => {
     const search = document.querySelector('input[aria-label^="Search for"]');
     return search && !search.disabled;
   });
-  await p.getByRole("alert").filter({ hasText: "Something this confirmation depends on changed" }).waitFor();
   assert.deepEqual(await p.evaluate(() => {
     const { storage } = window.harness.host;
     return [JSON.parse(storage.get("isin:INE000X01014")).symbol, storage.has("isin:INE000Y01012")];
@@ -1972,8 +1973,13 @@ for (const action of ["Confirm this listing", "Confirm all matched"]) {
     });
     await confirm.click();
     await p.getByText("Something this confirmation depends on changed").waitFor();
-    await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
+    const retry = p.getByRole("button", { name: "Read Wealthfolio again" });
+    await retry.click();
+    await p.getByText("Wealthfolio couldn't be read after the last answer").waitFor({ state: "detached" });
+    assert.equal(await p.getByText("Something this confirmation depends on changed").count(), 1);
     assert.deepEqual(await p.evaluate(() => window.done), []);
+    await p.getByRole("button", { name: "Dismiss" }).click();
+    await p.waitForFunction(() => window.done.length === 1);
     await quiet();
     await p.close();
     assert.deepEqual(errors, []);
