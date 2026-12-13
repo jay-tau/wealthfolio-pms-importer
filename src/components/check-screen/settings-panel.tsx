@@ -62,7 +62,7 @@ function ConfirmationNotice({ result, isin, off, onDismiss }: { result: Confirma
  * search too; only the card's latest search shows. A confirmation's refusal stays on the card until
  * the next search or confirmation; a change closes it.
  */
-function MappingRow({ deps, isin, listing, off, hidden, confirmation, onOpen, onConfirmation, onBusy, onChanged, onReleased, isCurrent, canOpen, dropId }: {
+function MappingRow({ deps, isin, listing, off, hidden, confirmation, onOpen, onConfirmation, onBusy, onChanged, isCurrent, canOpen, dropId }: {
   deps: HostDeps;
   isin: string;
   listing: StoredListing;
@@ -75,10 +75,9 @@ function MappingRow({ deps, isin, listing, off, hidden, confirmation, onOpen, on
   dropId: number;
   onConfirmation: (result?: Confirmation) => void;
   /** Claims the page's write turn (true when granted), or gives it back. */
-  onBusy: (busy: boolean) => boolean;
+  onBusy: (busy: boolean, listingChanged?: boolean) => boolean;
   /** The panel read again and the drop's re-check started: the turn is held until it resolves. */
   onChanged: () => Promise<Mapping[] | undefined>;
-  onReleased: (listingChanged: boolean) => void;
 }) {
   const [phase, setPhase] = useState<"idle" | "checking" | "open">("idle");
   const [said, setSaid] = useState<string | undefined>(undefined);
@@ -171,8 +170,7 @@ function MappingRow({ deps, isin, listing, off, hidden, confirmation, onOpen, on
         if (after) listingChanged ||= !before || serializeListing(after) !== serializeListing(before);
       } finally {
         setBusy(false);
-        onBusy(false);
-        onReleased(listingChanged);
+        onBusy(false, listingChanged);
       }
     }
   };
@@ -241,13 +239,14 @@ async function readRows(deps: HostDeps): Promise<Row[]> {
   return rows;
 }
 
-export function SettingsPanel({ deps, disabled, refresh, firstRunWriteVersion, listingRechecking, dropId, onBusy, onChanged, isCurrent, canOpen }: {
+export function SettingsPanel({ deps, disabled, refresh, writeGeneration, automaticReadAllowed, listingRechecking, dropId, onBusy, isCurrent, canOpen }: {
   deps: HostDeps;
   /** An import is running: nothing here can be pressed. */
   disabled: boolean;
   /** Bumped by the page when what's stored may have changed (an import ran): the panel reads again. */
   refresh: number;
-  firstRunWriteVersion: { readonly current: number };
+  automaticReadAllowed: boolean;
+  writeGeneration: { readonly current: number };
   listingRechecking: boolean;
   dropId: number;
   isCurrent: () => boolean;
@@ -256,9 +255,8 @@ export function SettingsPanel({ deps, disabled, refresh, firstRunWriteVersion, l
    * Claims the page's write turn before an action writes (true when granted: no import is running),
    * and gives it back after: Settings' writes and Import never overlap.
    */
-  onBusy: (busy: boolean) => boolean;
+  onBusy: (busy: boolean, listingChanged?: boolean) => boolean;
   /** Something here changed what's stored (a release, a Forget, a listing): the page checks its drop again. */
-  onChanged: (listingChanged?: boolean) => void;
 }) {
   const [rows, setRows] = useState<Row[] | null | undefined>(undefined);
   const [mappings, setMappings] = useState<Mapping[]>([]);
@@ -297,13 +295,13 @@ export function SettingsPanel({ deps, disabled, refresh, firstRunWriteVersion, l
     const signal = lifetime.current?.signal;
     if (!signal || signal.aborted) return;
     const mine = ++latest.current;
-    const version = firstRunWriteVersion.current;
+    const version = writeGeneration.current;
     return Promise.all([
       readWithinDeadline(deps.clock, readRows(deps), signal).then((fresh) => {
-        if (!signal.aborted && latest.current === mine && firstRunWriteVersion.current === version) setRows(fresh ?? null);
+        if (!signal.aborted && latest.current === mine && writeGeneration.current === version) setRows(fresh ?? null);
       }),
       readWithinDeadline(deps.clock, listMappings(deps.host), signal).then((listed) => {
-        if (signal.aborted || latest.current !== mine || firstRunWriteVersion.current !== version) return undefined;
+        if (signal.aborted || latest.current !== mine || writeGeneration.current !== version) return undefined;
         setListingsFailed(listed === undefined);
         if (listed !== undefined) {
           setMappings(listed);
@@ -312,12 +310,12 @@ export function SettingsPanel({ deps, disabled, refresh, firstRunWriteVersion, l
         return listed;
       }),
     ]);
-  }, [deps, firstRunWriteVersion]);
+  }, [deps, writeGeneration]);
 
   useEffect(() => {
     if (actionRead.current) refreshPending.current = true;
-    else void read();
-  }, [read, refresh]);
+    else if (automaticReadAllowed) void read();
+  }, [read, refresh, automaticReadAllowed]);
 
   /** After any action here: read the panel again before releasing the turn. */
   const followUp = async () => {
@@ -334,9 +332,6 @@ export function SettingsPanel({ deps, disabled, refresh, firstRunWriteVersion, l
       }
     }
   };
-  const recheckIfMounted = (listingChanged?: boolean) => {
-    if (lifetime.current && !lifetime.current.signal.aborted) onChanged(listingChanged);
-  };
   const act = async (accountId: string, run: () => Promise<string>) => {
     if (busy || !onBusy(true)) return;
     setConfirmation(undefined);
@@ -352,15 +347,14 @@ export function SettingsPanel({ deps, disabled, refresh, firstRunWriteVersion, l
       } finally {
         setBusy(false);
         onBusy(false);
-        recheckIfMounted();
       }
     }
   };
   /** A listing change's turn: the page's first, then the panel's own busy state. */
-  const changeTurn = (b: boolean) => {
+  const changeTurn = (b: boolean, listingChanged?: boolean) => {
     if (b && !onBusy(true)) return false;
     if (b) setConfirmation(undefined);
-    if (!b) onBusy(false);
+    if (!b) onBusy(false, listingChanged);
     setChanging(b);
     return true;
   };
@@ -424,7 +418,7 @@ export function SettingsPanel({ deps, disabled, refresh, firstRunWriteVersion, l
       {listingsRead && !listingsFailed && mappings.length === 0 && <p className="text-sm">{TEXT.noListings}</p>}
       <ul className="flex flex-col gap-3" hidden={listingsFailed} style={listingsFailed ? { display: "none" } : undefined} aria-label={TEXT.listingsTitle}>
         {(mappings ?? []).map(({ isin, listing }) => (
-          <MappingRow key={isin} deps={deps} isin={isin} listing={listing} off={off || listingsFailed} hidden={listingsFailed} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} onChanged={followUp} onReleased={recheckIfMounted}
+          <MappingRow key={isin} deps={deps} isin={isin} listing={listing} off={off || listingsFailed} hidden={listingsFailed} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} onChanged={followUp}
             confirmation={visibleConfirmation?.isin === isin ? visibleConfirmation : undefined}
             onOpen={() => setConfirmation(undefined)}
             onConfirmation={(result) => setConfirmation((previous) =>

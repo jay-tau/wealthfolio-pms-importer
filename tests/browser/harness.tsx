@@ -381,10 +381,12 @@ const harness = {
    * (its listings list) fails, and nothing a check or an import does reads it.
    */
   failListingRefreshAfterConfirm(isin: string) {
-    let armed = false;
+    let saved = false;
+    let settingsReads = 0;
     host.hooks.push((e) => {
-      if (e.phase === "after" && e.name === "storageSet" && e.args[0] === listingKey(isin)) armed = true;
-      if (armed && e.phase === "before" && e.name === "storageGet" && e.args[0] === "isins") throw new Error("unreachable");
+      if (e.phase === "after" && e.name === "storageSet" && e.args[0] === listingKey(isin)) saved = true;
+      if (saved && e.phase === "before" && e.name === "listAccounts") settingsReads++;
+      if (settingsReads > 0 && e.phase === "before" && e.name === "storageGet" && e.args[0] === "isins") throw new Error("unreachable");
     });
   },
   failListingsIndex() {

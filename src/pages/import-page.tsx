@@ -20,7 +20,7 @@ import { AnalysisFailed, Cancelled, type WorkerLike, workerCompute } from "../an
 import { problemReport } from "../core/index.ts";
 import { sha256Bytes } from "../core/sha256.ts";
 import {
-  type Evaluation, type HostDeps, type ImportOutcome, type ImportStage, HostError, clearDeletedAsset, evaluateDrop, importDrop, periodGateReport,
+  type Evaluation, type HostDeps, type ImportOutcome, type ImportStage, HostError, clearDeletedAsset, evaluateDrop, importDrop, periodGateReport, readListing,
 } from "../host/index.ts";
 import { LIMITS } from "../wealthspectrum/limits.ts";
 import { readBytes, readSelection } from "../analysis/selection.ts";
@@ -108,6 +108,28 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
   const [replacement, setReplacement] = useState("");
   /** Who is writing now, set synchronously: Import, Settings' actions and Clear take turns. */
   const writing = useRef<"import" | "settings" | "clear" | "first-run" | undefined>(undefined);
+
+  const writeGeneration = useRef(0);
+  const pendingCompletion = useRef<(() => void) | undefined>(undefined);
+  const followUpReserved = useRef(false);
+  const claimTurn = useCallback((owner: NonNullable<typeof writing.current>) => {
+    if (writing.current || job.current || followUpReserved.current) return false;
+    writeGeneration.current++;
+    writing.current = owner;
+    return true;
+  }, []);
+  const releaseTurn = useCallback((followUp?: () => void) => {
+    followUpReserved.current = true;
+    writing.current = undefined;
+    try {
+      const completion = pendingCompletion.current;
+      pendingCompletion.current = undefined;
+      if (completion) completion();
+      else followUp?.();
+    } finally {
+      followUpReserved.current = false;
+    }
+  }, []);
 
   const newJob = () => {
     job.current?.controller.abort();
@@ -306,8 +328,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
 
   const onImport = async (dropId: number) => {
     if (shown.current.id !== dropId) return;
-    if (!evaluation || !evaluation.importable || job.current || writing.current !== undefined) return;
-    writing.current = "import";
+    if (!evaluation?.importable || !claimTurn("import")) return;
     setImporting("rerun");
     setNotice(undefined);
     setOverFileCap(false);
@@ -339,34 +360,36 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
         setProblem({ text: errorText(e), retry: "read", importError: true });
       }
     } finally {
-      writing.current = undefined;
+      releaseTurn(() => setRefresh((r) => r + 1));
       setImporting(undefined);
-      setRefresh((r) => r + 1);
     }
   };
 
   const onClearAsset = async (dropId: number, security: number) => {
     if (shown.current.id !== dropId) return;
-    if (!evaluation || job.current || writing.current !== undefined) return;
-    writing.current = "clear";
+    if (!evaluation || !claimTurn("clear")) return;
     setClearing(true);
     let recheck = false;
+    const isin = evaluation.isins[security];
+    const binding = evaluation.listings[isin];
     try {
-      const isin = evaluation.isins[security];
-      const binding = evaluation.listings[isin];
       if (!binding?.assetId) return;
       const r = await clearDeletedAsset(deps.host, deps.locks, isin, binding);
       recheck = r.ok || r.reason === "changed";
       if (!recheck && shown.current.id === dropId) setClearText(TEXT.notCleared);
     } catch (e) {
-      if (shown.current.id === dropId) setClearText(errorText(e));
-    } finally {
-      writing.current = undefined;
-      setClearing(false);
-      if (recheck && shown.current.id === dropId) {
-        setRefresh((revision) => revision + 1);
-        void check(dropId, true);
+      try {
+        const fresh = await readListing(deps.host, isin);
+        recheck = fresh?.assetId !== binding?.assetId;
+      } catch {
+        // The original write error is shown when the binding cannot be read back.
       }
+      if (!recheck && shown.current.id === dropId) setClearText(errorText(e));
+    } finally {
+      releaseTurn(() => {
+        if (recheck && shown.current.id === dropId) void check(dropId, true);
+      });
+      setClearing(false);
     }
   };
 
@@ -385,20 +408,12 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
   // One of the page's writes is running (an import, a Settings action, a clear): the others wait.
   const [firstRunBusy, setFirstRunBusy] = useState(false);
   const firstRunCurrent = useCallback(() => shown.current.id === shownId && !shown.current.cancelled, [shownId]);
-  const firstRunWriteVersion = useRef(0);
   const firstRunTurn = useCallback((b: boolean) => {
-    if (b && (!firstRunCurrent() || job.current || writing.current !== undefined)) return false;
-    if (b) {
-      firstRunWriteVersion.current++;
-      writing.current = "first-run";
-    }
-    else if (writing.current === "first-run") {
-      writing.current = undefined;
-      setRefresh((r) => r + 1);
-    }
+    if (b && (!firstRunCurrent() || !claimTurn("first-run"))) return false;
+    if (!b && writing.current === "first-run") releaseTurn(() => setRefresh((r) => r + 1));
     setFirstRunBusy(b);
     return true;
-  }, [firstRunCurrent]);
+  }, [firstRunCurrent, claimTurn, releaseTurn]);
   const writingNow = firstRunBusy || importing !== undefined || settingsBusy || clearing;
   const filesDisabled = writingNow || busy !== undefined;
 
@@ -453,12 +468,17 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
       {parserReport && <CheckScreen report={parserReport} />}
       {periodReport && <CheckScreen report={periodReport} reason="period" />}
       {statement && !periodReport && accountId === undefined && (
-        <FirstRunQuestions key={`${shownId}:${questionsRevision}`} deps={deps} statement={statement} isCurrent={firstRunCurrent} onBusy={firstRunTurn} onDone={(id) => {
+        <FirstRunQuestions key={shownId} revision={questionsRevision} deps={deps} statement={statement} isCurrent={firstRunCurrent} onBusy={firstRunTurn} onDone={(id) => {
           // Only the first run of the drop still shown settles its account.
           if (shown.current.id !== shownId || shown.current.drop?.statement !== statement) return;
-          shown.current.accountId = id;
-          setAccountId(id);
-          void check(shownId);
+          const complete = () => {
+            if (shown.current.id !== shownId) return;
+            shown.current.accountId = id;
+            setAccountId(id);
+            void check(shownId);
+          };
+          if (writing.current) pendingCompletion.current = complete;
+          else complete();
         }} />
       )}
       {evaluation && <CheckScreen report={evaluation.report} evaluation={evaluation} onClearAsset={(s) => void onClearAsset(shownId, s)} writing={writingNow} />}
@@ -488,21 +508,18 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
         deps={deps}
         disabled={firstRunBusy || importing !== undefined || clearing || busy !== undefined}
         refresh={refresh}
-        firstRunWriteVersion={firstRunWriteVersion}
+        writeGeneration={writeGeneration}
+        automaticReadAllowed={writing.current === undefined}
         listingRechecking={busy?.listingChanged === true}
         dropId={shownId}
         isCurrent={() => shown.current.id === shownId}
         canOpen={() => shown.current.id === shownId && !job.current && !writing.current}
-        onBusy={(b) => {
-          // Settings' writes and Import take turns: whichever starts first holds the other off.
-          // (Equivalent mutant, step 8 sweep round 3 R8: Settings is disabled while an import or a
-          // clear holds the turn, so none of its actions can ask then; the guard states the rule.)
-          if (b && (shown.current.id !== shownId || job.current || writing.current !== undefined)) return false;
-          if (b || writing.current === "settings") writing.current = b ? "settings" : undefined;
+        onBusy={(b, listingChanged) => {
+          if (b && (shown.current.id !== shownId || !claimTurn("settings"))) return false;
+          if (!b && writing.current === "settings") releaseTurn(() => recheckAfterSettings(listingChanged));
           setSettingsBusy(b);
           return true;
         }}
-        onChanged={recheckAfterSettings}
       />
     </div>
   );

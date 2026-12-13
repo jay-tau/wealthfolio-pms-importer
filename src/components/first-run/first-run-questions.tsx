@@ -69,11 +69,11 @@ const idOf = (o: object) => {
   return id;
 };
 
-export function FirstRunQuestions(props: { deps: HostDeps; statement: Statement; onDone: (accountId: string) => void; isCurrent?: () => boolean; onBusy?: (busy: boolean) => boolean }) {
+export function FirstRunQuestions(props: { deps: HostDeps; statement: Statement; revision?: number; onDone: (accountId: string) => void; isCurrent?: () => boolean; onBusy?: (busy: boolean) => boolean }) {
   return <Session key={`${idOf(props.deps)}:${idOf(props.statement)}`} {...props} />;
 }
 
-function Session({ deps, statement, onDone, onBusy, isCurrent }: { deps: HostDeps; statement: Statement; onDone: (accountId: string) => void; isCurrent?: () => boolean; onBusy?: (busy: boolean) => boolean }) {
+function Session({ deps, statement, revision, onDone, onBusy, isCurrent }: { deps: HostDeps; statement: Statement; revision?: number; onDone: (accountId: string) => void; isCurrent?: () => boolean; onBusy?: (busy: boolean) => boolean }) {
   const [state, setState] = useState<FirstRunState | undefined>(undefined);
   const [loadProblem, setLoadProblem] = useState<string | undefined>(undefined);
   /** A refusal or caution about the last answer: kept through the refresh that follows it. */
@@ -245,7 +245,7 @@ function Session({ deps, statement, onDone, onBusy, isCurrent }: { deps: HostDep
 
   useEffect(() => {
     void reload();
-  }, [reload]);
+  }, [reload, revision]);
 
   // A retired screen (a new drop's questions replaced it) ends here: a read still in flight is
   // dropped when it comes back, and none starts after (a queued one, an answer's follow-up), so no

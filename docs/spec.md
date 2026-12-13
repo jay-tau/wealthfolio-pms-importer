@@ -1579,7 +1579,7 @@ Step 8's reading of the page:
   activities, or that nothing new was sent; that the holdings match when they were checked); changed
   or refused on step 1's rerun (the new evaluation shown, with why nothing was imported); failed
   (the host error's fixed text, and whether the batch is open, closed or unknown, with "Check again"
-  or "Read Wealthfolio again"). Checking the same files again is what dropping them again does.
+  or "Read Wealthfolio again"). Check again uses the settled account. If the account choice changed, use Clear all and add the same files to resolve the current choice.
 - **Settings.** A panel lists the accounts Wealthfolio lists that have a record of this add-on, by
   Wealthfolio's name, each noting an unfinished import, an unfinished Forget or an unreadable record.
   Each offers "Forget this account…", behind a confirmation ("Forget it" or "Keep it"), and, for an
@@ -1607,7 +1607,7 @@ Step 8's reading of the page:
   action until the panel is read again. The selected files are checked again after the turn is released. A first-run answer holds the turn through
   its read-back, and a clear until it says
   so. While one holds the turn, the page rejects competing writes and disables file controls.
-  This keeps the selection in place through each write and its follow-up.
+  The page reserves synchronous follow-ups as it releases the write turn. Automatic Settings reads wait for write release and discard replies superseded by a newer write or read.
 
 ## 9. Unsupported rows
 
