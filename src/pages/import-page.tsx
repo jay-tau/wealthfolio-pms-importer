@@ -53,7 +53,7 @@ async function digestFile(file: File, signal: AbortSignal): Promise<string> {
 }
 
 type Entry = { digest: string; file?: File; kind?: ReportKind | undefined };
-type Busy = { kind: "reading" | "checking"; stage: ComputeStage | "host"; since: number };
+type Busy = { kind: "reading" | "checking"; stage: ComputeStage | "host"; since: number; listingChanged?: boolean };
 
 const STAGE_TEXT: Record<Busy["stage"], string> = {
   host: TEXT.readingWealthfolio, start: TEXT.analysing, read: TEXT.reading, analyse: TEXT.analysing, check: TEXT.checking,
@@ -134,7 +134,7 @@ export function ImportPage({ deps, spawn }: {
   }, []);
 
   /** Checks the shown drop against Wealthfolio (evaluateDrop), its analysis in the worker. */
-  const check = useCallback(async (dropId: number) => {
+  const check = useCallback(async (dropId: number, listingChanged = false) => {
     const s = shown.current;
     if (s.id !== dropId || !s.drop?.statement || s.accountId === undefined) return;
     const statement = s.drop.statement;
@@ -146,7 +146,7 @@ export function ImportPage({ deps, spawn }: {
     setNotice(undefined);
     setOverFileCap(false);
     setClearText(undefined);
-    setBusy({ kind: "checking", stage: "host", since: Date.now() });
+    setBusy({ kind: "checking", stage: "host", since: Date.now(), listingChanged });
     const onStage = (stage: ComputeStage) => live() && setBusy((b) => (b ? { ...b, stage } : b));
     const worker = compute(mine.controller.signal, onStage);
     const tracked: Compute = {
@@ -187,10 +187,10 @@ export function ImportPage({ deps, spawn }: {
    * The shown drop checked again after a Settings change: not once its check was cancelled (until the
    * user asks), and not once it was imported (its outcome stays).
    */
-  const recheckAfterSettings = () => {
+  const recheckAfterSettings = (listingChanged = false) => {
     const s = shown.current;
     if (s.id !== shownId || writing.current !== undefined || job.current) return;
-    if (!s.cancelled && !s.imported) void check(s.id);
+    if (!s.cancelled && !s.imported) void check(s.id, listingChanged);
   };
 
   const [overFileCap, setOverFileCap] = useState(false);
@@ -350,7 +350,7 @@ export function ImportPage({ deps, spawn }: {
       const binding = evaluation.listings[isin];
       if (!binding?.assetId) return;
       const r = await clearDeletedAsset(deps.host, deps.locks, isin, binding);
-      if (shown.current.id === dropId) setClearText(r.ok ? TEXT.cleared : r.reason === "changed" ? "The listing changed. Drop the files again." : TEXT.notCleared);
+      if (shown.current.id === dropId) setClearText(r.ok ? TEXT.cleared : r.reason === "changed" ? "The listing changed. Check the selected files again." : TEXT.notCleared);
     } catch (e) {
       if (shown.current.id === dropId) setClearText(errorText(e));
     } finally {
@@ -414,7 +414,7 @@ export function ImportPage({ deps, spawn }: {
       {replacement && <p role="status">{replacement}</p>}
       {busy && (
         <div role="status" aria-busy="true" className="flex items-center gap-3 text-sm">
-          <span>{STAGE_TEXT[busy.stage]}</span>
+          <span>{busy.listingChanged ? TEXT.listingRecheck : STAGE_TEXT[busy.stage]}</span>
           <span className="text-muted-foreground" data-elapsed>{TEXT.elapsed(Math.floor((Date.now() - busy.since) / 1000))}</span>
           <Button type="button" variant="outline" onClick={() => cancel(busy.kind, shownId)}>{TEXT.cancel}</Button>
         </div>
@@ -473,6 +473,7 @@ export function ImportPage({ deps, spawn }: {
         deps={deps}
         disabled={firstRunBusy || importing !== undefined || clearing || busy !== undefined}
         refresh={refresh}
+        listingRechecking={busy?.listingChanged === true}
         dropId={shownId}
         isCurrent={() => shown.current.id === shownId}
         canOpen={() => shown.current.id === shownId && !job.current && !writing.current}

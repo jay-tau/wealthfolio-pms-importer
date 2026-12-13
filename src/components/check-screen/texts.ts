@@ -188,6 +188,7 @@ export const TEXT = {
   changeListing: "Change listing…",
   checkingChange: "Checking whether this listing can change…",
   closeChange: "Close",
+  listingRecheck: "Listing changed; checking the files again.",
   listingChanged: "Listing changed.",
   clearAsset: "Clear the deleted asset from this security's listing",
   cleared: "Cleared. Drop the files again.",

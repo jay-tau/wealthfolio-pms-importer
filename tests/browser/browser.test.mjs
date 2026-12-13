@@ -312,9 +312,11 @@ const accountRow = (position = 0) => frame.locator('ul[aria-label="Accounts with
 test("browser s01, s09, s11c–d, s13: inception, first run, check screen, import with each stage, read-back and checkpoint", { skip }, async () => {
   await reset();
   const disclosure = frame.locator("summary").filter({ hasText: "How to export" });
+  await disclosure.waitFor({ timeout: 5_000 });
+  assert.equal(await disclosure.evaluate((node) => node.parentElement.open), false);
   await disclosure.click({ timeout: 5_000 });
   await frame.locator("details[open]").getByText(/Output: CSV/).waitFor({ timeout: 5_000 });
-  await frame.locator("details[open]").getByText(/Generate Upload File: With Gain \/ Load/).waitFor({ timeout: 5_000 });
+  await frame.locator("details[open]").getByText(/Generate Upload File.*With Gain \/ Load/).waitFor({ timeout: 5_000 });
   await frame.locator("details[open]").getByText(/Exclude STT From Cost/).waitFor({ timeout: 5_000 });
   await disclosure.click();
   // Each call takes a few milliseconds, as a real one does, so every stage is drawn.
@@ -652,6 +654,7 @@ test("browser listings: a wrong listing confirmed in the first run is changed in
   // The panel is read again: it shows the new listing.
   await mappingRow(ISIN.ETF).getByText("ISIN INF000Z01018: EXETF on NSE").waitFor({ timeout: 5_000 });
   const success = mappingRow(ISIN.ETF).getByText("Listing changed.");
+  await success.waitFor();
   assert.equal(await success.count(), 1, "the confirmation survives a successful read-back");
   await mappingRow(ISIN.ETF).getByRole("button", { name: "Dismiss" }).click();
   assert.equal(await success.count(), 0);
@@ -721,7 +724,7 @@ test("browser listings: Settings shows the exchange of a saved BSE listing", { s
   await mappingRow(ISIN.IND).getByText(`ISIN ${ISIN.IND}: 999901 on BSE`).waitFor();
 });
 
-test("browser listings: listing-spelling's way out: release the unsent import, change the listing in Settings, drop again", { skip }, async () => {
+test("browser listings: listing-spelling's way out: release the unsent import, change the listing in Settings and recheck automatically", { skip }, async () => {
   await reset();
   // A migrated asset whose symbol Wealthfolio would respell (lower case), confirmed by a typed search.
   const migrated = await h(() => window.harness.addAsset({ symbol: "exind", name: "EXAMPLE INDUSTRIES LTD" }));
@@ -754,9 +757,8 @@ test("browser listings: listing-spelling's way out: release the unsent import, c
   await c.getByRole("button", { name: "Confirm this listing" }).click();
   await mappingRow(ISIN.IND).getByText("Listing changed.").waitFor();
   assert.equal((await h((i) => window.harness.mapping(i), ISIN.IND)).symbol, "EXIND");
-  // The files again: checked and imported on the new listing.
-  const again = await check(S01(), "after the change", { firstRun: false });
-  assert.equal(again.importEnabled, true);
+  await settleChecked();
+  assert.equal((await screen()).importEnabled, true);
   const o = await pressImport("after the change");
   assert.equal(o.kind, "imported", o.text);
   assert.ok((await h((id) => window.harness.tradeSymbols(id), accountId)).includes("EXIND"));
@@ -1129,10 +1131,12 @@ test("browser turns: while an import runs, Settings is off: Close, Keep it and R
 
 test("browser turns: Import waits for Settings' writes: off while a listing change or a Forget writes", { skip }, async () => {
   await reset();
-  await check(S01(), "turns: first run");
+  await dropFiles(S01());
+  assert.equal(await settle(), "first-run");
+  await firstRunPicking({ [ISIN.ETF]: { search: "EXAMC", pick: /^EXAMC\b/ } });
+  await settleChecked();
   const settings = frame.locator('section[aria-label="Settings"]');
-  // Each Settings write gives the turn back only once the drop's re-check runs: when the page stops
-  // marking a write, a check is already running and Import is off.
+  // The write finishes its read-back before the check takes over. Import stays off through both.
   await h(() => window.harness.watchTurnEnds());
   // A listing change, slowed: Import is off while it writes.
   await changeListing(ISIN.ETF);
@@ -1140,9 +1144,13 @@ test("browser turns: Import waits for Settings' writes: off while a listing chan
   await etf.getByRole("radio", { name: /^EXETF\b/ }).waitFor();
   await etf.getByRole("radio", { name: /^EXETF\b/ }).check();
   await h(() => window.harness.setLatency(150));
+  await h((isin) => window.harness.holdCalls("listAccounts", undefined, "listing read-back", isin), ISIN.ETF);
   await etf.getByRole("button", { name: "Confirm this listing" }).click();
   await frame.locator("[data-writing]").waitFor();
   assert.equal(await frame.locator("[data-import]").isDisabled(), true, "Import waits for the listing change");
+  await frame.waitForFunction(() => window.harness.heldCalls("listing read-back") > 0);
+  assert.equal(await frame.getByText("Listing changed; checking the files again.", { exact: true }).count(), 0);
+  await h(() => window.harness.releaseCalls("listing read-back"));
   await frame.locator("[data-writing]").waitFor({ state: "detached", timeout: 30_000 });
   await h(() => window.harness.clearHooks());
   await settleChecked();
@@ -1285,6 +1293,9 @@ test("browser turns: after Cancel, a Settings change checks nothing until Check 
   await etf.getByRole("radio", { name: /^EXETF\b/ }).check();
   await h(() => window.harness.setLatency(100));
   await etf.getByRole("button", { name: "Confirm this listing" }).click();
+  const rechecking = frame.getByText("Listing changed; checking the files again.", { exact: true });
+  await rechecking.waitFor({ timeout: 30_000 });
+  assert.equal(await frame.locator("[data-writing]").count(), 0);
   await button("Cancel").click({ timeout: 30_000 });
   await frame.getByText("Stopped. Your files are still selected.").waitFor();
   await h(() => window.harness.clearHooks());
@@ -1657,6 +1668,9 @@ test("browser: files accumulate, replace in place, and can be removed or cleared
   await dropFiles([first]);
   await settleChecked();
   assert.equal(await list.getByRole("listitem").count(), 1);
+  assert.equal(await list.evaluate((node) => Boolean(
+    node.compareDocumentPosition(document.querySelector('[aria-label="Reports"]')) & Node.DOCUMENT_POSITION_FOLLOWING
+  )), true, "selected files precede the report checklist");
   await dropFiles([first, "unknown,fixture\n"], { append: true });
   await settleChecked();
   assert.equal(await list.getByRole("listitem").count(), 2);
@@ -1707,6 +1721,17 @@ test("browser turns: Clear all invalidates Confirm all in the same turn", { skip
   await clearThenClickOldAction("Confirm all matched");
 });
 
+test("browser turns: Settings refreshes after a partial first-run confirmation", { skip }, async () => {
+  await reset();
+  await dropFiles(S01());
+  await button("Create an account named PMS").click();
+  await frame.getByText("No listing is confirmed yet.").waitFor();
+  await card(ISIN.IND).getByRole("button", { name: "Confirm this listing" }).click();
+  await mappingRow(ISIN.IND).waitFor({ timeout: 10_000 });
+  await card(ISIN.ETF).getByRole("button", { name: "Confirm this listing" }).waitFor();
+  assert.equal(await frame.locator("[data-verdict]").count(), 0);
+});
+
 test("browser turns: Confirm all locks file controls through read-back", { skip }, async () => {
   await reset();
   await dropFiles(S01());
@@ -1721,7 +1746,6 @@ test("browser turns: Confirm all locks file controls through read-back", { skip 
   assert.equal(await button("Clear all").isDisabled(), true);
   await h(() => window.harness.releaseCalls("bulk read-back"));
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
-  await mappingRow(ISIN.IND).waitFor();
   await settleChecked();
   assert.equal(await frame.locator('input[type="file"]').isEnabled(), true);
 });

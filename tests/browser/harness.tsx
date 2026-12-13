@@ -448,11 +448,13 @@ const harness = {
     };
   },
   /** Every call of this name (and, given one, this first argument) waits until releaseCalls. */
-  holdCalls(name: string, arg?: string, label = "") {
+  holdCalls(name: string, arg?: string, label = "", afterListingWrite?: string) {
+    let armed = afterListingWrite === undefined;
     const waiting: (() => void)[] = [];
     gates.set(label, waiting);
     host.hooks.push(async (e) => {
-      if (e.phase === "before" && e.name === name && (arg === undefined || e.args[0] === arg) && gates.get(label) === waiting) {
+      if (e.phase === "after" && e.name === "storageSet" && afterListingWrite !== undefined && e.args[0] === listingKey(afterListingWrite)) armed = true;
+      if (armed && e.phase === "before" && e.name === name && (arg === undefined || e.args[0] === arg) && gates.get(label) === waiting) {
         await new Promise<void>((open) => waiting.push(open));
       }
     });

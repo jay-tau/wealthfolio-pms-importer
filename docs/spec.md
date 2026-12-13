@@ -468,8 +468,9 @@ multiplier included), and last, one more `checkImport`, of check-only rows (the 
   ports it, with the suffix list). A listing confirmed as a migrated existing asset whose symbol
   isn't that (`exind`, `EXIND.NS`, which a search can return) and whose asset is gone would get
   another asset (`EXIND`), and the read-back couldn't match its trades. It's refused before the mark
-  (`listing-spelling`: "… release this drop's unsubmitted import, change the security's listing in
-  settings, then drop the files again": the staged batch, an open batch, blocks a listing change).
+  with `listing-spelling`. Release the unsubmitted import, then change the security’s listing in
+  Settings. The add-on checks the selected files again. The open batch blocks a listing change
+  until it is released.
   3.13.1's `checkImport` already trims a trade's symbol and strips such a suffix, though it keeps
   its case (activities_service.rs, `check_activities_import_for_account`, which then looks the
   stripped symbol up), so a listing with a suffix or padding is refused at the plan's `checkImport`
@@ -1591,7 +1592,7 @@ Step 8's reading of the page:
   clears its rows and offers "Read Wealthfolio again". A refresh requested during an action's
   read-back runs after that read-back. Below the accounts are the
   confirmed listings (§5, the `isins` index's mappings): each ISIN with its listing's symbol and exchange,
-  and "Change listing…", which first asks whether the listing can change (`changeBlock`: imported
+  and a "Change" button, which first asks whether the listing can change (`changeBlock`: imported
   activities, an unfinished import, or an account that can't show its trades) and, when it can't,
   shows that reason's fixed text; when it can, it opens the first run's listing card, searching by
   the ISIN, with a typed search and Confirm; the change is the confirmation of another listing
@@ -1599,7 +1600,7 @@ Step 8's reading of the page:
   again and the page checks its drop again. The confirmation message survives those reads,
   including while its row is unavailable. A search, dismissal, Settings action or new drop
   clears the message. This is `listing-spelling`'s way out: release the
-  unsent import, change the listing, drop the files again. The panel is off while an import runs,
+  unsent import, then change the listing. The selected files are checked automatically after read-back. The panel is off while an import runs,
   and while a change is being confirmed. A listing card's button or Enter outside input method
   composition starts a search. The iframe's sandbox omits `allow-forms` in 3.13.1.
 - **Writes take turns.** The page's writes (an import, a Settings action, a deleted asset's clear, or a
