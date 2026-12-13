@@ -14,7 +14,7 @@
 // that lookup turn. The page shows positions, counts and fixed text only (components/check-screen/view.ts).
 
 import { Button } from "@wealthfolio/ui";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Compute, type ComputeStage, inlineCompute } from "../analysis/compute.ts";
 import { AnalysisFailed, Cancelled, type WorkerLike, workerCompute } from "../analysis/worker-client.ts";
 import { problemReport } from "../core/index.ts";
@@ -110,7 +110,6 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
   const writing = useRef<"import" | "settings" | "clear" | "first-run" | undefined>(undefined);
 
   const writeGeneration = useRef(0);
-  const pendingCompletion = useRef<(() => void) | undefined>(undefined);
   const followUpReserved = useRef(false);
   const claimTurn = useCallback((owner: NonNullable<typeof writing.current>) => {
     if (writing.current || job.current || followUpReserved.current) return false;
@@ -118,18 +117,19 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
     writing.current = owner;
     return true;
   }, []);
-  const releaseTurn = useCallback((followUp?: () => void) => {
+  const releaseTurn = useCallback((followUp?: () => void, waitForCommit = false) => {
     followUpReserved.current = true;
     writing.current = undefined;
     try {
-      const completion = pendingCompletion.current;
-      pendingCompletion.current = undefined;
-      if (completion) completion();
-      else followUp?.();
+      followUp?.();
     } finally {
-      followUpReserved.current = false;
+      if (!waitForCommit) followUpReserved.current = false;
     }
   }, []);
+
+  useLayoutEffect(() => {
+    if (!writing.current) followUpReserved.current = false;
+  });
 
   const newJob = () => {
     job.current?.controller.abort();
@@ -410,7 +410,9 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
   const firstRunCurrent = useCallback(() => shown.current.id === shownId && !shown.current.cancelled, [shownId]);
   const firstRunTurn = useCallback((b: boolean) => {
     if (b && (!firstRunCurrent() || !claimTurn("first-run"))) return false;
-    if (!b && writing.current === "first-run") releaseTurn(() => setRefresh((r) => r + 1));
+    if (!b && writing.current === "first-run") {
+      releaseTurn(() => setRefresh((r) => r + 1), true);
+    }
     setFirstRunBusy(b);
     return true;
   }, [firstRunCurrent, claimTurn, releaseTurn]);
@@ -477,8 +479,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
             setAccountId(id);
             void check(shownId);
           };
-          if (writing.current) pendingCompletion.current = complete;
-          else complete();
+          if (!writing.current) complete();
         }} />
       )}
       {evaluation && <CheckScreen report={evaluation.report} evaluation={evaluation} onClearAsset={(s) => void onClearAsset(shownId, s)} writing={writingNow} />}

@@ -380,13 +380,19 @@ const harness = {
    * Every read of the confirmed listings' index rejects, until clearHooks: Settings' own read
    * (its listings list) fails, and nothing a check or an import does reads it.
    */
+  listingRefreshFailures: 0,
   failListingRefreshAfterConfirm(isin: string) {
+    harness.listingRefreshFailures = 0;
     let saved = false;
     let settingsReads = 0;
     host.hooks.push((e) => {
       if (e.phase === "after" && e.name === "storageSet" && e.args[0] === listingKey(isin)) saved = true;
       if (saved && e.phase === "before" && e.name === "listAccounts") settingsReads++;
-      if (settingsReads > 0 && e.phase === "before" && e.name === "storageGet" && e.args[0] === "isins") throw new Error("unreachable");
+      if (settingsReads > 0 && e.phase === "before" && e.name === "storageGet" && e.args[0] === "isins") {
+        settingsReads--;
+        harness.listingRefreshFailures++;
+        throw new Error("unreachable");
+      }
     });
   },
   failListingsIndex() {

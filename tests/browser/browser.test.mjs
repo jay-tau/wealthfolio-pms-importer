@@ -1403,6 +1403,7 @@ test("browser: Clear removes the deleted asset of the security its refusal names
   // The second refusal's button: POW's (the securities in ISIN order). The clear, slowed: while it
   // writes, the other Clear, Settings and the drop zone are off (no drop replaces this one under it).
   await h(() => window.harness.setLatency(150));
+  await h(() => window.harness.failNext("storageDelete"));
   await frame.getByRole("button", { name: "Clear the deleted asset from this security's listing" }).nth(1).click();
   await frame.locator("[data-writing]").waitFor();
   assert.equal(await frame.getByRole("button", { name: "Clear the deleted asset from this security's listing" }).nth(0).isDisabled(), true, "the other Clear waits");
@@ -1768,6 +1769,7 @@ test("browser turns: a failed listing refresh preserves the open change card", {
   await frame.getByText("Couldn't read the confirmed listings.").waitFor();
   await settleChecked();
   assert.equal(await row.getByRole("textbox").count(), 0);
+  await frame.waitForFunction(() => window.harness.listingRefreshFailures >= 2);
   await h(() => window.harness.clearHooks());
   await frame.getByRole("region", { name: "Settings" }).getByRole("button", { name: "Read Wealthfolio again" }).click();
   await row.getByRole("textbox").waitFor();

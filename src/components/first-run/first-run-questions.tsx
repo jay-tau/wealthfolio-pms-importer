@@ -276,7 +276,7 @@ function Session({ deps, statement, revision, onDone, onBusy, isCurrent }: { dep
   // storage only while that read fails.
   const listingQuestions = (state?.listingQuestions ?? []).filter((q) => !answered.has(q.isin));
   const finished = state !== undefined && !busy && !listingRefusal && !stale && account !== undefined && listingQuestions.length === 0;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (finished && account && !done.current) {
       done.current = true;
       onDone(account.id);
