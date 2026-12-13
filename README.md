@@ -73,11 +73,11 @@ Replace `<version>` with the downloaded version in the command for your platform
 2. **Add the reports** on the add-on's page by dropping or choosing them together or one at a time.
    Use the same period for every export. Adding a new export of the same report replaces its file.
    The page refuses an addition unread if the listed and incoming files would total more than 24.
-   The list shows positions and report kinds. Use **×** to remove a file or **Clear all** to empty
+   The list shows positions and report kinds. Use **Remove** to remove a file or **Clear all** to empty
    the list. Use **Clear all** before switching periods. A successful import clears the list automatically.
 3. **The first time**, answer the questions: which Wealthfolio account the statements go to (an
    empty INR securities account, or a new one named PMS), and each security's listing. Confirm all matched listings together, then review the remaining cards. Search by NSE symbol or BSE scrip code if a listing is missing.
-   While the add-on reads Wealthfolio for these questions, the file controls wait. Each Wealthfolio call has its own time limit.
+   While the add-on reads Wealthfolio for these questions, the file controls wait. Use Cancel to stop the lookup, reconciliation, or follow-up check. The page waits up to 30 seconds for a targeted read-back after a save.
 4. **Read the check screen.** Every check (files, period, account, ledger, cash, pending trades,
    holdings, lots, realised gains, deposits, overlap) shows Passes, Fails, Nothing to check or Not
    checked. A failing check explains the problem and, where it can, what to do or compare. The
@@ -86,7 +86,7 @@ Replace `<version>` with the downloaded version in the command for your platform
 5. **Import.** The button is on only when every check shows Passes or Nothing to check and nothing
    else blocks it. The page shows each stage. When the check screen says it will wait for
    Wealthfolio's holdings, it waits up to two minutes for them to match the statement before it
-   saves its checkpoint. Large drops are checked off the page's thread: you can cancel the check before adding other files.
+   saves the import in the account’s import history. Large drops are checked off the page's thread: you can cancel the check before adding other files.
 6. **If an import doesn't finish**, drop the same files again: it finishes what's missing. If
    Wealthfolio didn't answer, it waits ten minutes first, and says how long is left.
 7. **Starting over** (a restated period, or an imported activity changed in Wealthfolio): delete the

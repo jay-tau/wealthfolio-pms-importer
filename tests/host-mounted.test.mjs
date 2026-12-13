@@ -1626,11 +1626,12 @@ test("mounted: confirm all preserves a mapping another tab saved before the fina
   });
   await p.getByRole("button", { name: "Confirm all matched" }).click();
   await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await p.getByRole("alert").filter({ hasText: "Something this confirmation depends on changed" }).waitFor();
+  await p.getByRole("button", { name: "Dismiss" }).click();
   await p.waitForFunction(() => {
     const search = document.querySelector('input[aria-label^="Search for"]');
     return search && !search.disabled;
   });
-  await p.getByRole("alert").filter({ hasText: "Something this confirmation depends on changed" }).waitFor();
   assert.deepEqual(await p.evaluate(() => {
     const { storage } = window.harness.host;
     return [JSON.parse(storage.get("isin:INE000X01014")).symbol, storage.has("isin:INE000Y01012")];
@@ -1733,7 +1734,7 @@ for (const outcome of ["read failed", "second read failed", "mapping replaced", 
     if (outcome === "second read failed") {
       assert.deepEqual(saved.slice(1), [false, true]);
       assert.equal(await p.evaluate(() => window.harness.host.storage.has("isin:INE000W01016")), true);
-      assert.equal(await p.getByRole("button", { name: "Confirm this listing" }).isEnabled(), true);
+      assert.equal(await p.getByRole("button", { name: "Confirm this listing" }).isDisabled(), true);
     } else {
       assert.equal(saved[1], false);
     }
@@ -1872,7 +1873,7 @@ test("mounted: a bulk write is acknowledged when another card cannot rerank", { 
     let written = false;
     host.hooks.push(({ name, phase, args }) => {
       if (name === "storageSet" && phase === "after" && args[0] === "isin:" + a[1]) written = true;
-      if (written && name === "storageGet" && phase === "before" && args[0] === "listing:584e5345:4558455446") {
+      if (written && !window.allowRerank && name === "storageGet" && phase === "before" && args[0] === "listing:584e5345:4558455446") {
         throw new Error("rerank failed");
       }
     });
@@ -1883,10 +1884,205 @@ test("mounted: a bulk write is acknowledged when another card cannot rerank", { 
   await p.getByRole("button", { name: "Confirm all matched" }).click();
   await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
   await p.getByText("A call to Wealthfolio failed").waitFor();
-  await p.waitForFunction(() => !document.querySelector('input[aria-label^="Search for"]')?.disabled);
   assert.equal(await p.getByText("Something this confirmation depends on changed").count(), 0);
   assert.deepEqual(await p.evaluate(() => ["INE000X01014", "INE000Y01012"].map(
     (isin) => window.harness.host.storage.has("isin:" + isin))), [true, false]);
+  const cached = p.getByText(/EXETF · EXAMPLE NIFTY 50 ETF/);
+  await cached.waitFor();
+  const confirm = p.getByRole("button", { name: "Confirm all matched" });
+  assert.equal(await confirm.isDisabled(), true);
+  await p.evaluate(() => { window.allowRerank = true; });
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.waitForFunction(() => [...document.querySelectorAll("button")].some(
+    (button) => button.textContent === "Confirm all matched" && !button.disabled));
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
+test("mounted: cancelling the initial lookup holds the turn until the salt write settles", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => {
+    const { host } = window.harness;
+    host.storage.delete("salt");
+    host.hooks.push(async ({ name, phase, args }) => {
+      if (name === "storageSet" && phase === "before" && args[0] === "salt") {
+        await new Promise((resolve) => { window.releaseSaltWrite = resolve; });
+      }
+    });
+    window.turns = [];
+    window.harness.firstRun(c, [a], undefined, (busy) => { window.turns.push(busy); return true; });
+  }, [CLIENT, IND]);
+  await p.waitForFunction(() => window.releaseSaltWrite);
+  await p.getByRole("button", { name: "Cancel", exact: true }).click();
+  assert.deepEqual(await p.evaluate(() => window.turns), [true]);
+  await p.evaluate(() => window.releaseSaltWrite());
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
+  assert.deepEqual(await p.evaluate(() => window.turns), [true, false]);
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
+test("mounted: cancelling the initial lookup offers a retry before the pending read returns", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => {
+    const { host } = window.harness;
+    const listAccounts = host.listAccounts.bind(host);
+    host.listAccounts = async () => {
+      if (!window.releaseInitialRead) {
+        await new Promise((resolve) => { window.releaseInitialRead = resolve; });
+      }
+      return listAccounts();
+    };
+    window.turns = [];
+    window.harness.firstRun(c, [a], undefined, (busy) => { window.turns.push(busy); return true; });
+  }, [CLIENT, IND]);
+  await p.getByText("Reading Wealthfolio…").waitFor();
+  await p.waitForFunction(() => window.releaseInitialRead);
+  await p.getByRole("button", { name: "Cancel", exact: true }).click();
+  const retry = p.getByRole("button", { name: "Read Wealthfolio again" });
+  await retry.waitFor();
+  assert.equal(await p.getByText("Reading Wealthfolio…").count(), 0);
+  assert.deepEqual(await p.evaluate(() => window.turns), [true, false]);
+  await retry.click();
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor();
+  await p.evaluate(() => window.releaseInitialRead());
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
+for (const action of ["Confirm this listing", "Confirm all matched"]) {
+  test("mounted: a lost reply with a different saved listing blocks completion after " + action, { skip }, async () => {
+    const { p, errors, quiet } = await page();
+    await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+    await p.getByRole("button", { name: "Create an account named PMS" }).click();
+    const confirm = p.getByRole("button", { name: action });
+    await confirm.waitFor();
+    await p.evaluate(() => {
+      const { host } = window.harness;
+      host.hooks.push(({ name, phase, args }) => {
+        if (name !== "storageSet" || phase !== "after" || args[0] !== "isin:INE000X01014") return;
+        host.storage.set("listing:584e5345:4558414c54", "INE000X01014");
+        host.storage.set("isin:INE000X01014", JSON.stringify({
+          symbol: "EXALT", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY",
+        }));
+        throw new Error("lost reply");
+      });
+    });
+    await confirm.click();
+    await p.getByText("Something this confirmation depends on changed").waitFor();
+    const retry = p.getByRole("button", { name: "Read Wealthfolio again" });
+    await retry.click();
+    await p.getByText("Wealthfolio couldn't be read after the last answer").waitFor({ state: "detached" });
+    assert.equal(await p.getByText("Something this confirmation depends on changed").count(), 1);
+    assert.deepEqual(await p.evaluate(() => window.done), []);
+    await p.getByRole("button", { name: "Dismiss" }).click();
+    await p.waitForFunction(() => window.done.length === 1);
+    await quiet();
+    await p.close();
+    assert.deepEqual(errors, []);
+  });
+}
+
+test("mounted: cancelling reconciliation stops further host reads", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => document.querySelectorAll("input[type=radio]:checked").length === 2);
+  await p.evaluate(() => {
+    const { host } = window.harness;
+    const listAccounts = host.listAccounts.bind(host);
+    host.listAccounts = async () => {
+      if (!window.readHeld) {
+        window.readHeld = true;
+        await new Promise((resolve) => { window.releaseRead = resolve; });
+      }
+      return listAccounts();
+    };
+  });
+  await p.getByRole("button", { name: "Confirm this listing" }).first().click();
+  await p.waitForFunction(() => window.readHeld);
+  await p.getByRole("button", { name: "Cancel", exact: true }).click();
+  const retry = p.getByRole("button", { name: "Read Wealthfolio again" });
+  await retry.waitFor();
+  assert.equal(await retry.isEnabled(), true);
+  const followUpReads = await p.evaluate(async () => {
+    const { host } = window.harness;
+    const before = host.calls.filter((call) => call === "storageGet").length;
+    window.releaseRead();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return host.calls.filter((call) => call === "storageGet").length - before;
+  });
+  assert.equal(followUpReads, 0);
+  await retry.click();
+  await retry.waitFor({ state: "detached" });
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
+test("mounted: the final batch verification must succeed before completion", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  const confirm = p.getByRole("button", { name: "Confirm all matched" });
+  await confirm.waitFor();
+  await p.evaluate(() => {
+    let written = false;
+    let reconciling = false;
+    let mappingReads = 0;
+    window.verificationFailedBeforeReconciliation = false;
+    window.harness.host.hooks.push(({ name, phase, args }) => {
+      if (phase === "after" && name === "storageSet" && args[0] === "isin:INE000X01014") written = true;
+      if (written && phase === "before" && name === "listAccounts") reconciling = true;
+      if (written && !reconciling && phase === "before" && name === "storageGet" &&
+        args[0] === "isin:INE000X01014" && ++mappingReads === 3) {
+        window.verificationFailedBeforeReconciliation = true;
+        throw new Error("verification failed");
+      }
+    });
+  });
+  await confirm.click();
+  const retry = p.getByRole("button", { name: "Read Wealthfolio again" });
+  await retry.waitFor();
+  assert.equal(await p.evaluate(() => window.verificationFailedBeforeReconciliation), true);
+  assert.deepEqual(await p.evaluate(() => window.done), []);
+  await retry.click();
+  await p.waitForFunction(() => window.done.length === 1);
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
+test("mounted: a failed reconciliation locks answers until a reload resolves the refused listing", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => document.querySelectorAll("input[type=radio]:checked").length === 2);
+  await p.evaluate(() => {
+    const { host } = window.harness;
+    host.hooks.push(({ name: operation, phase, args }) => {
+      if (operation === "storageSet" && phase === "after" && args[0] === "isin:INE000X01014") {
+        window.failReconciliation = true;
+        throw new Error("lost confirmation reply");
+      }
+      if (operation === "listAccounts" && phase === "before" && window.failReconciliation) {
+        throw new Error("failed reconciliation");
+      }
+    });
+  });
+  await p.getByRole("button", { name: "Confirm this listing" }).first().click();
+  await p.getByText(/Wealthfolio couldn't be read after the last answer/).waitFor();
+  await p.getByText("A call to Wealthfolio failed").last().waitFor();
+  const retry = p.getByRole("button", { name: "Read Wealthfolio again" });
+  assert.equal(await p.getByRole("button", { name: "Confirm all matched" }).isDisabled(), true);
+  await p.evaluate(() => { window.failReconciliation = false; });
+  await retry.click();
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await p.getByText("A call to Wealthfolio failed").waitFor({ state: "detached" });
+  assert.equal(await p.getByRole("button", { name: "Dismiss" }).count(), 0);
   await quiet();
   await p.close();
   assert.deepEqual(errors, []);

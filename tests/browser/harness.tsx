@@ -150,6 +150,8 @@ const refusalShows = () =>
   document.querySelector('[data-verdict="differs"]') !== null && document.querySelector("[data-writing]") === null;
 
 let host: FakeHost;
+const checkOwners: (string | null)[] = [];
+const onCheckStart = (owner: string | undefined) => checkOwners.push(owner ?? null);
 let deps: HostDeps;
 let generation = 0;
 const root = createRoot(document.getElementById("root")!);
@@ -178,7 +180,7 @@ function reset(): void {
   deps = { host, clock, random: fakeRandom(), locks: new KeyedQueue(), holds: new PendingHolds() };
   generation++;
   // Tests can upload as soon as reset returns, so commit the new chooser before returning.
-  flushSync(() => root.render(<ImportPage key={generation} deps={deps} spawn={spawn} />));
+  flushSync(() => root.render(<ImportPage key={generation} deps={deps} spawn={spawn} onCheckStart={onCheckStart} />));
 }
 
 /** The page reloaded on the same Wealthfolio: a new lock queue and holds, the listeners gone. */
@@ -186,7 +188,7 @@ function reload(): void {
   host.restart();
   deps = { ...deps, locks: new KeyedQueue(), holds: new PendingHolds() };
   generation++;
-  root.render(<ImportPage key={generation} deps={deps} spawn={spawn} />);
+  root.render(<ImportPage key={generation} deps={deps} spawn={spawn} onCheckStart={onCheckStart} />);
 }
 
 const harness = {
@@ -231,6 +233,18 @@ const harness = {
     return { queries, release };
   },
   calls: () => [...host.calls],
+  settingsRefreshes: 0,
+  watchSettingsRefreshes() {
+    harness.settingsRefreshes = 0;
+    let previous: string | undefined;
+    host.hooks.push((e) => {
+      if (e.phase !== "before") return;
+      if (previous === "listAccounts" && e.name === "storageGet" && e.args[0] === "isins") {
+        harness.settingsRefreshes++;
+      }
+      previous = e.name;
+    });
+  },
   accounts: () => host.accounts.map((a) => ({ id: a.id, name: a.name })),
   addonRows: (accountId: string) => host.addonRows(accountId).length,
   /** The account's stored record (to, batch, forgetting, generation), read straight from storage. */
@@ -337,6 +351,7 @@ const harness = {
    */
   watchTurnEnds() {
     turnEnds.length = 0;
+    checkOwners.length = 0;
     turnWatch?.disconnect();
     turnWatch = new MutationObserver((records) => {
       for (const r of records) {
@@ -349,6 +364,7 @@ const harness = {
     turnWatch.observe(document.getElementById("root")!.firstElementChild!, { attributes: true, attributeFilter: ["data-writing"], attributeOldValue: true });
   },
   turnEnds: () => [...turnEnds],
+  checkOwners: () => [...checkOwners],
   /**
    * React's renders are held from the moment the next result of this job kind ("parse" or
    * "analyse") reaches the page, until releaseRenders: what the page sets from it waits unshown.
@@ -391,6 +407,21 @@ const harness = {
    * Every read of the confirmed listings' index rejects, until clearHooks: Settings' own read
    * (its listings list) fails, and nothing a check or an import does reads it.
    */
+  listingRefreshFailures: 0,
+  failListingRefreshAfterConfirm(isin: string) {
+    harness.listingRefreshFailures = 0;
+    let saved = false;
+    let settingsReads = 0;
+    host.hooks.push((e) => {
+      if (e.phase === "after" && e.name === "storageSet" && e.args[0] === listingKey(isin)) saved = true;
+      if (saved && e.phase === "before" && e.name === "listAccounts") settingsReads++;
+      if (settingsReads > 0 && e.phase === "before" && e.name === "storageGet" && e.args[0] === "isins") {
+        settingsReads--;
+        harness.listingRefreshFailures++;
+        throw new Error("unreachable");
+      }
+    });
+  },
   failListingsIndex() {
     host.hooks.push((e) => {
       if (e.phase === "before" && e.name === "storageGet" && e.args[0] === "isins") throw new Error("unreachable");
@@ -473,11 +504,42 @@ const harness = {
     });
   },
   /** Every call of this name (and, given one, this first argument) waits until releaseCalls. */
-  holdCalls(name: string, arg?: string, label = "") {
+  holdSettingsReadBack(isin: string) {
+    let saved = false;
+    let previous: string | undefined;
+    const waiting: (() => void)[] = [];
+    gates.set("later read-back", waiting);
+    host.hooks.push(async (e) => {
+      if (e.phase === "after" && e.name === "storageSet" && e.args[0] === listingKey(isin)) saved = true;
+      if (e.phase !== "before") return;
+      const precededByAccounts = previous === "listAccounts";
+      previous = e.name;
+      if (saved && precededByAccounts && e.name === "storageGet" && e.args[0] === "isins"
+        && gates.get("later read-back") === waiting) await new Promise<void>((open) => waiting.push(open));
+    });
+  },
+  holdListingReadBack(isin: string) {
+    const key = listingKey(isin);
+    let written = false;
+    let reads = 0;
+    const waiting: (() => void)[] = [];
+    gates.set("targeted read-back", waiting);
+    host.hooks.push(async (e) => {
+      if (e.args[0] !== key) return;
+      if (e.name === "storageSet" && e.phase === "after") written = true;
+      // The write checks the old owner and verifies the new owner and mapping before returning.
+      if (written && e.name === "storageGet" && e.phase === "before" && ++reads === 4) {
+        await new Promise<void>((open) => waiting.push(open));
+      }
+    });
+  },
+  holdCalls(name: string, arg?: string, label = "", afterListingWrite?: string, phase: "before" | "after" = "before") {
+    let armed = afterListingWrite === undefined;
     const waiting: (() => void)[] = [];
     gates.set(label, waiting);
     host.hooks.push(async (e) => {
-      if (e.phase === "before" && e.name === name && (arg === undefined || e.args[0] === arg) && gates.get(label) === waiting) {
+      if (e.phase === "after" && e.name === "storageSet" && afterListingWrite !== undefined && e.args[0] === listingKey(afterListingWrite)) armed = true;
+      if (armed && e.phase === phase && e.name === name && (arg === undefined || e.args[0] === arg) && gates.get(label) === waiting) {
         await new Promise<void>((open) => waiting.push(open));
       }
     });

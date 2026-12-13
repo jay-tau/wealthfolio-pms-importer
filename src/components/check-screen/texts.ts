@@ -80,9 +80,9 @@ export const IMPORT_STAGES: Record<ImportStage, string> = {
   rerun: "Checking everything again against Wealthfolio",
   stage: "Saving the import's plan",
   import: "Sending the activities to Wealthfolio",
-  wait: "Waiting for Wealthfolio's holdings to match the statement (up to two minutes)",
+  wait: "Waiting for Wealthfolio's holdings to match the statement. This usually takes a few seconds. Waiting stops after two minutes.",
   "read-back": "Reading the stored activities back and checking them",
-  publish: "Saving the checkpoint",
+  publish: "Saving the import history",
 };
 
 const KIND_WORDS: Record<string, [string, string]> = {
@@ -156,7 +156,8 @@ export const TEXT = {
   heldOver: "The wait is over: check again.",
   checkAgain: "Check again",
   readAgain: "Read Wealthfolio again",
-  imported: (n: number) => (n === 0 ? "Done. Nothing new was sent; the checkpoint is saved." : `Imported ${plural(n, "activity", "activities")}. The checkpoint is saved.`),
+  imported: (n: number) =>
+    `${n === 0 ? "Done. Nothing new was sent." : `Imported ${plural(n, "activity", "activities")}.`} The add-on saved this import in the account's import history. The next period continues from here and skips already-imported activities.`,
   holdingsMatched: "Wealthfolio's holdings match the statement.",
   changed: "Something changed in Wealthfolio since the check, so nothing was imported. These are the new results.",
   refusedOnRerun: "The check found a problem when it ran again under the import's lock, so nothing was imported.",
@@ -184,12 +185,11 @@ export const TEXT = {
   listingsIntro: "Each security's confirmed listing, by its ISIN. A listing can be changed until the security has imported activities.",
   noListings: "No listing is confirmed yet.",
   mapping: (isin: string, symbol: string, mic: string) => `ISIN ${isin}: ${symbol} on ${mic === "XBOM" ? "BSE" : "NSE"}`,
-  changeListing: "Change listing…",
   checkingChange: "Checking whether this listing can change…",
   closeChange: "Close",
-  listingChanged: "Listing changed. Drop the files again to check them with it.",
+  listingRecheck: "Listing changed; checking the files again.",
+  listingChanged: "Listing changed.",
   clearAsset: "Clear the deleted asset from this security's listing",
-  cleared: "Cleared. Drop the files again.",
   notCleared: "Wealthfolio doesn't say for certain that the asset is gone, so nothing was cleared.",
 };
 

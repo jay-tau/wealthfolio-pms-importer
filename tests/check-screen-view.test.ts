@@ -222,7 +222,7 @@ test("listing changes: a block's fixed reason, a change's outcome, in the confir
 });
 
 test("export guidance names the upload field and C1 points to the settings", () => {
-  assert.match(EXPORT_REPORTS.openLots[1], /Generate Upload File: With Gain \/ Load/);
+  assert.ok(EXPORT_REPORTS.openLots.settings.some(([name, value]) => name === "Generate Upload File" && value === "Set With Gain / Load."));
   const hint = checkViews(problemReport([problem("unrecognised", { file: 1 })]))[0].hint!;
   assert.match(hint, /How to export/);
   assert.doesNotMatch(hint, /unchanged/);

@@ -4,23 +4,23 @@
 // for the running operation. Everything asynchronous is bound to the drop
 // it started for: a check, an import's outcome, a cleared asset or a Settings change lands only while
 // that drop is still the one shown, and a new drop voids the old one's evaluation. The page's writes
-// (an import, a Settings action, a clear, or a first-run answer) take turns, each holding the turn to its end: an import
-// until its outcome is set, a Settings action until the panel is read again and the drop's re-check
-// has started, a clear until it says so. While one runs, nothing else that writes can be pressed and
-// nothing can be dropped, so no drop is replaced under a write. A Settings change checks the drop
-// again unless its check was cancelled (until Check again or a new drop) or it was imported. The page
-// also holds the same turn during initial first-run state reads and cached re-ranking. Wealthfolio
-// commands have client deadlines; a failed lookup can be retried. Provider searches run outside
+// hold the turn through the write, any targeted read-back, any first-run reconciliation, the Settings
+// refresh and any automatic check, in that order. Cancel ends the check and releases its turn.
+// File controls and competing writes stay disabled while the turn is held. The page
+// also holds the same turn during initial first-run state reads and cached re-ranking. The first-run
+// lookup and reconciliation can be cancelled. The page waits up to 30 seconds for targeted read-back
+// after a save. Provider searches run outside
 // that lookup turn. The page shows positions, counts and fixed text only (components/check-screen/view.ts).
 
+import { readWithinDeadline } from "../host/read-deadline.ts";
 import { Button } from "@wealthfolio/ui";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Compute, type ComputeStage, inlineCompute } from "../analysis/compute.ts";
 import { AnalysisFailed, Cancelled, type WorkerLike, workerCompute } from "../analysis/worker-client.ts";
 import { problemReport } from "../core/index.ts";
 import { sha256Bytes } from "../core/sha256.ts";
 import {
-  type Evaluation, type HostDeps, type ImportOutcome, type ImportStage, HostError, clearDeletedAsset, evaluateDrop, importDrop, periodGateReport,
+  type Evaluation, type HostDeps, type ImportOutcome, type ImportStage, HostError, clearDeletedAsset, evaluateDrop, importDrop, periodGateReport, readListing,
 } from "../host/index.ts";
 import { LIMITS } from "../wealthspectrum/limits.ts";
 import { readBytes, readSelection } from "../analysis/selection.ts";
@@ -53,7 +53,7 @@ async function digestFile(file: File, signal: AbortSignal): Promise<string> {
 }
 
 type Entry = { digest: string; file?: File; kind?: ReportKind | undefined };
-type Busy = { kind: "reading" | "checking"; stage: ComputeStage | "host"; since: number };
+type Busy = { kind: "reading" | "checking"; stage: ComputeStage | "host"; since: number; listingChanged?: boolean };
 
 const STAGE_TEXT: Record<Busy["stage"], string> = {
   host: TEXT.readingWealthfolio, start: TEXT.analysing, read: TEXT.reading, analyse: TEXT.analysing, check: TEXT.checking,
@@ -74,7 +74,8 @@ interface Shown {
 /** What went wrong with the last read or check, and how to try again. */
 type Problem = { text: string; retry: "read" | "check" | "selection"; importError?: true };
 
-export function ImportPage({ deps, spawn }: {
+export function ImportPage({ deps, spawn, onCheckStart }: {
+  onCheckStart?: (owner: string | undefined) => void;
   deps: HostDeps;
   /** Starts an analysis worker; without one, the work runs in this frame. */
   spawn?: () => WorkerLike;
@@ -88,7 +89,6 @@ export function ImportPage({ deps, spawn }: {
   const [importing, setImporting] = useState<ImportStage | undefined>(undefined);
   const [outcome, setOutcome] = useState<{ value: ImportOutcome; dropId: number } | undefined>(undefined);
   const [clearText, setClearText] = useState<string | undefined>(undefined);
-  const [refresh, setRefresh] = useState(0);
   /** A Settings action is writing: Import waits for it (and Settings for an import). */
   const [settingsBusy, setSettingsBusy] = useState(false);
   /** A deleted asset is being cleared from its listing (a write, offered by its refusal). */
@@ -107,6 +107,14 @@ export function ImportPage({ deps, spawn }: {
   const [replacement, setReplacement] = useState("");
   /** Who is writing now, set synchronously: Import, Settings' actions and Clear take turns. */
   const writing = useRef<"import" | "settings" | "clear" | "first-run" | undefined>(undefined);
+
+  const refreshSettings = useRef<(() => Promise<unknown>) | undefined>(undefined);
+  const reloadQuestions = useRef<(() => Promise<string | undefined>) | undefined>(undefined);
+  const claimTurn = useCallback((owner: NonNullable<typeof writing.current>) => {
+    if (writing.current || job.current) return false;
+    writing.current = owner;
+    return true;
+  }, []);
 
   const newJob = () => {
     job.current?.controller.abort();
@@ -128,15 +136,17 @@ export function ImportPage({ deps, spawn }: {
   }, [busy, evaluation]);
 
   // The page goes: its job ends with it (its worker too), and nothing it started lands.
-  useEffect(() => () => {
+  useLayoutEffect(() => () => {
     job.current?.controller.abort();
     shown.current = { id: -1 };
   }, []);
 
   /** Checks the shown drop against Wealthfolio (evaluateDrop), its analysis in the worker. */
-  const check = useCallback(async (dropId: number) => {
+  const check = useCallback(async (dropId: number, listingChanged = false, inTurn = false) => {
+    if (writing.current && !inTurn) return;
     const s = shown.current;
     if (s.id !== dropId || !s.drop?.statement || s.accountId === undefined) return;
+    onCheckStart?.(writing.current);
     const statement = s.drop.statement;
     const mine = newJob();
     const live = () => current(mine.id) && shown.current.id === dropId && !mine.controller.signal.aborted;
@@ -146,7 +156,7 @@ export function ImportPage({ deps, spawn }: {
     setNotice(undefined);
     setOverFileCap(false);
     setClearText(undefined);
-    setBusy({ kind: "checking", stage: "host", since: Date.now() });
+    setBusy({ kind: "checking", stage: "host", since: Date.now(), listingChanged });
     const onStage = (stage: ComputeStage) => live() && setBusy((b) => (b ? { ...b, stage } : b));
     const worker = compute(mine.controller.signal, onStage);
     const tracked: Compute = {
@@ -160,11 +170,15 @@ export function ImportPage({ deps, spawn }: {
       },
     };
     try {
-      const e = await evaluateDrop({ ...deps, compute: tracked }, s.accountId, statement);
+      const signal = mine.controller.signal;
+      const evaluation = evaluateDrop({ ...deps, compute: tracked }, s.accountId, statement, signal);
+      let stop!: () => void;
+      const cancelled = new Promise<undefined>((resolve) => { stop = () => resolve(undefined); });
+      signal.addEventListener("abort", stop, { once: true });
+      const e = await Promise.race([evaluation, cancelled]).finally(() => signal.removeEventListener("abort", stop));
+      if (!e) return;
       if (!live()) return;
       setEvaluation(e);
-      // What Settings lists may have changed (the first run's answers, another tab's): it reads again.
-      setRefresh((r) => r + 1);
     } catch (e) {
       if (!live() || e instanceof Cancelled) return;
       setProblem(e instanceof AnalysisFailed ? { text: e.message, retry: "check" } : { text: errorText(e), retry: "read" });
@@ -174,7 +188,7 @@ export function ImportPage({ deps, spawn }: {
         setBusy(undefined);
       }
     }
-  }, [deps, compute]);
+  }, [deps, compute, onCheckStart]);
 
   /** The shown drop checked again at the user's word (Check again): never another drop. */
   const checkAgain = () => {
@@ -187,11 +201,25 @@ export function ImportPage({ deps, spawn }: {
    * The shown drop checked again after a Settings change: not once its check was cancelled (until the
    * user asks), and not once it was imported (its outcome stays).
    */
-  const recheckAfterSettings = () => {
-    const s = shown.current;
-    if (s.id !== shownId) return;
-    if (!s.cancelled && !s.imported) void check(s.id);
-  };
+  const finishTurn = useCallback(async (dropId: number, options: { reconcile?: boolean; refresh?: boolean; recheck?: boolean; listingChanged?: boolean; account?: string }) => {
+    const live = () => shown.current.id === dropId;
+    try {
+      if (!live()) return;
+      const account = options.reconcile ? await reloadQuestions.current?.() : options.account;
+      if (!live()) return;
+      if (options.refresh) await refreshSettings.current?.();
+      if (!live()) return;
+      if (account) {
+        shown.current.accountId = account;
+        setAccountId(account);
+      }
+      if ((account || options.recheck) && !shown.current.cancelled && !shown.current.imported) {
+        await check(dropId, options.listingChanged, true);
+      }
+    } finally {
+      writing.current = undefined;
+    }
+  }, [check]);
 
   const [overFileCap, setOverFileCap] = useState(false);
   const retrySelection = useRef<(() => void) | undefined>(undefined);
@@ -301,8 +329,8 @@ export function ImportPage({ deps, spawn }: {
 
   const onImport = async (dropId: number) => {
     if (shown.current.id !== dropId) return;
-    if (!evaluation || !evaluation.importable || job.current || writing.current !== undefined) return;
-    writing.current = "import";
+    if (!evaluation?.importable || !claimTurn("import")) return;
+    let followUpDropId = dropId;
     setImporting("rerun");
     setNotice(undefined);
     setOverFileCap(false);
@@ -320,7 +348,9 @@ export function ImportPage({ deps, spawn }: {
           setOverFileCap(false);
           setShownFiles([]);
           setReplacement("");
-          shown.current = { id: ++drops.current, imported: true };
+          // A successful import clears its own selection, but still owes Settings a refresh.
+          followUpDropId = ++drops.current;
+          shown.current = { id: followUpDropId, imported: true };
           setDrop(undefined);
           setAccountId(undefined);
           setEvaluation(undefined);
@@ -334,27 +364,33 @@ export function ImportPage({ deps, spawn }: {
         setProblem({ text: errorText(e), retry: "read", importError: true });
       }
     } finally {
-      writing.current = undefined;
+      await finishTurn(followUpDropId, { refresh: true });
       setImporting(undefined);
-      setRefresh((r) => r + 1);
     }
   };
 
   const onClearAsset = async (dropId: number, security: number) => {
     if (shown.current.id !== dropId) return;
-    if (!evaluation || job.current || writing.current !== undefined) return;
-    writing.current = "clear";
+    if (!evaluation || !claimTurn("clear")) return;
     setClearing(true);
+    let recheck = false;
+    const isin = evaluation.isins[security];
+    const binding = evaluation.listings[isin];
     try {
-      const isin = evaluation.isins[security];
-      const binding = evaluation.listings[isin];
       if (!binding?.assetId) return;
       const r = await clearDeletedAsset(deps.host, deps.locks, isin, binding);
-      if (shown.current.id === dropId) setClearText(r.ok ? TEXT.cleared : r.reason === "changed" ? "The listing changed. Drop the files again." : TEXT.notCleared);
+      recheck = r.ok || r.reason === "changed";
+      if (!recheck && shown.current.id === dropId) setClearText(TEXT.notCleared);
     } catch (e) {
-      if (shown.current.id === dropId) setClearText(errorText(e));
+      if (shown.current.id !== dropId) return;
+      const result = await readWithinDeadline(deps.clock, readListing(deps.host, isin).then((listing) => ({ listing })));
+      recheck = result !== undefined && result.listing?.assetId !== binding?.assetId;
+      if (!result && shown.current.id === dropId) {
+        setProblem({ text: TEXT.listingsReadFailed, retry: "read" });
+      }
+      if (!recheck && shown.current.id === dropId) setClearText(errorText(e));
     } finally {
-      writing.current = undefined;
+      await finishTurn(dropId, { refresh: true, recheck });
       setClearing(false);
     }
   };
@@ -374,12 +410,14 @@ export function ImportPage({ deps, spawn }: {
   // One of the page's writes is running (an import, a Settings action, a clear): the others wait.
   const [firstRunBusy, setFirstRunBusy] = useState(false);
   const firstRunCurrent = useCallback(() => shown.current.id === shownId && !shown.current.cancelled, [shownId]);
-  const firstRunTurn = useCallback((b: boolean) => {
-    if (b && (!firstRunCurrent() || job.current || writing.current !== undefined)) return false;
-    if (b || writing.current === "first-run") writing.current = b ? "first-run" : undefined;
-    setFirstRunBusy(b);
+  const firstRunTurn = useCallback((b: boolean, account?: string) => {
+    if (b && (!firstRunCurrent() || !claimTurn("first-run"))) return false;
+    if (b) setFirstRunBusy(true);
+    else if (writing.current === "first-run") {
+      void finishTurn(shownId, { refresh: true, account }).finally(() => setFirstRunBusy(false));
+    }
     return true;
-  }, [firstRunCurrent]);
+  }, [firstRunCurrent, claimTurn, finishTurn, shownId]);
   const writingNow = firstRunBusy || importing !== undefined || settingsBusy || clearing;
   const filesDisabled = writingNow || busy !== undefined;
 
@@ -388,8 +426,6 @@ export function ImportPage({ deps, spawn }: {
       <h1 className="text-2xl font-semibold">{TEXT.title}</h1>
       <DropZone disabled={filesDisabled} onFiles={(f) => void onFiles(f)} />
       {overFileCap && <p role="status">Too many files. Remove some before adding more.</p>}
-      <ReportChecklist drop={drop} />
-      {replacement && <p role="status">{replacement}</p>}
       {shownFiles.length > 0 && (
         <ul aria-label="Selected files">
           {shownFiles.map(({ digest, kind }, index) => (
@@ -398,7 +434,7 @@ export function ImportPage({ deps, spawn }: {
               <Button type="button" variant="outline" disabled={filesDisabled}
                 aria-label={`Remove file ${index + 1}`} onClick={() => {
                   if (shown.current.id === shownId) void onFiles([], digest);
-                }}>×</Button>
+                }}>Remove</Button>
             </li>
           ))}
         </ul>
@@ -408,9 +444,11 @@ export function ImportPage({ deps, spawn }: {
           if (shown.current.id === shownId) clearFiles();
         }}>Clear all</Button></div>
       )}
+      <ReportChecklist drop={drop} />
+      {replacement && <p role="status">{replacement}</p>}
       {busy && (
         <div role="status" aria-busy="true" className="flex items-center gap-3 text-sm">
-          <span>{STAGE_TEXT[busy.stage]}</span>
+          <span>{busy.listingChanged ? TEXT.listingRecheck : STAGE_TEXT[busy.stage]}</span>
           <span className="text-muted-foreground" data-elapsed>{TEXT.elapsed(Math.floor((Date.now() - busy.since) / 1000))}</span>
           <Button type="button" variant="outline" onClick={() => cancel(busy.kind, shownId)}>{TEXT.cancel}</Button>
         </div>
@@ -434,12 +472,16 @@ export function ImportPage({ deps, spawn }: {
       {parserReport && <CheckScreen report={parserReport} />}
       {periodReport && <CheckScreen report={periodReport} reason="period" />}
       {statement && !periodReport && accountId === undefined && (
-        <FirstRunQuestions key={shownId} deps={deps} statement={statement} isCurrent={firstRunCurrent} onBusy={firstRunTurn} onDone={(id) => {
+        <FirstRunQuestions disabled={filesDisabled} key={shownId} registerReload={(reload) => { reloadQuestions.current = reload; }} deps={deps} statement={statement} isCurrent={firstRunCurrent} onBusy={firstRunTurn} onDone={(id) => {
           // Only the first run of the drop still shown settles its account.
           if (shown.current.id !== shownId || shown.current.drop?.statement !== statement) return;
-          shown.current.accountId = id;
-          setAccountId(id);
-          void check(shownId);
+          const complete = () => {
+            if (shown.current.id !== shownId) return;
+            shown.current.accountId = id;
+            setAccountId(id);
+            void check(shownId);
+          };
+          if (!writing.current) complete();
         }} />
       )}
       {evaluation && <CheckScreen report={evaluation.report} evaluation={evaluation} onClearAsset={(s) => void onClearAsset(shownId, s)} writing={writingNow} />}
@@ -467,21 +509,21 @@ export function ImportPage({ deps, spawn }: {
       {outcome && <Outcome outcome={outcome.value} dropId={outcome.dropId} onCheckAgain={checkAgain} writing={filesDisabled} />}
       <SettingsPanel
         deps={deps}
-        disabled={firstRunBusy || importing !== undefined || clearing || busy !== undefined}
-        refresh={refresh}
+        disabled={filesDisabled}
+        registerRefresh={(read) => { refreshSettings.current = read; }}
+        listingRechecking={busy?.listingChanged === true}
         dropId={shownId}
         isCurrent={() => shown.current.id === shownId}
         canOpen={() => shown.current.id === shownId && !job.current && !writing.current}
-        onBusy={(b) => {
-          // Settings' writes and Import take turns: whichever starts first holds the other off.
-          // (Equivalent mutant, step 8 sweep round 3 R8: Settings is disabled while an import or a
-          // clear holds the turn, so none of its actions can ask then; the guard states the rule.)
-          if (b && (shown.current.id !== shownId || job.current || writing.current !== undefined)) return false;
-          if (b || writing.current === "settings") writing.current = b ? "settings" : undefined;
-          setSettingsBusy(b);
+        onBusy={(b, listingChanged) => {
+          if (b && (shown.current.id !== shownId || !claimTurn("settings"))) return false;
+          if (b) setSettingsBusy(true);
+          else if (writing.current === "settings") {
+            const reconcile = Boolean(statement && !periodReport && shown.current.accountId === undefined);
+            void finishTurn(shownId, { reconcile, refresh: true, recheck: !reconcile && !periodReport, listingChanged }).finally(() => setSettingsBusy(false));
+          }
           return true;
         }}
-        onChanged={recheckAfterSettings}
       />
     </div>
   );

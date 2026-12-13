@@ -20,6 +20,7 @@ export interface ListingQuestion {
 }
 
 export interface FirstRunState {
+  listings?: Awaited<ReturnType<typeof readListings>>;
   /** The client's salted fingerprint: the key its account choice is remembered under. */
   fingerprint: string;
   /** The account remembered for this client, while Wealthfolio still lists it. */
@@ -39,15 +40,28 @@ export interface FirstRunState {
   outOfRange?: true;
 }
 
-export async function firstRunState(deps: HostDeps, statement: Pick<Statement, "clientCode" | "trades" | "isinByName" | "period">, assertCurrent?: () => void): Promise<FirstRunState> {
+export async function firstRunState(deps: HostDeps, statement: Pick<Statement, "clientCode" | "trades" | "isinByName" | "period">, assertCurrent?: () => void, onSaltWrite?: (write: Promise<void>) => void): Promise<FirstRunState> {
   // C2's period gate first, as evaluateDrop has it: nothing is read or written for such a drop.
   if (!inDateRange(statement.period.from) || !inDateRange(statement.period.to)) {
     return { fingerprint: "", oneDeviceNote: false, listingQuestions: [], done: false, outOfRange: true };
   }
-  const salt = await ensureSalt(deps.host, deps.random, deps.locks, assertCurrent);
+  const host = assertCurrent ? new Proxy(deps.host, {
+    get(target, key) {
+      const member = Reflect.get(target, key, target);
+      if (typeof member !== "function") return member;
+      return (...args: unknown[]) => {
+        assertCurrent();
+        return Reflect.apply(member, target, args);
+      };
+    },
+  }) : deps.host;
+  const salt = await ensureSalt(host, deps.random, deps.locks, assertCurrent, onSaltWrite);
+  assertCurrent?.();
   const fingerprint = fingerprintOf(salt, statement.clientCode);
-  const account = await rememberedAccount(deps.host, fingerprint, deps);
-  const accountQuestion = account ? undefined : await accountChoices(deps.host, fingerprint, deps);
+  const account = await rememberedAccount(host, fingerprint, deps);
+  assertCurrent?.();
+  const accountQuestion = account ? undefined : await accountChoices(host, fingerprint, deps);
+  assertCurrent?.();
   // Each traded ISIN with its first trade's name (the name its card shows), in one pass, in ISIN order.
   const firstName = new Map<string, string>();
   for (const t of statement.trades) {
@@ -55,19 +69,21 @@ export async function firstRunState(deps: HostDeps, statement: Pick<Statement, "
     if (isin !== undefined && !firstName.has(isin)) firstName.set(isin, t.name);
   }
   const traded = [...firstName].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  const listings = await readListings(deps.host, traded.map(([isin]) => isin));
+
+  const listings = await readListings(host, traded.map(([isin]) => isin));
   // A card for each ISIN without a mapping, and for one whose listing isn't its own (its owner key
   // missing or stale, which confirming the same listing again claims, or another ISIN's, which only a
   // listing change can settle, as far as the change guard allows): the import needs it (§5).
   const listingQuestions: ListingQuestion[] = [];
   for (const [isin, name] of traded) {
+    assertCurrent?.();
     const l = listings[isin];
-    const owner = l && await listingOwner(deps.host, l);
+    const owner = l && await listingOwner(host, l);
     if (!l) listingQuestions.push({ isin, name });
     else if (owner !== isin) listingQuestions.push({ isin, name, mapping: l, ...(owner === undefined ? { repairable: true } : {}) });
   }
   return {
-    fingerprint, ...(account ? { account } : {}), ...(accountQuestion ? { accountQuestion } : {}),
+    fingerprint, listings, ...(account ? { account } : {}), ...(accountQuestion ? { accountQuestion } : {}),
     oneDeviceNote: accountQuestion !== undefined, listingQuestions, done: account !== undefined && listingQuestions.length === 0,
   };
 }

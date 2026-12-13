@@ -172,18 +172,22 @@ const issueBlocker = { missing: "asset-missing", deleted: "asset-deleted", chang
 const NO_FACTS: AccountFacts = { isActive: false, isArchived: false, currency: "", accountType: "", trackingMode: "", foreignActivities: 0 };
 
 /** The port with every storage read recorded (the first value read of each key). */
-function recording(host: HostPort, reads: Map<string, unknown>): HostPort {
+function recording(host: HostPort, reads: Map<string, unknown>, signal?: AbortSignal): HostPort {
   return new Proxy(host, {
     get(target, prop) {
       if (prop === "storageGet") {
         return async (key: string) => {
+          signal?.throwIfAborted();
           const value = await target.storageGet(key);
           if (!reads.has(key)) reads.set(key, value);
           return value;
         };
       }
       const v = Reflect.get(target, prop, target) as unknown;
-      return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+      return typeof v === "function" ? (...args: unknown[]) => {
+        signal?.throwIfAborted();
+        return Reflect.apply(v, target, args);
+      } : v;
     },
   });
 }
@@ -227,10 +231,10 @@ function early(accountId: string, statement: Statement, isins: string[], record:
   return finish({ accountId, statement, timezoneNow: undefined, record, stored, isins, listings: {}, built, analysis, report, blockers: [], reads });
 }
 
-export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "holds" | "compute">, accountId: string, statement: Statement): Promise<Evaluation> {
+export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "holds" | "compute">, accountId: string, statement: Statement, signal?: AbortSignal): Promise<Evaluation> {
   const { clock } = deps;
   const reads = new Map<string, unknown>();
-  const host = recording(deps.host, reads);
+  const host = recording(deps.host, reads, signal);
   const isins = tradedIsins(statement);
   if (periodRefusal(statement)) return early(accountId, statement, isins, { kind: "not-read" }, "", reads);
   const salt = await readSalt(host);
