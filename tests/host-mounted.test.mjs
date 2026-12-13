@@ -225,7 +225,7 @@ test("mounted: only a card's latest search lands, and Confirm waits while one ru
   await p.evaluate(() => window.harness.holdSearches());
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
-  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.getByText("NSE · EXIND", { exact: true }).waitFor();
   const box = p.getByLabel("Search for EXAMPLE INDUSTRIES LTD's listing");
   await box.fill("ALPHA");
   await p.getByRole("button", { name: "Search" }).click();
@@ -235,11 +235,11 @@ test("mounted: only a card's latest search lands, and Confirm waits while one ru
   await p.getByText("Searching…").waitFor();
   assert.ok(await p.getByRole("button", { name: "Confirm this listing" }).isDisabled(), "no confirming a hidden pick while searching");
   await p.evaluate(() => window.harness.release("BETA"));
-  await p.getByText("BETA · BETA MADE-UP LTD · NSE").waitFor();
+  await p.getByText("NSE · BETA", { exact: true }).waitFor();
   await p.evaluate(() => window.harness.release("ALPHA"));
   await p.waitForTimeout(100);
-  assert.equal(await p.getByText("ALPHA · ALPHA MADE-UP LTD · NSE").count(), 0, "the older search doesn't overwrite the newer");
-  assert.equal(await p.getByText("BETA · BETA MADE-UP LTD · NSE").count(), 1);
+  assert.equal(await p.getByText("NSE · ALPHA", { exact: true }).count(), 0, "the older search doesn't overwrite the newer");
+  assert.equal(await p.getByText("NSE · BETA", { exact: true }).count(), 1);
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();
@@ -270,7 +270,7 @@ test("mounted: an answered listing is retired even when the refresh after it fai
   await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
   await p.getByText("ISIN INE000X01014").waitFor();
-  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.getByText("NSE · EXIND", { exact: true }).waitFor();
   await p.evaluate(() => {
     window.harness.host.listAccounts = () => Promise.reject(new Error("unreachable"));
   });
@@ -280,7 +280,7 @@ test("mounted: an answered listing is retired even when the refresh after it fai
   await p.getByRole("alert").first().waitFor();
   assert.ok(errors.every((e) => !e.includes("unreachable")), "the thrown text isn't shown or logged");
   // Until a read succeeds, nothing else can be answered; a read-only retry is offered.
-  await p.getByText("EXPOW · EXAMPLE POWER LTD · NSE").waitFor();
+  await p.getByText("NSE · EXPOW", { exact: true }).waitFor();
   assert.ok(await p.getByRole("button", { name: "Confirm this listing" }).isDisabled(), "no answer on a stale screen");
   await p.evaluate(() => {
     delete window.harness.host.listAccounts;
@@ -296,7 +296,7 @@ test("mounted: a read that asks for a listing again wins over the answer just gi
   const { p, errors, quiet } = await page();
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
-  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.getByText("NSE · EXIND", { exact: true }).waitFor();
   // The mapping is saved, then gone again (another tab, say) before the screen reads.
   await p.evaluate(() => {
     const h = window.harness.host;
@@ -321,7 +321,7 @@ test("mounted: the last answer doesn't finish the questions until a read after i
   const { p, errors, quiet } = await page();
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
-  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.getByText("NSE · EXIND", { exact: true }).waitFor();
   await p.evaluate(() => {
     window.harness.host.listAccounts = () => Promise.reject(new Error("unreachable"));
   });
@@ -442,14 +442,14 @@ test("mounted: a failed typed search leaves no result set to confirm, only its e
   const { p, errors, quiet } = await page();
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
-  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.getByText("NSE · EXIND", { exact: true }).waitFor();
   await p.evaluate(() => {
     window.harness.host.searchTicker = () => Promise.reject(new Error("unreachable"));
   });
   await p.getByLabel("Search for EXAMPLE INDUSTRIES LTD's listing").fill("ALPHA");
   await p.getByRole("button", { name: "Search" }).click();
   await p.getByText(/A call to Wealthfolio failed|Wealthfolio couldn't be reached/).waitFor();
-  assert.equal(await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").count(), 0, "the older results are gone");
+  assert.equal(await p.getByText("NSE · EXIND", { exact: true }).count(), 0, "the older results are gone");
   assert.ok(await p.getByRole("button", { name: "Confirm this listing" }).isDisabled(), "nothing to confirm");
   assert.ok(await p.getByRole("button", { name: "Search" }).isEnabled(), "the search stays");
   assert.deepEqual(errors, []);
@@ -528,7 +528,7 @@ test("mounted: one read at a time: the retry button waits while a read is in fli
   const { p, errors, quiet } = await page();
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
-  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.getByText("NSE · EXIND", { exact: true }).waitFor();
   // The read after the answer fails; the retry's read is held.
   await p.evaluate(() => {
     const h = window.harness.host;
@@ -593,7 +593,7 @@ test("mounted: a listing write whose reply is lost is retired once the read show
   const { p, errors, quiet } = await page();
   await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
-  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.getByText("NSE · EXIND", { exact: true }).waitFor();
   await p.evaluate(() => {
     const h = window.harness.host;
     h.hooks.push((e) => {
@@ -852,12 +852,12 @@ test("mounted: a listing another card confirms is ranked again on the cards that
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
   const radios = () => p.evaluate(() => {
     const card = [...document.querySelectorAll("div")].filter((d) => d.textContent?.includes("ISIN INE000Y01012") && d.querySelector("fieldset")).at(-1);
-    return [...card.querySelectorAll("label")].map((l) => ({ text: l.textContent.slice(0, 5), checked: l.querySelector("input").checked, disabled: l.querySelector("input").disabled }));
+    return [...card.querySelectorAll("label")].map((l) => ({ text: l.querySelector("span > span").textContent.split(" · ").at(-1), checked: l.querySelector("input").checked, disabled: l.querySelector("input").disabled }));
   });
   await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
   assert.deepEqual((await radios()).map((r) => [r.text, r.checked]), [["EXPOW", true], ["EXSHR", false]], "only the name match is selected");
   const searches = await p.evaluate(() => window.harness.host.calls.filter((c) => c === "searchTicker").length);
-  await p.getByRole("radio", { name: /^EXSHR/ }).first().check();
+  await p.getByRole("radio", { name: /^NSE · EXSHR\b/ }).first().check();
   await p.getByRole("button", { name: "Confirm this listing" }).first().click();
   await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 1);
   await p.waitForTimeout(100);
@@ -1110,7 +1110,7 @@ test("mounted: a refused confirmation keeps its message through the read and the
   const { p, errors, quiet } = await page();
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
-  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.getByText("NSE · EXIND", { exact: true }).waitFor();
   await p.evaluate(() => {
     const h = window.harness.host;
     // The mapping's write fails once, before anything is written.
@@ -1158,12 +1158,12 @@ test("mounted: a pick stays through the ranking after another card's answer; a n
   await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
   await p.waitForTimeout(200);
   assert.equal(await p.getByLabel(/EXPWA/).isChecked(), true, "the user's pick, not the preselection");
-  assert.equal(await p.getByRole("radio", { name: /^EXPOW/ }).isChecked(), false);
+  assert.equal(await p.getByRole("radio", { name: /^NSE · EXPOW\b/ }).isChecked(), false);
   // The same results by a new search: the pick was the older search's.
   await p.getByLabel("Search for EXAMPLE POWER LTD's listing").fill("EXAMPLE POWER");
   await p.getByRole("button", { name: "Search" }).click();
   await p.waitForTimeout(200);
-  assert.equal(await p.getByRole("radio", { name: /^EXPOW/ }).isChecked(), true, "the new search's preselection");
+  assert.equal(await p.getByRole("radio", { name: /^NSE · EXPOW\b/ }).isChecked(), true, "the new search's preselection");
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();
@@ -1223,7 +1223,7 @@ test("mounted: a search whose ranking read ownership before another card's answe
   await p.getByRole("button", { name: "Search" }).nth(1).click();
   await p.waitForFunction(() => window.held === true);
   // The other card takes the shared listing meanwhile; the read after it lands.
-  await p.getByRole("radio", { name: /^EXSHR/ }).first().check();
+  await p.getByRole("radio", { name: /^NSE · EXSHR\b/ }).first().check();
   await p.getByRole("button", { name: "Confirm this listing" }).first().click();
   await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
   // The answer retires its card at once; the read after it lands when the remaining card's Search
@@ -1232,7 +1232,7 @@ test("mounted: a search whose ranking read ownership before another card's answe
   await p.evaluate(() => window.letGo());
   await p.getByText("SLOW MADE-UP LTD", { exact: false }).waitFor();
   await p.waitForTimeout(200);
-  const radios = await p.evaluate(() => [...document.querySelectorAll("fieldset label")].map((l) => ({ text: l.textContent.slice(0, 5), checked: l.querySelector("input").checked, disabled: l.querySelector("input").disabled })));
+  const radios = await p.evaluate(() => [...document.querySelectorAll("fieldset label")].map((l) => ({ text: l.querySelector("span > span").textContent.split(" · ").at(-1), checked: l.querySelector("input").checked, disabled: l.querySelector("input").disabled })));
   assert.deepEqual(radios, [{ text: "EXSHR", checked: false, disabled: true }, { text: "EXSLW", checked: false, disabled: false }], "taken meanwhile: shown taken");
   assert.deepEqual(errors, []);
   await quiet();
@@ -1243,7 +1243,7 @@ test("mounted: a second confirmation clears the card's last refusal while it run
   const { p, errors, quiet } = await page();
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
-  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.getByText("NSE · EXIND", { exact: true }).waitFor();
   await p.evaluate(() => {
     const h = window.harness.host;
     let writes = 0;
@@ -1317,7 +1317,7 @@ test("mounted: a confirmation's follow-up read doesn't start once its screen is 
   const { p, errors, quiet } = await page();
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
-  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.getByText("NSE · EXIND", { exact: true }).waitFor();
   await p.evaluate(() => {
     window.gate = new Promise((r) => (window.letGo = r));
     // The mapping write waits for the test.
@@ -1430,7 +1430,7 @@ test("mounted: a search that settles in the same batch as the read after another
   await p.getByRole("button", { name: "Search" }).nth(1).click();
   await p.waitForFunction(() => window.heldA === true);
   await p.evaluate(() => (window.answered = true));
-  await p.getByRole("radio", { name: /^EXSHR/ }).first().check();
+  await p.getByRole("radio", { name: /^NSE · EXSHR\b/ }).first().check();
   await p.getByRole("button", { name: "Confirm this listing" }).first().click();
   await p.waitForFunction(() => window.heldB === true);
   // Both settle in one task: the search's (stale) result first, then the read.
@@ -1440,7 +1440,7 @@ test("mounted: a search that settles in the same batch as the read after another
   });
   await p.getByText("SLOW MADE-UP LTD", { exact: false }).waitFor();
   await p.waitForTimeout(300);
-  const radios = await p.evaluate(() => [...document.querySelectorAll("fieldset label")].map((l) => ({ text: l.textContent.slice(0, 5), checked: l.querySelector("input").checked, disabled: l.querySelector("input").disabled })));
+  const radios = await p.evaluate(() => [...document.querySelectorAll("fieldset label")].map((l) => ({ text: l.querySelector("span > span").textContent.split(" · ").at(-1), checked: l.querySelector("input").checked, disabled: l.querySelector("input").disabled })));
   assert.deepEqual(radios, [{ text: "EXSHR", checked: false, disabled: true }, { text: "EXSLW", checked: false, disabled: false }], "taken by the other card: shown taken");
   assert.deepEqual(errors, []);
   await quiet();
@@ -1458,7 +1458,7 @@ test("mounted: a retired screen's search that comes back after a read ranks noth
   await p.getByRole("button", { name: "Search" }).nth(1).click();
   await p.waitForFunction(() => window.harness.pending().length === 1);
   // The other card's answer, and the read after it, land while the search waits.
-  await p.getByRole("radio", { name: /^EXSHR/ }).first().check();
+  await p.getByRole("radio", { name: /^NSE · EXSHR\b/ }).first().check();
   await p.getByRole("button", { name: "Confirm this listing" }).first().click();
   await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
   await p.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Search" && !b.disabled));
@@ -1489,7 +1489,7 @@ test("mounted: a retired screen's search released by its replacement's layout ef
   await p.getByRole("button", { name: "Search" }).nth(1).click();
   await p.waitForFunction(() => window.harness.pending().length === 1);
   // The other card's answer, and the read after it, land while the search waits.
-  await p.getByRole("radio", { name: /^EXSHR/ }).first().check();
+  await p.getByRole("radio", { name: /^NSE · EXSHR\b/ }).first().check();
   await p.getByRole("button", { name: "Confirm this listing" }).first().click();
   await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
   await p.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Search" && !b.disabled));
@@ -1593,7 +1593,7 @@ test("mounted: confirm all leaves a manually changed card for individual confirm
     window.harness.firstRun(c, [a, b]);
   }, [CLIENT, IND, POW]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
-  await p.getByRole("radio", { name: /^EXALT/ }).check();
+  await p.getByRole("radio", { name: /^NSE · EXALT\b/ }).check();
   await p.getByRole("button", { name: "Confirm all matched" }).click();
   await p.getByText("ISIN INE000Y01012").waitFor({ state: "detached" });
   await p.waitForFunction(() => {
@@ -1601,7 +1601,7 @@ test("mounted: confirm all leaves a manually changed card for individual confirm
     return search && !search.disabled;
   });
   assert.equal(await p.evaluate(() => window.harness.host.storage.has("isin:INE000X01014")), false);
-  assert.equal(await p.getByRole("radio", { name: /^EXALT/ }).isChecked(), true);
+  assert.equal(await p.getByRole("radio", { name: /^NSE · EXALT\b/ }).isChecked(), true);
   await quiet();
   await p.close();
   assert.deepEqual(errors, []);
@@ -1887,7 +1887,7 @@ test("mounted: a bulk write is acknowledged when another card cannot rerank", { 
   assert.equal(await p.getByText("Something this confirmation depends on changed").count(), 0);
   assert.deepEqual(await p.evaluate(() => ["INE000X01014", "INE000Y01012"].map(
     (isin) => window.harness.host.storage.has("isin:" + isin))), [true, false]);
-  const cached = p.getByText(/EXETF · EXAMPLE NIFTY 50 ETF/);
+  const cached = p.getByText("NSE · EXETF", { exact: true });
   await cached.waitFor();
   const confirm = p.getByRole("button", { name: "Confirm all matched" });
   assert.equal(await confirm.isDisabled(), true);
@@ -2154,7 +2154,7 @@ test("mounted: a pending search reranks against a mapping saved during the read"
   await p.getByRole("button", { name: "Confirm this listing" }).first().click();
   await p.getByRole("button", { name: "Repair 999901 on BSE" }).waitFor();
   await p.evaluate(() => window.releaseSavedSearch());
-  await p.getByRole("radio", { name: /^999901/ }).check();
+  await p.getByRole("radio", { name: /BSE · 999901\b/ }).check();
   await p.getByRole("button", { name: "Confirm this listing" }).click();
   await p.getByText("ISIN INE000Y01012").waitFor({ state: "detached" });
   await quiet();
@@ -2328,7 +2328,7 @@ test("mounted: reopening a question starts a new lookup and discards the old res
   await p.getByRole("button", { name: "Confirm this listing" }).click();
   await p.getByRole("button", { name: "Repair EXPOW on NSE" }).waitFor();
   await p.waitForFunction(() => window.powerSearches === 2);
-  await p.getByRole("radio", { name: /EXPOW.*NSE$/ }).waitFor();
+  await p.getByRole("radio", { name: /NSE · EXPOW\b/ }).waitFor();
   await p.evaluate(async () => {
     window.releaseOldPower();
     await new Promise((resolve) => setTimeout(resolve, 0));

@@ -1,3 +1,4 @@
+import { actOnSeededListing } from "../spike/realhost-runner.mjs";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
@@ -282,4 +283,39 @@ test("relay checks every upstream connection and latches a route change before d
     forward.close, () => { calls.push("bridge"); return true; }, async () => calls.push("browser")), { message: "network-route" });
   assert.throws(forward.check, { message: "network-route" });
   assert.deepEqual(calls, ["route", "dial", "route", "dial", "route", "relay close", "container", "bridge", "browser"]);
+});
+
+test("the real-host picker matches whole tickers and never acts on the next card after removal", (t) => {
+  const clicks = [];
+  const radio = (symbol, group) => ({
+    checked: false,
+    getAttribute: () => symbol,
+    click() {
+      for (const input of group) input.checked = input === this;
+      clicks.push(symbol);
+    },
+  });
+  const makeCard = (isin) => {
+    const radios = [];
+    for (const symbol of ["EXIND ALT", "EXIND", "EXIND\0ALT"]) radios.push(radio(symbol, radios));
+    return {
+      dataset: { isin }, textContent: "",
+      querySelectorAll: (selector) => selector === "button"
+        ? [{ textContent: "Confirm this listing", click: () => clicks.push(radios.find((input) => input.checked)?.getAttribute("data-symbol")) }]
+        : radios,
+    };
+  };
+  const first = makeCard("INE000X01014");
+  const next = makeCard("INE000Y01012");
+  const cards = [first, next];
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { querySelectorAll: () => cards } });
+  t.after(() => { delete globalThis.document; });
+  const target = { isin: first.dataset.isin, symbol: "EXIND" };
+  actOnSeededListing(target);
+  cards.shift();
+  assert.equal(actOnSeededListing(target), undefined);
+  for (const symbol of ["EXIND ALT", "EXIND\0ALT"]) actOnSeededListing({ isin: next.dataset.isin, symbol });
+  assert.deepEqual(clicks, ["EXIND", "EXIND ALT", "EXIND\0ALT"]);
+  assert.equal(actOnSeededListing({ isin: next.dataset.isin, symbol: "EXIND\0ALT" }), "confirmed");
+  assert.equal(clicks.at(-1), "EXIND\0ALT");
 });

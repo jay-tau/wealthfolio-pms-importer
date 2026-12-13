@@ -468,8 +468,8 @@ multiplier included), and last, one more `checkImport`, of check-only rows (the 
   ports it, with the suffix list). A listing confirmed as a migrated existing asset whose symbol
   isn't that (`exind`, `EXIND.NS`, which a search can return) and whose asset is gone would get
   another asset (`EXIND`), and the read-back couldn't match its trades. It's refused before the mark
-  with `listing-spelling`. Release the unsubmitted import, then change the security’s listing in
-  Settings. The add-on checks the selected files again. The open batch blocks a listing change
+  with `listing-spelling`. Release the unsubmitted import, then select **Change** for the security under
+  Settings → Confirmed listings. The add-on checks the selected files again. The open batch blocks a listing change
   until it is released.
   3.13.1's `checkImport` already trims a trade's symbol and strips such a suffix, though it keeps
   its case (activities_service.rs, `check_activities_import_for_account`, which then looks the
@@ -598,6 +598,12 @@ order, starting at 0; a day is always complete in any export that covers it, so 
 
 ## 5. Securities and listings
 
+NSE tickers ending in `-BL` carry the `block-deal` reason unless the exchange table
+verifies the full ticker for this ISIN. Repair and reconfirmation can restore ownership of the saved block-deal listing so a submitted
+import can finish or recover, while new imports on an unbound block-deal listing require a
+replacement in Settings. A block-deal mapping
+saved by 0.2.0 with imported activities stays as it is. The add-on cannot change it.
+
 A repair restores ownership for the exact persisted mapping. It checks any bound asset and keeps
 a definitively deleted binding intact so the Check Screen can clear it. An unreadable or otherwise
 invalid binding prevents repair. A new BSE selection requires the scrip in the loaded BSE-only row.
@@ -697,7 +703,7 @@ without uninstalling it to regain access.
   add-on keeps a record for is on an asset whose profile is that listing, or whose profile can't be
   read (it rejects, or returns nothing or another asset). A change is also blocked while it can't be
   shown safe: while any account with a record has an open batch (its plan hash names the listings
-  it was planned with, across restarts); while an account with a record is archived (3.13.1 doesn't
+  it was planned with, across restarts); while any listed account's record shows an unfinished Forget; while an account with a record is archived (3.13.1 doesn't
   list an archived account's activities), or archived while its activities are read (the list is
   read again after them; an account listed only then, its activities never read, blocks too), or
   has a record that can't be read; while an account entry Wealthfolio returns can't be read but has
@@ -717,7 +723,8 @@ without uninstalling it to regain access.
   profile read again, the mapping is written without its asset ID (the confirmed listing stays),
   then the asset's owner key is deleted if it's still this ISIN's (a crash between leaves an owner
   key no mapping names, which isn't believed); the mapping is re-read right before its write. The
-  next import resolves a new asset. An asset only an unfinished batch's mark names (its bindings,
+  next import resolves a new asset. After clearing a legacy block-deal listing’s asset, choose its replacement with
+  Change under Settings → Confirmed listings. An asset only an unfinished batch's mark names (its bindings,
   §7.2: the mark was written, and the last zone read stopped the send, say, before the import could
   record it on the mapping) has no binding to clear: once deleted, the drop is refused with
   `asset-bound-deleted` ("An earlier import of these files sent, or was about to send, a security's
@@ -1447,7 +1454,9 @@ Forget the account.
    - Account: pick an empty account that passes C3, or one matching §7.2 recovery, or create one with
      `{ name: "PMS", accountType: "SECURITIES", currency: "INR", trackingMode: "TRANSACTIONS",
      isDefault: false, isActive: true, isArchived: false }` (exact payload confirmed by the spike).
-   - Listings: one card per ISIN (§5).
+   - Listings: one card per ISIN (§5). Eligible results and results whose only blocker is ownership by another
+     security are visible. Expand Show other results to inspect the remaining results and why
+     they are unavailable.
    - A note: "Import into this account from one device only." Step 7's wording adds that two
      devices importing at once can add the same activities twice, which sync can't merge, and that
      on one device the add-on re-reads what it's about to change right before every write, and stops
@@ -1595,15 +1604,17 @@ Step 8's reading of the page:
   independently. After 30 seconds without a result, or on a rejected read, the affected section
   clears its rows and offers "Read Wealthfolio again". Below the accounts are the
   confirmed listings (§5, the `isins` index's mappings): each ISIN with its listing's symbol and exchange,
-  and a "Change" button, which first asks whether the listing can change (`changeBlock`: imported
-  activities, an unfinished import, or an account that can't show its trades) and, when it can't,
-  shows that reason's fixed text; when it can, it opens the first run's listing card, searching by
-  the ISIN, with a typed search and Confirm; the change is the confirmation of another listing
+  and "Change", which first asks whether the listing can change (`changeBlock`: imported
+  activities, an unfinished import or Forget action, or an account that can't show its trades) and, when it can't,
+  shows that reason's fixed text; when it can, it opens the first-run listing card. Settings searches the table symbol or scrip code, then the
+  ISIN, then provider-returned symbols, stopping as described in §5. Settings skips name lookup.
+  The card also offers typed search. The saved listing is marked Current and selected. Confirm
+  enables after choosing a different eligible listing; the change is the confirmation of that listing
   (§5's change guard again at the write, its refusal shown on the card), then the panel is read
   again and the page checks its drop again, with the same exceptions as for account actions. The confirmation message survives those reads,
   including while its row is unavailable. A search, dismissal, Settings action or new drop
   clears the message. This is `listing-spelling`'s way out: release the
-  unsent import, then change the listing. The panel is off while an import runs,
+  unsent import, then select **Change** under Settings → Confirmed listings. The panel is off while an import runs,
   and while a change is being confirmed. A listing card's button or Enter outside input method
   composition starts a search. The iframe's sandbox omits `allow-forms` in 3.13.1.
 - **Writes take turns.** The page's writes (an import, a Settings action, a deleted asset's clear, or a

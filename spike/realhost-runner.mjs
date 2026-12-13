@@ -795,6 +795,24 @@ export async function realhost(work, {
   } };
 }
 
+export function actOnSeededListing({ isin, symbol }) {
+  const card = [...document.querySelectorAll("[data-listing-card]")].find((node) => node.dataset.isin === isin);
+  if (!card || card.textContent.includes("Searching…")) return;
+  const radio = [...card.querySelectorAll('input[type=radio][data-mic="XNSE"]')]
+    .find((input) => input.getAttribute("data-symbol") === symbol);
+  if (!radio) return "search";
+  if (radio.disabled) return;
+  if (!radio.checked) {
+    radio.click();
+    return;
+  }
+  const confirm = [...card.querySelectorAll("button")].find((button) => button.textContent === "Confirm this listing");
+  if (confirm && !confirm.disabled) {
+    confirm.click();
+    return "confirmed";
+  }
+}
+
 export async function driveDrop(frame, files, symbols, { pressImport = true, detail = false } = {}) {
   const clear = frame.getByRole("button", { name: "Clear all", exact: true });
   if (await clear.count()) {
@@ -818,31 +836,23 @@ export async function driveDrop(frame, files, symbols, { pressImport = true, det
     // Each open listing card, by its ISIN: a typed search for its seeded asset's symbol, that
     // result picked explicitly (existing assets come first), and only then confirmed: never a
     // provider's preselection.
-    for (const card of await frame.locator("[data-listing-card]").all()) {
-      if (await card.getByText("Searching…").count()) continue;
-      const description = await card.locator('[data-slot="card-description"]').textContent();
-      const isin = description?.match(/^ISIN ([A-Z0-9]{12})\./)?.[1];
+    const isins = await frame.locator("[data-listing-card]").evaluateAll((cards) => cards.map((card) => card.dataset.isin));
+    for (const isin of isins) {
       const symbol = symbols[isin];
-      if (!symbol) throw new Error("listing-card");
-      const radio = card.getByRole("radio", { name: new RegExp(`^${symbol}\\b`) }).first();
-      if (!(await radio.count())) {
+      if (!symbol || !/^[A-Z0-9]{12}$/.test(isin)) throw new Error("listing-card");
+      const action = await frame.evaluate(actOnSeededListing, { isin, symbol });
+      if (action === "confirmed") {
+        await sleep(500);
+        break;
+      }
+      if (action === "search") {
+        const card = frame.locator(`[data-listing-card][data-isin="${isin}"]`);
         const input = card.getByRole("textbox");
         if ((await input.count()) && (await input.isEnabled())) {
           await input.fill(symbol);
           await card.getByRole("button", { name: "Search" }).click();
           await sleep(1_000);
         }
-        continue;
-      }
-      if (!(await radio.isChecked())) {
-        if (await radio.isEnabled()) await radio.check();
-        continue;
-      }
-      const confirm = card.getByRole("button", { name: "Confirm this listing" });
-      if (await confirm.isEnabled()) {
-        await confirm.click();
-        await sleep(500);
-        break;
       }
     }
     await sleep(250);

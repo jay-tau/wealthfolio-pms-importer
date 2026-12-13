@@ -13,6 +13,7 @@
 // can't become two accounts), the session can't finish, and a "Read Wealthfolio again" button retries
 // the read; meanwhile only the answers this screen saw succeed are hidden.
 
+import { Button } from "@wealthfolio/ui";
 import { readWithinDeadline } from "../../host/read-deadline.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -561,7 +562,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       )}
       {listingQuestions.length > 0 && <p>An ISIN is shared by the NSE and BSE listings of the same security.</p>}
       {renderedMatches.length > 0 && (
-        <button type="button" disabled={locked} onClick={() => void act(async () => {
+        <Button type="button" disabled={locked} onClick={() => void act(async () => {
           const approved = renderedMatches;
           let reconciled = false;
           for (const { question, option } of approved) {
@@ -576,13 +577,16 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
             if (!await confirm(next.question, next.option, true)) break;
             reconciled = true;
           }
-        }, false)}>Confirm all matched</button>
+        }, false)}>Confirm all matched</Button>
       )}
       {listingQuestions.map((q) => {
         const card = cards[q.isin] ?? { searching: true, search: 0 };
         const problem = [card.refusal, card.searchProblem].filter(Boolean).join(" ");
         return (
           <div key={q.isin}>
+            {q.mapping && !q.repairable && (
+              <p>The saved listing belongs to another security. Choose a replacement and confirm it on this card.</p>
+            )}
             {q.repairable && q.mapping && (
               <button type="button" disabled={locked} onClick={() => void act(async () => { await confirm(q); }, false)}>
                 Repair {q.mapping.symbol} on {q.mapping.exchangeMic === "XBOM" ? "BSE" : "NSE"}

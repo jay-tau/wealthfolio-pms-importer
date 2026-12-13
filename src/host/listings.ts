@@ -393,7 +393,7 @@ export function kindOf(isin: string, r: SearchResult): "fits" | "differs" | "unk
 }
 
 /** Why a result can't be confirmed as the ISIN's listing. */
-export type OptionIssue = "not-nse" | "not-inr" | "no-canonical" | "unsupported-type" | "listing-taken" | "asset-taken" | "other-isin" | "bse-scrip";
+export type OptionIssue = "block-deal" | "not-nse" | "not-inr" | "no-canonical" | "unsupported-type" | "listing-taken" | "asset-taken" | "other-isin" | "bse-scrip";
 
 export interface ListingOption {
   result: SearchResult;
@@ -446,6 +446,17 @@ function listingIssues(listing: StoredListing | undefined): OptionIssue[] {
   if (!SUPPORTED_TYPES.includes(listing.instrumentType)) out.push("unsupported-type");
   if (out.length === 0 && !validListing(listing)) out.push("no-canonical");
   return out;
+}
+
+function isBlockDeal(listing: StoredListing | undefined, nseSymbol: string | undefined): boolean {
+  if (listing?.exchangeMic !== NSE_MIC) return false;
+  const symbol = exchangeSymbol(listing.symbol, NSE_MIC);
+  return symbol.endsWith("-BL") && (!nseSymbol || symbol !== exchangeSymbol(nseSymbol, NSE_MIC));
+}
+
+export async function unboundBlockDeal(host: HostPort, isin: string, listing: StoredListing): Promise<boolean> {
+  return listing.assetId === undefined && isBlockDeal(listing, undefined) &&
+    isBlockDeal(listing, exchangeEntry(isin, await loadExchangeTable(host) ?? {})?.[0]);
 }
 
 const normalizeName = (name: string) => name.toUpperCase().replace(/&/g, " AND ")
@@ -517,6 +528,7 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
     if (!isObject(result)) continue;
     const listing = listingOf(result);
     const blocked = listingIssues(listing);
+    if (isBlockDeal(listing, nse)) blocked.push("block-deal");
     if (listing && !(saved && sameListing(saved, listing)) && belongsToAnotherIsin(table, isin, listing)) blocked.push("other-isin");
     if (listing?.exchangeMic === BSE_MIC && !(saved && sameListing(saved, listing))) {
       if (nse || !bse) blocked.push("not-nse");
@@ -625,6 +637,7 @@ export type ChangeBlock =
   | "imported"
   /** An account the add-on keeps a record for has an unfinished import, whose plan hash names its listings. */
   | "open-batch"
+  | "forgetting"
   /**
    * Absence can't be shown: an account with a record is archived (its activities aren't listed), its
    * record can't be read, it was archived while its activities were read, an account entry can't be
@@ -658,6 +671,7 @@ export async function changeBlock(host: HostPort, mapping: StoredListing, sessio
     const record = await readRecord(host, account.id, session);
     if (record.kind === "none") continue;
     if (record.kind === "unreadable") return "unprovable";
+    if (record.record.forgetting) return "forgetting";
     if (record.record.batch) return "open-batch";
     if (account.isArchived !== false) return "unprovable";
     if (!active()) return;
@@ -742,13 +756,14 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
       return repaired === "ok" ? { ok: true, listing: existing } : { ok: false, reason: repaired };
     }
     const table = await loadExchangeTable(host) ?? {};
+    const [nse, bse] = exchangeEntry(isin, table) ?? [];
+    if (isBlockDeal(listing, nse)) return { ok: false, reason: "block-deal" };
     if (listing?.exchangeMic === BSE_MIC) {
-      const [nse, bse] = exchangeEntry(isin, table) ?? [];
       if (nse || !bse) return { ok: false, reason: "not-nse" };
       if (!matchesTableSymbol(listing, undefined, bse)) return { ok: false, reason: "bse-scrip" };
     }
     if (listing && belongsToAnotherIsin(table, isin, listing)) return { ok: false, reason: "other-isin" };
-    const fixed = listingIssues(listing)[0] ?? option.blocked.find((b) => b === "not-nse" || b === "not-inr" || b === "no-canonical" || b === "unsupported-type" || b === "other-isin" || b === "bse-scrip");
+    const fixed = listingIssues(listing)[0] ?? option.blocked.find((b) => b === "block-deal" || b === "not-nse" || b === "not-inr" || b === "no-canonical" || b === "unsupported-type" || b === "other-isin" || b === "bse-scrip");
     if (fixed || !listing) return { ok: false, reason: fixed ?? "no-canonical" };
     if (existing) {
       const block = await changeBlock(host, existing, session);

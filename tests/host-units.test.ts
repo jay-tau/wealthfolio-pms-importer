@@ -11,9 +11,9 @@ import { Decimal } from "../src/wealthspectrum/decimal.ts";
 import { sdkPort } from "../src/host/sdk.ts";
 import { FakeHost } from "../src/host/fake.ts";
 import {
-  type HostAccount, type ImportRow, type ListingOption, HostError, KeyedQueue, NEW_ACCOUNT, RECORD_PREFIX, accountChoices, accountFacts, assetOwnerKey, canonicalInstrumentType,
+  type HostAccount, type ImportRow, type ListingOption, HostError, KeyedQueue, NEW_ACCOUNT, RECORD_PREFIX, accountChoices, accountFacts, assetOwnerKey, blockerText, canonicalInstrumentType, changeBlock,
   checkSummary, chooseAccount, clientKey, confirmListing, createAccount, ensureSalt, evaluateDrop, floatDecimal, hasImportedActivities, holdingsMatch, hostErrorTexts,
-  importPayload, isinClass, kindOf, listingKey, parseAccounting, listingOwnerKey, normaliseActivities, parseInterval, parseListing, rankResults, readIntervals, readRecord, recordAssetId,
+  importPayload, isinClass, kindOf, listingKey, parseAccounting, listingOwnerKey, normaliseActivities, parseInterval, parseListing, rankResults, repairListing, readIntervals, readRecord, recordAssetId,
   serializeInterval, serializeListing, storageWrite, suggestListings,
 } from "../src/host/index.ts";
 import { ETF, IND, POW, TZ, statementOf, world } from "./support/host-world.ts";
@@ -1227,4 +1227,101 @@ test("listings: discovery uses a mapping saved during a held query", async () =>
   const result = await suggestListings(host, IND, "EXAMPLE INDUSTRIES LTD",
     { [IND]: ["EXIND", saved.symbol, "share"] }, () => mapping);
   assert.deepEqual(result.options[0]?.blocked, []);
+});
+
+test("listings: an NSE block-deal series is blocked and a full hyphenated ticker stays eligible", async () => {
+  const { host, deps: { locks } } = world();
+  const quote = (symbol: string) => ({
+    symbol, canonicalSymbol: symbol, canonicalExchangeMic: "XNSE", currency: "INR",
+    quoteType: "EQUITY", shortName: "Example Industries Ltd",
+  });
+  const normal = quote("EXAMPLE-AUTO");
+  const block = quote("EXAMPLE-AUTO-BL");
+  const ranked = await rankResults(host, IND, [block, normal], "Example Industries Ltd", {
+    [IND]: [normal.symbol, "", "share"],
+  });
+  assert.deepEqual(ranked.options.map((option) => option.blocked), [["block-deal"], []]);
+  assert.equal(ranked.preselected, 1);
+  const unlisted = await rankResults(host, IND, [normal, block], "", {});
+  assert.deepEqual(unlisted.options.map((option) => option.blocked), [[], ["block-deal"]]);
+  const actualBlock = await rankResults(host, IND, [quote("EXIND-BL")]);
+  assert.deepEqual(await confirmListing(host, locks, IND, { ...actualBlock.options[0], blocked: [] }), {
+    ok: false, reason: "block-deal",
+  });
+});
+
+test("listings: foreign-base block deals cannot be selected, but an exact saved mapping can regain ownership", async () => {
+  const { host, deps: { locks } } = world();
+  const result = {
+    symbol: "EXPOW-BL", canonicalSymbol: "EXPOW-BL", canonicalExchangeMic: "XNSE",
+    currency: "INR", quoteType: "EQUITY",
+  };
+  const { options: [option] } = await rankResults(host, IND, [result]);
+  assert.deepEqual(option.blocked, ["block-deal"]);
+  assert.deepEqual(await confirmListing(host, locks, IND, { ...option, blocked: [] }), { ok: false, reason: "block-deal" });
+  const verified = await rankResults(host, IND, [result], "", { [IND]: ["EXPOW-BL", "", "share"] });
+  assert.deepEqual(verified.options[0].blocked, []);
+  const saved = option.listing!;
+  host.storage.set(listingKey(IND), serializeListing(saved));
+  const ownerKey = listingOwnerKey(saved.exchangeMic, saved.symbol);
+  const exact = host.storage.get(listingKey(IND));
+  assert.deepEqual(await repairListing(host, locks, IND, saved), { ok: true, listing: saved });
+  assert.equal(host.storage.get(ownerKey), IND);
+  host.storage.delete(ownerKey);
+  assert.deepEqual(await confirmListing(host, locks, IND, option), { ok: true, listing: saved });
+  assert.equal(host.storage.get(ownerKey), IND);
+  assert.equal(host.storage.get(listingKey(IND)), exact);
+});
+
+test("evaluation blocks new trades on an unbound legacy block deal but allows submitted recovery and bound listings", async () => {
+  const { answerFirstRun } = await import("./support/host-world.ts");
+  const w = world();
+  const statement = statementOf(["transaction-statement", "bank-book", "open-lots", "capital-gain-loss", "portfolio-appraisal", "capital-register"]
+    .map((name) => `s01-inception/${name}.csv`));
+  const accountId = await answerFirstRun(w, statement);
+  const symbol = "EXIND-BL";
+  const listing = { symbol, exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" };
+  w.host.storage.set(listingKey(IND), serializeListing(listing));
+  w.host.storage.set(listingOwnerKey("XNSE", symbol), IND);
+  const evaluate = () => evaluateDrop(w.deps, accountId, statement);
+  const blocked = (evaluation: Awaited<ReturnType<typeof evaluate>>) =>
+    evaluation.blockers.some(({ code }) => code === "listing-block-deal");
+  const initial = await evaluate();
+  assert.equal(blocked(initial), true);
+  assert.equal(initial.importable, false);
+  const batch = { from: statement.period.from, to: statement.period.to, planHash: initial.analysis!.planHash };
+  const record: AccountRecord = {
+    fingerprint: [...w.host.storage.keys()].find((key) => key.startsWith("client:"))!.slice("client:".length),
+    timezone: TZ, generation: "g-1", to: null, digest: digestOf([], null), intervalDates: [], batch,
+  };
+  const setRecord = (value: AccountRecord) => w.host.storage.set(accountKey(accountId), serializeRecord(value));
+  setRecord(record);
+  const staged = await evaluate();
+  assert.equal(blocked(staged), true, "staging alone has sent no trades");
+  const guidance = blockerText(staged.blockers.find(({ code }) => code === "listing-block-deal")!);
+  assert.equal(guidance, blockerText(initial.blockers.find(({ code }) => code === "listing-block-deal")!));
+  assert.match(guidance, /NSE block-deal ticker.*Settings → Confirmed listings/);
+  assert.equal(await changeBlock(w.host, listing, w.deps), "open-batch");
+  setRecord({ ...record, forgetting: true });
+  assert.equal(await changeBlock(w.host, listing, w.deps), "forgetting");
+  for (const settled of [undefined, true] as const) {
+    setRecord({ ...record, batch: { ...batch, submittedAt: w.clock.now(), submissionId: "sub-1", ...(settled ? { settled } : {}) } });
+    const recovery = await evaluate();
+    assert.equal(recovery.record.kind, "ok");
+    assert.equal(recovery.analysis?.batch.kind, "recovery");
+    assert.equal(blocked(recovery), false);
+    if (settled) assert.equal(recovery.importable, true);
+  }
+  const ownerKey = listingOwnerKey("XNSE", symbol);
+  w.host.storage.delete(ownerKey);
+  assert.equal((await evaluate()).importable, false);
+  assert.deepEqual(await repairListing(w.host, w.deps.locks, IND, listing), { ok: true, listing });
+  const repaired = await evaluate();
+  assert.equal(repaired.importable, true);
+  const { importDrop } = await import("../src/host/index.ts");
+  assert.equal((await importDrop(w.deps, repaired)).kind, "imported");
+  const completed = await readRecord(w.host, accountId);
+  assert.equal(completed.kind, "ok");
+  assert.equal(completed.kind === "ok" && completed.record.batch, undefined);
+  assert.equal(blocked(await evaluate()), false);
 });

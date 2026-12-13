@@ -67,10 +67,10 @@ test("a listing card says an existing asset's kind isn't known, and a provider r
   const listing = { symbol: "EXIDX", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" };
   const html = (r) => ui.card({ isin: "INE000X01014", name: "X", suggestions: { searched: true, options: [{ result: r, listing, blocked: [], kind: "unknown" }] } });
   const provider = html(result({}));
-  assert.ok(provider.includes("its kind (share or fund) isn&#x27;t known from the search: check the name"), provider);
-  assert.ok(!provider.includes("an asset already in Wealthfolio"), "a provider result isn't called an existing asset");
+  assert.ok(provider.includes("Check the search result&#x27;s name to make sure it matches."), provider);
+  assert.ok(!provider.includes("the saved asset"), "a provider result isn't called an existing asset");
   const existing = html(result({ quoteType: "EQUITY", isExisting: true, existingAssetId: "asset-1" }));
-  assert.ok(existing.includes("an asset already in Wealthfolio, whose kind (share or fund) the search doesn&#x27;t say"));
+  assert.ok(existing.includes("Check the saved asset&#x27;s name to make sure it matches."));
 });
 
 test("a listing card shows the printed name and ISIN, preselects the top NSE result, and can't confirm a blocked one", () => {
@@ -90,18 +90,24 @@ test("a listing card shows the printed name and ISIN, preselects the top NSE res
   assert.ok(html.includes("EXAMPLE NIFTY 50 ETF") && html.includes("ISIN INF000Z01018"));
   const radios = inputs(html).filter((i) => i.includes('type="radio"'));
   assert.equal(radios.length, 3);
+  assert.match(radios[1], /data-mic="XNSE"/);
+  assert.match(radios[2], /data-mic="XBOM"/);
+  assert.match(radios[1], /data-symbol="EXETF"/);
+  assert.match(radios[2], /data-symbol="EXETF"/);
   assert.ok(!radios[0].includes("checked") && radios[1].includes("checked") && !radios[2].includes("checked"), "the ETF is preselected");
   assert.ok(radios[2].includes("disabled"), "the BSE listing can't be chosen");
-  assert.ok(html.includes("requires NSE, or a BSE-only row in the exchange table"));
-  assert.ok(html.includes("its kind doesn&#x27;t match the ISIN&#x27;s"));
+  assert.ok(html.includes("Use NSE unless this security trades only on BSE."));
+  assert.ok(html.includes("Looks like a share, but this ISIN belongs to a fund."));
   assert.ok(html.includes("Confirm this listing"));
+  assert.match(html, /<details><summary>Show 1 other result<\/summary>/);
+  assert.ok(html.includes('title="EXAMPLE NIFTY ETF"'));
 });
 
 test("a listing card without results says why and offers a typed search", () => {
   const unsearched = ui.card({ isin: "INE000X01015", name: "EXAMPLE INDUSTRIES LTD", suggestions: { options: [], searched: false } });
   assert.ok(unsearched.includes("This ISIN isn&#x27;t searched automatically. Type a search below."));
   const empty = ui.card({ isin: "INE000X01014", name: "EXAMPLE INDUSTRIES LTD", suggestions: { options: [], searched: true }, problem: "That listing is already confirmed for another security." });
-  assert.ok(empty.includes("Nothing suitable was found.") && empty.includes('role="alert"'));
+  assert.ok(empty.includes("No usable listings found.") && empty.includes('role="alert"'));
   assert.ok(empty.includes("Search for EXAMPLE INDUSTRIES LTD"));
   assert.ok(ui.card({ isin: "INE000X01014", name: "X", suggestions: undefined }).includes("Searching…"));
 });

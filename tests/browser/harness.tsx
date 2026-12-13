@@ -204,6 +204,21 @@ const harness = {
   },
   /** What Wealthfolio's state is, as text: "nothing written" checks compare two of these. */
   snapshot: () => host.snapshot(),
+  hideListingDuringDiscovery(symbol: string) {
+    const search = host.searchTicker.bind(host);
+    let hidden = true;
+    host.searchTicker = async (text) =>
+      (await search(text)).filter((result) => !hidden || result.canonicalSymbol !== symbol);
+    return () => { hidden = false; };
+  },
+  addBlockDealResult(symbol: string) {
+    const search = host.searchTicker.bind(host);
+    host.searchTicker = async (text) => (await search(text)).flatMap((result) => {
+      if (result.canonicalSymbol !== symbol || result.canonicalExchangeMic !== "XNSE") return [result];
+      const block = `${symbol}-BL`;
+      return [{ ...result, symbol: block, canonicalSymbol: block, providerSymbol: `${block}.NS` }, result];
+    });
+  },
   holdEmptyListingSearch(query: string) {
     const search = host.searchTicker.bind(host);
     const queries: string[] = [];
@@ -477,6 +492,16 @@ const harness = {
       }
       return sliceFile.apply(this, args);
     };
+  },
+  afterListingChange(isin: string, action: "hold" | { unreadableAccount: string }) {
+    let armed = false;
+    host.hooks.push((event) => {
+      if (!armed && event.name === "storageSet" && event.phase === "after" && event.args[0] === listingKey(isin)) {
+        armed = true;
+        if (action === "hold") harness.holdCalls("listAccounts", undefined, "read-back");
+        else harness.failAccountRecord(action.unreadableAccount);
+      }
+    });
   },
   /** Every call of this name (and, given one, this first argument) waits until releaseCalls. */
   holdSettingsReadBack(isin: string) {
