@@ -1681,7 +1681,7 @@ Step 8's reading of the page:
   again", beside the notice when there is one. It refreshes Settings alone. If a listing was locked
   only by its trades, deleting those trades and forgetting the account in another tab lets the
   refresh restore Change.
-  The button is off during a write. When a write takes the turn, it cancels any Settings refresh
+  The button is off during a write, and while files are being read or checked. When a write takes the turn, it cancels any Settings refresh
   already running, including status and display reads. It also cancels pending Change checks and
   change-card searches. A cancelled check or search returns the row to idle. The cancelled reads
   send no further requests, and the panel discards their late results. Account records already
