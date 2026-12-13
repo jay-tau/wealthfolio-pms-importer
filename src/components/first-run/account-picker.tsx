@@ -5,7 +5,7 @@ import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Inpu
 import { useId, useState } from "react";
 import { type AccountChoices, type NotOfferedReason, NEW_ACCOUNT } from "../../host/index.ts";
 import { newAccountName } from "../../host/accounts.ts";
-import { ACCOUNT_NAME_LENGTH } from "./texts.ts";
+import { ACCOUNT_NAME_LENGTH, JUST_CREATED_ACCOUNT } from "./texts.ts";
 
 const NOT_OFFERED: Record<NotOfferedReason, string> = {
   "not-empty": "it already has activities",
@@ -16,13 +16,15 @@ const NOT_OFFERED: Record<NotOfferedReason, string> = {
 };
 
 export function AccountPicker({
-  choices, busy, createHeld = false, onChoose, onCreate,
+  choices, busy, createHeld = false, justCreatedId, onChoose, onCreate,
 }: {
   choices: AccountChoices;
   /** An answer is being saved: the buttons wait. */
   busy: boolean;
   /** A create whose reply was lost may still land: no other create until that's settled. */
   createHeld?: boolean;
+  /** The account returned by a confirmed create whose choice couldn't be saved. */
+  justCreatedId?: string;
   onChoose: (accountId: string) => void;
   onCreate: (name: string) => void;
 }) {
@@ -56,6 +58,7 @@ export function AccountPicker({
                 <span className="text-muted-foreground text-sm">
                   {kind === "empty" ? "empty" : "these statements were imported into it before"}
                 </span>
+                {account.id === justCreatedId && <span className="text-sm font-medium">{JUST_CREATED_ACCOUNT}</span>}
               </label>
             ))}
           </fieldset>

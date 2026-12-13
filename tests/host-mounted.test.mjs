@@ -724,20 +724,33 @@ test("mounted: a lost create's hold runs from when it was sent, not from its lat
   await p.close();
 });
 
-test("mounted: an account named PMS listed before the create doesn't end its hold", { skip }, async () => {
+test("mounted: a lost create offers no same-name account as the one it made", { skip }, async () => {
   const { p, errors, quiet } = await page();
   await p.evaluate(() => {
     const h = window.harness.host;
-    const old = h.addAccount({ name: "PMS" });
-    h.addForeignRow(old.id);
+    h.addAccount({ name: "Made-up portfolio" });
     h.createMode = "late";
   });
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("textbox", { name: "New account name" }).fill("Made-up portfolio");
   await p.getByRole("button", { name: "Create account" }).click();
-  await p.getByText(/A new account may still appear/).waitFor();
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
-  await p.waitForTimeout(100);
-  assert.ok(await p.getByRole("button", { name: "Create account" }).isDisabled(), "the old PMS account isn't the lost one");
+  const uncertain = p.getByText(/Wealthfolio didn't confirm the new account/);
+  const pending = p.getByText(/A new account may still appear/);
+  await pending.waitFor();
+  assert.match(await uncertain.textContent(), /It may still appear/);
+  for (const notice of [uncertain, pending]) {
+    const text = await notice.textContent();
+    assert.match(text, /Other accounts can also be named “Made-up portfolio”/);
+    assert.match(text, /make sure it's the one you meant/);
+    assert.doesNotMatch(text, /choose it\b/);
+  }
+  const offered = p.getByRole("radio", { name: /Made-up portfolio/ });
+  assert.equal(await offered.count(), 1, "only the old account is listed");
+  assert.equal(await p.getByRole("radio", { name: /Just created/ }).count(), 0);
+  assert.equal(await offered.isChecked(), false);
+  assert.ok(await p.getByRole("button", { name: "Use this account" }).isDisabled());
+  assert.ok(await p.getByRole("button", { name: "Create account" }).isDisabled(), "the same-name account can't settle the hold");
+  assert.equal(await p.evaluate((client) => window.harness.createHeld(client), CLIENT), true);
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();
@@ -1061,6 +1074,51 @@ test("mounted: a choice found saved when Create looks, gone before the read afte
   await quiet();
   await p.close();
 });
+
+for (const staysEligible of [true, false]) {
+  test(`mounted: an unsaved choice marks the returned ID ${staysEligible ? "among duplicate names" : "only while offered"}`, { skip }, async () => {
+    const { p, errors, quiet } = await page();
+    await p.evaluate((eligible) => {
+      const { host } = window.harness;
+      host.addAccount({ name: "Made-up portfolio" });
+      let saves = 0;
+      host.hooks.push((e) => {
+        if (e.name === "createAccount" && e.phase === "after") window.justCreatedId = e.result.id;
+        if (e.name === "storageSet" && e.phase === "before" && String(e.args[0]).startsWith("client:") && ++saves <= 2) {
+          if (saves === 2 && !eligible) host.addForeignRow(window.justCreatedId);
+          throw new Error("unreachable");
+        }
+      });
+    }, staysEligible);
+    await p.evaluate(([client, security]) => window.harness.firstRun(client, [security]), [CLIENT, IND]);
+    await p.getByRole("textbox", { name: "New account name" }).fill("Made-up portfolio");
+    const create = p.getByRole("button", { name: "Create account" });
+    await create.click();
+    const notice = p.getByText(/the choice couldn't be saved/);
+    await notice.waitFor();
+    await create.and(p.locator("button:enabled")).waitFor();
+    assert.match(await notice.textContent(), /If it's still offered, choose the account marked Just created/);
+    assert.doesNotMatch(await notice.textContent(), /Made-up portfolio/);
+    const named = p.getByRole("radio", { name: /Made-up portfolio/ });
+    const marked = p.getByRole("radio", { name: /Just created/ });
+    const use = p.getByRole("button", { name: "Use this account" });
+    assert.equal(await named.count(), staysEligible ? 2 : 1);
+    assert.equal(await marked.count(), staysEligible ? 1 : 0);
+    assert.ok(await use.isDisabled(), "the user still needs to pick a row");
+    if (staysEligible) {
+      const createdId = await p.evaluate(() => window.justCreatedId);
+      assert.equal(await marked.inputValue(), createdId);
+      await marked.check();
+      await use.click();
+      await create.waitFor({ state: "detached" });
+      const chosen = await p.evaluate(() => [...window.harness.host.storage].filter(([key]) => key.startsWith("client:")).map(([, id]) => id));
+      assert.deepEqual(chosen, [createdId]);
+    }
+    assert.deepEqual(errors, []);
+    await quiet();
+    await p.close();
+  });
+}
 
 test("mounted: a create whose choice write landed though its reply was lost, its retry failing: the read finds this account chosen, and credits no other tab", { skip }, async () => {
   const { p, errors, quiet } = await page();

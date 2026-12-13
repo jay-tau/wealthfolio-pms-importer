@@ -1507,18 +1507,21 @@ Forget the account.
    which). Creating is serialised per client on the page's queue, so a second click returns the
    account the first one made; a choice found saved when a create first looks (another tab's, made
    since the screen's read) stands, nothing is created, and the screen says so ("Another tab has
-   already chosen an account for these statements, and that choice stands."). Each Create notice is
-   tied to its account and reconciled with the choice every read shows: "that choice stands" only
-   while a choice does (gone since, the picker asks again, unannounced), and a notice asking to
+   already chosen an account for these statements, and that choice stands."). A Create notice about
+   a confirmed account is tied to its ID. Each read reconciles notices with the remembered choice.
+   "That choice stands" stays visible while the choice does (gone since, the picker asks again,
+   unannounced), and a notice asking to
    choose below gives way to it only for another account than the notice's own (a create whose
    choice write landed though its reply was lost, its retry failing, finds its own account chosen:
    no notice); and a create is pending from the moment it's sent: while it is, no other create for
    this client is sent, from these questions or a new drop's, until a read settles it (below). When
-   Wealthfolio's reply to a create is lost, the account may exist: the screen refreshes the choices
-   (where it's offered as an empty account) before another create, saying so; when the choice can't
-   be saved, it's retried once with the known ID (a re-read that already names the created account
-   is the first write, which landed and lost its reply: remembered), then the account is offered to
-   pick. The note is shown with the account question. Each listing card appears until its ISIN has a
+   Wealthfolio's reply to a create is lost, the account may exist. The screen refreshes the choices
+   before another create. When the choice can't be saved, the add-on retries once with the known
+   ID (a re-read that already names the created account is the first write, which landed and lost
+   its reply). If the choice still can't be saved and the returned ID is still offered, its row
+   is marked “Just created”. The notice points to that mark. Choosing the row runs the same
+   checks as any account choice. The note is
+   shown with the account question. Each listing card appears until its ISIN has a
    stored mapping whose listing's owner key names it (a missing one or another ISIN's, which the
    import refuses, reopens the card: confirming the same listing claims a missing one again; another
    listing is a mapping change, §5); a confirmation's refusal is the card's own, apart from its
@@ -1548,10 +1551,10 @@ Forget the account.
    may still land (3.13.1's client gives `create_account` 60 seconds, the default "interactive"
    budget, and doesn't cancel it), so Create stays off across reads, with a fixed text, until this
    client's choice is saved or a read begins at least two minutes after the create was sent, on the
-   monotonic clock. The create notices use the name sent. A new account with that name proves nothing
-   (another client may have made it, and 3.13.1 picks an account's ID itself, so none can be matched
-   to the create). It's offered to pick
-   like any empty account, while Create stays off. The hold is kept for the page (a new drop's
+   monotonic clock. The notices explain that Wealthfolio hasn't confirmed the create and the account
+   may still appear. Other accounts can share the submitted name. The notice asks the user to check
+   that any account they choose meanwhile is the one they meant. A new account is offered like any
+   empty account, while Create stays off. The hold is kept for the page (a new drop's
    questions keep it); a reload forgets it (in-memory only). A create that fails before it's sent
    holds nothing. A new drop starts the questions afresh, that hold aside.
 3. **Check screen.** A verdict line ("Matches the statement up to 19/11/2026" or "Doesn't match: 2

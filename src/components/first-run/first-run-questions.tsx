@@ -24,17 +24,15 @@ import type { Statement } from "../../wealthspectrum/types.ts";
 import { AccountPicker } from "./account-picker.tsx";
 import { ListingCard, pickedListingIndex, type ListingPick } from "./listing-card.tsx";
 import { OneDeviceNote } from "./one-device-note.tsx";
-import { ACCOUNT_NAME_LENGTH, CONFIRM_REFUSED, manualListingCount } from "./texts.ts";
+import { ACCOUNT_NAME_LENGTH, CONFIRM_REFUSED, CREATE_NOT_REMEMBERED, CREATE_PENDING, CREATE_UNCERTAIN, manualListingCount } from "./texts.ts";
 
 /** An error as the screen says it: a host error's fixed text, or a fixed sentence; never a thrown value's text. */
 export const problemText = (e: unknown) => (e instanceof HostError ? e.message : "Wealthfolio couldn't be reached. Try again.");
 
-export { CONFIRM_REFUSED };
+export { CONFIRM_REFUSED, CREATE_NOT_REMEMBERED, CREATE_PENDING, CREATE_UNCERTAIN };
 
 export const CHOOSE_REFUSED = "That account can't be used any more. Choose again.";
 export const CHOSEN_ELSEWHERE = "Another tab has already chosen an account for these statements, and that choice stands.";
-export const CREATE_UNCERTAIN = (name: string) => `Wealthfolio didn't confirm the new account. If an empty account named ${name} is listed now, choose it.`;
-export const CREATE_NOT_REMEMBERED = (name: string) => `The account named ${name} was created, but the choice couldn't be saved. Choose it below.`;
 export const CREATE_UNUSABLE = (name: string) =>
   `The account named ${name} was created, but it changed in Wealthfolio meanwhile (archived, its settings, or activities added), so it can't be used here. Choose another account, or create one.`;
 export const CREATE_TAKEN = (name: string) =>
@@ -42,8 +40,6 @@ export const CREATE_TAKEN = (name: string) =>
 export const READ_AGAIN = "Read Wealthfolio again";
 export const OUT_OF_RANGE = "These files cover dates before 1 January 1990 or after 31 December 2099, outside the dates this add-on handles. Nothing was read or written.";
 export const CREATE_CHANGED = "This client's account choice changed while Create ran (perhaps in another tab), so nothing was created. Choose an account, or create one.";
-export const CREATE_PENDING = (name: string) =>
-  `A new account may still appear: Wealthfolio didn't confirm the last one. If an empty account named ${name} is listed, choose it. Two minutes after that attempt, press Read Wealthfolio again to bring Create back.`;
 export { CREATE_SETTLED_MS } from "../../host/index.ts";
 export const STALE = "Wealthfolio couldn't be read after the last answer, so nothing else can be answered until it is.";
 
@@ -527,6 +523,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
           <AccountPicker
             choices={state.accountQuestion}
             busy={locked}
+            justCreatedId={shownNotice === CREATE_NOT_REMEMBERED ? noticeState?.account : undefined}
             onChoose={(id) =>
               act(async () => {
                 try {
@@ -558,7 +555,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
                     setNotice(CREATE_CHANGED, { asksToChoose: true });
                   } else if (r.reason === "invalid-name") setNotice(ACCOUNT_NAME_LENGTH);
                   else {
-                    const text = r.reason === "other-client" ? CREATE_TAKEN(name) : r.reason === "unusable" ? CREATE_UNUSABLE(name) : CREATE_NOT_REMEMBERED(name);
+                    const text = r.reason === "other-client" ? CREATE_TAKEN(name) : r.reason === "unusable" ? CREATE_UNUSABLE(name) : CREATE_NOT_REMEMBERED;
                     setNotice(text, { asksToChoose: true, account: r.account.id });
                   }
                 } catch (e) {
