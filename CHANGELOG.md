@@ -33,6 +33,61 @@ marker lines (`<!--` in a code span is text); no line is only `=` or `-`. Code b
 with ```` ``` ```` or `~~~` at the start of the line, never indented or inside a list item, and end
 at a fence of the same character at the start of a line, at least as long.
 
+## [0.2.0] - 2026-12-13
+
+Fixes from the first import with real statements: how to export each report, listings matched with
+official exchange data, and a drop built one file at a time.
+
+### Highlights
+
+- **How to export each report.** The page and the README say where to find each report in
+  WealthSpectrum and which settings to change: CSV output, the dates, and the Open Lots upload file.
+  Export messages can name the settings to change or the reports to add, and a period mismatch
+  shows both periods. (#15)
+- **Listings matched with official exchange data.** A table built from NSE's and BSE's official
+  security lists comes with the add-on. Automatic search starts with the table's NSE symbol when
+  present, or its BSE scrip code when the row has no NSE symbol. A new BSE listing is allowed only
+  when the table has no NSE symbol for the security, and it must match the table's scrip code.
+  Preselection requires a single result matching the table's symbol and exchange and the report's
+  security name. That result must be eligible and its security type verified. Conflicting identities
+  leave the card unselected. **Confirm all matched** confirms those automatic matches one at a time,
+  skipping cards you searched or picked yourself and ones already saved, and stops at the first
+  problem. (#16)
+- **Build a drop file by file.** Adding files no longer replaces the ones already added. The list
+  shows each file's position and report kind. Adding a different file of the same report kind
+  replaces the selected one, **×** removes a file and **Clear all** empties the list. A successful
+  import clears the list. (#17)
+
+### Upgrading
+
+- **Keep the 0.2.0 zip.** After you confirm a BSE listing, 0.1.0 can't read the add-on's saved
+  listings, so going back to 0.1.0 is unsupported. To regain access, install the newer zip over the
+  add-on with **Install from File**, without uninstalling it. (#16)
+- **Clear all before switching periods.** If files are still selected, use **Clear all** before
+  adding another period's reports. (#17)
+- **What a listing search sends.** Besides the ISIN, the automatic search can now send the table's
+  NSE symbol or BSE scrip code, symbols returned by earlier searches, and the security name printed
+  on the report to Wealthfolio's market-data providers. (#16)
+- **Securities missing from the table.** Cards show the table's date when it's available. If a
+  security isn't in the table, confirm its NSE listing manually, searching by NSE symbol if needed.
+  (#16)
+
+<!-- begin generated: upgrading -->
+<!-- end generated: upgrading -->
+
+### Improvements
+
+<!-- begin generated: improvements -->
+- **listings:** match listings with official exchange data, NSE first then BSE (#16)
+- **ui:** build a drop file by file, remove files one at a time, and Clear all (#17)
+<!-- end generated: improvements -->
+
+### Fixes
+
+<!-- begin generated: fixes -->
+- **ui:** explain how to export each report and name the setting to fix (#15)
+<!-- end generated: fixes -->
+
 ## [0.1.0] - 2026-12-12
 
 The first release: drop a period's WealthSpectrum report CSVs on the add-on's page, review its
