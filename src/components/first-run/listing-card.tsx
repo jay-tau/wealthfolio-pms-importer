@@ -49,6 +49,33 @@ export function ListingCard({
   const kept = pick && pick.search === searchId ? options.findIndex((o) => o.result === pick.result) : -1;
   const picked = kept >= 0 ? kept : suggestions?.preselected;
   const chosen = searching || picked === undefined ? undefined : options[picked];
+  const indexed = options.map((option, index) => ({ option, index }));
+  const isUsable = ({ option }: (typeof indexed)[number]) =>
+    option.blocked.every((issue) => issue === "listing-taken" || issue === "asset-taken");
+  const usable = indexed.filter(isUsable);
+  const other = indexed.filter((entry) => !isUsable(entry));
+  const renderOption = ({ option: o, index: i }: (typeof indexed)[number]) => {
+    const { result } = o;
+    const exchange = result.exchangeName ?? result.exchange ?? result.canonicalExchangeMic;
+    const providerName = result.longName ?? result.shortName;
+    const reason = o.blocked[0];
+    const note = reason ? OPTION_ISSUES[reason]
+      : o.kind === "differs" ? KIND_MISMATCH
+      : o.kind === "unknown" ? KIND_UNKNOWN : undefined;
+    return (
+      <label key={i} className="flex items-start gap-2">
+        <input type="radio" name={group} checked={picked === i} disabled={busy || o.blocked.length > 0} onChange={() => {
+          setPick({ search: searchId, result: o.result });
+          onPick?.(o);
+        }} />
+        <span className="flex min-w-0 flex-col">
+          <span className="font-medium">{[exchange, result.canonicalSymbol ?? result.symbol].filter(Boolean).join(" · ")}</span>
+          {providerName && <span className="truncate text-muted-foreground text-sm" title={providerName}>{providerName}</span>}
+          {note && <span className="text-muted-foreground text-sm">{note}</span>}
+        </span>
+      </label>
+    );
+  };
   return (
     <Card data-listing-card="">
       <CardHeader>
@@ -61,35 +88,20 @@ export function ListingCard({
       <CardContent className="flex flex-col gap-3">
         {suggestions === undefined || searching ? (
           <p className="text-muted-foreground text-sm">Searching…</p>
-        ) : options.length === 0 ? (
-          <p className="text-muted-foreground text-sm">
-            {suggestions.searched ? "Nothing suitable was found." : "This ISIN isn't searched automatically."} Type a search below.
-          </p>
         ) : (
           <fieldset className="flex flex-col gap-2">
             <legend className="sr-only">Listings</legend>
-            {options.map((o, i) => {
-              const { result } = o;
-              const exchange = result.exchangeName ?? result.exchange ?? result.canonicalExchangeMic;
-              const providerName = result.longName ?? result.shortName;
-              const reason = o.blocked[0];
-              const note = reason ? OPTION_ISSUES[reason]
-                : o.kind === "differs" ? KIND_MISMATCH
-                : o.kind === "unknown" ? KIND_UNKNOWN : undefined;
-              return (
-                <label key={i} className="flex items-start gap-2">
-                  <input type="radio" name={group} checked={picked === i} disabled={busy || o.blocked.length > 0} onChange={() => {
-                    setPick({ search: searchId, result: o.result });
-                    onPick?.(o);
-                  }} />
-                  <span className="flex min-w-0 flex-col">
-                    <span className="font-medium">{[exchange, result.canonicalSymbol ?? result.symbol].filter(Boolean).join(" · ")}</span>
-                    {providerName && <span className="truncate text-muted-foreground text-sm" title={providerName}>{providerName}</span>}
-                    {note && <span className="text-muted-foreground text-sm">{note}</span>}
-                  </span>
-                </label>
-              );
-            })}
+            {usable.length ? usable.map(renderOption) : (
+              <p className="text-muted-foreground text-sm">
+                {suggestions.searched ? "No usable listings found." : "This ISIN isn't searched automatically."} Type a search below.
+              </p>
+            )}
+            {other.length > 0 && (
+              <details key={searchId}>
+                <summary>Show {other.length} other results</summary>
+                <div className="flex flex-col gap-2">{other.map(renderOption)}</div>
+              </details>
+            )}
           </fieldset>
         )}
         {/* No <form>: Wealthfolio's add-on frame is sandboxed without allow-forms, which blocks a
