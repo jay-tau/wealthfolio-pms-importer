@@ -646,12 +646,12 @@ test("browser listings: a wrong listing confirmed in the first run is changed in
   await c.getByRole("button", { name: "Confirm this listing" }).click();
   await frame.waitForFunction(() => document.querySelector('section[aria-label="Settings"]')?.getAttribute("aria-busy") === "true", null, { timeout: 2_000 });
   assert.equal(await mappingRow(ISIN.IND).getByRole("button", { name: "Change listing…" }).isDisabled(), true);
-  await mappingRow(ISIN.ETF).getByText("Listing changed. Drop the files again to check them with it.").waitFor();
+  await mappingRow(ISIN.ETF).getByText("Listing changed.").waitFor();
   await h(() => window.harness.clearHooks());
   assert.equal(await mappingRow(ISIN.ETF).locator("[data-listing-card]").count(), 0, "a change closes its card");
   // The panel is read again: it shows the new listing.
   await mappingRow(ISIN.ETF).getByText("ISIN INF000Z01018: EXETF on NSE").waitFor({ timeout: 5_000 });
-  const success = mappingRow(ISIN.ETF).getByText("Listing changed. Drop the files again to check them with it.");
+  const success = mappingRow(ISIN.ETF).getByText("Listing changed.");
   assert.equal(await success.count(), 1, "the confirmation survives a successful read-back");
   await mappingRow(ISIN.ETF).getByRole("button", { name: "Dismiss" }).click();
   assert.equal(await success.count(), 0);
@@ -752,7 +752,7 @@ test("browser listings: listing-spelling's way out: release the unsent import, c
   const c = mappingRow(ISIN.IND).locator("[data-listing-card]");
   await c.getByRole("radio", { name: /^EXIND\b/ }).check();
   await c.getByRole("button", { name: "Confirm this listing" }).click();
-  await mappingRow(ISIN.IND).getByText("Listing changed. Drop the files again to check them with it.").waitFor();
+  await mappingRow(ISIN.IND).getByText("Listing changed.").waitFor();
   assert.equal((await h((i) => window.harness.mapping(i), ISIN.IND)).symbol, "EXIND");
   // The files again: checked and imported on the new listing.
   const again = await check(S01(), "after the change", { firstRun: false });
@@ -1298,7 +1298,7 @@ test("browser turns: after Cancel, a Settings change checks nothing until Check 
   await h(() => window.harness.holdCalls("listAccounts", undefined, "read-back"));
   await ind.getByRole("button", { name: "Confirm this listing" }).click();
   await frame.waitForFunction(() => window.harness.heldCalls("read-back") > 0);
-  await mappingRow(ISIN.IND).getByText("Listing changed. Drop the files again to check them with it.").waitFor();
+  await mappingRow(ISIN.IND).getByText("Listing changed.").waitFor();
   assert.equal(await button("Check again").isDisabled(), true);
   assert.equal(await mappingRow(ISIN.IND).getByRole("button", { name: "Dismiss" }).isDisabled(), true, "Dismiss waits for the read-back");
   await h(() => window.harness.releaseCalls("read-back"));

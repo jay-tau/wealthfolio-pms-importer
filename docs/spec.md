@@ -1604,7 +1604,7 @@ Step 8's reading of the page:
   composition starts a search. The iframe's sandbox omits `allow-forms` in 3.13.1.
 - **Writes take turns.** The page's writes (an import, a Settings action, a deleted asset's clear, or a
   first-run answer such as Repair or single or bulk listing confirmation) run one at a time, each holding the turn to its end: an import until its outcome shows, a Settings
-  action until the panel is read again and the drop's re-check has started, a first-run answer through
+  action until the panel is read again. The selected files are checked again after the turn is released. A first-run answer holds the turn through
   its read-back, and a clear until it says
   so. While one holds the turn, the page rejects competing writes and disables file controls.
   This keeps the selection in place through each write and its follow-up.

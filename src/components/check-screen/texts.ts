@@ -187,7 +187,7 @@ export const TEXT = {
   changeListing: "Change listing…",
   checkingChange: "Checking whether this listing can change…",
   closeChange: "Close",
-  listingChanged: "Listing changed. Drop the files again to check them with it.",
+  listingChanged: "Listing changed.",
   clearAsset: "Clear the deleted asset from this security's listing",
   cleared: "Cleared. Drop the files again.",
   notCleared: "Wealthfolio doesn't say for certain that the asset is gone, so nothing was cleared.",

@@ -62,7 +62,7 @@ function ConfirmationNotice({ result, isin, off, onDismiss }: { result: Confirma
  * search too; only the card's latest search shows. A confirmation's refusal stays on the card until
  * the next search or confirmation; a change closes it.
  */
-function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirmation, onBusy, onChanged, isCurrent, canOpen, dropId }: {
+function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirmation, onBusy, onChanged, onReleased, isCurrent, canOpen, dropId }: {
   deps: HostDeps;
   isin: string;
   listing: StoredListing;
@@ -77,6 +77,7 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
   onBusy: (busy: boolean) => boolean;
   /** The panel read again and the drop's re-check started: the turn is held until it resolves. */
   onChanged: () => Promise<void>;
+  onReleased: () => void;
 }) {
   const [phase, setPhase] = useState<"idle" | "checking" | "open">("idle");
   const [said, setSaid] = useState<string | undefined>(undefined);
@@ -159,12 +160,13 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
     } catch (e) {
       onConfirmation({ ok: false, text: errorText(e) });
     } finally {
-      // The turn is given back only once the panel is read again and the drop's re-check has started.
+      // The turn is given back once the panel is read again.
       try {
         await onChanged();
       } finally {
         setBusy(false);
         onBusy(false);
+        onReleased();
       }
     }
   };
@@ -300,7 +302,7 @@ export function SettingsPanel({ deps, disabled, refresh, dropId, onBusy, onChang
     else void read();
   }, [read, refresh]);
 
-  /** After any action here: the panel read again, then the page's re-check started (still in turn). */
+  /** After any action here: read the panel again before releasing the turn. */
   const followUp = async () => {
     const signal = lifetime.current?.signal;
     if (!signal || signal.aborted) return;
@@ -314,7 +316,6 @@ export function SettingsPanel({ deps, disabled, refresh, dropId, onBusy, onChang
         void read();
       }
     }
-    if (!signal.aborted) onChanged();
   };
   const act = async (accountId: string, run: () => Promise<string>) => {
     if (busy || !onBusy(true)) return;
@@ -331,6 +332,7 @@ export function SettingsPanel({ deps, disabled, refresh, dropId, onBusy, onChang
       } finally {
         setBusy(false);
         onBusy(false);
+        onChanged();
       }
     }
   };
@@ -401,7 +403,7 @@ export function SettingsPanel({ deps, disabled, refresh, dropId, onBusy, onChang
       {mappings && mappings.length === 0 && <p className="text-sm">{TEXT.noListings}</p>}
       <ul className="flex flex-col gap-3" aria-label={TEXT.listingsTitle}>
         {(mappings ?? []).map(({ isin, listing }) => (
-          <MappingRow key={isin} deps={deps} isin={isin} listing={listing} off={off} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} onChanged={followUp}
+          <MappingRow key={isin} deps={deps} isin={isin} listing={listing} off={off} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} onChanged={followUp} onReleased={onChanged}
             confirmation={confirmation?.isin === isin ? confirmation : undefined}
             onOpen={() => setConfirmation(undefined)}
             onConfirmation={(result) => setConfirmation((previous) =>

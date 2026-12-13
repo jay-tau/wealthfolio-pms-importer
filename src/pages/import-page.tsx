@@ -189,7 +189,7 @@ export function ImportPage({ deps, spawn }: {
    */
   const recheckAfterSettings = () => {
     const s = shown.current;
-    if (s.id !== shownId) return;
+    if (s.id !== shownId || writing.current !== undefined || job.current) return;
     if (!s.cancelled && !s.imported) void check(s.id);
   };
 
