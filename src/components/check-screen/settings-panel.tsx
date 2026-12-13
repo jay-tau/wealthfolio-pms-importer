@@ -188,7 +188,7 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
           <ListingCard
             isin={isin}
             name={listing.symbol}
-            currentListing={expected.current ?? listing}
+            currentListing={listing}
             suggestions={card.suggestions}
             searching={card.searching}
             searchId={card.search}

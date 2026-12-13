@@ -46,6 +46,7 @@ export function ListingCard({
   // brings its own preselection, and a pick from an older one (hidden while a search runs) is never
   // confirmed.
   const [pick, setPick] = useState<{ search: number; result: ListingOption["result"] } | undefined>(undefined);
+  const [expandedSearch, setExpandedSearch] = useState<number>();
   const [text, setText] = useState("");
   const options = suggestions?.options ?? [];
   const kept = pick && pick.search === searchId ? options.findIndex((o) => o.result === pick.result) : -1;
@@ -70,7 +71,7 @@ export function ListingCard({
     const heading = [exchange, result.canonicalSymbol ?? result.symbol].filter(Boolean).join(" · ");
     const reason = o.blocked[0];
     const existing = result.isExisting === true || Boolean(result.existingAssetId);
-    const note = reason === "not-nse" && o.listing?.exchangeMic !== "XBOM" ? "Not an Indian listing."
+    const note = reason === "not-nse" && o.listing?.exchangeMic !== "XBOM" ? "This exchange isn’t supported."
       : reason ? OPTION_ISSUES[reason]
       : o.kind === "differs" ? (isin.startsWith("INE")
         ? "Looks like a fund, but this ISIN belongs to a company's share."
@@ -104,7 +105,7 @@ export function ListingCard({
         {suggestions === undefined || searching ? (
           <p className="text-muted-foreground text-sm">Searching…</p>
         ) : (
-          <fieldset className="flex flex-col gap-2">
+          <fieldset className="flex min-w-0 flex-col gap-2">
             <legend className="sr-only">Listings</legend>
             {currentListing && currentIndex < 0 && (
               <label className="flex items-center gap-2">
@@ -118,8 +119,11 @@ export function ListingCard({
               </p>
             )}
             {other.length > 0 && (
-              <details key={searchId}>
-                <summary>Show {other.length} other results</summary>
+              <details open={expandedSearch === searchId}>
+                <summary onClick={(event) => {
+                  event.preventDefault();
+                  setExpandedSearch(expandedSearch === searchId ? undefined : searchId);
+                }}>Show {other.length} other results</summary>
                 <div className="flex flex-col gap-2">{other.map(renderOption)}</div>
               </details>
             )}

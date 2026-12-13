@@ -473,6 +473,9 @@ function Session({ deps, statement, onDone, onBusy, isCurrent }: { deps: HostDep
         const problem = [card.refusal, card.searchProblem].filter(Boolean).join(" ");
         return (
           <div key={q.isin}>
+            {q.mapping && !q.repairable && (
+              <p>The saved listing belongs to another security. Choose a replacement and confirm it on this card.</p>
+            )}
             {q.repairable && q.mapping && (
               <button type="button" disabled={locked} onClick={() => void act(async () => { await confirm(q); }, false)}>
                 Repair {q.mapping.symbol} on {q.mapping.exchangeMic === "XBOM" ? "BSE" : "NSE"}

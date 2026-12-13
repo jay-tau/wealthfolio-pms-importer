@@ -2104,7 +2104,8 @@ test("browser listings: re-adding files after confirming matches before account 
   await reset();
   await h(() => { window.restoreListing = window.harness.hideListingDuringDiscovery("EXIND"); });
   await dropFiles(S01());
-  await frame.getByText("Searching…", { exact: true }).first().waitFor({ state: "detached" });
+  await card(ISIN.IND).getByText(/No usable listings found/).waitFor();
+  for (const isin of [ISIN.POW, ISIN.ETF]) await card(isin).locator("input:checked").waitFor();
   const batch = button("Confirm all matched");
   await batch.click();
   await batch.waitFor({ state: "detached" });

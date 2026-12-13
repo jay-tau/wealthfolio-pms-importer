@@ -597,9 +597,11 @@ order, starting at 0; a day is always complete in any export that covers it, so 
 
 ## 5. Securities and listings
 
-NSE block-deal search results carry the `block-deal` reason and cannot be selected.
-With an NSE symbol in the exchange table, this applies to that symbol plus `-BL`.
-Without an NSE symbol in the table, it applies to any NSE ticker ending in `-BL`.
+NSE tickers ending in `-BL` carry the `block-deal` reason unless the exchange table
+verifies the full ticker for this ISIN. An unbound saved block-deal ticker cannot regain
+ownership through repair or reconfirmation. Choose a replacement listing. A bound mapping
+can be repaired to preserve its existing activities. If it already has imported activities,
+the change guard prevents a replacement. To switch, follow the starting-over procedure in §8.
 
 A repair restores ownership for the exact persisted mapping. It checks any bound asset and keeps
 a definitively deleted binding intact so the Check Screen can clear it. An unreadable or otherwise
@@ -1449,7 +1451,7 @@ Forget the account.
    - Account: pick an empty account that passes C3, or one matching §7.2 recovery, or create one with
      `{ name: "PMS", accountType: "SECURITIES", currency: "INR", trackingMode: "TRANSACTIONS",
      isDefault: false, isActive: true, isArchived: false }` (exact payload confirmed by the spike).
-   - Listings: one card per ISIN (§5). Eligible results and results already used by another
+   - Listings: one card per ISIN (§5). Eligible results and results whose only blocker is ownership by another
      security are visible. Expand Show other results to inspect the remaining results and why
      they are unavailable.
    - A note: "Import into this account from one device only." Step 7's wording adds that two
@@ -1599,8 +1601,9 @@ Step 8's reading of the page:
   confirmed listings (§5, the `isins` index's mappings): each ISIN with its listing's symbol and exchange,
   and "Change listing…", which first asks whether the listing can change (`changeBlock`: imported
   activities, an unfinished import, or an account that can't show its trades) and, when it can't,
-  shows that reason's fixed text; when it can, it opens the first run's listing card, searching by
-  the ISIN, with a typed search. The saved listing is marked Current and selected. Confirm
+  shows that reason's fixed text; when it can, it opens the first-run listing card and follows §5's discovery order, starting with the
+  table symbol or scrip code when available. It may find a match before querying the ISIN.
+  The card also offers typed search. The saved listing is marked Current and selected. Confirm
   enables after choosing a different eligible listing; the change is the confirmation of that listing
   (§5's change guard again at the write, its refusal shown on the card), then the panel is read
   again and the page checks its drop again. The confirmation message survives those reads,

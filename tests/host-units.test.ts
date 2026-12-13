@@ -13,7 +13,7 @@ import { FakeHost } from "../src/host/fake.ts";
 import {
   type HostAccount, type ImportRow, type ListingOption, HostError, KeyedQueue, NEW_ACCOUNT, RECORD_PREFIX, accountChoices, accountFacts, assetOwnerKey, canonicalInstrumentType,
   checkSummary, chooseAccount, clientKey, confirmListing, createAccount, ensureSalt, evaluateDrop, floatDecimal, hasImportedActivities, holdingsMatch, hostErrorTexts,
-  importPayload, isinClass, kindOf, listingKey, parseAccounting, listingOwnerKey, normaliseActivities, parseInterval, parseListing, rankResults, readIntervals, readRecord, recordAssetId,
+  importPayload, isinClass, kindOf, listingKey, parseAccounting, listingOwnerKey, normaliseActivities, parseInterval, parseListing, rankResults, repairListing, readIntervals, readRecord, recordAssetId,
   serializeInterval, serializeListing, storageWrite, suggestListings,
 } from "../src/host/index.ts";
 import { ETF, IND, POW, TZ, statementOf, world } from "./support/host-world.ts";
@@ -1248,4 +1248,23 @@ test("listings: an NSE block-deal series is blocked and a full hyphenated ticker
   assert.deepEqual(await confirmListing(host, locks, IND, { ...actualBlock.options[0], blocked: [] }), {
     ok: false, reason: "block-deal",
   });
+});
+
+test("listings: foreign-base block deals and unbound legacy block deals cannot be confirmed", async () => {
+  const { host, deps: { locks } } = world();
+  const result = {
+    symbol: "EXPOW-BL", canonicalSymbol: "EXPOW-BL", canonicalExchangeMic: "XNSE",
+    currency: "INR", quoteType: "EQUITY",
+  };
+  const { options: [option] } = await rankResults(host, IND, [result]);
+  assert.deepEqual(option.blocked, ["block-deal"]);
+  assert.deepEqual(await confirmListing(host, locks, IND, { ...option, blocked: [] }), { ok: false, reason: "block-deal" });
+  const verified = await rankResults(host, IND, [result], "", { [IND]: ["EXPOW-BL", "", "share"] });
+  assert.deepEqual(verified.options[0].blocked, []);
+  const saved = option.listing!;
+  host.storage.set(listingKey(IND), serializeListing(saved));
+  const before = host.snapshot();
+  assert.deepEqual(await repairListing(host, locks, IND, saved), { ok: false, reason: "block-deal" });
+  assert.deepEqual(await confirmListing(host, locks, IND, option), { ok: false, reason: "block-deal" });
+  assert.equal(host.snapshot(), before);
 });

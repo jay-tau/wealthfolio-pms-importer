@@ -451,8 +451,7 @@ function listingIssues(listing: StoredListing | undefined): OptionIssue[] {
 function isBlockDeal(listing: StoredListing | undefined, nseSymbol: string | undefined): boolean {
   if (listing?.exchangeMic !== NSE_MIC) return false;
   const symbol = exchangeSymbol(listing.symbol, NSE_MIC);
-  return symbol.endsWith("-BL") && (!nseSymbol ||
-    exchangeSymbol(symbol.slice(0, -3), NSE_MIC) === exchangeSymbol(nseSymbol, NSE_MIC));
+  return symbol.endsWith("-BL") && (!nseSymbol || symbol !== exchangeSymbol(nseSymbol, NSE_MIC));
 }
 
 const normalizeName = (name: string) => name.toUpperCase().replace(/&/g, " AND ")
@@ -717,6 +716,9 @@ export function repairListing(host: HostPort, locks: KeyedQueue, isin: string, l
     if (!isIsin(isin)) return { ok: false, reason: "not-isin" };
     const saved = await readListing(host, isin);
     if (!saved || serializeListing(saved) !== serializeListing(listing)) return { ok: false, reason: "changed" };
+    if (saved.assetId === undefined && isBlockDeal(saved, undefined) && isBlockDeal(saved, exchangeEntry(isin, await loadExchangeTable(host) ?? {})?.[0])) {
+      return { ok: false, reason: "block-deal" };
+    }
     await addToIndex(host, isin);
     const repaired = await repairListingOwner(host, isin, saved, true);
     return repaired === "ok" ? { ok: true, listing: saved } : { ok: false, reason: repaired };
@@ -743,6 +745,9 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     const existing = await readListing(host, isin);
     if (expected && (existing && serializeListing(existing)) !== (expected.mapping && serializeListing(expected.mapping))) return { ok: false, reason: "changed" };
     if (existing && listing && sameListing(existing, listing)) {
+      if (existing.assetId === undefined && isBlockDeal(existing, undefined) && isBlockDeal(existing, exchangeEntry(isin, await loadExchangeTable(host) ?? {})?.[0])) {
+        return { ok: false, reason: "block-deal" };
+      }
       // The same listing again: it's this ISIN's, so what an interrupted confirmation left out is
       // written again: the index entry, and the owner key if it's missing.
       await addToIndex(host, isin);
