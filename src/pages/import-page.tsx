@@ -388,8 +388,6 @@ export function ImportPage({ deps, spawn }: {
       <h1 className="text-2xl font-semibold">{TEXT.title}</h1>
       <DropZone disabled={filesDisabled} onFiles={(f) => void onFiles(f)} />
       {overFileCap && <p role="status">Too many files. Remove some before adding more.</p>}
-      <ReportChecklist drop={drop} />
-      {replacement && <p role="status">{replacement}</p>}
       {shownFiles.length > 0 && (
         <ul aria-label="Selected files">
           {shownFiles.map(({ digest, kind }, index) => (
@@ -398,7 +396,7 @@ export function ImportPage({ deps, spawn }: {
               <Button type="button" variant="outline" disabled={filesDisabled}
                 aria-label={`Remove file ${index + 1}`} onClick={() => {
                   if (shown.current.id === shownId) void onFiles([], digest);
-                }}>×</Button>
+                }}>Remove</Button>
             </li>
           ))}
         </ul>
@@ -408,6 +406,8 @@ export function ImportPage({ deps, spawn }: {
           if (shown.current.id === shownId) clearFiles();
         }}>Clear all</Button></div>
       )}
+      <ReportChecklist drop={drop} />
+      {replacement && <p role="status">{replacement}</p>}
       {busy && (
         <div role="status" aria-busy="true" className="flex items-center gap-3 text-sm">
           <span>{STAGE_TEXT[busy.stage]}</span>
