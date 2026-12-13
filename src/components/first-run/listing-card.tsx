@@ -123,7 +123,7 @@ export function ListingCard({
                 <summary onClick={(event) => {
                   event.preventDefault();
                   setExpandedSearch(expandedSearch === searchId ? null : searchId);
-                }}>Show {other.length} other results</summary>
+                }}>{`Show ${other.length} other ${other.length === 1 ? "result" : "results"}`}</summary>
                 <div className="flex flex-col gap-2">{other.map(renderOption)}</div>
               </details>
             )}

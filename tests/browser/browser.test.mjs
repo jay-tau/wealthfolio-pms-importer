@@ -691,11 +691,11 @@ test("browser listings: Settings applies the table venue rule in both searches",
   assert.equal(await card.getByRole("radio", { name: /Current/ }).isChecked(), true);
   assert.equal(await card.getByRole("button", { name: "Confirm this listing" }).isDisabled(), true);
   assert.equal(await reason.isVisible(), false);
-  await card.getByText("Show 1 other results").click();
+  await card.getByText("Show 1 other result", { exact: true }).click();
   await reason.waitFor();
   await card.getByRole("textbox").fill("EXPOW.BO");
   await card.getByRole("button", { name: "Search", exact: true }).click();
-  await card.getByText("Show 1 other results").click();
+  await card.getByText("Show 1 other result", { exact: true }).click();
   await reason.waitFor();
   assert.equal(await card.getByRole("radio", { name: /Use NSE unless/ }).isDisabled(), true);
   assert.equal(await card.getByRole("button", { name: "Confirm this listing" }).isDisabled(), true);
@@ -2305,7 +2305,7 @@ test("browser listings: block-deal results fold and bulk confirmation saves the 
   await normal.waitFor({ timeout: 5_000 });
   assert.equal(await normal.isChecked(), true);
   assert.equal(await block.isVisible(), false);
-  await card.getByText("Show 1 other results").click();
+  await card.getByText("Show 1 other result", { exact: true }).click();
   assert.equal(await block.isDisabled(), true);
   await button("Confirm all matched").click();
   await card.waitFor({ state: "detached", timeout: 5_000 });

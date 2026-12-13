@@ -99,7 +99,7 @@ test("a listing card shows the printed name and ISIN, preselects the top NSE res
   assert.ok(html.includes("Use NSE unless this security trades only on BSE."));
   assert.ok(html.includes("Looks like a share, but this ISIN belongs to a fund."));
   assert.ok(html.includes("Confirm this listing"));
-  assert.match(html, /<details><summary>Show 1 other results<\/summary>/);
+  assert.match(html, /<details><summary>Show 1 other result<\/summary>/);
   assert.ok(html.includes('title="EXAMPLE NIFTY ETF"'));
 });
 
