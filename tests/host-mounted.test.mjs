@@ -857,7 +857,7 @@ test("mounted: a listing another card confirms is ranked again on the cards that
   await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 2);
   assert.deepEqual((await radios()).map((r) => [r.text, r.checked]), [["EXPOW", true], ["EXSHR", false]], "only the name match is selected");
   const searches = await p.evaluate(() => window.harness.host.calls.filter((c) => c === "searchTicker").length);
-  await p.getByRole("radio", { name: /\bEXSHR/ }).first().check();
+  await p.getByRole("radio", { name: /^NSE · EXSHR\b/ }).first().check();
   await p.getByRole("button", { name: "Confirm this listing" }).first().click();
   await p.waitForFunction(() => document.querySelectorAll("fieldset").length === 1);
   await p.waitForTimeout(100);
@@ -1158,12 +1158,12 @@ test("mounted: a pick stays through the ranking after another card's answer; a n
   await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
   await p.waitForTimeout(200);
   assert.equal(await p.getByLabel(/EXPWA/).isChecked(), true, "the user's pick, not the preselection");
-  assert.equal(await p.getByRole("radio", { name: /\bEXPOW/ }).isChecked(), false);
+  assert.equal(await p.getByRole("radio", { name: /^NSE · EXPOW\b/ }).isChecked(), false);
   // The same results by a new search: the pick was the older search's.
   await p.getByLabel("Search for EXAMPLE POWER LTD's listing").fill("EXAMPLE POWER");
   await p.getByRole("button", { name: "Search" }).click();
   await p.waitForTimeout(200);
-  assert.equal(await p.getByRole("radio", { name: /\bEXPOW/ }).isChecked(), true, "the new search's preselection");
+  assert.equal(await p.getByRole("radio", { name: /^NSE · EXPOW\b/ }).isChecked(), true, "the new search's preselection");
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();
@@ -1223,7 +1223,7 @@ test("mounted: a search whose ranking read ownership before another card's answe
   await p.getByRole("button", { name: "Search" }).nth(1).click();
   await p.waitForFunction(() => window.held === true);
   // The other card takes the shared listing meanwhile; the read after it lands.
-  await p.getByRole("radio", { name: /\bEXSHR/ }).first().check();
+  await p.getByRole("radio", { name: /^NSE · EXSHR\b/ }).first().check();
   await p.getByRole("button", { name: "Confirm this listing" }).first().click();
   await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
   // The answer retires its card at once; the read after it lands when the remaining card's Search
@@ -1430,7 +1430,7 @@ test("mounted: a search that settles in the same batch as the read after another
   await p.getByRole("button", { name: "Search" }).nth(1).click();
   await p.waitForFunction(() => window.heldA === true);
   await p.evaluate(() => (window.answered = true));
-  await p.getByRole("radio", { name: /\bEXSHR/ }).first().check();
+  await p.getByRole("radio", { name: /^NSE · EXSHR\b/ }).first().check();
   await p.getByRole("button", { name: "Confirm this listing" }).first().click();
   await p.waitForFunction(() => window.heldB === true);
   // Both settle in one task: the search's (stale) result first, then the read.
@@ -1458,7 +1458,7 @@ test("mounted: a retired screen's search that comes back after a read ranks noth
   await p.getByRole("button", { name: "Search" }).nth(1).click();
   await p.waitForFunction(() => window.harness.pending().length === 1);
   // The other card's answer, and the read after it, land while the search waits.
-  await p.getByRole("radio", { name: /\bEXSHR/ }).first().check();
+  await p.getByRole("radio", { name: /^NSE · EXSHR\b/ }).first().check();
   await p.getByRole("button", { name: "Confirm this listing" }).first().click();
   await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
   await p.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Search" && !b.disabled));
@@ -1489,7 +1489,7 @@ test("mounted: a retired screen's search released by its replacement's layout ef
   await p.getByRole("button", { name: "Search" }).nth(1).click();
   await p.waitForFunction(() => window.harness.pending().length === 1);
   // The other card's answer, and the read after it, land while the search waits.
-  await p.getByRole("radio", { name: /\bEXSHR/ }).first().check();
+  await p.getByRole("radio", { name: /^NSE · EXSHR\b/ }).first().check();
   await p.getByRole("button", { name: "Confirm this listing" }).first().click();
   await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
   await p.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Search" && !b.disabled));
@@ -1593,7 +1593,7 @@ test("mounted: confirm all leaves a manually changed card for individual confirm
     window.harness.firstRun(c, [a, b]);
   }, [CLIENT, IND, POW]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
-  await p.getByRole("radio", { name: /\bEXALT/ }).check();
+  await p.getByRole("radio", { name: /^NSE · EXALT\b/ }).check();
   await p.getByRole("button", { name: "Confirm all matched" }).click();
   await p.getByText("ISIN INE000Y01012").waitFor({ state: "detached" });
   await p.waitForFunction(() => {
@@ -1601,7 +1601,7 @@ test("mounted: confirm all leaves a manually changed card for individual confirm
     return search && !search.disabled;
   });
   assert.equal(await p.evaluate(() => window.harness.host.storage.has("isin:INE000X01014")), false);
-  assert.equal(await p.getByRole("radio", { name: /\bEXALT/ }).isChecked(), true);
+  assert.equal(await p.getByRole("radio", { name: /^NSE · EXALT\b/ }).isChecked(), true);
   await quiet();
   await p.close();
   assert.deepEqual(errors, []);
