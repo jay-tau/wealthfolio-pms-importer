@@ -719,6 +719,8 @@ test("browser listings: Settings refuses a mapping changed after opening the car
   await frame.locator("[data-import]").click();
   await frame.locator("[data-rerun-notice]").waitFor();
   await mappingRow(ISIN.IND).getByText(/EXOTHER on NSE/).waitFor();
+  const refreshed = card.getByRole("radio", { name: /EXOTHER.*Current/ });
+  assert.equal(await refreshed.count(), 1);
   assert.equal(await card.getByRole("radio", { name: /\bEXIND/ }).isChecked(), true);
   await card.getByRole("button", { name: "Confirm this listing" }).click();
   await mappingRow(ISIN.IND).getByText(/EXOTHER on NSE/).waitFor();
@@ -2137,4 +2139,35 @@ test("browser listings: block-deal results fold and bulk confirmation saves the 
   await button("Confirm all matched").click();
   await card.waitFor({ state: "detached", timeout: 5_000 });
   assert.equal((await h((isin) => window.harness.mapping(isin), ISIN.IND)).symbol, "EXIND");
+});
+
+test("browser listings: a failed batch can be retried after clearing and re-adding files", { skip }, async () => {
+  await reset();
+  await dropFiles(S01());
+  for (const isin of Object.values(ISIN)) await card(isin).locator("input:checked").waitFor();
+  await h(() => window.harness.failNext("storageSet"));
+  const batch = button("Confirm all matched");
+  await batch.click();
+  await frame.getByText(/A call to Wealthfolio failed.*storage/).first().waitFor();
+  await button("Clear all").click();
+  await dropFiles(S01());
+  for (const isin of Object.values(ISIN)) await card(isin).locator("input:checked").waitFor();
+  await batch.click();
+  await card(ISIN.IND).waitFor({ state: "detached" });
+  assert.equal((await h((isin) => window.harness.mapping(isin), ISIN.IND)).symbol, "EXIND");
+});
+
+test("browser listings: a mapping owned by another security explains individual confirmation", { skip }, async () => {
+  await reset();
+  await check(S01(), "conflicting ownership: first run");
+  await h(({ ind, pow }) => {
+    window.harness.claimListing(ind, "EXCONFLICT");
+    window.harness.claimListing(pow, "EXCONFLICT");
+  }, { ind: ISIN.IND, pow: ISIN.POW });
+  await dropFiles(S01());
+  await card(ISIN.IND).getByRole("radio", { name: /^NSE · EXIND\b/ }).waitFor();
+  assert.equal(await card(ISIN.IND).locator("input:checked").count(), 1);
+  assert.equal(await button("Confirm all matched").count(), 0);
+  assert.equal(await frame.getByRole("button", { name: /^Repair / }).count(), 0);
+  await frame.getByText(/The saved listing belongs to another security/).waitFor();
 });
