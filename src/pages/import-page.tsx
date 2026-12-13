@@ -74,8 +74,7 @@ interface Shown {
 /** What went wrong with the last read or check, and how to try again. */
 type Problem = { text: string; retry: "read" | "check" | "selection"; importError?: true };
 
-export function ImportPage({ deps, spawn, onCheckStart, onFirstRunRelease }: {
-  onFirstRunRelease?: (claimSettings: () => boolean) => void;
+export function ImportPage({ deps, spawn, onCheckStart }: {
   onCheckStart?: (owner: string | undefined) => void;
   deps: HostDeps;
   /** Starts an analysis worker; without one, the work runs in this frame. */
@@ -90,7 +89,6 @@ export function ImportPage({ deps, spawn, onCheckStart, onFirstRunRelease }: {
   const [importing, setImporting] = useState<ImportStage | undefined>(undefined);
   const [outcome, setOutcome] = useState<{ value: ImportOutcome; dropId: number } | undefined>(undefined);
   const [clearText, setClearText] = useState<string | undefined>(undefined);
-  const [refresh, setRefresh] = useState(0);
   /** A Settings action is writing: Import waits for it (and Settings for an import). */
   const [settingsBusy, setSettingsBusy] = useState(false);
   /** A deleted asset is being cleared from its listing (a write, offered by its refusal). */
@@ -110,27 +108,13 @@ export function ImportPage({ deps, spawn, onCheckStart, onFirstRunRelease }: {
   /** Who is writing now, set synchronously: Import, Settings' actions and Clear take turns. */
   const writing = useRef<"import" | "settings" | "clear" | "first-run" | undefined>(undefined);
 
-  const writeGeneration = useRef(0);
-  const followUpReserved = useRef(false);
+  const refreshSettings = useRef<(() => Promise<unknown>) | undefined>(undefined);
+  const reloadQuestions = useRef<(() => Promise<string | undefined>) | undefined>(undefined);
   const claimTurn = useCallback((owner: NonNullable<typeof writing.current>) => {
-    if (writing.current || job.current || followUpReserved.current) return false;
-    writeGeneration.current++;
+    if (writing.current || job.current) return false;
     writing.current = owner;
     return true;
   }, []);
-  const releaseTurn = useCallback((followUp?: () => void, waitForCommit = false) => {
-    followUpReserved.current = true;
-    writing.current = undefined;
-    try {
-      followUp?.();
-    } finally {
-      if (!waitForCommit) followUpReserved.current = false;
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!writing.current) followUpReserved.current = false;
-  });
 
   const newJob = () => {
     job.current?.controller.abort();
@@ -158,7 +142,8 @@ export function ImportPage({ deps, spawn, onCheckStart, onFirstRunRelease }: {
   }, []);
 
   /** Checks the shown drop against Wealthfolio (evaluateDrop), its analysis in the worker. */
-  const check = useCallback(async (dropId: number, listingChanged = false) => {
+  const check = useCallback(async (dropId: number, listingChanged = false, inTurn = false) => {
+    if (writing.current && !inTurn) return;
     const s = shown.current;
     if (s.id !== dropId || !s.drop?.statement || s.accountId === undefined) return;
     onCheckStart?.(writing.current);
@@ -188,8 +173,6 @@ export function ImportPage({ deps, spawn, onCheckStart, onFirstRunRelease }: {
       const e = await evaluateDrop({ ...deps, compute: tracked }, s.accountId, statement);
       if (!live()) return;
       setEvaluation(e);
-      // What Settings lists may have changed (the first run's answers, another tab's): it reads again.
-      setRefresh((r) => r + 1);
     } catch (e) {
       if (!live() || e instanceof Cancelled) return;
       setProblem(e instanceof AnalysisFailed ? { text: e.message, retry: "check" } : { text: errorText(e), retry: "read" });
@@ -212,14 +195,25 @@ export function ImportPage({ deps, spawn, onCheckStart, onFirstRunRelease }: {
    * The shown drop checked again after a Settings change: not once its check was cancelled (until the
    * user asks), and not once it was imported (its outcome stays).
    */
-  const [questionsRevision, setQuestionsRevision] = useState(0);
-  const recheckAfterSettings = (listingChanged = false) => {
-    const s = shown.current;
-    if (s.id !== shownId || writing.current !== undefined || job.current) return;
-    if (s.cancelled || s.imported || !s.drop?.statement) return;
-    if (s.accountId === undefined) setQuestionsRevision((revision) => revision + 1);
-    else void check(s.id, listingChanged);
-  };
+  const finishTurn = useCallback(async (dropId: number, options: { reconcile?: boolean; refresh?: boolean; recheck?: boolean; listingChanged?: boolean; account?: string }) => {
+    const live = () => shown.current.id === dropId;
+    try {
+      if (!live()) return;
+      const account = options.reconcile ? await reloadQuestions.current?.() : options.account;
+      if (!live()) return;
+      if (options.refresh) await refreshSettings.current?.();
+      if (!live()) return;
+      if (account) {
+        shown.current.accountId = account;
+        setAccountId(account);
+      }
+      if ((account || options.recheck) && !shown.current.cancelled && !shown.current.imported) {
+        await check(dropId, options.listingChanged, true);
+      }
+    } finally {
+      writing.current = undefined;
+    }
+  }, [check]);
 
   const [overFileCap, setOverFileCap] = useState(false);
   const retrySelection = useRef<(() => void) | undefined>(undefined);
@@ -361,7 +355,7 @@ export function ImportPage({ deps, spawn, onCheckStart, onFirstRunRelease }: {
         setProblem({ text: errorText(e), retry: "read", importError: true });
       }
     } finally {
-      releaseTurn(() => setRefresh((r) => r + 1));
+      await finishTurn(dropId, { refresh: true });
       setImporting(undefined);
     }
   };
@@ -387,9 +381,7 @@ export function ImportPage({ deps, spawn, onCheckStart, onFirstRunRelease }: {
       }
       if (!recheck && shown.current.id === dropId) setClearText(errorText(e));
     } finally {
-      releaseTurn(() => {
-        if (recheck && shown.current.id === dropId) void check(dropId, true);
-      });
+      await finishTurn(dropId, { refresh: true, recheck, listingChanged: recheck });
       setClearing(false);
     }
   };
@@ -409,15 +401,14 @@ export function ImportPage({ deps, spawn, onCheckStart, onFirstRunRelease }: {
   // One of the page's writes is running (an import, a Settings action, a clear): the others wait.
   const [firstRunBusy, setFirstRunBusy] = useState(false);
   const firstRunCurrent = useCallback(() => shown.current.id === shownId && !shown.current.cancelled, [shownId]);
-  const firstRunTurn = useCallback((b: boolean) => {
+  const firstRunTurn = useCallback((b: boolean, account?: string) => {
     if (b && (!firstRunCurrent() || !claimTurn("first-run"))) return false;
-    if (!b && writing.current === "first-run") {
-      releaseTurn(() => setRefresh((r) => r + 1), true);
-      onFirstRunRelease?.(() => claimTurn("settings"));
+    if (b) setFirstRunBusy(true);
+    else if (writing.current === "first-run") {
+      void finishTurn(shownId, { refresh: true, account }).finally(() => setFirstRunBusy(false));
     }
-    setFirstRunBusy(b);
     return true;
-  }, [firstRunCurrent, claimTurn, releaseTurn, onFirstRunRelease]);
+  }, [firstRunCurrent, claimTurn, finishTurn, shownId]);
   const writingNow = firstRunBusy || importing !== undefined || settingsBusy || clearing;
   const filesDisabled = writingNow || busy !== undefined;
 
@@ -472,7 +463,7 @@ export function ImportPage({ deps, spawn, onCheckStart, onFirstRunRelease }: {
       {parserReport && <CheckScreen report={parserReport} />}
       {periodReport && <CheckScreen report={periodReport} reason="period" />}
       {statement && !periodReport && accountId === undefined && (
-        <FirstRunQuestions key={shownId} revision={questionsRevision} deps={deps} statement={statement} isCurrent={firstRunCurrent} onBusy={firstRunTurn} onDone={(id) => {
+        <FirstRunQuestions key={shownId} registerReload={(reload) => { reloadQuestions.current = reload; }} deps={deps} statement={statement} isCurrent={firstRunCurrent} onBusy={firstRunTurn} onDone={(id) => {
           // Only the first run of the drop still shown settles its account.
           if (shown.current.id !== shownId || shown.current.drop?.statement !== statement) return;
           const complete = () => {
@@ -510,17 +501,18 @@ export function ImportPage({ deps, spawn, onCheckStart, onFirstRunRelease }: {
       <SettingsPanel
         deps={deps}
         disabled={firstRunBusy || importing !== undefined || clearing || busy !== undefined}
-        refresh={refresh}
-        writeGeneration={writeGeneration}
-        automaticReadAllowed={writing.current === undefined}
+        registerRefresh={(read) => { refreshSettings.current = read; }}
         listingRechecking={busy?.listingChanged === true}
         dropId={shownId}
         isCurrent={() => shown.current.id === shownId}
         canOpen={() => shown.current.id === shownId && !job.current && !writing.current}
         onBusy={(b, listingChanged) => {
           if (b && (shown.current.id !== shownId || !claimTurn("settings"))) return false;
-          if (!b && writing.current === "settings") releaseTurn(() => recheckAfterSettings(listingChanged));
-          setSettingsBusy(b);
+          if (b) setSettingsBusy(true);
+          else if (writing.current === "settings") {
+            const reconcile = Boolean(shown.current.drop?.statement && shown.current.accountId === undefined);
+            void finishTurn(shownId, { reconcile, recheck: !reconcile, listingChanged }).finally(() => setSettingsBusy(false));
+          }
           return true;
         }}
       />

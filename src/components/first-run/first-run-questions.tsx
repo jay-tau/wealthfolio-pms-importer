@@ -69,11 +69,11 @@ const idOf = (o: object) => {
   return id;
 };
 
-export function FirstRunQuestions(props: { deps: HostDeps; statement: Statement; revision?: number; onDone: (accountId: string) => void; isCurrent?: () => boolean; onBusy?: (busy: boolean) => boolean }) {
+export function FirstRunQuestions(props: { deps: HostDeps; statement: Statement; registerReload?: (reload: () => Promise<string | undefined>) => void; onDone: (accountId: string) => void; isCurrent?: () => boolean; onBusy?: (busy: boolean, account?: string) => boolean }) {
   return <Session key={`${idOf(props.deps)}:${idOf(props.statement)}`} {...props} />;
 }
 
-function Session({ deps, statement, revision, onDone, onBusy, isCurrent }: { deps: HostDeps; statement: Statement; revision?: number; onDone: (accountId: string) => void; isCurrent?: () => boolean; onBusy?: (busy: boolean) => boolean }) {
+function Session({ deps, statement, registerReload, onDone, onBusy, isCurrent }: { deps: HostDeps; statement: Statement; registerReload?: (reload: () => Promise<string | undefined>) => void; onDone: (accountId: string) => void; isCurrent?: () => boolean; onBusy?: (busy: boolean, account?: string) => boolean }) {
   const [state, setState] = useState<FirstRunState | undefined>(undefined);
   const [loadProblem, setLoadProblem] = useState<string | undefined>(undefined);
   /** A refusal or caution about the last answer: kept through the refresh that follows it. */
@@ -182,14 +182,16 @@ function Session({ deps, statement, revision, onDone, onBusy, isCurrent }: { dep
     });
   }, []);
 
-  const readOnce = useCallback(async () => {
+  const resolvedAccount = useRef<string | undefined>(undefined);
+  const readOnce = useCallback(async (insideTurn = false) => {
     // A read queued before the screen was retired doesn't start.
     if (retired.current || isCurrent?.() === false) return "read-failed" as const;
-    if (!acting.current && onBusy?.(true) === false) {
+    if (!insideTurn && !acting.current && onBusy?.(true) === false) {
       setLoadProblem("Wait until the current operation finishes, then read Wealthfolio again.");
       return "read-failed" as const;
     }
-    const ownsTurn = !acting.current;
+    const ownsTurn = !insideTurn && !acting.current;
+    resolvedAccount.current = undefined;
     const mine = ++epoch.current;
     setReading(true);
     try {
@@ -224,6 +226,7 @@ function Session({ deps, statement, revision, onDone, onBusy, isCurrent }: { dep
       }
       const ranked = (await Promise.all(rankings)).every(Boolean);
       if (!ranked) setStale(true);
+      if (ranked && fresh.listingQuestions.length === 0) resolvedAccount.current = fresh.account?.id;
       return ranked ? "ok" as const : "rerank-failed" as const;
     } catch (e) {
       if (epoch.current === mine) {
@@ -234,13 +237,13 @@ function Session({ deps, statement, revision, onDone, onBusy, isCurrent }: { dep
       return "read-failed" as const;
     } finally {
       if (epoch.current === mine) setReading(false);
-      if (ownsTurn) onBusy?.(false);
+      if (ownsTurn) onBusy?.(false, resolvedAccount.current);
     }
   }, [deps, statement, searchFor, closeCard, onBusy, isCurrent]);
 
   /** A read, queued behind any read in flight. */
   const reload = useCallback(() => {
-    const next = (inflight.current ?? Promise.resolve()).then(readOnce);
+    const next = (inflight.current ?? Promise.resolve()).then(() => readOnce());
     inflight.current = next;
     void next.finally(() => {
       if (inflight.current === next) inflight.current = undefined;
@@ -250,7 +253,14 @@ function Session({ deps, statement, revision, onDone, onBusy, isCurrent }: { dep
 
   useEffect(() => {
     void reload();
-  }, [reload, revision]);
+  }, [reload]);
+
+  useLayoutEffect(() => {
+    registerReload?.(async () => {
+      await readOnce(true);
+      return resolvedAccount.current;
+    });
+  }, [registerReload, readOnce]);
 
   // A retired screen (a new drop's questions replaced it) ends here: a read still in flight is
   // dropped when it comes back, and none starts after (a queued one, an answer's follow-up), so no
@@ -306,7 +316,7 @@ function Session({ deps, statement, revision, onDone, onBusy, isCurrent }: { dep
       if (reconcile && !retired.current) await reload();
       setBusy(false);
       acting.current = false;
-      onBusy?.(false);
+      onBusy?.(false, resolvedAccount.current);
     }
   };
   const locked = busy || stale;

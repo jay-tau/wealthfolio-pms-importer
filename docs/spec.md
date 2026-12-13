@@ -1607,7 +1607,7 @@ Step 8's reading of the page:
   action until the panel is read again. The selected files are checked again after the turn is released. A first-run answer holds the turn through
   its read-back, and a clear until it says
   so. While one holds the turn, the page rejects competing writes and disables file controls.
-  The page reserves synchronous follow-ups as it releases the write turn. Automatic Settings reads wait for write release and discard replies superseded by a newer write or read.
+  The owner holds the turn through read-back, any first-run reconciliation, the Settings refresh and any automatic check, in that order. Cancel stops the check and the turn then ends. Retiring the selection stops subsequent follow-ups.
 
 ## 9. Unsupported rows
 

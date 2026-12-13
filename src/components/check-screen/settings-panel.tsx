@@ -239,14 +239,12 @@ async function readRows(deps: HostDeps): Promise<Row[]> {
   return rows;
 }
 
-export function SettingsPanel({ deps, disabled, refresh, writeGeneration, automaticReadAllowed, listingRechecking, dropId, onBusy, isCurrent, canOpen }: {
+export function SettingsPanel({ deps, disabled, registerRefresh, listingRechecking, dropId, onBusy, isCurrent, canOpen }: {
   deps: HostDeps;
   /** An import is running: nothing here can be pressed. */
   disabled: boolean;
   /** Bumped by the page when what's stored may have changed (an import ran): the panel reads again. */
-  refresh: number;
-  automaticReadAllowed: boolean;
-  writeGeneration: { readonly current: number };
+  registerRefresh: (read: () => Promise<unknown>) => void;
   listingRechecking: boolean;
   dropId: number;
   isCurrent: () => boolean;
@@ -275,15 +273,12 @@ export function SettingsPanel({ deps, disabled, refresh, writeGeneration, automa
   const [confirmation, setConfirmation] = useState<(Confirmation & { isin: string }) | undefined>(undefined);
   const latest = useRef(0);
   const lifetime = useRef<AbortController | undefined>(undefined);
-  const actionRead = useRef(false);
-  const refreshPending = useRef(false);
 
   useLayoutEffect(() => {
     const mounted = new AbortController();
     lifetime.current = mounted;
     return () => {
       mounted.abort();
-      refreshPending.current = false;
     };
   }, []);
 
@@ -295,13 +290,12 @@ export function SettingsPanel({ deps, disabled, refresh, writeGeneration, automa
     const signal = lifetime.current?.signal;
     if (!signal || signal.aborted) return;
     const mine = ++latest.current;
-    const version = writeGeneration.current;
     return Promise.all([
       readWithinDeadline(deps.clock, readRows(deps), signal).then((fresh) => {
-        if (!signal.aborted && latest.current === mine && writeGeneration.current === version) setRows(fresh ?? null);
+        if (!signal.aborted && latest.current === mine) setRows(fresh ?? null);
       }),
       readWithinDeadline(deps.clock, listMappings(deps.host), signal).then((listed) => {
-        if (signal.aborted || latest.current !== mine || writeGeneration.current !== version) return undefined;
+        if (signal.aborted || latest.current !== mine) return undefined;
         setListingsFailed(listed === undefined);
         if (listed !== undefined) {
           setMappings(listed);
@@ -310,35 +304,15 @@ export function SettingsPanel({ deps, disabled, refresh, writeGeneration, automa
         return listed;
       }),
     ]);
-  }, [deps, writeGeneration]);
+  }, [deps]);
 
-  const lastRefresh = useRef<number | undefined>(undefined);
-  useEffect(() => {
-    if (lastRefresh.current === refresh) return;
-    if (actionRead.current) {
-      refreshPending.current = true;
-      lastRefresh.current = refresh;
-    } else if (automaticReadAllowed) {
-      lastRefresh.current = refresh;
-      void read();
-    }
-  }, [read, refresh, automaticReadAllowed]);
+  useEffect(() => { void read(); }, [read]);
 
-  /** After any action here: read the panel again before releasing the turn. */
-  const followUp = async () => {
-    const signal = lifetime.current?.signal;
-    if (!signal || signal.aborted) return;
-    actionRead.current = true;
-    try {
-      return (await read())?.[1];
-    } finally {
-      actionRead.current = false;
-      if (!signal.aborted && refreshPending.current) {
-        refreshPending.current = false;
-        void read();
-      }
-    }
-  };
+  useLayoutEffect(() => {
+    registerRefresh(async () => read());
+  }, [read, registerRefresh]);
+
+  const followUp = async () => (await read())?.[1];
   const act = async (accountId: string, run: () => Promise<string>) => {
     if (busy || !onBusy(true)) return;
     setConfirmation(undefined);

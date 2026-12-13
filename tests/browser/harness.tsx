@@ -187,7 +187,7 @@ function reset(): void {
   deps = { host, clock, random: fakeRandom(), locks: new KeyedQueue(), holds: new PendingHolds() };
   generation++;
   // Tests can upload as soon as reset returns, so commit the new chooser before returning.
-  flushSync(() => root.render(<ImportPage key={generation} deps={deps} spawn={spawn} onCheckStart={onCheckStart} onFirstRunRelease={onFirstRunRelease} />));
+  flushSync(() => root.render(<ImportPage key={generation} deps={deps} spawn={spawn} onCheckStart={onCheckStart} />));
 }
 
 /** The page reloaded on the same Wealthfolio: a new lock queue and holds, the listeners gone. */
@@ -195,7 +195,7 @@ function reload(): void {
   host.restart();
   deps = { ...deps, locks: new KeyedQueue(), holds: new PendingHolds() };
   generation++;
-  root.render(<ImportPage key={generation} deps={deps} spawn={spawn} onCheckStart={onCheckStart} onFirstRunRelease={onFirstRunRelease} />);
+  root.render(<ImportPage key={generation} deps={deps} spawn={spawn} onCheckStart={onCheckStart} />);
 }
 
 const harness = {
