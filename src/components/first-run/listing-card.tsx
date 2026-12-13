@@ -46,7 +46,7 @@ export function ListingCard({
   // brings its own preselection, and a pick from an older one (hidden while a search runs) is never
   // confirmed.
   const [pick, setPick] = useState<{ search: number; result: ListingOption["result"] } | undefined>(undefined);
-  const [expandedSearch, setExpandedSearch] = useState<number>();
+  const [expandedSearch, setExpandedSearch] = useState<number | null>(null);
   const [text, setText] = useState("");
   const options = suggestions?.options ?? [];
   const kept = pick && pick.search === searchId ? options.findIndex((o) => o.result === pick.result) : -1;
@@ -122,7 +122,7 @@ export function ListingCard({
               <details open={expandedSearch === searchId}>
                 <summary onClick={(event) => {
                   event.preventDefault();
-                  setExpandedSearch(expandedSearch === searchId ? undefined : searchId);
+                  setExpandedSearch(expandedSearch === searchId ? null : searchId);
                 }}>Show {other.length} other results</summary>
                 <div className="flex flex-col gap-2">{other.map(renderOption)}</div>
               </details>
