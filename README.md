@@ -115,13 +115,18 @@ select **Change** to check that listing directly before the card opens.
 If you imported on the wrong listing, choose **Fix listing…** on its row. Pick the correct listing
 and continue to see which accounts will be affected and how many activities will be removed from
 each. **Delete and fix** removes only this add-on's activities in those accounts, forgets their
-import history and switches the listing. Manual activities stay. Your account choices and other
+import history and switches the listing. Activities you entered separately stay. Edits and notes
+on imported activities are removed with them. Your account choices and other
 confirmed listings are kept. Afterward, add the reports from each affected account's inception and
 import again. The usual import checks still apply if an account contains manual activities.
 
-If it stops partway through, open Settings and choose **Finish fixing the listing**. Finish or
-release an unfinished import first, and unarchive any account whose saved import history has to be
-checked.
+Unarchive any accounts holding PMS trades before fixing a listing, including accounts you moved
+trades into. Wealthfolio hides their activities while they are archived. Finish or release an
+unfinished import before starting a fix.
+
+If the fix stops partway through, choose **Finish fixing the listing** in Settings. If the
+replacement asset disappears before the listing switches, use **Pick another listing…** to
+continue with the accounts already cleared.
 
 Use **Read Wealthfolio again** above the table to refresh Settings, including after deleting
 activities and forgetting the account in another tab.

@@ -14,12 +14,13 @@ import { accountFacts, findAccount, listActivitiesOf, validAccountId } from "./a
 import { type HostDeps, PendingHolds } from "./deps.ts";
 import { canonical } from "./canonical.ts";
 import { HostError, asHostError } from "./errors.ts";
+import { readListingFix } from "./fix-listing.ts";
 import {
   type AssetIssue, type StoredListing, assetIssue, assetOwner, listingOwner, readListing, readListings, toCoreListings, tradedIsins, unboundBlockDeal, validAssetId,
 } from "./listings.ts";
 import { normaliseActivities } from "./normalise.ts";
 import type { HostAccount, HostPort } from "./port.ts";
-import { FIX_LISTING_KEY, type RecordRead, UNREADABLE_RECORD, clientKey, readIntervals, readRecord, readSalt, storageRead } from "./storage.ts";
+import { type RecordRead, UNREADABLE_RECORD, clientKey, readIntervals, readRecord, readSalt, storageRead } from "./storage.ts";
 
 /**
  * A refusal of the host's own, beside the core's report:
@@ -245,7 +246,10 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
   // A hold starts when the session first reads the mark (spec §7.2), whoever reads it (the record
   // reader registers it); whether it still holds is decided at the end, after every other read.
   const record = await readRecord(host, accountId, deps);
-  if ((await storageRead(host, FIX_LISTING_KEY)) !== null) return early(accountId, statement, isins, record, salt, reads, [{ code: "fixing-listing" }]);
+  const fix = await readListingFix(host);
+  if (fix && (record.kind !== "ok" || !record.record.batch || fix.plan.accounts.some(({ id }) => id === accountId))) {
+    return early(accountId, statement, isins, record, salt, reads, [{ code: "fixing-listing" }]);
+  }
   if (record.kind === "unreadable" || (record.kind === "ok" && record.record.forgetting === true)) return early(accountId, statement, isins, record, salt, reads);
 
   let timezoneNow: string | undefined;

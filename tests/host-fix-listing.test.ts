@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { accountKey } from "../src/core/index.ts";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { accountKey, serializeRecord } from "../src/core/index.ts";
+import { manualClock } from "../src/host/fake.ts";
 import { previewListingFix, readListingFix, runListingFix } from "../src/host/fix-listing.ts";
-import { assetOwnerKey, changeBlock, confirmListing, evaluateDrop, forgetAccount, readListing, readRecord, writeRecord } from "../src/host/index.ts";
+import { IMPORT_SETTLED_MS, KeyedQueue, assetOwnerKey, changeBlock, confirmListing, evaluateDrop, firstRunState, forgetAccount, importDrop, listingKey, listingNameKey, listingOwnerKey, readListing, readRecord, repairListing, searchListings, writeRecord } from "../src/host/index.ts";
+import { FIX_LISTING_KEY } from "../src/host/storage.ts";
 import { assertListingFixed, listingRepairWorld } from "./support/fix-listing.ts";
-import { ETF, IND, POW, drop, restart } from "./support/host-world.ts";
+import { ETF, IND, POW, TEX, answerFirstRun, drop, restart } from "./support/host-world.ts";
 
 test("Fix listing scopes the reset to every account holding the old asset or listing", async () => {
   const f = await listingRepairWorld();
@@ -159,23 +162,214 @@ test("Fix listing refuses a replacement asset that changed after the pick", asyn
 test("Fix listing never sends an activity whose deletion could expand to a linked row", async () => {
   const f = await listingRepairWorld(false);
   const row = f.host.addonRows(f.id)[0];
-  for (const group of ["example-linked-activity", "\ufeff"]) {
+  const other = f.host.addAccount();
+  for (const group of ["", " ", "example-linked-activity"]) {
+    const foreign = f.host.addForeignRow(other.id, { sourceGroupId: group });
     row.sourceGroupId = group;
     const checked = await f.preview();
     assert.equal(!checked.ok && checked.reason, "linked-activity");
+    assert.ok(f.host.rows.includes(foreign));
+    f.host.rows.pop();
   }
-  delete row.sourceGroupId;
+  row.sourceGroupId = null;
   const preview = await f.preview();
   assert.equal(preview.ok, true);
   const change = ({ name, phase }: { name: string; phase: string }) => {
-    if (name === "storageSet" && phase === "after" && f.host.storage.has("fix-listing")) row.sourceGroupId = "example-linked-activity";
+    if (name === "storageSet" && phase === "after" && f.host.storage.has(FIX_LISTING_KEY)) row.sourceGroupId = "";
   };
   f.host.hooks.push(change);
   const stopped = await runListingFix(f.deps, preview.value);
   assert.equal(!stopped.ok && stopped.reason, "linked-activity");
   assert.equal(f.host.calls.includes("deleteActivities"), false);
-  delete row.sourceGroupId;
+  row.sourceGroupId = null;
   f.host.hooks.length = 0;
   assert.equal((await runListingFix(f.deps)).ok, true);
   await assertListingFixed(f);
+});
+
+test("the fake deletes an entire non-null group across accounts and leaves null groups alone", async () => {
+  const { host } = await listingRepairWorld(false);
+  const first = host.addAccount();
+  const second = host.addAccount();
+  for (const group of ["", " ", "example-linked-activity", null]) {
+    const one = host.addForeignRow(first.id, { sourceGroupId: group });
+    const two = host.addForeignRow(second.id, { sourceGroupId: group });
+    const result = await host.deleteActivities([one.id]);
+    assert.deepEqual(result.deleted.map(({ id }) => id), group === null ? [one.id] : [one.id, two.id]);
+    assert.equal(host.rows.includes(two), group === null);
+  }
+});
+
+for (const submitted of [false, true]) {
+  test(`Finish fixing recovers a ${submitted ? "submitted" : "staged"} batch written during the last activity read`, async () => {
+    const f = await listingRepairWorld(false);
+    const preview = await f.preview();
+    assert.equal(preview.ok, true);
+    const read = await readRecord(f.host, f.id);
+    assert.equal(read.kind, "ok");
+    const batch = { from: read.record.to!, to: "2026-12-31", planHash: "e".repeat(64),
+      ...(submitted ? { submittedAt: f.deps.clock.now(), submissionId: "example-race" } : {}) };
+    let reads = 0;
+    f.host.hooks.push(({ name, phase }) => {
+      if (name === "listActivities" && phase === "before" && f.host.storage.has(FIX_LISTING_KEY) && ++reads === 2) {
+        assert.equal(f.host.calls.at(-2), "storageGet", "the activity read immediately follows the record check");
+        f.host.storage.set(accountKey(f.id), serializeRecord({ ...read.record, batch }));
+      }
+    });
+    assert.equal((await runListingFix(f.deps, preview.value)).ok, false);
+    f.host.hooks.length = 0;
+    assert.equal(f.host.addonRows(f.id).length, 0, "the cross-tab gap was exercised");
+    const raced = await readRecord(f.host, f.id);
+    assert.equal(raced.kind, "ok");
+    assert.deepEqual(raced.record.batch, batch);
+    assert.ok(await readListingFix(f.host));
+    if (submitted) {
+      const waiting = await runListingFix(f.deps);
+      assert.equal(!waiting.ok && waiting.reason, "open-batch");
+      assert.ok(!waiting.ok && waiting.waitMs);
+      f.host.addForeignRow(f.id, { sourceRecordId: "addon:pms-importer:example-late-deposit" });
+      f.w.clock.advance(IMPORT_SETTLED_MS + 1);
+    }
+    assert.equal((await runListingFix(f.deps)).ok, true);
+    await assertListingFixed(f);
+  });
+}
+
+test("a batch that opens in another account can finish before the repair and needs separate approval if it adds old trades", async () => {
+  const f = await listingRepairWorld(false);
+  const statement = { ...f.statement, clientCode: "EXAMPLE SECOND PMS CLIENT" };
+  const second = await answerFirstRun(f.w, statement);
+  const screen = await evaluateDrop(f.deps, second, statement);
+  assert.ok(screen.importable);
+  const preview = await f.preview();
+  assert.equal(preview.ok, true);
+  const parked = new KeyedQueue();
+  f.host.importMode = "reject";
+  let staged: Awaited<ReturnType<typeof importDrop>>;
+  f.host.hooks.push(async ({ name, phase, args }) => {
+    if (name === "storageSet" && phase === "before" && args[0] === FIX_LISTING_KEY) {
+      staged = await importDrop({ ...f.deps, locks: parked }, screen);
+    }
+  });
+  const fixed = await runListingFix(f.deps, preview.value);
+  assert.equal(!fixed.ok && fixed.reason, "open-batch");
+  assert.equal(staged!.kind, "failed");
+  f.host.hooks.length = 0;
+  f.host.importMode = "normal";
+  f.w.clock.advance(IMPORT_SETTLED_MS + 1);
+  const first = await firstRunState(f.deps, statement);
+  assert.equal(first.done, true);
+  assert.equal(first.account?.id, second);
+  assert.equal((await drop(f.w, second, statement)).outcome.kind, "imported");
+  const retry = await runListingFix(f.deps);
+  assert.equal(!retry.ok && retry.reason, "additional-accounts");
+  assert.ok(f.host.addonRows(second).length);
+  const pending = (await readListingFix(f.host))!;
+  const added = await previewListingFix(f.deps, IND, f.old, f.option, undefined, pending.text);
+  assert.equal(added.ok, true);
+  assert.deepEqual(added.value.accounts.map(({ id }) => id), [second]);
+  assert.equal((await runListingFix(f.deps, added.value)).ok, true);
+  assert.equal(f.host.addonRows(second).length, 0);
+  await assertListingFixed(f);
+});
+
+test("a saved repair can change a deleted replacement before committing the mapping", async () => {
+  const f = await listingRepairWorld();
+  const preview = await f.preview();
+  assert.equal(preview.ok, true);
+  f.host.deleteMode = "lost";
+  assert.equal((await runListingFix(f.deps, preview.value)).ok, false);
+  assert.equal(f.host.addonRows(f.id).length, 0);
+  f.host.deleteMode = "normal";
+  f.host.deleteAsset(f.newAsset.id);
+  const stopped = await runListingFix(f.deps);
+  assert.equal(!stopped.ok && stopped.reason, "target-changed");
+  const newlyMade = f.host.addAsset({ symbol: f.newAsset.symbol, name: f.newAsset.name });
+  const option = (await searchListings(f.host, IND, newlyMade.symbol)).options.find((o) => o.result.existingAssetId === newlyMade.id)!;
+  assert.notEqual(newlyMade.id, f.newAsset.id);
+  const saved = (await readListingFix(f.host))!;
+  assert.equal((await runListingFix(f.deps, { replacement: option, expected: saved.text })).ok, true);
+  await assertListingFixed({ ...f, assets: f.host.assets, option });
+});
+
+test("a committed mapping finishes its owner cleanup even if its chosen asset disappeared", async () => {
+  const f = await listingRepairWorld(false);
+  const preview = await f.preview();
+  assert.equal(preview.ok, true);
+  f.host.hooks.push(({ name, phase, args }) => {
+    if (name === "storageSet" && phase === "after" && args[0] === listingKey(IND)) throw new Error("lost mapping write reply");
+  });
+  await assert.rejects(runListingFix(f.deps, preview.value));
+  f.host.hooks.length = 0;
+  f.host.deleteAsset(f.newAsset.id);
+  assert.equal((await runListingFix(f.deps)).ok, true);
+  await assertListingFixed({ ...f, assets: f.host.assets });
+});
+
+test("first run hides questions and a racing repair of an owner key stops when the saved fix appears", async () => {
+  const f = await listingRepairWorld(false);
+  const preview = await f.preview();
+  assert.equal(preview.ok, true);
+  f.host.deleteMode = "reject";
+  assert.equal((await runListingFix(f.deps, preview.value)).ok, false);
+  const pending = (await readListingFix(f.host))!;
+  const newcomer = { ...f.statement, clientCode: "EXAMPLE NEW CLIENT" };
+  const state = await firstRunState(f.deps, newcomer);
+  assert.equal(state.fixing, true);
+  assert.equal(state.accountQuestion, undefined);
+  assert.deepEqual(state.listingQuestions, []);
+  const key = listingOwnerKey(f.unchanged.exchangeMic, f.unchanged.symbol);
+  f.host.storage.delete(key);
+  f.host.storage.delete(FIX_LISTING_KEY);
+  let reads = 0;
+  f.host.hooks.push(({ name, phase, args }) => {
+    if (name === "storageGet" && phase === "after" && args[0] === listingKey(POW) && ++reads === 2) {
+      f.host.storage.set(FIX_LISTING_KEY, pending.text);
+    }
+  });
+  assert.deepEqual(await repairListing(f.host, f.deps.locks, POW, f.unchanged), { ok: false, reason: "fixing" });
+  assert.equal(f.host.storage.has(key), false);
+});
+
+test("Fix waits at most 30 seconds for an ordinary confirmation's pending name and writes only after it settles", async () => {
+  const f = await listingRepairWorld(false);
+  const preview = await f.preview();
+  assert.equal(preview.ok, true);
+  f.host.addAsset({ symbol: "EXTEX", name: "EXAMPLE TEXTILES" });
+  const option = (await searchListings(f.host, TEX, "EXTEX")).options.find((o) => o.listing?.symbol === "EXTEX")!;
+  let release!: () => void;
+  let parked!: () => void;
+  const reachedName = new Promise<void>((resolve) => { parked = resolve; });
+  const heldName = new Promise<void>((resolve) => { release = resolve; });
+  f.host.hooks.push(async ({ name, phase, args }) => {
+    if (name === "storageSet" && phase === "before" && args[0] === listingNameKey(TEX)) { parked(); await heldName; }
+  });
+  const confirmation = confirmListing(f.host, f.deps.locks, TEX, option, f.deps);
+  await reachedName;
+  assert.equal((await confirmation).ok, true);
+  const clock = manualClock(f.w.clock.now());
+  try {
+    const fix = runListingFix({ ...f.deps, clock }, preview.value);
+    await nextTurn();
+    assert.equal(clock.sleepers(), 1);
+    assert.equal(f.host.storage.has(FIX_LISTING_KEY), false);
+    assert.equal(f.host.calls.includes("deleteActivities"), false);
+    clock.advance(30_000);
+    const result = await fix;
+    assert.equal(!result.ok && result.reason, "name-pending");
+  } finally {
+    release();
+  }
+  assert.equal((await runListingFix(f.deps, preview.value)).ok, true);
+});
+
+test("cancelling the repair preview stops its activity proof after the pending read", async () => {
+  const f = await listingRepairWorld();
+  const controller = new AbortController();
+  f.host.hooks.push(({ name, phase }) => {
+    if (name === "listActivities" && phase === "after") controller.abort();
+  });
+  await assert.rejects(previewListingFix(f.deps, IND, f.old, f.option, controller.signal), { name: "AbortError" });
+  assert.equal(f.host.calls.at(-1), "listActivities");
+  assert.equal(f.host.calls.includes("deleteActivities"), false);
 });

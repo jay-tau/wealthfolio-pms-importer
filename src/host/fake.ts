@@ -585,6 +585,8 @@ export class FakeHost implements HostPort {
     return this.around("deleteActivities", [deleteIds], () => {
       if (this.deleteMode === "reject") throw new Error("delete refused");
       const ids = new Set(this.deleteMode === "partial" || this.deleteMode === "short" ? deleteIds.slice(0, -1) : deleteIds);
+      const groups = new Set(this.rows.filter((row) => ids.has(row.id) && row.sourceGroupId != null).map((row) => row.sourceGroupId));
+      for (const row of this.rows) if (groups.has(row.sourceGroupId)) ids.add(row.id);
       const deleted = this.rows.filter((row) => ids.has(row.id));
       this.rows = this.rows.filter((row) => !ids.has(row.id));
       if (this.autoRecalculate) for (const id of new Set(deleted.map((row) => row.accountId))) this.recalculate(id);

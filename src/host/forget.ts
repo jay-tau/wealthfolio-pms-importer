@@ -84,9 +84,12 @@ export async function visibleAccount(host: HostPort, accountId: string): Promise
  * The account's activities, when they can be shown in full: read between two visibility checks, so
  * an account archived while they're read can't pass as one with nothing left. Undefined when hidden.
  */
-export async function visibleActivities(host: HostPort, accountId: string): Promise<unknown[] | undefined> {
+export async function visibleActivities(host: HostPort, accountId: string, signal?: AbortSignal): Promise<unknown[] | undefined> {
+  signal?.throwIfAborted();
   if (!(await visibleAccount(host, accountId))) return undefined;
+  signal?.throwIfAborted();
   const rows = await listActivitiesOf(host, accountId);
+  signal?.throwIfAborted();
   return (await visibleAccount(host, accountId)) ? rows : undefined;
 }
 

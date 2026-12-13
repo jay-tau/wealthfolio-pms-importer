@@ -10,7 +10,7 @@ import { RUST_TRIM, rustTrim } from "./identity.ts";
 import { HostError, asHostError } from "./errors.ts";
 import { groupStarts } from "./probe.ts";
 import { type Clock, NEW_ACCOUNT, type HostAccount, type HostPort, realClock } from "./port.ts";
-import { type Session, clientKey, readRecord, readRecordText, storageRead, storageWrite } from "./storage.ts";
+import { FIX_LISTING_KEY, type Session, clientKey, readRecord, readRecordText, storageRead, storageWrite } from "./storage.ts";
 import type { KeyedQueue } from "./lock.ts";
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -403,6 +403,7 @@ export function chooseAccount(host: HostPort, locks: KeyedQueue, fingerprint: st
       if ((await readRecordText(host, accountId, session)) !== record) return { ok: false, reason: "changed" };
       if ((await storageRead(host, clientKey(fingerprint))) !== saved) return { ok: false, reason: "changed" };
     }
+    if ((await storageRead(host, FIX_LISTING_KEY)) !== null) throw new HostError("fixing-listing");
     await storageWrite(host, clientKey(fingerprint), accountId);
     return { ok: true, account: offered.account };
   });
@@ -511,6 +512,7 @@ export function createAccount(
     groupStarts("create");
     if (await rememberedAccount(host, fingerprint, session)) return { ok: false, reason: "changed" };
     if ((await storageRead(host, clientKey(fingerprint))) !== choice) return { ok: false, reason: "changed" };
+    if ((await storageRead(host, FIX_LISTING_KEY)) !== null) throw new HostError("fixing-listing");
     const dispatchedAt = clock.monotonic();
     // Pending from the moment it's sent, before anything can await.
     pendingOf(locks).set(fingerprint, { at: dispatchedAt, name });
@@ -541,6 +543,7 @@ export function createAccount(
         const now = await storageRead(host, clientKey(fingerprint));
         if (now === account.id) return { ok: true, account };
         if (now !== choice) return { ok: false, reason: "not-remembered", account };
+        if ((await storageRead(host, FIX_LISTING_KEY)) !== null) return { ok: false, reason: "not-remembered", account };
         await storageWrite(host, clientKey(fingerprint), account.id);
         return { ok: true, account };
       } catch {

@@ -3,11 +3,10 @@ import { listActivitiesOf, validAccountId } from "./accounts.ts";
 import type { HostDeps } from "./deps.ts";
 import { HostError } from "./errors.ts";
 import { forgetAccountHeld, forgetHold, visibleAccount, visibleActivities } from "./forget.ts";
-import { rustTrim } from "./identity.ts";
 import {
   type ConfirmResult, type ListingOption, type StoredListing, LISTINGS_LOCK, assetIssue, assetOwner, assetOwnerKey, confirmListing,
   listingChoiceIssue, listingKey, listingOwner, listingOwnerKey, parseListing, readListingActivities,
-  readSettingsAccounts, sameListing, serializeListing, validAssetId,
+  readSettingsAccounts, sameListing, serializeListing, validAssetId, waitForListingNames,
 } from "./listings.ts";
 import { accountLockKey } from "./lock.ts";
 import { isAddonRow } from "./normalise.ts";
@@ -17,10 +16,11 @@ import { FIX_LISTING_KEY, readRecord, storageDelete, storageRead, storageWrite }
 
 type Affected = { id: string; generation: string | null; count: number };
 type FixPlan = { isin: string; old: StoredListing; option: ListingOption & { listing: StoredListing }; accounts: Affected[] };
-type FixPreview = Omit<FixPlan, "accounts"> & { accounts: (Affected & { name: string })[] };
+type FixPreview = Omit<FixPlan, "accounts"> & { accounts: (Affected & { name: string })[]; expected?: string };
+type FixInput = FixPreview | { replacement: ListingOption; expected: string };
 type FixFailure = {
   ok: false;
-  reason: Extract<ConfirmResult, { ok: false }>["reason"] | "account-hidden" | "delete-incomplete" | "target-changed" | "linked-activity";
+  reason: Extract<ConfirmResult, { ok: false }>["reason"] | "account-hidden" | "delete-incomplete" | "target-changed" | "linked-activity" | "name-pending" | "additional-accounts";
   waitMs?: number;
 };
 type FixResult<T> = { ok: true; value: T } | FixFailure;
@@ -81,28 +81,31 @@ function deleteIds(rows: unknown[], accountId: string): string[] {
     if (typeof id !== "string" || !id || id.trim() !== id || ids.has(id) || owner !== accountId) throw new Stop("unprovable");
     ids.add(id);
     if (isAddonRow(raw)) {
-      // 3.13.1 expands a delete to both legs of a linked transfer or conversion.
-      if (sourceGroupId != null && (typeof sourceGroupId !== "string" || rustTrim(sourceGroupId) !== "")) throw new Stop("linked-activity");
+      // Unchecked bulk deletion in 3.13.1 cascades across any non-null group, even "".
+      if (sourceGroupId != null) throw new Stop("linked-activity");
       own.push(id);
     }
   }
   return own;
 }
 
-async function inspect(deps: HostDeps, old: StoredListing, saved?: FixPlan) {
-  const { host } = deps;
-  const snapshot = await readSettingsAccounts(host, deps);
+async function repairAccounts(deps: HostDeps, saved?: FixPlan, signal?: AbortSignal) {
+  const snapshot = await readSettingsAccounts(deps.host, deps, signal);
   if (new Set(snapshot.records.map(({ account }) => account.id)).size !== snapshot.records.length) throw new Stop("unprovable");
   for (const { account, read } of snapshot.records) {
     if (read.kind === "unreadable") throw new Stop("unprovable");
     if (read.kind !== "ok") continue;
-    const pending = forgetHold(deps, account.id, read);
-    if (read.record.batch) throw new Stop("open-batch", pending?.waitMs);
+    const approved = saved?.accounts.some(({ id }) => id === account.id);
+    if (read.record.batch && !approved) throw new Stop("open-batch", forgetHold(deps, account.id, read)?.waitMs);
     if (account.isArchived) throw new Stop("account-hidden");
-    if (read.record.forgetting && !saved?.accounts.some(({ id, generation }) => id === account.id && generation === read.record.generation)) throw new Stop("forgetting");
+    if (read.record.forgetting && !approved) throw new Stop("forgetting");
   }
-  // Any Forget carrying this plan's accounts and generations is this plan's own work.
-  const proof = await readListingActivities(host, { ...snapshot, block: undefined });
+  return snapshot;
+}
+
+async function inspect(deps: HostDeps, old: StoredListing, saved?: FixPlan, signal?: AbortSignal) {
+  const snapshot = await repairAccounts(deps, saved, signal);
+  const proof = await readListingActivities(deps.host, { ...snapshot, block: undefined }, signal);
   if (proof.block) throw new Stop(proof.block);
   const matches = proof.accounts.filter(({ assets }) => [...assets].some((id) => {
     const profile = proof.profiles.get(id);
@@ -115,61 +118,65 @@ async function inspect(deps: HostDeps, old: StoredListing, saved?: FixPlan) {
   }).sort((a, b) => a.id.localeCompare(b.id));
 }
 
-async function checkChoice(host: HostPort, isin: string, old: StoredListing, option: ListingOption) {
+async function checkChoice(host: HostPort, isin: string, old: StoredListing, option: ListingOption, signal?: AbortSignal): Promise<FixPlan["option"]> {
   const { listing, result } = option;
   if (!isIsin(isin)) throw new Stop("not-isin");
   if (!listing || listing.assetId !== undefined || sameListing(old, listing)) throw new Stop("changed");
+  signal?.throwIfAborted();
   const issue = await listingChoiceIssue(host, isin, option);
   if (issue) throw new Stop(issue);
-  const owner = await listingOwner(host, listing);
+  const active = () => { signal?.throwIfAborted(); return true; };
+  const owner = await listingOwner(host, listing, active);
   if (owner !== undefined && owner !== isin) throw new Stop("listing-taken");
   if (result.existingAssetId != null) {
     const id = result.existingAssetId;
     if (!validAssetId(id)) throw new Stop("target-changed");
-    const holder = await assetOwner(host, id);
+    const holder = await assetOwner(host, id, active);
     if (holder !== undefined && holder !== isin) throw new Stop("asset-taken");
+    signal?.throwIfAborted();
     if (await assetIssue(host, id, listing)) throw new Stop("target-changed");
   }
-  return listing;
+  const name = [result.longName, result.shortName].find((value) => typeof value === "string" && value.trim() !== "");
+  return { listing, kind: "unknown", blocked: [], result: { symbol: listing.symbol, existingAssetId: result.existingAssetId, longName: name } };
 }
 
-export function previewListingFix(deps: HostDeps, isin: string, old: StoredListing, choice: ListingOption): Promise<FixResult<FixPreview>> {
+export function previewListingFix(deps: HostDeps, isin: string, old: StoredListing, choice: ListingOption, signal?: AbortSignal, expected?: string): Promise<FixResult<FixPreview>> {
   return attempt(async () => {
     const { host } = deps;
-    if ((await storageRead(host, FIX_LISTING_KEY)) !== null) throw new Stop("fixing");
+    signal?.throwIfAborted();
+    const saved = await readListingFix(host);
+    if (saved?.text !== expected || (saved && (saved.plan.isin !== isin || serializeListing(saved.plan.old) !== serializeListing(old)))) throw new Stop("fixing");
+    signal?.throwIfAborted();
     if ((await storageRead(host, listingKey(isin))) !== serializeListing(old)) throw new Stop("changed");
-    const listing = await checkChoice(host, isin, old, choice);
-    const matches = await inspect(deps, old);
+    const option = await checkChoice(host, isin, old, choice, signal);
+    const matches = (await inspect(deps, old, saved?.plan, signal)).filter(({ id }) => !saved?.plan.accounts.some((a) => a.id === id));
     if (!matches.length) throw new Stop("changed");
     for (const { id, count } of matches) {
-      const rows = await visibleActivities(host, id);
+      const rows = await visibleActivities(host, id, signal);
       if (!rows) throw new Stop("account-hidden");
       if (deleteIds(rows, id).length !== count) throw new Stop("changed");
     }
-    const { result } = choice;
-    const name = [result.longName, result.shortName].find((value) => typeof value === "string" && value.trim() !== "");
-    const option: FixPlan["option"] = { listing, kind: "unknown", blocked: [], result: { symbol: listing.symbol,
-      existingAssetId: result.existingAssetId, longName: name } };
-    return { isin, old, option, accounts: matches };
+    return { isin, old, option, accounts: matches, expected };
   });
 }
 
-async function clearAccount(deps: HostDeps, plan: FixPlan, text: string, affected: Affected) {
+async function clearAccount(deps: HostDeps, plan: FixPlan, text: string, affected: Affected, committed: boolean) {
   const { host } = deps;
   const { id, generation } = affected;
   groupStarts("fix-delete");
   const matches = await inspect(deps, plan.old, plan);
-  if (matches.some((a) => !plan.accounts.some((b) => a.id === b.id && a.generation === b.generation))) throw new Stop("changed");
-  await checkChoice(host, plan.isin, plan.old, plan.option);
-  if ((await storageRead(host, listingKey(plan.isin))) !== serializeListing(plan.old)) throw new Stop("changed");
+  if (!committed && matches.some((a) => !plan.accounts.some((b) => a.id === b.id))) throw new Stop("additional-accounts");
+  if (!committed) await checkChoice(host, plan.isin, plan.old, plan.option);
+  if ((await storageRead(host, listingKey(plan.isin))) !== serializeListing(committed ? plan.option.listing : plan.old)) throw new Stop("changed");
   if ((await storageRead(host, FIX_LISTING_KEY)) !== text) throw new Stop("changed");
   if (!(await visibleAccount(host, id))) throw new Stop("account-hidden");
   const record = await readRecord(host, id, deps);
   if (record.kind === "unreadable") throw new Stop("unprovable");
-  if (record.kind === "ok" && (record.record.generation !== generation || record.record.batch)) throw new Stop("changed");
+  if (record.kind === "ok" && record.record.generation !== generation && record.record.to !== null) throw new Stop("changed");
+  // Any submission that raced the repair must settle before this account is reset.
+  const pending = forgetHold(deps, id, record);
+  if (pending) throw new Stop("open-batch", pending.waitMs);
   const ids = deleteIds(await listActivitiesOf(host, id), id);
-  if (ids.length > affected.count) throw new Stop("changed");
-  if (ids.length && record.kind === "none" && generation !== null) throw new Stop("changed");
   if (ids.length) {
     let complete = false;
     try {
@@ -199,39 +206,59 @@ async function checkCleared(deps: HostDeps, plan: FixPlan) {
   }
 }
 
-/** A new confirmation supplies a preview. A reload supplies only the saved plan. */
-export function runListingFix(deps: HostDeps, preview?: FixPreview): Promise<FixResult<StoredListing>> {
+/** A confirmation supplies newly approved accounts or a replacement choice. A retry uses the saved plan. */
+export function runListingFix(deps: HostDeps, input?: FixInput): Promise<FixResult<StoredListing>> {
   const { host, locks } = deps;
   return locks.run(FIX_LISTING_KEY, () => attempt(async () => {
-    if (preview) {
-      await locks.run(LISTINGS_LOCK, async () => {
-        const current = await previewListingFix(deps, preview.isin, preview.old, preview.option);
-        if (!current.ok) throw new Stop(current.reason, current.waitMs);
-        const text = planText(preview);
-        if (planText(current.value) !== text || current.value.accounts.some(({ name }, i) => name !== preview.accounts[i].name)) throw new Stop("changed");
-        if ((await storageRead(host, listingKey(preview.isin))) !== serializeListing(preview.old)) throw new Stop("changed");
-        if ((await storageRead(host, FIX_LISTING_KEY)) !== null) throw new Stop("fixing");
-        await storageWrite(host, FIX_LISTING_KEY, text);
-      });
-    }
+    await locks.run(LISTINGS_LOCK, async () => {
+      if (!(await waitForListingNames(deps))) throw new Stop("name-pending");
+      if (!input) return;
+      if ("replacement" in input) {
+        const saved = await readListingFix(host);
+        if (!saved || saved.text !== input.expected) throw new Stop("changed");
+        const { plan } = saved;
+        const option = await checkChoice(host, plan.isin, plan.old, input.replacement);
+        if ((await storageRead(host, listingKey(plan.isin))) !== serializeListing(plan.old)) throw new Stop("changed");
+        if ((await storageRead(host, FIX_LISTING_KEY)) !== saved.text) throw new Stop("changed");
+        await storageWrite(host, FIX_LISTING_KEY, planText({ ...plan, option }));
+        return;
+      }
+      const preview = input;
+      const current = await previewListingFix(deps, preview.isin, preview.old, preview.option, undefined, preview.expected);
+      if (!current.ok) throw new Stop(current.reason, current.waitMs);
+      const text = planText(preview);
+      if (planText(current.value) !== text || current.value.accounts.some(({ name }, i) => name !== preview.accounts[i].name)) throw new Stop("changed");
+      if ((await storageRead(host, listingKey(preview.isin))) !== serializeListing(preview.old)) throw new Stop("changed");
+      const saved = preview.expected ? await readListingFix(host) : undefined;
+      if (saved?.text !== preview.expected) throw new Stop("changed");
+      const accounts = await repairAccounts(deps, saved?.plan);
+      if (accounts.unreadable) throw new Stop("unprovable");
+      for (const { id, generation } of preview.accounts) {
+        const entry = accounts.records.find(({ account }) => account.id === id);
+        if (!entry || !entry.account.isActive || entry.account.isArchived) throw new Stop("account-hidden");
+        if ((entry.read.kind === "ok" ? entry.read.record.generation : null) !== generation) throw new Stop("changed");
+      }
+      if ((await storageRead(host, FIX_LISTING_KEY)) !== (preview.expected ?? null)) throw new Stop("fixing");
+      await storageWrite(host, FIX_LISTING_KEY, saved ? planText({ ...preview, accounts: [...saved.plan.accounts, ...preview.accounts] }) : text);
+    });
     const saved = await readListingFix(host);
     if (!saved) throw new Stop("changed");
     const { plan, text } = saved;
     const { isin, old, option } = plan;
     const next = option.listing;
     const mapping = await storageRead(host, listingKey(isin));
-    if (mapping === serializeListing(old)) {
-      for (const account of plan.accounts) {
-        await locks.run(accountLockKey(account.id), () => clearAccount(deps, plan, text, account));
-      }
-    } else if (mapping !== serializeListing(next)) throw new Stop("changed");
+    const committed = mapping === serializeListing(next);
+    if (!committed && mapping !== serializeListing(old)) throw new Stop("changed");
+    for (const account of plan.accounts) {
+      await locks.run(accountLockKey(account.id), () => clearAccount(deps, plan, text, account, committed));
+    }
 
     const result = await confirmListing(host, locks, isin, {
       ...option, ownerKeyValue: await storageRead(host, listingOwnerKey(next.exchangeMic, next.symbol)),
-    }, deps, { mapping: mapping === serializeListing(old) ? old : next, fixText: text, replaced: old,
+    }, deps, { mapping: committed ? next : old, fixText: text, replaced: old,
       checkFix: async () => {
         await checkCleared(deps, plan);
-        await checkChoice(host, isin, old, option);
+        if (!committed) await checkChoice(host, isin, old, option);
       },
     });
     if (!result.ok) throw new Stop(result.reason);

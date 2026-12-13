@@ -116,6 +116,7 @@ interface Run {
   baseline: number;
   /** The record text this run expects in storage before its next write of it: step 1's, then its own. */
   expected: string | null;
+  fixText: string | null;
   /** Whose reads of the record start its holds (readRecordText). */
   session: Session;
   recalc: Recalculation;
@@ -134,7 +135,7 @@ function enter(run: Run, stage: ImportStage): void {
  */
 export function importDrop(deps: HostDeps, screen: Evaluation, onStage?: (stage: ImportStage) => void): Promise<ImportOutcome> {
   return deps.locks.run(accountLockKey(screen.accountId), async () => {
-    const run: Run = { stage: "rerun", baseline: Number.POSITIVE_INFINITY, expected: null, session: deps, recalc: new Recalculation(), unsubscribe: [], ...(onStage ? { onStage } : {}) };
+    const run: Run = { stage: "rerun", baseline: Number.POSITIVE_INFINITY, expected: null, fixText: null, session: deps, recalc: new Recalculation(), unsubscribe: [], ...(onStage ? { onStage } : {}) };
     onStage?.("rerun");
     try {
       const planned = await deps.locks.run(LISTINGS_LOCK, () => planAndSend(deps, screen, run));
@@ -195,6 +196,8 @@ async function planAndSend(deps: HostDeps, screen: Evaluation, run: Run): Promis
   // sweeps P2: dropping them is an equivalent mutant).
   if (!fresh.importable || !fresh.report.importable || fresh.blockers.length || !analysis || !fresh.facts) return { kind: "refused", evaluation: fresh };
   run.expected = fresh.record.kind === "ok" ? fresh.record.text : null;
+  const fixText = fresh.reads.get(FIX_LISTING_KEY);
+  run.fixText = typeof fixText === "string" ? fixText : null;
 
   // Step 2.
   enter(run, "stage");
@@ -521,7 +524,7 @@ function verified(result: ReturnType<typeof commit>): Extract<ReturnType<typeof 
 
 /** The record must still be the text this run expects (step 1's, or its own last write). */
 async function expectRecord(host: HostPort, accountId: string, run: Run, fixAlreadyChecked = false): Promise<void> {
-  if (!fixAlreadyChecked && (await storageRead(host, FIX_LISTING_KEY)) !== null) throw new HostError("fixing-listing");
+  if (!fixAlreadyChecked && (await storageRead(host, FIX_LISTING_KEY)) !== run.fixText) throw new HostError("fixing-listing");
   if ((await readRecordText(host, accountId, run.session)) !== run.expected) throw new HostError("record-changed");
 }
 

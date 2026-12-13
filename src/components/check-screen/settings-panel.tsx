@@ -26,15 +26,18 @@ interface Row {
 
 /** A fixed text: a host error's own, or a fixed sentence (never a thrown value's text). */
 const errorText = (e: unknown) => (e instanceof HostError ? e.message : "Wealthfolio couldn't be reached. Try again.");
-type FixPreview = NonNullable<Parameters<typeof runListingFix>[1]>;
+type FixInput = NonNullable<Parameters<typeof runListingFix>[1]>;
+type FixPreview = Extract<FixInput, { isin: string }>;
 type FixFailure = Extract<Awaited<ReturnType<typeof runListingFix>>, { ok: false }>;
 
 function fixFailure({ reason, waitMs }: FixFailure): string {
-  if (waitMs !== undefined) return `An import may still finish. Wait at least ${Math.ceil(waitMs / 60_000)} min, then finish the import before fixing the listing.`;
+  if (waitMs !== undefined) return `An import may still finish. Wait at least ${Math.ceil(waitMs / 60_000)} min, then try again.`;
   if (reason === "account-hidden") return "Unarchive or activate the account in Wealthfolio, then try again.";
   if (reason === "delete-incomplete") return "Wealthfolio didn’t confirm all the deletions. Use Finish fixing the listing to continue.";
-  if (reason === "target-changed") return "The replacement asset changed in Wealthfolio. Check its listing and try again.";
-  if (reason === "linked-activity") return "An imported activity is linked to another activity. Unlink it in Wealthfolio, then try again.";
+  if (reason === "target-changed") return "The replacement asset changed in Wealthfolio. Pick the listing again.";
+  if (reason === "linked-activity") return "Unlink or ungroup the imported activities in Wealthfolio, then try again.";
+  if (reason === "name-pending") return "Wealthfolio is still saving a listing name. Try again.";
+  if (reason === "additional-accounts") return "Another account now has trades on this listing. Review the added accounts before continuing.";
   return changeText({ ok: false, reason });
 }
 
@@ -66,11 +69,13 @@ function ConfirmationNotice({ result, isin, off, onDismiss }: { result: Confirma
  * search too; only the card's latest search shows. A confirmation's refusal stays on the card until
  * the next search or confirmation; a change closes it.
  */
-function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confirmation, onOpen, onConfirmation, onBusy, rowReads, readSignal, onReadFailure, isCurrent, canOpen, onFix, dropId }: {
+function MappingRow({ deps, row, blocked, canFix, replacementPlan, additionalChoice, notChecked, off, hidden, confirmation, onOpen, onConfirmation, onBusy, rowReads, readSignal, onReadFailure, isCurrent, canOpen, onFix, dropId }: {
   deps: HostDeps;
   row: MappingStatus;
   blocked: boolean;
   canFix: boolean;
+  replacementPlan?: string;
+  additionalChoice?: ListingOption;
   notChecked: boolean;
   off: boolean;
   hidden: boolean;
@@ -78,7 +83,7 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
   onOpen: () => void;
   isCurrent: () => boolean;
   canOpen: () => boolean;
-  onFix: (preview: FixPreview) => Promise<boolean>;
+  onFix: (input: FixInput) => Promise<boolean>;
   dropId: number;
   onConfirmation: (result?: Confirmation) => void;
   /** Claims the page's write turn (true when granted), or gives it back. */
@@ -90,11 +95,12 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
   const { isin, listing, name, locked, prices, bseScrip } = row;
   const [phase, setPhase] = useState<"idle" | "checking" | "open">("idle");
   const [said, setSaid] = useState<string | undefined>(undefined);
-  const [fixing, setFixing] = useState(false);
+  const [mode, setMode] = useState<"change" | "fix" | "replacement">("change");
   const [preview, setPreview] = useState<FixPreview>();
   const [card, setCard] = useState<{ suggestions?: ListingSuggestions; pick?: ListingPick; searching: boolean; search: number; problem?: string }>({ searching: false, search: 0 });
   const [busy, setBusy] = useState(false);
   const latest = useRef(0);
+  const rowRead = useRef<AbortController | undefined>(undefined);
   const expected = useRef<StoredListing | undefined>(undefined);
   const retired = useRef(false);
   useLayoutEffect(() => {
@@ -102,10 +108,12 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
     return () => {
       retired.current = true;
       latest.current++;
+      rowRead.current?.abort();
     };
   }, []);
   useLayoutEffect(() => {
     latest.current++;
+    rowRead.current?.abort();
     expected.current = undefined;
     setPhase("idle");
     setSaid(undefined);
@@ -114,17 +122,21 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
   }, [dropId]);
   const close = () => {
     latest.current++;
+    rowRead.current?.abort();
     setPhase("idle");
     setPreview(undefined);
   };
 
   const startRead = () => {
     const id = ++latest.current;
+    rowRead.current?.abort();
+    const controller = new AbortController();
+    rowRead.current = controller;
     const signal = rowReads.current.signal;
     const current = () => !retired.current && isCurrent() && latest.current === id;
     const cancel = () => { if (current()) close(); };
     signal.addEventListener("abort", cancel, { once: true });
-    return { active: () => !signal.aborted && current(), finish: () => signal.removeEventListener("abort", cancel) };
+    return { active: () => !controller.signal.aborted && current(), signal: controller.signal, finish: () => signal.removeEventListener("abort", cancel) };
   };
 
   const search = (run: (active: () => boolean) => Promise<ListingSuggestions>) => {
@@ -135,18 +147,18 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
       (e) => active() && setCard((c) => ({ ...c, suggestions: { options: [], searched: true }, searching: false, problem: errorText(e) })),
     ).finally(finish);
   };
-  const open = async (fix: boolean) => {
+  const open = async (mode: "change" | "fix" | "replacement") => {
     if (!canOpen()) return;
     const { active, finish } = startRead();
     expected.current = listing;
     setSaid(undefined);
-    setFixing(fix);
+    setMode(mode);
     setPhase("checking");
     onOpen();
     try {
-      const block = await changeBlock(deps.host, listing, deps, active);
+      const block = mode === "replacement" ? undefined : await changeBlock(deps.host, listing, deps, active);
       if (!active()) return;
-      if (fix ? block !== "imported" : block !== undefined) {
+      if (mode === "fix" ? block !== "imported" : block !== undefined) {
         setSaid(block ? changeBlockText(block) : "This listing can now be changed. Read Wealthfolio again.");
         setPhase("idle");
         return;
@@ -161,19 +173,26 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
       finish();
     }
   };
-  const reviewFix = async (option: ListingOption) => {
+  const reviewFix = async (option: ListingOption, savedText?: string) => {
     const before = expected.current;
     if (!before || !canOpen()) return;
-    const { active, finish } = startRead();
+    const { active, finish, signal } = startRead();
     setCard((c) => ({ ...c, searching: true, problem: undefined }));
     try {
-      const result = await previewListingFix(deps, isin, before, option);
+      const result = await previewListingFix(deps, isin, before, option, signal, savedText);
       if (active()) {
-        if (result.ok) setPreview(result.value);
+        if (result.ok) {
+          setPreview(result.value);
+          if (savedText) setPhase("open");
+        }
+        else if (savedText) { setSaid(fixFailure(result)); close(); }
         else setCard((c) => ({ ...c, problem: fixFailure(result) }));
       }
     } catch (e) {
-      if (active()) setCard((c) => ({ ...c, problem: errorText(e) }));
+      if (active()) {
+        if (savedText) { setSaid(errorText(e)); close(); }
+        else setCard((c) => ({ ...c, problem: errorText(e) }));
+      }
     } finally {
       if (active()) setCard((c) => ({ ...c, searching: false }));
       finish();
@@ -235,13 +254,24 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
           {prices?.needsSave && <p className="text-muted-foreground">{TEXT.listingPriceSave}</p>}
           {!locked && !blocked && phase !== "open" && (
             <Button type="button" size="sm" variant="outline" aria-label={`Change listing for ${isin}`}
-              data-change-listing disabled={off || phase === "checking"} onClick={() => void open(false)}>
+              data-change-listing disabled={off || phase === "checking"} onClick={() => void open("change")}>
               Change
             </Button>
           )}
           {locked && canFix && phase !== "open" && (
             <Button type="button" size="sm" variant="outline" aria-label={`Fix listing for ${isin}`}
-              disabled={off || phase === "checking"} onClick={() => void open(true)}>Fix listing…</Button>
+              disabled={off || phase === "checking"} onClick={() => void open("fix")}>Fix listing…</Button>
+          )}
+          {replacementPlan && phase !== "open" && (
+            <Button type="button" size="sm" variant="outline" disabled={off} onClick={() => void open("replacement")}>Pick another listing…</Button>
+          )}
+          {replacementPlan && additionalChoice && phase !== "open" && (
+            <Button type="button" size="sm" variant="outline" disabled={off || phase === "checking"} onClick={() => {
+              expected.current = listing;
+              setSaid(undefined);
+              setPhase("checking");
+              void reviewFix(additionalChoice, replacementPlan);
+            }}>Review added accounts…</Button>
           )}
         </td>
       </tr>
@@ -256,7 +286,9 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
               {phase === "open" && preview && (
                 <div role="alertdialog" aria-label="Fix listing" className="flex flex-col gap-2 rounded border p-3">
                   <p className="font-medium">Switch from {listing.symbol} to {preview.option.listing?.symbol}?</p>
-                  <p>The add-on deletes only its own activities in these accounts. Anything added by hand stays.</p>
+                  {preview.expected && <p>These accounts will also be reset.</p>}
+                  <p>Activities you entered separately stay. Edits and notes on imported activities are deleted with them.</p>
+                  <p>Unarchive any accounts holding PMS trades before you continue.</p>
                   <ul className="list-disc pl-5">
                     {preview.accounts.map(({ id, count, name }) => <li key={id}>{name} · {count} {count === 1 ? "activity" : "activities"}</li>)}
                   </ul>
@@ -273,7 +305,7 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
                     isin={isin}
                     name={listing.symbol}
                     currentListing={listing}
-                    reviewFirst={fixing}
+                    reviewFirst={mode === "fix"}
                     suggestions={card.suggestions}
                     searching={card.searching}
                     searchId={card.search}
@@ -286,7 +318,12 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
                       onConfirmation();
                       search((active) => searchListings(deps.host, isin, text, "", undefined, active));
                     }}
-                    onConfirm={(option) => void (fixing ? reviewFix(option) : confirm(option))}
+                    onConfirm={(option) => {
+                      if (mode === "replacement") {
+                        if (replacementPlan) void onFix({ replacement: option, expected: replacementPlan }).then((saved) => { if (saved) close(); });
+                      } else if (mode === "fix") void reviewFix(option);
+                      else void confirm(option);
+                    }}
                   />
                   <div>
                     <Button type="button" variant="outline" disabled={off || busy} onClick={() => {
@@ -371,6 +408,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
   const [savedFix, setSavedFix] = useState<Awaited<ReturnType<typeof readListingFix>>>();
   const [fixReadFailed, setFixReadFailed] = useState(false);
   const [fixNotice, setFixNotice] = useState<Confirmation>();
+  const [needsAddedAccounts, setNeedsAddedAccounts] = useState(false);
   const refresh = useRef<AbortController | undefined>(undefined);
   const rowReads = useRef(new AbortController());
   const lifetime = useRef<AbortController | undefined>(undefined);
@@ -498,14 +536,15 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
     return true;
   };
 
-  const fix = async (preview?: FixPreview) => {
+  const fix = async (input?: FixInput) => {
     if (!changeTurn(true)) return false;
     setFixNotice(undefined);
     let changed = false;
     let saved = false;
     try {
-      const result = await runListingFix(deps, preview);
+      const result = await runListingFix(deps, input);
       changed = result.ok;
+      setNeedsAddedAccounts(!result.ok && result.reason === "additional-accounts");
       setFixNotice({ ok: result.ok, text: result.ok
         ? "Listing fixed. Add the files from each affected account’s inception and import again."
         : fixFailure(result) });
@@ -515,7 +554,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
       try {
         const signal = lifetime.current?.signal;
         if (signal && !signal.aborted) {
-          const isin = preview?.isin ?? savedFix?.plan.isin;
+          const isin = input && "isin" in input ? input.isin : savedFix?.plan.isin;
           const result = await readWithinDeadline(deps.clock, async () => {
             const pending = await readListingFix(deps.host);
             if (isin) await readListing(deps.host, isin);
@@ -633,6 +672,8 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
             const { isin } = row;
             return <MappingRow key={isin} deps={deps} row={row} blocked={blocked} canFix={!blocked && !block} notChecked={notChecked} off={off || listingsFailed} hidden={listingsFailed} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} rowReads={rowReads} readSignal={() => lifetime.current?.signal} onReadFailure={() => setListingReadBackFailed(true)}
               onFix={fix}
+              replacementPlan={!fixReadFailed && savedFix?.plan.isin === isin && serializeListing(row.listing) === serializeListing(savedFix.plan.old) ? savedFix.text : undefined}
+              additionalChoice={needsAddedAccounts ? savedFix?.plan.option : undefined}
               confirmation={visibleConfirmation?.isin === isin ? visibleConfirmation : undefined}
               onOpen={() => setConfirmation(undefined)}
               onConfirmation={(result) => setConfirmation((previous) =>

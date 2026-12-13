@@ -88,6 +88,8 @@ export function ensureSalt(host: HostPort, random: Random, locks: KeyedQueue, as
     const stored = await readSalt(host);
     assertCurrent?.();
     if (stored !== undefined) return stored;
+    if ((await storageRead(host, FIX_LISTING_KEY)) !== null) throw new HostError("fixing-listing");
+    assertCurrent?.();
     const salt: unknown = random.salt();
     if (!isSalt(salt)) throw new RangeError("a salt is 64 lowercase hex characters");
     const write = storageWrite(host, SALT_KEY, salt);

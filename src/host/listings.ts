@@ -25,12 +25,14 @@
 import { type Listing, type Listings } from "../core/index.ts";
 import { isIsin } from "../wealthspectrum/csv.ts";
 import { type AccountList, listActivitiesOf, readAccounts, validAccountId } from "./accounts.ts";
+import type { HostDeps } from "./deps.ts";
 import { HostError, asHostError } from "./errors.ts";
 import { exchangeSymbol, rustTrim } from "./identity.ts";
 import { utf8, validAssetId } from "./ids.ts";
 import type { KeyedQueue } from "./lock.ts";
 import { isAddonRow } from "./normalise.ts";
 import { groupStarts } from "./probe.ts";
+import { readWithinDeadline } from "./read-deadline.ts";
 import { effectiveContractMultiplier, isOne } from "./rust-decimal.ts";
 import type { HostAccount, HostAsset, HostPort, SearchResult } from "./port.ts";
 import { FIX_LISTING_KEY, type Session, readRecord, storageDelete, storageRead, storageWrite } from "./storage.ts";
@@ -209,10 +211,12 @@ export async function readIndex(host: HostPort): Promise<string[]> {
   return v as string[];
 }
 
-async function addToIndex(host: HostPort, isin: string): Promise<void> {
+async function addToIndex(host: HostPort, isin: string, fixText: string | null = null): Promise<boolean> {
   const index = await readIndex(host);
-  if (index.includes(isin)) return;
+  if (index.includes(isin)) return true;
+  if ((await storageRead(host, FIX_LISTING_KEY)) !== fixText) return false;
   await storageWrite(host, INDEX_KEY, JSON.stringify([...index, isin].sort()));
+  return true;
 }
 
 interface ListingMapping {
@@ -303,8 +307,8 @@ export async function assetOwner(host: HostPort, assetId: string, active = () =>
 }
 
 /** The ISIN whose mapping is this listing, believed only while that valid ISIN's mapping still names it. */
-export async function listingOwner(host: HostPort, listing: StoredListing): Promise<string | undefined> {
-  return (await listingOwnership(host, listing)).owner;
+export async function listingOwner(host: HostPort, listing: StoredListing, active?: () => boolean): Promise<string | undefined> {
+  return (await listingOwnership(host, listing, active)).owner;
 }
 
 async function listingOwnership(host: HostPort, listing: StoredListing, active = () => true): Promise<{ keyValue: string | null; owner?: string }> {
@@ -962,10 +966,17 @@ export function repairListing(host: HostPort, locks: KeyedQueue, isin: string, l
     if (!isIsin(isin)) return { ok: false, reason: "not-isin" };
     const saved = await readListing(host, isin);
     if (!saved || serializeListing(saved) !== serializeListing(listing)) return { ok: false, reason: "changed" };
-    await addToIndex(host, isin);
+    if ((await storageRead(host, FIX_LISTING_KEY)) !== null || !await addToIndex(host, isin)) return { ok: false, reason: "fixing" };
     const repaired = await repairListingOwner(host, isin, saved, true);
     return repaired === "ok" ? { ok: true, listing: saved } : { ok: false, reason: repaired };
   });
+}
+
+const pendingNames = new WeakMap<KeyedQueue, Set<Promise<void>>>();
+
+export async function waitForListingNames({ locks, clock }: HostDeps): Promise<boolean> {
+  const pending = pendingNames.get(locks);
+  return !pending?.size || (await readWithinDeadline(clock, Promise.all(pending))) !== undefined;
 }
 
 /**
@@ -991,15 +1002,16 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     if (!isIsin(isin)) return { ok: false, reason: "not-isin" };
     const listing = option.listing;
     const existing = await readListing(host, isin);
-    const fixCurrent = async () => (await storageRead(host, FIX_LISTING_KEY)) === (expected?.fixText ?? null);
+    const fixText = expected?.fixText ?? null;
+    const fixCurrent = async () => (await storageRead(host, FIX_LISTING_KEY)) === fixText;
     if (!(await fixCurrent())) return { ok: false, reason: "fixing" };
     if (expected && (existing && serializeListing(existing)) !== (expected.mapping && serializeListing(expected.mapping))) return { ok: false, reason: "changed" };
     if (existing && listing && sameListing(existing, listing)) {
       await expected?.checkFix?.();
       // The same listing again: it's this ISIN's, so what an interrupted confirmation left out is
       // written again: the index entry, and the owner key if it's missing.
-      await addToIndex(host, isin);
-      const repaired = await repairListingOwner(host, isin, existing, true);
+      if (!await addToIndex(host, isin, fixText)) return { ok: false, reason: "fixing" };
+      const repaired = await repairListingOwner(host, isin, existing, true, fixText);
       if (repaired === "ok" && expected?.replaced) await releaseListingOwners(host, isin, expected.replaced, existing);
       return repaired === "ok" ? { ok: true, listing: existing } : { ok: false, reason: repaired };
     }
@@ -1018,7 +1030,7 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
       if (assetHolder !== undefined && assetHolder !== isin) return { ok: false, reason: "asset-taken" };
     }
     // The tab rule (spec §7.2): each write right after a re-read of what it depends on.
-    await addToIndex(host, isin);
+    if (!await addToIndex(host, isin, fixText)) return { ok: false, reason: "fixing" };
     const ownerKey = listingOwnerKey(listing.exchangeMic, listing.symbol);
     groupStarts("listing-owner");
     if (!(await fixCurrent())) return { ok: false, reason: "fixing" };
@@ -1050,8 +1062,8 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     if (existing) await releaseListingOwners(host, isin, existing, listing);
     // Last, what a confirmation of the same listing would repair: the index entry and the listing's
     // owner key, should either have gone since they were written.
-    await addToIndex(host, isin);
-    if ((await repairListingOwner(host, isin, listing)) !== "ok") return { ok: false, reason: "changed" };
+    if (!await addToIndex(host, isin, fixText)) return { ok: false, reason: "fixing" };
+    if ((await repairListingOwner(host, isin, listing, false, fixText)) !== "ok") return { ok: false, reason: "changed" };
     const name = [option.result.longName, option.result.shortName].find(tidy);
     if (name) {
       const identity = listingNameIdentity(listing);
@@ -1060,7 +1072,13 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
           return storageWrite(host, listingNameKey(isin), JSON.stringify([identity, name]));
         }
       }).catch(() => undefined);
-      if (expected?.fixText) await named;
+      if (fixText) await named;
+      else {
+        const pending = pendingNames.get(locks) ?? new Set<Promise<void>>();
+        pendingNames.set(locks, pending);
+        pending.add(named);
+        void named.then(() => pending.delete(named));
+      }
     }
     return { ok: true, listing };
   });
@@ -1091,7 +1109,7 @@ async function mapsTo(host: HostPort, isin: string, listing: StoredListing): Pro
  * right before the write (spec §7.2's tab rule). "listing-taken" when another ISIN owns the listing;
  * "changed" when the mapping no longer names it (another tab changed it): nothing is written then.
  */
-async function repairListingOwner(host: HostPort, isin: string, listing: StoredListing, allowDeletedAsset = false): Promise<"ok" | "listing-taken" | "asset-taken" | "changed"> {
+async function repairListingOwner(host: HostPort, isin: string, listing: StoredListing, allowDeletedAsset = false, fixText: string | null = null): Promise<"ok" | "listing-taken" | "asset-taken" | "changed" | "fixing"> {
   groupStarts("listing-owner");
   if (listing.assetId) {
     const issue = await assetIssue(host, listing.assetId, listing);
@@ -1104,6 +1122,7 @@ async function repairListingOwner(host: HostPort, isin: string, listing: StoredL
   if ((await storageRead(host, listingKey(isin))) !== serializeListing(listing)) return "changed";
   if (owner === isin) return "ok";
   if (owner !== undefined) return "listing-taken";
+  if ((await storageRead(host, FIX_LISTING_KEY)) !== fixText) return "fixing";
   await storageWrite(host, listingOwnerKey(listing.exchangeMic, listing.symbol), isin);
   return "ok";
 }

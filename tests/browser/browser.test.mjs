@@ -764,7 +764,8 @@ test("browser listings: Fix listing previews the reset, takes the write turn, an
   const dialog = await repairDialog();
   const count = await h((id) => window.harness.addonRows(id), accountId);
   await dialog.getByText(`PMS · ${count} activities`, { exact: true }).waitFor();
-  assert.match(await dialog.textContent(), /Anything added by hand stays/);
+  assert.match(await dialog.textContent(), /Activities you entered separately stay\. Edits and notes on imported activities are deleted/);
+  assert.match(await dialog.textContent(), /Unarchive any accounts holding PMS trades/);
   assert.equal(await h(() => window.harness.snapshot()), before);
   await dialog.getByRole("button", { name: "Keep it as it is" }).click();
   assert.equal(await h(() => window.harness.snapshot()), before);
@@ -808,6 +809,35 @@ test("browser listings: Finish fixing resumes a partial delete after reloading S
   assert.equal(await h((id) => window.harness.addonRows(id), accountId), 0);
   assert.equal(await h((id) => window.harness.record(id), accountId), null);
   await button("Finish fixing the listing").waitFor({ state: "detached" });
+});
+
+test("browser listings: a pending repair lets the user pick a recreated replacement", { skip }, async () => {
+  await reset();
+  const { accountId } = await imports("s01-inception", "s01");
+  const oldId = await h(() => {
+    window.harness.setDeleteMode("partial");
+    return window.harness.addAsset({ symbol: "EXFIXNEW" });
+  });
+  const dialog = await repairDialog();
+  await dialog.getByRole("button", { name: "Delete and fix" }).click();
+  await frame.getByText(/Wealthfolio didn’t confirm all the deletions/).waitFor();
+  await h((id) => {
+    window.harness.deleteAsset(id);
+    window.harness.setDeleteMode("normal");
+    window.harness.reload();
+  }, oldId);
+  await button("Finish fixing the listing").click();
+  await frame.getByText("The replacement asset changed in Wealthfolio. Pick the listing again.").waitFor();
+  assert.notEqual(await h(() => window.harness.addAsset({ symbol: "EXFIXNEW" })), oldId);
+  await button("Pick another listing…").click();
+  const card = mappingRow(ISIN.IND).locator("[data-listing-card]");
+  await card.getByRole("textbox").fill("EXFIXNEW");
+  await card.getByRole("button", { name: "Search" }).click();
+  await card.getByRole("radio", { name: /\bEXFIXNEW\b/ }).check();
+  await card.getByRole("button", { name: "Confirm this listing" }).click();
+  await mappingRow(ISIN.IND).getByRole("rowheader", { name: "EXFIXNEW" }).waitFor();
+  assert.equal(await h((id) => window.harness.addonRows(id), accountId), 0);
+  assert.equal(await h((id) => window.harness.record(id), accountId), null);
 });
 
 test("browser listings: Settings applies the table venue rule in both searches", { skip }, async () => {
