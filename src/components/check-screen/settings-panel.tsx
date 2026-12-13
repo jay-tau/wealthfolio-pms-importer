@@ -1,17 +1,18 @@
 // The settings panel (spec §7.3, §5): the accounts this add-on keeps a saved history for, each with
 // "Release the unfinished import" (spec §7.2's release of a batch that provably wrote nothing) and
 // "Forget this account" behind a confirmation; and the confirmed listings, each ISIN with its saved
-// listing and "Change listing…", which says why when the listing can't change (changeBlock), and
+// listing and "Change", which says why when the listing can't change (changeBlock), and
 // otherwise opens the first run's listing card for a search and a confirmation. Accounts are named as
 // Wealthfolio names them; a listing shows its ISIN and Wealthfolio's symbol (spec §10's exception,
 // as the card's); what the panel says of each is fixed text. Every outcome is read back by reading
 // the panel again, and the page checks its drop again.
 
+import { readWithinDeadline } from "../../host/read-deadline.ts";
 import { Button } from "@wealthfolio/ui";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, type StoredListing, HostError, changeBlock, confirmListing, currentBseScrip, forgetAccount,
-  listMappings, readAccounts, readListing, readRecord, releaseBatch, searchListings, suggestListings, validAccountId,
+  listMappings, readAccounts, readListing, readRecord, releaseBatch, searchListings, serializeListing, suggestListings, validAccountId,
 } from "../../host/index.ts";
 import { ListingCard } from "../first-run/listing-card.tsx";
 import { TEXT } from "./texts.ts";
@@ -27,18 +28,6 @@ interface Row {
 
 /** A fixed text: a host error's own, or a fixed sentence (never a thrown value's text). */
 const errorText = (e: unknown) => (e instanceof HostError ? e.message : "Wealthfolio couldn't be reached. Try again.");
-
-async function readWithinDeadline<T>(clock: HostDeps["clock"], read: Promise<T>, lifetime: AbortSignal): Promise<T | undefined> {
-  const timer = new AbortController();
-  const abort = () => timer.abort();
-  lifetime.addEventListener("abort", abort, { once: true });
-  try {
-    return await Promise.race([read.catch(() => undefined), clock.sleep(30_000, timer.signal).then(() => undefined)]);
-  } finally {
-    lifetime.removeEventListener("abort", abort);
-    timer.abort();
-  }
-}
 
 interface Mapping {
   isin: string;
@@ -57,16 +46,17 @@ function ConfirmationNotice({ result, isin, off, onDismiss }: { result: Confirma
 }
 
 /**
- * One confirmed listing and its change: "Change listing…" first asks whether it can change; when it
+ * One confirmed listing and its change: "Change" first asks whether it can change; when it
  * can't, the fixed reason shows; when it can, the listing card searches by the ISIN, and the user may
  * search too; only the card's latest search shows. A confirmation's refusal stays on the card until
  * the next search or confirmation; a change closes it.
  */
-function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirmation, onBusy, onChanged, isCurrent, canOpen, dropId }: {
+function MappingRow({ deps, isin, listing, off, hidden, confirmation, onOpen, onConfirmation, onBusy, readSignal, onReadFailure, isCurrent, canOpen, dropId }: {
   deps: HostDeps;
   isin: string;
   listing: StoredListing;
   off: boolean;
+  hidden: boolean;
   confirmation: Confirmation | undefined;
   onOpen: () => void;
   isCurrent: () => boolean;
@@ -74,9 +64,9 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
   dropId: number;
   onConfirmation: (result?: Confirmation) => void;
   /** Claims the page's write turn (true when granted), or gives it back. */
-  onBusy: (busy: boolean) => boolean;
-  /** The panel read again and the drop's re-check started: the turn is held until it resolves. */
-  onChanged: () => Promise<void>;
+  onBusy: (busy: boolean, listingChanged?: boolean) => boolean;
+  readSignal: () => AbortSignal | undefined;
+  onReadFailure: () => void;
 }) {
   const [phase, setPhase] = useState<"idle" | "checking" | "open">("idle");
   const [said, setSaid] = useState<string | undefined>(undefined);
@@ -90,6 +80,8 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
     });
     return () => { current = false; };
   }, [deps.host, isin, listing]);
+  const [accountReadBackFailed, setAccountReadBackFailed] = useState(false);
+  const [listingReadBackFailed, setListingReadBackFailed] = useState(false);
   const latest = useRef(0);
   const expected = useRef<StoredListing | undefined>(undefined);
   const retired = useRef(false);
@@ -147,40 +139,55 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
     if (busy || !onBusy(true)) return;
     setBusy(true);
     setCard((c) => ({ ...c, problem: undefined }));
+    const before = expected.current;
+    let listingChanged = false;
+    let mappingChanged = false;
     try {
       const r = await confirmListing(deps.host, deps.locks, isin, option, deps, { mapping: expected.current });
+      listingChanged = r.ok;
       if (r.ok) close();
       onConfirmation({ ok: r.ok, text: changeText(r) });
-      if (!r.ok && r.reason === "changed") {
-        expected.current = await readListing(deps.host, isin);
-        if (expected.current) search((active) => suggestListings(deps.host, isin, "", undefined, undefined, active));
-        else close();
-      }
+      mappingChanged = !r.ok && r.reason === "changed";
     } catch (e) {
       onConfirmation({ ok: false, text: errorText(e) });
     } finally {
-      // The turn is given back only once the panel is read again and the drop's re-check has started.
+      // Read back this mapping before the page reconciles and refreshes Settings.
       try {
-        await onChanged();
+        const signal = readSignal();
+        if (!signal || signal.aborted) return;
+        const result = await readWithinDeadline(deps.clock, readListing(deps.host, isin).then((listing) => ({ listing })), signal);
+        if (signal.aborted) return;
+        if (!result) {
+          onReadFailure();
+          return;
+        }
+        const after = result.listing;
+        if (after) listingChanged ||= !before || serializeListing(after) !== serializeListing(before);
+        if (mappingChanged) {
+          expected.current = after;
+          if (after) search((active) => suggestListings(deps.host, isin, "", undefined, undefined, active));
+          else close();
+        }
       } finally {
         setBusy(false);
-        onBusy(false);
+        onBusy(false, listingChanged);
       }
     }
   };
 
   return (
-    <li data-mapping={isin} className="flex flex-col gap-2">
-      <span>{TEXT.mapping(isin, listing.symbol, listing.exchangeMic)}</span>
+    <li data-mapping={hidden ? undefined : isin} className="flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2 text-sm">
+        <span>{TEXT.mapping(isin, listing.symbol, listing.exchangeMic)}</span>
+        {phase !== "open" && (
+          <Button type="button" size="sm" variant="outline" aria-label={`Change listing for ${isin}`}
+            data-change-listing disabled={off || phase === "checking"} onClick={() => void open()}>
+            Change
+          </Button>
+        )}
+      </div>
       {discrepancy?.listing === listing && (
         <p className="text-sm text-muted-foreground">The current exchange table lists BSE scrip {discrepancy.scrip} for this ISIN.</p>
-      )}
-      {phase !== "open" && (
-        <div>
-          <Button type="button" variant="outline" data-change-listing disabled={off || phase === "checking"} onClick={() => void open()}>
-            {TEXT.changeListing}
-          </Button>
-        </div>
       )}
       {phase === "checking" && <p role="status" className="text-sm text-muted-foreground">{TEXT.checkingChange}</p>}
       {phase === "open" && (
@@ -232,12 +239,13 @@ async function readRows(deps: HostDeps): Promise<Row[]> {
   return rows;
 }
 
-export function SettingsPanel({ deps, disabled, refresh, dropId, onBusy, onChanged, isCurrent, canOpen }: {
+export function SettingsPanel({ deps, disabled, registerRefresh, listingRechecking, dropId, onBusy, isCurrent, canOpen }: {
   deps: HostDeps;
   /** An import is running: nothing here can be pressed. */
   disabled: boolean;
   /** Bumped by the page when what's stored may have changed (an import ran): the panel reads again. */
-  refresh: number;
+  registerRefresh: (read: () => Promise<unknown>) => void;
+  listingRechecking: boolean;
   dropId: number;
   isCurrent: () => boolean;
   canOpen: () => boolean;
@@ -245,12 +253,13 @@ export function SettingsPanel({ deps, disabled, refresh, dropId, onBusy, onChang
    * Claims the page's write turn before an action writes (true when granted: no import is running),
    * and gives it back after: Settings' writes and Import never overlap.
    */
-  onBusy: (busy: boolean) => boolean;
+  onBusy: (busy: boolean, listingChanged?: boolean) => boolean;
   /** Something here changed what's stored (a release, a Forget, a listing): the page checks its drop again. */
-  onChanged: () => void;
 }) {
   const [rows, setRows] = useState<Row[] | null | undefined>(undefined);
-  const [mappings, setMappings] = useState<Mapping[] | null | undefined>(undefined);
+  const [mappings, setMappings] = useState<Mapping[]>([]);
+  const [listingsFailed, setListingsFailed] = useState(false);
+  const [listingsRead, setListingsRead] = useState(false);
   /** A listing change is being confirmed: the panel is busy (it writes). */
   const [changing, setChanging] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -262,17 +271,16 @@ export function SettingsPanel({ deps, disabled, refresh, dropId, onBusy, onChang
   /** An outcome, and the account it's about (kept here, never in the page). */
   const [outcome, setOutcome] = useState<{ account: string; text: string } | undefined>(undefined);
   const [confirmation, setConfirmation] = useState<(Confirmation & { isin: string }) | undefined>(undefined);
+  const [accountReadBackFailed, setAccountReadBackFailed] = useState(false);
+  const [listingReadBackFailed, setListingReadBackFailed] = useState(false);
   const latest = useRef(0);
   const lifetime = useRef<AbortController | undefined>(undefined);
-  const actionRead = useRef(false);
-  const refreshPending = useRef(false);
 
   useLayoutEffect(() => {
     const mounted = new AbortController();
     lifetime.current = mounted;
     return () => {
       mounted.abort();
-      refreshPending.current = false;
     };
   }, []);
 
@@ -289,45 +297,39 @@ export function SettingsPanel({ deps, disabled, refresh, dropId, onBusy, onChang
         if (!signal.aborted && latest.current === mine) setRows(fresh ?? null);
       }),
       readWithinDeadline(deps.clock, listMappings(deps.host), signal).then((listed) => {
-        if (signal.aborted || latest.current !== mine) return;
-        setMappings(listed ?? null);
+        if (signal.aborted || latest.current !== mine) return undefined;
+        setListingsFailed(listed === undefined);
+        if (listed !== undefined) {
+          setMappings(listed);
+          setListingsRead(true);
+        }
+        return listed;
       }),
     ]);
   }, [deps]);
 
-  useEffect(() => {
-    if (actionRead.current) refreshPending.current = true;
-    else void read();
-  }, [read, refresh]);
+  useEffect(() => { void read(); }, [read]);
 
-  /** After any action here: the panel read again, then the page's re-check started (still in turn). */
-  const followUp = async () => {
-    const signal = lifetime.current?.signal;
-    if (!signal || signal.aborted) return;
-    actionRead.current = true;
-    try {
-      await read();
-    } finally {
-      actionRead.current = false;
-      if (!signal.aborted && refreshPending.current) {
-        refreshPending.current = false;
-        void read();
-      }
-    }
-    if (!signal.aborted) onChanged();
-  };
+  useLayoutEffect(() => {
+    registerRefresh(async () => read());
+  }, [read, registerRefresh]);
+
   const act = async (accountId: string, run: () => Promise<string>) => {
     if (busy || !onBusy(true)) return;
     setConfirmation(undefined);
     setBusy(true);
     setConfirming(undefined);
+    const signal = lifetime.current?.signal;
     try {
       setOutcome({ account: accountId, text: await run() });
     } catch (e) {
       setOutcome({ account: accountId, text: errorText(e) });
     } finally {
       try {
-        await followUp();
+        if (signal && !signal.aborted) {
+          const result = await readWithinDeadline(deps.clock, readRecord(deps.host, accountId, deps), signal);
+          if (!signal.aborted) setAccountReadBackFailed(!result);
+        }
       } finally {
         setBusy(false);
         onBusy(false);
@@ -335,23 +337,28 @@ export function SettingsPanel({ deps, disabled, refresh, dropId, onBusy, onChang
     }
   };
   /** A listing change's turn: the page's first, then the panel's own busy state. */
-  const changeTurn = (b: boolean) => {
+  const changeTurn = (b: boolean, listingChanged?: boolean) => {
     if (b && !onBusy(true)) return false;
     if (b) setConfirmation(undefined);
-    if (!b) onBusy(false);
+    if (!b) onBusy(false, listingChanged);
     setChanging(b);
     return true;
   };
 
+  const visibleConfirmation = listingRechecking && confirmation?.ok ? undefined : confirmation;
   const off = disabled || busy || changing;
-  const accountsFailed = rows === null;
-  const listingsFailed = mappings === null;
+  const accountsFailed = rows === null || accountReadBackFailed;
+
   return (
-    <section aria-label={TEXT.settingsTitle} aria-busy={busy || changing} className="flex flex-col gap-3 border-t pt-4">
+    <section aria-label={TEXT.settingsTitle} aria-busy={disabled || busy || changing} className="flex flex-col gap-3 border-t pt-4">
       <h2 className="font-medium">{TEXT.settingsTitle}</h2>
       <p className="text-sm text-muted-foreground">{TEXT.settingsIntro}</p>
-      {(accountsFailed || listingsFailed) && (
-        <div><button type="button" className="underline" disabled={off} onClick={() => void read()}>{TEXT.readAgain}</button></div>
+      {(accountsFailed || listingsFailed || listingReadBackFailed) && (
+        <div><button type="button" className="underline" disabled={off} onClick={() => {
+          setAccountReadBackFailed(false);
+          setListingReadBackFailed(false);
+          void read();
+        }}>{TEXT.readAgain}</button></div>
       )}
       {accountsFailed && <p role="alert" className="text-destructive text-sm">{TEXT.accountsReadFailed}</p>}
       {rows && rows.length === 0 && <p className="text-sm">{TEXT.noAccounts}</p>}
@@ -394,15 +401,15 @@ export function SettingsPanel({ deps, disabled, refresh, dropId, onBusy, onChang
       {outcome && !(rows ?? []).some((r) => r.account.id === outcome.account) && <p role="status" className="text-sm">{outcome.text}</p>}
       <h3 className="font-medium">{TEXT.listingsTitle}</h3>
       <p className="text-sm text-muted-foreground">{TEXT.listingsIntro}</p>
-      {listingsFailed && <p role="alert" className="text-destructive text-sm">{TEXT.listingsReadFailed}</p>}
-      {confirmation && !mappings?.some(({ isin }) => isin === confirmation.isin) && (
-        <ConfirmationNotice result={confirmation} isin={confirmation.isin} off={off} onDismiss={() => setConfirmation(undefined)} />
+      {(listingsFailed || listingReadBackFailed) && <p role="alert" className="text-destructive text-sm">{TEXT.listingsReadFailed}</p>}
+      {visibleConfirmation && (listingsFailed || !mappings.some(({ isin }) => isin === visibleConfirmation.isin)) && (
+        <ConfirmationNotice result={visibleConfirmation} isin={visibleConfirmation.isin} off={off} onDismiss={() => setConfirmation(undefined)} />
       )}
-      {mappings && mappings.length === 0 && <p className="text-sm">{TEXT.noListings}</p>}
-      <ul className="flex flex-col gap-3" aria-label={TEXT.listingsTitle}>
+      {listingsRead && !listingsFailed && mappings.length === 0 && <p className="text-sm">{TEXT.noListings}</p>}
+      <ul className="flex flex-col gap-3" hidden={listingsFailed} style={listingsFailed ? { display: "none" } : undefined} aria-label={TEXT.listingsTitle}>
         {(mappings ?? []).map(({ isin, listing }) => (
-          <MappingRow key={isin} deps={deps} isin={isin} listing={listing} off={off} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} onChanged={followUp}
-            confirmation={confirmation?.isin === isin ? confirmation : undefined}
+          <MappingRow key={isin} deps={deps} isin={isin} listing={listing} off={off || listingsFailed} hidden={listingsFailed} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} readSignal={() => lifetime.current?.signal} onReadFailure={() => setListingReadBackFailed(true)}
+            confirmation={visibleConfirmation?.isin === isin ? visibleConfirmation : undefined}
             onOpen={() => setConfirmation(undefined)}
             onConfirmation={(result) => setConfirmation((previous) =>
               result ? { ...result, isin } : previous?.isin === isin ? undefined : previous

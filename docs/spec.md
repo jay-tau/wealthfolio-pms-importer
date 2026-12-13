@@ -468,8 +468,9 @@ multiplier included), and last, one more `checkImport`, of check-only rows (the 
   ports it, with the suffix list). A listing confirmed as a migrated existing asset whose symbol
   isn't that (`exind`, `EXIND.NS`, which a search can return) and whose asset is gone would get
   another asset (`EXIND`), and the read-back couldn't match its trades. It's refused before the mark
-  (`listing-spelling`: "… release this drop's unsubmitted import, change the security's listing in
-  settings, then drop the files again": the staged batch, an open batch, blocks a listing change).
+  with `listing-spelling`. Release the unsubmitted import, then change the security’s listing in
+  Settings. The add-on checks the selected files again. The open batch blocks a listing change
+  until it is released.
   3.13.1's `checkImport` already trims a trade's symbol and strips such a suffix, though it keeps
   its case (activities_service.rs, `check_activities_import_for_account`, which then looks the
   stripped symbol up), so a listing with a suffix or padding is refused at the plan's `checkImport`
@@ -782,8 +783,9 @@ without uninstalling it to regain access.
 - Confirm all matched captures visibly preselected ISIN and listing pairs at the click, excluding
   cards with a manual search or pick or an existing mapping, and stops at the first invalidated
   pair, refusal, failed write read-back or failed page read, including reranking cards settled
-  when that read landed. It re-reads Wealthfolio at the end while the originating screen is still
-  shown, and pending searches report failures on their own cards.
+  when that read landed. Each confirmed pair is reconciled before the next write. A failed batch
+  reconciliation or read-back disables answers until reconciliation succeeds. “Read Wealthfolio again”
+  requests reconciliation, as can a later Settings write. Pending searches report failures on their own cards.
 
 ## 6. Checks
 
@@ -1508,7 +1510,8 @@ Forget the account.
    now (and, taken meanwhile, shown taken, with Confirm off); a new search brings its own
    preselection. Every answer is a write that can land and lose its reply, so after each one the
    state is read again and what storage says wins (an answer whose write landed is retired; a
-   question storage reopens is asked again, over the answer just given). Until a read succeeds after
+   question storage reopens is asked again, over the answer just given). If a bulk confirmation’s
+   targeted read-back times out, reconciliation waits for a retry. Until a read succeeds after
    a write, nothing else can be answered (a lost create can't become two accounts), the questions
    can't finish, the answers this screen saw succeed are shown as answered, and a "Read Wealthfolio
    again" button retries the read without writing (also when the very first read fails); a screen a
@@ -1560,54 +1563,52 @@ Step 8's reading of the page:
   A host error while checking shows its fixed text and "Read Wealthfolio again".
 - **First run.** Step 7's questions come between reading the files and checking them. The lookup
   holds the page-wide turn through first-run state reads and local re-ranking of cached results.
-  Wealthfolio's client deadlines bound each command. A failed initial read, or a failed refresh that
-  leaves an answer awaiting reconciliation, offers "Read Wealthfolio again"; other failed refreshes
-  show their error, and the cards keep their Search. The button also stays available after a
+  Cancel stops the lookup, reconciliation, or follow-up check. If the lookup already dispatched a
+  salt write, the turn stays held until the write settles. The page waits up to 30 seconds for a
+  targeted read-back after a save.
+  A failed initial read, or a failed refresh that
+  leaves an answer awaiting reconciliation, offers "Read Wealthfolio again". A stale session disables
+  answers until a retry succeeds. The button also stays available after a
   refresh if account creation is still pending.
   Provider searches run outside the lookup turn. When nothing is left to ask (a remembered account,
-  every listing confirmed), the check starts after the turn is released. The account the questions
+  every listing confirmed), the automatic check runs before the turn is released. The account the questions
   settle is the one checked and imported into.
 - **Check screen.** As in step 3 above and §6: every check C1–C11, the refusals of no check, and
-  the host's refusals (a deleted asset's with a button that clears it, §5, then the files are
-  dropped again). A drop the import would recover (§7.2) says it finishes an unfinished import, and
+  the host's refusals (a deleted asset's with a button that clears it, §5, then the selected files are checked again). A drop the import would recover (§7.2) says it finishes an unfinished import, and
   its button reads "Finish the import". A drop held by an unsettled submission (§7.2) shows the
   time left on the session's clocks, counting down, and "Check again".
 - **Import.** Shown with every check screen, disabled unless the evaluation is importable. While
   it runs, its stage shows (checking everything again, saving the plan, sending, reading back,
-  waiting for the holdings, saving the checkpoint), and nothing else can be dropped or pressed: it
+  waiting for the holdings, saving the import history), and nothing else can be dropped or pressed: it
   can't be cancelled, since it holds the account's lock and writes. Its outcome: imported (how many
   activities, or that nothing new was sent; that the holdings match when they were checked); changed
   or refused on step 1's rerun (the new evaluation shown, with why nothing was imported); failed
   (the host error's fixed text, and whether the batch is open, closed or unknown, with "Check again"
-  or "Read Wealthfolio again"). Checking the same files again is what dropping them again does.
+  or "Read Wealthfolio again"). Check again uses the settled account. If the account choice changed, use Clear all and add the same files to resolve the current choice.
 - **Settings.** A panel lists the accounts Wealthfolio lists that have a record of this add-on, by
   Wealthfolio's name, each noting an unfinished import, an unfinished Forget or an unreadable record.
   Each offers "Forget this account…", behind a confirmation ("Forget it" or "Keep it"), and, for an
   open batch never handed to `import`, "Release the unfinished import"; each outcome is said in
   fixed words, the panel is read again, and the page checks its drop again (not a drop whose check
-  was cancelled, nor one just imported, whose outcome stays). A Forget's confirmation belongs to its
+  was cancelled or refused by the period gate, nor one just imported, whose outcome stays). A Forget's confirmation belongs to its
   account, whatever rows a later read adds or drops around it. Account and listing reads publish
   independently. After 30 seconds without a result, or on a rejected read, the affected section
-  clears its rows and offers "Read Wealthfolio again". A refresh requested during an action's
-  read-back runs after that read-back. Below the accounts are the
+  clears its rows and offers "Read Wealthfolio again". Below the accounts are the
   confirmed listings (§5, the `isins` index's mappings): each ISIN with its listing's symbol and exchange,
-  and "Change listing…", which first asks whether the listing can change (`changeBlock`: imported
+  and a "Change" button, which first asks whether the listing can change (`changeBlock`: imported
   activities, an unfinished import, or an account that can't show its trades) and, when it can't,
   shows that reason's fixed text; when it can, it opens the first run's listing card, searching by
   the ISIN, with a typed search and Confirm; the change is the confirmation of another listing
   (§5's change guard again at the write, its refusal shown on the card), then the panel is read
-  again and the page checks its drop again. The confirmation message survives those reads,
+  again and the page checks its drop again, with the same exceptions as for account actions. The confirmation message survives those reads,
   including while its row is unavailable. A search, dismissal, Settings action or new drop
   clears the message. This is `listing-spelling`'s way out: release the
-  unsent import, change the listing, drop the files again. The panel is off while an import runs,
+  unsent import, then change the listing. The panel is off while an import runs,
   and while a change is being confirmed. A listing card's button or Enter outside input method
   composition starts a search. The iframe's sandbox omits `allow-forms` in 3.13.1.
 - **Writes take turns.** The page's writes (an import, a Settings action, a deleted asset's clear, or a
-  first-run answer such as Repair or single or bulk listing confirmation) run one at a time, each holding the turn to its end: an import until its outcome shows, a Settings
-  action until the panel is read again and the drop's re-check has started, a first-run answer through
-  its read-back, and a clear until it says
-  so. While one holds the turn, the page rejects competing writes and disables file controls.
-  This keeps the selection in place through each write and its follow-up.
+  first-run answer such as Repair or single or bulk listing confirmation) run one at a time. While one holds the turn, the page rejects competing writes and disables file controls.
+  The owner holds the turn through read-back, any first-run reconciliation, the Settings refresh and any automatic check, in that order. Cancel stops the check and the turn then ends. Retiring the selection stops subsequent follow-ups.
 
 ## 9. Unsupported rows
 

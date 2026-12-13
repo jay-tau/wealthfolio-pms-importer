@@ -85,9 +85,20 @@ export function ReportChecklist({ drop }: { drop: Drop | undefined }) {
         <p>{EXPORT_DATES}</p>
         <p>{EXPORT_DEFAULTS}</p>
         <ul className="space-y-2">
-          {items.map(({ kind, name }) => (
-            <li key={kind}><strong>{name}</strong><br />{EXPORT_REPORTS[kind][0]}<br />{EXPORT_REPORTS[kind][1]}</li>
-          ))}
+          {items.map(({ kind, name }) => {
+            const report = EXPORT_REPORTS[kind];
+            return (
+              <li key={kind}>
+                <p><strong>{name}</strong> · {report.purpose}</p>
+                <ul className="list-disc pl-5">
+                  {report.settings.map(([setting, value]) => (
+                    <li key={setting}><strong>{setting}</strong>: {value}</li>
+                  ))}
+                </ul>
+                {"note" in report && <p>{report.note}</p>}
+              </li>
+            );
+          })}
         </ul>
       </details>
       {unrecognised.length > 0 && (
