@@ -33,6 +33,40 @@ marker lines (`<!--` in a code span is text); no line is only `=` or `-`. Code b
 with ```` ``` ```` or `~~~` at the start of the line, never indented or inside a list item, and end
 at a fence of the same character at the start of a line, at least as long.
 
+## [0.2.1] - 2026-12-13
+
+Fixes from the second import with real statements: an easier import page and plainer listing cards.
+
+### Highlights
+
+- **An easier import page.** How to export is collapsed and laid out per report. The selected files
+  sit under the drop zone with Remove buttons. After a listing change in Settings, the selected files
+  are checked again automatically. Settings lists confirmed listings as compact rows. (#20)
+- **Plainer listing cards.** Each option leads with its exchange and ticker and gives one short
+  reason when it can't be used. Unusable search results are folded away, and Settings marks the
+  current listing. (#19)
+
+### Upgrading
+
+- **Block-deal tickers.** NSE block-deal tickers (ending in -BL) can no longer be chosen. A listing
+  saved as one with 0.2.0 blocks new imports until you choose its normal listing with Change under
+  Settings → Confirmed listings. (#19)
+
+<!-- begin generated: upgrading -->
+<!-- end generated: upgrading -->
+
+### Improvements
+
+<!-- begin generated: improvements -->
+<!-- end generated: improvements -->
+
+### Fixes
+
+<!-- begin generated: fixes -->
+- **ui:** scannable export guide, files under the drop zone, automatic re-checks (#20)
+- **listings:** plainer listing cards, folded noise and blocked block-deal tickers (#19)
+<!-- end generated: fixes -->
+
 ## [0.2.0] - 2026-12-13
 
 Fixes from the first import with real statements: how to export each report, listings matched with
