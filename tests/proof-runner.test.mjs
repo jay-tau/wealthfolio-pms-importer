@@ -1,4 +1,4 @@
-import { seededListingSelector } from "../spike/realhost-runner.mjs";
+import { findSeededListingRadio } from "../spike/realhost-runner.mjs";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
@@ -285,7 +285,18 @@ test("relay checks every upstream connection and latches a route change before d
   assert.deepEqual(calls, ["route", "dial", "route", "dial", "route", "relay close", "container", "bridge", "browser"]);
 });
 
-test("the real-host listing picker selects the full canonical NSE ticker, including spaces", () => {
-  assert.equal(seededListingSelector("EXIND"), 'input[type="radio"][data-mic="XNSE"][data-symbol="EXIND"]');
-  assert.equal(seededListingSelector("EXIND ALT"), 'input[type="radio"][data-mic="XNSE"][data-symbol="EXIND\\20 ALT"]');
+test("the real-host listing picker matches the entire canonical NSE ticker", async () => {
+  const radio = (symbol) => ({
+    getAttribute: async (name) => name === "data-symbol" ? symbol : null,
+  });
+  const spaced = radio("EXIND ALT");
+  const plain = radio("EXIND");
+  const nul = radio("EXIND\0ALT");
+  const card = {
+    locator: () => ({ all: async () => [spaced, plain, nul] }),
+  };
+  assert.equal(await findSeededListingRadio(card, "EXIND"), plain);
+  assert.equal(await findSeededListingRadio(card, "EXIND ALT"), spaced);
+  assert.equal(await findSeededListingRadio(card, "EXIND\0ALT"), nul);
+  assert.equal(await findSeededListingRadio(card, "EXIN"), undefined);
 });
