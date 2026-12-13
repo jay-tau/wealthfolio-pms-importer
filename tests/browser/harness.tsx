@@ -463,6 +463,15 @@ const harness = {
     };
   },
   /** Every call of this name (and, given one, this first argument) waits until releaseCalls. */
+  holdListingChangeReadBack(isin: string) {
+    let armed = false;
+    host.hooks.push((event) => {
+      if (!armed && event.name === "storageSet" && event.phase === "after" && event.args[0] === listingKey(isin)) {
+        armed = true;
+        harness.holdCalls("listAccounts", undefined, "read-back");
+      }
+    });
+  },
   holdCalls(name: string, arg?: string, label = "") {
     const waiting: (() => void)[] = [];
     gates.set(label, waiting);

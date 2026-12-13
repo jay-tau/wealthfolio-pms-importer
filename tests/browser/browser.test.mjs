@@ -557,7 +557,7 @@ const mappingRow = (isin) => frame.locator(`[data-mapping="${isin}"]`);
 
 /**
  * The first run, each card's preselected listing but for the ISINs `picks` names: those are searched
- * for (when `search` is given) and the option whose label starts with `pick` is confirmed.
+ * for (when `search` is given) and the option whose label matches `pick` is confirmed.
  */
 async function firstRunPicking(picks) {
   const end = Date.now() + 60_000;
@@ -1111,8 +1111,8 @@ test("browser turns: while an import runs, Settings is off: Close, Keep it and R
   // A listing change whose panel account read fails: Read Wealthfolio again shows.
   await changeListing(ISIN.ETF);
   const etf = mappingRow(ISIN.ETF).locator("[data-listing-card]");
-  await etf.getByRole("radio", { name: /\bEXETF\b/ }).waitFor();
-  await etf.getByRole("radio", { name: /\bEXETF\b/ }).check();
+  await etf.getByRole("radio", { name: /\bEXAMC\b/ }).waitFor();
+  await etf.getByRole("radio", { name: /\bEXAMC\b/ }).check();
   await h((id) => {
     const other = window.harness.addSavedAccount(id, "Alpha", 1);
     window.harness.failAccountRecord(other);
@@ -1155,8 +1155,8 @@ test("browser turns: Import waits for Settings' writes: off while a listing chan
   // A listing change, slowed: Import is off while it writes.
   await changeListing(ISIN.ETF);
   const etf = mappingRow(ISIN.ETF).locator("[data-listing-card]");
-  await etf.getByRole("radio", { name: /\bEXETF\b/ }).waitFor();
-  await etf.getByRole("radio", { name: /\bEXETF\b/ }).check();
+  await etf.getByRole("radio", { name: /\bEXAMC\b/ }).waitFor();
+  await etf.getByRole("radio", { name: /\bEXAMC\b/ }).check();
   await h(() => window.harness.setLatency(150));
   await etf.getByRole("button", { name: "Confirm this listing" }).click();
   await frame.locator("[data-writing]").waitFor();
@@ -1299,8 +1299,8 @@ test("browser turns: after Cancel, a Settings change checks nothing until Check 
   // A listing change; the re-check it starts, slowed, cancelled.
   await changeListing(ISIN.ETF);
   const etf = mappingRow(ISIN.ETF).locator("[data-listing-card]");
-  await etf.getByRole("radio", { name: /\bEXETF\b/ }).waitFor();
-  await etf.getByRole("radio", { name: /\bEXETF\b/ }).check();
+  await etf.getByRole("radio", { name: /\bEXAMC\b/ }).waitFor();
+  await etf.getByRole("radio", { name: /\bEXAMC\b/ }).check();
   await h(() => window.harness.setLatency(100));
   await etf.getByRole("button", { name: "Confirm this listing" }).click();
   await button("Cancel").click({ timeout: 30_000 });
@@ -1310,10 +1310,11 @@ test("browser turns: after Cancel, a Settings change checks nothing until Check 
   // Another listing change: its follow-up leaves the cancelled drop alone.
   await changeListing(ISIN.IND);
   const ind = mappingRow(ISIN.IND).locator("[data-listing-card]");
-  await ind.getByRole("radio", { name: /\bEXIND\b/ }).waitFor();
-  await ind.getByRole("radio", { name: /\bEXIND\b/ }).check();
-  // Reconfirming this listing reads the index; only the panel's read-back lists accounts.
-  await h(() => window.harness.holdCalls("listAccounts", undefined, "read-back"));
+  await h(() => window.harness.addAsset({ symbol: "EXNEW" }));
+  await ind.getByRole("textbox").fill("EXNEW");
+  await ind.getByRole("button", { name: "Search", exact: true }).click();
+  await ind.getByRole("radio", { name: /\bEXNEW\b/ }).check();
+  await h((isin) => window.harness.holdListingChangeReadBack(isin), ISIN.IND);
   await ind.getByRole("button", { name: "Confirm this listing" }).click();
   await frame.waitForFunction(() => window.harness.heldCalls("read-back") > 0);
   await mappingRow(ISIN.IND).getByText("Listing changed. Drop the files again to check them with it.").waitFor();
