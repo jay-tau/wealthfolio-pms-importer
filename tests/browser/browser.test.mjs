@@ -1003,11 +1003,11 @@ test("browser turns: a release read-back can settle while an older Settings retr
 test("browser turns: a held targeted listing read-back expires and Settings offers retry", { skip }, async () => {
   await reset();
   await dropFiles(S01());
-  await firstRunPicking({ [ISIN.ETF]: { search: "EXAMC", pick: /^EXAMC\b/ } });
+  await firstRunPicking({ [ISIN.ETF]: { search: "EXAMC", pick: /\bEXAMC\b/ } });
   await settleChecked();
   await changeListing(ISIN.ETF);
   const listing = mappingRow(ISIN.ETF).locator("[data-listing-card]");
-  await listing.getByRole("radio", { name: /^EXETF\b/ }).check();
+  await listing.getByRole("radio", { name: /\bEXETF\b/ }).check();
   await h((isin) => {
     window.harness.speedUpSettingsDeadline();
     window.harness.holdListingReadBack(isin);
@@ -1172,7 +1172,7 @@ test("browser turns: Import waits for Settings' writes: off while a listing chan
   await reset();
   await dropFiles(S01());
   assert.equal(await settle(), "first-run");
-  await firstRunPicking({ [ISIN.ETF]: { search: "EXAMC", pick: /^EXAMC\b/ } });
+  await firstRunPicking({ [ISIN.ETF]: { search: "EXAMC", pick: /\bEXAMC\b/ } });
   await settleChecked();
   const settings = frame.locator('section[aria-label="Settings"]');
   // The write finishes its read-back before the check takes over. Import stays off through both.
@@ -1180,9 +1180,7 @@ test("browser turns: Import waits for Settings' writes: off while a listing chan
   // A listing change, slowed: Import is off while it writes.
   await changeListing(ISIN.ETF);
   const etf = mappingRow(ISIN.ETF).locator("[data-listing-card]");
-  await etf.getByRole("textbox").fill("EXAMC");
-  await etf.getByRole("button", { name: "Search", exact: true }).click();
-  await etf.getByRole("radio", { name: /\bEXAMC\b/ }).check();
+  await etf.getByRole("radio", { name: /\bEXETF\b/ }).check();
   await h(() => window.harness.setLatency(150));
   await h((isin) => window.harness.holdCalls("listAccounts", undefined, "listing read-back", isin), ISIN.ETF);
   await etf.getByRole("button", { name: "Confirm this listing" }).click();
@@ -1407,7 +1405,10 @@ test("browser turns: a Settings write leaves the period refusal as the only verd
   await frame.getByText(/These files cover dates this add-on doesn't handle/).waitFor();
   await changeListing(ISIN.IND);
   const row = mappingRow(ISIN.IND);
-  await row.getByRole("radio", { name: /^EXIND\b/ }).check();
+  await h(() => window.harness.addAsset({ symbol: "EXALT" }));
+  await row.getByRole("textbox").fill("EXALT");
+  await row.getByRole("button", { name: "Search", exact: true }).click();
+  await row.getByRole("radio", { name: /\bEXALT\b/ }).check();
   await row.getByRole("button", { name: "Confirm this listing" }).click();
   await row.getByText("Listing changed.").waitFor();
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
@@ -1835,7 +1836,7 @@ test("browser turns: Settings refreshes after a partial first-run confirmation",
   assert.equal(await frame.locator("[data-verdict]").count(), 0);
 });
 
-test("browser turns: Settings repair settles the pending first-run questions", { skip }, async () => {
+test("browser turns: Settings replacement settles the pending first-run questions", { skip }, async () => {
   await reset();
   await check(S01(), "before removing listing ownership");
   await h(() => window.harness.dropOwnershipKeys("", "EXIND"));
@@ -1843,7 +1844,10 @@ test("browser turns: Settings repair settles the pending first-run questions", {
   await button("Repair EXIND on NSE").waitFor();
   await changeListing(ISIN.IND);
   const row = mappingRow(ISIN.IND);
-  await row.getByRole("radio", { name: /^EXIND\b/ }).check();
+  await h(() => window.harness.addAsset({ symbol: "EXALT" }));
+  await row.getByRole("textbox").fill("EXALT");
+  await row.getByRole("button", { name: "Search", exact: true }).click();
+  await row.getByRole("radio", { name: /\bEXALT\b/ }).check();
   await row.getByRole("button", { name: "Confirm this listing" }).click();
   await settleChecked();
   assert.equal(await button("Repair EXIND on NSE").count(), 0);
@@ -1853,16 +1857,17 @@ test("browser turns: a failed listing refresh preserves the open change card", {
   await reset();
   await dropFiles(S01());
   assert.equal(await settle(), "first-run");
-  await firstRunPicking({ [ISIN.ETF]: { search: "EXAMC", pick: /^EXAMC\b/ } });
+  await firstRunPicking({ [ISIN.ETF]: { search: "EXAMC", pick: /\bEXAMC\b/ } });
   await settleChecked();
   await changeListing(ISIN.IND);
   const row = mappingRow(ISIN.IND);
-  await row.getByRole("textbox").fill("EXIND");
+  await h(() => window.harness.addAsset({ symbol: "EXALT" }));
+  await row.getByRole("textbox").fill("EXALT");
   await row.getByRole("button", { name: "Search", exact: true }).click();
-  await row.getByRole("radio", { name: /^EXIND\b/ }).check();
+  await row.getByRole("radio", { name: /\bEXALT\b/ }).check();
   await changeListing(ISIN.ETF);
   const etf = mappingRow(ISIN.ETF);
-  await etf.getByRole("radio", { name: /^EXETF\b/ }).check();
+  await etf.getByRole("radio", { name: /\bEXETF\b/ }).check();
   await h((isin) => window.harness.failListingRefreshAfterConfirm(isin), ISIN.ETF);
   await etf.getByRole("button", { name: "Confirm this listing" }).click();
   await frame.getByText("Couldn't read the confirmed listings.").waitFor();
@@ -1872,8 +1877,8 @@ test("browser turns: a failed listing refresh preserves the open change card", {
   await h(() => window.harness.clearHooks());
   await frame.getByRole("region", { name: "Settings" }).getByRole("button", { name: "Read Wealthfolio again" }).click();
   await row.getByRole("textbox").waitFor();
-  assert.equal(await row.getByRole("textbox").inputValue(), "EXIND");
-  assert.equal(await row.getByRole("radio", { name: /^EXIND\b/ }).isChecked(), true);
+  assert.equal(await row.getByRole("textbox").inputValue(), "EXALT");
+  assert.equal(await row.getByRole("radio", { name: /\bEXALT\b/ }).isChecked(), true);
 });
 
 test("browser turns: a first-run write waits for the previous Settings refresh", { skip }, async () => {
