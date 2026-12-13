@@ -1824,7 +1824,7 @@ test("browser turns: a later Settings write invalidates an automatic listing sna
   await h((isin) => window.harness.holdSettingsMappingAfterConfirmation(isin), ISIN.IND);
   await card(ISIN.POW).getByRole("button", { name: "Confirm this listing" }).click();
   await frame.waitForFunction(() => window.harness.heldCalls("old settings") > 0);
-  await h((isin) => window.harness.holdCalls("listAccounts", undefined, "later read-back", isin), ISIN.IND);
+  await h((isin) => window.harness.holdSettingsReadBack(isin), ISIN.IND);
   await row.getByRole("button", { name: "Confirm this listing" }).click();
   await frame.waitForFunction(() => window.harness.heldCalls("later read-back") > 0);
   await h(() => window.harness.releaseCalls("old settings"));

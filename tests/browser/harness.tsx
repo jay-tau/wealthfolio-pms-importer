@@ -479,6 +479,18 @@ const harness = {
     };
   },
   /** Every call of this name (and, given one, this first argument) waits until releaseCalls. */
+  holdSettingsReadBack(isin: string) {
+    let saved = false;
+    let reading = false;
+    const waiting: (() => void)[] = [];
+    gates.set("later read-back", waiting);
+    host.hooks.push(async (e) => {
+      if (e.phase === "after" && e.name === "storageSet" && e.args[0] === listingKey(isin)) saved = true;
+      if (saved && e.phase === "before" && e.name === "listAccounts") reading = true;
+      if (reading && e.phase === "before" && e.name === "storageGet" && e.args[0] === "isins"
+        && gates.get("later read-back") === waiting) await new Promise<void>((open) => waiting.push(open));
+    });
+  },
   holdSettingsMappingAfterConfirmation(isin: string) {
     let settingsRead = false;
     host.hooks.push((e) => {

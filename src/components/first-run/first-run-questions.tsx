@@ -275,8 +275,8 @@ function Session({ deps, statement, revision, onDone, onBusy, isCurrent }: { dep
   // Local answers are set only during a write and cleared by the read after it: they stand in for
   // storage only while that read fails.
   const listingQuestions = (state?.listingQuestions ?? []).filter((q) => !answered.has(q.isin));
-  const finished = state !== undefined && !busy && !listingRefusal && !stale && account !== undefined && listingQuestions.length === 0;
-  useLayoutEffect(() => {
+  const finished = state !== undefined && !reading && !busy && !listingRefusal && !stale && account !== undefined && listingQuestions.length === 0;
+  useEffect(() => {
     if (finished && account && !done.current) {
       done.current = true;
       onDone(account.id);
