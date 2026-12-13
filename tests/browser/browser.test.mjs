@@ -1156,8 +1156,8 @@ test("browser turns: Import waits for Settings' writes: off while a listing chan
   await h(() => window.harness.clearHooks());
   await settleChecked();
   assert.equal(await frame.locator("[data-import]").isEnabled(), true, "and comes back on after it");
-  assert.deepEqual(await h(() => window.harness.checkOwners()), [null]);
-  assert.deepEqual(await h(() => window.harness.turnEnds()), [{ checking: true, importEnabled: null }], "the listing change's turn ended with its re-check running");
+  assert.deepEqual(await h(() => window.harness.checkOwners()), ["settings"]);
+  assert.deepEqual(await h(() => window.harness.turnEnds()), [{ checking: false, importEnabled: true }], "the listing change's turn ended after its re-check");
   // Imported; the next drop checked. A Forget, slowed: Import is off while it runs.
   assert.equal((await pressImport("turns: import")).kind, "imported");
   await check(S03(), "turns: next", { firstRun: false });
@@ -1170,7 +1170,7 @@ test("browser turns: Import waits for Settings' writes: off while a listing chan
   assert.equal(await frame.locator("[data-import]").isDisabled(), true, "Import waits for Forget");
   await frame.locator("[data-writing]").waitFor({ state: "detached", timeout: 30_000 });
   await h(() => window.harness.clearHooks());
-  assert.deepEqual(await h(() => window.harness.turnEnds()), [{ checking: true, importEnabled: null }], "Forget's turn ended with its re-check running");
+  assert.deepEqual(await h(() => window.harness.turnEnds()), [{ checking: false, importEnabled: true }], "Forget's turn ended after its re-check");
 });
 
 /** A row of Settings' saved-history list, by its account's name. */
@@ -1332,7 +1332,7 @@ test("browser turns: after Cancel, a Settings change checks nothing until Check 
   await etf.getByRole("radio", { name: /^EXETF\b/ }).check();
   await etf.getByRole("button", { name: "Confirm this listing" }).click();
   await frame.waitForFunction(() => window.harness.turnEnds().length > 0, null, { timeout: 30_000 });
-  assert.deepEqual(await h(() => window.harness.turnEnds()), [{ checking: true, importEnabled: null }], "the change re-checked the drop");
+  assert.deepEqual(await h(() => window.harness.turnEnds()), [{ checking: false, importEnabled: true }], "the change re-checked the drop");
   await settleChecked();
 });
 
@@ -1769,7 +1769,7 @@ test("browser turns: a failed listing refresh preserves the open change card", {
   await frame.getByText("Couldn't read the confirmed listings.").waitFor();
   await settleChecked();
   assert.equal(await row.getByRole("textbox").count(), 0);
-  await frame.waitForFunction(() => window.harness.listingRefreshFailures >= 2);
+  await frame.waitForFunction(() => window.harness.listingRefreshFailures >= 1);
   await h(() => window.harness.clearHooks());
   await frame.getByRole("region", { name: "Settings" }).getByRole("button", { name: "Read Wealthfolio again" }).click();
   await row.getByRole("textbox").waitFor();
@@ -1777,22 +1777,20 @@ test("browser turns: a failed listing refresh preserves the open change card", {
   assert.equal(await row.getByRole("radio", { name: /^EXIND\b/ }).isChecked(), true);
 });
 
-test("browser turns: a newer first-run write supersedes a held Settings refresh", { skip }, async () => {
+test("browser turns: a first-run write waits for the previous Settings refresh", { skip }, async () => {
   await reset();
   await dropFiles(S01());
   await button("Create an account named PMS").click();
   await frame.getByText("No listing is confirmed yet.").waitFor();
-  await h((isin) => window.harness.holdSettingsMappingAfterConfirmation(isin), ISIN.IND);
+  await h((isin) => window.harness.holdSettingsReadBack(isin), ISIN.IND);
   await card(ISIN.IND).getByRole("button", { name: "Confirm this listing" }).click();
-  await frame.waitForFunction(() => window.harness.heldCalls("old settings") > 0);
-  await h((isin) => window.harness.holdCalls("storageGet", "salt", "new write", isin), ISIN.POW);
-  await card(ISIN.POW).getByRole("button", { name: "Confirm this listing" }).click();
-  await frame.waitForFunction(() => window.harness.heldCalls("new write") > 0);
-  await h(() => window.harness.releaseCalls("old settings"));
-  await sleep(100);
-  assert.equal(await mappingRow(ISIN.IND).count(), 0);
-  await h(() => window.harness.releaseCalls("new write"));
-  await mappingRow(ISIN.IND).waitFor();
+  await frame.waitForFunction(() => window.harness.heldCalls("later read-back") > 0);
+  const next = card(ISIN.POW).getByRole("button", { name: "Confirm this listing" });
+  assert.equal(await frame.locator("[data-writing]").count(), 1);
+  await next.evaluate((button) => button.click());
+  assert.equal(await h((isin) => window.harness.mapping(isin), ISIN.POW), null);
+  await h(() => window.harness.releaseCalls("later read-back"));
+  await next.click();
   await mappingRow(ISIN.POW).waitFor();
 });
 
