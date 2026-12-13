@@ -702,7 +702,7 @@ without uninstalling it to regain access.
   add-on keeps a record for is on an asset whose profile is that listing, or whose profile can't be
   read (it rejects, or returns nothing or another asset). A change is also blocked while it can't be
   shown safe: while any account with a record has an open batch (its plan hash names the listings
-  it was planned with, across restarts); while a Forget action is unfinished; while an account with a record is archived (3.13.1 doesn't
+  it was planned with, across restarts); while any listed account's record shows an unfinished Forget; while an account with a record is archived (3.13.1 doesn't
   list an archived account's activities), or archived while its activities are read (the list is
   read again after them; an account listed only then, its activities never read, blocks too), or
   has a record that can't be read; while an account entry Wealthfolio returns can't be read but has
