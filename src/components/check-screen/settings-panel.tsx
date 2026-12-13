@@ -250,8 +250,10 @@ function MappingRow({ deps, row, blocked, notChecked, off, hidden, confirmation,
   );
 }
 
+type SettingsAccounts = Awaited<ReturnType<typeof readSettingsAccounts>>;
+
 /** The accounts Wealthfolio lists that have a record of this add-on, read afresh. */
-function readRows({ records }: Awaited<ReturnType<typeof readSettingsAccounts>>): Row[] {
+function readRows({ records }: SettingsAccounts): Row[] {
   const rows: Row[] = [];
   for (const { account, read: r } of records) {
     if (r.kind === "none") continue;
@@ -289,7 +291,8 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
 }) {
   const [rows, setRows] = useState<Row[] | null | undefined>(undefined);
   const [base, setBase] = useState<{
-    accounts?: Awaited<ReturnType<typeof readSettingsAccounts>>;
+    accounts?: SettingsAccounts;
+    accountBlock?: SettingsAccounts["block"];
     mappings: Awaited<ReturnType<typeof listMappings>>;
     signal: AbortSignal;
   }>();
@@ -333,8 +336,9 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
     refresh.current = controller;
     setStatus(undefined);
     const { signal } = controller;
+    let accountBlock: SettingsAccounts["block"];
     return Promise.all([
-      readWithinDeadline(deps.clock, (readSignal) => readSettingsAccounts(deps.host, deps, readSignal), signal).then((accounts) => {
+      readWithinDeadline(deps.clock, (readSignal) => readSettingsAccounts(deps.host, deps, readSignal, (block) => { accountBlock = block; }), signal).then((accounts) => {
         if (!signal.aborted) setRows(accounts ? readRows(accounts) : null);
         return accounts;
       }),
@@ -343,7 +347,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
         return mappings;
       }),
     ]).then(([accounts, mappings]) => {
-      if (!signal.aborted && mappings) setBase({ accounts, mappings, signal });
+      if (!signal.aborted && mappings) setBase({ accounts, mappings, accountBlock, signal });
     });
   }, [deps]);
 
@@ -368,12 +372,12 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
     const matched = new Set<string>();
     void readWithinDeadline(deps.clock, (signal) => readMappingStatuses(deps.host, base.mappings, base.accounts, signal, (key) => matched.add(key)), scan.signal).then((result) => {
       if (scan.signal.aborted) return;
-      setStatus(result ?? {
-        rows: base.mappings.map(({ isin, listing }) => ({
+      setStatus({
+        rows: result?.rows ?? base.mappings.map(({ isin, listing }) => ({
           isin, listing, profileRead: false,
           locked: listing.assetId !== undefined || matched.has(listingOwnerKey(listing.exchangeMic, listing.symbol)),
         })),
-        block: base.accounts?.block ?? "unprovable",
+        block: base.accountBlock ?? (result ? result.block : "unprovable"),
       });
       if (!result) return;
       return readWithinDeadline(deps.clock, (signal) => {

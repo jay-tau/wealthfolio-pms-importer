@@ -1412,6 +1412,38 @@ test("browser turns: an unfinished import still blocks Change when listing proof
   await h(() => window.harness.releaseCalls("blocked proof"));
 });
 
+test("browser turns: a later account read failure preserves the unfinished import block", { skip }, async () => {
+  await reset();
+  await check(S01(), "unfinished import before a later account read fails");
+  await h(() => window.harness.failNext("checkImport"));
+  assert.equal((await pressImport("later account read failure: staged")).batchOpen, "true");
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  const other = await h((id) => window.harness.addSavedAccount(id, "Beta", 1), await accountOf());
+  const settings = frame.getByRole("region", { name: "Settings" });
+  const block = settingsBlock();
+  for (const failure of ["reject", "expire"]) {
+    await h(({ other, failure }) => {
+      window.harness.clearHooks();
+      if (failure === "reject") window.harness.failAccountRecord(other);
+      else {
+        window.harness.speedUpSettingsDeadline();
+        window.harness.holdCalls("storageGet", `account:${other}`, "later record");
+      }
+      window.harness.reload();
+    }, { other, failure });
+    await settings.getByText("Couldn't read the accounts with a saved history.").waitFor({ timeout: 4_000 });
+    await block.or(settings.getByText("Couldn't check which listings can change.", { exact: false })).waitFor({ timeout: 4_000 });
+    assert.equal(await block.count(), 1, `${failure}: the earlier record still blocks Change`);
+    assert.equal(await settings.getByRole("table", { name: "Confirmed listings" }).isVisible(), true);
+    assert.equal(await block.locator("..").getByRole("button", { name: "Read Wealthfolio again" }).isEnabled(), true);
+    assert.equal(await settings.getByRole("button", { name: /^Change listing for / }).count(), 0);
+    if (failure === "expire") {
+      assert.equal(await h(() => window.harness.heldCalls("later record")), 1);
+      await h(() => window.harness.releaseCalls("later record"));
+    }
+  }
+});
+
 test("browser turns: stalled display data leaves listing proof and other names available", { skip }, async () => {
   await reset();
   await h((isin) => {

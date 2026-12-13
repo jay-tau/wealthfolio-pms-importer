@@ -1674,10 +1674,11 @@ Step 8's reading of the page:
   expired display read leaves only the affected details blank.
   Rows with a recorded asset or a matching imported trade show "Locked: has imported activities" and no
   Change button. A record showing an unfinished import or Forget hides all Change buttons and shows
-  one reason above the table. If the status scan expires or cannot finish its checks, the table keeps
-  the mappings, locks and unfinished records it already found. Without a known block, rows whose
-  status could not be checked show "Not checked yet" and offer Change. "Read Wealthfolio again"
-  beside the notice checks Settings for changes, including an operation finished elsewhere.
+  one reason above the table, even if a later account record read fails or expires. If the status
+  scan expires or cannot finish its checks, the table keeps the mappings, locks and unfinished
+  records it already found. Without a known block, rows whose status could not be checked show
+  "Not checked yet" and offer Change. "Read Wealthfolio again" beside the notice checks Settings
+  for changes, including an operation finished elsewhere.
   The button is off during a write. When a write takes the turn, it cancels any Settings refresh
   already running, including status and display reads. It also cancels pending Change checks and
   change-card searches. A cancelled check or search returns the row to idle. The cancelled reads

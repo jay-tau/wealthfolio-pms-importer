@@ -741,18 +741,21 @@ export async function changeBlock(host: HostPort, mapping: StoredListing, sessio
 /** Whether an ISIN has imported activities, or can't be shown not to (changeBlock's reasons). */
 export const hasImportedActivities = async (host: HostPort, mapping: StoredListing, session?: Session) => (await changeBlock(host, mapping, session)) !== undefined;
 
-export async function readSettingsAccounts(host: HostPort, session: Session, signal?: AbortSignal) {
+type SettingsAccountBlock = "open-batch" | "forgetting";
+
+export async function readSettingsAccounts(host: HostPort, session: Session, signal?: AbortSignal, onBlock?: (block: SettingsAccountBlock) => void) {
   signal?.throwIfAborted();
   const list = await readAccounts(host);
   const records = [];
-  let block: "open-batch" | "forgetting" | undefined;
+  let block: SettingsAccountBlock | undefined;
   for (const account of list.accounts) {
     signal?.throwIfAborted();
     const read = await readRecord(host, account.id, session);
     records.push({ account, read });
-    if (read.kind === "ok") {
-      if (read.record.forgetting) block ??= "forgetting";
-      else if (read.record.batch) block ??= "open-batch";
+    if (block === undefined && read.kind === "ok") {
+      if (read.record.forgetting) block = "forgetting";
+      else if (read.record.batch) block = "open-batch";
+      if (block !== undefined && !signal?.aborted) onBlock?.(block);
     }
   }
   return { records, unreadable: unreadableAccounts(list), block };
