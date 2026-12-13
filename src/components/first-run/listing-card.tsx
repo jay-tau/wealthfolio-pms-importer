@@ -93,7 +93,7 @@ export function ListingCard({
     );
   };
   return (
-    <Card data-listing-card="">
+    <Card data-listing-card="" data-isin={isin}>
       <CardHeader>
         <CardTitle>{name}</CardTitle>
         <CardDescription>

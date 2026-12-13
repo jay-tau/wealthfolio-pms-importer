@@ -1,4 +1,4 @@
-import { findSeededListingRadio } from "../spike/realhost-runner.mjs";
+import { actOnSeededListing } from "../spike/realhost-runner.mjs";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
@@ -285,18 +285,33 @@ test("relay checks every upstream connection and latches a route change before d
   assert.deepEqual(calls, ["route", "dial", "route", "dial", "route", "relay close", "container", "bridge", "browser"]);
 });
 
-test("the real-host listing picker matches the entire canonical NSE ticker", async () => {
+test("the real-host picker matches whole tickers and never acts on the next card after removal", (t) => {
+  const clicks = [];
   const radio = (symbol) => ({
-    getAttribute: async (name) => name === "data-symbol" ? symbol : null,
+    checked: false,
+    getAttribute: () => symbol,
+    click() { this.checked = true; clicks.push(symbol); },
   });
-  const spaced = radio("EXIND ALT");
-  const plain = radio("EXIND");
-  const nul = radio("EXIND\0ALT");
-  const card = {
-    locator: () => ({ all: async () => [spaced, plain, nul] }),
+  const makeCard = (isin) => {
+    const radios = [radio("EXIND ALT"), radio("EXIND"), radio("EXIND\0ALT")];
+    return {
+      dataset: { isin }, textContent: "",
+      querySelectorAll: (selector) => selector === "button"
+        ? [{ textContent: "Confirm this listing", click: () => clicks.push(isin) }]
+        : radios,
+    };
   };
-  assert.equal(await findSeededListingRadio(card, "EXIND"), plain);
-  assert.equal(await findSeededListingRadio(card, "EXIND ALT"), spaced);
-  assert.equal(await findSeededListingRadio(card, "EXIND\0ALT"), nul);
-  assert.equal(await findSeededListingRadio(card, "EXIN"), undefined);
+  const first = makeCard("INE000X01014");
+  const next = makeCard("INE000Y01012");
+  const cards = [first, next];
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { querySelectorAll: () => cards } });
+  t.after(() => { delete globalThis.document; });
+  const target = { isin: first.dataset.isin, symbol: "EXIND" };
+  actOnSeededListing(target);
+  cards.shift();
+  assert.equal(actOnSeededListing(target), undefined);
+  for (const symbol of ["EXIND ALT", "EXIND\0ALT"]) actOnSeededListing({ isin: next.dataset.isin, symbol });
+  assert.deepEqual(clicks, ["EXIND", "EXIND ALT", "EXIND\0ALT"]);
+  assert.equal(actOnSeededListing({ isin: next.dataset.isin, symbol: "EXIND ALT" }), "confirmed");
+  assert.equal(clicks.at(-1), next.dataset.isin);
 });
