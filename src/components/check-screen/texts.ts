@@ -82,7 +82,7 @@ export const IMPORT_STAGES: Record<ImportStage, string> = {
   import: "Sending the activities to Wealthfolio",
   wait: "Waiting for Wealthfolio's holdings to match the statement. This usually takes a few seconds. Waiting stops after two minutes.",
   "read-back": "Reading the stored activities back and checking them",
-  publish: "Saving the checkpoint",
+  publish: "Saving the import history",
 };
 
 const KIND_WORDS: Record<string, [string, string]> = {
@@ -191,7 +191,6 @@ export const TEXT = {
   listingRecheck: "Listing changed; checking the files again.",
   listingChanged: "Listing changed.",
   clearAsset: "Clear the deleted asset from this security's listing",
-  cleared: "Cleared. Drop the files again.",
   notCleared: "Wealthfolio doesn't say for certain that the asset is gone, so nothing was cleared.",
 };
 

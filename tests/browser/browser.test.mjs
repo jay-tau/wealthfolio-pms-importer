@@ -757,6 +757,7 @@ test("browser listings: listing-spelling's way out: release the unsent import, c
   await c.getByRole("button", { name: "Confirm this listing" }).click();
   await mappingRow(ISIN.IND).getByText("Listing changed.").waitFor();
   assert.equal((await h((i) => window.harness.mapping(i), ISIN.IND)).symbol, "EXIND");
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
   await settleChecked();
   assert.equal((await screen()).importEnabled, true);
   const o = await pressImport("after the change");
@@ -1155,6 +1156,7 @@ test("browser turns: Import waits for Settings' writes: off while a listing chan
   await h(() => window.harness.clearHooks());
   await settleChecked();
   assert.equal(await frame.locator("[data-import]").isEnabled(), true, "and comes back on after it");
+  assert.deepEqual(await h(() => window.harness.checkOwners()), [null]);
   assert.deepEqual(await h(() => window.harness.turnEnds()), [{ checking: true, importEnabled: null }], "the listing change's turn ended with its re-check running");
   // Imported; the next drop checked. A Forget, slowed: Import is off while it runs.
   assert.equal((await pressImport("turns: import")).kind, "imported");
@@ -1406,12 +1408,13 @@ test("browser: Clear removes the deleted asset of the security its refusal names
   assert.equal(await frame.getByRole("button", { name: "Clear the deleted asset from this security's listing" }).nth(0).isDisabled(), true, "the other Clear waits");
   assert.equal(await frame.locator('section[aria-label="Settings"]').getByRole("button", { name: /^Change listing for / }).first().isDisabled(), true, "Settings waits");
   assert.equal(await frame.locator('input[type="file"]').isDisabled(), true, "the drop zone waits");
-  await frame.getByText("Cleared. Drop the files again.").waitFor({ timeout: 30_000 });
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  await settleChecked();
   await h(() => window.harness.clearHooks());
   assert.equal((await h((i) => window.harness.mapping(i), ISIN.POW)).assetId, null);
   assert.equal((await h((i) => window.harness.mapping(i), ISIN.IND)).assetId, ind, "the other's binding stays");
-  // The files again: only IND's deleted asset is refused now.
-  const again = await check(S01(), "deleted assets: after Clear", { firstRun: false });
+  // The automatic check now refuses only IND’s deleted asset.
+  const again = await screen();
   assert.deepEqual(again.blockers.filter((b) => b === "asset-deleted").length, 1, JSON.stringify(again.blockers));
 });
 
@@ -1730,6 +1733,65 @@ test("browser turns: Settings refreshes after a partial first-run confirmation",
   await mappingRow(ISIN.IND).waitFor({ timeout: 10_000 });
   await card(ISIN.ETF).getByRole("button", { name: "Confirm this listing" }).waitFor();
   assert.equal(await frame.locator("[data-verdict]").count(), 0);
+});
+
+test("browser turns: Settings repair settles the pending first-run questions", { skip }, async () => {
+  await reset();
+  await check(S01(), "before removing listing ownership");
+  await h(() => window.harness.dropOwnershipKeys("", "EXIND"));
+  await dropFiles(S01());
+  await button("Repair EXIND on NSE").waitFor();
+  await changeListing(ISIN.IND);
+  const row = mappingRow(ISIN.IND);
+  await row.getByRole("radio", { name: /^EXIND\b/ }).check();
+  await row.getByRole("button", { name: "Confirm this listing" }).click();
+  await settleChecked();
+  assert.equal(await button("Repair EXIND on NSE").count(), 0);
+});
+
+test("browser turns: a failed listing refresh preserves the open change card", { skip }, async () => {
+  await reset();
+  await dropFiles(S01());
+  assert.equal(await settle(), "first-run");
+  await firstRunPicking({ [ISIN.ETF]: { search: "EXAMC", pick: /^EXAMC\b/ } });
+  await settleChecked();
+  await changeListing(ISIN.IND);
+  const row = mappingRow(ISIN.IND);
+  await row.getByRole("textbox").fill("EXIND");
+  await row.getByRole("button", { name: "Search", exact: true }).click();
+  await row.getByRole("radio", { name: /^EXIND\b/ }).check();
+  await changeListing(ISIN.ETF);
+  const etf = mappingRow(ISIN.ETF);
+  await etf.getByRole("radio", { name: /^EXETF\b/ }).check();
+  await h((isin) => window.harness.failListingRefreshAfterConfirm(isin), ISIN.ETF);
+  await etf.getByRole("button", { name: "Confirm this listing" }).click();
+  await frame.getByText("Couldn't read the confirmed listings.").waitFor();
+  await settleChecked();
+  assert.equal(await row.getByRole("textbox").count(), 0);
+  await h(() => window.harness.clearHooks());
+  await frame.getByRole("region", { name: "Settings" }).getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await row.getByRole("textbox").waitFor();
+  assert.equal(await row.getByRole("textbox").inputValue(), "EXIND");
+  assert.equal(await row.getByRole("radio", { name: /^EXIND\b/ }).isChecked(), true);
+});
+
+test("browser turns: a newer first-run write supersedes a held Settings refresh", { skip }, async () => {
+  await reset();
+  await dropFiles(S01());
+  await button("Create an account named PMS").click();
+  await frame.getByText("No listing is confirmed yet.").waitFor();
+  await h((isin) => window.harness.holdSettingsMappingAfterConfirmation(isin), ISIN.IND);
+  await card(ISIN.IND).getByRole("button", { name: "Confirm this listing" }).click();
+  await frame.waitForFunction(() => window.harness.heldCalls("old settings") > 0);
+  await h((isin) => window.harness.holdCalls("storageGet", "salt", "new write", isin), ISIN.POW);
+  await card(ISIN.POW).getByRole("button", { name: "Confirm this listing" }).click();
+  await frame.waitForFunction(() => window.harness.heldCalls("new write") > 0);
+  await h(() => window.harness.releaseCalls("old settings"));
+  await sleep(100);
+  assert.equal(await mappingRow(ISIN.IND).count(), 0);
+  await h(() => window.harness.releaseCalls("new write"));
+  await mappingRow(ISIN.IND).waitFor();
+  await mappingRow(ISIN.POW).waitFor();
 });
 
 test("browser turns: Confirm all locks file controls through read-back", { skip }, async () => {

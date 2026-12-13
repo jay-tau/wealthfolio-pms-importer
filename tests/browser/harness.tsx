@@ -150,6 +150,8 @@ const refusalShows = () =>
   document.querySelector('[data-verdict="differs"]') !== null && document.querySelector("[data-writing]") === null;
 
 let host: FakeHost;
+const checkOwners: (string | null)[] = [];
+const onCheckStart = (owner: string | undefined) => checkOwners.push(owner ?? null);
 let deps: HostDeps;
 let generation = 0;
 const root = createRoot(document.getElementById("root")!);
@@ -178,7 +180,7 @@ function reset(): void {
   deps = { host, clock, random: fakeRandom(), locks: new KeyedQueue(), holds: new PendingHolds() };
   generation++;
   // Tests can upload as soon as reset returns, so commit the new chooser before returning.
-  flushSync(() => root.render(<ImportPage key={generation} deps={deps} spawn={spawn} />));
+  flushSync(() => root.render(<ImportPage key={generation} deps={deps} spawn={spawn} onCheckStart={onCheckStart} />));
 }
 
 /** The page reloaded on the same Wealthfolio: a new lock queue and holds, the listeners gone. */
@@ -186,7 +188,7 @@ function reload(): void {
   host.restart();
   deps = { ...deps, locks: new KeyedQueue(), holds: new PendingHolds() };
   generation++;
-  root.render(<ImportPage key={generation} deps={deps} spawn={spawn} />);
+  root.render(<ImportPage key={generation} deps={deps} spawn={spawn} onCheckStart={onCheckStart} />);
 }
 
 const harness = {
@@ -322,6 +324,7 @@ const harness = {
    */
   watchTurnEnds() {
     turnEnds.length = 0;
+    checkOwners.length = 0;
     turnWatch?.disconnect();
     turnWatch = new MutationObserver((records) => {
       for (const r of records) {
@@ -334,6 +337,7 @@ const harness = {
     turnWatch.observe(document.getElementById("root")!.firstElementChild!, { attributes: true, attributeFilter: ["data-writing"], attributeOldValue: true });
   },
   turnEnds: () => [...turnEnds],
+  checkOwners: () => [...checkOwners],
   /**
    * React's renders are held from the moment the next result of this job kind ("parse" or
    * "analyse") reaches the page, until releaseRenders: what the page sets from it waits unshown.
@@ -376,6 +380,13 @@ const harness = {
    * Every read of the confirmed listings' index rejects, until clearHooks: Settings' own read
    * (its listings list) fails, and nothing a check or an import does reads it.
    */
+  failListingRefreshAfterConfirm(isin: string) {
+    let armed = false;
+    host.hooks.push((e) => {
+      if (e.phase === "after" && e.name === "storageSet" && e.args[0] === listingKey(isin)) armed = true;
+      if (armed && e.phase === "before" && e.name === "storageGet" && e.args[0] === "isins") throw new Error("unreachable");
+    });
+  },
   failListingsIndex() {
     host.hooks.push((e) => {
       if (e.phase === "before" && e.name === "storageGet" && e.args[0] === "isins") throw new Error("unreachable");
@@ -448,13 +459,28 @@ const harness = {
     };
   },
   /** Every call of this name (and, given one, this first argument) waits until releaseCalls. */
-  holdCalls(name: string, arg?: string, label = "", afterListingWrite?: string) {
+  holdSettingsMappingAfterConfirmation(isin: string) {
+    let settingsRead = false;
+    host.hooks.push((e) => {
+      if (e.phase === "before" && e.name === "storageGet" && e.args[0] === "isins" && host.storage.has(listingKey(isin))
+        && !document.querySelector("[data-writing]")) settingsRead = true;
+    });
+    const waiting: (() => void)[] = [];
+    gates.set("old settings", waiting);
+    host.hooks.push(async (e) => {
+      if (settingsRead && e.phase === "after" && e.name === "storageGet" && e.args[0] === listingKey(isin)
+        && gates.get("old settings") === waiting && waiting.length === 0) {
+        await new Promise<void>((open) => waiting.push(open));
+      }
+    });
+  },
+  holdCalls(name: string, arg?: string, label = "", afterListingWrite?: string, phase: "before" | "after" = "before") {
     let armed = afterListingWrite === undefined;
     const waiting: (() => void)[] = [];
     gates.set(label, waiting);
     host.hooks.push(async (e) => {
       if (e.phase === "after" && e.name === "storageSet" && afterListingWrite !== undefined && e.args[0] === listingKey(afterListingWrite)) armed = true;
-      if (armed && e.phase === "before" && e.name === name && (arg === undefined || e.args[0] === arg) && gates.get(label) === waiting) {
+      if (armed && e.phase === phase && e.name === name && (arg === undefined || e.args[0] === arg) && gates.get(label) === waiting) {
         await new Promise<void>((open) => waiting.push(open));
       }
     });

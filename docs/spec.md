@@ -1569,13 +1569,12 @@ Step 8's reading of the page:
   every listing confirmed), the check starts after the turn is released. The account the questions
   settle is the one checked and imported into.
 - **Check screen.** As in step 3 above and §6: every check C1–C11, the refusals of no check, and
-  the host's refusals (a deleted asset's with a button that clears it, §5, then the files are
-  dropped again). A drop the import would recover (§7.2) says it finishes an unfinished import, and
+  the host's refusals (a deleted asset's with a button that clears it, §5, then the selected files are checked again). A drop the import would recover (§7.2) says it finishes an unfinished import, and
   its button reads "Finish the import". A drop held by an unsettled submission (§7.2) shows the
   time left on the session's clocks, counting down, and "Check again".
 - **Import.** Shown with every check screen, disabled unless the evaluation is importable. While
   it runs, its stage shows (checking everything again, saving the plan, sending, reading back,
-  waiting for the holdings, saving the checkpoint), and nothing else can be dropped or pressed: it
+  waiting for the holdings, saving the import history), and nothing else can be dropped or pressed: it
   can't be cancelled, since it holds the account's lock and writes. Its outcome: imported (how many
   activities, or that nothing new was sent; that the holdings match when they were checked); changed
   or refused on step 1's rerun (the new evaluation shown, with why nothing was imported); failed
