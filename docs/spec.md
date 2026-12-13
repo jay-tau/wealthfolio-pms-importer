@@ -787,12 +787,22 @@ without uninstalling it to regain access.
   ambiguous share classes for explicit review. Preselection requires a verified kind. An INF
   security listed as an ETF or named with ETF or BEES can match a provider result labeled as a
   share. Existing assets of unknown kind require explicit confirmation.
+- If a card has an eligible result and no preselection, it says why the add-on left it unselected
+  and what to check before confirming a listing. An unavailable table, a missing row, several matches,
+  conflicting results, or a ticker, name or kind the add-on couldn't verify each has its own text.
+  An exact ticker needs an eligible result before the explanation asks about names or multiple
+  matches. If none of those results has the right kind, the explanation asks about the kind.
+  Known damage to the table calls for reinstalling the add-on.
 - Confirm all matched captures visibly preselected ISIN and listing pairs at the click, excluding
   cards with a manual search or pick or an existing mapping, and stops at the first invalidated
   pair, refusal, failed write read-back or failed page read, including reranking cards settled
   when that read landed. Each confirmed pair is reconciled before the next write. A failed batch
   reconciliation or read-back disables answers until reconciliation succeeds. “Read Wealthfolio again”
   requests reconciliation, as can a later Settings write. Pending searches report failures on their own cards.
+  Near Confirm all matched, the page counts securities that still need a manual pick. The count
+  includes settled cards that have neither an eligible selection nor a Repair action. It follows the current
+  drop's cards as results arrive or are ranked again. A typed search can preselect an eligible
+  result, and picking one by hand also takes the card out of the count.
 
 ## 6. Checks
 
@@ -1270,7 +1280,7 @@ the `isins` index for the mapped ISINs).
      step 1 read before anything is sent): the statement itself (every figure the checks compare, so
      a printed figure changed within a check's tolerance still counts; the client code aside, which
      the fingerprint stands for), the report, the whole analysis, the replay's totals, the listings,
-     the account's facts, the record as stored, the host's refusals (the statements' saved choice
+     which listings lack recorded imports, the account's facts, the record as stored, the host's refusals (the statements' saved choice
      among them: it must name this account, `chosen-elsewhere`), today in Wealthfolio's zone and the
      timezone setting as read. Any change shows the screen again, also one that leaves every result
      the same: a new day, another currency that fails C3 too, or "UTC" for an unset zone.) The drop
@@ -1452,8 +1462,13 @@ Forget the account.
    (C2's period gate comes first, as in evaluation): they're refused, with C2's description, before
    anything is read or written, the salt included.
    - Account: pick an empty account that passes C3, or one matching §7.2 recovery, or create one with
-     `{ name: "PMS", accountType: "SECURITIES", currency: "INR", trackingMode: "TRANSACTIONS",
-     isDefault: false, isActive: true, isArchived: false }` (exact payload confirmed by the spike).
+     `{ name, accountType: "SECURITIES", currency: "INR", trackingMode: "TRANSACTIONS",
+     isDefault: false, isActive: true, isArchived: false }`. The name field starts with "PMS".
+     Trim the entered name using Wealthfolio's whitespace rule. Require 2 to 50 UTF-16 code units
+     after trimming so the name can be saved in Wealthfolio's account editor. The SDK checks that
+     the name is non-blank and allows duplicates. The add-on remembers the account by ID, so the user
+     can rename it later in Wealthfolio. Account labels and create notices keep spaces inside the name.
+     [Wealthfolio 3.13.1 account editor schema](https://github.com/wealthfolio/wealthfolio/blob/e9410048b7291e4c308cf2cceeb66e6570a90f75/apps/frontend/src/lib/schemas.ts#L93-L103).
    - Listings: one card per ISIN (§5). Eligible results and results whose only blocker is ownership by another
      security are visible. Expand Show other results to inspect the remaining results and why
      they are unavailable.
@@ -1492,18 +1507,21 @@ Forget the account.
    which). Creating is serialised per client on the page's queue, so a second click returns the
    account the first one made; a choice found saved when a create first looks (another tab's, made
    since the screen's read) stands, nothing is created, and the screen says so ("Another tab has
-   already chosen an account for these statements, and that choice stands."). Each Create notice is
-   tied to its account and reconciled with the choice every read shows: "that choice stands" only
-   while a choice does (gone since, the picker asks again, unannounced), and a notice asking to
-   choose below gives way to it only for another account than the notice's own (a create whose
-   choice write landed though its reply was lost, its retry failing, finds its own account chosen:
-   no notice); and a create is pending from the moment it's sent: while it is, no other create for
+   already chosen an account for these statements, and that choice stands."). A Create notice about
+   a confirmed account is tied to its ID. Each read reconciles notices with the remembered choice.
+   "That choice stands" stays visible while the choice does (gone since, the picker asks again,
+   unannounced). A notice asking to choose below gives way to it if the read finds another account
+   chosen. A read that finds the returned ID already remembered clears the notice that the choice
+   couldn't be saved. If the choice later goes away, the notice and its mark stay cleared.
+   A create is pending from the moment it's sent: while it is, no other create for
    this client is sent, from these questions or a new drop's, until a read settles it (below). When
-   Wealthfolio's reply to a create is lost, the account may exist: the screen refreshes the choices
-   (where it's offered as an empty account) before another create, saying so; when the choice can't
-   be saved, it's retried once with the known ID (a re-read that already names the created account
-   is the first write, which landed and lost its reply: remembered), then the account is offered to
-   pick. The note is shown with the account question. Each listing card appears until its ISIN has a
+   Wealthfolio's reply to a create is lost, the account may exist. The screen refreshes the choices
+   before another create. When the choice can't be saved, the add-on retries once with the known
+   ID (a re-read that already names the created account is the first write, which landed and lost
+   its reply). If the choice still can't be saved and the returned ID is still offered, its row
+   is marked “Just created”. The notice points to that mark. Choosing the row runs the same
+   checks as any account choice. The note is
+   shown with the account question. Each listing card appears until its ISIN has a
    stored mapping whose listing's owner key names it (a missing one or another ISIN's, which the
    import refuses, reopens the card: confirming the same listing claims a missing one again; another
    listing is a mapping change, §5); a confirmation's refusal is the card's own, apart from its
@@ -1533,16 +1551,30 @@ Forget the account.
    may still land (3.13.1's client gives `create_account` 60 seconds, the default "interactive"
    budget, and doesn't cancel it), so Create stays off across reads, with a fixed text, until this
    client's choice is saved or a read begins at least two minutes after the create was sent, on the
-   monotonic clock. A new account named PMS proves nothing (another client may have made it, and
-   3.13.1 picks an account's ID itself, so none can be matched to the create): it's offered to pick
-   like any empty account, while Create stays off. The hold is kept for the page (a new drop's
-   questions keep it); a reload forgets it (in-memory only). A create that fails before it's sent
-   holds nothing. A new drop starts the questions afresh, that hold aside.
+   monotonic clock. The notice says Wealthfolio hasn't confirmed the create. The hold line says the
+   account may still appear and gives the retry instructions. Before a new drop's first successful
+   read, identifying the same client restores the unconfirmed notice and its warning, even if the
+   rest of the read fails. The warning about shared names appears once and asks the user to check
+   any account they choose. The unconfirmed notice and warning stay visible through a refused
+   account choice and after the hold expires, until a choice is saved or a new create supersedes
+   the attempt. While "that choice stands" is shown, the unconfirmed notice and warning are hidden.
+   The user can still press Read Wealthfolio again if the read failed. A new account is offered like
+   any empty account, while Create stays off. The hold is kept for the page (a new drop's questions
+   keep it). A reload forgets it (in-memory only). A create that fails before it's sent holds nothing.
+   A new drop starts the questions afresh, that hold aside.
 3. **Check screen.** A verdict line ("Matches the statement up to 19/11/2026" or "Doesn't match: 2
    problems"), the checks with ticks or crosses, activities to add grouped by day when the drop is
    importable, and counts of
    already-imported rows and settlements of earlier trades. A totals block compares cash, cost and
-   realised gain with the statement.
+   realised gain with the statement. When the drop can be imported, the screen lists traded
+   securities with no imported activities recorded yet, using the evaluation's existing reads.
+   A saved asset binding or a stored trade found for this drop counts as a recorded import. An
+   asset named only in an unfinished batch does not count. The list shows the exchange and ticker
+   ("NSE · TICKER" or "BSE · TICKER") and the name from the statement. Before a new import, it
+   says that listings with imported activities stay locked and points to Settings → Confirmed
+   listings to check any wrong listing. On recovery it explains
+   that Settings blocks changes while the import is unfinished. The screen leaves out an empty
+   list and hides the list while an import runs and after an import fails, until a fresh evaluation.
 4. **Import.** One button, disabled while any check fails. Then §7.2 steps 3–4, the host check (§6)
    and a result line.
 
@@ -1649,20 +1681,22 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   Account does; no import of the add-on's writes one.
 - Parsers keep only allowlisted columns (§2.1). The client code is kept in memory for C2 and stored
   only as a salted hash.
-- Record IDs and name hashes are hashes; comments are fixed strings; a created account is named
-  "PMS".
-- The page shows positions, days and counts with fixed text only (step 8's reading): the files'
+- Record IDs and name hashes are hashes. Comments are fixed strings. A new account takes the name
+  entered by the user.
+- The page shows positions, days and counts with fixed text (step 8's reading): the files'
   positions, reports, records, lines and columns; days (a period's ends, the compared dates in C2
   period or as-of mismatches, the days to download, an
   unfinished import's period, a stored balance's date, the days activities are added on, each
   `DD/MM/YYYY`, a day being a position in time); counts the add-on computes; and Wealthfolio's own
-  account names. Never a figure from the files (an amount, quantity, price or balance), a name, an
+  account names and the name the user entered for a new account. Never a figure from the files (an amount, quantity, price or balance), a name, an
   ISIN, a client code or any other text from them, and never a file name: so nothing a screenshot
   of the page, or a test's failure dump, shows can carry them. The exceptions are a security's
   listing, where the user must know which security it is: a listing card of the first-run questions
   (§5) shows the security's printed name and ISIN, without which the user couldn't confirm its
   listing; and Settings' confirmed listings show each mapping's ISIN and its listing's symbol, and a
-  listing change's card that ISIN and symbol (it has no printed name: no drop is needed). Add-on logs,
+  listing change's card that ISIN and symbol (it has no printed name: no drop is needed). The check
+  screen shows the exchange, ticker and statement name for traded listings without recorded imports.
+  Add-on logs,
   error messages, parser problems and host errors carry only file positions, rows, columns and fixed
   labels, with the compared dates allowed in C2 parser findings about periods and as-of dates.
   File names and other cell values are excluded. A host error (step 7) is a fixed description

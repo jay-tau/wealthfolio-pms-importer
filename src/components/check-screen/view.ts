@@ -2,10 +2,8 @@
 // it can be tested without rendering. Every text is fixed (texts.ts) or built from positions: a
 // file's position, report, record, line and column, a day (a position in time: a stored key's date,
 // the days to download, an unfinished import's period, the drop's own period), and counts the
-// add-on computes. Never a figure (an amount, quantity, price or balance), a name, an ISIN, a client
-// code or any other text from the files, and never a file name (spec §10, step 8's reading). The one
-// place a security's printed name and ISIN appear is its listing card in the first-run questions
-// (spec §5), where the user confirms its NSE listing.
+// add-on computes. The list of listings without recorded imports also shows the statement's security
+// names. The view excludes statement figures, ISINs, client codes and file names (spec §10).
 
 import type { CheckId, CheckStatus, Finding } from "../../core/index.ts";
 import { type Blocker, type ChangeBlock, type ConfirmResult, type Evaluation, type ForgetOutcome, type HostDeps, type ReleaseOutcome, PendingHolds, blockerText } from "../../host/index.ts";
@@ -162,6 +160,8 @@ export interface Summary {
   recovery: boolean;
   /** Whether the import waits for Wealthfolio's holdings to match (spec §6). */
   holdingsCheck: boolean;
+  /** Traded listings with no recorded import in the evaluation. */
+  lockingListings: { label: string; name: string }[];
 }
 
 export function summary(evaluation: Evaluation): Summary | undefined {
@@ -181,9 +181,18 @@ export function summary(evaluation: Evaluation): Summary | undefined {
     const words = order.filter((k) => kinds.has(k)).map((k) => TEXT.kindCount(k, kinds.get(k)!));
     return { day: day(d), count: [...kinds.values()].reduce((s, n) => s + n, 0), kinds: words.join(", ") };
   });
+  const lockingListings: Summary["lockingListings"] = [];
+  if (evaluation.importable && evaluation.unimportedIsins.length > 0) {
+    const names = new Map(evaluation.built.trades.map(({ isin, trade }) => [isin, trade.name]));
+    for (const isin of evaluation.unimportedIsins) {
+      const { exchangeMic, symbol } = evaluation.listings[isin];
+      lockingListings.push({ label: `${exchangeMic === "XBOM" ? "BSE" : "NSE"} · ${symbol}`, name: names.get(isin)! });
+    }
+  }
   return {
     period: { from: day(a.from), to: day(a.to) }, days, toAdd: a.toSend.length, alreadyImported: a.alreadyImported.length,
     settlements: a.pairing.carryIns.length, pending: a.pendingAtTo.length, recovery: a.batch.kind === "recovery", holdingsCheck: a.holdingsCheck,
+    lockingListings,
   };
 }
 

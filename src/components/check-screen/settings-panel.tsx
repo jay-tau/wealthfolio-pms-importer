@@ -14,7 +14,7 @@ import {
   type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, type StoredListing, HostError, changeBlock, confirmListing, currentBseScrip, forgetAccount,
   listMappings, readAccounts, readListing, readRecord, releaseBatch, searchListings, serializeListing, suggestListings, validAccountId,
 } from "../../host/index.ts";
-import { ListingCard } from "../first-run/listing-card.tsx";
+import { ListingCard, type ListingPick } from "../first-run/listing-card.tsx";
 import { TEXT } from "./texts.ts";
 import { changeBlockText, changeText, forgetText, releaseText } from "./view.ts";
 
@@ -70,7 +70,7 @@ function MappingRow({ deps, isin, listing, off, hidden, confirmation, onOpen, on
 }) {
   const [phase, setPhase] = useState<"idle" | "checking" | "open">("idle");
   const [said, setSaid] = useState<string | undefined>(undefined);
-  const [card, setCard] = useState<{ suggestions?: ListingSuggestions; searching: boolean; search: number; problem?: string }>({ searching: false, search: 0 });
+  const [card, setCard] = useState<{ suggestions?: ListingSuggestions; pick?: ListingPick; searching: boolean; search: number; problem?: string }>({ searching: false, search: 0 });
   const [busy, setBusy] = useState(false);
   const [discrepancy, setDiscrepancy] = useState<{ listing: StoredListing; scrip: string }>();
   useEffect(() => {
@@ -199,6 +199,8 @@ function MappingRow({ deps, isin, listing, off, hidden, confirmation, onOpen, on
             suggestions={card.suggestions}
             searching={card.searching}
             searchId={card.search}
+            pick={card.pick}
+            onPick={(pick) => setCard((current) => ({ ...current, pick }))}
             busy={off || busy}
             problem={confirmation?.text ?? card.problem}
             onSearch={(text) => {
@@ -367,7 +369,7 @@ export function SettingsPanel({ deps, disabled, registerRefresh, listingRechecki
         {(rows ?? []).map(({ account, state, releasable }) => (
           <li key={account.id} className="flex flex-col gap-2">
             <span>
-              {account.name}
+              <span className="whitespace-pre-wrap break-words">{account.name}</span>
               {state !== "history" && <span className="text-muted-foreground text-sm"> ({state === "unfinished" ? TEXT.unfinished : state === "forgetting" ? TEXT.forgetting : TEXT.unreadableRecord})</span>}
             </span>
             <div className="flex flex-wrap gap-2">

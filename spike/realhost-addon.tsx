@@ -172,7 +172,7 @@ async function probe(api: AddonContext["api"]): Promise<Log> {
     if (!drop.statement) throw new Error("the fixture didn't parse");
     const statement = drop.statement;
     const first = await firstRunState(deps, statement);
-    const created = await createAccount(timed, deps.locks, first.fingerprint, deps.clock, deps);
+    const created = await createAccount(timed, deps.locks, first.fingerprint, "PMS", deps.clock, deps);
     if (!created.ok) throw new Error(`create: ${created.reason}`);
     accountId = created.account.id;
     const symbols: Record<string, string> = { INE000X01014: "EXIND", INE000Y01012: "EXPOW", INF000Z01018: "EXETF" };

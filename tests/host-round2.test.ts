@@ -643,7 +643,7 @@ test("C22: this client's record doesn't make a malformed account usable; a creat
   for (const reply of [{ id: "acct-new" }, { id: "acct-new", name: "PMS", isActive: true }]) {
     const h = new FakeHost();
     h.createAccount = async () => reply as never;
-    const r = await createAccount(h, new KeyedQueue(), fp);
+    const r = await createAccount(h, new KeyedQueue(), fp, "PMS");
     assert.ok(!r.ok && r.reason === "uncertain", JSON.stringify(reply));
     assert.equal(h.storage.size, 0, "nothing remembered");
   }

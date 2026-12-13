@@ -419,7 +419,7 @@ test("tab rule: choosing re-reads the account's record, and creating re-reads th
     host.hooks.push((e) => {
       if (e.name === "createAccount" && e.phase === "after") host.storage.set(`client:${fp}`, "acct-other");
     });
-    const r = await createAccount(host, new KeyedQueue(), fp);
+    const r = await createAccount(host, new KeyedQueue(), fp, "PMS");
     assert.ok(!r.ok && r.reason === "not-remembered", JSON.stringify(r));
     assert.equal(host.storage.get(`client:${fp}`), "acct-other", "another tab's choice isn't overwritten");
   }

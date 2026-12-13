@@ -19,11 +19,11 @@ export interface HostAccount {
   meta?: string | null;
 }
 
-/** The account the first-run screen creates (spec §8; the spike confirmed this exact payload). */
+/** The default payload for the account the first-run screen creates (spec §8). */
 export const NEW_ACCOUNT = {
   name: "PMS", accountType: "SECURITIES", currency: "INR", trackingMode: "TRANSACTIONS", isDefault: false, isActive: true, isArchived: false,
 } as const;
-export type NewAccount = typeof NEW_ACCOUNT;
+export type NewAccount = Omit<typeof NEW_ACCOUNT, "name"> & { name: string };
 
 /** One row of `activities.getAll(accountId)`, raw (spec §4.2). */
 export interface HostActivity {

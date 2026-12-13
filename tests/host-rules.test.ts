@@ -69,7 +69,7 @@ test("accounts: a reply that isn't a list is a host error, an entry the add-on c
   for (const reply of [{ name: "PMS" }, { id: "" }, { id: "a b" }, null]) {
     const host = new FakeHost();
     host.createAccount = async () => reply as never;
-    const r = await createAccount(host, new KeyedQueue(), "f".repeat(64));
+    const r = await createAccount(host, new KeyedQueue(), "f".repeat(64), "PMS");
     assert.ok(!r.ok && r.reason === "uncertain");
     assert.equal(host.storage.size, 0);
   }
@@ -77,7 +77,7 @@ test("accounts: a reply that isn't a list is a host error, an entry the add-on c
   host.createAccount = async () => {
     throw new Error("lost reply");
   };
-  const r = await createAccount(host, new KeyedQueue(), "f".repeat(64));
+  const r = await createAccount(host, new KeyedQueue(), "f".repeat(64), "PMS");
   assert.ok(!r.ok && r.reason === "uncertain");
 });
 
