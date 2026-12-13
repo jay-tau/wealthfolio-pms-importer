@@ -76,9 +76,11 @@ Replace `<version>` with the downloaded version in the command for your platform
    The list shows positions and report kinds. Use **Remove** to remove a file or **Clear all** to empty
    the list. Use **Clear all** before switching periods. A successful import clears the list automatically.
 3. **The first time**, answer the questions: which Wealthfolio account the statements go to (an
-   empty INR securities account, or a new one with a name of 2 to 50 characters, where emoji and some other symbols count as two). You can rename
-   the account later in Wealthfolio. Confirm all matched listings together. The page tells you how many
-   securities still need a pick and why a card with eligible results has no listing selected.
+   empty INR securities account or a new one). Use 2–50 UTF-16 code units for a new account name
+   after trimming whitespace, as Wealthfolio counts them. Most characters count as one. Some symbols
+   count as more. You can rename the account later in Wealthfolio. Confirm all matched listings
+   together. The page tells you how many securities still need a pick and why a card with eligible
+   results has no listing selected.
    Search by NSE symbol or BSE scrip code if a listing is missing.
    While the add-on reads Wealthfolio for these questions, the file controls wait. Use Cancel to stop the lookup, reconciliation, or follow-up check. The page waits up to 30 seconds for a targeted read-back after a save.
 4. **Read the check screen.** Every check (files, period, account, ledger, cash, pending trades,

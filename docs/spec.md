@@ -1510,10 +1510,10 @@ Forget the account.
    already chosen an account for these statements, and that choice stands."). A Create notice about
    a confirmed account is tied to its ID. Each read reconciles notices with the remembered choice.
    "That choice stands" stays visible while the choice does (gone since, the picker asks again,
-   unannounced), and a notice asking to
-   choose below gives way to it only for another account than the notice's own (a create whose
-   choice write landed though its reply was lost, its retry failing, finds its own account chosen:
-   no notice); and a create is pending from the moment it's sent: while it is, no other create for
+   unannounced). A notice asking to choose below gives way to it if the read finds another account
+   chosen. A read that finds the returned ID already remembered clears the notice that the choice
+   couldn't be saved. If the choice later goes away, the notice and its mark stay cleared.
+   A create is pending from the moment it's sent: while it is, no other create for
    this client is sent, from these questions or a new drop's, until a read settles it (below). When
    Wealthfolio's reply to a create is lost, the account may exist. The screen refreshes the choices
    before another create. When the choice can't be saved, the add-on retries once with the known

@@ -54,6 +54,7 @@ test("the account picker lists the offered accounts and defaults a new account n
   assert.ok(inputs(html).every((i) => !i.includes("checked")), "no account is preselected");
   assert.ok(html.includes("Create account"));
   assert.ok(html.includes('value="PMS"') && html.includes("You can rename it later in Wealthfolio."));
+  assert.ok(html.includes("Some symbols count as more than one (🌿 counts as two)."));
   // With nothing offered, creating is the one way on.
   const none = ui.picker({ offered: [], notOffered: [] });
   assert.ok(!none.includes("Use this account") && none.includes("Create account"));

@@ -243,6 +243,10 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       reconciledListings.current = fresh.listings;
       currentQuestions.current = fresh.listingQuestions;
       setState(fresh);
+      if (fresh.account) {
+        const id = fresh.account.id;
+        setNoticeState((notice) => notice?.text === CREATE_NOT_REMEMBERED && notice.account === id ? undefined : notice);
+      }
       pageReadProblem.current = undefined;
       setLoadProblem(undefined);
       // Storage is the truth now: local answers no longer stand in for it.

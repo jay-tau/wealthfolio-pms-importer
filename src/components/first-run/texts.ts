@@ -2,7 +2,7 @@
 
 import type { ConfirmResult, ListingSuggestions } from "../../host/index.ts";
 
-export const ACCOUNT_NAME_LENGTH = "Use 2 to 50 characters; emoji and some other symbols count as two.";
+export const ACCOUNT_NAME_LENGTH = "Use 2 to 50 characters. Some symbols count as more than one (🌿 counts as two).";
 export const JUST_CREATED_ACCOUNT = "Just created";
 export const CREATE_NOT_REMEMBERED =
   `Wealthfolio created the account, but the choice couldn't be saved. If it's still offered, choose the account marked ${JUST_CREATED_ACCOUNT}.`;

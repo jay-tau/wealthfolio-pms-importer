@@ -517,7 +517,7 @@ test("mounted: a lost create's hold survives a new drop's remount on the same pa
   await name.fill(" \u0085 ");
   const create = p.getByRole("button", { name: "Create account" });
   assert.ok(await create.isDisabled());
-  for (const invalid of [" Z ", "🌿".repeat(25) + "Z"]) {
+  for (const invalid of [" Z ", " ☕ ", "🌿".repeat(25) + "Z", "🇮🇳".repeat(13)]) {
     await name.fill(invalid);
     assert.equal(await name.getAttribute("aria-invalid"), "true");
     assert.ok(await create.isDisabled());
@@ -989,7 +989,7 @@ test("mounted: a choice another tab saves while Create runs: the read after it s
   // The read after the create finds the other tab's choice: no picker, and the notice says why.
   await p.getByText("Another tab has already chosen an account for these statements, and that choice stands.").waitFor();
   await p.getByRole("button", { name: "Create account" }).waitFor({ state: "detached" });
-  assert.equal(await p.getByText(/Choose it below/).count(), 0);
+  assert.equal(await p.getByText(/the choice couldn't be saved/).count(), 0);
   await p.getByText("ISIN INE000X01014").waitFor();
   assert.deepEqual(errors, []);
   await quiet();
@@ -1120,9 +1120,9 @@ for (const staysEligible of [true, false]) {
   });
 }
 
-test("mounted: a create whose choice write landed though its reply was lost, its retry failing: the read finds this account chosen, and credits no other tab", { skip }, async () => {
+test("mounted: a create whose choice write landed though its reply was lost, its retry failing: the read finds this account chosen, and credits no other tab", { skip }, async (t) => {
   const { p, errors, quiet } = await page();
-  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
   await p.getByRole("button", { name: "Create account" }).waitFor();
   // The choice write lands and its reply is lost; the retry's account read fails.
   await p.evaluate(() => {
@@ -1147,10 +1147,25 @@ test("mounted: a create whose choice write landed though its reply was lost, its
   await p.getByRole("button", { name: "Create account" }).waitFor({ state: "detached" });
   await p.waitForTimeout(100);
   assert.equal(await p.getByText("Another tab has already chosen an account for these statements, and that choice stands.").count(), 0);
-  assert.equal(await p.getByText(/Choose it below/).count(), 0);
+  const notice = p.getByText(/the choice couldn't be saved/);
+  assert.equal(await notice.count(), 0);
   const chosen = await p.evaluate(() => [...window.harness.host.storage].filter(([k]) => k.startsWith("client:")).map(([, v]) => v));
   const pms = await p.evaluate(() => window.harness.host.accounts.filter((a) => a.name === "PMS").map((a) => a.id));
   assert.deepEqual(chosen, pms, "the choice is this create's account");
+
+  await t.test("the create notice and mark stay cleared if another tab removes the choice", async () => {
+    await p.evaluate(() => {
+      const { storage } = window.harness.host;
+      const choice = [...storage.keys()].find((key) => key.startsWith("client:"));
+      storage.delete(choice);
+    });
+    const listing = p.locator(`[data-listing-card][data-isin="${IND[1]}"]`);
+    await listing.getByRole("button", { name: "Confirm this listing" }).click();
+    await p.getByRole("button", { name: "Create account" }).waitFor();
+    await p.getByText(`ISIN ${POW[1]}`).waitFor();
+    assert.equal(await notice.count(), 0);
+    assert.equal(await p.getByRole("radio", { name: /Just created/ }).count(), 0);
+  });
   assert.deepEqual(errors.filter((x) => !/lost reply|unreachable/.test(x)), []);
   await quiet();
   await p.close();
