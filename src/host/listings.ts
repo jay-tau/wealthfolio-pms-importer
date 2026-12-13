@@ -450,8 +450,8 @@ function listingIssues(listing: StoredListing | undefined): OptionIssue[] {
 
 function isBlockDeal(listing: StoredListing | undefined, nseSymbol: string | undefined): boolean {
   if (listing?.exchangeMic !== NSE_MIC) return false;
-  const symbol = listing.symbol.toUpperCase();
-  return nseSymbol ? symbol === `${nseSymbol.toUpperCase()}-BL` : symbol.endsWith("-BL");
+  const symbol = exchangeSymbol(listing.symbol, NSE_MIC);
+  return nseSymbol ? symbol === `${exchangeSymbol(nseSymbol, NSE_MIC)}-BL` : symbol.endsWith("-BL");
 }
 
 const normalizeName = (name: string) => name.toUpperCase().replace(/&/g, " AND ")

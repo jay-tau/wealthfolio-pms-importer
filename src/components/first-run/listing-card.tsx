@@ -66,6 +66,7 @@ export function ListingCard({
       : result.canonicalExchangeMic === "XBOM" ? "BSE"
       : result.exchangeName || result.exchange || result.canonicalExchangeMic;
     const providerName = result.longName ?? result.shortName;
+    const heading = [exchange, result.canonicalSymbol ?? result.symbol].filter(Boolean).join(" · ");
     const reason = o.blocked[0];
     const note = reason === "not-nse" && o.listing?.exchangeMic !== "XBOM" ? "Not an Indian listing."
       : reason ? OPTION_ISSUES[reason]
@@ -73,17 +74,17 @@ export function ListingCard({
         ? "Looks like a fund, but this ISIN belongs to a company's share."
         : "Looks like a share, but this ISIN belongs to a fund.")
       : o.kind === "unknown" ? KIND_UNKNOWN : undefined;
+    const status = i === currentIndex ? "Current" : note;
     return (
       <label key={i} className="flex items-start gap-2">
-        <input type="radio" name={group} checked={picked === i} disabled={busy || (i !== currentIndex && o.blocked.length > 0)} onChange={() => {
+        <input type="radio" name={group} aria-label={[heading, providerName, status].filter(Boolean).join(" ")} checked={picked === i} disabled={busy || (i !== currentIndex && o.blocked.length > 0)} onChange={() => {
           setPick({ search: searchId, result: o.result });
           onPick?.(o);
         }} />
         <span className="flex min-w-0 flex-col">
-          <span className="font-medium">{[exchange, result.canonicalSymbol ?? result.symbol].filter(Boolean).join(" · ")}</span>
+          <span className="font-medium">{heading}</span>
           {providerName && <span className="truncate text-muted-foreground text-sm" title={providerName}>{providerName}</span>}
-          {i === currentIndex && <span className="text-muted-foreground text-sm">Current</span>}
-          {i !== currentIndex && note && <span className="text-muted-foreground text-sm">{note}</span>}
+          {status && <span className="text-muted-foreground text-sm">{status}</span>}
         </span>
       </label>
     );

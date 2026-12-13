@@ -1230,7 +1230,7 @@ test("listings: discovery uses a mapping saved during a held query", async () =>
 });
 
 test("listings: an NSE block-deal series is blocked and a full hyphenated ticker stays eligible", async () => {
-  const { host, locks } = world();
+  const { host, deps: { locks } } = world();
   const quote = (symbol: string) => ({
     symbol, canonicalSymbol: symbol, canonicalExchangeMic: "XNSE", currency: "INR",
     quoteType: "EQUITY", shortName: "Example Industries Ltd",
