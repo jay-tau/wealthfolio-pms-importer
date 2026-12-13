@@ -1633,9 +1633,9 @@ Step 8's reading of the page:
   is free, the table reads each applicable account's activities and the profiles it needs to match
   trades to listings with no recorded asset. When it can still prove which listings can change,
   it reads the account list once more for the whole table to catch an account that was archived or
-  became visible during the read. The statuses are published first, and the optional stored names
-  and profiles that only supply names and price symbols are read after that, so the statuses can
-  appear while those details are still loading. These display reads have their own
+  became visible during the read. Settings queues the status update, then starts the optional reads
+  of stored names and of profiles that only supply names and price symbols. The statuses can appear
+  while those details are still loading. These display reads have their own
   30-second deadline. Each result can appear as it arrives. A failure or an expired display read
   leaves only its name and price fields blank.
   Rows with a recorded asset or a matching imported trade show "Locked: has imported activities" and no
