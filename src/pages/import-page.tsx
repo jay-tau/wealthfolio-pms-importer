@@ -4,7 +4,7 @@
 // for the running operation. Everything asynchronous is bound to the drop
 // it started for: a check, an import's outcome, a cleared asset or a Settings change lands only while
 // that drop is still the one shown, and a new drop voids the old one's evaluation. The page's writes
-// hold the turn through the write, targeted read-back, any first-run reconciliation, the Settings
+// hold the turn through the write, any targeted read-back, any first-run reconciliation, the Settings
 // refresh and any automatic check, in that order. Cancel ends the check and releases its turn.
 // File controls and competing writes stay disabled while the turn is held. The page
 // also holds the same turn during initial first-run state reads and cached re-ranking. Wealthfolio
