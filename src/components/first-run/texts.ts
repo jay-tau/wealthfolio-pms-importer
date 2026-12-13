@@ -2,7 +2,7 @@
 
 import type { ConfirmResult, ListingSuggestions } from "../../host/index.ts";
 
-export const ACCOUNT_NAME_LENGTH = "Use 2 to 50 characters.";
+export const ACCOUNT_NAME_LENGTH = "Use 2 to 50 characters; emoji and some other symbols count as two.";
 
 type Refusal = Extract<ConfirmResult, { ok: false }>["reason"];
 

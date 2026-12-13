@@ -76,7 +76,7 @@ Replace `<version>` with the downloaded version in the command for your platform
    The list shows positions and report kinds. Use **Remove** to remove a file or **Clear all** to empty
    the list. Use **Clear all** before switching periods. A successful import clears the list automatically.
 3. **The first time**, answer the questions: which Wealthfolio account the statements go to (an
-   empty INR securities account, or a new one with a name of 2 to 50 characters). You can rename
+   empty INR securities account, or a new one with a name of 2 to 50 characters, where emoji and some other symbols count as two). You can rename
    the account later in Wealthfolio. Confirm all matched listings together. The page tells you how many
    securities still need a pick and why a card with eligible results has no listing selected.
    Search by NSE symbol or BSE scrip code if a listing is missing.
