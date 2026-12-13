@@ -2077,3 +2077,17 @@ for (const typed of [false, true]) {
     assert.deepEqual(await h(() => window.heldListingSearch.queries), typed ? ["EXIND", "EXIND.NS"] : ["EXIND"]);
   });
 }
+
+test("browser listings: re-adding files after confirming matches before account selection", { skip }, async () => {
+  await reset();
+  await dropFiles(S01());
+  const batch = button("Confirm all matched");
+  await batch.click();
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  await button("Clear all").click();
+  await dropFiles(S01());
+  await button("Create an account named PMS").waitFor();
+  await frame.getByText("Searching…", { exact: true }).waitFor({ state: "detached" });
+  const selected = frame.locator("[data-listing-card] input[type=radio]:checked:enabled");
+  if (await selected.count()) await batch.waitFor();
+});
