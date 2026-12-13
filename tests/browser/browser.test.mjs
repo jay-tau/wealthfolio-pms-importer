@@ -1721,6 +1721,7 @@ test("browser turns: Confirm all locks file controls through read-back", { skip 
   assert.equal(await button("Clear all").isDisabled(), true);
   await h(() => window.harness.releaseCalls("bulk read-back"));
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  await mappingRow(ISIN.IND).waitFor();
   await settleChecked();
   assert.equal(await frame.locator('input[type="file"]').isEnabled(), true);
 });

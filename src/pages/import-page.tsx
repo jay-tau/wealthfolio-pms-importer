@@ -376,7 +376,11 @@ export function ImportPage({ deps, spawn }: {
   const firstRunCurrent = useCallback(() => shown.current.id === shownId && !shown.current.cancelled, [shownId]);
   const firstRunTurn = useCallback((b: boolean) => {
     if (b && (!firstRunCurrent() || job.current || writing.current !== undefined)) return false;
-    if (b || writing.current === "first-run") writing.current = b ? "first-run" : undefined;
+    if (b) writing.current = "first-run";
+    else if (writing.current === "first-run") {
+      writing.current = undefined;
+      setRefresh((r) => r + 1);
+    }
     setFirstRunBusy(b);
     return true;
   }, [firstRunCurrent]);
