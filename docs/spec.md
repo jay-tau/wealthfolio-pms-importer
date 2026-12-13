@@ -722,8 +722,9 @@ without uninstalling it to regain access.
   profile read again, the mapping is written without its asset ID (the confirmed listing stays),
   then the asset's owner key is deleted if it's still this ISIN's (a crash between leaves an owner
   key no mapping names, which isn't believed); the mapping is re-read right before its write. The
-  next import resolves a new asset. If Clear leaves a legacy block-deal listing unbound, choose
-  a replacement in Settings before importing new trades. An asset only an unfinished batch's mark names (its bindings,
+  next import resolves a new asset. After clearing a legacy block-deal listing’s asset, choose its replacement under
+  Settings → Confirmed listings once Settings shows the cleared binding, for example after the
+  next check. An asset only an unfinished batch's mark names (its bindings,
   §7.2: the mark was written, and the last zone read stopped the send, say, before the import could
   record it on the mapping) has no binding to clear: once deleted, the drop is refused with
   `asset-bound-deleted` ("An earlier import of these files sent, or was about to send, a security's

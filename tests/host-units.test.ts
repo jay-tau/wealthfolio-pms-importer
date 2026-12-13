@@ -11,7 +11,7 @@ import { Decimal } from "../src/wealthspectrum/decimal.ts";
 import { sdkPort } from "../src/host/sdk.ts";
 import { FakeHost } from "../src/host/fake.ts";
 import {
-  type HostAccount, type ImportRow, type ListingOption, HostError, KeyedQueue, NEW_ACCOUNT, RECORD_PREFIX, accountChoices, accountFacts, assetOwnerKey, blockerText, canonicalInstrumentType,
+  type HostAccount, type ImportRow, type ListingOption, HostError, KeyedQueue, NEW_ACCOUNT, RECORD_PREFIX, accountChoices, accountFacts, assetOwnerKey, blockerText, canonicalInstrumentType, changeBlock,
   checkSummary, chooseAccount, clientKey, confirmListing, createAccount, ensureSalt, evaluateDrop, floatDecimal, hasImportedActivities, holdingsMatch, hostErrorTexts,
   importPayload, isinClass, kindOf, listingKey, parseAccounting, listingOwnerKey, normaliseActivities, parseInterval, parseListing, rankResults, repairListing, readIntervals, readRecord, recordAssetId,
   serializeInterval, serializeListing, storageWrite, suggestListings,
@@ -1295,7 +1295,11 @@ test("evaluation blocks new trades on an unbound legacy block deal but allows su
   const staged = await evaluate();
   assert.equal(blocked(staged), true, "staging alone has sent no trades");
   const guidance = blockerText(staged.blockers.find(({ code }) => code === "listing-block-deal")!);
-  assert.match(guidance, /Release the unfinished import.*finish the submitted import.*Change listing/);
+  assert.equal(guidance, blockerText(initial.blockers.find(({ code }) => code === "listing-block-deal")!));
+  assert.match(guidance, /NSE block-deal ticker.*Settings → Confirmed listings/);
+  assert.equal(await changeBlock(w.host, listing, w.deps), "open-batch");
+  setRecord({ ...record, forgetting: true });
+  assert.equal(await changeBlock(w.host, listing, w.deps), "forgetting");
   for (const settled of [undefined, true] as const) {
     setRecord({ ...record, batch: { ...batch, submittedAt: w.clock.now(), submissionId: "sub-1", ...(settled ? { settled } : {}) } });
     const recovery = await evaluate();

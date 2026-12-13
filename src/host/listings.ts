@@ -637,6 +637,7 @@ export type ChangeBlock =
   | "imported"
   /** An account the add-on keeps a record for has an unfinished import, whose plan hash names its listings. */
   | "open-batch"
+  | "forgetting"
   /**
    * Absence can't be shown: an account with a record is archived (its activities aren't listed), its
    * record can't be read, it was archived while its activities were read, an account entry can't be
@@ -670,6 +671,7 @@ export async function changeBlock(host: HostPort, mapping: StoredListing, sessio
     const record = await readRecord(host, account.id, session);
     if (record.kind === "none") continue;
     if (record.kind === "unreadable") return "unprovable";
+    if (record.record.forgetting) return "forgetting";
     if (record.record.batch) return "open-batch";
     if (account.isArchived !== false) return "unprovable";
     if (!active()) return;
