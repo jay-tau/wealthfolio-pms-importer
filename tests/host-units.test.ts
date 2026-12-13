@@ -1228,3 +1228,24 @@ test("listings: discovery uses a mapping saved during a held query", async () =>
     { [IND]: ["EXIND", saved.symbol, "share"] }, () => mapping);
   assert.deepEqual(result.options[0]?.blocked, []);
 });
+
+test("listings: an NSE block-deal series is blocked and a full hyphenated ticker stays eligible", async () => {
+  const { host, locks } = world();
+  const quote = (symbol: string) => ({
+    symbol, canonicalSymbol: symbol, canonicalExchangeMic: "XNSE", currency: "INR",
+    quoteType: "EQUITY", shortName: "Example Industries Ltd",
+  });
+  const normal = quote("EXAMPLE-AUTO");
+  const block = quote("EXAMPLE-AUTO-BL");
+  const ranked = await rankResults(host, IND, [block, normal], "Example Industries Ltd", {
+    [IND]: [normal.symbol, "", "share"],
+  });
+  assert.deepEqual(ranked.options.map((option) => option.blocked), [["block-deal"], []]);
+  assert.equal(ranked.preselected, 1);
+  const unlisted = await rankResults(host, IND, [normal, block], "", {});
+  assert.deepEqual(unlisted.options.map((option) => option.blocked), [[], ["block-deal"]]);
+  const actualBlock = await rankResults(host, IND, [quote("EXIND-BL")]);
+  assert.deepEqual(await confirmListing(host, locks, IND, { ...actualBlock.options[0], blocked: [] }), {
+    ok: false, reason: "block-deal",
+  });
+});

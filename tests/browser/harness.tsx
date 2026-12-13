@@ -202,6 +202,21 @@ const harness = {
   },
   /** What Wealthfolio's state is, as text: "nothing written" checks compare two of these. */
   snapshot: () => host.snapshot(),
+  hideListingDuringDiscovery(symbol: string) {
+    const search = host.searchTicker.bind(host);
+    let hidden = true;
+    host.searchTicker = async (text) =>
+      (await search(text)).filter((result) => !hidden || result.canonicalSymbol !== symbol);
+    return () => { hidden = false; };
+  },
+  addBlockDealResult(symbol: string) {
+    const search = host.searchTicker.bind(host);
+    host.searchTicker = async (text) => (await search(text)).flatMap((result) => {
+      if (result.canonicalSymbol !== symbol || result.canonicalExchangeMic !== "XNSE") return [result];
+      const block = `${symbol}-BL`;
+      return [{ ...result, symbol: block, canonicalSymbol: block, providerSymbol: `${block}.NS` }, result];
+    });
+  },
   holdEmptyListingSearch(query: string) {
     const search = host.searchTicker.bind(host);
     const queries: string[] = [];

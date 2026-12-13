@@ -618,7 +618,7 @@ test("browser listings: a wrong listing confirmed in the first run is changed in
   await dropFiles(S01());
   assert.equal(await settle(), "first-run");
   // The ETF confirmed as its asset manager's share: a listing whose kind differs, confirmable.
-  await firstRunPicking({ [ISIN.ETF]: { search: "EXAMC", pick: /^EXAMC\b/ } });
+  await firstRunPicking({ [ISIN.ETF]: { search: "EXAMC", pick: /^.* · EXAMC\b/ } });
   await settleChecked();
   assert.equal((await h((i) => window.harness.mapping(i), ISIN.ETF)).symbol, "EXAMC");
   // Settings lists the ISIN and its listing; changing it searches by the ISIN, and the right one is confirmed.
@@ -636,11 +636,11 @@ test("browser listings: a wrong listing confirmed in the first run is changed in
   await c.getByRole("textbox").fill("EXETF");
   await c.getByRole("button", { name: "Search" }).click();
   await c.getByText("A call to Wealthfolio failed (market.searchTicker).").waitFor();
-  assert.equal(await c.getByRole("radio").count(), 0);
+  assert.equal(await c.getByRole("radio", { name: /Current/ }).isChecked(), true);
   await c.getByRole("button", { name: "Search" }).click();
-  await c.getByRole("radio", { name: /^EXETF\b/ }).waitFor();
-  assert.equal(await c.getByRole("radio").count(), 1, "the typed search's results only");
-  await c.getByRole("radio", { name: /^EXETF\b/ }).check();
+  await c.getByRole("radio", { name: /^.* · EXETF\b/ }).waitFor();
+  assert.equal(await c.getByRole("radio").count(), 2, "the current listing and the typed result");
+  await c.getByRole("radio", { name: /^.* · EXETF\b/ }).check();
   // While the change is confirmed, the panel is busy and nothing else in it can be pressed.
   await h(() => window.harness.setLatency(150));
   await c.getByRole("button", { name: "Confirm this listing" }).click();
@@ -683,32 +683,41 @@ test("browser listings: Settings applies the table venue rule in both searches",
   await check(S01(), "NSE settings: recheck", { firstRun: false });
   await changeListing(ISIN.POW);
   const card = mappingRow(ISIN.POW).locator("[data-listing-card]");
-  const reason = card.getByText("requires NSE, or a BSE-only row in the exchange table");
+  const reason = card.getByText("Use NSE unless this security trades only on BSE.");
+  await card.getByText("Current", { exact: true }).waitFor();
+  assert.equal(await card.getByRole("radio", { name: /Current/ }).isChecked(), true);
+  assert.equal(await card.getByRole("button", { name: "Confirm this listing" }).isDisabled(), true);
+  assert.equal(await reason.isVisible(), false);
+  await card.getByText("Show 1 other results").click();
   await reason.waitFor();
   await card.getByRole("textbox").fill("EXPOW.BO");
   await card.getByRole("button", { name: "Search", exact: true }).click();
+  await card.getByText("Show 1 other results").click();
   await reason.waitFor();
-  assert.equal(await card.getByRole("radio").isDisabled(), true);
+  assert.equal(await card.getByRole("radio", { name: /Use NSE unless/ }).isDisabled(), true);
   assert.equal(await card.getByRole("button", { name: "Confirm this listing" }).isDisabled(), true);
 });
 
 test("browser listings: Settings refuses a mapping changed after opening the card", { skip }, async () => {
   await reset();
   await check(S01(), "Settings stale mapping: first run");
+  await h((isin) => window.harness.claimListing(isin, "EXOLD", "XNSE"), ISIN.IND);
+  await check(S01(), "Settings stale mapping: recheck", { firstRun: false });
   await changeListing(ISIN.IND);
   const card = mappingRow(ISIN.IND).locator("[data-listing-card]");
-  await card.getByRole("radio", { name: /^EXIND/ }).check();
+  await card.getByRole("radio", { name: /^.* · EXIND/ }).check();
   await h((isin) => window.harness.claimListing(isin, "EXOTHER", "XNSE"), ISIN.IND);
   await frame.locator("[data-import]").click();
   await frame.locator("[data-rerun-notice]").waitFor();
   await mappingRow(ISIN.IND).getByText(/EXOTHER on NSE/).waitFor();
-  assert.equal(await card.getByRole("radio", { name: /^EXIND/ }).isChecked(), true);
+  assert.equal(await card.getByRole("radio", { name: /^.* · EXIND/ }).isChecked(), true);
   await card.getByRole("button", { name: "Confirm this listing" }).click();
   await mappingRow(ISIN.IND).getByText(/EXOTHER on NSE/).waitFor();
   await card.getByText("Something this confirmation depends on changed").waitFor();
   await frame.waitForFunction(() => {
-    const radio = document.querySelector('[data-mapping="INE000X01014"] input[type="radio"]');
-    return radio && !radio.checked;
+    const card = document.querySelector('[data-mapping="INE000X01014"] [data-listing-card]');
+    return [...(card?.querySelectorAll("label") ?? [])].some((label) =>
+      label.textContent.includes("EXOTHER") && label.querySelector("input").checked);
   });
   assert.equal((await h((isin) => window.harness.mapping(isin), ISIN.IND)).symbol, "EXOTHER");
 });
@@ -727,7 +736,7 @@ test("browser listings: listing-spelling's way out: release the unsent import, c
   const migrated = await h(() => window.harness.addAsset({ symbol: "exind", name: "EXAMPLE INDUSTRIES LTD" }));
   await dropFiles(S01());
   assert.equal(await settle(), "first-run");
-  await firstRunPicking({ [ISIN.IND]: { search: "exind", pick: /^exind\b/ } });
+  await firstRunPicking({ [ISIN.IND]: { search: "exind", pick: /^.* · exind\b/ } });
   await settleChecked();
   assert.equal((await h((i) => window.harness.mapping(i), ISIN.IND)).symbol, "exind");
   // The asset goes before the import: Wealthfolio would make EXIND, which isn't the listing.
@@ -750,7 +759,7 @@ test("browser listings: listing-spelling's way out: release the unsent import, c
   await frame.locator('section[aria-label="Settings"]').getByText("Released: the unfinished import is cleared.").waitFor();
   await changeListing(ISIN.IND);
   const c = mappingRow(ISIN.IND).locator("[data-listing-card]");
-  await c.getByRole("radio", { name: /^EXIND\b/ }).check();
+  await c.getByRole("radio", { name: /^.* · EXIND\b/ }).check();
   await c.getByRole("button", { name: "Confirm this listing" }).click();
   await mappingRow(ISIN.IND).getByText("Listing changed. Drop the files again to check them with it.").waitFor();
   assert.equal((await h((i) => window.harness.mapping(i), ISIN.IND)).symbol, "EXIND");
@@ -865,7 +874,7 @@ for (const retireBy of ["release", "new drop"]) test(`browser: a listing confirm
   await card.getByRole("textbox").fill("EXALTERNATE");
   await h(() => window.harness.addAsset({ symbol: "EXALTERNATE" }));
   await card.getByRole("button", { name: "Search", exact: true }).click();
-  await card.getByRole("radio", { name: /^EXALTERNATE\b/ }).check();
+  await card.getByRole("radio", { name: /^.* · EXALTERNATE\b/ }).check();
   await h(() => window.harness.failNext("checkImport"));
   assert.equal((await pressImport("listing confirmation refusal: staged")).batchOpen, "true");
   await h(() => window.harness.failListingsIndex());
@@ -931,7 +940,7 @@ test("browser turns: the old listing row's automatic search leaves the replaceme
   await h(() => window.harness.addAsset({ symbol: "EXALTERNATE" }));
   await card.getByRole("textbox").fill("EXALTERNATE");
   await card.getByRole("button", { name: "Search", exact: true }).click();
-  await card.getByRole("radio", { name: /^EXALTERNATE\b/ }).check();
+  await card.getByRole("radio", { name: /^.* · EXALTERNATE\b/ }).check();
   await h((isin) => window.harness.claimListing(isin, "EXALTERNATE"), ISIN.POW);
   await h(() => {
     window.harness.holdCalls("storageGet", "isins", "read-back");
@@ -1093,8 +1102,8 @@ test("browser turns: while an import runs, Settings is off: Close, Keep it and R
   // A listing change whose panel account read fails: Read Wealthfolio again shows.
   await changeListing(ISIN.ETF);
   const etf = mappingRow(ISIN.ETF).locator("[data-listing-card]");
-  await etf.getByRole("radio", { name: /^EXETF\b/ }).waitFor();
-  await etf.getByRole("radio", { name: /^EXETF\b/ }).check();
+  await etf.getByRole("radio", { name: /^.* · EXETF\b/ }).waitFor();
+  await etf.getByRole("radio", { name: /^.* · EXETF\b/ }).check();
   await h((id) => {
     const other = window.harness.addSavedAccount(id, "Alpha", 1);
     window.harness.failAccountRecord(other);
@@ -1137,8 +1146,8 @@ test("browser turns: Import waits for Settings' writes: off while a listing chan
   // A listing change, slowed: Import is off while it writes.
   await changeListing(ISIN.ETF);
   const etf = mappingRow(ISIN.ETF).locator("[data-listing-card]");
-  await etf.getByRole("radio", { name: /^EXETF\b/ }).waitFor();
-  await etf.getByRole("radio", { name: /^EXETF\b/ }).check();
+  await etf.getByRole("radio", { name: /^.* · EXETF\b/ }).waitFor();
+  await etf.getByRole("radio", { name: /^.* · EXETF\b/ }).check();
   await h(() => window.harness.setLatency(150));
   await etf.getByRole("button", { name: "Confirm this listing" }).click();
   await frame.locator("[data-writing]").waitFor();
@@ -1281,8 +1290,8 @@ test("browser turns: after Cancel, a Settings change checks nothing until Check 
   // A listing change; the re-check it starts, slowed, cancelled.
   await changeListing(ISIN.ETF);
   const etf = mappingRow(ISIN.ETF).locator("[data-listing-card]");
-  await etf.getByRole("radio", { name: /^EXETF\b/ }).waitFor();
-  await etf.getByRole("radio", { name: /^EXETF\b/ }).check();
+  await etf.getByRole("radio", { name: /^.* · EXETF\b/ }).waitFor();
+  await etf.getByRole("radio", { name: /^.* · EXETF\b/ }).check();
   await h(() => window.harness.setLatency(100));
   await etf.getByRole("button", { name: "Confirm this listing" }).click();
   await button("Cancel").click({ timeout: 30_000 });
@@ -1292,8 +1301,8 @@ test("browser turns: after Cancel, a Settings change checks nothing until Check 
   // Another listing change: its follow-up leaves the cancelled drop alone.
   await changeListing(ISIN.IND);
   const ind = mappingRow(ISIN.IND).locator("[data-listing-card]");
-  await ind.getByRole("radio", { name: /^EXIND\b/ }).waitFor();
-  await ind.getByRole("radio", { name: /^EXIND\b/ }).check();
+  await ind.getByRole("radio", { name: /^.* · EXIND\b/ }).waitFor();
+  await ind.getByRole("radio", { name: /^.* · EXIND\b/ }).check();
   // Reconfirming this listing reads the index; only the panel's read-back lists accounts.
   await h(() => window.harness.holdCalls("listAccounts", undefined, "read-back"));
   await ind.getByRole("button", { name: "Confirm this listing" }).click();
@@ -1315,8 +1324,8 @@ test("browser turns: after Cancel, a Settings change checks nothing until Check 
   // And ends the cancellation: the next Settings change checks the drop again.
   await h(() => window.harness.watchTurnEnds());
   await changeListing(ISIN.ETF);
-  await etf.getByRole("radio", { name: /^EXETF\b/ }).waitFor();
-  await etf.getByRole("radio", { name: /^EXETF\b/ }).check();
+  await etf.getByRole("radio", { name: /^.* · EXETF\b/ }).waitFor();
+  await etf.getByRole("radio", { name: /^.* · EXETF\b/ }).check();
   await etf.getByRole("button", { name: "Confirm this listing" }).click();
   await frame.waitForFunction(() => window.harness.turnEnds().length > 0, null, { timeout: 30_000 });
   assert.deepEqual(await h(() => window.harness.turnEnds()), [{ checking: true, importEnabled: null }], "the change re-checked the drop");
@@ -1773,7 +1782,7 @@ test("browser listings: Clear all stops ranking a held ticker reply", { skip }, 
   await check(S01(), "retired ranking setup");
   await changeListing(ISIN.IND);
   const picker = mappingRow(ISIN.IND).locator("[data-listing-card]");
-  await picker.getByRole("radio", { name: /^EXIND/ }).waitFor();
+  await picker.getByRole("radio", { name: /^.* · EXIND/ }).waitFor();
   await h(() => window.harness.holdCalls("searchTicker", "EXIND.NS", "ranking"));
   await picker.getByRole("textbox").fill("EXIND.NS");
   await picker.getByRole("button", { name: "Search", exact: true }).click();
@@ -2065,7 +2074,7 @@ for (const typed of [false, true]) {
     if (typed) {
       await card.getByRole("textbox").fill("EXIND.NS");
       await card.getByRole("button", { name: "Search", exact: true }).click();
-      await card.getByRole("radio", { name: /^EXIND/ }).waitFor();
+      await card.getByRole("radio", { name: /^.* · EXIND/ }).waitFor();
     } else {
       await mappingRow(ISIN.IND).getByRole("button", { name: "Close", exact: true }).click();
       await card.waitFor({ state: "detached" });
@@ -2080,14 +2089,38 @@ for (const typed of [false, true]) {
 
 test("browser listings: re-adding files after confirming matches before account selection", { skip }, async () => {
   await reset();
+  await h(() => { window.restoreListing = window.harness.hideListingDuringDiscovery("EXIND"); });
   await dropFiles(S01());
+  await frame.getByText("Searching…", { exact: true }).waitFor({ state: "detached" });
   const batch = button("Confirm all matched");
   await batch.click();
-  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  await batch.waitFor({ state: "detached" });
+  assert.equal((await h((isin) => window.harness.mapping(isin), ISIN.POW)).symbol, "EXPOW");
+  assert.equal((await h(() => window.harness.accounts())).length, 0);
   await button("Clear all").click();
+  await h(() => window.restoreListing());
   await dropFiles(S01());
   await button("Create an account named PMS").waitFor();
-  await frame.getByText("Searching…", { exact: true }).waitFor({ state: "detached" });
-  const selected = frame.locator("[data-listing-card] input[type=radio]:checked:enabled");
-  if (await selected.count()) await batch.waitFor();
+  const remaining = frame.getByRole("radio", { name: / · EXIND\b/ });
+  await remaining.waitFor();
+  assert.equal(await remaining.isChecked(), true);
+  assert.equal(await batch.isEnabled(), true);
+  assert.equal(await frame.getByRole("button", { name: /^Repair / }).count(), 0);
+});
+
+test("browser listings: block-deal results fold and bulk confirmation saves the normal ticker", { skip }, async () => {
+  await reset();
+  await h(() => window.harness.addBlockDealResult("EXIND"));
+  await dropFiles(S01());
+  const card = frame.locator("[data-listing-card]").filter({ hasText: ISIN.IND });
+  const block = card.getByRole("radio", { name: /EXIND-BL/ });
+  const normal = card.getByRole("radio", { name: / · EXIND(?: |$)/ });
+  await normal.waitFor();
+  assert.equal(await normal.isChecked(), true);
+  assert.equal(await block.isVisible(), false);
+  await card.getByText("Show 1 other results").click();
+  assert.equal(await block.isDisabled(), true);
+  await button("Confirm all matched").click();
+  await card.waitFor({ state: "detached" });
+  assert.equal((await h((isin) => window.harness.mapping(isin), ISIN.IND)).symbol, "EXIND");
 });

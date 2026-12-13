@@ -9,7 +9,7 @@ export const OPTION_ISSUES: Record<OptionIssue, string> = {
   "block-deal": "A block-deal ticker, not the normal market.",
   "bse-scrip": "This BSE code belongs to a different listing.",
   "other-isin": "This ticker belongs to another security.",
-  "not-nse": "Choose the NSE ticker if this security trades there.",
+  "not-nse": "Use NSE unless this security trades only on BSE.",
   "not-inr": "Not quoted in rupees.",
   "no-canonical": "Wealthfolio could not identify this listing.",
   "listing-taken": "Another security already uses this listing.",
@@ -66,12 +66,15 @@ export function ListingCard({
     const exchange = result.exchangeName ?? result.exchange ?? result.canonicalExchangeMic;
     const providerName = result.longName ?? result.shortName;
     const reason = o.blocked[0];
-    const note = reason ? OPTION_ISSUES[reason]
-      : o.kind === "differs" ? KIND_MISMATCH
+    const note = reason === "not-nse" && o.listing?.exchangeMic !== "XBOM" ? "Not an Indian listing."
+      : reason ? OPTION_ISSUES[reason]
+      : o.kind === "differs" ? (isin.startsWith("INE")
+        ? "Looks like a fund, but this ISIN belongs to a company's share."
+        : "Looks like a share, but this ISIN belongs to a fund.")
       : o.kind === "unknown" ? KIND_UNKNOWN : undefined;
     return (
       <label key={i} className="flex items-start gap-2">
-        <input type="radio" name={group} checked={picked === i} disabled={busy || o.blocked.length > 0} onChange={() => {
+        <input type="radio" name={group} checked={picked === i} disabled={busy || (i !== currentIndex && o.blocked.length > 0)} onChange={() => {
           setPick({ search: searchId, result: o.result });
           onPick?.(o);
         }} />
