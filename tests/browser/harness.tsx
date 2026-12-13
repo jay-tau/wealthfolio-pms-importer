@@ -225,6 +225,18 @@ const harness = {
     return { queries, release };
   },
   calls: () => [...host.calls],
+  settingsRefreshes: 0,
+  watchSettingsRefreshes() {
+    harness.settingsRefreshes = 0;
+    let previous: string | undefined;
+    host.hooks.push((e) => {
+      if (e.phase !== "before") return;
+      if (previous === "listAccounts" && e.name === "storageGet" && e.args[0] === "isins") {
+        harness.settingsRefreshes++;
+      }
+      previous = e.name;
+    });
+  },
   accounts: () => host.accounts.map((a) => ({ id: a.id, name: a.name })),
   addonRows: (accountId: string) => host.addonRows(accountId).length,
   /** The account's stored record (to, batch, forgetting, generation), read straight from storage. */

@@ -324,6 +324,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
   const onImport = async (dropId: number) => {
     if (shown.current.id !== dropId) return;
     if (!evaluation?.importable || !claimTurn("import")) return;
+    let followUpDropId = dropId;
     setImporting("rerun");
     setNotice(undefined);
     setOverFileCap(false);
@@ -341,7 +342,9 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
           setOverFileCap(false);
           setShownFiles([]);
           setReplacement("");
-          shown.current = { id: ++drops.current, imported: true };
+          // A successful import clears its own selection, but still owes Settings a refresh.
+          followUpDropId = ++drops.current;
+          shown.current = { id: followUpDropId, imported: true };
           setDrop(undefined);
           setAccountId(undefined);
           setEvaluation(undefined);
@@ -355,7 +358,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
         setProblem({ text: errorText(e), retry: "read", importError: true });
       }
     } finally {
-      await finishTurn(dropId, { refresh: true });
+      await finishTurn(followUpDropId, { refresh: true });
       setImporting(undefined);
     }
   };

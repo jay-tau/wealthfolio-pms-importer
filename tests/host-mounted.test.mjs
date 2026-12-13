@@ -1733,7 +1733,7 @@ for (const outcome of ["read failed", "second read failed", "mapping replaced", 
     if (outcome === "second read failed") {
       assert.deepEqual(saved.slice(1), [false, true]);
       assert.equal(await p.evaluate(() => window.harness.host.storage.has("isin:INE000W01016")), true);
-      assert.equal(await p.getByRole("button", { name: "Confirm this listing" }).isEnabled(), true);
+      assert.equal(await p.getByRole("button", { name: "Confirm this listing" }).isDisabled(), true);
     } else {
       assert.equal(saved[1], false);
     }
@@ -1872,7 +1872,7 @@ test("mounted: a bulk write is acknowledged when another card cannot rerank", { 
     let written = false;
     host.hooks.push(({ name, phase, args }) => {
       if (name === "storageSet" && phase === "after" && args[0] === "isin:" + a[1]) written = true;
-      if (written && name === "storageGet" && phase === "before" && args[0] === "listing:584e5345:4558455446") {
+      if (written && !window.allowRerank && name === "storageGet" && phase === "before" && args[0] === "listing:584e5345:4558455446") {
         throw new Error("rerank failed");
       }
     });
@@ -1883,10 +1883,49 @@ test("mounted: a bulk write is acknowledged when another card cannot rerank", { 
   await p.getByRole("button", { name: "Confirm all matched" }).click();
   await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
   await p.getByText("A call to Wealthfolio failed").waitFor();
-  await p.waitForFunction(() => !document.querySelector('input[aria-label^="Search for"]')?.disabled);
   assert.equal(await p.getByText("Something this confirmation depends on changed").count(), 0);
   assert.deepEqual(await p.evaluate(() => ["INE000X01014", "INE000Y01012"].map(
     (isin) => window.harness.host.storage.has("isin:" + isin))), [true, false]);
+  const cached = p.getByText(/EXETF · EXAMPLE NIFTY 50 ETF/);
+  await cached.waitFor();
+  const confirm = p.getByRole("button", { name: "Confirm all matched" });
+  assert.equal(await confirm.isDisabled(), true);
+  await p.evaluate(() => { window.allowRerank = true; });
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.waitForFunction(() => [...document.querySelectorAll("button")].some(
+    (button) => button.textContent === "Confirm all matched" && !button.disabled));
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
+test("mounted: a failed reconciliation locks answers until a reload resolves the refused listing", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => document.querySelectorAll("input[type=radio]:checked").length === 2);
+  await p.evaluate(() => {
+    const { host } = window.harness;
+    host.hooks.push(({ name: operation, phase, args }) => {
+      if (operation === "storageSet" && phase === "after" && args[0] === "isin:INE000X01014") {
+        window.failReconciliation = true;
+        throw new Error("lost confirmation reply");
+      }
+      if (operation === "listAccounts" && phase === "before" && window.failReconciliation) {
+        throw new Error("failed reconciliation");
+      }
+    });
+  });
+  await p.getByRole("button", { name: "Confirm this listing" }).first().click();
+  await p.getByText(/Wealthfolio couldn't be read after the last answer/).waitFor();
+  await p.getByText("A call to Wealthfolio failed").last().waitFor();
+  const retry = p.getByRole("button", { name: "Read Wealthfolio again" });
+  assert.equal(await p.getByRole("button", { name: "Confirm all matched" }).isDisabled(), true);
+  await p.evaluate(() => { window.failReconciliation = false; });
+  await retry.click();
+  await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
+  await p.getByText("A call to Wealthfolio failed").waitFor({ state: "detached" });
+  assert.equal(await p.getByRole("button", { name: "Dismiss" }).count(), 0);
   await quiet();
   await p.close();
   assert.deepEqual(errors, []);

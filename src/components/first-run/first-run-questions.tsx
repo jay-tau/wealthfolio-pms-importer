@@ -477,10 +477,14 @@ function Session({ deps, statement, registerReload, onDone, onBusy, isCurrent }:
             if (retired.current) break;
             const next = matched(currentQuestions.current).find((candidate) => candidate.question.isin === question.isin);
             if (!next?.option.listing || !option.listing ||
-              serializeListing(next.option.listing) !== serializeListing(option.listing) ||
-              !await confirm(next.question, next.option, true)) break;
+              serializeListing(next.option.listing) !== serializeListing(option.listing)) {
+              await reload();
+              break;
+            }
+            // Each confirmation reconciles once. A failed read needs the user’s retry.
+            if (!await confirm(next.question, next.option, true)) break;
           }
-        })}>Confirm all matched</button>
+        }, false)}>Confirm all matched</button>
       )}
       {listingQuestions.map((q) => {
         const card = cards[q.isin] ?? { searching: true, search: 0 };
