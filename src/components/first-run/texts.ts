@@ -2,6 +2,8 @@
 
 import type { ConfirmResult, ListingSuggestions } from "../../host/index.ts";
 
+export const ACCOUNT_NAME_LENGTH = "Use 2 to 50 characters.";
+
 type Refusal = Extract<ConfirmResult, { ok: false }>["reason"];
 
 export const MANUAL_LISTING_REASON: Record<NonNullable<ListingSuggestions["manualReason"]>, string> = {

@@ -23,7 +23,7 @@ export { ONE_DEVICE_NOTE, OTHER_TABS };
 const noop = () => {};
 export const note = () => renderToStaticMarkup(<OneDeviceNote />);
 export const picker = (choices, busy = false) => renderToStaticMarkup(<AccountPicker choices={choices} busy={busy} onChoose={noop} onCreate={noop} />);
-export const card = (props) => renderToStaticMarkup(<ListingCard searching={false} busy={false} onSearch={noop} onConfirm={noop} {...props} />);
+export const card = (props) => renderToStaticMarkup(<ListingCard searching={false} searchId={0} busy={false} onSearch={noop} onPick={noop} onConfirm={noop} {...props} />);
 `);
 const outfile = join(temporary, "entry.mjs");
 await esbuild.build({ entryPoints: [entry], outfile, bundle: true, format: "esm", platform: "node", jsx: "automatic", packages: "external", logLevel: "silent" });
@@ -43,10 +43,11 @@ test("the one-device note says to import from one device only", () => {
 
 test("the account picker lists the offered accounts and defaults a new account name to PMS", () => {
   const html = ui.picker({
-    offered: [{ account: account("a1", "Made-up empty"), kind: "empty" }, { account: account("a2", "Made-up earlier"), kind: "this-client" }],
+    offered: [{ account: account("a1", "Made-up  empty"), kind: "empty" }, { account: account("a2", "Made-up earlier"), kind: "this-client" }],
     notOffered: [{ account: account("a3", "Made-up busy"), reason: "not-empty" }, { account: account("a4", "Made-up other"), reason: "other-client" }],
   });
-  assert.ok(html.includes("Made-up empty") && html.includes("Made-up earlier"));
+  assert.match(html, /<span class="[^"]*whitespace-pre-wrap[^"]*">Made-up  empty<\/span>/);
+  assert.ok(html.includes("Made-up earlier"));
   assert.ok(!html.includes("Made-up busy") && !html.includes("Made-up other"), "accounts not offered aren't listed by name");
   assert.ok(html.includes("2 accounts aren&#x27;t offered: it already has activities; another client&#x27;s statements were imported into it."));
   assert.equal(inputs(html).filter((i) => i.includes('type="radio"')).length, 2);
@@ -115,12 +116,15 @@ test("a listing card without results says why and offers a typed search", () => 
 });
 
 test("exchange data alerts distinguish a read failure from damaged packaged data", () => {
+  const result = { canonicalSymbol: "EXIND", canonicalExchangeMic: "XNSE", longName: "EXAMPLE INDUSTRIES LTD" };
   for (const tableDamaged of [false, true]) {
     const html = ui.card({
       isin: "INE000X01014", name: "EXAMPLE INDUSTRIES LTD",
-      suggestions: { options: [], searched: true, tableUnavailable: true, tableDamaged },
+      suggestions: { options: [{ result, blocked: [], kind: "fits" }], searched: true,
+        tableUnavailable: true, tableDamaged, manualReason: "table-unavailable" },
     });
-    assert.match(html, tableDamaged ? /Reinstall the add-on.*Manual NSE search still works/ : /Search again to retry/);
+    assert.match(html, tableDamaged ? /Reinstall the add-on.*Manual NSE search still works/ : /search again to retry/i);
+    if (tableDamaged) assert.doesNotMatch(html, /search again to retry/i);
     assert.match(html, /aria-label="Search for /);
   }
 });

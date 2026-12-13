@@ -790,6 +790,9 @@ without uninstalling it to regain access.
 - If a card has an eligible result and no preselection, it says why the add-on left it unselected
   and what to check before confirming a listing. An unavailable table, a missing row, several matches,
   conflicting results, or a ticker, name or kind the add-on couldn't verify each has its own text.
+  An exact ticker needs an eligible result before the explanation asks about names or multiple
+  matches. If none of those results has the right kind, the explanation asks about the kind.
+  Known damage to the table calls for reinstalling the add-on.
 - Confirm all matched captures visibly preselected ISIN and listing pairs at the click, excluding
   cards with a manual search or pick or an existing mapping, and stops at the first invalidated
   pair, refusal, failed write read-back or failed page read, including reranking cards settled
@@ -797,8 +800,9 @@ without uninstalling it to regain access.
   reconciliation or read-back disables answers until reconciliation succeeds. “Read Wealthfolio again”
   requests reconciliation, as can a later Settings write. Pending searches report failures on their own cards.
   Near Confirm all matched, the page counts securities that still need a manual pick. The count
-  follows the current drop's cards as results arrive or are ranked again. It stays visible after
-  the button goes away while any of those cards still need confirmation.
+  includes settled cards that have neither an eligible selection nor a Repair action. It follows the current
+  drop's cards as results arrive or are ranked again. A typed search can preselect an eligible
+  result, and picking one by hand also takes the card out of the count.
 
 ## 6. Checks
 
@@ -1276,7 +1280,7 @@ the `isins` index for the mapped ISINs).
      step 1 read before anything is sent): the statement itself (every figure the checks compare, so
      a printed figure changed within a check's tolerance still counts; the client code aside, which
      the fingerprint stands for), the report, the whole analysis, the replay's totals, the listings,
-     the account's facts, the record as stored, the host's refusals (the statements' saved choice
+     which listings lack recorded imports, the account's facts, the record as stored, the host's refusals (the statements' saved choice
      among them: it must name this account, `chosen-elsewhere`), today in Wealthfolio's zone and the
      timezone setting as read. Any change shows the screen again, also one that leaves every result
      the same: a new day, another currency that fails C3 too, or "UTC" for an unset zone.) The drop
@@ -1460,9 +1464,11 @@ Forget the account.
    - Account: pick an empty account that passes C3, or one matching §7.2 recovery, or create one with
      `{ name, accountType: "SECURITIES", currency: "INR", trackingMode: "TRANSACTIONS",
      isDefault: false, isActive: true, isArchived: false }`. The name field starts with "PMS".
-     Trim the entered name using Wealthfolio's whitespace rule and refuse a blank name. Wealthfolio
-     3.13.1 allows duplicate names and has no name-specific length or character limits. The add-on
-     remembers the account by ID, so the user can rename it later in Wealthfolio.
+     Trim the entered name using Wealthfolio's whitespace rule. Require 2 to 50 UTF-16 code units
+     after trimming so the name can be saved in Wealthfolio's account editor. The SDK checks that
+     the name is non-blank and allows duplicates. The add-on remembers the account by ID, so the user
+     can rename it later in Wealthfolio. Account labels and create notices keep spaces inside the name.
+     [Wealthfolio 3.13.1 account editor schema](https://github.com/wealthfolio/wealthfolio/blob/e9410048b7291e4c308cf2cceeb66e6570a90f75/apps/frontend/src/lib/schemas.ts#L93-L103).
    - Listings: one card per ISIN (§5). Eligible results and results whose only blocker is ownership by another
      security are visible. Expand Show other results to inspect the remaining results and why
      they are unavailable.
@@ -1552,13 +1558,15 @@ Forget the account.
    problems"), the checks with ticks or crosses, activities to add grouped by day when the drop is
    importable, and counts of
    already-imported rows and settlements of earlier trades. A totals block compares cash, cost and
-   realised gain with the statement. When the drop can be imported, the screen lists the traded
-   securities whose listings the import will lock. It shows the exchange and ticker ("NSE · TICKER"
-   or "BSE · TICKER") and the name from the statement. It tells the user to change any wrong listing
-   under Settings → Confirmed listings before importing. A saved asset binding or a trade already
-   stored for that listing means it is already locked. An asset named only in an unfinished batch
-   does not mean a trade was stored. The add-on uses the evaluation's existing reads and leaves out
-   the list when there are no listings to lock.
+   realised gain with the statement. When the drop can be imported, the screen lists traded
+   securities with no imported activities recorded yet, using the evaluation's existing reads.
+   A saved asset binding or a stored trade found for this drop counts as a recorded import. An
+   asset named only in an unfinished batch does not count. The list shows the exchange and ticker
+   ("NSE · TICKER" or "BSE · TICKER") and the name from the statement. Before a new import, it
+   says that listings with imported activities stay locked and points to Settings → Confirmed
+   listings to check any wrong listing. On recovery it explains
+   that Settings blocks changes while the import is unfinished. The screen leaves out an empty
+   list and hides the list while an import runs and after an import fails, until a fresh evaluation.
 4. **Import.** One button, disabled while any check fails. Then §7.2 steps 3–4, the host check (§6)
    and a result line.
 
@@ -1678,8 +1686,8 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   listing, where the user must know which security it is: a listing card of the first-run questions
   (§5) shows the security's printed name and ISIN, without which the user couldn't confirm its
   listing; and Settings' confirmed listings show each mapping's ISIN and its listing's symbol, and a
-  listing change's card that ISIN and symbol (it has no printed name: no drop is needed). Before
-  an import locks a listing, the check screen shows its exchange, ticker and name from the statement.
+  listing change's card that ISIN and symbol (it has no printed name: no drop is needed). The check
+  screen shows the exchange, ticker and statement name for traded listings without recorded imports.
   Add-on logs,
   error messages, parser problems and host errors carry only file positions, rows, columns and fixed
   labels, with the compared dates allowed in C2 parser findings about periods and as-of dates.

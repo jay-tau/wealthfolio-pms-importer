@@ -24,7 +24,7 @@ const temporary = await mkdtemp(resolve(".cache/pms-mounted-test-"));
 const entry = join(temporary, "entry.tsx");
 const src = (p) => JSON.stringify(resolve(p));
 await writeFile(entry, `
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { FirstRunQuestions, ListingCard } from ${src("src/components/first-run/index.ts")};
 import { ImportPage } from ${src("src/pages/import-page.tsx")};
@@ -70,6 +70,10 @@ function Releaser({ q }) {
   return null;
 }
 let lastSuggestions;
+function StandaloneCard(props) {
+  const [pick, setPick] = useState();
+  return <ListingCard searching={false} searchId={0} busy={false} onSearch={() => {}} onConfirm={(o) => (window.confirmed = o)} {...props} pick={pick} onPick={setPick} />;
+}
 const searches = [];
 window.done = [];
 window.harness = {
@@ -130,7 +134,7 @@ window.harness = {
   card(props) {
     if (props.suggestions === "same") props = { ...props, suggestions: { ...lastSuggestions } };
     else lastSuggestions = props.suggestions;
-    root.render(<ListingCard searching={false} searchId={0} busy={false} onSearch={() => {}} onConfirm={(o) => (window.confirmed = o)} {...props} />);
+    root.render(<StandaloneCard {...props} />);
   },
 };
 `);
@@ -513,10 +517,19 @@ test("mounted: a lost create's hold survives a new drop's remount on the same pa
   await name.fill(" \u0085 ");
   const create = p.getByRole("button", { name: "Create account" });
   assert.ok(await create.isDisabled());
-  await name.fill("  Made-up account & Co.  ");
+  for (const invalid of [" Z ", "🌿".repeat(25) + "Z"]) {
+    await name.fill(invalid);
+    assert.equal(await name.getAttribute("aria-invalid"), "true");
+    assert.ok(await create.isDisabled());
+    assert.ok(await p.getByText(/Use 2 to 50 characters/).isVisible());
+  }
+  await name.fill("  Made-up  account & Co.  ");
   await create.click();
-  await p.getByText(/didn't confirm the new account.*named Made-up account & Co\./).waitFor();
-  const held = p.getByText(/A new account may still appear.*named Made-up account & Co\./);
+  const uncertain = p.getByText(/Wealthfolio didn't confirm the new account/);
+  await uncertain.waitFor();
+  assert.match(await uncertain.textContent(), /Made-up  account & Co\./);
+  assert.match(await uncertain.getAttribute("class"), /whitespace-pre-wrap/);
+  const held = p.getByText(/A new account may still appear/);
   await held.waitFor();
   // The same client's files dropped again: a new session, the same page. Its own read finishes
   // before anything is looked at (the old session's text would otherwise still be on screen).
@@ -525,6 +538,8 @@ test("mounted: a lost create's hold survives a new drop's remount on the same pa
   await p.waitForFunction((n) => window.harness.host.calls.length > n, before);
   await p.waitForTimeout(100);
   await held.waitFor();
+  assert.match(await held.textContent(), /Made-up  account & Co\./);
+  assert.match(await held.getAttribute("class"), /whitespace-pre-wrap/);
   assert.ok(await create.isDisabled(), "still held after the remount");
   assert.deepEqual(errors, []);
   await quiet();
@@ -1562,6 +1577,10 @@ test("mounted: confirm all skips doubtful cards and stops after an uncertain wri
   assert.equal(await bulk.count(), 0);
   assert.equal(await manual.count(), 1);
   assert.equal(await p.getByRole("button", { name: "Confirm this listing" }).isDisabled(), true);
+  await p.getByRole("radio", { name: /^NSE · EXPOW\b/ }).check();
+  assert.equal(await manual.count(), 0);
+  assert.equal(await bulk.count(), 0);
+  assert.ok(await p.getByRole("button", { name: "Confirm this listing" }).isEnabled());
   await quiet();
   await p.close();
   assert.deepEqual(errors, []);

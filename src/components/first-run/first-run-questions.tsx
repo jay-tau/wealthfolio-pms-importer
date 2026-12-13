@@ -22,9 +22,9 @@ import {
 } from "../../host/index.ts";
 import type { Statement } from "../../wealthspectrum/types.ts";
 import { AccountPicker } from "./account-picker.tsx";
-import { ListingCard } from "./listing-card.tsx";
+import { ListingCard, pickedListingIndex, type ListingPick } from "./listing-card.tsx";
 import { OneDeviceNote } from "./one-device-note.tsx";
-import { CONFIRM_REFUSED, manualListingCount } from "./texts.ts";
+import { ACCOUNT_NAME_LENGTH, CONFIRM_REFUSED, manualListingCount } from "./texts.ts";
 
 /** An error as the screen says it: a host error's fixed text, or a fixed sentence; never a thrown value's text. */
 export const problemText = (e: unknown) => (e instanceof HostError ? e.message : "Wealthfolio couldn't be reached. Try again.");
@@ -49,6 +49,7 @@ export const STALE = "Wealthfolio couldn't be read after the last answer, so not
 
 interface CardState {
   suggestions?: ListingSuggestions;
+  pick?: ListingPick;
   searching: boolean;
   /**
    * The result set's search: each search the card or the user starts bumps it; ranking the same
@@ -478,9 +479,12 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
   });
 
   const renderedMatches = matched(listingQuestions, true);
-  const needsManualPick = listingQuestions.filter(({ isin, mapping, repairable }) => {
-    const suggestions = cards[isin]?.suggestions;
-    return !repairable && (mapping || manualCards.has(isin) || (suggestions && suggestions.preselected === undefined));
+  const needsManualPick = listingQuestions.filter(({ isin, repairable }) => {
+    const card = cards[isin];
+    if (repairable || !card?.suggestions || card.searching) return false;
+    const { options, preselected } = card.suggestions;
+    const chosen = pickedListingIndex(options, card.search, card.pick, preselected);
+    return chosen === undefined || options[chosen]?.blocked.length !== 0;
   }).length;
 
   // The notice reconciled with the choice storage shows now. "That choice stands" only while a choice
@@ -509,10 +513,10 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
             if (stale) void reload();
           }}>Dismiss</button>
         </p>}
-      {shownNotice && <p role="status" className="text-sm">{shownNotice}</p>}
+      {shownNotice && <p role="status" className="whitespace-pre-wrap break-words text-sm">{shownNotice}</p>}
       {(stale || orphanRefusal || pendingCreateName) && !busy && (
         <p className="flex flex-wrap items-center gap-2 text-sm">
-          {stale ? STALE : pendingCreateName && CREATE_PENDING(pendingCreateName)}
+          {stale ? STALE : pendingCreateName && <span className="min-w-0 whitespace-pre-wrap break-words">{CREATE_PENDING(pendingCreateName)}</span>}
           <button type="button" className="underline" disabled={disabled || reading} onClick={() => void reload()}>
             {READ_AGAIN}
           </button>
@@ -552,7 +556,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
                     // Nothing was sent: another tab's choice, saved meanwhile, is the likely cause; the
                     // read after this shows it as standing once it finds it.
                     setNotice(CREATE_CHANGED, { asksToChoose: true });
-                  } else if (r.reason === "empty-name") setNotice("Enter a name for the new account.");
+                  } else if (r.reason === "invalid-name") setNotice(ACCOUNT_NAME_LENGTH);
                   else {
                     const text = r.reason === "other-client" ? CREATE_TAKEN(name) : r.reason === "unusable" ? CREATE_UNUSABLE(name) : CREATE_NOT_REMEMBERED(name);
                     setNotice(text, { asksToChoose: true, account: r.account.id });
@@ -607,13 +611,17 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
               searching={card.searching}
               busy={locked}
               searchId={card.search}
+              pick={card.pick}
               {...(problem ? { problem } : {})}
               onSearch={(text) => {
                 if (retired.current || isCurrent?.() === false) return;
                 setManualCards((current) => new Set([...current, q.isin]));
                 void searchFor(q.isin, (active) => searchListings(deps.host, q.isin, text, q.name, q.mapping, active), true, q.name);
               }}
-              onPick={() => setManualCards((current) => new Set([...current, q.isin]))}
+              onPick={(pick) => {
+                setCards((current) => current[q.isin] ? { ...current, [q.isin]: { ...current[q.isin], pick } } : current);
+                setManualCards((current) => new Set([...current, q.isin]));
+              }}
               onConfirm={(option) => void act(async () => { await confirm(q, option); }, false)}
             />
           </div>

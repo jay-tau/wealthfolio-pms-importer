@@ -4,7 +4,8 @@
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input } from "@wealthfolio/ui";
 import { useId, useState } from "react";
 import { type AccountChoices, type NotOfferedReason, NEW_ACCOUNT } from "../../host/index.ts";
-import { rustTrim } from "../../host/identity.ts";
+import { newAccountName } from "../../host/accounts.ts";
+import { ACCOUNT_NAME_LENGTH } from "./texts.ts";
 
 const NOT_OFFERED: Record<NotOfferedReason, string> = {
   "not-empty": "it already has activities",
@@ -28,7 +29,8 @@ export function AccountPicker({
   const name = useId();
   const [pick, setPick] = useState<string | undefined>(undefined);
   const [newName, setNewName] = useState<string>(NEW_ACCOUNT.name);
-  const trimmedName = rustTrim(newName);
+  const trimmedName = newAccountName(newName);
+  const invalidName = trimmedName === undefined;
   const nameHelp = `${name}-rename`;
   // A pick that's no longer offered (after a refresh) is no pick.
   const picked = choices.offered.some((c) => c.account.id === pick) ? pick : undefined;
@@ -50,7 +52,7 @@ export function AccountPicker({
             {choices.offered.map(({ account, kind }) => (
               <label key={account.id} className="flex items-center gap-2">
                 <input type="radio" name={name} value={account.id} checked={picked === account.id} onChange={() => setPicked(account.id)} disabled={busy} />
-                <span>{account.name}</span>
+                <span className="min-w-0 whitespace-pre-wrap break-words">{account.name}</span>
                 <span className="text-muted-foreground text-sm">
                   {kind === "empty" ? "empty" : "these statements were imported into it before"}
                 </span>
@@ -73,11 +75,13 @@ export function AccountPicker({
         <div className="flex flex-col gap-2">
           <label className="flex flex-col gap-1">
             New account name
-            <Input value={newName} onChange={(e) => setNewName(e.target.value)} disabled={busy || createHeld} aria-describedby={nameHelp} />
+            <Input value={newName} onChange={(e) => setNewName(e.target.value)} disabled={busy || createHeld}
+              aria-invalid={invalidName || undefined} aria-describedby={nameHelp} />
           </label>
-          <p id={nameHelp} className="text-muted-foreground text-sm">You can rename it later in Wealthfolio.</p>
+          <p id={nameHelp} className={`text-sm ${invalidName ? "text-destructive" : "text-muted-foreground"}`}>{ACCOUNT_NAME_LENGTH} You can rename it later in Wealthfolio.</p>
           <div>
-            <Button type="button" variant={choices.offered.length > 0 ? "outline" : "default"} disabled={busy || createHeld || !trimmedName} onClick={() => onCreate(trimmedName)}>
+            <Button type="button" variant={choices.offered.length > 0 ? "outline" : "default"} disabled={busy || createHeld || invalidName}
+              onClick={() => { if (trimmedName !== undefined) onCreate(trimmedName); }}>
               Create account
             </Button>
           </div>

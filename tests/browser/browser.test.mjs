@@ -44,6 +44,7 @@ const step = (dir, name) => {
 const S01 = () => step("s01-inception", "s01").files;
 const S02 = () => step("s02-overlap", "s02").files;
 const S03 = () => step("s03-next-day", "s03").files;
+const UNIMPORTED_LISTINGS = "Listings with no imported activities recorded yet";
 
 let browser;
 let tab;
@@ -219,7 +220,7 @@ async function properties(label) {
   if (s.verdict === "matches") assert.equal(fail, false, `${label}: "Matches" beside a cross`);
   // Every refusal has a way out.
   if (s.verdict === "differs") {
-    assert.equal(await frame.getByRole("list", { name: "Listings this import will lock" }).count(), 0, `${label}: a refused drop locks nothing`);
+    assert.equal(await frame.getByRole("list", { name: UNIMPORTED_LISTINGS }).count(), 0, `${label}: no listing summary on a refusal`);
     assert.ok(s.hints.every(Boolean), `${label}: a failing check without a way out`);
     assert.equal(s.dropEnabled, true, `${label}: the drop zone is off`);
     // Nothing is written while it shows: pressing Import (off) and waiting writes nothing.
@@ -336,13 +337,14 @@ test("browser s01, s09, s11c–d, s13: inception, first run, check screen, impor
   assert.match(scr.verdictText, /^Matches the statement up to \d\d\/\d\d\/\d{4}$/);
   assert.match(scr.summary, /20 activities to add/);
   assert.match(scr.summary, /NSE · EXIND — EXAMPLE INDUSTRIES LTD/);
+  assert.match(scr.summary, /Listings with imported activities can't be changed/);
   assert.match(scr.summary, /Settings → Confirmed listings/);
   assert.equal(scr.period, "These files cover 16/11/2026 to 19/11/2026.");
   const accountId = await accountOf();
   assert.equal(await h((id) => window.harness.addonRows(id), accountId), 20);
   // Re-dropping asks nothing again: straight to the check screen, nothing new (the checkpoint stays).
   const { scr: redrop } = await imports("s04-redrop", "s01 again", { files: S01(), firstRun: false, sent: 0, checkpoint: false });
-  assert.doesNotMatch(redrop.summary, /Listings this import will lock/);
+  assert.ok(!redrop.summary.includes(UNIMPORTED_LISTINGS));
   assert.equal((await h((id) => window.harness.record(id), accountId)).to, "2026-11-19");
 
   for (const [dir, names] of [["s09-same-day-lots", ["s09"]], ["s11-ledger-precision", ["c", "d"]], ["s13-start-before-ledger", ["a", "b", "c"]]]) {
@@ -1521,21 +1523,52 @@ test("browser: when no worker can be made, the drop is checked in the frame and 
 test("browser: a failed import says whether its batch is open, closed or unknown, with the way to try again", { skip }, async () => {
   await reset();
   await check(S01(), "failures: first run");
+  const unimportedListings = frame.getByRole("list", { name: UNIMPORTED_LISTINGS });
+  assert.ok(await unimportedListings.isVisible());
   // Before staging (step 1's zone read): nothing was left unfinished.
   await h(() => window.harness.failNext("timezone"));
   const before = await pressImport("failed before staging");
   assert.equal(before.batchOpen, "false");
   assert.match(before.text, /Nothing was left unfinished\./);
+  assert.equal(await unimportedListings.count(), 0);
   assert.equal(await frame.locator("[data-outcome]").getByRole("button", { name: "Check again" }).count(), 1);
   // After staging, the status read failing too: unknown, and Wealthfolio read again.
   await frame.locator("[data-outcome]").getByRole("button", { name: "Check again" }).click();
   await settleChecked();
+  assert.ok(await unimportedListings.isVisible());
   await h(() => window.harness.failCheckImportThenStatus());
   const unknown = await pressImport("status unknown");
   assert.equal(unknown.batchOpen, "unknown");
   assert.match(unknown.text, /The add-on couldn't read whether the import is unfinished\./);
   assert.equal(await frame.locator("[data-outcome]").getByRole("button", { name: "Read Wealthfolio again" }).count(), 1);
   await h(() => window.harness.clearHooks());
+  await frame.locator("[data-outcome]").getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await settleChecked();
+  const recovery = await screen();
+  assert.equal(recovery.importText, "Finish the import");
+  assert.ok(await unimportedListings.isVisible());
+  assert.match(recovery.summary, /This import is unfinished, so Settings can't change listings/);
+  assert.doesNotMatch(recovery.summary, /Settings → Confirmed listings/);
+});
+
+test("browser: saved bindings stay out of the listing summary after a holdings timeout", { skip }, async () => {
+  await reset();
+  await check(S01(), "holdings timeout: first run");
+  const unimportedListings = frame.getByRole("list", { name: UNIMPORTED_LISTINGS });
+  assert.ok(await unimportedListings.isVisible());
+  await h(() => window.harness.holdCalls("holdings"));
+  await button("Import").click();
+  await frame.waitForFunction(() => window.harness.heldCalls() > 0);
+  assert.ok((await h((isin) => window.harness.mapping(isin), ISIN.IND)).assetId);
+  assert.equal(await unimportedListings.count(), 0);
+  await h(() => { window.harness.advance(120_001); window.harness.releaseCalls(); });
+  const failed = frame.locator('[data-outcome="failed"][data-error="holdings-timeout"]');
+  await failed.waitFor();
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  assert.equal(await unimportedListings.count(), 0);
+  await failed.getByRole("button", { name: "Check again" }).click();
+  await settleChecked();
+  assert.equal(await unimportedListings.count(), 0);
 });
 
 test("browser: an import whose lock request rejects shows a fixed retry error", { skip }, async () => {
@@ -2280,30 +2313,34 @@ for (const typed of [false, true]) {
 test("browser listings: re-adding files after confirming matches before account selection", { skip }, async () => {
   await reset();
   await h(() => {
-    const restoreIndustries = window.harness.hideListingDuringDiscovery("EXIND");
-    const restoreFund = window.harness.hideListingDuringDiscovery("EXETF");
-    window.restoreListing = () => { restoreIndustries(); restoreFund(); };
+    window.restoreIndustries = window.harness.hideListingDuringDiscovery("EXIND");
+    window.restoreFund = window.harness.hideListingDuringDiscovery("EXETF");
   });
   await dropFiles(S01());
-  const manual = frame.getByText("2 securities still need you to pick a listing", { exact: true });
-  await manual.waitFor();
+  const count = frame.getByText(/^\d+ securit(?:y|ies) still needs? you to pick a listing$/);
+  await count.filter({ hasText: /^2 securities/ }).waitFor();
   await card(ISIN.POW).locator("input:checked").waitFor();
   const batch = button("Confirm all matched");
   await batch.click();
   await batch.waitFor({ state: "detached" });
-  assert.equal(await manual.count(), 1);
+  assert.equal(await count.textContent(), "2 securities still need you to pick a listing");
   assert.equal((await h((isin) => window.harness.mapping(isin), ISIN.POW)).symbol, "EXPOW");
   assert.equal((await h(() => window.harness.accounts())).length, 0);
+  await h(() => window.restoreIndustries());
+  const industry = card(ISIN.IND);
+  await industry.getByRole("textbox").fill("EXIND");
+  await industry.getByRole("button", { name: "Search", exact: true }).click();
+  await industry.locator("input:checked").waitFor();
+  assert.equal(await count.textContent(), "1 security still needs you to pick a listing");
+  assert.equal(await batch.count(), 0);
   await button("Clear all").click();
-  await manual.waitFor({ state: "detached" });
-  await h(() => window.restoreListing());
+  await count.waitFor({ state: "detached" });
+  await h(() => window.restoreFund());
   await dropFiles(S01());
   await button("Create account").waitFor();
-  const remaining = frame.getByRole("radio", { name: / · EXIND\b/ });
-  await remaining.waitFor();
-  assert.equal(await remaining.isChecked(), true);
+  for (const isin of [ISIN.IND, ISIN.ETF]) await card(isin).locator("input:checked").waitFor();
   assert.equal(await batch.isEnabled(), true);
-  assert.equal(await manual.count(), 0);
+  assert.equal(await count.count(), 0);
   assert.equal(await frame.getByRole("button", { name: /^Repair / }).count(), 0);
 });
 

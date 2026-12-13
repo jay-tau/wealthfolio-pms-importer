@@ -2,7 +2,7 @@
 // it can be tested without rendering. Every text is fixed (texts.ts) or built from positions: a
 // file's position, report, record, line and column, a day (a position in time: a stored key's date,
 // the days to download, an unfinished import's period, the drop's own period), and counts the
-// add-on computes. The list of listings this import will lock also shows the statement's security
+// add-on computes. The list of listings without recorded imports also shows the statement's security
 // names. The view excludes statement figures, ISINs, client codes and file names (spec §10).
 
 import type { CheckId, CheckStatus, Finding } from "../../core/index.ts";
@@ -160,7 +160,7 @@ export interface Summary {
   recovery: boolean;
   /** Whether the import waits for Wealthfolio's holdings to match (spec §6). */
   holdingsCheck: boolean;
-  /** Traded listings that this import will lock. */
+  /** Traded listings with no recorded import in the evaluation. */
   lockingListings: { label: string; name: string }[];
 }
 

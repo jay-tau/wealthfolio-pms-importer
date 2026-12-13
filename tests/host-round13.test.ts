@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { type AccountRecord, accountKey, parseRecord } from "../src/core/index.ts";
 import { FakeHost } from "../src/host/fake.ts";
 import {
-  BLOCKER_TEXTS, IMPORT_SETTLED_MS, clearDeletedAsset, confirmListing, evaluateDrop, firstRunState, importDrop, listingKey, listingOwnerKey, rankResults, readListing, serializeListing,
+  BLOCKER_TEXTS, IMPORT_SETTLED_MS, clearDeletedAsset, confirmListing, evaluateDrop, firstRunState, importDrop, listingKey, listingOwnerKey, rankResults, readListing, recordAssetId, serializeListing,
 } from "../src/host/index.ts";
 import type { ImportRow } from "../src/host/port.ts";
 import { IND, POW, TEX, TZ, type World, answerFirstRun, statementOf, world } from "./support/host-world.ts";
@@ -114,6 +114,33 @@ test("CodeRabbit 2: an asset only an unfinished batch's mark names, deleted sinc
   assert.deepEqual(e.blockers, [{ code: "asset-bound-deleted", security: e.isins.indexOf(IND) }]);
   assert.ok(!/clear/.test(BLOCKER_TEXTS["asset-bound-deleted"]));
   assert.deepEqual(await clearDeletedAsset(w.host, w.deps.locks, IND), { ok: false, reason: "no-asset" });
+});
+
+test("an import reruns the listing summary before writing when another account records the same asset", async () => {
+  const w = world();
+  const statement = statementOf(S01);
+  const accountId = await answerFirstRun(w, statement);
+  const asset = w.host.addAsset({ symbol: "EXIND", name: "MADE-UP EXISTING" });
+  w.host.importMode = "late";
+  assert.equal((await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statement))).kind, "failed");
+  w.host.abandon();
+  w.host.importMode = "normal";
+  w.clock.advance(IMPORT_SETTLED_MS);
+
+  const screen = await evaluateDrop(w.deps, accountId, statement);
+  assert.equal(screen.importable, true);
+  assert.equal(screen.listings[IND].assetId, asset.id);
+  assert.ok(screen.unimportedIsins.includes(IND));
+  // Another account records the binding that this screen got from its own batch mark.
+  await recordAssetId(w.host, w.deps.locks, IND, asset.id);
+  const before = w.host.calls.length;
+  const result = await importDrop(w.deps, screen);
+  assert.ok(result.kind === "changed", result.kind);
+  assert.equal(result.evaluation.importable, true);
+  assert.deepEqual(result.evaluation.listings, screen.listings);
+  assert.deepEqual(result.evaluation.unimportedIsins, screen.unimportedIsins.filter((isin) => isin !== IND));
+  const writes = w.host.calls.slice(before).filter((call) => ["storageSet", "storageDelete", "importActivities"].includes(call));
+  assert.deepEqual(writes, [], "the changed summary should return before any write");
 });
 
 // ---------------------------------------------------------------------------------------------------

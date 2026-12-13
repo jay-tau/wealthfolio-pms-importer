@@ -317,13 +317,15 @@ test("createAccount: the exact payload the spike confirmed, remembered for the c
   assert.equal(host.storage.get(clientKey(fp)), a.account.id);
 });
 
-test("createAccount trims the name, refuses blanks and remembers the ID even if the name changes", async () => {
+test("createAccount trims the name, enforces the editor's limits and remembers the ID after rename", async () => {
   const host = new FakeHost();
   const locks = new KeyedQueue();
   const fp = "c".repeat(64);
-  assert.deepEqual(await createAccount(host, locks, fp, " \t\u0085 "), { ok: false, reason: "empty-name" });
+  for (const invalid of [" \t\u0085 ", " Z ", "Z".repeat(51), "🌿".repeat(25) + "Z"]) {
+    assert.deepEqual(await createAccount(host, locks, fp, invalid), { ok: false, reason: "invalid-name" });
+  }
   assert.deepEqual(host.calls, []);
-  const name = `Made-up portfolio / 雪 & ${"a".repeat(160)}`;
+  const name = "Made-up  portfolio / 雪 & ".padEnd(50, "Z");
   const existing = host.addAccount({ name });
   const created = await createAccount(host, locks, fp, `\u0085 ${name}\u00a0`);
   assert.ok(created.ok);
@@ -331,6 +333,7 @@ test("createAccount trims the name, refuses blanks and remembers the ID even if 
   assert.notEqual(created.account.id, existing.id);
   host.accounts.find(({ id }) => id === created.account.id)!.name = "Renamed portfolio";
   assert.equal((await rememberedAccount(host, fp))?.id, created.account.id);
+  assert.ok((await createAccount(host, locks, "d".repeat(64), " 🌿 ")).ok, "one surrogate pair counts as two code units");
 });
 
 // ---------------------------------------------------------------------------------------------------
@@ -741,6 +744,11 @@ test("listings: an exact table symbol needs a matching provider name", async () 
   const resultWithName = { ...result, shortName: "Moonwork Limited" };
   assert.equal((await rankResults(host, "INE99ZZ01015", [resultWithName, { ...resultWithName, providerId: "OTHER" }], "Moonwork Ltd", table)).manualReason, "several-matches");
   assert.equal((await rankResults(host, "INE99ZZ01015", [{ ...resultWithName, currency: "USD" }], "Moonwork Ltd", table)).manualReason, undefined);
+  const blocked = { ...resultWithName, currency: "USD" };
+  const other = { ...resultWithName, symbol: "OTHER.NS", canonicalSymbol: "OTHER" };
+  const ranked = await rankResults(host, "INE99ZZ01015", [blocked, { ...blocked, providerId: "OTHER" }, other], "Moonwork Ltd", table);
+  assert.equal(ranked.preselected, undefined);
+  assert.equal(ranked.manualReason, "different-ticker");
 });
 
 test("listings: BSE requires a BSE-only row even when search finds NSE", async () => {
@@ -905,12 +913,14 @@ test("listings: even an exact table symbol and name need the right kind for pres
   const isin = "INE99ZZ01015";
   const name = "Moonwork Limited";
   const table = { [isin]: ["MOONWORK", "", "share"] };
-  const ranked = await rankResults(host, isin, [
-    { symbol: "MOONWORK.NS", canonicalSymbol: "MOONWORK", canonicalExchangeMic: "XNSE", currency: "INR", quoteType: "ETF", shortName: name },
-  ], name, table);
-  assert.equal(ranked.options[0]?.kind, "differs");
-  assert.equal(ranked.preselected, undefined);
-  assert.equal(ranked.manualReason, "unverified-kind");
+  for (const shortName of [name, "Made-up Fund"]) {
+    const ranked = await rankResults(host, isin, [
+      { symbol: "MOONWORK.NS", canonicalSymbol: "MOONWORK", canonicalExchangeMic: "XNSE", currency: "INR", quoteType: "ETF", shortName },
+    ], name, table);
+    assert.equal(ranked.options[0]?.kind, "differs");
+    assert.equal(ranked.preselected, undefined);
+    assert.equal(ranked.manualReason, "unverified-kind");
+  }
 });
 
 test("listings: a recovered table guards choices ranked before it loaded", async () => {

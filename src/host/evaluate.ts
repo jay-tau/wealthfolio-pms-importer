@@ -88,7 +88,7 @@ export interface Evaluation {
    * Everything read and computed, in one canonical text: the statement (every figure the checks
    * compare; not the client code, which the record's fingerprint stands for), the report, the
    * analysis (plan, roundings, record IDs to send, every interval's exact bounds, the replay), the
-   * replay's totals, the listings, the account's facts, the record as stored, the timezone setting
+   * replay's totals, the listings and which lack recorded imports, the account's facts, the record as stored, the timezone setting
    * as read, today and the blockers. Step 1 compares these exactly, so any change, even one that
    * leaves the result the same (a new day, another currency that fails C3 too, "UTC" for an unset
    * zone), shows the screen again. In memory only: never stored or shown.
@@ -200,7 +200,7 @@ function finish(e: Omit<Evaluation, "importable" | "digest">): Evaluation {
   const digest = canonical({
     statement: { ...e.statement, clientCode: null },
     timezoneNow: e.timezoneNow ?? null, facts: e.facts ?? null, record: e.record.kind === "ok" || e.record.kind === "unreadable" ? e.record.text : e.record.kind,
-    today: e.today ?? null, listings: e.listings, isins: e.isins, report: e.report, blockers: e.blockers,
+    today: e.today ?? null, listings: e.listings, isins: e.isins, unimportedIsins: e.unimportedIsins, report: e.report, blockers: e.blockers,
     built: { activities: e.built.activities, trades: e.built.trades, dayCounts: e.built.dayCounts, timezone: e.built.timezone, problems: e.built.problems },
     analysis: e.analysis ?? null, replayTotals: replayTotals ?? null,
   });

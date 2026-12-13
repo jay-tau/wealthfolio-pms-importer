@@ -425,7 +425,7 @@ export type CreateResult =
   | { ok: false; reason: "unusable"; account: HostAccount }
   /** An earlier create for this client may still land (createPending): none is sent until it's settled. */
   | { ok: false; reason: "pending"; name: string }
-  | { ok: false; reason: "empty-name" }
+  | { ok: false; reason: "invalid-name" }
   /** This client's choice was saved meanwhile (another tab): nothing was created; the screen reads it. */
   | { ok: false; reason: "changed" };
 
@@ -476,6 +476,12 @@ export function reconcileCreate(
   return p.name;
 }
 
+/** A trimmed name that fits Wealthfolio 3.13.1's account editor (spec §8). */
+export function newAccountName(entered: string): string | undefined {
+  const name = rustTrim(entered);
+  return name.length >= 2 && name.length <= 50 ? name : undefined;
+}
+
 /**
  * Creates the account with the exact payload of spec §8 and remembers it for this client. Serialised
  * on the client's key: a second click while the first runs finds the account remembered and returns
@@ -487,8 +493,8 @@ export function reconcileCreate(
 export function createAccount(
   host: HostPort, locks: KeyedQueue, fingerprint: string, enteredName: string, clock: Pick<Clock, "monotonic"> = realClock, session?: Session,
 ): Promise<CreateResult> {
-  const name = rustTrim(enteredName);
-  if (!name) return Promise.resolve({ ok: false, reason: "empty-name" });
+  const name = newAccountName(enteredName);
+  if (name === undefined) return Promise.resolve({ ok: false, reason: "invalid-name" });
   return locks.run(clientKey(fingerprint), async () => {
     const choice = await storageRead(host, clientKey(fingerprint));
     const remembered = await rememberedAccount(host, fingerprint, session);

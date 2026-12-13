@@ -1,8 +1,8 @@
 import { EXPORT_REPORTS } from "../src/components/check-screen/export-settings.ts";
 // The check screen's view model (src/components/check-screen/view.ts): what the page shows, from the
 // parser's drop and the host's evaluation, against the fixtures' hand-calculated results. Every text
-// is fixed or built from positions, days and counts, apart from the list of listings the import
-// will lock. Made-up fixtures only.
+// is fixed or built from positions, days and counts, apart from listings with no recorded import.
+// Made-up fixtures only.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";

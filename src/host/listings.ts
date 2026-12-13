@@ -562,13 +562,15 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
   const match = matches[0];
   const pre = !conflict && matches.length === 1 && match?.blocked.length === 0 && match.kind === "fits"
     ? ordered.indexOf(match) : -1;
+  const eligibleExact = exactTickers.filter((o) => o.blocked.length === 0);
   const manualReason: ListingSuggestions["manualReason"] = pre >= 0 || !ordered.some((o) => o.blocked.length === 0) ? undefined
     : !loaded ? "table-unavailable"
     : !nse && !bse ? "no-table-row"
+    : eligibleExact.length === 0 ? "different-ticker"
+    : !eligibleExact.some((o) => o.kind === "fits") ? "unverified-kind"
     : conflict ? "conflicting-results"
-    : matches.length > 1 ? "several-matches"
-    : !exactTickers.some((o) => o.blocked.length === 0) ? "different-ticker"
-    : match?.blocked.length === 0 ? "unverified-kind" : "different-name";
+    : matches.some((o) => o.blocked.length === 0 && o.kind === "fits") ? "several-matches"
+    : "different-name";
   const tableDate = exchangeDates.get(table);
   return { options: ordered, ...(tableDate ? { tableDate } : {}), ...(!loaded ? { tableUnavailable: true, ...(damagedExchangeData.has(host) ? { tableDamaged: true } : {}) } : {}), ...(pre >= 0 ? { preselected: pre } : {}), ...(manualReason ? { manualReason } : {}), searched: true };
 }
