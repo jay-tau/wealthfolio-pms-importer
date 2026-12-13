@@ -12,8 +12,7 @@
 // - Import is enabled only when the drop is importable: the verdict matches, no check fails, no
 //   refusal stands;
 // - nothing is written while a refusal shows;
-// - no on-screen text carries a cell value or a file name (the listing cards' printed name and ISIN
-//   aside, spec §5);
+// - on-screen statement values are limited to the listing names and ISINs allowed by spec §10;
 // - every refusal has a way out: each failing check says what to compare or do, and the drop zone
 //   takes new files.
 
@@ -134,7 +133,7 @@ async function settle(timeout = 60_000) {
     const state = await h(() => {
       if (document.querySelector('[role="status"][aria-busy="true"]')) return "busy";
       if (document.querySelector("[data-verdict]")) return "checked";
-      if ([...document.querySelectorAll("button")].some((b) => /^(Create an account named PMS|Confirm this listing|Use this account)$/.test(b.textContent ?? ""))) return "first-run";
+      if ([...document.querySelectorAll("button")].some((b) => /^(Create account|Confirm this listing|Use this account)$/.test(b.textContent ?? ""))) return "first-run";
       if (document.querySelector('[role="alert"]')) return "alert";
       return "busy";
     });
@@ -150,7 +149,7 @@ async function answerFirstRun({ create = true, until = "[data-verdict]" } = {}) 
   const enabled = frame.locator("button:enabled");
   while (Date.now() < end) {
     if (await frame.locator(until).count()) return;
-    const createButton = button("Create an account named PMS").and(enabled);
+    const createButton = button("Create account").and(enabled);
     if (create && await createButton.count()) {
       await createButton.click();
       await sleep(30);
@@ -192,10 +191,10 @@ const screen = () => h(() => ({
   text: document.body.innerText,
 }));
 
-/** On-screen text outside the listing cards and Settings' confirmed listings (spec §10's exceptions). */
+/** On-screen text outside the listing details allowed by spec §10. */
 const screenText = () => h(() => {
   const copy = document.body.cloneNode(true);
-  for (const card of copy.querySelectorAll("[data-listing-card], [data-mapping], script, style")) card.remove();
+  for (const item of copy.querySelectorAll("[data-listing-card], [data-mapping], [data-locking-listing-name], script, style")) item.remove();
   // innerText needs layout: the copy is measured once attached and hidden.
   copy.style.display = "none";
   document.documentElement.appendChild(copy);
@@ -220,6 +219,7 @@ async function properties(label) {
   if (s.verdict === "matches") assert.equal(fail, false, `${label}: "Matches" beside a cross`);
   // Every refusal has a way out.
   if (s.verdict === "differs") {
+    assert.equal(await frame.getByRole("list", { name: "Listings this import will lock" }).count(), 0, `${label}: a refused drop locks nothing`);
     assert.ok(s.hints.every(Boolean), `${label}: a failing check without a way out`);
     assert.equal(s.dropEnabled, true, `${label}: the drop zone is off`);
     // Nothing is written while it shows: pressing Import (off) and waiting writes nothing.
@@ -335,11 +335,14 @@ test("browser s01, s09, s11c–d, s13: inception, first run, check screen, impor
   assert.deepEqual(o.stages.filter((x, i, a) => a.indexOf(x) === i), order, JSON.stringify(o.stages));
   assert.match(scr.verdictText, /^Matches the statement up to \d\d\/\d\d\/\d{4}$/);
   assert.match(scr.summary, /20 activities to add/);
+  assert.match(scr.summary, /NSE · EXIND — EXAMPLE INDUSTRIES LTD/);
+  assert.match(scr.summary, /Settings → Confirmed listings/);
   assert.equal(scr.period, "These files cover 16/11/2026 to 19/11/2026.");
   const accountId = await accountOf();
   assert.equal(await h((id) => window.harness.addonRows(id), accountId), 20);
   // Re-dropping asks nothing again: straight to the check screen, nothing new (the checkpoint stays).
-  await imports("s04-redrop", "s01 again", { files: S01(), firstRun: false, sent: 0, checkpoint: false });
+  const { scr: redrop } = await imports("s04-redrop", "s01 again", { files: S01(), firstRun: false, sent: 0, checkpoint: false });
+  assert.doesNotMatch(redrop.summary, /Listings this import will lock/);
   assert.equal((await h((id) => window.harness.record(id), accountId)).to, "2026-11-19");
 
   for (const [dir, names] of [["s09-same-day-lots", ["s09"]], ["s11-ledger-precision", ["c", "d"]], ["s13-start-before-ledger", ["a", "b", "c"]]]) {
@@ -564,7 +567,7 @@ const mappingRow = (isin) => frame.locator(`[data-mapping="${isin}"]`);
 async function firstRunPicking(picks) {
   const end = Date.now() + 60_000;
   const act = async () => {
-    const createButton = button("Create an account named PMS");
+    const createButton = button("Create account");
     if ((await createButton.count()) && (await createButton.isEnabled())) return createButton.click();
     for (const c of await frame.locator("[data-listing-card]").all()) {
       if (await c.getByText("Searching…").count()) continue;
@@ -740,7 +743,8 @@ test("browser listings: Settings shows the exchange of a saved BSE listing", { s
   await reset();
   await check(S01(), "BSE settings: first run");
   await h((isin) => window.harness.claimListing(isin, "999901", "XBOM"), ISIN.IND);
-  await check(S01(), "BSE settings: recheck", { firstRun: false });
+  const screen = await check(S01(), "BSE settings: recheck", { firstRun: false });
+  assert.match(screen.summary, /BSE · 999901 — EXAMPLE INDUSTRIES LTD/);
   await mappingRow(ISIN.IND).getByText(`ISIN ${ISIN.IND}: 999901 on BSE`).waitFor();
 });
 
@@ -1314,7 +1318,7 @@ test("browser turns: a Cancel that lands after the files are read, before they s
   await h(() => window.harness.releaseRenders());
   await frame.getByText("Stopped. No files are selected.").waitFor();
   await sleep(500);
-  assert.equal(await button("Create an account named PMS").count(), 0, "no first-run question for the cancelled read");
+  assert.equal(await button("Create account").count(), 0, "no first-run question for the cancelled read");
   assert.equal(await frame.locator("[data-verdict]").count(), 0);
   assert.equal((await h(() => window.harness.workers())).started, before + 1, "only the read's worker ran");
   // Dropped again, the files are read and asked about as a first drop.
@@ -1393,7 +1397,7 @@ test("browser: files dated outside 1990–2099 get C2's refusal before the first
   assert.match(s.text, /These files cover dates this add-on doesn't handle/);
   assert.match(s.text, /The add-on handles dates from 1 January 1990 to 31 December 2099\./);
   assert.equal(s.importEnabled, false);
-  assert.equal(await button("Create an account named PMS").count(), 0, "no first-run question");
+  assert.equal(await button("Create account").count(), 0, "no first-run question");
   assert.equal(await frame.locator('[role="alert"]').count(), 0, "no first-run alert beside the refusal");
   assert.deepEqual((await h(() => window.harness.calls())).slice(calls), [], "no call to Wealthfolio, the salt's included");
 });
@@ -1792,14 +1796,14 @@ test("browser turns: Clear all invalidates Import in the same turn", { skip }, a
 test("browser turns: Clear all invalidates Create in the same turn", { skip }, async () => {
   await reset();
   await dropFiles(S01());
-  await button("Create an account named PMS").waitFor();
-  await clearThenClickOldAction("Create an account named PMS");
+  await button("Create account").waitFor();
+  await clearThenClickOldAction("Create account");
 });
 
 test("browser turns: Clear all invalidates Confirm all in the same turn", { skip }, async () => {
   await reset();
   await dropFiles(S01());
-  await button("Create an account named PMS").click();
+  await button("Create account").click();
   await button("Confirm all matched").and(frame.locator("button:enabled")).waitFor();
   await button("Clear all").and(frame.locator("button:enabled")).waitFor();
   await clearThenClickOldAction("Confirm all matched");
@@ -1808,7 +1812,7 @@ test("browser turns: Clear all invalidates Confirm all in the same turn", { skip
 test("browser turns: the final first-run answer refreshes Settings once and holds writes through the check", { skip }, async () => {
   await reset();
   await dropFiles(S01());
-  await button("Create an account named PMS").click();
+  await button("Create account").click();
   await frame.getByText("No listing is confirmed yet.").waitFor();
   await frame.waitForFunction(() => document.querySelectorAll("input[type=radio]:checked").length === 3);
   await h(() => {
@@ -1828,7 +1832,7 @@ test("browser turns: the final first-run answer refreshes Settings once and hold
 test("browser turns: Settings refreshes after a partial first-run confirmation", { skip }, async () => {
   await reset();
   await dropFiles(S01());
-  await button("Create an account named PMS").click();
+  await button("Create account").click();
   await frame.getByText("No listing is confirmed yet.").waitFor();
   await card(ISIN.IND).getByRole("button", { name: "Confirm this listing" }).click();
   await mappingRow(ISIN.IND).waitFor({ timeout: 10_000 });
@@ -1884,7 +1888,7 @@ test("browser turns: a failed listing refresh preserves the open change card", {
 test("browser turns: a first-run write waits for the previous Settings refresh", { skip }, async () => {
   await reset();
   await dropFiles(S01());
-  await button("Create an account named PMS").click();
+  await button("Create account").click();
   await frame.getByText("No listing is confirmed yet.").waitFor();
   await h((isin) => window.harness.holdSettingsReadBack(isin), ISIN.IND);
   await card(ISIN.IND).getByRole("button", { name: "Confirm this listing" }).click();
@@ -1905,7 +1909,7 @@ test("browser turns: a first-run write waits for the previous Settings refresh",
 test("browser turns: Confirm all locks file controls through read-back", { skip }, async () => {
   await reset();
   await dropFiles(S01());
-  await button("Create an account named PMS").click();
+  await button("Create account").click();
   const confirm = button("Confirm all matched");
   await confirm.waitFor();
   await h(() => window.harness.holdCalls("storageGet", "salt", "bulk read-back"));
@@ -2226,7 +2230,7 @@ test("browser: two fresh reports of the same kind keep the corrected bytes", { s
 test("browser turns: first-run writes lock the selected files", { skip }, async () => {
   await reset();
   await dropFiles(S01());
-  const create = button("Create an account named PMS");
+  const create = button("Create account");
   await create.waitFor();
   await h(() => window.harness.holdCalls("createAccount"));
   await create.click();
@@ -2275,23 +2279,31 @@ for (const typed of [false, true]) {
 
 test("browser listings: re-adding files after confirming matches before account selection", { skip }, async () => {
   await reset();
-  await h(() => { window.restoreListing = window.harness.hideListingDuringDiscovery("EXIND"); });
+  await h(() => {
+    const restoreIndustries = window.harness.hideListingDuringDiscovery("EXIND");
+    const restoreFund = window.harness.hideListingDuringDiscovery("EXETF");
+    window.restoreListing = () => { restoreIndustries(); restoreFund(); };
+  });
   await dropFiles(S01());
-  await card(ISIN.IND).getByText(/No usable listings found/).waitFor();
-  for (const isin of [ISIN.POW, ISIN.ETF]) await card(isin).locator("input:checked").waitFor();
+  const manual = frame.getByText("2 securities still need you to pick a listing", { exact: true });
+  await manual.waitFor();
+  await card(ISIN.POW).locator("input:checked").waitFor();
   const batch = button("Confirm all matched");
   await batch.click();
   await batch.waitFor({ state: "detached" });
+  assert.equal(await manual.count(), 1);
   assert.equal((await h((isin) => window.harness.mapping(isin), ISIN.POW)).symbol, "EXPOW");
   assert.equal((await h(() => window.harness.accounts())).length, 0);
   await button("Clear all").click();
+  await manual.waitFor({ state: "detached" });
   await h(() => window.restoreListing());
   await dropFiles(S01());
-  await button("Create an account named PMS").waitFor();
+  await button("Create account").waitFor();
   const remaining = frame.getByRole("radio", { name: / · EXIND\b/ });
   await remaining.waitFor();
   assert.equal(await remaining.isChecked(), true);
   assert.equal(await batch.isEnabled(), true);
+  assert.equal(await manual.count(), 0);
   assert.equal(await frame.getByRole("button", { name: /^Repair / }).count(), 0);
 });
 

@@ -372,7 +372,7 @@ const OPS: Op[] = [
       return { w, accountId: "", fingerprint: st.fingerprint };
     },
     targets: (c) => ({ account: c.w.host.accounts.find((a) => a.name === "PMS")?.id, fingerprint: c.fingerprint }),
-    run: async (c) => (await createAccount(c.w.host, c.w.deps.locks, c.fingerprint!, c.w.clock)).ok,
+    run: async (c) => (await createAccount(c.w.host, c.w.deps.locks, c.fingerprint!, "PMS", c.w.clock)).ok,
     // The first run started afresh: an account remembered is done; a new account named PMS offered
     // to pick is the one to choose (as the screen offers it); only otherwise is one created.
     fresh: async (c) => {
@@ -380,7 +380,7 @@ const OPS: Op[] = [
       if (st.account) return true;
       const made = st.accountQuestion?.offered.find((o) => o.account.name === "PMS");
       if (made) return (await chooseAccount(c.w.host, new KeyedQueue(), c.fingerprint!, made.account.id)).ok;
-      return (await createAccount(c.w.host, new KeyedQueue(), c.fingerprint!, c.w.clock)).ok;
+      return (await createAccount(c.w.host, new KeyedQueue(), c.fingerprint!, "PMS", c.w.clock)).ok;
     },
     residual: none,
   },

@@ -787,12 +787,18 @@ without uninstalling it to regain access.
   ambiguous share classes for explicit review. Preselection requires a verified kind. An INF
   security listed as an ETF or named with ETF or BEES can match a provider result labeled as a
   share. Existing assets of unknown kind require explicit confirmation.
+- If a card has an eligible result and no preselection, it says why the add-on left it unselected
+  and what to check before confirming a listing. An unavailable table, a missing row, several matches,
+  conflicting results, or a ticker, name or kind the add-on couldn't verify each has its own text.
 - Confirm all matched captures visibly preselected ISIN and listing pairs at the click, excluding
   cards with a manual search or pick or an existing mapping, and stops at the first invalidated
   pair, refusal, failed write read-back or failed page read, including reranking cards settled
   when that read landed. Each confirmed pair is reconciled before the next write. A failed batch
   reconciliation or read-back disables answers until reconciliation succeeds. “Read Wealthfolio again”
   requests reconciliation, as can a later Settings write. Pending searches report failures on their own cards.
+  Near Confirm all matched, the page counts securities that still need a manual pick. The count
+  follows the current drop's cards as results arrive or are ranked again. It stays visible after
+  the button goes away while any of those cards still need confirmation.
 
 ## 6. Checks
 
@@ -1452,8 +1458,11 @@ Forget the account.
    (C2's period gate comes first, as in evaluation): they're refused, with C2's description, before
    anything is read or written, the salt included.
    - Account: pick an empty account that passes C3, or one matching §7.2 recovery, or create one with
-     `{ name: "PMS", accountType: "SECURITIES", currency: "INR", trackingMode: "TRANSACTIONS",
-     isDefault: false, isActive: true, isArchived: false }` (exact payload confirmed by the spike).
+     `{ name, accountType: "SECURITIES", currency: "INR", trackingMode: "TRANSACTIONS",
+     isDefault: false, isActive: true, isArchived: false }`. The name field starts with "PMS".
+     Trim the entered name using Wealthfolio's whitespace rule and refuse a blank name. Wealthfolio
+     3.13.1 allows duplicate names and has no name-specific length or character limits. The add-on
+     remembers the account by ID, so the user can rename it later in Wealthfolio.
    - Listings: one card per ISIN (§5). Eligible results and results whose only blocker is ownership by another
      security are visible. Expand Show other results to inspect the remaining results and why
      they are unavailable.
@@ -1533,8 +1542,9 @@ Forget the account.
    may still land (3.13.1's client gives `create_account` 60 seconds, the default "interactive"
    budget, and doesn't cancel it), so Create stays off across reads, with a fixed text, until this
    client's choice is saved or a read begins at least two minutes after the create was sent, on the
-   monotonic clock. A new account named PMS proves nothing (another client may have made it, and
-   3.13.1 picks an account's ID itself, so none can be matched to the create): it's offered to pick
+   monotonic clock. The create notices use the name sent. A new account with that name proves nothing
+   (another client may have made it, and 3.13.1 picks an account's ID itself, so none can be matched
+   to the create). It's offered to pick
    like any empty account, while Create stays off. The hold is kept for the page (a new drop's
    questions keep it); a reload forgets it (in-memory only). A create that fails before it's sent
    holds nothing. A new drop starts the questions afresh, that hold aside.
@@ -1542,7 +1552,13 @@ Forget the account.
    problems"), the checks with ticks or crosses, activities to add grouped by day when the drop is
    importable, and counts of
    already-imported rows and settlements of earlier trades. A totals block compares cash, cost and
-   realised gain with the statement.
+   realised gain with the statement. When the drop can be imported, the screen lists the traded
+   securities whose listings the import will lock. It shows the exchange and ticker ("NSE · TICKER"
+   or "BSE · TICKER") and the name from the statement. It tells the user to change any wrong listing
+   under Settings → Confirmed listings before importing. A saved asset binding or a trade already
+   stored for that listing means it is already locked. An asset named only in an unfinished batch
+   does not mean a trade was stored. The add-on uses the evaluation's existing reads and leaves out
+   the list when there are no listings to lock.
 4. **Import.** One button, disabled while any check fails. Then §7.2 steps 3–4, the host check (§6)
    and a result line.
 
@@ -1649,20 +1665,22 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   Account does; no import of the add-on's writes one.
 - Parsers keep only allowlisted columns (§2.1). The client code is kept in memory for C2 and stored
   only as a salted hash.
-- Record IDs and name hashes are hashes; comments are fixed strings; a created account is named
-  "PMS".
-- The page shows positions, days and counts with fixed text only (step 8's reading): the files'
+- Record IDs and name hashes are hashes. Comments are fixed strings. A new account takes the name
+  entered by the user.
+- The page shows positions, days and counts with fixed text (step 8's reading): the files'
   positions, reports, records, lines and columns; days (a period's ends, the compared dates in C2
   period or as-of mismatches, the days to download, an
   unfinished import's period, a stored balance's date, the days activities are added on, each
   `DD/MM/YYYY`, a day being a position in time); counts the add-on computes; and Wealthfolio's own
-  account names. Never a figure from the files (an amount, quantity, price or balance), a name, an
+  account names and the name the user entered for a new account. Never a figure from the files (an amount, quantity, price or balance), a name, an
   ISIN, a client code or any other text from them, and never a file name: so nothing a screenshot
   of the page, or a test's failure dump, shows can carry them. The exceptions are a security's
   listing, where the user must know which security it is: a listing card of the first-run questions
   (§5) shows the security's printed name and ISIN, without which the user couldn't confirm its
   listing; and Settings' confirmed listings show each mapping's ISIN and its listing's symbol, and a
-  listing change's card that ISIN and symbol (it has no printed name: no drop is needed). Add-on logs,
+  listing change's card that ISIN and symbol (it has no printed name: no drop is needed). Before
+  an import locks a listing, the check screen shows its exchange, ticker and name from the statement.
+  Add-on logs,
   error messages, parser problems and host errors carry only file positions, rows, columns and fixed
   labels, with the compared dates allowed in C2 parser findings about periods and as-of dates.
   File names and other cell values are excluded. A host error (step 7) is a fixed description

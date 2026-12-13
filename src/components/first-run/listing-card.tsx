@@ -4,6 +4,7 @@
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input } from "@wealthfolio/ui";
 import { useId, useState } from "react";
 import { sameListing, type StoredListing, type ListingOption, type ListingSuggestions, type OptionIssue } from "../../host/index.ts";
+import { MANUAL_LISTING_REASON } from "./texts.ts";
 
 export const OPTION_ISSUES: Record<OptionIssue, string> = {
   "block-deal": "A block-deal ticker, not the normal market.",
@@ -55,6 +56,7 @@ export function ListingCard({
     : -1;
   const picked = kept >= 0 ? kept : currentListing ? currentIndex : suggestions?.preselected;
   const chosen = searching || picked === undefined ? undefined : options[picked];
+  const manualReason = !currentListing && !searching && suggestions?.preselected === undefined ? suggestions?.manualReason : undefined;
   const canConfirm = !busy && chosen !== undefined && chosen.blocked.length === 0 &&
     !(currentListing && chosen.listing && sameListing(chosen.listing, currentListing));
   const indexed = options.map((option, index) => ({ option, index }));
@@ -107,6 +109,7 @@ export function ListingCard({
         ) : (
           <fieldset className="flex min-w-0 flex-col gap-2">
             <legend className="sr-only">Listings</legend>
+            {manualReason && <p className="text-muted-foreground text-sm">{MANUAL_LISTING_REASON[manualReason]}</p>}
             {currentListing && currentIndex < 0 && (
               <label className="flex items-center gap-2">
                 <input type="radio" name={group} checked={picked === -1} disabled={busy} onChange={() => setPick(undefined)} />
@@ -150,7 +153,7 @@ export function ListingCard({
         </div>
         {currentListing && <p>Pick a different listing to change it, or Close.</p>}
         {!currentListing && !searching && (!chosen || chosen.blocked.length > 0) && <p>Select an eligible listing to enable Confirm. Search by NSE symbol or BSE scrip code if the listing is missing.</p>}
-        {suggestions?.tableUnavailable && <p role="status">{suggestions.tableDamaged ? "The add-on’s exchange data is damaged. Reinstall the add-on. Manual NSE search still works." : "Exchange data could not load. Search again to retry, or check the listing manually."}</p>}
+        {suggestions?.tableUnavailable && (suggestions.tableDamaged || manualReason !== "table-unavailable") && <p role="status">{suggestions.tableDamaged ? "The add-on’s exchange data is damaged. Reinstall the add-on. Manual NSE search still works." : "Exchange data could not load. Search again to retry, or check the listing manually."}</p>}
         {problem && <p role="alert" className="text-destructive text-sm">{problem}</p>}
         <div>
           <Button type="button" disabled={!canConfirm} onClick={() => canConfirm && onConfirm(chosen)}>

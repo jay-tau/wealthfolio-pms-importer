@@ -59,7 +59,7 @@ export async function answerFirstRun(w: World, statement: Statement, typed: Reco
   let state = await firstRunState(w.deps, statement);
   let accountId = state.account?.id;
   if (accountId === undefined) {
-    const created = await createAccount(w.host, w.deps.locks, state.fingerprint);
+    const created = await createAccount(w.host, w.deps.locks, state.fingerprint, "PMS");
     if (!created.ok) throw new Error(`account not created: ${created.reason}`);
     accountId = created.account.id;
   }

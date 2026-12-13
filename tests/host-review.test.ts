@@ -610,7 +610,7 @@ test("review: a create whose choice can't be saved is retried once, then reporte
     host.hooks.push((e) => {
       if (e.name === "storageSet" && e.phase === "before" && String(e.args[0]).startsWith("client:") && n++ < failures) throw new Error("refused");
     });
-    const r = await createAccount(host, new KeyedQueue(), "f".repeat(64));
+    const r = await createAccount(host, new KeyedQueue(), "f".repeat(64), "PMS");
     if (failures === 1) assert.ok(r.ok);
     else {
       assert.ok(!r.ok && r.reason === "not-remembered");

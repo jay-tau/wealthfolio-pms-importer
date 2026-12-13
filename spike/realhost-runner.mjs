@@ -827,7 +827,7 @@ export async function driveDrop(frame, files, symbols, { pressImport = true, det
   const end = Date.now() + 240_000;
   while (Date.now() < end) {
     if (await frame.locator("[data-verdict]").count()) break;
-    const create = frame.getByRole("button", { name: "Create an account named PMS", exact: true });
+    const create = frame.getByRole("button", { name: "Create account", exact: true });
     if ((await create.count()) && (await create.isEnabled())) {
       await create.click();
       await sleep(500);

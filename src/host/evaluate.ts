@@ -69,6 +69,8 @@ export interface Evaluation {
   isins: string[];
   /** Confirmed listings as stored, with any asset ID recovered from the stored trades. */
   listings: Record<string, StoredListing>;
+  /** Traded ISINs without a saved asset binding or a trade already stored for this drop. */
+  unimportedIsins: string[];
   built: BuildResult;
   /** Undefined when the build refused the drop (a missing listing, a time the zone skips, …). */
   analysis?: DropAnalysis;
@@ -228,7 +230,7 @@ function early(accountId: string, statement: Statement, isins: string[], record:
   const stored: StoredState = { activities: [], ...(coreRecord ? { record: coreRecord } : {}), intervals: {} };
   const analysis = analyseDrop({ statement, built, stored, listings: {}, salt, timezoneNow: undefined, accountId });
   const report = checkDrop({ statement, built, analysis, account: NO_FACTS });
-  return finish({ accountId, statement, timezoneNow: undefined, record, stored, isins, listings: {}, built, analysis, report, blockers: [], reads });
+  return finish({ accountId, statement, timezoneNow: undefined, record, stored, isins, listings: {}, unimportedIsins: [], built, analysis, report, blockers: [], reads });
 }
 
 export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "holds" | "compute">, accountId: string, statement: Statement, signal?: AbortSignal): Promise<Evaluation> {
@@ -323,6 +325,7 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
   const batch = coreRecord?.batch;
 
   let built = build(statement, toCoreListings(listings), pinned);
+  const unimportedIsins: string[] = [];
   let analysis: DropAnalysis | undefined;
   let report: CheckReport;
   if (built.problems.length === 0) {
@@ -344,6 +347,8 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
         continue;
       }
       const found = storedAssetOf(isin);
+      // A batch can name an asset before any of its trades are stored.
+      if (found.assetId === undefined) unimportedIsins.push(isin);
       if (found.ambiguous) blockers.push({ code: "asset-ambiguous", security });
       if (bound !== undefined && found.assetId !== undefined && found.assetId !== bound) {
         blockers.push({ code: "asset-substituted", security });
@@ -402,7 +407,7 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
     blockers.push({ code: "import-pending" });
   }
   return finish({
-    accountId, statement, timezoneNow, account, facts, record, ...(today ? { today } : {}), stored, isins, listings, built, ...(analysis ? { analysis } : {}), report, blockers,
+    accountId, statement, timezoneNow, account, facts, record, ...(today ? { today } : {}), stored, isins, listings, unimportedIsins, built, ...(analysis ? { analysis } : {}), report, blockers,
     reads,
   });
 }

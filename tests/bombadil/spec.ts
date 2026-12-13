@@ -32,10 +32,10 @@ const hintless = extract((s) => [...s.document.querySelectorAll('[data-check][da
 const dropOn = extract((s) => !(s.document.querySelector('input[type="file"]') as HTMLInputElement | null)?.disabled);
 /** Writes Wealthfolio saw while a refusal showed and no settings action ran (the harness counts them). */
 const refusedWrites = extract((s) => (s.window as unknown as { harness: { refusedWrites(): number } }).harness.refusedWrites());
-/** The visible text, the listing cards and Settings' confirmed listings aside (spec §10's exceptions). */
+/** The visible text outside the listing details allowed by spec §10. */
 const text = extract((s) => {
   const copy = s.document.body.cloneNode(true) as HTMLElement;
-  for (const e of copy.querySelectorAll("[data-listing-card], [data-mapping], script, style")) e.remove();
+  for (const e of copy.querySelectorAll("[data-listing-card], [data-mapping], [data-locking-listing-name], script, style")) e.remove();
   return copy.textContent ?? "";
 });
 /** An import refused for the listing's spelling, and what Settings offers then. */
@@ -56,7 +56,7 @@ export const noMatchBesideACross = always(() => !(verdict.current === "matches" 
 /** Nothing is written while a refusal shows (the settings panel's own Forget and release aside). */
 export const nothingWrittenWhileRefused = always(() => refusedWrites.current === 0);
 
-/** No on-screen text carries a cell value or a file name. */
+/** No on-screen text outside the allowed listing details carries a cell value or a file name. */
 export const noValueOnScreen = always(() => !FORBIDDEN.some((v) => text.current.includes(v)));
 
 /** No statement value or file name reaches the console. */

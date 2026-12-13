@@ -1,8 +1,8 @@
 import { EXPORT_REPORTS } from "../src/components/check-screen/export-settings.ts";
 // The check screen's view model (src/components/check-screen/view.ts): what the page shows, from the
 // parser's drop and the host's evaluation, against the fixtures' hand-calculated results. Every text
-// is fixed or built from positions, days and counts: no figure, name, ISIN or client code from the
-// files ever reaches it. Made-up fixtures only.
+// is fixed or built from positions, days and counts, apart from the list of listings the import
+// will lock. Made-up fixtures only.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -23,14 +23,15 @@ const filesOf = (dir: string, name: string): Record<string, string> =>
   json(`${dir}/expected.json`).steps.find((s: { drop: string }) => s.drop === name || s.drop.startsWith(`${name}:`) || s.drop.startsWith(`${name} `)).files;
 const S01 = () => filesOf("s01-inception", "s01");
 
-/** Every text a view gives, flattened. */
+/** The views' text outside the listing names allowed by spec §10. */
 function texts(e: Evaluation): string[] {
   const checks = checkViews(e.report, e);
   const s = summary(e);
   return [
     verdict(e).text, ...checks.flatMap((c) => [c.title, c.statusLabel, c.hint ?? "", ...c.findings.flatMap((f) => [f.message, ...f.days])]),
     ...otherViews(e.report, e).flatMap((o) => [o.finding.message, o.hint ?? ""]), ...blockerViews(e).flatMap((b) => [b.text, b.where ?? ""]),
-    ...(s ? [s.period.from, s.period.to, ...s.days.flatMap((d) => [d.day, d.kinds])] : []), ...totals(e.report).map((t) => t.label),
+    ...(s ? [s.period.from, s.period.to, ...s.days.flatMap((d) => [d.day, d.kinds]), ...s.lockingListings.map((l) => l.label)] : []),
+    ...totals(e.report).map((t) => t.label),
   ];
 }
 
@@ -91,11 +92,20 @@ test("an importable drop: the verdict names the period's end, the summary counts
   assert.equal(s.days[0].kinds, "1 deposit, 2 buys, 1 STT charge, 1 rounding");
   assert.equal(s.days[3].kinds, "1 buy, 2 sales, 3 STT charges, 1 rounding");
   assert.deepEqual([s.alreadyImported, s.settlements, s.pending, s.recovery, s.holdingsCheck], [0, 0, 2, false, true]);
+  assert.deepEqual(s.lockingListings, [
+    { label: "NSE · EXIND", name: "EXAMPLE INDUSTRIES LTD" },
+    { label: "NSE · EXPOW", name: "EXAMPLE POWER LTD" },
+    { label: "NSE · EXETF", name: "EXAMPLE NIFTY 50 ETF" },
+  ]);
+  assert.deepEqual(summary({ ...e, importable: false })!.lockingListings, []);
   assert.deepEqual(totals(e.report).map((t) => t.status), ["match", "match", "match"]);
   assert.ok(checkViews(e.report, e).every((c) => c.hint === undefined));
   clean("s01", e, Object.values(S01()));
   // After the import, the next day's drop settles the pending trades: carry-ins counted.
   await importDrop(w.deps, e);
+  const redrop = await evaluateDrop(w.deps, accountId, statementOf(S01()));
+  assert.equal(redrop.importable, true);
+  assert.deepEqual(summary(redrop)!.lockingListings, []);
   const next = await evaluateDrop(w.deps, accountId, statementOf(filesOf("s03-next-day", "s03")));
   assert.equal(summary(next)!.settlements, 2);
 });

@@ -386,10 +386,10 @@ test("C14: a second create queued behind one whose reply is lost sends nothing",
   host.createMode = "late";
   const locks = new KeyedQueue();
   const fp = "f".repeat(64);
-  const [a, b] = await Promise.all([createAccount(host, locks, fp), createAccount(host, locks, fp)]);
+  const [a, b] = await Promise.all([createAccount(host, locks, fp, "PMS"), createAccount(host, locks, fp, "PMS")]);
   assert.equal(a.ok, false);
   assert.ok(!a.ok && a.reason === "uncertain");
-  assert.deepEqual(b, { ok: false, reason: "pending" });
+  assert.deepEqual(b, { ok: false, reason: "pending", name: "PMS" });
   assert.equal(host.calls.filter((c) => c === "createAccount").length, 1);
   assert.equal(createPending(locks, fp), true);
 });
@@ -400,17 +400,17 @@ test("C14: a pending create is settled only by a saved choice or expiry: no new 
   const locks = new KeyedQueue();
   const fp = "f".repeat(64);
   const clock = { monotonic: () => 0 };
-  await createAccount(host, locks, fp, clock);
+  await createAccount(host, locks, fp, "PMS", clock);
   const pms = { id: "acct-late", name: "PMS" } as never;
   const offered = (o: unknown[], n: unknown[]) => ({ accountQuestion: { offered: o.map((account) => ({ account, kind: "empty" })), notOffered: n.map((account) => ({ account, reason: "not-empty" })) } }) as never;
-  assert.equal(reconcileCreate(locks, fp, offered([], [pms]), 1), true, "a new PMS account not offered proves nothing");
-  assert.equal(reconcileCreate(locks, fp, offered([pms], []), 1), true, "nor one offered: another client may have made it");
-  assert.equal(reconcileCreate(locks, fp, { account: {} }, 1), false, "a saved choice: settled");
-  await createAccount(host, locks, fp, clock);
-  assert.equal(reconcileCreate(locks, fp, {}, 120_000 - 1), true);
-  assert.equal(reconcileCreate(locks, fp, {}, 120_000), false, "exactly two minutes: settled");
-  await createAccount(host, locks, fp, clock);
-  assert.equal(reconcileCreate(locks, fp, {}, 120_000 + 1), false, "a read begun two minutes after: settled");
+  assert.equal(reconcileCreate(locks, fp, offered([], [pms]), 1), "PMS", "a new PMS account not offered proves nothing");
+  assert.equal(reconcileCreate(locks, fp, offered([pms], []), 1), "PMS", "nor one offered: another client may have made it");
+  assert.equal(reconcileCreate(locks, fp, { account: {} }, 1), undefined, "a saved choice: settled");
+  await createAccount(host, locks, fp, "PMS", clock);
+  assert.equal(reconcileCreate(locks, fp, {}, 120_000 - 1), "PMS");
+  assert.equal(reconcileCreate(locks, fp, {}, 120_000), undefined, "exactly two minutes: settled");
+  await createAccount(host, locks, fp, "PMS", clock);
+  assert.equal(reconcileCreate(locks, fp, {}, 120_000 + 1), undefined, "a read begun two minutes after: settled");
 });
 
 // ---------------------------------------------------------------------------------------------------
@@ -484,7 +484,7 @@ test("sweep: a created account given a foreign row before its choice is saved is
   host.hooks.push((e) => {
     if (e.name === "createAccount" && e.phase === "after") host.addForeignRow((e.result as { id: string }).id);
   });
-  const r = await createAccount(host, new KeyedQueue(), fp);
+  const r = await createAccount(host, new KeyedQueue(), fp, "PMS");
   assert.ok(!r.ok && r.reason === "unusable", JSON.stringify(r));
   assert.equal(host.storage.has(`client:${fp}`), false);
 });

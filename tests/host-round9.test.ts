@@ -265,13 +265,13 @@ test("C2: the fake registers an account currency's pair with the base at create,
     const host = new FakeHost();
     host.baseCurrency = "USD";
     host.createMode = mode;
-    const made = await createAccount(host, new KeyedQueue(), "f".repeat(64), { monotonic: () => 0 });
+    const made = await createAccount(host, new KeyedQueue(), "f".repeat(64), "PMS", { monotonic: () => 0 });
     assert.equal(made.ok, mode === "normal", mode);
     assert.deepEqual(host.fxWrites, [{ by: "createAccount", from: "INR", to: "USD" }], mode);
     assert.equal(host.accounts.length, mode === "normal" ? 1 : 0);
   }
   const host = new FakeHost();
-  await createAccount(host, new KeyedQueue(), "f".repeat(64), { monotonic: () => 0 });
+  await createAccount(host, new KeyedQueue(), "f".repeat(64), "PMS", { monotonic: () => 0 });
   assert.deepEqual(host.fxWrites, [], "an INR base: no pair");
 });
 
@@ -299,7 +299,7 @@ test("C3: the other client releasing its batch on the old choice before Create i
   };
   let r;
   try {
-    r = await createAccount(w.host, w.deps.locks, fp, w.clock, w.deps);
+    r = await createAccount(w.host, w.deps.locks, fp, "PMS", w.clock, w.deps);
   } finally {
     probe.group = undefined;
   }
@@ -315,7 +315,7 @@ test("C3: the old choice usable again after Create was sent isn't replaced: the 
   };
   let r;
   try {
-    r = await createAccount(w.host, w.deps.locks, fp, w.clock, w.deps);
+    r = await createAccount(w.host, w.deps.locks, fp, "PMS", w.clock, w.deps);
   } finally {
     probe.group = undefined;
   }

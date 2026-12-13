@@ -321,7 +321,7 @@ test("C12: a create's dispatch time is taken when it's sent, after every read be
     if (e.name === "storageGet" && e.phase === "after") clock.advance(5_000);
   });
   host.createMode = "late";
-  const r = await createAccount(host, new KeyedQueue(), "f".repeat(64), clock);
+  const r = await createAccount(host, new KeyedQueue(), "f".repeat(64), "PMS", clock);
   assert.ok(!r.ok && r.reason === "uncertain", JSON.stringify(r));
   if (r.ok || r.reason !== "uncertain") return;
   assert.equal(r.dispatchedAt, clock.monotonic(), "after every read before the create");
@@ -337,7 +337,7 @@ test("C13: a choice write that landed and lost its reply: the re-read naming the
       throw new Error("lost reply");
     }
   });
-  const r = await createAccount(host, new KeyedQueue(), "f".repeat(64));
+  const r = await createAccount(host, new KeyedQueue(), "f".repeat(64), "PMS");
   assert.ok(r.ok, JSON.stringify(r));
 });
 
@@ -473,7 +473,7 @@ test("sweep: another client's record on a just-created account before its choice
       }));
     }
   });
-  const r = await createAccount(host, new KeyedQueue(), fingerprint);
+  const r = await createAccount(host, new KeyedQueue(), fingerprint, "PMS");
   assert.ok(!r.ok && r.reason === "other-client", JSON.stringify(r));
   assert.equal(host.storage.has(`client:${fingerprint}`), false);
 });

@@ -1,8 +1,7 @@
 // The check screen (spec §8 step 3, §6): the verdict line, C1 … C11 with ticks or crosses, each
 // failing check's findings (their fixed text and positions) with what to compare or do, the refusals
 // that belong to no check, the host's own refusals, and for a drop the checks reached, what it adds,
-// by day, and what it finds already there. No figure, name or other text from the files is shown,
-// and no file name (view.ts).
+// by day, what it finds already there, and the names and listings that will lock (view.ts).
 
 import type { CheckReport } from "../../core/index.ts";
 import type { Evaluation } from "../../host/index.ts";
@@ -134,6 +133,17 @@ export function CheckScreen({ report, evaluation, reason = "files", onClearAsset
           {s.alreadyImported > 0 && <p>{TEXT.alreadyImported(s.alreadyImported)}</p>}
           {s.settlements > 0 && <p>{TEXT.settlements(s.settlements)}</p>}
           {s.pending > 0 && <p>{TEXT.pendingAtTo(s.pending)}</p>}
+          {s.lockingListings.length > 0 && (
+            <div className="flex flex-col gap-1">
+              <h3 className="font-medium">{TEXT.lockingListingsTitle}</h3>
+              <ul className="ml-6 list-disc" aria-label={TEXT.lockingListingsTitle}>
+                {s.lockingListings.map(({ label, name }) => (
+                  <li key={label}>{label} — <span data-locking-listing-name>{name}</span></li>
+                ))}
+              </ul>
+              <p>{TEXT.lockingListingsHint}</p>
+            </div>
+          )}
           {evaluation?.importable && <p className="text-muted-foreground">{s.holdingsCheck ? TEXT.holdingsAfter : TEXT.noHoldingsCheck}</p>}
         </div>
       )}

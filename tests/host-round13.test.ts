@@ -104,8 +104,12 @@ test("CodeRabbit 2: an asset only an unfinished batch's mark names, deleted sinc
   assert.equal((await readListing(w.host, IND))!.assetId, undefined, "the listing doesn't");
   w.host.hooks = [];
   w.host.timezoneSetting = TZ;
-  w.host.deleteAsset(existing.id);
   w.clock.advance(IMPORT_SETTLED_MS);
+  const retry = await evaluateDrop(w.deps, accountId, statementOf(S01));
+  assert.equal(retry.importable, true);
+  assert.equal(retry.listings[IND].assetId, existing.id);
+  assert.ok(retry.unimportedIsins.includes(IND), "the batch names the asset but has no stored trades on it");
+  w.host.deleteAsset(existing.id);
   const e = await evaluateDrop(w.deps, accountId, statementOf(S01));
   assert.deepEqual(e.blockers, [{ code: "asset-bound-deleted", security: e.isins.indexOf(IND) }]);
   assert.ok(!/clear/.test(BLOCKER_TEXTS["asset-bound-deleted"]));
