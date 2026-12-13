@@ -402,6 +402,54 @@ test("mounted: after a lost create, Create comes back only with a read two minut
   await p.close();
 });
 
+test("mounted: a refused account choice keeps the unconfirmed create warning after expiry", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  const id = await p.evaluate(() => {
+    const h = window.harness.host;
+    h.createMode = "late";
+    return h.addAccount({ name: "Made-up empty" }).id;
+  });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  const name = p.getByRole("textbox", { name: "New account name" });
+  const create = p.getByRole("button", { name: "Create account" });
+  const retry = p.getByRole("button", { name: "Read Wealthfolio again" });
+  await name.fill("Made-up portfolio");
+  await create.click();
+  await retry.waitFor();
+
+  const offered = p.getByRole("radio", { name: /Made-up empty/ });
+  await offered.check();
+  await p.evaluate((id) => {
+    window.harness.host.accounts.find((account) => account.id === id).isArchived = true;
+  }, id);
+  await p.getByRole("button", { name: "Use this account" }).click();
+  const refusal = p.getByText("That account can't be used any more. Choose again.");
+  const unconfirmed = p.getByText("Wealthfolio didn't confirm the new account.", { exact: true });
+  const warning = p.getByText(/Other accounts can also be named “Made-up portfolio”/);
+  const hold = p.getByText(CREATE_RETRY_TEXT);
+  await offered.waitFor({ state: "detached" });
+  assert.ok(await refusal.isVisible());
+  assert.ok(await unconfirmed.isVisible());
+  assert.equal(await warning.count(), 1);
+  assert.ok(await hold.isVisible());
+
+  await p.evaluate(() => window.harness.advance(120_000));
+  await retry.click();
+  await hold.waitFor({ state: "detached" });
+  assert.ok(await create.isEnabled());
+  assert.equal(await warning.count(), 1, "the refused choice did not replace the create warning");
+  assert.ok(await unconfirmed.isVisible());
+  assert.ok(await refusal.isVisible());
+
+  await name.fill("Made-up replacement");
+  await create.click();
+  await p.getByText(/Other accounts can also be named “Made-up replacement”/).waitFor();
+  assert.equal(await warning.count(), 0);
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
 test("mounted: a read's reply that comes after a later answer is dropped", { skip }, async () => {
   const { p, errors, quiet } = await page();
   await p.evaluate(() => {
@@ -551,6 +599,49 @@ test("mounted: a lost create's hold survives a new drop's remount on the same pa
   assert.equal(await p.getByText(/Other accounts can also be named/).count(), 1);
   assert.match(await p.getByText(/Other accounts can also be named/).textContent(), /Made-up  account & Co\./);
   assert.ok(await create.isEnabled(), "the hold ended after the remount");
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: same-client redrops recover an unconfirmed create before account reads finish", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => {
+    window.harness.host.createMode = "late";
+    window.harness.firstRun(c, [a]);
+  }, [CLIENT, IND]);
+  await p.getByRole("textbox", { name: "New account name" }).fill("Made-up portfolio");
+  const create = p.getByRole("button", { name: "Create account" });
+  const retry = p.getByRole("button", { name: "Read Wealthfolio again" });
+  await create.click();
+  await retry.waitFor();
+
+  await p.evaluate(([c, a]) => {
+    window.harness.host.listAccounts = () => Promise.reject(new Error("unreachable"));
+    window.harness.firstRun(c, [a]);
+  }, [CLIENT, IND]);
+  const error = p.getByRole("alert").filter({ hasText: "A call to Wealthfolio failed" });
+  const unconfirmed = p.getByText("Wealthfolio didn't confirm the new account.", { exact: true });
+  const warning = p.getByText(/Other accounts can also be named “Made-up portfolio”/);
+  const hold = p.getByText(CREATE_RETRY_TEXT);
+  await error.waitFor();
+  assert.equal(await warning.count(), 1, "the failed initial read still shows the create warning");
+  assert.ok(await hold.isVisible());
+  assert.ok(await unconfirmed.isVisible());
+  assert.ok(await retry.isEnabled());
+
+  // Another drop starts a new session whose first read begins at the cutoff.
+  await p.evaluate(([c, a]) => {
+    delete window.harness.host.listAccounts;
+    window.harness.advance(120_000);
+    window.harness.firstRun(c, [a]);
+  }, [CLIENT, IND]);
+  await create.waitFor();
+  assert.ok(await create.isEnabled());
+  assert.equal(await warning.count(), 1, "the first successful read did not lose the warning at the cutoff");
+  assert.ok(await unconfirmed.isVisible());
+  assert.equal(await hold.count(), 0);
+  assert.equal(await p.evaluate((c) => window.harness.createHeld(c), CLIENT), false);
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();

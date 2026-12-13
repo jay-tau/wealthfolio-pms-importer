@@ -453,8 +453,11 @@ const pendingOf = (locks: KeyedQueue) => {
   return m;
 };
 
+/** The name of the create awaiting reconciliation for this client. */
+export const pendingCreateName = (locks: KeyedQueue, fingerprint: string): string | undefined => pendingCreates.get(locks)?.get(fingerprint)?.name;
+
 /** Whether a create for this client may still land: Create stays off. */
-export const createPending = (locks: KeyedQueue, fingerprint: string): boolean => pendingOf(locks).has(fingerprint);
+export const createPending = (locks: KeyedQueue, fingerprint: string): boolean => pendingCreateName(locks, fingerprint) !== undefined;
 
 /**
  * After a read of the first-run state begun at `startedAt` (monotonic): a pending create is settled

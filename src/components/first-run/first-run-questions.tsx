@@ -75,7 +75,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
   const [loadProblem, setLoadProblem] = useState<string | undefined>(undefined);
   /** A refusal or caution about the last answer: kept through the refresh that follows it. */
   /** The notice, and the account it's about (a create's account, or a choice found saved), if any. */
-  const [noticeState, setNoticeState] = useState<{ text: string; account?: string; asksToChoose?: boolean; unconfirmedName?: string } | undefined>(undefined);
+  const [noticeState, setNoticeState] = useState<{ text: string; account?: string; asksToChoose?: boolean } | undefined>(undefined);
   const setNotice = (text: string | undefined, details?: { account?: string; asksToChoose?: boolean }) =>
     setNoticeState(text === undefined ? undefined : { text, ...details });
   const [listingRefusal, renderListingRefusal] = useState<{ isin: string; text: string }>();
@@ -100,6 +100,8 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
    * page's lock queue): Create stays off across reads until reconcileCreate settles it.
    */
   const [pendingCreateName, setPendingCreateName] = useState<string>();
+  /** A refused answer or an expired hold can leave the create's outcome unconfirmed. */
+  const [unconfirmedCreateName, setUnconfirmedCreateName] = useState<string>();
   const searchedCards = useRef(new Set<string>());
   const latest = useRef(new Map<string, number>());
   const done = useRef(false);
@@ -219,7 +221,10 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       let saltWrite: Promise<void> | undefined;
       const read = firstRunState(deps, statement, () => {
         if (!current()) throw new Error("selection-retired");
-      }, (write) => { saltWrite = write; });
+      }, (write) => { saltWrite = write; }, (name) => {
+        setPendingCreateName(name);
+        setUnconfirmedCreateName(name);
+      });
       const fresh = await Promise.race([read, stopped]);
       if (!fresh) {
         await saltWrite?.catch(() => undefined);
@@ -245,9 +250,10 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       setState(fresh);
       const pendingName = reconcileCreate(deps.locks, fresh.fingerprint, fresh, startedAt);
       setPendingCreateName(pendingName);
+      if (fresh.account) setUnconfirmedCreateName(undefined);
       setNoticeState((notice) => {
         if (fresh.account && notice?.text === CREATE_NOT_REMEMBERED && notice.account === fresh.account.id) return undefined;
-        if (!notice && pendingName !== undefined) return { text: CREATE_UNCERTAIN, asksToChoose: true, unconfirmedName: pendingName };
+        if (!notice && pendingName !== undefined) return { text: CREATE_UNCERTAIN, asksToChoose: true };
         return notice;
       });
       pageReadProblem.current = undefined;
@@ -378,6 +384,13 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
   const locked = disabled || busy || stale || Boolean(orphanRefusal);
 
   const cancelLookup = reading && <button type="button" onClick={() => cancelRead.current?.()}>Cancel</button>;
+  const unconfirmedName = chosen ? undefined : pendingCreateName ?? unconfirmedCreateName;
+  const unconfirmedNotice = unconfirmedName !== undefined && <p role="status" className="text-sm">{CREATE_UNCERTAIN}</p>;
+  const unconfirmedWarning = unconfirmedName !== undefined && (
+    <span role="status" className="min-w-0 whitespace-pre-wrap break-words">
+      {unconfirmedCreateWarning(unconfirmedName)}{pendingCreateName !== undefined && ` ${CREATE_PENDING}`}
+    </span>
+  );
   if (!state) {
     if (reading || !loadProblem) return (
       <div className="flex items-center gap-2">
@@ -389,6 +402,8 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     return (
       <div className="flex flex-col gap-2">
         <p role="alert" className="text-destructive text-sm">{loadProblem}</p>
+        {unconfirmedNotice}
+        {unconfirmedWarning && <p className="text-sm">{unconfirmedWarning}</p>}
         <div>
           <button type="button" className="underline text-sm" disabled={disabled || reading} onClick={() => void reload()}>
             {READ_AGAIN}
@@ -502,7 +517,6 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     : noticeState.text === CHOSEN_ELSEWHERE ? (chosenId !== undefined ? CHOSEN_ELSEWHERE : undefined)
     : chosenId !== undefined && noticeState.asksToChoose ? (chosenId === noticeState.account ? undefined : CHOSEN_ELSEWHERE)
     : noticeState.text;
-  const unconfirmedName = pendingCreateName ?? (shownNotice === CREATE_UNCERTAIN ? noticeState?.unconfirmedName : undefined);
   const showReadAgain = !busy && (stale || Boolean(orphanRefusal) || pendingCreateName !== undefined);
 
   return (
@@ -517,15 +531,12 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
             if (stale) void reload();
           }}>Dismiss</button>
         </p>}
-      {shownNotice && <p role="status" className="whitespace-pre-wrap break-words text-sm">{shownNotice}</p>}
-      {(showReadAgain || unconfirmedName !== undefined) && (
+      {shownNotice && shownNotice !== CREATE_UNCERTAIN && <p role="status" className="whitespace-pre-wrap break-words text-sm">{shownNotice}</p>}
+      {unconfirmedNotice}
+      {(showReadAgain || unconfirmedWarning) && (
         <p className="flex flex-wrap items-center gap-2 text-sm">
           {showReadAgain && stale && STALE}
-          {unconfirmedName !== undefined && (
-            <span role="status" className="min-w-0 whitespace-pre-wrap break-words">
-              {unconfirmedCreateWarning(unconfirmedName)}{pendingCreateName !== undefined && ` ${CREATE_PENDING}`}
-            </span>
-          )}
+          {unconfirmedWarning}
           {showReadAgain && (
             <button type="button" className="underline" disabled={disabled || reading} onClick={() => void reload()}>
               {READ_AGAIN}
@@ -544,7 +555,10 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
                 try {
                   const r = await chooseAccount(deps.host, deps.locks, state.fingerprint, id, deps);
                   setNotice(r.ok ? undefined : r.reason === "chosen-elsewhere" ? CHOSEN_ELSEWHERE : CHOOSE_REFUSED, { asksToChoose: true });
-                  if (r.ok) setChosen(r.account);
+                  if (r.ok) {
+                    setChosen(r.account);
+                    setUnconfirmedCreateName(undefined);
+                  }
                 } catch (e) {
                   setNotice(problemText(e));
                 }
@@ -556,20 +570,23 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
                   const r = await createAccount(deps.host, deps.locks, state.fingerprint, name, deps.clock, deps);
                   if (r.ok) {
                     setChosen(r.account);
+                    setUnconfirmedCreateName(undefined);
                     // A choice saved before this create stands (another tab's): nothing was created.
                     setNotice(r.chosenBefore ? CHOSEN_ELSEWHERE : undefined, { account: r.account.id });
                   } else if (r.reason === "uncertain" || r.reason === "pending") {
                     // Sent (now, or earlier) and unconfirmed: it may still land, and stays pending
                     // (createAccount registered it when it was sent) until a read settles it.
                     const pendingName = r.reason === "pending" ? r.name : name;
-                    setNoticeState({ text: CREATE_UNCERTAIN, asksToChoose: true, unconfirmedName: pendingName });
+                    setNotice(CREATE_UNCERTAIN, { asksToChoose: true });
                     setPendingCreateName(pendingName);
+                    setUnconfirmedCreateName(pendingName);
                   } else if (r.reason === "changed") {
                     // Nothing was sent: another tab's choice, saved meanwhile, is the likely cause; the
                     // read after this shows it as standing once it finds it.
                     setNotice(CREATE_CHANGED, { asksToChoose: true });
                   } else if (r.reason === "invalid-name") setNotice(ACCOUNT_NAME_LENGTH);
                   else {
+                    setUnconfirmedCreateName(undefined);
                     const text = r.reason === "other-client" ? CREATE_TAKEN(name) : r.reason === "unusable" ? CREATE_UNUSABLE(name) : CREATE_NOT_REMEMBERED;
                     setNotice(text, { asksToChoose: true, account: r.account.id });
                   }
