@@ -7,7 +7,10 @@ import { previewListingFix, readListingFix, runListingFix } from "../src/host/fi
 import { IMPORT_SETTLED_MS, KeyedQueue, assetOwnerKey, changeBlock, confirmListing, evaluateDrop, firstRunState, forgetAccount, importDrop, listingKey, listingNameKey, listingOwnerKey, readListing, readRecord, repairListing, searchListings, writeRecord } from "../src/host/index.ts";
 import { FIX_LISTING_KEY } from "../src/host/storage.ts";
 import { assertListingFixed, listingRepairWorld } from "./support/fix-listing.ts";
-import { ETF, IND, POW, TEX, answerFirstRun, drop, restart } from "./support/host-world.ts";
+import { ETF, IND, POW, TEX, answerFirstRun, drop, restart, statementOf } from "./support/host-world.ts";
+
+const nextDrop = () => statementOf(["transaction-statement", "bank-book", "open-lots", "capital-gain-loss"]
+  .map((name) => `s03-next-day/${name}.csv`));
 
 test("Fix listing scopes the reset to every account holding the old asset or listing", async () => {
   const f = await listingRepairWorld();
@@ -262,7 +265,7 @@ test("a batch that opens in another account can finish before the repair and nee
   assert.equal(first.account?.id, second);
   assert.equal((await drop(f.w, second, statement)).outcome.kind, "imported");
   const retry = await runListingFix(f.deps);
-  assert.equal(!retry.ok && retry.reason, "additional-accounts");
+  assert.equal(!retry.ok && retry.reason, "review-accounts");
   assert.ok(f.host.addonRows(second).length);
   const pending = (await readListingFix(f.host))!;
   const added = await previewListingFix(f.deps, IND, f.old, f.option, undefined, pending.text);
@@ -304,6 +307,146 @@ test("a committed mapping finishes its owner cleanup even if its chosen asset di
   f.host.deleteAsset(f.newAsset.id);
   assert.equal((await runListingFix(f.deps)).ok, true);
   await assertListingFixed({ ...f, assets: f.host.assets });
+});
+
+test("committed resume leaves an imported trade moved into a cleared account in place", async () => {
+  const f = await listingRepairWorld();
+  const preview = await f.preview();
+  assert.equal(preview.ok, true);
+  f.host.hooks.push(({ name, phase, args }) => {
+    if (name === "storageSet" && phase === "after" && args[0] === listingKey(IND)) throw new Error("lost mapping write reply");
+  });
+  await assert.rejects(runListingFix(f.deps, preview.value));
+  f.host.hooks.length = 0;
+  const moved = f.kept.find(({ assetId }) => assetId === f.unchanged.assetId)!;
+  moved.accountId = f.id;
+  const calls = f.host.calls.length;
+  const resumed = await runListingFix(f.deps);
+  assert.equal(resumed.ok, true);
+  assert.equal(resumed.value.accountsClear, false);
+  assert.equal(f.host.calls.slice(calls).includes("deleteActivities"), false);
+  await assertListingFixed(f);
+});
+
+test("an import held before marking cannot send while the repair's delete is outstanding", { timeout: 3_000 }, async () => {
+  const f = await listingRepairWorld(false);
+  const preview = await f.preview();
+  assert.equal(preview.ok, true);
+  const screen = await evaluateDrop(f.deps, f.id, nextDrop());
+  assert.ok(screen.importable);
+  const gate = () => {
+    let entered!: () => void;
+    let release!: () => void;
+    const ready = new Promise<void>((resolve) => { entered = resolve; });
+    const wait = new Promise<void>((resolve) => { release = resolve; });
+    return { ready, release, park: () => { entered(); return wait; } };
+  };
+  const plan = gate(), mark = gate(), deletion = gate();
+  f.host.hooks.push(({ name, phase, args }) => {
+    if (phase !== "before") return;
+    if (name === "storageSet" && args[0] === FIX_LISTING_KEY) return plan.park();
+    if (name === "storageSet" && args[0] === accountKey(f.id) && String(args[1]).includes('"submittedAt"')) return mark.park();
+    if (name === "deleteActivities") return deletion.park();
+  });
+  const base = f.host.calls.length;
+  const fixing = runListingFix(f.deps, preview.value);
+  try {
+    await plan.ready;
+    const importing = importDrop({ ...f.deps, locks: new KeyedQueue() }, screen);
+    await mark.ready;
+    plan.release();
+    await deletion.ready;
+    mark.release();
+    const outcome = await importing;
+    assert.ok(outcome.kind === "failed" && outcome.error.code === "fixing-listing");
+    assert.equal(f.host.calls.slice(base).includes("importActivities"), false);
+  } finally {
+    plan.release();
+    mark.release();
+    deletion.release();
+  }
+  assert.equal((await fixing).ok, false);
+  f.host.hooks.length = 0;
+  const waiting = await runListingFix(f.deps);
+  assert.ok(!waiting.ok && waiting.reason === "open-batch" && waiting.waitMs);
+  f.w.clock.advance(IMPORT_SETTLED_MS + 1);
+  assert.equal((await runListingFix(f.deps)).ok, true);
+  await assertListingFixed(f);
+});
+
+test("dispatch also requires the exact submitted record after the mark write", async () => {
+  const f = await listingRepairWorld(false);
+  const screen = await evaluateDrop(f.deps, f.id, nextDrop());
+  assert.ok(screen.importable);
+  const text = f.host.storage.get(accountKey(f.id))!;
+  f.host.hooks.push(({ name, phase, args }) => {
+    if (name === "storageSet" && phase === "after" && args[0] === accountKey(f.id) && String(args[1]).includes('"submittedAt"')) {
+      f.host.storage.set(accountKey(f.id), text);
+    }
+  });
+  const base = f.host.calls.length;
+  const result = await importDrop(f.deps, screen);
+  assert.ok(result.kind === "failed" && result.error.code === "record-changed");
+  assert.equal(f.host.calls.slice(base).includes("importActivities"), false);
+});
+
+test("a Forget that raced the repair can finish outside it, while a new Forget still waits", async () => {
+  const f = await listingRepairWorld(false);
+  const read = await readRecord(f.host, f.id);
+  assert.equal(read.kind, "ok");
+  const outside = f.host.addAccount({ name: "EXAMPLE MARKED ACCOUNT" });
+  const waiting = f.host.addAccount({ name: "EXAMPLE UNMARKED ACCOUNT" });
+  const history = { ...read.record, generation: "outside-history" };
+  await writeRecord(f.host, outside.id, history);
+  await writeRecord(f.host, waiting.id, history);
+  const preview = await f.preview();
+  assert.equal(preview.ok, true);
+  f.host.hooks.push(({ name, phase, args }) => {
+    if (name === "storageSet" && phase === "after" && args[0] === FIX_LISTING_KEY) {
+      f.host.storage.set(accountKey(outside.id), serializeRecord({ ...history, forgetting: true }));
+    }
+  });
+  const result = await runListingFix(f.deps, preview.value);
+  assert.ok(!result.ok && result.reason === "forgetting");
+  f.host.hooks.length = 0;
+  assert.equal((await forgetAccount(f.deps, outside.id)).kind, "forgotten");
+  const refused = await forgetAccount(f.deps, waiting.id);
+  assert.ok(refused.kind === "failed" && refused.error.code === "fixing-listing");
+  assert.equal((await readRecord(f.host, waiting.id)).kind, "ok");
+  assert.equal((await runListingFix(f.deps)).ok, true);
+  await assertListingFixed(f);
+});
+
+test("review re-approves an affected account's new generation without resetting a completed account again", async () => {
+  const f = await listingRepairWorld();
+  const orphan = f.affected[1];
+  const moved = f.host.addonRows(orphan)[0];
+  const read = await readRecord(f.host, f.id);
+  assert.equal(read.kind, "ok");
+  const preview = await f.preview();
+  assert.equal(preview.ok, true);
+  assert.equal(preview.value.accounts.find(({ id }) => id === orphan)?.generation, null);
+  const generation = "new-example-history";
+  f.host.hooks.push(({ name, phase, args }) => {
+    if (name === "storageDelete" && phase === "after" && args[0] === accountKey(f.id)) {
+      f.host.rows = f.host.rows.filter((row) => row.id !== moved.id);
+      f.host.addForeignRow(orphan, { activityType: "BUY", assetId: f.unchanged.assetId, sourceRecordId: "addon:pms-importer:example-new-trade" });
+      f.host.storage.set(accountKey(orphan), serializeRecord({ ...read.record, generation, intervalDates: [] }));
+    }
+  });
+  const blocked = await runListingFix(f.deps, preview.value);
+  assert.ok(!blocked.ok && blocked.reason === "review-accounts");
+  f.host.hooks.length = 0;
+  assert.equal((await readRecord(f.host, f.id)).kind, "none");
+  assert.equal(f.host.addonRows(orphan).length, 1);
+  const saved = (await readListingFix(f.host))!;
+  const review = await previewListingFix(f.deps, IND, f.old, f.option, undefined, saved.text);
+  assert.equal(review.ok, true);
+  assert.deepEqual(review.value.accounts.map(({ id, generation, count }) => ({ id, generation, count })), [{ id: orphan, generation, count: 1 }]);
+  const calls = f.host.calls.length;
+  assert.equal((await runListingFix(f.deps, review.value)).ok, true);
+  assert.equal(f.host.calls.slice(calls).filter((name) => name === "deleteActivities").length, 1);
+  await assertListingFixed(f);
 });
 
 test("first run hides questions and a racing repair of an owner key stops when the saved fix appears", async () => {

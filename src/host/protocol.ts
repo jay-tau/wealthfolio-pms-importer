@@ -23,8 +23,8 @@
 //    storage key step 1 read (mappings, owners, the client's choice, the salt, intervals) and every
 //    concrete asset's profile re-read, and the check-only `checkImport`; the record re-read and the
 //    batch marked submitted, with the instant, a
-//    submission ID of its own and the asset each ISIN's trades go out with; the timezone re-read
-//    again right before `import`; `import` and its summary; the read-back (no foreign row; a trade
+//    submission ID of its own and the asset each ISIN's trades go out with; the repair key, marked
+//    record and timezone re-read before `import`; `import` and its summary; the read-back (no foreign row; a trade
 //    sent with an asset ID still on it) resolves each traded ISIN's asset, the rows are checked
 //    (`commit`), and only then are the assets recorded;
 //    Wealthfolio's holdings checked against the replay when the analysis says so (`holdingsCheck`, a
@@ -227,8 +227,8 @@ async function planAndSend(deps: HostDeps, screen: Evaluation, run: Run): Promis
     // the account's activities, its C3 facts (3.13.1's import doesn't apply the add-on's account
     // rules), every concrete asset's owner, then every storage key step 1 read, compared whole
     // (mappings, owners, the salt, intervals: last of all the storage reads, so none of these keys
-    // is read again unchecked after it), every concrete asset's profile, and last, so only the mark
-    // and the zone come between it and `import`, one more `checkImport`, of check-only rows
+    // is read again unchecked after it), every concrete asset's profile, and last, before the mark
+    // and the dispatch checks, one more `checkImport`, of check-only rows
     // (expectCheckedAgain).
     groupStarts("import");
     await expectActivities(host, accountId, fresh);
@@ -253,9 +253,10 @@ async function planAndSend(deps: HostDeps, screen: Evaluation, run: Run): Promis
     current = { ...staged, batch: { ...unsettled, submittedAt, submissionId, ...withBindings(staged.batch!.assets, payload, analysis) } };
     const markedAt = deps.clock.monotonic();
     deps.holds.marked(PendingHolds.key(accountId, submissionId), markedAt);
-    // The repair key was compared by the final guard. Keep the last trade check next to the send.
     await expectRecord(host, accountId, run, true);
     await writeRecordText(host, accountId, run, current);
+    // A repair approved while the mark was in flight may already be deleting.
+    await expectRecord(host, accountId, run);
     await expectPinnedZone(host, staged);
     // Checked synchronously, right before `import`: the client's whole budget must still fit inside
     // the hold that began at the mark (spec §7.2), or another session could wait it out, recover and

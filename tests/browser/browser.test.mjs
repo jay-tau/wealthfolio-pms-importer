@@ -763,7 +763,8 @@ test("browser listings: Fix listing previews the reset, takes the write turn, an
   const before = await h(() => window.harness.snapshot());
   const dialog = await repairDialog();
   const count = await h((id) => window.harness.addonRows(id), accountId);
-  await dialog.getByText(`PMS · ${count} activities`, { exact: true }).waitFor();
+  await dialog.getByText(`PMS · ${count} current activities`, { exact: true }).waitFor();
+  await dialog.getByText("Approval covers all activities from this add-on in these accounts at the time of deletion.").waitFor();
   assert.match(await dialog.textContent(), /Activities you entered separately stay\. Edits and notes on imported activities are deleted/);
   assert.match(await dialog.textContent(), /Unarchive any accounts holding PMS trades/);
   assert.equal(await h(() => window.harness.snapshot()), before);
@@ -838,6 +839,59 @@ test("browser listings: a pending repair lets the user pick a recreated replacem
   await mappingRow(ISIN.IND).getByRole("rowheader", { name: "EXFIXNEW" }).waitFor();
   assert.equal(await h((id) => window.harness.addonRows(id), accountId), 0);
   assert.equal(await h((id) => window.harness.record(id), accountId), null);
+});
+
+test("browser listings: a saved repair lets the user review a changed account history", { skip }, async () => {
+  await reset();
+  const { accountId } = await imports("s01-inception", "s01");
+  await h(() => {
+    window.harness.addAsset({ symbol: "EXFIXNEW" });
+    window.harness.setDeleteMode("partial");
+  });
+  const dialog = await repairDialog();
+  await dialog.getByRole("button", { name: "Delete and fix" }).click();
+  await frame.getByText(/Wealthfolio didn’t confirm all the deletions/).waitFor();
+  await h((id) => {
+    window.harness.editRecord(id, { generation: "example-replaced-history" });
+    window.harness.setDeleteMode("normal");
+    window.harness.reload();
+  }, accountId);
+  await button("Finish fixing the listing").click();
+  await frame.getByText(/The affected accounts changed/).waitFor();
+  await button("Review affected accounts…").click();
+  await dialog.getByText("PMS · 1 current activity", { exact: true }).waitFor();
+  assert.equal(await h((id) => window.harness.addonRows(id), accountId), 1);
+  await dialog.getByRole("button", { name: "Delete and fix" }).click();
+  await mappingRow(ISIN.IND).getByRole("rowheader", { name: "EXFIXNEW" }).waitFor();
+  assert.equal(await h((id) => window.harness.record(id), accountId), null);
+});
+
+test("browser listings: a saved repair leaves an already-marked outside Forget available", { skip }, async () => {
+  await reset();
+  const { accountId } = await imports("s01-inception", "s01");
+  const marked = await h((id) => {
+    window.harness.addAsset({ symbol: "EXFIXNEW" });
+    window.harness.setDeleteMode("partial");
+    window.harness.addSavedAccount(id, "Unmarked", 1);
+    return window.harness.addSavedAccount(id, "Outside", 2);
+  }, accountId);
+  const dialog = await repairDialog();
+  await dialog.getByRole("button", { name: "Delete and fix" }).click();
+  await frame.getByText(/Wealthfolio didn’t confirm all the deletions/).waitFor();
+  await h((id) => {
+    window.harness.editRecord(id, { forgetting: true });
+    window.harness.setDeleteMode("normal");
+    window.harness.reload();
+  }, marked);
+  const finish = button("Finish fixing the listing");
+  await finish.waitFor();
+  assert.equal(await namedRow("Unmarked").getByRole("button", { name: "Forget this account…" }).isDisabled(), true);
+  await namedRow("Outside").getByRole("button", { name: "Forget this account…" }).click();
+  await namedRow("Outside").getByRole("button", { name: "Forget it" }).click();
+  await namedRow("Outside").waitFor({ state: "detached" });
+  assert.equal(await h((id) => window.harness.record(id), marked), null);
+  await finish.click();
+  await mappingRow(ISIN.IND).getByRole("rowheader", { name: "EXFIXNEW" }).waitFor();
 });
 
 test("browser listings: Settings applies the table venue rule in both searches", { skip }, async () => {

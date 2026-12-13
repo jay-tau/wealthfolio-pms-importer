@@ -37,7 +37,7 @@ function fixFailure({ reason, waitMs }: FixFailure): string {
   if (reason === "target-changed") return "The replacement asset changed in Wealthfolio. Pick the listing again.";
   if (reason === "linked-activity") return "Unlink or ungroup the imported activities in Wealthfolio, then try again.";
   if (reason === "name-pending") return "Wealthfolio is still saving a listing name. Try again.";
-  if (reason === "additional-accounts") return "Another account now has trades on this listing. Review the added accounts before continuing.";
+  if (reason === "review-accounts") return "The affected accounts changed. Review their current activities before continuing.";
   return changeText({ ok: false, reason });
 }
 
@@ -69,13 +69,13 @@ function ConfirmationNotice({ result, isin, off, onDismiss }: { result: Confirma
  * search too; only the card's latest search shows. A confirmation's refusal stays on the card until
  * the next search or confirmation; a change closes it.
  */
-function MappingRow({ deps, row, blocked, canFix, replacementPlan, additionalChoice, notChecked, off, hidden, confirmation, onOpen, onConfirmation, onBusy, rowReads, readSignal, onReadFailure, isCurrent, canOpen, onFix, dropId }: {
+function MappingRow({ deps, row, blocked, canFix, replacementPlan, reviewChoice, notChecked, off, hidden, confirmation, onOpen, onConfirmation, onBusy, rowReads, readSignal, onReadFailure, isCurrent, canOpen, onFix, dropId }: {
   deps: HostDeps;
   row: MappingStatus;
   blocked: boolean;
   canFix: boolean;
   replacementPlan?: string;
-  additionalChoice?: ListingOption;
+  reviewChoice?: ListingOption;
   notChecked: boolean;
   off: boolean;
   hidden: boolean;
@@ -265,13 +265,13 @@ function MappingRow({ deps, row, blocked, canFix, replacementPlan, additionalCho
           {replacementPlan && phase !== "open" && (
             <Button type="button" size="sm" variant="outline" disabled={off} onClick={() => void open("replacement")}>Pick another listing…</Button>
           )}
-          {replacementPlan && additionalChoice && phase !== "open" && (
+          {replacementPlan && reviewChoice && phase !== "open" && (
             <Button type="button" size="sm" variant="outline" disabled={off || phase === "checking"} onClick={() => {
               expected.current = listing;
               setSaid(undefined);
               setPhase("checking");
-              void reviewFix(additionalChoice, replacementPlan);
-            }}>Review added accounts…</Button>
+              void reviewFix(reviewChoice, replacementPlan);
+            }}>Review affected accounts…</Button>
           )}
         </td>
       </tr>
@@ -286,12 +286,12 @@ function MappingRow({ deps, row, blocked, canFix, replacementPlan, additionalCho
               {phase === "open" && preview && (
                 <div role="alertdialog" aria-label="Fix listing" className="flex flex-col gap-2 rounded border p-3">
                   <p className="font-medium">Switch from {listing.symbol} to {preview.option.listing?.symbol}?</p>
-                  {preview.expected && <p>These accounts will also be reset.</p>}
                   <p>Activities you entered separately stay. Edits and notes on imported activities are deleted with them.</p>
                   <p>Unarchive any accounts holding PMS trades before you continue.</p>
                   <ul className="list-disc pl-5">
-                    {preview.accounts.map(({ id, count, name }) => <li key={id}>{name} · {count} {count === 1 ? "activity" : "activities"}</li>)}
+                    {preview.accounts.map(({ id, count, name }) => <li key={id}>{name} · {count} current {count === 1 ? "activity" : "activities"}</li>)}
                   </ul>
+                  <p>Approval covers all activities from this add-on in these accounts at the time of deletion.</p>
                   <p>It then forgets their import history and switches the listing. After that, add the files from each account’s inception and import again.</p>
                   <div className="flex gap-2">
                     <Button type="button" variant="destructive" disabled={off} onClick={() => void onFix(preview).then((saved) => { if (saved) close(); })}>Delete and fix</Button>
@@ -408,7 +408,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
   const [savedFix, setSavedFix] = useState<Awaited<ReturnType<typeof readListingFix>>>();
   const [fixReadFailed, setFixReadFailed] = useState(false);
   const [fixNotice, setFixNotice] = useState<Confirmation>();
-  const [needsAddedAccounts, setNeedsAddedAccounts] = useState(false);
+  const [needsAccountReview, setNeedsAccountReview] = useState(false);
   const refresh = useRef<AbortController | undefined>(undefined);
   const rowReads = useRef(new AbortController());
   const lifetime = useRef<AbortController | undefined>(undefined);
@@ -544,10 +544,11 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
     try {
       const result = await runListingFix(deps, input);
       changed = result.ok;
-      setNeedsAddedAccounts(!result.ok && result.reason === "additional-accounts");
-      setFixNotice({ ok: result.ok, text: result.ok
+      setNeedsAccountReview(!result.ok && result.reason === "review-accounts");
+      const text = !result.ok ? fixFailure(result) : result.value.accountsClear
         ? "Listing fixed. Add the files from each affected account’s inception and import again."
-        : fixFailure(result) });
+        : "Listing fixed. The add-on couldn’t confirm the affected accounts were still clear. Check them in Wealthfolio before importing again.";
+      setFixNotice({ ok: result.ok, text });
     } catch (e) {
       setFixNotice({ ok: false, text: errorText(e) });
     } finally {
@@ -584,6 +585,8 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
   const notChecked = block === "unprovable";
   const archivedHistory = base?.accounts?.records.some(({ account, read }) => account.isArchived && read.kind !== "none");
   const blocked = !!savedFix || fixReadFailed || status === undefined || (block !== undefined && !notChecked);
+  const canForget = (id: string, state: Row["state"]) => !fixReadFailed &&
+    (!savedFix || (state === "forgetting" && !savedFix.plan.accounts.some((a) => a.id === id)));
 
   return (
     <section aria-label={TEXT.settingsTitle} aria-busy={disabled || busy || changing} className="flex flex-col gap-3 border-t pt-4">
@@ -604,11 +607,11 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
                   {TEXT.release}
                 </Button>
               )}
-              <Button type="button" variant="outline" disabled={off || !!savedFix || fixReadFailed} onClick={() => setConfirming(account.id)}>
+              <Button type="button" variant="outline" disabled={off || !canForget(account.id, state)} onClick={() => setConfirming(account.id)}>
                 {TEXT.forget}
               </Button>
             </div>
-            {confirming === account.id && !savedFix && !fixReadFailed && (
+            {confirming === account.id && canForget(account.id, state) && (
               <div role="alertdialog" aria-label={TEXT.forgetConfirmTitle} className="flex flex-col gap-2 rounded border p-3">
                 <p className="font-medium">{TEXT.forgetConfirmTitle}</p>
                 <p className="text-sm">{TEXT.forgetConfirm}</p>
@@ -673,7 +676,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
             return <MappingRow key={isin} deps={deps} row={row} blocked={blocked} canFix={!blocked && !block} notChecked={notChecked} off={off || listingsFailed} hidden={listingsFailed} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} rowReads={rowReads} readSignal={() => lifetime.current?.signal} onReadFailure={() => setListingReadBackFailed(true)}
               onFix={fix}
               replacementPlan={!fixReadFailed && savedFix?.plan.isin === isin && serializeListing(row.listing) === serializeListing(savedFix.plan.old) ? savedFix.text : undefined}
-              additionalChoice={needsAddedAccounts ? savedFix?.plan.option : undefined}
+              reviewChoice={needsAccountReview ? savedFix?.plan.option : undefined}
               confirmation={visibleConfirmation?.isin === isin ? visibleConfirmation : undefined}
               onOpen={() => setConfirmation(undefined)}
               onConfirmation={(result) => setConfirmation((previous) =>

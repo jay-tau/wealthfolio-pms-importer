@@ -14,7 +14,7 @@ import { accountFacts, findAccount, listActivitiesOf, validAccountId } from "./a
 import { type HostDeps, PendingHolds } from "./deps.ts";
 import { canonical } from "./canonical.ts";
 import { HostError, asHostError } from "./errors.ts";
-import { readListingFix } from "./fix-listing.ts";
+import { readListingFix } from "./listing-fix-plan.ts";
 import {
   type AssetIssue, type StoredListing, assetIssue, assetOwner, listingOwner, readListing, readListings, toCoreListings, tradedIsins, unboundBlockDeal, validAssetId,
 } from "./listings.ts";

@@ -54,6 +54,7 @@ import { isAddonRow, normaliseActivities } from "./normalise.ts";
 import type { HostPort } from "./port.ts";
 import { groupStarts } from "./probe.ts";
 import { FIX_LISTING_KEY, type RecordRead, readRecord, readRecordText, storageDelete, storageRead, storageWrite, writeRecord } from "./storage.ts";
+import { readListingFix } from "./listing-fix-plan.ts";
 
 export type ForgetOutcome =
   | { kind: "forgotten" }
@@ -136,13 +137,16 @@ export async function forgetAccountHeld(deps: HostDeps, accountId: string, fixTe
    * activities are read, and no add-on activity left), then the record re-read, which must be
    * exactly `text`.
    */
-  const ready = async (text: string): Promise<ForgetOutcome | undefined> => {
+  const ready = async (text: string, marked = false): Promise<ForgetOutcome | undefined> => {
     groupStarts("forget");
     const rows = await visibleActivities(host, accountId);
     if (!rows) return { kind: "account-hidden" };
     const left = rows.filter(isAddonRow).length;
     if (left > 0) return { kind: "activities-remain", count: left };
-    if ((await storageRead(host, FIX_LISTING_KEY)) !== fixText) throw new HostError("fixing-listing");
+    if (marked && fixText === null) {
+      const fix = await readListingFix(host);
+      if (fix?.plan.accounts.some(({ id }) => id === accountId)) throw new HostError("fixing-listing");
+    } else if ((await storageRead(host, FIX_LISTING_KEY)) !== fixText) throw new HostError("fixing-listing");
     const now = await readRecordText(host, accountId, deps);
     if (now === null) return { kind: "stopped", reason: "record-gone" };
     return now === text ? undefined : { kind: "stopped", reason: "record-changed" };
@@ -155,16 +159,18 @@ export async function forgetAccountHeld(deps: HostDeps, accountId: string, fixTe
   }
   // Exactly the record whose activities were seen gone: another tab marking its batch submitted
   // since (its rows may land) stops Forget here.
-  const before = await ready(first.text);
-  if (before) return before;
   const forgetting = serializeRecord({ ...first.record, forgetting: true });
-  await storageWrite(host, accountKey(accountId), forgetting);
+  if (!first.record.forgetting) {
+    const before = await ready(first.text);
+    if (before) return before;
+    await storageWrite(host, accountKey(accountId), forgetting);
+  }
   for (const date of first.record.intervalDates) {
-    const stop = await ready(forgetting);
+    const stop = await ready(forgetting, true);
     if (stop) return stop;
     await storageDelete(host, intervalKey(accountId, first.record.generation, date));
   }
-  const last = await ready(forgetting);
+  const last = await ready(forgetting, true);
   if (last) return last;
   await storageDelete(host, accountKey(accountId));
   return { kind: "forgotten" };

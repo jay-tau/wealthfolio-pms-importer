@@ -9,7 +9,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { spawnAnalysisWorker } from "../../src/analysis/spawn.ts";
 import type { WorkerLike } from "../../src/analysis/worker-client.ts";
-import { accountKey, parseRecord } from "../../src/core/index.ts";
+import { type AccountRecord, accountKey, parseRecord, serializeRecord } from "../../src/core/index.ts";
 import { FakeHost, fakeRandom } from "../../src/host/fake.ts";
 import { type HostDeps, INDEX_KEY, KeyedQueue, PendingHolds, assetOwnerKey, forgetAccount, listingKey, listingNameKey, listingOwnerKey, realClock, releaseBatch, serializeListing } from "../../src/host/index.ts";
 import { ImportPage } from "../../src/pages/import-page.tsx";
@@ -262,6 +262,10 @@ const harness = {
     if (text === undefined) return null;
     const r = parseRecord(text);
     return r ? { to: r.to, batch: r.batch ? { from: r.batch.from, to: r.batch.to, marked: r.batch.submittedAt !== undefined } : null, forgetting: r.forgetting === true, generation: r.generation } : "unreadable";
+  },
+  editRecord(accountId: string, fields: Pick<Partial<AccountRecord>, "generation" | "forgetting">) {
+    const key = accountKey(accountId);
+    host.storage.set(key, serializeRecord({ ...parseRecord(host.storage.get(key)!)!, ...fields }));
   },
   releaseInAnotherTab(accountId: string) {
     return releaseBatch({ ...deps, locks: new KeyedQueue() }, accountId);

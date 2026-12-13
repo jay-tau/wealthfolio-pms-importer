@@ -113,9 +113,10 @@ activities**. An unfinished import or Forget blocks changes. If a row says **Not
 select **Change** to check that listing directly before the card opens.
 
 If you imported on the wrong listing, choose **Fix listing…** on its row. Pick the correct listing
-and continue to see which accounts will be affected and how many activities will be removed from
-each. **Delete and fix** removes only this add-on's activities in those accounts, forgets their
-import history and switches the listing. Activities you entered separately stay. Edits and notes
+and continue to see the affected accounts and their current activity counts. **Delete and fix**
+approves removal of all of this add-on's activities in those accounts at the time of deletion.
+The add-on then forgets their import history and switches the listing. Activities you entered
+separately stay. Edits and notes
 on imported activities are removed with them. Your account choices and other
 confirmed listings are kept. Afterward, add the reports from each affected account's inception and
 import again. The usual import checks still apply if an account contains manual activities.
@@ -126,7 +127,9 @@ unfinished import before starting a fix.
 
 If the fix stops partway through, choose **Finish fixing the listing** in Settings. If the
 replacement asset disappears before the listing switches, use **Pick another listing…** to
-continue with the accounts already cleared.
+continue with the accounts already cleared. If an account's import history changed, use
+**Review affected accounts…** to approve the current history. Once the listing has switched,
+resuming finishes the listing change and reports whether the accounts are still clear.
 
 Use **Read Wealthfolio again** above the table to refresh Settings, including after deleting
 activities and forgetting the account in another tab.
