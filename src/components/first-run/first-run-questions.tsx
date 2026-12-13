@@ -13,6 +13,7 @@
 // can't become two accounts), the session can't finish, and a "Read Wealthfolio again" button retries
 // the read; meanwhile only the answers this screen saw succeed are hidden.
 
+import { Button } from "@wealthfolio/ui";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type FirstRunState, type HostAccount, type HostDeps, type ListingOption, type ListingQuestion, type ListingSuggestions, type StoredListing, HostError, chooseAccount, confirmListing,
@@ -456,7 +457,7 @@ function Session({ deps, statement, onDone, onBusy, isCurrent }: { deps: HostDep
       )}
       {listingQuestions.length > 0 && <p>An ISIN is shared by the NSE and BSE listings of the same security.</p>}
       {renderedMatches.length > 0 && (
-        <button type="button" disabled={locked} onClick={() => void act(async () => {
+        <Button type="button" disabled={locked} onClick={() => void act(async () => {
           const approved = renderedMatches;
           for (const { question, option } of approved) {
             if (retired.current) break;
@@ -465,7 +466,7 @@ function Session({ deps, statement, onDone, onBusy, isCurrent }: { deps: HostDep
               serializeListing(next.option.listing) !== serializeListing(option.listing) ||
               !await confirm(next.question, next.option, true)) break;
           }
-        })}>Confirm all matched</button>
+        })}>Confirm all matched</Button>
       )}
       {listingQuestions.map((q) => {
         const card = cards[q.isin] ?? { searching: true, search: 0 };
