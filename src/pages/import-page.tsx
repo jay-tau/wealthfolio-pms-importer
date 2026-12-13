@@ -170,7 +170,13 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
       },
     };
     try {
-      const e = await evaluateDrop({ ...deps, compute: tracked }, s.accountId, statement);
+      const signal = mine.controller.signal;
+      const evaluation = evaluateDrop({ ...deps, compute: tracked }, s.accountId, statement);
+      let stop!: () => void;
+      const cancelled = new Promise<undefined>((resolve) => { stop = () => resolve(undefined); });
+      signal.addEventListener("abort", stop, { once: true });
+      const e = await Promise.race([evaluation, cancelled]).finally(() => signal.removeEventListener("abort", stop));
+      if (!e) return;
       if (!live()) return;
       setEvaluation(e);
     } catch (e) {
@@ -466,7 +472,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
       {parserReport && <CheckScreen report={parserReport} />}
       {periodReport && <CheckScreen report={periodReport} reason="period" />}
       {statement && !periodReport && accountId === undefined && (
-        <FirstRunQuestions key={shownId} registerReload={(reload) => { reloadQuestions.current = reload; }} deps={deps} statement={statement} isCurrent={firstRunCurrent} onBusy={firstRunTurn} onDone={(id) => {
+        <FirstRunQuestions disabled={filesDisabled} key={shownId} registerReload={(reload) => { reloadQuestions.current = reload; }} deps={deps} statement={statement} isCurrent={firstRunCurrent} onBusy={firstRunTurn} onDone={(id) => {
           // Only the first run of the drop still shown settles its account.
           if (shown.current.id !== shownId || shown.current.drop?.statement !== statement) return;
           const complete = () => {
@@ -503,7 +509,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
       {outcome && <Outcome outcome={outcome.value} dropId={outcome.dropId} onCheckAgain={checkAgain} writing={filesDisabled} />}
       <SettingsPanel
         deps={deps}
-        disabled={firstRunBusy || importing !== undefined || clearing || busy !== undefined}
+        disabled={filesDisabled}
         registerRefresh={(read) => { refreshSettings.current = read; }}
         listingRechecking={busy?.listingChanged === true}
         dropId={shownId}
@@ -513,8 +519,8 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
           if (b && (shown.current.id !== shownId || !claimTurn("settings"))) return false;
           if (b) setSettingsBusy(true);
           else if (writing.current === "settings") {
-            const reconcile = Boolean(shown.current.drop?.statement && shown.current.accountId === undefined);
-            void finishTurn(shownId, { reconcile, recheck: !reconcile, listingChanged }).finally(() => setSettingsBusy(false));
+            const reconcile = Boolean(statement && !periodReport && shown.current.accountId === undefined);
+            void finishTurn(shownId, { reconcile, refresh: true, recheck: !reconcile && !periodReport, listingChanged }).finally(() => setSettingsBusy(false));
           }
           return true;
         }}

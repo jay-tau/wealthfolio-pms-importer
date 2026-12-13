@@ -1899,6 +1899,71 @@ test("mounted: a bulk write is acknowledged when another card cannot rerank", { 
   assert.deepEqual(errors, []);
 });
 
+test("mounted: cancelling reconciliation stops further host reads", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  await p.waitForFunction(() => document.querySelectorAll("input[type=radio]:checked").length === 2);
+  await p.evaluate(() => {
+    const { host } = window.harness;
+    const listAccounts = host.listAccounts.bind(host);
+    host.listAccounts = async () => {
+      if (!window.readHeld) {
+        window.readHeld = true;
+        await new Promise((resolve) => { window.releaseRead = resolve; });
+      }
+      return listAccounts();
+    };
+  });
+  await p.getByRole("button", { name: "Confirm this listing" }).first().click();
+  await p.waitForFunction(() => window.readHeld);
+  await p.getByRole("button", { name: "Cancel", exact: true }).click();
+  const retry = p.getByRole("button", { name: "Read Wealthfolio again" });
+  await retry.waitFor();
+  assert.equal(await retry.isEnabled(), true);
+  const followUpReads = await p.evaluate(async () => {
+    const { host } = window.harness;
+    const before = host.calls.filter((call) => call === "storageGet").length;
+    window.releaseRead();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return host.calls.filter((call) => call === "storageGet").length - before;
+  });
+  assert.equal(followUpReads, 0);
+  await retry.click();
+  await retry.waitFor({ state: "detached" });
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
+test("mounted: the final batch verification must succeed before completion", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create an account named PMS" }).click();
+  const confirm = p.getByRole("button", { name: "Confirm all matched" });
+  await confirm.waitFor();
+  await p.evaluate(() => {
+    let readsAfterReconciliation = 0;
+    let written = false;
+    let reconciling = false;
+    window.harness.host.hooks.push(({ name, phase, args }) => {
+      if (phase === "after" && name === "storageSet" && args[0] === "isin:INE000X01014") written = true;
+      if (written && phase === "before" && name === "listAccounts") reconciling = true;
+      if (reconciling && phase === "before" && name === "storageGet" && args[0] === "isin:INE000X01014" &&
+        ++readsAfterReconciliation === 3) throw new Error("verification failed");
+    });
+  });
+  await confirm.click();
+  const retry = p.getByRole("button", { name: "Read Wealthfolio again" });
+  await retry.waitFor();
+  assert.deepEqual(await p.evaluate(() => window.done), []);
+  await retry.click();
+  await p.waitForFunction(() => window.done.length === 1);
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
 test("mounted: a failed reconciliation locks answers until a reload resolves the refused listing", { skip }, async () => {
   const { p, errors, quiet } = await page();
   await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);

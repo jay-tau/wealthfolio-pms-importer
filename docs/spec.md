@@ -783,8 +783,8 @@ without uninstalling it to regain access.
 - Confirm all matched captures visibly preselected ISIN and listing pairs at the click, excluding
   cards with a manual search or pick or an existing mapping, and stops at the first invalidated
   pair, refusal, failed write read-back or failed page read, including reranking cards settled
-  when that read landed. It re-reads Wealthfolio at the end while the originating screen is still
-  shown, and pending searches report failures on their own cards.
+  when that read landed. Each confirmed pair is reconciled before the next write. A failed batch
+  reconciliation or read-back requires an explicit retry. Pending searches report failures on their own cards.
 
 ## 6. Checks
 
@@ -1562,11 +1562,11 @@ Step 8's reading of the page:
 - **First run.** Step 7's questions come between reading the files and checking them. The lookup
   holds the page-wide turn through first-run state reads and local re-ranking of cached results.
   Wealthfolio's client deadlines bound each command. A failed initial read, or a failed refresh that
-  leaves an answer awaiting reconciliation, offers "Read Wealthfolio again"; other failed refreshes
-  show their error, and the cards keep their Search. The button also stays available after a
+  leaves an answer awaiting reconciliation, offers "Read Wealthfolio again". A stale session disables
+  answers until a retry succeeds. The button also stays available after a
   refresh if account creation is still pending.
   Provider searches run outside the lookup turn. When nothing is left to ask (a remembered account,
-  every listing confirmed), the check starts after the turn is released. The account the questions
+  every listing confirmed), the automatic check runs before the turn is released. The account the questions
   settle is the one checked and imported into.
 - **Check screen.** As in step 3 above and §6: every check C1–C11, the refusals of no check, and
   the host's refusals (a deleted asset's with a button that clears it, §5, then the selected files are checked again). A drop the import would recover (§7.2) says it finishes an unfinished import, and
@@ -1603,10 +1603,7 @@ Step 8's reading of the page:
   and while a change is being confirmed. A listing card's button or Enter outside input method
   composition starts a search. The iframe's sandbox omits `allow-forms` in 3.13.1.
 - **Writes take turns.** The page's writes (an import, a Settings action, a deleted asset's clear, or a
-  first-run answer such as Repair or single or bulk listing confirmation) run one at a time, each holding the turn to its end: an import until its outcome shows, a Settings
-  action until the panel is read again. The selected files are checked again after the turn is released. A first-run answer holds the turn through
-  its read-back, and a clear until it says
-  so. While one holds the turn, the page rejects competing writes and disables file controls.
+  first-run answer such as Repair or single or bulk listing confirmation) run one at a time. While one holds the turn, the page rejects competing writes and disables file controls.
   The owner holds the turn through read-back, any first-run reconciliation, the Settings refresh and any automatic check, in that order. Cancel stops the check and the turn then ends. Retiring the selection stops subsequent follow-ups.
 
 ## 9. Unsupported rows

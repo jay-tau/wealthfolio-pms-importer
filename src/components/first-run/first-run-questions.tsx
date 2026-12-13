@@ -69,11 +69,11 @@ const idOf = (o: object) => {
   return id;
 };
 
-export function FirstRunQuestions(props: { deps: HostDeps; statement: Statement; registerReload?: (reload: () => Promise<string | undefined>) => void; onDone: (accountId: string) => void; isCurrent?: () => boolean; onBusy?: (busy: boolean, account?: string) => boolean }) {
+export function FirstRunQuestions(props: { deps: HostDeps; statement: Statement; disabled?: boolean; registerReload?: (reload?: () => Promise<string | undefined>) => void; onDone: (accountId: string) => void; isCurrent?: () => boolean; onBusy?: (busy: boolean, account?: string) => boolean }) {
   return <Session key={`${idOf(props.deps)}:${idOf(props.statement)}`} {...props} />;
 }
 
-function Session({ deps, statement, registerReload, onDone, onBusy, isCurrent }: { deps: HostDeps; statement: Statement; registerReload?: (reload: () => Promise<string | undefined>) => void; onDone: (accountId: string) => void; isCurrent?: () => boolean; onBusy?: (busy: boolean, account?: string) => boolean }) {
+function Session({ deps, statement, disabled, registerReload, onDone, onBusy, isCurrent }: { deps: HostDeps; statement: Statement; disabled?: boolean; registerReload?: (reload?: () => Promise<string | undefined>) => void; onDone: (accountId: string) => void; isCurrent?: () => boolean; onBusy?: (busy: boolean, account?: string) => boolean }) {
   const [state, setState] = useState<FirstRunState | undefined>(undefined);
   const [loadProblem, setLoadProblem] = useState<string | undefined>(undefined);
   /** A refusal or caution about the last answer: kept through the refresh that follows it. */
@@ -124,7 +124,7 @@ function Session({ deps, statement, registerReload, onDone, onBusy, isCurrent }:
    * A ranking whose ownership reads a read landed during is ranked again before it shows, so a
    * listing another card took meanwhile never shows as free.
    */
-  const searchFor = useCallback((isin: string, run: (active: () => boolean) => Promise<ListingSuggestions>, fresh: boolean, name: string) => {
+  const searchFor = useCallback((isin: string, run: (active: () => boolean) => Promise<ListingSuggestions>, fresh: boolean, name: string, readCurrent?: () => boolean) => {
     const start = (run: (active: () => boolean) => Promise<ListingSuggestions>, fresh: boolean): Promise<boolean> => {
       const id = (latest.current.get(isin) ?? 0) + 1;
       latest.current.set(isin, id);
@@ -135,12 +135,15 @@ function Session({ deps, statement, registerReload, onDone, onBusy, isCurrent }:
         const was = c[isin] ?? { searching: true, search: 0 };
         return { ...c, [isin]: { ...was, searching: true, searchProblem: undefined, search: was.search + (fresh ? 1 : 0), ...(fresh ? { refusal: undefined } : {}) } };
       });
-      const active = () => !retired.current && isCurrent?.() !== false && latest.current.get(isin) === id;
+      const active = () => !retired.current && isCurrent?.() !== false && readCurrent?.() !== false && latest.current.get(isin) === id;
       return run(active).then(
         (suggestions) => {
           // A retired screen applies nothing and ranks nothing again.
           if (!active()) return false;
           if (readsLanded.current !== since && suggestions.options.length > 0) {
+            const cached = suggestions;
+            settledNow.current.set(isin, cached);
+            setCards((c) => ({ ...c, [isin]: { ...c[isin], suggestions: cached } }));
             const results = suggestions.options.map((o) => o.result);
             return start((current) => rankResults(deps.host, isin, results, name, undefined, currentQuestions.current.find((q) => q.isin === isin)?.mapping, current), false);
           } else {
@@ -156,6 +159,7 @@ function Session({ deps, statement, registerReload, onDone, onBusy, isCurrent }:
           // screen's state goes nowhere; checked as the result is.)
           if (!active()) return false;
           const none: ListingSuggestions = { options: [], searched: true };
+          if (!fresh) setStale(true);
           settledNow.current.set(isin, !fresh && previous && previous !== "searching" ? previous : none);
           setCards((c) => ({ ...c, [isin]: { ...c[isin], suggestions: fresh ? none : c[isin]?.suggestions, searching: false, searchProblem: problemText(e) } }));
           return false;
@@ -183,6 +187,7 @@ function Session({ deps, statement, registerReload, onDone, onBusy, isCurrent }:
   }, []);
 
   const resolvedAccount = useRef<string | undefined>(undefined);
+  const cancelRead = useRef<(() => void) | undefined>(undefined);
   const readOnce = useCallback(async (insideTurn = false) => {
     // A read queued before the screen was retired doesn't start.
     if (retired.current || isCurrent?.() === false) return "read-failed" as const;
@@ -194,12 +199,27 @@ function Session({ deps, statement, registerReload, onDone, onBusy, isCurrent }:
     resolvedAccount.current = undefined;
     const mine = ++epoch.current;
     setReading(true);
+    let cancelled = false;
+    let stop!: () => void;
+    const stopped = new Promise<undefined>((resolve) => {
+      stop = () => {
+        cancelled = true;
+        resolve(undefined);
+      };
+    });
+    cancelRead.current = stop;
     try {
       const startedAt = deps.clock.monotonic();
-      const fresh = await firstRunState(deps, statement, () => {
-        if (retired.current || epoch.current !== mine || isCurrent?.() === false) throw new Error("selection-retired");
+      const current = () => !cancelled && !retired.current && epoch.current === mine && isCurrent?.() !== false;
+      const read = firstRunState(deps, statement, () => {
+        if (!current()) throw new Error("selection-retired");
       });
-      if (retired.current || epoch.current !== mine || isCurrent?.() === false) return "read-failed" as const;
+      const fresh = await Promise.race([read, stopped]);
+      if (!fresh) {
+        if (!retired.current && epoch.current === mine) setStale(true);
+        return "read-failed" as const;
+      }
+      if (!current()) return "read-failed" as const;
       for (const { isin } of currentQuestions.current) {
         if (!fresh.listingQuestions.some((question) => question.isin === isin)) closeCard(isin);
       }
@@ -222,10 +242,18 @@ function Session({ deps, statement, registerReload, onDone, onBusy, isCurrent }:
       for (const q of fresh.listingQuestions) {
         const cached = settled.get(q.isin);
         if (cached === undefined || cached === "searching" || cached.options.length === 0) continue;
-        rankings.push(searchFor(q.isin, (active) => rankResults(deps.host, q.isin, cached.options.map((o) => o.result), q.name, undefined, q.mapping, active), false, q.name));
+        rankings.push(searchFor(q.isin, (active) => rankResults(deps.host, q.isin, cached.options.map((o) => o.result), q.name, undefined, q.mapping, active), false, q.name, current));
       }
-      const ranked = (await Promise.all(rankings)).every(Boolean);
-      if (!ranked) setStale(true);
+      const results = await Promise.race([Promise.all(rankings), stopped]);
+      if (cancelled && !retired.current && epoch.current === mine) {
+        for (const [isin, cached] of settled) {
+          if (!cached || cached === "searching" || settledNow.current.get(isin) !== "searching") continue;
+          settledNow.current.set(isin, cached);
+          setCards((c) => ({ ...c, [isin]: { ...c[isin], suggestions: cached, searching: false } }));
+        }
+      }
+      const ranked = results?.every(Boolean) === true;
+      if (!retired.current && epoch.current === mine && !ranked) setStale(true);
       if (ranked && fresh.listingQuestions.length === 0) resolvedAccount.current = fresh.account?.id;
       return ranked ? "ok" as const : "rerank-failed" as const;
     } catch (e) {
@@ -236,6 +264,7 @@ function Session({ deps, statement, registerReload, onDone, onBusy, isCurrent }:
       }
       return "read-failed" as const;
     } finally {
+      if (cancelRead.current === stop) cancelRead.current = undefined;
       if (epoch.current === mine) setReading(false);
       if (ownsTurn) onBusy?.(false, resolvedAccount.current);
     }
@@ -257,10 +286,11 @@ function Session({ deps, statement, registerReload, onDone, onBusy, isCurrent }:
 
   useLayoutEffect(() => {
     registerReload?.(async () => {
-      await readOnce(true);
-      return resolvedAccount.current;
+      const result = await readOnce(true);
+      return result === "ok" && !retired.current && isCurrent?.() !== false ? resolvedAccount.current : undefined;
     });
-  }, [registerReload, readOnce]);
+    return () => registerReload?.();
+  }, [registerReload, readOnce, isCurrent]);
 
   // A retired screen (a new drop's questions replaced it) ends here: a read still in flight is
   // dropped when it comes back, and none starts after (a queued one, an answer's follow-up), so no
@@ -271,6 +301,7 @@ function Session({ deps, statement, registerReload, onDone, onBusy, isCurrent }:
     retired.current = false;
     return () => {
       retired.current = true;
+      cancelRead.current?.();
     };
   }, []);
 
@@ -319,7 +350,7 @@ function Session({ deps, statement, registerReload, onDone, onBusy, isCurrent }:
       onBusy?.(false, resolvedAccount.current);
     }
   };
-  const locked = busy || stale;
+  const locked = disabled || busy || stale;
 
   if (!state) {
     if (!loadProblem) return <p className="text-muted-foreground text-sm">Reading Wealthfolio…</p>;
@@ -328,7 +359,7 @@ function Session({ deps, statement, registerReload, onDone, onBusy, isCurrent }:
       <div className="flex flex-col gap-2">
         <p role="alert" className="text-destructive text-sm">{loadProblem}</p>
         <div>
-          <button type="button" className="underline text-sm" disabled={reading} onClick={() => void reload()}>
+          <button type="button" className="underline text-sm" disabled={disabled || reading} onClick={() => void reload()}>
             {READ_AGAIN}
           </button>
         </div>
@@ -342,6 +373,7 @@ function Session({ deps, statement, registerReload, onDone, onBusy, isCurrent }:
     const { isin, mapping } = question;
     setCards((current) => ({ ...current, [isin]: { ...(current[isin] ?? { search: 0, searching: true }), refusal: undefined } }));
     setListingRefusal(undefined);
+    let lostReply = false;
     let refusal: string | undefined;
     let confirmed: StoredListing | undefined;
     setStale(true);
@@ -360,15 +392,19 @@ function Session({ deps, statement, registerReload, onDone, onBusy, isCurrent }:
         setAnswered((answers) => new Set([...answers, isin]));
       }
     } catch (error) {
+      lostReply = true;
       refusal = problemText(error);
     }
     const refreshed = await reload();
     if (retired.current) return false;
-    if (batch && !refusal) {
+    const resolvedDespiteRefusal = lostReply && refreshed === "ok" &&
+      !currentQuestions.current.some((question) => question.isin === isin);
+    if (resolvedDespiteRefusal) refusal = undefined;
+    if (batch && confirmed && !refusal && refreshed !== "read-failed") {
       try {
         const saved = await readListing(deps.host, isin);
-        if (!saved || !confirmed || serializeListing(saved) !== serializeListing(confirmed)) refusal = CONFIRM_REFUSED.changed;
-        else if (refreshed !== "read-failed") {
+        if (!saved || serializeListing(saved) !== serializeListing(confirmed)) refusal = CONFIRM_REFUSED.changed;
+        else {
           const reopened = currentQuestions.current.find((open) => open.isin === isin);
           if (reopened) refusal = reopened.repairable
             ? "The listing's owner is missing. Repair the saved listing."
@@ -378,10 +414,14 @@ function Session({ deps, statement, registerReload, onDone, onBusy, isCurrent }:
         refusal = problemText(error);
       }
     }
+    if (refusal && ((batch && confirmed) || resolvedAccount.current)) {
+      resolvedAccount.current = undefined;
+      setStale(true);
+    }
     if (batch && refreshed === "read-failed" && !refusal) refusal = pageReadProblem.current;
     setCards((current) => ({ ...current, [isin]: { ...(current[isin] ?? { search: 0, searching: true }), refusal } }));
     setListingRefusal(refusal ? { isin, text: refusal } : undefined);
-    return refreshed === "ok" && !refusal;
+    return refreshed === "ok" && !refusal && !resolvedDespiteRefusal;
   };
   const matched = (questions: readonly ListingQuestion[], rendered = false) => questions.flatMap((question) => {
     const card = cards[question.isin];
@@ -410,6 +450,7 @@ function Session({ deps, statement, registerReload, onDone, onBusy, isCurrent }:
 
   return (
     <div className="flex flex-col gap-4">
+      {reading && <button type="button" onClick={() => cancelRead.current?.()}>Cancel</button>}
       {loadProblem && <p role="alert" className="text-destructive text-sm">{loadProblem}</p>}
       {listingRefusal && !listingQuestions.some(({ isin }) => isin === listingRefusal.isin) &&
         <p role="alert" className="text-destructive text-sm">{listingRefusal.text}{" "}
@@ -419,7 +460,7 @@ function Session({ deps, statement, registerReload, onDone, onBusy, isCurrent }:
       {(stale || createHeld) && !busy && (
         <p className="flex flex-wrap items-center gap-2 text-sm">
           {stale ? STALE : CREATE_PENDING}
-          <button type="button" className="underline" disabled={reading} onClick={() => void reload()}>
+          <button type="button" className="underline" disabled={disabled || reading} onClick={() => void reload()}>
             {READ_AGAIN}
           </button>
         </p>
@@ -473,16 +514,18 @@ function Session({ deps, statement, registerReload, onDone, onBusy, isCurrent }:
       {renderedMatches.length > 0 && (
         <button type="button" disabled={locked} onClick={() => void act(async () => {
           const approved = renderedMatches;
+          let reconciled = false;
           for (const { question, option } of approved) {
             if (retired.current) break;
             const next = matched(currentQuestions.current).find((candidate) => candidate.question.isin === question.isin);
             if (!next?.option.listing || !option.listing ||
               serializeListing(next.option.listing) !== serializeListing(option.listing)) {
-              await reload();
+              if (!reconciled) await reload();
               break;
             }
             // Each confirmation reconciles once. A failed read needs the user’s retry.
             if (!await confirm(next.question, next.option, true)) break;
+            reconciled = true;
           }
         }, false)}>Confirm all matched</button>
       )}

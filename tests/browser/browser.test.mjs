@@ -1287,15 +1287,17 @@ test("browser turns: after Cancel, a Settings change checks nothing until Check 
   const etf = mappingRow(ISIN.ETF).locator("[data-listing-card]");
   await etf.getByRole("radio", { name: /^EXETF\b/ }).waitFor();
   await etf.getByRole("radio", { name: /^EXETF\b/ }).check();
-  await h(() => window.harness.setLatency(100));
+  await h(() => window.harness.holdCalls("timezone", undefined, "cancelled follow-up"));
   await etf.getByRole("button", { name: "Confirm this listing" }).click();
   const rechecking = frame.getByText("Listing changed; checking the files again.", { exact: true });
+  await frame.waitForFunction(() => window.harness.heldCalls("cancelled follow-up") > 0);
   await rechecking.waitFor({ timeout: 30_000 });
   assert.equal(await frame.locator("[data-writing]").count(), 1);
   await button("Cancel").click({ timeout: 30_000 });
   await frame.getByText("Stopped. Your files are still selected.").waitFor();
   await h(() => window.harness.clearHooks());
-  await frame.locator("[data-writing]").waitFor({ state: "detached", timeout: 30_000 });
+  await frame.locator("[data-writing]").waitFor({ state: "detached", timeout: 4_000 });
+  await h(() => window.harness.releaseCalls("cancelled follow-up"));
   // Another listing change: its follow-up leaves the cancelled drop alone.
   await changeListing(ISIN.IND);
   const ind = mappingRow(ISIN.IND).locator("[data-listing-card]");
@@ -1349,6 +1351,20 @@ test("browser: files dated outside 1990–2099 get C2's refusal before the first
   assert.equal(await button("Create an account named PMS").count(), 0, "no first-run question");
   assert.equal(await frame.locator('[role="alert"]').count(), 0, "no first-run alert beside the refusal");
   assert.deepEqual((await h(() => window.harness.calls())).slice(calls), [], "no call to Wealthfolio, the salt's included");
+});
+
+test("browser turns: a Settings write leaves the period refusal as the only verdict", { skip }, async () => {
+  await reset();
+  await check(S01(), "period refusal setup");
+  await dropFiles(Object.values(S01()).map((p) => read(p).replaceAll("/2026", "/1989")));
+  await frame.getByText(/These files cover dates this add-on doesn't handle/).waitFor();
+  await changeListing(ISIN.IND);
+  const row = mappingRow(ISIN.IND);
+  await row.getByRole("radio", { name: /^EXIND\b/ }).check();
+  await row.getByRole("button", { name: "Confirm this listing" }).click();
+  await row.getByText("Listing changed.").waitFor();
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  assert.equal(await frame.locator("[data-verdict]").count(), 1);
 });
 
 test("browser: a change between the check and Import shows the new check, its refusal and Import off, writing nothing", { skip }, async () => {
@@ -1421,6 +1437,7 @@ test("browser turns: Clear refreshes Settings even when the automatic check fail
   await accountRow().getByRole("button", { name: "Forget this account…" }).click();
   await frame.getByRole("alertdialog", { name: "Forget this account?" }).getByRole("button", { name: "Forget it" }).click();
   await frame.locator('section[aria-label="Settings"]').getByText(/^Forgotten/).waitFor();
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
   await h(() => window.harness.deleteAsset(window.harness.assetIdOf("EXIND")));
   await check(S01(), "deleted listing before Clear", { firstRun: false });
   await h(() => {
@@ -1828,6 +1845,7 @@ test("browser turns: a first-run write waits for the previous Settings refresh",
     .filter((name) => name === "storageSet" || name === "storageDelete"), []);
   assert.equal(await h((isin) => window.harness.mapping(isin), ISIN.POW), null);
   await h(() => window.harness.releaseCalls("later read-back"));
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
   await next.click();
   await mappingRow(ISIN.POW).waitFor();
 });
