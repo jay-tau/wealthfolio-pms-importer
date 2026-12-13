@@ -11,8 +11,8 @@ import { useEffect, useState } from "react";
 import { spawnAnalysisWorker } from "../src/analysis/spawn";
 import { workerCompute, type WorkerLike } from "../src/analysis/worker-client";
 import {
-  type HostHolding, type HostPort, KeyedQueue, PendingHolds, confirmListing, createAccount, evaluateDrop, expectedHoldings, firstRunState, holdingsMatch,
-  hostDeps, importDrop, readListings, searchListings, sdkPort, toCoreListings,
+  type HostAsset, type HostHolding, type HostPort, KeyedQueue, PendingHolds, assetIssue, confirmListing, createAccount, evaluateDrop, expectedHoldings, firstRunState, holdingsMatch,
+  hostDeps, importDrop, readListing, readListings, readProfile, searchListings, sdkPort, toCoreListings,
 } from "../src/host/index";
 import { readDrop } from "../src/wealthspectrum/index";
 import ts1 from "../tests/fixtures/s01-inception/transaction-statement.csv?raw";
@@ -21,6 +21,10 @@ import ol1 from "../tests/fixtures/s01-inception/open-lots.csv?raw";
 import cg1 from "../tests/fixtures/s01-inception/capital-gain-loss.csv?raw";
 import pa1 from "../tests/fixtures/s01-inception/portfolio-appraisal.csv?raw";
 import cr1 from "../tests/fixtures/s01-inception/capital-register.csv?raw";
+import ts3 from "../tests/fixtures/s03-next-day/transaction-statement.csv?raw";
+import bb3 from "../tests/fixtures/s03-next-day/bank-book.csv?raw";
+import ol3 from "../tests/fixtures/s03-next-day/open-lots.csv?raw";
+import cg3 from "../tests/fixtures/s03-next-day/capital-gain-loss.csv?raw";
 
 let ctx: AddonContext | undefined;
 let started = false;
@@ -57,6 +61,10 @@ const cashRow = (accountId: string, over: Log) => ({
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** The assets spike/realhost.mjs prepares for the asset-trade items (its "prepared-assets" reply). */
 const PREPARED = ["EXMULT", "EXMONE", "EXMTXT", "EXMUND", "EXMNON", "EXMBAD", "EXINAC", "EXMAN", "EXGONE"] as const;
+const checkedFields = (asset: HostAsset) => [
+  asset.instrumentSymbol, asset.instrumentExchangeMic, asset.quoteCcy, asset.instrumentType,
+  asset.metadata?.contractMultiplier ?? null, asset.quoteMode,
+];
 
 async function probe(api: AddonContext["api"]): Promise<Log> {
   const out: Log = {};
@@ -167,6 +175,7 @@ async function probe(api: AddonContext["api"]): Promise<Log> {
   };
   const deps = { ...hostDeps(timed), locks: new KeyedQueue(), holds: new TimedHolds(), compute: workerCompute(spawn) };
   let accountId = "";
+  let imported = false;
   await step("firstDrop", async () => {
     const drop = await workerCompute(spawn).parse([ts1, bb1, ol1, cg1, pa1, cr1]);
     if (!drop.statement) throw new Error("the fixture didn't parse");
@@ -187,6 +196,7 @@ async function probe(api: AddonContext["api"]): Promise<Log> {
     if (!screen.importable) return { importable: false, report: screen.report.checks.map((c) => [c.check, c.status]), blockers: screen.blockers.map((b) => b.code) };
     const t0 = performance.now();
     const outcome = await importDrop(deps, screen);
+    imported = outcome.kind === "imported";
     const t1 = performance.now();
     // The replay's holdings on the assets the import recorded, then each read taken during it compared.
     const recorded = toCoreListings(await readListings(timed, Object.keys(screen.listings)));
@@ -216,7 +226,32 @@ async function probe(api: AddonContext["api"]): Promise<Log> {
       holdingsReads: times.holdings.length,
       expectedError,
       newestFirst: listed.map((a) => [text(a.date), text(a.createdAt), a.id]),
-      worker,
+      worker: { ...worker },
+    };
+  });
+
+  await step("priceOverride", async () => {
+    if (!imported) throw new Error("no imported account");
+    const listing = await readListing(port, "INE000Y01012");
+    if (!listing?.assetId) throw new Error("EXPOW has no recorded asset");
+    const before = await readProfile(port, listing.assetId);
+    if (before.kind !== "ok") throw new Error("no profile before the edit");
+    const symbol = "EXPOW-PRICES.NS";
+    await ask("set-yahoo-price-symbol", { assetId: listing.assetId, symbol });
+    const after = await readProfile(port, listing.assetId);
+    if (after.kind !== "ok") throw new Error("no profile after the edit");
+    const config = after.profile.providerConfig;
+    const overrides = config?.overrides as { YAHOO?: { type?: unknown; symbol?: unknown } } | undefined;
+    const drop = await deps.compute.parse([ts3, bb3, ol3, cg3]);
+    if (!drop.statement) throw new Error("the next fixture didn't parse");
+    const next = await evaluateDrop(deps, accountId, drop.statement);
+    return {
+      saved: config?.preferred_provider === "YAHOO" && overrides?.YAHOO?.type === "equity_symbol" && overrides.YAHOO.symbol === symbol,
+      fieldsUnchanged: JSON.stringify(checkedFields(before.profile)) === JSON.stringify(checkedFields(after.profile)),
+      assetIssue: (await assetIssue(port, listing.assetId, listing)) ?? null,
+      importable: next.importable,
+      blockers: next.blockers.map((b) => b.code),
+      checks: next.report.checks.filter((c) => c.status === "fail").map((c) => c.check),
     };
   });
 

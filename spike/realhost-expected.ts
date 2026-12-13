@@ -142,6 +142,12 @@ export function probeItems(
       : `the first drop's outcome: ${JSON.stringify(first.outcome)}`;
   add(true, "The full first drop (s01) imports through the host layer on the real SDK", imported,
     imported ? `${first!.sent} rows sent, ${first!.importMs} ms from Import to the checkpoint` : why);
+  const override = ok(probe.priceOverride);
+  add(true, "A Yahoo price symbol saved in Wealthfolio leaves the next drop importable",
+    imported && override?.saved === true && override.fieldsUnchanged === true && override.assetIssue === null && override.importable === true,
+    !imported ? why : override
+      ? `override saved: ${override.saved}; checked fields unchanged: ${override.fieldsUnchanged}; asset issue: ${override.assetIssue}; next drop importable: ${override.importable}; blockers ${JSON.stringify(override.blockers)}, failing checks ${JSON.stringify(override.checks)}`
+      : failedStep("priceOverride"));
   // The parse, the screen's analysis and the import's two (its rerun, and the one before publication):
   // four jobs, each delivered by its own worker, none run in the frame instead.
   const worker = first?.worker as { spawned?: number; results?: number } | undefined;

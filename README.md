@@ -33,6 +33,8 @@ Downgrading to 0.1.0 is unsupported after you confirm a BSE listing because it c
 Keep the newer zip. To regain access, use **Install from File** to install it over the existing
 add-on without uninstalling it.
 
+Older versions through 0.2.1 also can't read mappings saved with a display name by this version.
+
 ## Install
 
 Download `wealthfolio-pms-importer-<version>.zip` and its matching `.sha256` file from the GitHub release. In the download directory, run:
@@ -93,6 +95,18 @@ Replace `<version>` with the downloaded version in the command for your platform
    account's activities from this add-on in Wealthfolio, press **Forget this account…** under
    Settings on the add-on's page and confirm, then use **Clear all** and add files from the account's inception. An
    unfinished import that sent nothing can be released there too.
+
+### Confirmed listings
+
+Under **Settings → Confirmed listings**, click a column heading to sort the table. It starts in
+ticker order. **Change** is available when the add-on can check that the listing has no imported
+activities and no unfinished work blocks it. After a security has imported activities, its row
+shows **Locked: has imported activities**.
+
+To fix a locked security's prices, open it in Wealthfolio and choose **Edit → Market data →
+Symbol mapping**. The table shows the symbols set for each price provider when available. Leave
+its exchange, currency, instrument type, contract multiplier and **Automatic updates** as they
+are, or the add-on will refuse the next import.
 
 ### Privacy
 

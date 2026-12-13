@@ -604,7 +604,7 @@ import can finish or recover, while new imports on an unbound block-deal listing
 replacement in Settings. A block-deal mapping
 saved by 0.2.0 with imported activities stays as it is. The add-on cannot change it.
 
-A repair restores ownership for the exact persisted mapping. It checks any bound asset and keeps
+A repair restores ownership for the exact listing fields in the stored mapping. It checks any bound asset and keeps
 a definitively deleted binding intact so the Check Screen can clear it. An unreadable or otherwise
 invalid binding prevents repair. A new BSE selection requires the scrip in the loaded BSE-only row.
 Repair and same-listing confirmation restore the saved scrip without applying table selection rules.
@@ -658,7 +658,7 @@ without uninstalling it to regain access.
   mapping back to the old listing meanwhile keeps its key); and last, what a confirmation of the
   same listing repairs, should it have gone since it was written: the index entry, and the owner
   key. Repair and same-listing confirmation check the bound asset's profile, its owner, the listing
-  owner, then the exact persisted mapping immediately before writing the owner key. A definitive
+  owner, then the exact listing fields in the stored mapping immediately before writing the owner key. A definitive
   deletion permits that repair while preserving the binding for Clear. A change found refuses the
   confirmation ("changed", or the guard's reason; try again).
 - Ownership spans ISINs, so every read-then-write of owner keys and mappings runs on one lock shared
@@ -683,7 +683,13 @@ without uninstalling it to regain access.
   type, so it can't be confirmed, though 3.13.1 would file several of those as EQUITY. A result for
   an existing asset carries the asset's stored type.
 - Stored per ISIN (`isin:<ISIN>`): `{ symbol, exchangeMic, quoteCcy, instrumentType, providerId?,
-  providerSymbol?, assetId? }`. New assets are created by the import; afterwards the add-on records
+  providerSymbol?, assetId?, name? }`. The display name is the long name returned by Wealthfolio's
+  listing search, or its short name if there is no usable long name. It is saved with the existing
+  mapping write on confirmation if there is room. It takes no part in `serializeListing`,
+  `sameListing`, expected-mapping checks or owner keys. Older mappings without it still read.
+  Settings uses the asset profile's name for a recorded asset, and otherwise the saved name if it
+  has one. Older add-on versions through 0.2.1 can't read a mapping with the new name field.
+  New assets are created by the import; afterwards the add-on records
   each `assetId` from the stored trades. A stored `assetId` is checked with `assets.getProfile`, and
   a missing one is recovered from the account's stored trades before asking. A stored add-on trade
   with no usable asset ID refuses the drop (`asset-unbound`): 3.13.1's `activities.asset_id` is
@@ -711,6 +717,14 @@ without uninstalling it to regain access.
   gone by the second); and while an add-on trade can't be placed: no usable asset ID, or a profile
   whose symbol or exchange isn't tidy, non-empty text (an empty or blank identity proves nothing). A batch that
   provably wrote nothing can be released (§7.2) to allow a change.
+- Wealthfolio's price symbols and preferred provider are in the asset profile's `providerConfig`.
+  They do not affect `assetIssue`, which checks the instrument symbol, exchange, quote currency and
+  instrument type, that the contract multiplier is 1, and that quote mode is MARKET. In 3.13.1,
+  **Market data** reads symbol mappings from `overrides`, or from the top level of a legacy config.
+  The quote resolver uses typed entries in `overrides` for the provider it tries, with a preferred
+  provider tried first when available. Settings shows configured symbols with their provider names.
+  Flat or untyped entries need to be saved again in **Market data** for the quote resolver to use
+  them. With no symbol mapping, Settings leaves the price line out.
 - A deleted asset (step 7's reading): 3.13.1 deletes an asset only when no activity is on it (its
   repository refuses otherwise), and `activities.asset_id` is `ON DELETE SET NULL` with foreign keys
   on, so once Wealthfolio says for certain that a mapping's asset is gone, no activity can carry
@@ -992,6 +1006,7 @@ value is read back only in exactly the text the add-on writes, the account recor
 that parses but is re-spaced or reordered is unreadable, and refused as `generation`); a salt,
 interval or listing in any other form is a host error, an interval one naming its date. Writes are
 checked against Wealthfolio's key charset and payload limit before they're sent.
+The mapping reader accepts the exact forms with and without the optional display name (§5).
 
 The account record is read back only in a state the add-on can have written: its fingerprint,
 digest and any plan hash SHA-256 (64 lowercase hex digits), a timezone with no surrounding
@@ -1600,13 +1615,22 @@ Step 8's reading of the page:
   open batch never handed to `import`, "Release the unfinished import"; each outcome is said in
   fixed words, the panel is read again, and the page checks its drop again (not a drop whose check
   was cancelled or refused by the period gate, nor one just imported, whose outcome stays). A Forget's confirmation belongs to its
-  account, whatever rows a later read adds or drops around it. Account and listing reads publish
-  independently. After 30 seconds without a result, or on a rejected read, the affected section
-  clears its rows and offers "Read Wealthfolio again". Below the accounts are the
-  confirmed listings (§5, the `isins` index's mappings): each ISIN with its listing's symbol and exchange,
-  and "Change", which first asks whether the listing can change (`changeBlock`: imported
-  activities, an unfinished import or Forget action, or an account that can't show its trades) and, when it can't,
-  shows that reason's fixed text; when it can, it opens the first-run listing card. Settings searches the table symbol or scrip code, then the
+  account, whatever rows a later read adds or drops around it. Account and listing results can
+  appear at different times. After 30 seconds without a result, or on a rejected read, the affected
+  section clears its rows and offers "Read Wealthfolio again". Below the accounts is the confirmed
+  listings table (§5, the `isins` index's mappings), with Ticker, Name, Exchange, ISIN and Status/Action.
+  It starts in ascending Ticker order. Press a column heading to sort by that column, then
+  press it again to reverse the order. The table can scroll sideways in a narrow view.
+  On each Settings read, both sections share one read of accounts and their records. The table
+  reads each applicable account's activities and each relevant asset profile once. Rows with a
+  recorded asset or a matching imported trade show "Locked: has imported activities" and no
+  Change button. An unfinished import, unfinished Forget or unavailable account or trade proof
+  prevents all listing changes and shows one reason above the table. The table reads again on reload
+  and on the existing refresh after writes. Pressing "Change" still runs `changeBlock` and either
+  shows its reason or opens the first-run listing card. A locked row shows any price symbol mappings
+  (§5). One line points to **Edit → Market data → Symbol mapping** in Wealthfolio and warns that
+  changing the exchange, currency, instrument type, contract multiplier or Automatic updates can
+  make the next import fail. Settings searches the table symbol or scrip code, then the
   ISIN, then provider-returned symbols, stopping as described in §5. Settings skips name lookup.
   The card also offers typed search. The saved listing is marked Current and selected. Confirm
   enables after choosing a different eligible listing; the change is the confirmation of that listing
@@ -1662,7 +1686,9 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   listing, where the user must know which security it is: a listing card of the first-run questions
   (§5) shows the security's printed name and ISIN, without which the user couldn't confirm its
   listing; and Settings' confirmed listings show each mapping's ISIN and its listing's symbol, and a
-  listing change's card that ISIN and symbol (it has no printed name: no drop is needed). Add-on logs,
+  listing change's card that ISIN and symbol (it has no printed name: no drop is needed). The table
+  also shows the name from Wealthfolio's asset profile or listing search, and the profile's price
+  symbol mappings. Add-on logs,
   error messages, parser problems and host errors carry only file positions, rows, columns and fixed
   labels, with the compared dates allowed in C2 parser findings about periods and as-of dates.
   File names and other cell values are excluded. A host error (step 7) is a fixed description
@@ -1859,6 +1885,10 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   Docker image, pinned by digest, on the local Docker daemon, with a throwaway run folder under /var/tmp, headless browser, then the profile's
   database read directly). It imports the fixtures through the add-on and compares Wealthfolio's
   stored lots, disposals (including fully sold positions), cash and holdings with the expected values.
+  After importing the first drop on the probe server, it saves a made-up Yahoo symbol mapping on
+  an imported asset with the same profile update as Wealthfolio's edit sheet. It reads back the
+  override, checks that the fields `assetIssue` uses kept their values, and evaluates the next drop
+  as importable.
   It also checks what step 7 took from 3.13.1's source and models in the fake, timing and
   persistence apart: the time from the monotonic mark to the SDK call's resolution for a
   representative full first drop, recorded as its own measure (§7.2's first stated assumption);
@@ -1925,3 +1955,5 @@ Manifest permissions, each with a plain purpose string: accounts (getAll, create
 (portfolio onUpdateComplete and onUpdateError), market-data (searchTicker), assets (getProfile),
 settings (get). Storage is granted to every add-on and isn't declared. Exact function names are
 confirmed against the SDK in step 1.
+Settings reads names and symbol mappings through `assets.getProfile`. The add-on never writes
+asset profiles.

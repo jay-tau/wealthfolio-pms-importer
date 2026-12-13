@@ -917,7 +917,7 @@ test("C27: the SDK port forwards includeArchived and each account's scope as 3.1
   ]);
 });
 
-test("C28: confirming stores Wealthfolio's canonical symbol, the provider's ID and the provider's own symbol, exactly", async () => {
+test("C28: confirming stores Wealthfolio's canonical fields and the provider's ID, symbol and display name", async () => {
   const host = new FakeHost();
   const result = {
     symbol: "EXIND.NS", canonicalSymbol: "EXIND", canonicalExchangeMic: "XNSE", exchangeMic: "XNSE", currency: "INR", quoteType: "EQUITY",
@@ -925,9 +925,9 @@ test("C28: confirming stores Wealthfolio's canonical symbol, the provider's ID a
   };
   const s = await rankResults(host, IND, [result]);
   assert.deepEqual(await confirmListing(host, new KeyedQueue(), IND, s.options[0]), {
-    ok: true, listing: { symbol: "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY", providerId: "MADEUP_PROVIDER", providerSymbol: "EXIND-XNSE-MU" },
+    ok: true, listing: { symbol: "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY", providerId: "MADEUP_PROVIDER", providerSymbol: "EXIND-XNSE-MU", name: "EXAMPLE INDUSTRIES LTD" },
   });
-  assert.equal(host.storage.get(listingKey(IND)), '{"symbol":"EXIND","exchangeMic":"XNSE","quoteCcy":"INR","instrumentType":"EQUITY","providerId":"MADEUP_PROVIDER","providerSymbol":"EXIND-XNSE-MU"}');
+  assert.equal(host.storage.get(listingKey(IND)), '{"symbol":"EXIND","exchangeMic":"XNSE","quoteCcy":"INR","instrumentType":"EQUITY","providerId":"MADEUP_PROVIDER","providerSymbol":"EXIND-XNSE-MU","name":"EXAMPLE INDUSTRIES LTD"}');
 });
 
 test("agy 3: confirming for a text that isn't an ISIN writes nothing, so the index stays readable", async () => {

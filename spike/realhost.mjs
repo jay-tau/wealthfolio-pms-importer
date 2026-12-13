@@ -25,7 +25,7 @@ import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fixtureConsoleVerdict, forbiddenFixtureValues } from "../tests/support/fixture-privacy.mjs";
-import { ROOT, realhost, sleep, remaining, newAsset, driveDrop, storedFor } from "./realhost-runner.mjs";
+import { ROOT, realhost, sleep, remaining, newAsset, driveDrop, setYahooPriceSymbol, storedFor } from "./realhost-runner.mjs";
 import { expectations, compareStored, probeItems, SYMBOL } from "./realhost-expected.ts";
 
 const { work, zipOf, withServer, cleanup, images } = await realhost();
@@ -117,6 +117,9 @@ async function probePhase({ request: http, query, addonFrame, seeded, freshTimez
       case "currency-asset":
         // An asset quoted in USD: a blank currency filled from it reads USD, not the INR account's.
         return { assetId: (prepared.EXUSD = (await request("POST", "/assets", newAsset("EXUSD", { quoteCcy: "USD" }))).id) };
+      case "set-yahoo-price-symbol":
+        await setYahooPriceSymbol(request, r.assetId, r.symbol);
+        return {};
       case "deleted-asset": {
         const a = await request("POST", "/assets", newAsset("EXDEL"));
         await request("DELETE", `/assets/${encodeURIComponent(a.id)}`);

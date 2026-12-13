@@ -1,4 +1,4 @@
-import { actOnSeededListing } from "../spike/realhost-runner.mjs";
+import { actOnSeededListing, setYahooPriceSymbol } from "../spike/realhost-runner.mjs";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
@@ -318,4 +318,20 @@ test("the real-host picker matches whole tickers and never acts on the next card
   assert.deepEqual(clicks, ["EXIND", "EXIND ALT", "EXIND\0ALT"]);
   assert.equal(actOnSeededListing({ isin: next.dataset.isin, symbol: "EXIND\0ALT" }), "confirmed");
   assert.equal(clicks.at(-1), "EXIND\0ALT");
+});
+
+test("realhost writes the Yahoo symbol with the edit sheet's asset profile request", async () => {
+  const calls = [];
+  const profile = {
+    displayCode: "EXPOW", name: "EXAMPLE POWER", notes: "", instrumentType: "EQUITY",
+    quoteMode: "MARKET", quoteCcy: "INR", instrumentExchangeMic: "XNSE", metadata: { contractMultiplier: 1 },
+  };
+  await setYahooPriceSymbol(async (...args) => { calls.push(args); return profile; }, "example:asset", "EXPOW-PRICES.NS");
+  assert.deepEqual(calls, [
+    ["GET", "/assets/profile?assetId=example%3Aasset"],
+    ["PUT", "/assets/profile/example%3Aasset", {
+      id: "example:asset", ...profile,
+      providerConfig: { preferred_provider: "YAHOO", overrides: { YAHOO: { type: "equity_symbol", symbol: "EXPOW-PRICES.NS" } } },
+    }],
+  ]);
 });

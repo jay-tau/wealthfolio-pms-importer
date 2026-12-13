@@ -252,6 +252,18 @@ export const newAsset = (symbol, over = {}) => ({
   instrumentSymbol: symbol, instrumentExchangeMic: "XNSE", ...over,
 });
 
+/** Save a Symbol mapping through the same endpoint and fields as the 3.13.1 asset edit sheet. */
+export async function setYahooPriceSymbol(request, assetId, symbol) {
+  const id = encodeURIComponent(assetId);
+  const asset = await request("GET", `/assets/profile?assetId=${id}`);
+  return request("PUT", `/assets/profile/${id}`, {
+    id: assetId, displayCode: asset.displayCode, name: asset.name ?? "", notes: asset.notes ?? "",
+    instrumentType: asset.instrumentType, quoteMode: asset.quoteMode, quoteCcy: asset.quoteCcy,
+    instrumentExchangeMic: asset.instrumentExchangeMic ?? undefined, metadata: asset.metadata,
+    providerConfig: { preferred_provider: "YAHOO", overrides: { YAHOO: { type: "equity_symbol", symbol } } },
+  });
+}
+
 export async function realhost(work, {
   privateRun = false, scratch = work, port = parsePort(process.env.PMS_SPIKE_PORT ?? "18088"), signal,
   dependencies: {

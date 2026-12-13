@@ -1,18 +1,15 @@
 // The settings panel (spec §7.3, §5): the accounts this add-on keeps a saved history for, each with
 // "Release the unfinished import" (spec §7.2's release of a batch that provably wrote nothing) and
-// "Forget this account" behind a confirmation; and the confirmed listings, each ISIN with its saved
-// listing and "Change", which says why when the listing can't change (changeBlock), and
-// otherwise opens the first run's listing card for a search and a confirmation. Accounts are named as
-// Wealthfolio names them; a listing shows its ISIN and Wealthfolio's symbol (spec §10's exception,
-// as the card's); what the panel says of each is fixed text. Every outcome is read back by reading
-// the panel again, and the page checks its drop again.
+// "Forget this account" behind a confirmation; and a sortable table of confirmed listings with
+// their current status. Change checks again before opening the first run's listing card. Every
+// outcome is read back by reading the panel again, and the page checks its drop again.
 
 import { readWithinDeadline } from "../../host/read-deadline.ts";
 import { Button } from "@wealthfolio/ui";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, type StoredListing, HostError, changeBlock, confirmListing, currentBseScrip, forgetAccount,
-  listMappings, readAccounts, readListing, readRecord, releaseBatch, searchListings, serializeListing, suggestListings, validAccountId,
+  type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, type MappingStatus, type StoredListing, HostError, changeBlock, confirmListing, currentBseScrip, forgetAccount,
+  readListing, readMappingStatuses, readRecord, readSettingsAccounts, releaseBatch, searchListings, serializeListing, suggestListings,
 } from "../../host/index.ts";
 import { ListingCard } from "../first-run/listing-card.tsx";
 import { TEXT } from "./texts.ts";
@@ -29,10 +26,16 @@ interface Row {
 /** A fixed text: a host error's own, or a fixed sentence (never a thrown value's text). */
 const errorText = (e: unknown) => (e instanceof HostError ? e.message : "Wealthfolio couldn't be reached. Try again.");
 
-interface Mapping {
-  isin: string;
-  listing: StoredListing;
-}
+const exchange = (row: MappingStatus) => row.listing.exchangeMic === "XBOM" ? "BSE" : "NSE";
+const columns = ["Ticker", "Name", "Exchange", "ISIN", "Status/Action"] as const;
+type Column = typeof columns[number];
+const sortValue: Record<Column, (row: MappingStatus) => string> = {
+  Ticker: (row) => row.listing.symbol,
+  Name: (row) => row.name ?? "",
+  Exchange: exchange,
+  ISIN: (row) => row.isin,
+  "Status/Action": (row) => row.locked ? TEXT.lockedListing : "Change",
+};
 
 type Confirmation = { ok: boolean; text: string };
 
@@ -51,10 +54,10 @@ function ConfirmationNotice({ result, isin, off, onDismiss }: { result: Confirma
  * search too; only the card's latest search shows. A confirmation's refusal stays on the card until
  * the next search or confirmation; a change closes it.
  */
-function MappingRow({ deps, isin, listing, off, hidden, confirmation, onOpen, onConfirmation, onBusy, readSignal, onReadFailure, isCurrent, canOpen, dropId }: {
+function MappingRow({ deps, row, blocked, off, hidden, confirmation, onOpen, onConfirmation, onBusy, readSignal, onReadFailure, isCurrent, canOpen, dropId }: {
   deps: HostDeps;
-  isin: string;
-  listing: StoredListing;
+  row: MappingStatus;
+  blocked: boolean;
   off: boolean;
   hidden: boolean;
   confirmation: Confirmation | undefined;
@@ -68,6 +71,7 @@ function MappingRow({ deps, isin, listing, off, hidden, confirmation, onOpen, on
   readSignal: () => AbortSignal | undefined;
   onReadFailure: () => void;
 }) {
+  const { isin, listing, name, locked, prices } = row;
   const [phase, setPhase] = useState<"idle" | "checking" | "open">("idle");
   const [said, setSaid] = useState<string | undefined>(undefined);
   const [card, setCard] = useState<{ suggestions?: ListingSuggestions; searching: boolean; search: number; problem?: string }>({ searching: false, search: 0 });
@@ -80,8 +84,6 @@ function MappingRow({ deps, isin, listing, off, hidden, confirmation, onOpen, on
     });
     return () => { current = false; };
   }, [deps.host, isin, listing]);
-  const [accountReadBackFailed, setAccountReadBackFailed] = useState(false);
-  const [listingReadBackFailed, setListingReadBackFailed] = useState(false);
   const latest = useRef(0);
   const expected = useRef<StoredListing | undefined>(undefined);
   const retired = useRef(false);
@@ -176,59 +178,75 @@ function MappingRow({ deps, isin, listing, off, hidden, confirmation, onOpen, on
   };
 
   return (
-    <li data-mapping={hidden ? undefined : isin} className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-2 text-sm">
-        <span>{TEXT.mapping(isin, listing.symbol, listing.exchangeMic)}</span>
-        {phase !== "open" && (
-          <Button type="button" size="sm" variant="outline" aria-label={`Change listing for ${isin}`}
-            data-change-listing disabled={off || phase === "checking"} onClick={() => void open()}>
-            Change
-          </Button>
-        )}
-      </div>
-      {discrepancy?.listing === listing && (
-        <p className="text-sm text-muted-foreground">The current exchange table lists BSE scrip {discrepancy.scrip} for this ISIN.</p>
+    <tbody data-mapping={hidden ? undefined : isin} className="border-t align-top">
+      <tr>
+        <th scope="row" className="px-2 py-2 text-start font-medium [overflow-wrap:anywhere]">{listing.symbol}</th>
+        <td className="px-2 py-2 [overflow-wrap:anywhere]">{name}</td>
+        <td className="px-2 py-2">{exchange(row)}</td>
+        <td className="px-2 py-2">{isin}</td>
+        <td className="px-2 py-2 [overflow-wrap:anywhere]">
+          {locked && <p>{TEXT.lockedListing}</p>}
+          {prices.map(({ provider, symbol, needsSave }) => (
+            <p key={provider} className="text-muted-foreground">
+              {TEXT.listingPrices(symbol)} · {provider}{needsSave && ". Save in Market data to use it."}
+            </p>
+          ))}
+          {!locked && !blocked && phase !== "open" && (
+            <Button type="button" size="sm" variant="outline" aria-label={`Change listing for ${isin}`}
+              data-change-listing disabled={off || phase === "checking"} onClick={() => void open()}>
+              Change
+            </Button>
+          )}
+        </td>
+      </tr>
+      {(discrepancy?.listing === listing || phase !== "idle" || said || confirmation) && (
+        <tr>
+          <td colSpan={columns.length} className="px-2 pb-2">
+            <div className="flex flex-col gap-2">
+              {discrepancy?.listing === listing && (
+                <p className="text-sm text-muted-foreground">The current exchange table lists BSE scrip {discrepancy.scrip} for this ISIN.</p>
+              )}
+              {phase === "checking" && <p role="status" className="text-sm text-muted-foreground">{TEXT.checkingChange}</p>}
+              {phase === "open" && (
+                <div className="flex flex-col gap-2">
+                  <ListingCard
+                    isin={isin}
+                    name={listing.symbol}
+                    currentListing={listing}
+                    suggestions={card.suggestions}
+                    searching={card.searching}
+                    searchId={card.search}
+                    busy={off || busy}
+                    problem={confirmation?.text ?? card.problem}
+                    onSearch={(text) => {
+                      if (!isCurrent()) return;
+                      onConfirmation();
+                      search((active) => searchListings(deps.host, isin, text, "", undefined, active));
+                    }}
+                    onConfirm={(option) => void confirm(option)}
+                  />
+                  <div>
+                    <Button type="button" variant="outline" disabled={off || busy} onClick={() => {
+                      onConfirmation();
+                      close();
+                    }}>{TEXT.closeChange}</Button>
+                  </div>
+                </div>
+              )}
+              {said && <p role="status" className="text-sm">{said}</p>}
+              {phase === "idle" && confirmation && <ConfirmationNotice result={confirmation} off={off} onDismiss={() => onConfirmation()} />}
+            </div>
+          </td>
+        </tr>
       )}
-      {phase === "checking" && <p role="status" className="text-sm text-muted-foreground">{TEXT.checkingChange}</p>}
-      {phase === "open" && (
-        <div className="flex flex-col gap-2">
-          <ListingCard
-            isin={isin}
-            name={listing.symbol}
-            currentListing={listing}
-            suggestions={card.suggestions}
-            searching={card.searching}
-            searchId={card.search}
-            busy={off || busy}
-            problem={confirmation?.text ?? card.problem}
-            onSearch={(text) => {
-              if (!isCurrent()) return;
-              onConfirmation();
-              search((active) => searchListings(deps.host, isin, text, "", undefined, active));
-            }}
-            onConfirm={(option) => void confirm(option)}
-          />
-          <div>
-            <Button type="button" variant="outline" disabled={off || busy} onClick={() => {
-              onConfirmation();
-              close();
-            }}>{TEXT.closeChange}</Button>
-          </div>
-        </div>
-      )}
-      {said && <p role="status" className="text-sm">{said}</p>}
-      {phase === "idle" && confirmation && <ConfirmationNotice result={confirmation} off={off} onDismiss={() => onConfirmation()} />}
-    </li>
+    </tbody>
   );
 }
 
 /** The accounts Wealthfolio lists that have a record of this add-on, read afresh. */
-async function readRows(deps: HostDeps): Promise<Row[]> {
-  const { accounts } = await readAccounts(deps.host);
+function readRows({ records }: Awaited<ReturnType<typeof readSettingsAccounts>>): Row[] {
   const rows: Row[] = [];
-  for (const account of accounts) {
-    if (!validAccountId(account.id)) continue;
-    const r = await readRecord(deps.host, account.id, deps);
+  for (const { account, read: r } of records) {
     if (r.kind === "none") continue;
     if (r.kind === "unreadable") rows.push({ account, state: "unreadable", releasable: false });
     else {
@@ -258,9 +276,9 @@ export function SettingsPanel({ deps, disabled, registerRefresh, listingRechecki
   /** Something here changed what's stored (a release, a Forget, a listing): the page checks its drop again. */
 }) {
   const [rows, setRows] = useState<Row[] | null | undefined>(undefined);
-  const [mappings, setMappings] = useState<Mapping[]>([]);
+  const [listings, setListings] = useState<Awaited<ReturnType<typeof readMappingStatuses>>>();
   const [listingsFailed, setListingsFailed] = useState(false);
-  const [listingsRead, setListingsRead] = useState(false);
+  const [sort, setSort] = useState<{ column: Column; ascending: boolean }>({ column: "Ticker", ascending: true });
   /** A listing change is being confirmed: the panel is busy (it writes). */
   const [changing, setChanging] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -293,17 +311,15 @@ export function SettingsPanel({ deps, disabled, registerRefresh, listingRechecki
     const signal = lifetime.current?.signal;
     if (!signal || signal.aborted) return;
     const mine = ++latest.current;
+    const accounts = readSettingsAccounts(deps.host, deps);
     return Promise.all([
-      readWithinDeadline(deps.clock, readRows(deps), signal).then((fresh) => {
+      readWithinDeadline(deps.clock, accounts.then(readRows), signal).then((fresh) => {
         if (!signal.aborted && latest.current === mine) setRows(fresh ?? null);
       }),
-      readWithinDeadline(deps.clock, listMappings(deps.host), signal).then((listed) => {
+      readWithinDeadline(deps.clock, readMappingStatuses(deps.host, accounts), signal).then((listed) => {
         if (signal.aborted || latest.current !== mine) return undefined;
         setListingsFailed(listed === undefined);
-        if (listed !== undefined) {
-          setMappings(listed);
-          setListingsRead(true);
-        }
+        if (listed !== undefined) setListings(listed);
         return listed;
       }),
     ]);
@@ -349,6 +365,10 @@ export function SettingsPanel({ deps, disabled, registerRefresh, listingRechecki
   const visibleConfirmation = listingRechecking && confirmation?.ok ? undefined : confirmation;
   const off = disabled || busy || changing;
   const accountsFailed = rows === null || accountReadBackFailed;
+  const value = sortValue[sort.column];
+  const mappings = [...(listings?.rows ?? [])].sort((a, b) =>
+    (sort.ascending ? 1 : -1) * value(a).localeCompare(value(b)) || a.isin.localeCompare(b.isin));
+  const block = listings?.block;
 
   return (
     <section aria-label={TEXT.settingsTitle} aria-busy={disabled || busy || changing} className="flex flex-col gap-3 border-t pt-4">
@@ -401,23 +421,39 @@ export function SettingsPanel({ deps, disabled, registerRefresh, listingRechecki
       {/* An outcome for an account the panel no longer lists (forgotten): still said. */}
       {outcome && !(rows ?? []).some((r) => r.account.id === outcome.account) && <p role="status" className="text-sm">{outcome.text}</p>}
       <h3 className="font-medium">{TEXT.listingsTitle}</h3>
-      <p className="text-sm text-muted-foreground">{TEXT.listingsIntro}</p>
       {(listingsFailed || listingReadBackFailed) && <p role="alert" className="text-destructive text-sm">{TEXT.listingsReadFailed}</p>}
       {visibleConfirmation && (listingsFailed || !mappings.some(({ isin }) => isin === visibleConfirmation.isin)) && (
         <ConfirmationNotice result={visibleConfirmation} isin={visibleConfirmation.isin} off={off} onDismiss={() => setConfirmation(undefined)} />
       )}
-      {listingsRead && !listingsFailed && mappings.length === 0 && <p className="text-sm">{TEXT.noListings}</p>}
-      <ul className="flex flex-col gap-3" hidden={listingsFailed} style={listingsFailed ? { display: "none" } : undefined} aria-label={TEXT.listingsTitle}>
-        {(mappings ?? []).map(({ isin, listing }) => (
-          <MappingRow key={isin} deps={deps} isin={isin} listing={listing} off={off || listingsFailed} hidden={listingsFailed} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} readSignal={() => lifetime.current?.signal} onReadFailure={() => setListingReadBackFailed(true)}
-            confirmation={visibleConfirmation?.isin === isin ? visibleConfirmation : undefined}
-            onOpen={() => setConfirmation(undefined)}
-            onConfirmation={(result) => setConfirmation((previous) =>
-              result ? { ...result, isin } : previous?.isin === isin ? undefined : previous
-            )}
-          />
-        ))}
-      </ul>
+      {listings && !listingsFailed && mappings.length === 0 && <p className="text-sm">{TEXT.noListings}</p>}
+      {!listingsFailed && block && <p role="status" className="text-sm">{block === "unprovable" ? TEXT.listingChangesUnproven : changeBlockText(block)}</p>}
+      {!listingsFailed && mappings.some((row) => row.locked) && <p className="text-sm text-muted-foreground">{TEXT.listingPriceHelp}</p>}
+      {mappings.length > 0 && <div className="min-w-0 overflow-x-auto" hidden={listingsFailed} role="region" aria-label={TEXT.listingsTitle} tabIndex={0}>
+        <table className="w-full text-sm" aria-label={TEXT.listingsTitle}>
+          <thead>
+            <tr>
+              {columns.map((column) => (
+                <th key={column} scope="col" className="whitespace-nowrap px-2 py-2 text-start" aria-sort={sort.column === column ? (sort.ascending ? "ascending" : "descending") : undefined}>
+                  <button type="button" className="font-medium underline underline-offset-2" disabled={off || listingsFailed}
+                    onClick={() => setSort({ column, ascending: sort.column !== column || !sort.ascending })}>
+                    {column}{sort.column === column && <span aria-hidden="true">{sort.ascending ? " ↑" : " ↓"}</span>}
+                  </button>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          {mappings.map((row) => {
+            const { isin } = row;
+            return <MappingRow key={isin} deps={deps} row={row} blocked={block !== undefined} off={off || listingsFailed} hidden={listingsFailed} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} readSignal={() => lifetime.current?.signal} onReadFailure={() => setListingReadBackFailed(true)}
+              confirmation={visibleConfirmation?.isin === isin ? visibleConfirmation : undefined}
+              onOpen={() => setConfirmation(undefined)}
+              onConfirmation={(result) => setConfirmation((previous) =>
+                result ? { ...result, isin } : previous?.isin === isin ? undefined : previous
+              )}
+            />;
+          })}
+        </table>
+      </div>}
     </section>
   );
 }

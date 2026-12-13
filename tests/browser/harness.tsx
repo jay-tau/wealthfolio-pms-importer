@@ -258,6 +258,10 @@ const harness = {
   addAsset(over: { symbol: string; name?: string }) {
     return host.addAsset(over).id;
   },
+  editAssetForSettings(assetId: string, name: string, providerConfig: Record<string, unknown>) {
+    const asset = host.assets.find((a) => a.id === assetId)!;
+    Object.assign(asset, { name, providerConfig });
+  },
   claimListing(isin: string, symbol: string, exchangeMic = "XNSE") {
     const key = listingKey(isin);
     host.storage.set(key, JSON.stringify({ ...JSON.parse(host.storage.get(key)!), symbol, exchangeMic }));
@@ -533,13 +537,13 @@ const harness = {
       }
     });
   },
-  holdCalls(name: string, arg?: string, label = "", afterListingWrite?: string, phase: "before" | "after" = "before") {
+  holdCalls(name: string, arg?: string, label = "", afterListingWrite?: string, phase: "before" | "after" = "before", ready = () => true) {
     let armed = afterListingWrite === undefined;
     const waiting: (() => void)[] = [];
     gates.set(label, waiting);
     host.hooks.push(async (e) => {
       if (e.phase === "after" && e.name === "storageSet" && afterListingWrite !== undefined && e.args[0] === listingKey(afterListingWrite)) armed = true;
-      if (armed && e.phase === phase && e.name === name && (arg === undefined || e.args[0] === arg) && gates.get(label) === waiting) {
+      if (armed && e.phase === phase && e.name === name && (arg === undefined || e.args[0] === arg) && gates.get(label) === waiting && ready()) {
         await new Promise<void>((open) => waiting.push(open));
       }
     });
