@@ -77,10 +77,10 @@ Replace `<version>` with the downloaded version in the command for your platform
    the list. Use **Clear all** before switching periods. A successful import clears the list automatically.
 3. **The first time**, answer the questions: which Wealthfolio account the statements go to (an
    empty INR securities account or a new one). Use 2–50 UTF-16 code units for a new account name
-   after trimming whitespace, as Wealthfolio counts them. Most characters count as one. Some symbols
-   count as more. You can rename the account later in Wealthfolio. Confirm all matched listings
-   together. The page tells you how many securities still need a pick and why a card with eligible
-   results has no listing selected.
+   after trimming the ends, as Wealthfolio counts them. Spaces inside the name are kept. Most
+   characters count as one. Some symbols count as more. You can rename the account later in
+   Wealthfolio. Confirm all matched listings together. The page tells you how many securities
+   still need a pick and why a card with eligible results has no listing selected.
    Search by NSE symbol or BSE scrip code if a listing is missing.
    While the add-on reads Wealthfolio for these questions, the file controls wait. Use Cancel to stop the lookup, reconciliation, or follow-up check. The page waits up to 30 seconds for a targeted read-back after a save.
 4. **Read the check screen.** Every check (files, period, account, ledger, cash, pending trades,
@@ -89,10 +89,10 @@ Replace `<version>` with the downloaded version in the command for your platform
    check results hide the statements' figures and the uploaded files' names. Use any file,
    record and line references shown to compare figures in the reports.
 5. **Import.** The button is on only when every check shows Passes or Nothing to check and nothing
-   else blocks it. Review the listings with no recorded imports. Check any wrong listing under
-   **Settings → Confirmed listings** before starting a new import. Listings with imported activities
-   stay locked. Settings blocks listing changes while an import is unfinished. The page shows each
-   stage. When the check screen says it will wait for
+   else blocks it. Review the check screen's list of traded listings with no recorded imports.
+   Check any wrong listing under **Settings → Confirmed listings** before starting a new import.
+   Listings with imported activities stay locked. Settings blocks listing changes while an import
+   is unfinished. The page shows each stage. When the check screen says it will wait for
    Wealthfolio's holdings, it waits up to two minutes for them to match the statement before it
    saves the import in the account’s import history. Large drops are checked off the page's thread: you can cancel the check before adding other files.
 6. **If an import doesn't finish**, drop the same files again: it finishes what's missing. If
@@ -101,6 +101,21 @@ Replace `<version>` with the downloaded version in the command for your platform
    account's activities from this add-on in Wealthfolio, press **Forget this account…** under
    Settings on the add-on's page and confirm, then use **Clear all** and add files from the account's inception. An
    unfinished import that sent nothing can be released there too.
+
+### Confirmed listings
+
+Under **Settings → Confirmed listings**, click a column heading to sort the table. It starts in
+ticker order. After a security has imported activities, its row shows **Locked: has imported
+activities**. An unfinished import or Forget blocks changes. If a row says **Not checked yet**,
+select **Change** to check that listing directly before the card opens.
+
+Use **Read Wealthfolio again** above the table to refresh Settings, including after deleting
+activities and forgetting the account in another tab.
+
+To fix a locked security's prices, open it in Wealthfolio and choose **Edit → Market data →
+Symbol mapping**. The table shows which symbols are configured. Keep **Automatic updates** on
+to see Symbol mapping, and keep the contract multiplier at **1**. Leave the exchange, currency and
+instrument type as they are. Changing these settings can block imports that use that security.
 
 ### Privacy
 

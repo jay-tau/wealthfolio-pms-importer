@@ -115,6 +115,7 @@ export interface FakeAsset {
   quoteCcy: string;
   instrumentType: string;
   name?: string;
+  providerConfig?: HostAsset["providerConfig"];
   /**
    * The ticker it's shown with (3.13.1's `display_code`): the symbol when absent, as `import` makes an
    * asset (build_asset_spec sets it to the symbol); `null` for a NULL column (an asset made another way).
@@ -761,7 +762,7 @@ export class FakeHost implements HostPort {
       return {
         id: a.id, kind: "INVESTMENT", name: a.name ?? null, displayCode: displayCodeOf(a), instrumentSymbol: a.symbol, instrumentExchangeMic: a.exchangeMic,
         instrumentKey: instrumentKey(a.instrumentType, a.symbol, a.exchangeMic), quoteCcy: a.quoteCcy, instrumentType: a.instrumentType, quoteMode: a.quoteMode ?? "MARKET",
-        metadata: a.metadata ?? null,
+        metadata: a.metadata ?? null, providerConfig: a.providerConfig ?? null,
       } as HostAsset;
     });
   }

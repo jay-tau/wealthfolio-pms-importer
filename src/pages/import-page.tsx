@@ -30,7 +30,7 @@ import type { Drop } from "../wealthspectrum/index.ts";
 import { FirstRunQuestions } from "../components/first-run/index.ts";
 import { CheckScreen } from "../components/check-screen/check-screen.tsx";
 import { DropZone, ReportChecklist } from "../components/check-screen/drop-zone.tsx";
-import { SettingsPanel } from "../components/check-screen/settings-panel.tsx";
+import { SettingsPanel, type SettingsRefresh } from "../components/check-screen/settings-panel.tsx";
 import { IMPORT_STAGES, TEXT } from "../components/check-screen/texts.ts";
 import { duration, holdLeft } from "../components/check-screen/view.ts";
 
@@ -108,11 +108,12 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
   /** Who is writing now, set synchronously: Import, Settings' actions and Clear take turns. */
   const writing = useRef<"import" | "settings" | "clear" | "first-run" | undefined>(undefined);
 
-  const refreshSettings = useRef<(() => Promise<unknown>) | undefined>(undefined);
+  const refreshSettings = useRef<SettingsRefresh | undefined>(undefined);
   const reloadQuestions = useRef<(() => Promise<string | undefined>) | undefined>(undefined);
   const claimTurn = useCallback((owner: NonNullable<typeof writing.current>) => {
     if (writing.current || job.current) return false;
     writing.current = owner;
+    refreshSettings.current?.abort();
     return true;
   }, []);
 
@@ -207,7 +208,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
       if (!live()) return;
       const account = options.reconcile ? await reloadQuestions.current?.() : options.account;
       if (!live()) return;
-      if (options.refresh) await refreshSettings.current?.();
+      if (options.refresh) await refreshSettings.current?.read();
       if (!live()) return;
       if (account) {
         shown.current.accountId = account;
@@ -512,7 +513,8 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
       <SettingsPanel
         deps={deps}
         disabled={filesDisabled}
-        registerRefresh={(read) => { refreshSettings.current = read; }}
+        writing={writingNow}
+        registerRefresh={(refresh) => { refreshSettings.current = refresh; }}
         listingRechecking={busy?.listingChanged === true}
         dropId={shownId}
         isCurrent={() => shown.current.id === shownId}

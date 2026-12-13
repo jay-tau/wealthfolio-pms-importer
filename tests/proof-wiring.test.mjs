@@ -1840,14 +1840,16 @@ test("private build packages from the staged directory under scratch", linuxDock
   const packageDir = join(buildScratch, "addon", "package");
   const host = fakeHost();
   const calls = [];
+  const exchangeTable = JSON.stringify({ date: "2026-01-01", listings: {} });
   host.dependencies.buildProcess = async (command, args, { cwd }) => {
     assert.equal(command, process.execPath);
     if (args[1] === "build") {
       assert.match(args[0], /\/vite\/bin\/vite\.js$/);
       const out = args[args.indexOf("--outDir") + 1];
       assert.equal(out, join(work, "build"));
-      await mkdir(out, { recursive: true });
+      await mkdir(join(out, "assets"), { recursive: true });
       await writeFile(join(out, "addon.js"), "fixture bundle");
+      await writeFile(join(out, "assets", "exchange-listings.json"), exchangeTable);
       calls.push("build");
       return;
     }
@@ -1855,6 +1857,7 @@ test("private build packages from the staged directory under scratch", linuxDock
     assert.equal(args[1], "addon.zip");
     assert.equal(cwd, packageDir);
     assert.equal(await readFile(join(cwd, "dist", "addon.js"), "utf8"), "fixture bundle");
+    assert.equal(await readFile(join(cwd, "dist", "assets", "exchange-listings.json"), "utf8"), exchangeTable);
     assert.equal(await readFile(join(cwd, "manifest.json"), "utf8"), await readFile("manifest.json", "utf8"));
     await writeFile(join(cwd, args[1]), "fixture zip");
     calls.push("package");
@@ -1921,14 +1924,17 @@ function importableFrame(uploads, scenario, onImport) {
       return { count: async () => Number(selected), click: async () => { selected = false; } };
     },
     locator(selector) {
-      if (selector === 'input[type="file"]') return { setInputFiles: async (files) => {
-        assert.equal(selected, false);
-        selected = true;
-        assert.equal(files, uploads[drop].buffers);
-        drop++;
-        imported = false;
-        displaced = false;
-      } };
+      if (selector === 'input[type="file"]:enabled') return {
+        waitFor: async ({ state }) => { assert.equal(state, "attached"); },
+        setInputFiles: async (files) => {
+          assert.equal(selected, false);
+          selected = true;
+          assert.equal(files, uploads[drop].buffers);
+          drop++;
+          imported = false;
+          displaced = false;
+        },
+      };
       if (selector === "[data-drop-id]") return { getAttribute: async () => id() };
       if (selector === "[data-verdict]") return { count: async () => 1, getAttribute: async () => "matches" };
       if (selector === "[data-import]") return { click: async () => {

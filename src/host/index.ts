@@ -22,9 +22,9 @@ export {
 } from "./accounts.ts";
 export {
   type AssetIssue, type ChangeBlock, type ClearResult, type ConfirmResult, type ListingOption, type ListingSuggestions, type OptionIssue, type ProfileRead,
-  type SecurityClass, type StoredListing, FUND_QUOTE_TYPES, INDEX_KEY, INR, LISTINGS_LOCK, NSE_MIC, SHARE_QUOTE_TYPES, SUPPORTED_TYPES, assetIssue, assetOwner,
-  assetOwnerKey, canonicalInstrumentType, changeBlock, clearDeletedAsset, confirmListing, coreListing, currentBseScrip, hasImportedActivities, isinClass, kindOf, listMappings, listingKey, listingOf, listingOwner, listingOwnerKey, parseListing,
-  multiplierIsOne, rankResults, readIndex, readListing, readListings, readProfile, recordAssetId, recordAssetIdHeld, repairListing, resultClass, sameListing, searchListings,
+  type MappingStatus, type SecurityClass, type StoredListing, FUND_QUOTE_TYPES, INDEX_KEY, INR, LISTINGS_LOCK, NSE_MIC, SHARE_QUOTE_TYPES, SUPPORTED_TYPES, assetIssue, assetOwner,
+  assetOwnerKey, canonicalInstrumentType, changeBlock, clearDeletedAsset, confirmListing, coreListing, currentBseScrip, hasImportedActivities, isinClass, kindOf, listMappings, listingKey, listingNameKey, listingOf, listingOwner, listingOwnerKey, parseListing,
+  multiplierIsOne, rankResults, readIndex, readListing, readListings, readMappingDetails, readMappingStatuses, readProfile, readSettingsAccounts, recordAssetId, recordAssetIdHeld, repairListing, resultClass, sameListing, searchListings,
   serializeListing, suggestListings, supportedKind, toCoreListings, tradedIsins, validAssetId, validListing,
 } from "./listings.ts";
 export { type Blocker, type Evaluation, HOLDINGS_VERIFIABLE, canonical, evaluateDrop, holdingsVerifiable, periodGateReport } from "./evaluate.ts";

@@ -103,9 +103,11 @@ export interface SearchResult {
   quoteMode?: string | null;
 }
 
-/** `assets.getProfile(assetId)`: the fields compared with a confirmed listing (spec §5). */
+/** `assets.getProfile(assetId)`: the fields checked or shown for a confirmed listing (spec §5). */
 export interface HostAsset {
   id: string;
+  name?: string | null;
+  providerConfig?: Record<string, unknown> | null;
   instrumentSymbol?: string | null;
   instrumentExchangeMic?: string | null;
   quoteCcy?: string | null;

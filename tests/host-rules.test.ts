@@ -5,6 +5,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { ADDON_ID, type AccountRecord, accountKey, intervalKey, serializeRecord } from "../src/core/index.ts";
 import { FakeHost, fakeRandom } from "../src/host/fake.ts";
 import { accountFindings } from "../src/core/index.ts";
@@ -171,8 +172,10 @@ test("listings: confirmation refuses a blocked option, a listing off XNSE or not
   assert.deepEqual(await confirmListing(w.host, w.deps.locks, POW, { ...nse, listing: undefined }), { ok: false, reason: "no-canonical" });
   assert.equal(w.host.storage.size, 0);
   assert.equal((await confirmListing(w.host, w.deps.locks, POW, nse)).ok, true);
+  await nextTurn();
   const writes = w.host.calls.filter((c) => c === "storageSet").length;
   assert.equal((await confirmListing(w.host, w.deps.locks, POW, nse)).ok, true);
+  await nextTurn();
   assert.equal(w.host.calls.filter((c) => c === "storageSet").length, writes, "the same listing again writes nothing");
   // A result needs all of Wealthfolio's canonical fields to be stored.
   for (const missing of ["canonicalExchangeMic", "currency", "quoteType"]) {

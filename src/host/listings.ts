@@ -23,7 +23,7 @@
 // import has stored them, so a mapping with an asset ID has had activities imported, and can't be
 // changed, unless Wealthfolio says for certain that its asset was deleted (clearDeletedAsset).
 
-import type { Listing, Listings } from "../core/index.ts";
+import { type Listing, type Listings } from "../core/index.ts";
 import { isIsin } from "../wealthspectrum/csv.ts";
 import { type AccountList, listActivitiesOf, readAccounts, validAccountId } from "./accounts.ts";
 import { HostError, asHostError } from "./errors.ts";
@@ -33,7 +33,7 @@ import type { KeyedQueue } from "./lock.ts";
 import { isAddonRow } from "./normalise.ts";
 import { groupStarts } from "./probe.ts";
 import { effectiveContractMultiplier, isOne } from "./rust-decimal.ts";
-import type { HostAsset, HostPort, SearchResult } from "./port.ts";
+import type { HostAccount, HostAsset, HostPort, SearchResult } from "./port.ts";
 import { type Session, readRecord, storageDelete, storageRead, storageWrite } from "./storage.ts";
 
 export const NSE_MIC = "XNSE";
@@ -88,6 +88,7 @@ export interface StoredListing {
 export { validAssetId };
 const hex = (s: string) => [...utf8(s)].map((b) => b.toString(16).padStart(2, "0")).join("");
 export const listingKey = (isin: string) => `isin:${isin}`;
+export const listingNameKey = (isin: string) => `listing-name:${isin}`;
 export const listingOwnerKey = (exchangeMic: string, symbol: string) => `listing:${hex(exchangeMic)}:${hex(symbol)}`;
 export const assetOwnerKey = (assetId: string) => `asset:${hex(assetId)}`;
 
@@ -123,7 +124,19 @@ export function serializeListing(l: StoredListing): string {
   return JSON.stringify(out);
 }
 
-/** A stored listing, or undefined unless it's exactly what serializeListing writes for a valid listing. */
+const listingNameIdentity = (listing: StoredListing) => serializeListing({ ...listing, assetId: undefined });
+
+async function readListingName(host: HostPort, isin: string, listing: StoredListing): Promise<string | undefined> {
+  try {
+    const text = await storageRead(host, listingNameKey(isin));
+    const value: unknown = text === null ? undefined : JSON.parse(text);
+    if (Array.isArray(value) && value.length === 2 && value[0] === listingNameIdentity(listing) && tidy(value[1])) return value[1];
+  } catch {
+    // The optional name may be missing or unreadable.
+  }
+}
+
+/** A stored mapping, or undefined unless it has the exact saved form and a valid listing. */
 export function parseListing(text: string): StoredListing | undefined {
   let v: unknown;
   try {
@@ -203,10 +216,17 @@ async function addToIndex(host: HostPort, isin: string): Promise<void> {
   await storageWrite(host, INDEX_KEY, JSON.stringify([...index, isin].sort()));
 }
 
+interface ListingMapping {
+  isin: string;
+  listing: StoredListing;
+}
+
 /** Every mapping the index names, for the settings panel; an indexed ISIN whose mapping was never written is left out. */
-export async function listMappings(host: HostPort): Promise<{ isin: string; listing: StoredListing }[]> {
-  const out: { isin: string; listing: StoredListing }[] = [];
+export async function listMappings(host: HostPort, signal?: AbortSignal): Promise<ListingMapping[]> {
+  const out: ListingMapping[] = [];
+  signal?.throwIfAborted();
   for (const isin of await readIndex(host)) {
+    signal?.throwIfAborted();
     const listing = await readListing(host, isin);
     if (listing) out.push({ isin, listing });
   }
@@ -661,6 +681,13 @@ export type ChangeBlock =
 /** Tidy identity text: non-empty, no surrounding whitespace. An empty or blank symbol establishes nothing. */
 const identity = (v: unknown): v is string => tidy(v);
 
+const unreadableAccounts = (list: AccountList) => [...list.unusableIds].some(validAccountId);
+
+function accountsChanged(before: readonly HostAccount[], checked: readonly string[], after: AccountList): boolean {
+  return unreadableAccounts(after) || checked.some((id) => after.accounts.find((a) => a.id === id)?.isArchived !== false)
+    || after.accounts.some((a) => !before.some((b) => b.id === a.id));
+}
+
 /**
  * Whether an ISIN's mapping can change (spec §5): not when it has imported activities, not while any
  * import is unfinished (its batch's plan hash names the listings it was planned with, across
@@ -674,8 +701,7 @@ export async function changeBlock(host: HostPort, mapping: StoredListing, sessio
   // An entry the add-on can't read blocks only if it could have a record: one whose ID could name
   // storage keys (the add-on never imports into any other). Needed here, not only after the reads:
   // such an entry can be gone from the list by then, its activities never read.
-  const unreadable = (l: AccountList) => [...l.unusableIds].some(validAccountId);
-  if (unreadable(list)) return "unprovable";
+  if (unreadableAccounts(list)) return "unprovable";
   const assets = new Set<string>();
   const read: string[] = [];
   for (const account of list.accounts) {
@@ -699,9 +725,7 @@ export async function changeBlock(host: HostPort, mapping: StoredListing, sessio
   // Archived while its activities were read, the account's rows would have been hidden; one listed
   // (or readable) only now had none of its activities read.
   if (!active()) return;
-  const again = await readAccounts(host);
-  if (unreadable(again) || read.some((id) => again.accounts.find((a) => a.id === id)?.isArchived !== false)) return "unprovable";
-  if (again.accounts.some((a) => !list.accounts.some((b) => b.id === a.id))) return "unprovable";
+  if (accountsChanged(list.accounts, read, await readAccounts(host))) return "unprovable";
   for (const id of [...assets].sort()) {
     if (!active()) return;
     const profile = await readProfile(host, id);
@@ -717,6 +741,168 @@ export async function changeBlock(host: HostPort, mapping: StoredListing, sessio
 /** Whether an ISIN has imported activities, or can't be shown not to (changeBlock's reasons). */
 export const hasImportedActivities = async (host: HostPort, mapping: StoredListing, session?: Session) => (await changeBlock(host, mapping, session)) !== undefined;
 
+type SettingsAccountBlock = "open-batch" | "forgetting";
+
+export async function readSettingsAccounts(host: HostPort, session: Session, signal?: AbortSignal, onBlock?: (block: SettingsAccountBlock) => void) {
+  signal?.throwIfAborted();
+  const list = await readAccounts(host);
+  const records = [];
+  let block: SettingsAccountBlock | undefined;
+  for (const account of list.accounts) {
+    signal?.throwIfAborted();
+    const read = await readRecord(host, account.id, session);
+    records.push({ account, read });
+    if (block === undefined && read.kind === "ok") {
+      if (read.record.forgetting) block = "forgetting";
+      else if (read.record.batch) block = "open-batch";
+      if (block !== undefined && !signal?.aborted) onBlock?.(block);
+    }
+  }
+  return { records, unreadable: unreadableAccounts(list), block };
+}
+
+type ListingPageBlock = Exclude<ChangeBlock, "imported">;
+
+export interface MappingStatus extends ListingMapping {
+  name?: string;
+  locked: boolean;
+  bseScrip?: string;
+  prices?: { symbols: PriceSymbol[]; needsSave: boolean };
+}
+
+interface MappingProof extends MappingStatus {
+  profileRead: boolean;
+}
+
+interface PriceSymbol {
+  provider: string;
+  symbol: string;
+}
+
+// ProviderInstrument is a tagged Rust enum. One bad entry invalidates the entire nested map.
+function validPriceOverride(override: unknown): boolean {
+  if (!isObject(override)) return false;
+  const symbol = typeof override.symbol === "string";
+  switch (override.type) {
+    case "equity_symbol":
+    case "crypto_symbol":
+    case "fx_symbol": return symbol;
+    case "crypto_pair": return symbol && typeof override.market === "string";
+    case "metal_symbol": return symbol && typeof override.quote === "string";
+    case "fx_pair": return typeof override.from === "string" && typeof override.to === "string";
+    case "bond_isin": return "isin" in override ? typeof override.isin === "string" : symbol;
+    default: return false;
+  }
+}
+
+function priceSymbols(profile: HostAsset | undefined): MappingStatus["prices"] {
+  const config = profile?.providerConfig;
+  if (profile?.quoteMode !== "MARKET" || profile.instrumentType !== "EQUITY" || !isObject(config)) return;
+  const source = config.overrides ?? config;
+  const pref = config.preferred_provider;
+  const preferred = pref === "CUSTOM_SCRAPER" && typeof config.custom_provider_code === "string" ? `CUSTOM:${config.custom_provider_code}` : pref;
+  const entries = Object.entries(source);
+  const symbols: PriceSymbol[] = [];
+  for (const [provider, override] of entries) {
+    if (!isObject(override)) continue;
+    const symbol = override.symbol ?? override.isin;
+    if (typeof symbol !== "string" || !symbol) continue;
+    const price = { provider, symbol };
+    if (provider === preferred) symbols.unshift(price);
+    else symbols.push(price);
+  }
+  const needsSave = source === config ? symbols.length > 0 : !isObject(source) || !entries.every(([, override]) => validPriceOverride(override));
+  if (symbols.length || needsSave) return { symbols, needsSave };
+}
+
+function mappingProfileDetails(profile: HostAsset | undefined): Pick<MappingStatus, "name" | "prices"> {
+  const name = profile?.name;
+  return { name: tidy(name) ? name : undefined, prices: priceSymbols(profile) };
+}
+
+/** A display read shared by every row. Writes still use changeBlock's fresh proof. */
+export async function readMappingStatuses(
+  host: HostPort, mappings: readonly ListingMapping[], snapshot: Awaited<ReturnType<typeof readSettingsAccounts>> | undefined, signal?: AbortSignal,
+  onMatch?: (ownerKey: string) => void,
+): Promise<{ rows: MappingProof[]; block?: ListingPageBlock }> {
+  if (!mappings.length) return { rows: [] };
+  let block: ListingPageBlock | undefined = snapshot?.block ?? (!snapshot || snapshot.unreadable ? "unprovable" : undefined);
+  const needsTradeProfiles = mappings.some(({ listing }) => listing.assetId === undefined);
+  const trades = new Set<string>();
+  const checked: string[] = [];
+  for (const { account, read } of snapshot?.records ?? []) {
+    if (read.kind === "none") continue;
+    if (read.kind === "unreadable") {
+      block ??= "unprovable";
+      continue;
+    }
+    if (account.isArchived !== false) {
+      block ??= "unprovable";
+      continue;
+    }
+    signal?.throwIfAborted();
+    const activities = await listActivitiesOf(host, account.id).catch(() => undefined);
+    if (!activities) block ??= "unprovable";
+    else checked.push(account.id);
+    for (const row of activities ?? []) {
+      if (!isAddonRow(row)) continue;
+      const r = row as Record<string, unknown>;
+      if (r.activityType !== "BUY" && r.activityType !== "SELL") continue;
+      if (!validAssetId(r.assetId)) block ??= "unprovable";
+      else if (needsTradeProfiles) trades.add(r.assetId);
+    }
+  }
+  const profiles = new Map<string, HostAsset | undefined>();
+  const tradedListings = new Map<string, HostAsset | undefined>();
+  for (const id of trades) {
+    signal?.throwIfAborted();
+    const read = await readProfile(host, id);
+    const profile = read.kind === "ok" ? read.profile : undefined;
+    profiles.set(id, profile);
+    const symbol = profile?.instrumentSymbol;
+    const mic = profile?.instrumentExchangeMic;
+    if (!identity(symbol) || !identity(mic)) {
+      block ??= "unprovable";
+      continue;
+    }
+    const key = listingOwnerKey(mic, symbol);
+    tradedListings.set(key, tradedListings.has(key) ? undefined : profile);
+    if (!signal?.aborted) onMatch?.(key);
+  }
+  if (block === undefined && snapshot) {
+    signal?.throwIfAborted();
+    const after = await readAccounts(host).catch(() => undefined);
+    if (!after || accountsChanged(snapshot.records.map(({ account }) => account), checked, after)) block = "unprovable";
+  }
+  const rows = mappings.map(({ isin, listing }) => {
+    const key = listingOwnerKey(listing.exchangeMic, listing.symbol);
+    const { assetId } = listing;
+    const profile = assetId === undefined ? tradedListings.get(key) : profiles.get(assetId);
+    const locked = assetId !== undefined || tradedListings.has(key);
+    return { isin, listing, locked, profileRead: assetId !== undefined && profiles.has(assetId), ...mappingProfileDetails(profile) };
+  });
+  return { rows, block };
+}
+
+/** Optional cells can arrive independently once the listing statuses have been published. */
+export async function readMappingDetails(host: HostPort, rows: readonly MappingProof[], show: (row: MappingProof) => void, signal?: AbortSignal): Promise<void> {
+  const profiles = new Map<string, Promise<ProfileRead>>();
+  await Promise.all(rows.map(async (row) => {
+    signal?.throwIfAborted();
+    const { assetId } = row.listing;
+    if (assetId === undefined) {
+      if (row.name !== undefined) return;
+      const name = await readListingName(host, row.isin, row.listing);
+      if (name !== undefined && !signal?.aborted) show({ ...row, name });
+    } else if (!row.profileRead) {
+      const pending = profiles.get(assetId) ?? readProfile(host, assetId);
+      profiles.set(assetId, pending);
+      const read = await pending;
+      if (read.kind === "ok" && !signal?.aborted) show({ ...row, ...mappingProfileDetails(read.profile) });
+    }
+  }));
+}
+
 export type ConfirmResult =
   | { ok: true; listing: StoredListing }
   /** "changed": what the confirmation depends on changed while it ran (another tab, say): nothing more was written; try again. */
@@ -729,7 +915,7 @@ export async function currentBseScrip(host: HostPort, isin: string, listing: Sto
   return bse && !matchesTableSymbol(listing, undefined, bse) ? bse : undefined;
 }
 
-/** Restore ownership of the exact persisted mapping without making a listing selection. */
+/** Restore ownership of the saved listing without making a listing selection. */
 export function repairListing(host: HostPort, locks: KeyedQueue, isin: string, listing: StoredListing): Promise<ConfirmResult> {
   return locks.run(LISTINGS_LOCK, async () => {
     if (!isIsin(isin)) return { ok: false, reason: "not-isin" };
@@ -793,7 +979,7 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     const ownerKey = listingOwnerKey(listing.exchangeMic, listing.symbol);
     groupStarts("listing-owner");
     // The final read and write still have the single-call race accepted in §7.2.
-    if (expected && await storageRead(host, listingKey(isin)) !== (existing ? serializeListing(existing) : null)) return { ok: false, reason: "changed" };
+    if (expected && (await storageRead(host, listingKey(isin))) !== (existing ? serializeListing(existing) : null)) return { ok: false, reason: "changed" };
     const { owner: ownerNow, keyValue: keyValueNow } = await listingOwnership(host, listing);
     if (expected && keyValueNow !== option.ownerKeyValue) return { ok: false, reason: "changed" };
     if (ownerNow !== undefined && ownerNow !== isin) return { ok: false, reason: "listing-taken" };
@@ -825,7 +1011,17 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     // Last, what a confirmation of the same listing would repair: the index entry and the listing's
     // owner key, should either have gone since they were written.
     await addToIndex(host, isin);
-    return (await repairListingOwner(host, isin, listing)) === "ok" ? { ok: true, listing } : { ok: false, reason: "changed" };
+    if ((await repairListingOwner(host, isin, listing)) !== "ok") return { ok: false, reason: "changed" };
+    const name = [option.result.longName, option.result.shortName].find(tidy);
+    if (name) {
+      const identity = listingNameIdentity(listing);
+      void readListing(host, isin).then((current) => {
+        if (current && listingNameIdentity(current) === identity) {
+          return storageWrite(host, listingNameKey(isin), JSON.stringify([identity, name]));
+        }
+      }).catch(() => undefined);
+    }
+    return { ok: true, listing };
   });
 }
 
@@ -851,7 +1047,7 @@ async function repairListingOwner(host: HostPort, isin: string, listing: StoredL
     if (owner !== undefined && owner !== isin) return "asset-taken";
   }
   const owner = await listingOwner(host, listing);
-  if (await storageRead(host, listingKey(isin)) !== serializeListing(listing)) return "changed";
+  if ((await storageRead(host, listingKey(isin))) !== serializeListing(listing)) return "changed";
   if (owner === isin) return "ok";
   if (owner !== undefined) return "listing-taken";
   await storageWrite(host, listingOwnerKey(listing.exchangeMic, listing.symbol), isin);

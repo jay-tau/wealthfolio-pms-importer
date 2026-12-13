@@ -25,7 +25,7 @@ import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fixtureConsoleVerdict, forbiddenFixtureValues } from "../tests/support/fixture-privacy.mjs";
-import { ROOT, realhost, sleep, remaining, newAsset, driveDrop, storedFor } from "./realhost-runner.mjs";
+import { ROOT, realhost, sleep, remaining, newAsset, driveDrop, setYahooPriceSymbol, storedFor } from "./realhost-runner.mjs";
 import { expectations, compareStored, probeItems, SYMBOL } from "./realhost-expected.ts";
 
 const { work, zipOf, withServer, cleanup, images } = await realhost();
@@ -84,6 +84,7 @@ async function probePhase({ request: http, query, addonFrame, seeded, freshTimez
   const prepared = {};
   const zone = { fresh: freshTimezone ?? null };
   const handled = new Set();
+  let priceOverrideRefusal;
   const reply = async (r) => {
     switch (r.kind) {
       case "persistence": {
@@ -117,6 +118,11 @@ async function probePhase({ request: http, query, addonFrame, seeded, freshTimez
       case "currency-asset":
         // An asset quoted in USD: a blank currency filled from it reads USD, not the INR account's.
         return { assetId: (prepared.EXUSD = (await request("POST", "/assets", newAsset("EXUSD", { quoteCcy: "USD" }))).id) };
+      case "set-yahoo-price-symbol": {
+        const result = await setYahooPriceSymbol(request, query, seeded.EXPOW, r);
+        priceOverrideRefusal ??= result.error;
+        return result;
+      }
       case "deleted-asset": {
         const a = await request("POST", "/assets", newAsset("EXDEL"));
         await request("DELETE", `/assets/${encodeURIComponent(a.id)}`);
@@ -168,6 +174,7 @@ async function probePhase({ request: http, query, addonFrame, seeded, freshTimez
     await sleep(Math.min(100, remaining(end)));
   }
   if (!probeOut) throw new Error("the probe didn't finish");
+  if (priceOverrideRefusal) probeOut.priceOverride = { ok: false, error: { message: priceOverrideRefusal } };
   persistence.push(...await Promise.all(later));
   await writeFile(join(work, "probe.json"), JSON.stringify({ probeOut, persistence, prepared, seeded, zone }, null, 2));
   if ("fatal" in probeOut) throw new Error(`the probe failed: ${JSON.stringify(probeOut.fatal)}`);
@@ -189,7 +196,7 @@ try {
     onConsole: scanConsole("ui", expectations.drops, expectations.drops.flatMap((d) => d.files.map((_, i) => fixtureName(d.label, i)))),
   });
   // The probe's server keeps a fresh install's unset zone until its first item has read it.
-  await withServer("probe", probeZip, probePhase, { timezone: false, onConsole: scanConsole("probe", expectations.drops.slice(0, 1)) });
+  await withServer("probe", probeZip, probePhase, { timezone: false, onConsole: scanConsole("probe", expectations.drops.slice(0, 2)) });
 } catch (error) {
   item(true, "The run", "ERROR", error.message);
 } finally {

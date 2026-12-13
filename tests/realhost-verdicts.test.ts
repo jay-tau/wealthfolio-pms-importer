@@ -21,6 +21,7 @@ const ORDER = "activities.getAll returns an account's activities newest first (b
 const TIE = "activities.getAll lists activities on the same instant newest created first";
 const STORED = "Every activity stored once, posted and not flagged for review; the ETF's trades on its existing EQUITY asset";
 const HOLDINGS = "Cash and holdings (/holdings) equal the replay's within ₹0.0001";
+const PRICE_OVERRIDE = "A Yahoo price symbol saved in Wealthfolio leaves the next drop importable";
 
 const imported = (over: Row = {}) => ({
   ok: true,
@@ -42,7 +43,7 @@ const persisted = [
 
 test("realhost verdicts: a first drop that failed fails every item resting on it, each naming that failure", () => {
   const v = verdicts({ firstDrop: { ok: false, error: { name: "HostError", code: "asset-unresolved", httpStatus: null } } });
-  for (const name of [FIRST, WORKER, MARK, PERSIST, ORDER]) {
+  for (const name of [FIRST, WORKER, MARK, PERSIST, ORDER, PRICE_OVERRIDE]) {
     assert.equal(v.get(name)!.verdict, "FAIL", name);
     assert.match(v.get(name)!.evidence, /the first drop failed: .*asset-unresolved/, name);
   }
@@ -53,6 +54,19 @@ test("realhost verdicts: a first drop that failed fails every item resting on it
   const blocked = verdicts({ firstDrop: { ok: true, value: { importable: false, blockers: ["future-dated"], report: [["C1", "pass"], ["C6", "fail"]] } } });
   assert.equal(blocked.get(ORDER)!.verdict, "FAIL");
   assert.match(blocked.get(FIRST)!.evidence, /wasn't importable: blockers \["future-dated"\], checks \[\["C6","fail"\]\]/);
+});
+
+test("realhost requires the saved override, stable profile fields and an importable next drop", () => {
+  const good = { saved: true, fieldsUnchanged: true, assetIssue: null, importable: true };
+  const verdict = (value: Row) => verdicts({ firstDrop: imported(), priceOverride: { ok: true, value } }).get(PRICE_OVERRIDE)!.verdict;
+  assert.equal(verdict(good), "PASS");
+  for (const bad of [{ saved: false }, { fieldsUnchanged: false }, { assetIssue: "changed" }, { importable: false }]) {
+    assert.equal(verdict({ ...good, ...bad }), "FAIL");
+  }
+  const error = { message: "The frame requested a different asset than the recorded EXPOW asset." };
+  const refused = verdicts({ firstDrop: imported(), priceOverride: { ok: false, error } }).get(PRICE_OVERRIDE)!;
+  assert.equal(refused.verdict, "FAIL");
+  assert.match(refused.evidence, /different asset than the recorded EXPOW asset/);
 });
 
 test("realhost verdicts: an imported first drop passes only with every sent row listed, dated and newest first", () => {

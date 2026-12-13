@@ -1,4 +1,4 @@
-import { actOnSeededListing } from "../spike/realhost-runner.mjs";
+import { actOnSeededListing, driveDrop, setYahooPriceSymbol } from "../spike/realhost-runner.mjs";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
@@ -318,4 +318,92 @@ test("the real-host picker matches whole tickers and never acts on the next card
   assert.deepEqual(clicks, ["EXIND", "EXIND ALT", "EXIND\0ALT"]);
   assert.equal(actOnSeededListing({ isin: next.dataset.isin, symbol: "EXIND\0ALT" }), "confirmed");
   assert.equal(clicks.at(-1), "EXIND\0ALT");
+});
+
+test("realhost waits for an enabled input and a new drop in both modes", async (t) => {
+  let dropId;
+  Object.defineProperty(globalThis, "document", { configurable: true, value: {
+    querySelector: () => ({ getAttribute: () => dropId }),
+  } });
+  t.after(() => { delete globalThis.document; });
+  for (const detail of [false, true]) {
+    dropId = "2";
+    const files = ["example.csv"];
+    let enabled = false;
+    let checkedDropId = false;
+    let uploaded = false;
+    const locators = {
+      'input[type="file"]:enabled': {
+        waitFor: async () => { enabled = true; },
+        setInputFiles: async (given) => {
+          assert.ok(enabled);
+          assert.equal(given, files);
+          uploaded = true;
+        },
+      },
+      "[data-drop-id]": { getAttribute: async () => dropId },
+      "[data-verdict]": { count: async () => 1, getAttribute: async () => "differs" },
+      "[data-import]": { isEnabled: async () => false },
+    };
+    const frame = {
+      getByRole: () => ({ count: async () => 0 }),
+      locator: (selector) => locators[selector],
+      waitForFunction: async (predicate, previous) => {
+        if (previous === null) return;
+        assert.ok(uploaded);
+        assert.equal(previous, "2");
+        assert.ok(!predicate(previous));
+        dropId = "3";
+        assert.ok(predicate(previous));
+        checkedDropId = true;
+      },
+      evaluate: async () => [],
+    };
+    assert.equal((await driveDrop(frame, files, {}, { detail, pressImport: false })).outcome, "refused");
+    assert.ok(checkedDropId, `checked the upload in detail mode ${detail}`);
+  }
+});
+
+const priceChoice = { assetId: "example:asset", symbol: "EXPOW-PRICES.NS" };
+const priceProfile = {
+  displayCode: "EXPOW", name: "EXAMPLE POWER", notes: "", instrumentType: "EQUITY",
+  quoteMode: "MARKET", quoteCcy: "INR", instrumentExchangeMic: "XNSE", metadata: { contractMultiplier: 1 },
+};
+function recordedPower(sql, ...params) {
+  assert.match(sql, /FROM addon_storage/);
+  assert.deepEqual(params, ["pms-importer", "isin:INE000Y01012"]);
+  return [{ value: JSON.stringify({ symbol: "EXPOW", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY", assetId: priceChoice.assetId }) }];
+}
+
+test("realhost writes the Yahoo symbol with the edit sheet's asset profile request", async () => {
+  const calls = [];
+  const request = async (...args) => {
+    calls.push(args);
+    return { ...priceProfile, id: priceChoice.assetId, instrumentSymbol: "EXPOW" };
+  };
+  assert.deepEqual(await setYahooPriceSymbol(request, recordedPower, priceChoice.assetId, priceChoice), {});
+  assert.deepEqual(calls, [
+    ["GET", "/assets/profile?assetId=example%3Aasset"],
+    ["PUT", "/assets/profile/example%3Aasset", {
+      id: "example:asset", ...priceProfile,
+      providerConfig: { preferred_provider: "YAHOO", overrides: { YAHOO: { type: "equity_symbol", symbol: "EXPOW-PRICES.NS" } } },
+    }],
+  ]);
+});
+
+test("realhost refuses a Yahoo edit that does not match the recorded EXPOW fixture", async () => {
+  const noRequest = async () => assert.fail("the refused edit should not send any HTTP request");
+  const wrongAsset = await setYahooPriceSymbol(noRequest, recordedPower, priceChoice.assetId, { ...priceChoice, assetId: "wrong:asset" });
+  assert.match(wrongAsset.error, /different asset than the recorded EXPOW asset/);
+  const wrongSymbol = await setYahooPriceSymbol(noRequest, recordedPower, priceChoice.assetId, { ...priceChoice, symbol: "EXOTHER.NS" });
+  assert.match(wrongSymbol.error, /different Yahoo symbol/);
+  const wrongBinding = await setYahooPriceSymbol(noRequest, recordedPower, "wrong:asset", priceChoice);
+  assert.match(wrongBinding.error, /does not name the seeded fixture asset/);
+  const request = async (method, url) => {
+    assert.equal(method, "GET", "the mismatched profile must not be written");
+    assert.equal(url, "/assets/profile?assetId=example%3Aasset");
+    return { ...priceProfile, id: priceChoice.assetId, instrumentSymbol: "EXOTHER" };
+  };
+  const wrongProfile = await setYahooPriceSymbol(request, recordedPower, priceChoice.assetId, priceChoice);
+  assert.match(wrongProfile.error, /profile does not match/);
 });

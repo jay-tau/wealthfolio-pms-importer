@@ -11,7 +11,7 @@ import { spawnAnalysisWorker } from "../../src/analysis/spawn.ts";
 import type { WorkerLike } from "../../src/analysis/worker-client.ts";
 import { accountKey, parseRecord } from "../../src/core/index.ts";
 import { FakeHost, fakeRandom } from "../../src/host/fake.ts";
-import { type HostDeps, KeyedQueue, PendingHolds, assetOwnerKey, listingKey, listingOwnerKey, realClock } from "../../src/host/index.ts";
+import { type HostDeps, INDEX_KEY, KeyedQueue, PendingHolds, assetOwnerKey, forgetAccount, listingKey, listingNameKey, listingOwnerKey, realClock, releaseBatch, serializeListing } from "../../src/host/index.ts";
 import { ImportPage } from "../../src/pages/import-page.tsx";
 import { EXCHANGE_ASSET, TICKERS, TZ } from "../support/tickers.ts";
 
@@ -233,6 +233,15 @@ const harness = {
     return { queries, release };
   },
   calls: () => [...host.calls],
+  watchExchangeTable(available = true) {
+    const duringWrite: boolean[] = [];
+    host.loadExchangeTable = async () => {
+      duringWrite.push(document.querySelector("[data-writing]") !== null);
+      if (!available) throw new Error("exchange table unavailable");
+      return EXCHANGE_ASSET;
+    };
+    return duringWrite;
+  },
   settingsRefreshes: 0,
   watchSettingsRefreshes() {
     harness.settingsRefreshes = 0;
@@ -254,9 +263,29 @@ const harness = {
     const r = parseRecord(text);
     return r ? { to: r.to, batch: r.batch ? { from: r.batch.from, to: r.batch.to, marked: r.batch.submittedAt !== undefined } : null, forgetting: r.forgetting === true, generation: r.generation } : "unreadable";
   },
+  releaseInAnotherTab(accountId: string) {
+    return releaseBatch({ ...deps, locks: new KeyedQueue() }, accountId);
+  },
+  forgetInAnotherTab(accountId: string) {
+    return forgetAccount({ ...deps, locks: new KeyedQueue() }, accountId);
+  },
   /** An asset already in Wealthfolio (a migrated one, say), as the fake makes it. */
   addAsset(over: { symbol: string; name?: string }) {
     return host.addAsset(over).id;
+  },
+  editAssetForSettings(assetId: string, name: string, providerConfig: Record<string, unknown>) {
+    const asset = host.assets.find((a) => a.id === assetId)!;
+    Object.assign(asset, { name, providerConfig });
+  },
+  seedSettingsListings(rows: { isin: string; symbol: string; exchangeMic: string; name: string; locked?: boolean }[]) {
+    host.storage.set(INDEX_KEY, JSON.stringify(rows.map(({ isin }) => isin).sort()));
+    for (const { isin, symbol, exchangeMic, name, locked } of rows) {
+      const listing = { symbol, exchangeMic, quoteCcy: "INR", instrumentType: "EQUITY" };
+      const assetId = locked ? host.addAsset({ symbol, exchangeMic, name }).id : undefined;
+      host.storage.set(listingKey(isin), serializeListing({ ...listing, assetId }));
+      if (!locked) host.storage.set(listingNameKey(isin), JSON.stringify([serializeListing(listing), name]));
+    }
+    reload();
   },
   claimListing(isin: string, symbol: string, exchangeMic = "XNSE") {
     const key = listingKey(isin);
@@ -527,19 +556,20 @@ const harness = {
     host.hooks.push(async (e) => {
       if (e.args[0] !== key) return;
       if (e.name === "storageSet" && e.phase === "after") written = true;
-      // The write checks the old owner and verifies the new owner and mapping before returning.
-      if (written && e.name === "storageGet" && e.phase === "before" && ++reads === 4) {
+      // The confirmation checks the old owner and verifies the new owner and mapping. The optional
+      // name save then re-reads the mapping before the card starts its own read-back.
+      if (written && e.name === "storageGet" && e.phase === "before" && ++reads === 5) {
         await new Promise<void>((open) => waiting.push(open));
       }
     });
   },
-  holdCalls(name: string, arg?: string, label = "", afterListingWrite?: string, phase: "before" | "after" = "before") {
+  holdCalls(name: string, arg?: string, label = "", afterListingWrite?: string, phase: "before" | "after" = "before", ready = () => true) {
     let armed = afterListingWrite === undefined;
     const waiting: (() => void)[] = [];
     gates.set(label, waiting);
     host.hooks.push(async (e) => {
       if (e.phase === "after" && e.name === "storageSet" && afterListingWrite !== undefined && e.args[0] === listingKey(afterListingWrite)) armed = true;
-      if (armed && e.phase === phase && e.name === name && (arg === undefined || e.args[0] === arg) && gates.get(label) === waiting) {
+      if (armed && e.phase === phase && e.name === name && (arg === undefined || e.args[0] === arg) && gates.get(label) === waiting && ready()) {
         await new Promise<void>((open) => waiting.push(open));
       }
     });

@@ -7,6 +7,8 @@ import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { ADDON_ID } from "../src/core/index.ts";
+import { listingKey, parseListing } from "../src/host/listings.ts";
 import { bounded, checkPrivateContainer, checkServerIdentity, dockerDeadline, finishPrivateServer, forwardPrivate, privateBrowserArgs, privateContainerArgs, privateCredentials, privateCleanup, privateNetworkArgs, privateRoute, proofEnv, requestPrivate, requireProofBridge, requireRootfulLinuxDocker } from "./proof-safety.mjs";
 import { readSnapshot } from "./proof-sqlite.mjs";
 import {
@@ -252,6 +254,32 @@ export const newAsset = (symbol, over = {}) => ({
   instrumentSymbol: symbol, instrumentExchangeMic: "XNSE", ...over,
 });
 
+/** Use the runner's stored fixture binding to save a symbol mapping as the 3.13.1 edit sheet does. */
+export async function setYahooPriceSymbol(request, query, seededAssetId, choice) {
+  const raw = query("SELECT value FROM addon_storage WHERE addon_id = ? AND key = ?", ADDON_ID, listingKey("INE000Y01012"))[0]?.value;
+  const listing = typeof raw === "string" ? parseListing(raw) : undefined;
+  if (!listing?.assetId || listing.assetId !== seededAssetId || listing.symbol !== "EXPOW" || listing.exchangeMic !== "XNSE") {
+    return { error: "The stored EXPOW listing does not name the seeded fixture asset." };
+  }
+  const assetId = listing.assetId;
+  const symbol = "EXPOW-PRICES.NS";
+  if (choice.assetId !== assetId) return { error: "The frame requested a different asset than the recorded EXPOW asset." };
+  if (choice.symbol !== symbol) return { error: "The frame requested a different Yahoo symbol than the fixture uses." };
+  const id = encodeURIComponent(assetId);
+  const asset = await request("GET", `/assets/profile?assetId=${id}`);
+  if (asset?.id !== assetId || asset.instrumentSymbol !== listing.symbol || asset.instrumentExchangeMic !== listing.exchangeMic ||
+    asset.quoteCcy !== listing.quoteCcy || asset.instrumentType !== listing.instrumentType) {
+    return { error: "The recorded asset profile does not match the stored EXPOW listing." };
+  }
+  await request("PUT", `/assets/profile/${id}`, {
+    id: assetId, displayCode: asset.displayCode, name: asset.name ?? "", notes: asset.notes ?? "",
+    instrumentType: asset.instrumentType, quoteMode: asset.quoteMode, quoteCcy: asset.quoteCcy,
+    instrumentExchangeMic: asset.instrumentExchangeMic ?? undefined, metadata: asset.metadata,
+    providerConfig: { preferred_provider: "YAHOO", overrides: { YAHOO: { type: "equity_symbol", symbol } } },
+  });
+  return {};
+}
+
 export async function realhost(work, {
   privateRun = false, scratch = work, port = parsePort(process.env.PMS_SPIKE_PORT ?? "18088"), signal,
   dependencies: {
@@ -331,6 +359,10 @@ export async function realhost(work, {
     await mkdir(join(pkg, "dist"), { recursive: true });
     for (const file of ["manifest.json", "package.json", "README.md", "LICENSE"]) await copyFile(join(ROOT, file), join(pkg, file));
     await copyFile(join(build, "addon.js"), join(pkg, "dist/addon.js"));
+    // The base config emits the bundled exchange table (spec §5) next to addon.js; the package
+    // script requires it, and the add-on reads it through the host.
+    await mkdir(join(pkg, "dist/assets"), { recursive: true });
+    await copyFile(join(build, "assets/exchange-listings.json"), join(pkg, "dist/assets/exchange-listings.json"));
     signal?.throwIfAborted();
     const packageArgs = [join(ROOT, "scripts/package.mjs"), "addon.zip"];
     const packageEnv = { ...childEnv, SOURCE_DATE_EPOCH: "315532800" };
@@ -818,9 +850,11 @@ export async function driveDrop(frame, files, symbols, { pressImport = true, det
   if (await clear.count()) {
     await clear.click();
   }
-  const previous = detail ? undefined : await frame.locator("[data-drop-id]").getAttribute("data-drop-id");
-  await frame.locator('input[type="file"]').setInputFiles(files);
-  if (!detail) await frame.waitForFunction((id) => {
+  const input = frame.locator('input[type="file"]:enabled');
+  await input.waitFor({ state: "attached" });
+  const previous = await frame.locator("[data-drop-id]").getAttribute("data-drop-id");
+  await input.setInputFiles(files);
+  await frame.waitForFunction((id) => {
     const current = document.querySelector("[data-drop-id]")?.getAttribute("data-drop-id");
     return current && current !== id;
   }, previous);

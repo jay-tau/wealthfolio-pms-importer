@@ -2345,8 +2345,9 @@ test("mounted: the final batch verification must succeed before completion", { s
     window.harness.host.hooks.push(({ name, phase, args }) => {
       if (phase === "after" && name === "storageSet" && args[0] === "isin:INE000X01014") written = true;
       if (written && phase === "before" && name === "listAccounts") reconciling = true;
+      // The owner verification reads the mapping twice, then the optional name save reads it once.
       if (written && !reconciling && phase === "before" && name === "storageGet" &&
-        args[0] === "isin:INE000X01014" && ++mappingReads === 3) {
+        args[0] === "isin:INE000X01014" && ++mappingReads === 4) {
         window.verificationFailedBeforeReconciliation = true;
         throw new Error("verification failed");
       }
