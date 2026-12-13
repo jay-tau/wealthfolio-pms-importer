@@ -454,6 +454,11 @@ function isBlockDeal(listing: StoredListing | undefined, nseSymbol: string | und
   return symbol.endsWith("-BL") && (!nseSymbol || symbol !== exchangeSymbol(nseSymbol, NSE_MIC));
 }
 
+export async function unboundBlockDeal(host: HostPort, isin: string, listing: StoredListing): Promise<boolean> {
+  return listing.assetId === undefined && isBlockDeal(listing, undefined) &&
+    isBlockDeal(listing, exchangeEntry(isin, await loadExchangeTable(host) ?? {})?.[0]);
+}
+
 const normalizeName = (name: string) => name.toUpperCase().replace(/&/g, " AND ")
   .replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/ (?:LTD|LIMITED)$/, "");
 
@@ -716,7 +721,7 @@ export function repairListing(host: HostPort, locks: KeyedQueue, isin: string, l
     if (!isIsin(isin)) return { ok: false, reason: "not-isin" };
     const saved = await readListing(host, isin);
     if (!saved || serializeListing(saved) !== serializeListing(listing)) return { ok: false, reason: "changed" };
-    if (saved.assetId === undefined && isBlockDeal(saved, undefined) && isBlockDeal(saved, exchangeEntry(isin, await loadExchangeTable(host) ?? {})?.[0])) {
+    if (await unboundBlockDeal(host, isin, saved)) {
       return { ok: false, reason: "block-deal" };
     }
     await addToIndex(host, isin);
@@ -745,7 +750,7 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     const existing = await readListing(host, isin);
     if (expected && (existing && serializeListing(existing)) !== (expected.mapping && serializeListing(expected.mapping))) return { ok: false, reason: "changed" };
     if (existing && listing && sameListing(existing, listing)) {
-      if (existing.assetId === undefined && isBlockDeal(existing, undefined) && isBlockDeal(existing, exchangeEntry(isin, await loadExchangeTable(host) ?? {})?.[0])) {
+      if (await unboundBlockDeal(host, isin, existing)) {
         return { ok: false, reason: "block-deal" };
       }
       // The same listing again: it's this ISIN's, so what an interrupted confirmation left out is

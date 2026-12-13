@@ -2153,8 +2153,10 @@ test("browser listings: a failed batch can be retried after clearing and re-addi
   await dropFiles(S01());
   for (const isin of Object.values(ISIN)) await card(isin).locator("input:checked").waitFor();
   await batch.click();
-  await card(ISIN.IND).waitFor({ state: "detached" });
-  assert.equal((await h((isin) => window.harness.mapping(isin), ISIN.IND)).symbol, "EXIND");
+  for (const [isin, symbol] of [[ISIN.IND, "EXIND"], [ISIN.POW, "EXPOW"], [ISIN.ETF, "EXETF"]]) {
+    await card(isin).waitFor({ state: "detached" });
+    assert.equal((await h((i) => window.harness.mapping(i), isin)).symbol, symbol);
+  }
 });
 
 test("browser listings: a mapping owned by another security explains individual confirmation", { skip }, async () => {

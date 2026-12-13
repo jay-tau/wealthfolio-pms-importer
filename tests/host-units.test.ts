@@ -1268,3 +1268,40 @@ test("listings: foreign-base block deals and unbound legacy block deals cannot b
   assert.deepEqual(await confirmListing(host, locks, IND, option), { ok: false, reason: "block-deal" });
   assert.equal(host.snapshot(), before);
 });
+
+test("evaluation blocks new trades on an unbound legacy block deal but allows submitted recovery and bound listings", async () => {
+  const { answerFirstRun } = await import("./support/host-world.ts");
+  const w = world();
+  const statement = statementOf(["transaction-statement", "bank-book", "open-lots", "capital-gain-loss", "portfolio-appraisal", "capital-register"]
+    .map((name) => `s01-inception/${name}.csv`));
+  const accountId = await answerFirstRun(w, statement);
+  const symbol = "EXIND-BL";
+  const listing = { symbol, exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" };
+  w.host.storage.set(listingKey(IND), serializeListing(listing));
+  w.host.storage.set(listingOwnerKey("XNSE", symbol), IND);
+  const evaluate = () => evaluateDrop(w.deps, accountId, statement);
+  const blocked = (evaluation: Awaited<ReturnType<typeof evaluate>>) =>
+    evaluation.blockers.some(({ code }) => code === "listing-block-deal");
+  const initial = await evaluate();
+  assert.equal(blocked(initial), true);
+  assert.equal(initial.importable, false);
+  const batch = { from: statement.period.from, to: statement.period.to, planHash: "c".repeat(64) };
+  const record: AccountRecord = {
+    fingerprint: [...w.host.storage.keys()].find((key) => key.startsWith("client:"))!.slice("client:".length),
+    timezone: TZ, generation: "g-1", to: null, digest: digestOf([], null), intervalDates: [], batch,
+  };
+  const setRecord = (value: AccountRecord) => w.host.storage.set(accountKey(accountId), serializeRecord(value));
+  setRecord(record);
+  assert.equal(blocked(await evaluate()), true, "staging alone has sent no trades");
+  for (const settled of [undefined, true] as const) {
+    setRecord({ ...record, batch: { ...batch, submittedAt: w.clock.now(), submissionId: "sub-1", ...(settled ? { settled } : {}) } });
+    const recovery = await evaluate();
+    assert.equal(recovery.record.kind, "ok");
+    assert.equal(blocked(recovery), false);
+  }
+  w.host.storage.delete(accountKey(accountId));
+  const asset = w.host.addAsset({ symbol });
+  w.host.storage.set(listingKey(IND), serializeListing({ ...listing, assetId: asset.id }));
+  w.host.storage.set(assetOwnerKey(asset.id), IND);
+  assert.equal(blocked(await evaluate()), false);
+});

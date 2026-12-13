@@ -15,7 +15,7 @@ import { type HostDeps, PendingHolds } from "./deps.ts";
 import { canonical } from "./canonical.ts";
 import { HostError, asHostError } from "./errors.ts";
 import {
-  type AssetIssue, type StoredListing, assetIssue, assetOwner, listingOwner, readListing, readListings, toCoreListings, tradedIsins, validAssetId,
+  type AssetIssue, type StoredListing, assetIssue, assetOwner, listingOwner, readListing, readListings, toCoreListings, tradedIsins, unboundBlockDeal, validAssetId,
 } from "./listings.ts";
 import { normaliseActivities } from "./normalise.ts";
 import type { HostAccount, HostPort } from "./port.ts";
@@ -46,7 +46,7 @@ import { type RecordRead, UNREADABLE_RECORD, clientKey, readIntervals, readRecor
  */
 export interface Blocker {
   code:
-    | "listing-needed" | "listing-taken" | "asset-missing" | "asset-deleted" | "asset-bound-deleted" | "asset-deleted-meanwhile" | "asset-changed" | "asset-manual" | "asset-substituted" | "asset-unmapped" | "asset-ambiguous" | "asset-taken" | "asset-shared"
+    | "listing-block-deal" | "listing-needed" | "listing-taken" | "asset-missing" | "asset-deleted" | "asset-bound-deleted" | "asset-deleted-meanwhile" | "asset-changed" | "asset-manual" | "asset-substituted" | "asset-unmapped" | "asset-ambiguous" | "asset-taken" | "asset-shared"
     | "asset-unbound" | "import-pending" | "future-dated" | "holdings-unverifiable" | "chosen-elsewhere";
   security?: number;
   recordIds?: string[];
@@ -378,6 +378,12 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
     if (future.length) blockers.push({ code: "future-dated", recordIds: future });
     if (analysis.holdingsCheck && !holdingsVerifiable(fifoReplay(analysis.replay))) blockers.push({ code: "holdings-unverifiable" });
   } else report = problemReport([], built.problems);
+  if (batch?.submittedAt === undefined) {
+    for (const [security, isin] of isins.entries()) {
+      const listing = listings[isin];
+      if (listing && await unboundBlockDeal(deps.host, isin, listing)) blockers.push({ code: "listing-block-deal", security });
+    }
+  }
   blockers.push(...(await assetBlockers(host, isins, listings, tradesOn, owners, checked, checkKey, recoveredIds)));
   // No asset under two ISINs' listings (as recorded, or as recovered for this drop).
   const claims = new Map<string, number[]>();

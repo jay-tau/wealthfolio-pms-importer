@@ -599,9 +599,9 @@ order, starting at 0; a day is always complete in any export that covers it, so 
 
 NSE tickers ending in `-BL` carry the `block-deal` reason unless the exchange table
 verifies the full ticker for this ISIN. An unbound saved block-deal ticker cannot regain
-ownership through repair or reconfirmation. Choose a replacement listing. A bound mapping
-can be repaired to preserve its existing activities. If it already has imported activities,
-the change guard prevents a replacement. To switch, follow the starting-over procedure in §8.
+ownership through repair or reconfirmation. Choose a replacement listing in Settings before
+importing new trades. Submitted imports can still finish or recover. A block-deal mapping
+saved by 0.2.0 with imported activities stays as it is. The add-on cannot change it.
 
 A repair restores ownership for the exact persisted mapping. It checks any bound asset and keeps
 a definitively deleted binding intact so the Check Screen can clear it. An unreadable or otherwise
@@ -1601,8 +1601,8 @@ Step 8's reading of the page:
   confirmed listings (§5, the `isins` index's mappings): each ISIN with its listing's symbol and exchange,
   and "Change listing…", which first asks whether the listing can change (`changeBlock`: imported
   activities, an unfinished import, or an account that can't show its trades) and, when it can't,
-  shows that reason's fixed text; when it can, it opens the first-run listing card and follows §5's discovery order, starting with the
-  table symbol or scrip code when available. It may find a match before querying the ISIN.
+  shows that reason's fixed text; when it can, it opens the first-run listing card. Settings searches the table symbol or scrip code, then the
+  ISIN, then provider-returned symbols, stopping as described in §5. Settings skips name lookup.
   The card also offers typed search. The saved listing is marked Current and selected. Confirm
   enables after choosing a different eligible listing; the change is the confirmation of that listing
   (§5's change guard again at the write, its refusal shown on the card), then the panel is read
