@@ -1013,7 +1013,14 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     await addToIndex(host, isin);
     if ((await repairListingOwner(host, isin, listing)) !== "ok") return { ok: false, reason: "changed" };
     const name = [option.result.longName, option.result.shortName].find(tidy);
-    if (name) void storageWrite(host, listingNameKey(isin), JSON.stringify([listingNameIdentity(listing), name])).catch(() => undefined);
+    if (name) {
+      const identity = listingNameIdentity(listing);
+      void readListing(host, isin).then((current) => {
+        if (current && listingNameIdentity(current) === identity) {
+          return storageWrite(host, listingNameKey(isin), JSON.stringify([identity, name]));
+        }
+      }).catch(() => undefined);
+    }
     return { ok: true, listing };
   });
 }

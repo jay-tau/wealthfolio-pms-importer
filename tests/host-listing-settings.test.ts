@@ -28,6 +28,7 @@ test("Settings reads the 0.2.1 mapping unchanged and ignores stale or unavailabl
   assert.ok(listing);
   const writes = host.calls.filter((call) => call === "storageSet").length;
   assert.equal((await confirmListing(host, deps.locks, IND, option, deps)).ok, true);
+  await nextTurn();
   assert.equal(host.calls.filter((call) => call === "storageSet").length - writes, 4, "index, owner, mapping, optional name");
   const saved = (await readListing(host, IND))!;
   assert.deepEqual(saved, listing);
@@ -81,41 +82,62 @@ test("changing only a listing's display name after evaluation and after staging 
   assert.equal(saved.record.batch, undefined);
 });
 
-test("a stalled name write releases confirmation and a late write cannot name a replacement listing", async () => {
-  const w = world();
-  const { host, deps } = w;
-  const option = (await suggestListings(host, IND)).options.find((item) => item.listing?.symbol === "EXIND" && !item.blocked.length)!;
-  assert.ok(option.listing);
-  host.addAsset({ symbol: "EXNEW", name: "EXAMPLE NEW LTD" });
-  const alternative = (await searchListings(host, IND, "EXNEW")).options[0];
-  const key = listingNameKey(IND);
-  const original = JSON.stringify([serializeListing(option.listing), "EXAMPLE INDUSTRIES LTD"]);
-  let started!: () => void;
-  let release!: () => void;
-  const writing = new Promise<void>((resolve) => { started = resolve; });
-  const hold = new Promise<void>((resolve) => { release = resolve; });
-  host.hooks.push(async ({ name, phase, args }) => {
-    if (name === "storageSet" && phase === "before" && args[0] === key && args[1] === original) {
+for (const beforeWrite of [true, false]) {
+  test(beforeWrite ? "a deferred name save skips a listing replaced before its re-read" :
+    "a stalled name write releases confirmation and cannot name a replacement listing", async () => {
+    const w = world();
+    const { host, deps } = w;
+    const option = (await suggestListings(host, IND)).options.find((item) => item.listing?.symbol === "EXIND" && !item.blocked.length)!;
+    assert.ok(option.listing);
+    host.addAsset({ symbol: "EXNEW", name: "EXAMPLE NEW LTD" });
+    const alternative = (await searchListings(host, IND, "EXNEW")).options[0];
+    assert.ok(alternative.listing);
+    const key = listingNameKey(IND);
+    const mappingKey = listingKey(IND);
+    const original = JSON.stringify([serializeListing(option.listing), "EXAMPLE INDUSTRIES LTD"]);
+    const newerName = JSON.stringify([serializeListing(alternative.listing), "EXAMPLE NEW LTD"]);
+    let started!: () => void;
+    let release!: () => void;
+    const waiting = new Promise<void>((resolve) => { started = resolve; });
+    const hold = new Promise<void>((resolve) => { release = resolve; });
+    let mappingSaved = false;
+    let readsAfterSave = 0;
+    let held = false;
+    host.hooks.push(async ({ name, phase, args }) => {
+      if (held) return;
+      if (name === "storageSet" && phase === "after" && args[0] === mappingKey) mappingSaved = true;
+      if (phase !== "before") return;
+      // The owner verification reads the new mapping twice before the deferred name re-read.
+      const nameRead = mappingSaved && name === "storageGet" && args[0] === mappingKey && ++readsAfterSave === 3;
+      const nameWrite = name === "storageSet" && args[0] === key && args[1] === original;
+      if (!(beforeWrite && nameRead) && !nameWrite) return;
+      held = true;
       started();
       await hold;
+    });
+    const first = confirmListing(host, deps.locks, IND, option, deps);
+    try {
+      await waiting;
+      assert.deepEqual(await Promise.race([first, nextTurn()]), { ok: true, listing: option.listing });
+      assert.equal(host.storage.has(key), false);
+      assert.equal((await confirmListing(host, deps.locks, IND, alternative, deps, { mapping: option.listing })).ok, true);
+      assert.equal((await status(w)).rows[0].name, "EXAMPLE NEW LTD");
+      assert.equal(host.storage.get(key), newerName);
+    } finally {
+      release();
+    }
+    await nextTurn();
+    const row = (await status(w)).rows[0];
+    assert.equal(row.listing.symbol, "EXNEW");
+    if (beforeWrite) {
+      assert.equal(host.storage.get(key), newerName, "the older confirmation leaves the newer name intact");
+      assert.equal(row.name, "EXAMPLE NEW LTD");
+    } else {
+      assert.equal(host.storage.get(key), original, "the old write landed after the replacement");
+      assert.equal(row.name, undefined);
     }
   });
-  const first = confirmListing(host, deps.locks, IND, option, deps);
-  try {
-    await writing;
-    assert.deepEqual(await Promise.race([first, nextTurn()]), { ok: true, listing: option.listing });
-    assert.equal(host.storage.has(key), false);
-    assert.equal((await confirmListing(host, deps.locks, IND, alternative, deps, { mapping: option.listing })).ok, true);
-    assert.equal((await status(w)).rows[0].name, "EXAMPLE NEW LTD");
-  } finally {
-    release();
-  }
-  await nextTurn();
-  assert.equal(host.storage.get(key), original, "the old write landed after the replacement");
-  const row = (await status(w)).rows[0];
-  assert.equal(row.listing.symbol, "EXNEW");
-  assert.equal(row.name, undefined);
-});
+}
 
 test("Settings reads once per account and profile, including a trade whose asset hasn't been recorded yet", async () => {
   const w = world();
@@ -129,6 +151,7 @@ test("Settings reads once per account and profile, including a trade whose asset
   const extra = await suggestListings(host, TEX);
   const tex = extra.options.find((item) => item.listing?.symbol === "EXTEX" && !item.blocked.length)!;
   assert.equal((await confirmListing(host, deps.locks, TEX, tex)).ok, true);
+  await nextTurn();
   host.calls.length = 0;
   const snapshot = host.snapshot();
   const listed = await status(w);

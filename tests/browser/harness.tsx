@@ -556,8 +556,9 @@ const harness = {
     host.hooks.push(async (e) => {
       if (e.args[0] !== key) return;
       if (e.name === "storageSet" && e.phase === "after") written = true;
-      // The write checks the old owner and verifies the new owner and mapping before returning.
-      if (written && e.name === "storageGet" && e.phase === "before" && ++reads === 4) {
+      // The confirmation checks the old owner and verifies the new owner and mapping. The optional
+      // name save then re-reads the mapping before the card starts its own read-back.
+      if (written && e.name === "storageGet" && e.phase === "before" && ++reads === 5) {
         await new Promise<void>((open) => waiting.push(open));
       }
     });

@@ -687,9 +687,10 @@ without uninstalling it to regain access.
   add-on tries to save the search result's long name, or its short name, in `listing-name:<ISIN>`.
   Confirmation and its lock finish independently of that write.
   Settings reads it as `[listing identity text, name]`, where the identity is the exact serialized
-  mapping without the asset ID. Missing, unreadable or mismatched names leave the cell blank: a
-  late write is ignored when its identity differs from the current listing's. A late write for the
-  same identity, restored after a change, is accepted, since it names that same listing.
+  mapping without the asset ID. The deferred save re-reads the mapping and writes only if the
+  identity still matches, with no other awaited call before the write. A change after that read
+  is the accepted gap (§7.2). Settings leaves the cell blank when the saved name is missing,
+  unreadable or for a different identity.
   For a recorded asset, Settings shows the profile's name, and a recorded asset with no usable
   profile name leaves the cell blank. If the listing has no recorded asset, Settings prefers the
   profile's name of a single matching asset from imported trades, and otherwise uses the saved name. The name key is used only for display. Recording or clearing an asset and
