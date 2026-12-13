@@ -74,7 +74,8 @@ interface Shown {
 /** What went wrong with the last read or check, and how to try again. */
 type Problem = { text: string; retry: "read" | "check" | "selection"; importError?: true };
 
-export function ImportPage({ deps, spawn, onCheckStart }: {
+export function ImportPage({ deps, spawn, onCheckStart, onFirstRunRelease }: {
+  onFirstRunRelease?: (claimSettings: () => boolean) => void;
   onCheckStart?: (owner: string | undefined) => void;
   deps: HostDeps;
   /** Starts an analysis worker; without one, the work runs in this frame. */
@@ -412,10 +413,11 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
     if (b && (!firstRunCurrent() || !claimTurn("first-run"))) return false;
     if (!b && writing.current === "first-run") {
       releaseTurn(() => setRefresh((r) => r + 1), true);
+      onFirstRunRelease?.(() => claimTurn("settings"));
     }
     setFirstRunBusy(b);
     return true;
-  }, [firstRunCurrent, claimTurn, releaseTurn]);
+  }, [firstRunCurrent, claimTurn, releaseTurn, onFirstRunRelease]);
   const writingNow = firstRunBusy || importing !== undefined || settingsBusy || clearing;
   const filesDisabled = writingNow || busy !== undefined;
 

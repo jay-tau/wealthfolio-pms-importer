@@ -152,6 +152,13 @@ const refusalShows = () =>
 let host: FakeHost;
 const checkOwners: (string | null)[] = [];
 const onCheckStart = (owner: string | undefined) => checkOwners.push(owner ?? null);
+let settingsClaimAfterRelease: boolean | undefined;
+let probeNextRelease = false;
+const onFirstRunRelease = (claimSettings: () => boolean) => {
+  if (!probeNextRelease) return;
+  probeNextRelease = false;
+  settingsClaimAfterRelease = claimSettings();
+};
 let deps: HostDeps;
 let generation = 0;
 const root = createRoot(document.getElementById("root")!);
@@ -180,7 +187,7 @@ function reset(): void {
   deps = { host, clock, random: fakeRandom(), locks: new KeyedQueue(), holds: new PendingHolds() };
   generation++;
   // Tests can upload as soon as reset returns, so commit the new chooser before returning.
-  flushSync(() => root.render(<ImportPage key={generation} deps={deps} spawn={spawn} onCheckStart={onCheckStart} />));
+  flushSync(() => root.render(<ImportPage key={generation} deps={deps} spawn={spawn} onCheckStart={onCheckStart} onFirstRunRelease={onFirstRunRelease} />));
 }
 
 /** The page reloaded on the same Wealthfolio: a new lock queue and holds, the listeners gone. */
@@ -188,7 +195,7 @@ function reload(): void {
   host.restart();
   deps = { ...deps, locks: new KeyedQueue(), holds: new PendingHolds() };
   generation++;
-  root.render(<ImportPage key={generation} deps={deps} spawn={spawn} onCheckStart={onCheckStart} />);
+  root.render(<ImportPage key={generation} deps={deps} spawn={spawn} onCheckStart={onCheckStart} onFirstRunRelease={onFirstRunRelease} />);
 }
 
 const harness = {
@@ -338,6 +345,11 @@ const harness = {
   },
   turnEnds: () => [...turnEnds],
   checkOwners: () => [...checkOwners],
+  probeNextRelease() {
+    settingsClaimAfterRelease = undefined;
+    probeNextRelease = true;
+  },
+  settingsClaimAfterRelease: () => settingsClaimAfterRelease,
   /**
    * React's renders are held from the moment the next result of this job kind ("parse" or
    * "analyse") reaches the page, until releaseRenders: what the page sets from it waits unshown.

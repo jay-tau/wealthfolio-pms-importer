@@ -312,9 +312,16 @@ export function SettingsPanel({ deps, disabled, refresh, writeGeneration, automa
     ]);
   }, [deps, writeGeneration]);
 
+  const lastRefresh = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (actionRead.current) refreshPending.current = true;
-    else if (automaticReadAllowed) void read();
+    if (lastRefresh.current === refresh) return;
+    if (actionRead.current) {
+      refreshPending.current = true;
+      lastRefresh.current = refresh;
+    } else if (automaticReadAllowed) {
+      lastRefresh.current = refresh;
+      void read();
+    }
   }, [read, refresh, automaticReadAllowed]);
 
   /** After any action here: read the panel again before releasing the turn. */

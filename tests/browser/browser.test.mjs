@@ -1796,6 +1796,45 @@ test("browser turns: a newer first-run write supersedes a held Settings refresh"
   await mappingRow(ISIN.POW).waitFor();
 });
 
+test("browser turns: first-run release reserves completion before Settings can claim", { skip }, async () => {
+  await reset();
+  await dropFiles(S01());
+  await button("Create an account named PMS").click();
+  const confirm = button("Confirm all matched");
+  await confirm.waitFor();
+  await h(() => window.harness.probeNextRelease());
+  await confirm.click();
+  await frame.waitForFunction(() => window.harness.settingsClaimAfterRelease() !== undefined);
+  assert.equal(await h(() => window.harness.settingsClaimAfterRelease()), false);
+  await settleChecked();
+});
+
+test("browser turns: a later Settings write invalidates an automatic listing snapshot", { skip }, async () => {
+  await reset();
+  await dropFiles(S01());
+  await button("Create an account named PMS").click();
+  await card(ISIN.IND).getByRole("button", { name: "Confirm this listing" }).click();
+  await mappingRow(ISIN.IND).waitFor();
+  await changeListing(ISIN.IND);
+  const row = mappingRow(ISIN.IND);
+  await h(() => window.harness.addAsset({ symbol: "EXALTERNATE" }));
+  await row.getByRole("textbox").fill("EXALTERNATE");
+  await row.getByRole("button", { name: "Search", exact: true }).click();
+  await row.getByRole("radio", { name: /^EXALTERNATE\b/ }).check();
+  await h((isin) => window.harness.holdSettingsMappingAfterConfirmation(isin), ISIN.IND);
+  await card(ISIN.POW).getByRole("button", { name: "Confirm this listing" }).click();
+  await frame.waitForFunction(() => window.harness.heldCalls("old settings") > 0);
+  await h((isin) => window.harness.holdCalls("listAccounts", undefined, "later read-back", isin), ISIN.IND);
+  await row.getByRole("button", { name: "Confirm this listing" }).click();
+  await frame.waitForFunction(() => window.harness.heldCalls("later read-back") > 0);
+  await h(() => window.harness.releaseCalls("old settings"));
+  await sleep(100);
+  assert.equal(await mappingRow(ISIN.POW).count(), 0);
+  await h(() => window.harness.releaseCalls("later read-back"));
+  await row.getByText(/EXALTERNATE on NSE/).waitFor();
+  await mappingRow(ISIN.POW).waitFor();
+});
+
 test("browser turns: Confirm all locks file controls through read-back", { skip }, async () => {
   await reset();
   await dropFiles(S01());
