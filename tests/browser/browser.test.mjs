@@ -1113,10 +1113,7 @@ test("browser turns: while an import runs, Settings is off: Close, Keep it and R
   const etf = mappingRow(ISIN.ETF).locator("[data-listing-card]");
   await etf.getByRole("radio", { name: /\bEXAMC\b/ }).waitFor();
   await etf.getByRole("radio", { name: /\bEXAMC\b/ }).check();
-  await h((id) => {
-    const other = window.harness.addSavedAccount(id, "Alpha", 1);
-    window.harness.failAccountRecord(other);
-  }, await accountOf());
+  await h((isin) => window.harness.afterListingChange(isin, "fail"), ISIN.ETF);
   await etf.getByRole("button", { name: "Confirm this listing" }).click();
   const settings = frame.locator('section[aria-label="Settings"]');
   await settings.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
@@ -1314,7 +1311,7 @@ test("browser turns: after Cancel, a Settings change checks nothing until Check 
   await ind.getByRole("textbox").fill("EXNEW");
   await ind.getByRole("button", { name: "Search", exact: true }).click();
   await ind.getByRole("radio", { name: /\bEXNEW\b/ }).check();
-  await h((isin) => window.harness.holdListingChangeReadBack(isin), ISIN.IND);
+  await h((isin) => window.harness.afterListingChange(isin, "hold"), ISIN.IND);
   await ind.getByRole("button", { name: "Confirm this listing" }).click();
   await frame.waitForFunction(() => window.harness.heldCalls("read-back") > 0);
   await mappingRow(ISIN.IND).getByText("Listing changed. Drop the files again to check them with it.").waitFor();

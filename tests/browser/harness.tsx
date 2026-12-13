@@ -462,13 +462,13 @@ const harness = {
       return sliceFile.apply(this, args);
     };
   },
-  /** Hold the panel read after the new mapping has been stored. */
-  holdListingChangeReadBack(isin: string) {
+  afterListingChange(isin: string, action: "hold" | "fail") {
     let armed = false;
     host.hooks.push((event) => {
       if (!armed && event.name === "storageSet" && event.phase === "after" && event.args[0] === listingKey(isin)) {
         armed = true;
-        harness.holdCalls("listAccounts", undefined, "read-back");
+        if (action === "hold") harness.holdCalls("listAccounts", undefined, "read-back");
+        else harness.failNext("listAccounts");
       }
     });
   },
