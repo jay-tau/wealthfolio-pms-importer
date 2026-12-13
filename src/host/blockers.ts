@@ -26,4 +26,6 @@ export const BLOCKER_TEXTS: Record<Blocker["code"], string> = {
   "chosen-elsewhere": "These statements' saved account choice doesn't name this account (another tab chose another account, perhaps): drop the files again",
 };
 
-export const blockerText = (b: Blocker): string => BLOCKER_TEXTS[b.code];
+export const blockerText = (b: Blocker): string => b.code === "listing-block-deal" && b.openBatch
+  ? "This is a block-deal ticker. First choose Release the unfinished import if nothing was submitted, or finish the submitted import. Then choose a replacement in Settings → Change listing…"
+  : BLOCKER_TEXTS[b.code];

@@ -10,7 +10,7 @@ import { Fraction } from "../core/fraction.ts";
 import { inlineCompute } from "../analysis/compute.ts";
 import { Decimal } from "../wealthspectrum/decimal.ts";
 import type { LocalDate, Statement } from "../wealthspectrum/types.ts";
-import { accountFacts, findAccount, listActivitiesOf, validAccountId } from "./accounts.ts";
+import { accountFacts, findAccount, listActivitiesOf, readAccounts, validAccountId } from "./accounts.ts";
 import { type HostDeps, PendingHolds } from "./deps.ts";
 import { canonical } from "./canonical.ts";
 import { HostError, asHostError } from "./errors.ts";
@@ -49,6 +49,7 @@ export interface Blocker {
     | "listing-block-deal" | "listing-needed" | "listing-taken" | "asset-missing" | "asset-deleted" | "asset-bound-deleted" | "asset-deleted-meanwhile" | "asset-changed" | "asset-manual" | "asset-substituted" | "asset-unmapped" | "asset-ambiguous" | "asset-taken" | "asset-shared"
     | "asset-unbound" | "import-pending" | "future-dated" | "holdings-unverifiable" | "chosen-elsewhere";
   security?: number;
+  openBatch?: boolean;
   recordIds?: string[];
 }
 
@@ -379,9 +380,23 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
     if (analysis.holdingsCheck && !holdingsVerifiable(fifoReplay(analysis.replay))) blockers.push({ code: "holdings-unverifiable" });
   } else report = problemReport([], built.problems);
   if (batch?.submittedAt === undefined) {
+    let openBatch = batch !== undefined ? true : undefined;
     for (const [security, isin] of isins.entries()) {
       const listing = listings[isin];
-      if (listing && await unboundBlockDeal(deps.host, isin, listing)) blockers.push({ code: "listing-block-deal", security });
+      if (listing && await unboundBlockDeal(deps.host, isin, listing)) {
+        if (openBatch === undefined) {
+          openBatch = false;
+          for (const other of (await readAccounts(host)).accounts) {
+            if (other.id === accountId) continue;
+            const otherRecord = await readRecord(host, other.id, deps);
+            if (otherRecord.kind === "ok" && otherRecord.record.batch) {
+              openBatch = true;
+              break;
+            }
+          }
+        }
+        blockers.push({ code: "listing-block-deal", security, openBatch });
+      }
     }
   }
   blockers.push(...(await assetBlockers(host, isins, listings, tradesOn, owners, checked, checkKey, recoveredIds)));

@@ -11,7 +11,7 @@ import { Decimal } from "../src/wealthspectrum/decimal.ts";
 import { sdkPort } from "../src/host/sdk.ts";
 import { FakeHost } from "../src/host/fake.ts";
 import {
-  type HostAccount, type ImportRow, type ListingOption, HostError, KeyedQueue, NEW_ACCOUNT, RECORD_PREFIX, accountChoices, accountFacts, assetOwnerKey, canonicalInstrumentType,
+  type HostAccount, type ImportRow, type ListingOption, HostError, KeyedQueue, NEW_ACCOUNT, RECORD_PREFIX, accountChoices, accountFacts, assetOwnerKey, blockerText, canonicalInstrumentType,
   checkSummary, chooseAccount, clientKey, confirmListing, createAccount, ensureSalt, evaluateDrop, floatDecimal, hasImportedActivities, holdingsMatch, hostErrorTexts,
   importPayload, isinClass, kindOf, listingKey, parseAccounting, listingOwnerKey, normaliseActivities, parseInterval, parseListing, rankResults, repairListing, readIntervals, readRecord, recordAssetId,
   serializeInterval, serializeListing, storageWrite, suggestListings,
@@ -1285,19 +1285,24 @@ test("evaluation blocks new trades on an unbound legacy block deal but allows su
   const initial = await evaluate();
   assert.equal(blocked(initial), true);
   assert.equal(initial.importable, false);
-  const batch = { from: statement.period.from, to: statement.period.to, planHash: "c".repeat(64) };
+  const batch = { from: statement.period.from, to: statement.period.to, planHash: initial.analysis!.planHash };
   const record: AccountRecord = {
     fingerprint: [...w.host.storage.keys()].find((key) => key.startsWith("client:"))!.slice("client:".length),
     timezone: TZ, generation: "g-1", to: null, digest: digestOf([], null), intervalDates: [], batch,
   };
   const setRecord = (value: AccountRecord) => w.host.storage.set(accountKey(accountId), serializeRecord(value));
   setRecord(record);
-  assert.equal(blocked(await evaluate()), true, "staging alone has sent no trades");
+  const staged = await evaluate();
+  assert.equal(blocked(staged), true, "staging alone has sent no trades");
+  const guidance = blockerText(staged.blockers.find(({ code }) => code === "listing-block-deal")!);
+  assert.match(guidance, /Release the unfinished import.*finish the submitted import.*Change listing/);
   for (const settled of [undefined, true] as const) {
     setRecord({ ...record, batch: { ...batch, submittedAt: w.clock.now(), submissionId: "sub-1", ...(settled ? { settled } : {}) } });
     const recovery = await evaluate();
     assert.equal(recovery.record.kind, "ok");
+    assert.equal(recovery.analysis?.batch.kind, "recovery");
     assert.equal(blocked(recovery), false);
+    if (settled) assert.equal(recovery.importable, true);
   }
   w.host.storage.delete(accountKey(accountId));
   const asset = w.host.addAsset({ symbol });
