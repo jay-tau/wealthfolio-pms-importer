@@ -33,6 +33,41 @@ marker lines (`<!--` in a code span is text); no line is only `=` or `-`. Code b
 with ```` ``` ```` or `~~~` at the start of the line, never indented or inside a list item, and end
 at a fence of the same character at the start of a line, at least as long.
 
+## [0.2.1] - 2026-12-13
+
+Fixes from the second import with real statements: an easier import page and plainer listing cards.
+
+### Highlights
+
+- **An easier import page.** How to export is collapsed and laid out per report. The selected files
+  sit under the drop zone with Remove buttons. Changing a listing in Settings can automatically
+  re-check the selected files; if you cancelled the check, select **Check again**. Settings lists
+  confirmed listings as compact rows. (#20)
+- **Plainer listing cards.** Listing cards give shorter reasons for blocked results and fold some of
+  them away. Settings marks the current listing. (#19)
+
+### Upgrading
+
+- **Block-deal listings.** If a saved NSE block-deal listing blocks a new import, use **Change** under
+  **Settings → Confirmed listings** to choose its normal listing. If an unsent import is open, select
+  **Release the unfinished import** first. If the import was already submitted, drop the same files
+  again. It can finish using the saved listing. (#19)
+
+<!-- begin generated: upgrading -->
+<!-- end generated: upgrading -->
+
+### Improvements
+
+<!-- begin generated: improvements -->
+<!-- end generated: improvements -->
+
+### Fixes
+
+<!-- begin generated: fixes -->
+- **ui:** scannable export guide, files under the drop zone, automatic re-checks (#20)
+- **listings:** plainer listing cards, folded noise and blocked block-deal tickers (#19)
+<!-- end generated: fixes -->
+
 ## [0.2.0] - 2026-12-13
 
 Fixes from the first import with real statements: how to export each report, listings matched with
