@@ -1887,7 +1887,7 @@ test("mounted: a bulk write is acknowledged when another card cannot rerank", { 
   assert.equal(await p.getByText("Something this confirmation depends on changed").count(), 0);
   assert.deepEqual(await p.evaluate(() => ["INE000X01014", "INE000Y01012"].map(
     (isin) => window.harness.host.storage.has("isin:" + isin))), [true, false]);
-  const cached = p.getByText(/EXETF · EXAMPLE NIFTY 50 ETF/);
+  const cached = p.getByText("NSE · EXETF", { exact: true });
   await cached.waitFor();
   const confirm = p.getByRole("button", { name: "Confirm all matched" });
   assert.equal(await confirm.isDisabled(), true);
