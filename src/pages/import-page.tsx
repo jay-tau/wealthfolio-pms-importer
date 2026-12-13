@@ -7,10 +7,11 @@
 // hold the turn through the write, any targeted read-back, any first-run reconciliation, the Settings
 // refresh and any automatic check, in that order. Cancel ends the check and releases its turn.
 // File controls and competing writes stay disabled while the turn is held. The page
-// also holds the same turn during initial first-run state reads and cached re-ranking. Wealthfolio
-// commands have client deadlines; a failed lookup can be retried. Provider searches run outside
+// also holds the same turn during initial first-run state reads and cached re-ranking. The first-run
+// lookup can be cancelled or retried. Post-save read-backs stop after 30 seconds. Provider searches run outside
 // that lookup turn. The page shows positions, counts and fixed text only (components/check-screen/view.ts).
 
+import { readWithinDeadline } from "../host/read-deadline.ts";
 import { Button } from "@wealthfolio/ui";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Compute, type ComputeStage, inlineCompute } from "../analysis/compute.ts";
@@ -380,11 +381,11 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
       recheck = r.ok || r.reason === "changed";
       if (!recheck && shown.current.id === dropId) setClearText(TEXT.notCleared);
     } catch (e) {
-      try {
-        const fresh = await readListing(deps.host, isin);
-        recheck = fresh?.assetId !== binding?.assetId;
-      } catch {
-        // The original write error is shown when the binding cannot be read back.
+      if (shown.current.id !== dropId) return;
+      const result = await readWithinDeadline(deps.clock, readListing(deps.host, isin).then((listing) => ({ listing })));
+      recheck = result !== undefined && result.listing?.assetId !== binding?.assetId;
+      if (!result && shown.current.id === dropId) {
+        setProblem({ text: TEXT.listingsReadFailed, retry: "read" });
       }
       if (!recheck && shown.current.id === dropId) setClearText(errorText(e));
     } finally {

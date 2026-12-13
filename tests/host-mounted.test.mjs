@@ -1899,6 +1899,63 @@ test("mounted: a bulk write is acknowledged when another card cannot rerank", { 
   assert.deepEqual(errors, []);
 });
 
+test("mounted: cancelling the initial lookup offers a retry before the pending read returns", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => {
+    const { host } = window.harness;
+    const listAccounts = host.listAccounts.bind(host);
+    host.listAccounts = async () => {
+      if (!window.releaseInitialRead) {
+        await new Promise((resolve) => { window.releaseInitialRead = resolve; });
+      }
+      return listAccounts();
+    };
+    window.turns = [];
+    window.harness.firstRun(c, [a], undefined, (busy) => { window.turns.push(busy); return true; });
+  }, [CLIENT, IND]);
+  await p.getByText("Reading Wealthfolio…").waitFor();
+  await p.waitForFunction(() => window.releaseInitialRead);
+  await p.getByRole("button", { name: "Cancel", exact: true }).click();
+  const retry = p.getByRole("button", { name: "Read Wealthfolio again" });
+  await retry.waitFor();
+  assert.equal(await p.getByText("Reading Wealthfolio…").count(), 0);
+  assert.deepEqual(await p.evaluate(() => window.turns), [true, false]);
+  await retry.click();
+  await p.getByRole("button", { name: "Create an account named PMS" }).waitFor();
+  await p.evaluate(() => window.releaseInitialRead());
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
+for (const action of ["Confirm this listing", "Confirm all matched"]) {
+  test("mounted: a lost reply with a different saved listing blocks completion after " + action, { skip }, async () => {
+    const { p, errors, quiet } = await page();
+    await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+    await p.getByRole("button", { name: "Create an account named PMS" }).click();
+    const confirm = p.getByRole("button", { name: action });
+    await confirm.waitFor();
+    await p.evaluate(() => {
+      const { host } = window.harness;
+      host.hooks.push(({ name, phase, args }) => {
+        if (name !== "storageSet" || phase !== "after" || args[0] !== "isin:INE000X01014") return;
+        host.storage.set("listing:584e5345:4558414c54", "INE000X01014");
+        host.storage.set("isin:INE000X01014", JSON.stringify({
+          symbol: "EXALT", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY",
+        }));
+        throw new Error("lost reply");
+      });
+    });
+    await confirm.click();
+    await p.getByText("Something this confirmation depends on changed").waitFor();
+    await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
+    assert.deepEqual(await p.evaluate(() => window.done), []);
+    await quiet();
+    await p.close();
+    assert.deepEqual(errors, []);
+  });
+}
+
 test("mounted: cancelling reconciliation stops further host reads", { skip }, async () => {
   const { p, errors, quiet } = await page();
   await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);

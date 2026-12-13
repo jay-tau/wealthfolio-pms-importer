@@ -7,6 +7,7 @@
 // as the card's); what the panel says of each is fixed text. Every outcome is read back by reading
 // the panel again, and the page checks its drop again.
 
+import { readWithinDeadline } from "../../host/read-deadline.ts";
 import { Button } from "@wealthfolio/ui";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -27,18 +28,6 @@ interface Row {
 
 /** A fixed text: a host error's own, or a fixed sentence (never a thrown value's text). */
 const errorText = (e: unknown) => (e instanceof HostError ? e.message : "Wealthfolio couldn't be reached. Try again.");
-
-async function readWithinDeadline<T>(clock: HostDeps["clock"], read: Promise<T>, lifetime: AbortSignal): Promise<T | undefined> {
-  const timer = new AbortController();
-  const abort = () => timer.abort();
-  lifetime.addEventListener("abort", abort, { once: true });
-  try {
-    return await Promise.race([read.catch(() => undefined), clock.sleep(30_000, timer.signal).then(() => undefined)]);
-  } finally {
-    lifetime.removeEventListener("abort", abort);
-    timer.abort();
-  }
-}
 
 interface Mapping {
   isin: string;
@@ -62,7 +51,7 @@ function ConfirmationNotice({ result, isin, off, onDismiss }: { result: Confirma
  * search too; only the card's latest search shows. A confirmation's refusal stays on the card until
  * the next search or confirmation; a change closes it.
  */
-function MappingRow({ deps, isin, listing, off, hidden, confirmation, onOpen, onConfirmation, onBusy, isMounted, isCurrent, canOpen, dropId }: {
+function MappingRow({ deps, isin, listing, off, hidden, confirmation, onOpen, onConfirmation, onBusy, readSignal, onReadFailure, isCurrent, canOpen, dropId }: {
   deps: HostDeps;
   isin: string;
   listing: StoredListing;
@@ -76,7 +65,8 @@ function MappingRow({ deps, isin, listing, off, hidden, confirmation, onOpen, on
   onConfirmation: (result?: Confirmation) => void;
   /** Claims the page's write turn (true when granted), or gives it back. */
   onBusy: (busy: boolean, listingChanged?: boolean) => boolean;
-  isMounted: () => boolean;
+  readSignal: () => AbortSignal | undefined;
+  onReadFailure: () => void;
 }) {
   const [phase, setPhase] = useState<"idle" | "checking" | "open">("idle");
   const [said, setSaid] = useState<string | undefined>(undefined);
@@ -90,6 +80,8 @@ function MappingRow({ deps, isin, listing, off, hidden, confirmation, onOpen, on
     });
     return () => { current = false; };
   }, [deps.host, isin, listing]);
+  const [accountReadBackFailed, setAccountReadBackFailed] = useState(false);
+  const [listingReadBackFailed, setListingReadBackFailed] = useState(false);
   const latest = useRef(0);
   const expected = useRef<StoredListing | undefined>(undefined);
   const retired = useRef(false);
@@ -161,16 +153,21 @@ function MappingRow({ deps, isin, listing, off, hidden, confirmation, onOpen, on
     } finally {
       // Read back this mapping before the page reconciles and refreshes Settings.
       try {
-        if (!isMounted()) return;
-        const after = await readListing(deps.host, isin);
+        const signal = readSignal();
+        if (!signal || signal.aborted) return;
+        const result = await readWithinDeadline(deps.clock, readListing(deps.host, isin).then((listing) => ({ listing })), signal);
+        if (signal.aborted) return;
+        if (!result) {
+          onReadFailure();
+          return;
+        }
+        const after = result.listing;
         if (after) listingChanged ||= !before || serializeListing(after) !== serializeListing(before);
         if (mappingChanged) {
           expected.current = after;
           if (after) search((active) => suggestListings(deps.host, isin, "", undefined, undefined, active));
           else close();
         }
-      } catch (e) {
-        onConfirmation({ ok: false, text: errorText(e) });
       } finally {
         setBusy(false);
         onBusy(false, listingChanged);
@@ -274,6 +271,8 @@ export function SettingsPanel({ deps, disabled, registerRefresh, listingRechecki
   /** An outcome, and the account it's about (kept here, never in the page). */
   const [outcome, setOutcome] = useState<{ account: string; text: string } | undefined>(undefined);
   const [confirmation, setConfirmation] = useState<(Confirmation & { isin: string }) | undefined>(undefined);
+  const [accountReadBackFailed, setAccountReadBackFailed] = useState(false);
+  const [listingReadBackFailed, setListingReadBackFailed] = useState(false);
   const latest = useRef(0);
   const lifetime = useRef<AbortController | undefined>(undefined);
 
@@ -327,9 +326,10 @@ export function SettingsPanel({ deps, disabled, registerRefresh, listingRechecki
       setOutcome({ account: accountId, text: errorText(e) });
     } finally {
       try {
-        if (signal && !signal.aborted) await readRecord(deps.host, accountId, deps);
-      } catch {
-        // The panel refresh reports read failures separately from the write outcome.
+        if (signal && !signal.aborted) {
+          const result = await readWithinDeadline(deps.clock, readRecord(deps.host, accountId, deps), signal);
+          if (!signal.aborted) setAccountReadBackFailed(!result);
+        }
       } finally {
         setBusy(false);
         onBusy(false);
@@ -347,14 +347,18 @@ export function SettingsPanel({ deps, disabled, registerRefresh, listingRechecki
 
   const visibleConfirmation = listingRechecking && confirmation?.ok ? undefined : confirmation;
   const off = disabled || busy || changing;
-  const accountsFailed = rows === null;
+  const accountsFailed = rows === null || accountReadBackFailed;
 
   return (
     <section aria-label={TEXT.settingsTitle} aria-busy={disabled || busy || changing} className="flex flex-col gap-3 border-t pt-4">
       <h2 className="font-medium">{TEXT.settingsTitle}</h2>
       <p className="text-sm text-muted-foreground">{TEXT.settingsIntro}</p>
-      {(accountsFailed || listingsFailed) && (
-        <div><button type="button" className="underline" disabled={off} onClick={() => void read()}>{TEXT.readAgain}</button></div>
+      {(accountsFailed || listingsFailed || listingReadBackFailed) && (
+        <div><button type="button" className="underline" disabled={off} onClick={() => {
+          setAccountReadBackFailed(false);
+          setListingReadBackFailed(false);
+          void read();
+        }}>{TEXT.readAgain}</button></div>
       )}
       {accountsFailed && <p role="alert" className="text-destructive text-sm">{TEXT.accountsReadFailed}</p>}
       {rows && rows.length === 0 && <p className="text-sm">{TEXT.noAccounts}</p>}
@@ -397,14 +401,14 @@ export function SettingsPanel({ deps, disabled, registerRefresh, listingRechecki
       {outcome && !(rows ?? []).some((r) => r.account.id === outcome.account) && <p role="status" className="text-sm">{outcome.text}</p>}
       <h3 className="font-medium">{TEXT.listingsTitle}</h3>
       <p className="text-sm text-muted-foreground">{TEXT.listingsIntro}</p>
-      {listingsFailed && <p role="alert" className="text-destructive text-sm">{TEXT.listingsReadFailed}</p>}
+      {(listingsFailed || listingReadBackFailed) && <p role="alert" className="text-destructive text-sm">{TEXT.listingsReadFailed}</p>}
       {visibleConfirmation && (listingsFailed || !mappings.some(({ isin }) => isin === visibleConfirmation.isin)) && (
         <ConfirmationNotice result={visibleConfirmation} isin={visibleConfirmation.isin} off={off} onDismiss={() => setConfirmation(undefined)} />
       )}
       {listingsRead && !listingsFailed && mappings.length === 0 && <p className="text-sm">{TEXT.noListings}</p>}
       <ul className="flex flex-col gap-3" hidden={listingsFailed} style={listingsFailed ? { display: "none" } : undefined} aria-label={TEXT.listingsTitle}>
         {(mappings ?? []).map(({ isin, listing }) => (
-          <MappingRow key={isin} deps={deps} isin={isin} listing={listing} off={off || listingsFailed} hidden={listingsFailed} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} isMounted={() => lifetime.current?.signal.aborted === false}
+          <MappingRow key={isin} deps={deps} isin={isin} listing={listing} off={off || listingsFailed} hidden={listingsFailed} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} readSignal={() => lifetime.current?.signal} onReadFailure={() => setListingReadBackFailed(true)}
             confirmation={visibleConfirmation?.isin === isin ? visibleConfirmation : undefined}
             onOpen={() => setConfirmation(undefined)}
             onConfirmation={(result) => setConfirmation((previous) =>

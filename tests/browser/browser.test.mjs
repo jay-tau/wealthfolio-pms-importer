@@ -980,6 +980,29 @@ test("browser turns: a release read-back can settle while an older Settings retr
   assert.equal(await retry.count(), 0);
 });
 
+test("browser turns: a held targeted listing read-back expires and Settings offers retry", { skip }, async () => {
+  await reset();
+  await dropFiles(S01());
+  await firstRunPicking({ [ISIN.ETF]: { search: "EXAMC", pick: /^EXAMC\b/ } });
+  await settleChecked();
+  await changeListing(ISIN.ETF);
+  const listing = mappingRow(ISIN.ETF).locator("[data-listing-card]");
+  await listing.getByRole("radio", { name: /^EXETF\b/ }).check();
+  await h((isin) => {
+    window.harness.speedUpSettingsDeadline();
+    window.harness.holdListingReadBack(isin);
+  }, ISIN.ETF);
+  await listing.getByRole("button", { name: "Confirm this listing" }).click();
+  await frame.waitForFunction(() => window.harness.heldCalls("targeted read-back") === 1);
+  await frame.locator("[data-writing]").waitFor({ state: "detached", timeout: 4_000 });
+  const settings = frame.getByRole("region", { name: "Settings" });
+  await settings.getByText("Couldn't read the confirmed listings.").waitFor();
+  assert.equal((await h((isin) => window.harness.mapping(isin), ISIN.ETF)).symbol, "EXETF");
+  await settings.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await settings.getByText("Couldn't read the confirmed listings.").waitFor({ state: "detached" });
+  await h(() => window.harness.releaseCalls("targeted read-back"));
+});
+
 test("browser turns: a missing Settings reply expires and late data cannot restore the failed section", { skip }, async () => {
   await reset();
   await check(S01(), "missing Settings reply setup");

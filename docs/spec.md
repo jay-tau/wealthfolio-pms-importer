@@ -1562,7 +1562,8 @@ Step 8's reading of the page:
   A host error while checking shows its fixed text and "Read Wealthfolio again".
 - **First run.** Step 7's questions come between reading the files and checking them. The lookup
   holds the page-wide turn through first-run state reads and local re-ranking of cached results.
-  Wealthfolio's client deadlines bound each command. A failed initial read, or a failed refresh that
+  Cancel stops the lookup or follow-up check. Read-backs after a save stop after 30 seconds.
+  A failed initial read, or a failed refresh that
   leaves an answer awaiting reconciliation, offers "Read Wealthfolio again". A stale session disables
   answers until a retry succeeds. The button also stays available after a
   refresh if account creation is still pending.

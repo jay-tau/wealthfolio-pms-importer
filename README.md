@@ -77,7 +77,7 @@ Replace `<version>` with the downloaded version in the command for your platform
    the list. Use **Clear all** before switching periods. A successful import clears the list automatically.
 3. **The first time**, answer the questions: which Wealthfolio account the statements go to (an
    empty INR securities account, or a new one named PMS), and each security's listing. Confirm all matched listings together, then review the remaining cards. Search by NSE symbol or BSE scrip code if a listing is missing.
-   While the add-on reads Wealthfolio for these questions, the file controls wait. Each Wealthfolio call has its own time limit.
+   While the add-on reads Wealthfolio for these questions, the file controls wait. Use Cancel to stop the lookup. Read-backs after a save stop after 30 seconds. Cancel also stops the follow-up check.
 4. **Read the check screen.** Every check (files, period, account, ledger, cash, pending trades,
    holdings, lots, realised gains, deposits, overlap) shows Passes, Fails, Nothing to check or Not
    checked. A failing check explains the problem and, where it can, what to do or compare. The

@@ -13,6 +13,7 @@
 // can't become two accounts), the session can't finish, and a "Read Wealthfolio again" button retries
 // the read; meanwhile only the answers this screen saw succeed are hidden.
 
+import { readWithinDeadline } from "../../host/read-deadline.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type FirstRunState, type HostAccount, type HostDeps, type ListingOption, type ListingQuestion, type ListingSuggestions, type StoredListing, HostError, chooseAccount, confirmListing,
@@ -217,7 +218,10 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       });
       const fresh = await Promise.race([read, stopped]);
       if (!fresh) {
-        if (!retired.current && epoch.current === mine) setStale(true);
+        if (!retired.current && epoch.current === mine) {
+          setStale(true);
+          setLoadProblem("Stopped reading Wealthfolio.");
+        }
         return "read-failed" as const;
       }
       if (!current()) return "read-failed" as const;
@@ -354,8 +358,14 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
   };
   const locked = disabled || busy || stale;
 
+  const cancelLookup = reading && <button type="button" onClick={() => cancelRead.current?.()}>Cancel</button>;
   if (!state) {
-    if (!loadProblem) return <p className="text-muted-foreground text-sm">Reading Wealthfolio…</p>;
+    if (reading || !loadProblem) return (
+      <div className="flex items-center gap-2">
+        <p className="text-muted-foreground text-sm">Reading Wealthfolio…</p>
+        {cancelLookup}
+      </div>
+    );
     // The first read failed: its fixed text, and a way to read again without dropping the files again.
     return (
       <div className="flex flex-col gap-2">
@@ -377,6 +387,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     setListingRefusal(undefined);
     let lostReply = false;
     let refusal: string | undefined;
+    let readBackTimedOut = false;
     let confirmed: StoredListing | undefined;
     setStale(true);
     try {
@@ -399,17 +410,29 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     }
     if (batch && confirmed && !retired.current && isCurrent?.() !== false) {
       try {
-        const saved = await readListing(deps.host, isin);
-        if (!saved || serializeListing(saved) !== serializeListing(confirmed)) refusal = CONFIRM_REFUSED.changed;
+        const result = await readWithinDeadline(deps.clock, readListing(deps.host, isin).then(
+          (listing) => ({ listing, error: undefined }), (error: unknown) => ({ listing: undefined, error: problemText(error) }),
+        ));
+        if (!result) {
+          readBackTimedOut = true;
+          refusal = problemText(undefined);
+        }
+        else if (result.error) refusal = result.error;
+        else if (!result.listing || serializeListing(result.listing) !== serializeListing(confirmed)) refusal = CONFIRM_REFUSED.changed;
       } catch (error) {
         refusal = problemText(error);
       }
     }
-    const refreshed = await reload();
+    const refreshed = readBackTimedOut ? "read-failed" : await reload();
     if (retired.current) return false;
     const resolvedDespiteRefusal = lostReply && refreshed !== "read-failed" &&
       !currentQuestions.current.some((question) => question.isin === isin);
-    if (resolvedDespiteRefusal) refusal = undefined;
+    if (resolvedDespiteRefusal) {
+      const approved = option?.listing ?? mapping;
+      const saved = reconciledListings.current?.[isin];
+      refusal = approved && saved && serializeListing(approved) === serializeListing(saved)
+        ? undefined : CONFIRM_REFUSED.changed;
+    }
     if (batch && confirmed && !refusal && refreshed !== "read-failed") {
       const saved = reconciledListings.current?.[isin];
       const reopened = currentQuestions.current.find((open) => open.isin === isin);
@@ -454,7 +477,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
 
   return (
     <div className="flex flex-col gap-4">
-      {reading && <button type="button" onClick={() => cancelRead.current?.()}>Cancel</button>}
+      {cancelLookup}
       {loadProblem && <p role="alert" className="text-destructive text-sm">{loadProblem}</p>}
       {listingRefusal && !listingQuestions.some(({ isin }) => isin === listingRefusal.isin) &&
         <p role="alert" className="text-destructive text-sm">{listingRefusal.text}{" "}
