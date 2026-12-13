@@ -1132,8 +1132,16 @@ test("browser turns: Import cancels pending Settings Change checks and searches"
     window.harness.releaseCalls("import rerun");
   });
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  await change.and(frame.locator("button:enabled")).waitFor();
+  await h(() => window.harness.holdCalls("listAccounts", undefined, "retry change accounts"));
   await change.click();
-  await row.locator("[data-listing-card]").waitFor();
+  const reopened = row.locator("[data-listing-card]");
+  await frame.waitForFunction((isin) => window.harness.heldCalls("retry change accounts") === 1 ||
+    document.querySelector(`[data-mapping="${isin}"] [data-listing-card]`) !== null, ISIN.IND);
+  assert.equal(await h(() => window.harness.heldCalls("retry change accounts")), 1, "the retried Change runs a fresh account check");
+  assert.equal(await reopened.count(), 0, "the card waits for the account reply");
+  await h(() => window.harness.releaseCalls("retry change accounts"));
+  await reopened.waitFor();
 });
 
 test("browser turns: the cold BSE discrepancy lookup waits for the post-write check", { skip }, async () => {
