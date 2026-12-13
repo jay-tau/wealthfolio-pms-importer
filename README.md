@@ -105,9 +105,9 @@ Replace `<version>` with the downloaded version in the command for your platform
 ### Confirmed listings
 
 Under **Settings → Confirmed listings**, click a column heading to sort the table. It starts in
-ticker order. **Change** is available when the add-on can check that the listing has no imported
-activities and no unfinished work blocks it. After a security has imported activities, its row
-shows **Locked: has imported activities**.
+ticker order. After a security has imported activities, its row shows **Locked: has imported
+activities**. An unfinished import or Forget blocks changes. If a row says **Not checked yet**,
+select **Change** to check that listing directly before the card opens.
 
 If Settings shows a reason above the table, use **Read Wealthfolio again** beside it to check
 for changes, including an operation that finished elsewhere.

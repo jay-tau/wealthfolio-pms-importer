@@ -745,11 +745,17 @@ export async function readSettingsAccounts(host: HostPort, session: Session, sig
   signal?.throwIfAborted();
   const list = await readAccounts(host);
   const records = [];
+  let block: "open-batch" | "forgetting" | undefined;
   for (const account of list.accounts) {
     signal?.throwIfAborted();
-    records.push({ account, read: await readRecord(host, account.id, session) });
+    const read = await readRecord(host, account.id, session);
+    records.push({ account, read });
+    if (read.kind === "ok") {
+      if (read.record.forgetting) block ??= "forgetting";
+      else if (read.record.batch) block ??= "open-batch";
+    }
   }
-  return { records, unreadable: unreadableAccounts(list) };
+  return { records, unreadable: unreadableAccounts(list), block };
 }
 
 type ListingPageBlock = Exclude<ChangeBlock, "imported">;
@@ -814,9 +820,10 @@ function mappingProfileDetails(profile: HostAsset | undefined): Pick<MappingStat
 /** A display read shared by every row. Writes still use changeBlock's fresh proof. */
 export async function readMappingStatuses(
   host: HostPort, mappings: readonly ListingMapping[], snapshot: Awaited<ReturnType<typeof readSettingsAccounts>> | undefined, signal?: AbortSignal,
+  onMatch?: (ownerKey: string) => void,
 ): Promise<{ rows: MappingProof[]; block?: ListingPageBlock }> {
   if (!mappings.length) return { rows: [] };
-  let block: ListingPageBlock | undefined = !snapshot || snapshot.unreadable ? "unprovable" : undefined;
+  let block: ListingPageBlock | undefined = snapshot?.block ?? (!snapshot || snapshot.unreadable ? "unprovable" : undefined);
   const needsTradeProfiles = mappings.some(({ listing }) => listing.assetId === undefined);
   const trades = new Set<string>();
   const checked: string[] = [];
@@ -826,8 +833,6 @@ export async function readMappingStatuses(
       block ??= "unprovable";
       continue;
     }
-    if (read.record.forgetting) block ??= "forgetting";
-    else if (read.record.batch) block ??= "open-batch";
     if (account.isArchived !== false) {
       block ??= "unprovable";
       continue;
@@ -859,6 +864,7 @@ export async function readMappingStatuses(
     }
     const key = listingOwnerKey(mic, symbol);
     tradedListings.set(key, tradedListings.has(key) ? undefined : profile);
+    if (!signal?.aborted) onMatch?.(key);
   }
   if (block === undefined && snapshot) {
     signal?.throwIfAborted();

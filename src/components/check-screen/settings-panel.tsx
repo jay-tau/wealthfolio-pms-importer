@@ -9,7 +9,7 @@ import { Button } from "@wealthfolio/ui";
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, type MappingStatus, type StoredListing, HostError, changeBlock, confirmListing, currentBseScrip, forgetAccount,
-  listMappings, readListing, readMappingDetails, readMappingStatuses, readRecord, readSettingsAccounts, releaseBatch, searchListings, serializeListing, suggestListings,
+  listMappings, listingOwnerKey, readListing, readMappingDetails, readMappingStatuses, readRecord, readSettingsAccounts, releaseBatch, searchListings, serializeListing, suggestListings,
 } from "../../host/index.ts";
 import { ListingCard, type ListingPick } from "../first-run/listing-card.tsx";
 import { TEXT } from "./texts.ts";
@@ -54,10 +54,11 @@ function ConfirmationNotice({ result, isin, off, onDismiss }: { result: Confirma
  * search too; only the card's latest search shows. A confirmation's refusal stays on the card until
  * the next search or confirmation; a change closes it.
  */
-function MappingRow({ deps, row, blocked, off, hidden, confirmation, onOpen, onConfirmation, onBusy, rowReads, readSignal, onReadFailure, isCurrent, canOpen, dropId }: {
+function MappingRow({ deps, row, blocked, notChecked, off, hidden, confirmation, onOpen, onConfirmation, onBusy, rowReads, readSignal, onReadFailure, isCurrent, canOpen, dropId }: {
   deps: HostDeps;
   row: MappingStatus;
   blocked: boolean;
+  notChecked: boolean;
   off: boolean;
   hidden: boolean;
   confirmation: Confirmation | undefined;
@@ -190,6 +191,7 @@ function MappingRow({ deps, row, blocked, off, hidden, confirmation, onOpen, onC
         <td className="px-2 py-2">{isin}</td>
         <td className="px-2 py-2 [overflow-wrap:anywhere]">
           {locked && <p>{TEXT.lockedListing}</p>}
+          {!locked && notChecked && <p>{TEXT.listingNotChecked}</p>}
           {prices?.symbols.map(({ provider, symbol }) => (
             <p key={provider} className="text-muted-foreground">{TEXT.listingPrices(symbol)} · {provider}</p>
           ))}
@@ -291,7 +293,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
     mappings: Awaited<ReturnType<typeof listMappings>>;
     signal: AbortSignal;
   }>();
-  const [status, setStatus] = useState<Awaited<ReturnType<typeof readMappingStatuses>> | null>();
+  const [status, setStatus] = useState<Awaited<ReturnType<typeof readMappingStatuses>>>();
   const [listingsFailed, setListingsFailed] = useState(false);
   const [sort, setSort] = useState<{ column: Column; ascending: boolean }>({ column: "Ticker", ascending: true });
   /** A listing change is being confirmed: the panel is busy (it writes). */
@@ -363,9 +365,16 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
     const scan = new AbortController();
     const abort = () => scan.abort();
     base.signal.addEventListener("abort", abort, { once: true });
-    void readWithinDeadline(deps.clock, (signal) => readMappingStatuses(deps.host, base.mappings, base.accounts, signal), scan.signal).then((result) => {
+    const matched = new Set<string>();
+    void readWithinDeadline(deps.clock, (signal) => readMappingStatuses(deps.host, base.mappings, base.accounts, signal, (key) => matched.add(key)), scan.signal).then((result) => {
       if (scan.signal.aborted) return;
-      setStatus(result ?? null);
+      setStatus(result ?? {
+        rows: base.mappings.map(({ isin, listing }) => ({
+          isin, listing, profileRead: false,
+          locked: listing.assetId !== undefined || matched.has(listingOwnerKey(listing.exchangeMic, listing.symbol)),
+        })),
+        block: base.accounts?.block ?? "unprovable",
+      });
       if (!result) return;
       return readWithinDeadline(deps.clock, (signal) => {
         const show = (isin: string, details: Partial<MappingStatus>) => {
@@ -427,7 +436,9 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
   const plainRows = base?.mappings.map(({ isin, listing }) => ({ isin, listing, locked: listing.assetId !== undefined }));
   const mappings = [...(status?.rows ?? plainRows ?? [])].sort((a, b) =>
     (sort.ascending ? 1 : -1) * value(a).localeCompare(value(b)) || a.isin.localeCompare(b.isin));
-  const block = listingsFailed ? undefined : status?.block ?? (status === null && mappings.length > 0 ? "unprovable" : undefined);
+  const block = listingsFailed ? undefined : status?.block;
+  const notChecked = block === "unprovable";
+  const blocked = status === undefined || (block !== undefined && !notChecked);
   const readAgain = (
     <button type="button" className="underline" disabled={off} onClick={() => {
       if (!canOpen()) return;
@@ -510,7 +521,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
           </thead>
           {mappings.map((row) => {
             const { isin } = row;
-            return <MappingRow key={isin} deps={deps} row={row} blocked={status === undefined || block !== undefined} off={off || listingsFailed} hidden={listingsFailed} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} rowReads={rowReads} readSignal={() => lifetime.current?.signal} onReadFailure={() => setListingReadBackFailed(true)}
+            return <MappingRow key={isin} deps={deps} row={row} blocked={blocked} notChecked={notChecked} off={off || listingsFailed} hidden={listingsFailed} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} rowReads={rowReads} readSignal={() => lifetime.current?.signal} onReadFailure={() => setListingReadBackFailed(true)}
               confirmation={visibleConfirmation?.isin === isin ? visibleConfirmation : undefined}
               onOpen={() => setConfirmation(undefined)}
               onConfirmation={(result) => setConfirmation((previous) =>

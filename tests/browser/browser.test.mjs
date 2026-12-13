@@ -1284,10 +1284,11 @@ test("browser: Settings shows Release and Forget after a fresh listing read fail
   await settings.getByRole("alert").getByText("Couldn't read the accounts with a saved history.").waitFor();
   await settings.getByText("Couldn't check which listings can change.", { exact: false }).waitFor();
   assert.equal(await settings.getByRole("table", { name: "Confirmed listings" }).isVisible(), true);
-  assert.equal(await settings.getByRole("button", { name: /^Change listing for / }).count(), 0);
+  assert.equal(await settings.getByText("Not checked yet", { exact: true }).count(), 3);
+  assert.equal(await settings.getByRole("button", { name: /^Change listing for / }).count(), 3);
 });
 
-test("browser turns: a failed release read-back clears stale account rows and offers no listing changes", { skip }, async () => {
+test("browser turns: a failed release read-back clears stale account rows and Change still checks for an unfinished import", { skip }, async () => {
   await reset();
   await check(S01(), "stale accounts setup");
   await h(() => window.harness.failNext("checkImport"));
@@ -1307,7 +1308,11 @@ test("browser turns: a failed release read-back clears stale account rows and of
   assert.equal(await settings.getByRole("button", { name: "Release the unfinished import" }).count(), 0);
   assert.equal(await settings.getByRole("button", { name: "Forget this account…" }).count(), 0);
   await settings.getByText("Couldn't check which listings can change.", { exact: false }).waitFor();
-  assert.equal(await settings.getByRole("button", { name: /^Change listing for / }).count(), 0);
+  const row = mappingRow(ISIN.IND);
+  await row.getByText("Not checked yet", { exact: true }).waitFor();
+  await row.getByRole("button", { name: /^Change listing for / }).click();
+  await settingsBlock().waitFor();
+  assert.equal(await row.locator("[data-listing-card]").count(), 0);
 });
 
 test("browser turns: a held Settings enrichment leaves the file input free and stops when superseded", { skip }, async () => {
@@ -1336,12 +1341,19 @@ test("browser turns: a held Settings enrichment leaves the file input free and s
   assert.deepEqual(extra, []);
 });
 
-test("browser turns: unavailable listing proof keeps the table and offers a retry", { skip }, async () => {
+test("browser turns: unavailable listing proof offers retry and Change runs the live guard", { skip }, async () => {
   await reset();
+  const extraIsin = "INE000W01016";
+  await h((isin) => window.harness.seedSettingsListings([
+    { isin, symbol: "EXTEX", exchangeMic: "XNSE", name: "EXAMPLE TEXTILES LTD" },
+  ]), extraIsin);
+  await mappingTicker(extraIsin).waitFor();
   await imports("s01-inception", "s01");
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
   const settings = frame.getByRole("region", { name: "Settings" });
   const retry = settings.getByRole("button", { name: "Read Wealthfolio again" });
+  const row = mappingRow(extraIsin);
+  const change = row.getByRole("button", { name: /^Change listing for / });
   for (const problem of ["reject", "expire"]) {
     await h((problem) => {
       if (problem === "reject") window.harness.failNext("listActivities");
@@ -1354,6 +1366,10 @@ test("browser turns: unavailable listing proof keeps the table and offers a retr
     await retry.waitFor({ timeout: 4_000 });
     assert.equal(await settings.getByRole("table", { name: "Confirmed listings" }).isVisible(), true);
     assert.equal(await settings.getByText(/Couldn't check which listings can change/).count(), 1);
+    assert.equal(await row.getByText("Not checked yet", { exact: true }).count(), 1);
+    assert.equal(await settings.getByRole("button", { name: /^Change listing for / }).count(), 1, `${problem}: only the unlocked row offers Change`);
+    assert.equal(await change.isEnabled(), true);
+    assert.equal(await settings.getByText("Locked: has imported activities", { exact: true }).count(), 3);
     if (problem === "expire") {
       const extra = await h(async () => {
         const before = window.harness.calls().length;
@@ -1362,12 +1378,38 @@ test("browser turns: unavailable listing proof keeps the table and offers a retr
         return window.harness.calls().slice(before);
       });
       assert.deepEqual(extra, []);
+      await h(() => window.harness.holdCalls("listActivities", undefined, "live change guard"));
+      await change.click();
+      await frame.waitForFunction(() => window.harness.heldCalls("live change guard") === 1);
+      assert.equal(await row.locator("[data-listing-card]").count(), 0);
+      assert.equal(await h(() => window.harness.settingsDeadlines()), 0, "the guard has no Settings deadline");
+      await h(() => window.harness.releaseCalls("live change guard"));
+      await row.locator("[data-listing-card]").waitFor();
     }
     await retry.click();
     await retry.waitFor({ state: "detached" });
     await frame.waitForFunction(() => window.harness.settingsDeadlines() === 0);
     assert.equal(await retry.count(), 0);
   }
+});
+
+test("browser turns: an unfinished import still blocks Change when listing proof expires", { skip }, async () => {
+  await reset();
+  await check(S01(), "unfinished import before expiry");
+  await h(() => window.harness.failNext("checkImport"));
+  assert.equal((await pressImport("unfinished import before expiry: staged")).batchOpen, "true");
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  await h(() => {
+    window.harness.speedUpSettingsDeadline();
+    window.harness.holdCalls("listActivities", undefined, "blocked proof");
+    window.harness.reload();
+  });
+  await frame.waitForFunction(() => window.harness.heldCalls("blocked proof") === 1);
+  const block = settingsBlock();
+  await block.waitFor({ timeout: 4_000 });
+  assert.equal(await block.locator("..").getByRole("button", { name: "Read Wealthfolio again" }).isEnabled(), true);
+  assert.equal(await frame.getByRole("button", { name: /^Change listing for / }).count(), 0);
+  await h(() => window.harness.releaseCalls("blocked proof"));
 });
 
 test("browser turns: stalled display data leaves listing proof and other names available", { skip }, async () => {

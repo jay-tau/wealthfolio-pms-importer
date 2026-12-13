@@ -1673,18 +1673,19 @@ Step 8's reading of the page:
   reads have their own 30-second deadline. Each result can appear as it arrives. A failure or an
   expired display read leaves only the affected details blank.
   Rows with a recorded asset or a matching imported trade show "Locked: has imported activities" and no
-  Change button. An unfinished import, unfinished Forget or unavailable account or trade proof
-  prevents all listing changes and shows one reason above the table. "Read Wealthfolio again"
-  beside that reason checks Settings for changes, including an operation finished elsewhere.
+  Change button. A record showing an unfinished import or Forget hides all Change buttons and shows
+  one reason above the table. If the status scan expires or cannot finish its checks, the table keeps
+  the mappings, locks and unfinished records it already found. Without a known block, rows whose
+  status could not be checked show "Not checked yet" and offer Change. "Read Wealthfolio again"
+  beside the notice checks Settings for changes, including an operation finished elsewhere.
   The button is off during a write. When a write takes the turn, it cancels any Settings refresh
   already running, including status and display reads. It also cancels pending Change checks and
   change-card searches. A cancelled check or search returns the row to idle. The cancelled reads
   send no further requests, and the panel discards their late results. Account records already
   requested still register any holds they reveal (§7.2, §7.3).
-  If proof is unavailable or expires, the table keeps the mappings it could read. An expired or
-  replaced read issues no further calls. The table reads again on
-  reload and on the existing refresh after writes. Pressing "Change" still runs `changeBlock` and either
-  shows its reason or opens the first-run listing card. A locked row shows any price symbol mappings
+  An expired or replaced read issues no further calls. The table reads again on reload and on
+  the existing refresh after writes. Pressing "Change" runs `changeBlock` without the table's
+  deadline and either shows its reason or opens the first-run listing card. A locked row shows any price symbol mappings
   (§5). One line points to **Edit → Market data → Symbol mapping** in Wealthfolio and asks the
   user to keep Automatic updates on and the contract multiplier at 1. Changes to these settings
   or the exchange, currency or instrument type can block drops that use that security. Settings searches the table symbol or scrip code, then the
