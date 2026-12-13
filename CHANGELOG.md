@@ -33,6 +33,52 @@ marker lines (`<!--` in a code span is text); no line is only `=` or `-`. Code b
 with ```` ``` ```` or `~~~` at the start of the line, never indented or inside a list item, and end
 at a fence of the same character at the start of a line, at least as long.
 
+## [0.2.0] - 2026-12-13
+
+Fixes from the first import with real statements: how to export each report, listings matched with
+official exchange data, and a drop built one file at a time.
+
+### Highlights
+
+- **How to export each report.** The page and the README say where to find each report in
+  WealthSpectrum and which settings to change: CSV output, the dates, and the Open Lots upload file.
+  A failing check now names the setting or report to fix, and a period mismatch shows both periods.
+  (#15)
+- **Listings matched with official exchange data.** A table built from NSE's and BSE's official
+  security lists comes with the add-on and matches each ISIN to its symbol. NSE is used whenever the
+  security is listed there, and BSE only when the table shows it as BSE-only. When a search finds
+  exactly the table's listing, the card is preselected, and **Confirm all matched** confirms those
+  cards together. (#16)
+- **Build a drop file by file.** Adding files no longer replaces the ones already added. The list
+  shows each file's position and report kind. A newer export of the same report replaces its file,
+  **×** removes a file and **Clear all** empties the list. A successful import clears the list.
+  (#17)
+
+### Upgrading
+
+- **Keep the 0.2.0 zip.** After you confirm a BSE listing, 0.1.0 can't read the add-on's saved
+  listings, so going back to 0.1.0 is unsupported. To regain access, install the newer zip over the
+  add-on with **Install from File**, without uninstalling it. (#16)
+- **The exchange table's date.** Listing cards show the date of the bundled exchange table. A
+  security missing from it can be confirmed only on NSE, by searching for its NSE symbol; a later
+  release brings a newer table. (#16)
+
+<!-- begin generated: upgrading -->
+<!-- end generated: upgrading -->
+
+### Improvements
+
+<!-- begin generated: improvements -->
+- **listings:** match listings with official exchange data, NSE first then BSE (#16)
+- **ui:** build a drop file by file, remove files one at a time, and Clear all (#17)
+<!-- end generated: improvements -->
+
+### Fixes
+
+<!-- begin generated: fixes -->
+- **ui:** explain how to export each report and name the setting to fix (#15)
+<!-- end generated: fixes -->
+
 ## [0.1.0] - 2026-12-12
 
 The first release: drop a period's WealthSpectrum report CSVs on the add-on's page, review its
