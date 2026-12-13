@@ -19,7 +19,6 @@ export const OPTION_ISSUES: Record<OptionIssue, string> = {
 
 export const KIND_MISMATCH = "The search result and the ISIN identify different kinds of securities. Check the name.";
 export const KIND_UNKNOWN = "Check the name to make sure this is the right share or ETF.";
-export const KIND_UNKNOWN_RESULT = KIND_UNKNOWN;
 
 export function ListingCard({
   isin, name, suggestions, searching, searchId, busy, problem, currentListing, onSearch, onConfirm, onPick,
@@ -63,7 +62,9 @@ export function ListingCard({
   const other = indexed.filter((entry) => !isUsable(entry));
   const renderOption = ({ option: o, index: i }: (typeof indexed)[number]) => {
     const { result } = o;
-    const exchange = result.exchangeName ?? result.exchange ?? result.canonicalExchangeMic;
+    const exchange = result.canonicalExchangeMic === "XNSE" ? "NSE"
+      : result.canonicalExchangeMic === "XBOM" ? "BSE"
+      : result.exchangeName || result.exchange || result.canonicalExchangeMic;
     const providerName = result.longName ?? result.shortName;
     const reason = o.blocked[0];
     const note = reason === "not-nse" && o.listing?.exchangeMic !== "XBOM" ? "Not an Indian listing."

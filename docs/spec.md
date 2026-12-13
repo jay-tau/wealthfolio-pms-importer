@@ -1449,7 +1449,9 @@ Forget the account.
    - Account: pick an empty account that passes C3, or one matching §7.2 recovery, or create one with
      `{ name: "PMS", accountType: "SECURITIES", currency: "INR", trackingMode: "TRANSACTIONS",
      isDefault: false, isActive: true, isArchived: false }` (exact payload confirmed by the spike).
-   - Listings: one card per ISIN (§5).
+   - Listings: one card per ISIN (§5). Eligible results and results already used by another
+     security are visible. Expand Show other results to inspect the remaining results and why
+     they are unavailable.
    - A note: "Import into this account from one device only." Step 7's wording adds that two
      devices importing at once can add the same activities twice, which sync can't merge, and that
      on one device the add-on re-reads what it's about to change right before every write, and stops
@@ -1598,7 +1600,8 @@ Step 8's reading of the page:
   and "Change listing…", which first asks whether the listing can change (`changeBlock`: imported
   activities, an unfinished import, or an account that can't show its trades) and, when it can't,
   shows that reason's fixed text; when it can, it opens the first run's listing card, searching by
-  the ISIN, with a typed search and Confirm; the change is the confirmation of another listing
+  the ISIN, with a typed search. The saved listing is marked Current and selected. Confirm
+  enables after choosing a different eligible listing; the change is the confirmation of that listing
   (§5's change guard again at the write, its refusal shown on the card), then the panel is read
   again and the page checks its drop again. The confirmation message survives those reads,
   including while its row is unavailable. A search, dismissal, Settings action or new drop
