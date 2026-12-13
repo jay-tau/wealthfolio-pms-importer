@@ -462,7 +462,7 @@ const harness = {
       return sliceFile.apply(this, args);
     };
   },
-  /** Every call of this name (and, given one, this first argument) waits until releaseCalls. */
+  /** Hold the panel read after the new mapping has been stored. */
   holdListingChangeReadBack(isin: string) {
     let armed = false;
     host.hooks.push((event) => {
@@ -472,6 +472,7 @@ const harness = {
       }
     });
   },
+  /** Every call of this name (and, given one, this first argument) waits until releaseCalls. */
   holdCalls(name: string, arg?: string, label = "") {
     const waiting: (() => void)[] = [];
     gates.set(label, waiting);
