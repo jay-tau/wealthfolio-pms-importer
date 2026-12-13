@@ -696,6 +696,15 @@ test("browser listings: Settings applies the table venue rule in both searches",
   await reason.waitFor();
   assert.equal(await card.getByRole("radio", { name: /Use NSE unless/ }).isDisabled(), true);
   assert.equal(await card.getByRole("button", { name: "Confirm this listing" }).isDisabled(), true);
+  await h((isin) => {
+    window.harness.addAsset({ symbol: "EXTAKEN" });
+    window.harness.claimListing(isin, "EXTAKEN");
+  }, ISIN.ETF);
+  await card.getByRole("textbox").fill("EXTAKEN");
+  await card.getByRole("button", { name: "Search", exact: true }).click();
+  const taken = card.getByRole("radio", { name: /EXTAKEN.*Another security already uses this listing/ });
+  await taken.waitFor({ timeout: 5_000 });
+  assert.equal(await taken.isDisabled(), true);
 });
 
 test("browser listings: Settings refuses a mapping changed after opening the card", { skip }, async () => {
@@ -2091,7 +2100,7 @@ test("browser listings: re-adding files after confirming matches before account 
   await reset();
   await h(() => { window.restoreListing = window.harness.hideListingDuringDiscovery("EXIND"); });
   await dropFiles(S01());
-  await frame.getByText("Searching…", { exact: true }).waitFor({ state: "detached" });
+  await frame.getByText("Searching…", { exact: true }).first().waitFor({ state: "detached" });
   const batch = button("Confirm all matched");
   await batch.click();
   await batch.waitFor({ state: "detached" });
@@ -2115,12 +2124,12 @@ test("browser listings: block-deal results fold and bulk confirmation saves the 
   const card = frame.locator("[data-listing-card]").filter({ hasText: ISIN.IND });
   const block = card.getByRole("radio", { name: /EXIND-BL/ });
   const normal = card.getByRole("radio", { name: / · EXIND(?: |$)/ });
-  await normal.waitFor();
+  await normal.waitFor({ timeout: 5_000 });
   assert.equal(await normal.isChecked(), true);
   assert.equal(await block.isVisible(), false);
   await card.getByText("Show 1 other results").click();
   assert.equal(await block.isDisabled(), true);
   await button("Confirm all matched").click();
-  await card.waitFor({ state: "detached" });
+  await card.waitFor({ state: "detached", timeout: 5_000 });
   assert.equal((await h((isin) => window.harness.mapping(isin), ISIN.IND)).symbol, "EXIND");
 });
