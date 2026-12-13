@@ -1641,9 +1641,10 @@ Step 8's reading of the page:
   leaves only its name and price fields blank.
   Rows with a recorded asset or a matching imported trade show "Locked: has imported activities" and no
   Change button. An unfinished import, unfinished Forget or unavailable account or trade proof
-  prevents all listing changes and shows one reason above the table. If proof is unavailable, the
-  table keeps the mappings it could read and offers "Read Wealthfolio again". An expired read
-  does the same. An expired or replaced read issues no further calls. The table reads again on
+  prevents all listing changes and shows one reason above the table. "Read Wealthfolio again"
+  beside that reason checks Settings for changes, including an operation finished elsewhere.
+  If proof is unavailable or expires, the table keeps the mappings it could read. An expired or
+  replaced read issues no further calls. The table reads again on
   reload and on the existing refresh after writes. Pressing "Change" still runs `changeBlock` and either
   shows its reason or opens the first-run listing card. A locked row shows any price symbol mappings
   (§5). One line points to **Edit → Market data → Symbol mapping** in Wealthfolio and asks the

@@ -804,6 +804,32 @@ test("browser listings: Settings shows the exchange of a saved BSE listing", { s
   assert.equal(await mappingRow(ISIN.IND).getByRole("cell", { name: "BSE", exact: true }).count(), 1);
 });
 
+test("browser listings: retry clears a cached open-batch block after another tab releases it", { skip }, async () => {
+  await reset();
+  await check(S01(), "cached listing block setup");
+  await h(() => window.harness.failNext("checkImport"));
+  assert.equal((await pressImport("cached listing block")).batchOpen, "true");
+  const block = settingsBlock();
+  const retry = block.locator("..").getByRole("button", { name: "Read Wealthfolio again" });
+  const change = mappingRow(ISIN.IND).getByRole("button", { name: /^Change listing for / });
+  await block.waitFor();
+  assert.equal(await change.count(), 0);
+
+  assert.equal((await h((id) => window.harness.releaseInAnotherTab(id), await accountOf())).kind, "released");
+  assert.equal(await block.isVisible(), true, "the panel still has its prior read");
+  const before = await h(() => ({ snapshot: window.harness.snapshot(), checks: window.harness.checkOwners() }));
+  const outcome = await frame.locator("[data-outcome]").textContent();
+  const dropId = await frame.locator("[data-drop-id]").getAttribute("data-drop-id");
+  await retry.click({ timeout: 4_000 });
+
+  await change.waitFor();
+  assert.equal(await change.isEnabled(), true);
+  assert.equal(await block.count(), 0);
+  assert.equal(await frame.locator("[data-drop-id]").getAttribute("data-drop-id"), dropId);
+  assert.equal(await frame.locator("[data-outcome]").textContent(), outcome);
+  assert.deepEqual(await h(() => ({ snapshot: window.harness.snapshot(), checks: window.harness.checkOwners() })), before);
+});
+
 test("browser listings: listing-spelling's way out: release the unsent import, change the listing in Settings and recheck automatically", { skip }, async () => {
   await reset();
   // A migrated asset whose symbol Wealthfolio would respell (lower case), confirmed by a typed search.
