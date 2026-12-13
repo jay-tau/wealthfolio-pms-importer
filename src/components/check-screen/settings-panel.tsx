@@ -259,7 +259,7 @@ function readRows({ records }: Awaited<ReturnType<typeof readSettingsAccounts>>)
 
 export type SettingsRefresh = {
   read: () => Promise<unknown>;
-  abortRetry: () => void;
+  abort: () => void;
 };
 
 export function SettingsPanel({ deps, disabled, writing, registerRefresh, listingRechecking, dropId, onBusy, isCurrent, canOpen }: {
@@ -301,7 +301,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
   const [confirmation, setConfirmation] = useState<(Confirmation & { isin: string }) | undefined>(undefined);
   const [accountReadBackFailed, setAccountReadBackFailed] = useState(false);
   const [listingReadBackFailed, setListingReadBackFailed] = useState(false);
-  const refresh = useRef<{ controller: AbortController; manual: boolean } | undefined>(undefined);
+  const refresh = useRef<AbortController | undefined>(undefined);
   const lifetime = useRef<AbortController | undefined>(undefined);
 
   useLayoutEffect(() => {
@@ -309,7 +309,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
     lifetime.current = mounted;
     return () => {
       mounted.abort();
-      refresh.current?.controller.abort();
+      refresh.current?.abort();
     };
   }, []);
 
@@ -317,11 +317,11 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
     setConfirmation(undefined);
   }, [dropId]);
 
-  const read = useCallback((manual = false) => {
+  const read = useCallback(() => {
     if (!lifetime.current || lifetime.current.signal.aborted) return;
-    refresh.current?.controller.abort();
+    refresh.current?.abort();
     const controller = new AbortController();
-    refresh.current = { controller, manual };
+    refresh.current = controller;
     setStatus(undefined);
     const { signal } = controller;
     return Promise.all([
@@ -343,9 +343,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
   useLayoutEffect(() => {
     registerRefresh({
       read: async () => read(),
-      abortRetry: () => {
-        if (refresh.current?.manual) refresh.current.controller.abort();
-      },
+      abort: () => refresh.current?.abort(),
     });
   }, [read, registerRefresh]);
 
@@ -412,7 +410,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
       if (!canOpen()) return;
       setAccountReadBackFailed(false);
       setListingReadBackFailed(false);
-      void read(true);
+      void read();
     }}>{TEXT.readAgain}</button>
   );
 

@@ -113,7 +113,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
   const claimTurn = useCallback((owner: NonNullable<typeof writing.current>) => {
     if (writing.current || job.current) return false;
     writing.current = owner;
-    refreshSettings.current?.abortRetry();
+    refreshSettings.current?.abort();
     return true;
   }, []);
 
