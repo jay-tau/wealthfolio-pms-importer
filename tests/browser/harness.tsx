@@ -233,6 +233,15 @@ const harness = {
     return { queries, release };
   },
   calls: () => [...host.calls],
+  watchExchangeTable(available = true) {
+    const duringWrite: boolean[] = [];
+    host.loadExchangeTable = async () => {
+      duringWrite.push(document.querySelector("[data-writing]") !== null);
+      if (!available) throw new Error("exchange table unavailable");
+      return EXCHANGE_ASSET;
+    };
+    return duringWrite;
+  },
   settingsRefreshes: 0,
   watchSettingsRefreshes() {
     harness.settingsRefreshes = 0;

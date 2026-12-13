@@ -6,7 +6,7 @@
 
 import { readWithinDeadline } from "../../host/read-deadline.ts";
 import { Button } from "@wealthfolio/ui";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, type MappingStatus, type StoredListing, HostError, changeBlock, confirmListing, currentBseScrip, forgetAccount,
   listMappings, readListing, readMappingDetails, readMappingStatuses, readRecord, readSettingsAccounts, releaseBatch, searchListings, serializeListing, suggestListings,
@@ -54,7 +54,7 @@ function ConfirmationNotice({ result, isin, off, onDismiss }: { result: Confirma
  * search too; only the card's latest search shows. A confirmation's refusal stays on the card until
  * the next search or confirmation; a change closes it.
  */
-function MappingRow({ deps, row, blocked, off, hidden, confirmation, onOpen, onConfirmation, onBusy, readSignal, onReadFailure, isCurrent, canOpen, dropId }: {
+function MappingRow({ deps, row, blocked, off, hidden, confirmation, onOpen, onConfirmation, onBusy, rowReads, readSignal, onReadFailure, isCurrent, canOpen, dropId }: {
   deps: HostDeps;
   row: MappingStatus;
   blocked: boolean;
@@ -68,22 +68,15 @@ function MappingRow({ deps, row, blocked, off, hidden, confirmation, onOpen, onC
   onConfirmation: (result?: Confirmation) => void;
   /** Claims the page's write turn (true when granted), or gives it back. */
   onBusy: (busy: boolean, listingChanged?: boolean) => boolean;
+  rowReads: RefObject<AbortController>;
   readSignal: () => AbortSignal | undefined;
   onReadFailure: () => void;
 }) {
-  const { isin, listing, name, locked, prices } = row;
+  const { isin, listing, name, locked, prices, bseScrip } = row;
   const [phase, setPhase] = useState<"idle" | "checking" | "open">("idle");
   const [said, setSaid] = useState<string | undefined>(undefined);
   const [card, setCard] = useState<{ suggestions?: ListingSuggestions; pick?: ListingPick; searching: boolean; search: number; problem?: string }>({ searching: false, search: 0 });
   const [busy, setBusy] = useState(false);
-  const [discrepancy, setDiscrepancy] = useState<{ listing: StoredListing; scrip: string }>();
-  useEffect(() => {
-    let current = true;
-    void currentBseScrip(deps.host, isin, listing).then((scrip) => {
-      if (current) setDiscrepancy(scrip ? { listing, scrip } : undefined);
-    });
-    return () => { current = false; };
-  }, [deps.host, isin, listing]);
   const latest = useRef(0);
   const expected = useRef<StoredListing | undefined>(undefined);
   const retired = useRef(false);
@@ -106,24 +99,33 @@ function MappingRow({ deps, row, blocked, off, hidden, confirmation, onOpen, onC
     setPhase("idle");
   };
 
-  const search = (run: (active: () => boolean) => Promise<ListingSuggestions>) => {
+  const startRead = () => {
     const id = ++latest.current;
+    const signal = rowReads.current.signal;
+    const current = () => !retired.current && isCurrent() && latest.current === id;
+    const cancel = () => { if (current()) close(); };
+    signal.addEventListener("abort", cancel, { once: true });
+    return { active: () => !signal.aborted && current(), finish: () => signal.removeEventListener("abort", cancel) };
+  };
+
+  const search = (run: (active: () => boolean) => Promise<ListingSuggestions>) => {
+    const { active, finish } = startRead();
     setCard((c) => ({ ...c, searching: true, search: c.search + 1, problem: undefined }));
-    const active = () => !retired.current && isCurrent() && latest.current === id;
     run(active).then(
       (suggestions) => active() && setCard((c) => ({ ...c, suggestions, searching: false })),
       (e) => active() && setCard((c) => ({ ...c, suggestions: { options: [], searched: true }, searching: false, problem: errorText(e) })),
-    );
+    ).finally(finish);
   };
   const open = async () => {
     if (!canOpen()) return;
+    const { active, finish } = startRead();
     expected.current = listing;
     setSaid(undefined);
     setPhase("checking");
     onOpen();
     try {
-      const block = await changeBlock(deps.host, listing, deps, () => !retired.current && isCurrent());
-      if (retired.current || !isCurrent()) return;
+      const block = await changeBlock(deps.host, listing, deps, active);
+      if (!active()) return;
       if (block) {
         setSaid(changeBlockText(block));
         setPhase("idle");
@@ -132,9 +134,11 @@ function MappingRow({ deps, row, blocked, off, hidden, confirmation, onOpen, onC
       setPhase("open");
       search((active) => suggestListings(deps.host, isin, "", undefined, undefined, active));
     } catch (e) {
-      if (retired.current || !isCurrent()) return;
+      if (!active()) return;
       setSaid(errorText(e));
       setPhase("idle");
+    } finally {
+      finish();
     }
   };
   const confirm = async (option: ListingOption) => {
@@ -198,12 +202,12 @@ function MappingRow({ deps, row, blocked, off, hidden, confirmation, onOpen, onC
           )}
         </td>
       </tr>
-      {(discrepancy?.listing === listing || phase !== "idle" || said || confirmation) && (
+      {(bseScrip || phase !== "idle" || said || confirmation) && (
         <tr>
           <td colSpan={columns.length} className="px-2 pb-2">
             <div className="flex flex-col gap-2">
-              {discrepancy?.listing === listing && (
-                <p className="text-sm text-muted-foreground">The current exchange table lists BSE scrip {discrepancy.scrip} for this ISIN.</p>
+              {bseScrip && (
+                <p className="text-sm text-muted-foreground">The current exchange table lists BSE scrip {bseScrip} for this ISIN.</p>
               )}
               {phase === "checking" && <p role="status" className="text-sm text-muted-foreground">{TEXT.checkingChange}</p>}
               {phase === "open" && (
@@ -220,7 +224,7 @@ function MappingRow({ deps, row, blocked, off, hidden, confirmation, onOpen, onC
                     busy={off || busy}
                     problem={confirmation?.text ?? card.problem}
                     onSearch={(text) => {
-                      if (!isCurrent()) return;
+                      if (!canOpen()) return;
                       onConfirmation();
                       search((active) => searchListings(deps.host, isin, text, "", undefined, active));
                     }}
@@ -304,6 +308,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
   const [accountReadBackFailed, setAccountReadBackFailed] = useState(false);
   const [listingReadBackFailed, setListingReadBackFailed] = useState(false);
   const refresh = useRef<AbortController | undefined>(undefined);
+  const rowReads = useRef(new AbortController());
   const lifetime = useRef<AbortController | undefined>(undefined);
 
   useLayoutEffect(() => {
@@ -345,7 +350,11 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
   useLayoutEffect(() => {
     registerRefresh({
       read: async () => read(),
-      abort: () => refresh.current?.abort(),
+      abort: () => {
+        refresh.current?.abort();
+        rowReads.current.abort();
+        rowReads.current = new AbortController();
+      },
     });
   }, [read, registerRefresh]);
 
@@ -358,9 +367,21 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
       if (scan.signal.aborted) return;
       setStatus(result ?? null);
       if (!result) return;
-      return readWithinDeadline(deps.clock, (signal) => readMappingDetails(deps.host, result.rows, (row) => {
-        setStatus((current) => current && { ...current, rows: current.rows.map((previous) => previous.isin === row.isin ? row : previous) });
-      }, signal), scan.signal);
+      return readWithinDeadline(deps.clock, (signal) => {
+        const show = (isin: string, details: Partial<MappingStatus>) => {
+          if (!signal.aborted) setStatus((current) => current && {
+            ...current, rows: current.rows.map((row) => row.isin === isin ? { ...row, ...details } : row),
+          });
+        };
+        return Promise.all([
+          readMappingDetails(deps.host, result.rows, (row) => show(row.isin, row), signal),
+          ...result.rows.map(async ({ isin, listing }) => {
+            signal.throwIfAborted();
+            const bseScrip = await currentBseScrip(deps.host, isin, listing);
+            if (bseScrip) show(isin, { bseScrip });
+          }),
+        ]);
+      }, scan.signal);
     });
     return () => {
       base.signal.removeEventListener("abort", abort);
@@ -489,7 +510,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
           </thead>
           {mappings.map((row) => {
             const { isin } = row;
-            return <MappingRow key={isin} deps={deps} row={row} blocked={status === undefined || block !== undefined} off={off || listingsFailed} hidden={listingsFailed} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} readSignal={() => lifetime.current?.signal} onReadFailure={() => setListingReadBackFailed(true)}
+            return <MappingRow key={isin} deps={deps} row={row} blocked={status === undefined || block !== undefined} off={off || listingsFailed} hidden={listingsFailed} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} rowReads={rowReads} readSignal={() => lifetime.current?.signal} onReadFailure={() => setListingReadBackFailed(true)}
               confirmation={visibleConfirmation?.isin === isin ? visibleConfirmation : undefined}
               onOpen={() => setConfirmation(undefined)}
               onConfirmation={(result) => setConfirmation((previous) =>

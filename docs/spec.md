@@ -1668,18 +1668,19 @@ Step 8's reading of the page:
   trades to listings with no recorded asset. When it can still prove which listings can change,
   it reads the account list once more for the whole table to catch an account that was archived or
   became visible during the read. Settings queues the status update, then starts the optional reads
-  of stored names and of profiles that only supply names and price symbols. The statuses can appear
-  while those details are still loading. These display reads have their own
-  30-second deadline. Each result can appear as it arrives. A failure or an expired display read
-  leaves only its name and price fields blank.
+  of stored names, profiles for names and price symbols, and the exchange table for BSE scrip
+  discrepancies. The statuses can appear while those details are still loading. These display
+  reads have their own 30-second deadline. Each result can appear as it arrives. A failure or an
+  expired display read leaves only the affected details blank.
   Rows with a recorded asset or a matching imported trade show "Locked: has imported activities" and no
   Change button. An unfinished import, unfinished Forget or unavailable account or trade proof
   prevents all listing changes and shows one reason above the table. "Read Wealthfolio again"
   beside that reason checks Settings for changes, including an operation finished elsewhere.
   The button is off during a write. When a write takes the turn, it cancels any Settings refresh
-  already running, including status and display reads. The cancelled refresh sends no further
-  requests, and the panel discards its late results. Account records already requested still
-  register any holds they reveal (§7.2, §7.3).
+  already running, including status and display reads. It also cancels pending Change checks and
+  change-card searches. A cancelled check or search returns the row to idle. The cancelled reads
+  send no further requests, and the panel discards their late results. Account records already
+  requested still register any holds they reveal (§7.2, §7.3).
   If proof is unavailable or expires, the table keeps the mappings it could read. An expired or
   replaced read issues no further calls. The table reads again on
   reload and on the existing refresh after writes. Pressing "Change" still runs `changeBlock` and either

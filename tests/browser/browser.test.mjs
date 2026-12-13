@@ -1094,6 +1094,78 @@ for (const refresh of ["retry", "refresh on reload"]) {
   });
 }
 
+test("browser turns: Import cancels pending Settings Change checks and searches", { skip }, async () => {
+  await reset();
+  await check(S01(), "import during Settings row reads");
+  await changeListing(ISIN.ETF);
+  const picker = mappingRow(ISIN.ETF).locator("[data-listing-card]");
+  await picker.getByRole("radio", { name: /\bEXETF\b/ }).waitFor();
+  await h(() => window.harness.holdCalls("searchTicker", "EXETF.NS", "old search"));
+  await picker.getByRole("textbox").fill("EXETF.NS");
+  await picker.getByRole("button", { name: "Search", exact: true }).click();
+  await frame.waitForFunction(() => window.harness.heldCalls("old search") === 1);
+
+  await h(() => window.harness.holdCalls("listAccounts", undefined, "change accounts"));
+  const row = mappingRow(ISIN.IND);
+  const change = row.getByRole("button", { name: /^Change listing for / });
+  await change.click();
+  await frame.waitForFunction(() => window.harness.heldCalls("change accounts") === 1);
+  await h(() => {
+    window.harness.clearHooks();
+    window.harness.holdCalls("timezone", undefined, "import rerun");
+  });
+  await frame.locator("[data-import]").click();
+  await frame.waitForFunction(() => window.harness.heldCalls("import rerun") === 1);
+  const followUps = await h(async () => {
+    const before = window.harness.calls().length;
+    window.harness.releaseCalls("change accounts");
+    window.harness.releaseCalls("old search");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return window.harness.calls().slice(before);
+  });
+  assert.deepEqual(followUps, [], "the cancelled row reads issued no follow-ups during Import");
+  await row.getByText("Checking whether this listing can change…").waitFor({ state: "detached" });
+  await picker.waitFor({ state: "detached" });
+
+  await h(() => {
+    window.harness.failNext("listAccounts");
+    window.harness.releaseCalls("import rerun");
+  });
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  await change.click();
+  await row.locator("[data-listing-card]").waitFor();
+});
+
+test("browser turns: the cold BSE discrepancy lookup waits for the post-write check", { skip }, async () => {
+  await reset();
+  await h(() => window.harness.watchExchangeTable(false));
+  await dropFiles(S01());
+  await firstRunPicking({
+    [ISIN.IND]: { pick: /\bEXIND\b/ },
+    [ISIN.POW]: { search: "EXPOW", pick: /NSE · EXPOW\b/ },
+    [ISIN.ETF]: { pick: /\bEXETF\b/ },
+  });
+  await settleChecked();
+  await h(() => window.harness.failNext("checkImport"));
+  assert.equal((await pressImport("cold BSE lookup: staged")).batchOpen, "true");
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+
+  await h((isin) => {
+    window.harness.claimListing(isin, "999901", "XBOM");
+    window.exchangeTableReads = window.harness.watchExchangeTable();
+    window.harness.holdCalls("timezone", undefined, "release check");
+  }, ISIN.POW);
+  await button("Release the unfinished import").click();
+  await frame.waitForFunction(() => window.harness.heldCalls("release check") === 1);
+  await mappingRow(ISIN.POW).getByRole("rowheader", { name: "999901" }).waitFor();
+  assert.equal(await frame.locator("[data-writing]").count(), 1);
+  assert.deepEqual(await h(() => window.exchangeTableReads), [], "the BSE row appeared without reading the exchange table yet");
+
+  await h(() => window.harness.releaseCalls("release check"));
+  await mappingRow(ISIN.POW).getByText("The current exchange table lists BSE scrip EXPOW for this ISIN.").waitFor();
+  assert.deepEqual(await h(() => window.exchangeTableReads), [false]);
+});
+
 test("browser turns: a release read-back can settle while an older Settings retry is still pending", { skip }, async () => {
   await reset();
   await check(S01(), "superseded retry setup");

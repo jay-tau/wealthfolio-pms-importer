@@ -757,6 +757,7 @@ type ListingPageBlock = Exclude<ChangeBlock, "imported">;
 export interface MappingStatus extends ListingMapping {
   name?: string;
   locked: boolean;
+  bseScrip?: string;
   prices?: { symbols: PriceSymbol[]; needsSave: boolean };
 }
 
