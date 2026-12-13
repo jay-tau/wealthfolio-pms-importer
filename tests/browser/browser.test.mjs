@@ -758,7 +758,7 @@ test("browser listings: listing-spelling's way out: release the unsent import, c
   const failed = await pressImport("listing-spelling");
   assert.equal(failed.kind, "failed");
   assert.equal(await frame.locator("[data-outcome]").getAttribute("data-error"), "listing-spelling");
-  assert.match(failed.text, /change the security's listing in settings/);
+  assert.match(failed.text, /select Change for this security under Settings → Confirmed listings/);
   // The way out is on the page: the unsent import's release, and the listing's change.
   const accountId = await accountOf();
   const account = accountRow();

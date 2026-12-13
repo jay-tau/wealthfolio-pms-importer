@@ -468,8 +468,8 @@ multiplier included), and last, one more `checkImport`, of check-only rows (the 
   ports it, with the suffix list). A listing confirmed as a migrated existing asset whose symbol
   isn't that (`exind`, `EXIND.NS`, which a search can return) and whose asset is gone would get
   another asset (`EXIND`), and the read-back couldn't match its trades. It's refused before the mark
-  with `listing-spelling`. Release the unsubmitted import, then change the security’s listing in
-  Settings. The add-on checks the selected files again. The open batch blocks a listing change
+  with `listing-spelling`. Release the unsubmitted import, then select **Change** for the security under
+  Settings → Confirmed listings. The add-on checks the selected files again. The open batch blocks a listing change
   until it is released.
   3.13.1's `checkImport` already trims a trade's symbol and strips such a suffix, though it keeps
   its case (activities_service.rs, `check_activities_import_for_account`, which then looks the
@@ -1614,7 +1614,7 @@ Step 8's reading of the page:
   again and the page checks its drop again, with the same exceptions as for account actions. The confirmation message survives those reads,
   including while its row is unavailable. A search, dismissal, Settings action or new drop
   clears the message. This is `listing-spelling`'s way out: release the
-  unsent import, then change the listing. The panel is off while an import runs,
+  unsent import, then select **Change** under Settings → Confirmed listings. The panel is off while an import runs,
   and while a change is being confirmed. A listing card's button or Enter outside input method
   composition starts a search. The iframe's sandbox omits `allow-forms` in 3.13.1.
 - **Writes take turns.** The page's writes (an import, a Settings action, a deleted asset's clear, or a
