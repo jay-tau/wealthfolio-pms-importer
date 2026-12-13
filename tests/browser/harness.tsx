@@ -11,7 +11,7 @@ import { spawnAnalysisWorker } from "../../src/analysis/spawn.ts";
 import type { WorkerLike } from "../../src/analysis/worker-client.ts";
 import { accountKey, parseRecord } from "../../src/core/index.ts";
 import { FakeHost, fakeRandom } from "../../src/host/fake.ts";
-import { type HostDeps, INDEX_KEY, KeyedQueue, PendingHolds, assetOwnerKey, listingKey, listingNameKey, listingOwnerKey, realClock, releaseBatch, serializeListing } from "../../src/host/index.ts";
+import { type HostDeps, INDEX_KEY, KeyedQueue, PendingHolds, assetOwnerKey, forgetAccount, listingKey, listingNameKey, listingOwnerKey, realClock, releaseBatch, serializeListing } from "../../src/host/index.ts";
 import { ImportPage } from "../../src/pages/import-page.tsx";
 import { EXCHANGE_ASSET, TICKERS, TZ } from "../support/tickers.ts";
 
@@ -265,6 +265,9 @@ const harness = {
   },
   releaseInAnotherTab(accountId: string) {
     return releaseBatch({ ...deps, locks: new KeyedQueue() }, accountId);
+  },
+  forgetInAnotherTab(accountId: string) {
+    return forgetAccount({ ...deps, locks: new KeyedQueue() }, accountId);
   },
   /** An asset already in Wealthfolio (a migrated one, say), as the fake makes it. */
   addAsset(over: { symbol: string; name?: string }) {

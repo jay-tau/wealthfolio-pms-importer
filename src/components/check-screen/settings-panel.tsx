@@ -443,20 +443,11 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
   const block = listingsFailed ? undefined : status?.block;
   const notChecked = block === "unprovable";
   const blocked = status === undefined || (block !== undefined && !notChecked);
-  const readAgain = (
-    <button type="button" className="underline" disabled={off} onClick={() => {
-      if (!canOpen()) return;
-      setAccountReadBackFailed(false);
-      setListingReadBackFailed(false);
-      void read();
-    }}>{TEXT.readAgain}</button>
-  );
 
   return (
     <section aria-label={TEXT.settingsTitle} aria-busy={disabled || busy || changing} className="flex flex-col gap-3 border-t pt-4">
       <h2 className="font-medium">{TEXT.settingsTitle}</h2>
       <p className="text-sm text-muted-foreground">{TEXT.settingsIntro}</p>
-      {!block && (accountsFailed || listingsFailed || listingReadBackFailed) && <div>{readAgain}</div>}
       {accountsFailed && <p role="alert" className="text-destructive text-sm">{TEXT.accountsReadFailed}</p>}
       {rows && rows.length === 0 && <p className="text-sm">{TEXT.noAccounts}</p>}
       <ul className="flex flex-col gap-3" aria-label={TEXT.accountsList}>
@@ -502,12 +493,15 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
         <ConfirmationNotice result={visibleConfirmation} isin={visibleConfirmation.isin} off={off} onDismiss={() => setConfirmation(undefined)} />
       )}
       {base && !listingsFailed && mappings.length === 0 && <p className="text-sm">{TEXT.noListings}</p>}
-      {block && (
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
-          <p role="status">{block === "unprovable" ? TEXT.listingChangesUnproven : changeBlockText(block)}</p>
-          {readAgain}
-        </div>
-      )}
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
+        {block && <p role="status">{block === "unprovable" ? TEXT.listingChangesUnproven : changeBlockText(block)}</p>}
+        <button type="button" className="underline" disabled={off} onClick={() => {
+          if (!canOpen()) return;
+          setAccountReadBackFailed(false);
+          setListingReadBackFailed(false);
+          void read();
+        }}>{TEXT.readAgain}</button>
+      </div>
       {!listingsFailed && mappings.some((row) => row.locked) && <p className="text-sm text-muted-foreground">{TEXT.listingPriceHelp}</p>}
       {mappings.length > 0 && <div style={{ minWidth: 0, overflowX: "auto" }} hidden={listingsFailed} role="region" aria-label={TEXT.listingsTitle} tabIndex={0}>
         <table className="w-full text-sm" aria-label={TEXT.listingsTitle}>

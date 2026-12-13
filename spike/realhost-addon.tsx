@@ -237,7 +237,8 @@ async function probe(api: AddonContext["api"]): Promise<Log> {
     const before = await readProfile(port, listing.assetId);
     if (before.kind !== "ok") throw new Error("no profile before the edit");
     const symbol = "EXPOW-PRICES.NS";
-    await ask("set-yahoo-price-symbol", { assetId: listing.assetId, symbol });
+    const edit = await ask("set-yahoo-price-symbol", { assetId: listing.assetId, symbol }) as { error?: string };
+    if (edit.error) throw new Error("The runner refused the Yahoo symbol edit.");
     const after = await readProfile(port, listing.assetId);
     if (after.kind !== "ok") throw new Error("no profile after the edit");
     const config = after.profile.providerConfig;

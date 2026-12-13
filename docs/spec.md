@@ -1659,7 +1659,7 @@ Step 8's reading of the page:
   was cancelled or refused by the period gate, nor one just imported, whose outcome stays). A Forget's confirmation belongs to its
   account, whatever rows a later read adds or drops around it. Account and listing results can
   appear at different times. After 30 seconds without an account or mapping result, or on a rejected
-  read, the affected section clears its rows and offers "Read Wealthfolio again". Below the accounts is the confirmed
+  read, the affected section clears its rows. Below the accounts is the confirmed
   listings table (§5, the `isins` index's mappings), with Ticker, Name, Exchange, ISIN and Status/Action.
   It starts in ascending Ticker order. Press a column heading to sort by that column, then
   press it again to reverse the order. The table can scroll sideways in a narrow view.
@@ -1677,8 +1677,10 @@ Step 8's reading of the page:
   one reason above the table, even if a later account record read fails or expires. If the status
   scan expires or cannot finish its checks, the table keeps the mappings, locks and unfinished
   records it already found. Without a known block, rows whose status could not be checked show
-  "Not checked yet" and offer Change. "Read Wealthfolio again" beside the notice checks Settings
-  for changes, including an operation finished elsewhere.
+  "Not checked yet" and offer Change. The Confirmed listings section always offers "Read Wealthfolio
+  again", beside the notice when there is one. It refreshes Settings alone. If a listing was locked
+  only by its trades, deleting those trades and forgetting the account in another tab lets the
+  refresh restore Change.
   The button is off during a write. When a write takes the turn, it cancels any Settings refresh
   already running, including status and display reads. It also cancels pending Change checks and
   change-card searches. A cancelled check or search returns the row to idle. The cancelled reads

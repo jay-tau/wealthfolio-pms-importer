@@ -109,8 +109,8 @@ ticker order. After a security has imported activities, its row shows **Locked: 
 activities**. An unfinished import or Forget blocks changes. If a row says **Not checked yet**,
 select **Change** to check that listing directly before the card opens.
 
-If Settings shows a reason above the table, use **Read Wealthfolio again** beside it to check
-for changes, including an operation that finished elsewhere.
+Use **Read Wealthfolio again** above the table to refresh Settings, including after deleting
+activities and forgetting the account in another tab.
 
 To fix a locked security's prices, open it in Wealthfolio and choose **Edit → Market data →
 Symbol mapping**. The table shows which symbols are configured. Keep **Automatic updates** on

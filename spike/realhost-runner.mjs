@@ -7,6 +7,8 @@ import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { ADDON_ID } from "../src/core/index.ts";
+import { listingKey, parseListing } from "../src/host/listings.ts";
 import { bounded, checkPrivateContainer, checkServerIdentity, dockerDeadline, finishPrivateServer, forwardPrivate, privateBrowserArgs, privateContainerArgs, privateCredentials, privateCleanup, privateNetworkArgs, privateRoute, proofEnv, requestPrivate, requireProofBridge, requireRootfulLinuxDocker } from "./proof-safety.mjs";
 import { readSnapshot } from "./proof-sqlite.mjs";
 import {
@@ -252,16 +254,30 @@ export const newAsset = (symbol, over = {}) => ({
   instrumentSymbol: symbol, instrumentExchangeMic: "XNSE", ...over,
 });
 
-/** Save a Symbol mapping through the same endpoint and fields as the 3.13.1 asset edit sheet. */
-export async function setYahooPriceSymbol(request, assetId, symbol) {
+/** Use the runner's stored fixture binding to save a symbol mapping as the 3.13.1 edit sheet does. */
+export async function setYahooPriceSymbol(request, query, seededAssetId, choice) {
+  const raw = query("SELECT value FROM addon_storage WHERE addon_id = ? AND key = ?", ADDON_ID, listingKey("INE000Y01012"))[0]?.value;
+  const listing = typeof raw === "string" ? parseListing(raw) : undefined;
+  if (!listing?.assetId || listing.assetId !== seededAssetId || listing.symbol !== "EXPOW" || listing.exchangeMic !== "XNSE") {
+    return { error: "The stored EXPOW listing does not name the seeded fixture asset." };
+  }
+  const assetId = listing.assetId;
+  const symbol = "EXPOW-PRICES.NS";
+  if (choice.assetId !== assetId) return { error: "The frame requested a different asset than the recorded EXPOW asset." };
+  if (choice.symbol !== symbol) return { error: "The frame requested a different Yahoo symbol than the fixture uses." };
   const id = encodeURIComponent(assetId);
   const asset = await request("GET", `/assets/profile?assetId=${id}`);
-  return request("PUT", `/assets/profile/${id}`, {
+  if (asset?.id !== assetId || asset.instrumentSymbol !== listing.symbol || asset.instrumentExchangeMic !== listing.exchangeMic ||
+    asset.quoteCcy !== listing.quoteCcy || asset.instrumentType !== listing.instrumentType) {
+    return { error: "The recorded asset profile does not match the stored EXPOW listing." };
+  }
+  await request("PUT", `/assets/profile/${id}`, {
     id: assetId, displayCode: asset.displayCode, name: asset.name ?? "", notes: asset.notes ?? "",
     instrumentType: asset.instrumentType, quoteMode: asset.quoteMode, quoteCcy: asset.quoteCcy,
     instrumentExchangeMic: asset.instrumentExchangeMic ?? undefined, metadata: asset.metadata,
     providerConfig: { preferred_provider: "YAHOO", overrides: { YAHOO: { type: "equity_symbol", symbol } } },
   });
+  return {};
 }
 
 export async function realhost(work, {

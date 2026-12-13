@@ -836,6 +836,40 @@ test("browser listings: retry clears a cached open-batch block after another tab
   assert.deepEqual(await h(() => ({ snapshot: window.harness.snapshot(), checks: window.harness.checkOwners() })), before);
 });
 
+test("browser listings: refresh clears a trade-only lock after another tab forgets the account", { skip }, async () => {
+  await reset();
+  const { accountId } = await imports("s01-inception", "s01");
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  await h((isin) => window.harness.seedSettingsListings([
+    { isin, symbol: "EXPOW", exchangeMic: "XNSE", name: "EXAMPLE POWER LTD" },
+  ]), ISIN.POW);
+  await frame.locator('[data-outcome="imported"]').waitFor({ state: "detached" });
+  const settings = frame.getByRole("region", { name: "Settings" });
+  const retry = settings.getByRole("button", { name: "Read Wealthfolio again" });
+  const row = mappingRow(ISIN.POW);
+  const locked = row.getByText("Locked: has imported activities", { exact: true });
+  const change = row.getByRole("button", { name: /^Change listing for / });
+  await locked.waitFor();
+  assert.equal((await h((isin) => window.harness.mapping(isin), ISIN.POW)).assetId, null);
+  assert.equal(await change.count(), 0);
+  assert.equal(await settings.getByRole("status").count(), 0);
+  assert.equal(await settings.getByRole("alert").count(), 0);
+
+  assert.equal((await h(async (id) => {
+    window.harness.deleteRows(id);
+    return window.harness.forgetInAnotherTab(id);
+  }, accountId)).kind, "forgotten");
+  assert.equal(await locked.isVisible(), true);
+  const before = await h(() => ({ snapshot: window.harness.snapshot(), checks: window.harness.checkOwners() }));
+  assert.equal(await retry.count(), 1, "a trade-only lock has a refresh even without a block or failure");
+  assert.equal(await retry.isEnabled(), true);
+  await retry.click();
+  await change.waitFor();
+  assert.equal(await locked.count(), 0);
+  assert.equal(await change.isEnabled(), true);
+  assert.deepEqual(await h(() => ({ snapshot: window.harness.snapshot(), checks: window.harness.checkOwners() })), before);
+});
+
 test("browser listings: listing-spelling's way out: release the unsent import, change the listing in Settings and recheck automatically", { skip }, async () => {
   await reset();
   // A migrated asset whose symbol Wealthfolio would respell (lower case), confirmed by a typed search.
@@ -1202,7 +1236,8 @@ test("browser turns: a release read-back can settle while an older Settings retr
   await h(() => window.harness.releaseCalls("old retry"));
   await sleep(100);
   assert.equal(await listing.isEnabled(), true, "the superseded failure did not erase the listings");
-  assert.equal(await retry.count(), 0);
+  assert.equal(await retry.count(), 1);
+  assert.equal(await settings.getByText("Couldn't read the confirmed listings.").count(), 0);
 });
 
 test("browser turns: a held targeted listing read-back expires and Settings offers retry", { skip }, async () => {
@@ -1354,6 +1389,7 @@ test("browser turns: unavailable listing proof offers retry and Change runs the 
   const retry = settings.getByRole("button", { name: "Read Wealthfolio again" });
   const row = mappingRow(extraIsin);
   const change = row.getByRole("button", { name: /^Change listing for / });
+  const proofNotice = settings.getByText(/Couldn't check which listings can change/);
   for (const problem of ["reject", "expire"]) {
     await h((problem) => {
       if (problem === "reject") window.harness.failNext("listActivities");
@@ -1363,9 +1399,9 @@ test("browser turns: unavailable listing proof offers retry and Change runs the 
       }
       window.harness.reload();
     }, problem);
-    await retry.waitFor({ timeout: 4_000 });
+    await proofNotice.waitFor({ timeout: 4_000 });
     assert.equal(await settings.getByRole("table", { name: "Confirmed listings" }).isVisible(), true);
-    assert.equal(await settings.getByText(/Couldn't check which listings can change/).count(), 1);
+    assert.equal(await proofNotice.count(), 1);
     assert.equal(await row.getByText("Not checked yet", { exact: true }).count(), 1);
     assert.equal(await settings.getByRole("button", { name: /^Change listing for / }).count(), 1, `${problem}: only the unlocked row offers Change`);
     assert.equal(await change.isEnabled(), true);
@@ -1387,9 +1423,10 @@ test("browser turns: unavailable listing proof offers retry and Change runs the 
       await row.locator("[data-listing-card]").waitFor();
     }
     await retry.click();
-    await retry.waitFor({ state: "detached" });
+    await proofNotice.waitFor({ state: "detached" });
     await frame.waitForFunction(() => window.harness.settingsDeadlines() === 0);
-    assert.equal(await retry.count(), 0);
+    assert.equal(await proofNotice.count(), 0);
+    assert.equal(await retry.count(), 1);
   }
 });
 
@@ -1476,7 +1513,8 @@ test("browser turns: stalled display data leaves listing proof and other names a
   });
   assert.equal(await change.isEnabled(), true);
   const settings = frame.getByRole("region", { name: "Settings" });
-  assert.equal(await settings.getByRole("button", { name: "Read Wealthfolio again" }).count(), 0);
+  assert.equal(await settings.getByRole("button", { name: "Read Wealthfolio again" }).count(), 1);
+  assert.equal(await settings.getByText(/Couldn't check which listings can change/).count(), 0);
   assert.equal(await settings.getByText(/EXAMPLE LATE|EXETF-FIXTURE/).count(), 0);
 });
 
@@ -1871,7 +1909,7 @@ test("browser turns: Clear refreshes Settings even when the automatic check fail
     window.harness.failNext("timezone");
   });
   await button("Clear the deleted asset from this security's listing").click();
-  await button("Read Wealthfolio again").waitFor();
+  await frame.getByRole("alert").getByRole("button", { name: "Read Wealthfolio again", exact: true }).waitFor();
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
   assert.equal(await h(() => window.harness.settingsRefreshes), 1);
   assert.equal((await h((isin) => window.harness.mapping(isin), ISIN.IND)).assetId, null);

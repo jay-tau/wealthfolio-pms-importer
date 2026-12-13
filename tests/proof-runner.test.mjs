@@ -364,18 +364,46 @@ test("realhost waits for an enabled input and a new drop in both modes", async (
   }
 });
 
+const priceChoice = { assetId: "example:asset", symbol: "EXPOW-PRICES.NS" };
+const priceProfile = {
+  displayCode: "EXPOW", name: "EXAMPLE POWER", notes: "", instrumentType: "EQUITY",
+  quoteMode: "MARKET", quoteCcy: "INR", instrumentExchangeMic: "XNSE", metadata: { contractMultiplier: 1 },
+};
+function recordedPower(sql, ...params) {
+  assert.match(sql, /FROM addon_storage/);
+  assert.deepEqual(params, ["pms-importer", "isin:INE000Y01012"]);
+  return [{ value: JSON.stringify({ symbol: "EXPOW", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY", assetId: priceChoice.assetId }) }];
+}
+
 test("realhost writes the Yahoo symbol with the edit sheet's asset profile request", async () => {
   const calls = [];
-  const profile = {
-    displayCode: "EXPOW", name: "EXAMPLE POWER", notes: "", instrumentType: "EQUITY",
-    quoteMode: "MARKET", quoteCcy: "INR", instrumentExchangeMic: "XNSE", metadata: { contractMultiplier: 1 },
+  const request = async (...args) => {
+    calls.push(args);
+    return { ...priceProfile, id: priceChoice.assetId, instrumentSymbol: "EXPOW" };
   };
-  await setYahooPriceSymbol(async (...args) => { calls.push(args); return profile; }, "example:asset", "EXPOW-PRICES.NS");
+  assert.deepEqual(await setYahooPriceSymbol(request, recordedPower, priceChoice.assetId, priceChoice), {});
   assert.deepEqual(calls, [
     ["GET", "/assets/profile?assetId=example%3Aasset"],
     ["PUT", "/assets/profile/example%3Aasset", {
-      id: "example:asset", ...profile,
+      id: "example:asset", ...priceProfile,
       providerConfig: { preferred_provider: "YAHOO", overrides: { YAHOO: { type: "equity_symbol", symbol: "EXPOW-PRICES.NS" } } },
     }],
   ]);
+});
+
+test("realhost refuses a Yahoo edit that does not match the recorded EXPOW fixture", async () => {
+  const noRequest = async () => assert.fail("the refused edit should not send any HTTP request");
+  const wrongAsset = await setYahooPriceSymbol(noRequest, recordedPower, priceChoice.assetId, { ...priceChoice, assetId: "wrong:asset" });
+  assert.match(wrongAsset.error, /different asset than the recorded EXPOW asset/);
+  const wrongSymbol = await setYahooPriceSymbol(noRequest, recordedPower, priceChoice.assetId, { ...priceChoice, symbol: "EXOTHER.NS" });
+  assert.match(wrongSymbol.error, /different Yahoo symbol/);
+  const wrongBinding = await setYahooPriceSymbol(noRequest, recordedPower, "wrong:asset", priceChoice);
+  assert.match(wrongBinding.error, /does not name the seeded fixture asset/);
+  const request = async (method, url) => {
+    assert.equal(method, "GET", "the mismatched profile must not be written");
+    assert.equal(url, "/assets/profile?assetId=example%3Aasset");
+    return { ...priceProfile, id: priceChoice.assetId, instrumentSymbol: "EXOTHER" };
+  };
+  const wrongProfile = await setYahooPriceSymbol(request, recordedPower, priceChoice.assetId, priceChoice);
+  assert.match(wrongProfile.error, /profile does not match/);
 });

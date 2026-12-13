@@ -63,6 +63,10 @@ test("realhost requires the saved override, stable profile fields and an importa
   for (const bad of [{ saved: false }, { fieldsUnchanged: false }, { assetIssue: "changed" }, { importable: false }]) {
     assert.equal(verdict({ ...good, ...bad }), "FAIL");
   }
+  const error = { message: "The frame requested a different asset than the recorded EXPOW asset." };
+  const refused = verdicts({ firstDrop: imported(), priceOverride: { ok: false, error } }).get(PRICE_OVERRIDE)!;
+  assert.equal(refused.verdict, "FAIL");
+  assert.match(refused.evidence, /different asset than the recorded EXPOW asset/);
 });
 
 test("realhost verdicts: an imported first drop passes only with every sent row listed, dated and newest first", () => {
