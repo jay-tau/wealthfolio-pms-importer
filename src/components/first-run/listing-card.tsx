@@ -6,6 +6,7 @@ import { useId, useState } from "react";
 import type { ListingOption, ListingSuggestions, OptionIssue } from "../../host/index.ts";
 
 export const OPTION_ISSUES: Record<OptionIssue, string> = {
+  "block-deal": "A block-deal ticker, not the normal market.",
   "bse-scrip": "This BSE code belongs to a different listing.",
   "other-isin": "This ticker belongs to another security.",
   "not-nse": "Choose the NSE ticker if this security trades there.",

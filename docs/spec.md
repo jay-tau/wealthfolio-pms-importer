@@ -597,6 +597,10 @@ order, starting at 0; a day is always complete in any export that covers it, so 
 
 ## 5. Securities and listings
 
+NSE block-deal search results carry the `block-deal` reason and cannot be selected.
+With an NSE symbol in the exchange table, this applies to that symbol plus `-BL`.
+Without an NSE symbol in the table, it applies to any NSE ticker ending in `-BL`.
+
 A repair restores ownership for the exact persisted mapping. It checks any bound asset and keeps
 a definitively deleted binding intact so the Check Screen can clear it. An unreadable or otherwise
 invalid binding prevents repair. A new BSE selection requires the scrip in the loaded BSE-only row.
