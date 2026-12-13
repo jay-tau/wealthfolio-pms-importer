@@ -3,7 +3,7 @@
 
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input } from "@wealthfolio/ui";
 import { useId, useState } from "react";
-import type { ListingOption, ListingSuggestions, OptionIssue } from "../../host/index.ts";
+import { sameListing, type StoredListing, type ListingOption, type ListingSuggestions, type OptionIssue } from "../../host/index.ts";
 
 export const OPTION_ISSUES: Record<OptionIssue, string> = {
   "block-deal": "A block-deal ticker, not the normal market.",
@@ -22,7 +22,7 @@ export const KIND_UNKNOWN = "Check the name to make sure this is the right share
 export const KIND_UNKNOWN_RESULT = KIND_UNKNOWN;
 
 export function ListingCard({
-  isin, name, suggestions, searching, searchId, busy, problem, onSearch, onConfirm, onPick,
+  isin, name, suggestions, searching, searchId, busy, problem, currentListing, onSearch, onConfirm, onPick,
 }: {
   isin: string;
   /** The name the reports print. */
@@ -35,6 +35,7 @@ export function ListingCard({
   busy: boolean;
   /** Why the last confirmation or search didn't work, as fixed text. */
   problem?: string;
+  currentListing?: StoredListing;
   onSearch: (text: string) => void;
   onPick?: (option: ListingOption) => void;
   onConfirm: (option: ListingOption) => void;
@@ -48,11 +49,16 @@ export function ListingCard({
   const [text, setText] = useState("");
   const options = suggestions?.options ?? [];
   const kept = pick && pick.search === searchId ? options.findIndex((o) => o.result === pick.result) : -1;
-  const picked = kept >= 0 ? kept : suggestions?.preselected;
+  const currentIndex = currentListing
+    ? options.findIndex((option) => option.listing && sameListing(option.listing, currentListing))
+    : -1;
+  const picked = kept >= 0 ? kept : currentListing ? currentIndex : suggestions?.preselected;
   const chosen = searching || picked === undefined ? undefined : options[picked];
+  const canConfirm = !busy && chosen !== undefined && chosen.blocked.length === 0 &&
+    !(currentListing && chosen.listing && sameListing(chosen.listing, currentListing));
   const indexed = options.map((option, index) => ({ option, index }));
   const isUsable = ({ option }: (typeof indexed)[number]) =>
-    option.blocked.every((issue) => issue === "listing-taken" || issue === "asset-taken");
+    indexed[currentIndex]?.option === option || option.blocked.every((issue) => issue === "listing-taken" || issue === "asset-taken");
   const usable = indexed.filter(isUsable);
   const other = indexed.filter((entry) => !isUsable(entry));
   const renderOption = ({ option: o, index: i }: (typeof indexed)[number]) => {
@@ -72,7 +78,8 @@ export function ListingCard({
         <span className="flex min-w-0 flex-col">
           <span className="font-medium">{[exchange, result.canonicalSymbol ?? result.symbol].filter(Boolean).join(" · ")}</span>
           {providerName && <span className="truncate text-muted-foreground text-sm" title={providerName}>{providerName}</span>}
-          {note && <span className="text-muted-foreground text-sm">{note}</span>}
+          {i === currentIndex && <span className="text-muted-foreground text-sm">Current</span>}
+          {i !== currentIndex && note && <span className="text-muted-foreground text-sm">{note}</span>}
         </span>
       </label>
     );
@@ -92,6 +99,12 @@ export function ListingCard({
         ) : (
           <fieldset className="flex flex-col gap-2">
             <legend className="sr-only">Listings</legend>
+            {currentListing && currentIndex < 0 && (
+              <label className="flex items-center gap-2">
+                <input type="radio" name={group} checked={picked === -1} disabled={busy} onChange={() => setPick(undefined)} />
+                <span>{currentListing.exchangeMic === "XBOM" ? "BSE" : "NSE"} · {currentListing.symbol} · Current</span>
+              </label>
+            )}
             {usable.length ? usable.map(renderOption) : (
               <p className="text-muted-foreground text-sm">
                 {suggestions.searched ? "No usable listings found." : "This ISIN isn't searched automatically."} Type a search below.
@@ -124,11 +137,12 @@ export function ListingCard({
             Search
           </Button>
         </div>
-        {!searching && (!chosen || chosen.blocked.length > 0) && <p>Select an eligible listing to enable Confirm. Search by NSE symbol or BSE scrip code if the listing is missing.</p>}
+        {currentListing && <p>Pick a different listing to change it, or Close.</p>}
+        {!currentListing && !searching && (!chosen || chosen.blocked.length > 0) && <p>Select an eligible listing to enable Confirm. Search by NSE symbol or BSE scrip code if the listing is missing.</p>}
         {suggestions?.tableUnavailable && <p role="status">{suggestions.tableDamaged ? "The add-on’s exchange data is damaged. Reinstall the add-on. Manual NSE search still works." : "Exchange data could not load. Search again to retry, or check the listing manually."}</p>}
         {problem && <p role="alert" className="text-destructive text-sm">{problem}</p>}
         <div>
-          <Button type="button" disabled={busy || searching || !chosen || chosen.blocked.length > 0} onClick={() => chosen && onConfirm(chosen)}>
+          <Button type="button" disabled={!canConfirm} onClick={() => canConfirm && onConfirm(chosen)}>
             Confirm this listing
           </Button>
         </div>
