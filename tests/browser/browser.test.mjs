@@ -891,10 +891,10 @@ for (const retireBy of ["release", "new drop"]) test(`browser: a listing confirm
     window.harness.clearHooks();
     window.harness.failAccountRecord(id);
   }, await accountOf());
-  // The completed drop check may already have refreshed Settings when the hook was cleared.
+  // A successful retry restores the same open card and its refusal.
   const retry = settings.getByRole("button", { name: "Read Wealthfolio again" });
   await retry.evaluateAll((buttons) => buttons[0]?.click());
-  await mappingRow(ISIN.IND).getByRole("button", { name: /^Change listing for / }).waitFor();
+  await mappingRow(ISIN.IND).getByRole("button", { name: "Close" }).waitFor();
   assert.equal(await settings.getByText(refusal).count(), 1);
   await settings.getByText("Couldn't read the accounts with a saved history.").waitFor();
   await h(() => {

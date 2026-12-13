@@ -168,7 +168,7 @@ function MappingRow({ deps, isin, listing, off, hidden, confirmation, onOpen, on
       try {
         const mappings = await onChanged();
         const after = mappings?.find((mapping) => mapping.isin === isin)?.listing;
-        if (after) listingChanged = !before || serializeListing(after) !== serializeListing(before);
+        if (after) listingChanged ||= !before || serializeListing(after) !== serializeListing(before);
       } finally {
         setBusy(false);
         onBusy(false);
