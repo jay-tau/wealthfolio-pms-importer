@@ -45,11 +45,13 @@ official exchange data, and a drop built one file at a time.
   Export messages can name the settings to change or the reports to add, and a period mismatch
   shows both periods. (#15)
 - **Listings matched with official exchange data.** A table built from NSE's and BSE's official
-  security lists comes with the add-on. The search tries the table's NSE symbol first when there is one, and a
-  new BSE listing is allowed only when the table has a BSE code for the security and no NSE symbol.
-  Some cards come preselected when the search result agrees with the table, and **Confirm all
-  matched** processes the eligible automatic matches one at a time, stopping at the first problem.
-  (#16)
+  security lists comes with the add-on. The search tries the table's NSE symbol first when there is one, or its
+  BSE scrip code for a BSE-only security. A new BSE listing is allowed only when the table has no
+  NSE symbol for the security, and it must match the table's scrip code. A card is preselected only
+  when exactly one eligible result matches the table's symbol and exchange, the report's security
+  name and a verified security type. **Confirm all matched** confirms those automatic matches one at
+  a time, skipping cards you searched or picked yourself and ones already saved, and stops at the
+  first problem. (#16)
 - **Build a drop file by file.** Adding files no longer replaces the ones already added. The list
   shows each file's position and report kind. Adding a different file of the same report kind
   replaces the selected one, **×** removes a file and **Clear all** empties the list. A successful
