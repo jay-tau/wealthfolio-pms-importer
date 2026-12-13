@@ -225,7 +225,7 @@ test("mounted: only a card's latest search lands, and Confirm waits while one ru
   await p.evaluate(() => window.harness.holdSearches());
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
-  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.getByText("NSE · EXIND", { exact: true }).waitFor();
   const box = p.getByLabel("Search for EXAMPLE INDUSTRIES LTD's listing");
   await box.fill("ALPHA");
   await p.getByRole("button", { name: "Search" }).click();
@@ -235,11 +235,11 @@ test("mounted: only a card's latest search lands, and Confirm waits while one ru
   await p.getByText("Searching…").waitFor();
   assert.ok(await p.getByRole("button", { name: "Confirm this listing" }).isDisabled(), "no confirming a hidden pick while searching");
   await p.evaluate(() => window.harness.release("BETA"));
-  await p.getByText("BETA · BETA MADE-UP LTD · NSE").waitFor();
+  await p.getByText("NSE · BETA", { exact: true }).waitFor();
   await p.evaluate(() => window.harness.release("ALPHA"));
   await p.waitForTimeout(100);
-  assert.equal(await p.getByText("ALPHA · ALPHA MADE-UP LTD · NSE").count(), 0, "the older search doesn't overwrite the newer");
-  assert.equal(await p.getByText("BETA · BETA MADE-UP LTD · NSE").count(), 1);
+  assert.equal(await p.getByText("NSE · ALPHA", { exact: true }).count(), 0, "the older search doesn't overwrite the newer");
+  assert.equal(await p.getByText("NSE · BETA", { exact: true }).count(), 1);
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();
@@ -270,7 +270,7 @@ test("mounted: an answered listing is retired even when the refresh after it fai
   await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
   await p.getByText("ISIN INE000X01014").waitFor();
-  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.getByText("NSE · EXIND", { exact: true }).waitFor();
   await p.evaluate(() => {
     window.harness.host.listAccounts = () => Promise.reject(new Error("unreachable"));
   });
@@ -280,7 +280,7 @@ test("mounted: an answered listing is retired even when the refresh after it fai
   await p.getByRole("alert").first().waitFor();
   assert.ok(errors.every((e) => !e.includes("unreachable")), "the thrown text isn't shown or logged");
   // Until a read succeeds, nothing else can be answered; a read-only retry is offered.
-  await p.getByText("EXPOW · EXAMPLE POWER LTD · NSE").waitFor();
+  await p.getByText("NSE · EXPOW", { exact: true }).waitFor();
   assert.ok(await p.getByRole("button", { name: "Confirm this listing" }).isDisabled(), "no answer on a stale screen");
   await p.evaluate(() => {
     delete window.harness.host.listAccounts;
@@ -296,7 +296,7 @@ test("mounted: a read that asks for a listing again wins over the answer just gi
   const { p, errors, quiet } = await page();
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
-  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.getByText("NSE · EXIND", { exact: true }).waitFor();
   // The mapping is saved, then gone again (another tab, say) before the screen reads.
   await p.evaluate(() => {
     const h = window.harness.host;
@@ -321,7 +321,7 @@ test("mounted: the last answer doesn't finish the questions until a read after i
   const { p, errors, quiet } = await page();
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
-  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.getByText("NSE · EXIND", { exact: true }).waitFor();
   await p.evaluate(() => {
     window.harness.host.listAccounts = () => Promise.reject(new Error("unreachable"));
   });
@@ -442,14 +442,14 @@ test("mounted: a failed typed search leaves no result set to confirm, only its e
   const { p, errors, quiet } = await page();
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
-  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.getByText("NSE · EXIND", { exact: true }).waitFor();
   await p.evaluate(() => {
     window.harness.host.searchTicker = () => Promise.reject(new Error("unreachable"));
   });
   await p.getByLabel("Search for EXAMPLE INDUSTRIES LTD's listing").fill("ALPHA");
   await p.getByRole("button", { name: "Search" }).click();
   await p.getByText(/A call to Wealthfolio failed|Wealthfolio couldn't be reached/).waitFor();
-  assert.equal(await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").count(), 0, "the older results are gone");
+  assert.equal(await p.getByText("NSE · EXIND", { exact: true }).count(), 0, "the older results are gone");
   assert.ok(await p.getByRole("button", { name: "Confirm this listing" }).isDisabled(), "nothing to confirm");
   assert.ok(await p.getByRole("button", { name: "Search" }).isEnabled(), "the search stays");
   assert.deepEqual(errors, []);
@@ -528,7 +528,7 @@ test("mounted: one read at a time: the retry button waits while a read is in fli
   const { p, errors, quiet } = await page();
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
-  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.getByText("NSE · EXIND", { exact: true }).waitFor();
   // The read after the answer fails; the retry's read is held.
   await p.evaluate(() => {
     const h = window.harness.host;
@@ -593,7 +593,7 @@ test("mounted: a listing write whose reply is lost is retired once the read show
   const { p, errors, quiet } = await page();
   await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
-  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.getByText("NSE · EXIND", { exact: true }).waitFor();
   await p.evaluate(() => {
     const h = window.harness.host;
     h.hooks.push((e) => {
@@ -1110,7 +1110,7 @@ test("mounted: a refused confirmation keeps its message through the read and the
   const { p, errors, quiet } = await page();
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
-  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.getByText("NSE · EXIND", { exact: true }).waitFor();
   await p.evaluate(() => {
     const h = window.harness.host;
     // The mapping's write fails once, before anything is written.
@@ -1243,7 +1243,7 @@ test("mounted: a second confirmation clears the card's last refusal while it run
   const { p, errors, quiet } = await page();
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
-  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.getByText("NSE · EXIND", { exact: true }).waitFor();
   await p.evaluate(() => {
     const h = window.harness.host;
     let writes = 0;
@@ -1317,7 +1317,7 @@ test("mounted: a confirmation's follow-up read doesn't start once its screen is 
   const { p, errors, quiet } = await page();
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
   await p.getByRole("button", { name: "Create an account named PMS" }).click();
-  await p.getByText("EXIND · EXAMPLE INDUSTRIES LTD · NSE").waitFor();
+  await p.getByText("NSE · EXIND", { exact: true }).waitFor();
   await p.evaluate(() => {
     window.gate = new Promise((r) => (window.letGo = r));
     // The mapping write waits for the test.

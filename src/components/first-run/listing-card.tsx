@@ -18,7 +18,8 @@ export const OPTION_ISSUES: Record<OptionIssue, string> = {
 };
 
 export const KIND_MISMATCH = "The search result and the ISIN identify different kinds of securities. Check the name.";
-export const KIND_UNKNOWN = "Check the name to make sure this is the right share or ETF.";
+export const KIND_UNKNOWN = "Check the saved asset's name to make sure it matches.";
+const KIND_UNKNOWN_RESULT = "Check the search result's name to make sure it matches.";
 
 export function ListingCard({
   isin, name, suggestions, searching, searchId, busy, problem, currentListing, onSearch, onConfirm, onPick,
@@ -68,12 +69,13 @@ export function ListingCard({
     const providerName = result.longName ?? result.shortName;
     const heading = [exchange, result.canonicalSymbol ?? result.symbol].filter(Boolean).join(" · ");
     const reason = o.blocked[0];
+    const existing = result.isExisting === true || Boolean(result.existingAssetId);
     const note = reason === "not-nse" && o.listing?.exchangeMic !== "XBOM" ? "Not an Indian listing."
       : reason ? OPTION_ISSUES[reason]
       : o.kind === "differs" ? (isin.startsWith("INE")
         ? "Looks like a fund, but this ISIN belongs to a company's share."
         : "Looks like a share, but this ISIN belongs to a fund.")
-      : o.kind === "unknown" ? KIND_UNKNOWN : undefined;
+      : o.kind === "unknown" ? (existing ? KIND_UNKNOWN : KIND_UNKNOWN_RESULT) : undefined;
     const status = i === currentIndex ? "Current" : note;
     return (
       <label key={i} className="flex items-start gap-2">
