@@ -687,8 +687,9 @@ without uninstalling it to regain access.
   add-on tries to save the search result's long name, or its short name, in `listing-name:<ISIN>`.
   Confirmation and its lock finish independently of that write.
   Settings reads it as `[listing identity text, name]`, where the identity is the exact serialized
-  mapping without the asset ID. Missing, unreadable or mismatched names leave the cell blank. This
-  includes a write for an earlier listing that lands after it was replaced.
+  mapping without the asset ID. Missing, unreadable or mismatched names leave the cell blank: a
+  late write is ignored when its identity differs from the current listing's. A late write for the
+  same identity, restored after a change, is accepted, since it names that same listing.
   For a recorded asset or a single matching asset from imported trades, Settings prefers the
   profile's name. The name key is used only for display. Recording or clearing an asset and
   forgetting an account leave it alone.
@@ -1632,8 +1633,9 @@ Step 8's reading of the page:
   is free, the table reads each applicable account's activities and the profiles it needs to match
   trades to listings with no recorded asset. When it can still prove which listings can change,
   it reads the account list once more for the whole table to catch an account that was archived or
-  became visible during the read. The table shows the statuses before it tries optional stored names
-  or profiles that only supply names and price symbols. These display reads have their own
+  became visible during the read. The statuses are published first, and the optional stored names
+  and profiles that only supply names and price symbols are read after that, so the statuses can
+  appear while those details are still loading. These display reads have their own
   30-second deadline. Each result can appear as it arrives. A failure or an expired display read
   leaves only its name and price fields blank.
   Rows with a recorded asset or a matching imported trade show "Locked: has imported activities" and no
