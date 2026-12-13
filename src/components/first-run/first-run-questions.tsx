@@ -128,6 +128,7 @@ function Session({ deps, statement, revision, onDone, onBusy, isCurrent }: { dep
     const start = (run: (active: () => boolean) => Promise<ListingSuggestions>, fresh: boolean): Promise<boolean> => {
       const id = (latest.current.get(isin) ?? 0) + 1;
       latest.current.set(isin, id);
+      const previous = settledNow.current.get(isin);
       settledNow.current.set(isin, "searching");
       const since = readsLanded.current;
       setCards((c) => {
@@ -155,8 +156,8 @@ function Session({ deps, statement, revision, onDone, onBusy, isCurrent }: { dep
           // screen's state goes nowhere; checked as the result is.)
           if (!active()) return false;
           const none: ListingSuggestions = { options: [], searched: true };
-          settledNow.current.set(isin, none);
-          setCards((c) => ({ ...c, [isin]: { ...c[isin], suggestions: none, searching: false, searchProblem: problemText(e) } }));
+          settledNow.current.set(isin, !fresh && previous && previous !== "searching" ? previous : none);
+          setCards((c) => ({ ...c, [isin]: { ...c[isin], suggestions: fresh ? none : c[isin]?.suggestions, searching: false, searchProblem: problemText(e) } }));
           return false;
         },
       );
@@ -200,6 +201,7 @@ function Session({ deps, statement, revision, onDone, onBusy, isCurrent }: { dep
       for (const { isin } of currentQuestions.current) {
         if (!fresh.listingQuestions.some((question) => question.isin === isin)) closeCard(isin);
       }
+      setListingRefusal((refusal) => fresh.listingQuestions.some(({ isin }) => isin === refusal?.isin) ? refusal : undefined);
       currentQuestions.current = fresh.listingQuestions;
       setState(fresh);
       pageReadProblem.current = undefined;
@@ -220,9 +222,12 @@ function Session({ deps, statement, revision, onDone, onBusy, isCurrent }: { dep
         if (cached === undefined || cached === "searching" || cached.options.length === 0) continue;
         rankings.push(searchFor(q.isin, (active) => rankResults(deps.host, q.isin, cached.options.map((o) => o.result), q.name, undefined, q.mapping, active), false, q.name));
       }
-      return (await Promise.all(rankings)).every(Boolean) ? "ok" as const : "rerank-failed" as const;
+      const ranked = (await Promise.all(rankings)).every(Boolean);
+      if (!ranked) setStale(true);
+      return ranked ? "ok" as const : "rerank-failed" as const;
     } catch (e) {
       if (epoch.current === mine) {
+        setStale(true);
         pageReadProblem.current = problemText(e);
         setLoadProblem(pageReadProblem.current);
       }

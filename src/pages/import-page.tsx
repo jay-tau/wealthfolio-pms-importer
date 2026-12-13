@@ -14,7 +14,7 @@
 // that lookup turn. The page shows positions, counts and fixed text only (components/check-screen/view.ts).
 
 import { Button } from "@wealthfolio/ui";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Compute, type ComputeStage, inlineCompute } from "../analysis/compute.ts";
 import { AnalysisFailed, Cancelled, type WorkerLike, workerCompute } from "../analysis/worker-client.ts";
 import { problemReport } from "../core/index.ts";
@@ -152,7 +152,7 @@ export function ImportPage({ deps, spawn, onCheckStart, onFirstRunRelease }: {
   }, [busy, evaluation]);
 
   // The page goes: its job ends with it (its worker too), and nothing it started lands.
-  useEffect(() => () => {
+  useLayoutEffect(() => () => {
     job.current?.controller.abort();
     shown.current = { id: -1 };
   }, []);
