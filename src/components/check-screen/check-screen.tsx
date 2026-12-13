@@ -1,8 +1,7 @@
 // The check screen (spec §8 step 3, §6): the verdict line, C1 … C11 with ticks or crosses, each
 // failing check's findings (their fixed text and positions) with what to compare or do, the refusals
 // that belong to no check, the host's own refusals, and for a drop the checks reached, what it adds,
-// by day, and what it finds already there. No figure, name or other text from the files is shown,
-// and no file name (view.ts).
+// by day, what it finds already there, and the listings without recorded imports (view.ts).
 
 import type { CheckReport } from "../../core/index.ts";
 import type { Evaluation } from "../../host/index.ts";
@@ -45,7 +44,7 @@ function CheckItem({ c }: { c: CheckView }) {
  * "period", C2's period gate refused them before anything was read), the checks after them say they
  * weren't run; with an `evaluation`, the host's refusals and the drop's summary too.
  */
-export function CheckScreen({ report, evaluation, reason = "files", onClearAsset, writing = false }: {
+export function CheckScreen({ report, evaluation, reason = "files", onClearAsset, writing = false, hideLockingListings = false }: {
   report: CheckReport;
   evaluation?: Evaluation;
   /** Why only the report shows: the files didn't read, or their period is out of range. */
@@ -54,6 +53,8 @@ export function CheckScreen({ report, evaluation, reason = "files", onClearAsset
   onClearAsset?: (security: number) => void;
   /** Another of the page's writes is running: Clear waits for it. */
   writing?: boolean;
+  /** An import may have saved bindings since the evaluation was read. */
+  hideLockingListings?: boolean;
 }) {
   const checks = checkViews(report, evaluation);
   const other = otherViews(report, evaluation);
@@ -134,6 +135,17 @@ export function CheckScreen({ report, evaluation, reason = "files", onClearAsset
           {s.alreadyImported > 0 && <p>{TEXT.alreadyImported(s.alreadyImported)}</p>}
           {s.settlements > 0 && <p>{TEXT.settlements(s.settlements)}</p>}
           {s.pending > 0 && <p>{TEXT.pendingAtTo(s.pending)}</p>}
+          {!hideLockingListings && s.lockingListings.length > 0 && (
+            <div className="flex flex-col gap-1">
+              <h3 className="font-medium">{TEXT.lockingListingsTitle}</h3>
+              <ul className="ml-6 list-disc" aria-label={TEXT.lockingListingsTitle}>
+                {s.lockingListings.map(({ label, name }) => (
+                  <li key={label}>{label} — <span data-locking-listing-name>{name}</span></li>
+                ))}
+              </ul>
+              <p>{s.recovery ? TEXT.recoveryListingsHint : TEXT.lockingListingsHint}</p>
+            </div>
+          )}
           {evaluation?.importable && <p className="text-muted-foreground">{s.holdingsCheck ? TEXT.holdingsAfter : TEXT.noHoldingsCheck}</p>}
         </div>
       )}

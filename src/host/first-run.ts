@@ -5,7 +5,7 @@
 
 import { fingerprintOf, inDateRange } from "../core/index.ts";
 import type { Statement } from "../wealthspectrum/types.ts";
-import { type AccountChoices, accountChoices, rememberedAccount } from "./accounts.ts";
+import { type AccountChoices, accountChoices, pendingCreateName, rememberedAccount } from "./accounts.ts";
 import type { HostDeps } from "./deps.ts";
 import { listingOwner, readListings } from "./listings.ts";
 import type { HostAccount } from "./port.ts";
@@ -40,7 +40,13 @@ export interface FirstRunState {
   outOfRange?: true;
 }
 
-export async function firstRunState(deps: HostDeps, statement: Pick<Statement, "clientCode" | "trades" | "isinByName" | "period">, assertCurrent?: () => void, onSaltWrite?: (write: Promise<void>) => void): Promise<FirstRunState> {
+export async function firstRunState(
+  deps: HostDeps,
+  statement: Pick<Statement, "clientCode" | "trades" | "isinByName" | "period">,
+  assertCurrent?: () => void,
+  onSaltWrite?: (write: Promise<void>) => void,
+  onPendingCreate?: (name: string) => void,
+): Promise<FirstRunState> {
   // C2's period gate first, as evaluateDrop has it: nothing is read or written for such a drop.
   if (!inDateRange(statement.period.from) || !inDateRange(statement.period.to)) {
     return { fingerprint: "", oneDeviceNote: false, listingQuestions: [], done: false, outOfRange: true };
@@ -58,6 +64,8 @@ export async function firstRunState(deps: HostDeps, statement: Pick<Statement, "
   const salt = await ensureSalt(host, deps.random, deps.locks, assertCurrent, onSaltWrite);
   assertCurrent?.();
   const fingerprint = fingerprintOf(salt, statement.clientCode);
+  const pendingName = pendingCreateName(deps.locks, fingerprint);
+  if (pendingName !== undefined) onPendingCreate?.(pendingName);
   const account = await rememberedAccount(host, fingerprint, deps);
   assertCurrent?.();
   const accountQuestion = account ? undefined : await accountChoices(host, fingerprint, deps);

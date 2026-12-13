@@ -84,13 +84,13 @@ test("C2: another client's new PMS account doesn't settle this client's lost cre
   const a = "a".repeat(64);
   const b = "b".repeat(64);
   host.createMode = "late";
-  assert.ok(!(await createAccount(host, locks, a, clock)).ok);
+  assert.ok(!(await createAccount(host, locks, a, "PMS", clock)).ok);
   host.createMode = "normal";
-  const made = await createAccount(host, locks, b, clock);
+  const made = await createAccount(host, locks, b, "PMS", clock);
   assert.ok(made.ok);
   const offered = { accountQuestion: { offered: [{ account: made.account, kind: "empty" }], notOffered: [] } } as never;
-  assert.equal(reconcileCreate(locks, a, offered, 1), true, "still pending");
-  assert.deepEqual(await createAccount(host, locks, a, clock), { ok: false, reason: "pending" });
+  assert.equal(reconcileCreate(locks, a, offered, 1), "PMS", "still pending");
+  assert.deepEqual(await createAccount(host, locks, a, "PMS", clock), { ok: false, reason: "pending", name: "PMS" });
   assert.equal(host.calls.filter((c) => c === "createAccount").length, 2, "A's first and B's only");
   assert.equal(createPending(locks, a), true);
 });

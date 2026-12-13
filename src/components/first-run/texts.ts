@@ -1,9 +1,31 @@
-// The fixed texts of a listing confirmation's refusals (spec §5), shared by the first-run cards and
-// the settings panel's listing changes: one sentence per reason, no value.
+// First-run guidance and the listing confirmation refusals shared with Settings (spec §§5 and 8).
 
-import type { ConfirmResult } from "../../host/index.ts";
+import type { ConfirmResult, ListingSuggestions } from "../../host/index.ts";
+
+export const ACCOUNT_NAME_LENGTH = "Use 2 to 50 characters. Some symbols count as more than one (🌿 counts as two).";
+export const JUST_CREATED_ACCOUNT = "Just created";
+export const CREATE_NOT_REMEMBERED =
+  `Wealthfolio created the account, but the choice couldn't be saved. If it's still offered, choose the account marked ${JUST_CREATED_ACCOUNT}.`;
+
+export const CREATE_UNCERTAIN = "Wealthfolio didn't confirm the new account.";
+export const CREATE_PENDING = "Two minutes after that attempt, press Read Wealthfolio again to bring Create back.";
+export const unconfirmedCreateWarning = (name: string) =>
+  `A new account may still appear. Other accounts can also be named “${name}”. If you choose an account now, make sure it's the one you meant.`;
 
 type Refusal = Extract<ConfirmResult, { ok: false }>["reason"];
+
+export const MANUAL_LISTING_REASON: Record<NonNullable<ListingSuggestions["manualReason"]>, string> = {
+  "table-unavailable": "The exchange table could not load, so search again to retry or check the ticker and name before picking.",
+  "no-table-row": "The exchange table has no entry for this ISIN, so check the ticker and name before picking.",
+  "several-matches": "Several results match the ticker and name, so check which listing is right.",
+  "conflicting-results": "Some results disagree about the same listing, so check the ticker and name before picking.",
+  "different-ticker": "The table's ticker isn't available to pick here, so check the ticker and name or search again.",
+  "different-name": "The ticker matches the exchange table, but the provider's name may be shortened or different, so check the name before picking.",
+  "unverified-kind": "The result doesn't confirm the kind of security, so check whether it's the share or fund in the statement before picking.",
+};
+
+export const manualListingCount = (count: number) => count === 1 ? "1 security still needs you to pick a listing"
+  : `${count} securities still need you to pick a listing`;
 
 export const CONFIRM_REFUSED: Record<Refusal, string> = {
   imported: "This security has imported activities, so its listing can't be changed.",

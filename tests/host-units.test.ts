@@ -14,7 +14,7 @@ import {
   type HostAccount, type ImportRow, type ListingOption, HostError, KeyedQueue, NEW_ACCOUNT, RECORD_PREFIX, accountChoices, accountFacts, assetOwnerKey, blockerText, canonicalInstrumentType, changeBlock,
   checkSummary, chooseAccount, clientKey, confirmListing, createAccount, ensureSalt, evaluateDrop, floatDecimal, hasImportedActivities, holdingsMatch, hostErrorTexts,
   importPayload, isinClass, kindOf, listingKey, parseAccounting, listingOwnerKey, normaliseActivities, parseInterval, parseListing, rankResults, repairListing, readIntervals, readRecord, recordAssetId,
-  serializeInterval, serializeListing, storageWrite, suggestListings,
+  rememberedAccount, serializeInterval, serializeListing, storageWrite, suggestListings,
 } from "../src/host/index.ts";
 import { ETF, IND, POW, TZ, statementOf, world } from "./support/host-world.ts";
 import { fakeRandom } from "../src/host/fake.ts";
@@ -307,7 +307,7 @@ test("createAccount: the exact payload the spike confirmed, remembered for the c
   const host = new FakeHost();
   const locks = new KeyedQueue();
   const fp = "c".repeat(64);
-  const [a, b] = await Promise.all([createAccount(host, locks, fp), createAccount(host, locks, fp)]);
+  const [a, b] = await Promise.all([createAccount(host, locks, fp, "PMS"), createAccount(host, locks, fp, "PMS")]);
   assert.ok(a.ok && b.ok);
   assert.equal(a.account.id, b.account.id);
   assert.equal(host.calls.filter((c) => c === "createAccount").length, 1);
@@ -315,6 +315,25 @@ test("createAccount: the exact payload the spike confirmed, remembered for the c
   const sent = host.accounts[0];
   for (const [k, v] of Object.entries(NEW_ACCOUNT)) assert.equal((sent as unknown as Record<string, unknown>)[k], v);
   assert.equal(host.storage.get(clientKey(fp)), a.account.id);
+});
+
+test("createAccount trims the name, enforces the editor's limits and remembers the ID after rename", async () => {
+  const host = new FakeHost();
+  const locks = new KeyedQueue();
+  const fp = "c".repeat(64);
+  for (const invalid of [" \t\u0085 ", " Z ", "Z".repeat(51), "🌿".repeat(25) + "Z"]) {
+    assert.deepEqual(await createAccount(host, locks, fp, invalid), { ok: false, reason: "invalid-name" });
+  }
+  assert.deepEqual(host.calls, []);
+  const name = "Made-up  portfolio / 雪 & ".padEnd(50, "Z");
+  const existing = host.addAccount({ name });
+  const created = await createAccount(host, locks, fp, `\u0085 ${name}\u00a0`);
+  assert.ok(created.ok);
+  assert.equal(created.account.name, name);
+  assert.notEqual(created.account.id, existing.id);
+  host.accounts.find(({ id }) => id === created.account.id)!.name = "Renamed portfolio";
+  assert.equal((await rememberedAccount(host, fp))?.id, created.account.id);
+  assert.ok((await createAccount(host, locks, "d".repeat(64), " 🌿 ")).ok, "one surrogate pair counts as two code units");
 });
 
 // ---------------------------------------------------------------------------------------------------
@@ -694,6 +713,7 @@ test("listings: a table search does not preselect a different symbol on the same
   const ranked = await suggestListings(host, "INE99ZZ01015", "Moonwork Ltd", table);
   assert.equal(ranked.options.length, 1);
   assert.equal(ranked.preselected, undefined);
+  assert.equal(ranked.manualReason, "different-ticker");
 });
 
 test("listings: normalized names identify a unique INR NSE ETF even with an equity quote type", async () => {
@@ -719,7 +739,16 @@ test("listings: an exact table symbol needs a matching provider name", async () 
   for (const [providerName, expected] of [["Moonwork Limited", 0], ["Cloudwork Limited", undefined], [undefined, undefined]] as const) {
     const ranked = await rankResults(host, "INE99ZZ01015", [{ ...result, shortName: providerName }], "Moonwork Ltd", table);
     assert.equal(ranked.preselected, expected, providerName ?? "missing provider name");
+    assert.equal(ranked.manualReason, expected === undefined ? "different-name" : undefined);
   }
+  const resultWithName = { ...result, shortName: "Moonwork Limited" };
+  assert.equal((await rankResults(host, "INE99ZZ01015", [resultWithName, { ...resultWithName, providerId: "OTHER" }], "Moonwork Ltd", table)).manualReason, "several-matches");
+  assert.equal((await rankResults(host, "INE99ZZ01015", [{ ...resultWithName, currency: "USD" }], "Moonwork Ltd", table)).manualReason, undefined);
+  const blocked = { ...resultWithName, currency: "USD" };
+  const other = { ...resultWithName, symbol: "OTHER.NS", canonicalSymbol: "OTHER" };
+  const ranked = await rankResults(host, "INE99ZZ01015", [blocked, { ...blocked, providerId: "OTHER" }, other], "Moonwork Ltd", table);
+  assert.equal(ranked.preselected, undefined);
+  assert.equal(ranked.manualReason, "different-ticker");
 });
 
 test("listings: BSE requires a BSE-only row even when search finds NSE", async () => {
@@ -853,7 +882,9 @@ test("listings: conflicting duplicate identities prevent preselection", async ()
     const duplicate = { ...nse, ...conflict };
     host.searchTicker = async () => [nse, duplicate];
     assert.equal((await suggestListings(host, isin, name, table)).preselected, undefined);
-    assert.equal((await rankResults(host, isin, [nse, duplicate], name, table)).preselected, undefined);
+    const ranked = await rankResults(host, isin, [nse, duplicate], name, table);
+    assert.equal(ranked.preselected, undefined);
+    assert.equal(ranked.manualReason, "conflicting-results");
   }
 });
 
@@ -868,9 +899,11 @@ test("listings: an unavailable table leaves search usable and retries the next l
   assert.equal(failed.tableUnavailable, true);
   assert.equal(failed.preselected, undefined);
   assert.ok(failed.options.length > 0);
+  assert.equal(failed.manualReason, "table-unavailable");
   const retried = await suggestListings(host, "INE000X01014");
   assert.equal(retried.tableUnavailable, undefined);
   assert.equal(retried.tableDate, "2026-12-12");
+  assert.equal(retried.manualReason, "no-table-row");
   await suggestListings(host, "INE000X01014");
   assert.equal(loads, 2);
 });
@@ -880,11 +913,14 @@ test("listings: even an exact table symbol and name need the right kind for pres
   const isin = "INE99ZZ01015";
   const name = "Moonwork Limited";
   const table = { [isin]: ["MOONWORK", "", "share"] };
-  const ranked = await rankResults(host, isin, [
-    { symbol: "MOONWORK.NS", canonicalSymbol: "MOONWORK", canonicalExchangeMic: "XNSE", currency: "INR", quoteType: "ETF", shortName: name },
-  ], name, table);
-  assert.equal(ranked.options[0]?.kind, "differs");
-  assert.equal(ranked.preselected, undefined);
+  for (const shortName of [name, "Made-up Fund"]) {
+    const ranked = await rankResults(host, isin, [
+      { symbol: "MOONWORK.NS", canonicalSymbol: "MOONWORK", canonicalExchangeMic: "XNSE", currency: "INR", quoteType: "ETF", shortName },
+    ], name, table);
+    assert.equal(ranked.options[0]?.kind, "differs");
+    assert.equal(ranked.preselected, undefined);
+    assert.equal(ranked.manualReason, "unverified-kind");
+  }
 });
 
 test("listings: a recovered table guards choices ranked before it loaded", async () => {

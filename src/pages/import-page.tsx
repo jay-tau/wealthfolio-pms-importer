@@ -333,6 +333,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
     if (!evaluation?.importable || !claimTurn("import")) return;
     let followUpDropId = dropId;
     setImporting("rerun");
+    setOutcome(undefined);
     setNotice(undefined);
     setOverFileCap(false);
     try {
@@ -485,7 +486,8 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
           if (!writing.current) complete();
         }} />
       )}
-      {evaluation && <CheckScreen report={evaluation.report} evaluation={evaluation} onClearAsset={(s) => void onClearAsset(shownId, s)} writing={writingNow} />}
+      {evaluation && <CheckScreen report={evaluation.report} evaluation={evaluation} onClearAsset={(s) => void onClearAsset(shownId, s)}
+        writing={writingNow} hideLockingListings={importing !== undefined || outcome?.value.kind === "failed"} />}
       {clearText && <p role="status" className="text-sm">{clearText}</p>}
       {evaluation && left !== undefined && (
         <div className="flex flex-col gap-2 text-sm" data-hold>

@@ -22,35 +22,30 @@ import {
 } from "../../host/index.ts";
 import type { Statement } from "../../wealthspectrum/types.ts";
 import { AccountPicker } from "./account-picker.tsx";
-import { ListingCard } from "./listing-card.tsx";
+import { ListingCard, pickedListingIndex, type ListingPick } from "./listing-card.tsx";
 import { OneDeviceNote } from "./one-device-note.tsx";
-import { CONFIRM_REFUSED } from "./texts.ts";
+import { ACCOUNT_NAME_LENGTH, CONFIRM_REFUSED, CREATE_NOT_REMEMBERED, CREATE_PENDING, CREATE_UNCERTAIN, manualListingCount, unconfirmedCreateWarning } from "./texts.ts";
 
 /** An error as the screen says it: a host error's fixed text, or a fixed sentence; never a thrown value's text. */
 export const problemText = (e: unknown) => (e instanceof HostError ? e.message : "Wealthfolio couldn't be reached. Try again.");
 
-export { CONFIRM_REFUSED };
+export { CONFIRM_REFUSED, CREATE_NOT_REMEMBERED, CREATE_PENDING, CREATE_UNCERTAIN };
 
 export const CHOOSE_REFUSED = "That account can't be used any more. Choose again.";
 export const CHOSEN_ELSEWHERE = "Another tab has already chosen an account for these statements, and that choice stands.";
-export const CREATE_UNCERTAIN = "Wealthfolio didn't confirm the new account. If an empty account named PMS is listed now, choose it.";
-export const CREATE_NOT_REMEMBERED = "The account named PMS was created, but the choice couldn't be saved. Choose it below.";
-export const CREATE_UNUSABLE =
-  "The account named PMS was created, but it changed in Wealthfolio meanwhile (archived, its settings, or activities added), so it can't be used here. Choose another account, or create one.";
-export const CREATE_TAKEN =
-  "The account named PMS was created, but another client's statements were imported into it meanwhile, so it can't be used here. Choose another account, or create one.";
+export const CREATE_UNUSABLE = (name: string) =>
+  `The account named ${name} was created, but it changed in Wealthfolio meanwhile (archived, its settings, or activities added), so it can't be used here. Choose another account, or create one.`;
+export const CREATE_TAKEN = (name: string) =>
+  `The account named ${name} was created, but another client's statements were imported into it meanwhile, so it can't be used here. Choose another account, or create one.`;
 export const READ_AGAIN = "Read Wealthfolio again";
 export const OUT_OF_RANGE = "These files cover dates before 1 January 1990 or after 31 December 2099, outside the dates this add-on handles. Nothing was read or written.";
 export const CREATE_CHANGED = "This client's account choice changed while Create ran (perhaps in another tab), so nothing was created. Choose an account, or create one.";
-export const CREATE_PENDING =
-  "A new account may still appear: Wealthfolio didn't confirm the last one. If an empty account named PMS is listed, choose it. Two minutes after that attempt, press Read Wealthfolio again to bring Create back.";
 export { CREATE_SETTLED_MS } from "../../host/index.ts";
 export const STALE = "Wealthfolio couldn't be read after the last answer, so nothing else can be answered until it is.";
-/** The notices that ask for a choice in the picker: once a read finds a choice saved elsewhere, the picker is gone. */
-const ASKS_TO_CHOOSE = new Set([CHOOSE_REFUSED, CREATE_CHANGED, CREATE_UNCERTAIN, CREATE_NOT_REMEMBERED, CREATE_UNUSABLE, CREATE_TAKEN, CREATE_PENDING]);
 
 interface CardState {
   suggestions?: ListingSuggestions;
+  pick?: ListingPick;
   searching: boolean;
   /**
    * The result set's search: each search the card or the user starts bumps it; ranking the same
@@ -80,8 +75,9 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
   const [loadProblem, setLoadProblem] = useState<string | undefined>(undefined);
   /** A refusal or caution about the last answer: kept through the refresh that follows it. */
   /** The notice, and the account it's about (a create's account, or a choice found saved), if any. */
-  const [noticeState, setNoticeState] = useState<{ text: string; account?: string } | undefined>(undefined);
-  const setNotice = (text: string | undefined, account?: string) => setNoticeState(text === undefined ? undefined : { text, ...(account !== undefined ? { account } : {}) });
+  const [noticeState, setNoticeState] = useState<{ text: string; account?: string; asksToChoose?: boolean } | undefined>(undefined);
+  const setNotice = (text: string | undefined, details?: { account?: string; asksToChoose?: boolean }) =>
+    setNoticeState(text === undefined ? undefined : { text, ...details });
   const [listingRefusal, renderListingRefusal] = useState<{ isin: string; text: string }>();
   const currentRefusal = useRef<typeof listingRefusal>(undefined);
   const approvedListings = useRef(new Map<string, StoredListing>());
@@ -103,7 +99,9 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
    * A create for this client that may still land (the host layer's createPending, kept with the
    * page's lock queue): Create stays off across reads until reconcileCreate settles it.
    */
-  const [createHeld, setCreateHeld] = useState(false);
+  const [pendingCreateName, setPendingCreateName] = useState<string>();
+  /** A refused answer or an expired hold can leave the create's outcome unconfirmed. */
+  const [unconfirmedCreateName, setUnconfirmedCreateName] = useState<string>();
   const searchedCards = useRef(new Set<string>());
   const latest = useRef(new Map<string, number>());
   const done = useRef(false);
@@ -223,7 +221,10 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       let saltWrite: Promise<void> | undefined;
       const read = firstRunState(deps, statement, () => {
         if (!current()) throw new Error("selection-retired");
-      }, (write) => { saltWrite = write; });
+      }, (write) => { saltWrite = write; }, (name) => {
+        setPendingCreateName(name);
+        if (readsLanded.current === 0) setUnconfirmedCreateName(name);
+      });
       const fresh = await Promise.race([read, stopped]);
       if (!fresh) {
         await saltWrite?.catch(() => undefined);
@@ -247,13 +248,20 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       reconciledListings.current = fresh.listings;
       currentQuestions.current = fresh.listingQuestions;
       setState(fresh);
+      const pendingName = reconcileCreate(deps.locks, fresh.fingerprint, fresh, startedAt);
+      setPendingCreateName(pendingName);
+      if (fresh.account) setUnconfirmedCreateName(undefined);
+      setNoticeState((notice) => {
+        if (fresh.account && notice?.text === CREATE_NOT_REMEMBERED && notice.account === fresh.account.id) return undefined;
+        if (!notice && pendingName !== undefined) return { text: CREATE_UNCERTAIN, asksToChoose: true };
+        return notice;
+      });
       pageReadProblem.current = undefined;
       setLoadProblem(undefined);
       // Storage is the truth now: local answers no longer stand in for it.
       setStale(false);
       setAnswered(new Set());
       setChosen(undefined);
-      setCreateHeld(reconcileCreate(deps.locks, fresh.fingerprint, fresh, startedAt));
       readsLanded.current += 1;
       // Each open card's results ranked again against what storage says now (another card's
       // confirmation may have taken a listing it preselected), without asking the provider again.
@@ -375,7 +383,27 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     ? listingRefusal : undefined;
   const locked = disabled || busy || stale || Boolean(orphanRefusal);
 
+  // The notice reconciled with the choice storage shows now. "That choice stands" only while a choice
+  // does (one gone unusable since reopens the picker). A notice asking to choose below gives way,
+  // once a read finds a choice, to "that choice stands" when the choice is another account than the
+  // one the notice is about (another tab's, saved while Create or a pick ran), and to nothing when
+  // it's that very account (this screen's create, whose choice write landed though its reply was
+  // lost). This screen's own successful choice clears the notice as it's made. Until the read after
+  // the answer succeeds (stale), the notice shows as it was set.
+  const chosenId = state?.account?.id;
+  const shownNotice = noticeState === undefined ? undefined
+    : stale ? noticeState.text
+    : noticeState.text === CHOSEN_ELSEWHERE ? (chosenId !== undefined ? CHOSEN_ELSEWHERE : undefined)
+    : chosenId !== undefined && noticeState.asksToChoose ? (chosenId === noticeState.account ? undefined : CHOSEN_ELSEWHERE)
+    : noticeState.text;
   const cancelLookup = reading && <button type="button" onClick={() => cancelRead.current?.()}>Cancel</button>;
+  const unconfirmedName = chosen || shownNotice === CHOSEN_ELSEWHERE ? undefined : pendingCreateName ?? unconfirmedCreateName;
+  const unconfirmedNotice = unconfirmedName !== undefined && <p role="status" className="text-sm">{CREATE_UNCERTAIN}</p>;
+  const unconfirmedWarning = unconfirmedName !== undefined && (
+    <span role="status" className="min-w-0 whitespace-pre-wrap break-words">
+      {unconfirmedCreateWarning(unconfirmedName)}{pendingCreateName !== undefined && ` ${CREATE_PENDING}`}
+    </span>
+  );
   if (!state) {
     if (reading || !loadProblem) return (
       <div className="flex items-center gap-2">
@@ -387,6 +415,8 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     return (
       <div className="flex flex-col gap-2">
         <p role="alert" className="text-destructive text-sm">{loadProblem}</p>
+        {unconfirmedNotice}
+        {unconfirmedWarning && <p className="text-sm">{unconfirmedWarning}</p>}
         <div>
           <button type="button" className="underline text-sm" disabled={disabled || reading} onClick={() => void reload()}>
             {READ_AGAIN}
@@ -479,20 +509,15 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
   });
 
   const renderedMatches = matched(listingQuestions, true);
+  const needsManualPick = listingQuestions.filter(({ isin, repairable }) => {
+    const card = cards[isin];
+    if (repairable || !card?.suggestions || card.searching) return false;
+    const { options, preselected } = card.suggestions;
+    const chosen = pickedListingIndex(options, card.search, card.pick, preselected);
+    return chosen === undefined || options[chosen]?.blocked.length !== 0;
+  }).length;
 
-  // The notice reconciled with the choice storage shows now. "That choice stands" only while a choice
-  // does (one gone unusable since reopens the picker). A notice asking to choose below gives way,
-  // once a read finds a choice, to "that choice stands" when the choice is another account than the
-  // one the notice is about (another tab's, saved while Create or a pick ran), and to nothing when
-  // it's that very account (this screen's create, whose choice write landed though its reply was
-  // lost). This screen's own successful choice clears the notice as it's made. Until the read after
-  // the answer succeeds (stale), the notice shows as it was set.
-  const chosenId = state.account?.id;
-  const shownNotice = noticeState === undefined ? undefined
-    : stale ? noticeState.text
-    : noticeState.text === CHOSEN_ELSEWHERE ? (chosenId !== undefined ? CHOSEN_ELSEWHERE : undefined)
-    : chosenId !== undefined && ASKS_TO_CHOOSE.has(noticeState.text) ? (chosenId === noticeState.account ? undefined : CHOSEN_ELSEWHERE)
-    : noticeState.text;
+  const showReadAgain = !busy && (stale || Boolean(orphanRefusal) || pendingCreateName !== undefined);
 
   return (
     <div className="flex flex-col gap-4">
@@ -506,13 +531,17 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
             if (stale) void reload();
           }}>Dismiss</button>
         </p>}
-      {shownNotice && <p role="status" className="text-sm">{shownNotice}</p>}
-      {(stale || orphanRefusal || createHeld) && !busy && (
+      {shownNotice && shownNotice !== CREATE_UNCERTAIN && <p role="status" className="whitespace-pre-wrap break-words text-sm">{shownNotice}</p>}
+      {unconfirmedNotice}
+      {(showReadAgain || unconfirmedWarning) && (
         <p className="flex flex-wrap items-center gap-2 text-sm">
-          {stale ? STALE : createHeld ? CREATE_PENDING : null}
-          <button type="button" className="underline" disabled={disabled || reading} onClick={() => void reload()}>
-            {READ_AGAIN}
-          </button>
+          {showReadAgain && stale && STALE}
+          {unconfirmedWarning}
+          {showReadAgain && (
+            <button type="button" className="underline" disabled={disabled || reading} onClick={() => void reload()}>
+              {READ_AGAIN}
+            </button>
+          )}
         </p>
       )}
       {state.accountQuestion && !chosen && (
@@ -520,36 +549,47 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
           <AccountPicker
             choices={state.accountQuestion}
             busy={locked}
+            justCreatedId={shownNotice === CREATE_NOT_REMEMBERED ? noticeState?.account : undefined}
             onChoose={(id) =>
               act(async () => {
                 try {
                   const r = await chooseAccount(deps.host, deps.locks, state.fingerprint, id, deps);
-                  setNotice(r.ok ? undefined : r.reason === "chosen-elsewhere" ? CHOSEN_ELSEWHERE : CHOOSE_REFUSED);
-                  if (r.ok) setChosen(r.account);
+                  setNotice(r.ok ? undefined : r.reason === "chosen-elsewhere" ? CHOSEN_ELSEWHERE : CHOOSE_REFUSED, { asksToChoose: true });
+                  if (r.ok) {
+                    setChosen(r.account);
+                    setUnconfirmedCreateName(undefined);
+                  }
                 } catch (e) {
                   setNotice(problemText(e));
                 }
               })}
-            createHeld={createHeld}
-            onCreate={() =>
+            createHeld={pendingCreateName !== undefined}
+            onCreate={(name) =>
               act(async () => {
                 try {
-                  const r = await createAccount(deps.host, deps.locks, state.fingerprint, deps.clock, deps);
+                  const r = await createAccount(deps.host, deps.locks, state.fingerprint, name, deps.clock, deps);
                   if (r.ok) {
                     setChosen(r.account);
+                    setUnconfirmedCreateName(undefined);
                     // A choice saved before this create stands (another tab's): nothing was created.
-                    setNotice(r.chosenBefore ? CHOSEN_ELSEWHERE : undefined, r.account.id);
+                    setNotice(r.chosenBefore ? CHOSEN_ELSEWHERE : undefined, { account: r.account.id });
                   } else if (r.reason === "uncertain" || r.reason === "pending") {
                     // Sent (now, or earlier) and unconfirmed: it may still land, and stays pending
                     // (createAccount registered it when it was sent) until a read settles it.
-                    setNotice(r.reason === "uncertain" ? CREATE_UNCERTAIN : CREATE_PENDING);
-                    setCreateHeld(true);
+                    const pendingName = r.reason === "pending" ? r.name : name;
+                    setNotice(CREATE_UNCERTAIN, { asksToChoose: true });
+                    setPendingCreateName(pendingName);
+                    setUnconfirmedCreateName(pendingName);
                   } else if (r.reason === "changed") {
                     // Nothing was sent: another tab's choice, saved meanwhile, is the likely cause; the
                     // read after this shows it as standing once it finds it.
-                    setNotice(CREATE_CHANGED);
+                    setNotice(CREATE_CHANGED, { asksToChoose: true });
+                  } else if (r.reason === "invalid-name") setNotice(ACCOUNT_NAME_LENGTH);
+                  else {
+                    setUnconfirmedCreateName(undefined);
+                    const text = r.reason === "other-client" ? CREATE_TAKEN(name) : r.reason === "unusable" ? CREATE_UNUSABLE(name) : CREATE_NOT_REMEMBERED;
+                    setNotice(text, { asksToChoose: true, account: r.account.id });
                   }
-                  else setNotice(r.reason === "other-client" ? CREATE_TAKEN : r.reason === "unusable" ? CREATE_UNUSABLE : CREATE_NOT_REMEMBERED, r.account.id);
                 } catch (e) {
                   // A failure before anything was sent: nothing to hold.
                   setNotice(problemText(e));
@@ -579,6 +619,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
           }
         }, false)}>Confirm all matched</Button>
       )}
+      {needsManualPick > 0 && <p role="status" className="text-sm">{manualListingCount(needsManualPick)}</p>}
       {listingQuestions.map((q) => {
         const card = cards[q.isin] ?? { searching: true, search: 0 };
         const problem = [card.refusal, card.searchProblem].filter(Boolean).join(" ");
@@ -599,13 +640,17 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
               searching={card.searching}
               busy={locked}
               searchId={card.search}
+              pick={card.pick}
               {...(problem ? { problem } : {})}
               onSearch={(text) => {
                 if (retired.current || isCurrent?.() === false) return;
                 setManualCards((current) => new Set([...current, q.isin]));
                 void searchFor(q.isin, (active) => searchListings(deps.host, q.isin, text, q.name, q.mapping, active), true, q.name);
               }}
-              onPick={() => setManualCards((current) => new Set([...current, q.isin]))}
+              onPick={(pick) => {
+                setCards((current) => current[q.isin] ? { ...current, [q.isin]: { ...current[q.isin], pick } } : current);
+                setManualCards((current) => new Set([...current, q.isin]));
+              }}
               onConfirm={(option) => void act(async () => { await confirm(q, option); }, false)}
             />
           </div>

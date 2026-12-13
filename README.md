@@ -76,15 +76,23 @@ Replace `<version>` with the downloaded version in the command for your platform
    The list shows positions and report kinds. Use **Remove** to remove a file or **Clear all** to empty
    the list. Use **Clear all** before switching periods. A successful import clears the list automatically.
 3. **The first time**, answer the questions: which Wealthfolio account the statements go to (an
-   empty INR securities account, or a new one named PMS), and each security's listing. Confirm all matched listings together, then review the remaining cards. Search by NSE symbol or BSE scrip code if a listing is missing.
+   empty INR securities account or a new one). Use 2–50 UTF-16 code units for a new account name
+   after trimming the ends, as Wealthfolio counts them. Spaces inside the name are kept. Most
+   characters count as one. Some symbols count as more. You can rename the account later in
+   Wealthfolio. Confirm all matched listings together. The page tells you how many securities
+   still need a pick and why a card with eligible results has no listing selected.
+   Search by NSE symbol or BSE scrip code if a listing is missing.
    While the add-on reads Wealthfolio for these questions, the file controls wait. Use Cancel to stop the lookup, reconciliation, or follow-up check. The page waits up to 30 seconds for a targeted read-back after a save.
 4. **Read the check screen.** Every check (files, period, account, ledger, cash, pending trades,
    holdings, lots, realised gains, deposits, overlap) shows Passes, Fails, Nothing to check or Not
    checked. A failing check explains the problem and, where it can, what to do or compare. The
-   check results hide the statements' figures, names and the uploaded files' names: use any file,
+   check results hide the statements' figures and the uploaded files' names. Use any file,
    record and line references shown to compare figures in the reports.
 5. **Import.** The button is on only when every check shows Passes or Nothing to check and nothing
-   else blocks it. The page shows each stage. When the check screen says it will wait for
+   else blocks it. Review the check screen's list of traded listings with no recorded imports.
+   Check any wrong listing under **Settings → Confirmed listings** before starting a new import.
+   Listings with imported activities stay locked. Settings blocks listing changes while an import
+   is unfinished. The page shows each stage. When the check screen says it will wait for
    Wealthfolio's holdings, it waits up to two minutes for them to match the statement before it
    saves the import in the account’s import history. Large drops are checked off the page's thread: you can cancel the check before adding other files.
 6. **If an import doesn't finish**, drop the same files again: it finishes what's missing. If
@@ -100,6 +108,9 @@ Under **Settings → Confirmed listings**, click a column heading to sort the ta
 ticker order. **Change** is available when the add-on can check that the listing has no imported
 activities and no unfinished work blocks it. After a security has imported activities, its row
 shows **Locked: has imported activities**.
+
+If Settings shows a reason above the table, use **Read Wealthfolio again** beside it to check
+for changes, including an operation that finished elsewhere.
 
 To fix a locked security's prices, open it in Wealthfolio and choose **Edit → Market data →
 Symbol mapping**. The table shows which symbols are configured. Keep **Automatic updates** on

@@ -434,6 +434,8 @@ export interface ListingSuggestions {
   options: ListingOption[];
   /** The option preselected on the card: a unique, verified result for the preferred exchange. */
   preselected?: number;
+  /** Why a result can be confirmed by hand but none was preselected. */
+  manualReason?: "table-unavailable" | "no-table-row" | "several-matches" | "conflicting-results" | "different-ticker" | "different-name" | "unverified-kind";
   tableUnavailable?: boolean;
   tableDamaged?: boolean;
   tableDate?: string;
@@ -537,9 +539,10 @@ function belongsToAnotherIsin(table: ExchangeTable, isin: string, listing: Store
   return owner !== undefined && owner !== isin;
 }
 
-export async function rankResults(host: HostPort, isin: string, results: readonly SearchResult[], name = "", sourceTable?: ExchangeTable, saved?: StoredListing, active = () => true): Promise<ListingSuggestions> {
+export async function rankResults(host: HostPort, isin: string, results: readonly SearchResult[], name = "", sourceTable?: ExchangeTable | null, saved?: StoredListing, active = () => true): Promise<ListingSuggestions> {
   if (!active()) return { options: [], searched: false };
-  const loaded = sourceTable ?? await loadExchangeTable(host);
+  // Discovery passes null when it already tried to load the table for this search.
+  const loaded = sourceTable === undefined ? await loadExchangeTable(host) : sourceTable;
   const table = loaded ?? {};
   const options: ListingOption[] = [];
   const [nse, bse] = exchangeEntry(isin, table) ?? [];
@@ -565,9 +568,10 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
   }
   const top = (o: ListingOption) => o.listing?.exchangeMic === NSE_MIC && o.listing.quoteCcy === INR;
   const ordered = [...options.filter(top), ...options.filter((o) => !top(o))];
-  const matches = ordered.filter(({ listing, result }) =>
+  const exactTickers = ordered.filter(({ listing }) =>
     loaded && listing && listing.exchangeMic === (nse ? NSE_MIC : BSE_MIC) &&
-    matchesTableSymbol(listing, nse, bse) && nameMatches(result, normalized));
+    matchesTableSymbol(listing, nse, bse));
+  const matches = exactTickers.filter(({ result }) => nameMatches(result, normalized));
   const conflict = results.some((result, index) => conflictingIdentity.has(result) ||
     (isObject(result) && results.slice(0, index).some((other) => isObject(other) &&
       sameResult(result, other) && identityFields.some((field) => {
@@ -578,8 +582,17 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
   const match = matches[0];
   const pre = !conflict && matches.length === 1 && match?.blocked.length === 0 && match.kind === "fits"
     ? ordered.indexOf(match) : -1;
+  const eligibleExact = exactTickers.filter((o) => o.blocked.length === 0);
+  const manualReason: ListingSuggestions["manualReason"] = pre >= 0 || !ordered.some((o) => o.blocked.length === 0) ? undefined
+    : !loaded ? "table-unavailable"
+    : !nse && !bse ? "no-table-row"
+    : eligibleExact.length === 0 ? "different-ticker"
+    : !eligibleExact.some((o) => o.kind === "fits") ? "unverified-kind"
+    : conflict ? "conflicting-results"
+    : matches.some((o) => o.blocked.length === 0 && o.kind === "fits") ? "several-matches"
+    : "different-name";
   const tableDate = exchangeDates.get(table);
-  return { options: ordered, ...(tableDate ? { tableDate } : {}), ...(!loaded ? { tableUnavailable: true, ...(damagedExchangeData.has(host) ? { tableDamaged: true } : {}) } : {}), ...(pre >= 0 ? { preselected: pre } : {}), searched: true };
+  return { options: ordered, ...(tableDate ? { tableDate } : {}), ...(!loaded ? { tableUnavailable: true, ...(damagedExchangeData.has(host) ? { tableDamaged: true } : {}) } : {}), ...(pre >= 0 ? { preselected: pre } : {}), ...(manualReason ? { manualReason } : {}), searched: true };
 }
 
 export async function suggestListings(host: HostPort, isin: string, name = "", sourceTable?: ExchangeTable, saved?: StoredListing | (() => StoredListing | undefined), active = () => true): Promise<ListingSuggestions> {
@@ -592,10 +605,9 @@ export async function suggestListings(host: HostPort, isin: string, name = "", s
   const [nse, bse] = exchangeEntry(isin, table) ?? [];
   const currentMapping = () => typeof saved === "function" ? saved() : saved;
   let rankedMapping: StoredListing | undefined;
-  const rank = async () => {
+  const rank = () => {
     rankedMapping = currentMapping();
-    const ranked = await rankResults(host, isin, results, name, table, rankedMapping, active);
-    return loaded ? ranked : { ...ranked, tableUnavailable: true, ...(damagedExchangeData.has(host) ? { tableDamaged: true } : {}) };
+    return rankResults(host, isin, results, name, loaded ?? null, rankedMapping, active);
   };
   const exact = (ranked: ListingSuggestions) => ranked.options.some(({ listing, blocked }) =>
     listing && blocked.length === 0 &&
