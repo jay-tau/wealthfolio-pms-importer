@@ -32,7 +32,7 @@ import { FakeHost, fakeRandom } from ${src("src/host/fake.ts")};
 import { accountKey, digestOf, fingerprintOf, serializeRecord } from ${src("src/core/index.ts")};
 import { KeyedQueue } from ${src("src/host/lock.ts")};
 import { PendingHolds } from ${src("src/host/deps.ts")};
-import { createPending } from ${src("src/host/accounts.ts")};
+import { createAccount, createPending } from ${src("src/host/accounts.ts")};
 import { EXCHANGE_ASSET } from ${src("tests/support/tickers.ts")};
 
 const ticker = (symbol, quoteType, name, mic = "XNSE") => ({
@@ -89,6 +89,9 @@ window.harness = {
   /** Another tab's saved choice of an account for a client. */
   saveChoice(code, accountId) {
     host.storage.set("client:" + fingerprintOf(host.storage.get("salt"), code), accountId);
+  },
+  startCreate(code, name) {
+    return createAccount(host, deps.locks, fingerprintOf(host.storage.get("salt"), code), name, deps.clock, deps);
   },
   /** Whether a create for a client may still land, as the page's lock queue holds it. */
   createHeld(code) {
@@ -172,6 +175,7 @@ after(async () => {
 
 /** The drops' distinctive made-up values: no console message, of any level, may carry one. */
 const CLIENT = "ZZ0001";
+const CREATE_RETRY_TEXT = /Two minutes after that attempt, press Read Wealthfolio again to bring Create back\./;
 const DISTINCTIVE = [CLIENT, "ZQXV", "unreachable", "lost reply"];
 
 async function page() {
@@ -351,12 +355,12 @@ test("mounted: a create whose reply is lost keeps Create off across a successful
   await p.getByRole("button", { name: "Create account" }).click();
   await p.getByText(/Wealthfolio didn't confirm the new account/).waitFor();
   // The read after it succeeded, before the account landed: Create stays off.
-  await p.getByText(/A new account may still appear/).waitFor();
+  await p.getByText(CREATE_RETRY_TEXT).waitFor();
   assert.ok(await p.getByRole("button", { name: "Create account" }).isDisabled());
   await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
   await p.waitForTimeout(50);
   assert.ok(await p.getByRole("button", { name: "Create account" }).isDisabled(), "still off: under two minutes, nothing new");
-  // The create lands; the next read offers it, and Create comes back.
+  // The create lands and the next read offers it.
   await p.evaluate(() => window.harness.host.landCreates());
   await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
   // Offered to pick, but Create stays off: a new account proves nothing about this create.
@@ -377,9 +381,9 @@ test("mounted: after a lost create, Create comes back only with a read two minut
   });
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
   await p.getByRole("button", { name: "Create account" }).click();
-  await p.getByText(/A new account may still appear/).waitFor();
-  // The notice on screen says how Create comes back: Read Wealthfolio again, two minutes on.
-  assert.match(await p.getByText(/A new account may still appear/).textContent(), /Two minutes after that attempt, press Read Wealthfolio again to bring Create back\./);
+  const hold = p.getByText(CREATE_RETRY_TEXT);
+  await hold.waitFor();
+  assert.match(await hold.textContent(), /A new account may still appear/);
   await p.evaluate(() => {
     window.harness.host.createMode = "normal";
     window.harness.host.lateCreates = [];
@@ -390,8 +394,9 @@ test("mounted: after a lost create, Create comes back only with a read two minut
   assert.ok(await p.getByRole("button", { name: "Create account" }).isDisabled(), "a read under two minutes after it");
   await p.evaluate(() => window.harness.advance(1_000));
   await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
-  await p.getByText(/A new account may still appear/).waitFor({ state: "detached" });
+  await hold.waitFor({ state: "detached" });
   assert.ok(await p.getByRole("button", { name: "Create account" }).isEnabled());
+  assert.equal(await p.getByText(/Other accounts can also be named “PMS”/).count(), 1);
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();
@@ -405,7 +410,7 @@ test("mounted: a read's reply that comes after a later answer is dropped", { ski
   });
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
   await p.getByRole("button", { name: "Create account" }).click();
-  await p.getByText(/A new account may still appear/).waitFor();
+  await p.getByText(CREATE_RETRY_TEXT).waitFor();
   // The retry's read is held; meanwhile the user picks the empty account.
   await p.evaluate(() => {
     const h = window.harness.host;
@@ -499,7 +504,7 @@ test("mounted: a create that fails before anything is sent doesn't hold Create",
   await p.getByRole("button", { name: "Create account" }).click();
   await p.getByText(/A call to Wealthfolio failed/).waitFor();
   await p.waitForTimeout(50);
-  assert.equal(await p.getByText(/A new account may still appear/).count(), 0);
+  assert.equal(await p.getByText(CREATE_RETRY_TEXT).count(), 0);
   assert.ok(await p.getByRole("button", { name: "Create account" }).isEnabled());
   assert.equal(await p.evaluate(() => window.harness.host.calls.filter((c) => c === "createAccount").length), 0, "nothing was sent");
   assert.deepEqual(errors, []);
@@ -525,12 +530,11 @@ test("mounted: a lost create's hold survives a new drop's remount on the same pa
   }
   await name.fill("  Made-up  account & Co.  ");
   await create.click();
-  const uncertain = p.getByText(/Wealthfolio didn't confirm the new account/);
-  await uncertain.waitFor();
-  assert.match(await uncertain.textContent(), /Made-up  account & Co\./);
-  assert.match(await uncertain.getAttribute("class"), /whitespace-pre-wrap/);
-  const held = p.getByText(/A new account may still appear/);
+  await p.getByText("Wealthfolio didn't confirm the new account.", { exact: true }).waitFor();
+  const held = p.getByText(CREATE_RETRY_TEXT);
   await held.waitFor();
+  assert.match(await held.textContent(), /Made-up  account & Co\./);
+  assert.match(await held.getAttribute("class"), /whitespace-pre-wrap/);
   // The same client's files dropped again: a new session, the same page. Its own read finishes
   // before anything is looked at (the old session's text would otherwise still be on screen).
   const before = await p.evaluate(() => window.harness.host.calls.length);
@@ -541,6 +545,12 @@ test("mounted: a lost create's hold survives a new drop's remount on the same pa
   assert.match(await held.textContent(), /Made-up  account & Co\./);
   assert.match(await held.getAttribute("class"), /whitespace-pre-wrap/);
   assert.ok(await create.isDisabled(), "still held after the remount");
+  await p.evaluate(() => window.harness.advance(120_000));
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await held.waitFor({ state: "detached" });
+  assert.equal(await p.getByText(/Other accounts can also be named/).count(), 1);
+  assert.match(await p.getByText(/Other accounts can also be named/).textContent(), /Made-up  account & Co\./);
+  assert.ok(await create.isEnabled(), "the hold ended after the remount");
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();
@@ -593,6 +603,9 @@ test("mounted: a create that lands, loses its reply and can't be refreshed can't
   await p.getByText(/Wealthfolio didn't confirm the new account/).waitFor();
   await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
   assert.ok(await p.getByRole("button", { name: "Create account" }).isDisabled(), "no second create before a read");
+  assert.ok(await p.getByText(/Wealthfolio couldn't be read after the last answer/).isVisible());
+  assert.equal(await p.getByText(CREATE_RETRY_TEXT).count(), 1);
+  assert.equal(await p.getByText(/Other accounts can also be named “PMS”/).count(), 1);
   // The retry only reads; while Wealthfolio is still unreachable it changes nothing.
   await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
   await p.waitForTimeout(50);
@@ -713,11 +726,11 @@ test("mounted: a lost create's hold runs from when it was sent, not from its lat
   });
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
   await p.getByRole("button", { name: "Create account" }).click();
-  await p.getByText(/A new account may still appear/).waitFor();
+  await p.getByText(CREATE_RETRY_TEXT).waitFor();
   // Two minutes and a second after it was sent, a minute and a second after its reply.
   await p.evaluate(() => window.harness.advance(61_000));
   await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
-  await p.getByText(/A new account may still appear/).waitFor({ state: "detached" });
+  await p.getByText(CREATE_RETRY_TEXT).waitFor({ state: "detached" });
   assert.ok(await p.getByRole("button", { name: "Create account" }).isEnabled());
   assert.deepEqual(errors, []);
   await quiet();
@@ -734,16 +747,14 @@ test("mounted: a lost create offers no same-name account as the one it made", { 
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
   await p.getByRole("textbox", { name: "New account name" }).fill("Made-up portfolio");
   await p.getByRole("button", { name: "Create account" }).click();
-  const uncertain = p.getByText(/Wealthfolio didn't confirm the new account/);
-  const pending = p.getByText(/A new account may still appear/);
+  await p.getByText("Wealthfolio didn't confirm the new account.", { exact: true }).waitFor();
+  const pending = p.getByText(CREATE_RETRY_TEXT);
   await pending.waitFor();
-  assert.match(await uncertain.textContent(), /It may still appear/);
-  for (const notice of [uncertain, pending]) {
-    const text = await notice.textContent();
-    assert.match(text, /Other accounts can also be named “Made-up portfolio”/);
-    assert.match(text, /make sure it's the one you meant/);
-    assert.doesNotMatch(text, /choose it\b/);
-  }
+  assert.equal((await p.locator("#root").innerText()).match(/Other accounts can also be named/g)?.length, 1);
+  assert.match(await pending.textContent(), /A new account may still appear/);
+  assert.match(await pending.textContent(), /Other accounts can also be named “Made-up portfolio”/);
+  assert.match(await pending.textContent(), /make sure it's the one you meant/);
+  assert.doesNotMatch(await pending.textContent(), /choose it\b/);
   const offered = p.getByRole("radio", { name: /Made-up portfolio/ });
   assert.equal(await offered.count(), 1, "only the old account is listed");
   assert.equal(await p.getByRole("radio", { name: /Just created/ }).count(), 0);
@@ -751,6 +762,30 @@ test("mounted: a lost create offers no same-name account as the one it made", { 
   assert.ok(await p.getByRole("button", { name: "Use this account" }).isDisabled());
   assert.ok(await p.getByRole("button", { name: "Create account" }).isDisabled(), "the same-name account can't settle the hold");
   assert.equal(await p.evaluate((client) => window.harness.createHeld(client), CLIENT), true);
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: Create reports an earlier pending attempt once and uses its name", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  const create = p.getByRole("button", { name: "Create account" });
+  await create.waitFor();
+  const earlier = await p.evaluate(async (client) => {
+    window.harness.host.createMode = "late";
+    return window.harness.startCreate(client, "Made-up earlier");
+  }, CLIENT);
+  assert.equal(earlier.reason, "uncertain");
+  await create.click();
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
+  const text = await p.locator("#root").innerText();
+  assert.equal(text.match(new RegExp(CREATE_RETRY_TEXT, "g"))?.length, 1);
+  const warning = p.getByText(/Other accounts can also be named/);
+  assert.equal(text.match(/Other accounts can also be named/g)?.length, 1);
+  assert.match(await warning.textContent(), /Other accounts can also be named “Made-up earlier”/);
+  assert.ok(await create.isDisabled());
+  assert.equal(await p.evaluate(() => window.harness.host.calls.filter((call) => call === "createAccount").length), 1);
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();
@@ -764,12 +799,13 @@ test("mounted: a choice saved after a lost create ends its hold", { skip }, asyn
   });
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
   await p.getByRole("button", { name: "Create account" }).click();
-  await p.getByText(/A new account may still appear/).waitFor();
+  await p.getByText(CREATE_RETRY_TEXT).waitFor();
   await p.getByLabel(/Made-up empty/).check();
   await p.getByRole("button", { name: "Use this account" }).click();
   await p.getByText("ISIN INE000X01014").waitFor();
   await p.waitForTimeout(100);
   assert.equal(await p.getByText(/A new account may still appear/).count(), 0);
+  assert.equal(await p.getByText(CREATE_RETRY_TEXT).count(), 0);
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();
@@ -782,7 +818,7 @@ test("mounted: a read begun before the two minutes doesn't end a lost create's h
   });
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
   await p.getByRole("button", { name: "Create account" }).click();
-  await p.getByText(/A new account may still appear/).waitFor();
+  await p.getByText(CREATE_RETRY_TEXT).waitFor();
   await p.evaluate(() => {
     const h = window.harness.host;
     window.harness.advance(119_000);

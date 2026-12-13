@@ -7,12 +7,10 @@ export const JUST_CREATED_ACCOUNT = "Just created";
 export const CREATE_NOT_REMEMBERED =
   `Wealthfolio created the account, but the choice couldn't be saved. If it's still offered, choose the account marked ${JUST_CREATED_ACCOUNT}.`;
 
-const checkAccountChoice = (name: string) =>
-  `Other accounts can also be named “${name}”. If you choose an account now, make sure it's the one you meant.`;
-export const CREATE_UNCERTAIN = (name: string) =>
-  `Wealthfolio didn't confirm the new account. It may still appear. ${checkAccountChoice(name)}`;
-export const CREATE_PENDING = (name: string) =>
-  `A new account may still appear. Wealthfolio didn't confirm the last one. ${checkAccountChoice(name)} Two minutes after that attempt, press Read Wealthfolio again to bring Create back.`;
+export const CREATE_UNCERTAIN = "Wealthfolio didn't confirm the new account.";
+export const CREATE_PENDING = "Two minutes after that attempt, press Read Wealthfolio again to bring Create back.";
+export const unconfirmedCreateWarning = (name: string) =>
+  `A new account may still appear. Other accounts can also be named “${name}”. If you choose an account now, make sure it's the one you meant.`;
 
 type Refusal = Extract<ConfirmResult, { ok: false }>["reason"];
 

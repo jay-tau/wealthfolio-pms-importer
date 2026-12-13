@@ -1551,9 +1551,10 @@ Forget the account.
    may still land (3.13.1's client gives `create_account` 60 seconds, the default "interactive"
    budget, and doesn't cancel it), so Create stays off across reads, with a fixed text, until this
    client's choice is saved or a read begins at least two minutes after the create was sent, on the
-   monotonic clock. The notices explain that Wealthfolio hasn't confirmed the create and the account
-   may still appear. Other accounts can share the submitted name. The notice asks the user to check
-   that any account they choose meanwhile is the one they meant. A new account is offered like any
+   monotonic clock. The notice says Wealthfolio hasn't confirmed the create. The hold line says the
+   account may still appear and gives the retry instructions, even if a read fails. The warning
+   about shared names appears once and asks the user to check any account they choose. When the
+   hold expires, the warning stays with the unconfirmed notice. A new account is offered like any
    empty account, while Create stays off. The hold is kept for the page (a new drop's
    questions keep it); a reload forgets it (in-memory only). A create that fails before it's sent
    holds nothing. A new drop starts the questions afresh, that hold aside.

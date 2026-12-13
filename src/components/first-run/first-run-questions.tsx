@@ -24,7 +24,7 @@ import type { Statement } from "../../wealthspectrum/types.ts";
 import { AccountPicker } from "./account-picker.tsx";
 import { ListingCard, pickedListingIndex, type ListingPick } from "./listing-card.tsx";
 import { OneDeviceNote } from "./one-device-note.tsx";
-import { ACCOUNT_NAME_LENGTH, CONFIRM_REFUSED, CREATE_NOT_REMEMBERED, CREATE_PENDING, CREATE_UNCERTAIN, manualListingCount } from "./texts.ts";
+import { ACCOUNT_NAME_LENGTH, CONFIRM_REFUSED, CREATE_NOT_REMEMBERED, CREATE_PENDING, CREATE_UNCERTAIN, manualListingCount, unconfirmedCreateWarning } from "./texts.ts";
 
 /** An error as the screen says it: a host error's fixed text, or a fixed sentence; never a thrown value's text. */
 export const problemText = (e: unknown) => (e instanceof HostError ? e.message : "Wealthfolio couldn't be reached. Try again.");
@@ -75,7 +75,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
   const [loadProblem, setLoadProblem] = useState<string | undefined>(undefined);
   /** A refusal or caution about the last answer: kept through the refresh that follows it. */
   /** The notice, and the account it's about (a create's account, or a choice found saved), if any. */
-  const [noticeState, setNoticeState] = useState<{ text: string; account?: string; asksToChoose?: boolean } | undefined>(undefined);
+  const [noticeState, setNoticeState] = useState<{ text: string; account?: string; asksToChoose?: boolean; unconfirmedName?: string } | undefined>(undefined);
   const setNotice = (text: string | undefined, details?: { account?: string; asksToChoose?: boolean }) =>
     setNoticeState(text === undefined ? undefined : { text, ...details });
   const [listingRefusal, renderListingRefusal] = useState<{ isin: string; text: string }>();
@@ -243,17 +243,19 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       reconciledListings.current = fresh.listings;
       currentQuestions.current = fresh.listingQuestions;
       setState(fresh);
-      if (fresh.account) {
-        const id = fresh.account.id;
-        setNoticeState((notice) => notice?.text === CREATE_NOT_REMEMBERED && notice.account === id ? undefined : notice);
-      }
+      const pendingName = reconcileCreate(deps.locks, fresh.fingerprint, fresh, startedAt);
+      setPendingCreateName(pendingName);
+      setNoticeState((notice) => {
+        if (fresh.account && notice?.text === CREATE_NOT_REMEMBERED && notice.account === fresh.account.id) return undefined;
+        if (!notice && pendingName !== undefined) return { text: CREATE_UNCERTAIN, asksToChoose: true, unconfirmedName: pendingName };
+        return notice;
+      });
       pageReadProblem.current = undefined;
       setLoadProblem(undefined);
       // Storage is the truth now: local answers no longer stand in for it.
       setStale(false);
       setAnswered(new Set());
       setChosen(undefined);
-      setPendingCreateName(reconcileCreate(deps.locks, fresh.fingerprint, fresh, startedAt));
       readsLanded.current += 1;
       // Each open card's results ranked again against what storage says now (another card's
       // confirmation may have taken a listing it preselected), without asking the provider again.
@@ -500,6 +502,8 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     : noticeState.text === CHOSEN_ELSEWHERE ? (chosenId !== undefined ? CHOSEN_ELSEWHERE : undefined)
     : chosenId !== undefined && noticeState.asksToChoose ? (chosenId === noticeState.account ? undefined : CHOSEN_ELSEWHERE)
     : noticeState.text;
+  const unconfirmedName = pendingCreateName ?? (shownNotice === CREATE_UNCERTAIN ? noticeState?.unconfirmedName : undefined);
+  const showReadAgain = !busy && (stale || Boolean(orphanRefusal) || pendingCreateName !== undefined);
 
   return (
     <div className="flex flex-col gap-4">
@@ -514,12 +518,19 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
           }}>Dismiss</button>
         </p>}
       {shownNotice && <p role="status" className="whitespace-pre-wrap break-words text-sm">{shownNotice}</p>}
-      {(stale || orphanRefusal || pendingCreateName) && !busy && (
+      {(showReadAgain || unconfirmedName !== undefined) && (
         <p className="flex flex-wrap items-center gap-2 text-sm">
-          {stale ? STALE : pendingCreateName && <span className="min-w-0 whitespace-pre-wrap break-words">{CREATE_PENDING(pendingCreateName)}</span>}
-          <button type="button" className="underline" disabled={disabled || reading} onClick={() => void reload()}>
-            {READ_AGAIN}
-          </button>
+          {showReadAgain && stale && STALE}
+          {unconfirmedName !== undefined && (
+            <span role="status" className="min-w-0 whitespace-pre-wrap break-words">
+              {unconfirmedCreateWarning(unconfirmedName)}{pendingCreateName !== undefined && ` ${CREATE_PENDING}`}
+            </span>
+          )}
+          {showReadAgain && (
+            <button type="button" className="underline" disabled={disabled || reading} onClick={() => void reload()}>
+              {READ_AGAIN}
+            </button>
+          )}
         </p>
       )}
       {state.accountQuestion && !chosen && (
@@ -551,7 +562,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
                     // Sent (now, or earlier) and unconfirmed: it may still land, and stays pending
                     // (createAccount registered it when it was sent) until a read settles it.
                     const pendingName = r.reason === "pending" ? r.name : name;
-                    setNotice(r.reason === "uncertain" ? CREATE_UNCERTAIN(pendingName) : CREATE_PENDING(pendingName), { asksToChoose: true });
+                    setNoticeState({ text: CREATE_UNCERTAIN, asksToChoose: true, unconfirmedName: pendingName });
                     setPendingCreateName(pendingName);
                   } else if (r.reason === "changed") {
                     // Nothing was sent: another tab's choice, saved meanwhile, is the likely cause; the
