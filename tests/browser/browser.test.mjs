@@ -1114,7 +1114,10 @@ test("browser turns: while an import runs, Settings is off: Close, Keep it and R
   await etf.getByRole("textbox").fill("EXAMC");
   await etf.getByRole("button", { name: "Search", exact: true }).click();
   await etf.getByRole("radio", { name: /\bEXAMC\b/ }).check();
-  await h((isin) => window.harness.afterListingChange(isin, "fail"), ISIN.ETF);
+  await h(({ account, isin }) => {
+    const unreadableAccount = window.harness.addSavedAccount(account, "Alpha", 1);
+    window.harness.afterListingChange(isin, { unreadableAccount });
+  }, { account: await accountOf(), isin: ISIN.ETF });
   await etf.getByRole("button", { name: "Confirm this listing" }).click();
   const settings = frame.locator('section[aria-label="Settings"]');
   await settings.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();

@@ -462,13 +462,13 @@ const harness = {
       return sliceFile.apply(this, args);
     };
   },
-  afterListingChange(isin: string, action: "hold" | "fail") {
+  afterListingChange(isin: string, action: "hold" | { unreadableAccount: string }) {
     let armed = false;
     host.hooks.push((event) => {
       if (!armed && event.name === "storageSet" && event.phase === "after" && event.args[0] === listingKey(isin)) {
         armed = true;
         if (action === "hold") harness.holdCalls("listAccounts", undefined, "read-back");
-        else harness.failNext("listAccounts");
+        else harness.failAccountRecord(action.unreadableAccount);
       }
     });
   },
