@@ -6,22 +6,19 @@ import { useId, useState } from "react";
 import type { ListingOption, ListingSuggestions, OptionIssue } from "../../host/index.ts";
 
 export const OPTION_ISSUES: Record<OptionIssue, string> = {
-  "bse-scrip": "does not match the BSE scrip in the exchange table",
-  "other-isin": "exchange symbol assigned to another ISIN",
-  "not-nse": "requires NSE, or a BSE-only row in the exchange table",
-  "not-inr": "not quoted in INR",
-  "no-canonical": "Wealthfolio didn't give this result's listing",
-  "listing-taken": "already confirmed for another security",
-  "asset-taken": "its Wealthfolio asset is already another security's",
-  "unsupported-type": "its instrument type isn't a share or ETF this add-on imports",
+  "bse-scrip": "This BSE code belongs to a different listing.",
+  "other-isin": "This ticker belongs to another security.",
+  "not-nse": "Choose the NSE ticker if this security trades there.",
+  "not-inr": "Not quoted in rupees.",
+  "no-canonical": "Wealthfolio could not identify this listing.",
+  "listing-taken": "Another security already uses this listing.",
+  "asset-taken": "Another security already uses this Wealthfolio asset.",
+  "unsupported-type": "Not a tradable share or ETF.",
 };
 
-/** Whether an option is an asset Wealthfolio already has. */
-const existing = (o: ListingOption) => o.result.isExisting === true || (typeof o.result.existingAssetId === "string" && o.result.existingAssetId !== "");
-
-export const KIND_MISMATCH = "its kind doesn't match the ISIN's (a share for a fund, or a fund for a share): check the name";
-export const KIND_UNKNOWN = "an asset already in Wealthfolio, whose kind (share or fund) the search doesn't say: check the name";
-export const KIND_UNKNOWN_RESULT = "its kind (share or fund) isn't known from the search: check the name";
+export const KIND_MISMATCH = "The search result and the ISIN identify different kinds of securities. Check the name.";
+export const KIND_UNKNOWN = "Check the name to make sure this is the right share or ETF.";
+export const KIND_UNKNOWN_RESULT = KIND_UNKNOWN;
 
 const describe = (o: ListingOption) => {
   const r = o.result;
@@ -77,7 +74,10 @@ export function ListingCard({
           <fieldset className="flex flex-col gap-2">
             <legend className="sr-only">Listings</legend>
             {options.map((o, i) => {
-              const notes = [...o.blocked.map((b) => OPTION_ISSUES[b]), ...(o.kind === "differs" ? [KIND_MISMATCH] : o.kind === "unknown" ? [existing(o) ? KIND_UNKNOWN : KIND_UNKNOWN_RESULT] : [])];
+              const reason = o.blocked[0];
+              const note = reason ? OPTION_ISSUES[reason]
+                : o.kind === "differs" ? KIND_MISMATCH
+                : o.kind === "unknown" ? KIND_UNKNOWN : undefined;
               return (
                 <label key={i} className="flex items-start gap-2">
                   <input type="radio" name={group} checked={picked === i} disabled={busy || o.blocked.length > 0} onChange={() => {
@@ -86,7 +86,7 @@ export function ListingCard({
                   }} />
                   <span className="flex flex-col">
                     <span>{describe(o)}</span>
-                    {notes.length > 0 && <span className="text-muted-foreground text-sm">{notes.join("; ")}</span>}
+                    {note && <span className="text-muted-foreground text-sm">{note}</span>}
                   </span>
                 </label>
               );
