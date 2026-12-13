@@ -20,11 +20,6 @@ export const KIND_MISMATCH = "The search result and the ISIN identify different 
 export const KIND_UNKNOWN = "Check the name to make sure this is the right share or ETF.";
 export const KIND_UNKNOWN_RESULT = KIND_UNKNOWN;
 
-const describe = (o: ListingOption) => {
-  const r = o.result;
-  return [r.canonicalSymbol ?? r.symbol, r.longName ?? r.shortName, r.exchangeName ?? r.exchange].filter(Boolean).join(" · ");
-};
-
 export function ListingCard({
   isin, name, suggestions, searching, searchId, busy, problem, onSearch, onConfirm, onPick,
 }: {
@@ -74,6 +69,9 @@ export function ListingCard({
           <fieldset className="flex flex-col gap-2">
             <legend className="sr-only">Listings</legend>
             {options.map((o, i) => {
+              const { result } = o;
+              const exchange = result.exchangeName ?? result.exchange ?? result.canonicalExchangeMic;
+              const providerName = result.longName ?? result.shortName;
               const reason = o.blocked[0];
               const note = reason ? OPTION_ISSUES[reason]
                 : o.kind === "differs" ? KIND_MISMATCH
@@ -84,8 +82,9 @@ export function ListingCard({
                     setPick({ search: searchId, result: o.result });
                     onPick?.(o);
                   }} />
-                  <span className="flex flex-col">
-                    <span>{describe(o)}</span>
+                  <span className="flex min-w-0 flex-col">
+                    <span className="font-medium">{[exchange, result.canonicalSymbol ?? result.symbol].filter(Boolean).join(" · ")}</span>
+                    {providerName && <span className="truncate text-muted-foreground text-sm" title={providerName}>{providerName}</span>}
                     {note && <span className="text-muted-foreground text-sm">{note}</span>}
                   </span>
                 </label>
