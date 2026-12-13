@@ -8,7 +8,8 @@
 // refresh and any automatic check, in that order. Cancel ends the check and releases its turn.
 // File controls and competing writes stay disabled while the turn is held. The page
 // also holds the same turn during initial first-run state reads and cached re-ranking. The first-run
-// lookup can be cancelled or retried. Post-save read-backs stop after 30 seconds. Provider searches run outside
+// lookup and reconciliation can be cancelled. The page waits up to 30 seconds for targeted read-back
+// after a save. Provider searches run outside
 // that lookup turn. The page shows positions, counts and fixed text only (components/check-screen/view.ts).
 
 import { readWithinDeadline } from "../host/read-deadline.ts";

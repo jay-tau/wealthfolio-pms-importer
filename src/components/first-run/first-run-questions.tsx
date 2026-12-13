@@ -213,11 +213,13 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     try {
       const startedAt = deps.clock.monotonic();
       const current = () => !cancelled && !retired.current && epoch.current === mine && isCurrent?.() !== false;
+      let saltWrite: Promise<void> | undefined;
       const read = firstRunState(deps, statement, () => {
         if (!current()) throw new Error("selection-retired");
-      });
+      }, (write) => { saltWrite = write; });
       const fresh = await Promise.race([read, stopped]);
       if (!fresh) {
+        await saltWrite?.catch(() => undefined);
         if (!retired.current && epoch.current === mine) {
           setStale(true);
           setLoadProblem("Stopped reading Wealthfolio.");

@@ -1510,7 +1510,8 @@ Forget the account.
    now (and, taken meanwhile, shown taken, with Confirm off); a new search brings its own
    preselection. Every answer is a write that can land and lose its reply, so after each one the
    state is read again and what storage says wins (an answer whose write landed is retired; a
-   question storage reopens is asked again, over the answer just given). Until a read succeeds after
+   question storage reopens is asked again, over the answer just given). If a bulk confirmation’s
+   targeted read-back times out, reconciliation waits for a retry. Until a read succeeds after
    a write, nothing else can be answered (a lost create can't become two accounts), the questions
    can't finish, the answers this screen saw succeed are shown as answered, and a "Read Wealthfolio
    again" button retries the read without writing (also when the very first read fails); a screen a
@@ -1562,7 +1563,9 @@ Step 8's reading of the page:
   A host error while checking shows its fixed text and "Read Wealthfolio again".
 - **First run.** Step 7's questions come between reading the files and checking them. The lookup
   holds the page-wide turn through first-run state reads and local re-ranking of cached results.
-  Cancel stops the lookup or follow-up check. Read-backs after a save stop after 30 seconds.
+  Cancel stops the lookup, reconciliation, or follow-up check. If the lookup already dispatched a
+  salt write, the turn stays held until the write settles. The page waits up to 30 seconds for a
+  targeted read-back after a save.
   A failed initial read, or a failed refresh that
   leaves an answer awaiting reconciliation, offers "Read Wealthfolio again". A stale session disables
   answers until a retry succeeds. The button also stays available after a

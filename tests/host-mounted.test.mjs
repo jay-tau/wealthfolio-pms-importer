@@ -1899,6 +1899,30 @@ test("mounted: a bulk write is acknowledged when another card cannot rerank", { 
   assert.deepEqual(errors, []);
 });
 
+test("mounted: cancelling the initial lookup holds the turn until the salt write settles", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => {
+    const { host } = window.harness;
+    host.storage.delete("salt");
+    host.hooks.push(async ({ name, phase, args }) => {
+      if (name === "storageSet" && phase === "before" && args[0] === "salt") {
+        await new Promise((resolve) => { window.releaseSaltWrite = resolve; });
+      }
+    });
+    window.turns = [];
+    window.harness.firstRun(c, [a], undefined, (busy) => { window.turns.push(busy); return true; });
+  }, [CLIENT, IND]);
+  await p.waitForFunction(() => window.releaseSaltWrite);
+  await p.getByRole("button", { name: "Cancel", exact: true }).click();
+  assert.deepEqual(await p.evaluate(() => window.turns), [true]);
+  await p.evaluate(() => window.releaseSaltWrite());
+  await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
+  assert.deepEqual(await p.evaluate(() => window.turns), [true, false]);
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
 test("mounted: cancelling the initial lookup offers a retry before the pending read returns", { skip }, async () => {
   const { p, errors, quiet } = await page();
   await p.evaluate(([c, a]) => {
