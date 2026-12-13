@@ -1643,6 +1643,8 @@ Step 8's reading of the page:
   Change button. An unfinished import, unfinished Forget or unavailable account or trade proof
   prevents all listing changes and shows one reason above the table. "Read Wealthfolio again"
   beside that reason checks Settings for changes, including an operation finished elsewhere.
+  The button is off during a write. If a write starts while the retry is running, the retry sends
+  no further requests and ignores any replies still on their way.
   If proof is unavailable or expires, the table keeps the mappings it could read. An expired or
   replaced read issues no further calls. The table reads again on
   reload and on the existing refresh after writes. Pressing "Change" still runs `changeBlock` and either

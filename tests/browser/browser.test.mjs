@@ -1054,6 +1054,35 @@ test("browser turns: the old listing row's automatic search leaves the replaceme
   await row.getByRole("alert").filter({ hasText: reason }).waitFor();
 });
 
+test("browser turns: releasing an unfinished import stops a pending Settings retry", { skip }, async () => {
+  await reset();
+  await check(S01(), "release during retry setup");
+  await h(() => window.harness.failNext("checkImport"));
+  assert.equal((await pressImport("release during retry: staged")).batchOpen, "true");
+  const block = settingsBlock();
+  await block.waitFor();
+  await h((id) => {
+    window.harness.holdCalls("storageGet", "isins", "retry index");
+    window.harness.holdCalls("storageDelete", `account:${id}`, "release record");
+  }, await accountOf());
+  await block.locator("..").getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await frame.waitForFunction(() => window.harness.heldCalls("retry index") === 1);
+  await button("Release the unfinished import").click();
+  await frame.waitForFunction(() => window.harness.heldCalls("release record") === 1);
+  await frame.locator("[data-writing]").waitFor();
+  const followUps = await h(async () => {
+    const before = window.harness.calls().length;
+    window.harness.releaseCalls("retry index");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return window.harness.calls().slice(before);
+  });
+  assert.deepEqual(followUps, [], "the retry issued reads after Release claimed the turn");
+  await h(() => window.harness.releaseCalls("release record"));
+  await frame.getByText("Released: the unfinished import is cleared.", { exact: true }).waitFor();
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  assert.equal(await mappingRow(ISIN.IND).getByRole("button", { name: /^Change listing for / }).isEnabled(), true);
+});
+
 test("browser turns: a release read-back can settle while an older Settings retry is still pending", { skip }, async () => {
   await reset();
   await check(S01(), "superseded retry setup");

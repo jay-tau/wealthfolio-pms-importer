@@ -257,13 +257,17 @@ function readRows({ records }: Awaited<ReturnType<typeof readSettingsAccounts>>)
   return rows;
 }
 
+export type SettingsRefresh = {
+  read: () => Promise<unknown>;
+  abortRetry: () => void;
+};
+
 export function SettingsPanel({ deps, disabled, writing, registerRefresh, listingRechecking, dropId, onBusy, isCurrent, canOpen }: {
   deps: HostDeps;
   /** An import is running: nothing here can be pressed. */
   disabled: boolean;
   writing: boolean;
-  /** Bumped by the page when what's stored may have changed (an import ran): the panel reads again. */
-  registerRefresh: (read: () => Promise<unknown>) => void;
+  registerRefresh: (refresh: SettingsRefresh) => void;
   listingRechecking: boolean;
   dropId: number;
   isCurrent: () => boolean;
@@ -297,7 +301,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
   const [confirmation, setConfirmation] = useState<(Confirmation & { isin: string }) | undefined>(undefined);
   const [accountReadBackFailed, setAccountReadBackFailed] = useState(false);
   const [listingReadBackFailed, setListingReadBackFailed] = useState(false);
-  const refresh = useRef<AbortController | undefined>(undefined);
+  const refresh = useRef<{ controller: AbortController; manual: boolean } | undefined>(undefined);
   const lifetime = useRef<AbortController | undefined>(undefined);
 
   useLayoutEffect(() => {
@@ -305,7 +309,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
     lifetime.current = mounted;
     return () => {
       mounted.abort();
-      refresh.current?.abort();
+      refresh.current?.controller.abort();
     };
   }, []);
 
@@ -313,13 +317,13 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
     setConfirmation(undefined);
   }, [dropId]);
 
-  const read = useCallback(() => {
+  const read = useCallback((manual = false) => {
     if (!lifetime.current || lifetime.current.signal.aborted) return;
-    refresh.current?.abort();
-    const current = new AbortController();
-    refresh.current = current;
+    refresh.current?.controller.abort();
+    const controller = new AbortController();
+    refresh.current = { controller, manual };
     setStatus(undefined);
-    const { signal } = current;
+    const { signal } = controller;
     return Promise.all([
       readWithinDeadline(deps.clock, (readSignal) => readSettingsAccounts(deps.host, deps, readSignal), signal).then((accounts) => {
         if (!signal.aborted) setRows(accounts ? readRows(accounts) : null);
@@ -337,7 +341,12 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
   useEffect(() => { void read(); }, [read]);
 
   useLayoutEffect(() => {
-    registerRefresh(async () => read());
+    registerRefresh({
+      read: async () => read(),
+      abortRetry: () => {
+        if (refresh.current?.manual) refresh.current.controller.abort();
+      },
+    });
   }, [read, registerRefresh]);
 
   useEffect(() => {
@@ -400,9 +409,10 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
   const block = listingsFailed ? undefined : status?.block ?? (status === null && mappings.length > 0 ? "unprovable" : undefined);
   const readAgain = (
     <button type="button" className="underline" disabled={off} onClick={() => {
+      if (!canOpen()) return;
       setAccountReadBackFailed(false);
       setListingReadBackFailed(false);
-      void read();
+      void read(true);
     }}>{TEXT.readAgain}</button>
   );
 
