@@ -65,13 +65,13 @@ test("C1: a traded asset switched to manual pricing while the final guard reads 
   assert.equal(w.host.quotes.length, 0);
 });
 
-test("C1: the last calls before import are the final checkImport, the mark, and the repair, record and zone reads", async () => {
+test("C1: the last calls before import are the final checkImport, the mark and the dispatch reads", async () => {
   const { w, accountId } = await afterS01();
   const base = w.host.calls.length;
   assert.equal((await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S03)))).kind, "imported");
   const calls = w.host.calls.slice(base);
   const at = calls.indexOf("importActivities");
-  assert.deepEqual(calls.slice(at - 6, at + 1), ["checkImport", "storageGet", "storageSet", "storageGet", "storageGet", "timezone", "importActivities"]);
+  assert.deepEqual(calls.slice(at - 7, at + 1), ["checkImport", "storageGet", "storageSet", "storageGet", "storageGet", "storageGet", "timezone", "importActivities"]);
 });
 
 // ---------------------------------------------------------------------------------------------------

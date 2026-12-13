@@ -31,6 +31,9 @@ type FixPreview = Extract<FixInput, { isin: string }>;
 type FixFailure = Extract<Awaited<ReturnType<typeof runListingFix>>, { ok: false }>;
 
 function fixFailure({ reason, waitMs }: FixFailure): string {
+  if (reason === "delete-pending") return waitMs === undefined
+    ? "A delete may still finish. Try again in a few minutes."
+    : `A delete may still finish. Wait at least ${Math.ceil(waitMs / 60_000)} min, then try again.`;
   if (waitMs !== undefined) return `An import may still finish. Wait at least ${Math.ceil(waitMs / 60_000)} min, then try again.`;
   if (reason === "account-hidden") return "Unarchive or activate the account in Wealthfolio, then try again.";
   if (reason === "delete-incomplete") return "Wealthfolio didn’t confirm all the deletions. Use Finish fixing the listing to continue.";
@@ -288,6 +291,7 @@ function MappingRow({ deps, row, blocked, canFix, replacementPlan, reviewChoice,
                   <p className="font-medium">Switch from {listing.symbol} to {preview.option.listing?.symbol}?</p>
                   <p>Activities you entered separately stay. Edits and notes on imported activities are deleted with them.</p>
                   <p>Unarchive any accounts holding PMS trades before you continue.</p>
+                  <p>Run Fix listing in one tab and close other Wealthfolio windows while it runs. A change in another tab can still land during the fix.</p>
                   <ul className="list-disc pl-5">
                     {preview.accounts.map(({ id, count, name }) => <li key={id}>{name} · {count} current {count === 1 ? "activity" : "activities"}</li>)}
                   </ul>

@@ -48,7 +48,7 @@ import { type RecordRead, UNREADABLE_RECORD, clientKey, readIntervals, readRecor
 export interface Blocker {
   code:
     | "listing-block-deal" | "listing-needed" | "listing-taken" | "asset-missing" | "asset-deleted" | "asset-bound-deleted" | "asset-deleted-meanwhile" | "asset-changed" | "asset-manual" | "asset-substituted" | "asset-unmapped" | "asset-ambiguous" | "asset-taken" | "asset-shared"
-    | "asset-unbound" | "import-pending" | "future-dated" | "holdings-unverifiable" | "chosen-elsewhere" | "fixing-listing";
+    | "asset-unbound" | "import-pending" | "future-dated" | "holdings-unverifiable" | "chosen-elsewhere" | "fixing-listing" | "fix-deleting";
   security?: number;
   recordIds?: string[];
 }
@@ -250,6 +250,7 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
   if (fix && (record.kind !== "ok" || !record.record.batch || fix.plan.accounts.some(({ id }) => id === accountId))) {
     return early(accountId, statement, isins, record, salt, reads, [{ code: "fixing-listing" }]);
   }
+  if (fix?.plan.deleting) return early(accountId, statement, isins, record, salt, reads, [{ code: "fix-deleting" }]);
   if (record.kind === "unreadable" || (record.kind === "ok" && record.record.forgetting === true)) return early(accountId, statement, isins, record, salt, reads);
 
   let timezoneNow: string | undefined;

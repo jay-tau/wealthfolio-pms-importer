@@ -25,6 +25,7 @@ export const BLOCKER_TEXTS: Record<Blocker["code"], string> = {
   "holdings-unverifiable": "This drop's values are too large for Wealthfolio's holdings to be checked to the paisa",
   "chosen-elsewhere": "These statements' saved account choice doesn't name this account (another tab chose another account, perhaps): drop the files again",
   "fixing-listing": "Finish fixing the listing in Settings first.",
+  "fix-deleting": "Fix listing is deleting activities. Wait for it to finish, then check the drop again.",
 };
 
 export const blockerText = (b: Blocker): string => BLOCKER_TEXTS[b.code];

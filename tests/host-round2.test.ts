@@ -121,7 +121,8 @@ test("C2: the batch is marked submitted, with the instant, right before the last
   assert.deepEqual(marks, [undefined, w.clock.now(), w.clock.now(), undefined]);
   const calls = w.host.calls.slice(base);
   const imp = calls.indexOf("importActivities");
-  assert.deepEqual(calls.slice(imp - 5, imp + 1), ["storageGet", "storageSet", "storageGet", "storageGet", "timezone", "importActivities"], "record, mark, repair key, submitted record, zone, import");
+  assert.deepEqual(calls.slice(imp - 6, imp + 1), ["storageGet", "storageSet", "storageGet", "storageGet", "storageGet", "timezone", "importActivities"],
+    "record, mark, repair key, submitted record, repair revision, zone, import");
 });
 
 test("C2: a batch handed to import is never released: only the same drop recovers it", async () => {

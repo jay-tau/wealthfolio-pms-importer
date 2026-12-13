@@ -1,6 +1,6 @@
 import { isIsin } from "../wealthspectrum/csv.ts";
 import { listActivitiesOf } from "./accounts.ts";
-import type { HostDeps } from "./deps.ts";
+import { type HostDeps, SEND_WINDOW_MS } from "./deps.ts";
 import { forgetAccountHeld, forgetHold, visibleAccount, visibleActivities } from "./forget.ts";
 import { type Affected, type FixPlan, planText, readListingFix } from "./listing-fix-plan.ts";
 import {
@@ -10,9 +10,9 @@ import {
 } from "./listings.ts";
 import { accountLockKey } from "./lock.ts";
 import { isAddonRow } from "./normalise.ts";
-import type { HostPort } from "./port.ts";
+import { type HostPort, secureUuid } from "./port.ts";
 import { groupStarts } from "./probe.ts";
-import { FIX_LISTING_KEY, readRecord, storageDelete, storageRead, storageWrite } from "./storage.ts";
+import { FIX_LISTING_KEY, FIX_REVISION_KEY, readRecord, storageDelete, storageRead, storageWrite } from "./storage.ts";
 
 export { readListingFix } from "./listing-fix-plan.ts";
 
@@ -20,7 +20,7 @@ type FixPreview = Omit<FixPlan, "accounts"> & { accounts: (Affected & { name: st
 type FixInput = FixPreview | { replacement: ListingOption; expected: string };
 type FixFailure = {
   ok: false;
-  reason: Extract<ConfirmResult, { ok: false }>["reason"] | "account-hidden" | "delete-incomplete" | "target-changed" | "linked-activity" | "name-pending" | "review-accounts";
+  reason: Extract<ConfirmResult, { ok: false }>["reason"] | "account-hidden" | "delete-incomplete" | "delete-pending" | "target-changed" | "linked-activity" | "name-pending" | "review-accounts";
   waitMs?: number;
 };
 type FixResult<T> = { ok: true; value: T } | FixFailure;
@@ -137,13 +137,41 @@ export function previewListingFix(deps: HostDeps, isin: string, old: StoredListi
 
 async function clearAccount(deps: HostDeps, plan: FixPlan, text: string, affected: Affected) {
   const { host } = deps;
-  const { id, generation } = affected;
+  const { id } = affected;
   groupStarts("fix-delete");
   if ((await inspect(deps, plan.old, plan)).length) throw new Stop("review-accounts");
   await checkChoice(host, plan.isin, plan.old, plan.option);
-  if ((await storageRead(host, listingKey(plan.isin))) !== serializeListing(plan.old)) throw new Stop("changed");
+  const old = serializeListing(plan.old);
+  if ((await storageRead(host, listingKey(plan.isin))) !== old) throw new Stop("changed");
   if ((await storageRead(host, FIX_LISTING_KEY)) !== text) throw new Stop("changed");
+  const at = deps.clock.now();
+  if (!Number.isSafeInteger(at) || at < 0) throw new Stop("changed");
+  const token = secureUuid();
+  const marked = planText({ ...plan, deleting: [id, token, at] });
+  const started = deps.clock.monotonic();
+  deps.holds.marked(token, started);
+  let recordText: string | null;
+  try {
+    await storageWrite(host, FIX_LISTING_KEY, marked);
+    // An outside recovery may have started while the marker was being saved.
+    if ((await repairAccounts(deps, plan)).unreadable) throw new Stop("unprovable");
+    recordText = await deleteActivities(deps, plan, marked, affected, started);
+  } finally {
+    if ((await storageRead(host, FIX_LISTING_KEY)) === marked) await storageWrite(host, FIX_LISTING_KEY, text);
+  }
+  const outcome = await forgetAccountHeld(deps, id, text, recordText);
+  if (outcome.kind === "account-hidden") throw new Stop("account-hidden");
+  if (outcome.kind === "activities-remain") throw new Stop("delete-incomplete");
+  if (outcome.kind === "failed") throw outcome.error;
+  if (outcome.kind !== "forgotten" && outcome.kind !== "nothing") throw new Stop("changed");
+}
+
+async function deleteActivities(deps: HostDeps, plan: FixPlan, marked: string, { id, generation }: Affected, started: number) {
+  const { host } = deps;
   if (!(await visibleAccount(host, id))) throw new Stop("account-hidden");
+  // shortcut: another tab can act during a host call, tighten this when storage can compare and swap.
+  if ((await storageRead(host, FIX_LISTING_KEY)) !== marked ||
+    (await storageRead(host, listingKey(plan.isin))) !== serializeListing(plan.old)) throw new Stop("changed");
   const record = await readRecord(host, id, deps);
   if (record.kind === "unreadable") throw new Stop("unprovable");
   if (record.kind === "ok" && record.record.generation !== generation) throw new Stop("review-accounts");
@@ -153,6 +181,7 @@ async function clearAccount(deps: HostDeps, plan: FixPlan, text: string, affecte
   const ids = deleteIds(await listActivitiesOf(host, id), id);
   if (ids.length && record.kind === "none" && generation !== null) throw new Stop("review-accounts");
   if (ids.length) {
+    if (deps.clock.monotonic() - started > SEND_WINDOW_MS) throw new Stop("changed");
     let complete = false;
     try {
       const { deleted, errors } = await host.deleteActivities(ids);
@@ -166,11 +195,7 @@ async function clearAccount(deps: HostDeps, plan: FixPlan, text: string, affecte
     const remaining = deleteIds(left, id);
     if (!complete || remaining.length > 0) throw new Stop("delete-incomplete");
   }
-  const outcome = await forgetAccountHeld(deps, id, text, record.kind === "none" ? null : record.text);
-  if (outcome.kind === "account-hidden") throw new Stop("account-hidden");
-  if (outcome.kind === "activities-remain") throw new Stop("delete-incomplete");
-  if (outcome.kind === "failed") throw outcome.error;
-  if (outcome.kind !== "forgotten" && outcome.kind !== "nothing") throw new Stop("changed");
+  return record.kind === "none" ? null : record.text;
 }
 
 async function accountsAreClear(deps: HostDeps, plan: FixPlan) {
@@ -183,12 +208,34 @@ async function accountsAreClear(deps: HostDeps, plan: FixPlan) {
   return true;
 }
 
+async function finishPlan(host: HostPort, text: string, isin: string, mapping: string | null) {
+  if ((await storageRead(host, FIX_LISTING_KEY)) !== text) throw new Stop("changed");
+  await storageWrite(host, FIX_REVISION_KEY, secureUuid());
+  if ((await storageRead(host, listingKey(isin))) !== mapping ||
+    (await storageRead(host, FIX_LISTING_KEY)) !== text) throw new Stop("changed");
+  try {
+    await storageDelete(host, FIX_LISTING_KEY);
+  } catch (e) {
+    if ((await storageRead(host, FIX_LISTING_KEY)) !== null) throw e;
+  }
+  if ((await storageRead(host, FIX_LISTING_KEY)) !== null) throw new Stop("changed");
+}
+
 /** A confirmation supplies newly approved accounts or a replacement choice. A retry uses the saved plan. */
 export function runListingFix(deps: HostDeps, input?: FixInput): Promise<FixResult<{ listing: StoredListing; accountsClear: boolean }>> {
   const { host, locks } = deps;
   return locks.run(FIX_LISTING_KEY, () => attempt(async () => {
     await locks.run(LISTINGS_LOCK, async () => {
       if (!(await waitForListingNames(deps))) throw new Stop("name-pending");
+      const active = await readListingFix(host);
+      if (active?.plan.deleting) {
+        const [, token, at] = active.plan.deleting;
+        const wait = deps.holds.remaining(token, at, deps.clock);
+        if (wait !== undefined) throw new Stop("delete-pending", wait);
+        if ((await storageRead(host, FIX_LISTING_KEY)) !== active.text) throw new Stop("changed");
+        await storageWrite(host, FIX_LISTING_KEY, planText({ ...active.plan, deleting: undefined }));
+        if (input) throw new Stop("changed");
+      }
       if (!input) return;
       if ("replacement" in input) {
         const saved = await readListingFix(host);
@@ -205,9 +252,12 @@ export function runListingFix(deps: HostDeps, input?: FixInput): Promise<FixResu
       if (!current.ok) throw new Stop(current.reason, current.waitMs);
       const text = planText(preview);
       if (planText(current.value) !== text || current.value.accounts.some(({ name }, i) => name !== preview.accounts[i].name)) throw new Stop("changed");
-      if ((await storageRead(host, listingKey(preview.isin))) !== serializeListing(preview.old)) throw new Stop("changed");
       const saved = preview.expected ? await readListingFix(host) : undefined;
       if (saved?.text !== preview.expected) throw new Stop("changed");
+      if (!saved) {
+        if ((await storageRead(host, FIX_LISTING_KEY)) !== null) throw new Stop("fixing");
+        await storageWrite(host, FIX_REVISION_KEY, secureUuid());
+      }
       const accounts = await repairAccounts(deps, saved?.plan);
       if (accounts.unreadable) throw new Stop("unprovable");
       for (const { id, generation } of preview.accounts) {
@@ -215,18 +265,23 @@ export function runListingFix(deps: HostDeps, input?: FixInput): Promise<FixResu
         if (!entry || !entry.account.isActive || entry.account.isArchived) throw new Stop("account-hidden");
         if ((entry.read.kind === "ok" ? entry.read.record.generation : null) !== generation) throw new Stop("changed");
       }
+      if ((await storageRead(host, listingKey(preview.isin))) !== serializeListing(preview.old)) throw new Stop("changed");
       if ((await storageRead(host, FIX_LISTING_KEY)) !== (preview.expected ?? null)) throw new Stop("fixing");
       const unchanged = saved?.plan.accounts.filter(({ id }) => !preview.accounts.some((a) => a.id === id)) ?? [];
       await storageWrite(host, FIX_LISTING_KEY, planText({ ...preview, accounts: [...unchanged, ...preview.accounts] }));
     });
     const saved = await readListingFix(host);
-    if (!saved) throw new Stop("changed");
+    if (!saved || saved.plan.deleting) throw new Stop("changed");
     const { plan, text } = saved;
     const { isin, old, option } = plan;
     const next = option.listing;
     const mapping = await storageRead(host, listingKey(isin));
     const committed = mapping === serializeListing(next);
-    if (!committed && mapping !== serializeListing(old)) throw new Stop("changed");
+    if (!committed && mapping !== serializeListing(old)) {
+      // A delayed plan write can land after another tab has moved on to a different listing.
+      await finishPlan(host, text, isin, mapping);
+      throw new Stop("changed");
+    }
     if (!committed) {
       for (const account of plan.accounts) {
         await locks.run(accountLockKey(account.id), () => clearAccount(deps, plan, text, account));
@@ -245,15 +300,8 @@ export function runListingFix(deps: HostDeps, input?: FixInput): Promise<FixResu
     const accountsClear = await accountsAreClear(deps, plan);
     if ((await listingOwner(host, next)) !== isin ||
       (await storageRead(host, listingOwnerKey(old.exchangeMic, old.symbol))) === isin ||
-      (old.assetId !== undefined && (await storageRead(host, assetOwnerKey(old.assetId))) === isin) ||
-      (await storageRead(host, listingKey(isin))) !== serializeListing(next)) throw new Stop("changed");
-    if ((await storageRead(host, FIX_LISTING_KEY)) !== text) throw new Stop("changed");
-    try {
-      await storageDelete(host, FIX_LISTING_KEY);
-    } catch (e) {
-      if ((await storageRead(host, FIX_LISTING_KEY)) !== null) throw e;
-    }
-    if ((await storageRead(host, FIX_LISTING_KEY)) !== null) throw new Stop("changed");
+      (old.assetId !== undefined && (await storageRead(host, assetOwnerKey(old.assetId))) === isin)) throw new Stop("changed");
+    await finishPlan(host, text, isin, serializeListing(next));
     return { listing: result.listing, accountsClear };
   }));
 }

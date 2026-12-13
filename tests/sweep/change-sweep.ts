@@ -648,10 +648,10 @@ async function cleanRun(op: Op, base: Ctx): Promise<Clean> {
   const imp = calls.findIndex((call) => call.name === "importActivities");
   let exception: Clean["exception"];
   if (imp >= 0) {
-    assert.deepEqual(calls.slice(imp - 6, imp).map((call) => call.name),
-      ["checkImport", "storageGet", "storageSet", "storageGet", "storageGet", "timezone"],
-      `${op.name}: final trade check, mark, repair key, submitted record and zone, then import`);
-    exception = { after: imp - 5, through: imp + 1 };
+    assert.deepEqual(calls.slice(imp - 7, imp).map((call) => call.name),
+      ["checkImport", "storageGet", "storageSet", "storageGet", "storageGet", "storageGet", "timezone"],
+      `${op.name}: final trade check, mark, submitted record, repair keys and zone, then import`);
+    exception = { after: imp - 6, through: imp + 1 };
   }
   const broken: string[] = [];
   invariants(c, `${op.name}: the clean run`, broken);

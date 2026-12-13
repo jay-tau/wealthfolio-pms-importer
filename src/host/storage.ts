@@ -6,6 +6,7 @@
 //   client:<fingerprint>                       the account chosen for this client (§8 step 2)
 //   isin:<ISIN>, listing:…, asset:…            confirmed listings and their owners (listings.ts)
 //   listing-name:<ISIN>                        [listing identity text, display name] (Settings only)
+//   fix-listing, fix-listing-revision           the pending repair and its durable revision
 //
 // Writes are checked against Wealthfolio's key charset and its 250,000-byte payload limit before
 // they're sent, so a write the host would refuse is a typed error here first. A value read back
@@ -26,6 +27,7 @@ import type { KeyedQueue } from "./lock.ts";
 
 export const SALT_KEY = "salt";
 export const FIX_LISTING_KEY = "fix-listing";
+export const FIX_REVISION_KEY = "fix-listing-revision";
 const SALT = /^[0-9a-f]{64}$/;
 /** Wealthfolio's storage keys (v3.13.1, `validate_storage_key`): 1 to 128 of A–Z a–z 0–9 _ . : - */
 export const STORAGE_KEY = new RegExp(`^[A-Za-z0-9_.:-]{1,${MAX_STORAGE_KEY_LENGTH}}$`);

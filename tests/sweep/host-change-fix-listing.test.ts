@@ -4,7 +4,7 @@ import { accountKey, serializeRecord } from "../../src/core/index.ts";
 import { IMPORT_SETTLED_MS } from "../../src/host/deps.ts";
 import type { CallName } from "../../src/host/fake.ts";
 import { readListingFix, runListingFix } from "../../src/host/fix-listing.ts";
-import { readListing } from "../../src/host/listings.ts";
+import { listingKey, readListing } from "../../src/host/listings.ts";
 import { FIX_LISTING_KEY, readRecord } from "../../src/host/storage.ts";
 import { assertListingFixed, listingRepairWorld } from "../support/fix-listing.ts";
 import { IND, restart } from "../support/host-world.ts";
@@ -48,6 +48,11 @@ test("Fix listing resumes after an interruption before or after every host call"
       const pending = await readListingFix(f.host);
       const deps = restart(f.w).deps;
       if (pending) {
+        if (pending.plan.deleting) {
+          const waiting = await runListingFix(deps);
+          assert.ok(!waiting.ok && waiting.reason === "delete-pending" && waiting.waitMs, point);
+          f.w.clock.advance(IMPORT_SETTLED_MS + 1);
+        }
         assert.equal((await runListingFix(deps)).ok, true, point);
       } else if (mapping?.symbol === f.old.symbol) {
         assert.equal(f.host.rows.length, originalIds.size, point);
@@ -73,7 +78,12 @@ test("Fix listing handles a batch racing plan creation and every edge of the fin
   assert.ok(fromWrite >= 0);
   const lastPreflightRecord = write - 1 - fromWrite;
   const deletion = trace.findIndex(({ name }) => name === "deleteActivities");
-  assert.deepEqual(trace.slice(deletion - 2, deletion + 1).map(({ name }) => name), ["storageGet", "listActivities", "deleteActivities"]);
+  assert.deepEqual(trace.slice(deletion - 4, deletion), [
+    { name: "storageGet", key: FIX_LISTING_KEY },
+    { name: "storageGet", key: listingKey(IND) },
+    { name: "storageGet", key: accountKey(clean.id) },
+    { name: "listActivities", key: clean.id },
+  ]);
 
   for (const index of [lastPreflightRecord, deletion - 2, deletion - 1, deletion]) {
     for (const phase of ["before", "after"]) {

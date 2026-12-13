@@ -767,6 +767,7 @@ test("browser listings: Fix listing previews the reset, takes the write turn, an
   await dialog.getByText("Approval covers all activities from this add-on in these accounts at the time of deletion.").waitFor();
   assert.match(await dialog.textContent(), /Activities you entered separately stay\. Edits and notes on imported activities are deleted/);
   assert.match(await dialog.textContent(), /Unarchive any accounts holding PMS trades/);
+  await dialog.getByText("Run Fix listing in one tab and close other Wealthfolio windows while it runs. A change in another tab can still land during the fix.", { exact: true }).waitFor();
   assert.equal(await h(() => window.harness.snapshot()), before);
   await dialog.getByRole("button", { name: "Keep it as it is" }).click();
   assert.equal(await h(() => window.harness.snapshot()), before);

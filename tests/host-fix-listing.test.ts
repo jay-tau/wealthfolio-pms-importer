@@ -5,12 +5,20 @@ import { accountKey, serializeRecord } from "../src/core/index.ts";
 import { manualClock } from "../src/host/fake.ts";
 import { previewListingFix, readListingFix, runListingFix } from "../src/host/fix-listing.ts";
 import { IMPORT_SETTLED_MS, KeyedQueue, assetOwnerKey, changeBlock, confirmListing, evaluateDrop, firstRunState, forgetAccount, importDrop, listingKey, listingNameKey, listingOwnerKey, readListing, readRecord, repairListing, searchListings, writeRecord } from "../src/host/index.ts";
-import { FIX_LISTING_KEY } from "../src/host/storage.ts";
+import { FIX_LISTING_KEY, FIX_REVISION_KEY } from "../src/host/storage.ts";
 import { assertListingFixed, listingRepairWorld } from "./support/fix-listing.ts";
 import { ETF, IND, POW, TEX, answerFirstRun, drop, restart, statementOf } from "./support/host-world.ts";
 
 const nextDrop = () => statementOf(["transaction-statement", "bank-book", "open-lots", "capital-gain-loss"]
   .map((name) => `s03-next-day/${name}.csv`));
+
+function gate() {
+  let entered!: () => void;
+  let release!: () => void;
+  const ready = new Promise<void>((resolve) => { entered = resolve; });
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  return { ready, release, park: () => { entered(); return wait; } };
+}
 
 test("Fix listing scopes the reset to every account holding the old asset or listing", async () => {
   const f = await listingRepairWorld();
@@ -334,13 +342,6 @@ test("an import held before marking cannot send while the repair's delete is out
   assert.equal(preview.ok, true);
   const screen = await evaluateDrop(f.deps, f.id, nextDrop());
   assert.ok(screen.importable);
-  const gate = () => {
-    let entered!: () => void;
-    let release!: () => void;
-    const ready = new Promise<void>((resolve) => { entered = resolve; });
-    const wait = new Promise<void>((resolve) => { release = resolve; });
-    return { ready, release, park: () => { entered(); return wait; } };
-  };
   const plan = gate(), mark = gate(), deletion = gate();
   f.host.hooks.push(({ name, phase, args }) => {
     if (phase !== "before") return;
@@ -388,6 +389,196 @@ test("dispatch also requires the exact submitted record after the mark write", a
   const result = await importDrop(f.deps, screen);
   assert.ok(result.kind === "failed" && result.error.code === "record-changed");
   assert.equal(f.host.calls.slice(base).includes("importActivities"), false);
+});
+
+test("a stale repair cannot delete after another tab switches the mapping", { timeout: 3_000 }, async () => {
+  const f = await listingRepairWorld();
+  const orphan = f.affected[1];
+  const preview = await f.preview();
+  assert.equal(preview.ok, true);
+  const pendingWrite = gate();
+  let parked = false;
+  f.host.hooks.push(({ name, phase, args }) => {
+    if (!parked && phase === "before" && name === "storageSet" && args[0] === FIX_LISTING_KEY &&
+      JSON.parse(String(args[1]))[6]?.[0] === orphan) {
+      parked = true;
+      return pendingWrite.park();
+    }
+  });
+  const stale = runListingFix(f.deps, preview.value);
+  const moved = f.kept.find(({ assetId }) => assetId === f.unchanged.assetId)!;
+  try {
+    await pendingWrite.ready;
+    assert.equal((await runListingFix({ ...f.deps, locks: new KeyedQueue() })).ok, true);
+    assert.equal(await readListingFix(f.host), undefined);
+    moved.accountId = orphan;
+  } finally {
+    pendingWrite.release();
+  }
+  assert.ok(!(await stale).ok);
+  assert.deepEqual(f.host.addonRows(orphan), [moved]);
+  const resumed = await runListingFix(f.deps);
+  assert.ok(resumed.ok && !resumed.value.accountsClear);
+  await assertListingFixed(f);
+});
+
+test("a disappearing delete marker stops the final activity read", async () => {
+  const f = await listingRepairWorld(false);
+  const preview = await f.preview();
+  assert.equal(preview.ok, true);
+  let marked = false;
+  f.host.hooks.push(({ name, phase, args }) => {
+    if (name === "storageSet" && phase === "after" && args[0] === FIX_LISTING_KEY && JSON.parse(String(args[1]))[6]) marked = true;
+    if (marked && name === "storageGet" && phase === "before" && args[0] === FIX_LISTING_KEY) f.host.storage.delete(FIX_LISTING_KEY);
+  });
+  const result = await runListingFix(f.deps, preview.value);
+  assert.ok(!result.ok && result.reason === "changed");
+  assert.ok(f.host.addonRows(f.id).length > 0);
+  assert.ok(!f.host.calls.includes("deleteActivities"));
+});
+
+test("Finish releases a delayed plan after another tab moves on to a different listing", async () => {
+  const f = await listingRepairWorld();
+  const preview = await f.preview();
+  assert.equal(preview.ok, true);
+  f.host.deleteMode = "reject";
+  assert.equal((await runListingFix(f.deps, preview.value)).ok, false);
+  const stale = (await readListingFix(f.host))!;
+  f.host.deleteMode = "normal";
+  const otherTab = { ...f.deps, locks: new KeyedQueue() };
+  assert.equal((await runListingFix(otherTab)).ok, true);
+  const asset = f.host.addAsset({ symbol: "EXFIXTHIRD" });
+  const option = (await searchListings(f.host, IND, asset.symbol)).options.find((o) => o.result.existingAssetId === asset.id)!;
+  assert.equal((await confirmListing(f.host, otherTab.locks, IND, option, otherTab)).ok, true);
+  const moved = f.kept.find(({ assetId }) => assetId === f.unchanged.assetId)!;
+  moved.accountId = f.affected[1];
+  f.host.storage.set(FIX_LISTING_KEY, stale.text);
+  const calls = f.host.calls.length;
+  const result = await runListingFix(f.deps);
+  assert.ok(!result.ok && result.reason === "changed");
+  assert.equal(await readListingFix(f.host), undefined);
+  assert.ok(!f.host.calls.slice(calls).includes("deleteActivities"));
+  await assertListingFixed({ ...f, assets: f.host.assets, option });
+});
+
+test("a new generation between the marker and final record read needs fresh approval", async () => {
+  const f = await listingRepairWorld();
+  const orphan = f.affected[1];
+  const oldRecord = await readRecord(f.host, f.id);
+  assert.equal(oldRecord.kind, "ok");
+  const preview = await f.preview();
+  assert.equal(preview.ok, true);
+  assert.equal(preview.value.accounts.find(({ id }) => id === orphan)?.generation, null);
+  const generation = "example-new-generation";
+  let changed = false;
+  f.host.hooks.push(({ name, phase, args }) => {
+    if (name !== "storageGet" || phase !== "after" || args[0] !== listingKey(IND) || changed) return;
+    const plan = JSON.parse(f.host.storage.get(FIX_LISTING_KEY) ?? "[]");
+    if (plan[6]?.[0] !== orphan) return;
+    changed = true;
+    f.host.storage.set(accountKey(orphan), serializeRecord({ ...oldRecord.record, generation, intervalDates: [] }));
+  });
+  const result = await runListingFix(f.deps, preview.value);
+  assert.ok(changed && !result.ok && result.reason === "review-accounts");
+  assert.equal(f.host.addonRows(orphan).length, 1);
+  assert.equal((await readListing(f.host, IND))?.symbol, f.old.symbol);
+  const pending = (await readListingFix(f.host))!;
+  const review = await previewListingFix(f.deps, IND, f.old, f.option, undefined, pending.text);
+  assert.equal(review.ok, true);
+  assert.deepEqual(review.value.accounts.map(({ id, generation }) => [id, generation]), [[orphan, generation]]);
+  assert.equal((await runListingFix(f.deps, review.value)).ok, true);
+  await assertListingFixed(f);
+});
+
+test("an import held before marking cannot send after the repair has finished", { timeout: 3_000 }, async () => {
+  const f = await listingRepairWorld(false);
+  const preview = await f.preview();
+  assert.equal(preview.ok, true);
+  const screen = await evaluateDrop(f.deps, f.id, nextDrop());
+  assert.ok(screen.importable);
+  const plan = gate(), mark = gate();
+  f.host.hooks.push(({ name, phase, args }) => {
+    if (phase !== "before" || name !== "storageSet") return;
+    if (args[0] === FIX_LISTING_KEY) return plan.park();
+    if (args[0] === accountKey(f.id) && String(args[1]).includes('"submittedAt"')) return mark.park();
+  });
+  assert.equal(f.host.storage.has(FIX_REVISION_KEY), false);
+  const base = f.host.calls.length;
+  const fixing = runListingFix(f.deps, preview.value);
+  try {
+    await plan.ready;
+    const started = f.host.storage.get(FIX_REVISION_KEY);
+    assert.ok(started);
+    const importing = importDrop({ ...f.deps, locks: new KeyedQueue() }, screen);
+    await mark.ready;
+    plan.release();
+    assert.equal((await fixing).ok, true);
+    assert.equal(f.host.storage.has(FIX_LISTING_KEY), false);
+    assert.ok(f.host.storage.get(FIX_REVISION_KEY));
+    assert.notEqual(f.host.storage.get(FIX_REVISION_KEY), started);
+    mark.release();
+    const result = await importing;
+    assert.ok(result.kind === "failed" && result.error.code === "repair-changed");
+    assert.ok(!f.host.calls.slice(base).includes("importActivities"));
+  } finally {
+    plan.release();
+    mark.release();
+  }
+  f.host.hooks.length = 0;
+  assert.equal((await forgetAccount(f.deps, f.id)).kind, "import-pending");
+  f.w.clock.advance(IMPORT_SETTLED_MS + 1);
+  assert.equal((await forgetAccount(f.deps, f.id)).kind, "forgotten");
+  await assertListingFixed(f);
+  assert.equal((await drop(f.w, f.id, f.statement)).outcome.kind, "imported");
+});
+
+test("an outside batch that stages during a delete can recover after the marker clears", { timeout: 3_000 }, async () => {
+  const f = await listingRepairWorld(false);
+  const statement = { ...f.statement, clientCode: "EXAMPLE OUTSIDE RECOVERY" };
+  const second = await answerFirstRun(f.w, statement);
+  const outside = { ...f.deps, locks: new KeyedQueue() };
+  const screen = await evaluateDrop(outside, second, statement);
+  assert.ok(screen.importable);
+  const preview = await f.preview();
+  assert.equal(preview.ok, true);
+  const plan = gate(), stage = gate(), deletion = gate();
+  f.host.hooks.push(({ name, phase, args }) => {
+    if (phase !== "before") return;
+    if (name === "storageSet" && args[0] === FIX_LISTING_KEY) return plan.park();
+    if (name === "storageSet" && args[0] === accountKey(second)) return stage.park();
+    if (name === "deleteActivities") return deletion.park();
+  });
+  f.host.deleteMode = "reject";
+  const fixing = runListingFix(f.deps, preview.value);
+  try {
+    await plan.ready;
+    const staging = importDrop(outside, screen);
+    await stage.ready;
+    plan.release();
+    await deletion.ready;
+    assert.equal((await readListingFix(f.host))?.plan.deleting?.[0], f.id);
+    stage.release();
+    const result = await staging;
+    assert.ok(result.kind === "failed" && result.error.code === "fix-deleting");
+    const checked = await evaluateDrop(outside, second, statement);
+    assert.ok(!checked.importable && checked.blockers.some(({ code }) => code === "fix-deleting"));
+  } finally {
+    plan.release();
+    stage.release();
+    deletion.release();
+  }
+  const result = await fixing;
+  assert.ok(!result.ok && result.reason === "delete-incomplete");
+  f.host.hooks.length = 0;
+  assert.equal((await readListingFix(f.host))?.plan.deleting, undefined);
+  assert.equal((await drop(f.w, second, statement)).outcome.kind, "imported");
+  const saved = (await readListingFix(f.host))!;
+  const reviewed = await previewListingFix(f.deps, IND, f.old, f.option, undefined, saved.text);
+  assert.equal(reviewed.ok, true);
+  f.host.deleteMode = "normal";
+  assert.equal((await runListingFix(f.deps, reviewed.value)).ok, true);
+  assert.equal(f.host.addonRows(second).length, 0);
+  await assertListingFixed(f);
 });
 
 test("a Forget that raced the repair can finish outside it, while a new Forget still waits", async () => {

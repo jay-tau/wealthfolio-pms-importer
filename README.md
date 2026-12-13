@@ -125,6 +125,8 @@ Unarchive any accounts holding PMS trades before fixing a listing, including acc
 trades into. Wealthfolio hides their activities while they are archived. Finish or release an
 unfinished import before starting a fix.
 
+Run Fix listing in one tab and close other Wealthfolio windows while it runs. A change in another tab can still land during the fix.
+
 If the fix stops partway through, choose **Finish fixing the listing** in Settings. If the
 replacement asset disappears before the listing switches, use **Pick another listing…** to
 continue with the accounts already cleared. If an account's import history changed, use
