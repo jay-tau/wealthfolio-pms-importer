@@ -795,8 +795,8 @@ export async function realhost(work, {
   } };
 }
 
-export function seededListingLabel(symbol) {
-  return new RegExp(`^NSE · ${RegExp.escape(symbol)}(?: |$)`);
+export function seededListingSelector(symbol) {
+  return `input[type="radio"][data-mic="XNSE"][data-symbol="${symbol.replace(/[^a-zA-Z0-9_-]/gu, (char) => `\\${char.codePointAt(0).toString(16)} `)}"]`;
 }
 
 export async function driveDrop(frame, files, symbols, { pressImport = true, detail = false } = {}) {
@@ -828,7 +828,7 @@ export async function driveDrop(frame, files, symbols, { pressImport = true, det
       const isin = description?.match(/^ISIN ([A-Z0-9]{12})\./)?.[1];
       const symbol = symbols[isin];
       if (!symbol) throw new Error("listing-card");
-      const radio = card.getByRole("radio", { name: seededListingLabel(symbol) }).first();
+      const radio = card.locator(seededListingSelector(symbol)).first();
       if (!(await radio.count())) {
         const input = card.getByRole("textbox");
         if ((await input.count()) && (await input.isEnabled())) {

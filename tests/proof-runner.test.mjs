@@ -1,4 +1,4 @@
-import { seededListingLabel } from "../spike/realhost-runner.mjs";
+import { seededListingSelector } from "../spike/realhost-runner.mjs";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
@@ -285,10 +285,7 @@ test("relay checks every upstream connection and latches a route change before d
   assert.deepEqual(calls, ["route", "dial", "route", "dial", "route", "relay close", "container", "bridge", "browser"]);
 });
 
-test("the real-host listing picker matches the exact seeded NSE ticker", () => {
-  const label = seededListingLabel("EX.A");
-  assert.match("NSE · EX.A MADE-UP EX.A", label);
-  assert.match("NSE · EX.A", label);
-  for (const other of ["EX.A · NSE", "BSE · EX.A", "NSE · EX.A-BL", "NSE · EXXA"])
-    assert.doesNotMatch(other, label);
+test("the real-host listing picker selects the full canonical NSE ticker, including spaces", () => {
+  assert.equal(seededListingSelector("EXIND"), 'input[type="radio"][data-mic="XNSE"][data-symbol="EXIND"]');
+  assert.equal(seededListingSelector("EXIND ALT"), 'input[type="radio"][data-mic="XNSE"][data-symbol="EXIND\\20 ALT"]');
 });

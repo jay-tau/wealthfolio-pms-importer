@@ -90,6 +90,8 @@ test("a listing card shows the printed name and ISIN, preselects the top NSE res
   assert.ok(html.includes("EXAMPLE NIFTY 50 ETF") && html.includes("ISIN INF000Z01018"));
   const radios = inputs(html).filter((i) => i.includes('type="radio"'));
   assert.equal(radios.length, 3);
+  assert.match(radios[1], /data-mic="XNSE" data-symbol="EXETF"/);
+  assert.match(radios[2], /data-mic="XBOM" data-symbol="EXETF"/);
   assert.ok(!radios[0].includes("checked") && radios[1].includes("checked") && !radios[2].includes("checked"), "the ETF is preselected");
   assert.ok(radios[2].includes("disabled"), "the BSE listing can't be chosen");
   assert.ok(html.includes("Use NSE unless this security trades only on BSE."));

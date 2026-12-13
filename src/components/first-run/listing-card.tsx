@@ -80,7 +80,7 @@ export function ListingCard({
     const status = i === currentIndex ? "Current" : note;
     return (
       <label key={i} className="flex items-start gap-2">
-        <input type="radio" name={group} aria-label={[heading, providerName, status].filter(Boolean).join(" ")} checked={picked === i} disabled={busy || (i !== currentIndex && o.blocked.length > 0)} onChange={() => {
+        <input type="radio" name={group} data-mic={o.listing?.exchangeMic} data-symbol={o.listing?.symbol} aria-label={[heading, providerName, status].filter(Boolean).join(" ")} checked={picked === i} disabled={busy || (i !== currentIndex && o.blocked.length > 0)} onChange={() => {
           setPick({ search: searchId, result: o.result });
           onPick?.(o);
         }} />
