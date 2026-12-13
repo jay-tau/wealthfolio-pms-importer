@@ -1431,6 +1431,9 @@ test("browser turns: a later account read failure preserves the unfinished impor
       }
       window.harness.reload();
     }, { other, failure });
+    // reload() schedules a remount: wait for the new scan to reach the held read, so the checks
+    // below can't match the previous iteration's notices.
+    if (failure === "expire") await frame.waitForFunction(() => window.harness.heldCalls("later record") === 1);
     await settings.getByText("Couldn't read the accounts with a saved history.").waitFor({ timeout: 4_000 });
     await block.or(settings.getByText("Couldn't check which listings can change.", { exact: false })).waitFor({ timeout: 4_000 });
     assert.equal(await block.count(), 1, `${failure}: the earlier record still blocks Change`);
