@@ -1111,7 +1111,8 @@ test("browser turns: while an import runs, Settings is off: Close, Keep it and R
   // A listing change whose panel account read fails: Read Wealthfolio again shows.
   await changeListing(ISIN.ETF);
   const etf = mappingRow(ISIN.ETF).locator("[data-listing-card]");
-  await etf.getByRole("radio", { name: /\bEXAMC\b/ }).waitFor();
+  await etf.getByRole("textbox").fill("EXAMC");
+  await etf.getByRole("button", { name: "Search", exact: true }).click();
   await etf.getByRole("radio", { name: /\bEXAMC\b/ }).check();
   await h((isin) => window.harness.afterListingChange(isin, "fail"), ISIN.ETF);
   await etf.getByRole("button", { name: "Confirm this listing" }).click();
@@ -1152,7 +1153,8 @@ test("browser turns: Import waits for Settings' writes: off while a listing chan
   // A listing change, slowed: Import is off while it writes.
   await changeListing(ISIN.ETF);
   const etf = mappingRow(ISIN.ETF).locator("[data-listing-card]");
-  await etf.getByRole("radio", { name: /\bEXAMC\b/ }).waitFor();
+  await etf.getByRole("textbox").fill("EXAMC");
+  await etf.getByRole("button", { name: "Search", exact: true }).click();
   await etf.getByRole("radio", { name: /\bEXAMC\b/ }).check();
   await h(() => window.harness.setLatency(150));
   await etf.getByRole("button", { name: "Confirm this listing" }).click();
@@ -1296,7 +1298,8 @@ test("browser turns: after Cancel, a Settings change checks nothing until Check 
   // A listing change; the re-check it starts, slowed, cancelled.
   await changeListing(ISIN.ETF);
   const etf = mappingRow(ISIN.ETF).locator("[data-listing-card]");
-  await etf.getByRole("radio", { name: /\bEXAMC\b/ }).waitFor();
+  await etf.getByRole("textbox").fill("EXAMC");
+  await etf.getByRole("button", { name: "Search", exact: true }).click();
   await etf.getByRole("radio", { name: /\bEXAMC\b/ }).check();
   await h(() => window.harness.setLatency(100));
   await etf.getByRole("button", { name: "Confirm this listing" }).click();
