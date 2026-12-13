@@ -795,6 +795,10 @@ export async function realhost(work, {
   } };
 }
 
+export function seededListingLabel(symbol) {
+  return new RegExp(`^NSE · ${RegExp.escape(symbol)}(?: |$)`);
+}
+
 export async function driveDrop(frame, files, symbols, { pressImport = true, detail = false } = {}) {
   const clear = frame.getByRole("button", { name: "Clear all", exact: true });
   if (await clear.count()) {
@@ -824,7 +828,7 @@ export async function driveDrop(frame, files, symbols, { pressImport = true, det
       const isin = description?.match(/^ISIN ([A-Z0-9]{12})\./)?.[1];
       const symbol = symbols[isin];
       if (!symbol) throw new Error("listing-card");
-      const radio = card.getByRole("radio", { name: new RegExp(`^${symbol}\\b`) }).first();
+      const radio = card.getByRole("radio", { name: seededListingLabel(symbol) }).first();
       if (!(await radio.count())) {
         const input = card.getByRole("textbox");
         if ((await input.count()) && (await input.isEnabled())) {

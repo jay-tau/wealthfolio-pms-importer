@@ -598,9 +598,9 @@ order, starting at 0; a day is always complete in any export that covers it, so 
 ## 5. Securities and listings
 
 NSE tickers ending in `-BL` carry the `block-deal` reason unless the exchange table
-verifies the full ticker for this ISIN. An unbound saved block-deal ticker cannot regain
-ownership through repair or reconfirmation. Choose a replacement listing in Settings before
-importing new trades. Submitted imports can still finish or recover. A block-deal mapping
+verifies the full ticker for this ISIN. Repair and reconfirmation can restore ownership of the saved block-deal listing so a submitted
+import can finish or recover, while new imports on an unbound block-deal listing require a
+replacement in Settings. A block-deal mapping
 saved by 0.2.0 with imported activities stays as it is. The add-on cannot change it.
 
 A repair restores ownership for the exact persisted mapping. It checks any bound asset and keeps

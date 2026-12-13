@@ -723,9 +723,6 @@ export function repairListing(host: HostPort, locks: KeyedQueue, isin: string, l
     if (!isIsin(isin)) return { ok: false, reason: "not-isin" };
     const saved = await readListing(host, isin);
     if (!saved || serializeListing(saved) !== serializeListing(listing)) return { ok: false, reason: "changed" };
-    if (await unboundBlockDeal(host, isin, saved)) {
-      return { ok: false, reason: "block-deal" };
-    }
     await addToIndex(host, isin);
     const repaired = await repairListingOwner(host, isin, saved, true);
     return repaired === "ok" ? { ok: true, listing: saved } : { ok: false, reason: repaired };
@@ -752,9 +749,6 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     const existing = await readListing(host, isin);
     if (expected && (existing && serializeListing(existing)) !== (expected.mapping && serializeListing(expected.mapping))) return { ok: false, reason: "changed" };
     if (existing && listing && sameListing(existing, listing)) {
-      if (await unboundBlockDeal(host, isin, existing)) {
-        return { ok: false, reason: "block-deal" };
-      }
       // The same listing again: it's this ISIN's, so what an interrupted confirmation left out is
       // written again: the index entry, and the owner key if it's missing.
       await addToIndex(host, isin);

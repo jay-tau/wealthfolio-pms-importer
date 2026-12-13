@@ -1250,7 +1250,7 @@ test("listings: an NSE block-deal series is blocked and a full hyphenated ticker
   });
 });
 
-test("listings: foreign-base block deals and unbound legacy block deals cannot be confirmed", async () => {
+test("listings: foreign-base block deals cannot be selected, but an exact saved mapping can regain ownership", async () => {
   const { host, deps: { locks } } = world();
   const result = {
     symbol: "EXPOW-BL", canonicalSymbol: "EXPOW-BL", canonicalExchangeMic: "XNSE",
@@ -1263,10 +1263,14 @@ test("listings: foreign-base block deals and unbound legacy block deals cannot b
   assert.deepEqual(verified.options[0].blocked, []);
   const saved = option.listing!;
   host.storage.set(listingKey(IND), serializeListing(saved));
-  const before = host.snapshot();
-  assert.deepEqual(await repairListing(host, locks, IND, saved), { ok: false, reason: "block-deal" });
-  assert.deepEqual(await confirmListing(host, locks, IND, option), { ok: false, reason: "block-deal" });
-  assert.equal(host.snapshot(), before);
+  const ownerKey = listingOwnerKey(saved.exchangeMic, saved.symbol);
+  const exact = host.storage.get(listingKey(IND));
+  assert.deepEqual(await repairListing(host, locks, IND, saved), { ok: true, listing: saved });
+  assert.equal(host.storage.get(ownerKey), IND);
+  host.storage.delete(ownerKey);
+  assert.deepEqual(await confirmListing(host, locks, IND, option), { ok: true, listing: saved });
+  assert.equal(host.storage.get(ownerKey), IND);
+  assert.equal(host.storage.get(listingKey(IND)), exact);
 });
 
 test("evaluation blocks new trades on an unbound legacy block deal but allows submitted recovery and bound listings", async () => {
@@ -1308,9 +1312,16 @@ test("evaluation blocks new trades on an unbound legacy block deal but allows su
     assert.equal(blocked(recovery), false);
     if (settled) assert.equal(recovery.importable, true);
   }
-  w.host.storage.delete(accountKey(accountId));
-  const asset = w.host.addAsset({ symbol });
-  w.host.storage.set(listingKey(IND), serializeListing({ ...listing, assetId: asset.id }));
-  w.host.storage.set(assetOwnerKey(asset.id), IND);
+  const ownerKey = listingOwnerKey("XNSE", symbol);
+  w.host.storage.delete(ownerKey);
+  assert.equal((await evaluate()).importable, false);
+  assert.deepEqual(await repairListing(w.host, w.deps.locks, IND, listing), { ok: true, listing });
+  const repaired = await evaluate();
+  assert.equal(repaired.importable, true);
+  const { importDrop } = await import("../src/host/index.ts");
+  assert.equal((await importDrop(w.deps, repaired)).kind, "imported");
+  const completed = await readRecord(w.host, accountId);
+  assert.equal(completed.kind, "ok");
+  assert.equal(completed.kind === "ok" && completed.record.batch, undefined);
   assert.equal(blocked(await evaluate()), false);
 });
