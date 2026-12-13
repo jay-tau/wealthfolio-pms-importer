@@ -4,11 +4,9 @@
 // for the running operation. Everything asynchronous is bound to the drop
 // it started for: a check, an import's outcome, a cleared asset or a Settings change lands only while
 // that drop is still the one shown, and a new drop voids the old one's evaluation. The page's writes
-// (an import, a Settings action, a clear, or a first-run answer) take turns, each holding the turn to its end: an import
-// until its outcome is set, a Settings action until the panel is read again and the drop's re-check
-// has started, a clear until it says so. While one runs, nothing else that writes can be pressed and
-// nothing can be dropped, so no drop is replaced under a write. A Settings change checks the drop
-// again unless its check was cancelled (until Check again or a new drop) or it was imported. The page
+// hold the turn through the write, targeted read-back, any first-run reconciliation, the Settings
+// refresh and any automatic check, in that order. Cancel ends the check and releases its turn.
+// File controls and competing writes stay disabled while the turn is held. The page
 // also holds the same turn during initial first-run state reads and cached re-ranking. Wealthfolio
 // commands have client deadlines; a failed lookup can be retried. Provider searches run outside
 // that lookup turn. The page shows positions, counts and fixed text only (components/check-screen/view.ts).
@@ -390,7 +388,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
       }
       if (!recheck && shown.current.id === dropId) setClearText(errorText(e));
     } finally {
-      await finishTurn(dropId, { refresh: true, recheck, listingChanged: recheck });
+      await finishTurn(dropId, { refresh: true, recheck });
       setClearing(false);
     }
   };

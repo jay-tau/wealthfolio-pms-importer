@@ -606,7 +606,7 @@ async function firstRunPicking(picks) {
   throw new Error(`the first run didn't finish${process.env.PMS_DEBUG ? `: ${JSON.stringify(await frame.locator("[data-listing-card]").allTextContents())}` : ""}`);
 }
 
-/** Settings: "Change listing…" on the ISIN's row; the reason it can't, or the open card. */
+/** Settings: "Change" on the ISIN's row; the reason it can't, or the open card. */
 async function changeListing(isin) {
   await mappingRow(isin).getByRole("button", { name: /^Change listing for / }).click();
   await frame.waitForFunction((i) => {

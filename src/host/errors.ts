@@ -36,7 +36,7 @@ const TEXTS = {
   "listing-spelling": "Wealthfolio would make this security's new asset under its own spelling of the confirmed listing (trimmed, without an exchange suffix such as .NS, in capitals), which the add-on couldn't match to the listing: release this drop's unsubmitted import, change the security's listing in settings (search for it again) and the add-on will check the selected files",
   "asset-key-shared": "Wealthfolio would store two securities' trades on one asset (an existing asset's ID is the identity another security's new asset would have), so nothing was sent; fix that asset in Wealthfolio, then drop the files again",
   "storage-changed": "The add-on's saved history of this account, or its saved salt, changed while it was working on it, perhaps in another tab; use Check again",
-  "choice-changed": "The account chosen for these statements changed while the add-on was working on it, perhaps in another tab. Clear the selection and add the same files to read the current account choice",
+  "choice-changed": "The account chosen for these statements changed while the add-on was working on it, perhaps in another tab. Use Clear all and add the same files to read the current account choice",
   "asset-manual": "A security's Wealthfolio asset is priced manually, so importing would write the trade prices into its quotes: switch it to market pricing in Wealthfolio, then drop the files again",
   "asset-binding": "The import can't record which asset a security's trades were sent with",
   "asset-appeared": "A Wealthfolio asset for a security appeared while the add-on was importing (perhaps one priced manually); drop the files again",

@@ -1589,8 +1589,7 @@ Step 8's reading of the page:
   was cancelled or refused by the period gate, nor one just imported, whose outcome stays). A Forget's confirmation belongs to its
   account, whatever rows a later read adds or drops around it. Account and listing reads publish
   independently. After 30 seconds without a result, or on a rejected read, the affected section
-  clears its rows and offers "Read Wealthfolio again". A refresh requested during an action's
-  read-back runs after that read-back. Below the accounts are the
+  clears its rows and offers "Read Wealthfolio again". Below the accounts are the
   confirmed listings (§5, the `isins` index's mappings): each ISIN with its listing's symbol and exchange,
   and a "Change" button, which first asks whether the listing can change (`changeBlock`: imported
   activities, an unfinished import, or an account that can't show its trades) and, when it can't,

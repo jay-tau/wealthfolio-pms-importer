@@ -1,7 +1,7 @@
 // The settings panel (spec §7.3, §5): the accounts this add-on keeps a saved history for, each with
 // "Release the unfinished import" (spec §7.2's release of a batch that provably wrote nothing) and
 // "Forget this account" behind a confirmation; and the confirmed listings, each ISIN with its saved
-// listing and "Change listing…", which says why when the listing can't change (changeBlock), and
+// listing and "Change", which says why when the listing can't change (changeBlock), and
 // otherwise opens the first run's listing card for a search and a confirmation. Accounts are named as
 // Wealthfolio names them; a listing shows its ISIN and Wealthfolio's symbol (spec §10's exception,
 // as the card's); what the panel says of each is fixed text. Every outcome is read back by reading
@@ -57,7 +57,7 @@ function ConfirmationNotice({ result, isin, off, onDismiss }: { result: Confirma
 }
 
 /**
- * One confirmed listing and its change: "Change listing…" first asks whether it can change; when it
+ * One confirmed listing and its change: "Change" first asks whether it can change; when it
  * can't, the fixed reason shows; when it can, the listing card searches by the ISIN, and the user may
  * search too; only the card's latest search shows. A confirmation's refusal stays on the card until
  * the next search or confirmation; a change closes it.

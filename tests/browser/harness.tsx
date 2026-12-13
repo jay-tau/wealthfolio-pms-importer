@@ -152,13 +152,6 @@ const refusalShows = () =>
 let host: FakeHost;
 const checkOwners: (string | null)[] = [];
 const onCheckStart = (owner: string | undefined) => checkOwners.push(owner ?? null);
-let settingsClaimAfterRelease: boolean | undefined;
-let probeNextRelease = false;
-const onFirstRunRelease = (claimSettings: () => boolean) => {
-  if (!probeNextRelease) return;
-  probeNextRelease = false;
-  settingsClaimAfterRelease = claimSettings();
-};
 let deps: HostDeps;
 let generation = 0;
 const root = createRoot(document.getElementById("root")!);
@@ -357,11 +350,6 @@ const harness = {
   },
   turnEnds: () => [...turnEnds],
   checkOwners: () => [...checkOwners],
-  probeNextRelease() {
-    settingsClaimAfterRelease = undefined;
-    probeNextRelease = true;
-  },
-  settingsClaimAfterRelease: () => settingsClaimAfterRelease,
   /**
    * React's renders are held from the moment the next result of this job kind ("parse" or
    * "analyse") reaches the page, until releaseRenders: what the page sets from it waits unshown.
@@ -503,21 +491,6 @@ const harness = {
       previous = e.name;
       if (saved && precededByAccounts && e.name === "storageGet" && e.args[0] === "isins"
         && gates.get("later read-back") === waiting) await new Promise<void>((open) => waiting.push(open));
-    });
-  },
-  holdSettingsMappingAfterConfirmation(isin: string) {
-    let settingsRead = false;
-    host.hooks.push((e) => {
-      if (e.phase === "before" && e.name === "storageGet" && e.args[0] === "isins" && host.storage.has(listingKey(isin))
-        && !document.querySelector("[data-writing]")) settingsRead = true;
-    });
-    const waiting: (() => void)[] = [];
-    gates.set("old settings", waiting);
-    host.hooks.push(async (e) => {
-      if (settingsRead && e.phase === "after" && e.name === "storageGet" && e.args[0] === listingKey(isin)
-        && gates.get("old settings") === waiting && waiting.length === 0) {
-        await new Promise<void>((open) => waiting.push(open));
-      }
     });
   },
   holdCalls(name: string, arg?: string, label = "", afterListingWrite?: string, phase: "before" | "after" = "before") {

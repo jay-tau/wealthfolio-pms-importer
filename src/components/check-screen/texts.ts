@@ -185,7 +185,6 @@ export const TEXT = {
   listingsIntro: "Each security's confirmed listing, by its ISIN. A listing can be changed until the security has imported activities.",
   noListings: "No listing is confirmed yet.",
   mapping: (isin: string, symbol: string, mic: string) => `ISIN ${isin}: ${symbol} on ${mic === "XBOM" ? "BSE" : "NSE"}`,
-  changeListing: "Change listing…",
   checkingChange: "Checking whether this listing can change…",
   closeChange: "Close",
   listingRecheck: "Listing changed; checking the files again.",
