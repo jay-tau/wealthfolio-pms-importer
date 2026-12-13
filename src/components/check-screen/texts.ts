@@ -80,7 +80,7 @@ export const IMPORT_STAGES: Record<ImportStage, string> = {
   rerun: "Checking everything again against Wealthfolio",
   stage: "Saving the import's plan",
   import: "Sending the activities to Wealthfolio",
-  wait: "Waiting for Wealthfolio's holdings to match the statement (up to two minutes)",
+  wait: "Waiting for Wealthfolio's holdings to match the statement. This usually takes a few seconds. Waiting stops after two minutes.",
   "read-back": "Reading the stored activities back and checking them",
   publish: "Saving the checkpoint",
 };
@@ -156,7 +156,8 @@ export const TEXT = {
   heldOver: "The wait is over: check again.",
   checkAgain: "Check again",
   readAgain: "Read Wealthfolio again",
-  imported: (n: number) => (n === 0 ? "Done. Nothing new was sent; the checkpoint is saved." : `Imported ${plural(n, "activity", "activities")}. The checkpoint is saved.`),
+  imported: (n: number) =>
+    `${n === 0 ? "Done. Nothing new was sent." : `Imported ${plural(n, "activity", "activities")}.`} The add-on saved this import in the account's import history. The next period continues from here and skips already-imported activities.`,
   holdingsMatched: "Wealthfolio's holdings match the statement.",
   changed: "Something changed in Wealthfolio since the check, so nothing was imported. These are the new results.",
   refusedOnRerun: "The check found a problem when it ran again under the import's lock, so nothing was imported.",
