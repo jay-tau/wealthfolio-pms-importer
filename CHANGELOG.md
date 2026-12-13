@@ -45,10 +45,11 @@ official exchange data, and a drop built one file at a time.
   Export messages can name the settings to change or the reports to add, and a period mismatch
   shows both periods. (#15)
 - **Listings matched with official exchange data.** A table built from NSE's and BSE's official
-  security lists comes with the add-on. The add-on looks for a security's NSE listing first, and
-  allows a new BSE listing only when the table has a BSE code for it and no NSE symbol. Some cards
-  come preselected when the search result agrees with the table, and **Confirm all matched**
-  confirms those one at a time, stopping at the first problem. (#16)
+  security lists comes with the add-on. The search tries the table's NSE symbol first when there is one, and a
+  new BSE listing is allowed only when the table has a BSE code for the security and no NSE symbol.
+  Some cards come preselected when the search result agrees with the table, and **Confirm all
+  matched** processes the eligible automatic matches one at a time, stopping at the first problem.
+  (#16)
 - **Build a drop file by file.** Adding files no longer replaces the ones already added. The list
   shows each file's position and report kind. Adding a different file of the same report kind
   replaces the selected one, **×** removes a file and **Clear all** empties the list. A successful
@@ -59,8 +60,8 @@ official exchange data, and a drop built one file at a time.
 - **Keep the 0.2.0 zip.** After you confirm a BSE listing, 0.1.0 can't read the add-on's saved
   listings, so going back to 0.1.0 is unsupported. To regain access, install the newer zip over the
   add-on with **Install from File**, without uninstalling it. (#16)
-- **Clear all before switching periods.** Added files stay selected until you remove them, so use
-  **Clear all** before adding another period's reports. (#17)
+- **Clear all before switching periods.** If files are still selected, use **Clear all** before
+  adding another period's reports. (#17)
 - **What a listing search sends.** Besides the ISIN, the automatic search can now send the table's
   NSE symbol or BSE scrip code, symbols returned by earlier searches, and the security name printed
   on the report to Wealthfolio's market-data providers. (#16)
