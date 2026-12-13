@@ -50,8 +50,8 @@ Fixes from the second import with real statements: an easier import page and pla
 
 - **Block-deal listings.** If a saved NSE block-deal listing blocks a new import, use **Change** under
   **Settings → Confirmed listings** to choose its normal listing. If an unsent import is open, select
-  **Release the unfinished import** first. An already-submitted import can finish using the saved
-  listing. (#19)
+  **Release the unfinished import** first. If the import was already submitted, drop the same files
+  again. It can finish using the saved listing. (#19)
 
 <!-- begin generated: upgrading -->
 <!-- end generated: upgrading -->
