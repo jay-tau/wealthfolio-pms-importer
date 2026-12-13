@@ -40,17 +40,18 @@ Fixes from the second import with real statements: an easier import page and pla
 ### Highlights
 
 - **An easier import page.** How to export is collapsed and laid out per report. The selected files
-  sit under the drop zone with Remove buttons. After a listing change in Settings, the selected files
-  are checked again automatically. Settings lists confirmed listings as compact rows. (#20)
-- **Plainer listing cards.** Each option leads with its exchange and ticker and gives one short
-  reason when it can't be used. Unusable search results are folded away, and Settings marks the
-  current listing. (#19)
+  sit under the drop zone with Remove buttons. Changing a listing in Settings can automatically
+  re-check the selected files; if you cancelled the check, select **Check again**. Settings lists
+  confirmed listings as compact rows. (#20)
+- **Plainer listing cards.** Listing cards give shorter reasons for blocked results and fold some of
+  them away. Settings marks the current listing. (#19)
 
 ### Upgrading
 
-- **Block-deal tickers.** NSE block-deal tickers (ending in -BL) can no longer be chosen. A listing
-  saved as one with 0.2.0 blocks new imports until you choose its normal listing with Change under
-  Settings → Confirmed listings. (#19)
+- **Block-deal listings.** If a saved NSE block-deal listing blocks a new import, use **Change** under
+  **Settings → Confirmed listings** to choose its normal listing. If an unsent import is open, select
+  **Release the unfinished import** first. An already-submitted import can finish using the saved
+  listing. (#19)
 
 <!-- begin generated: upgrading -->
 <!-- end generated: upgrading -->
