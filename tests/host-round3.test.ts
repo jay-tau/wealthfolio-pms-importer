@@ -380,7 +380,7 @@ test("C10: another tab confirming the same listing for another ISIN while this o
   w.host.hooks.push(async (e) => {
     if (e.name === "storageSet" && e.phase === "after" && e.args[0] === "isins" && other === undefined) {
       other = confirmListing(w.host, new KeyedQueue(), POW, option);
-      assert.deepEqual(await other, { ok: true, listing: { ...option.listing, name: option.result.longName } });
+      assert.deepEqual(await other, { ok: true, listing: option.listing });
     }
   });
   assert.deepEqual(await confirmListing(w.host, w.deps.locks, IND, option), { ok: false, reason: "listing-taken" });

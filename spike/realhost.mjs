@@ -192,7 +192,7 @@ try {
     onConsole: scanConsole("ui", expectations.drops, expectations.drops.flatMap((d) => d.files.map((_, i) => fixtureName(d.label, i)))),
   });
   // The probe's server keeps a fresh install's unset zone until its first item has read it.
-  await withServer("probe", probeZip, probePhase, { timezone: false, onConsole: scanConsole("probe", expectations.drops.slice(0, 1)) });
+  await withServer("probe", probeZip, probePhase, { timezone: false, onConsole: scanConsole("probe", expectations.drops.slice(0, 2)) });
 } catch (error) {
   item(true, "The run", "ERROR", error.message);
 } finally {

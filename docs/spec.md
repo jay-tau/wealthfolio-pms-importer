@@ -683,12 +683,13 @@ without uninstalling it to regain access.
   type, so it can't be confirmed, though 3.13.1 would file several of those as EQUITY. A result for
   an existing asset carries the asset's stored type.
 - Stored per ISIN (`isin:<ISIN>`): `{ symbol, exchangeMic, quoteCcy, instrumentType, providerId?,
-  providerSymbol?, assetId?, name? }`. The display name is the long name returned by Wealthfolio's
-  listing search, or its short name if there is no usable long name. It is saved with the existing
-  mapping write on confirmation if there is room. It takes no part in `serializeListing`,
-  `sameListing`, expected-mapping checks or owner keys. Older mappings without it still read.
-  Settings uses the asset profile's name for a recorded asset, and otherwise the saved name if it
-  has one. Older add-on versions through 0.2.1 can't read a mapping with the new name field.
+  providerSymbol?, assetId? }`, in the same form as 0.2.1. After a new listing is confirmed, the
+  add-on tries to save the search result's long name, or its short name, in `listing-name:<ISIN>`.
+  Settings reads it as `[listing identity text, name]`, where the identity is the exact serialized
+  mapping without the asset ID. Missing, unreadable or mismatched names leave the cell blank.
+  For a recorded asset or a single matching asset from imported trades, Settings prefers the
+  profile's name. The name key is used only for display. Recording or clearing an asset and
+  forgetting an account leave it alone.
   New assets are created by the import; afterwards the add-on records
   each `assetId` from the stored trades. A stored `assetId` is checked with `assets.getProfile`, and
   a missing one is recovered from the account's stored trades before asking. A stored add-on trade
@@ -720,11 +721,12 @@ without uninstalling it to regain access.
 - Wealthfolio's price symbols and preferred provider are in the asset profile's `providerConfig`.
   They do not affect `assetIssue`, which checks the instrument symbol, exchange, quote currency and
   instrument type, that the contract multiplier is 1, and that quote mode is MARKET. In 3.13.1,
-  **Market data** reads symbol mappings from `overrides`, or from the top level of a legacy config.
-  The quote resolver uses typed entries in `overrides` for the provider it tries, with a preferred
-  provider tried first when available. Settings shows configured symbols with their provider names.
-  Flat or untyped entries need to be saved again in **Market data** for the quote resolver to use
-  them. With no symbol mapping, Settings leaves the price line out.
+  **Market data** reads symbol mappings from `overrides`, or from the top level of a legacy config,
+  taking the `symbol` field or the `isin` field if `symbol` is absent or null. Settings shows these
+  as configured symbols with their provider names, putting the preferred provider first. A custom
+  preference uses `CUSTOM:<code>`, as in the edit sheet. The quote resolver accepts only a nested
+  map of valid typed entries. One invalid entry makes Wealthfolio ignore the whole map. Settings
+  asks the user to save again for a flat legacy config with mappings or an invalid nested map.
 - A deleted asset (step 7's reading): 3.13.1 deletes an asset only when no activity is on it (its
   repository refuses otherwise), and `activities.asset_id` is `ON DELETE SET NULL` with foreign keys
   on, so once Wealthfolio says for certain that a mapping's asset is gone, no activity can carry
@@ -997,16 +999,19 @@ account:<accountId>       { fingerprint, timezone, generation, to | null, digest
                             batch?, forgetting? }
 interval:<accountId>:<generation>:<date>   [lo, hi] at the end of each committed ledger date (§3.4)
 client:<fingerprint>      the account chosen for this client on the first run (§8 step 2)
+isin:<ISIN>                the confirmed mapping (§5)
+listing-name:<ISIN>       optional [listing identity text, name] for Settings (§5)
 ```
 
 Exact forms (step 7): `salt` is 64 lowercase hex characters (32 random bytes), made once under the
 add-on's lock so two first runs can't make two; `interval:` values are `["<lo>","<hi>"]`, each bound
-in the shortest decimal text (no trailing zeros), lo ≤ hi; `client:` holds the account ID. Every
-value is read back only in exactly the text the add-on writes, the account record included (a record
+in the shortest decimal text (no trailing zeros), lo ≤ hi; `client:` holds the account ID. Except
+for optional display names, each value is read back only in exactly the text the add-on writes, the account record included (a record
 that parses but is re-spaced or reordered is unreadable, and refused as `generation`); a salt,
 interval or listing in any other form is a host error, an interval one naming its date. Writes are
 checked against Wealthfolio's key charset and payload limit before they're sent.
-The mapping reader accepts the exact forms with and without the optional display name (§5).
+The optional name key is read only in Settings. Import evaluation, expected-mapping checks and
+the submission and checkpoint guards use the original `isin:` payload (§5).
 
 The account record is read back only in a state the add-on can have written: its fingerprint,
 digest and any plan hash SHA-256 (64 lowercase hex digits), a timezone with no surrounding
@@ -1616,21 +1621,25 @@ Step 8's reading of the page:
   fixed words, the panel is read again, and the page checks its drop again (not a drop whose check
   was cancelled or refused by the period gate, nor one just imported, whose outcome stays). A Forget's confirmation belongs to its
   account, whatever rows a later read adds or drops around it. Account and listing results can
-  appear at different times. After 30 seconds without a result, or on a rejected read, the affected
-  section clears its rows and offers "Read Wealthfolio again". Below the accounts is the confirmed
+  appear at different times. After 30 seconds without an account or mapping result, or on a rejected
+  read, the affected section clears its rows and offers "Read Wealthfolio again". Below the accounts is the confirmed
   listings table (§5, the `isins` index's mappings), with Ticker, Name, Exchange, ISIN and Status/Action.
   It starts in ascending Ticker order. Press a column heading to sort by that column, then
   press it again to reverse the order. The table can scroll sideways in a narrow view.
-  On each Settings read, both sections share one read of accounts and their records. The table
-  reads each applicable account's activities and each relevant asset profile once. Rows with a
-  recorded asset or a matching imported trade show "Locked: has imported activities" and no
+  On each Settings read, both sections share one read of accounts and their records. Once the turn
+  is free, the table reads each applicable account's activities and each relevant asset profile
+  once. When it can still prove which listings can change, it reads the account list once more
+  for the whole table to catch an account that was archived or became visible during the read.
+  Rows with a recorded asset or a matching imported trade show "Locked: has imported activities" and no
   Change button. An unfinished import, unfinished Forget or unavailable account or trade proof
-  prevents all listing changes and shows one reason above the table. The table reads again on reload
-  and on the existing refresh after writes. Pressing "Change" still runs `changeBlock` and either
+  prevents all listing changes and shows one reason above the table. If proof is unavailable, the
+  table keeps the mappings it could read and offers "Read Wealthfolio again". An expired read
+  does the same. An expired or replaced read issues no further calls. The table reads again on
+  reload and on the existing refresh after writes. Pressing "Change" still runs `changeBlock` and either
   shows its reason or opens the first-run listing card. A locked row shows any price symbol mappings
-  (§5). One line points to **Edit → Market data → Symbol mapping** in Wealthfolio and warns that
-  changing the exchange, currency, instrument type, contract multiplier or Automatic updates can
-  make the next import fail. Settings searches the table symbol or scrip code, then the
+  (§5). One line points to **Edit → Market data → Symbol mapping** in Wealthfolio and asks the
+  user to keep Automatic updates on and the contract multiplier at 1. Changes to these settings
+  or the exchange, currency or instrument type can block drops that use that security. Settings searches the table symbol or scrip code, then the
   ISIN, then provider-returned symbols, stopping as described in §5. Settings skips name lookup.
   The card also offers typed search. The saved listing is marked Current and selected. Confirm
   enables after choosing a different eligible listing; the change is the confirmation of that listing
@@ -1643,7 +1652,10 @@ Step 8's reading of the page:
   composition starts a search. The iframe's sandbox omits `allow-forms` in 3.13.1.
 - **Writes take turns.** The page's writes (an import, a Settings action, a deleted asset's clear, or a
   first-run answer such as Repair or single or bulk listing confirmation) run one at a time. While one holds the turn, the page rejects competing writes and disables file controls.
-  The owner holds the turn through read-back, any first-run reconciliation, the Settings refresh and any automatic check, in that order. Cancel stops the check and the turn then ends. Retiring the selection stops subsequent follow-ups.
+  The owner holds the turn through read-back, any first-run reconciliation, the Settings account
+  and mapping read, and any automatic check, in that order. Settings reads the table's names,
+  statuses and price symbols after that turn. Cancel stops the check and the turn then ends.
+  Retiring the selection stops subsequent follow-ups.
 
 ## 9. Unsupported rows
 
@@ -1772,7 +1784,8 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   the change applied, then the operation started afresh there in a new session, the old run's later
   effects never in it. A run that succeeded must write what the reference writes (an owner key no
   mapping backs, and an interval key under a generation no record names, are never read, so they
-  count as absent; a generation, being random, is compared as one, and so is a submission ID; and a
+  count as absent; optional display names are outside the write protocol and the sweep leaves them
+  out; a generation, being random, is compared as one, and so is a submission ID; and a
   row's creation time is the clock's, left out); a run that failed may leave, after the change, only
   what the protocol leaves on purpose (staging, uncommitted interval keys, asset recording, a
   confirmation's index entry and owner key; a staged batch must be the evaluated drop's, its dates

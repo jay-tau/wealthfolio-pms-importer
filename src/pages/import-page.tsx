@@ -510,6 +510,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
       <SettingsPanel
         deps={deps}
         disabled={filesDisabled}
+        writing={writingNow}
         registerRefresh={(read) => { refreshSettings.current = read; }}
         listingRechecking={busy?.listingChanged === true}
         dropId={shownId}

@@ -9,7 +9,7 @@ import { Button } from "@wealthfolio/ui";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, type MappingStatus, type StoredListing, HostError, changeBlock, confirmListing, currentBseScrip, forgetAccount,
-  readListing, readMappingStatuses, readRecord, readSettingsAccounts, releaseBatch, searchListings, serializeListing, suggestListings,
+  listMappings, readListing, readMappingStatuses, readRecord, readSettingsAccounts, releaseBatch, searchListings, serializeListing, suggestListings,
 } from "../../host/index.ts";
 import { ListingCard } from "../first-run/listing-card.tsx";
 import { TEXT } from "./texts.ts";
@@ -186,11 +186,10 @@ function MappingRow({ deps, row, blocked, off, hidden, confirmation, onOpen, onC
         <td className="px-2 py-2">{isin}</td>
         <td className="px-2 py-2 [overflow-wrap:anywhere]">
           {locked && <p>{TEXT.lockedListing}</p>}
-          {prices.map(({ provider, symbol, needsSave }) => (
-            <p key={provider} className="text-muted-foreground">
-              {TEXT.listingPrices(symbol)} · {provider}{needsSave && ". Save in Market data to use it."}
-            </p>
+          {prices?.symbols.map(({ provider, symbol }) => (
+            <p key={provider} className="text-muted-foreground">{TEXT.listingPrices(symbol)} · {provider}</p>
           ))}
+          {prices?.needsSave && <p className="text-muted-foreground">{TEXT.listingPriceSave}</p>}
           {!locked && !blocked && phase !== "open" && (
             <Button type="button" size="sm" variant="outline" aria-label={`Change listing for ${isin}`}
               data-change-listing disabled={off || phase === "checking"} onClick={() => void open()}>
@@ -258,10 +257,11 @@ function readRows({ records }: Awaited<ReturnType<typeof readSettingsAccounts>>)
   return rows;
 }
 
-export function SettingsPanel({ deps, disabled, registerRefresh, listingRechecking, dropId, onBusy, isCurrent, canOpen }: {
+export function SettingsPanel({ deps, disabled, writing, registerRefresh, listingRechecking, dropId, onBusy, isCurrent, canOpen }: {
   deps: HostDeps;
   /** An import is running: nothing here can be pressed. */
   disabled: boolean;
+  writing: boolean;
   /** Bumped by the page when what's stored may have changed (an import ran): the panel reads again. */
   registerRefresh: (read: () => Promise<unknown>) => void;
   listingRechecking: boolean;
@@ -276,7 +276,12 @@ export function SettingsPanel({ deps, disabled, registerRefresh, listingRechecki
   /** Something here changed what's stored (a release, a Forget, a listing): the page checks its drop again. */
 }) {
   const [rows, setRows] = useState<Row[] | null | undefined>(undefined);
-  const [listings, setListings] = useState<Awaited<ReturnType<typeof readMappingStatuses>>>();
+  const [base, setBase] = useState<{
+    accounts?: Awaited<ReturnType<typeof readSettingsAccounts>>;
+    mappings: Awaited<ReturnType<typeof listMappings>>;
+    signal: AbortSignal;
+  }>();
+  const [status, setStatus] = useState<Awaited<ReturnType<typeof readMappingStatuses>> | null>();
   const [listingsFailed, setListingsFailed] = useState(false);
   const [sort, setSort] = useState<{ column: Column; ascending: boolean }>({ column: "Ticker", ascending: true });
   /** A listing change is being confirmed: the panel is busy (it writes). */
@@ -292,7 +297,7 @@ export function SettingsPanel({ deps, disabled, registerRefresh, listingRechecki
   const [confirmation, setConfirmation] = useState<(Confirmation & { isin: string }) | undefined>(undefined);
   const [accountReadBackFailed, setAccountReadBackFailed] = useState(false);
   const [listingReadBackFailed, setListingReadBackFailed] = useState(false);
-  const latest = useRef(0);
+  const refresh = useRef<AbortController | undefined>(undefined);
   const lifetime = useRef<AbortController | undefined>(undefined);
 
   useLayoutEffect(() => {
@@ -300,6 +305,7 @@ export function SettingsPanel({ deps, disabled, registerRefresh, listingRechecki
     lifetime.current = mounted;
     return () => {
       mounted.abort();
+      refresh.current?.abort();
     };
   }, []);
 
@@ -308,21 +314,24 @@ export function SettingsPanel({ deps, disabled, registerRefresh, listingRechecki
   }, [dropId]);
 
   const read = useCallback(() => {
-    const signal = lifetime.current?.signal;
-    if (!signal || signal.aborted) return;
-    const mine = ++latest.current;
-    const accounts = readSettingsAccounts(deps.host, deps);
+    if (!lifetime.current || lifetime.current.signal.aborted) return;
+    refresh.current?.abort();
+    const current = new AbortController();
+    refresh.current = current;
+    setStatus(undefined);
+    const { signal } = current;
     return Promise.all([
-      readWithinDeadline(deps.clock, accounts.then(readRows), signal).then((fresh) => {
-        if (!signal.aborted && latest.current === mine) setRows(fresh ?? null);
+      readWithinDeadline(deps.clock, (readSignal) => readSettingsAccounts(deps.host, deps, readSignal), signal).then((accounts) => {
+        if (!signal.aborted) setRows(accounts ? readRows(accounts) : null);
+        return accounts;
       }),
-      readWithinDeadline(deps.clock, readMappingStatuses(deps.host, accounts), signal).then((listed) => {
-        if (signal.aborted || latest.current !== mine) return undefined;
-        setListingsFailed(listed === undefined);
-        if (listed !== undefined) setListings(listed);
-        return listed;
+      readWithinDeadline(deps.clock, (readSignal) => listMappings(deps.host, readSignal), signal).then((mappings) => {
+        if (!signal.aborted) setListingsFailed(mappings === undefined);
+        return mappings;
       }),
-    ]);
+    ]).then(([accounts, mappings]) => {
+      if (!signal.aborted && mappings) setBase({ accounts, mappings, signal });
+    });
   }, [deps]);
 
   useEffect(() => { void read(); }, [read]);
@@ -330,6 +339,20 @@ export function SettingsPanel({ deps, disabled, registerRefresh, listingRechecki
   useLayoutEffect(() => {
     registerRefresh(async () => read());
   }, [read, registerRefresh]);
+
+  useEffect(() => {
+    if (writing || !base?.mappings.length || base.signal.aborted) return;
+    const scan = new AbortController();
+    const abort = () => scan.abort();
+    base.signal.addEventListener("abort", abort, { once: true });
+    void readWithinDeadline(deps.clock, (signal) => readMappingStatuses(deps.host, base.mappings, base.accounts, signal), scan.signal).then((result) => {
+      if (!scan.signal.aborted) setStatus(result ?? null);
+    });
+    return () => {
+      base.signal.removeEventListener("abort", abort);
+      scan.abort();
+    };
+  }, [base, deps, writing]);
 
   const act = async (accountId: string, run: () => Promise<string>) => {
     if (busy || !onBusy(true)) return;
@@ -366,15 +389,16 @@ export function SettingsPanel({ deps, disabled, registerRefresh, listingRechecki
   const off = disabled || busy || changing;
   const accountsFailed = rows === null || accountReadBackFailed;
   const value = sortValue[sort.column];
-  const mappings = [...(listings?.rows ?? [])].sort((a, b) =>
+  const plainRows = base?.mappings.map(({ isin, listing }) => ({ isin, listing, locked: listing.assetId !== undefined }));
+  const mappings = [...(status?.rows ?? plainRows ?? [])].sort((a, b) =>
     (sort.ascending ? 1 : -1) * value(a).localeCompare(value(b)) || a.isin.localeCompare(b.isin));
-  const block = listings?.block;
+  const block = status === null && mappings.length > 0 ? "unprovable" : status?.block;
 
   return (
     <section aria-label={TEXT.settingsTitle} aria-busy={disabled || busy || changing} className="flex flex-col gap-3 border-t pt-4">
       <h2 className="font-medium">{TEXT.settingsTitle}</h2>
       <p className="text-sm text-muted-foreground">{TEXT.settingsIntro}</p>
-      {(accountsFailed || listingsFailed || listingReadBackFailed) && (
+      {(accountsFailed || listingsFailed || listingReadBackFailed || block === "unprovable") && (
         <div><button type="button" className="underline" disabled={off} onClick={() => {
           setAccountReadBackFailed(false);
           setListingReadBackFailed(false);
@@ -425,10 +449,10 @@ export function SettingsPanel({ deps, disabled, registerRefresh, listingRechecki
       {visibleConfirmation && (listingsFailed || !mappings.some(({ isin }) => isin === visibleConfirmation.isin)) && (
         <ConfirmationNotice result={visibleConfirmation} isin={visibleConfirmation.isin} off={off} onDismiss={() => setConfirmation(undefined)} />
       )}
-      {listings && !listingsFailed && mappings.length === 0 && <p className="text-sm">{TEXT.noListings}</p>}
+      {base && !listingsFailed && mappings.length === 0 && <p className="text-sm">{TEXT.noListings}</p>}
       {!listingsFailed && block && <p role="status" className="text-sm">{block === "unprovable" ? TEXT.listingChangesUnproven : changeBlockText(block)}</p>}
       {!listingsFailed && mappings.some((row) => row.locked) && <p className="text-sm text-muted-foreground">{TEXT.listingPriceHelp}</p>}
-      {mappings.length > 0 && <div className="min-w-0 overflow-x-auto" hidden={listingsFailed} role="region" aria-label={TEXT.listingsTitle} tabIndex={0}>
+      {mappings.length > 0 && <div style={{ minWidth: 0, overflowX: "auto" }} hidden={listingsFailed} role="region" aria-label={TEXT.listingsTitle} tabIndex={0}>
         <table className="w-full text-sm" aria-label={TEXT.listingsTitle}>
           <thead>
             <tr>
@@ -444,7 +468,7 @@ export function SettingsPanel({ deps, disabled, registerRefresh, listingRechecki
           </thead>
           {mappings.map((row) => {
             const { isin } = row;
-            return <MappingRow key={isin} deps={deps} row={row} blocked={block !== undefined} off={off || listingsFailed} hidden={listingsFailed} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} readSignal={() => lifetime.current?.signal} onReadFailure={() => setListingReadBackFailed(true)}
+            return <MappingRow key={isin} deps={deps} row={row} blocked={status === undefined || block !== undefined} off={off || listingsFailed} hidden={listingsFailed} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} readSignal={() => lifetime.current?.signal} onReadFailure={() => setListingReadBackFailed(true)}
               confirmation={visibleConfirmation?.isin === isin ? visibleConfirmation : undefined}
               onOpen={() => setConfirmation(undefined)}
               onConfirmation={(result) => setConfirmation((previous) =>

@@ -523,7 +523,9 @@ test("browser s10 d–h: Forget, behind a confirmation; an interrupted Forget re
   await h((x) => window.harness.deleteRows(x), accountId);
   await h(() => window.harness.crashBeforeDelete(3));
   await forget(/Forget didn't finish: press Forget this account again/);
-  assert.equal(await frame.getByText("Finish the account’s Forget action before changing listings.", { exact: true }).count(), 1);
+  const forgetBlock = frame.getByText("Finish the account’s Forget action before changing listings.", { exact: true });
+  await forgetBlock.waitFor();
+  assert.equal(await forgetBlock.count(), 1);
   await h(() => window.harness.clearHooks());
   assert.equal((await h((x) => window.harness.record(x), accountId)).forgetting, true);
   const g = await refused(S01(), "s10 g", step("s10-interrupted", "g").checks, { firstRun: false });
@@ -558,11 +560,15 @@ const mappingRow = (isin) => frame.locator(`[data-mapping="${isin}"]`);
 const mappingTicker = (isin) => mappingRow(isin).getByRole("rowheader");
 const settingsBlock = () => frame.getByRole("region", { name: "Settings" }).getByText("An import is unfinished, so listings can't be changed until it's finished or released.", { exact: true });
 
-test("browser listings: the Settings table starts in ticker order and reverses a column on repeat click", { skip }, async () => {
+test("browser listings: every Settings column sorts and the table scrolls at narrow widths", { skip }, async () => {
   await reset();
-  await check(S01(), "sortable Settings table");
+  await h((isin) => window.harness.seedSettingsListings([
+    { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE ZETA" },
+    { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "EXAMPLE ALPHA", locked: true },
+    { isin: isin.ETF, symbol: "EXETF", exchangeMic: "XBOM", name: "EXAMPLE MIDDLE" },
+  ]), ISIN);
   const table = frame.getByRole("table", { name: "Confirmed listings" });
-  await table.getByRole("rowheader", { name: "EXETF" }).waitFor();
+  await table.getByRole("cell", { name: "EXAMPLE ZETA" }).waitFor();
   const header = (name) => table.getByRole("columnheader", { name, exact: true });
   const order = () => table.getByRole("rowheader").allTextContents();
   assert.equal(await header("Ticker").getAttribute("aria-sort"), "ascending");
@@ -574,9 +580,28 @@ test("browser listings: the Settings table starts in ticker order and reverses a
   assert.equal(await header("ISIN").getAttribute("aria-sort"), "ascending");
   assert.equal(await header("Ticker").getAttribute("aria-sort"), null);
   assert.deepEqual(await order(), ["EXIND", "EXPOW", "EXETF"]);
-  for (const column of ["Name", "Exchange", "Status/Action"]) {
+  for (const [column, ascending, descending] of [
+    ["Name", ["EXPOW", "EXETF", "EXIND"], ["EXIND", "EXETF", "EXPOW"]],
+    ["Exchange", ["EXETF", "EXIND", "EXPOW"], ["EXIND", "EXPOW", "EXETF"]],
+    ["Status/Action", ["EXIND", "EXETF", "EXPOW"], ["EXPOW", "EXIND", "EXETF"]],
+  ]) {
     await header(column).getByRole("button").click();
     assert.equal(await header(column).getAttribute("aria-sort"), "ascending");
+    assert.deepEqual(await order(), ascending, column);
+    await header(column).getByRole("button").click();
+    assert.equal(await header(column).getAttribute("aria-sort"), "descending");
+    assert.deepEqual(await order(), descending, column);
+  }
+  const viewport = tab.viewportSize();
+  try {
+    await tab.setViewportSize({ width: 260, height: 640 });
+    const scrolled = await frame.getByRole("region", { name: "Confirmed listings", exact: true }).evaluate((region) => {
+      region.scrollLeft = region.scrollWidth;
+      return region.scrollWidth > region.clientWidth && region.scrollLeft > 0;
+    });
+    assert.equal(scrolled, true);
+  } finally {
+    await tab.setViewportSize(viewport);
   }
 });
 
@@ -698,7 +723,7 @@ test("browser listings: after import a row is locked and shows its Wealthfolio n
   const row = mappingRow(ISIN.IND);
   await row.getByText("Locked: has imported activities", { exact: true }).waitFor();
   assert.equal(await row.getByRole("button", { name: /^Change listing for / }).count(), 0);
-  assert.equal(await row.getByText(/^Prices:/).count(), 0);
+  assert.equal(await row.getByText(/^Configured price symbol:/).count(), 0);
   const before = await h((isin) => {
     window.harness.editAssetForSettings(window.harness.mapping(isin).assetId, "EXAMPLE RENAMED INDUSTRIES", {
       preferred_provider: "YAHOO", overrides: { YAHOO: { type: "equity_symbol", symbol: "EXIND-PRICES.NS" } },
@@ -708,7 +733,7 @@ test("browser listings: after import a row is locked and shows its Wealthfolio n
     return snapshot;
   }, ISIN.IND);
   await row.getByRole("cell", { name: "EXAMPLE RENAMED INDUSTRIES" }).waitFor();
-  await row.getByText("Prices: EXIND-PRICES.NS (set in Wealthfolio) · YAHOO", { exact: true }).waitFor();
+  await row.getByText("Configured price symbol: EXIND-PRICES.NS · YAHOO", { exact: true }).waitFor();
   assert.equal(await frame.getByText(/Edit → Market data → Symbol mapping/).count(), 1);
   assert.equal(await h(() => window.harness.snapshot()), before, "Settings wrote nothing");
 });
@@ -1137,6 +1162,66 @@ test("browser turns: a failed release read-back clears stale account rows and of
   assert.equal(await settings.getByRole("button", { name: "Forget this account…" }).count(), 0);
   await settings.getByText("Couldn't check which listings can change.", { exact: false }).waitFor();
   assert.equal(await settings.getByRole("button", { name: /^Change listing for / }).count(), 0);
+});
+
+test("browser turns: a held Settings enrichment leaves the file input free and stops when superseded", { skip }, async () => {
+  await reset();
+  await check(S01(), "enrichment turn setup");
+  await h((id) => {
+    let held = false;
+    window.harness.holdCalls("assetProfile", undefined, "old enrichment", undefined, "before", () => {
+      if (held || !window.harness.record(id)?.to) return false;
+      held = true;
+      return true;
+    });
+  }, await accountOf());
+  assert.equal((await pressImport("separate enrichment")).kind, "imported");
+  await frame.waitForFunction(() => window.harness.heldCalls("old enrichment") === 1);
+  await frame.locator('input[type="file"]:enabled').waitFor({ state: "attached", timeout: 4_000 });
+  await h((isin) => window.harness.editAssetForSettings(window.harness.mapping(isin).assetId, "EXAMPLE CURRENT SCAN", {}), ISIN.IND);
+  await check(S03(), "next drop during enrichment", { firstRun: false });
+  await mappingRow(ISIN.IND).getByRole("cell", { name: "EXAMPLE CURRENT SCAN" }).waitFor();
+  const extra = await h(async () => {
+    const before = window.harness.calls().length;
+    window.harness.releaseCalls("old enrichment");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return window.harness.calls().slice(before);
+  });
+  assert.deepEqual(extra, []);
+});
+
+test("browser turns: unavailable listing proof keeps the table and offers a retry", { skip }, async () => {
+  await reset();
+  await imports("s01-inception", "s01");
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  const settings = frame.getByRole("region", { name: "Settings" });
+  const retry = settings.getByRole("button", { name: "Read Wealthfolio again" });
+  for (const problem of ["reject", "expire"]) {
+    await h((problem) => {
+      if (problem === "reject") window.harness.failNext("listActivities");
+      else {
+        window.harness.speedUpSettingsDeadline();
+        window.harness.holdCalls("assetProfile", undefined, "expired enrichment");
+      }
+      window.harness.reload();
+    }, problem);
+    await retry.waitFor({ timeout: 4_000 });
+    assert.equal(await settings.getByRole("table", { name: "Confirmed listings" }).isVisible(), true);
+    assert.equal(await settings.getByText(/Couldn't check which listings can change/).count(), 1);
+    if (problem === "expire") {
+      const extra = await h(async () => {
+        const before = window.harness.calls().length;
+        window.harness.releaseCalls("expired enrichment");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        return window.harness.calls().slice(before);
+      });
+      assert.deepEqual(extra, []);
+    }
+    await retry.click();
+    await retry.waitFor({ state: "detached" });
+    await frame.waitForFunction(() => window.harness.settingsDeadlines() === 0);
+    assert.equal(await retry.count(), 0);
+  }
 });
 
 test("browser race: a cancelled check past its analysis, still reading Wealthfolio, shows nothing", { skip }, async () => {

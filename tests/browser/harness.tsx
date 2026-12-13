@@ -11,7 +11,7 @@ import { spawnAnalysisWorker } from "../../src/analysis/spawn.ts";
 import type { WorkerLike } from "../../src/analysis/worker-client.ts";
 import { accountKey, parseRecord } from "../../src/core/index.ts";
 import { FakeHost, fakeRandom } from "../../src/host/fake.ts";
-import { type HostDeps, KeyedQueue, PendingHolds, assetOwnerKey, listingKey, listingOwnerKey, realClock } from "../../src/host/index.ts";
+import { type HostDeps, INDEX_KEY, KeyedQueue, PendingHolds, assetOwnerKey, listingKey, listingNameKey, listingOwnerKey, realClock, serializeListing } from "../../src/host/index.ts";
 import { ImportPage } from "../../src/pages/import-page.tsx";
 import { EXCHANGE_ASSET, TICKERS, TZ } from "../support/tickers.ts";
 
@@ -261,6 +261,16 @@ const harness = {
   editAssetForSettings(assetId: string, name: string, providerConfig: Record<string, unknown>) {
     const asset = host.assets.find((a) => a.id === assetId)!;
     Object.assign(asset, { name, providerConfig });
+  },
+  seedSettingsListings(rows: { isin: string; symbol: string; exchangeMic: string; name: string; locked?: boolean }[]) {
+    host.storage.set(INDEX_KEY, JSON.stringify(rows.map(({ isin }) => isin).sort()));
+    for (const { isin, symbol, exchangeMic, name, locked } of rows) {
+      const listing = { symbol, exchangeMic, quoteCcy: "INR", instrumentType: "EQUITY" };
+      const assetId = locked ? host.addAsset({ symbol, exchangeMic, name }).id : undefined;
+      host.storage.set(listingKey(isin), serializeListing({ ...listing, assetId }));
+      if (!locked) host.storage.set(listingNameKey(isin), JSON.stringify([serializeListing(listing), name]));
+    }
+    reload();
   },
   claimListing(isin: string, symbol: string, exchangeMic = "XNSE") {
     const key = listingKey(isin);

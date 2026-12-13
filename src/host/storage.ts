@@ -5,11 +5,12 @@
 //   interval:<accountId>:<generation>:<date>   ["<lo>","<hi>"]: canonical decimal text, lo ≤ hi
 //   client:<fingerprint>                       the account chosen for this client (§8 step 2)
 //   isin:<ISIN>, listing:…, asset:…            confirmed listings and their owners (listings.ts)
+//   listing-name:<ISIN>                        [listing identity text, display name] (Settings only)
 //
 // Writes are checked against Wealthfolio's key charset and its 250,000-byte payload limit before
 // they're sent, so a write the host would refuse is a typed error here first. A value read back
 // must be exactly a form this add-on writes; anything else is a typed host error (or, for the
-// account record, "unreadable", which the core refuses as `generation`).
+// account record, "unreadable", which the core refuses as `generation`). Display names are optional.
 
 import {
   type AccountRecord, type Interval, MAX_STORAGE_KEY_LENGTH, STORAGE_PAYLOAD_LIMIT, accountKey, addDays, digestOf, intervalKey, parseRecord, serializeRecord,

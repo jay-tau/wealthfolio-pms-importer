@@ -1,4 +1,4 @@
-import { actOnSeededListing, setYahooPriceSymbol } from "../spike/realhost-runner.mjs";
+import { actOnSeededListing, driveDrop, setYahooPriceSymbol } from "../spike/realhost-runner.mjs";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
@@ -318,6 +318,50 @@ test("the real-host picker matches whole tickers and never acts on the next card
   assert.deepEqual(clicks, ["EXIND", "EXIND ALT", "EXIND\0ALT"]);
   assert.equal(actOnSeededListing({ isin: next.dataset.isin, symbol: "EXIND\0ALT" }), "confirmed");
   assert.equal(clicks.at(-1), "EXIND\0ALT");
+});
+
+test("realhost waits for an enabled input and a new drop in both modes", async (t) => {
+  let dropId;
+  Object.defineProperty(globalThis, "document", { configurable: true, value: {
+    querySelector: () => ({ getAttribute: () => dropId }),
+  } });
+  t.after(() => { delete globalThis.document; });
+  for (const detail of [false, true]) {
+    dropId = "2";
+    const files = ["example.csv"];
+    let enabled = false;
+    let checkedDropId = false;
+    let uploaded = false;
+    const locators = {
+      'input[type="file"]:enabled': {
+        waitFor: async () => { enabled = true; },
+        setInputFiles: async (given) => {
+          assert.ok(enabled);
+          assert.equal(given, files);
+          uploaded = true;
+        },
+      },
+      "[data-drop-id]": { getAttribute: async () => dropId },
+      "[data-verdict]": { count: async () => 1, getAttribute: async () => "differs" },
+      "[data-import]": { isEnabled: async () => false },
+    };
+    const frame = {
+      getByRole: () => ({ count: async () => 0 }),
+      locator: (selector) => locators[selector],
+      waitForFunction: async (predicate, previous) => {
+        if (previous === null) return;
+        assert.ok(uploaded);
+        assert.equal(previous, "2");
+        assert.ok(!predicate(previous));
+        dropId = "3";
+        assert.ok(predicate(previous));
+        checkedDropId = true;
+      },
+      evaluate: async () => [],
+    };
+    assert.equal((await driveDrop(frame, files, {}, { detail, pressImport: false })).outcome, "refused");
+    assert.ok(checkedDropId, `checked the upload in detail mode ${detail}`);
+  }
 });
 
 test("realhost writes the Yahoo symbol with the edit sheet's asset profile request", async () => {

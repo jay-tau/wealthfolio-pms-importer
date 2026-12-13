@@ -33,8 +33,6 @@ Downgrading to 0.1.0 is unsupported after you confirm a BSE listing because it c
 Keep the newer zip. To regain access, use **Install from File** to install it over the existing
 add-on without uninstalling it.
 
-Older versions through 0.2.1 also can't read mappings saved with a display name by this version.
-
 ## Install
 
 Download `wealthfolio-pms-importer-<version>.zip` and its matching `.sha256` file from the GitHub release. In the download directory, run:
@@ -104,9 +102,9 @@ activities and no unfinished work blocks it. After a security has imported activ
 shows **Locked: has imported activities**.
 
 To fix a locked security's prices, open it in Wealthfolio and choose **Edit → Market data →
-Symbol mapping**. The table shows the symbols set for each price provider when available. Leave
-its exchange, currency, instrument type, contract multiplier and **Automatic updates** as they
-are, or the add-on will refuse the next import.
+Symbol mapping**. The table shows which symbols are configured. Keep **Automatic updates** on
+to see Symbol mapping, and keep the contract multiplier at **1**. Leave the exchange, currency and
+instrument type as they are. Changing these settings can block imports that use that security.
 
 ### Privacy
 

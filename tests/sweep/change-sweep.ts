@@ -30,7 +30,7 @@ import type { Statement } from "../../src/wealthspectrum/types.ts";
 import { type CallName, type FakeHost, type FakeRandom, fakeClock } from "../../src/host/fake.ts";
 import {
   type Evaluation, IMPORT_SETTLED_MS, INDEX_KEY, KeyedQueue, assetOwnerKey, chooseAccount, clearDeletedAsset, clientKey, confirmListing, createAccount, evaluateDrop,
-  type StoredListing, firstRunState, forgetAccount, importDrop, listingKey, listingOwnerKey, normaliseActivities, rankResults, readListing, releaseBatch,
+  type StoredListing, firstRunState, forgetAccount, importDrop, listingKey, listingNameKey, listingOwnerKey, normaliseActivities, rankResults, readListing, releaseBatch,
   serializeListing, suggestListings,
 } from "../../src/host/index.ts";
 import { probe } from "../../src/host/probe.ts";
@@ -596,6 +596,8 @@ const CHANGES: { name: string; apply(c: Ctx, t: Targets): void; reads(call: Call
 
 const WRITES = new Set<CallName>(["storageSet", "storageDelete", "createAccount", "importActivities"]);
 const READS = new Set<CallName>(["storageGet", "listAccounts", "listActivities", "timezone", "assetProfile", "checkImport", "holdings"]);
+const isNameKey = (key: unknown) => typeof key === "string" && key.startsWith(listingNameKey(""));
+const isNameWrite = (call: Call) => call.name === "storageSet" && isNameKey(call.args[0]);
 
 interface Clean {
   calls: Call[];
@@ -617,7 +619,7 @@ async function cleanRun(op: Op, base: Ctx): Promise<Clean> {
   const c = forkCtx(base);
   const calls: Call[] = [];
   c.w.host.hooks.push((e) => {
-    if (e.phase === "before") calls.push({ name: e.name, args: e.args });
+    if (e.phase === "before" && !isNameWrite(e)) calls.push({ name: e.name, args: e.args });
   });
   const marks: { name: string; at: number }[] = [];
   probe.group = (name) => marks.push({ name, at: calls.length });
@@ -703,6 +705,7 @@ function believed(h: FakeHost): string {
     if (r) generation.set(key.slice("account:".length), r.generation);
   }
   snap.storage = snap.storage.filter(([key, value]) => {
+    if (isNameKey(key)) return false;
     if (key.startsWith("listing:") || key.startsWith("asset:")) return backed.has(`${key}\u0000${value}`);
     if (key.startsWith("interval:")) {
       const [, account, gen] = key.split(":");
@@ -818,7 +821,7 @@ async function sweep(op: Op): Promise<Result & { clean: Clean }> {
       /** The live run's writes from the change on (its own trace: a repair the clean run never made counts). */
       let writesAfter = 0;
       c.w.host.hooks.push((e) => {
-        if (e.phase !== "before") return;
+        if (e.phase !== "before" || isNameWrite(e)) return;
         if (++calls >= k && WRITES.has(e.name)) writesAfter++;
         if (calls !== k) return;
         // The reference: the state as it is here, before the change; then the change, in both.

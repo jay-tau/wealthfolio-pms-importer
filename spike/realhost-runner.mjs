@@ -834,9 +834,11 @@ export async function driveDrop(frame, files, symbols, { pressImport = true, det
   if (await clear.count()) {
     await clear.click();
   }
-  const previous = detail ? undefined : await frame.locator("[data-drop-id]").getAttribute("data-drop-id");
-  await frame.locator('input[type="file"]').setInputFiles(files);
-  if (!detail) await frame.waitForFunction((id) => {
+  const input = frame.locator('input[type="file"]:enabled');
+  await input.waitFor({ state: "attached" });
+  const previous = await frame.locator("[data-drop-id]").getAttribute("data-drop-id");
+  await input.setInputFiles(files);
+  await frame.waitForFunction((id) => {
     const current = document.querySelector("[data-drop-id]")?.getAttribute("data-drop-id");
     return current && current !== id;
   }, previous);

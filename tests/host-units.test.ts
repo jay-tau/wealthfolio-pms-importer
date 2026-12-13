@@ -386,7 +386,7 @@ test("listings: each listing and each asset maps to one ISIN; a mapping with imp
   host.loadExchangeTable = async () => ({ date: "2026-12-12", listings: {} });
   const locks = w.deps.locks;
   const ind = await optionFor(w, IND);
-  assert.deepEqual(await confirmListing(host, locks, IND, ind), { ok: true, listing: { ...ind.listing, name: ind.result.longName } });
+  assert.deepEqual(await confirmListing(host, locks, IND, ind), { ok: true, listing: ind.listing });
   assert.equal(host.storage.get(listingOwnerKey("XNSE", "EXIND")), IND);
   // The same listing for another ISIN is refused, at ranking and at confirmation.
   const taken = await rankResults(host, POW, [ind.result]);
