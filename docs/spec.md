@@ -690,8 +690,8 @@ without uninstalling it to regain access.
   mapping without the asset ID. Missing, unreadable or mismatched names leave the cell blank: a
   late write is ignored when its identity differs from the current listing's. A late write for the
   same identity, restored after a change, is accepted, since it names that same listing.
-  For a recorded asset or a single matching asset from imported trades, Settings prefers the
-  profile's name. The name key is used only for display. Recording or clearing an asset and
+  For a recorded asset, Settings shows the profile's name. For a single matching asset from
+  imported trades, it prefers the profile's name and otherwise uses the saved name. The name key is used only for display. Recording or clearing an asset and
   forgetting an account leave it alone.
   New assets are created by the import; afterwards the add-on records
   each `assetId` from the stored trades. A stored `assetId` is checked with `assets.getProfile`, and

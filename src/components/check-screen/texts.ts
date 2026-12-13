@@ -186,7 +186,7 @@ export const TEXT = {
   listingChangesUnproven: "Couldn't check which listings can change. An account or its trades may be unavailable.",
   listingPrices: (symbol: string) => `Configured price symbol: ${symbol}`,
   listingPriceSave: "Save the symbol mappings again in Market data so Wealthfolio can use them.",
-  listingPriceHelp: "To change prices, open the security in Wealthfolio and choose Edit → Market data → Symbol mapping. Keep Automatic updates on and the contract multiplier at 1. Leave the exchange, currency and instrument type as they are. Changing these settings can block imports that use this security.",
+  listingPriceHelp: "To change prices, open the security in Wealthfolio and choose Edit → Market data → Symbol mapping. Keep Automatic updates on and the contract multiplier at 1. Leave the exchange, currency and instrument type as they are. Changing these settings can block imports that use that security.",
   noListings: "No listing is confirmed yet.",
   checkingChange: "Checking whether this listing can change…",
   closeChange: "Close",
