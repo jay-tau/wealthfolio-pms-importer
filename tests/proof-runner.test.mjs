@@ -287,17 +287,21 @@ test("relay checks every upstream connection and latches a route change before d
 
 test("the real-host picker matches whole tickers and never acts on the next card after removal", (t) => {
   const clicks = [];
-  const radio = (symbol) => ({
+  const radio = (symbol, group) => ({
     checked: false,
     getAttribute: () => symbol,
-    click() { this.checked = true; clicks.push(symbol); },
+    click() {
+      for (const input of group) input.checked = input === this;
+      clicks.push(symbol);
+    },
   });
   const makeCard = (isin) => {
-    const radios = [radio("EXIND ALT"), radio("EXIND"), radio("EXIND\0ALT")];
+    const radios = [];
+    for (const symbol of ["EXIND ALT", "EXIND", "EXIND\0ALT"]) radios.push(radio(symbol, radios));
     return {
       dataset: { isin }, textContent: "",
       querySelectorAll: (selector) => selector === "button"
-        ? [{ textContent: "Confirm this listing", click: () => clicks.push(isin) }]
+        ? [{ textContent: "Confirm this listing", click: () => clicks.push(radios.find((input) => input.checked)?.getAttribute("data-symbol")) }]
         : radios,
     };
   };
@@ -312,6 +316,6 @@ test("the real-host picker matches whole tickers and never acts on the next card
   assert.equal(actOnSeededListing(target), undefined);
   for (const symbol of ["EXIND ALT", "EXIND\0ALT"]) actOnSeededListing({ isin: next.dataset.isin, symbol });
   assert.deepEqual(clicks, ["EXIND", "EXIND ALT", "EXIND\0ALT"]);
-  assert.equal(actOnSeededListing({ isin: next.dataset.isin, symbol: "EXIND ALT" }), "confirmed");
-  assert.equal(clicks.at(-1), next.dataset.isin);
+  assert.equal(actOnSeededListing({ isin: next.dataset.isin, symbol: "EXIND\0ALT" }), "confirmed");
+  assert.equal(clicks.at(-1), "EXIND\0ALT");
 });
