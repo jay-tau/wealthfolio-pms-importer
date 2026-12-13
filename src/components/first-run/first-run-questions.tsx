@@ -223,7 +223,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
         if (!current()) throw new Error("selection-retired");
       }, (write) => { saltWrite = write; }, (name) => {
         setPendingCreateName(name);
-        setUnconfirmedCreateName(name);
+        if (readsLanded.current === 0) setUnconfirmedCreateName(name);
       });
       const fresh = await Promise.race([read, stopped]);
       if (!fresh) {
@@ -383,8 +383,21 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     ? listingRefusal : undefined;
   const locked = disabled || busy || stale || Boolean(orphanRefusal);
 
+  // The notice reconciled with the choice storage shows now. "That choice stands" only while a choice
+  // does (one gone unusable since reopens the picker). A notice asking to choose below gives way,
+  // once a read finds a choice, to "that choice stands" when the choice is another account than the
+  // one the notice is about (another tab's, saved while Create or a pick ran), and to nothing when
+  // it's that very account (this screen's create, whose choice write landed though its reply was
+  // lost). This screen's own successful choice clears the notice as it's made. Until the read after
+  // the answer succeeds (stale), the notice shows as it was set.
+  const chosenId = state?.account?.id;
+  const shownNotice = noticeState === undefined ? undefined
+    : stale ? noticeState.text
+    : noticeState.text === CHOSEN_ELSEWHERE ? (chosenId !== undefined ? CHOSEN_ELSEWHERE : undefined)
+    : chosenId !== undefined && noticeState.asksToChoose ? (chosenId === noticeState.account ? undefined : CHOSEN_ELSEWHERE)
+    : noticeState.text;
   const cancelLookup = reading && <button type="button" onClick={() => cancelRead.current?.()}>Cancel</button>;
-  const unconfirmedName = chosen ? undefined : pendingCreateName ?? unconfirmedCreateName;
+  const unconfirmedName = chosen || shownNotice === CHOSEN_ELSEWHERE ? undefined : pendingCreateName ?? unconfirmedCreateName;
   const unconfirmedNotice = unconfirmedName !== undefined && <p role="status" className="text-sm">{CREATE_UNCERTAIN}</p>;
   const unconfirmedWarning = unconfirmedName !== undefined && (
     <span role="status" className="min-w-0 whitespace-pre-wrap break-words">
@@ -504,19 +517,6 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     return chosen === undefined || options[chosen]?.blocked.length !== 0;
   }).length;
 
-  // The notice reconciled with the choice storage shows now. "That choice stands" only while a choice
-  // does (one gone unusable since reopens the picker). A notice asking to choose below gives way,
-  // once a read finds a choice, to "that choice stands" when the choice is another account than the
-  // one the notice is about (another tab's, saved while Create or a pick ran), and to nothing when
-  // it's that very account (this screen's create, whose choice write landed though its reply was
-  // lost). This screen's own successful choice clears the notice as it's made. Until the read after
-  // the answer succeeds (stale), the notice shows as it was set.
-  const chosenId = state.account?.id;
-  const shownNotice = noticeState === undefined ? undefined
-    : stale ? noticeState.text
-    : noticeState.text === CHOSEN_ELSEWHERE ? (chosenId !== undefined ? CHOSEN_ELSEWHERE : undefined)
-    : chosenId !== undefined && noticeState.asksToChoose ? (chosenId === noticeState.account ? undefined : CHOSEN_ELSEWHERE)
-    : noticeState.text;
   const showReadAgain = !busy && (stale || Boolean(orphanRefusal) || pendingCreateName !== undefined);
 
   return (

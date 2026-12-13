@@ -902,6 +902,38 @@ test("mounted: a choice saved after a lost create ends its hold", { skip }, asyn
   await p.close();
 });
 
+test("mounted: a saved choice gone at the cutoff does not restore an unconfirmed create advisory", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  const id = await p.evaluate(() => {
+    const { host } = window.harness;
+    host.createMode = "late";
+    return host.addAccount({ name: "Made-up empty" }).id;
+  });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Create account" }).click();
+  await p.getByText(CREATE_RETRY_TEXT).waitFor();
+  await p.getByLabel(/Made-up empty/).check();
+  await p.evaluate((id) => {
+    const { host } = window.harness;
+    host.hooks.push(({ name, phase, args }) => {
+      if (name === "storageSet" && phase === "after" && String(args[0]).startsWith("client:")) {
+        host.accounts = host.accounts.filter((account) => account.id !== id);
+        window.harness.advance(120_000);
+      }
+    });
+  }, id);
+  await p.getByRole("button", { name: "Use this account" }).click();
+  await p.getByRole("button", { name: "Create account", disabled: false }).waitFor();
+  const saved = await p.evaluate(() => [...window.harness.host.storage].filter(([k]) => k.startsWith("client:")).map(([, v]) => v));
+  assert.deepEqual(saved, [id]);
+  assert.equal(await p.evaluate((c) => window.harness.createHeld(c), CLIENT), false);
+  assert.equal(await p.getByText(/Other accounts can also be named/).count(), 0, "the cutoff read did not restore a cleared create warning");
+  assert.equal(await p.getByText("Wealthfolio didn't confirm the new account.", { exact: true }).count(), 0);
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
 test("mounted: a read begun before the two minutes doesn't end a lost create's hold, however late it finishes", { skip }, async () => {
   const { p, errors, quiet } = await page();
   await p.evaluate(() => {
@@ -1096,6 +1128,51 @@ test("mounted: a pick made stale by another tab's choice isn't saved over it; th
   const saved = await p.evaluate(() => [...window.harness.host.storage].filter(([k]) => k.startsWith("client:")).map(([, v]) => v));
   assert.deepEqual(saved, [theirs], "the other tab's choice stands");
   assert.notEqual(mine, theirs);
+  assert.deepEqual(errors, []);
+  await quiet();
+  await p.close();
+});
+
+test("mounted: another tab's saved choice hides the expired create advisory even if the refresh fails", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  const theirs = await p.evaluate(() => {
+    const { host } = window.harness;
+    host.createMode = "late";
+    host.addAccount({ name: "Made-up first" });
+    return host.addAccount({ name: "Made-up second" }).id;
+  });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  const retry = p.getByRole("button", { name: "Read Wealthfolio again" });
+  const hold = p.getByText(CREATE_RETRY_TEXT);
+  const warning = p.getByText(/Other accounts can also be named/);
+  await p.getByRole("button", { name: "Create account" }).click();
+  await hold.waitFor();
+  await p.evaluate(() => window.harness.advance(120_000));
+  await retry.click();
+  await hold.waitFor({ state: "detached" });
+  assert.ok(await warning.isVisible());
+
+  await p.getByLabel(/Made-up first/).check();
+  await p.evaluate(([c, id]) => {
+    window.harness.saveChoice(c, id);
+    let failed = false;
+    window.harness.host.hooks.push(({ name, phase, args }) => {
+      if (!failed && name === "storageGet" && phase === "before" && args[0] === "salt") {
+        failed = true;
+        throw new Error("unreachable");
+      }
+    });
+  }, [CLIENT, theirs]);
+  await p.getByRole("button", { name: "Use this account" }).click();
+  const notice = p.getByText("Another tab has already chosen an account for these statements, and that choice stands.");
+  await p.getByRole("alert").filter({ hasText: "A call to Wealthfolio failed" }).waitFor();
+  assert.ok(await notice.isVisible());
+  assert.equal(await warning.count(), 0, "the failed refresh did not leave advice to pick an account beside the saved choice");
+  assert.equal(await p.getByText("Wealthfolio didn't confirm the new account.", { exact: true }).count(), 0);
+  await retry.click();
+  await retry.waitFor({ state: "detached" });
+  assert.ok(await notice.isVisible());
+  assert.equal(await p.getByRole("button", { name: "Use this account" }).count(), 0);
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();

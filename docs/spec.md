@@ -1552,14 +1552,16 @@ Forget the account.
    budget, and doesn't cancel it), so Create stays off across reads, with a fixed text, until this
    client's choice is saved or a read begins at least two minutes after the create was sent, on the
    monotonic clock. The notice says Wealthfolio hasn't confirmed the create. The hold line says the
-   account may still appear and gives the retry instructions. A new drop for the same client
-   recovers the pending name as soon as the read identifies the client. The guidance is shown if
-   the rest of that read fails. The warning about shared names appears once and asks the user to
-   check any account they choose. The unconfirmed notice and warning stay visible through a refused
+   account may still appear and gives the retry instructions. Before a new drop's first successful
+   read, identifying the same client restores the unconfirmed notice and its warning, even if the
+   rest of the read fails. The warning about shared names appears once and asks the user to check
+   any account they choose. The unconfirmed notice and warning stay visible through a refused
    account choice and after the hold expires, until a choice is saved or a new create supersedes
-   the attempt. A new account is offered like any empty account, while Create stays off. The hold is
-   kept for the page (a new drop's questions keep it); a reload forgets it (in-memory only). A create
-   that fails before it's sent holds nothing. A new drop starts the questions afresh, that hold aside.
+   the attempt. While "that choice stands" is shown, the unconfirmed notice and warning are hidden.
+   The user can still press Read Wealthfolio again if the read failed. A new account is offered like
+   any empty account, while Create stays off. The hold is kept for the page (a new drop's questions
+   keep it). A reload forgets it (in-memory only). A create that fails before it's sent holds nothing.
+   A new drop starts the questions afresh, that hold aside.
 3. **Check screen.** A verdict line ("Matches the statement up to 19/11/2026" or "Doesn't match: 2
    problems"), the checks with ticks or crosses, activities to add grouped by day when the drop is
    importable, and counts of
