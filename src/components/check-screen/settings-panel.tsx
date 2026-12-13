@@ -9,7 +9,7 @@ import { Button } from "@wealthfolio/ui";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, type MappingStatus, type StoredListing, HostError, changeBlock, confirmListing, currentBseScrip, forgetAccount,
-  listMappings, readListing, readMappingStatuses, readRecord, readSettingsAccounts, releaseBatch, searchListings, serializeListing, suggestListings,
+  listMappings, readListing, readMappingDetails, readMappingStatuses, readRecord, readSettingsAccounts, releaseBatch, searchListings, serializeListing, suggestListings,
 } from "../../host/index.ts";
 import { ListingCard } from "../first-run/listing-card.tsx";
 import { TEXT } from "./texts.ts";
@@ -346,7 +346,12 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
     const abort = () => scan.abort();
     base.signal.addEventListener("abort", abort, { once: true });
     void readWithinDeadline(deps.clock, (signal) => readMappingStatuses(deps.host, base.mappings, base.accounts, signal), scan.signal).then((result) => {
-      if (!scan.signal.aborted) setStatus(result ?? null);
+      if (scan.signal.aborted) return;
+      setStatus(result ?? null);
+      if (!result) return;
+      return readWithinDeadline(deps.clock, (signal) => readMappingDetails(deps.host, result.rows, (row) => {
+        setStatus((current) => current && { ...current, rows: current.rows.map((previous) => previous.isin === row.isin ? row : previous) });
+      }, signal), scan.signal);
     });
     return () => {
       base.signal.removeEventListener("abort", abort);

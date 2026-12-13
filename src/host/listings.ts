@@ -748,6 +748,10 @@ export interface MappingStatus extends ListingMapping {
   prices?: { symbols: PriceSymbol[]; needsSave: boolean };
 }
 
+interface MappingProof extends MappingStatus {
+  profileRead: boolean;
+}
+
 interface PriceSymbol {
   provider: string;
   symbol: string;
@@ -789,12 +793,18 @@ function priceSymbols(profile: HostAsset | undefined): MappingStatus["prices"] {
   if (symbols.length || needsSave) return { symbols, needsSave };
 }
 
+function mappingProfileDetails(profile: HostAsset | undefined): Pick<MappingStatus, "name" | "prices"> {
+  const name = profile?.name;
+  return { name: tidy(name) ? name : undefined, prices: priceSymbols(profile) };
+}
+
 /** A display read shared by every row. Writes still use changeBlock's fresh proof. */
 export async function readMappingStatuses(
   host: HostPort, mappings: readonly ListingMapping[], snapshot: Awaited<ReturnType<typeof readSettingsAccounts>> | undefined, signal?: AbortSignal,
-): Promise<{ rows: MappingStatus[]; block?: ListingPageBlock }> {
+): Promise<{ rows: MappingProof[]; block?: ListingPageBlock }> {
   if (!mappings.length) return { rows: [] };
   let block: ListingPageBlock | undefined = !snapshot || snapshot.unreadable ? "unprovable" : undefined;
+  const needsTradeProfiles = mappings.some(({ listing }) => listing.assetId === undefined);
   const trades = new Set<string>();
   const checked: string[] = [];
   for (const { account, read } of snapshot?.records ?? []) {
@@ -817,20 +827,17 @@ export async function readMappingStatuses(
       if (!isAddonRow(row)) continue;
       const r = row as Record<string, unknown>;
       if (r.activityType !== "BUY" && r.activityType !== "SELL") continue;
-      if (validAssetId(r.assetId)) trades.add(r.assetId);
-      else block ??= "unprovable";
+      if (!validAssetId(r.assetId)) block ??= "unprovable";
+      else if (needsTradeProfiles) trades.add(r.assetId);
     }
   }
-  const assets = new Set(trades);
-  for (const { listing } of mappings) if (listing.assetId !== undefined) assets.add(listing.assetId);
-  const profiles = new Map<string, HostAsset>();
+  const profiles = new Map<string, HostAsset | undefined>();
   const tradedListings = new Map<string, HostAsset | undefined>();
-  for (const id of assets) {
+  for (const id of trades) {
     signal?.throwIfAborted();
     const read = await readProfile(host, id);
-    if (read.kind === "ok") profiles.set(id, read.profile);
-    if (!trades.has(id)) continue;
-    const profile = profiles.get(id);
+    const profile = read.kind === "ok" ? read.profile : undefined;
+    profiles.set(id, profile);
     const symbol = profile?.instrumentSymbol;
     const mic = profile?.instrumentExchangeMic;
     if (!identity(symbol) || !identity(mic)) {
@@ -840,23 +847,38 @@ export async function readMappingStatuses(
     const key = listingOwnerKey(mic, symbol);
     tradedListings.set(key, tradedListings.has(key) ? undefined : profile);
   }
-  const rows: MappingStatus[] = [];
-  for (const { isin, listing } of mappings) {
-    signal?.throwIfAborted();
-    const key = listingOwnerKey(listing.exchangeMic, listing.symbol);
-    const { assetId } = listing;
-    const profile = assetId === undefined ? tradedListings.get(key) : profiles.get(assetId);
-    const locked = assetId !== undefined || tradedListings.has(key);
-    const profileName = profile?.name;
-    const name = tidy(profileName) ? profileName : assetId === undefined ? await readListingName(host, isin, listing) : undefined;
-    rows.push({ isin, listing, name, locked, prices: priceSymbols(profile) });
-  }
   if (block === undefined && snapshot) {
     signal?.throwIfAborted();
     const after = await readAccounts(host).catch(() => undefined);
     if (!after || accountsChanged(snapshot.records.map(({ account }) => account), checked, after)) block = "unprovable";
   }
+  const rows = mappings.map(({ isin, listing }) => {
+    const key = listingOwnerKey(listing.exchangeMic, listing.symbol);
+    const { assetId } = listing;
+    const profile = assetId === undefined ? tradedListings.get(key) : profiles.get(assetId);
+    const locked = assetId !== undefined || tradedListings.has(key);
+    return { isin, listing, locked, profileRead: assetId !== undefined && profiles.has(assetId), ...mappingProfileDetails(profile) };
+  });
   return { rows, block };
+}
+
+/** Optional cells can arrive independently once the listing statuses have been published. */
+export async function readMappingDetails(host: HostPort, rows: readonly MappingProof[], show: (row: MappingProof) => void, signal?: AbortSignal): Promise<void> {
+  const profiles = new Map<string, Promise<ProfileRead>>();
+  await Promise.all(rows.map(async (row) => {
+    signal?.throwIfAborted();
+    const { assetId } = row.listing;
+    if (assetId === undefined) {
+      if (row.name !== undefined) return;
+      const name = await readListingName(host, row.isin, row.listing);
+      if (name !== undefined && !signal?.aborted) show({ ...row, name });
+    } else if (!row.profileRead) {
+      const pending = profiles.get(assetId) ?? readProfile(host, assetId);
+      profiles.set(assetId, pending);
+      const read = await pending;
+      if (read.kind === "ok" && !signal?.aborted) show({ ...row, ...mappingProfileDetails(read.profile) });
+    }
+  }));
 }
 
 export type ConfirmResult =
@@ -969,7 +991,7 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     await addToIndex(host, isin);
     if ((await repairListingOwner(host, isin, listing)) !== "ok") return { ok: false, reason: "changed" };
     const name = [option.result.longName, option.result.shortName].find(tidy);
-    if (name) await storageWrite(host, listingNameKey(isin), JSON.stringify([listingNameIdentity(listing), name])).catch(() => undefined);
+    if (name) void storageWrite(host, listingNameKey(isin), JSON.stringify([listingNameIdentity(listing), name])).catch(() => undefined);
     return { ok: true, listing };
   });
 }

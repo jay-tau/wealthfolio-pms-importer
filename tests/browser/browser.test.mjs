@@ -1201,7 +1201,7 @@ test("browser turns: unavailable listing proof keeps the table and offers a retr
       if (problem === "reject") window.harness.failNext("listActivities");
       else {
         window.harness.speedUpSettingsDeadline();
-        window.harness.holdCalls("assetProfile", undefined, "expired enrichment");
+        window.harness.holdCalls("listActivities", undefined, "expired proof");
       }
       window.harness.reload();
     }, problem);
@@ -1211,7 +1211,7 @@ test("browser turns: unavailable listing proof keeps the table and offers a retr
     if (problem === "expire") {
       const extra = await h(async () => {
         const before = window.harness.calls().length;
-        window.harness.releaseCalls("expired enrichment");
+        window.harness.releaseCalls("expired proof");
         await new Promise((resolve) => setTimeout(resolve, 0));
         return window.harness.calls().slice(before);
       });
@@ -1222,6 +1222,39 @@ test("browser turns: unavailable listing proof keeps the table and offers a retr
     await frame.waitForFunction(() => window.harness.settingsDeadlines() === 0);
     assert.equal(await retry.count(), 0);
   }
+});
+
+test("browser turns: stalled display data leaves listing proof and other names available", { skip }, async () => {
+  await reset();
+  await h((isin) => {
+    window.harness.speedUpSettingsDeadline();
+    window.harness.holdCalls("storageGet", `listing-name:${isin.IND}`, "late name");
+    window.harness.holdCalls("assetProfile", undefined, "late profile");
+    window.harness.seedSettingsListings([
+      { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE LATE NAME" },
+      { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "EXAMPLE READY NAME" },
+      { isin: isin.ETF, symbol: "EXETF", exchangeMic: "XNSE", name: "EXAMPLE LATE PROFILE", locked: true },
+    ]);
+    window.harness.editAssetForSettings(window.harness.mapping(isin.ETF).assetId, "EXAMPLE LATE PROFILE", {
+      overrides: { YAHOO: { type: "equity_symbol", symbol: "EXETF-FIXTURE.NS" } },
+    });
+  }, ISIN);
+  await frame.waitForFunction(() => window.harness.heldCalls("late name") === 1);
+  const change = mappingRow(ISIN.IND).getByRole("button", { name: /^Change listing for / });
+  await change.waitFor({ timeout: 4_000 });
+  await mappingRow(ISIN.POW).getByRole("cell", { name: "EXAMPLE READY NAME" }).waitFor({ timeout: 4_000 });
+  assert.equal(await h(() => window.harness.heldCalls("late profile")), 1);
+  assert.equal(await mappingRow(ISIN.ETF).getByText("Locked: has imported activities").isVisible(), true);
+  await frame.waitForFunction(() => window.harness.settingsDeadlines() === 0);
+  await h(async () => {
+    window.harness.releaseCalls("late name");
+    window.harness.releaseCalls("late profile");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  assert.equal(await change.isEnabled(), true);
+  const settings = frame.getByRole("region", { name: "Settings" });
+  assert.equal(await settings.getByRole("button", { name: "Read Wealthfolio again" }).count(), 0);
+  assert.equal(await settings.getByText(/EXAMPLE LATE|EXETF-FIXTURE/).count(), 0);
 });
 
 test("browser race: a cancelled check past its analysis, still reading Wealthfolio, shows nothing", { skip }, async () => {

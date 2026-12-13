@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { accountKey } from "../src/core/index.ts";
 import {
-  assetIssue, confirmListing, evaluateDrop, importDrop, listMappings, listingKey, listingNameKey, listingOwnerKey, readListing, readMappingStatuses,
+  assetIssue, confirmListing, evaluateDrop, importDrop, listMappings, listingKey, listingNameKey, listingOwnerKey, readListing, readMappingDetails, readMappingStatuses,
   readRecord, readSettingsAccounts, sameListing, searchListings, serializeListing, suggestListings, writeRecord,
 } from "../src/host/index.ts";
 import { ETF, IND, POW, TEX, answerFirstRun, drop, statementOf, world } from "./support/host-world.ts";
@@ -11,7 +12,12 @@ const inception = () => statementOf(["transaction-statement", "bank-book", "open
   .map((name) => `s01-inception/${name}.csv`));
 const nextDrop = () => statementOf(["transaction-statement", "bank-book", "open-lots", "capital-gain-loss"]
   .map((name) => `s03-next-day/${name}.csv`));
-const status = async ({ host, deps }: ReturnType<typeof world>) => readMappingStatuses(host, await listMappings(host), await readSettingsAccounts(host, deps));
+const status = async ({ host, deps }: ReturnType<typeof world>) => {
+  const proof = await readMappingStatuses(host, await listMappings(host), await readSettingsAccounts(host, deps));
+  const rows = new Map(proof.rows.map((row) => [row.isin, row]));
+  await readMappingDetails(host, proof.rows, (row) => rows.set(row.isin, row));
+  return { ...proof, rows: [...rows.values()] };
+};
 
 test("Settings reads the 0.2.1 mapping unchanged and ignores stale or unavailable display names", async () => {
   const w = world();
@@ -75,6 +81,42 @@ test("changing only a listing's display name after evaluation and after staging 
   assert.equal(saved.record.batch, undefined);
 });
 
+test("a stalled name write releases confirmation and a late write cannot name a replacement listing", async () => {
+  const w = world();
+  const { host, deps } = w;
+  const option = (await suggestListings(host, IND)).options.find((item) => item.listing?.symbol === "EXIND" && !item.blocked.length)!;
+  assert.ok(option.listing);
+  host.addAsset({ symbol: "EXNEW", name: "EXAMPLE NEW LTD" });
+  const alternative = (await searchListings(host, IND, "EXNEW")).options[0];
+  const key = listingNameKey(IND);
+  const original = JSON.stringify([serializeListing(option.listing), "EXAMPLE INDUSTRIES LTD"]);
+  let started!: () => void;
+  let release!: () => void;
+  const writing = new Promise<void>((resolve) => { started = resolve; });
+  const hold = new Promise<void>((resolve) => { release = resolve; });
+  host.hooks.push(async ({ name, phase, args }) => {
+    if (name === "storageSet" && phase === "before" && args[0] === key && args[1] === original) {
+      started();
+      await hold;
+    }
+  });
+  const first = confirmListing(host, deps.locks, IND, option, deps);
+  try {
+    await writing;
+    assert.deepEqual(await Promise.race([first, nextTurn()]), { ok: true, listing: option.listing });
+    assert.equal(host.storage.has(key), false);
+    assert.equal((await confirmListing(host, deps.locks, IND, alternative, deps, { mapping: option.listing })).ok, true);
+    assert.equal((await status(w)).rows[0].name, "EXAMPLE NEW LTD");
+  } finally {
+    release();
+  }
+  await nextTurn();
+  assert.equal(host.storage.get(key), original, "the old write landed after the replacement");
+  const row = (await status(w)).rows[0];
+  assert.equal(row.listing.symbol, "EXNEW");
+  assert.equal(row.name, undefined);
+});
+
 test("Settings reads once per account and profile, including a trade whose asset hasn't been recorded yet", async () => {
   const w = world();
   const { host, deps } = w;
@@ -124,7 +166,8 @@ test("Settings rechecks accounts after activities are read and stops an aborted 
   host.hooks.length = 0;
   account.isArchived = false;
   const accounts = await readSettingsAccounts(host, deps);
-  const mappings = await listMappings(host);
+  const mappings = (await listMappings(host)).map((row) => row.isin === POW
+    ? { ...row, listing: { ...row.listing, assetId: undefined } } : row);
   const abort = new AbortController();
   host.calls.length = 0;
   host.hooks.push(({ phase, name }) => {

@@ -685,8 +685,10 @@ without uninstalling it to regain access.
 - Stored per ISIN (`isin:<ISIN>`): `{ symbol, exchangeMic, quoteCcy, instrumentType, providerId?,
   providerSymbol?, assetId? }`, in the same form as 0.2.1. After a new listing is confirmed, the
   add-on tries to save the search result's long name, or its short name, in `listing-name:<ISIN>`.
+  Confirmation and its lock finish independently of that write.
   Settings reads it as `[listing identity text, name]`, where the identity is the exact serialized
-  mapping without the asset ID. Missing, unreadable or mismatched names leave the cell blank.
+  mapping without the asset ID. Missing, unreadable or mismatched names leave the cell blank. This
+  includes a write for an earlier listing that lands after it was replaced.
   For a recorded asset or a single matching asset from imported trades, Settings prefers the
   profile's name. The name key is used only for display. Recording or clearing an asset and
   forgetting an account leave it alone.
@@ -1627,9 +1629,13 @@ Step 8's reading of the page:
   It starts in ascending Ticker order. Press a column heading to sort by that column, then
   press it again to reverse the order. The table can scroll sideways in a narrow view.
   On each Settings read, both sections share one read of accounts and their records. Once the turn
-  is free, the table reads each applicable account's activities and each relevant asset profile
-  once. When it can still prove which listings can change, it reads the account list once more
-  for the whole table to catch an account that was archived or became visible during the read.
+  is free, the table reads each applicable account's activities and the profiles it needs to match
+  trades to listings with no recorded asset. When it can still prove which listings can change,
+  it reads the account list once more for the whole table to catch an account that was archived or
+  became visible during the read. The table shows the statuses before it tries optional stored names
+  or profiles that only supply names and price symbols. These display reads have their own
+  30-second deadline. Each result can appear as it arrives. A failure or an expired display read
+  leaves only its name and price fields blank.
   Rows with a recorded asset or a matching imported trade show "Locked: has imported activities" and no
   Change button. An unfinished import, unfinished Forget or unavailable account or trade proof
   prevents all listing changes and shows one reason above the table. If proof is unavailable, the
