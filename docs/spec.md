@@ -784,7 +784,8 @@ without uninstalling it to regain access.
   cards with a manual search or pick or an existing mapping, and stops at the first invalidated
   pair, refusal, failed write read-back or failed page read, including reranking cards settled
   when that read landed. Each confirmed pair is reconciled before the next write. A failed batch
-  reconciliation or read-back requires an explicit retry. Pending searches report failures on their own cards.
+  reconciliation or read-back disables answers until reconciliation succeeds. “Read Wealthfolio again”
+  requests reconciliation, as can a later Settings write. Pending searches report failures on their own cards.
 
 ## 6. Checks
 
@@ -1585,7 +1586,7 @@ Step 8's reading of the page:
   Each offers "Forget this account…", behind a confirmation ("Forget it" or "Keep it"), and, for an
   open batch never handed to `import`, "Release the unfinished import"; each outcome is said in
   fixed words, the panel is read again, and the page checks its drop again (not a drop whose check
-  was cancelled, nor one just imported, whose outcome stays). A Forget's confirmation belongs to its
+  was cancelled or refused by the period gate, nor one just imported, whose outcome stays). A Forget's confirmation belongs to its
   account, whatever rows a later read adds or drops around it. Account and listing reads publish
   independently. After 30 seconds without a result, or on a rejected read, the affected section
   clears its rows and offers "Read Wealthfolio again". A refresh requested during an action's
@@ -1596,10 +1597,10 @@ Step 8's reading of the page:
   shows that reason's fixed text; when it can, it opens the first run's listing card, searching by
   the ISIN, with a typed search and Confirm; the change is the confirmation of another listing
   (§5's change guard again at the write, its refusal shown on the card), then the panel is read
-  again and the page checks its drop again. The confirmation message survives those reads,
+  again and the page checks its drop again, with the same exceptions as for account actions. The confirmation message survives those reads,
   including while its row is unavailable. A search, dismissal, Settings action or new drop
   clears the message. This is `listing-spelling`'s way out: release the
-  unsent import, then change the listing. The selected files are checked automatically after read-back. The panel is off while an import runs,
+  unsent import, then change the listing. The panel is off while an import runs,
   and while a change is being confirmed. A listing card's button or Enter outside input method
   composition starts a search. The iframe's sandbox omits `allow-forms` in 3.13.1.
 - **Writes take turns.** The page's writes (an import, a Settings action, a deleted asset's clear, or a

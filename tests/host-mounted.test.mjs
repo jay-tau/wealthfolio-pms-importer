@@ -1943,19 +1943,24 @@ test("mounted: the final batch verification must succeed before completion", { s
   const confirm = p.getByRole("button", { name: "Confirm all matched" });
   await confirm.waitFor();
   await p.evaluate(() => {
-    let readsAfterReconciliation = 0;
     let written = false;
     let reconciling = false;
+    let mappingReads = 0;
+    window.verificationFailedBeforeReconciliation = false;
     window.harness.host.hooks.push(({ name, phase, args }) => {
       if (phase === "after" && name === "storageSet" && args[0] === "isin:INE000X01014") written = true;
       if (written && phase === "before" && name === "listAccounts") reconciling = true;
-      if (reconciling && phase === "before" && name === "storageGet" && args[0] === "isin:INE000X01014" &&
-        ++readsAfterReconciliation === 3) throw new Error("verification failed");
+      if (written && !reconciling && phase === "before" && name === "storageGet" &&
+        args[0] === "isin:INE000X01014" && ++mappingReads === 3) {
+        window.verificationFailedBeforeReconciliation = true;
+        throw new Error("verification failed");
+      }
     });
   });
   await confirm.click();
   const retry = p.getByRole("button", { name: "Read Wealthfolio again" });
   await retry.waitFor();
+  assert.equal(await p.evaluate(() => window.verificationFailedBeforeReconciliation), true);
   assert.deepEqual(await p.evaluate(() => window.done), []);
   await retry.click();
   await p.waitForFunction(() => window.done.length === 1);

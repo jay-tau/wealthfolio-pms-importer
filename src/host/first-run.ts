@@ -20,6 +20,7 @@ export interface ListingQuestion {
 }
 
 export interface FirstRunState {
+  listings?: Awaited<ReturnType<typeof readListings>>;
   /** The client's salted fingerprint: the key its account choice is remembered under. */
   fingerprint: string;
   /** The account remembered for this client, while Wealthfolio still lists it. */
@@ -82,7 +83,7 @@ export async function firstRunState(deps: HostDeps, statement: Pick<Statement, "
     else if (owner !== isin) listingQuestions.push({ isin, name, mapping: l, ...(owner === undefined ? { repairable: true } : {}) });
   }
   return {
-    fingerprint, ...(account ? { account } : {}), ...(accountQuestion ? { accountQuestion } : {}),
+    fingerprint, listings, ...(account ? { account } : {}), ...(accountQuestion ? { accountQuestion } : {}),
     oneDeviceNote: accountQuestion !== undefined, listingQuestions, done: account !== undefined && listingQuestions.length === 0,
   };
 }

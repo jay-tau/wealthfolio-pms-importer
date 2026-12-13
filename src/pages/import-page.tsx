@@ -171,7 +171,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
     };
     try {
       const signal = mine.controller.signal;
-      const evaluation = evaluateDrop({ ...deps, compute: tracked }, s.accountId, statement);
+      const evaluation = evaluateDrop({ ...deps, compute: tracked }, s.accountId, statement, signal);
       let stop!: () => void;
       const cancelled = new Promise<undefined>((resolve) => { stop = () => resolve(undefined); });
       signal.addEventListener("abort", stop, { once: true });

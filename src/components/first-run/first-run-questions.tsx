@@ -186,6 +186,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     });
   }, []);
 
+  const reconciledListings = useRef<FirstRunState["listings"]>(undefined);
   const resolvedAccount = useRef<string | undefined>(undefined);
   const cancelRead = useRef<(() => void) | undefined>(undefined);
   const readOnce = useCallback(async (insideTurn = false) => {
@@ -224,6 +225,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
         if (!fresh.listingQuestions.some((question) => question.isin === isin)) closeCard(isin);
       }
       setListingRefusal((refusal) => fresh.listingQuestions.some(({ isin }) => isin === refusal?.isin) ? refusal : undefined);
+      reconciledListings.current = fresh.listings;
       currentQuestions.current = fresh.listingQuestions;
       setState(fresh);
       pageReadProblem.current = undefined;
@@ -395,24 +397,26 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       lostReply = true;
       refusal = problemText(error);
     }
-    const refreshed = await reload();
-    if (retired.current) return false;
-    const resolvedDespiteRefusal = lostReply && refreshed === "ok" &&
-      !currentQuestions.current.some((question) => question.isin === isin);
-    if (resolvedDespiteRefusal) refusal = undefined;
-    if (batch && confirmed && !refusal && refreshed !== "read-failed") {
+    if (batch && confirmed && !retired.current && isCurrent?.() !== false) {
       try {
         const saved = await readListing(deps.host, isin);
         if (!saved || serializeListing(saved) !== serializeListing(confirmed)) refusal = CONFIRM_REFUSED.changed;
-        else {
-          const reopened = currentQuestions.current.find((open) => open.isin === isin);
-          if (reopened) refusal = reopened.repairable
-            ? "The listing's owner is missing. Repair the saved listing."
-            : CONFIRM_REFUSED["listing-taken"];
-        }
       } catch (error) {
         refusal = problemText(error);
       }
+    }
+    const refreshed = await reload();
+    if (retired.current) return false;
+    const resolvedDespiteRefusal = lostReply && refreshed !== "read-failed" &&
+      !currentQuestions.current.some((question) => question.isin === isin);
+    if (resolvedDespiteRefusal) refusal = undefined;
+    if (batch && confirmed && !refusal && refreshed !== "read-failed") {
+      const saved = reconciledListings.current?.[isin];
+      const reopened = currentQuestions.current.find((open) => open.isin === isin);
+      if (!saved || serializeListing(saved) !== serializeListing(confirmed)) refusal = CONFIRM_REFUSED.changed;
+      else if (reopened) refusal = reopened.repairable
+        ? "The listing's owner is missing. Repair the saved listing."
+        : CONFIRM_REFUSED["listing-taken"];
     }
     if (refusal && ((batch && confirmed) || resolvedAccount.current)) {
       resolvedAccount.current = undefined;

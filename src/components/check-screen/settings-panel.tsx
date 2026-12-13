@@ -62,7 +62,7 @@ function ConfirmationNotice({ result, isin, off, onDismiss }: { result: Confirma
  * search too; only the card's latest search shows. A confirmation's refusal stays on the card until
  * the next search or confirmation; a change closes it.
  */
-function MappingRow({ deps, isin, listing, off, hidden, confirmation, onOpen, onConfirmation, onBusy, isCurrent, canOpen, dropId }: {
+function MappingRow({ deps, isin, listing, off, hidden, confirmation, onOpen, onConfirmation, onBusy, isMounted, isCurrent, canOpen, dropId }: {
   deps: HostDeps;
   isin: string;
   listing: StoredListing;
@@ -76,6 +76,7 @@ function MappingRow({ deps, isin, listing, off, hidden, confirmation, onOpen, on
   onConfirmation: (result?: Confirmation) => void;
   /** Claims the page's write turn (true when granted), or gives it back. */
   onBusy: (busy: boolean, listingChanged?: boolean) => boolean;
+  isMounted: () => boolean;
 }) {
   const [phase, setPhase] = useState<"idle" | "checking" | "open">("idle");
   const [said, setSaid] = useState<string | undefined>(undefined);
@@ -160,6 +161,7 @@ function MappingRow({ deps, isin, listing, off, hidden, confirmation, onOpen, on
     } finally {
       // Read back this mapping before the page reconciles and refreshes Settings.
       try {
+        if (!isMounted()) return;
         const after = await readListing(deps.host, isin);
         if (after) listingChanged ||= !before || serializeListing(after) !== serializeListing(before);
         if (mappingChanged) {
@@ -318,13 +320,16 @@ export function SettingsPanel({ deps, disabled, registerRefresh, listingRechecki
     setConfirmation(undefined);
     setBusy(true);
     setConfirming(undefined);
+    const signal = lifetime.current?.signal;
     try {
       setOutcome({ account: accountId, text: await run() });
     } catch (e) {
       setOutcome({ account: accountId, text: errorText(e) });
     } finally {
       try {
-        await readRecord(deps.host, accountId, deps);
+        if (signal && !signal.aborted) await readRecord(deps.host, accountId, deps);
+      } catch {
+        // The panel refresh reports read failures separately from the write outcome.
       } finally {
         setBusy(false);
         onBusy(false);
@@ -399,7 +404,7 @@ export function SettingsPanel({ deps, disabled, registerRefresh, listingRechecki
       {listingsRead && !listingsFailed && mappings.length === 0 && <p className="text-sm">{TEXT.noListings}</p>}
       <ul className="flex flex-col gap-3" hidden={listingsFailed} style={listingsFailed ? { display: "none" } : undefined} aria-label={TEXT.listingsTitle}>
         {(mappings ?? []).map(({ isin, listing }) => (
-          <MappingRow key={isin} deps={deps} isin={isin} listing={listing} off={off || listingsFailed} hidden={listingsFailed} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn}
+          <MappingRow key={isin} deps={deps} isin={isin} listing={listing} off={off || listingsFailed} hidden={listingsFailed} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} isMounted={() => lifetime.current?.signal.aborted === false}
             confirmation={visibleConfirmation?.isin === isin ? visibleConfirmation : undefined}
             onOpen={() => setConfirmation(undefined)}
             onConfirmation={(result) => setConfirmation((previous) =>
