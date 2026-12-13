@@ -743,6 +743,73 @@ test("browser listings: after import a row is locked and shows its Wealthfolio n
   assert.equal(await h(() => window.harness.snapshot()), before, "Settings wrote nothing");
 });
 
+async function repairDialog() {
+  await mappingRow(ISIN.IND).getByRole("button", { name: /^Fix listing for / }).click();
+  const card = mappingRow(ISIN.IND).locator("[data-listing-card]");
+  await card.getByRole("textbox").fill("EXFIXNEW");
+  await card.getByRole("button", { name: "Search" }).click();
+  await card.getByRole("radio", { name: /\bEXFIXNEW\b/ }).check();
+  assert.equal(await card.getByRole("radio", { name: /\bCurrent\b/ }).count(), 1);
+  await card.getByRole("button", { name: "Continue" }).click();
+  const dialog = mappingRow(ISIN.IND).getByRole("alertdialog", { name: "Fix listing" });
+  await dialog.waitFor();
+  return dialog;
+}
+
+test("browser listings: Fix listing previews the reset, takes the write turn, and reimports", { skip }, async () => {
+  await reset();
+  const { accountId } = await imports("s01-inception", "s01");
+  await h(() => window.harness.addAsset({ symbol: "EXFIXNEW" }));
+  const before = await h(() => window.harness.snapshot());
+  const dialog = await repairDialog();
+  const count = await h((id) => window.harness.addonRows(id), accountId);
+  await dialog.getByText(`PMS · ${count} activities`, { exact: true }).waitFor();
+  assert.match(await dialog.textContent(), /Anything added by hand stays/);
+  assert.equal(await h(() => window.harness.snapshot()), before);
+  await dialog.getByRole("button", { name: "Keep it as it is" }).click();
+  assert.equal(await h(() => window.harness.snapshot()), before);
+
+  await repairDialog();
+  await h(() => window.harness.holdCalls("deleteActivities", undefined, "deletion"));
+  await dialog.getByRole("button", { name: "Delete and fix" }).click();
+  await frame.waitForFunction(() => window.harness.heldCalls("deletion") === 1);
+  assert.equal(await frame.locator('input[type="file"]').isDisabled(), true);
+  assert.equal(await button("Read Wealthfolio again").isDisabled(), true);
+  assert.equal(await button("Forget this account…").first().isDisabled(), true);
+  await h(() => window.harness.releaseCalls("deletion"));
+  await frame.getByText(/Listing fixed\. Add the files/).waitFor();
+  await mappingRow(ISIN.IND).getByRole("rowheader", { name: "EXFIXNEW" }).waitFor();
+  assert.equal(await h((id) => window.harness.record(id), accountId), null);
+  assert.equal(await h((id) => window.harness.addonRows(id), accountId), 0);
+  await mappingRow(ISIN.POW).getByRole("button", { name: /^Change listing for / }).waitFor();
+  await imports("s01-inception", "s01", { firstRun: false });
+  assert.equal(await accountOf(), accountId);
+  assert.ok((await h((id) => window.harness.tradeSymbols(id), accountId)).includes("EXFIXNEW"));
+});
+
+test("browser listings: Finish fixing resumes a partial delete after reloading Settings", { skip }, async () => {
+  await reset();
+  const { accountId } = await imports("s01-inception", "s01");
+  await h(() => {
+    window.harness.addAsset({ symbol: "EXFIXNEW" });
+    window.harness.setDeleteMode("partial");
+  });
+  const dialog = await repairDialog();
+  await dialog.getByRole("button", { name: "Delete and fix" }).click();
+  await frame.getByText(/Wealthfolio didn’t confirm all the deletions/).waitFor();
+  assert.equal(await mappingTicker(ISIN.IND).textContent(), "EXIND");
+  assert.equal(await h((id) => window.harness.addonRows(id), accountId), 1);
+  await h(() => {
+    window.harness.setDeleteMode("normal");
+    window.harness.reload();
+  });
+  await button("Finish fixing the listing").click();
+  await mappingRow(ISIN.IND).getByRole("rowheader", { name: "EXFIXNEW" }).waitFor();
+  assert.equal(await h((id) => window.harness.addonRows(id), accountId), 0);
+  assert.equal(await h((id) => window.harness.record(id), accountId), null);
+  await button("Finish fixing the listing").waitFor({ state: "detached" });
+});
+
 test("browser listings: Settings applies the table venue rule in both searches", { skip }, async () => {
   await reset();
   await check(S01(), "NSE settings: first run");
@@ -1493,7 +1560,7 @@ test("browser turns: stalled display data leaves listing proof and other names a
     window.harness.seedSettingsListings([
       { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE LATE NAME" },
       { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "EXAMPLE READY NAME" },
-      { isin: isin.ETF, symbol: "EXETF", exchangeMic: "XNSE", name: "EXAMPLE LATE PROFILE", locked: true },
+      { isin: isin.ETF, symbol: "EXETF", exchangeMic: "XNSE", name: "EXAMPLE LATE PROFILE", recorded: true },
     ]);
     window.harness.editAssetForSettings(window.harness.mapping(isin.ETF).assetId, "EXAMPLE LATE PROFILE", {
       overrides: { YAHOO: { type: "equity_symbol", symbol: "EXETF-FIXTURE.NS" } },
@@ -1504,7 +1571,7 @@ test("browser turns: stalled display data leaves listing proof and other names a
   await change.waitFor({ timeout: 4_000 });
   await mappingRow(ISIN.POW).getByRole("cell", { name: "EXAMPLE READY NAME" }).waitFor({ timeout: 4_000 });
   assert.equal(await h(() => window.harness.heldCalls("late profile")), 1);
-  assert.equal(await mappingRow(ISIN.ETF).getByText("Locked: has imported activities").isVisible(), true);
+  assert.equal(await mappingRow(ISIN.ETF).getByRole("button", { name: /^Change listing for / }).isVisible(), true);
   await frame.waitForFunction(() => window.harness.settingsDeadlines() === 0);
   await h(async () => {
     window.harness.releaseCalls("late name");

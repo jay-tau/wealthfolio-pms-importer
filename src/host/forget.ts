@@ -53,7 +53,7 @@ import { accountLockKey } from "./lock.ts";
 import { isAddonRow, normaliseActivities } from "./normalise.ts";
 import type { HostPort } from "./port.ts";
 import { groupStarts } from "./probe.ts";
-import { readRecord, readRecordText, storageDelete, storageWrite, writeRecord } from "./storage.ts";
+import { FIX_LISTING_KEY, type RecordRead, readRecord, readRecordText, storageDelete, storageRead, storageWrite, writeRecord } from "./storage.ts";
 
 export type ForgetOutcome =
   | { kind: "forgotten" }
@@ -75,7 +75,7 @@ export type ForgetOutcome =
   | { kind: "failed"; error: HostError };
 
 /** Whether the account's activities can be listed in full: Wealthfolio lists it, active and not archived. */
-async function visible(host: HostPort, accountId: string): Promise<boolean> {
+export async function visibleAccount(host: HostPort, accountId: string): Promise<boolean> {
   const account = (await readAccounts(host)).accounts.find((a) => a.id === accountId);
   return account !== undefined && account.isActive === true && account.isArchived === false;
 }
@@ -84,27 +84,23 @@ async function visible(host: HostPort, accountId: string): Promise<boolean> {
  * The account's activities, when they can be shown in full: read between two visibility checks, so
  * an account archived while they're read can't pass as one with nothing left. Undefined when hidden.
  */
-async function visibleActivities(host: HostPort, accountId: string): Promise<unknown[] | undefined> {
-  if (!(await visible(host, accountId))) return undefined;
+export async function visibleActivities(host: HostPort, accountId: string): Promise<unknown[] | undefined> {
+  if (!(await visibleAccount(host, accountId))) return undefined;
   const rows = await listActivitiesOf(host, accountId);
-  return (await visible(host, accountId)) ? rows : undefined;
+  return (await visibleAccount(host, accountId)) ? rows : undefined;
 }
 
 export function forgetAccount(deps: HostDeps, accountId: string): Promise<ForgetOutcome> {
   return deps.locks.run(accountLockKey(accountId), async () => {
     try {
-      return await forget(deps, accountId);
+      return await forgetAccountHeld(deps, accountId);
     } catch (e) {
       return { kind: "failed", error: asHostError(e, "forget") };
     }
   });
 }
 
-async function forget(deps: HostDeps, accountId: string): Promise<ForgetOutcome> {
-  const { host } = deps;
-  if (!validAccountId(accountId)) throw new HostError("account-malformed", { field: "id" });
-  const first = await readRecord(host, accountId, deps);
-  if (first.kind === "none") return { kind: "nothing" };
+export function forgetHold(deps: HostDeps, accountId: string, first: RecordRead): Extract<ForgetOutcome, { kind: "import-pending" }> | undefined {
   // The hold first: the activities that prove nothing is left are read only once an unsettled
   // submission's hold has expired (a snapshot taken before that could miss rows still to land; the
   // hold assumes its writes are done by then, spec §7.2).
@@ -120,6 +116,17 @@ async function forget(deps: HostDeps, accountId: string): Promise<ForgetOutcome>
     const wait = deps.holds.remaining(PendingHolds.unreadableKey(accountId, first.text), Number.NEGATIVE_INFINITY, deps.clock);
     if (wait !== undefined) return { kind: "import-pending", waitMs: wait, unreadable: true };
   }
+}
+
+/** Forget with the account lock already held, including when run by a listing repair. */
+export async function forgetAccountHeld(deps: HostDeps, accountId: string, fixText: string | null = null, expectedRecord?: string | null): Promise<ForgetOutcome> {
+  const { host } = deps;
+  if (!validAccountId(accountId)) throw new HostError("account-malformed", { field: "id" });
+  const first = await readRecord(host, accountId, deps);
+  if (expectedRecord !== undefined && (first.kind === "none" ? null : first.text) !== expectedRecord) return { kind: "stopped", reason: "record-changed" };
+  if (first.kind === "none") return { kind: "nothing" };
+  const pending = forgetHold(deps, accountId, first);
+  if (pending) return pending;
   /**
    * The tab rule (spec §7.2), as one validation group right before each write or delete: what
    * Forget rests on shown again (the account listed, active and not archived before and after its
@@ -132,6 +139,7 @@ async function forget(deps: HostDeps, accountId: string): Promise<ForgetOutcome>
     if (!rows) return { kind: "account-hidden" };
     const left = rows.filter(isAddonRow).length;
     if (left > 0) return { kind: "activities-remain", count: left };
+    if ((await storageRead(host, FIX_LISTING_KEY)) !== fixText) throw new HostError("fixing-listing");
     const now = await readRecordText(host, accountId, deps);
     if (now === null) return { kind: "stopped", reason: "record-gone" };
     return now === text ? undefined : { kind: "stopped", reason: "record-changed" };

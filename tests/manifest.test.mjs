@@ -11,7 +11,7 @@ const pkg = JSON.parse(await readFile("package.json", "utf8"));
 // Spec §12, with the SDK's category and function names.
 const SPEC = {
   accounts: ["getAll", "create"],
-  activities: ["getAll", "checkImport", "import"],
+  activities: ["getAll", "checkImport", "import", "saveMany"],
   portfolio: ["getHoldings"],
   events: ["onUpdateComplete", "onUpdateError"],
   "market-data": ["searchTicker"],

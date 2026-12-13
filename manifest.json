@@ -40,8 +40,8 @@
     },
     {
       "category": "activities",
-      "functions": ["getAll", "checkImport", "import"],
-      "purpose": "Read the chosen account's activities to skip what's already imported and check it against the statements, then check and import the new trades, deposits and charges"
+      "functions": ["getAll", "checkImport", "import", "saveMany"],
+      "purpose": "Read, check and import activities. When you confirm Fix listing, delete this add-on's imports in the affected accounts."
     },
     {
       "category": "portfolio",

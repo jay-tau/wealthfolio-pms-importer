@@ -104,7 +104,7 @@ test("review: a listing change during an import waits for the import, which reco
   const o = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)));
   assert.equal(o.kind, "imported");
   const r = await change;
-  assert.deepEqual(r, { ok: false, reason: "imported" }, "after the import recorded the asset");
+  assert.deepEqual(r, { ok: false, reason: "open-batch" }, "after asset recording but before the checkpoint");
   const mapping = await readListing(w.host, IND);
   assert.equal(mapping?.symbol, "EXIND");
   assert.equal(w.host.assets.find((a) => a.id === mapping?.assetId)?.symbol, "EXIND");

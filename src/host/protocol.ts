@@ -82,7 +82,7 @@ import { accountLockKey } from "./lock.ts";
 import { normaliseActivities } from "./normalise.ts";
 import { groupStarts } from "./probe.ts";
 import type { CheckedRow, HostPort, ImportRow } from "./port.ts";
-import { SALT_KEY, type Session, clientKey, readRecord, readRecordText, serializeInterval, storageRead, storageWrite, writeInterval } from "./storage.ts";
+import { FIX_LISTING_KEY, SALT_KEY, type Session, clientKey, readRecord, readRecordText, serializeInterval, storageRead, storageWrite, writeInterval } from "./storage.ts";
 
 export const HOLDINGS_TIMEOUT_MS = 120_000;
 export const HOLDINGS_POLL_MS = 2_000;
@@ -250,7 +250,9 @@ async function planAndSend(deps: HostDeps, screen: Evaluation, run: Run): Promis
     current = { ...staged, batch: { ...unsettled, submittedAt, submissionId, ...withBindings(staged.batch!.assets, payload, analysis) } };
     const markedAt = deps.clock.monotonic();
     deps.holds.marked(PendingHolds.key(accountId, submissionId), markedAt);
-    await writeOwnRecord(host, accountId, run, current);
+    // The repair key was compared by the final guard. Keep the last trade check next to the send.
+    await expectRecord(host, accountId, run, true);
+    await writeRecordText(host, accountId, run, current);
     await expectPinnedZone(host, staged);
     // Checked synchronously, right before `import`: the client's whole budget must still fit inside
     // the hold that began at the mark (spec §7.2), or another session could wait it out, recover and
@@ -518,7 +520,8 @@ function verified(result: ReturnType<typeof commit>): Extract<ReturnType<typeof 
 }
 
 /** The record must still be the text this run expects (step 1's, or its own last write). */
-async function expectRecord(host: HostPort, accountId: string, run: Run): Promise<void> {
+async function expectRecord(host: HostPort, accountId: string, run: Run, fixAlreadyChecked = false): Promise<void> {
+  if (!fixAlreadyChecked && (await storageRead(host, FIX_LISTING_KEY)) !== null) throw new HostError("fixing-listing");
   if ((await readRecordText(host, accountId, run.session)) !== run.expected) throw new HostError("record-changed");
 }
 
@@ -543,13 +546,13 @@ async function expectAccount(host: HostPort, accountId: string, facts: AccountFa
 
 /**
  * Every storage key step 1 read, but the account record (expectRecord's), re-read: each must be what
- * it was. A change is named by what changed: the client's choice, the salt or a committed interval,
- * or else a listing (a mapping or an owner key).
+ * it was. A change names the repair, the client's choice, the salt or a committed interval, or a listing.
  */
 async function expectReads(host: HostPort, accountId: string, fresh: Evaluation): Promise<void> {
   for (const [key, value] of fresh.reads) {
     if (key === accountKey(accountId)) continue;
     if ((await storageRead(host, key)) === value) continue;
+    if (key === FIX_LISTING_KEY) throw new HostError("fixing-listing");
     throw new HostError(key.startsWith(clientKey("")) ? "choice-changed" : key === SALT_KEY || key.startsWith("interval:") ? "storage-changed" : "listing-changed");
   }
 }

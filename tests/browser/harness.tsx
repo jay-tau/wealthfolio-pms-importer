@@ -277,13 +277,16 @@ const harness = {
     const asset = host.assets.find((a) => a.id === assetId)!;
     Object.assign(asset, { name, providerConfig });
   },
-  seedSettingsListings(rows: { isin: string; symbol: string; exchangeMic: string; name: string; locked?: boolean }[]) {
+  seedSettingsListings(rows: { isin: string; symbol: string; exchangeMic: string; name: string; locked?: boolean; recorded?: boolean }[]) {
     host.storage.set(INDEX_KEY, JSON.stringify(rows.map(({ isin }) => isin).sort()));
-    for (const { isin, symbol, exchangeMic, name, locked } of rows) {
+    for (const { isin, symbol, exchangeMic, name, locked, recorded } of rows) {
       const listing = { symbol, exchangeMic, quoteCcy: "INR", instrumentType: "EQUITY" };
-      const assetId = locked ? host.addAsset({ symbol, exchangeMic, name }).id : undefined;
+      const assetId = locked || recorded ? host.addAsset({ symbol, exchangeMic, name }).id : undefined;
       host.storage.set(listingKey(isin), serializeListing({ ...listing, assetId }));
-      if (!locked) host.storage.set(listingNameKey(isin), JSON.stringify([serializeListing(listing), name]));
+      if (locked) {
+        const account = host.addAccount();
+        host.addForeignRow(account.id, { activityType: "BUY", assetId, sourceRecordId: "addon:pms-importer:example-settings-trade" });
+      } else host.storage.set(listingNameKey(isin), JSON.stringify([serializeListing(listing), name]));
     }
     reload();
   },
@@ -319,6 +322,9 @@ const harness = {
   },
   addForeignRow(accountId: string) {
     host.addForeignRow(accountId);
+  },
+  setDeleteMode(mode: FakeHost["deleteMode"]) {
+    host.deleteMode = mode;
   },
   /** The user deletes every activity of the account in Wealthfolio. */
   deleteRows(accountId: string) {

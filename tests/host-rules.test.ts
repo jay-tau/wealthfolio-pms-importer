@@ -194,7 +194,7 @@ test("listings: a change releases only its own old listing, never one another IS
   assert.equal(w.host.storage.get(listingOwnerKey("XNSE", "EXIND")), POW);
 });
 
-test("listings: imported activities: only add-on trades in accounts with a record, on this listing's asset; an unreadable profile counts", async () => {
+test("listings: imported activities count on the listing even without an account record", async () => {
   const host = new FakeHost();
   const mapping = { ...EXIND };
   const asset = host.addAsset({ symbol: "EXIND" });
@@ -205,9 +205,11 @@ test("listings: imported activities: only add-on trades in accounts with a recor
   const id = (n: number) => `${RECORD_PREFIX}ws1:${String(n).repeat(64)}`;
   // A foreign BUY on the asset, an add-on BUY in an account without a record, one on the BSE asset.
   host.addForeignRow(withRecord.id, { activityType: "BUY", assetId: asset.id });
-  host.addForeignRow(without.id, { activityType: "BUY", assetId: asset.id, sourceRecordId: id(1) });
   host.addForeignRow(withRecord.id, { activityType: "BUY", assetId: bse.id, sourceRecordId: id(2) });
   assert.equal(await hasImportedActivities(host, mapping), false);
+  host.addForeignRow(without.id, { activityType: "BUY", assetId: asset.id, sourceRecordId: id(1) });
+  assert.equal(await hasImportedActivities(host, mapping), true);
+  host.rows.pop();
   host.addForeignRow(withRecord.id, { activityType: "SELL", assetId: "deleted", sourceRecordId: id(3) });
   assert.equal(await hasImportedActivities(host, mapping), true, "an asset whose profile can't be read counts");
   host.rows.pop();

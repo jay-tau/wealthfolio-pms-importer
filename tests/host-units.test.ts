@@ -419,6 +419,8 @@ test("listings: each listing and each asset maps to one ISIN; a mapping with imp
   // An asset recorded for IND: its mapping is locked, and the asset can't be another ISIN's.
   const asset = host.addAsset({ symbol: "EXIND2" });
   await recordAssetId(host, locks, IND, asset.id);
+  const imported = host.addAccount();
+  host.addForeignRow(imported.id, { activityType: "BUY", assetId: asset.id, sourceRecordId: `${RECORD_PREFIX}${ID}` });
   assert.equal(host.storage.get(assetOwnerKey(asset.id)), IND);
   assert.equal(await hasImportedActivities(host, parseListing(host.storage.get(listingKey(IND))!)!), true);
   assert.deepEqual(await confirmListing(host, locks, IND, ind), { ok: false, reason: "imported" });

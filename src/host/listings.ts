@@ -20,8 +20,7 @@
 // Stored fields are Wealthfolio's canonical ones from the search result (`canonicalSymbol`,
 // `canonicalExchangeMic`), using the canonical symbol and an XNSE or XBOM, INR, EQUITY listing
 // is ever stored or accepted back. The asset ID is recorded from the account's stored trades once an
-// import has stored them, so a mapping with an asset ID has had activities imported, and can't be
-// changed, unless Wealthfolio says for certain that its asset was deleted (clearDeletedAsset).
+// import has stored them. A mapping can change once the add-on proves those trades are gone.
 
 import { type Listing, type Listings } from "../core/index.ts";
 import { isIsin } from "../wealthspectrum/csv.ts";
@@ -34,7 +33,7 @@ import { isAddonRow } from "./normalise.ts";
 import { groupStarts } from "./probe.ts";
 import { effectiveContractMultiplier, isOne } from "./rust-decimal.ts";
 import type { HostAccount, HostAsset, HostPort, SearchResult } from "./port.ts";
-import { type Session, readRecord, storageDelete, storageRead, storageWrite } from "./storage.ts";
+import { FIX_LISTING_KEY, type Session, readRecord, storageDelete, storageRead, storageWrite } from "./storage.ts";
 
 export const NSE_MIC = "XNSE";
 const BSE_MIC = "XBOM";
@@ -665,11 +664,12 @@ async function queryListings(host: HostPort, query: string): Promise<SearchResul
 
 /** Why an ISIN's mapping can't change now. */
 export type ChangeBlock =
-  /** It has imported activities: its mapping records an asset, or a stored add-on trade is on its listing (or on an asset that can't be read). */
+  /** A stored add-on trade is on its recorded asset or listing, or on an asset that can't be read. */
   | "imported"
   /** An account the add-on keeps a record for has an unfinished import, whose plan hash names its listings. */
   | "open-batch"
   | "forgetting"
+  | "fixing"
   /**
    * Absence can't be shown: an account with a record is archived (its activities aren't listed), its
    * record can't be read, it was archived while its activities were read, an account entry can't be
@@ -695,7 +695,6 @@ function accountsChanged(before: readonly HostAccount[], checked: readonly strin
  * on an asset whose profile can't be read counts as this listing's. Undefined when it can change.
  */
 export async function changeBlock(host: HostPort, mapping: StoredListing, session?: Session, active = () => true): Promise<ChangeBlock | undefined> {
-  if (mapping.assetId !== undefined) return "imported";
   if (!active()) return;
   const list = await readAccounts(host);
   // An entry the add-on can't read blocks only if it could have a record: one whose ID could name
@@ -707,17 +706,19 @@ export async function changeBlock(host: HostPort, mapping: StoredListing, sessio
   for (const account of list.accounts) {
     if (!active()) return;
     const record = await readRecord(host, account.id, session);
-    if (record.kind === "none") continue;
     if (record.kind === "unreadable") return "unprovable";
-    if (record.record.forgetting) return "forgetting";
-    if (record.record.batch) return "open-batch";
-    if (account.isArchived !== false) return "unprovable";
+    if (record.kind === "ok" && record.record.forgetting) return "forgetting";
+    if (record.kind === "ok" && record.record.batch) return "open-batch";
+    if (account.isArchived) {
+      if (record.kind === "ok") return "unprovable";
+      continue;
+    }
     if (!active()) return;
     for (const row of await listActivitiesOf(host, account.id)) {
       if (!isAddonRow(row)) continue;
       const r = row as Record<string, unknown>;
       if (r.activityType !== "BUY" && r.activityType !== "SELL") continue;
-      if (!validAssetId(r.assetId)) return "unprovable";
+      if (r.accountId !== account.id || !validAssetId(r.assetId)) return "unprovable";
       assets.add(r.assetId);
     }
     read.push(account.id);
@@ -726,6 +727,7 @@ export async function changeBlock(host: HostPort, mapping: StoredListing, sessio
   // (or readable) only now had none of its activities read.
   if (!active()) return;
   if (accountsChanged(list.accounts, read, await readAccounts(host))) return "unprovable";
+  if (mapping.assetId !== undefined && assets.has(mapping.assetId)) return "imported";
   for (const id of [...assets].sort()) {
     if (!active()) return;
     const profile = await readProfile(host, id);
@@ -768,6 +770,12 @@ export interface MappingStatus extends ListingMapping {
   locked: boolean;
   bseScrip?: string;
   prices?: { symbols: PriceSymbol[]; needsSave: boolean };
+}
+
+export interface ListingActivityAccount {
+  account: HostAccount;
+  count: number;
+  assets: Set<string>;
 }
 
 interface MappingProof extends MappingStatus {
@@ -826,34 +834,62 @@ export async function readMappingStatuses(
   onMatch?: (ownerKey: string) => void,
 ): Promise<{ rows: MappingProof[]; block?: ListingPageBlock }> {
   if (!mappings.length) return { rows: [] };
+  const { profiles, block } = await readListingActivities(host, snapshot, signal, onMatch);
+  const byListing = new Map<string, HostAsset | undefined>();
+  for (const profile of profiles.values()) {
+    const symbol = profile?.instrumentSymbol;
+    const mic = profile?.instrumentExchangeMic;
+    if (!identity(symbol) || !identity(mic)) continue;
+    const key = listingOwnerKey(mic, symbol);
+    byListing.set(key, byListing.has(key) ? undefined : profile);
+  }
+  const rows = mappings.map(({ isin, listing }) => {
+    const { assetId } = listing;
+    const key = listingOwnerKey(listing.exchangeMic, listing.symbol);
+    const profileRead = assetId !== undefined && profiles.has(assetId);
+    const profile = assetId === undefined ? byListing.get(key) : profiles.get(assetId);
+    const locked = profileRead || byListing.has(key) || (block !== undefined && assetId !== undefined);
+    return { isin, listing, locked, profileRead, ...mappingProfileDetails(profile) };
+  });
+  return { rows, block };
+}
+
+/** One proof shared by the Settings table and the repair preview. */
+export async function readListingActivities(
+  host: HostPort, snapshot: Awaited<ReturnType<typeof readSettingsAccounts>> | undefined, signal?: AbortSignal,
+  onMatch?: (ownerKey: string) => void,
+) {
   let block: ListingPageBlock | undefined = snapshot?.block ?? (!snapshot || snapshot.unreadable ? "unprovable" : undefined);
-  const needsTradeProfiles = mappings.some(({ listing }) => listing.assetId === undefined);
-  const trades = new Set<string>();
+  const accounts: ListingActivityAccount[] = [];
   const checked: string[] = [];
   for (const { account, read } of snapshot?.records ?? []) {
-    if (read.kind === "none") continue;
     if (read.kind === "unreadable") {
       block ??= "unprovable";
       continue;
     }
     if (account.isArchived !== false) {
-      block ??= "unprovable";
+      if (read.kind === "ok") block ??= "unprovable";
       continue;
     }
     signal?.throwIfAborted();
     const activities = await listActivitiesOf(host, account.id).catch(() => undefined);
     if (!activities) block ??= "unprovable";
     else checked.push(account.id);
+    const assets = new Set<string>();
+    let count = 0;
     for (const row of activities ?? []) {
       if (!isAddonRow(row)) continue;
+      count++;
       const r = row as Record<string, unknown>;
+      if (r.accountId !== account.id) block ??= "unprovable";
       if (r.activityType !== "BUY" && r.activityType !== "SELL") continue;
       if (!validAssetId(r.assetId)) block ??= "unprovable";
-      else if (needsTradeProfiles) trades.add(r.assetId);
+      else assets.add(r.assetId);
     }
+    if (count > 0) accounts.push({ account, count, assets });
   }
   const profiles = new Map<string, HostAsset | undefined>();
-  const tradedListings = new Map<string, HostAsset | undefined>();
+  const trades = new Set(accounts.flatMap(({ assets }) => [...assets]));
   for (const id of trades) {
     signal?.throwIfAborted();
     const read = await readProfile(host, id);
@@ -866,7 +902,6 @@ export async function readMappingStatuses(
       continue;
     }
     const key = listingOwnerKey(mic, symbol);
-    tradedListings.set(key, tradedListings.has(key) ? undefined : profile);
     if (!signal?.aborted) onMatch?.(key);
   }
   if (block === undefined && snapshot) {
@@ -874,14 +909,7 @@ export async function readMappingStatuses(
     const after = await readAccounts(host).catch(() => undefined);
     if (!after || accountsChanged(snapshot.records.map(({ account }) => account), checked, after)) block = "unprovable";
   }
-  const rows = mappings.map(({ isin, listing }) => {
-    const key = listingOwnerKey(listing.exchangeMic, listing.symbol);
-    const { assetId } = listing;
-    const profile = assetId === undefined ? tradedListings.get(key) : profiles.get(assetId);
-    const locked = assetId !== undefined || tradedListings.has(key);
-    return { isin, listing, locked, profileRead: assetId !== undefined && profiles.has(assetId), ...mappingProfileDetails(profile) };
-  });
-  return { rows, block };
+  return { accounts, profiles, block };
 }
 
 /** Optional cells can arrive independently once the listing statuses have been published. */
@@ -907,6 +935,19 @@ export type ConfirmResult =
   | { ok: true; listing: StoredListing }
   /** "changed": what the confirmation depends on changed while it ran (another tab, say): nothing more was written; try again. */
   | { ok: false; reason: OptionIssue | ChangeBlock | "not-isin" | "changed" };
+
+export async function listingChoiceIssue(host: HostPort, isin: string, option: ListingOption): Promise<OptionIssue | undefined> {
+  const { listing } = option;
+  const table = await loadExchangeTable(host) ?? {};
+  const [nse, bse] = exchangeEntry(isin, table) ?? [];
+  if (isBlockDeal(listing, nse)) return "block-deal";
+  if (listing?.exchangeMic === BSE_MIC) {
+    if (nse || !bse) return "not-nse";
+    if (!matchesTableSymbol(listing, undefined, bse)) return "bse-scrip";
+  }
+  if (listing && belongsToAnotherIsin(table, isin, listing)) return "other-isin";
+  return listingIssues(listing)[0] ?? option.blocked.find((b) => b !== "listing-taken" && b !== "asset-taken");
+}
 
 export async function currentBseScrip(host: HostPort, isin: string, listing: StoredListing): Promise<string | undefined> {
   if (listing.exchangeMic !== BSE_MIC) return undefined;
@@ -939,30 +980,32 @@ export function repairListing(host: HostPort, locks: KeyedQueue, isin: string, l
  * mapping (still the new listing), before the old key's delete; and the listing's owner, then the
  * mapping, before an owner key's repair. "changed" when one of them isn't what it was.
  */
-export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, option: ListingOption, session?: Session, expected?: { mapping: StoredListing | undefined }): Promise<ConfirmResult> {
+export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, option: ListingOption, session?: Session, expected?: {
+  mapping: StoredListing | undefined;
+  fixText?: string;
+  replaced?: StoredListing;
+  checkFix?: () => Promise<void>;
+}): Promise<ConfirmResult> {
   return locks.run(LISTINGS_LOCK, async () => {
     // Only a valid ISIN is ever written to the index (readIndex refuses anything else).
     if (!isIsin(isin)) return { ok: false, reason: "not-isin" };
     const listing = option.listing;
     const existing = await readListing(host, isin);
+    const fixCurrent = async () => (await storageRead(host, FIX_LISTING_KEY)) === (expected?.fixText ?? null);
+    if (!(await fixCurrent())) return { ok: false, reason: "fixing" };
     if (expected && (existing && serializeListing(existing)) !== (expected.mapping && serializeListing(expected.mapping))) return { ok: false, reason: "changed" };
     if (existing && listing && sameListing(existing, listing)) {
+      await expected?.checkFix?.();
       // The same listing again: it's this ISIN's, so what an interrupted confirmation left out is
       // written again: the index entry, and the owner key if it's missing.
       await addToIndex(host, isin);
       const repaired = await repairListingOwner(host, isin, existing, true);
+      if (repaired === "ok" && expected?.replaced) await releaseListingOwners(host, isin, expected.replaced, existing);
       return repaired === "ok" ? { ok: true, listing: existing } : { ok: false, reason: repaired };
     }
-    const table = await loadExchangeTable(host) ?? {};
-    const [nse, bse] = exchangeEntry(isin, table) ?? [];
-    if (isBlockDeal(listing, nse)) return { ok: false, reason: "block-deal" };
-    if (listing?.exchangeMic === BSE_MIC) {
-      if (nse || !bse) return { ok: false, reason: "not-nse" };
-      if (!matchesTableSymbol(listing, undefined, bse)) return { ok: false, reason: "bse-scrip" };
-    }
-    if (listing && belongsToAnotherIsin(table, isin, listing)) return { ok: false, reason: "other-isin" };
-    const fixed = listingIssues(listing)[0] ?? option.blocked.find((b) => b === "block-deal" || b === "not-nse" || b === "not-inr" || b === "no-canonical" || b === "unsupported-type" || b === "other-isin" || b === "bse-scrip");
+    const fixed = await listingChoiceIssue(host, isin, option);
     if (fixed || !listing) return { ok: false, reason: fixed ?? "no-canonical" };
+    await expected?.checkFix?.();
     if (existing) {
       const block = await changeBlock(host, existing, session);
       if (block) return { ok: false, reason: block };
@@ -978,6 +1021,7 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     await addToIndex(host, isin);
     const ownerKey = listingOwnerKey(listing.exchangeMic, listing.symbol);
     groupStarts("listing-owner");
+    if (!(await fixCurrent())) return { ok: false, reason: "fixing" };
     // The final read and write still have the single-call race accepted in §7.2.
     if (expected && (await storageRead(host, listingKey(isin))) !== (existing ? serializeListing(existing) : null)) return { ok: false, reason: "changed" };
     const { owner: ownerNow, keyValue: keyValueNow } = await listingOwnership(host, listing);
@@ -989,6 +1033,8 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     // chosen existing asset's owner; the index, which must still list the ISIN; the mapping itself;
     // and last, immediately before the write, the raw owner key.
     groupStarts("mapping");
+    await expected?.checkFix?.();
+    if (!(await fixCurrent())) return { ok: false, reason: "fixing" };
     if (existing) {
       const block = await changeBlock(host, existing, session);
       if (block) return { ok: false, reason: block };
@@ -1001,13 +1047,7 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     if ((await storageRead(host, listingKey(isin))) !== (existing ? serializeListing(existing) : null)) return { ok: false, reason: "changed" };
     if ((await storageRead(host, ownerKey)) !== isin) return { ok: false, reason: "changed" };
     await storageWrite(host, listingKey(isin), serializeListing(listing));
-    if (existing && (existing.symbol !== listing.symbol || existing.exchangeMic !== listing.exchangeMic)) {
-      // The old key goes only while it's this ISIN's and the mapping is still the new listing: a tab
-      // that has since set the mapping back to the old one keeps its key.
-      const oldKey = listingOwnerKey(existing.exchangeMic, existing.symbol);
-      groupStarts("old-owner");
-      if ((await storageRead(host, oldKey)) === isin && (await mapsTo(host, isin, listing))) await storageDelete(host, oldKey);
-    }
+    if (existing) await releaseListingOwners(host, isin, existing, listing);
     // Last, what a confirmation of the same listing would repair: the index entry and the listing's
     // owner key, should either have gone since they were written.
     await addToIndex(host, isin);
@@ -1015,14 +1055,28 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     const name = [option.result.longName, option.result.shortName].find(tidy);
     if (name) {
       const identity = listingNameIdentity(listing);
-      void readListing(host, isin).then((current) => {
+      const named = readListing(host, isin).then((current) => {
         if (current && listingNameIdentity(current) === identity) {
           return storageWrite(host, listingNameKey(isin), JSON.stringify([identity, name]));
         }
       }).catch(() => undefined);
+      if (expected?.fixText) await named;
     }
     return { ok: true, listing };
   });
+}
+
+async function releaseListingOwners(host: HostPort, isin: string, old: StoredListing, next: StoredListing): Promise<void> {
+  if (!sameListing(old, next)) {
+    const oldKey = listingOwnerKey(old.exchangeMic, old.symbol);
+    groupStarts("old-owner");
+    if ((await storageRead(host, oldKey)) === isin && (await mapsTo(host, isin, next))) await storageDelete(host, oldKey);
+  }
+  if (old.assetId !== undefined && old.assetId !== next.assetId) {
+    const oldKey = assetOwnerKey(old.assetId);
+    groupStarts("old-owner");
+    if ((await storageRead(host, oldKey)) === isin && (await storageRead(host, listingKey(isin))) === serializeListing(next)) await storageDelete(host, oldKey);
+  }
 }
 
 /** Whether the ISIN's mapping is (still) this listing, the asset ID aside. */
@@ -1073,6 +1127,7 @@ export function clearDeletedAsset(host: HostPort, locks: KeyedQueue, isin: strin
     if (expected && (!mapping || serializeListing(mapping) !== serializeListing(expected))) return { ok: false, reason: "changed" };
     if (!mapping || mapping.assetId === undefined) return { ok: false, reason: "no-asset" };
     groupStarts("clear");
+    if ((await storageRead(host, FIX_LISTING_KEY)) !== null) return { ok: false, reason: "changed" };
     if ((await readProfile(host, mapping.assetId)).kind !== "not-found") return { ok: false, reason: "not-deleted" };
     const { assetId, ...listing } = mapping;
     // The tab rule: the mapping re-read right before it's written.

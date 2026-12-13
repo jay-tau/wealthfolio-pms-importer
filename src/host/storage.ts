@@ -25,6 +25,7 @@ import type { HostPort, Random } from "./port.ts";
 import type { KeyedQueue } from "./lock.ts";
 
 export const SALT_KEY = "salt";
+export const FIX_LISTING_KEY = "fix-listing";
 const SALT = /^[0-9a-f]{64}$/;
 /** Wealthfolio's storage keys (v3.13.1, `validate_storage_key`): 1 to 128 of A–Z a–z 0–9 _ . : - */
 export const STORAGE_KEY = new RegExp(`^[A-Za-z0-9_.:-]{1,${MAX_STORAGE_KEY_LENGTH}}$`);

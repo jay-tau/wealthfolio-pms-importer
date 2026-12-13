@@ -31,7 +31,7 @@ export function pickedListingIndex(options: readonly ListingOption[], searchId: 
 }
 
 export function ListingCard({
-  isin, name, suggestions, searching, searchId, busy, problem, currentListing, pick, onSearch, onConfirm, onPick,
+  isin, name, suggestions, searching, searchId, busy, problem, currentListing, pick, onSearch, onConfirm, onPick, reviewFirst,
 }: {
   isin: string;
   /** The name the reports print. */
@@ -45,6 +45,7 @@ export function ListingCard({
   /** Why the last confirmation or search didn't work, as fixed text. */
   problem?: string;
   currentListing?: StoredListing;
+  reviewFirst?: boolean;
   pick?: ListingPick;
   onSearch: (text: string) => void;
   onPick: (pick: ListingPick | undefined) => void;
@@ -57,7 +58,7 @@ export function ListingCard({
   const currentIndex = currentListing
     ? options.findIndex((option) => option.listing && sameListing(option.listing, currentListing))
     : -1;
-  const picked = pickedListingIndex(options, searchId, pick, currentListing ? currentIndex : suggestions?.preselected);
+  const picked = pickedListingIndex(options, searchId, pick, currentListing && !reviewFirst ? currentIndex : suggestions?.preselected);
   const chosen = searching || picked === undefined ? undefined : options[picked];
   const manualReason = !currentListing && !searching && !suggestions?.tableDamaged && suggestions?.preselected === undefined ? suggestions?.manualReason : undefined;
   const canConfirm = !busy && chosen !== undefined && chosen.blocked.length === 0 &&
@@ -158,7 +159,7 @@ export function ListingCard({
         {problem && <p role="alert" className="text-destructive text-sm">{problem}</p>}
         <div>
           <Button type="button" disabled={!canConfirm} onClick={() => canConfirm && onConfirm(chosen)}>
-            Confirm this listing
+            {reviewFirst ? "Continue" : "Confirm this listing"}
           </Button>
         </div>
       </CardContent>
