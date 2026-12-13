@@ -343,6 +343,10 @@ export async function realhost(work, {
     await mkdir(join(pkg, "dist"), { recursive: true });
     for (const file of ["manifest.json", "package.json", "README.md", "LICENSE"]) await copyFile(join(ROOT, file), join(pkg, file));
     await copyFile(join(build, "addon.js"), join(pkg, "dist/addon.js"));
+    // The base config emits the bundled exchange table (spec §5) next to addon.js; the package
+    // script requires it, and the add-on reads it through the host.
+    await mkdir(join(pkg, "dist/assets"), { recursive: true });
+    await copyFile(join(build, "assets/exchange-listings.json"), join(pkg, "dist/assets/exchange-listings.json"));
     signal?.throwIfAborted();
     const packageArgs = [join(ROOT, "scripts/package.mjs"), "addon.zip"];
     const packageEnv = { ...childEnv, SOURCE_DATE_EPOCH: "315532800" };
