@@ -173,16 +173,17 @@ function MappingRow({ deps, isin, listing, off, confirmation, onOpen, onConfirma
 
   return (
     <li data-mapping={isin} className="flex flex-col gap-2">
-      <span>{TEXT.mapping(isin, listing.symbol, listing.exchangeMic)}</span>
+      <div className="flex items-center justify-between gap-2 text-sm">
+        <span>{TEXT.mapping(isin, listing.symbol, listing.exchangeMic)}</span>
+        {phase !== "open" && (
+          <Button type="button" size="sm" variant="outline" aria-label={`Change listing for ${isin}`}
+            data-change-listing disabled={off || phase === "checking"} onClick={() => void open()}>
+            Change
+          </Button>
+        )}
+      </div>
       {discrepancy?.listing === listing && (
         <p className="text-sm text-muted-foreground">The current exchange table lists BSE scrip {discrepancy.scrip} for this ISIN.</p>
-      )}
-      {phase !== "open" && (
-        <div>
-          <Button type="button" variant="outline" data-change-listing disabled={off || phase === "checking"} onClick={() => void open()}>
-            {TEXT.changeListing}
-          </Button>
-        </div>
       )}
       {phase === "checking" && <p role="status" className="text-sm text-muted-foreground">{TEXT.checkingChange}</p>}
       {phase === "open" && (

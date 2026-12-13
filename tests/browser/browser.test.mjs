@@ -606,7 +606,7 @@ async function firstRunPicking(picks) {
 
 /** Settings: "Change listing…" on the ISIN's row; the reason it can't, or the open card. */
 async function changeListing(isin) {
-  await mappingRow(isin).getByRole("button", { name: "Change listing…" }).click();
+  await mappingRow(isin).getByRole("button", { name: /^Change listing for / }).click();
   await frame.waitForFunction((i) => {
     const row = document.querySelector(`[data-mapping="${i}"]`);
     return row && (row.querySelector("[data-listing-card]") || (row.querySelector('[role="status"]') && !/Checking/.test(row.textContent ?? "")));
@@ -645,7 +645,7 @@ test("browser listings: a wrong listing confirmed in the first run is changed in
   await h(() => window.harness.setLatency(150));
   await c.getByRole("button", { name: "Confirm this listing" }).click();
   await frame.waitForFunction(() => document.querySelector('section[aria-label="Settings"]')?.getAttribute("aria-busy") === "true", null, { timeout: 2_000 });
-  assert.equal(await mappingRow(ISIN.IND).getByRole("button", { name: "Change listing…" }).isDisabled(), true);
+  assert.equal(await mappingRow(ISIN.IND).getByRole("button", { name: /^Change listing for / }).isDisabled(), true);
   await mappingRow(ISIN.ETF).getByText("Listing changed.").waitFor();
   await h(() => window.harness.clearHooks());
   assert.equal(await mappingRow(ISIN.ETF).locator("[data-listing-card]").count(), 0, "a change closes its card");
@@ -740,7 +740,7 @@ test("browser listings: listing-spelling's way out: release the unsent import, c
   const accountId = await accountOf();
   const account = accountRow();
   await account.getByRole("button", { name: "Release the unfinished import" }).waitFor();
-  assert.equal(await mappingRow(ISIN.IND).getByRole("button", { name: "Change listing…" }).isEnabled(), true);
+  assert.equal(await mappingRow(ISIN.IND).getByRole("button", { name: /^Change listing for / }).isEnabled(), true);
   // Before the release, the change says why it can't.
   await changeListing(ISIN.IND);
   assert.match(await mappingRow(ISIN.IND).textContent(), /An import is unfinished, so listings can't be changed until it's finished or released\./);
@@ -874,7 +874,7 @@ for (const retireBy of ["release", "new drop"]) test(`browser: a listing confirm
   await settings.getByText("Couldn't read the confirmed listings.").waitFor();
   const refusal = /An import is unfinished, so listings can't be changed until it's finished or released/;
   await mappingRow(ISIN.IND).getByRole("alert").filter({ hasText: refusal }).waitFor();
-  assert.equal(await settings.getByRole("button", { name: "Change listing…" }).count(), 0);
+  assert.equal(await settings.getByRole("button", { name: /^Change listing for / }).count(), 0);
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
   await settleChecked();
   if (retireBy === "new drop") {
@@ -891,7 +891,7 @@ for (const retireBy of ["release", "new drop"]) test(`browser: a listing confirm
   // The completed drop check may already have refreshed Settings when the hook was cleared.
   const retry = settings.getByRole("button", { name: "Read Wealthfolio again" });
   await retry.evaluateAll((buttons) => buttons[0]?.click());
-  await mappingRow(ISIN.IND).getByRole("button", { name: "Change listing…" }).waitFor();
+  await mappingRow(ISIN.IND).getByRole("button", { name: /^Change listing for / }).waitFor();
   assert.equal(await settings.getByText(refusal).count(), 1);
   await settings.getByText("Couldn't read the accounts with a saved history.").waitFor();
   await h(() => {
@@ -911,7 +911,7 @@ test("browser turns: the old listing row's automatic search leaves the replaceme
   await check(S01(), "listing row race: first run");
   await h(() => window.harness.holdCalls("listAccounts", undefined, "old row"));
   const row = mappingRow(ISIN.IND);
-  await row.getByRole("button", { name: "Change listing…" }).click();
+  await row.getByRole("button", { name: /^Change listing for / }).click();
   await frame.waitForFunction(() => window.harness.heldCalls("old row") === 1);
   await h(() => window.harness.clearHooks());
   await h(() => window.harness.holdCalls("timezone", undefined, "check"));
@@ -974,7 +974,7 @@ test("browser turns: a release read-back can settle while an older Settings retr
   await release.click();
   await release.waitFor({ state: "detached" });
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
-  const listing = settings.getByRole("button", { name: "Change listing…" }).first();
+  const listing = settings.getByRole("button", { name: /^Change listing for / }).first();
   assert.equal(await listing.isEnabled(), true);
   assert.equal(await h(() => window.harness.heldCalls("old retry")), 1);
   await h(() => window.harness.releaseCalls("old retry"));
@@ -990,7 +990,7 @@ test("browser turns: a missing Settings reply expires and late data cannot resto
   assert.equal((await pressImport("missing Settings reply: staged")).batchOpen, "true");
   const settings = frame.getByRole("region", { name: "Settings" });
   const release = settings.getByRole("button", { name: "Release the unfinished import" });
-  const mapping = settings.getByRole("button", { name: "Change listing…" });
+  const mapping = settings.getByRole("button", { name: /^Change listing for / });
   await release.waitFor();
   await mapping.first().waitFor();
   await h(() => {
@@ -1037,7 +1037,7 @@ test("browser: Settings shows Release and Forget after a fresh listing read fail
     window.harness.reload();
   });
   await settings.getByRole("alert").getByText("Couldn't read the accounts with a saved history.").waitFor();
-  await settings.getByRole("button", { name: "Change listing…" }).first().waitFor();
+  await settings.getByRole("button", { name: /^Change listing for / }).first().waitFor();
 });
 
 test("browser turns: a failed release read-back can clear stale account rows and keep listings usable", { skip }, async () => {
@@ -1059,7 +1059,7 @@ test("browser turns: a failed release read-back can clear stale account rows and
   await settings.getByText("Couldn't read the accounts with a saved history.").waitFor({ timeout: 4_000 });
   assert.equal(await settings.getByRole("button", { name: "Release the unfinished import" }).count(), 0);
   assert.equal(await settings.getByRole("button", { name: "Forget this account…" }).count(), 0);
-  assert.equal(await settings.getByRole("button", { name: "Change listing…" }).first().isEnabled(), true);
+  assert.equal(await settings.getByRole("button", { name: /^Change listing for / }).first().isEnabled(), true);
 });
 
 test("browser race: a cancelled check past its analysis, still reading Wealthfolio, shows nothing", { skip }, async () => {
@@ -1107,7 +1107,7 @@ test("browser turns: while an import runs, Settings is off: Close, Keep it and R
   await h(() => window.harness.setLatency(40));
   await frame.locator("[data-import]").click();
   await frame.locator("[data-stage]").waitFor();
-  for (const name of ["Read Wealthfolio again", "Close", "Change listing…"]) {
+  for (const name of ["Read Wealthfolio again", "Close", /^Change listing for /]) {
     const buttons = await settings.getByRole("button", { name }).all();
     assert.ok(buttons.length > 0, `${name} shows`);
     for (const b of buttons) assert.equal(await b.isDisabled(), true, name);
@@ -1393,7 +1393,7 @@ test("browser: Clear removes the deleted asset of the security its refusal names
   await frame.getByRole("button", { name: "Clear the deleted asset from this security's listing" }).nth(1).click();
   await frame.locator("[data-writing]").waitFor();
   assert.equal(await frame.getByRole("button", { name: "Clear the deleted asset from this security's listing" }).nth(0).isDisabled(), true, "the other Clear waits");
-  assert.equal(await frame.locator('section[aria-label="Settings"]').getByRole("button", { name: "Change listing…" }).first().isDisabled(), true, "Settings waits");
+  assert.equal(await frame.locator('section[aria-label="Settings"]').getByRole("button", { name: /^Change listing for / }).first().isDisabled(), true, "Settings waits");
   assert.equal(await frame.locator('input[type="file"]').isDisabled(), true, "the drop zone waits");
   await frame.getByText("Cleared. Drop the files again.").waitFor({ timeout: 30_000 });
   await h(() => window.harness.clearHooks());
@@ -1747,12 +1747,12 @@ for (const heldPhase of ["change check", "discovery"]) {
       window.staleSettingsSearch = window.harness.holdEmptyListingSearch("EXIND");
       if (phase === "change check") window.harness.holdCalls("listAccounts", undefined, "change check");
     }, heldPhase);
-    await row.getByRole("button", { name: "Change listing…" }).click();
+    await row.getByRole("button", { name: /^Change listing for / }).click();
     await frame.waitForFunction((phase) => phase === "change check"
       ? window.harness.heldCalls("change check") > 0
       : window.staleSettingsSearch.queries.includes("EXIND"), heldPhase);
     await button("Clear all").click();
-    await row.getByRole("button", { name: "Change listing…" }).waitFor();
+    await row.getByRole("button", { name: /^Change listing for / }).waitFor();
     const before = (await h(() => window.harness.calls())).length;
     await h(async () => {
       window.harness.releaseCalls("change check");
