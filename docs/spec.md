@@ -702,7 +702,7 @@ without uninstalling it to regain access.
   add-on keeps a record for is on an asset whose profile is that listing, or whose profile can't be
   read (it rejects, or returns nothing or another asset). A change is also blocked while it can't be
   shown safe: while any account with a record has an open batch (its plan hash names the listings
-  it was planned with, across restarts); while an account with a record is archived (3.13.1 doesn't
+  it was planned with, across restarts); while a Forget action is unfinished; while an account with a record is archived (3.13.1 doesn't
   list an archived account's activities), or archived while its activities are read (the list is
   read again after them; an account listed only then, its activities never read, blocks too), or
   has a record that can't be read; while an account entry Wealthfolio returns can't be read but has
@@ -722,9 +722,8 @@ without uninstalling it to regain access.
   profile read again, the mapping is written without its asset ID (the confirmed listing stays),
   then the asset's owner key is deleted if it's still this ISIN's (a crash between leaves an owner
   key no mapping names, which isn't believed); the mapping is re-read right before its write. The
-  next import resolves a new asset. After clearing a legacy block-deal listing’s asset, choose its replacement under
-  Settings → Confirmed listings once Settings shows the cleared binding, for example after the
-  next check. An asset only an unfinished batch's mark names (its bindings,
+  next import resolves a new asset. After clearing a legacy block-deal listing’s asset, choose its replacement with
+  Change listing… under Settings → Confirmed listings. An asset only an unfinished batch's mark names (its bindings,
   §7.2: the mark was written, and the last zone read stopped the send, say, before the import could
   record it on the mapping) has no binding to clear: once deleted, the drop is refused with
   `asset-bound-deleted` ("An earlier import of these files sent, or was about to send, a security's
@@ -1602,7 +1601,7 @@ Step 8's reading of the page:
   read-back runs after that read-back. Below the accounts are the
   confirmed listings (§5, the `isins` index's mappings): each ISIN with its listing's symbol and exchange,
   and "Change listing…", which first asks whether the listing can change (`changeBlock`: imported
-  activities, an unfinished import, or an account that can't show its trades) and, when it can't,
+  activities, an unfinished import or Forget action, or an account that can't show its trades) and, when it can't,
   shows that reason's fixed text; when it can, it opens the first-run listing card. Settings searches the table symbol or scrip code, then the
   ISIN, then provider-returned symbols, stopping as described in §5. Settings skips name lookup.
   The card also offers typed search. The saved listing is marked Current and selected. Confirm
