@@ -1,4 +1,4 @@
-import type { Frame } from "playwright-core";
+import { errors, type Frame } from "playwright-core";
 import { accountKey } from "../src/core/index.ts";
 import { ADDON_ID, RECORD_PREFIX, listingKey, parseListing } from "../src/host/index.ts";
 import type { Item } from "./realhost-expected.ts";
@@ -21,21 +21,28 @@ export async function checkListingRepair(
   const prior = storage(listingKey(ISIN));
   const oldAsset = typeof prior === "string" ? parseListing(prior)?.assetId : undefined;
   const mapping = frame.locator(`[data-mapping="${ISIN}"]`);
-  await mapping.getByRole("button", { name: `Fix listing for ${ISIN}` }).click();
-  const card = mapping.locator("[data-listing-card]");
-  await card.getByRole("textbox").fill(REPLACEMENT);
-  await card.getByRole("button", { name: "Search", exact: true }).click();
-  await card.locator(`input[data-symbol="${REPLACEMENT}"]`).check();
-  await card.getByRole("button", { name: "Continue", exact: true }).click();
-  const guide = mapping.getByRole("alertdialog", { name: "Fix listing" });
-  await guide.getByText(`PMS · ${original.length} imported activities remaining`, { exact: true }).waitFor();
-  for (const { id } of original) {
-    if (typeof id !== "string") throw new Error("Missing test activity ID");
-    await deleteActivity(id);
+  try {
+    await mapping.getByRole("button", { name: `Fix listing for ${ISIN}` }).click();
+    const card = mapping.locator("[data-listing-card]");
+    await card.getByRole("textbox").fill(REPLACEMENT);
+    await card.getByRole("button", { name: "Search", exact: true }).click();
+    await card.locator(`input[data-symbol="${REPLACEMENT}"]`).check();
+    await card.getByRole("button", { name: "Continue", exact: true }).click();
+    const guide = mapping.getByRole("alertdialog", { name: "Fix listing" });
+    await guide.getByText(`PMS · ${original.length} imported activities remaining`, { exact: true }).waitFor();
+    for (const { id } of original) {
+      if (typeof id !== "string") throw new Error("Missing test activity ID");
+      await deleteActivity(id);
+    }
+    await guide.getByRole("button", { name: "Check again" }).click();
+    await guide.getByRole("button", { name: "Forget and switch listing" }).click();
+    await mapping.getByText("Listing fixed.", { exact: true }).waitFor();
+    await mapping.getByText("Re-import from inception for PMS.", { exact: true }).waitFor();
+  } catch (error) {
+    if (!(error instanceof errors.TimeoutError)) throw error;
+    const rowText = (await mapping.allInnerTexts().catch(() => [])).join("\n").trim();
+    throw new Error(`${error.message}\nFix listing fixture row:\n${rowText || "(row unavailable)"}`);
   }
-  await guide.getByRole("button", { name: "Check again" }).click();
-  await guide.getByRole("button", { name: "Forget and switch listing" }).click();
-  await frame.getByText(/Listing fixed\. Add the files/).waitFor();
   const empty = rows().length === 0;
   const recordGone = storage(accountKey(account)) === undefined;
   const raw = storage(listingKey(ISIN));

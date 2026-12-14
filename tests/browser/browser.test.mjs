@@ -800,10 +800,11 @@ test("browser listings: Fix listing guides manual deletion, takes the write turn
   assert.equal(await frame.locator('input[type="file"]').isDisabled(), true);
   assert.equal(await button("Read Wealthfolio again").isDisabled(), true);
   await h(() => window.harness.releaseCalls("forget"));
-  await frame.getByText("Listing fixed.", { exact: true }).waitFor();
-  await frame.getByText("Re-import from inception for PMS.", { exact: true }).waitFor();
-  await mappingRow(ISIN.IND).getByRole("alert").filter({ hasText: "Ownership records for the old listing or asset may still be saved." }).waitFor();
-  await mappingRow(ISIN.IND).getByRole("rowheader", { name: "EXFIXNEW" }).waitFor();
+  const row = mappingRow(ISIN.IND);
+  await row.getByText("Listing fixed.", { exact: true }).waitFor();
+  await row.getByText("Re-import from inception for PMS.", { exact: true }).waitFor();
+  await row.getByRole("alert").filter({ hasText: "Ownership records for the old listing or asset may still be saved." }).waitFor();
+  await row.getByRole("rowheader", { name: "EXFIXNEW" }).waitFor();
   assert.equal(await h((id) => window.harness.record(id), accountId), null);
   await mappingRow(ISIN.POW).getByRole("button", { name: /^Change listing for / }).waitFor();
   await imports("s01-inception", "s01", { firstRun: false });
@@ -1441,6 +1442,46 @@ for (const refresh of ["retry", "refresh on reload"]) {
     assert.equal(await mappingRow(ISIN.IND).getByRole("button", { name: /^Change listing for / }).isEnabled(), true);
   });
 }
+
+test("browser turns: taking a write turn cancels a late Fix account lookup", { skip }, async () => {
+  await reset();
+  const { accountId } = await imports("s01-inception", "s01");
+  const other = await h((id) => {
+    window.harness.addAsset({ symbol: "EXFIXNEW" });
+    return window.harness.addSavedAccount(id, "Beta", 1);
+  }, accountId);
+  const dialog = await repairDialog();
+  await clearRepairActivities(dialog, accountId);
+  await h((id) => window.harness.interruptFinalForget(id, true, true), accountId);
+  await dialog.getByRole("button", { name: "Forget and switch listing" }).click();
+  await dialog.getByRole("alert").filter({ hasText: /storage\.delete/ }).waitFor();
+
+  const check = dialog.getByRole("button", { name: "Check again" });
+  const ready = check.and(frame.locator("button:enabled"));
+  const reimport = mappingRow(ISIN.IND).getByText("Re-import from inception for PMS.", { exact: true });
+  await ready.waitFor();
+  await h(({ id, other }) => {
+    window.harness.clearHooks();
+    window.harness.holdCalls("storageGet", `account:${id}`, "omitted record");
+    window.harness.holdCalls("storageDelete", `account:${other}`, "other Forget");
+  }, { id: accountId, other });
+  await check.click();
+  await frame.waitForFunction(() => window.harness.heldCalls("omitted record") === 1);
+  await dialog.getByText("Unarchive or activate the account in Wealthfolio, then check again.").waitFor();
+  await ready.waitFor();
+
+  await namedRow("Beta").getByRole("button", { name: "Forget this account…" }).click();
+  await namedRow("Beta").getByRole("button", { name: "Forget it" }).click();
+  await frame.waitForFunction(() => window.harness.heldCalls("other Forget") === 1);
+  try {
+    await h(() => window.harness.releaseCalls("omitted record"));
+    await assert.rejects(reimport.waitFor({ timeout: 500 }), { name: "TimeoutError" });
+    assert.equal(await frame.locator("[data-writing]").count(), 1);
+  } finally {
+    await h(() => window.harness.releaseCalls("other Forget"));
+  }
+  await reimport.waitFor();
+});
 
 test("browser turns: Import cancels pending Settings Change checks and searches", { skip }, async () => {
   await reset();

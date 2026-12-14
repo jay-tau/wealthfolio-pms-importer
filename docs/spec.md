@@ -1517,9 +1517,10 @@ PMS trades. A trade moved to an archived account without an add-on record is hid
    Wealthfolio account before re-importing.
 4. **Forget and switch listing** names the accounts whose saved histories will go. The add-on
    rechecks the affected accounts and the archived-account acknowledgement. Before the first
-   Forget it compares the replacement's stored owner key with the one it reviewed. It runs
-   Forget under each account's lock for the accounts with saved PMS history. If a batch appeared
-   since review, Fix stops and asks the user to finish or release it. Deleting the committed
+   Forget it compares the replacement's stored owner key with the one it reviewed. Before each
+   Forget it re-reads the source mapping and stops if it has changed. It runs Forget under each
+   account's lock for the accounts with saved PMS history. If a batch appeared since review,
+   Fix stops and asks the user to finish or release it. Deleting the committed
    activities can prevent both actions. In that case, after any required wait for a pending
    import, use **Forget this account…** in Settings. Then choose **Check again** in the guide,
    or press **Continue** again if the replacement picker is still open.
@@ -1794,7 +1795,8 @@ Step 8's reading of the page:
   **Fix listing…** uses the same card and shows the current ticker as text. **Continue** names the
   archived accounts first when applicable, then names the affected accounts and explains how to
   delete the imported activities in Wealthfolio. Closing the guide or taking a write turn cancels
-  any in-flight guide reads. **Check again** shows what remains. **Forget and switch listing**
+  any in-flight guide reads, including a pending account lookup that outlasts **Check again**.
+  **Check again** shows what remains. **Forget and switch listing**
   takes the page turn through the Forget calls, guarded listing change and read-back. On success
   it asks for inception files for the accounts whose saved PMS history was forgotten.
 

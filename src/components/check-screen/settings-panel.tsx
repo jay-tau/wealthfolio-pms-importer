@@ -95,7 +95,7 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
   confirmation: Confirmation | undefined;
   fixNotice: ReactNode;
   onFixNotice: (notice: FixNotice) => void;
-  onAccountsRead: (snapshot: SettingsAccounts, signal: AbortSignal) => void;
+  onAccountsRead: (snapshot: SettingsAccounts, signal: AbortSignal, turnSignal?: AbortSignal) => void;
   onOpen: () => void;
   isCurrent: () => boolean;
   canOpen: () => boolean;
@@ -152,11 +152,11 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
     rowRead.current?.abort();
     const controller = new AbortController();
     rowRead.current = controller;
-    const signal = rowReads.current.signal;
+    const turnSignal = rowReads.current.signal;
     const current = () => !retired.current && isCurrent() && latest.current === id;
     const cancel = () => { if (current()) close(); };
-    signal.addEventListener("abort", cancel, { once: true });
-    return { active: () => !controller.signal.aborted && current(), signal: controller.signal, finish: () => signal.removeEventListener("abort", cancel) };
+    turnSignal.addEventListener("abort", cancel, { once: true });
+    return { active: () => !controller.signal.aborted && current(), signal: controller.signal, turnSignal, finish: () => turnSignal.removeEventListener("abort", cancel) };
   };
 
   const search = (run: (active: () => boolean) => Promise<ListingSuggestions>) => {
@@ -196,13 +196,13 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
   const reviewFix = async (option: ListingOption) => {
     const before = expected.current;
     if (!before || !canOpen()) return;
-    const { active, finish, signal } = startRead();
+    const { active, finish, signal, turnSignal } = startRead();
     setCard((c) => ({ ...c, searching: true, problem: undefined }));
     try {
       const result = await reviewListingFix(deps, {
         isin, old: before, option, accounts: preview?.accounts ?? [],
         archived: preview?.archived ?? [], archivedAcknowledged: preview?.archivedAcknowledged ?? false,
-      }, signal, (snapshot) => { if (active()) onAccountsRead(snapshot, signal); });
+      }, signal, (snapshot) => { if (active()) onAccountsRead(snapshot, signal, turnSignal); });
       if (!active()) return;
       if (result.ok) setPreview(result.value);
       else setCard((c) => ({ ...c, problem: fixFailure(result.reason, preview !== undefined) }));
@@ -488,8 +488,8 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
     pendingForgets.current = Object.values(fixNotices).flatMap((notice) => notice.pending);
   }, [fixNotices]);
 
-  const resolvePending = useCallback(({ records }: SettingsAccounts, signal: AbortSignal) => {
-    if (signal.aborted) return;
+  const resolvePending = useCallback(({ records }: SettingsAccounts, signal: AbortSignal, turnSignal?: AbortSignal) => {
+    if (signal.aborted || turnSignal?.aborted) return;
     const kinds = new Map(records.map(({ account, read }) => [account.id, read.kind]));
     if (kinds.size !== records.length) return;
     const reconcile = (kindOf: (account: ForgottenAccount) => RecordRead["kind"] | undefined) => {
@@ -516,8 +516,8 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
     const missing = new Set(pendingForgets.current.filter(({ id }) => !kinds.has(id)));
     const ids = new Set([...missing].map(({ id }) => id));
     for (const id of ids) {
-      void readWithinDeadline(deps.clock, () => readRecord(deps.host, id, deps), signal).then((read) => {
-        if (!read || read.kind === "unreadable" || signal.aborted || lifetime.current?.signal.aborted) return;
+      void readWithinDeadline(deps.clock, () => readRecord(deps.host, id, deps), signal, turnSignal).then((read) => {
+        if (!read || read.kind === "unreadable" || signal.aborted || turnSignal?.aborted || lifetime.current?.signal.aborted) return;
         reconcile((account) => account.id === id && missing.has(account) ? read.kind : undefined);
       });
     }

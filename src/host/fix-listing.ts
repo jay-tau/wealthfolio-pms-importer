@@ -133,6 +133,7 @@ export function runListingFix(deps: HostDeps, review: ListingFixReview, onAccoun
     const { listing } = option;
     if (!listing || (await storageRead(host, listingOwnerKey(listing.exchangeMic, listing.symbol))) !== option.ownerKeyValue) throw new Stop("changed");
     for (const [id, name] of saved) {
+      if ((await storageRead(host, listingKey(isin))) !== serializeListing(old)) throw new Stop("changed");
       const outcome = await forgetAccount(deps, id, { refuseBatch: true });
       if (outcome.kind === "forgotten") completed.push({ id, name });
       if (outcome.kind === "failed") {

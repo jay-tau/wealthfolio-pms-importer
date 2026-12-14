@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { accountKey, serializeRecord } from "../src/core/index.ts";
 import { runListingFix } from "../src/host/fix-listing.ts";
-import { HostError, accountLockKey, assetOwner, assetOwnerKey, changeBlock, confirmListing, forgetAccount, listingKey, listingOwner, listingOwnerKey, readListing, readRecord, releaseBatch, serializeListing, writeRecord } from "../src/host/index.ts";
+import { HostError, KeyedQueue, accountLockKey, assetOwner, assetOwnerKey, changeBlock, confirmListing, forgetAccount, listingKey, listingOwner, listingOwnerKey, readListing, readRecord, releaseBatch, serializeListing, writeRecord } from "../src/host/index.ts";
 import { assertListingFixed, listingRepairWorld } from "./support/fix-listing.ts";
 import { IND, drop } from "./support/host-world.ts";
 
@@ -91,6 +91,35 @@ test("Fix returns the first completed Forget when a later Forget fails", async (
   assert.equal((await readRecord(f.host, f.id)).kind, "none");
   assert.equal((await readRecord(f.host, second)).kind, "ok");
   assert.deepEqual(await readListing(f.host, IND), f.old);
+});
+
+test("Fix stops before the next Forget if another tab changes the source listing", async () => {
+  const f = await listingRepairWorld();
+  const second = f.affected[1];
+  const record = await readRecord(f.host, f.id);
+  assert.equal(record.kind, "ok");
+  await writeRecord(f.host, second, { ...record.record, generation: "second-example-generation", intervalDates: [] });
+  const secondText = f.host.storage.get(accountKey(second));
+  const first = await f.review();
+  assert.equal(first.ok, true);
+  for (const id of f.affected) f.deleteImports(id);
+  const clear = await f.review(first.value);
+  assert.equal(clear.ok, true);
+
+  let changed: Awaited<ReturnType<typeof confirmListing>> | undefined;
+  f.host.hooks.push(async ({ name, phase, args }) => {
+    if (name === "storageDelete" && phase === "after" && args[0] === accountKey(f.id)) {
+      changed = await confirmListing(f.host, new KeyedQueue(), IND, clear.value.option, f.deps, { mapping: f.old });
+    }
+  });
+  const result = await runListingFix(f.deps, clear.value);
+  assert.equal(changed?.ok, true);
+  assert.deepEqual(result, {
+    ok: false, reason: "changed", mappingWrite: false, completed: [{ id: f.id, name: clear.value.accounts[0].name }],
+  });
+  assert.equal((await readRecord(f.host, f.id)).kind, "none");
+  assert.equal(f.host.storage.get(accountKey(second)), secondText);
+  assert.deepEqual(await readListing(f.host, IND), f.option.listing);
 });
 
 for (const failure of ["refused delete", "lost delete reply", "lost delete and read-back replies"]) {
