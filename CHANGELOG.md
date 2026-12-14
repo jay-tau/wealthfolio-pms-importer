@@ -42,9 +42,8 @@ table and a way to fix a wrong listing after import.
 
 - **Name the new account.** The first run lets you name the account the statements go to, with
   "PMS" filled in. (#22)
-- **Clearer listing choices.** When a card has eligible results and no automatic pick, it explains
-  why. The check screen lists traded listings with no imported activities recorded in that check.
-  (#22)
+- **Clearer listing choices.** During import setup, a listing card with eligible results but no
+  automatic pick explains why. (#22)
 - **A Confirmed listings table.** Settings has a sortable table of confirmed listings. It shows
   configured price symbol overrides when available. (#23)
 - **Fix the wrong listing.** Use **Fix listing…** in Settings to switch a listing after import.
