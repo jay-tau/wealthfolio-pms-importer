@@ -716,11 +716,12 @@ without uninstalling it to regain access.
   Forget, an unreadable record, an unreadable account entry with a usable ID, a change to the
   account list or its archive flags during the activity check, or an add-on trade whose asset
   cannot be identified stops the change. A batch that provably wrote nothing can be released (§7.2).
-  Wealthfolio 3.13.1 hides archived activities, including a moved PMS trade in an account
-  without an add-on record. Plain Change for a listing with a recorded asset requires every
-  account to be unarchived. Plain Change for an unbound listing also stops if an archived
-  account has a record. In those cases the row points to Fix listing. Fix lists the archived
-  accounts and asks for a check in Wealthfolio or an acknowledgement (§7.3).
+  For a listing with a recorded asset, any archived account routes the change to Fix listing for
+  archive review (§7.3). A listing without a recorded asset also routes to Fix if an archived
+  account has a record. If an import stopped before recording the asset and a trade was moved to
+  an archived account without a record, Wealthfolio 3.13.1 hides that trade. Plain Change can
+  then switch the listing while the trade stays on the old asset. Unarchive any account holding
+  PMS trades before changing a listing without a recorded asset.
 - Wealthfolio's price symbols and preferred provider are in the asset profile's `providerConfig`.
   They do not affect `assetIssue`, which checks the instrument symbol, exchange, quote currency and
   instrument type, that the contract multiplier is 1, and that quote mode is MARKET. In 3.13.1,
@@ -1476,6 +1477,11 @@ replacement and continuing reads Wealthfolio. It makes no writes. An affected ac
 add-on trade on the old asset or listing. The guide names each affected account and counts all its
 add-on activities, including cash and trades on other listings. It marks accounts with saved PMS
 history. An open batch or an unfinished Forget must be resolved first.
+
+The archive review applies whenever a listing has a recorded asset and any account is archived.
+Before using plain Change on a listing without a recorded asset, unarchive any account holding
+PMS trades. A trade moved to an archived account without an add-on record is hidden from the check
+(§5). The Change card for a listing without a recorded asset shows this reminder.
 
 1. Before showing the delete steps, the guide lists any archived accounts by name. Unarchive
    accounts holding PMS trades in Wealthfolio and choose **Check again**. If the listed accounts

@@ -154,6 +154,7 @@ export function ListingCard({
           </Button>
         </div>
         {currentListing && <p>Pick a different listing to change it, or Close.</p>}
+        {currentListing && currentListing.assetId === undefined && !reviewFirst && <p>If you moved PMS trades into an archived account, unarchive it first.</p>}
         {!currentListing && !searching && (!chosen || chosen.blocked.length > 0) && <p>Select an eligible listing to enable Confirm. Search by NSE symbol or BSE scrip code if the listing is missing.</p>}
         {suggestions?.tableUnavailable && (suggestions.tableDamaged || manualReason !== "table-unavailable") && <p role="status">{suggestions.tableDamaged ? "The add-on’s exchange data is damaged. Reinstall the add-on. Manual NSE search still works." : "Exchange data could not load. Search again to retry, or check the listing manually."}</p>}
         {problem && <p role="alert" className="text-destructive text-sm">{problem}</p>}

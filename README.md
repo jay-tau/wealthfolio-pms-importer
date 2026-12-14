@@ -109,6 +109,8 @@ ticker order. After a security has imported activities, its row shows **Locked: 
 activities**. An unfinished import or Forget blocks changes. If a row says **Not checked yet**,
 select **Change** to check that listing directly before the card opens.
 
+Before changing a listing with no recorded asset, unarchive any account holding PMS trades. Wealthfolio hides trades moved into archived accounts.
+
 If you imported on the wrong listing:
 
 1. Under **Settings → Confirmed listings**, choose **Fix listing…**, pick the correct listing,
