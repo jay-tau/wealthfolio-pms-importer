@@ -458,15 +458,26 @@ const harness = {
   failAssetOwnerCleanup(isin: string) {
     harness.failNext("storageDelete", assetOwnerKey(harness.mapping(isin)!.assetId!));
   },
-  interruptFinalForget(id: string, deleteLands: boolean) {
+  interruptFinalForget(id: string, deleteLands: boolean, omitAccount = false) {
     const key = accountKey(id);
     let done = false;
     host.hooks.push((e) => {
       if (done || e.name !== "storageDelete" || e.args[0] !== key || e.phase !== (deleteLands ? "after" : "before")) return;
       done = true;
-      harness.failNext("storageGet", key);
-      harness.failNext("storageGet", key);
+      if (omitAccount) {
+        host.accounts = host.accounts.filter((account) => account.id !== id);
+        harness.failAccountRecord(id);
+      } else {
+        harness.failNext("storageGet", key);
+        harness.failNext("storageGet", key);
+      }
       throw new Error("unreachable");
+    });
+  },
+  removeAccountRecordAfterRead(id: string) {
+    const key = accountKey(id);
+    host.hooks.push((e) => {
+      if (e.phase === "after" && e.name === "storageGet" && e.args[0] === key) host.storage.delete(key);
     });
   },
   interruptListingSwitch(isin: string, failure: "verification" | "lost reply" | "rejected write", failReadBack = true) {

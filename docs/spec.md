@@ -1535,14 +1535,15 @@ PMS trades. A trade moved to an archived account without an add-on record is hid
    from the switch outcome. The names stay when the guide closes or starts again, until the
    user dismisses the notice or leaves the page. If the final record delete reports an error and
    its read-back fails, Settings holds the account's ID and name while the delete is uncertain.
-   On a later check, refresh or retry, it adds the account to the re-import instructions if the
-   record is gone and clears the uncertainty if the record is still present. If Fix tried to write
-   the replacement or finished any Forget but could not read back the result, the notice asks the
-   user to press **Read Wealthfolio again** to see whether the replacement was saved. The next
-   successful listing read resolves that part of the notice. If it finds the replacement, the
-   notice says the replacement was found and its final checks are still unverified. A listing
-   changed by another tab before this attempt does any Forget or tries to write a mapping does
-   not trigger a Fix notice.
+   On a later check, refresh or retry, it reads the record by ID if Wealthfolio no longer lists
+   the account. It adds the account to the re-import instructions if the record is gone, clears
+   the uncertainty if the record is present, and waits for another check if it can't read the
+   record. If Fix tried to write the replacement or finished any Forget but could not read back
+   the result, the notice asks the user to press **Read Wealthfolio again** to see whether the
+   replacement was saved. The next successful listing read resolves that part of the notice.
+   If it finds the replacement, the notice says the replacement was found and its final checks
+   are still unverified. A listing changed by another tab before this attempt does any Forget
+   or tries to write a mapping does not trigger a Fix notice.
 
 The guide keeps the choice, accounts and acknowledgement on the page. If it closes or the page
 reloads, start Fix listing again while the old trades remain. Keep the names of the accounts

@@ -929,6 +929,43 @@ for (const deleteLands of [true, false]) {
   });
 }
 
+for (const deleteLands of [true, false]) {
+  test(`browser listings: Fix checks an omitted account by ID when its record is ${deleteLands ? "gone" : "present"}`, { skip }, async () => {
+    await reset();
+    const { accountId } = await imports("s01-inception", "s01");
+    await h(() => window.harness.addAsset({ symbol: "EXFIXNEW" }));
+    const dialog = await repairDialog();
+    await clearRepairActivities(dialog, accountId);
+    await h(({ id, deleteLands }) => window.harness.interruptFinalForget(id, deleteLands, true), { id: accountId, deleteLands });
+    await dialog.getByRole("button", { name: "Forget and switch listing" }).click();
+
+    const row = mappingRow(ISIN.IND);
+    const reimport = row.getByText("Re-import from inception for PMS.", { exact: true });
+    const check = dialog.getByRole("button", { name: "Check again" });
+    const hidden = dialog.getByText("Unarchive or activate the account in Wealthfolio, then check again.");
+    await dialog.getByRole("alert").filter({ hasText: /storage\.delete/ }).waitFor();
+    assert.equal((await h(() => window.harness.accounts())).some(({ id }) => id === accountId), false);
+
+    await check.click();
+    await hidden.waitFor();
+    assert.equal(await reimport.count(), 0);
+
+    await h(() => window.harness.clearHooks());
+    if (!deleteLands) await h((id) => window.harness.removeAccountRecordAfterRead(id), accountId);
+    await check.click();
+    if (deleteLands) {
+      await reimport.waitFor({ timeout: 5000 });
+    } else {
+      await frame.waitForFunction((id) => window.harness.record(id) === null, accountId, { timeout: 5000 });
+      await h((id) => window.harness.holdCalls("storageGet", `account:${id}`, "resolved pending"), accountId);
+      await check.click();
+      await hidden.waitFor();
+      assert.equal(await h(() => window.harness.heldCalls("resolved pending")), 0);
+      assert.equal(await reimport.count(), 0);
+    }
+  });
+}
+
 test("browser listings: Fix shows no recovery notice for another tab’s switch before Forget", { skip }, async () => {
   await reset();
   const { accountId } = await imports("s01-inception", "s01");

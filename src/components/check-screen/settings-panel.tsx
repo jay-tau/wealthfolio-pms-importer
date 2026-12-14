@@ -9,7 +9,7 @@ import { type FixReason, type ForgottenAccount, type ListingFixReview, reviewLis
 import { Button } from "@wealthfolio/ui";
 import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, type MappingStatus, type StoredListing, HostError, changeBlock, confirmListing, currentBseScrip, forgetAccount,
+  type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, type MappingStatus, type RecordRead, type StoredListing, HostError, changeBlock, confirmListing, currentBseScrip, forgetAccount,
   listMappings, listingOwnerKey, readListing, readMappingDetails, readMappingStatuses, readRecord, readSettingsAccounts, releaseBatch, sameListing, searchListings, serializeListing, suggestListings,
 } from "../../host/index.ts";
 import { ListingCard, type ListingPick } from "../first-run/listing-card.tsx";
@@ -95,7 +95,7 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
   confirmation: Confirmation | undefined;
   fixNotice: ReactNode;
   onFixNotice: (notice: FixNotice) => void;
-  onAccountsRead: (snapshot: SettingsAccounts) => void;
+  onAccountsRead: (snapshot: SettingsAccounts, signal: AbortSignal) => void;
   onOpen: () => void;
   isCurrent: () => boolean;
   canOpen: () => boolean;
@@ -202,7 +202,7 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
       const result = await reviewListingFix(deps, {
         isin, old: before, option, accounts: preview?.accounts ?? [],
         archived: preview?.archived ?? [], archivedAcknowledged: preview?.archivedAcknowledged ?? false,
-      }, signal, (snapshot) => { if (active()) onAccountsRead(snapshot); });
+      }, signal, (snapshot) => { if (active()) onAccountsRead(snapshot, signal); });
       if (!active()) return;
       if (result.ok) setPreview(result.value);
       else setCard((c) => ({ ...c, problem: fixFailure(result.reason, preview !== undefined) }));
@@ -230,7 +230,8 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
     };
     try {
       if (review) {
-        fix = await runListingFix(deps, review, onAccountsRead);
+        const signal = rowReads.current.signal;
+        fix = await runListingFix(deps, review, (snapshot) => onAccountsRead(snapshot, signal));
         listingChanged = fix.ok;
         if (fix.ok) {
           close();
@@ -463,6 +464,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
   const [outcome, setOutcome] = useState<{ account: string; text: string } | undefined>(undefined);
   const [confirmation, setConfirmation] = useState<(Confirmation & { isin: string }) | undefined>(undefined);
   const [fixNotices, setFixNotices] = useState<Record<string, FixNotice>>({});
+  const pendingForgets = useRef<ForgottenAccount[]>([]);
   const [accountReadBackFailed, setAccountReadBackFailed] = useState(false);
   const [listingReadBackFailed, setListingReadBackFailed] = useState(false);
   const refresh = useRef<AbortController | undefined>(undefined);
@@ -482,27 +484,44 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
     setConfirmation(undefined);
   }, [dropId]);
 
-  const resolvePending = useCallback(({ records }: SettingsAccounts) => {
-    setFixNotices((current) => {
-      const unresolved = Object.entries(current).filter(([, notice]) => notice.pending.length > 0);
-      if (!unresolved.length) return current;
-      const kinds = new Map(records.map(({ account, read }) => [account.id, read.kind]));
-      if (kinds.size !== records.length) return current;
-      const next = { ...current };
-      for (const [isin, notice] of unresolved) {
-        const accounts = new Map(notice.accounts.map((account) => [account.id, account]));
-        const pending: ForgottenAccount[] = [];
-        for (const account of notice.pending) {
-          const kind = kinds.get(account.id);
-          if (kind === "none") accounts.set(account.id, account);
-          else if (kind === undefined) pending.push(account);
+  useLayoutEffect(() => {
+    pendingForgets.current = Object.values(fixNotices).flatMap((notice) => notice.pending);
+  }, [fixNotices]);
+
+  const resolvePending = useCallback(({ records }: SettingsAccounts, signal: AbortSignal) => {
+    if (signal.aborted) return;
+    const kinds = new Map(records.map(({ account, read }) => [account.id, read.kind]));
+    if (kinds.size !== records.length) return;
+    const reconcile = (kindOf: (account: ForgottenAccount) => RecordRead["kind"] | undefined) => {
+      setFixNotices((current) => {
+        let next = current;
+        for (const [isin, notice] of Object.entries(current)) {
+          if (!notice.pending.length) continue;
+          const accounts = new Map(notice.accounts.map((account) => [account.id, account]));
+          const pending: ForgottenAccount[] = [];
+          for (const account of notice.pending) {
+            const kind = kindOf(account);
+            if (kind === "none") accounts.set(account.id, account);
+            else if (kind !== "ok") pending.push(account);
+          }
+          if (pending.length === notice.pending.length) continue;
+          if (next === current) next = { ...current };
+          if (notice.state || accounts.size || pending.length) next[isin] = { ...notice, accounts: [...accounts.values()], pending };
+          else delete next[isin];
         }
-        if (notice.state || accounts.size || pending.length) next[isin] = { ...notice, accounts: [...accounts.values()], pending };
-        else delete next[isin];
-      }
-      return next;
-    });
-  }, []);
+        return next;
+      });
+    };
+    reconcile(({ id }) => kinds.get(id));
+    const missing = new Set(pendingForgets.current.filter(({ id }) => !kinds.has(id)));
+    const ids = new Set([...missing].map(({ id }) => id));
+    for (const id of ids) {
+      void readWithinDeadline(deps.clock, () => readRecord(deps.host, id, deps), signal).then((read) => {
+        if (!read || read.kind === "unreadable" || signal.aborted || lifetime.current?.signal.aborted) return;
+        reconcile((account) => account.id === id && missing.has(account) ? read.kind : undefined);
+      });
+    }
+  }, [deps]);
 
   const read = useCallback(() => {
     if (!lifetime.current || lifetime.current.signal.aborted) return;
@@ -516,7 +535,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
       readWithinDeadline(deps.clock, (readSignal) => readSettingsAccounts(deps.host, deps, readSignal, (block) => { accountBlock = block; }), signal).then((accounts) => {
         if (!signal.aborted) {
           setRows(accounts ? readRows(accounts) : null);
-          if (accounts) resolvePending(accounts);
+          if (accounts) resolvePending(accounts, signal);
         }
         return accounts;
       }),
@@ -726,17 +745,21 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
               confirmation={visibleConfirmation?.isin === isin ? visibleConfirmation : undefined}
               fixNotice={listingsFailed ? null : renderFixNotice(isin)}
               onAccountsRead={resolvePending}
-              onFixNotice={(notice) => setFixNotices((current) => {
-                const prev = current[isin];
-                const accounts = new Map(prev?.accounts.map((account) => [account.id, account]));
-                const pending = new Map(prev?.pending.map((account) => [account.id, account]));
-                for (const account of notice.pending) pending.set(account.id, account);
-                for (const account of notice.accounts) {
-                  accounts.set(account.id, account);
-                  pending.delete(account.id);
-                }
-                return { ...current, [isin]: { ...notice, accounts: [...accounts.values()], pending: [...pending.values()] } };
-              })}
+              onFixNotice={(notice) => {
+                // The post-write refresh can read before React renders the notice.
+                pendingForgets.current.push(...notice.pending);
+                setFixNotices((current) => {
+                  const prev = current[isin];
+                  const accounts = new Map(prev?.accounts.map((account) => [account.id, account]));
+                  const pending = new Map(prev?.pending.map((account) => [account.id, account]));
+                  for (const account of notice.pending) pending.set(account.id, account);
+                  for (const account of notice.accounts) {
+                    accounts.set(account.id, account);
+                    pending.delete(account.id);
+                  }
+                  return { ...current, [isin]: { ...notice, accounts: [...accounts.values()], pending: [...pending.values()] } };
+                });
+              }}
               onOpen={() => setConfirmation(undefined)}
               onConfirmation={(result) => setConfirmation((previous) =>
                 result ? { ...result, isin } : previous?.isin === isin ? undefined : previous
