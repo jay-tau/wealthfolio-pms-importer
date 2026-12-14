@@ -135,7 +135,8 @@ If you imported on the wrong listing:
 If the guide closes, start **Fix listing…** again while the old trades remain. For affected
 accounts marked as having saved PMS history, use **Forget this account…** after deleting their
 imports. Use **Change** when it becomes available, or open **Fix listing…** again to review archived
-accounts. Finish or release any unfinished import before changing the listing.
+accounts. Resolve any unfinished import before changing the listing. If finishing or releasing it
+fails after you delete the add-on's activities, use **Forget this account…** after any required wait.
 
 Use **Read Wealthfolio again** above the table to refresh Settings, including after deleting
 activities and forgetting the account in another tab.

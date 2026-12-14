@@ -109,8 +109,12 @@ test("a listing card shows the printed name and ISIN, preselects the top NSE res
 
 test("Fix shows the current listing as text with a preselected replacement", () => {
   const listing = (symbol) => ({ symbol, exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" });
-  const option = (symbol) => ({ listing: listing(symbol), result: { symbol }, blocked: [], kind: "fits" });
-  for (const options of [[option("EXNEW")], [option("EXNEW"), option("EXOLD")]]) {
+  const option = (symbol, providerSymbol = symbol) => ({ listing: listing(symbol), result: { symbol: providerSymbol }, blocked: [], kind: "fits" });
+  for (const options of [
+    [option("EXNEW")],
+    [option("EXNEW"), option("EXOLD")],
+    [option("EXNEW"), option("EXOLD"), option("EXOLD", "EXOLD.NS")],
+  ]) {
     const html = ui.card({
       isin: "INE000X01014", name: "EXAMPLE", currentListing: listing("EXOLD"), reviewFirst: true,
       suggestions: { searched: true, options, preselected: 0 },

@@ -28,7 +28,7 @@ interface Row {
 const errorText = (e: unknown) => (e instanceof HostError ? e.message : "Wealthfolio couldn't be reached. Try again.");
 function fixFailure(reason: Extract<Awaited<ReturnType<typeof runListingFix>>, { ok: false }>["reason"]): string {
   if (reason === "archived") return "Review the archived accounts before switching. Choose Check again.";
-  if (reason === "open-batch") return "Finish or release the unfinished import, then choose Check again.";
+  if (reason === "open-batch") return "Finish or release the unfinished import. If that fails after you delete this add-on’s activities, use Forget this account… after any required wait. Then choose Check again.";
   if (reason === "account-hidden") return "Unarchive or activate the account in Wealthfolio, then check again.";
   if (reason === "activities-remain") return "Imported activities remain. Choose Check again to see what’s left.";
   if (reason === "target-changed") return "The replacement changed in Wealthfolio. Pick the listing again.";
@@ -53,7 +53,7 @@ function ConfirmationNotice({ result, isin, off, onDismiss }: { result: Confirma
     <div data-mapping={isin} className="flex items-baseline gap-2 text-sm">
       <div>
         <p role={result.ok ? "status" : "alert"}>{isin ? `${isin} ` : ""}{result.text}</p>
-        {result.cleanupWarning && <p role="alert">The old listing’s ownership record may still be saved.</p>}
+        {result.cleanupWarning && <p role="alert">Ownership records for the old listing or asset may still be saved.</p>}
       </div>
       <button type="button" className="underline" disabled={off} onClick={onDismiss}>Dismiss</button>
     </div>

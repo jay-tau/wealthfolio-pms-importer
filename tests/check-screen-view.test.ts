@@ -225,6 +225,7 @@ test("listing changes: a block's fixed reason, a change's outcome, in the confir
   assert.equal(changeBlockText("unprovable"), CONFIRM_REFUSED.unprovable);
   const listing = { symbol: "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" };
   assert.equal(changeText({ ok: true, listing }), TEXT.listingChanged);
+  assert.equal(changeText({ ok: false, reason: "archived" }), "There are archived accounts that may hold PMS trades. Close this card and press Read Wealthfolio again.");
   for (const reason of ["listing-taken", "changed", "imported", "not-nse"] as const) assert.equal(changeText({ ok: false, reason }), CONFIRM_REFUSED[reason]);
   assert.equal(TEXT.listingPrices("EXPOW-PRICES.NS"), "Configured price symbol: EXPOW-PRICES.NS");
   for (const t of Object.values(CONFIRM_REFUSED)) assert.ok(!/\d\.\d|IN[EF]\d|ZZ\d/.test(t), t);

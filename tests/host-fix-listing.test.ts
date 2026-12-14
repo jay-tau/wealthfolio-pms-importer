@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { accountKey, serializeRecord } from "../src/core/index.ts";
 import { runListingFix } from "../src/host/fix-listing.ts";
-import { assetOwner, assetOwnerKey, changeBlock, confirmListing, forgetAccount, listingKey, listingOwner, listingOwnerKey, readListing, readRecord, serializeListing, writeRecord } from "../src/host/index.ts";
+import { assetOwner, assetOwnerKey, changeBlock, confirmListing, forgetAccount, listingKey, listingOwner, listingOwnerKey, readListing, readRecord, releaseBatch, serializeListing, writeRecord } from "../src/host/index.ts";
 import { assertListingFixed, listingRepairWorld } from "./support/fix-listing.ts";
 import { IND, drop } from "./support/host-world.ts";
 
@@ -146,6 +146,7 @@ test("guided Forget preserves a batch staged after Fix preflight", async () => {
   assert.deepEqual(await readListing(f.host, IND), f.old);
   for (const key of f.intervals) assert.ok(f.host.storage.has(key), "guided Forget left existing interval keys alone");
   f.host.hooks.length = 0;
+  assert.deepEqual(await releaseBatch(f.deps, f.id), { kind: "history-changed" });
   assert.equal((await forgetAccount(f.deps, f.id)).kind, "forgotten", "ordinary Forget can still handle an unsubmitted batch");
 });
 

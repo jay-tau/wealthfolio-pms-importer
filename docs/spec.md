@@ -1515,10 +1515,12 @@ PMS trades. A trade moved to an archived account without an add-on record is hid
    rechecks the affected accounts and the archived-account acknowledgement. Before the first
    Forget it compares the replacement's stored owner key with the one it reviewed. It runs
    Forget under each account's lock for the accounts with saved PMS history. If a batch appeared
-   since review, Fix stops and asks the user to finish or release it. It repeats the proof
-   during the guarded listing confirmation, including before the mapping write. A changed archive
-   list still containing archived accounts or any remaining add-on activities in a named account
-   stop the switch. When the guide has no saved PMS history to forget it offers **Switch listing**.
+   since review, Fix stops and asks the user to finish or release it. Deleting the committed
+   activities can prevent both actions. In that case, after any required wait for a pending
+   import, use **Forget this account…** in Settings and then choose **Check again** in the guide.
+   The guarded listing confirmation repeats the proof before writing the mapping. It stops if the
+   archive list changed and still includes archived accounts, or if a named account still holds
+   add-on activities. When the guide has no saved PMS history to forget it offers **Switch listing**.
    The confirmation releases the old listing and asset ownership as in §5 and leaves the assets
    themselves alone. Forget keeps the account choice. Re-import from inception for the accounts
    whose saved PMS history was forgotten. If removing obsolete ownership fails after the switch,

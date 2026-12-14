@@ -55,16 +55,14 @@ export function ListingCard({
   const [expandedSearch, setExpandedSearch] = useState<number | null>(null);
   const [text, setText] = useState("");
   const options = suggestions?.options ?? [];
-  const currentIndex = currentListing
-    ? options.findIndex((option) => option.listing && sameListing(option.listing, currentListing))
-    : -1;
+  const isCurrent = ({ listing }: ListingOption) => listing !== undefined && currentListing !== undefined && sameListing(listing, currentListing);
+  const currentIndex = options.findIndex(isCurrent);
   const currentLabel = currentListing && `${currentListing.exchangeMic === "XBOM" ? "BSE" : "NSE"} · ${currentListing.symbol} · Current`;
   const picked = pickedListingIndex(options, searchId, pick, currentListing && !reviewFirst ? currentIndex : suggestions?.preselected);
   const chosen = searching || picked === undefined ? undefined : options[picked];
   const manualReason = !currentListing && !searching && !suggestions?.tableDamaged && suggestions?.preselected === undefined ? suggestions?.manualReason : undefined;
-  const canConfirm = !busy && chosen !== undefined && chosen.blocked.length === 0 &&
-    !(currentListing && chosen.listing && sameListing(chosen.listing, currentListing));
-  const indexed = options.map((option, index) => ({ option, index })).filter(({ index }) => !reviewFirst || index !== currentIndex);
+  const canConfirm = !busy && chosen !== undefined && chosen.blocked.length === 0 && !isCurrent(chosen);
+  const indexed = options.map((option, index) => ({ option, index })).filter(({ option }) => !reviewFirst || !isCurrent(option));
   const isUsable = ({ option, index }: (typeof indexed)[number]) =>
     index === currentIndex || option.blocked.every((issue) => issue === "listing-taken" || issue === "asset-taken");
   const usable = indexed.filter(isUsable);

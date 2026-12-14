@@ -790,7 +790,7 @@ test("browser listings: Fix listing guides manual deletion, takes the write turn
   assert.equal(await button("Read Wealthfolio again").isDisabled(), true);
   await h(() => window.harness.releaseCalls("forget"));
   await frame.getByText(/Listing fixed\. Add the files/).waitFor();
-  await mappingRow(ISIN.IND).getByRole("alert").filter({ hasText: "The old listing’s ownership record may still be saved." }).waitFor();
+  await mappingRow(ISIN.IND).getByRole("alert").filter({ hasText: "Ownership records for the old listing or asset may still be saved." }).waitFor();
   await mappingRow(ISIN.IND).getByRole("rowheader", { name: "EXFIXNEW" }).waitFor();
   assert.equal(await h((id) => window.harness.record(id), accountId), null);
   await mappingRow(ISIN.POW).getByRole("button", { name: /^Change listing for / }).waitFor();
@@ -1554,14 +1554,20 @@ test("browser turns: the archive notice offers Fix only after the open Change ca
   const { accountId } = await imports("s01-inception", "s01");
   await h((id) => {
     window.harness.deleteImportedRows(id);
+    window.harness.addAsset({ symbol: "EXFIXNEW" });
     window.harness.reload();
   }, accountId);
   const row = mappingRow(ISIN.IND);
   await changeListing(ISIN.IND);
   const card = row.locator("[data-listing-card]");
   await card.getByRole("radio", { name: /Current/ }).waitFor();
+  await card.getByRole("textbox").fill("EXFIXNEW");
+  await card.getByRole("button", { name: "Search", exact: true }).click();
+  await card.getByRole("radio", { name: /EXFIXNEW/ }).check();
 
   await h((id) => window.harness.setAccountArchived(id, true), accountId);
+  await card.getByRole("button", { name: "Confirm this listing" }).click();
+  await card.getByRole("alert").filter({ hasText: "There are archived accounts that may hold PMS trades. Close this card and press Read Wealthfolio again." }).waitFor();
   await button("Read Wealthfolio again").click();
   await row.getByText("There are archived accounts that may hold PMS trades.", { exact: true }).waitFor();
   assert.equal(await card.isVisible(), true);
