@@ -239,8 +239,18 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
         }
         const after = result.listing;
         const moved = after !== undefined && (!before || serializeListing(after) !== serializeListing(before));
+        if (review && moved) {
+          if (!listingChanged && option.listing && serializeListing(after) === serializeListing(option.listing)) {
+            const accounts = review.accounts.filter(({ savedHistory }) => savedHistory).map(({ name }) => name);
+            onConfirmation({
+              ok: false,
+              text: "The listing switch was written, but its final checks didn’t finish. Press Read Wealthfolio again."
+                + (accounts.length ? ` Re-import from inception for ${accounts.join(", ")}.` : ""),
+            });
+          }
+          close();
+        }
         listingChanged ||= moved;
-        if (review && moved) close();
         if (mappingChanged && !review) {
           expected.current = after;
           if (after) search((active) => suggestListings(deps.host, isin, "", undefined, undefined, active));

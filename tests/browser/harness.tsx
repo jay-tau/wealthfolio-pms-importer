@@ -445,6 +445,11 @@ const harness = {
   failAssetOwnerCleanup(isin: string) {
     harness.failNext("storageDelete", assetOwnerKey(harness.mapping(isin)!.assetId!));
   },
+  failListingVerification(isin: string) {
+    host.hooks.push((e) => {
+      if (e.phase === "after" && e.name === "storageSet" && e.args[0] === listingKey(isin)) harness.failNext("storageGet", INDEX_KEY);
+    });
+  },
   /** The next lock request rejects before entering the write. */
   failNextLock() {
     const locks = deps.locks;

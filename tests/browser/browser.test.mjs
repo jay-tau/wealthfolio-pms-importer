@@ -799,6 +799,30 @@ test("browser listings: Fix listing guides manual deletion, takes the write turn
   assert.ok((await h((id) => window.harness.tradeSymbols(id), accountId)).includes("EXFIXNEW"));
 });
 
+test("browser listings: Fix reports a written switch when its final checks fail", { skip }, async () => {
+  await reset();
+  const { accountId } = await imports("s01-inception", "s01");
+  await h(() => window.harness.addAsset({ symbol: "EXFIXNEW" }));
+  const dialog = await repairDialog();
+  await h((id) => window.harness.deleteImportedRows(id), accountId);
+  await dialog.getByRole("button", { name: "Check again" }).click();
+  await dialog.getByText("PMS · 0 imported activities remaining", { exact: true }).waitFor();
+  await h((isin) => window.harness.failListingVerification(isin), ISIN.IND);
+  await dialog.getByRole("button", { name: "Forget and switch listing" }).click();
+
+  const row = mappingRow(ISIN.IND);
+  await row.getByRole("rowheader", { name: "EXFIXNEW" }).waitFor();
+  await dialog.waitFor({ state: "detached" });
+  const notice = row.getByRole("alert").filter({ hasText: "The listing switch was written, but its final checks didn’t finish." });
+  await notice.waitFor({ timeout: 5000 });
+  assert.match(await notice.textContent(), /Press Read Wealthfolio again\. Re-import from inception for PMS\./);
+  assert.equal(await frame.getByText(/Listing fixed\./).count(), 0);
+  assert.equal(await h((id) => window.harness.record(id), accountId), null);
+  await button("Read Wealthfolio again").click();
+  await row.getByRole("button", { name: /^Change listing for / }).waitFor();
+  await notice.waitFor();
+});
+
 test("browser listings: Fix lists archives first and limits Forget and re-import to saved PMS accounts", { skip }, async () => {
   await reset();
   const { accountId } = await imports("s01-inception", "s01");

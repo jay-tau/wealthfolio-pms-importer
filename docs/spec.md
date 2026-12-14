@@ -1525,6 +1525,9 @@ PMS trades. A trade moved to an archived account without an add-on record is hid
    themselves alone. Forget keeps the account choice. Re-import from inception for the accounts
    whose saved PMS history was forgotten. If removing obsolete ownership fails after the switch,
    the guide shows the verified result and re-import steps with a separate cleanup warning.
+   If the replacement mapping was written but its final checks did not finish, Settings shows
+   that outcome and asks the user to press **Read Wealthfolio again** and re-import the named
+   accounts from inception.
 
 The guide keeps the choice, accounts and acknowledgement on the page. If it closes or the page
 reloads, start Fix listing again while the old trades remain. Keep the names of the accounts
