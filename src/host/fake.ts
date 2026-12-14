@@ -171,7 +171,6 @@ export interface FakeRow {
   needsReview: boolean;
   comment: string | null;
   sourceRecordId: string | null;
-  sourceGroupId?: string | null;
   metadata: Record<string, unknown> | null;
   /** When it was stored (3.13.1: `Utc::now().to_rfc3339()` per row, as text): the listing's tie-break after the date, then the ID. */
   createdAt: string;
@@ -370,7 +369,6 @@ export class FakeHost implements HostPort {
    * its rows are kept, to land when the test calls `land()` (or never, after `abandon()`).
    */
   importMode: "normal" | "reject" | "short" | "late" = "normal";
-  deleteMode: "normal" | "reject" | "lost" | "partial" | "short" = "normal";
   /** Imports the client gave up on that haven't landed yet. */
   late: ImportRow[][] = [];
   /** "late": `create` throws as the client gives up, and the account lands at `landCreates()`; "reject": it fails, no account made. */
@@ -483,7 +481,7 @@ export class FakeHost implements HostPort {
     const f = new FakeHost();
     const data = {
       timezoneSetting: this.timezoneSetting, accounts: this.accounts, rows: this.rows, assets: this.assets, storage: this.storage, tickers: this.tickers,
-      invalid: this.invalid, importMode: this.importMode, deleteMode: this.deleteMode, late: this.late, createMode: this.createMode, lateCreates: this.lateCreates, quotes: this.quotes,
+      invalid: this.invalid, importMode: this.importMode, late: this.late, createMode: this.createMode, lateCreates: this.lateCreates, quotes: this.quotes,
       autoRecalculate: this.autoRecalculate, emitEvents: this.emitEvents, failRecalculation: this.failRecalculation, holdingsPending: this.holdingsPending,
       build: this.build, searchFails: this.searchFails, seq: this.seq, ids: this.ids, calculated: this.calculated, providerRequests: this.providerRequests,
       fxWrites: this.fxWrites, baseCurrency: this.baseCurrency,
@@ -578,20 +576,6 @@ export class FakeHost implements HostPort {
         .filter((r) => visible.has(r.accountId) && (accountId === "" || r.accountId === accountId))
         .sort((a, b) => desc(a.date, b.date) || desc(a.createdAt, b.createdAt) || desc(a.id, b.id))
         .map(({ seq: _, ...r }) => ({ ...r, assetId: r.assetId ?? "" }) as HostActivity);
-    });
-  }
-
-  deleteActivities(deleteIds: string[]): Promise<{ deleted: { id: string }[]; errors: unknown[] }> {
-    return this.around("deleteActivities", [deleteIds], () => {
-      if (this.deleteMode === "reject") throw new Error("delete refused");
-      const ids = new Set(this.deleteMode === "partial" || this.deleteMode === "short" ? deleteIds.slice(0, -1) : deleteIds);
-      const groups = new Set(this.rows.filter((row) => ids.has(row.id) && row.sourceGroupId != null).map((row) => row.sourceGroupId));
-      for (const row of this.rows) if (groups.has(row.sourceGroupId)) ids.add(row.id);
-      const deleted = this.rows.filter((row) => ids.has(row.id));
-      this.rows = this.rows.filter((row) => !ids.has(row.id));
-      if (this.autoRecalculate) for (const id of new Set(deleted.map((row) => row.accountId))) this.recalculate(id);
-      if (this.deleteMode === "lost") throw new Error("delete reply lost");
-      return { deleted, errors: this.deleteMode === "partial" ? [{ id: deleteIds.at(-1), action: "delete" }] : [] };
     });
   }
 

@@ -23,8 +23,8 @@
 //    storage key step 1 read (mappings, owners, the client's choice, the salt, intervals) and every
 //    concrete asset's profile re-read, and the check-only `checkImport`; the record re-read and the
 //    batch marked submitted, with the instant, a
-//    submission ID of its own and the asset each ISIN's trades go out with; the repair key, marked
-//    record, repair revision and timezone re-read before `import`; `import` and its summary; the read-back (no foreign row; a trade
+//    submission ID of its own and the asset each ISIN's trades go out with; the timezone re-read
+//    again right before `import`; `import` and its summary; the read-back (no foreign row; a trade
 //    sent with an asset ID still on it) resolves each traded ISIN's asset, the rows are checked
 //    (`commit`), and only then are the assets recorded;
 //    Wealthfolio's holdings checked against the replay when the analysis says so (`holdingsCheck`, a
@@ -78,12 +78,11 @@ import { HostError, asHostError } from "./errors.ts";
 import { type Evaluation, canonical, evaluateDrop } from "./evaluate.ts";
 import { INR, LISTINGS_LOCK, type StoredListing, assetIssue, assetOwner, coreListing, recordAssetIdHeld, toCoreListings, validAssetId } from "./listings.ts";
 import { checkedSymbol, createdSymbol } from "./identity.ts";
-import { readListingFix } from "./listing-fix-plan.ts";
 import { accountLockKey } from "./lock.ts";
 import { normaliseActivities } from "./normalise.ts";
 import { groupStarts } from "./probe.ts";
 import type { CheckedRow, HostPort, ImportRow } from "./port.ts";
-import { FIX_LISTING_KEY, FIX_REVISION_KEY, SALT_KEY, type Session, clientKey, readRecord, readRecordText, serializeInterval, storageRead, storageWrite, writeInterval } from "./storage.ts";
+import { SALT_KEY, type Session, clientKey, readRecord, readRecordText, serializeInterval, storageRead, storageWrite, writeInterval } from "./storage.ts";
 
 export const HOLDINGS_TIMEOUT_MS = 120_000;
 export const HOLDINGS_POLL_MS = 2_000;
@@ -117,7 +116,6 @@ interface Run {
   baseline: number;
   /** The record text this run expects in storage before its next write of it: step 1's, then its own. */
   expected: string | null;
-  fixText: string | null;
   /** Whose reads of the record start its holds (readRecordText). */
   session: Session;
   recalc: Recalculation;
@@ -136,7 +134,7 @@ function enter(run: Run, stage: ImportStage): void {
  */
 export function importDrop(deps: HostDeps, screen: Evaluation, onStage?: (stage: ImportStage) => void): Promise<ImportOutcome> {
   return deps.locks.run(accountLockKey(screen.accountId), async () => {
-    const run: Run = { stage: "rerun", baseline: Number.POSITIVE_INFINITY, expected: null, fixText: null, session: deps, recalc: new Recalculation(), unsubscribe: [], ...(onStage ? { onStage } : {}) };
+    const run: Run = { stage: "rerun", baseline: Number.POSITIVE_INFINITY, expected: null, session: deps, recalc: new Recalculation(), unsubscribe: [], ...(onStage ? { onStage } : {}) };
     onStage?.("rerun");
     try {
       const planned = await deps.locks.run(LISTINGS_LOCK, () => planAndSend(deps, screen, run));
@@ -197,11 +195,8 @@ async function planAndSend(deps: HostDeps, screen: Evaluation, run: Run): Promis
   // sweeps P2: dropping them is an equivalent mutant).
   if (!fresh.importable || !fresh.report.importable || fresh.blockers.length || !analysis || !fresh.facts) return { kind: "refused", evaluation: fresh };
   run.expected = fresh.record.kind === "ok" ? fresh.record.text : null;
-  const fixText = fresh.reads.get(FIX_LISTING_KEY);
-  run.fixText = typeof fixText === "string" ? fixText : null;
 
   // Step 2.
-  const fixRevision = await storageRead(host, FIX_REVISION_KEY);
   enter(run, "stage");
   const prior = fresh.record.kind === "ok" ? fresh.record.record : undefined;
   const staged = recordWithBatch(analysis, prior, prior ? prior.generation : deps.random.generation());
@@ -229,8 +224,8 @@ async function planAndSend(deps: HostDeps, screen: Evaluation, run: Run): Promis
     // the account's activities, its C3 facts (3.13.1's import doesn't apply the add-on's account
     // rules), every concrete asset's owner, then every storage key step 1 read, compared whole
     // (mappings, owners, the salt, intervals: last of all the storage reads, so none of these keys
-    // is read again unchecked after it), every concrete asset's profile, and last, before the mark
-    // and the dispatch checks, one more `checkImport`, of check-only rows
+    // is read again unchecked after it), every concrete asset's profile, and last, so only the mark
+    // and the zone come between it and `import`, one more `checkImport`, of check-only rows
     // (expectCheckedAgain).
     groupStarts("import");
     await expectActivities(host, accountId, fresh);
@@ -255,11 +250,7 @@ async function planAndSend(deps: HostDeps, screen: Evaluation, run: Run): Promis
     current = { ...staged, batch: { ...unsettled, submittedAt, submissionId, ...withBindings(staged.batch!.assets, payload, analysis) } };
     const markedAt = deps.clock.monotonic();
     deps.holds.marked(PendingHolds.key(accountId, submissionId), markedAt);
-    await expectRecord(host, accountId, run, true);
-    await writeRecordText(host, accountId, run, current);
-    // The repair may have started and finished while the mark was in flight.
-    await expectRecord(host, accountId, run);
-    if ((await storageRead(host, FIX_REVISION_KEY)) !== fixRevision) throw new HostError("repair-changed");
+    await writeOwnRecord(host, accountId, run, current);
     await expectPinnedZone(host, staged);
     // Checked synchronously, right before `import`: the client's whole budget must still fit inside
     // the hold that began at the mark (spec §7.2), or another session could wait it out, recover and
@@ -527,17 +518,8 @@ function verified(result: ReturnType<typeof commit>): Extract<ReturnType<typeof 
 }
 
 /** The record must still be the text this run expects (step 1's, or its own last write). */
-async function expectRecord(host: HostPort, accountId: string, run: Run, fixAlreadyChecked = false): Promise<void> {
-  if (!fixAlreadyChecked) await expectRepair(host, accountId, run.fixText);
+async function expectRecord(host: HostPort, accountId: string, run: Run): Promise<void> {
   if ((await readRecordText(host, accountId, run.session)) !== run.expected) throw new HostError("record-changed");
-}
-
-async function expectRepair(host: HostPort, accountId: string, expected: unknown): Promise<void> {
-  const fix = await readListingFix(host);
-  if ((fix?.text ?? null) !== expected) {
-    const outside = fix?.plan.deleting && !fix.plan.accounts.some(({ id }) => id === accountId);
-    throw new HostError(outside ? "fix-deleting" : "fixing-listing");
-  }
 }
 
 /** Writes the record as this run's own; the caller has just re-read it. */
@@ -561,15 +543,12 @@ async function expectAccount(host: HostPort, accountId: string, facts: AccountFa
 
 /**
  * Every storage key step 1 read, but the account record (expectRecord's), re-read: each must be what
- * it was. A change names the repair, the client's choice, the salt or a committed interval, or a listing.
+ * it was. A change is named by what changed: the client's choice, the salt or a committed interval,
+ * or else a listing (a mapping or an owner key).
  */
 async function expectReads(host: HostPort, accountId: string, fresh: Evaluation): Promise<void> {
   for (const [key, value] of fresh.reads) {
     if (key === accountKey(accountId)) continue;
-    if (key === FIX_LISTING_KEY) {
-      await expectRepair(host, accountId, value);
-      continue;
-    }
     if ((await storageRead(host, key)) === value) continue;
     throw new HostError(key.startsWith(clientKey("")) ? "choice-changed" : key === SALT_KEY || key.startsWith("interval:") ? "storage-changed" : "listing-changed");
   }

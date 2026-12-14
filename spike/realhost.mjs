@@ -76,7 +76,7 @@ async function uiPhase({ request, query, addonFrame, seeded }) {
   const files = inception.files.map((file, i) => ({
     name: fixtureName(inception.label, i), mimeType: "text/csv", buffer: readFileSync(join(FIX, file)),
   }));
-  const fixed = await checkListingRepair(frame, query, account, replacement.id, async () => {
+  const fixed = await checkListingRepair(frame, query, account, replacement.id, (id) => request("DELETE", `/activities/${encodeURIComponent(id)}`), async () => {
     const result = await driveDrop(frame, files, { ...SYMBOL, INE000X01014: REPLACEMENT }, { detail: true });
     return result.outcome === "imported";
   });

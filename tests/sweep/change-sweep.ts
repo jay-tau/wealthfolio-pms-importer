@@ -605,8 +605,9 @@ interface Clean {
   groups: { first: number; write: number }[];
   targets: Targets;
   /**
-   * The stated import exception, 1-based (after, through]: after the final trade check, the
-   * mark, repair key, record and zone checks don't re-read the asset or account facts.
+   * The stated import exception, 1-based (after, through]: a change before the mark's record
+   * re-read, the mark, the zone read or `import` itself, the calls after the final guard, can't be
+   * seen before the rows go out. Anything else that writes a quote or an FX asset is a finding.
    */
   exception?: { after: number; through: number };
   /** What the clean run itself broke of the invariants: a provider request, a quote or an FX asset. */
@@ -648,10 +649,10 @@ async function cleanRun(op: Op, base: Ctx): Promise<Clean> {
   const imp = calls.findIndex((call) => call.name === "importActivities");
   let exception: Clean["exception"];
   if (imp >= 0) {
-    assert.deepEqual(calls.slice(imp - 7, imp).map((call) => call.name),
-      ["checkImport", "storageGet", "storageSet", "storageGet", "storageGet", "storageGet", "timezone"],
-      `${op.name}: final trade check, mark, submitted record, repair keys and zone, then import`);
-    exception = { after: imp - 6, through: imp + 1 };
+    // By structure, whatever the code: only the mark (its record re-read and its write) and the zone
+    // read come between the final guard and `import`.
+    assert.deepEqual(calls.slice(imp - 3, imp).map((call) => call.name), ["storageGet", "storageSet", "timezone"], `${op.name}: the mark and the zone, then import`);
+    exception = { after: imp - 3, through: imp + 1 };
   }
   const broken: string[] = [];
   invariants(c, `${op.name}: the clean run`, broken);

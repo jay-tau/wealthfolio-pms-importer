@@ -11,12 +11,13 @@ export async function checkListingRepair(
   query: (sql: string, ...args: string[]) => Record<string, unknown>[],
   account: string,
   assetId: string,
+  deleteActivity: (id: string) => Promise<unknown>,
   reimport: () => Promise<boolean>,
 ): Promise<Item> {
-  const item = "Fix listing resets an imported account and reimports on the replacement";
+  const item = "Fix listing verifies manual deletion and reimports on the replacement";
   const storage = (key: string) => query("SELECT value FROM addon_storage WHERE addon_id = ? AND key = ?", ADDON_ID, key)[0]?.value;
-  const rows = () => query("SELECT asset_id FROM activities WHERE account_id = ? AND source_record_id LIKE ?", account, `${RECORD_PREFIX}%`);
-  const original = rows().length;
+  const rows = () => query("SELECT id, asset_id FROM activities WHERE account_id = ? AND source_record_id LIKE ?", account, `${RECORD_PREFIX}%`);
+  const original = rows();
   const prior = storage(listingKey(ISIN));
   const oldAsset = typeof prior === "string" ? parseListing(prior)?.assetId : undefined;
   const mapping = frame.locator(`[data-mapping="${ISIN}"]`);
@@ -26,7 +27,14 @@ export async function checkListingRepair(
   await card.getByRole("button", { name: "Search", exact: true }).click();
   await card.locator(`input[data-symbol="${REPLACEMENT}"]`).check();
   await card.getByRole("button", { name: "Continue", exact: true }).click();
-  await mapping.getByRole("alertdialog", { name: "Fix listing" }).getByRole("button", { name: "Delete and fix" }).click();
+  const guide = mapping.getByRole("alertdialog", { name: "Fix listing" });
+  await guide.getByText(`PMS · ${original.length} imported activities remaining`, { exact: true }).waitFor();
+  for (const { id } of original) {
+    if (typeof id !== "string") throw new Error("Missing test activity ID");
+    await deleteActivity(id);
+  }
+  await guide.getByRole("button", { name: "Check again" }).click();
+  await guide.getByRole("button", { name: "Forget and switch listing" }).click();
   await frame.getByText(/Listing fixed\. Add the files/).waitFor();
   const empty = rows().length === 0;
   const recordGone = storage(accountKey(account)) === undefined;
@@ -38,6 +46,6 @@ export async function checkListingRepair(
   const after = rows();
   const bound = oldAsset !== undefined && typeof rebound === "string" && parseListing(rebound)?.assetId === assetId
     && after.some((row) => row.asset_id === assetId) && !after.some((row) => row.asset_id === oldAsset);
-  return { required: true, item, verdict: original > 0 && empty && recordGone && switched && imported && bound ? "PASS" : "FAIL",
-    evidence: `${original} original add-on activities; cleared: ${empty}; record gone: ${recordGone}; switched: ${switched}; inception reimported: ${imported}; replacement used: ${bound}` };
+  return { required: true, item, verdict: original.length > 0 && empty && recordGone && switched && imported && bound ? "PASS" : "FAIL",
+    evidence: `${original.length} original add-on activities; manually cleared: ${empty}; record gone: ${recordGone}; switched: ${switched}; inception reimported: ${imported}; replacement used: ${bound}` };
 }

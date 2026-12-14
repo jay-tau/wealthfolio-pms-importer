@@ -25,17 +25,15 @@
 import { type Listing, type Listings } from "../core/index.ts";
 import { isIsin } from "../wealthspectrum/csv.ts";
 import { type AccountList, listActivitiesOf, readAccounts, validAccountId } from "./accounts.ts";
-import type { HostDeps } from "./deps.ts";
 import { HostError, asHostError } from "./errors.ts";
 import { exchangeSymbol, rustTrim } from "./identity.ts";
 import { utf8, validAssetId } from "./ids.ts";
 import type { KeyedQueue } from "./lock.ts";
 import { isAddonRow } from "./normalise.ts";
 import { groupStarts } from "./probe.ts";
-import { readWithinDeadline } from "./read-deadline.ts";
 import { effectiveContractMultiplier, isOne } from "./rust-decimal.ts";
 import type { HostAccount, HostAsset, HostPort, SearchResult } from "./port.ts";
-import { FIX_LISTING_KEY, type Session, readRecord, storageDelete, storageRead, storageWrite } from "./storage.ts";
+import { type Session, readRecord, storageDelete, storageRead, storageWrite } from "./storage.ts";
 
 export const NSE_MIC = "XNSE";
 const BSE_MIC = "XBOM";
@@ -211,12 +209,10 @@ export async function readIndex(host: HostPort): Promise<string[]> {
   return v as string[];
 }
 
-async function addToIndex(host: HostPort, isin: string, fixText: string | null = null): Promise<boolean> {
+async function addToIndex(host: HostPort, isin: string): Promise<void> {
   const index = await readIndex(host);
-  if (index.includes(isin)) return true;
-  if ((await storageRead(host, FIX_LISTING_KEY)) !== fixText) return false;
+  if (index.includes(isin)) return;
   await storageWrite(host, INDEX_KEY, JSON.stringify([...index, isin].sort()));
-  return true;
 }
 
 interface ListingMapping {
@@ -673,7 +669,6 @@ export type ChangeBlock =
   /** An account the add-on keeps a record for has an unfinished import, whose plan hash names its listings. */
   | "open-batch"
   | "forgetting"
-  | "fixing"
   /**
    * Absence can't be shown: an account with a record is archived (its activities aren't listed), its
    * record can't be read, it was archived while its activities were read, an account entry can't be
@@ -966,17 +961,10 @@ export function repairListing(host: HostPort, locks: KeyedQueue, isin: string, l
     if (!isIsin(isin)) return { ok: false, reason: "not-isin" };
     const saved = await readListing(host, isin);
     if (!saved || serializeListing(saved) !== serializeListing(listing)) return { ok: false, reason: "changed" };
-    if ((await storageRead(host, FIX_LISTING_KEY)) !== null || !await addToIndex(host, isin)) return { ok: false, reason: "fixing" };
+    await addToIndex(host, isin);
     const repaired = await repairListingOwner(host, isin, saved, true);
     return repaired === "ok" ? { ok: true, listing: saved } : { ok: false, reason: repaired };
   });
-}
-
-const pendingNames = new WeakMap<KeyedQueue, Set<Promise<void>>>();
-
-export async function waitForListingNames({ locks, clock }: HostDeps): Promise<boolean> {
-  const pending = pendingNames.get(locks);
-  return !pending?.size || (await readWithinDeadline(clock, Promise.all(pending))) !== undefined;
 }
 
 /**
@@ -993,8 +981,6 @@ export async function waitForListingNames({ locks, clock }: HostDeps): Promise<b
  */
 export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, option: ListingOption, session?: Session, expected?: {
   mapping: StoredListing | undefined;
-  fixText?: string;
-  replaced?: StoredListing;
   checkFix?: () => Promise<void>;
 }): Promise<ConfirmResult> {
   return locks.run(LISTINGS_LOCK, async () => {
@@ -1002,17 +988,12 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     if (!isIsin(isin)) return { ok: false, reason: "not-isin" };
     const listing = option.listing;
     const existing = await readListing(host, isin);
-    const fixText = expected?.fixText ?? null;
-    const fixCurrent = async () => (await storageRead(host, FIX_LISTING_KEY)) === fixText;
-    if (!(await fixCurrent())) return { ok: false, reason: "fixing" };
     if (expected && (existing && serializeListing(existing)) !== (expected.mapping && serializeListing(expected.mapping))) return { ok: false, reason: "changed" };
     if (existing && listing && sameListing(existing, listing)) {
-      await expected?.checkFix?.();
       // The same listing again: it's this ISIN's, so what an interrupted confirmation left out is
       // written again: the index entry, and the owner key if it's missing.
-      if (!await addToIndex(host, isin, fixText)) return { ok: false, reason: "fixing" };
-      const repaired = await repairListingOwner(host, isin, existing, true, fixText);
-      if (repaired === "ok" && expected?.replaced) await releaseListingOwners(host, isin, expected.replaced, existing);
+      await addToIndex(host, isin);
+      const repaired = await repairListingOwner(host, isin, existing, true);
       return repaired === "ok" ? { ok: true, listing: existing } : { ok: false, reason: repaired };
     }
     const fixed = await listingChoiceIssue(host, isin, option);
@@ -1030,10 +1011,9 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
       if (assetHolder !== undefined && assetHolder !== isin) return { ok: false, reason: "asset-taken" };
     }
     // The tab rule (spec §7.2): each write right after a re-read of what it depends on.
-    if (!await addToIndex(host, isin, fixText)) return { ok: false, reason: "fixing" };
+    await addToIndex(host, isin);
     const ownerKey = listingOwnerKey(listing.exchangeMic, listing.symbol);
     groupStarts("listing-owner");
-    if (!(await fixCurrent())) return { ok: false, reason: "fixing" };
     // The final read and write still have the single-call race accepted in §7.2.
     if (expected && (await storageRead(host, listingKey(isin))) !== (existing ? serializeListing(existing) : null)) return { ok: false, reason: "changed" };
     const { owner: ownerNow, keyValue: keyValueNow } = await listingOwnership(host, listing);
@@ -1046,7 +1026,6 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     // and last, immediately before the write, the raw owner key.
     groupStarts("mapping");
     await expected?.checkFix?.();
-    if (!(await fixCurrent())) return { ok: false, reason: "fixing" };
     if (existing) {
       const block = await changeBlock(host, existing, session);
       if (block) return { ok: false, reason: block };
@@ -1062,23 +1041,16 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     if (existing) await releaseListingOwners(host, isin, existing, listing);
     // Last, what a confirmation of the same listing would repair: the index entry and the listing's
     // owner key, should either have gone since they were written.
-    if (!await addToIndex(host, isin, fixText)) return { ok: false, reason: "fixing" };
-    if ((await repairListingOwner(host, isin, listing, false, fixText)) !== "ok") return { ok: false, reason: "changed" };
+    await addToIndex(host, isin);
+    if ((await repairListingOwner(host, isin, listing)) !== "ok") return { ok: false, reason: "changed" };
     const name = [option.result.longName, option.result.shortName].find(tidy);
     if (name) {
       const identity = listingNameIdentity(listing);
-      const named = readListing(host, isin).then((current) => {
+      void readListing(host, isin).then((current) => {
         if (current && listingNameIdentity(current) === identity) {
           return storageWrite(host, listingNameKey(isin), JSON.stringify([identity, name]));
         }
       }).catch(() => undefined);
-      if (fixText) await named;
-      else {
-        const pending = pendingNames.get(locks) ?? new Set<Promise<void>>();
-        pendingNames.set(locks, pending);
-        pending.add(named);
-        void named.then(() => pending.delete(named));
-      }
     }
     return { ok: true, listing };
   });
@@ -1109,7 +1081,7 @@ async function mapsTo(host: HostPort, isin: string, listing: StoredListing): Pro
  * right before the write (spec §7.2's tab rule). "listing-taken" when another ISIN owns the listing;
  * "changed" when the mapping no longer names it (another tab changed it): nothing is written then.
  */
-async function repairListingOwner(host: HostPort, isin: string, listing: StoredListing, allowDeletedAsset = false, fixText: string | null = null): Promise<"ok" | "listing-taken" | "asset-taken" | "changed" | "fixing"> {
+async function repairListingOwner(host: HostPort, isin: string, listing: StoredListing, allowDeletedAsset = false): Promise<"ok" | "listing-taken" | "asset-taken" | "changed"> {
   groupStarts("listing-owner");
   if (listing.assetId) {
     const issue = await assetIssue(host, listing.assetId, listing);
@@ -1122,7 +1094,6 @@ async function repairListingOwner(host: HostPort, isin: string, listing: StoredL
   if ((await storageRead(host, listingKey(isin))) !== serializeListing(listing)) return "changed";
   if (owner === isin) return "ok";
   if (owner !== undefined) return "listing-taken";
-  if ((await storageRead(host, FIX_LISTING_KEY)) !== fixText) return "fixing";
   await storageWrite(host, listingOwnerKey(listing.exchangeMic, listing.symbol), isin);
   return "ok";
 }
@@ -1146,7 +1117,6 @@ export function clearDeletedAsset(host: HostPort, locks: KeyedQueue, isin: strin
     if (expected && (!mapping || serializeListing(mapping) !== serializeListing(expected))) return { ok: false, reason: "changed" };
     if (!mapping || mapping.assetId === undefined) return { ok: false, reason: "no-asset" };
     groupStarts("clear");
-    if ((await storageRead(host, FIX_LISTING_KEY)) !== null) return { ok: false, reason: "changed" };
     if ((await readProfile(host, mapping.assetId)).kind !== "not-found") return { ok: false, reason: "not-deleted" };
     const { assetId, ...listing } = mapping;
     // The tab rule: the mapping re-read right before it's written.

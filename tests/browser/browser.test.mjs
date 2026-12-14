@@ -756,142 +756,62 @@ async function repairDialog() {
   return dialog;
 }
 
-test("browser listings: Fix listing previews the reset, takes the write turn, and reimports", { skip }, async () => {
+test("browser listings: Fix listing guides manual deletion, takes the write turn and reimports", { skip }, async () => {
   await reset();
   const { accountId } = await imports("s01-inception", "s01");
   await h(() => window.harness.addAsset({ symbol: "EXFIXNEW" }));
   const before = await h(() => window.harness.snapshot());
   const dialog = await repairDialog();
   const count = await h((id) => window.harness.addonRows(id), accountId);
-  await dialog.getByText(`PMS · ${count} current activities`, { exact: true }).waitFor();
-  await dialog.getByText("Approval covers all activities from this add-on in these accounts at the time of deletion.").waitFor();
-  assert.match(await dialog.textContent(), /Activities you entered separately stay\. Edits and notes on imported activities are deleted/);
+  await dialog.getByText(`PMS · ${count} imported activities remaining`, { exact: true }).waitFor();
   assert.match(await dialog.textContent(), /Unarchive any accounts holding PMS trades/);
-  await dialog.getByText("Run Fix listing in one tab and close other Wealthfolio windows while it runs. A change in another tab can still land during the fix.", { exact: true }).waitFor();
-  assert.equal(await h(() => window.harness.snapshot()), before);
-  await dialog.getByRole("button", { name: "Keep it as it is" }).click();
+  assert.match(await dialog.textContent(), /Activities.*Account.*Edit mode.*Delete.*Save/);
+  assert.match(await dialog.textContent(), /linked transfers, both sides of conversions/);
+  assert.equal(await dialog.getByRole("button", { name: "Forget and switch listing" }).count(), 0);
   assert.equal(await h(() => window.harness.snapshot()), before);
 
-  await repairDialog();
-  await h(() => window.harness.holdCalls("deleteActivities", undefined, "deletion"));
-  await dialog.getByRole("button", { name: "Delete and fix" }).click();
-  await frame.waitForFunction(() => window.harness.heldCalls("deletion") === 1);
+  await h((id) => window.harness.deleteImportedRows(id, 1), accountId);
+  await dialog.getByRole("button", { name: "Check again" }).click();
+  await dialog.getByText(`PMS · ${count - 1} imported activities remaining`, { exact: true }).waitFor();
+  assert.equal(await dialog.getByRole("button", { name: "Forget and switch listing" }).count(), 0);
+
+  await h((id) => window.harness.deleteImportedRows(id), accountId);
+  await dialog.getByRole("button", { name: "Check again" }).click();
+  await dialog.getByText("PMS · 0 imported activities remaining", { exact: true }).waitFor();
+  assert.notEqual(await h((id) => window.harness.record(id), accountId), null);
+  await h((id) => window.harness.holdCalls("storageDelete", `account:${id}`, "forget"), accountId);
+  await dialog.getByRole("button", { name: "Forget and switch listing" }).click();
+  await frame.waitForFunction(() => window.harness.heldCalls("forget") === 1);
   assert.equal(await frame.locator('input[type="file"]').isDisabled(), true);
   assert.equal(await button("Read Wealthfolio again").isDisabled(), true);
-  assert.equal(await button("Forget this account…").first().isDisabled(), true);
-  await h(() => window.harness.releaseCalls("deletion"));
+  await h(() => window.harness.releaseCalls("forget"));
   await frame.getByText(/Listing fixed\. Add the files/).waitFor();
   await mappingRow(ISIN.IND).getByRole("rowheader", { name: "EXFIXNEW" }).waitFor();
   assert.equal(await h((id) => window.harness.record(id), accountId), null);
-  assert.equal(await h((id) => window.harness.addonRows(id), accountId), 0);
   await mappingRow(ISIN.POW).getByRole("button", { name: /^Change listing for / }).waitFor();
   await imports("s01-inception", "s01", { firstRun: false });
   assert.equal(await accountOf(), accountId);
   assert.ok((await h((id) => window.harness.tradeSymbols(id), accountId)).includes("EXFIXNEW"));
 });
 
-test("browser listings: Finish fixing resumes a partial delete after reloading Settings", { skip }, async () => {
+test("browser listings: after a guide closes, Forget and Change work after manual deletion", { skip }, async () => {
   await reset();
   const { accountId } = await imports("s01-inception", "s01");
-  await h(() => {
-    window.harness.addAsset({ symbol: "EXFIXNEW" });
-    window.harness.setDeleteMode("partial");
-  });
-  const dialog = await repairDialog();
-  await dialog.getByRole("button", { name: "Delete and fix" }).click();
-  await frame.getByText(/Wealthfolio didn’t confirm all the deletions/).waitFor();
-  assert.equal(await mappingTicker(ISIN.IND).textContent(), "EXIND");
-  assert.equal(await h((id) => window.harness.addonRows(id), accountId), 1);
-  await h(() => {
-    window.harness.setDeleteMode("normal");
-    window.harness.reload();
-  });
-  await button("Finish fixing the listing").click();
-  await mappingRow(ISIN.IND).getByRole("rowheader", { name: "EXFIXNEW" }).waitFor();
-  assert.equal(await h((id) => window.harness.addonRows(id), accountId), 0);
-  assert.equal(await h((id) => window.harness.record(id), accountId), null);
-  await button("Finish fixing the listing").waitFor({ state: "detached" });
-});
-
-test("browser listings: a pending repair lets the user pick a recreated replacement", { skip }, async () => {
-  await reset();
-  const { accountId } = await imports("s01-inception", "s01");
-  const oldId = await h(() => {
-    window.harness.setDeleteMode("partial");
-    return window.harness.addAsset({ symbol: "EXFIXNEW" });
-  });
-  const dialog = await repairDialog();
-  await dialog.getByRole("button", { name: "Delete and fix" }).click();
-  await frame.getByText(/Wealthfolio didn’t confirm all the deletions/).waitFor();
+  await h(() => window.harness.addAsset({ symbol: "EXFIXNEW" }));
+  await repairDialog();
   await h((id) => {
-    window.harness.deleteAsset(id);
-    window.harness.setDeleteMode("normal");
+    window.harness.deleteImportedRows(id);
     window.harness.reload();
-  }, oldId);
-  await button("Finish fixing the listing").click();
-  await frame.getByText("The replacement asset changed in Wealthfolio. Pick the listing again.").waitFor();
-  assert.notEqual(await h(() => window.harness.addAsset({ symbol: "EXFIXNEW" })), oldId);
-  await button("Pick another listing…").click();
+  }, accountId);
+  await button("Forget this account…").click();
+  await button("Forget it").click();
+  await frame.waitForFunction((id) => window.harness.record(id) === null, accountId);
+  await mappingRow(ISIN.IND).getByRole("button", { name: /^Change listing for / }).click();
   const card = mappingRow(ISIN.IND).locator("[data-listing-card]");
   await card.getByRole("textbox").fill("EXFIXNEW");
   await card.getByRole("button", { name: "Search" }).click();
   await card.getByRole("radio", { name: /\bEXFIXNEW\b/ }).check();
   await card.getByRole("button", { name: "Confirm this listing" }).click();
-  await mappingRow(ISIN.IND).getByRole("rowheader", { name: "EXFIXNEW" }).waitFor();
-  assert.equal(await h((id) => window.harness.addonRows(id), accountId), 0);
-  assert.equal(await h((id) => window.harness.record(id), accountId), null);
-});
-
-test("browser listings: a saved repair lets the user review a changed account history", { skip }, async () => {
-  await reset();
-  const { accountId } = await imports("s01-inception", "s01");
-  await h(() => {
-    window.harness.addAsset({ symbol: "EXFIXNEW" });
-    window.harness.setDeleteMode("partial");
-  });
-  const dialog = await repairDialog();
-  await dialog.getByRole("button", { name: "Delete and fix" }).click();
-  await frame.getByText(/Wealthfolio didn’t confirm all the deletions/).waitFor();
-  await h((id) => {
-    window.harness.editRecord(id, { generation: "example-replaced-history" });
-    window.harness.setDeleteMode("normal");
-    window.harness.reload();
-  }, accountId);
-  await button("Finish fixing the listing").click();
-  await frame.getByText(/The affected accounts changed/).waitFor();
-  await button("Review affected accounts…").click();
-  await dialog.getByText("PMS · 1 current activity", { exact: true }).waitFor();
-  assert.equal(await h((id) => window.harness.addonRows(id), accountId), 1);
-  await dialog.getByRole("button", { name: "Delete and fix" }).click();
-  await mappingRow(ISIN.IND).getByRole("rowheader", { name: "EXFIXNEW" }).waitFor();
-  assert.equal(await h((id) => window.harness.record(id), accountId), null);
-});
-
-test("browser listings: a saved repair leaves an already-marked outside Forget available", { skip }, async () => {
-  await reset();
-  const { accountId } = await imports("s01-inception", "s01");
-  const marked = await h((id) => {
-    window.harness.addAsset({ symbol: "EXFIXNEW" });
-    window.harness.setDeleteMode("partial");
-    window.harness.addSavedAccount(id, "Unmarked", 1);
-    return window.harness.addSavedAccount(id, "Outside", 2);
-  }, accountId);
-  const dialog = await repairDialog();
-  await dialog.getByRole("button", { name: "Delete and fix" }).click();
-  await frame.getByText(/Wealthfolio didn’t confirm all the deletions/).waitFor();
-  await h((id) => {
-    window.harness.editRecord(id, { forgetting: true });
-    window.harness.setDeleteMode("normal");
-    window.harness.reload();
-  }, marked);
-  const finish = button("Finish fixing the listing");
-  await finish.waitFor();
-  assert.equal(await namedRow("Unmarked").getByRole("button", { name: "Forget this account…" }).isDisabled(), true);
-  await namedRow("Outside").getByRole("button", { name: "Forget this account…" }).click();
-  await namedRow("Outside").getByRole("button", { name: "Forget it" }).click();
-  await namedRow("Outside").waitFor({ state: "detached" });
-  assert.equal(await h((id) => window.harness.record(id), marked), null);
-  await finish.click();
   await mappingRow(ISIN.IND).getByRole("rowheader", { name: "EXFIXNEW" }).waitFor();
 });
 

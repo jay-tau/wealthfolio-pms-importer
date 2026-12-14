@@ -14,7 +14,6 @@ import { accountFacts, findAccount, listActivitiesOf, validAccountId } from "./a
 import { type HostDeps, PendingHolds } from "./deps.ts";
 import { canonical } from "./canonical.ts";
 import { HostError, asHostError } from "./errors.ts";
-import { readListingFix } from "./listing-fix-plan.ts";
 import {
   type AssetIssue, type StoredListing, assetIssue, assetOwner, listingOwner, readListing, readListings, toCoreListings, tradedIsins, unboundBlockDeal, validAssetId,
 } from "./listings.ts";
@@ -48,7 +47,7 @@ import { type RecordRead, UNREADABLE_RECORD, clientKey, readIntervals, readRecor
 export interface Blocker {
   code:
     | "listing-block-deal" | "listing-needed" | "listing-taken" | "asset-missing" | "asset-deleted" | "asset-bound-deleted" | "asset-deleted-meanwhile" | "asset-changed" | "asset-manual" | "asset-substituted" | "asset-unmapped" | "asset-ambiguous" | "asset-taken" | "asset-shared"
-    | "asset-unbound" | "import-pending" | "future-dated" | "holdings-unverifiable" | "chosen-elsewhere" | "fixing-listing" | "fix-deleting";
+    | "asset-unbound" | "import-pending" | "future-dated" | "holdings-unverifiable" | "chosen-elsewhere";
   security?: number;
   recordIds?: string[];
 }
@@ -225,13 +224,13 @@ export function periodGateReport(statement: Statement): CheckReport | undefined 
  * an unreadable record or an unfinished Forget (after reading only the record). No activity, account
  * or interval key is read for these, so nothing unrelated can stand in for the refusal.
  */
-function early(accountId: string, statement: Statement, isins: string[], record: RecordRead | { kind: "not-read" }, salt: string, reads: ReadonlyMap<string, unknown>, blockers: Blocker[] = []): Evaluation {
+function early(accountId: string, statement: Statement, isins: string[], record: RecordRead | { kind: "not-read" }, salt: string, reads: ReadonlyMap<string, unknown>): Evaluation {
   const coreRecord = record.kind === "ok" ? record.record : record.kind === "unreadable" ? UNREADABLE_RECORD : undefined;
   const built: BuildResult = { activities: [], trades: [], dayCounts: {}, timezone: effectiveTimezone(coreRecord?.timezone), problems: [] };
   const stored: StoredState = { activities: [], ...(coreRecord ? { record: coreRecord } : {}), intervals: {} };
   const analysis = analyseDrop({ statement, built, stored, listings: {}, salt, timezoneNow: undefined, accountId });
   const report = checkDrop({ statement, built, analysis, account: NO_FACTS });
-  return finish({ accountId, statement, timezoneNow: undefined, record, stored, isins, listings: {}, unimportedIsins: [], built, analysis, report, blockers, reads });
+  return finish({ accountId, statement, timezoneNow: undefined, record, stored, isins, listings: {}, unimportedIsins: [], built, analysis, report, blockers: [], reads });
 }
 
 export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "holds" | "compute">, accountId: string, statement: Statement, signal?: AbortSignal): Promise<Evaluation> {
@@ -246,11 +245,6 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
   // A hold starts when the session first reads the mark (spec §7.2), whoever reads it (the record
   // reader registers it); whether it still holds is decided at the end, after every other read.
   const record = await readRecord(host, accountId, deps);
-  const fix = await readListingFix(host);
-  if (fix && (record.kind !== "ok" || !record.record.batch || fix.plan.accounts.some(({ id }) => id === accountId))) {
-    return early(accountId, statement, isins, record, salt, reads, [{ code: "fixing-listing" }]);
-  }
-  if (fix?.plan.deleting) return early(accountId, statement, isins, record, salt, reads, [{ code: "fix-deleting" }]);
   if (record.kind === "unreadable" || (record.kind === "ok" && record.record.forgetting === true)) return early(accountId, statement, isins, record, salt, reads);
 
   let timezoneNow: string | undefined;

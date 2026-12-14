@@ -33,9 +33,6 @@ Downgrading to 0.1.0 is unsupported after you confirm a BSE listing because it c
 Keep the newer zip. To regain access, use **Install from File** to install it over the existing
 add-on without uninstalling it. Installing a new version over the existing add-on keeps its saved data.
 
-Wealthfolio now shows the Activities function `saveMany` at install. **Fix listing…** uses it to
-delete this add-on's imports in the accounts you approve.
-
 ## Install
 
 Download `wealthfolio-pms-importer-<version>.zip` and its matching `.sha256` file from the GitHub release. In the download directory, run:
@@ -112,26 +109,27 @@ ticker order. After a security has imported activities, its row shows **Locked: 
 activities**. An unfinished import or Forget blocks changes. If a row says **Not checked yet**,
 select **Change** to check that listing directly before the card opens.
 
-If you imported on the wrong listing, choose **Fix listing…** on its row. Pick the correct listing
-and continue to see the affected accounts and their current activity counts. **Delete and fix**
-approves removal of all of this add-on's activities in those accounts at the time of deletion.
-The add-on then forgets their import history and switches the listing. Activities you entered
-separately stay. Edits and notes
-on imported activities are removed with them. Your account choices and other
-confirmed listings are kept. Afterward, add the reports from each affected account's inception and
-import again. The usual import checks still apply if an account contains manual activities.
+If you imported on the wrong listing:
 
-Unarchive any accounts holding PMS trades before fixing a listing, including accounts you moved
-trades into. Wealthfolio hides their activities while they are archived. Finish or release an
-unfinished import before starting a fix.
+1. Under **Settings → Confirmed listings**, choose **Fix listing…**, pick the correct listing,
+   and select **Continue**. Keep the names of the affected accounts shown.
+2. Unarchive any accounts holding PMS trades, including accounts you moved trades into.
+   In Wealthfolio, open **Activities**, choose each affected account in the **Account** filter,
+   and enter **Edit mode**. Select only this add-on's imported activities, then choose
+   **Delete** and **Save**. Leave activities you entered separately unselected and unlinked
+   so they stay. Edits and notes on imported activities go with them. Wealthfolio can also
+   delete linked transfers, both sides of conversions, and other grouped activities. Use
+   **Unlink transfer** before deleting a transfer whose other side you want to keep. Leave
+   any group you're unsure about in place.
+3. Return to the guide and select **Check again** to see how many imports remain. Once none
+   remain, choose **Forget and switch listing**. Your account choices and other confirmed
+   listings stay.
+4. Add the reports from each affected account's inception and import again.
 
-Run Fix listing in one tab and close other Wealthfolio windows while it runs. A change in another tab can still land during the fix.
-
-If the fix stops partway through, choose **Finish fixing the listing** in Settings. If the
-replacement asset disappears before the listing switches, use **Pick another listing…** to
-continue with the accounts already cleared. If an account's import history changed, use
-**Review affected accounts…** to approve the current history. Once the listing has switched,
-resuming finishes the listing change and reports whether the accounts are still clear.
+If the guide closes, start **Fix listing…** again while the old trades remain. For any affected
+accounts whose imports you already removed, use **Forget this account…**. When all affected
+accounts are cleared and forgotten, use **Change** on the listing. Finish or release any unfinished
+import before changing the listing.
 
 Use **Read Wealthfolio again** above the table to refresh Settings, including after deleting
 activities and forgetting the account in another tab.

@@ -1,5 +1,5 @@
 // The host port on the real SDK (`ctx.api`), with the names the spike confirmed (spike-results.md
-// item 10): accounts.getAll/create, activities.getAll/checkImport/import/saveMany, portfolio.getHoldings,
+// item 10): accounts.getAll/create, activities.getAll/checkImport/import, portfolio.getHoldings,
 // events.portfolio.onUpdateComplete/onUpdateError, market.searchTicker, assets.getProfile,
 // settings.get, and storage (granted to every add-on). Nothing is transformed here: the host layer
 // reads every result defensively.
@@ -15,7 +15,6 @@ export function sdkPort(api: Api, assets?: Pick<NonNullable<AddonContext["assets
     listAccounts: async () => (await (api.accounts.getAll as unknown as (includeArchived: boolean) => Promise<unknown>)(true)) as HostAccount[],
     createAccount: async (payload: NewAccount) => (await api.accounts.create(payload)) as unknown as HostAccount,
     listActivities: async (accountId) => (await api.activities.getAll(accountId)) as unknown as HostActivity[],
-    deleteActivities: (deleteIds) => api.activities.saveMany({ deleteIds }),
     checkImport: async (rows) => (await api.activities.checkImport(rows as unknown as Parameters<Api["activities"]["checkImport"]>[0])) as unknown as CheckedRow[],
     importActivities: async (rows) => (await api.activities.import(rows as unknown as Parameters<Api["activities"]["import"]>[0])) as unknown as ImportResult,
     holdings: async (accountId) => (await api.portfolio.getHoldings(accountId)) as unknown as HostHolding[],

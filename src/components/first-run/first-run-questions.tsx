@@ -239,8 +239,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
         if (!fresh.listingQuestions.some((question) => question.isin === isin)) closeCard(isin);
       }
       const refusal = currentRefusal.current;
-      if (fresh.fixing) setListingRefusal(undefined);
-      else if (refusal && !fresh.listingQuestions.some(({ isin }) => isin === refusal.isin)) {
+      if (refusal && !fresh.listingQuestions.some(({ isin }) => isin === refusal.isin)) {
         const saved = fresh.listings?.[refusal.isin];
         const approved = approvedListings.current.get(refusal.isin);
         setListingRefusal(saved && approved && serializeListing(saved) === serializeListing(approved)
@@ -428,7 +427,6 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
   }
   // C2's period gate: nothing is asked for files outside the dates the add-on handles.
   if (state.outOfRange) return <p role="alert" className="text-destructive text-sm">{OUT_OF_RANGE}</p>;
-  if (state.fixing) return account ? null : <p role="status" className="text-sm">{CONFIRM_REFUSED.fixing}</p>;
   // A refusal is the card's own (not a search's): rankings and reads after it keep it.
   const confirm = async (question: ListingQuestion, option?: ListingOption, batch = false) => {
     const { isin, mapping } = question;

@@ -9,7 +9,7 @@ import { type AccountChoices, accountChoices, pendingCreateName, rememberedAccou
 import type { HostDeps } from "./deps.ts";
 import { listingOwner, readListings } from "./listings.ts";
 import type { HostAccount } from "./port.ts";
-import { FIX_LISTING_KEY, ensureSalt, readSalt, storageRead } from "./storage.ts";
+import { ensureSalt } from "./storage.ts";
 
 export interface ListingQuestion {
   repairable?: true;
@@ -38,7 +38,6 @@ export interface FirstRunState {
    * refused before anything is asked, and before any call to Wealthfolio, the salt's included.
    */
   outOfRange?: true;
-  fixing?: true;
 }
 
 export async function firstRunState(
@@ -62,13 +61,6 @@ export async function firstRunState(
       };
     },
   }) : deps.host;
-  if ((await storageRead(host, FIX_LISTING_KEY)) !== null) {
-    const salt = await readSalt(host);
-    const fingerprint = salt === undefined ? "" : fingerprintOf(salt, statement.clientCode);
-    const account = salt === undefined ? undefined : await rememberedAccount(host, fingerprint, deps);
-    // A remembered account can reach the check screen, which admits only recovery outside the repair.
-    return { fingerprint, account, oneDeviceNote: false, listingQuestions: [], done: !!account, fixing: true };
-  }
   const salt = await ensureSalt(host, deps.random, deps.locks, assertCurrent, onSaltWrite);
   assertCurrent?.();
   const fingerprint = fingerprintOf(salt, statement.clientCode);
@@ -97,9 +89,6 @@ export async function firstRunState(
     const owner = l && await listingOwner(host, l);
     if (!l) listingQuestions.push({ isin, name });
     else if (owner !== isin) listingQuestions.push({ isin, name, mapping: l, ...(owner === undefined ? { repairable: true } : {}) });
-  }
-  if ((await storageRead(host, FIX_LISTING_KEY)) !== null) {
-    return { fingerprint, account, oneDeviceNote: false, listingQuestions: [], done: !!account, fixing: true };
   }
   return {
     fingerprint, listings, ...(account ? { account } : {}), ...(accountQuestion ? { accountQuestion } : {}),

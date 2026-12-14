@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { accountKey, intervalKey } from "../../src/core/index.ts";
-import { previewListingFix, readListingFix } from "../../src/host/fix-listing.ts";
+import { type ListingFixReview, reviewListingFix } from "../../src/host/fix-listing.ts";
 import { assetOwnerKey, clientKey, listingOwnerKey, readListing, readRecord, searchListings, writeRecord } from "../../src/host/index.ts";
 import { IND, POW, answerFirstRun, drop, statementOf, world } from "./host-world.ts";
 
@@ -40,8 +40,12 @@ export async function listingRepairWorld(multiple = true) {
   const assets = structuredClone(host.assets);
   const records = new Map([...host.storage].filter(([key]) => key.startsWith("account:") || key.startsWith("client:")));
   const intervals = record.record.intervalDates.map((date) => intervalKey(id, record.record.generation, date));
-  const preview = () => previewListingFix(deps, IND, old, option);
-  return { w, host, deps, id, old, newAsset, unchanged, option, statement, assets, records, intervals, affected, kept, preview };
+  const review = (previous?: ListingFixReview) => reviewListingFix(deps, previous ?? { isin: IND, old, option, accounts: [] });
+  const deleteImports = (accountId: string) => {
+    const ids = new Set(host.addonRows(accountId).map(({ id }) => id));
+    host.rows = host.rows.filter(({ id }) => !ids.has(id));
+  };
+  return { w, host, deps, id, old, newAsset, unchanged, option, statement, assets, records, intervals, affected, kept, review, deleteImports };
 }
 
 export async function assertListingFixed(f: Awaited<ReturnType<typeof listingRepairWorld>>) {
@@ -58,5 +62,4 @@ export async function assertListingFixed(f: Awaited<ReturnType<typeof listingRep
   assert.equal(host.storage.get(listingOwnerKey(option.listing!.exchangeMic, option.listing!.symbol)), IND);
   assert.equal(host.storage.has(listingOwnerKey(old.exchangeMic, old.symbol)), false);
   assert.equal(host.storage.has(assetOwnerKey(old.assetId!)), false);
-  assert.equal(await readListingFix(host), undefined);
 }

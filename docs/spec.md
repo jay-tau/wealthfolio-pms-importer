@@ -513,8 +513,7 @@ it, in capitals>@<confirmed MIC>`), so an existing asset whose ID is another sec
 ID made by hand) would take both securities' trades; two securities sharing a key are refused before
 the mark ("Wealthfolio would store two securities' trades on one asset …", `asset-key-shared`,
 naming every trade of the key). Then the batch is marked submitted with the asset each ISIN's trades
-go out with. Before dispatch, re-read the repair key, the submitted record, the repair revision
-and Wealthfolio's timezone. Once `import`
+go out with, Wealthfolio's timezone is read once more immediately before `import`, and once `import`
 resolves with a summary, whatever it says (the summary is checked after this write), the record is
 written again with the submission settled (§7.2); a rejected call, a timeout included, skips that
 write and leaves the batch unsettled, under the hold. The asset IDs actually sent are carried into
@@ -711,20 +710,17 @@ without uninstalling it to regain access.
   it) uses that one, once its profile is the confirmed listing; trades of one ISIN on two assets
   refuse the drop. The listings of securities the drop doesn't trade come from the assets of the
   account's stored trades, through their owner keys, so the replay knows every stored trade's ISIN.
-- Settings lists the confirmed mappings. A listing is locked when an add-on buy or sell uses its
-  recorded asset ID or an asset whose profile has its symbol and exchange. A recorded asset ID
-  alone does not lock the listing once the add-on can prove the trades are gone. This also allows
-  Change after the old asset has been deleted on desktop. Change and Fix listing need proof from
-  the activities of all visible accounts, including accounts with no record. An archived account
-  that has a record blocks this check because 3.13.1 hides its activities. An account archived during
-  the read, one listed only afterwards, an unreadable account entry with a usable ID, or an
-  unreadable record also blocks it. So does any open batch (whose plan hash names its listings),
-  an unfinished Forget, or an add-on trade with an unusable asset ID, an unreadable profile or a
-  profile without a tidy symbol and exchange. A batch that provably wrote nothing can be released
-  (§7.2). For a locked listing that passes the rest of this proof, Fix listing starts the affected
-  accounts over (§7.3). A trade moved to an account without an add-on record keeps its source
-  record ID. If that account is then archived, Wealthfolio 3.13.1 hides the trade from this check.
-  It stays on the old asset. Unarchive accounts holding PMS trades before changing or fixing a listing.
+- Settings lists confirmed mappings. An add-on buy or sell on its recorded asset ID, or on an
+  asset whose profile has its symbol and exchange, locks a listing. A recorded ID by itself
+  does not lock it. Change and Fix listing check visible accounts, including those without an
+  add-on record. An open batch, an unfinished Forget, an archived account with a record, an
+  unreadable record, an unreadable account entry with a usable ID, or an account archived while
+  its activities were being read stops the change. So does an add-on trade whose asset cannot
+  be identified. An unrelated archived account without a record does not block this check.
+  If you moved an imported trade to an account without a record and then archived it,
+  3.13.1 hides that trade and it stays on the old asset. Unarchive accounts holding PMS trades
+  before changing or fixing a listing. A batch that provably wrote nothing can be released (§7.2).
+  Fix listing guides you through clearing the affected accounts (§7.3).
 - Wealthfolio's price symbols and preferred provider are in the asset profile's `providerConfig`.
   They do not affect `assetIssue`, which checks the instrument symbol, exchange, quote currency and
   instrument type, that the contract multiplier is 1, and that quote mode is MARKET. In 3.13.1,
@@ -740,7 +736,8 @@ without uninstalling it to regain access.
   that ID. "For certain" is `assets.getProfile` rejecting with `code: "not_found"`, which only the
   web build passes on: 3.13.1's desktop commands turn every error into text, which the frontend
   reports as `internal_error`, so on desktop a deleted asset reads as one that can't be read
-  (`asset-missing`) and the drop points to Change in Settings if the old trades are gone. On the web build the drop is refused with
+  (`asset-missing`). If the old trades are gone, Settings can change the listing after its usual
+  checks. On the web build the drop is refused with
   `asset-deleted`, and the screen offers Clear when the asset has no effective owner or is owned by the
   same ISIN. Clear checks the exact evaluated binding. Under the listings lock, with the
   profile read again, the mapping is written without its asset ID (the confirmed listing stays),
@@ -1018,7 +1015,6 @@ interval:<accountId>:<generation>:<date>   [lo, hi] at the end of each committed
 client:<fingerprint>      the account chosen for this client on the first run (§8 step 2)
 isin:<ISIN>                the confirmed mapping (§5)
 listing-name:<ISIN>       optional [listing identity text, name] for Settings (§5)
-fix-listing               one approved listing repair until it finishes (§7.3)
 ```
 
 Exact forms (step 7): `salt` is 64 lowercase hex characters (32 random bytes), made once under the
@@ -1053,9 +1049,9 @@ every account, is never called.
 
 Add-on storage can only get, set and delete a key it names exactly; it can't list keys. So nothing
 relies on finding keys by prefix: every interval key the add-on reads or deletes is named by its
-record, and every other key by something the add-on holds (the salt or listing repair's fixed name,
-an account ID Wealthfolio lists, a client's fingerprint, an ISIN in the drop, an owner key's listing
-or asset, or the `isins` index for the mapped ISINs).
+record, and every other key by something the add-on holds (the salt's fixed name, an account ID
+Wealthfolio lists, a client's fingerprint, an ISIN in the drop, an owner key's listing or asset, or
+the `isins` index for the mapped ISINs).
 
 - `fingerprint` = SHA-256(salt + client code). `timezone` is pinned at the first import (§3.7).
 - `generation` = a random value created with the record (a fresh one each time a record is created,
@@ -1205,11 +1201,7 @@ or asset, or the `isins` index for the mapped ISINs).
   null, C2's first-import rules apply.
 - Without a batch, no add-on activity may be dated after `to` (or exist at all when `to` is null).
 - **What step 1 reads, and in what order.** The period is refused before any host read. Then the
-  salt, the record and the repair key. An approved repair pauses imports. An open batch in an
-  account outside the repair can still finish with its original files when no delete is marked.
-  If one is marked, wait for it to finish and check the drop again. The import reads the durable
-  repair revision before staging and checks that the repair key still holds the text
-  it read before writing its record. An unreadable record or one being forgotten is refused (`generation`,
+  salt and the record: an unreadable record or one being forgotten is refused (`generation`,
   `forgetting`) before the account, its activities or any interval key is read, so a read that would
   fail can't stand in for those refusals. Accounts are listed with archived ones included (3.13.1's
   `getAll` leaves them out unless asked), so an archived account is reported as archived (C3), not
@@ -1219,12 +1211,12 @@ or asset, or the `isins` index for the mapped ISINs).
   can land and lose its reply (the stage write landed: open; the final record write landed:
   published); when the record can't be read, it's reported as unknown, and the screen refreshes
   before it says what to do.
-- **Per-account lock.** Import, release, "Forget this account" and Fix listing (§7.3) for one account are
+- **Per-account lock.** Import, release and "Forget this account" (§7.3) for one account are
   serialised by the same per-account lock. It is held from the first read of the record through the
   final write or delete, so the operations can't interleave while running. If the record still has
   `forgetting` set after an interrupted Forget, later drops are refused (§7.3). Step 7's reading of
   the locks: each is an in-memory queue keyed by name, and the same names (`pms-importer:account:
-  <accountId>`, `pms-importer:listings` and `pms-importer:fix-listing`, named with the add-on's ID) are also taken through the Web
+  <accountId>`, `pms-importer:listings`, named with the add-on's ID) are also taken through the Web
   Locks API, `navigator.locks.request(name, { mode: "exclusive" }, …)`, when the page has it, so two
   tabs of one Wealthfolio take turns; always the account's, then the listings lock, so two holders
   can't deadlock. When `navigator.locks` is missing, or refuses a request before running it, the
@@ -1243,34 +1235,33 @@ or asset, or the `isins` index for the mapped ISINs).
   accepted gap: storage has no compare-and-swap. A stale value carried across any other awaited call
   is a bug. One exception is stated: the import. Between the final guard's last call (its
   `checkImport` of check-only rows, §4.1) and `import` come only the mark (the record's re-read and
-  the mark's write) and the repair key, submitted record, repair revision and timezone reads. These six calls
-  don't re-read the other facts. The read-back and step 4 find most such changes afterwards (a
+  the mark's write) and the timezone's re-read, three calls in which a change to what the guard read
+  isn't seen before the rows go out; the read-back and step 4 find most such changes afterwards (a
   foreign or edited row, another zone, the account's facts), but an asset switched to manual pricing
   in those calls still gets quotes from the trades sent. A generated test makes every kind of
   outside change before every call of every writing operation (§11). The writes, and what each
   re-reads right before it:
-  - the import: the stage write (the repair key, then the record, step 1's text); the submitted mark (the record; before
+  - the import: the stage write (the record, step 1's text); the submitted mark (the record; before
     it, the final guard, §4.1: the account's activities, its C3 facts, the owner of every asset step
     1 checked or the payload names, every storage key step 1 read (the statements' saved choice
     among them), those assets' profiles, and last a `checkImport` of check-only rows, every trade
     going out without its asset ID, every planned asset by its ID and a cash row whose blank
-    currency the account fills, so the submission itself rests on fresh reads; after the mark,
-    the repair key, exact submitted record, repair revision, timezone and the four minutes since the mark are
-    checked before `import`); the settled write (the record, this
-    run's mark, with the repair key checked first); an asset's owner key and the mapping that records it (each: the rows read back and
+    currency the account fills, so the submission itself rests on fresh reads; then the timezone,
+    and the four minutes since the mark, right before `import`); the settled write (the record, this
+    run's mark); an asset's owner key and the mapping that records it (each: the rows read back and
     checked and the asset's profile, then the mapping, which must still be the planned listing, and
     the asset's owner); each interval key of a date after the record's `to` (a committed date's key
     is never written; its validation group: the activities read back and verified, C3's facts, the
-    timezone, the repair key and then the record, this run's last write; it must give the same checkpoint as the
+    timezone, then the record, this run's last write; it must give the same checkpoint as the
     first); the checkpoint (step 1 again in full, which must be importable, this batch with nothing
     left to send, and give the same checkpoint; every storage key that fresh evaluation read,
     compared whole with what it first read; then the validation group again, every interval key this
-    run wrote, whose text must be what it wrote, the repair key and then the record right before it);
+    run wrote, whose text must be what it wrote, then the record right before it);
   - Forget: the `forgetting` write (the account visible with no add-on activity left, read only
-    after any unsettled submission's hold has expired, then the repair key and the record, exactly the text whose
+    after any unsettled submission's hold has expired, then the record, exactly the text whose
     activities were seen gone); each interval key's delete and the record's delete (the same proof,
-    then the repair key and the record, exactly the `forgetting` text); an unreadable record's delete
-    (the same proof, then the repair key and the record's exact text);
+    then the record, exactly the `forgetting` text); an unreadable record's delete (the same proof,
+    then its exact text);
     - release: each interval key's delete and the record's write or delete (that the batch wrote
       nothing: the account visible, no add-on row after `to`, the committed digest; then the
       record's exact text);
@@ -1342,13 +1333,8 @@ or asset, or the `isins` index for the mapped ISINs).
      ID with a blank currency, and a cash row whose blank currency the account fills (another
      currency than INR: `account-changed`); otherwise stop with a fixed text, sending nothing.
      Re-read the record, then mark the batch submitted, with its submission ID and its bindings
-     (above). Compare the repair key again with the text this run saw in step 1 and read back the
-     exact submitted record. Re-read the durable repair revision, which also detects a repair that
-     already finished while the mark was being written. A changed plan, record or revision stops
-     the send. A recovery in an account outside the repair may send while that same repair remains
-     pending with no delete marked. The mark is
-     written before these checks so a repair that reads it holds off deleting. Re-read Wealthfolio's
-     effective timezone last. If it isn't the pinned one, stop, sending nothing, and leave the batch open;
+     (above). Re-read Wealthfolio's effective timezone just before `import`: if it isn't the pinned
+     one (the user changed it during the import), stop, sending nothing, and leave the batch open;
      so too when more than four minutes have passed since the mark (above). Import; once it resolves
      with a summary (whatever the summary says: it's checked after this write; a rejection, a
      timeout included, skips the write and leaves the batch under the hold), re-read the record and
@@ -1434,13 +1420,11 @@ they're read), then re-reads the record: before the `forgetting` write it must b
 whose activities were seen gone, and before each delete exactly the `forgetting` text written;
 anything else (gone, a new import's record, another tab marking the same batch submitted, whose rows
 may then land, an account hidden or an add-on activity back) stops it without deleting anything
-more. A pending repair pauses new Forgets. A Forget that already wrote its flag may finish outside
-the repair's approved accounts, after checking the repair and its exact record before each delete.
-If it's interrupted:
+more. If it's interrupted:
 
 - **The record still exists** (with `forgetting`): every drop for the account is refused until the
   user presses "Forget this account" again, which repeats the deletions from the same
-  `intervalDates` without rewriting the flag, and finishes. Its remaining keys are never read.
+  `intervalDates` and finishes. Its remaining keys are never read.
 - **The record is gone** but some of its keys remain: they're under the old generation, which no
   record names any more, so they're never read. The next drop is a first import: its C5 starts at
   [0, 0], and its fresh record gets a new generation. Nothing needs deleting first. The old keys
@@ -1487,74 +1471,37 @@ Forget the account.
 
 ### Fix listing
 
-Picking a replacement and reviewing the affected accounts makes no writes. An account is affected
-when one of its add-on trades uses the old asset ID or listing. The confirmation shows its
-Wealthfolio name and the current count of its add-on activities. Approval covers all of the
-add-on's activities in that account at the time of deletion under that approved generation.
-Fix listing refuses if the
-listing or the selection changed, an account with a record is archived, an affected account is
-inactive, or the proof in §5 fails. An open batch must be finished or released before the user
-starts a repair. Wealthfolio hides trades moved to an account with no add-on record and then
-archived. The confirmation asks the user to unarchive any accounts holding PMS trades. Activities
-entered separately stay. Edits and notes on the imported activities are removed with those activities.
+**Fix listing…** opens the same listing search as Change and marks the current listing. Picking a
+replacement and continuing reads Wealthfolio. It makes no writes. An affected account holds an
+add-on trade on the old asset or listing. The guide names each affected account and counts all its
+add-on activities, including cash and trades on other listings. It uses the proof in §5 and refuses
+an affected account it cannot see in full. An open batch or an unfinished Forget must be resolved
+first. Unarchive accounts holding PMS trades, including moved trades in accounts without a record.
 
-1. When the user approves, the add-on takes the repair lock and rechecks the selection, accounts,
-   counts and records under the listings lock. It writes a new token to `fix-listing-revision`,
-   then re-reads the records to catch a batch or Forget that started during the activity reads.
-   It rechecks the mapping and saves one `fix-listing` value. The plan has the
-   ISIN, exact old and new mapping texts, the chosen asset ID and display name if any, and the
-   affected account IDs, generations (null if they had no record) and current counts. It is read
-   back in the exact form the add-on writes. The listings lock is released before taking an account
-   lock. The page allows one repair at a time.
-2. With each affected account's lock held, the add-on rechecks the plan, listing and affected
-   accounts. It saves a delete marker in the plan with the account ID, a fresh token and the time,
-   and checks again for an outside batch before proceeding. It checks that the account is visible,
-   then re-reads the exact marked plan, the old mapping and the current account record, including
-   its batch and Forget flag, before the final activity read. A changed plan or mapping stops the
-   delete. A generation change, including a record appearing where there was none, needs new approval.
-   An account with no record and no add-on rows is already clear. With no awaited call after that final activity
-   read, it calls `activities.saveMany({ deleteIds })` with distinct IDs from the approved account
-   bearing the add-on's record ID prefix and a null group. The SDK may omit the field for a null
-   group. Wealthfolio 3.13.1's bulk deletion can delete every row with the same non-null group,
-   including an empty string or spaces. If any imported row has such a group, unlink or ungroup it
-   in Wealthfolio first. An activity moved or grouped after the final read can still change inside
-   the delete call. The add-on can't lock Wealthfolio's editor or make that read and delete atomic.
-   The account is read again between visibility checks. A rejection, reported error, short
-   deletion or surviving add-on row stops the run there. The add-on clears its own delete marker
-   after the call and read-back. If an interruption leaves a marker, a retry waits on the same
-   ten-minute clocks as a pending import before clearing it. A marked delete must be sent within
-   four minutes of its mark. The saved repair remains available.
-3. With the same account lock held, use Forget's existing protocol. It verifies no add-on rows
-   remain, writes `forgetting: true`, deletes the generation's interval keys, then removes the
-   record. A repair resumes its own Forget if the record still has that flag. If another tab
-   staged or submitted a batch in an approved
-   account, resume resets that account including the batch. When rows may still land, it waits
-   on the same clocks as Forget before the last activity read and deletion. It includes rows
-   that landed since the confirmation in that approved account. If the record changes during the
-   delete, resume rechecks it before continuing. The account choice is kept.
-   A batch in another account can still finish with its original files once no delete is marked.
-   **Review affected accounts…**
-   asks for approval of any account that added trades on the old listing or whose generation
-   changed. Previously cleared accounts stay cleared. New imports, new Forgets and listing changes
-   wait for the saved repair. An ordinary Forget already marked in another account can finish.
-4. Once every affected account's records and add-on rows are gone, confirm the replacement through
-   the usual listing path and recheck the accounts before saving the mapping. If the replacement
-   disappears before the mapping is saved, **Pick another listing…** changes the saved choice and
-   keeps the cleared accounts. If the mapping already landed, resume only finishes owner-key
-   cleanup and checks whether the accounts are still clear. It never deletes more activities or
-   import history. It reports a changed account and releases the repair so any later reset
-   starts with fresh approval. If a delayed plan write lands after another tab switches to a
-   different mapping, Finish discards the stale plan without touching accounts. After reading
-   back the mapping and checking the accounts, write a new token to `fix-listing-revision`,
-   then remove the saved repair. The revision key is kept.
-   A reply lost after
-   that last delete is checked by reading the repair key. Every step is safe to repeat after a
-   reload or failed call.
+1. In Wealthfolio's **Activities** page, use the **Account** filter. In **Edit mode**, select only
+   the activities imported by this add-on and choose **Delete**, then **Save**. Activities entered
+   separately stay if left unselected and unlinked. Edits and notes on imported activities are
+   removed with them. Wealthfolio can also delete other activities in the same group, including
+   linked transfers and both sides of a conversion. Use **Unlink transfer** first to keep its
+   other side, and leave an uncertain group in place.
+2. **Check again** re-reads the listing, replacement, accounts and activities. The guide keeps
+   counting accounts it had already shown even if their trades on the old listing are gone. It
+   adds accounts newly found to hold those trades. It shows the remaining counts and offers the
+   final confirmation once every affected account has no activities from the add-on.
+3. **Forget and switch listing** confirms which accounts' saved histories will go. The add-on
+   repeats the proof, runs the ordinary Forget under each account's lock, and checks again during
+   the guarded listing confirmation. Any remaining add-on activities in a named account stop
+   the switch. Forget uses the same protocol as above and keeps the account choice. The
+   confirmation releases the old listing and asset ownership as in §5. It leaves the assets
+   themselves alone. The add-on asks you to re-import from each affected account's inception.
 
-Run Fix listing in one tab and close other Wealthfolio windows while it runs. A host call can
-still be held in one tab while another tab acts between the checks and the write. Add-on storage
-cannot make those checks and writes atomic. The next drop checks the rows and stored history
-again. If a delayed mark leaves a batch open, use the same files or finish Forget after the wait.
+The guide keeps the choice and account list on the page. If it closes or the page reloads, start
+Fix listing again while the old trades remain. Keep the names of any accounts already cleared.
+Once the imports are gone, use **Forget this account…** for each affected account, then **Change**
+on the unlocked listing. If a Forget was interrupted, use the same Forget action to finish it.
+If the mapping write already landed, the listing has switched. An old owner key left by a lost
+reply has no effect because the mapping no longer names it. The usual §7.2 checks apply if a
+different tab edits the listing or imports while the guide is open.
 
 ## 8. User flow and check screen
 
@@ -1789,19 +1736,15 @@ Step 8's reading of the page:
   unsent import, then select **Change** under Settings → Confirmed listings. The panel is off while an import runs,
   and while a change is being confirmed. A listing card's button or Enter outside input method
   composition starts a search. The iframe's sandbox omits `allow-forms` in 3.13.1.
-  **Fix listing…** uses the same card and marks the current ticker. Continue reviews the whole
-  reset before any write. **Delete and fix** approves it. **Keep it as it is** closes the card.
-  While an approved repair is pending, Settings shows **Finish fixing the listing** on reload.
-  A pending repair hides the first-run questions. A stale Repair answer also checks the repair key
-  again before writing the owner key. Closing a repair preview or taking a write turn stops it
-  from issuing another read.
-  On success it asks for files from each affected account's inception. Other confirmed mappings
-  are kept, and any that no account has traded on are now unlocked.
+  **Fix listing…** uses the same card and marks the current ticker. **Continue** names the
+  affected accounts and explains how to delete the imported activities in Wealthfolio. Closing
+  the guide or taking a write turn cancels any in-flight guide reads. **Check again** shows what
+  remains. **Forget and switch listing** takes the page turn through the Forget calls, guarded
+  listing change and read-back. On success it asks for files from each affected account's
+  inception.
+
 - **Writes take turns.** The page's writes (an import, a Settings action, a deleted asset's clear, or a
   first-run answer such as Repair or single or bulk listing confirmation) run one at a time. While one holds the turn, the page rejects competing writes and disables file controls.
-  Fix listing holds the turn through every delete, Forget, the listing change and the read-backs.
-  It waits up to 30 seconds before its first write for any earlier confirmation's pending name
-  save on this page. If the name is still being saved, Fix asks the user to try again.
   The owner holds the turn through read-back, any first-run reconciliation, the Settings account
   and mapping read, and any automatic check, in that order. Settings reads the table's names,
   statuses and price symbols after that turn. Cancel stops the check and the turn then ends.
@@ -1848,9 +1791,8 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   listing, where the user must know which security it is: a listing card of the first-run questions
   (§5) shows the security's printed name and ISIN, without which the user couldn't confirm its
   listing; and Settings' confirmed listings show each mapping's ISIN and its listing's symbol, and a
-  listing change or repair card that ISIN and symbol (it has no printed name: no drop is needed).
-  The repair confirmation shows Wealthfolio's account names and counts the add-on has computed.
-  The table also shows the name from Wealthfolio's asset profile or listing search, and the profile's price
+  listing change's card that ISIN and symbol (it has no printed name: no drop is needed). The table
+  also shows the name from Wealthfolio's asset profile or listing search, and the profile's price
   symbol mappings. The check screen shows the exchange, ticker and statement name for traded
   listings without recorded imports. Add-on logs,
   error messages, parser problems and host errors carry only file positions, rows, columns and fixed
@@ -1953,8 +1895,7 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   dependency before it, won't read it again, and whose write is still to come: the import's runs
   from its final guard to `import`. Wherever a change falls, a quote written for a MANUAL asset, or
   an FX asset written, fails the sweep unless the change came inside the stated exception: before
-  the mark's record re-read, the mark, the repair key, the submitted record, the repair revision,
-  the zone read or `import` itself, the last seven calls,
+  the mark's record re-read, the mark, the zone read or `import` itself, the last four calls,
   checked by structure on each clean run. A `checkImport` counts as reading an asset's profile only
   when it has a trade (a cash-only recovery's final check reads the account alone). (Run against the
   previous final guard, this rule finds the case it was written for: a second traded asset switched
@@ -1980,14 +1921,11 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   an ISIN outside the drop claiming the asset), and the final guard's own reads of owners after the
   storage keys, and the checkpoint's re-evaluation, whose reads the group didn't compare again; in
   round 8, the final check's provider requests and the account re-currencied under it.
-- **Fix listing tests**: the host tests cover the affected account proof, the deletion scope,
-  refusals, and the repair after a rejection, lost reply or partial result. The browser tests cover
-  the confirmation, write turn, reimport, resumption after reload and choosing a replacement
-  again. The interruption sweep stops before and after every call of a repair and proves the same
-  outcome after resumption. It also races staged and submitted batches against the last record
-  read before the plan write and against each call of the final record read, activity read and delete.
-  Two-tab tests check a switched mapping, a changed plan or generation, a submitted mark held
-  past the end of the repair, and an outside batch that has to wait for a delete.
+- **Fix listing tests** cover the unlock proof, affected accounts and their remaining counts,
+  and a stale Check again. The browser test guides manual deletion, runs Forget and switches
+  the listing, then re-imports. A reload test uses the separate Forget and Change actions.
+  The sweep interrupts Forget and switch before and after each host call and checks that
+  those same actions can finish, or that the switch already landed.
 - **Property tests with [Hegel](https://hegel.dev/)** (TypeScript):
   - A generator of made-up, internally consistent periods (deposits, buys with and without STT,
     sales across lots, pending trades, sub-paisa precision, half-paisa ties) that renders them in the
@@ -2059,9 +1997,10 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   Docker image, pinned by digest, on the local Docker daemon, with a throwaway run folder under /var/tmp, headless browser, then the profile's
   database read directly). It imports the fixtures through the add-on and compares Wealthfolio's
   stored lots, disposals (including fully sold positions), cash and holdings with the expected values.
-  It then runs Fix listing on one traded security in the add-on's page. It checks that the account's
-  add-on rows and record are gone, the mapping switched, and the inception drop reimports on the new
-  asset.
+  It opens Fix listing on a traded security, deletes its account's add-on rows through the
+  server's activity API in the throwaway container, then drives Check again and Forget and switch.
+  It checks that the records and rows are gone, the listing switched, and an inception drop
+  re-imports on the replacement.
   After importing the first drop on the probe server, it saves a made-up Yahoo symbol mapping on
   an imported asset with the same profile update as Wealthfolio's edit sheet. It reads back the
   override, checks that the fields `assetIssue` uses kept their values, and evaluates the next drop
@@ -2128,9 +2067,10 @@ sidebar link, AGPL-3.0-or-later, `pnpm lint`, `pnpm test`, `pnpm bundle`, CI wit
 zip comparison, tag-driven release, CHANGELOG, Renovate. No Python runtime.
 
 Manifest permissions, each with a plain purpose string: accounts (getAll, create), activities
-(getAll, checkImport, import, saveMany), portfolio (getHoldings), events
+(getAll, checkImport, import), portfolio (getHoldings), events
 (portfolio onUpdateComplete and onUpdateError), market-data (searchTicker), assets (getProfile),
 settings (get). Storage is granted to every add-on and isn't declared. Exact function names are
 confirmed against the SDK in step 1.
 Settings reads names and symbol mappings through `assets.getProfile`. The add-on never writes
-asset profiles. Fix listing uses `saveMany` only for the add-on's own approved deletions.
+asset profiles. The user deletes activities for Fix listing in Wealthfolio’s Activities page. The
+add-on uses its existing storage permissions for Forget and the listing switch.

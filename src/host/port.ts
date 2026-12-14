@@ -45,7 +45,6 @@ export interface HostActivity {
   needsReview?: boolean | null;
   /** `addon:<add-on id>:<id as sent>` for the add-on's rows. */
   sourceRecordId?: string | null;
-  sourceGroupId?: string | null;
   /** `{ addons: { [id]: … }, flow: { is_external } }`, either part absent, or null. */
   metadata?: Record<string, unknown> | null;
 }
@@ -134,8 +133,6 @@ export interface HostPort {
    * every account for ""), so absence can only be proven for a listed account that isn't archived.
    */
   listActivities(accountId: string): Promise<HostActivity[]>;
-  /** activities.saveMany({ deleteIds }) */
-  deleteActivities(deleteIds: string[]): Promise<{ deleted: { id: string }[]; errors: unknown[] }>;
   /** activities.checkImport */
   checkImport(rows: readonly ImportRow[]): Promise<CheckedRow[]>;
   /** activities.import */
