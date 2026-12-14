@@ -9,16 +9,16 @@ import {
 import { storageRead } from "./storage.ts";
 
 type FixAccount = { id: string; name: string; count: number; savedHistory: boolean; otherActivities: boolean };
-type ArchivedAccount = Pick<FixAccount, "id" | "name">;
+export type ForgottenAccount = Pick<FixAccount, "id" | "name">;
 export type ListingFixReview = {
   isin: string;
   old: StoredListing;
   option: ListingOption;
   accounts: FixAccount[];
-  archived: ArchivedAccount[];
+  archived: Pick<FixAccount, "id" | "name">[];
   archivedAcknowledged: boolean;
 };
-type FixReason = Extract<ConfirmResult, { ok: false }>["reason"] | "account-hidden" | "activities-remain" | "target-changed";
+export type FixReason = Extract<ConfirmResult, { ok: false }>["reason"] | "account-hidden" | "activities-remain" | "target-changed";
 type FixResult<T> = { ok: true; value: T } | { ok: false; reason: FixReason };
 
 class Stop {
@@ -93,7 +93,7 @@ async function affectedAccounts(deps: HostDeps, { isin, old, accounts }: Listing
   return { accounts: current, archived };
 }
 
-function sameArchived(before: ArchivedAccount[], after: ArchivedAccount[]) {
+function sameArchived(before: ListingFixReview["archived"], after: ListingFixReview["archived"]) {
   return before.length === after.length && after.every(({ id, name }, index) => id === before[index].id && name === before[index].name);
 }
 
@@ -111,11 +111,13 @@ export function reviewListingFix(deps: HostDeps, review: ListingFixReview, signa
 
 /** The page holds its write turn for the usual Forget calls and the guarded listing change. */
 export function runListingFix(deps: HostDeps, review: ListingFixReview) {
+  const completed: ForgottenAccount[] = [];
+  let mappingWrite = false;
   return attempt(async () => {
     const { host, locks } = deps;
     const { isin, old, option, accounts } = review;
     if (accounts.some(({ count }) => count !== 0)) throw new Stop("activities-remain");
-    const saved = new Set(accounts.filter(({ savedHistory }) => savedHistory).map(({ id }) => id));
+    const saved = new Map(accounts.filter(({ savedHistory }) => savedHistory).map(({ id, name }) => [id, name]));
     const check = async () => {
       await checkChoice(deps, review);
       const now = await affectedAccounts(deps, review);
@@ -126,15 +128,21 @@ export function runListingFix(deps: HostDeps, review: ListingFixReview) {
     await check();
     const { listing } = option;
     if (!listing || (await storageRead(host, listingOwnerKey(listing.exchangeMic, listing.symbol))) !== option.ownerKeyValue) throw new Stop("changed");
-    for (const id of saved) {
+    for (const [id, name] of saved) {
       const forgotten = await forgetAccount(deps, id, { refuseBatch: true });
       if (forgotten.kind === "failed") throw forgotten.error;
       if (forgotten.kind === "activities-remain" || forgotten.kind === "account-hidden") throw new Stop(forgotten.kind);
       if (forgotten.kind === "import-pending" || (forgotten.kind === "stopped" && forgotten.reason === "open-batch")) throw new Stop("open-batch");
       if (forgotten.kind !== "forgotten" && forgotten.kind !== "nothing") throw new Stop("changed");
+      if (forgotten.kind === "forgotten") completed.push({ id, name });
     }
-    const result = await confirmListing(host, locks, isin, option, deps, { mapping: old, checkFix: check });
+    const result = await confirmListing(host, locks, isin, option, deps, {
+      mapping: old, checkFix: check, onMappingWrite: () => { mappingWrite = true; },
+    });
     if (!result.ok) throw new Stop(result.reason);
     return { listing: result.listing, cleanupWarning: result.cleanupWarning };
-  });
+  }).then(
+    (result) => ({ ...result, completed, mappingWrite }),
+    (error: unknown) => ({ ok: false as const, error, completed, mappingWrite }),
+  );
 }

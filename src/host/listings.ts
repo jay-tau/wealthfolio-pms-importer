@@ -988,6 +988,7 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
   mapping: StoredListing | undefined;
   /** Fix checks the affected accounts and the archived-account acknowledgement together. */
   checkFix?: () => Promise<void>;
+  onMappingWrite?: () => void;
 }): Promise<ConfirmResult> {
   return locks.run(LISTINGS_LOCK, async () => {
     // Only a valid ISIN is ever written to the index (readIndex refuses anything else).
@@ -1043,6 +1044,7 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     if (!(await readIndex(host)).includes(isin)) return { ok: false, reason: "changed" };
     if ((await storageRead(host, listingKey(isin))) !== (existing ? serializeListing(existing) : null)) return { ok: false, reason: "changed" };
     if ((await storageRead(host, ownerKey)) !== isin) return { ok: false, reason: "changed" };
+    expected?.onMappingWrite?.();
     await storageWrite(host, listingKey(isin), serializeListing(listing));
     let cleanupWarning: true | undefined;
     if (existing) {

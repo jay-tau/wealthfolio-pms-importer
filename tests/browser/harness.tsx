@@ -9,9 +9,9 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { spawnAnalysisWorker } from "../../src/analysis/spawn.ts";
 import type { WorkerLike } from "../../src/analysis/worker-client.ts";
-import { accountKey, parseRecord } from "../../src/core/index.ts";
+import { accountKey, parseRecord, serializeRecord } from "../../src/core/index.ts";
 import { FakeHost, fakeRandom } from "../../src/host/fake.ts";
-import { type HostDeps, INDEX_KEY, KeyedQueue, PendingHolds, assetOwnerKey, forgetAccount, listingKey, listingNameKey, listingOwnerKey, realClock, releaseBatch, serializeListing } from "../../src/host/index.ts";
+import { type HostDeps, INDEX_KEY, KeyedQueue, PendingHolds, assetOwnerKey, confirmListing, forgetAccount, listingKey, listingNameKey, listingOwnerKey, readListing, realClock, releaseBatch, searchListings, serializeListing } from "../../src/host/index.ts";
 import { ImportPage } from "../../src/pages/import-page.tsx";
 import { EXCHANGE_ASSET, TICKERS, TZ } from "../support/tickers.ts";
 
@@ -295,6 +295,16 @@ const harness = {
     host.storage.set(key, JSON.stringify({ ...JSON.parse(host.storage.get(key)!), symbol, exchangeMic }));
     host.storage.set(listingOwnerKey(exchangeMic, symbol), isin);
   },
+  async changeListingInAnotherTab(isin: string, symbol: string) {
+    const mapping = await readListing(host, isin);
+    const { options } = await searchListings(host, isin, symbol);
+    return confirmListing(host, new KeyedQueue(), isin, options.find(({ listing }) => listing?.symbol === symbol)!, deps, { mapping });
+  },
+  stageNextImport(accountId: string) {
+    const key = accountKey(accountId);
+    const record = parseRecord(host.storage.get(key)!)!;
+    host.storage.set(key, serializeRecord({ ...record, batch: { from: record.to!, to: "2027-01-01", planHash: "e".repeat(64) } }));
+  },
   /** The user deletes every asset no activity is on (Wealthfolio refuses the rest). */
   deleteUnusedAssets() {
     for (const a of [...host.assets]) if (a.instrumentType !== "FX" && !host.rows.some((r) => r.assetId === a.id)) host.deleteAsset(a.id);
@@ -325,9 +335,12 @@ const harness = {
   },
   moveTradeToArchivedAccount(accountId: string, isin: string, name: string) {
     const account = host.addAccount({ name, isArchived: true });
-    const assetId = JSON.parse(host.storage.get(listingKey(isin))!).assetId;
-    host.addonRows(accountId).find((row) => row.assetId === assetId)!.accountId = account.id;
+    harness.moveTradeToAccount(accountId, isin, account.id);
     return account.id;
+  },
+  moveTradeToAccount(accountId: string, isin: string, destination: string) {
+    const assetId = JSON.parse(host.storage.get(listingKey(isin))!).assetId;
+    host.addonRows(accountId).find((row) => row.assetId === assetId)!.accountId = destination;
   },
   addArchivedAccount(name: string) {
     host.addAccount({ name, isArchived: true });
@@ -445,9 +458,24 @@ const harness = {
   failAssetOwnerCleanup(isin: string) {
     harness.failNext("storageDelete", assetOwnerKey(harness.mapping(isin)!.assetId!));
   },
-  failListingVerification(isin: string) {
+  interruptListingSwitch(isin: string, failure: "verification" | "lost reply" | "rejected write", failReadBack = true) {
+    const key = listingKey(isin);
+    let written = false;
+    let done = false;
     host.hooks.push((e) => {
-      if (e.phase === "after" && e.name === "storageSet" && e.args[0] === listingKey(isin)) harness.failNext("storageGet", INDEX_KEY);
+      if (done) return;
+      const writing = e.name === "storageSet" && e.args[0] === key;
+      if (writing && e.phase === "after") written = true;
+      const interrupt = failure === "verification"
+        ? written && e.name === "storageGet" && e.args[0] === INDEX_KEY && e.phase === "before"
+        : writing && e.phase === (failure === "lost reply" ? "after" : "before");
+      if (!interrupt) return;
+      done = true;
+      if (failReadBack) {
+        harness.failNext("storageGet", key);
+        harness.failNext("storageGet", INDEX_KEY);
+      }
+      throw new Error("unreachable");
     });
   },
   /** The next lock request rejects before entering the write. */

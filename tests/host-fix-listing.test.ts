@@ -6,6 +6,8 @@ import { assetOwner, assetOwnerKey, changeBlock, confirmListing, forgetAccount, 
 import { assertListingFixed, listingRepairWorld } from "./support/fix-listing.ts";
 import { IND, drop } from "./support/host-world.ts";
 
+const noProgress = { completed: [], mappingWrite: false };
+
 test("Fix listing recounts every affected account after the user deletes its imported rows", async () => {
   const f = await listingRepairWorld();
   const before = f.host.snapshot();
@@ -14,7 +16,7 @@ test("Fix listing recounts every affected account after the user deletes its imp
   assert.deepEqual(first.value.accounts.map(({ id, count }) => [id, count]), f.affected.map((id) => [id, f.host.addonRows(id).length]));
   assert.deepEqual(first.value.accounts.map(({ savedHistory, otherActivities }) => [savedHistory, otherActivities]),
     [[true, true], [false, false]], "the moved trade has no history and the manual buy is in the saved PMS account");
-  assert.deepEqual(await runListingFix(f.deps, first.value), { ok: false, reason: "activities-remain" });
+  assert.deepEqual(await runListingFix(f.deps, first.value), { ok: false, reason: "activities-remain", ...noProgress });
   assert.equal(f.host.snapshot(), before);
 
   const [main, moved] = f.affected;
@@ -44,7 +46,7 @@ test("Fix listing refuses a stale Check again after add-on activities return", a
   assert.equal(clear.ok, true);
   f.host.addForeignRow(f.id, { sourceRecordId: "addon:pms-importer:example-returned-deposit" });
   const before = f.host.snapshot();
-  assert.deepEqual(await runListingFix(f.deps, clear.value), { ok: false, reason: "activities-remain" });
+  assert.deepEqual(await runListingFix(f.deps, clear.value), { ok: false, reason: "activities-remain", ...noProgress });
   assert.equal(f.host.snapshot(), before);
 });
 
@@ -60,9 +62,35 @@ test("Fix listing rechecks approved accounts after Forget and before the mapping
       f.host.addForeignRow(f.id, { sourceRecordId: "addon:pms-importer:example-returned-deposit" });
     }
   });
-  assert.deepEqual(await runListingFix(f.deps, clear.value), { ok: false, reason: "activities-remain" });
+  assert.deepEqual(await runListingFix(f.deps, clear.value), {
+    ok: false, reason: "activities-remain", completed: [{ id: f.id, name: first.value.accounts[0].name }], mappingWrite: false,
+  });
   assert.deepEqual(await readListing(f.host, IND), f.old);
   assert.equal(f.host.addonRows(f.id).length, 1);
+});
+
+test("Fix returns the first completed Forget when a later Forget fails", async () => {
+  const f = await listingRepairWorld();
+  const second = f.affected[1];
+  const record = await readRecord(f.host, f.id);
+  assert.equal(record.kind, "ok");
+  await writeRecord(f.host, second, { ...record.record, generation: "second-example-generation", intervalDates: [] });
+  const first = await f.review();
+  assert.equal(first.ok, true);
+  for (const id of f.affected) f.deleteImports(id);
+  const clear = await f.review(first.value);
+  assert.equal(clear.ok, true);
+  f.host.hooks.push(({ name, phase, args }) => {
+    if (name === "storageSet" && phase === "before" && args[0] === accountKey(second)) throw new Error("unreachable");
+  });
+  const result = await runListingFix(f.deps, clear.value);
+  assert.equal(result.ok, false);
+  assert.ok("error" in result);
+  assert.equal(result.mappingWrite, false);
+  assert.deepEqual(result.completed, [{ id: f.id, name: clear.value.accounts[0].name }]);
+  assert.equal((await readRecord(f.host, f.id)).kind, "none");
+  assert.equal((await readRecord(f.host, second)).kind, "ok");
+  assert.deepEqual(await readListing(f.host, IND), f.old);
 });
 
 test("Fix listing keeps the account choice and imports from inception on the replacement", async () => {
@@ -91,7 +119,7 @@ test("Fix checks the raw replacement owner key before Forget", async () => {
   f.host.storage.set(listingOwnerKey(listing.exchangeMic, listing.symbol), IND);
   assert.equal(await listingOwner(f.host, listing), undefined, "the owner key has landed but the replacement mapping has not");
   const before = f.host.snapshot();
-  assert.deepEqual(await runListingFix(f.deps, clear.value), { ok: false, reason: "changed" });
+  assert.deepEqual(await runListingFix(f.deps, clear.value), { ok: false, reason: "changed", ...noProgress });
   assert.equal(f.host.snapshot(), before, "the record and intervals are untouched");
 });
 
@@ -111,12 +139,15 @@ for (const mappingChanged of [false, true]) {
       }
     });
     const result = await runListingFix(f.deps, clear.value);
+    const progress = { mappingWrite: true, completed: [{ id: f.id, name: clear.value.accounts[0].name }] };
     if (mappingChanged) {
-      assert.deepEqual(result, { ok: false, reason: "changed" });
+      assert.deepEqual(result, { ok: false, reason: "changed", ...progress });
       return;
     }
     const listing = f.option.listing!;
-    assert.deepEqual(result, { ok: true, value: { listing, cleanupWarning: true } });
+    assert.deepEqual(result, {
+      ok: true, value: { listing, cleanupWarning: true }, ...progress,
+    });
     assert.deepEqual(await readListing(f.host, IND), listing);
     assert.equal(await listingOwner(f.host, listing), IND);
     assert.equal(f.host.storage.get(oldOwner), IND);
@@ -141,7 +172,7 @@ test("guided Forget preserves a batch staged after Fix preflight", async () => {
       f.host.storage.set(accountKey(f.id), staged);
     }
   });
-  assert.deepEqual(await runListingFix(f.deps, clear.value), { ok: false, reason: "open-batch" });
+  assert.deepEqual(await runListingFix(f.deps, clear.value), { ok: false, reason: "open-batch", ...noProgress });
   assert.equal(f.host.storage.get(accountKey(f.id)), staged);
   assert.deepEqual(await readListing(f.host, IND), f.old);
   for (const key of f.intervals) assert.ok(f.host.storage.has(key), "guided Forget left existing interval keys alone");
@@ -221,7 +252,7 @@ test("an archived destination without a record blocks plain Change and is named 
   assert.equal(first.ok, true);
   assert.deepEqual(first.value.archived, [{ id: dest.id, name: dest.name }]);
   assert.equal(first.value.archivedAcknowledged, false);
-  assert.deepEqual(await runListingFix(f.deps, first.value), { ok: false, reason: "archived" });
+  assert.deepEqual(await runListingFix(f.deps, first.value), { ok: false, reason: "archived", ...noProgress });
   assert.equal(f.host.addonRows(dest.id).length, 1);
   dest.isArchived = false;
   const next = await f.review(first.value);
@@ -245,7 +276,9 @@ test("Forget and switch rechecks which archived accounts were acknowledged befor
   f.host.hooks.push(({ name, phase, args }) => {
     if (name === "storageSet" && phase === "after" && args[0] === ownerKey) late.isArchived = true;
   });
-  assert.deepEqual(await runListingFix(f.deps, clear.value), { ok: false, reason: "archived" });
+  assert.deepEqual(await runListingFix(f.deps, clear.value), {
+    ok: false, reason: "archived", mappingWrite: false, completed: [{ id: f.id, name: clear.value.accounts[0].name }],
+  });
   assert.deepEqual(await readListing(f.host, IND), f.old);
   f.host.hooks.length = 0;
   const next = await f.review(clear.value);
@@ -265,7 +298,7 @@ test("Fix listing leaves history intact if the replacement disappeared before th
   assert.equal(clear.ok, true);
   f.host.deleteAsset(f.newAsset.id);
   const before = f.host.storage.get(accountKey(f.id));
-  assert.deepEqual(await runListingFix(f.deps, clear.value), { ok: false, reason: "target-changed" });
+  assert.deepEqual(await runListingFix(f.deps, clear.value), { ok: false, reason: "target-changed", ...noProgress });
   assert.equal(f.host.storage.get(accountKey(f.id)), before);
   assert.deepEqual(await readListing(f.host, IND), f.old);
 });

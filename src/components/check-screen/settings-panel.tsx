@@ -5,12 +5,12 @@
 // outcome is read back by reading the panel again, and the page checks its drop again.
 
 import { readWithinDeadline } from "../../host/read-deadline.ts";
-import { type ListingFixReview, reviewListingFix, runListingFix } from "../../host/fix-listing.ts";
+import { type FixReason, type ForgottenAccount, type ListingFixReview, reviewListingFix, runListingFix } from "../../host/fix-listing.ts";
 import { Button } from "@wealthfolio/ui";
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, type MappingStatus, type StoredListing, HostError, changeBlock, confirmListing, currentBseScrip, forgetAccount,
-  listMappings, listingOwnerKey, readListing, readMappingDetails, readMappingStatuses, readRecord, readSettingsAccounts, releaseBatch, searchListings, serializeListing, suggestListings,
+  listMappings, listingOwnerKey, readListing, readMappingDetails, readMappingStatuses, readRecord, readSettingsAccounts, releaseBatch, sameListing, searchListings, serializeListing, suggestListings,
 } from "../../host/index.ts";
 import { ListingCard, type ListingPick } from "../first-run/listing-card.tsx";
 import { TEXT } from "./texts.ts";
@@ -26,9 +26,9 @@ interface Row {
 
 /** A fixed text: a host error's own, or a fixed sentence (never a thrown value's text). */
 const errorText = (e: unknown) => (e instanceof HostError ? e.message : "Wealthfolio couldn't be reached. Try again.");
-function fixFailure(reason: Extract<Awaited<ReturnType<typeof runListingFix>>, { ok: false }>["reason"]): string {
+function fixFailure(reason: FixReason, inGuide = true): string {
   if (reason === "archived") return "Review the archived accounts before switching. Choose Check again.";
-  if (reason === "open-batch") return "Finish or release the unfinished import. If that fails after you delete this add-on’s activities, use Forget this account… after any required wait. Then choose Check again.";
+  if (reason === "open-batch") return `Finish or release the unfinished import. If that fails after you delete this add-on’s activities, use Forget this account… after any required wait. Then ${inGuide ? "choose Check again" : "press Continue again"}.`;
   if (reason === "account-hidden") return "Unarchive or activate the account in Wealthfolio, then check again.";
   if (reason === "activities-remain") return "Imported activities remain. Choose Check again to see what’s left.";
   if (reason === "target-changed") return "The replacement changed in Wealthfolio. Pick the listing again.";
@@ -47,13 +47,30 @@ const sortValue: Record<Column, (row: MappingStatus) => string> = {
 };
 
 type Confirmation = { ok: boolean; text: string; cleanupWarning?: true };
+type FixNotice = {
+  target: StoredListing;
+  accounts: ForgottenAccount[];
+  state: "unknown" | "written" | "other" | "verified";
+  cleanupWarning?: true;
+};
 
-function ConfirmationNotice({ result, isin, off, onDismiss }: { result: Confirmation; isin?: string; off: boolean; onDismiss: () => void }) {
+const fixText = {
+  unknown: "The listing switch may not have been saved. Press Read Wealthfolio again to see the listing.",
+  written: "The listing switch was written, but its final checks didn’t finish. Press Read Wealthfolio again.",
+  other: "The selected replacement wasn’t found. Check the listing before importing.",
+  verified: "Listing fixed.",
+};
+
+const fixReadState = (target: StoredListing, current: StoredListing | undefined) =>
+  current && sameListing(target, current) ? "written" : "other";
+
+function ConfirmationNotice({ result, reimport, isin, off, onDismiss }: { result: Confirmation; reimport?: string; isin?: string; off: boolean; onDismiss: () => void }) {
   return (
     <div data-mapping={isin} className="flex items-baseline gap-2 text-sm">
       <div>
         <p role={result.ok ? "status" : "alert"}>{isin ? `${isin} ` : ""}{result.text}</p>
         {result.cleanupWarning && <p role="alert">Ownership records for the old listing or asset may still be saved.</p>}
+        {reimport && <p role="alert">{reimport}</p>}
       </div>
       <button type="button" className="underline" disabled={off} onClick={onDismiss}>Dismiss</button>
     </div>
@@ -66,7 +83,7 @@ function ConfirmationNotice({ result, isin, off, onDismiss }: { result: Confirma
  * search too; only the card's latest search shows. A confirmation's refusal stays on the card until
  * the next search or confirmation; a change closes it.
  */
-function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confirmation, onOpen, onConfirmation, onBusy, rowReads, readSignal, onReadFailure, isCurrent, canOpen, dropId }: {
+function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confirmation, fixNotice, onFixNotice, onOpen, onConfirmation, onBusy, rowReads, readSignal, onReadFailure, isCurrent, canOpen, dropId }: {
   deps: HostDeps;
   row: MappingStatus;
   blocked: boolean;
@@ -75,6 +92,8 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
   off: boolean;
   hidden: boolean;
   confirmation: Confirmation | undefined;
+  fixNotice: ReactNode;
+  onFixNotice: (notice: FixNotice) => void;
   onOpen: () => void;
   isCurrent: () => boolean;
   canOpen: () => boolean;
@@ -184,7 +203,7 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
       }, signal);
       if (!active()) return;
       if (result.ok) setPreview(result.value);
-      else setCard((c) => ({ ...c, problem: fixFailure(result.reason) }));
+      else setCard((c) => ({ ...c, problem: fixFailure(result.reason, preview !== undefined) }));
     } catch (e) {
       if (active()) setCard((c) => ({ ...c, problem: errorText(e) }));
     } finally {
@@ -199,22 +218,24 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
     const before = expected.current;
     let listingChanged = false;
     let mappingChanged = false;
+    const target = review && option.listing;
+    let fix: Awaited<ReturnType<typeof runListingFix>> | undefined;
+    const reportFix = (state: FixNotice["state"], cleanupWarning?: true) => {
+      if (target && fix && (fix.mappingWrite || fix.completed.length > 0)) {
+        onFixNotice({ target, accounts: fix.completed, state, cleanupWarning });
+      }
+    };
     try {
       if (review) {
-        const r = await runListingFix(deps, review);
-        listingChanged = r.ok;
-        if (r.ok) {
+        fix = await runListingFix(deps, review);
+        listingChanged = fix.ok;
+        if (fix.ok) {
           close();
-          onConfirmation({
-            ok: true,
-            text: review.accounts.some(({ savedHistory }) => savedHistory)
-              ? "Listing fixed. Add the files from the inception of each account whose PMS history was forgotten and import again."
-              : "Listing fixed.",
-            cleanupWarning: r.value.cleanupWarning,
-          });
+          reportFix("verified", fix.value.cleanupWarning);
         } else {
-          setCard((c) => ({ ...c, problem: fixFailure(r.reason) }));
-          mappingChanged = r.reason === "changed";
+          const problem = "error" in fix ? errorText(fix.error) : fixFailure(fix.reason);
+          setCard((c) => ({ ...c, problem }));
+          reportFix("unknown");
         }
       } else {
         const r = await confirmListing(deps.host, deps.locks, isin, option, deps, { mapping: expected.current });
@@ -234,22 +255,14 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
         const result = await readWithinDeadline(deps.clock, readListing(deps.host, isin).then((listing) => ({ listing })), signal);
         if (signal.aborted) return;
         if (!result) {
+          if (fix?.mappingWrite) close();
           onReadFailure();
           return;
         }
         const after = result.listing;
         const moved = after !== undefined && (!before || serializeListing(after) !== serializeListing(before));
-        if (review && moved) {
-          if (!listingChanged && option.listing && serializeListing(after) === serializeListing(option.listing)) {
-            const accounts = review.accounts.filter(({ savedHistory }) => savedHistory).map(({ name }) => name);
-            onConfirmation({
-              ok: false,
-              text: "The listing switch was written, but its final checks didn’t finish. Press Read Wealthfolio again."
-                + (accounts.length ? ` Re-import from inception for ${accounts.join(", ")}.` : ""),
-            });
-          }
-          close();
-        }
+        if (target && !listingChanged) reportFix(fixReadState(target, after));
+        if (review && moved) close();
         listingChanged ||= moved;
         if (mappingChanged && !review) {
           expected.current = after;
@@ -290,7 +303,7 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
           )}
         </td>
       </tr>
-      {(bseScrip || phase !== "idle" || said || confirmation) && (
+      {(bseScrip || phase !== "idle" || said || confirmation || fixNotice) && (
         <tr>
           <td colSpan={columns.length} className="px-2 pb-2">
             <div className="flex flex-col gap-2">
@@ -377,6 +390,7 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
               )}
               {said && <p role="status" className="text-sm">{said}</p>}
               {phase === "idle" && confirmation && <ConfirmationNotice result={confirmation} off={off} onDismiss={() => onConfirmation()} />}
+              {fixNotice}
             </div>
           </td>
         </tr>
@@ -445,6 +459,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
   /** An outcome, and the account it's about (kept here, never in the page). */
   const [outcome, setOutcome] = useState<{ account: string; text: string } | undefined>(undefined);
   const [confirmation, setConfirmation] = useState<(Confirmation & { isin: string }) | undefined>(undefined);
+  const [fixNotices, setFixNotices] = useState<Record<string, FixNotice>>({});
   const [accountReadBackFailed, setAccountReadBackFailed] = useState(false);
   const [listingReadBackFailed, setListingReadBackFailed] = useState(false);
   const refresh = useRef<AbortController | undefined>(undefined);
@@ -482,7 +497,17 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
         return mappings;
       }),
     ]).then(([accounts, mappings]) => {
-      if (!signal.aborted && mappings) setBase({ accounts, mappings, accountBlock, signal });
+      if (signal.aborted || !mappings) return;
+      setBase({ accounts, mappings, accountBlock, signal });
+      setFixNotices((current) => {
+        const pending = Object.entries(current).filter(([, notice]) => notice.state === "unknown");
+        if (!pending.length) return current;
+        const next = { ...current };
+        for (const [isin, notice] of pending) {
+          next[isin] = { ...notice, state: fixReadState(notice.target, mappings.find((row) => row.isin === isin)?.listing) };
+        }
+        return next;
+      });
     });
   }, [deps]);
 
@@ -578,6 +603,18 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
   const block = listingsFailed ? undefined : status?.block;
   const notChecked = block === "unprovable";
   const blocked = status === undefined || (block !== undefined && !notChecked);
+  const renderFixNotice = (isin: string, label = false) => {
+    const notice = fixNotices[isin];
+    if (!notice) return null;
+    const { state, accounts, cleanupWarning } = notice;
+    const reimport = accounts.length ? `Re-import from inception for ${accounts.map(({ name }) => name).join(", ")}.` : undefined;
+    return <ConfirmationNotice key={isin} result={{ ok: state === "verified", text: fixText[state], cleanupWarning }} reimport={reimport} isin={label ? isin : undefined} off={off}
+      onDismiss={() => setFixNotices((current) => {
+        const next = { ...current };
+        delete next[isin];
+        return next;
+      })} />;
+  };
   return (
     <section aria-label={TEXT.settingsTitle} aria-busy={disabled || busy || changing} className="flex flex-col gap-3 border-t pt-4">
       <h2 className="font-medium">{TEXT.settingsTitle}</h2>
@@ -626,6 +663,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
       {visibleConfirmation && (listingsFailed || !mappings.some(({ isin }) => isin === visibleConfirmation.isin)) && (
         <ConfirmationNotice result={visibleConfirmation} isin={visibleConfirmation.isin} off={off} onDismiss={() => setConfirmation(undefined)} />
       )}
+      {Object.keys(fixNotices).filter((isin) => listingsFailed || !mappings.some((row) => row.isin === isin)).map((isin) => renderFixNotice(isin, true))}
       {base && !listingsFailed && mappings.length === 0 && <p className="text-sm">{TEXT.noListings}</p>}
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
         {block && <p role="status">{notChecked ? TEXT.listingChangesUnproven : changeBlockText(block)}</p>}
@@ -655,6 +693,12 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
             const { isin } = row;
             return <MappingRow key={isin} deps={deps} row={row} blocked={blocked} canFix={!blocked && !block} notChecked={notChecked} off={off || listingsFailed} hidden={listingsFailed} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} rowReads={rowReads} readSignal={() => lifetime.current?.signal} onReadFailure={() => setListingReadBackFailed(true)}
               confirmation={visibleConfirmation?.isin === isin ? visibleConfirmation : undefined}
+              fixNotice={listingsFailed ? null : renderFixNotice(isin)}
+              onFixNotice={(notice) => setFixNotices((current) => {
+                const accounts = new Map(current[isin]?.accounts.map((account) => [account.id, account]));
+                for (const account of notice.accounts) accounts.set(account.id, account);
+                return { ...current, [isin]: { ...notice, accounts: [...accounts.values()] } };
+              })}
               onOpen={() => setConfirmation(undefined)}
               onConfirmation={(result) => setConfirmation((previous) =>
                 result ? { ...result, isin } : previous?.isin === isin ? undefined : previous

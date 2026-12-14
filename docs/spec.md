@@ -1517,7 +1517,8 @@ PMS trades. A trade moved to an archived account without an add-on record is hid
    Forget under each account's lock for the accounts with saved PMS history. If a batch appeared
    since review, Fix stops and asks the user to finish or release it. Deleting the committed
    activities can prevent both actions. In that case, after any required wait for a pending
-   import, use **Forget this account…** in Settings and then choose **Check again** in the guide.
+   import, use **Forget this account…** in Settings. Then choose **Check again** in the guide,
+   or press **Continue** again if the replacement picker is still open.
    The guarded listing confirmation repeats the proof before writing the mapping. It stops if the
    archive list changed and still includes archived accounts, or if a named account still holds
    add-on activities. When the guide has no saved PMS history to forget it offers **Switch listing**.
@@ -1525,9 +1526,15 @@ PMS trades. A trade moved to an archived account without an add-on record is hid
    themselves alone. Forget keeps the account choice. Re-import from inception for the accounts
    whose saved PMS history was forgotten. If removing obsolete ownership fails after the switch,
    the guide shows the verified result and re-import steps with a separate cleanup warning.
-   If the replacement mapping was written but its final checks did not finish, Settings shows
-   that outcome and asks the user to press **Read Wealthfolio again** and re-import the named
-   accounts from inception.
+   Fix returns the ID and name of each account whose Forget finished, even if a later account
+   or the switch fails. Settings shows those names and the re-import instructions separately
+   from the switch outcome. The names stay when the guide closes or starts again, until the
+   user dismisses the notice or leaves the page. If Fix tried to write the replacement or finished
+   any Forget but could not read back the result, the notice asks the user to press **Read
+   Wealthfolio again** to see whether the replacement was saved. The next successful listing
+   read resolves that part of the notice. Reading the replacement alone does not verify its
+   index and ownership checks. A listing changed by another tab before this attempt does any
+   Forget or tries to write a mapping does not trigger a Fix notice.
 
 The guide keeps the choice, accounts and acknowledgement on the page. If it closes or the page
 reloads, start Fix listing again while the old trades remain. Keep the names of the accounts

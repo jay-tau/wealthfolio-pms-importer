@@ -36,7 +36,7 @@ test("Forget and switch survives interruption before or after every host call", 
           throw new Error("interrupted");
         }
       });
-      await runListingFix(f.deps, f.clear).catch(() => undefined);
+      await runListingFix(f.deps, f.clear);
       // The display-name write runs after the listing confirmation returns.
       await nextTurn();
       assert.ok(interrupted, point);
