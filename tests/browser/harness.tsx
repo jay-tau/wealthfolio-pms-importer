@@ -332,8 +332,8 @@ const harness = {
   addArchivedAccount(name: string) {
     host.addAccount({ name, isArchived: true });
   },
-  unarchiveAccount(accountId: string) {
-    host.accounts.find(({ id }) => id === accountId)!.isArchived = false;
+  setAccountArchived(accountId: string, archived: boolean) {
+    host.accounts.find(({ id }) => id === accountId)!.isArchived = archived;
   },
   deleteImportedRows(accountId: string, count?: number) {
     const ids = new Set(host.addonRows(accountId).slice(0, count ?? Infinity).map(({ id }) => id));

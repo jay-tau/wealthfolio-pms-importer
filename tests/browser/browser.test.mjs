@@ -337,7 +337,9 @@ test("browser s01, s09, s11c–d, s13: inception, first run, check screen, impor
   assert.match(scr.verdictText, /^Matches the statement up to \d\d\/\d\d\/\d{4}$/);
   assert.match(scr.summary, /20 activities to add/);
   assert.match(scr.summary, /NSE · EXIND — EXAMPLE INDUSTRIES LTD/);
-  assert.match(scr.summary, /deleting and re-importing them with Fix listing… in Settings/);
+  assert.match(scr.summary, /Fix listing… in Settings guides you through switching a listing after import/);
+  assert.match(scr.summary, /Delete all the add-on's activities in the affected accounts in Wealthfolio/);
+  assert.match(scr.summary, /Re-import from inception only for accounts whose saved PMS history was forgotten/);
   assert.match(scr.summary, /Settings → Confirmed listings/);
   assert.equal(scr.period, "These files cover 16/11/2026 to 19/11/2026.");
   const accountId = await accountOf();
@@ -816,7 +818,7 @@ test("browser listings: Fix lists archives first and limits Forget and re-import
   await archives.getByText("Example Moved Trade", { exact: true }).waitFor();
   await archives.getByText("Example Empty Archive", { exact: true }).waitFor();
   assert.equal(await dialog.getByText(/Deleting an activity also deletes/).count(), 0);
-  await h((id) => window.harness.unarchiveAccount(id), destination);
+  await h((id) => window.harness.setAccountArchived(id, false), destination);
   await dialog.getByRole("button", { name: "Check again" }).click();
   await archives.getByText("Example Moved Trade", { exact: true }).waitFor({ state: "detached" });
   await archives.getByRole("checkbox", { name: "None of these archived accounts holds PMS trades" }).check();
@@ -1545,6 +1547,30 @@ test("browser turns: unavailable listing proof offers retry and Change runs the 
     assert.equal(await proofNotice.count(), 0);
     assert.equal(await retry.count(), 1);
   }
+});
+
+test("browser turns: the archive notice offers Fix only after the open Change card closes", { skip }, async () => {
+  await reset();
+  const { accountId } = await imports("s01-inception", "s01");
+  await h((id) => {
+    window.harness.deleteImportedRows(id);
+    window.harness.reload();
+  }, accountId);
+  const row = mappingRow(ISIN.IND);
+  await changeListing(ISIN.IND);
+  const card = row.locator("[data-listing-card]");
+  await card.getByRole("radio", { name: /Current/ }).waitFor();
+
+  await h((id) => window.harness.setAccountArchived(id, true), accountId);
+  await button("Read Wealthfolio again").click();
+  await row.getByText("There are archived accounts that may hold PMS trades.", { exact: true }).waitFor();
+  assert.equal(await card.isVisible(), true);
+  const fix = row.getByRole("button", { name: /^Fix listing for / });
+  assert.equal(await fix.count(), 0);
+
+  await row.getByRole("button", { name: "Close", exact: true }).click();
+  await fix.waitFor();
+  await row.getByText(/Use Fix listing in Settings/).waitFor();
 });
 
 test("browser turns: an unfinished import still blocks Change when listing proof expires", { skip }, async () => {

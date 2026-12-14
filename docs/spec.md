@@ -1661,8 +1661,10 @@ delete the add-on activities in the account, finish Forget, and import again fro
    A saved asset binding or a stored trade found for this drop counts as a recorded import. An
    asset named only in an unfinished batch does not count. The list shows the exchange and ticker
    ("NSE · TICKER" or "BSE · TICKER") and the name from the statement. Before a new import, it
-   says that fixing a listing after import means deleting and re-importing its activities with Fix
-   listing…, and points to Settings → Confirmed listings to check any wrong listing first. On recovery it explains
+   points to Settings → Confirmed listings to check any wrong listing first. Fix listing… in
+   Settings guides the user through switching a listing after import. Delete all the add-on's
+   activities in the affected accounts in Wealthfolio. Re-import from inception only for accounts
+   whose saved PMS history was forgotten. On recovery the screen explains
    that Settings blocks changes while the import is unfinished. The screen leaves out an empty
    list and hides the list while an import runs and after an import fails, until a fresh evaluation.
 4. **Import.** One button, disabled while any check fails. Then §7.2 steps 3–4, the host check (§6)

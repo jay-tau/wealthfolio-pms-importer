@@ -88,6 +88,7 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
 }) {
   const { isin, listing, name, locked, archiveReview, prices, bseScrip } = row;
   const [phase, setPhase] = useState<"idle" | "checking" | "open">("idle");
+  const showFix = (locked || archiveReview) && canFix && phase !== "open";
   const [said, setSaid] = useState<string | undefined>(undefined);
   const [mode, setMode] = useState<"change" | "fix">("change");
   const [preview, setPreview] = useState<ListingFixReview>();
@@ -261,7 +262,7 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
         <td className="px-2 py-2">{isin}</td>
         <td className="px-2 py-2 [overflow-wrap:anywhere]">
           {locked && <p>{TEXT.lockedListing}</p>}
-          {archiveReview && <p>{canFix ? changeBlockText("archived") : TEXT.archivedMayHoldTrades}</p>}
+          {archiveReview && <p>{showFix ? changeBlockText("archived") : TEXT.archivedMayHoldTrades}</p>}
           {!locked && notChecked && <p>{TEXT.listingNotChecked}</p>}
           {prices?.symbols.map(({ provider, symbol }) => (
             <p key={provider} className="text-muted-foreground">{TEXT.listingPrices(symbol)} · {provider}</p>
@@ -273,7 +274,7 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
               Change
             </Button>
           )}
-          {(locked || archiveReview) && canFix && phase !== "open" && (
+          {showFix && (
             <Button type="button" size="sm" variant="outline" aria-label={`Fix listing for ${isin}`}
               disabled={off || phase === "checking"} onClick={() => void open("fix")}>Fix listing…</Button>
           )}
