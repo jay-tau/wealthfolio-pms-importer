@@ -9,9 +9,9 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { spawnAnalysisWorker } from "../../src/analysis/spawn.ts";
 import type { WorkerLike } from "../../src/analysis/worker-client.ts";
-import { accountKey, parseRecord } from "../../src/core/index.ts";
+import { accountKey, parseRecord, serializeRecord } from "../../src/core/index.ts";
 import { FakeHost, fakeRandom } from "../../src/host/fake.ts";
-import { type HostDeps, INDEX_KEY, KeyedQueue, PendingHolds, assetOwnerKey, forgetAccount, listingKey, listingNameKey, listingOwnerKey, realClock, releaseBatch, serializeListing } from "../../src/host/index.ts";
+import { type HostDeps, INDEX_KEY, KeyedQueue, PendingHolds, assetOwnerKey, confirmListing, forgetAccount, listingKey, listingNameKey, listingOwnerKey, readListing, realClock, releaseBatch, searchListings, serializeListing } from "../../src/host/index.ts";
 import { ImportPage } from "../../src/pages/import-page.tsx";
 import { EXCHANGE_ASSET, TICKERS, TZ } from "../support/tickers.ts";
 
@@ -277,13 +277,16 @@ const harness = {
     const asset = host.assets.find((a) => a.id === assetId)!;
     Object.assign(asset, { name, providerConfig });
   },
-  seedSettingsListings(rows: { isin: string; symbol: string; exchangeMic: string; name: string; locked?: boolean }[]) {
+  seedSettingsListings(rows: { isin: string; symbol: string; exchangeMic: string; name: string; locked?: boolean; recorded?: boolean }[]) {
     host.storage.set(INDEX_KEY, JSON.stringify(rows.map(({ isin }) => isin).sort()));
-    for (const { isin, symbol, exchangeMic, name, locked } of rows) {
+    for (const { isin, symbol, exchangeMic, name, locked, recorded } of rows) {
       const listing = { symbol, exchangeMic, quoteCcy: "INR", instrumentType: "EQUITY" };
-      const assetId = locked ? host.addAsset({ symbol, exchangeMic, name }).id : undefined;
+      const assetId = locked || recorded ? host.addAsset({ symbol, exchangeMic, name }).id : undefined;
       host.storage.set(listingKey(isin), serializeListing({ ...listing, assetId }));
-      if (!locked) host.storage.set(listingNameKey(isin), JSON.stringify([serializeListing(listing), name]));
+      if (locked) {
+        const account = host.addAccount();
+        host.addForeignRow(account.id, { activityType: "BUY", assetId, sourceRecordId: "addon:pms-importer:example-settings-trade" });
+      } else host.storage.set(listingNameKey(isin), JSON.stringify([serializeListing(listing), name]));
     }
     reload();
   },
@@ -291,6 +294,16 @@ const harness = {
     const key = listingKey(isin);
     host.storage.set(key, JSON.stringify({ ...JSON.parse(host.storage.get(key)!), symbol, exchangeMic }));
     host.storage.set(listingOwnerKey(exchangeMic, symbol), isin);
+  },
+  async changeListingInAnotherTab(isin: string, symbol: string) {
+    const mapping = await readListing(host, isin);
+    const { options } = await searchListings(host, isin, symbol);
+    return confirmListing(host, new KeyedQueue(), isin, options.find(({ listing }) => listing?.symbol === symbol)!, deps, { mapping });
+  },
+  stageNextImport(accountId: string) {
+    const key = accountKey(accountId);
+    const record = parseRecord(host.storage.get(key)!)!;
+    host.storage.set(key, serializeRecord({ ...record, batch: { from: record.to!, to: "2027-01-01", planHash: "e".repeat(64) } }));
   },
   /** The user deletes every asset no activity is on (Wealthfolio refuses the rest). */
   deleteUnusedAssets() {
@@ -319,6 +332,25 @@ const harness = {
   },
   addForeignRow(accountId: string) {
     host.addForeignRow(accountId);
+  },
+  moveTradeToArchivedAccount(accountId: string, isin: string, name: string) {
+    const account = host.addAccount({ name, isArchived: true });
+    harness.moveTradeToAccount(accountId, isin, account.id);
+    return account.id;
+  },
+  moveTradeToAccount(accountId: string, isin: string, destination: string) {
+    const assetId = JSON.parse(host.storage.get(listingKey(isin))!).assetId;
+    host.addonRows(accountId).find((row) => row.assetId === assetId)!.accountId = destination;
+  },
+  addArchivedAccount(name: string) {
+    host.addAccount({ name, isArchived: true });
+  },
+  setAccountArchived(accountId: string, archived: boolean) {
+    host.accounts.find(({ id }) => id === accountId)!.isArchived = archived;
+  },
+  deleteImportedRows(accountId: string, count?: number) {
+    const ids = new Set(host.addonRows(accountId).slice(0, count ?? Infinity).map(({ id }) => id));
+    host.rows = host.rows.filter(({ id }) => !ids.has(id));
   },
   /** The user deletes every activity of the account in Wealthfolio. */
   deleteRows(accountId: string) {
@@ -414,13 +446,58 @@ const harness = {
     });
   },
   /** The next call of this name rejects, as Wealthfolio unreachable would. */
-  failNext(name: string) {
+  failNext(name: string, arg?: string) {
     let done = false;
     host.hooks.push((e) => {
-      if (!done && e.phase === "before" && e.name === name) {
+      if (!done && e.phase === "before" && e.name === name && (arg === undefined || e.args[0] === arg)) {
         done = true;
         throw new Error("unreachable");
       }
+    });
+  },
+  failAssetOwnerCleanup(isin: string) {
+    harness.failNext("storageDelete", assetOwnerKey(harness.mapping(isin)!.assetId!));
+  },
+  interruptFinalForget(id: string, deleteLands: boolean, omitAccount = false) {
+    const key = accountKey(id);
+    let done = false;
+    host.hooks.push((e) => {
+      if (done || e.name !== "storageDelete" || e.args[0] !== key || e.phase !== (deleteLands ? "after" : "before")) return;
+      done = true;
+      if (omitAccount) {
+        host.accounts = host.accounts.filter((account) => account.id !== id);
+        harness.failAccountRecord(id);
+      } else {
+        harness.failNext("storageGet", key);
+        harness.failNext("storageGet", key);
+      }
+      throw new Error("unreachable");
+    });
+  },
+  removeAccountRecordAfterRead(id: string) {
+    const key = accountKey(id);
+    host.hooks.push((e) => {
+      if (e.phase === "after" && e.name === "storageGet" && e.args[0] === key) host.storage.delete(key);
+    });
+  },
+  interruptListingSwitch(isin: string, failure: "verification" | "lost reply" | "rejected write", failReadBack = true) {
+    const key = listingKey(isin);
+    let written = false;
+    let done = false;
+    host.hooks.push((e) => {
+      if (done) return;
+      const writing = e.name === "storageSet" && e.args[0] === key;
+      if (writing && e.phase === "after") written = true;
+      const interrupt = failure === "verification"
+        ? written && e.name === "storageGet" && e.args[0] === INDEX_KEY && e.phase === "before"
+        : writing && e.phase === (failure === "lost reply" ? "after" : "before");
+      if (!interrupt) return;
+      done = true;
+      if (failReadBack) {
+        harness.failNext("storageGet", key);
+        harness.failNext("storageGet", INDEX_KEY);
+      }
+      throw new Error("unreachable");
     });
   },
   /** The next lock request rejects before entering the write. */

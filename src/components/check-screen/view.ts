@@ -242,7 +242,7 @@ export function forgetText(o: ForgetOutcome): string {
     case "account-hidden": return FORGET_OUTCOMES.accountHidden;
     case "import-pending": return FORGET_OUTCOMES.pending(duration(o.waitMs));
     case "stopped": return FORGET_OUTCOMES.stopped;
-    case "failed": return `${o.error.message} ${FORGET_OUTCOMES.failed}`;
+    case "failed": return `${o.error.message} ${o.recordState === "gone" ? FORGET_OUTCOMES.forgotten : FORGET_OUTCOMES.failed}`;
   }
 }
 
@@ -263,6 +263,10 @@ export function releaseText(o: ReleaseOutcome): string {
 export const changeBlockText = (block: ChangeBlock): string => CONFIRM_REFUSED[block];
 
 /** What a listing change's confirmation says: changed, or its refusal's fixed text. */
-export const changeText = (r: ConfirmResult): string => (r.ok ? TEXT.listingChanged : CONFIRM_REFUSED[r.reason]);
+export function changeText(r: ConfirmResult): string {
+  if (r.ok) return TEXT.listingChanged;
+  if (r.reason === "archived") return `${TEXT.archivedMayHoldTrades} Close this card and press Read Wealthfolio again.`;
+  return CONFIRM_REFUSED[r.reason];
+}
 
 export { plural };

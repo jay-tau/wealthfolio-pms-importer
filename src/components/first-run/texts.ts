@@ -28,10 +28,11 @@ export const manualListingCount = (count: number) => count === 1 ? "1 security s
   : `${count} securities still need you to pick a listing`;
 
 export const CONFIRM_REFUSED: Record<Refusal, string> = {
-  imported: "This security has imported activities, so its listing can't be changed.",
+  imported: "Imported activities may be blocking this change. Use Read Wealthfolio again. Fix listing… appears on locked rows when available.",
   "open-batch": "An import is unfinished, so listings can't be changed until it's finished or released.",
   forgetting: "Finish the account’s Forget action before changing listings.",
-  unprovable: "An archived account, or one whose record can't be read, may hold this security's trades, so its listing can't be changed.",
+  archived: "There are archived accounts that may hold PMS trades. Use Fix listing in Settings.",
+  unprovable: "The add-on couldn't check all accounts for this security's trades, so its listing can't be changed.",
   "listing-taken": "That listing is already confirmed for another security.",
   "asset-taken": "That Wealthfolio asset is already another security's.",
   "block-deal": "A block-deal ticker, not the normal market.",

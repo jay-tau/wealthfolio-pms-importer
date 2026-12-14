@@ -27,6 +27,7 @@ import { join } from "node:path";
 import { fixtureConsoleVerdict, forbiddenFixtureValues } from "../tests/support/fixture-privacy.mjs";
 import { ROOT, realhost, sleep, remaining, newAsset, driveDrop, setYahooPriceSymbol, storedFor } from "./realhost-runner.mjs";
 import { expectations, compareStored, probeItems, SYMBOL } from "./realhost-expected.ts";
+import { checkListingRepair, REPLACEMENT } from "./realhost-fix.ts";
 
 const { work, zipOf, withServer, cleanup, images } = await realhost();
 console.log(`run folder: ${work}`);
@@ -70,6 +71,16 @@ async function uiPhase({ request, query, addonFrame, seeded }) {
   }
   const kept = query("SELECT COUNT(*) AS n FROM assets WHERE id = ?", seeded.EXIND)[0]?.n === 1 && onIt() === before && before > 0;
   item(true, "An asset with activities can't be deleted", status === 409 && kept ? "PASS" : "FAIL", `DELETE /assets of EXIND, with ${before} activities on it: HTTP ${status}; the asset and its activities ${kept ? "stay" : "don't all stay"}`);
+  const replacement = await request("POST", "/assets", newAsset(REPLACEMENT));
+  const inception = expectations.drops[0];
+  const files = inception.files.map((file, i) => ({
+    name: fixtureName(inception.label, i), mimeType: "text/csv", buffer: readFileSync(join(FIX, file)),
+  }));
+  const fixed = await checkListingRepair(frame, query, account, replacement.id, (id) => request("DELETE", `/activities/${encodeURIComponent(id)}`), async () => {
+    const result = await driveDrop(frame, files, { ...SYMBOL, INE000X01014: REPLACEMENT }, { detail: true });
+    return result.outcome === "imported";
+  });
+  item(fixed.required, fixed.item, fixed.verdict, fixed.evidence);
 }
 
 // ---------------------------------------------------------------------------------------------------

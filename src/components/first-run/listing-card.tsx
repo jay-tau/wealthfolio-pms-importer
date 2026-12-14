@@ -31,7 +31,7 @@ export function pickedListingIndex(options: readonly ListingOption[], searchId: 
 }
 
 export function ListingCard({
-  isin, name, suggestions, searching, searchId, busy, problem, currentListing, pick, onSearch, onConfirm, onPick,
+  isin, name, suggestions, searching, searchId, busy, problem, currentListing, pick, onSearch, onConfirm, onPick, reviewFirst,
 }: {
   isin: string;
   /** The name the reports print. */
@@ -45,6 +45,7 @@ export function ListingCard({
   /** Why the last confirmation or search didn't work, as fixed text. */
   problem?: string;
   currentListing?: StoredListing;
+  reviewFirst?: boolean;
   pick?: ListingPick;
   onSearch: (text: string) => void;
   onPick: (pick: ListingPick | undefined) => void;
@@ -54,17 +55,16 @@ export function ListingCard({
   const [expandedSearch, setExpandedSearch] = useState<number | null>(null);
   const [text, setText] = useState("");
   const options = suggestions?.options ?? [];
-  const currentIndex = currentListing
-    ? options.findIndex((option) => option.listing && sameListing(option.listing, currentListing))
-    : -1;
-  const picked = pickedListingIndex(options, searchId, pick, currentListing ? currentIndex : suggestions?.preselected);
+  const isCurrent = ({ listing }: ListingOption) => listing !== undefined && currentListing !== undefined && sameListing(listing, currentListing);
+  const currentIndex = options.findIndex(isCurrent);
+  const currentLabel = currentListing && `${currentListing.exchangeMic === "XBOM" ? "BSE" : "NSE"} · ${currentListing.symbol} · Current`;
+  const picked = pickedListingIndex(options, searchId, pick, currentListing && !reviewFirst ? currentIndex : suggestions?.preselected);
   const chosen = searching || picked === undefined ? undefined : options[picked];
   const manualReason = !currentListing && !searching && !suggestions?.tableDamaged && suggestions?.preselected === undefined ? suggestions?.manualReason : undefined;
-  const canConfirm = !busy && chosen !== undefined && chosen.blocked.length === 0 &&
-    !(currentListing && chosen.listing && sameListing(chosen.listing, currentListing));
-  const indexed = options.map((option, index) => ({ option, index }));
-  const isUsable = ({ option }: (typeof indexed)[number]) =>
-    indexed[currentIndex]?.option === option || option.blocked.every((issue) => issue === "listing-taken" || issue === "asset-taken");
+  const canConfirm = !busy && chosen !== undefined && chosen.blocked.length === 0 && !isCurrent(chosen);
+  const indexed = options.map((option, index) => ({ option, index })).filter(({ option }) => !reviewFirst || !isCurrent(option));
+  const isUsable = ({ option, index }: (typeof indexed)[number]) =>
+    index === currentIndex || option.blocked.every((issue) => issue === "listing-taken" || issue === "asset-taken");
   const usable = indexed.filter(isUsable);
   const other = indexed.filter((entry) => !isUsable(entry));
   const renderOption = ({ option: o, index: i }: (typeof indexed)[number]) => {
@@ -111,10 +111,11 @@ export function ListingCard({
           <fieldset className="flex min-w-0 flex-col gap-2">
             <legend className="sr-only">Listings</legend>
             {manualReason && <p className="text-muted-foreground text-sm">{MANUAL_LISTING_REASON[manualReason]}</p>}
-            {currentListing && currentIndex < 0 && (
+            {reviewFirst && currentLabel && <p>{currentLabel}</p>}
+            {!reviewFirst && currentLabel && currentIndex < 0 && (
               <label className="flex items-center gap-2">
                 <input type="radio" name={group} checked={picked === -1} disabled={busy} onChange={() => onPick(undefined)} />
-                <span>{currentListing.exchangeMic === "XBOM" ? "BSE" : "NSE"} · {currentListing.symbol} · Current</span>
+                <span>{currentLabel}</span>
               </label>
             )}
             {usable.length ? usable.map(renderOption) : (
@@ -153,12 +154,13 @@ export function ListingCard({
           </Button>
         </div>
         {currentListing && <p>Pick a different listing to change it, or Close.</p>}
+        {currentListing && currentListing.assetId === undefined && !reviewFirst && <p>If an archived account holds PMS trades, unarchive it first.</p>}
         {!currentListing && !searching && (!chosen || chosen.blocked.length > 0) && <p>Select an eligible listing to enable Confirm. Search by NSE symbol or BSE scrip code if the listing is missing.</p>}
         {suggestions?.tableUnavailable && (suggestions.tableDamaged || manualReason !== "table-unavailable") && <p role="status">{suggestions.tableDamaged ? "The add-on’s exchange data is damaged. Reinstall the add-on. Manual NSE search still works." : "Exchange data could not load. Search again to retry, or check the listing manually."}</p>}
         {problem && <p role="alert" className="text-destructive text-sm">{problem}</p>}
         <div>
           <Button type="button" disabled={!canConfirm} onClick={() => canConfirm && onConfirm(chosen)}>
-            Confirm this listing
+            {reviewFirst ? "Continue" : "Confirm this listing"}
           </Button>
         </div>
       </CardContent>

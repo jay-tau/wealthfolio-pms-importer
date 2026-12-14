@@ -31,7 +31,7 @@ It refuses to import when cash, share counts or costs don't match the statements
 
 Downgrading to 0.1.0 is unsupported after you confirm a BSE listing because it can't read BSE mappings.
 Keep the newer zip. To regain access, use **Install from File** to install it over the existing
-add-on without uninstalling it.
+add-on without uninstalling it. Installing a new version over the existing add-on keeps its saved data.
 
 ## Install
 
@@ -91,8 +91,8 @@ Replace `<version>` with the downloaded version in the command for your platform
 5. **Import.** The button is on only when every check shows Passes or Nothing to check and nothing
    else blocks it. Review the check screen's list of traded listings with no recorded imports.
    Check any wrong listing under **Settings → Confirmed listings** before starting a new import.
-   Listings with imported activities stay locked. Settings blocks listing changes while an import
-   is unfinished. The page shows each stage. When the check screen says it will wait for
+   For a listing that already has imported activities, use **Fix listing…** in Settings.
+   Settings blocks listing changes while an import is unfinished. The page shows each stage. When the check screen says it will wait for
    Wealthfolio's holdings, it waits up to two minutes for them to match the statement before it
    saves the import in the account’s import history. Large drops are checked off the page's thread: you can cancel the check before adding other files.
 6. **If an import doesn't finish**, drop the same files again: it finishes what's missing. If
@@ -109,13 +109,46 @@ ticker order. After a security has imported activities, its row shows **Locked: 
 activities**. An unfinished import or Forget blocks changes. If a row says **Not checked yet**,
 select **Change** to check that listing directly before the card opens.
 
+Before changing a listing with no recorded asset, unarchive any account that holds PMS trades, including after reinstalling the add-on. Wealthfolio hides archived accounts' activities from the add-on.
+
+If you imported on the wrong listing:
+
+1. Under **Settings → Confirmed listings**, choose **Fix listing…**, pick the correct listing,
+   and select **Continue**. A listing with a saved asset needs Fix listing while any account
+   is archived.
+2. If the guide lists archived accounts, unarchive those holding PMS trades in Wealthfolio and
+   select **Check again**. Continue once the list is empty or you can confirm that none of the
+   accounts still listed holds PMS trades.
+3. **Deleting an activity also deletes any activities linked to it, even in other accounts. Leave
+   alone any group containing an activity you want to keep.** In Wealthfolio, open **Activities**,
+   use the **Account** filter for each affected account, and enter **Edit mode**. Select only this
+   add-on's imported activities, then choose **Delete** and **Save**. Leave activities you entered
+   separately unselected and unlinked so they stay. Edits and notes on imported activities go
+   with them.
+4. Return to the guide and select **Check again**. When no imports remain, choose
+   **Forget and switch listing**, or **Switch listing** if there is no saved PMS history to forget.
+   Manual entries and other imports block re-import into an account whose PMS history was forgotten.
+   Move them to another Wealthfolio account before re-importing.
+5. Re-import from inception for the accounts whose saved PMS history was forgotten. Accounts
+   that only received moved trades have no PMS history to forget or re-import.
+
+If the guide closes, start **Fix listing…** again while the old trades remain. For affected
+accounts marked as having saved PMS history, use **Forget this account…** after deleting their
+imports. Use **Change** when it becomes available, or open **Fix listing…** again to review archived
+accounts. Resolve any unfinished import before changing the listing. If finishing or releasing it
+fails after you delete the add-on's activities, use **Forget this account…** after any required wait.
+
 Use **Read Wealthfolio again** above the table to refresh Settings, including after deleting
 activities and forgetting the account in another tab.
 
-To fix a locked security's prices, open it in Wealthfolio and choose **Edit → Market data →
+If only the prices are wrong, open it in Wealthfolio and choose **Edit → Market data →
 Symbol mapping**. The table shows which symbols are configured. Keep **Automatic updates** on
 to see Symbol mapping, and keep the contract multiplier at **1**. Leave the exchange, currency and
 instrument type as they are. Changing these settings can block imports that use that security.
+
+As a last resort, uninstalling the add-on in Wealthfolio 3.13.1 deletes all of its saved data,
+including every listing, account choice and import history. The imported activities stay in
+Wealthfolio. Use **Install from File** over the existing add-on to upgrade and keep its saved data.
 
 ### Privacy
 

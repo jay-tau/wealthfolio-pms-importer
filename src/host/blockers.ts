@@ -6,7 +6,7 @@ import type { Blocker } from "./evaluate.ts";
 
 export const BLOCKER_TEXTS: Record<Blocker["code"], string> = {
   "listing-needed": "A traded security has no confirmed listing: confirm it first",
-  "asset-missing": "A security's Wealthfolio asset can't be found any more: fix it in Wealthfolio",
+  "asset-missing": "A security's asset couldn't be read. If its imported trades are gone, use Change under Settings → Confirmed listings. Otherwise check the asset in Wealthfolio.",
   "asset-deleted": "A security's Wealthfolio asset was deleted: clear it from the security's listing to check the selected files again",
   "asset-deleted-meanwhile": "A security's Wealthfolio asset was deleted, with its activities, while the add-on read them: drop the files again",
   "asset-bound-deleted": "An earlier import of these files sent, or was about to send, a security's trades with a Wealthfolio asset that has since been deleted, so it can't be finished: delete the account's activities from this add-on in Wealthfolio, then forget the account and import again",

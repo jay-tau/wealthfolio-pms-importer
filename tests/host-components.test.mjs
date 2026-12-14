@@ -107,6 +107,26 @@ test("a listing card shows the printed name and ISIN, preselects the top NSE res
   assert.doesNotMatch(html, /The ticker matches the exchange table/);
 });
 
+test("Fix shows the current listing as text with a preselected replacement", () => {
+  const listing = (symbol) => ({ symbol, exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" });
+  const option = (symbol, providerSymbol = symbol) => ({ listing: listing(symbol), result: { symbol: providerSymbol }, blocked: [], kind: "fits" });
+  for (const options of [
+    [option("EXNEW")],
+    [option("EXNEW"), option("EXOLD")],
+    [option("EXNEW"), option("EXOLD"), option("EXOLD", "EXOLD.NS")],
+  ]) {
+    const html = ui.card({
+      isin: "INE000X01014", name: "EXAMPLE", currentListing: listing("EXOLD"), reviewFirst: true,
+      suggestions: { searched: true, options, preselected: 0 },
+    });
+    assert.match(html, /NSE · EXOLD · Current/);
+    const radios = inputs(html).filter((input) => input.includes('type="radio"'));
+    assert.equal(radios.length, 1);
+    assert.match(radios[0], /data-symbol="EXNEW"/);
+    assert.match(radios[0], /checked/);
+  }
+});
+
 test("a listing card without results says why and offers a typed search", () => {
   const unsearched = ui.card({ isin: "INE000X01015", name: "EXAMPLE INDUSTRIES LTD", suggestions: { options: [], searched: false } });
   assert.ok(unsearched.includes("This ISIN isn&#x27;t searched automatically. Type a search below."));

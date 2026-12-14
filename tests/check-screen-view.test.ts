@@ -204,6 +204,7 @@ test("texts: durations, days, and every outcome of Forget and release in fixed w
     [{ kind: "activities-remain", count: 2 }, FORGET_OUTCOMES.activitiesRemain(2)], [{ kind: "account-hidden" }, FORGET_OUTCOMES.accountHidden],
     [{ kind: "import-pending", waitMs: 90_000 }, FORGET_OUTCOMES.pending("1 min 30 s")], [{ kind: "stopped", reason: "record-gone" }, FORGET_OUTCOMES.stopped],
     [{ kind: "failed", error }, `${error.message} ${FORGET_OUTCOMES.failed}`],
+    [{ kind: "failed", error, recordState: "gone" }, `${error.message} ${FORGET_OUTCOMES.forgotten}`],
   ];
   for (const [o, want] of forget) assert.equal(forgetText(o), want);
   const release: [ReleaseOutcome, string][] = [
@@ -220,11 +221,12 @@ test("texts: durations, days, and every outcome of Forget and release in fixed w
 });
 
 test("listing changes: a block's fixed reason, a change's outcome, in the confirmation's own words", () => {
-  assert.equal(changeBlockText("imported"), "This security has imported activities, so its listing can't be changed.");
+  assert.equal(changeBlockText("imported"), "Imported activities may be blocking this change. Use Read Wealthfolio again. Fix listing… appears on locked rows when available.");
   assert.equal(changeBlockText("open-batch"), CONFIRM_REFUSED["open-batch"]);
   assert.equal(changeBlockText("unprovable"), CONFIRM_REFUSED.unprovable);
   const listing = { symbol: "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" };
   assert.equal(changeText({ ok: true, listing }), TEXT.listingChanged);
+  assert.equal(changeText({ ok: false, reason: "archived" }), "There are archived accounts that may hold PMS trades. Close this card and press Read Wealthfolio again.");
   for (const reason of ["listing-taken", "changed", "imported", "not-nse"] as const) assert.equal(changeText({ ok: false, reason }), CONFIRM_REFUSED[reason]);
   assert.equal(TEXT.listingPrices("EXPOW-PRICES.NS"), "Configured price symbol: EXPOW-PRICES.NS");
   for (const t of Object.values(CONFIRM_REFUSED)) assert.ok(!/\d\.\d|IN[EF]\d|ZZ\d/.test(t), t);

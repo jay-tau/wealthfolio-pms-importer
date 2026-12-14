@@ -104,7 +104,7 @@ test("review: a listing change during an import waits for the import, which reco
   const o = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)));
   assert.equal(o.kind, "imported");
   const r = await change;
-  assert.deepEqual(r, { ok: false, reason: "imported" }, "after the import recorded the asset");
+  assert.deepEqual(r, { ok: false, reason: "open-batch" }, "after asset recording but before the checkpoint");
   const mapping = await readListing(w.host, IND);
   assert.equal(mapping?.symbol, "EXIND");
   assert.equal(w.host.assets.find((a) => a.id === mapping?.assetId)?.symbol, "EXIND");
@@ -262,7 +262,7 @@ test("review: no mapping changes while any batch is open or an account with a re
     assert.deepEqual([recordOf(c.w, c.accountId)!.to, recordOf(c.w, c.accountId)!.batch], ["2026-11-19", undefined]);
     // Archived, an account with a record can't show it holds none of this listing's trades.
     c.w.host.accounts.find((a) => a.id === c.accountId)!.isArchived = true;
-    assert.equal(await changeBlock(c.w.host, { ...(await readListing(c.w.host, TEX)) ?? { ...EXIND, symbol: "EXTEX" } }), "unprovable");
+    assert.equal(await changeBlock(c.w.host, { ...(await readListing(c.w.host, TEX)) ?? { ...EXIND, symbol: "EXTEX" } }), "archived");
     assert.deepEqual(await releaseBatch(c.w.deps, c.accountId), { kind: "nothing" });
   }
   // A batch that wrote rows can't be released.
