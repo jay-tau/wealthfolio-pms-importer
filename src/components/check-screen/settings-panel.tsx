@@ -28,6 +28,7 @@ interface Row {
 const errorText = (e: unknown) => (e instanceof HostError ? e.message : "Wealthfolio couldn't be reached. Try again.");
 function fixFailure(reason: Extract<Awaited<ReturnType<typeof runListingFix>>, { ok: false }>["reason"]): string {
   if (reason === "archived") return "Review the archived accounts before switching. Choose Check again.";
+  if (reason === "open-batch") return "Finish or release the unfinished import, then choose Check again.";
   if (reason === "account-hidden") return "Unarchive or activate the account in Wealthfolio, then check again.";
   if (reason === "activities-remain") return "Imported activities remain. Choose Check again to see what’s left.";
   if (reason === "target-changed") return "The replacement changed in Wealthfolio. Pick the listing again.";
@@ -45,12 +46,15 @@ const sortValue: Record<Column, (row: MappingStatus) => string> = {
   "Status/Action": (row) => row.locked ? TEXT.lockedListing : row.archiveReview ? "Fix listing" : "Change",
 };
 
-type Confirmation = { ok: boolean; text: string };
+type Confirmation = { ok: boolean; text: string; cleanupWarning?: true };
 
 function ConfirmationNotice({ result, isin, off, onDismiss }: { result: Confirmation; isin?: string; off: boolean; onDismiss: () => void }) {
   return (
     <div data-mapping={isin} className="flex items-baseline gap-2 text-sm">
-      <p role={result.ok ? "status" : "alert"}>{isin ? `${isin} ` : ""}{result.text}</p>
+      <div>
+        <p role={result.ok ? "status" : "alert"}>{isin ? `${isin} ` : ""}{result.text}</p>
+        {result.cleanupWarning && <p role="alert">The old listing’s ownership record may still be saved.</p>}
+      </div>
       <button type="button" className="underline" disabled={off} onClick={onDismiss}>Dismiss</button>
     </div>
   );
@@ -200,9 +204,13 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
         listingChanged = r.ok;
         if (r.ok) {
           close();
-          onConfirmation({ ok: true, text: review.accounts.some(({ savedHistory }) => savedHistory)
-            ? "Listing fixed. Add the files from the inception of each account whose PMS history was forgotten and import again."
-            : "Listing fixed." });
+          onConfirmation({
+            ok: true,
+            text: review.accounts.some(({ savedHistory }) => savedHistory)
+              ? "Listing fixed. Add the files from the inception of each account whose PMS history was forgotten and import again."
+              : "Listing fixed.",
+            cleanupWarning: r.value.cleanupWarning,
+          });
         } else {
           setCard((c) => ({ ...c, problem: fixFailure(r.reason) }));
           mappingChanged = r.reason === "changed";
@@ -211,7 +219,7 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
         const r = await confirmListing(deps.host, deps.locks, isin, option, deps, { mapping: expected.current });
         listingChanged = r.ok;
         if (r.ok) close();
-        onConfirmation({ ok: r.ok, text: changeText(r) });
+        onConfirmation({ ok: r.ok, text: changeText(r), cleanupWarning: r.ok ? r.cleanupWarning : undefined });
         mappingChanged = !r.ok && r.reason === "changed";
       }
     } catch (e) {

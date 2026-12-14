@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { accountKey, serializeRecord } from "../src/core/index.ts";
 import { runListingFix } from "../src/host/fix-listing.ts";
-import { assetOwnerKey, changeBlock, confirmListing, forgetAccount, listingOwnerKey, readListing, readRecord, writeRecord } from "../src/host/index.ts";
+import { assetOwner, assetOwnerKey, changeBlock, confirmListing, forgetAccount, listingKey, listingOwner, listingOwnerKey, readListing, readRecord, serializeListing, writeRecord } from "../src/host/index.ts";
 import { assertListingFixed, listingRepairWorld } from "./support/fix-listing.ts";
 import { IND, drop } from "./support/host-world.ts";
 
@@ -77,6 +77,76 @@ test("Fix listing keeps the account choice and imports from inception on the rep
   assert.equal((await drop(f.w, f.id, f.statement)).outcome.kind, "imported");
   assert.ok(f.host.addonRows(f.id).some(({ assetId }) => assetId === f.newAsset.id));
   assert.ok(!f.host.addonRows(f.id).some(({ assetId }) => assetId === f.old.assetId));
+});
+
+test("Fix checks the raw replacement owner key before Forget", async () => {
+  const f = await listingRepairWorld(false);
+  const first = await f.review();
+  assert.equal(first.ok, true);
+  f.deleteImports(f.id);
+  const clear = await f.review(first.value);
+  assert.equal(clear.ok, true);
+  assert.equal(clear.value.option.ownerKeyValue, null);
+  const listing = f.option.listing!;
+  f.host.storage.set(listingOwnerKey(listing.exchangeMic, listing.symbol), IND);
+  assert.equal(await listingOwner(f.host, listing), undefined, "the owner key has landed but the replacement mapping has not");
+  const before = f.host.snapshot();
+  assert.deepEqual(await runListingFix(f.deps, clear.value), { ok: false, reason: "changed" });
+  assert.equal(f.host.snapshot(), before, "the record and intervals are untouched");
+});
+
+for (const mappingChanged of [false, true]) {
+  test(`Fix handles obsolete owner cleanup failure ${mappingChanged ? "with a changed mapping" : "after a verified switch"}`, async () => {
+    const f = await listingRepairWorld(false);
+    const first = await f.review();
+    assert.equal(first.ok, true);
+    f.deleteImports(f.id);
+    const clear = await f.review(first.value);
+    assert.equal(clear.ok, true);
+    const oldOwner = assetOwnerKey(f.old.assetId!);
+    f.host.hooks.push(({ name, phase, args }) => {
+      if (name === "storageDelete" && phase === "before" && args[0] === oldOwner) {
+        if (mappingChanged) f.host.storage.set(listingKey(IND), serializeListing(f.old));
+        throw new Error("unreachable");
+      }
+    });
+    const result = await runListingFix(f.deps, clear.value);
+    if (mappingChanged) {
+      assert.deepEqual(result, { ok: false, reason: "changed" });
+      return;
+    }
+    const listing = f.option.listing!;
+    assert.deepEqual(result, { ok: true, value: { listing, cleanupWarning: true } });
+    assert.deepEqual(await readListing(f.host, IND), listing);
+    assert.equal(await listingOwner(f.host, listing), IND);
+    assert.equal(f.host.storage.get(oldOwner), IND);
+    assert.equal(await assetOwner(f.host, f.old.assetId!), undefined, "the obsolete key has no effect");
+    assert.equal((await readRecord(f.host, f.id)).kind, "none");
+  });
+}
+
+test("guided Forget preserves a batch staged after Fix preflight", async () => {
+  const f = await listingRepairWorld(false);
+  const first = await f.review();
+  assert.equal(first.ok, true);
+  f.deleteImports(f.id);
+  const clear = await f.review(first.value);
+  assert.equal(clear.ok, true);
+  const record = await readRecord(f.host, f.id);
+  assert.equal(record.kind, "ok");
+  const staged = serializeRecord({ ...record.record, batch: { from: record.record.to!, to: "2026-12-31", planHash: "e".repeat(64) } });
+  let accountReads = 0;
+  f.host.hooks.push(({ name, phase }) => {
+    if (name === "listAccounts" && phase === "after" && ++accountReads === 2) {
+      f.host.storage.set(accountKey(f.id), staged);
+    }
+  });
+  assert.deepEqual(await runListingFix(f.deps, clear.value), { ok: false, reason: "open-batch" });
+  assert.equal(f.host.storage.get(accountKey(f.id)), staged);
+  assert.deepEqual(await readListing(f.host, IND), f.old);
+  for (const key of f.intervals) assert.ok(f.host.storage.has(key), "guided Forget left existing interval keys alone");
+  f.host.hooks.length = 0;
+  assert.equal((await forgetAccount(f.deps, f.id)).kind, "forgotten", "ordinary Forget can still handle an unsubmitted batch");
 });
 
 test("a recorded listing stays locked while an add-on trade remains, even without an account record", async () => {

@@ -683,10 +683,10 @@ const identity = (v: unknown): v is string => tidy(v);
 
 const unreadableAccounts = (list: AccountList) => [...list.unusableIds].some(validAccountId);
 
-function accountsChanged(before: readonly HostAccount[], after: AccountList): boolean {
-  const archived = new Map(before.map((account) => [account.id, account.isArchived]));
+function accountsChanged(before: readonly HostAccount[], scanned: ReadonlySet<string>, after: AccountList): boolean {
+  const listed = new Set(before.map((account) => account.id));
   return unreadableAccounts(after) || before.length !== after.accounts.length
-    || after.accounts.some((account) => archived.get(account.id) !== account.isArchived);
+    || after.accounts.some(({ id, isArchived }) => !listed.has(id) || (scanned.has(id) ? isArchived : !isArchived));
 }
 
 /**
@@ -703,6 +703,7 @@ export async function changeBlock(host: HostPort, mapping: StoredListing, sessio
   // such an entry can be gone from the list by then, its activities never read.
   if (unreadableAccounts(list)) return "unprovable";
   const assets = new Set<string>();
+  const scanned = new Set<string>();
   let archiveReview = false;
   for (const account of list.accounts) {
     if (!active()) return;
@@ -722,11 +723,12 @@ export async function changeBlock(host: HostPort, mapping: StoredListing, sessio
       if (r.accountId !== account.id || !validAssetId(r.assetId)) return "unprovable";
       assets.add(r.assetId);
     }
+    scanned.add(account.id);
   }
   // Archived while its activities were read, the account's rows would have been hidden; one listed
   // (or readable) only now had none of its activities read.
   if (!active()) return;
-  if (accountsChanged(list.accounts, await readAccounts(host))) return "unprovable";
+  if (accountsChanged(list.accounts, scanned, await readAccounts(host))) return "unprovable";
   if (archiveReview) return "archived";
   if (mapping.assetId !== undefined && assets.has(mapping.assetId)) return "imported";
   for (const id of [...assets].sort()) {
@@ -908,7 +910,8 @@ export async function readListingActivities(
   if (block === undefined && snapshot) {
     signal?.throwIfAborted();
     const after = await readAccounts(host).catch(() => undefined);
-    if (!after || accountsChanged(snapshot.records.map(({ account }) => account), after)) block = "unprovable";
+    const scanned = new Set(accounts.map(({ account }) => account.id));
+    if (!after || accountsChanged(snapshot.records.map(({ account }) => account), scanned, after)) block = "unprovable";
   }
   return { accounts, profiles, block };
 }
@@ -933,7 +936,7 @@ export async function readMappingDetails(host: HostPort, rows: readonly MappingP
 }
 
 export type ConfirmResult =
-  | { ok: true; listing: StoredListing }
+  | { ok: true; listing: StoredListing; cleanupWarning?: true }
   /** "changed": what the confirmation depends on changed while it ran (another tab, say): nothing more was written; try again. */
   | { ok: false; reason: OptionIssue | ChangeBlock | "not-isin" | "changed" };
 
@@ -1041,7 +1044,14 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     if ((await storageRead(host, listingKey(isin))) !== (existing ? serializeListing(existing) : null)) return { ok: false, reason: "changed" };
     if ((await storageRead(host, ownerKey)) !== isin) return { ok: false, reason: "changed" };
     await storageWrite(host, listingKey(isin), serializeListing(listing));
-    if (existing) await releaseListingOwners(host, isin, existing, listing);
+    let cleanupWarning: true | undefined;
+    if (existing) {
+      try {
+        await releaseListingOwners(host, isin, existing, listing);
+      } catch {
+        cleanupWarning = true;
+      }
+    }
     // Last, what a confirmation of the same listing would repair: the index entry and the listing's
     // owner key, should either have gone since they were written.
     await addToIndex(host, isin);
@@ -1055,7 +1065,7 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
         }
       }).catch(() => undefined);
     }
-    return { ok: true, listing };
+    return cleanupWarning ? { ok: true, listing, cleanupWarning } : { ok: true, listing };
   });
 }
 

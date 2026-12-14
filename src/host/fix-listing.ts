@@ -110,7 +110,7 @@ export function reviewListingFix(deps: HostDeps, review: ListingFixReview, signa
 }
 
 /** The page holds its write turn for the usual Forget calls and the guarded listing change. */
-export function runListingFix(deps: HostDeps, review: ListingFixReview): Promise<FixResult<StoredListing>> {
+export function runListingFix(deps: HostDeps, review: ListingFixReview) {
   return attempt(async () => {
     const { host, locks } = deps;
     const { isin, old, option, accounts } = review;
@@ -124,15 +124,17 @@ export function runListingFix(deps: HostDeps, review: ListingFixReview): Promise
       if (now.accounts.some(({ id, savedHistory }) => savedHistory && !saved.has(id))) throw new Stop("changed");
     };
     await check();
+    const { listing } = option;
+    if (!listing || (await storageRead(host, listingOwnerKey(listing.exchangeMic, listing.symbol))) !== option.ownerKeyValue) throw new Stop("changed");
     for (const id of saved) {
-      const forgotten = await forgetAccount(deps, id);
+      const forgotten = await forgetAccount(deps, id, { refuseBatch: true });
       if (forgotten.kind === "failed") throw forgotten.error;
       if (forgotten.kind === "activities-remain" || forgotten.kind === "account-hidden") throw new Stop(forgotten.kind);
-      if (forgotten.kind === "import-pending") throw new Stop("open-batch");
+      if (forgotten.kind === "import-pending" || (forgotten.kind === "stopped" && forgotten.reason === "open-batch")) throw new Stop("open-batch");
       if (forgotten.kind !== "forgotten" && forgotten.kind !== "nothing") throw new Stop("changed");
     }
     const result = await confirmListing(host, locks, isin, option, deps, { mapping: old, checkFix: check });
     if (!result.ok) throw new Stop(result.reason);
-    return result.listing;
+    return { listing: result.listing, cleanupWarning: result.cleanupWarning };
   });
 }

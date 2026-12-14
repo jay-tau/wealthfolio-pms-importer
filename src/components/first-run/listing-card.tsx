@@ -58,14 +58,15 @@ export function ListingCard({
   const currentIndex = currentListing
     ? options.findIndex((option) => option.listing && sameListing(option.listing, currentListing))
     : -1;
+  const currentLabel = currentListing && `${currentListing.exchangeMic === "XBOM" ? "BSE" : "NSE"} · ${currentListing.symbol} · Current`;
   const picked = pickedListingIndex(options, searchId, pick, currentListing && !reviewFirst ? currentIndex : suggestions?.preselected);
   const chosen = searching || picked === undefined ? undefined : options[picked];
   const manualReason = !currentListing && !searching && !suggestions?.tableDamaged && suggestions?.preselected === undefined ? suggestions?.manualReason : undefined;
   const canConfirm = !busy && chosen !== undefined && chosen.blocked.length === 0 &&
     !(currentListing && chosen.listing && sameListing(chosen.listing, currentListing));
-  const indexed = options.map((option, index) => ({ option, index }));
-  const isUsable = ({ option }: (typeof indexed)[number]) =>
-    indexed[currentIndex]?.option === option || option.blocked.every((issue) => issue === "listing-taken" || issue === "asset-taken");
+  const indexed = options.map((option, index) => ({ option, index })).filter(({ index }) => !reviewFirst || index !== currentIndex);
+  const isUsable = ({ option, index }: (typeof indexed)[number]) =>
+    index === currentIndex || option.blocked.every((issue) => issue === "listing-taken" || issue === "asset-taken");
   const usable = indexed.filter(isUsable);
   const other = indexed.filter((entry) => !isUsable(entry));
   const renderOption = ({ option: o, index: i }: (typeof indexed)[number]) => {
@@ -112,10 +113,11 @@ export function ListingCard({
           <fieldset className="flex min-w-0 flex-col gap-2">
             <legend className="sr-only">Listings</legend>
             {manualReason && <p className="text-muted-foreground text-sm">{MANUAL_LISTING_REASON[manualReason]}</p>}
-            {currentListing && currentIndex < 0 && (
+            {reviewFirst && currentLabel && <p>{currentLabel}</p>}
+            {!reviewFirst && currentLabel && currentIndex < 0 && (
               <label className="flex items-center gap-2">
                 <input type="radio" name={group} checked={picked === -1} disabled={busy} onChange={() => onPick(undefined)} />
-                <span>{currentListing.exchangeMic === "XBOM" ? "BSE" : "NSE"} · {currentListing.symbol} · Current</span>
+                <span>{currentLabel}</span>
               </label>
             )}
             {usable.length ? usable.map(renderOption) : (

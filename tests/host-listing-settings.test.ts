@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { accountKey } from "../src/core/index.ts";
 import {
-  assetIssue, confirmListing, evaluateDrop, importDrop, listMappings, listingKey, listingNameKey, listingOwnerKey, readListing, readMappingDetails, readMappingStatuses,
+  assetIssue, changeBlock, confirmListing, evaluateDrop, importDrop, listMappings, listingKey, listingNameKey, listingOwnerKey, readListing, readMappingDetails, readMappingStatuses,
   readRecord, readSettingsAccounts, sameListing, searchListings, serializeListing, suggestListings, writeRecord,
 } from "../src/host/index.ts";
 import { ETF, IND, POW, TEX, answerFirstRun, drop, statementOf, world } from "./support/host-world.ts";
@@ -198,6 +198,35 @@ test("Settings rechecks accounts after activities are read and stops an aborted 
   });
   await assert.rejects(readMappingStatuses(host, mappings, accounts, abort.signal), { name: "AbortError" });
   assert.deepEqual(host.calls, ["listActivities", "assetProfile"]);
+});
+
+test("a newly unarchived account whose activities were skipped blocks both listing proofs", async () => {
+  const w = world();
+  const { host, deps } = w;
+  const asset = host.addAsset({ symbol: "EXIND" });
+  const option = (await searchListings(host, IND, asset.symbol)).options.find(({ result }) => result.existingAssetId === asset.id)!;
+  assert.equal((await confirmListing(host, deps.locks, IND, option, deps)).ok, true);
+  const mapping = (await readListing(host, IND))!;
+  const destination = host.addAccount({ name: "EXAMPLE ARCHIVED DESTINATION", isArchived: true });
+  host.addForeignRow(destination.id, {
+    activityType: "BUY", assetId: asset.id, sourceRecordId: "addon:pms-importer:example-moved-trade",
+  });
+  assert.equal(await changeBlock(host, mapping, deps), undefined, "the unbound listing cannot see a trade while the destination stays archived");
+  for (const proof of [
+    () => changeBlock(host, mapping, deps),
+    async () => (await status(w)).block,
+  ]) {
+    destination.isArchived = true;
+    let reads = 0;
+    host.hooks.push(({ name, phase }) => {
+      if (name === "listAccounts" && phase === "before" && ++reads === 2) destination.isArchived = false;
+    });
+    const before = host.calls.length;
+    assert.equal(await proof(), "unprovable");
+    assert.equal(host.calls.slice(before).includes("listActivities"), false);
+    host.hooks.length = 0;
+  }
+  assert.equal(await changeBlock(host, mapping, deps), "imported");
 });
 
 test("an imported asset's price override keeps the next drop importable", async () => {

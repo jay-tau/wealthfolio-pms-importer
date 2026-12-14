@@ -658,7 +658,9 @@ without uninstalling it to regain access.
   mapping, which must still be the new listing, before the old key's delete (a tab that has set the
   mapping back to the old listing meanwhile keeps its key); and last, what a confirmation of the
   same listing repairs, should it have gone since it was written: the index entry, and the owner
-  key. Repair and same-listing confirmation check the bound asset's profile, its owner, the listing
+  key. If removing obsolete ownership fails, the new mapping and its owner are still checked.
+  Settings reports a verified switch and shows the cleanup warning separately.
+  Repair and same-listing confirmation check the bound asset's profile, its owner, the listing
   owner, then the exact listing fields in the stored mapping immediately before writing the owner key. A definitive
   deletion permits that repair while preserving the binding for Clear. A change found refuses the
   confirmation ("changed", or the guard's reason; try again).
@@ -714,7 +716,8 @@ without uninstalling it to regain access.
   asset whose profile has its symbol and exchange, locks a listing. Change and Fix listing check
   visible accounts, including those without an add-on record. An open batch, an unfinished
   Forget, an unreadable record, an unreadable account entry with a usable ID, a change to the
-  account list or its archive flags during the activity check, or an add-on trade whose asset
+  account list, an account that becomes visible after the scan skipped it, an account that is
+  archived by the final account read after being scanned, or an add-on trade whose asset
   cannot be identified stops the change. A batch that provably wrote nothing can be released (§7.2).
   For a listing with a recorded asset, any archived account routes the change to Fix listing for
   archive review (§7.3). A listing without a recorded asset also routes to Fix if an archived
@@ -1509,14 +1512,17 @@ PMS trades. A trade moved to an archived account without an add-on record is hid
    entries and other imports in an account block its re-import (C3). Move them to another
    Wealthfolio account before re-importing.
 4. **Forget and switch listing** names the accounts whose saved histories will go. The add-on
-   rechecks the affected accounts and the archived-account acknowledgement, runs ordinary Forget
-   under each account's lock for the accounts with saved PMS history, and repeats the proof
+   rechecks the affected accounts and the archived-account acknowledgement. Before the first
+   Forget it compares the replacement's stored owner key with the one it reviewed. It runs
+   Forget under each account's lock for the accounts with saved PMS history. If a batch appeared
+   since review, Fix stops and asks the user to finish or release it. It repeats the proof
    during the guarded listing confirmation, including before the mapping write. A changed archive
    list still containing archived accounts or any remaining add-on activities in a named account
    stop the switch. When the guide has no saved PMS history to forget it offers **Switch listing**.
    The confirmation releases the old listing and asset ownership as in §5 and leaves the assets
    themselves alone. Forget keeps the account choice. Re-import from inception for the accounts
-   whose saved PMS history was forgotten.
+   whose saved PMS history was forgotten. If removing obsolete ownership fails after the switch,
+   the guide shows the verified result and re-import steps with a separate cleanup warning.
 
 The guide keeps the choice, accounts and acknowledgement on the page. If it closes or the page
 reloads, start Fix listing again while the old trades remain. Keep the names of the accounts
@@ -1524,8 +1530,10 @@ marked as having saved PMS history. Once the imports are gone, use **Forget this
 those accounts. Use **Change** if available, or **Fix listing…** to review archived accounts.
 If a Forget was interrupted, use the same Forget action to finish it. If the mapping write
 already landed, the listing has switched. An old owner key left by a lost reply has no effect
-because the mapping no longer names it. The usual §7.2 checks apply if a different tab edits
-the listing or imports while the guide is open.
+because the mapping no longer names it. Run Fix listing in one tab. A write from another tab
+can still land after the last check (§7.2). If a late cleanup removes a re-confirmed listing's
+owner key, confirm that listing again. If a late Forget write replaces newer import history,
+delete the add-on activities in the account, finish Forget, and import again from inception.
 
 ## 8. User flow and check screen
 
@@ -1760,7 +1768,7 @@ Step 8's reading of the page:
   unsent import, then select **Change** under Settings → Confirmed listings. The panel is off while an import runs,
   and while a change is being confirmed. A listing card's button or Enter outside input method
   composition starts a search. The iframe's sandbox omits `allow-forms` in 3.13.1.
-  **Fix listing…** uses the same card and marks the current ticker. **Continue** names the
+  **Fix listing…** uses the same card and shows the current ticker as text. **Continue** names the
   archived accounts first when applicable, then names the affected accounts and explains how to
   delete the imported activities in Wealthfolio. Closing the guide or taking a write turn cancels
   any in-flight guide reads. **Check again** shows what remains. **Forget and switch listing**
@@ -1945,11 +1953,13 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   an ISIN outside the drop claiming the asset), and the final guard's own reads of owners after the
   storage keys, and the checkpoint's re-evaluation, whose reads the group didn't compare again; in
   round 8, the final check's provider requests and the account re-currencied under it.
-- **Fix listing tests** cover the unlock proof, moved trades in accounts archived before the
-  guide opens, acknowledgement again if the list changes, and a stale Check again. Browser
-  tests cover archived accounts, the manual-activity warning and the distinction between an
-  account with PMS history and an account with only a moved trade. They drive manual deletion,
-  Forget and the listing switch, then re-import. A reload test uses separate Forget and Change actions.
+- **Fix listing tests** cover the unlock proof, archived accounts, accounts unarchived during the
+  scan, and a stale Check again. They check that a changed replacement owner key or a newly
+  staged batch stops Forget, and that cleanup failure still requires verification of the new
+  mapping. Browser tests cover archive acknowledgement, the manual-activity warning and the
+  distinction between accounts with PMS history and accounts with only moved trades. They drive
+  manual deletion, Forget and the listing switch, then re-import. A reload test uses separate
+  Forget and Change actions.
   The sweep interrupts Forget and switch before and after each host call and checks that
   those same actions can finish, or that the switch already landed.
 - **Property tests with [Hegel](https://hegel.dev/)** (TypeScript):

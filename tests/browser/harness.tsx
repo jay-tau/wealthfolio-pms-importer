@@ -433,14 +433,17 @@ const harness = {
     });
   },
   /** The next call of this name rejects, as Wealthfolio unreachable would. */
-  failNext(name: string) {
+  failNext(name: string, arg?: string) {
     let done = false;
     host.hooks.push((e) => {
-      if (!done && e.phase === "before" && e.name === name) {
+      if (!done && e.phase === "before" && e.name === name && (arg === undefined || e.args[0] === arg)) {
         done = true;
         throw new Error("unreachable");
       }
     });
+  },
+  failAssetOwnerCleanup(isin: string) {
+    harness.failNext("storageDelete", assetOwnerKey(harness.mapping(isin)!.assetId!));
   },
   /** The next lock request rejects before entering the write. */
   failNextLock() {

@@ -71,7 +71,7 @@ export type ForgetOutcome =
    */
   | { kind: "import-pending"; waitMs: number; unreadable?: true }
   /** The record went away, or changed (another tab, a new import), while Forget ran: it stopped there. */
-  | { kind: "stopped"; reason: "record-gone" | "record-changed" }
+  | { kind: "stopped"; reason: "record-gone" | "record-changed" | "open-batch" }
   | { kind: "failed"; error: HostError };
 
 /** Whether the account's activities can be listed in full: Wealthfolio lists it, active and not archived. */
@@ -90,17 +90,17 @@ async function visibleActivities(host: HostPort, accountId: string): Promise<unk
   return (await visible(host, accountId)) ? rows : undefined;
 }
 
-export function forgetAccount(deps: HostDeps, accountId: string): Promise<ForgetOutcome> {
+export function forgetAccount(deps: HostDeps, accountId: string, { refuseBatch = false } = {}): Promise<ForgetOutcome> {
   return deps.locks.run(accountLockKey(accountId), async () => {
     try {
-      return await forget(deps, accountId);
+      return await forget(deps, accountId, refuseBatch);
     } catch (e) {
       return { kind: "failed", error: asHostError(e, "forget") };
     }
   });
 }
 
-async function forget(deps: HostDeps, accountId: string): Promise<ForgetOutcome> {
+async function forget(deps: HostDeps, accountId: string, refuseBatch: boolean): Promise<ForgetOutcome> {
   const { host } = deps;
   if (!validAccountId(accountId)) throw new HostError("account-malformed", { field: "id" });
   const first = await readRecord(host, accountId, deps);
@@ -109,6 +109,7 @@ async function forget(deps: HostDeps, accountId: string): Promise<ForgetOutcome>
   // submission's hold has expired (a snapshot taken before that could miss rows still to land; the
   // hold assumes its writes are done by then, spec §7.2).
   const batch = first.kind === "ok" ? first.record.batch : undefined;
+  if (refuseBatch && batch) return { kind: "stopped", reason: "open-batch" };
   if (batch?.submittedAt !== undefined && batch.submissionId !== undefined && batch.settled !== true) {
     const wait = deps.holds.remaining(PendingHolds.key(accountId, batch.submissionId), batch.submittedAt, deps.clock);
     if (wait !== undefined) return { kind: "import-pending", waitMs: wait };

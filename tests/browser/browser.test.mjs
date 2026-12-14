@@ -337,7 +337,7 @@ test("browser s01, s09, s11c–d, s13: inception, first run, check screen, impor
   assert.match(scr.verdictText, /^Matches the statement up to \d\d\/\d\d\/\d{4}$/);
   assert.match(scr.summary, /20 activities to add/);
   assert.match(scr.summary, /NSE · EXIND — EXAMPLE INDUSTRIES LTD/);
-  assert.match(scr.summary, /Listings with imported activities can't be changed/);
+  assert.match(scr.summary, /deleting and re-importing them with Fix listing… in Settings/);
   assert.match(scr.summary, /Settings → Confirmed listings/);
   assert.equal(scr.period, "These files cover 16/11/2026 to 19/11/2026.");
   const accountId = await accountOf();
@@ -750,7 +750,8 @@ async function repairDialog() {
   await card.getByRole("textbox").fill("EXFIXNEW");
   await card.getByRole("button", { name: "Search" }).click();
   await card.getByRole("radio", { name: /\bEXFIXNEW\b/ }).check();
-  assert.equal(await card.getByRole("radio", { name: /\bCurrent\b/ }).count(), 1);
+  await card.getByText("NSE · EXIND · Current", { exact: true }).waitFor();
+  assert.equal(await card.getByRole("radio", { name: /\bCurrent\b/ }).count(), 0);
   await card.getByRole("button", { name: "Continue" }).click();
   const dialog = mappingRow(ISIN.IND).getByRole("alertdialog", { name: "Fix listing" });
   await dialog.waitFor();
@@ -780,12 +781,14 @@ test("browser listings: Fix listing guides manual deletion, takes the write turn
   await dialog.getByText("PMS · 0 imported activities remaining", { exact: true }).waitFor();
   assert.notEqual(await h((id) => window.harness.record(id), accountId), null);
   await h((id) => window.harness.holdCalls("storageDelete", `account:${id}`, "forget"), accountId);
+  await h((isin) => window.harness.failAssetOwnerCleanup(isin), ISIN.IND);
   await dialog.getByRole("button", { name: "Forget and switch listing" }).click();
   await frame.waitForFunction(() => window.harness.heldCalls("forget") === 1);
   assert.equal(await frame.locator('input[type="file"]').isDisabled(), true);
   assert.equal(await button("Read Wealthfolio again").isDisabled(), true);
   await h(() => window.harness.releaseCalls("forget"));
   await frame.getByText(/Listing fixed\. Add the files/).waitFor();
+  await mappingRow(ISIN.IND).getByRole("alert").filter({ hasText: "The old listing’s ownership record may still be saved." }).waitFor();
   await mappingRow(ISIN.IND).getByRole("rowheader", { name: "EXFIXNEW" }).waitFor();
   assert.equal(await h((id) => window.harness.record(id), accountId), null);
   await mappingRow(ISIN.POW).getByRole("button", { name: /^Change listing for / }).waitFor();
