@@ -725,8 +725,12 @@ without uninstalling it to regain access.
   forgotten or deleted; or the add-on was reinstalled (which clears its storage, including asset
   bindings and records), the same listing was confirmed again, and the account holding its trades
   is archived. Plain Change can then switch the listing while that trade stays on the old asset.
+  The check also reads the accounts one at a time, so a change made in Wealthfolio while it runs
+  (an account archived during its activity read, or a trade moved between accounts it reads at
+  different times) can go unseen too; it detects archive changes only between its own snapshots.
   This is a known limitation: unarchive every account that holds PMS trades before changing a
-  listing without a recorded asset.
+  listing without a recorded asset, and leave PMS accounts and trades as they are until the change
+  completes.
 - Wealthfolio's price symbols and preferred provider are in the asset profile's `providerConfig`.
   They do not affect `assetIssue`, which checks the instrument symbol, exchange, quote currency and
   instrument type, that the contract multiplier is 1, and that quote mode is MARKET. In 3.13.1,
