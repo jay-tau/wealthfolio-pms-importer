@@ -685,7 +685,7 @@ test("browser listings: a wrong listing confirmed in the first run is changed in
   assert.match(await mappingRow(ISIN.ETF).textContent(), /A call to Wealthfolio failed \(accounts\.getAll\)\./);
   await changeListing(ISIN.ETF);
   const c = mappingRow(ISIN.ETF).locator("[data-listing-card]");
-  await c.getByText("If you moved PMS trades into an archived account, unarchive it first.", { exact: true }).waitFor();
+  await c.getByText("If an archived account holds PMS trades, unarchive it first.", { exact: true }).waitFor();
   // A typed search, by its button, in the sandboxed frame; a failed one leaves its fixed error.
   await c.getByRole("radio").first().waitFor();
   await h(() => window.harness.failNext("searchTicker"));
@@ -850,7 +850,7 @@ test("browser listings: after a guide closes, Forget and Change work after manua
   await mappingRow(ISIN.IND).getByRole("button", { name: /^Change listing for / }).click();
   const card = mappingRow(ISIN.IND).locator("[data-listing-card]");
   await card.getByRole("textbox").fill("EXFIXNEW");
-  assert.equal(await card.getByText("If you moved PMS trades into an archived account, unarchive it first.", { exact: true }).count(), 0);
+  assert.equal(await card.getByText("If an archived account holds PMS trades, unarchive it first.", { exact: true }).count(), 0);
   await card.getByRole("button", { name: "Search" }).click();
   await card.getByRole("radio", { name: /\bEXFIXNEW\b/ }).check();
   await card.getByRole("button", { name: "Confirm this listing" }).click();

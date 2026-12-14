@@ -718,10 +718,14 @@ without uninstalling it to regain access.
   cannot be identified stops the change. A batch that provably wrote nothing can be released (§7.2).
   For a listing with a recorded asset, any archived account routes the change to Fix listing for
   archive review (§7.3). A listing without a recorded asset also routes to Fix if an archived
-  account has a record. If an import stopped before recording the asset and a trade was moved to
-  an archived account without a record, Wealthfolio 3.13.1 hides that trade. Plain Change can
-  then switch the listing while the trade stays on the old asset. Unarchive any account holding
-  PMS trades before changing a listing without a recorded asset.
+  account has a record. Wealthfolio 3.13.1 hides an archived account's activities, so a PMS trade
+  in an archived account without a record goes unseen. Two ways this can happen: an import stopped
+  before recording the asset, its trade was moved to an archived account, and the source's
+  remaining imports were deleted and the source forgotten; or the add-on was reinstalled (which
+  clears its storage, including asset bindings and records) while the account holding its trades
+  was archived, and the same listing was confirmed again. Plain Change can then switch the listing
+  while the trade stays on the old asset. Unarchive any account holding PMS trades before changing
+  a listing without a recorded asset.
 - Wealthfolio's price symbols and preferred provider are in the asset profile's `providerConfig`.
   They do not affect `assetIssue`, which checks the instrument symbol, exchange, quote currency and
   instrument type, that the contract multiplier is 1, and that quote mode is MARKET. In 3.13.1,
