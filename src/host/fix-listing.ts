@@ -8,8 +8,16 @@ import {
 } from "./listings.ts";
 import { storageRead } from "./storage.ts";
 
-type FixAccount = { id: string; name: string; count: number };
-export type ListingFixReview = { isin: string; old: StoredListing; option: ListingOption; accounts: FixAccount[] };
+type FixAccount = { id: string; name: string; count: number; savedHistory: boolean; otherActivities: boolean };
+type ArchivedAccount = Pick<FixAccount, "id" | "name">;
+export type ListingFixReview = {
+  isin: string;
+  old: StoredListing;
+  option: ListingOption;
+  accounts: FixAccount[];
+  archived: ArchivedAccount[];
+  archivedAcknowledged: boolean;
+};
 type FixReason = Extract<ConfirmResult, { ok: false }>["reason"] | "account-hidden" | "activities-remain" | "target-changed";
 type FixResult<T> = { ok: true; value: T } | { ok: false; reason: FixReason };
 
@@ -56,14 +64,14 @@ async function affectedAccounts(deps: HostDeps, { isin, old, accounts }: Listing
   signal?.throwIfAborted();
   if ((await storageRead(host, listingKey(isin))) !== serializeListing(old)) throw new Stop("changed");
   const snapshot = await readSettingsAccounts(host, deps, signal);
-  const visible = new Map(snapshot.records.map(({ account }) => [account.id, account]));
+  const visible = new Map(snapshot.records.map((entry) => [entry.account.id, entry]));
   if (visible.size !== snapshot.records.length) throw new Stop("unprovable");
   const proof = await readListingActivities(host, snapshot, signal);
   if (proof.block) throw new Stop(proof.block);
-  const affected = new Set(accounts.map(({ id }) => id));
-  const counts = new Map<string, number>();
-  for (const { account, count, assets } of proof.accounts) {
-    counts.set(account.id, count);
+  const previous = new Map(accounts.map((account) => [account.id, account]));
+  const affected = new Set(previous.keys());
+  const activities = new Map(proof.accounts.map((entry) => [entry.account.id, entry]));
+  for (const { account, assets } of proof.accounts) {
     for (const id of assets) {
       const profile = proof.profiles.get(id);
       if (id === old.assetId || (profile?.instrumentSymbol === old.symbol && profile.instrumentExchangeMic === old.exchangeMic)) {
@@ -71,22 +79,33 @@ async function affectedAccounts(deps: HostDeps, { isin, old, accounts }: Listing
       }
     }
   }
-  return [...affected].sort().map((id) => {
-    const account = visible.get(id);
-    if (!account?.isActive || account.isArchived) throw new Stop("account-hidden");
-    return { id, name: account.name, count: counts.get(id) ?? 0 };
+  const current = [...affected].sort().map((id) => {
+    const entry = visible.get(id);
+    if (!entry?.account.isActive || entry.account.isArchived) throw new Stop("account-hidden");
+    const rows = activities.get(id);
+    return {
+      id, name: entry.account.name, count: rows?.count ?? 0, otherActivities: rows?.otherActivities ?? false,
+      savedHistory: entry.read.kind === "ok" || previous.get(id)?.savedHistory === true,
+    };
   });
+  const archived = snapshot.records.filter(({ account }) => account.isArchived)
+    .map(({ account: { id, name } }) => ({ id, name })).sort((a, b) => a.id.localeCompare(b.id));
+  return { accounts: current, archived };
+}
+
+function sameArchived(before: ArchivedAccount[], after: ArchivedAccount[]) {
+  return before.length === after.length && after.every(({ id, name }, index) => id === before[index].id && name === before[index].name);
 }
 
 /** Read-only, including on Check again. Keep counting the first accounts even after their old trades are gone. */
 export function reviewListingFix(deps: HostDeps, review: ListingFixReview, signal?: AbortSignal): Promise<FixResult<ListingFixReview>> {
   return attempt(async () => {
     const listing = await checkChoice(deps, review, signal);
-    const accounts = await affectedAccounts(deps, review, signal);
-    if (!accounts.length) throw new Stop("changed");
+    const { accounts, archived } = await affectedAccounts(deps, review, signal);
+    const archivedAcknowledged = review.archivedAcknowledged && sameArchived(review.archived, archived);
     signal?.throwIfAborted();
     const ownerKeyValue = await storageRead(deps.host, listingOwnerKey(listing.exchangeMic, listing.symbol));
-    return { ...review, accounts, option: { ...review.option, ownerKeyValue } };
+    return { ...review, accounts, archived, archivedAcknowledged, option: { ...review.option, ownerKeyValue } };
   });
 }
 
@@ -95,14 +114,17 @@ export function runListingFix(deps: HostDeps, review: ListingFixReview): Promise
   return attempt(async () => {
     const { host, locks } = deps;
     const { isin, old, option, accounts } = review;
-    if (!accounts.length || accounts.some(({ count }) => count !== 0)) throw new Stop("activities-remain");
+    if (accounts.some(({ count }) => count !== 0)) throw new Stop("activities-remain");
+    const saved = new Set(accounts.filter(({ savedHistory }) => savedHistory).map(({ id }) => id));
     const check = async () => {
-      const now = await affectedAccounts(deps, review);
-      if (now.some(({ count }) => count !== 0)) throw new Stop("activities-remain");
       await checkChoice(deps, review);
+      const now = await affectedAccounts(deps, review);
+      if (now.archived.length && (!review.archivedAcknowledged || !sameArchived(review.archived, now.archived))) throw new Stop("archived");
+      if (now.accounts.some(({ count }) => count !== 0)) throw new Stop("activities-remain");
+      if (now.accounts.some(({ id, savedHistory }) => savedHistory && !saved.has(id))) throw new Stop("changed");
     };
     await check();
-    for (const { id } of accounts) {
+    for (const id of saved) {
       const forgotten = await forgetAccount(deps, id);
       if (forgotten.kind === "failed") throw forgotten.error;
       if (forgotten.kind === "activities-remain" || forgotten.kind === "account-hidden") throw new Stop(forgotten.kind);

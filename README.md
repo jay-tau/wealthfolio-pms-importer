@@ -112,24 +112,28 @@ select **Change** to check that listing directly before the card opens.
 If you imported on the wrong listing:
 
 1. Under **Settings → Confirmed listings**, choose **Fix listing…**, pick the correct listing,
-   and select **Continue**. Keep the names of the affected accounts shown.
-2. Unarchive any accounts holding PMS trades, including accounts you moved trades into.
-   In Wealthfolio, open **Activities**, choose each affected account in the **Account** filter,
-   and enter **Edit mode**. Select only this add-on's imported activities, then choose
-   **Delete** and **Save**. Leave activities you entered separately unselected and unlinked
-   so they stay. Edits and notes on imported activities go with them. Wealthfolio can also
-   delete linked transfers, both sides of conversions, and other grouped activities. Use
-   **Unlink transfer** before deleting a transfer whose other side you want to keep. Leave
-   any group you're unsure about in place.
-3. Return to the guide and select **Check again** to see how many imports remain. Once none
-   remain, choose **Forget and switch listing**. Your account choices and other confirmed
-   listings stay.
-4. Add the reports from each affected account's inception and import again.
+   and select **Continue**. A listing with a saved asset needs Fix listing while any account
+   is archived.
+2. If the guide lists archived accounts, unarchive those holding PMS trades in Wealthfolio and
+   select **Check again**. Continue once the list is empty or you can confirm that none of the
+   accounts still listed holds PMS trades.
+3. **Deleting an activity also deletes any activities linked to it, even in other accounts. Leave
+   alone any group containing an activity you want to keep.** In Wealthfolio, open **Activities**,
+   use the **Account** filter for each affected account, and enter **Edit mode**. Select only this
+   add-on's imported activities, then choose **Delete** and **Save**. Leave activities you entered
+   separately unselected and unlinked so they stay. Edits and notes on imported activities go
+   with them.
+4. Return to the guide and select **Check again**. When no imports remain, choose
+   **Forget and switch listing**, or **Switch listing** if there is no saved PMS history to forget.
+   Manual entries and other imports block re-import into an account whose PMS history was forgotten.
+   Move them to another Wealthfolio account before re-importing.
+5. Re-import from inception for the accounts whose saved PMS history was forgotten. Accounts
+   that only received moved trades have no PMS history to forget or re-import.
 
-If the guide closes, start **Fix listing…** again while the old trades remain. For any affected
-accounts whose imports you already removed, use **Forget this account…**. When all affected
-accounts are cleared and forgotten, use **Change** on the listing. Finish or release any unfinished
-import before changing the listing.
+If the guide closes, start **Fix listing…** again while the old trades remain. For affected
+accounts marked as having saved PMS history, use **Forget this account…** after deleting their
+imports. Use **Change** when it becomes available, or open **Fix listing…** again to review archived
+accounts. Finish or release any unfinished import before changing the listing.
 
 Use **Read Wealthfolio again** above the table to refresh Settings, including after deleting
 activities and forgetting the account in another tab.

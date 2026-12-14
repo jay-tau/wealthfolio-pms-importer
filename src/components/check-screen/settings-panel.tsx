@@ -27,6 +27,7 @@ interface Row {
 /** A fixed text: a host error's own, or a fixed sentence (never a thrown value's text). */
 const errorText = (e: unknown) => (e instanceof HostError ? e.message : "Wealthfolio couldn't be reached. Try again.");
 function fixFailure(reason: Extract<Awaited<ReturnType<typeof runListingFix>>, { ok: false }>["reason"]): string {
+  if (reason === "archived") return "Review the archived accounts before switching. Choose Check again.";
   if (reason === "account-hidden") return "Unarchive or activate the account in Wealthfolio, then check again.";
   if (reason === "activities-remain") return "Imported activities remain. Choose Check again to see what’s left.";
   if (reason === "target-changed") return "The replacement changed in Wealthfolio. Pick the listing again.";
@@ -41,7 +42,7 @@ const sortValue: Record<Column, (row: MappingStatus) => string> = {
   Name: (row) => row.name ?? "",
   Exchange: exchange,
   ISIN: (row) => row.isin,
-  "Status/Action": (row) => row.locked ? TEXT.lockedListing : "Change",
+  "Status/Action": (row) => row.locked ? TEXT.lockedListing : row.archiveReview ? "Fix listing" : "Change",
 };
 
 type Confirmation = { ok: boolean; text: string };
@@ -81,11 +82,15 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
   readSignal: () => AbortSignal | undefined;
   onReadFailure: () => void;
 }) {
-  const { isin, listing, name, locked, prices, bseScrip } = row;
+  const { isin, listing, name, locked, archiveReview, prices, bseScrip } = row;
   const [phase, setPhase] = useState<"idle" | "checking" | "open">("idle");
   const [said, setSaid] = useState<string | undefined>(undefined);
   const [mode, setMode] = useState<"change" | "fix">("change");
   const [preview, setPreview] = useState<ListingFixReview>();
+  const needsArchiveReview = preview && preview.archived.length > 0 && !preview.archivedAcknowledged;
+  const remaining = preview?.accounts.some(({ count }) => count > 0);
+  const history = preview?.accounts.filter(({ savedHistory }) => savedHistory) ?? [];
+  const otherActivities = history.filter((account) => account.otherActivities);
   const [card, setCard] = useState<{ suggestions?: ListingSuggestions; pick?: ListingPick; searching: boolean; search: number; problem?: string }>({ searching: false, search: 0 });
   const [busy, setBusy] = useState(false);
   const latest = useRef(0);
@@ -147,7 +152,7 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
     try {
       const block = await changeBlock(deps.host, listing, deps, active);
       if (!active()) return;
-      if (mode === "fix" ? block !== "imported" : block !== undefined) {
+      if (mode === "fix" ? block !== "imported" && block !== "archived" : block !== undefined) {
         setSaid(block ? changeBlockText(block) : "This listing can now be changed. Read Wealthfolio again.");
         setPhase("idle");
         return;
@@ -162,13 +167,16 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
       finish();
     }
   };
-  const reviewFix = async (option: ListingOption, accounts = preview?.accounts ?? []) => {
+  const reviewFix = async (option: ListingOption) => {
     const before = expected.current;
     if (!before || !canOpen()) return;
     const { active, finish, signal } = startRead();
     setCard((c) => ({ ...c, searching: true, problem: undefined }));
     try {
-      const result = await reviewListingFix(deps, { isin, old: before, option, accounts }, signal);
+      const result = await reviewListingFix(deps, {
+        isin, old: before, option, accounts: preview?.accounts ?? [],
+        archived: preview?.archived ?? [], archivedAcknowledged: preview?.archivedAcknowledged ?? false,
+      }, signal);
       if (!active()) return;
       if (result.ok) setPreview(result.value);
       else setCard((c) => ({ ...c, problem: fixFailure(result.reason) }));
@@ -192,7 +200,9 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
         listingChanged = r.ok;
         if (r.ok) {
           close();
-          onConfirmation({ ok: true, text: "Listing fixed. Add the files from each affected account’s inception and import again." });
+          onConfirmation({ ok: true, text: review.accounts.some(({ savedHistory }) => savedHistory)
+            ? "Listing fixed. Add the files from the inception of each account whose PMS history was forgotten and import again."
+            : "Listing fixed." });
         } else {
           setCard((c) => ({ ...c, problem: fixFailure(r.reason) }));
           mappingChanged = r.reason === "changed";
@@ -243,18 +253,19 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
         <td className="px-2 py-2">{isin}</td>
         <td className="px-2 py-2 [overflow-wrap:anywhere]">
           {locked && <p>{TEXT.lockedListing}</p>}
+          {archiveReview && <p>{changeBlockText("archived")}</p>}
           {!locked && notChecked && <p>{TEXT.listingNotChecked}</p>}
           {prices?.symbols.map(({ provider, symbol }) => (
             <p key={provider} className="text-muted-foreground">{TEXT.listingPrices(symbol)} · {provider}</p>
           ))}
           {prices?.needsSave && <p className="text-muted-foreground">{TEXT.listingPriceSave}</p>}
-          {!locked && !blocked && phase !== "open" && (
+          {!locked && !archiveReview && !blocked && phase !== "open" && (
             <Button type="button" size="sm" variant="outline" aria-label={`Change listing for ${isin}`}
               data-change-listing disabled={off || phase === "checking"} onClick={() => void open("change")}>
               Change
             </Button>
           )}
-          {locked && canFix && phase !== "open" && (
+          {(locked || archiveReview) && canFix && phase !== "open" && (
             <Button type="button" size="sm" variant="outline" aria-label={`Fix listing for ${isin}`}
               disabled={off || phase === "checking"} onClick={() => void open("fix")}>Fix listing…</Button>
           )}
@@ -271,25 +282,47 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
               {phase === "open" && preview && (
                 <div role="alertdialog" aria-label="Fix listing" className="flex flex-col gap-2 rounded border p-3">
                   <p className="font-medium">Switch from {listing.symbol} to {preview.option.listing?.symbol}?</p>
-                  <ul className="list-disc pl-5">
-                    {preview.accounts.map(({ id, count, name }) => <li key={id}>{name} · {count} {count === 1 ? "imported activity" : "imported activities"} remaining</li>)}
-                  </ul>
-                  {preview.accounts.some(({ count }) => count > 0) ? (
-                    <>
-                      <p>Unarchive any accounts holding PMS trades first.</p>
-                      <p>In Wealthfolio, open <strong>Activities</strong> and use the <strong>Account</strong> filter for each account above. In <strong>Edit mode</strong>, select only the activities imported by this add-on. Choose <strong>Delete</strong>, then <strong>Save</strong>.</p>
-                      <p>Wealthfolio can also delete linked transfers, both sides of conversions, and other grouped activities. Use <strong>Unlink transfer</strong> first if you need to keep the other side. Leave any group you’re unsure about in place.</p>
-                      <p>Leave activities you entered separately unselected and unlinked so they stay. Edits and notes on imported activities go with them.</p>
-                    </>
-                  ) : (
-                    <p>Forget the saved import history for these accounts and switch the listing. Your account choices stay. You’ll then re-import from each account’s inception.</p>
+                  {preview.archived.length > 0 && (
+                    <fieldset className="flex flex-col gap-2">
+                      <legend className="font-medium">Archived accounts</legend>
+                      <ul className="list-disc pl-5">{preview.archived.map(({ id, name }) => <li key={id}>{name}</li>)}</ul>
+                      <p>Unarchive these accounts in Wealthfolio and choose Check again, or confirm that they hold no PMS trades.</p>
+                      <label className="flex items-start gap-2">
+                        <input type="checkbox" checked={preview.archivedAcknowledged} disabled={off || card.searching}
+                          onChange={(event) => setPreview({ ...preview, archivedAcknowledged: event.currentTarget.checked })} />
+                        None of these archived accounts holds PMS trades
+                      </label>
+                    </fieldset>
                   )}
-                  <p>If the guide closes, remember these accounts. After deleting their imports, use <strong>Forget this account…</strong> for each, then <strong>Change</strong> on the listing.</p>
+                  {!needsArchiveReview && (
+                    <>
+                      {preview.accounts.length > 0 && <ul className="list-disc pl-5">
+                        {preview.accounts.map(({ id, count, name, savedHistory }) =>
+                          <li key={id}><span>{name} · {count} {count === 1 ? "imported activity" : "imported activities"} remaining</span>{savedHistory && " · saved PMS history"}</li>)}
+                      </ul>}
+                      {remaining ? (
+                        <>
+                          <p>Deleting an activity also deletes any activities linked to it, even in other accounts. Leave alone any group containing an activity you want to keep.</p>
+                          <p>In Wealthfolio, open <strong>Activities</strong> and use the <strong>Account</strong> filter for each account above. In <strong>Edit mode</strong>, select only the activities imported by this add-on. Choose <strong>Delete</strong>, then <strong>Save</strong>.</p>
+                          <p>Leave activities you entered separately unselected and unlinked so they stay. Edits and notes on imported activities go with them.</p>
+                        </>
+                      ) : history.length > 0 && (
+                        <>
+                          <p>Forget the saved PMS history for {history.map(({ name }) => name).join(", ")} and switch the listing. Your account choices stay.</p>
+                          <p>{otherActivities.length > 0 && `Other activities remain in ${otherActivities.map(({ name }) => name).join(", ")}. `}Manual entries and other imports block re-import. Move them to another Wealthfolio account before re-importing.</p>
+                        </>
+                      )}
+                      {history.length > 0 &&
+                        <p>If the guide closes after you delete the imports, use <strong>Forget this account…</strong> for the accounts marked as having saved PMS history. Then use <strong>Change</strong> if available, or open <strong>Fix listing…</strong> again.</p>}
+                    </>
+                  )}
                   {card.problem && <p role="alert" className="text-sm text-destructive">{card.problem}</p>}
                   <div className="flex flex-wrap gap-2">
                     <Button type="button" variant="outline" disabled={off || card.searching} onClick={() => void reviewFix(preview.option)}>Check again</Button>
-                    {!preview.accounts.some(({ count }) => count > 0) && !card.problem &&
-                      <Button type="button" variant="destructive" disabled={off || card.searching} onClick={() => void confirm(preview.option, preview)}>Forget and switch listing</Button>}
+                    {!needsArchiveReview && !remaining && !card.problem &&
+                      <Button type="button" variant="destructive" disabled={off || card.searching} onClick={() => void confirm(preview.option, preview)}>
+                        {history.length > 0 ? "Forget and switch listing" : "Switch listing"}
+                      </Button>}
                     <Button type="button" variant="outline" disabled={off} onClick={close}>Close</Button>
                   </div>
                 </div>
@@ -525,7 +558,6 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
     (sort.ascending ? 1 : -1) * value(a).localeCompare(value(b)) || a.isin.localeCompare(b.isin));
   const block = listingsFailed ? undefined : status?.block;
   const notChecked = block === "unprovable";
-  const archivedHistory = base?.accounts?.records.some(({ account, read }) => account.isArchived && read.kind !== "none");
   const blocked = status === undefined || (block !== undefined && !notChecked);
   return (
     <section aria-label={TEXT.settingsTitle} aria-busy={disabled || busy || changing} className="flex flex-col gap-3 border-t pt-4">
@@ -577,9 +609,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
       )}
       {base && !listingsFailed && mappings.length === 0 && <p className="text-sm">{TEXT.noListings}</p>}
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
-        {block && <p role="status">{notChecked
-          ? archivedHistory ? "Unarchive the account in Wealthfolio before changing or fixing listings." : TEXT.listingChangesUnproven
-          : changeBlockText(block)}</p>}
+        {block && <p role="status">{notChecked ? TEXT.listingChangesUnproven : changeBlockText(block)}</p>}
         <button type="button" className="underline" disabled={off} onClick={() => {
           if (!canOpen()) return;
           setAccountReadBackFailed(false);

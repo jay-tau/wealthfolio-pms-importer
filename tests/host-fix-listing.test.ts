@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { accountKey, serializeRecord } from "../src/core/index.ts";
 import { runListingFix } from "../src/host/fix-listing.ts";
-import { assetOwnerKey, changeBlock, confirmListing, forgetAccount, readListing, readRecord, writeRecord } from "../src/host/index.ts";
+import { assetOwnerKey, changeBlock, confirmListing, forgetAccount, listingOwnerKey, readListing, readRecord, writeRecord } from "../src/host/index.ts";
 import { assertListingFixed, listingRepairWorld } from "./support/fix-listing.ts";
 import { IND, drop } from "./support/host-world.ts";
 
@@ -12,6 +12,8 @@ test("Fix listing recounts every affected account after the user deletes its imp
   const first = await f.review();
   assert.equal(first.ok, true);
   assert.deepEqual(first.value.accounts.map(({ id, count }) => [id, count]), f.affected.map((id) => [id, f.host.addonRows(id).length]));
+  assert.deepEqual(first.value.accounts.map(({ savedHistory, otherActivities }) => [savedHistory, otherActivities]),
+    [[true, true], [false, false]], "the moved trade has no history and the manual buy is in the saved PMS account");
   assert.deepEqual(await runListingFix(f.deps, first.value), { ok: false, reason: "activities-remain" });
   assert.equal(f.host.snapshot(), before);
 
@@ -27,6 +29,8 @@ test("Fix listing recounts every affected account after the user deletes its imp
   const clear = await f.review(remaining.value);
   assert.equal(clear.ok, true);
   assert.deepEqual(clear.value.accounts.map(({ count }) => count), [0, 0]);
+  assert.equal(clear.value.accounts[0].otherActivities, true, "the manual buy still blocks re-import");
+  assert.equal(clear.value.accounts[1].savedHistory, false);
   assert.equal((await runListingFix(f.deps, clear.value)).ok, true);
   await assertListingFixed(f);
 });
@@ -120,20 +124,65 @@ for (const reason of ["open-batch", "forgetting", "unreadable", "archived", "unp
     } else {
       f.host.addForeignRow(f.id, { activityType: "BUY", assetId: undefined, sourceRecordId: "addon:pms-importer:example-unbound" });
     }
-    const expected = reason === "open-batch" || reason === "forgetting" ? reason : "unprovable";
+    const expected = reason === "open-batch" || reason === "forgetting" || reason === "archived" ? reason : "unprovable";
     assert.equal(await changeBlock(f.host, f.old, f.deps), expected);
-    assert.deepEqual(await f.review(first.value), { ok: false, reason: expected });
+    assert.deepEqual(await f.review(first.value), { ok: false, reason: reason === "archived" ? "account-hidden" : expected });
   });
 }
 
-test("unrelated archived accounts do not block, but a known affected account must stay visible", async () => {
+test("Fix listing requires a known affected account to stay visible", async () => {
   const f = await listingRepairWorld();
   const moved = f.host.accounts.find(({ id }) => id === f.affected[1])!;
-  f.host.addAccount({ isArchived: true });
   const first = await f.review();
   assert.equal(first.ok, true);
   moved.isArchived = true;
   assert.deepEqual(await f.review(first.value), { ok: false, reason: "account-hidden" });
+});
+
+test("an archived destination without a record blocks plain Change and is named before the first Fix", async () => {
+  const f = await listingRepairWorld();
+  const dest = f.host.accounts.find(({ id }) => id === f.affected[1])!;
+  dest.isArchived = true;
+  f.deleteImports(f.id);
+  assert.equal(await changeBlock(f.host, f.old, f.deps), "archived");
+  assert.deepEqual(await confirmListing(f.host, f.deps.locks, IND, f.option, f.deps, { mapping: f.old }), { ok: false, reason: "archived" });
+  const first = await f.review();
+  assert.equal(first.ok, true);
+  assert.deepEqual(first.value.archived, [{ id: dest.id, name: dest.name }]);
+  assert.equal(first.value.archivedAcknowledged, false);
+  assert.deepEqual(await runListingFix(f.deps, first.value), { ok: false, reason: "archived" });
+  assert.equal(f.host.addonRows(dest.id).length, 1);
+  dest.isArchived = false;
+  const next = await f.review(first.value);
+  assert.equal(next.ok, true);
+  assert.deepEqual(next.value.archived, []);
+  assert.deepEqual(next.value.accounts.map(({ id, count }) => [id, count]), [[dest.id, 1]]);
+});
+
+test("Forget and switch rechecks which archived accounts were acknowledged before writing the mapping", async () => {
+  const f = await listingRepairWorld(false);
+  f.host.addAccount({ name: "EXAMPLE ARCHIVED", isArchived: true });
+  const first = await f.review();
+  assert.equal(first.ok, true);
+  f.deleteImports(f.id);
+  const clear = await f.review({ ...first.value, archivedAcknowledged: true });
+  assert.equal(clear.ok, true);
+  assert.equal(clear.value.archivedAcknowledged, true);
+  const { exchangeMic, symbol } = f.option.listing!;
+  const ownerKey = listingOwnerKey(exchangeMic, symbol);
+  const late = f.host.addAccount({ name: "EXAMPLE LATER ARCHIVED" });
+  f.host.hooks.push(({ name, phase, args }) => {
+    if (name === "storageSet" && phase === "after" && args[0] === ownerKey) late.isArchived = true;
+  });
+  assert.deepEqual(await runListingFix(f.deps, clear.value), { ok: false, reason: "archived" });
+  assert.deepEqual(await readListing(f.host, IND), f.old);
+  f.host.hooks.length = 0;
+  const next = await f.review(clear.value);
+  assert.equal(next.ok, true);
+  assert.equal(next.value.archivedAcknowledged, false);
+  assert.equal(next.value.archived.length, 2);
+  assert.equal((await runListingFix(f.deps, { ...next.value, archivedAcknowledged: true })).ok, true);
+  await assertListingFixed(f);
 });
 
 test("Fix listing leaves history intact if the replacement disappeared before the final action", async () => {

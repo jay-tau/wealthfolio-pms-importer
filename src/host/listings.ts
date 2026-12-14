@@ -669,9 +669,10 @@ export type ChangeBlock =
   /** An account the add-on keeps a record for has an unfinished import, whose plan hash names its listings. */
   | "open-batch"
   | "forgetting"
+  /** Plain Change needs a view of archived accounts that could hold imported trades. */
+  | "archived"
   /**
-   * Absence can't be shown: an account with a record is archived (its activities aren't listed), its
-   * record can't be read, it was archived while its activities were read, an account entry can't be
+   * Absence can't be shown: a record can't be read, an account was archived while its activities were read, an account entry can't be
    * read, or an add-on trade's asset can't be placed (no asset ID, or a profile without its symbol
    * and exchange).
    */
@@ -682,9 +683,10 @@ const identity = (v: unknown): v is string => tidy(v);
 
 const unreadableAccounts = (list: AccountList) => [...list.unusableIds].some(validAccountId);
 
-function accountsChanged(before: readonly HostAccount[], checked: readonly string[], after: AccountList): boolean {
-  return unreadableAccounts(after) || checked.some((id) => after.accounts.find((a) => a.id === id)?.isArchived !== false)
-    || after.accounts.some((a) => !before.some((b) => b.id === a.id));
+function accountsChanged(before: readonly HostAccount[], after: AccountList): boolean {
+  const archived = new Map(before.map((account) => [account.id, account.isArchived]));
+  return unreadableAccounts(after) || before.length !== after.accounts.length
+    || after.accounts.some((account) => archived.get(account.id) !== account.isArchived);
 }
 
 /**
@@ -701,7 +703,7 @@ export async function changeBlock(host: HostPort, mapping: StoredListing, sessio
   // such an entry can be gone from the list by then, its activities never read.
   if (unreadableAccounts(list)) return "unprovable";
   const assets = new Set<string>();
-  const read: string[] = [];
+  let archiveReview = false;
   for (const account of list.accounts) {
     if (!active()) return;
     const record = await readRecord(host, account.id, session);
@@ -709,7 +711,7 @@ export async function changeBlock(host: HostPort, mapping: StoredListing, sessio
     if (record.kind === "ok" && record.record.forgetting) return "forgetting";
     if (record.kind === "ok" && record.record.batch) return "open-batch";
     if (account.isArchived) {
-      if (record.kind === "ok") return "unprovable";
+      archiveReview ||= mapping.assetId !== undefined || record.kind === "ok";
       continue;
     }
     if (!active()) return;
@@ -720,12 +722,12 @@ export async function changeBlock(host: HostPort, mapping: StoredListing, sessio
       if (r.accountId !== account.id || !validAssetId(r.assetId)) return "unprovable";
       assets.add(r.assetId);
     }
-    read.push(account.id);
   }
   // Archived while its activities were read, the account's rows would have been hidden; one listed
   // (or readable) only now had none of its activities read.
   if (!active()) return;
-  if (accountsChanged(list.accounts, read, await readAccounts(host))) return "unprovable";
+  if (accountsChanged(list.accounts, await readAccounts(host))) return "unprovable";
+  if (archiveReview) return "archived";
   if (mapping.assetId !== undefined && assets.has(mapping.assetId)) return "imported";
   for (const id of [...assets].sort()) {
     if (!active()) return;
@@ -762,11 +764,12 @@ export async function readSettingsAccounts(host: HostPort, session: Session, sig
   return { records, unreadable: unreadableAccounts(list), block };
 }
 
-type ListingPageBlock = Exclude<ChangeBlock, "imported">;
+type ListingPageBlock = Exclude<ChangeBlock, "imported" | "archived">;
 
 export interface MappingStatus extends ListingMapping {
   name?: string;
   locked: boolean;
+  archiveReview?: boolean;
   bseScrip?: string;
   prices?: { symbols: PriceSymbol[]; needsSave: boolean };
 }
@@ -774,6 +777,7 @@ export interface MappingStatus extends ListingMapping {
 export interface ListingActivityAccount {
   account: HostAccount;
   count: number;
+  otherActivities: boolean;
   assets: Set<string>;
 }
 
@@ -834,6 +838,8 @@ export async function readMappingStatuses(
 ): Promise<{ rows: MappingProof[]; block?: ListingPageBlock }> {
   if (!mappings.length) return { rows: [] };
   const { profiles, block } = await readListingActivities(host, snapshot, signal, onMatch);
+  const archived = snapshot?.records.filter(({ account }) => account.isArchived) ?? [];
+  const archivedHistory = archived.some(({ read }) => read.kind === "ok");
   const byListing = new Map<string, HostAsset | undefined>();
   for (const profile of profiles.values()) {
     const symbol = profile?.instrumentSymbol;
@@ -848,7 +854,8 @@ export async function readMappingStatuses(
     const profileRead = assetId !== undefined && profiles.has(assetId);
     const profile = assetId === undefined ? byListing.get(key) : profiles.get(assetId);
     const locked = profileRead || byListing.has(key) || (block !== undefined && assetId !== undefined);
-    return { isin, listing, locked, profileRead, ...mappingProfileDetails(profile) };
+    const archiveReview = archivedHistory || (assetId !== undefined && archived.length > 0);
+    return { isin, listing, locked, profileRead, ...(archiveReview ? { archiveReview } : {}), ...mappingProfileDetails(profile) };
   });
   return { rows, block };
 }
@@ -860,20 +867,15 @@ export async function readListingActivities(
 ) {
   let block: ListingPageBlock | undefined = snapshot?.block ?? (!snapshot || snapshot.unreadable ? "unprovable" : undefined);
   const accounts: ListingActivityAccount[] = [];
-  const checked: string[] = [];
   for (const { account, read } of snapshot?.records ?? []) {
     if (read.kind === "unreadable") {
       block ??= "unprovable";
       continue;
     }
-    if (account.isArchived !== false) {
-      if (read.kind === "ok") block ??= "unprovable";
-      continue;
-    }
+    if (account.isArchived) continue;
     signal?.throwIfAborted();
     const activities = await listActivitiesOf(host, account.id).catch(() => undefined);
     if (!activities) block ??= "unprovable";
-    else checked.push(account.id);
     const assets = new Set<string>();
     let count = 0;
     for (const row of activities ?? []) {
@@ -885,7 +887,7 @@ export async function readListingActivities(
       if (!validAssetId(r.assetId)) block ??= "unprovable";
       else assets.add(r.assetId);
     }
-    if (count > 0) accounts.push({ account, count, assets });
+    if (activities) accounts.push({ account, count, assets, otherActivities: activities.length > count });
   }
   const profiles = new Map<string, HostAsset | undefined>();
   const trades = new Set(accounts.flatMap(({ assets }) => [...assets]));
@@ -906,7 +908,7 @@ export async function readListingActivities(
   if (block === undefined && snapshot) {
     signal?.throwIfAborted();
     const after = await readAccounts(host).catch(() => undefined);
-    if (!after || accountsChanged(snapshot.records.map(({ account }) => account), checked, after)) block = "unprovable";
+    if (!after || accountsChanged(snapshot.records.map(({ account }) => account), after)) block = "unprovable";
   }
   return { accounts, profiles, block };
 }
@@ -981,6 +983,7 @@ export function repairListing(host: HostPort, locks: KeyedQueue, isin: string, l
  */
 export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, option: ListingOption, session?: Session, expected?: {
   mapping: StoredListing | undefined;
+  /** Fix checks the affected accounts and the archived-account acknowledgement together. */
   checkFix?: () => Promise<void>;
 }): Promise<ConfirmResult> {
   return locks.run(LISTINGS_LOCK, async () => {
@@ -998,8 +1001,8 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     }
     const fixed = await listingChoiceIssue(host, isin, option);
     if (fixed || !listing) return { ok: false, reason: fixed ?? "no-canonical" };
-    await expected?.checkFix?.();
-    if (existing) {
+    if (expected?.checkFix) await expected.checkFix();
+    else if (existing) {
       const block = await changeBlock(host, existing, session);
       if (block) return { ok: false, reason: block };
     }
@@ -1025,8 +1028,8 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     // chosen existing asset's owner; the index, which must still list the ISIN; the mapping itself;
     // and last, immediately before the write, the raw owner key.
     groupStarts("mapping");
-    await expected?.checkFix?.();
-    if (existing) {
+    if (expected?.checkFix) await expected.checkFix();
+    else if (existing) {
       const block = await changeBlock(host, existing, session);
       if (block) return { ok: false, reason: block };
     }

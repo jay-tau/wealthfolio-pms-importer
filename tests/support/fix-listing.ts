@@ -40,7 +40,9 @@ export async function listingRepairWorld(multiple = true) {
   const assets = structuredClone(host.assets);
   const records = new Map([...host.storage].filter(([key]) => key.startsWith("account:") || key.startsWith("client:")));
   const intervals = record.record.intervalDates.map((date) => intervalKey(id, record.record.generation, date));
-  const review = (previous?: ListingFixReview) => reviewListingFix(deps, previous ?? { isin: IND, old, option, accounts: [] });
+  const review = (previous?: ListingFixReview) => reviewListingFix(deps, previous ?? {
+    isin: IND, old, option, accounts: [], archived: [], archivedAcknowledged: false,
+  });
   const deleteImports = (accountId: string) => {
     const ids = new Set(host.addonRows(accountId).map(({ id }) => id));
     host.rows = host.rows.filter(({ id }) => !ids.has(id));

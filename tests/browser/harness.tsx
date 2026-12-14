@@ -323,6 +323,18 @@ const harness = {
   addForeignRow(accountId: string) {
     host.addForeignRow(accountId);
   },
+  moveTradeToArchivedAccount(accountId: string, isin: string, name: string) {
+    const account = host.addAccount({ name, isArchived: true });
+    const assetId = JSON.parse(host.storage.get(listingKey(isin))!).assetId;
+    host.addonRows(accountId).find((row) => row.assetId === assetId)!.accountId = account.id;
+    return account.id;
+  },
+  addArchivedAccount(name: string) {
+    host.addAccount({ name, isArchived: true });
+  },
+  unarchiveAccount(accountId: string) {
+    host.accounts.find(({ id }) => id === accountId)!.isArchived = false;
+  },
   deleteImportedRows(accountId: string, count?: number) {
     const ids = new Set(host.addonRows(accountId).slice(0, count ?? Infinity).map(({ id }) => id));
     host.rows = host.rows.filter(({ id }) => !ids.has(id));

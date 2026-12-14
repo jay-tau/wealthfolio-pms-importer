@@ -764,9 +764,8 @@ test("browser listings: Fix listing guides manual deletion, takes the write turn
   const dialog = await repairDialog();
   const count = await h((id) => window.harness.addonRows(id), accountId);
   await dialog.getByText(`PMS · ${count} imported activities remaining`, { exact: true }).waitFor();
-  assert.match(await dialog.textContent(), /Unarchive any accounts holding PMS trades/);
+  assert.match(await dialog.textContent(), /Deleting an activity also deletes any activities linked to it, even in other accounts/);
   assert.match(await dialog.textContent(), /Activities.*Account.*Edit mode.*Delete.*Save/);
-  assert.match(await dialog.textContent(), /linked transfers, both sides of conversions/);
   assert.equal(await dialog.getByRole("button", { name: "Forget and switch listing" }).count(), 0);
   assert.equal(await h(() => window.harness.snapshot()), before);
 
@@ -792,6 +791,47 @@ test("browser listings: Fix listing guides manual deletion, takes the write turn
   await imports("s01-inception", "s01", { firstRun: false });
   assert.equal(await accountOf(), accountId);
   assert.ok((await h((id) => window.harness.tradeSymbols(id), accountId)).includes("EXFIXNEW"));
+});
+
+test("browser listings: Fix lists archives first and limits Forget and re-import to saved PMS accounts", { skip }, async () => {
+  await reset();
+  const { accountId } = await imports("s01-inception", "s01");
+  const destination = await h(({ id, isin }) => {
+    window.harness.addAsset({ symbol: "EXFIXNEW" });
+    window.harness.addForeignRow(id);
+    window.harness.addArchivedAccount("Example Empty Archive");
+    const destination = window.harness.moveTradeToArchivedAccount(id, isin, "Example Moved Trade");
+    window.harness.reload();
+    return destination;
+  }, { id: accountId, isin: ISIN.IND });
+  const row = mappingRow(ISIN.IND);
+  await row.getByText(/There are archived accounts that may hold PMS trades/).waitFor();
+  assert.equal(await row.getByRole("button", { name: /^Change listing for / }).count(), 0);
+  const dialog = await repairDialog();
+  const archives = dialog.getByRole("group", { name: "Archived accounts" });
+  await archives.getByText("Example Moved Trade", { exact: true }).waitFor();
+  await archives.getByText("Example Empty Archive", { exact: true }).waitFor();
+  assert.equal(await dialog.getByText(/Deleting an activity also deletes/).count(), 0);
+  await h((id) => window.harness.unarchiveAccount(id), destination);
+  await dialog.getByRole("button", { name: "Check again" }).click();
+  await archives.getByText("Example Moved Trade", { exact: true }).waitFor({ state: "detached" });
+  await archives.getByRole("checkbox", { name: "None of these archived accounts holds PMS trades" }).check();
+  await dialog.getByText("Example Moved Trade · 1 imported activity remaining", { exact: true }).waitFor();
+  await h(({ id, moved }) => {
+    window.harness.deleteImportedRows(id);
+    window.harness.deleteImportedRows(moved);
+  }, { id: accountId, moved: destination });
+  await dialog.getByRole("button", { name: "Check again" }).click();
+  await dialog.getByText("Example Moved Trade · 0 imported activities remaining", { exact: true }).waitFor();
+  await dialog.getByText(/Forget the saved PMS history for PMS and switch the listing/).waitFor();
+  await dialog.getByText(/Other activities remain in PMS. Manual entries and other imports block re-import/).waitFor();
+  const historyNote = dialog.getByText(/If the guide closes/);
+  assert.match(await historyNote.textContent(), /accounts marked as having saved PMS history/);
+  assert.match(await dialog.getByText(/Example Moved Trade · 0 imported activities remaining/).textContent(), /^Example Moved Trade · 0 imported activities remaining$/);
+  await dialog.getByRole("button", { name: "Forget and switch listing" }).click();
+  await frame.getByText(/Listing fixed. Add the files/).waitFor();
+  await row.getByRole("rowheader", { name: "EXFIXNEW" }).waitFor();
+  assert.equal(await h((id) => window.harness.record(id), accountId), null);
 });
 
 test("browser listings: after a guide closes, Forget and Change work after manual deletion", { skip }, async () => {

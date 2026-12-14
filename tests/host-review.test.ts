@@ -262,7 +262,7 @@ test("review: no mapping changes while any batch is open or an account with a re
     assert.deepEqual([recordOf(c.w, c.accountId)!.to, recordOf(c.w, c.accountId)!.batch], ["2026-11-19", undefined]);
     // Archived, an account with a record can't show it holds none of this listing's trades.
     c.w.host.accounts.find((a) => a.id === c.accountId)!.isArchived = true;
-    assert.equal(await changeBlock(c.w.host, { ...(await readListing(c.w.host, TEX)) ?? { ...EXIND, symbol: "EXTEX" } }), "unprovable");
+    assert.equal(await changeBlock(c.w.host, { ...(await readListing(c.w.host, TEX)) ?? { ...EXIND, symbol: "EXTEX" } }), "archived");
     assert.deepEqual(await releaseBatch(c.w.deps, c.accountId), { kind: "nothing" });
   }
   // A batch that wrote rows can't be released.
