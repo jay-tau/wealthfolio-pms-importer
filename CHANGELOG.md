@@ -42,19 +42,20 @@ table and a way to fix a wrong listing after import.
 
 - **Name the new account.** The first run lets you name the account the statements go to, with
   "PMS" filled in. (#22)
-- **Clearer listing choices.** A card without a picked listing says why, a line counts the
-  securities that still need a pick, and the check screen lists the listings an import will lock.
+- **Clearer listing choices.** When a card has eligible results and no automatic pick, it explains
+  why. The check screen lists traded listings with no imported activities recorded in that check.
   (#22)
-- **A Confirmed listings table.** Settings lists confirmed listings in a table you can sort. Rows
-  with imported activities are marked locked and show the price symbol set in Wealthfolio, with
-  how to change it there. (#23)
-- **Fix listing….** If you imported on the wrong listing, **Fix listing…** in Settings guides you
-  through deleting the imported activities in Wealthfolio, then forgets the account's history and
-  switches the listing, so you can import again from the start. The add-on never deletes
-  activities itself. (#24)
+- **A Confirmed listings table.** Settings has a sortable table of confirmed listings. It shows
+  configured price symbol overrides when available. (#23)
+- **Fix the wrong listing.** Use **Fix listing…** in Settings to switch a listing after import.
+  Re-import from inception for each account whose saved PMS history was forgotten. (#24)
 
 ### Upgrading
 
+- **Keep your saved data.** Use **Install from File** over the existing add-on to keep your
+  confirmed listings, account choices and import history. (#24)
+- **Activities access.** Listing checks now read activities in unarchived accounts, including
+  accounts you never selected for import. (#24)
 - **Archived accounts.** Wealthfolio hides archived accounts' activities from add-ons. Before
   changing or fixing a listing, unarchive any account that holds PMS trades. (#24)
 
