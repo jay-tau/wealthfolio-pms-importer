@@ -242,7 +242,7 @@ export function forgetText(o: ForgetOutcome): string {
     case "account-hidden": return FORGET_OUTCOMES.accountHidden;
     case "import-pending": return FORGET_OUTCOMES.pending(duration(o.waitMs));
     case "stopped": return FORGET_OUTCOMES.stopped;
-    case "failed": return `${o.error.message} ${o.recordGone ? FORGET_OUTCOMES.forgotten : FORGET_OUTCOMES.failed}`;
+    case "failed": return `${o.error.message} ${o.recordState === "gone" ? FORGET_OUTCOMES.forgotten : FORGET_OUTCOMES.failed}`;
   }
 }
 

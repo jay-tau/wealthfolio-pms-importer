@@ -124,7 +124,9 @@ for (const failure of ["refused delete", "lost delete reply", "lost delete and r
     assert.ok("error" in result);
     assert.equal(result.error, error);
     assert.equal(result.mappingWrite, false);
-    assert.deepEqual(result.completed, failure === "lost delete reply" ? [{ id: f.id, name: clear.value.accounts[0].name }] : []);
+    const account = { id: f.id, name: clear.value.accounts[0].name };
+    assert.deepEqual(result.completed, failure === "lost delete reply" ? [account] : []);
+    assert.deepEqual(result.pending, failure === "lost delete and read-back replies" ? account : undefined);
     assert.equal(readBackLocked, true);
     assert.equal(f.host.storage.has(key), !deleteLands);
     assert.deepEqual(await readListing(f.host, IND), f.old);

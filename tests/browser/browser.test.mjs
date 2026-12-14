@@ -897,6 +897,38 @@ test("browser listings: Fix keeps the first forgotten account after the second F
   await reimport.waitFor({ timeout: 5000 });
 });
 
+for (const deleteLands of [true, false]) {
+  test(`browser listings: Fix resolves a pending Forget when Check again finds the record ${deleteLands ? "gone" : "present"}`, { skip }, async () => {
+    await reset();
+    const { accountId } = await imports("s01-inception", "s01");
+    await h(() => window.harness.addAsset({ symbol: "EXFIXNEW" }));
+    const dialog = await repairDialog();
+    await clearRepairActivities(dialog, accountId);
+    await h(({ id, deleteLands }) => window.harness.interruptFinalForget(id, deleteLands), { id: accountId, deleteLands });
+    const finish = dialog.getByRole("button", { name: "Forget and switch listing" });
+    await finish.click();
+
+    const row = mappingRow(ISIN.IND);
+    const reimport = row.getByText("Re-import from inception for PMS.", { exact: true });
+    const check = dialog.getByRole("button", { name: "Check again" });
+    await frame.getByText("Couldn't read the accounts with a saved history.", { exact: true }).waitFor();
+    assert.equal(await reimport.count(), 0);
+    assert.equal((await h((id) => window.harness.record(id), accountId)) === null, deleteLands);
+
+    await check.click();
+    if (deleteLands) {
+      await reimport.waitFor({ timeout: 5000 });
+    } else {
+      await dialog.getByRole("alert").filter({ hasText: /Forget/ }).waitFor();
+      assert.equal((await h((id) => window.harness.forgetInAnotherTab(id), accountId)).kind, "forgotten");
+      await check.click();
+    }
+    await finish.click();
+    await row.getByRole("rowheader", { name: "EXFIXNEW" }).waitFor();
+    assert.equal(await reimport.count(), deleteLands ? 1 : 0);
+  });
+}
+
 test("browser listings: Fix shows no recovery notice for another tab’s switch before Forget", { skip }, async () => {
   await reset();
   const { accountId } = await imports("s01-inception", "s01");

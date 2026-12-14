@@ -204,7 +204,7 @@ test("texts: durations, days, and every outcome of Forget and release in fixed w
     [{ kind: "activities-remain", count: 2 }, FORGET_OUTCOMES.activitiesRemain(2)], [{ kind: "account-hidden" }, FORGET_OUTCOMES.accountHidden],
     [{ kind: "import-pending", waitMs: 90_000 }, FORGET_OUTCOMES.pending("1 min 30 s")], [{ kind: "stopped", reason: "record-gone" }, FORGET_OUTCOMES.stopped],
     [{ kind: "failed", error }, `${error.message} ${FORGET_OUTCOMES.failed}`],
-    [{ kind: "failed", error, recordGone: true }, `${error.message} ${FORGET_OUTCOMES.forgotten}`],
+    [{ kind: "failed", error, recordState: "gone" }, `${error.message} ${FORGET_OUTCOMES.forgotten}`],
   ];
   for (const [o, want] of forget) assert.equal(forgetText(o), want);
   const release: [ReleaseOutcome, string][] = [

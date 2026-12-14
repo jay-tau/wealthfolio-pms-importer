@@ -72,7 +72,7 @@ export type ForgetOutcome =
   | { kind: "import-pending"; waitMs: number; unreadable?: true }
   /** The record went away, or changed (another tab, a new import), while Forget ran: it stopped there. */
   | { kind: "stopped"; reason: "record-gone" | "record-changed" | "open-batch" }
-  | { kind: "failed"; error: HostError; recordGone?: true };
+  | { kind: "failed"; error: HostError; recordState?: "gone" | "unknown" };
 
 /** Whether the account's activities can be listed in full: Wealthfolio lists it, active and not archived. */
 async function visible(host: HostPort, accountId: string): Promise<boolean> {
@@ -143,8 +143,10 @@ async function forget(deps: HostDeps, accountId: string, refuseBatch: boolean): 
       return { kind: "forgotten" };
     } catch (e) {
       const error = asHostError(e, "forget");
-      const recordGone = (await readRecordText(host, accountId, deps).catch(() => undefined)) === null;
-      return recordGone ? { kind: "failed", error, recordGone: true } : { kind: "failed", error };
+      const record = await readRecordText(host, accountId, deps).catch(() => undefined);
+      if (record === null) return { kind: "failed", error, recordState: "gone" };
+      if (record === undefined) return { kind: "failed", error, recordState: "unknown" };
+      return { kind: "failed", error };
     }
   };
   if (first.kind === "unreadable") {
