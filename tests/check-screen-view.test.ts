@@ -220,7 +220,7 @@ test("texts: durations, days, and every outcome of Forget and release in fixed w
 });
 
 test("listing changes: a block's fixed reason, a change's outcome, in the confirmation's own words", () => {
-  assert.equal(changeBlockText("imported"), "This security has imported activities, so its listing can't be changed.");
+  assert.equal(changeBlockText("imported"), "This security has imported activities. Use Fix listing… in Settings to change its listing.");
   assert.equal(changeBlockText("open-batch"), CONFIRM_REFUSED["open-batch"]);
   assert.equal(changeBlockText("unprovable"), CONFIRM_REFUSED.unprovable);
   const listing = { symbol: "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" };

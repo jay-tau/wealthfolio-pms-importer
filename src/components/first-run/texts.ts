@@ -28,7 +28,7 @@ export const manualListingCount = (count: number) => count === 1 ? "1 security s
   : `${count} securities still need you to pick a listing`;
 
 export const CONFIRM_REFUSED: Record<Refusal, string> = {
-  imported: "This security has imported activities, so its listing can't be changed.",
+  imported: "This security has imported activities. Use Fix listing… in Settings to change its listing.",
   "open-batch": "An import is unfinished, so listings can't be changed until it's finished or released.",
   forgetting: "Finish the account’s Forget action before changing listings.",
   archived: "There are archived accounts that may hold PMS trades. Use Fix listing in Settings.",

@@ -253,7 +253,7 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
         <td className="px-2 py-2">{isin}</td>
         <td className="px-2 py-2 [overflow-wrap:anywhere]">
           {locked && <p>{TEXT.lockedListing}</p>}
-          {archiveReview && <p>{changeBlockText("archived")}</p>}
+          {archiveReview && <p>{canFix ? changeBlockText("archived") : TEXT.archivedMayHoldTrades}</p>}
           {!locked && notChecked && <p>{TEXT.listingNotChecked}</p>}
           {prices?.symbols.map(({ provider, symbol }) => (
             <p key={provider} className="text-muted-foreground">{TEXT.listingPrices(symbol)} · {provider}</p>

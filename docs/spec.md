@@ -1653,8 +1653,8 @@ the listing or imports while the guide is open.
    A saved asset binding or a stored trade found for this drop counts as a recorded import. An
    asset named only in an unfinished batch does not count. The list shows the exchange and ticker
    ("NSE · TICKER" or "BSE · TICKER") and the name from the statement. Before a new import, it
-   says that listings with imported activities stay locked and points to Settings → Confirmed
-   listings to check any wrong listing. On recovery it explains
+   says that fixing a listing after import means deleting and re-importing its activities with Fix
+   listing…, and points to Settings → Confirmed listings to check any wrong listing first. On recovery it explains
    that Settings blocks changes while the import is unfinished. The screen leaves out an empty
    list and hides the list while an import runs and after an import fails, until a fresh evaluation.
 4. **Import.** One button, disabled while any check fails. Then §7.2 steps 3–4, the host check (§6)
