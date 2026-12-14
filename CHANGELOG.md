@@ -33,6 +33,47 @@ marker lines (`<!--` in a code span is text); no line is only `=` or `-`. Code b
 with ```` ``` ```` or `~~~` at the start of the line, never indented or inside a list item, and end
 at a fence of the same character at the start of a line, at least as long.
 
+## [0.3.0] - 2026-12-14
+
+Fixes from testing 0.2.1: a name for the new account, clearer listing choices, a Confirmed listings
+table and a way to fix a wrong listing after import.
+
+### Highlights
+
+- **Name the new account.** The first run lets you name the account the statements go to, with
+  "PMS" filled in. (#22)
+- **Clearer listing choices.** During import setup, a listing card with eligible results but no
+  automatic pick explains why. (#22)
+- **A Confirmed listings table.** Settings has a sortable table of confirmed listings. It shows
+  configured price symbol overrides when available. (#23)
+- **Fix the wrong listing.** Use **Fix listing…** in Settings to switch a listing after import.
+  Re-import from inception for each account whose saved PMS history was forgotten. (#24)
+
+### Upgrading
+
+- **Keep your saved data.** Use **Install from File** over the existing add-on to keep your
+  confirmed listings, account choices and import history. (#24)
+- **Activities access.** Listing checks now read activities in unarchived accounts, including
+  accounts you never selected for import. (#24)
+- **Archived accounts.** Wealthfolio hides archived accounts' activities from add-ons. Before
+  changing or fixing a listing, unarchive any account that holds PMS trades. (#24)
+
+<!-- begin generated: upgrading -->
+<!-- end generated: upgrading -->
+
+### Improvements
+
+<!-- begin generated: improvements -->
+- **import:** name the new account, explain unpicked listings, warn before listings lock (#22)
+- **settings:** sortable confirmed-listings table with each listing's price symbol (#23)
+- **settings:** fix a wrong listing after import with a guided start-over (#24)
+<!-- end generated: improvements -->
+
+### Fixes
+
+<!-- begin generated: fixes -->
+<!-- end generated: fixes -->
+
 ## [0.2.1] - 2026-12-13
 
 Fixes from the second import with real statements: an easier import page and plainer listing cards.
