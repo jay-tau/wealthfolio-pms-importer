@@ -823,9 +823,8 @@ test("browser listings: Fix reports a written switch when its final checks fail"
   const row = mappingRow(ISIN.IND);
   await row.getByRole("rowheader", { name: "EXFIXNEW" }).waitFor();
   await dialog.waitFor({ state: "detached" });
-  const notice = row.getByRole("alert").filter({ hasText: "The listing switch was written, but its final checks didn’t finish." });
+  const notice = row.getByRole("alert").filter({ hasText: /^The replacement listing was found\. Its final checks are still unverified\.$/ });
   await notice.waitFor({ timeout: 5000 });
-  assert.match(await notice.textContent(), /Press Read Wealthfolio again\./);
   await row.getByRole("alert").filter({ hasText: "Re-import from inception for PMS." }).waitFor();
   assert.equal(await frame.getByText(/Listing fixed\./).count(), 0);
   assert.equal(await h((id) => window.harness.record(id), accountId), null);
@@ -854,7 +853,9 @@ for (const failure of ["verification", "lost reply", "rejected write"]) {
 
     const written = failure !== "rejected write";
     await row.getByRole("rowheader", { name: written ? "EXFIXNEW" : "EXIND" }).waitFor();
-    const resolved = row.getByRole("alert").filter({ hasText: written ? "The listing switch was written" : "The selected replacement wasn’t found" });
+    const resolved = row.getByRole("alert").filter({ hasText: written
+      ? /^The replacement listing was found\. Its final checks are still unverified\.$/
+      : "The selected replacement wasn’t found" });
     await resolved.waitFor({ timeout: 5000 });
     assert.equal(await frame.getByText(/Listing fixed\./).count(), 0);
     await dropFiles(S01());

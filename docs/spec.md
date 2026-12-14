@@ -1443,6 +1443,10 @@ more. If it's interrupted:
   [0, 0], and its fresh record gets a new generation. Nothing needs deleting first. The old keys
   stay in storage, unread (a few small values).
 
+If the final record delete reports an error, Forget reads the record back under the account lock.
+It keeps the original error and reports the history cleared if that read shows the record is gone.
+Fix then includes that account in its re-import instructions and stops before switching the listing.
+
 Step 7 readings. A record the add-on can't read (§7.2: not one it wrote, a timezone this runtime
 doesn't know included) names no generation or dates, and whether it holds a submission that may
 still land can't be known (a marked record reformatted reads as unreadable): so Forget waits the
@@ -1532,9 +1536,10 @@ PMS trades. A trade moved to an archived account without an add-on record is hid
    user dismisses the notice or leaves the page. If Fix tried to write the replacement or finished
    any Forget but could not read back the result, the notice asks the user to press **Read
    Wealthfolio again** to see whether the replacement was saved. The next successful listing
-   read resolves that part of the notice. Reading the replacement alone does not verify its
-   index and ownership checks. A listing changed by another tab before this attempt does any
-   Forget or tries to write a mapping does not trigger a Fix notice.
+   read resolves that part of the notice. If it finds the replacement, the notice says the
+   replacement was found and its final checks are still unverified. A listing changed by
+   another tab before this attempt does any Forget or tries to write a mapping does not trigger
+   a Fix notice.
 
 The guide keeps the choice, accounts and acknowledgement on the page. If it closes or the page
 reloads, start Fix listing again while the old trades remain. Keep the names of the accounts

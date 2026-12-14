@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { accountKey, serializeRecord } from "../src/core/index.ts";
 import { runListingFix } from "../src/host/fix-listing.ts";
-import { assetOwner, assetOwnerKey, changeBlock, confirmListing, forgetAccount, listingKey, listingOwner, listingOwnerKey, readListing, readRecord, releaseBatch, serializeListing, writeRecord } from "../src/host/index.ts";
+import { HostError, accountLockKey, assetOwner, assetOwnerKey, changeBlock, confirmListing, forgetAccount, listingKey, listingOwner, listingOwnerKey, readListing, readRecord, releaseBatch, serializeListing, writeRecord } from "../src/host/index.ts";
 import { assertListingFixed, listingRepairWorld } from "./support/fix-listing.ts";
 import { IND, drop } from "./support/host-world.ts";
 
@@ -92,6 +92,44 @@ test("Fix returns the first completed Forget when a later Forget fails", async (
   assert.equal((await readRecord(f.host, second)).kind, "ok");
   assert.deepEqual(await readListing(f.host, IND), f.old);
 });
+
+for (const failure of ["refused delete", "lost delete reply", "lost delete and read-back replies"]) {
+  test(`Fix reads the account record after ${failure} and keeps the original error`, async () => {
+    const f = await listingRepairWorld(false);
+    const first = await f.review();
+    assert.equal(first.ok, true);
+    f.deleteImports(f.id);
+    const clear = await f.review(first.value);
+    assert.equal(clear.ok, true);
+
+    const key = accountKey(f.id);
+    const deleteLands = failure !== "refused delete";
+    const error = new HostError("host-call", { call: "storage.delete" });
+    let deleteRejected = false;
+    let readBackLocked: boolean | undefined;
+    f.host.hooks.push(({ name, phase, args }) => {
+      if (args[0] !== key) return;
+      if (name === "storageDelete" && phase === (deleteLands ? "after" : "before")) {
+        deleteRejected = true;
+        throw error;
+      }
+      if (name === "storageGet" && phase === "before" && deleteRejected) {
+        readBackLocked = f.deps.locks.busy(accountLockKey(f.id));
+        if (failure === "lost delete and read-back replies") throw new Error("unreachable");
+      }
+    });
+
+    const result = await runListingFix(f.deps, clear.value);
+    assert.equal(result.ok, false);
+    assert.ok("error" in result);
+    assert.equal(result.error, error);
+    assert.equal(result.mappingWrite, false);
+    assert.deepEqual(result.completed, failure === "lost delete reply" ? [{ id: f.id, name: clear.value.accounts[0].name }] : []);
+    assert.equal(readBackLocked, true);
+    assert.equal(f.host.storage.has(key), !deleteLands);
+    assert.deepEqual(await readListing(f.host, IND), f.old);
+  });
+}
 
 test("Fix listing keeps the account choice and imports from inception on the replacement", async () => {
   const f = await listingRepairWorld(false);

@@ -56,7 +56,7 @@ type FixNotice = {
 
 const fixText = {
   unknown: "The listing switch may not have been saved. Press Read Wealthfolio again to see the listing.",
-  written: "The listing switch was written, but its final checks didn’t finish. Press Read Wealthfolio again.",
+  written: "The replacement listing was found. Its final checks are still unverified.",
   other: "The selected replacement wasn’t found. Check the listing before importing.",
   verified: "Listing fixed.",
 };

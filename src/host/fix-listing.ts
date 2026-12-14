@@ -129,12 +129,12 @@ export function runListingFix(deps: HostDeps, review: ListingFixReview) {
     const { listing } = option;
     if (!listing || (await storageRead(host, listingOwnerKey(listing.exchangeMic, listing.symbol))) !== option.ownerKeyValue) throw new Stop("changed");
     for (const [id, name] of saved) {
-      const forgotten = await forgetAccount(deps, id, { refuseBatch: true });
-      if (forgotten.kind === "failed") throw forgotten.error;
-      if (forgotten.kind === "activities-remain" || forgotten.kind === "account-hidden") throw new Stop(forgotten.kind);
-      if (forgotten.kind === "import-pending" || (forgotten.kind === "stopped" && forgotten.reason === "open-batch")) throw new Stop("open-batch");
-      if (forgotten.kind !== "forgotten" && forgotten.kind !== "nothing") throw new Stop("changed");
-      if (forgotten.kind === "forgotten") completed.push({ id, name });
+      const outcome = await forgetAccount(deps, id, { refuseBatch: true });
+      if (outcome.kind === "forgotten" || (outcome.kind === "failed" && outcome.recordGone)) completed.push({ id, name });
+      if (outcome.kind === "failed") throw outcome.error;
+      if (outcome.kind === "activities-remain" || outcome.kind === "account-hidden") throw new Stop(outcome.kind);
+      if (outcome.kind === "import-pending" || (outcome.kind === "stopped" && outcome.reason === "open-batch")) throw new Stop("open-batch");
+      if (outcome.kind !== "forgotten" && outcome.kind !== "nothing") throw new Stop("changed");
     }
     const result = await confirmListing(host, locks, isin, option, deps, {
       mapping: old, checkFix: check, onMappingWrite: () => { mappingWrite = true; },
