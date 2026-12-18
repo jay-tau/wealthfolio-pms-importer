@@ -347,6 +347,11 @@ The check runs the pull request's own copy of its workflow and script, so in a p
 outside contributor that touches `.github/`, `scripts/check-pr-title.mjs` or `.node-version`, read
 those changes before trusting the check.
 
+The **Workflow lint** check (`.github/workflows/arbitre.yml`) runs
+[arbitre](https://github.com/jdx/arbitre) on the workflows with its default rules, offline, and
+annotates the pull request with what it finds. To run it before pushing, install arbitre and run
+`arbitre` at the repository's root.
+
 ## Releasing
 
 Each release's section in [CHANGELOG.md](CHANGELOG.md) is its release notes, in the style of

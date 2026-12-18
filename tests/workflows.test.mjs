@@ -18,29 +18,115 @@ test("every external action is pinned to a commit, with its tag in a comment", (
   }
 });
 
-// The steps of each checkout, up to the next step.
-const steps = (text, action) => text.split(/\n(?=\s*- )/).filter((step) => step.includes(`uses: ${action}@`));
+// A workflow's text without comments: whole-line ones, and trailing ones after a space.
+const uncommented = (text) => text.replace(/^[ \t]*#.*\n?/gm, "").replace(/[ \t]+#.*$/gm, "");
+
+// The steps that use an action, each up to the next step, without comments.
+const steps = (text, action) => uncommented(text).split(/\n(?=\s*- )/).filter((step) => step.includes(`uses: ${action}@`));
 
 test("checkouts don't keep the token, and Node and pnpm come from the repository's pins", () => {
   for (const [file, text] of workflows) {
-    for (const step of steps(text, "actions/checkout")) assert.match(step, /persist-credentials: false/, file);
+    for (const step of steps(text, "actions/checkout")) assert.match(step, /^\s+persist-credentials:\s*false\s*$/m, file);
     for (const step of steps(text, "actions/setup-node")) assert.match(step, /node-version-file: \.node-version/, file);
     for (const step of steps(text, "pnpm/action-setup")) assert.doesNotMatch(step, /version:/, file);
     assert.doesNotMatch(text, /node-version:/, file);
   }
 });
 
-test("every job that runs steps has a timeout and sets up Node", () => {
+test("every job that runs steps has a timeout, and every job that runs scripts sets up Node", () => {
   for (const [file, text] of workflows) {
-    const jobs = text.slice(text.indexOf("\njobs:")).split(/\n(?= {2}[\w-]+:\n)/).slice(1);
+    const code = uncommented(text);
+    const jobs = code.slice(code.indexOf("\njobs:")).split(/\n(?= {2}[\w-]+:\n)/).slice(1);
     assert.ok(jobs.length > 0, file);
     for (const job of jobs) {
       if (!job.includes("steps:")) continue;
       const name = job.trim().split(":")[0];
       assert.match(job, /timeout-minutes: \d+/, `${file}: ${name}`);
-      assert.match(job, /uses: actions\/setup-node@/, `${file}: ${name}`);
+      if (/^\s+(?:- )?run:/m.test(job)) assert.match(job, /uses: actions\/setup-node@/, `${file}: ${name}`);
     }
   }
+});
+
+const workflow = (name) => {
+  const text = workflows.find(([f]) => f === name)?.[1];
+  assert.ok(text, `no ${name}`);
+  return text;
+};
+
+// The tests below read the workflows as text, so the workflows keep to plain block style: no quoted
+// keys, and no flow mapping ({...}) other than an empty one.
+test("the workflows use plain block style, so these tests can read them as text", () => {
+  for (const [file, text] of workflows) {
+    const code = text.replace(/\$\{\{.*?\}\}/g, "EXPR");
+    assert.doesNotMatch(code, /^\s*(?:-\s+)?["'][^"'\n]*["']\s*:/m, `${file}: a quoted key`);
+    assert.doesNotMatch(code, /^\s*(?:-\s+)?(?:[\w-]+\s*:\s*)?\{(?!\}\s*(?:#.*)?$)/m, `${file}: a flow mapping`);
+  }
+});
+
+// Each workflow's concurrency group and cancel-in-progress, exactly as written. A pull request's
+// first attempt shares its pull request's group; anything else gets its run's own.
+const FIRST_PR_ATTEMPT_OR_RUN = "github.event.pull_request.number && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || github.run_id";
+const ON_PULL_REQUESTS = "${{ github.event_name == 'pull_request' }}";
+const CONCURRENCY = {
+  "ci.yml": [`ci-\${{ ${FIRST_PR_ATTEMPT_OR_RUN} }}`, ON_PULL_REQUESTS],
+  "arbitre.yml": [`workflow-lint-\${{ ${FIRST_PR_ATTEMPT_OR_RUN} }}`, ON_PULL_REQUESTS],
+  "release.yml": ["release-${{ github.ref }}", "false"],
+  "pr-title.yml": ["pr-title-${{ github.event.pull_request.number }}", "true"],
+};
+
+test("only a pull request's new run cancels its older CI or lint run; re-runs, main and the release get their own groups", () => {
+  assert.deepEqual(workflows.map(([f]) => f).sort(), Object.keys(CONCURRENCY).sort(), "every workflow's group is listed");
+  for (const [file, text] of workflows) {
+    assert.equal(text.match(/^ *concurrency *:/gm)?.length, 1, `${file}: one concurrency block`);
+    const block = /^concurrency:\n {2}group: (.*)\n {2}cancel-in-progress: (.*)\n(?! {2}\S)/m.exec(text);
+    assert.ok(block, `${file}: a top-level group and cancel-in-progress, nothing else`);
+    assert.deepEqual([block[1], block[2]], CONCURRENCY[file], file);
+  }
+  // No workflow's prefix starts another's, so no two workflows share a group. That includes CI
+  // called by the release, where github.workflow names the caller.
+  const prefixes = Object.values(CONCURRENCY).map(([group]) => group.slice(0, group.indexOf("$")));
+  prefixes.forEach((a, i) => prefixes.forEach((b, j) => assert.ok(i === j || !a.startsWith(b), `${a} starts with ${b}`)));
+});
+
+test("a tag run restores no pnpm cache, so a poisoned entry can't reach the published zip", () => {
+  const notOnTags = "${{ github.ref_type != 'tag' && 'pnpm' || '' }}";
+  // Action inputs are case-insensitive (GitHub passes them as INPUT_<NAME>). The steps come without
+  // comments.
+  const values = (step, key) => [...step.matchAll(new RegExp(`^\\s*${key}\\s*:\\s*(.*?)\\s*$`, "gim"))].map((m) => m[1]);
+  const off = (value) => ["false", "'false'", '"false"'].includes(value);
+  assert.equal(steps(workflow("ci.yml"), "actions/setup-node").length, 2, "both CI jobs set up Node");
+  for (const [file, text] of workflows) {
+    for (const step of steps(text, "actions/setup-node")) {
+      // CI caches pnpm except on a tag run (the release's call). The release runs only on tags,
+      // and the other workflows install nothing, so they don't cache.
+      assert.deepEqual(values(step, "cache"), file === "ci.yml" ? [notOnTags] : [], file);
+      assert.ok(values(step, "package-manager-cache").every(off), `${file}: package-manager-cache can only turn caching off`);
+      // On the release's path, setup-node's automatic caching (npm only today) is off too, so a
+      // newer setup-node that also caches pnpm by itself doesn't restore a cache on a tag run.
+      if (file === "ci.yml" || file === "release.yml") {
+        assert.equal(values(step, "package-manager-cache").length, 1, `${file}: package-manager-cache: false`);
+      }
+    }
+    for (const step of steps(text, "pnpm/action-setup")) assert.ok(values(step, "cache").every(off), `${file}: pnpm/action-setup's cache`);
+    assert.doesNotMatch(uncommented(text), /actions\/cache/i, file);
+  }
+});
+
+test("the workflow lint can only read, and keeps the token away from arbitre", () => {
+  const lint = workflow("arbitre.yml");
+  const code = lint.replace(/^\s*#.*$/gm, "");
+  const bare = uncommented(lint);
+  assert.doesNotMatch(bare, /pull_request_target|workflow_run/);
+  assert.deepEqual(bare.match(/^ *permissions *:.*$/gm), ["permissions: {}", "    permissions:"]);
+  assert.match(bare, /\n {4}permissions:\n {6}contents: read\n {4}steps:\n/);
+  // Two steps, the checkout and arbitre, with no script. arbitre runs once and offline: with online
+  // "false" the action's wrapper unsets the token before it runs arbitre. The step takes no other
+  // input, and nothing in the workflow hands a token on.
+  assert.equal(bare.match(/^ {6}- /gm)?.length, 2, "two steps");
+  assert.equal(bare.match(/jdx\/arbitre/g)?.length, 1, "arbitre runs once");
+  assert.doesNotMatch(bare, /\brun\s*:/);
+  assert.match(code, /uses: jdx\/arbitre@[0-9a-f]{40} # v\d+\.\d+\.\d+\n {8}with:\n {10}online: "false"\n$/);
+  assert.doesNotMatch(bare, /token|secrets|\benv\s*:/i);
 });
 
 test("the release publishes only a tag on main that still names the built commit", () => {

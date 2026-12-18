@@ -1,0 +1,34 @@
+name: Workflow lint
+
+# arbitre (https://github.com/jdx/arbitre) checks the workflows for mistakes and security holes,
+# with its default rules, and annotates the pull request with what it finds.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}
+
+# As in ci.yml: a pull request's new run (a push or a reopen) cancels its older run, and every other
+# run (a re-run or a push to main) gets a group of its own.
+concurrency:
+  group: workflow-lint-${{ github.event.pull_request.number && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  arbitre:
+    name: arbitre
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Pinning the action pins arbitre's version too, and that release is immutable, so the
+      # binary it downloads can't change. With "false" the checks stay offline, and the action's
+      # wrapper (scripts/action.bash) unsets the token before it runs arbitre.
+      - uses: jdx/arbitre@89e2bcc95c89e7d4509061a19636c436f808a726 # v3.0.0
+        with:
+          online: "false"
