@@ -10,12 +10,13 @@ on:
 permissions:
   contents: read
 
-# A new push to a pull request cancels that pull request's older run. Every other run (a push to
-# main, or the release's call) gets a group of its own, so it never waits for or replaces another.
-# The prefix isn't github.workflow, which names the caller in the release's call.
+# A new push to a pull request cancels that pull request's older run. A re-run cancels nothing: it
+# waits for a newer run of its pull request to finish. Every other run (a push to main, or the
+# release's call) gets a group of its own, so it never waits for or replaces another. The prefix
+# isn't github.workflow, which names the caller in the release's call.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
 
 # Every external action is pinned to a commit, with its tag in a comment; Renovate updates both.
 # Node's version is in .node-version and pnpm's in package.json's packageManager.

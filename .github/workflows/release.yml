@@ -10,7 +10,10 @@ permissions:
   contents: read
 
 # A second run for the same tag waits for the first one to finish; runs for different tags don't
-# wait for each other. The group differs from CI's, which the ci job calls.
+# wait for each other. GitHub keeps one waiting run per group, so a third run would replace a
+# waiting second one; with tags protected from updates and deletion (see README, Release setup),
+# only a re-run can start another run for a tag. The group differs from CI's, which the ci job
+# calls.
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false

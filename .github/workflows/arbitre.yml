@@ -9,10 +9,11 @@ on:
 
 permissions: {}
 
-# A new push to a pull request cancels that pull request's older run.
+# As in ci.yml: a new push to a pull request cancels that pull request's older run, a re-run
+# cancels nothing, and a push to main gets a group of its own.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: workflow-lint-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
 
 jobs:
   arbitre:
@@ -26,8 +27,8 @@ jobs:
         with:
           persist-credentials: false
       # Pinning the action pins arbitre's version too, and that release is immutable, so the
-      # binary it downloads can't change. "false" keeps the checks offline and the token away
-      # from arbitre.
+      # binary it downloads can't change. With "false" the checks stay offline, and the action's
+      # wrapper (scripts/action.bash) unsets the token before it runs arbitre.
       - uses: jdx/arbitre@89e2bcc95c89e7d4509061a19636c436f808a726 # v3.0.0
         with:
           online: "false"
