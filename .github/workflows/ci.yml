@@ -21,7 +21,8 @@ concurrency:
 # Every external action is pinned to a commit, with its tag in a comment; Renovate updates both.
 # Node's version is in .node-version and pnpm's in package.json's packageManager.
 # A tag run (the release's call) restores no pnpm cache, so a poisoned cache entry can't reach the
-# published zip. setup-node caches automatically only for npm, and pnpm/action-setup not at all.
+# published zip. setup-node's automatic caching (npm only today) is off on CI and the release, and
+# pnpm/action-setup doesn't cache by default.
 
 jobs:
   test:
@@ -38,6 +39,7 @@ jobs:
         with:
           node-version-file: .node-version
           cache: ${{ github.ref_type != 'tag' && 'pnpm' || '' }}
+          package-manager-cache: false
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       # The first-run components' interaction tests run in Playwright's Chromium (they skip without it).
@@ -73,6 +75,7 @@ jobs:
         with:
           node-version-file: .node-version
           cache: ${{ github.ref_type != 'tag' && 'pnpm' || '' }}
+          package-manager-cache: false
       - run: pnpm install --frozen-lockfile
       - run: pnpm bundle
       - name: Compare the zip with Ubuntu's

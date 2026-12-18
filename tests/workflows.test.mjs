@@ -35,7 +35,8 @@ test("checkouts don't keep the token, and Node and pnpm come from the repository
 
 test("every job that runs steps has a timeout, and every job that runs scripts sets up Node", () => {
   for (const [file, text] of workflows) {
-    const jobs = text.slice(text.indexOf("\njobs:")).split(/\n(?= {2}[\w-]+:\n)/).slice(1);
+    const code = uncommented(text);
+    const jobs = code.slice(code.indexOf("\njobs:")).split(/\n(?= {2}[\w-]+:\n)/).slice(1);
     assert.ok(jobs.length > 0, file);
     for (const job of jobs) {
       if (!job.includes("steps:")) continue;
@@ -100,9 +101,14 @@ test("a tag run restores no pnpm cache, so a poisoned entry can't reach the publ
       // and the other workflows install nothing, so they don't cache.
       assert.deepEqual(values(step, "cache"), file === "ci.yml" ? [notOnTags] : [], file);
       assert.ok(values(step, "package-manager-cache").every(off), `${file}: package-manager-cache can only turn caching off`);
+      // On the release's path, setup-node's automatic caching (npm only today) is off too, so a
+      // newer setup-node that also caches pnpm by itself doesn't restore a cache on a tag run.
+      if (file === "ci.yml" || file === "release.yml") {
+        assert.equal(values(step, "package-manager-cache").length, 1, `${file}: package-manager-cache: false`);
+      }
     }
     for (const step of steps(text, "pnpm/action-setup")) assert.ok(values(step, "cache").every(off), `${file}: pnpm/action-setup's cache`);
-    assert.doesNotMatch(text, /actions\/cache/, file);
+    assert.doesNotMatch(uncommented(text), /actions\/cache/i, file);
   }
 });
 
