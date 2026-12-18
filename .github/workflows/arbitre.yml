@@ -9,11 +9,11 @@ on:
 
 permissions: {}
 
-# As in ci.yml: a new push to a pull request cancels that pull request's older run, a re-run
-# cancels nothing, and a push to main gets a group of its own.
+# As in ci.yml: a new push to a pull request cancels that pull request's older run, and every other
+# run (a re-run or a push to main) gets a group of its own.
 concurrency:
-  group: workflow-lint-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
+  group: workflow-lint-${{ github.event.pull_request.number && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   arbitre:
