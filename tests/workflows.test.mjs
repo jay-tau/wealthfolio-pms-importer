@@ -18,12 +18,15 @@ test("every external action is pinned to a commit, with its tag in a comment", (
   }
 });
 
-// The steps of each checkout, up to the next step.
-const steps = (text, action) => text.split(/\n(?=\s*- )/).filter((step) => step.includes(`uses: ${action}@`));
+// A workflow's text without comments: whole-line ones, and trailing ones after a space.
+const uncommented = (text) => text.replace(/^[ \t]*#.*\n?/gm, "").replace(/[ \t]+#.*$/gm, "");
+
+// The steps that use an action, each up to the next step, without comments.
+const steps = (text, action) => uncommented(text).split(/\n(?=\s*- )/).filter((step) => step.includes(`uses: ${action}@`));
 
 test("checkouts don't keep the token, and Node and pnpm come from the repository's pins", () => {
   for (const [file, text] of workflows) {
-    for (const step of steps(text, "actions/checkout")) assert.match(step, /persist-credentials: false/, file);
+    for (const step of steps(text, "actions/checkout")) assert.match(step, /^\s+persist-credentials:\s*false\s*$/m, file);
     for (const step of steps(text, "actions/setup-node")) assert.match(step, /node-version-file: \.node-version/, file);
     for (const step of steps(text, "pnpm/action-setup")) assert.doesNotMatch(step, /version:/, file);
     assert.doesNotMatch(text, /node-version:/, file);
@@ -70,7 +73,7 @@ const CONCURRENCY = {
   "pr-title.yml": ["pr-title-${{ github.event.pull_request.number }}", "true"],
 };
 
-test("only a new push to a pull request cancels a CI or lint run; re-runs, main and the release get their own groups", () => {
+test("only a pull request's new run cancels its older CI or lint run; re-runs, main and the release get their own groups", () => {
   assert.deepEqual(workflows.map(([f]) => f).sort(), Object.keys(CONCURRENCY).sort(), "every workflow's group is listed");
   for (const [file, text] of workflows) {
     assert.equal(text.match(/^ *concurrency *:/gm)?.length, 1, `${file}: one concurrency block`);
@@ -86,7 +89,9 @@ test("only a new push to a pull request cancels a CI or lint run; re-runs, main 
 
 test("a tag run restores no pnpm cache, so a poisoned entry can't reach the published zip", () => {
   const notOnTags = "${{ github.ref_type != 'tag' && 'pnpm' || '' }}";
-  const values = (step, key) => [...step.matchAll(new RegExp(`^\\s*${key}\\s*:\\s*(.*?)\\s*$`, "gm"))].map((m) => m[1]);
+  // Action inputs are case-insensitive (GitHub passes them as INPUT_<NAME>). The steps come without
+  // comments.
+  const values = (step, key) => [...step.matchAll(new RegExp(`^\\s*${key}\\s*:\\s*(.*?)\\s*$`, "gim"))].map((m) => m[1]);
   const off = (value) => ["false", "'false'", '"false"'].includes(value);
   assert.equal(steps(workflow("ci.yml"), "actions/setup-node").length, 2, "both CI jobs set up Node");
   for (const [file, text] of workflows) {
@@ -104,7 +109,7 @@ test("a tag run restores no pnpm cache, so a poisoned entry can't reach the publ
 test("the workflow lint can only read, and keeps the token away from arbitre", () => {
   const lint = workflow("arbitre.yml");
   const code = lint.replace(/^\s*#.*$/gm, "");
-  const bare = code.replace(/\s+#.*$/gm, "");
+  const bare = uncommented(lint);
   assert.doesNotMatch(bare, /pull_request_target|workflow_run/);
   assert.deepEqual(bare.match(/^ *permissions *:.*$/gm), ["permissions: {}", "    permissions:"]);
   assert.match(bare, /\n {4}permissions:\n {6}contents: read\n {4}steps:\n/);
