@@ -349,8 +349,9 @@ those changes before trusting the check.
 
 The **Workflow lint** check (`.github/workflows/arbitre.yml`) runs
 [arbitre](https://github.com/jdx/arbitre) on the workflows with its default rules, offline, and
-annotates the pull request with what it finds. To run it before pushing, install arbitre and run
-`arbitre` at the repository's root.
+annotates the pull request with what it finds. Any finding fails the check, and the check is
+required on `main` (in its branch ruleset). To run it before pushing, install arbitre and run
+`arbitre --strict-exit` at the repository's root.
 
 ## Releasing
 

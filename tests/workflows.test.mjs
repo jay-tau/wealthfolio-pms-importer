@@ -112,7 +112,7 @@ test("a tag run restores no pnpm cache, so a poisoned entry can't reach the publ
   }
 });
 
-test("the workflow lint can only read, and keeps the token away from arbitre", () => {
+test("the workflow lint can only read, keeps the token away from arbitre, and fails on any finding", () => {
   const lint = workflow("arbitre.yml");
   const code = lint.replace(/^\s*#.*$/gm, "");
   const bare = uncommented(lint);
@@ -120,12 +120,14 @@ test("the workflow lint can only read, and keeps the token away from arbitre", (
   assert.deepEqual(bare.match(/^ *permissions *:.*$/gm), ["permissions: {}", "    permissions:"]);
   assert.match(bare, /\n {4}permissions:\n {6}contents: read\n {4}steps:\n/);
   // Two steps, the checkout and arbitre, with no script. arbitre runs once and offline: with online
-  // "false" the action's wrapper unsets the token before it runs arbitre. The step takes no other
-  // input, and nothing in the workflow hands a token on.
+  // "false" the action's wrapper unsets the token before it runs arbitre. Every finding fails the
+  // check (strict-exit), and nothing skips the job or step or lets it fail without failing the
+  // check. The step takes no other input, and nothing in the workflow hands a token on.
   assert.equal(bare.match(/^ {6}- /gm)?.length, 2, "two steps");
   assert.equal(bare.match(/jdx\/arbitre/g)?.length, 1, "arbitre runs once");
   assert.doesNotMatch(bare, /\brun\s*:/);
-  assert.match(code, /uses: jdx\/arbitre@[0-9a-f]{40} # v\d+\.\d+\.\d+\n {8}with:\n {10}online: "false"\n$/);
+  assert.doesNotMatch(bare, /\bif\s*:|continue-on-error/i);
+  assert.match(code, /uses: jdx\/arbitre@[0-9a-f]{40} # v\d+\.\d+\.\d+\n {8}with:\n {10}online: "false"\n {10}strict-exit: "true"\n$/);
   assert.doesNotMatch(bare, /token|secrets|\benv\s*:/i);
 });
 
