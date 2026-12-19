@@ -33,7 +33,7 @@ jobs:
       # wrapper (scripts/action.bash) unsets the token before it runs arbitre. With strict-exit,
       # findings of level warn and info fail the check too, not only errors; with these rules,
       # offline, every finding is an error today, so it only matters if a later release adds a
-      # lower-level rule.
+      # lower-level rule or lowers an existing rule's level.
       - uses: jdx/arbitre@89e2bcc95c89e7d4509061a19636c436f808a726 # v3.0.0
         with:
           online: "false"
