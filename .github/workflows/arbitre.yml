@@ -1,7 +1,8 @@
 name: Workflow lint
 
 # arbitre (https://github.com/jdx/arbitre) checks the workflows for mistakes and security holes,
-# with its default rules, and annotates the pull request with what it finds.
+# with its default rules, and annotates the pull request with what it finds. Any finding fails
+# the check, which is required on main.
 on:
   push:
     branches: [main]
@@ -17,6 +18,7 @@ concurrency:
 
 jobs:
   arbitre:
+    # The check's name: the one to require on main.
     name: arbitre
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -28,7 +30,11 @@ jobs:
           persist-credentials: false
       # Pinning the action pins arbitre's version too, and that release is immutable, so the
       # binary it downloads can't change. With "false" the checks stay offline, and the action's
-      # wrapper (scripts/action.bash) unsets the token before it runs arbitre.
+      # wrapper (scripts/action.bash) unsets the token before it runs arbitre. With strict-exit,
+      # findings of level warn and info fail the check too, not only errors; with these rules,
+      # offline, every finding is an error today, so it only matters if a later release adds a
+      # lower-level rule.
       - uses: jdx/arbitre@89e2bcc95c89e7d4509061a19636c436f808a726 # v3.0.0
         with:
           online: "false"
+          strict-exit: "true"
