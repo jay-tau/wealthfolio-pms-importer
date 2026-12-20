@@ -234,7 +234,7 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
   const retired = useRef(false);
   const actions = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
-  const detail = useRef<HTMLDivElement>(null);
+  const detail = useRef<HTMLTableCellElement>(null);
   const checking = useRef<HTMLParagraphElement>(null);
   const focusRequest = useRef(false);
   const returnOnIdle = useRef(false);
@@ -505,8 +505,9 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
       </TableRow>
       {(bseScrip || phase !== "idle" || refusal || confirmation || fixNotice) && (
         <TableRow data-mapping-detail={unavailable ? undefined : isin} hidden={hidden}>
-          <TableCell colSpan={COLUMNS.length + 1} className="px-2 pb-2 pt-0">
-            <div ref={detail} className="flex flex-col gap-2">
+          {/* Focusable so a click on its padding or gaps keeps focus in this row, not the table, while a focus move is pending. */}
+          <TableCell ref={detail} tabIndex={-1} colSpan={COLUMNS.length + 1} className="px-2 pb-2 pt-0">
+            <div className="flex flex-col gap-2">
               {bseScrip && (
                 <p className="text-sm text-muted-foreground">The current exchange table lists BSE scrip {bseScrip} for this ISIN.</p>
               )}
