@@ -115,9 +115,10 @@ An unfinished import or Forget blocks changes. If a tooltip says **Not checked y
 **⋯ → Change listing** on the row to check it directly before the card opens. The same menu
 also offers **Fix listing…** when available. Opening either card moves focus into it; Close or a
 refusal of the initial opening check returns focus to that row’s **⋯** when it is visible and
-enabled. Otherwise, focus goes to the refusal notice above the table, the row’s detail notice if
-visible, or the Confirmed listings table. A refusal when confirming stays on the card. Focus is
-never moved after you move it elsewhere.
+enabled. Otherwise, focus goes to a notice already above the table (including a refusal), the
+row’s detail notice if visible and not filtered out, or the Confirmed listings table. A refusal
+when confirming stays on the card; Close still returns focus. Focus is never moved after you move
+it elsewhere.
 
 Click a heading to sort ascending, descending, then back to ticker order (ISIN breaks ties). The
 **▾** beside each heading opens search, checkboxes with counts, **Select all** (search results when

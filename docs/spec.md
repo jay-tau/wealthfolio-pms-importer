@@ -1822,9 +1822,11 @@ Step 8's reading of the page:
   deadline and either shows its reason or opens the first-run listing card. Change and Fix, opened
   from the row's menu, focus the checking status, then the card's search box; Fix's preview focuses
   its guide. A refusal of the initial opening check or Close returns focus to that row's menu button
-  when it is enabled and visible; otherwise it focuses the refusal notice above the table for a
-  filtered-out row, the row's detail notice if visible, or the Confirmed listings table. A
-  confirmation refusal stays on the card. Focus is never moved after the user moves it elsewhere.
+  when it is enabled and visible; otherwise it focuses a notice already above the table (including
+  a refusal for a filtered-out row), the row's detail notice if visible and not filtered out, or the
+  Confirmed listings table. A filtered row's detail notice is skipped as it moves above the table.
+  A confirmation refusal stays on the card; Close still returns focus. Focus is never moved after
+  the user moves it elsewhere.
   A row with a recorded
   asset shows any price symbol mappings (§5) under the name. One line points to
   **Edit → Market data → Symbol mapping** in Wealthfolio and asks the

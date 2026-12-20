@@ -617,9 +617,9 @@ const focusTarget = (isin) => h((isin) => {
   if (active.matches('[role="alertdialog"]')) return target("guide");
   if (active.closest("[data-listing-card]")) return target(active.getAttribute("aria-label") ?? active.textContent.trim());
   if (active.matches('[role="status"]') && active.textContent.startsWith("Checking")) return target("checking");
-  if (active.matches("[data-row-notice]") && active.closest("[data-mapping-notice]")) {
-    const notice = active.closest("[data-mapping-notice]").getAttribute("data-mapping-notice");
-    return notice === isin ? "notice" : `notice:${notice}`;
+  if (active.matches("[data-row-notice]")) {
+    const notice = active.closest("[data-mapping-notice]")?.getAttribute("data-mapping-notice");
+    return notice ? (notice === isin ? "notice" : `notice:${notice}`) : target("detail-notice");
   }
   if (active.matches('table[aria-label="Confirmed listings"]')) return "table";
   if (active.closest('[role="menu"]')) return `menu:${active.getAttribute("aria-label") ?? active.textContent.trim()}`;
@@ -753,6 +753,57 @@ for (const action of ["Change", "Fix"]) test(`browser listings: keyboard ${actio
     ...(action === "Fix" ? { guide: "guide", guideClose: "actions" } : {}) }, JSON.stringify(focus));
 });
 
+for (const action of ["Change", "Fix"]) test(`browser listings: Close returns focus after a ${action} confirmation refusal ends the menu request`, { skip }, async () => {
+  await reset();
+  if (action === "Change") {
+    await h((isin) => window.harness.seedSettingsListings([
+      { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD" },
+      { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "EXAMPLE POWER LTD" },
+    ]), ISIN);
+  } else await imports("s01-inception", "s01");
+  await h(() => window.harness.addAsset({ symbol: "EXFIXNEW" }));
+  await waitAction(ISIN.IND, action);
+  const row = mappingRow(ISIN.IND);
+  const picker = row.locator("[data-listing-card]");
+  const reason = "A call to Wealthfolio failed (accounts.getAll).";
+  let close;
+  let content;
+  if (action === "Change") {
+    await clickAction(ISIN.IND);
+    await picker.getByRole("textbox").fill("EXFIXNEW");
+    await picker.getByRole("button", { name: "Search", exact: true }).click();
+    await picker.getByRole("radio", { name: /\bEXFIXNEW\b/ }).check();
+    await h(() => window.harness.failNext("listAccounts"));
+    await picker.getByRole("button", { name: "Confirm this listing" }).click();
+    await picker.getByRole("alert").getByText(reason, { exact: true }).waitFor();
+    content = picker;
+    close = row.getByRole("button", { name: "Close", exact: true });
+  } else {
+    const dialog = await repairDialog();
+    await clearRepairActivities(dialog, await accountOf());
+    await h(() => window.harness.failNext("listAccounts"));
+    await dialog.getByRole("button", { name: "Forget and switch listing" }).click();
+    await dialog.getByRole("alert").getByText(reason, { exact: true }).waitFor();
+    content = dialog;
+    close = dialog.getByRole("button", { name: "Close", exact: true });
+  }
+  await close.click();
+  await content.waitFor({ state: "detached" });
+  assert.equal(await focusTarget(ISIN.IND), "actions");
+
+  if (action === "Change") {
+    await clickAction(ISIN.POW);
+    const other = mappingRow(ISIN.POW).locator("[data-listing-card]");
+    await other.waitFor();
+    await clickAction(ISIN.IND);
+    await picker.waitFor();
+    await other.getByRole("textbox").focus();
+    await row.getByRole("button", { name: "Close", exact: true }).evaluate((element) => element.click());
+    await picker.waitFor({ state: "detached" });
+    assert.equal(await focusTarget(ISIN.POW), "search");
+  }
+});
+
 test("browser listings: a slow Change check never steals focus from another open card", { skip }, async () => {
   for (const refusal of [false, true]) {
     await reset();
@@ -783,6 +834,50 @@ test("browser listings: a slow Change check never steals focus from another open
     await frame.locator('[data-slot="dropdown-menu-content"]').waitFor({ state: "detached" });
     assert.equal(await focusTarget(ISIN.POW), "search", refusal ? "refusal" : "success");
   }
+});
+
+test("browser listings: a slow Fix check ends its focus request before a later preview", { skip }, async () => {
+  await reset();
+  await h((isin) => {
+    window.harness.seedSettingsListings([
+      { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD", locked: true },
+      { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "EXAMPLE POWER LTD" },
+    ]);
+    window.harness.addAsset({ symbol: "EXFIXNEW" });
+  }, ISIN);
+  await waitAction(ISIN.POW);
+  await clickAction(ISIN.POW);
+  const other = mappingRow(ISIN.POW).locator("[data-listing-card]");
+  await other.waitFor();
+  await rowMenu(ISIN.POW).waitFor({ state: "detached" });
+  await waitAction(ISIN.IND, "Fix");
+  await h(() => window.harness.holdCalls("listAccounts", undefined, "abandoned fix check"));
+  await keyboardAction(ISIN.IND, "Fix");
+  await frame.waitForFunction(() => window.harness.heldCalls("abandoned fix check") === 1);
+  const checking = mappingRow(ISIN.IND).getByRole("status");
+  await checking.waitFor();
+  assert.equal(await focusTarget(ISIN.IND), "checking");
+  await other.getByRole("textbox").focus();
+  await h(() => window.harness.releaseCalls("abandoned fix check"));
+  const picker = mappingRow(ISIN.IND).locator("[data-listing-card]");
+  await picker.waitFor();
+  await rowMenu(ISIN.IND).waitFor({ state: "detached" });
+  assert.equal(await focusTarget(ISIN.POW), "search");
+
+  await picker.getByRole("textbox").fill("EXFIXNEW");
+  await picker.getByRole("button", { name: "Search", exact: true }).click();
+  await picker.getByRole("radio", { name: /\bEXFIXNEW\b/ }).check();
+  await h(() => window.harness.holdCalls("listAccounts", undefined, "abandoned fix preview"));
+  await picker.getByRole("button", { name: "Continue", exact: true }).click();
+  await frame.waitForFunction(() => window.harness.heldCalls("abandoned fix preview") === 1);
+  await other.getByRole("textbox").focus();
+  assert.equal(await focusTarget(ISIN.POW), "search");
+  // Body would own focus again; the earlier move must still have ended the request.
+  await other.getByRole("textbox").evaluate((element) => element.blur());
+  assert.equal(await focusTarget(ISIN.POW), "BODY");
+  await h(() => window.harness.releaseCalls("abandoned fix preview"));
+  await mappingRow(ISIN.IND).getByRole("alertdialog", { name: "Fix listing" }).waitFor();
+  assert.equal(await focusTarget(ISIN.IND), "BODY");
 });
 
 test("browser listings: a slow Fix preview never steals focus from another open card", { skip }, async () => {
@@ -827,16 +922,23 @@ test("browser listings: ordinary menu dismissal respects focus moved during its 
   await menu.evaluate((element) => {
     const style = document.createElement("style");
     style.id = "focus-close-animation";
-    style.textContent = '@keyframes menu-close { from { opacity: 1 } to { opacity: 0 } } [data-slot="dropdown-menu-content"][data-closed] { animation: menu-close 300ms; }';
+    style.textContent = '@keyframes menu-close { from { opacity: 1 } to { opacity: 0 } } [data-slot="dropdown-menu-content"][data-closed] { animation: menu-close 300ms paused; }';
     document.head.append(style);
   });
   try {
     await menu.press("Escape");
-    assert.equal(await menu.getAttribute("data-closed"), "");
+    await frame.locator('[data-slot="dropdown-menu-content"][data-closed]').waitFor();
+    assert.equal(await menu.evaluate((element) => element.getAnimations().some((animation) => animation.animationName === "menu-close" && animation.playState === "paused")), true);
     await filter.focus();
+    assert.equal(await menu.isVisible(), true);
+    await menu.evaluate((element) => {
+      const animation = element.getAnimations().find((animation) => animation.animationName === "menu-close");
+      if (!animation) throw new Error("missing menu close animation");
+      animation.finish();
+    });
     await menu.waitFor({ state: "detached" });
-    await sleep(300);
     assert.equal(await filter.evaluate((element) => element === document.activeElement), true);
+    await h(() => document.getElementById("focus-close-animation")?.remove());
     await rowActions(ISIN.IND).press("Enter");
     await menu.waitFor();
     await menu.press("Escape");
@@ -1211,22 +1313,53 @@ for (const action of ["Change", "Fix"]) test(`browser listings: an initial ${act
   assert.equal(await settings.getByText(reason, { exact: false }).count(), 0);
 });
 
-for (const action of ["Change", "Fix"]) test(`browser listings: closing a filtered ${action} card focuses the table once`, { skip }, async () => {
+for (const action of ["Change", "Fix"]) test(`browser listings: closing a filtered card focuses the table once (${action})`, { skip }, async () => {
   await reset();
-  await h(({ isin, action }) => window.harness.seedSettingsListings([
-    { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD", locked: action === "Fix" },
-    { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "EXAMPLE POWER LTD" },
-  ]), { isin: ISIN, action });
-  await waitAction(ISIN.IND, action);
-  await clickAction(ISIN.IND, action);
+  if (action === "Change") {
+    await h((isin) => window.harness.seedSettingsListings([
+      { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD" },
+      { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "EXAMPLE POWER LTD" },
+    ]), ISIN);
+  } else {
+    const { accountId } = await imports("s01-inception", "s01");
+    await waitAction(ISIN.IND, "Fix");
+    await clickAction(ISIN.IND, "Fix");
+    const initial = mappingRow(ISIN.IND).locator("[data-listing-card]");
+    await initial.waitFor();
+    await onlyTicker("EXPOW");
+    assert.equal(await initial.isVisible(), true);
+    await mappingRow(ISIN.IND).getByRole("button", { name: "Close", exact: true }).click();
+    await frame.waitForFunction((isin) => document.querySelector(`[data-mapping="${isin}"]`)?.hidden === true, ISIN.IND);
+    assert.equal(await focusTarget(ISIN.IND), "table");
+    await frame.getByRole("button", { name: "Remove Ticker filter" }).evaluate((element) => element.click());
+    await frame.waitForFunction((isin) => document.querySelector(`[data-mapping="${isin}"]`)?.hidden === false, ISIN.IND);
+    await h(() => window.harness.addAsset({ symbol: "EXFIXNEW" }));
+    const dialog = await repairDialog();
+    await clearRepairActivities(dialog, accountId);
+    await dialog.getByRole("button", { name: "Forget and switch listing" }).click();
+    await mappingRow(ISIN.IND).getByRole("rowheader", { name: "EXFIXNEW" }).waitFor();
+    await mappingRow(ISIN.IND).getByText("Listing fixed.", { exact: true }).waitFor();
+  }
+  await waitAction(ISIN.IND);
+  await clickAction(ISIN.IND);
   const picker = mappingRow(ISIN.IND).locator("[data-listing-card]");
   await picker.waitFor();
+  const oldNotice = mappingRow(ISIN.IND).getByText("Listing fixed.", { exact: true });
+  if (action === "Fix") assert.equal(await oldNotice.isVisible(), true);
   await onlyTicker("EXPOW");
   assert.equal(await picker.isVisible(), true);
+  if (action === "Fix") {
+    assert.equal(await oldNotice.isVisible(), true);
+    assert.equal(await frame.locator(`[data-mapping-notice="${ISIN.IND}"]`).count(), 0);
+  }
   await mappingRow(ISIN.IND).getByRole("button", { name: "Close", exact: true }).click();
   await frame.waitForFunction((isin) => document.querySelector(`[data-mapping="${isin}"]`)?.hidden === true, ISIN.IND);
   assert.equal(await focusTarget(ISIN.IND), "table");
   const settings = frame.getByRole("region", { name: "Settings" });
+  if (action === "Fix") {
+    await settings.locator(`[data-mapping-notice="${ISIN.IND}"]`).getByText(/Listing fixed\./).waitFor();
+    assert.equal(await focusTarget(ISIN.IND), "table");
+  }
   await settings.getByRole("button", { name: "Remove Ticker filter" }).evaluate((element) => element.click());
   await frame.waitForFunction((isin) => document.querySelector(`[data-mapping="${isin}"]`)?.hidden === false, ISIN.IND);
   assert.equal(await focusTarget(ISIN.IND), "table");

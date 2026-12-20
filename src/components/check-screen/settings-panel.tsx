@@ -254,8 +254,10 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
         const trigger = actions.current;
         const section = trigger?.closest("section");
         const target = !filtered && !hidden && trigger && !trigger.disabled ? visibleFocus(trigger) : undefined;
-        const outside = section?.querySelector<HTMLElement>(`[data-mapping-refusal="${isin}"] [data-row-notice]`);
-        const notice = detail.current?.querySelector<HTMLElement>("[data-row-notice]");
+        const outside = section?.querySelector<HTMLElement>(`[data-mapping-refusal="${isin}"] [data-row-notice]`)
+          ?? (filtered || hidden ? section?.querySelector<HTMLElement>(`[data-mapping-notice="${isin}"] [data-row-notice]`) : undefined);
+        // The parent still pins a filtered row for this render; its detail notice is about to move outside.
+        const notice = !filtered && !hidden ? detail.current?.querySelector<HTMLElement>("[data-row-notice]") : undefined;
         const table = section?.querySelector<HTMLElement>("table");
         moveFocus(target ?? visibleFocus(outside) ?? visibleFocus(notice) ?? visibleFocus(table));
       }
@@ -296,7 +298,9 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
   const close = (returning = false) => {
     latest.current++;
     rowRead.current?.abort();
-    returnOnIdle.current = returning && focusRequest.current;
+    // Close is a new focus action, even when a write turn ended the menu request.
+    if (returning) focusRequest.current = true;
+    returnOnIdle.current = returning;
     if (!returning) focusRequest.current = false;
     setPhase("idle");
     setPreview(undefined);
@@ -1007,10 +1011,11 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
             <TableBody>
               {mappings.map((row) => {
                 const { isin } = row;
-                const shown = rowVisible(row);
+                const filtered = !matchesFilters(row, filters);
+                const shown = !filtered || openRows.has(isin);
                 return <MappingRow key={isin} deps={deps} row={row} block={block} blocked={blocked} canFix={!blocked && !block} notChecked={notChecked} off={off || listingsFailed}
-                  hidden={listingsFailed || !shown} filtered={!matchesFilters(row, filters)} unavailable={listingsFailed} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} rowReads={rowReads} readSignal={() => lifetime.current?.signal} onReadFailure={() => setListingReadBackFailed(true)}
-                  refusal={!refusalOutside(isin) ? refusals[isin]?.text : undefined} onRefusal={(text) => onRefusal(isin, text ? { listing: row.listing, text } : undefined)}
+                  hidden={listingsFailed || !shown} filtered={filtered} unavailable={listingsFailed} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} rowReads={rowReads} readSignal={() => lifetime.current?.signal} onReadFailure={() => setListingReadBackFailed(true)}
+                  refusal={!listingsFailed && !filtered ? refusals[isin]?.text : undefined} onRefusal={(text) => onRefusal(isin, text ? { listing: row.listing, text } : undefined)}
                   confirmation={shown && !listingsFailed && visibleConfirmation?.isin === isin ? visibleConfirmation : undefined}
                   fixNotice={shown && !listingsFailed ? renderFixNotice(isin) : null}
                   onAccountsRead={resolvePending} onPhase={onRowPhase}
