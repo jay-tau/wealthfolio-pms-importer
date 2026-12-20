@@ -1843,12 +1843,12 @@ test("browser listings: spelling release events retire when another import start
     await frame.waitForFunction((label) => window.harness.heldCalls(label) === 1, label);
     assert.equal(await h(() => window.harness.spellingReleasePending()), true);
     assert.equal(await h(() => window.harness.spellingReleaseDue()), false);
-    assert.equal(await settings.getAttribute("aria-busy"), "true");
+    assert.equal(await settings.getAttribute("data-settings-scanning"), "");
     await h((label) => window.harness.releaseCalls(label), label);
     if (index === 1) {
       await frame.locator('[data-outcome="failed"][data-error="listing-spelling"]').waitFor({ state: "detached" });
       await frame.locator("[data-writing]").waitFor({ state: "detached" });
-      await frame.waitForFunction(() => document.querySelector('section[aria-label="Settings"]')?.getAttribute("aria-busy") === "false");
+      await frame.waitForFunction(() => { const s = document.querySelector('section[aria-label="Settings"]'); return s?.getAttribute("aria-busy") === "false" && !s.hasAttribute("data-settings-scanning"); });
       assert.equal(await card.isVisible(), true);
       await openActions(ISIN.IND);
       assert.equal(await actionEnabled(actionItem(ISIN.IND)), false);
@@ -1894,11 +1894,12 @@ test("browser listings: Import retires a pending spelling release while the retr
   await frame.waitForFunction(() => { const b = document.querySelector("[data-import]"); return b && !b.disabled; });
   assert.equal(await h(() => window.harness.spellingReleasePending()), true);
   assert.equal(await h(() => window.harness.spellingReleaseDue()), false);
-  assert.equal(await settings.getAttribute("aria-busy"), "true");
+  assert.equal(await settings.getAttribute("data-settings-scanning"), "");
+  assert.equal(await settings.getAttribute("aria-busy"), "false");
   assert.ok(await h(() => window.harness.settingsDeadlines()) > 0);
   await sleep(11_000);
   assert.equal(await h(() => window.harness.spellingReleaseDue()), false);
-  assert.equal(await settings.getAttribute("aria-busy"), "true");
+  assert.equal(await settings.getAttribute("data-settings-scanning"), "");
 
   await h(() => window.harness.holdCalls("checkImport", undefined, "retry import"));
   await frame.locator("[data-import]").click();

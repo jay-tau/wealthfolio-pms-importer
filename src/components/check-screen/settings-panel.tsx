@@ -793,7 +793,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
 
   const visibleConfirmation = listingRechecking && confirmation?.ok ? undefined : confirmation;
   const off = disabled || busy || changing;
-  // A failed mappings read leaves no status scan to wait for.
+  // For tests only: the status scan is still running. Not aria-busy, which would hold back announcements; a failed mappings read leaves no scan.
   const statusReading = !listingsFailed && Boolean(base?.mappings.length) && status === undefined;
   const accountsFailed = rows === null || accountReadBackFailed;
   const plainRows = base?.mappings.map(({ isin, listing }) => ({ isin, listing, locked: listing.assetId !== undefined }));
@@ -823,7 +823,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
       })} />;
   };
   return (
-    <section aria-label={TEXT.settingsTitle} aria-busy={disabled || busy || changing || statusReading} data-settings-release={outcome?.dropId === dropId ? outcome.releaseId : undefined} className="flex flex-col gap-3 border-t pt-4">
+    <section aria-label={TEXT.settingsTitle} aria-busy={disabled || busy || changing} data-settings-scanning={statusReading ? "" : undefined} data-settings-release={outcome?.dropId === dropId ? outcome.releaseId : undefined} className="flex flex-col gap-3 border-t pt-4">
       <h2 className="font-medium">{TEXT.settingsTitle}</h2>
       <p className="text-sm text-muted-foreground">{TEXT.settingsIntro}</p>
       {accountsFailed && <p role="alert" className="text-destructive text-sm">{TEXT.accountsReadFailed}</p>}

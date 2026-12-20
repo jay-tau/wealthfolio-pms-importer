@@ -454,7 +454,8 @@ const harness = {
   spellingReleasePending: () => { observeSpellingRelease(); return spelling.pending; },
   spellingReleaseDue: () => {
     observeSpellingRelease();
-    return spelling.pending && document.querySelector('section[aria-label="Settings"]')?.getAttribute("aria-busy") === "false";
+    const settings = document.querySelector('section[aria-label="Settings"]');
+    return spelling.pending && settings?.getAttribute("aria-busy") === "false" && !settings.hasAttribute("data-settings-scanning");
   },
   /** Each call to Wealthfolio takes this long (as a real one does), so each stage shows. */
   setLatency(ms: number) {
@@ -727,7 +728,7 @@ new MutationObserver(() => {
   observeSpellingRelease();
 }).observe(document, {
   subtree: true, childList: true, attributes: true,
-  attributeFilter: ["data-stage", "data-outcome", "data-error", "data-settings-release", "aria-label", "aria-busy", "aria-disabled", "data-mapping", "data-mapping-detail", "data-change-listing", "data-change-available", "data-listing-card"],
+  attributeFilter: ["data-stage", "data-outcome", "data-error", "data-settings-release", "data-settings-scanning", "aria-label", "aria-busy", "aria-disabled", "data-mapping", "data-mapping-detail", "data-change-listing", "data-change-available", "data-listing-card"],
 });
 const withStages = Object.assign(harness, {
   /** The stages seen since the last call. */
