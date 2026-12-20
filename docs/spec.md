@@ -194,8 +194,11 @@ is the exact signed amount and the reason: `+₹0.0034 · brings cash to the PMS
 for a CREDIT, or `−₹0.0034 · brings cash to the PMS Bank Book balance for 16/11/2026` for a FEE.
 The sign is `+` or U+2212 `−`, the amount is the `Decimal`'s own string without rounding or padding,
 and the date is `DD/MM/YYYY`, as on the check screen. Amounts are sent as positive magnitudes.
-Roundings imported before this change keep `Rounding`: 3.14.0 sets a description only when it
-creates an activity, and the add-on never re-sends a stored row. It doesn't depend on how the PMS
+Roundings imported before this change keep the title `Rounding`. Imported on 3.14.0, they have no
+description, and the list shows their comment. Imported on 3.13 and upgraded, 3.14.0's migration
+copied their comment into the description (`crates/storage-sqlite/migrations/2026-11-29-000001_activity_description`,
+for CSV-sourced rows, which include add-on imports). Either way 3.14.0 sets a description only
+when it creates an activity, and the add-on never re-sends a stored row. It doesn't depend on how the PMS
 arrived at its cash: settled(d) is Wealthfolio's exact cash and the Balance is the printed one, so
 after each ledger date's rounding Wealthfolio's cash is the printed Balance. It takes up the day's
 difference between the PMS's cash and the exact amounts (₹0.0248 on the made-up day with both
@@ -1326,8 +1329,7 @@ the `isins` index for the mapped ISINs).
      its starting one, changes nothing step 1 computes; the final guard re-reads every storage key
      step 1 read before anything is sent): the statement itself (every figure the checks compare, so
      a printed figure changed within a check's tolerance still counts; the client code aside, which
-     the fingerprint stands for), the report, the whole analysis (without the plan's comments and
-     descriptions, which are sent but aren't compared), the replay's totals, the listings,
+     the fingerprint stands for), the report, the whole analysis, the replay's totals, the listings,
      which listings lack recorded imports, the account's facts, the record as stored, the host's refusals (the statements' saved choice
      among them: it must name this account, `chosen-elsewhere`), today in Wealthfolio's zone and the
      timezone setting as read. Any change shows the screen again, also one that leaves every result

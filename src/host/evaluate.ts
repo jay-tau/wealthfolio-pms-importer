@@ -3,7 +3,7 @@
 // protocol's step 1 computes another under the account's lock and compares the two exactly.
 
 import {
-  type AccountFacts, type BuildResult, type BuiltActivity, type CheckReport, type DropAnalysis, type FifoResult, type Interval, type Listing, type StoredState,
+  type AccountFacts, type BuildResult, type CheckReport, type DropAnalysis, type FifoResult, type Interval, type Listing, type StoredState,
   analyseDrop, build, checkDrop, effectiveTimezone, fifoReplay, fingerprintOf, isKnownTimezone, localDateOf, periodRefusal, problemReport,
 } from "../core/index.ts";
 import { Fraction } from "../core/fraction.ts";
@@ -91,8 +91,7 @@ export interface Evaluation {
    * replay's totals, the listings and which lack recorded imports, the account's facts, the record as stored, the timezone setting
    * as read, today and the blockers. Step 1 compares these exactly, so any change, even one that
    * leaves the result the same (a new day, another currency that fails C3 too, "UTC" for an unset
-   * zone), shows the screen again. Notes and descriptions are sent but aren't part of this digest
-   * or the stored plan hash. In memory only: never stored or shown.
+   * zone), shows the screen again. In memory only: never stored or shown.
    */
   digest: string;
 }
@@ -198,20 +197,12 @@ function recording(host: HostPort, reads: Map<string, unknown>, signal?: AbortSi
 function finish(e: Omit<Evaluation, "importable" | "digest">): Evaluation {
   const importable = e.report.importable && e.blockers.length === 0 && e.analysis !== undefined;
   const replayTotals = e.analysis ? fifoReplay(e.analysis.replay) : undefined;
-  const withoutLabels = ({ row, ...a }: BuiltActivity) => {
-    const { comment: _, description: __, ...fields } = row;
-    return { ...a, row: fields };
-  };
-  const analysis = e.analysis ? {
-    ...e.analysis, plan: e.analysis.plan.map(withoutLabels),
-    rounding: e.analysis.rounding.computed ? { ...e.analysis.rounding, activities: e.analysis.rounding.activities.map(withoutLabels) } : e.analysis.rounding,
-  } : null;
   const digest = canonical({
     statement: { ...e.statement, clientCode: null },
     timezoneNow: e.timezoneNow ?? null, facts: e.facts ?? null, record: e.record.kind === "ok" || e.record.kind === "unreadable" ? e.record.text : e.record.kind,
     today: e.today ?? null, listings: e.listings, isins: e.isins, unimportedIsins: e.unimportedIsins, report: e.report, blockers: e.blockers,
-    built: { activities: e.built.activities.map(withoutLabels), trades: e.built.trades, dayCounts: e.built.dayCounts, timezone: e.built.timezone, problems: e.built.problems },
-    analysis, replayTotals: replayTotals ?? null,
+    built: { activities: e.built.activities, trades: e.built.trades, dayCounts: e.built.dayCounts, timezone: e.built.timezone, problems: e.built.problems },
+    analysis: e.analysis ?? null, replayTotals: replayTotals ?? null,
   });
   return { ...e, importable, digest };
 }

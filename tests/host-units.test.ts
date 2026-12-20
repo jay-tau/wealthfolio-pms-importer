@@ -525,7 +525,7 @@ test("importPayload: an invalid row, a duplicate flag or a changed field imports
   assert.throws(() => importPayload(withMeta, [{ ...withMeta[0], metadata: { ...reordered, stt: "0.70" } }]), (e: unknown) => e instanceof HostError && e.code === "check-import-changed");
   const described = [row(1, { description: "Cash rounding" })];
   assert.deepEqual(importPayload(described, [{ ...described[0] }]), described);
-  for (const description of [undefined, null, "", "changed"]) {
+  for (const description of [undefined, null, "", "changed", "Cash rounding ", " Cash rounding", "Cash  rounding"]) {
     assert.throws(() => importPayload(described, [{ ...described[0], description }]), (e: unknown) => e instanceof HostError && e.code === "check-import-changed");
   }
 });

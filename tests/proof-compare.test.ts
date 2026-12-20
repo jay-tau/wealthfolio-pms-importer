@@ -19,7 +19,8 @@ const make = () => {
     sourceRecordId: prefix + id, activityType: kind[i], assetId: "fake", status: "POSTED", subtype: null, currency: "INR",
     date: dates[i] + "T03:30:01Z", quantity: i === 0 ? "2" : "1", unitPrice: i === 2 ? "125" : "50", amount: amounts[i], fee: "0", tax: "0",
     metadata: { addons: { "pms-importer": { settlementAmount: amounts[i], stt: "0" } } },
-    comment: "WealthSpectrum import", description: null,
+    // One row with a title, so a lost one is caught; the others have none.
+    comment: "WealthSpectrum import", description: i === 1 ? "Cash rounding" : null,
   }));
   const activities = expectedActivities.map((a, i) => ({
     id: ids[i], source_record_id: a.sourceRecordId, activity_type: a.activityType, asset_id: "real", status: a.status,
@@ -69,6 +70,8 @@ test("portfolio comparison passes a full synthetic replay and refuses individual
     ["activities", "metadata", (x: ReturnType<typeof make>) => x.stored.activities[0].metadata = "{}"],
     ["activities", "notes", (x: ReturnType<typeof make>) => x.stored.activities[0].notes = "other"],
     ["activities", "description", (x: ReturnType<typeof make>) => x.stored.activities[0].description = "other"],
+    ["activities", "description", (x: ReturnType<typeof make>) => x.stored.activities[1].description = null],
+    ["activities", "description", (x: ReturnType<typeof make>) => x.stored.activities[1].description = "Cash rounding "],
     ["lots", "count", (x: ReturnType<typeof make>) => x.stored.lots.pop()],
     ["lots", "open_activity_id", (x: ReturnType<typeof make>) => x.stored.lots[0].open_activity_id = "sale"],
     ["lots", "asset_id", (x: ReturnType<typeof make>) => x.stored.lots[0].asset_id = "wrong"],
