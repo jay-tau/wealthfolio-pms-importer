@@ -72,7 +72,7 @@ export interface ImportResult {
   [field: string]: unknown;
 }
 
-/** `portfolio.getHoldings(accountId)`: the fields the host check reads (spike item 11). */
+/** `portfolio.getHoldings({ type: "account", accountId })`: the fields the host check reads (spike item 11). */
 export interface HostHolding {
   /** "cash" or "security". */
   holdingType: string;
@@ -137,7 +137,7 @@ export interface HostPort {
   checkImport(rows: readonly ImportRow[]): Promise<CheckedRow[]>;
   /** activities.import */
   importActivities(rows: readonly ImportRow[]): Promise<ImportResult>;
-  /** portfolio.getHoldings(accountId) */
+  /** portfolio.getHoldings({ type: "account", accountId }) */
   holdings(accountId: string): Promise<HostHolding[]>;
   /**
    * events.portfolio.onUpdateComplete: resolves with the unsubscribe function, which may itself

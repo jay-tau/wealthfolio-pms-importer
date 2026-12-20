@@ -1,7 +1,8 @@
 # Step 1 spike: Wealthfolio behaviour on a real host
 
 Plan step 1 lists behaviours the spec takes from Wealthfolio v3.13.1's source. This historical report
-checks each of them on that running release; the current 3.14.0 audit is source-only. All values are made up.
+checks each of them on that running release. `pnpm spike` now runs the same checks against the
+pinned 3.14.0 image, where all 15 required checks also pass. All values are made up.
 
 Repeat it with `pnpm spike` (prerequisites in the README; a run takes about a minute). The script is
 [`spike/run.mjs`](../spike/run.mjs), its guards are in [`spike/safety.mjs`](../spike/safety.mjs), the
@@ -231,7 +232,7 @@ None of these change the design; they pin down details. This PR makes them in `d
      declared, and nothing in the SDK returns disposals or closed lots. So the release gate
      ("Wealthfolio's stored lots and disposals equal the replay") and the §11 real-host test have to
      read the profile's database, as `spike/run.mjs` does.
-8. **Source reference.** Re-read any cited behaviour at the v3.14.0 tag (revision `b3e9901`), or
+8. **Source reference.** Re-read any cited behaviour at the v3.14.0 tag (revision `f6b68c25`), or
    check it with this spike. The recorded run used v3.13.1 (revision `e9410048`).
 
 ## Not done
