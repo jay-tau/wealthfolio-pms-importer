@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { HOST_DEPENDENCIES } from "@wealthfolio/addon-sdk/host-dependencies";
 import { PERMISSION_CATEGORIES } from "@wealthfolio/addon-sdk/permissions";
 
 const manifest = JSON.parse(await readFile("manifest.json", "utf8"));
@@ -51,9 +52,17 @@ test("the route and sidebar link use the add-on id", () => {
 test("package.json and manifest.json agree", () => {
   assert.equal(manifest.version, pkg.version);
   assert.equal(manifest.main, pkg.main);
-  for (const [name, range] of Object.entries(manifest.hostDependencies)) {
-    assert.equal(pkg.peerDependencies[name], range, name);
+  assert.equal(manifest.sdkVersion, "3.14.0");
+  assert.equal(manifest.minWealthfolioVersion, "3.14.0");
+  // The SDK's list of what the host provides at run time, which vite.config.ts keeps out of the
+  // bundle: the manifest and the peer dependencies declare all of it, at the SDK's ranges.
+  assert.deepEqual(manifest.hostDependencies, HOST_DEPENDENCIES);
+  assert.deepEqual(pkg.peerDependencies, HOST_DEPENDENCIES);
+  for (const name of ["@wealthfolio/addon-sdk", "@wealthfolio/ui"]) {
+    assert.equal(manifest.hostDependencies[name], "^3.14.0", name);
+    assert.equal(pkg.devDependencies[name], "^3.14.0", name);
   }
+  assert.equal(pkg.devDependencies["@wealthfolio/addon-dev-tools"], "^3.14.0");
 });
 
 // The SDK's namespaces on ctx.api, by the permission category the host's guard checks them under

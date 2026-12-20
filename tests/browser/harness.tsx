@@ -1,5 +1,5 @@
 // Runs inside the sandboxed iframe that tests/browser/browser.test.mjs builds (sandbox="allow-scripts",
-// srcdoc, Wealthfolio 3.13.1's add-on CSP): the add-on's real page, with its real analysis worker
+// srcdoc, Wealthfolio 3.14.0's add-on CSP): the add-on's real page, with its real analysis worker
 // (Vite's inline classic worker from a blob URL, as the add-on ships it), on step 7's fake host
 // (src/host/fake.ts) with the fixtures' made-up securities. No second fake: everything a test needs
 // to change or inspect goes through `window.harness`, which the test drives with frame.evaluate.

@@ -187,7 +187,7 @@ test("C4: a recorded asset switched to manual pricing refuses the next drop; the
   const before = w.host.snapshot();
   assert.equal((await importDrop(w.deps, e)).kind, "refused");
   assert.equal(w.host.snapshot(), before);
-  // What the refusal prevents: 3.13.1 writes the trade's price into the asset's quotes.
+  // What the refusal prevents: 3.14.0 writes the trade's price into the asset's quotes.
   w.host.addAccount({ id: "acct-x" });
   await w.host.importActivities([{
     accountId: "acct-x", activityType: "BUY", symbol: "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY", assetId, quantity: "1", unitPrice: "10",
@@ -263,7 +263,7 @@ test("C7: a substitute asset from the first attempt is refused on the retry: the
   const w = world();
   const existing = w.host.addAsset({ symbol: "EXIND", name: "EXAMPLE INDUSTRIES LTD" });
   const accountId = await answerWithExisting(w);
-  // The asset goes away right after the mark: 3.13.1 drops the sent ID and resolves another.
+  // The asset goes away right after the mark: 3.14.0 drops the sent ID and resolves another.
   w.host.hooks.push((e) => {
     if (e.name === "storageSet" && e.phase === "after" && e.args[0] === accountKey(accountId) && parseRecord(String(e.args[1]))?.batch?.submittedAt !== undefined) {
       w.host.assets = w.host.assets.filter((a) => a.id !== existing.id);
@@ -283,7 +283,7 @@ test("C7: a substitute asset from the first attempt is refused on the retry: the
   assert.equal(w.host.snapshot(), before);
 });
 
-test("C7: the fake drops a sent asset ID that's gone, or no longer the row's identity, and resolves by instrument key, as 3.13.1 does", async () => {
+test("C7: the fake drops a sent asset ID that's gone, or no longer the row's identity, and resolves by instrument key, as 3.14.0 does", async () => {
   const host = new FakeHost();
   host.addAccount({ id: "acct-x" });
   const other = host.addAsset({ symbol: "EXPOW" });
@@ -732,7 +732,7 @@ test("tab rule: clearing a deleted asset re-reads the mapping right before writi
   assert.equal(JSON.parse(w.host.storage.get(listingKey(IND))!).assetId, mapping.assetId);
 });
 
-test("C4: a profile without a quote mode 3.13.1 gives isn't taken for a market-priced listing", async () => {
+test("C4: a profile without a quote mode 3.14.0 gives isn't taken for a market-priced listing", async () => {
   const { w, accountId } = await afterS01();
   const real = w.host.assetProfile.bind(w.host);
   w.host.assetProfile = async (id: string) => {

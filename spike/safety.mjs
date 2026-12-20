@@ -4,10 +4,10 @@
 import { lstat, realpath } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 
-// wealthfolio/wealthfolio:3.13.1, by the digest of its multi-platform index (checked with
+// wealthfolio/wealthfolio:3.14.0, by the digest of its multi-platform index (checked with
 // `docker buildx imagetools inspect`). Renovate's docker manager keeps the digest current.
 export const DEFAULT_IMAGE =
-  "wealthfolio/wealthfolio:3.13.1@sha256:a51bf08440ec3c517b728e4d5a7d9134cc564e1749eec45bd4f0b7f39573336e";
+  "wealthfolio/wealthfolio:3.14.0@sha256:71874b5f061ef7ce3f99fb6140e47e689ff9097aed2cce5054e3f3134ece02a4";
 
 // Never used by anything this repository runs.
 export const RESERVED_PORTS = [1719, 1720, 1723];

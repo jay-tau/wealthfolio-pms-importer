@@ -93,6 +93,10 @@ run("pnpm", ["exec", "vite", "build", "--configLoader", "runner", "--config", "s
 const pkg = join(work, "package");
 for (const file of ["manifest.json", "package.json", "README.md", "LICENSE"]) await copyFile(join(ROOT, file), join(pkg, file));
 await copyFile(join(dirs.build, "addon.js"), join(pkg, "dist/addon.js"));
+// The base config emits the bundled exchange table (spec §5) next to addon.js; the package script
+// requires it, as in spike/realhost-runner.mjs.
+await mkdir(join(pkg, "dist/assets"), { recursive: true });
+await copyFile(join(dirs.build, "assets/exchange-listings.json"), join(pkg, "dist/assets/exchange-listings.json"));
 run(process.execPath, [join(ROOT, "scripts/package.mjs"), "spike.zip"], { cwd: pkg, env: { ...childEnv, SOURCE_DATE_EPOCH: "315532800" } });
 const zip = await readFile(join(pkg, "spike.zip"));
 

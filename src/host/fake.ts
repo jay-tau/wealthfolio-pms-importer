@@ -1,5 +1,5 @@
 // An in-memory fake of Wealthfolio, behind the host port, for tests and step 8's browser harness. It
-// models what the spec, the spike (docs/spike-results.md) and Wealthfolio v3.13.1's source say the
+// models what the spec, the spike (docs/spike-results.md) and Wealthfolio v3.14.0's source say the
 // host does:
 //
 // - accounts: `getAll(true)`, archived accounts included; `create` stores the payload with the
@@ -11,8 +11,8 @@
 //   unwraps it only for `checkImport` and `import`), a CREDIT's external flag at
 //   `metadata.flow.is_external` beside it, `metadata: null` with neither, dates in UTC RFC 3339,
 //   decimals as strings and `assetId: ""` on cash rows. An archived account's rows are left out
-//   (3.13.1 joins accounts and drops archived ones), and `""` reads every account. JSON objects keep
-//   their keys' order (3.13.1 builds serde_json with `preserve_order`);
+//   (3.14.0 joins accounts and drops archived ones), and `""` reads every account. JSON objects keep
+//   their keys' order (3.14.0 builds serde_json with `preserve_order`);
 // - `checkImport` returns the rows with decimals as numbers, a new `id`, the subtype canonicalised,
 //   cash rows' symbol, exchange, quote currency and type cleared and a blank currency filled with
 //   the account's, a sent asset ID kept as sent, a blank one too (and what the row leaves out filled
@@ -45,7 +45,7 @@
 //   unit price × the asset's contract multiplier (its `metadata.contractMultiplier` as rust_decimal
 //   reads it, 1 by default) and stores it flagged `needsReview` when it's more than half a paisa off;
 //   a trade goes on the asset its instrument finds (the upper-cased key, then a case-insensitive
-//   match; 3.13.1's fallback to a sent asset ID still naming the row's identity, symbol, exchange
+//   match; 3.14.0's fallback to a sent asset ID still naming the row's identity, symbol, exchange
 //   and type, never applies here, the lookup finding any such asset itself), and a new asset is
 //   made under its canonical identity (an equity's symbol and exchange in capitals); a blank
 //   account currency is the base currency's, USD the last fallback;
@@ -56,22 +56,22 @@
 //   whatever happens next; `fxWrites` says which call made each FX asset;
 // - `createMode: "late"`: `create` throws as the client gives up, and the account lands at
 //   `landCreates()`;
-// - `searchTicker` answers existing assets first (FX pairs left out), as 3.13.1's
+// - `searchTicker` answers existing assets first (FX pairs left out), as 3.14.0's
 //   search_symbol_with_currency does: the repository's lookup of the query (a SQLite `LIKE` on the
 //   display code, symbol and name, the query's own `%` and `_` acting as wildcards, ordered by
 //   display code, a NULL one first, the first 50); then, when the query's local identity differs
 //   from it (trimmed, a `.NS` or `.BO` suffix split off, Yahoo's share class `ABC-A` read as
 //   `ABC.A`), the same lookup of that symbol, its own first 50, keeping assets with exactly that
 //   symbol and exchange; then provider aliases equal to the query; then a table of made-up provider
-//   results (none while `searchFails`), sorted by score, highest first, as 3.13.1 sorts them. A
+//   results (none while `searchFails`), sorted by score, highest first, as 3.14.0 sorts them. A
 //   provider result whose instrument key is an existing asset's is replaced by that asset's own
 //   summary (its stored type, so an ETF reads EQUITY; its symbol suffixed when its display code is
 //   its symbol, else the display code; the registry's exchange name), and one with an existing
 //   result's exact symbol and exchange is left out. `getProfile` returns the display code as stored
 //   and rejects an unknown ID: with `code: "not_found"` on the web build, and `code:
-//   "internal_error"` on desktop, where 3.13.1's Tauri commands turn every error into text (the
+//   "internal_error"` on desktop, where 3.14.0's Tauri commands turn every error into text (the
 //   default);
-// - `checkImport` and `import` decode the whole request first, as 3.13.1's commands do
+// - `checkImport` and `import` decode the whole request first, as 3.14.0's commands do
 //   (decodeRequest): a row of the wrong shape, a field of the wrong type or a decimal no decimal
 //   reads refuses the whole call before anything is done; decimals are read as rust_decimal reads
 //   them (scientific notation included) and stored at their own scale;
@@ -117,28 +117,28 @@ export interface FakeAsset {
   name?: string;
   providerConfig?: HostAsset["providerConfig"];
   /**
-   * The ticker it's shown with (3.13.1's `display_code`): the symbol when absent, as `import` makes an
+   * The ticker it's shown with (3.14.0's `display_code`): the symbol when absent, as `import` makes an
    * asset (build_asset_spec sets it to the symbol); `null` for a NULL column (an asset made another way).
    */
   displayCode?: string | null;
-  /** The asset's metadata as 3.13.1 stores it (`contractMultiplier` among it). */
+  /** The asset's metadata as 3.14.0 stores it (`contractMultiplier` among it). */
   metadata?: Record<string, unknown>;
-  /** Provider symbols the asset is known by (3.13.1's provider aliases), matched exactly by search. */
+  /** Provider symbols the asset is known by (3.14.0's provider aliases), matched exactly by search. */
   aliases?: string[];
-  /** "MANUAL": every trade's price is written into its quotes (`quotes`), as 3.13.1 does. Default MARKET. */
+  /** "MANUAL": every trade's price is written into its quotes (`quotes`), as 3.14.0 does. Default MARKET. */
   quoteMode?: "MARKET" | "MANUAL";
-  /** False: deactivated; an import of a row on it makes it active again, as 3.13.1 does. Default active. */
+  /** False: deactivated; an import of a row on it makes it active again, as 3.14.0 does. Default active. */
   isActive?: boolean;
 }
 
-/** An FX asset Wealthfolio made (3.13.1's `ensure_fx_pairs` or `register_currency_pair`), and which call made it. */
+/** An FX asset Wealthfolio made (3.14.0's `ensure_fx_pairs` or `register_currency_pair`), and which call made it. */
 export interface FxWrite {
   by: "import" | "createAccount";
   from: string;
   to: string;
 }
 
-/** A request `checkImport` would have made to a market data provider (3.13.1), recorded instead. */
+/** A request `checkImport` would have made to a market data provider (3.14.0), recorded instead. */
 export interface ProviderRequest {
   /** "symbol-search": the resolver's search after a local miss; "quote-currency": `fetch_provider_quote_ccy`. */
   kind: "symbol-search" | "quote-currency";
@@ -146,7 +146,7 @@ export interface ProviderRequest {
   row: number;
 }
 
-/** A quote 3.13.1 wrote into a manually priced asset from a trade. */
+/** A quote 3.14.0 wrote into a manually priced asset from a trade. */
 export interface FakeQuote {
   assetId: string;
   date: string;
@@ -172,7 +172,7 @@ export interface FakeRow {
   comment: string | null;
   sourceRecordId: string | null;
   metadata: Record<string, unknown> | null;
-  /** When it was stored (3.13.1: `Utc::now().to_rfc3339()` per row, as text): the listing's tie-break after the date, then the ID. */
+  /** When it was stored (3.14.0: `Utc::now().to_rfc3339()` per row, as text): the listing's tie-break after the date, then the ID. */
   createdAt: string;
   /** Insertion order: the holdings' tie-break after the instant. */
   seq: number;
@@ -196,10 +196,10 @@ const TRADES = new Set(["BUY", "SELL"]);
 /** Wealthfolio's instrument type for a provider quote type: ETFs and funds are EQUITY. */
 const instrumentTypeOf = (quoteType: unknown) => (/^(STOCK|ETF|MUTUAL[_ ]?FUND|EQUITY)$/i.test(String(quoteType ?? "")) ? "EQUITY" : String(quoteType ?? "").toUpperCase());
 const instrumentKey = (type: unknown, symbol: unknown, mic: unknown) => `${String(type ?? "")}:${String(symbol ?? "")}@${String(mic ?? "")}`;
-/** The instrument types 3.13.1's import parses (`parse_instrument_type`); anything else is none. */
+/** The instrument types 3.14.0's import parses (`parse_instrument_type`); anything else is none. */
 const INSTRUMENT_TYPES = new Set(["EQUITY", "CRYPTO", "FX", "OPTION", "METAL", "BOND"]);
 /**
- * 3.13.1's `reviewed_metadata_is_sufficient` for a row without an asset ID: a known instrument type,
+ * 3.14.0's `reviewed_metadata_is_sufficient` for a row without an asset ID: a known instrument type,
  * a quote currency of 3 to 5 letters, and then a manual quote mode, or for an equity an exchange or
  * a known exchange suffix; other types need nothing more.
  */
@@ -240,14 +240,14 @@ function sqliteLike(pattern: string): (value: string) => boolean {
 /** The display code as stored: the symbol when the fake gives none (import's own), null for NULL. */
 const displayCodeOf = (a: FakeAsset): string | null => (a.displayCode === undefined ? a.symbol : a.displayCode);
 
-/** The exchanges 3.13.1's registry names, with their Yahoo suffix (the ones the add-on meets). */
+/** The exchanges 3.14.0's registry names, with their Yahoo suffix (the ones the add-on meets). */
 const EXCHANGES: Record<string, { name: string; suffix: string }> = { XNSE: { name: "NSE", suffix: ".NS" }, XBOM: { name: "BSE", suffix: ".BO" } };
 
-/** An asset the search lists: not an FX pair (3.13.1 leaves FX and alternative assets out). */
+/** An asset the search lists: not an FX pair (3.14.0 leaves FX and alternative assets out). */
 const searchable = (a: FakeAsset) => a.instrumentType !== "FX";
 
 /**
- * 3.13.1's local_search_identity: a known exchange suffix split off (`.NS`, `.BO`, either case), and
+ * 3.14.0's local_search_identity: a known exchange suffix split off (`.NS`, `.BO`, either case), and
  * Yahoo's single-letter share class read as a dot (yahoo_equity_provider_symbol_to_canonical).
  */
 function localSearchIdentity(trimmed: string): { symbol: string; mic?: string } {
@@ -258,7 +258,7 @@ function localSearchIdentity(trimmed: string): { symbol: string; mic?: string } 
 }
 
 /**
- * An existing asset as 3.13.1's search lists it (asset_to_quote_summary): an equity whose stored
+ * An existing asset as 3.14.0's search lists it (asset_to_quote_summary): an equity whose stored
  * display (its display code, else its symbol) is its symbol (trimmed, ignoring ASCII case) shows the
  * symbol with its exchange's suffix; any other shows that display as stored. The exchange's name
  * comes from the registry ("" when unknown); the names are the asset's, else the display.
@@ -274,20 +274,20 @@ function localResult(a: FakeAsset): SearchResult {
   };
 }
 
-/** The decimal fields of 3.13.1's ActivityImport (`deserialize_option_decimal`). */
+/** The decimal fields of 3.14.0's ActivityImport (`deserialize_option_decimal`). */
 const DECIMAL_FIELDS = ["quantity", "unitPrice", "amount", "fee", "tax", "fxRate"] as const;
 type DecimalField = (typeof DECIMAL_FIELDS)[number];
 /** Its required text fields, and the optional ones (`Option<String>`): null or absent is none. */
 const REQUIRED_TEXT = ["date", "symbol", "activityType", "currency"] as const;
 const OPTIONAL_TEXT = ["id", "accountId", "accountName", "assetId", "subtype", "comment", "sourceRecordId", "sourceSystem", "exchangeMic", "quoteCcy", "instrumentType", "quoteMode", "symbolName", "isin"] as const;
 
-/** A row of a request as 3.13.1 decodes it: the row as sent, and each decimal as rust_decimal reads it (null when absent). */
+/** A row of a request as 3.14.0 decodes it: the row as sent, and each decimal as rust_decimal reads it (null when absent). */
 interface DecodedRow {
   row: Record<string, unknown>;
   decimals: Record<DecimalField, RustDecimal | null>;
 }
 
-/** The request failed to decode: 3.13.1 refuses the whole call before its command runs. */
+/** The request failed to decode: 3.14.0 refuses the whole call before its command runs. */
 const invalidRequest = (what: string) => new Error(`invalid args \`activities\`: ${what}`);
 
 /**
@@ -318,7 +318,7 @@ export function decimalText(d: RustDecimal): string {
 }
 
 /**
- * The whole request decoded as 3.13.1's commands take it (`Vec<ActivityImport>`, camelCase), before
+ * The whole request decoded as 3.14.0's commands take it (`Vec<ActivityImport>`, camelCase), before
  * anything runs: every row an object; `date`, `symbol`, `activityType` and `currency` text;
  * `isDraft` and `isValid` booleans; `forceImport` a boolean when present (absent is false; null
  * refuses); `isExternal` a boolean or null; the optional text fields text or null; `lineNumber` a
@@ -365,7 +365,7 @@ export class FakeHost implements HostPort {
   tamperCheck?: (rows: CheckedRow[]) => CheckedRow[];
   /**
    * "reject": `import` throws; "short": it stores all but the last new row and says so; "late": the
-   * client gives up (`import` throws, as 3.13.1's does after its 300 s), but the command goes on:
+   * client gives up (`import` throws, as 3.14.0's does after its 300 s), but the command goes on:
    * its rows are kept, to land when the test calls `land()` (or never, after `abandon()`).
    */
   importMode: "normal" | "reject" | "short" | "late" = "normal";
@@ -375,7 +375,7 @@ export class FakeHost implements HostPort {
   createMode: "normal" | "late" | "reject" = "normal";
   /** Creates the client gave up on that haven't landed yet. */
   lateCreates: NewAccount[] = [];
-  /** Quotes written into manually priced assets from trades (3.13.1, for MANUAL assets only). */
+  /** Quotes written into manually priced assets from trades (3.14.0, for MANUAL assets only). */
   quotes: FakeQuote[] = [];
   /** Requests `checkImport` would have sent to a market data provider (none is expected of the add-on). */
   providerRequests: ProviderRequest[] = [];
@@ -391,7 +391,7 @@ export class FakeHost implements HostPort {
   failRecalculation = false;
   /** `getHoldings` rejects as pending (a recalculation is required). */
   holdingsPending = false;
-  /** Which build's errors: "web" keeps 3.13.1's error codes (`not_found`); "desktop" turns every one into `internal_error`. */
+  /** Which build's errors: "web" keeps 3.14.0's error codes (`not_found`); "desktop" turns every one into `internal_error`. */
   build: "desktop" | "web" = "desktop";
   /** The search provider fails: only existing assets are found. */
   searchFails = false;
@@ -406,7 +406,7 @@ export class FakeHost implements HostPort {
   // -------------------------------------------------------------------------------------------------
   // Test helpers (not calls)
 
-  /** A row's creation time as 3.13.1 writes it (RFC 3339, UTC as +00:00), from the fake's clock. */
+  /** A row's creation time as 3.14.0 writes it (RFC 3339, UTC as +00:00), from the fake's clock. */
   private createdAt(): string {
     return new Date(this.now()).toISOString().replace(/Z$/, "+00:00");
   }
@@ -434,7 +434,7 @@ export class FakeHost implements HostPort {
   }
 
   /**
-   * Deletes an asset as 3.13.1 does: refused while any activity is on it (its repository counts
+   * Deletes an asset as 3.14.0 does: refused while any activity is on it (its repository counts
    * them first). `force` is a delete that skips that guard (as a sync might): every activity on it
    * keeps no asset (`ON DELETE SET NULL`).
    */
@@ -490,7 +490,7 @@ export class FakeHost implements HostPort {
     return f;
   }
 
-  /** An FX asset for a currency pair, made once (3.13.1's `ensure_fx_pairs`). */
+  /** An FX asset for a currency pair, made once (3.14.0's `ensure_fx_pairs`). */
   private ensureFx(from: string, to: string, by: FxWrite["by"]): void {
     if (this.assets.some((a) => a.instrumentType === "FX" && a.symbol === from && a.quoteCcy === to)) return;
     this.addAsset({ symbol: from, quoteCcy: to, instrumentType: "FX", exchangeMic: "", name: `${from}/${to}` });
@@ -540,12 +540,12 @@ export class FakeHost implements HostPort {
 
   createAccount(payload: NewAccount): Promise<HostAccount> {
     return this.around("createAccount", [payload], () => {
-      // 3.13.1 (accounts_service.rs, create_account): an account in another currency than the base
+      // 3.14.0 (accounts_service.rs, create_account): an account in another currency than the base
       // has its pair registered first, an FX asset that stays whatever happens to the create.
       if (payload.currency !== this.baseCurrency) this.ensureFx(payload.currency, this.baseCurrency, "createAccount");
       if (this.createMode === "reject") throw new Error("Failed to create account");
       if (this.createMode === "late") {
-        // The client gives up (60 s, 3.13.1's interactive budget); the command lands later.
+        // The client gives up (60 s, 3.14.0's interactive budget); the command lands later.
         this.lateCreates.push({ ...payload });
         throw new Error("Command create_account timed out");
       }
@@ -554,7 +554,7 @@ export class FakeHost implements HostPort {
   }
 
   /**
-   * A create's command storing the account, now or late: 3.13.1 emits the account change after
+   * A create's command storing the account, now or late: 3.14.0 emits the account change after
    * storing it, and the portfolio's completion follows (the spike recorded it).
    */
   private storeCreated(payload: NewAccount): HostAccount {
@@ -568,7 +568,7 @@ export class FakeHost implements HostPort {
   listActivities(accountId: string): Promise<HostActivity[]> {
     return this.around("listActivities", [accountId], () => {
       const visible = new Set(this.accounts.filter((a) => !a.isArchived).map((a) => a.id));
-      // Newest first, as 3.13.1's repository orders them (repository.rs: activity date, creation
+      // Newest first, as 3.14.0's repository orders them (repository.rs: activity date, creation
       // time, ID, each descending, as text). Rows stored in one call share the fake's clock time, so
       // their IDs decide.
       const desc = (x: string, y: string) => (x === y ? 0 : x < y ? 1 : -1);
@@ -648,7 +648,7 @@ export class FakeHost implements HostPort {
 
   holdings(accountId: string): Promise<HostHolding[]> {
     return this.around("holdings", [accountId], () => {
-      // 3.13.1 (holdings_read.rs, `require_complete`): an account with nothing calculated yet is
+      // 3.14.0 (holdings_read.rs, `require_complete`): an account with nothing calculated yet is
       // withheld (HoldingsPending, CALCULATION_REQUIRED); one pending with a calculation shows that.
       // An account with nothing to calculate (no snapshot, no effective activity, no open lot) has
       // no holdings: an empty list, not a pending one.
@@ -691,7 +691,7 @@ export class FakeHost implements HostPort {
 
   searchTicker(query: string): Promise<SearchResult[]> {
     return this.around("searchTicker", [query], () => {
-      // 3.13.1's search_symbol_with_currency (quotes/service.rs): existing assets first, from up to
+      // 3.14.0's search_symbol_with_currency (quotes/service.rs): existing assets first, from up to
       // four passes, then the provider's results.
       const existing: SearchResult[] = [];
       const seen = new Set<string>();
@@ -708,7 +708,7 @@ export class FakeHost implements HostPort {
       //    assets with exactly that symbol (ignoring ASCII case) and, given a suffix, that exchange.
       const trimmed = rustTrim(query);
       const identity = localSearchIdentity(trimmed);
-      // 3.13.1's own condition, both halves (Equivalent mutant, step 8 sweep F5: a split-off suffix
+      // 3.14.0's own condition, both halves (Equivalent mutant, step 8 sweep F5: a split-off suffix
       // always changes the symbol too, so the second half never decides alone).
       if (asciiUpper(identity.symbol) !== asciiUpper(trimmed) || identity.mic !== undefined) {
         for (const a of this.searchBySymbol(identity.symbol)) {
@@ -729,14 +729,14 @@ export class FakeHost implements HostPort {
       }
       // A provider result with an existing result's exact symbol and exchange is left out.
       const kept = provider.filter((p) => !existing.some((e) => e.symbol === p.symbol && e.exchangeMic === p.exchangeMic));
-      // 3.13.1: existing first, then by score, highest first (a stable sort).
+      // 3.14.0: existing first, then by score, highest first (a stable sort).
       const score = (r: SearchResult) => (typeof r.score === "number" ? r.score : 0);
       return [...existing, ...kept].sort((a, b) => Number(b.isExisting === true) - Number(a.isExisting === true) || score(b) - score(a));
     });
   }
 
   /**
-   * 3.13.1's search_by_symbol (storage-sqlite assets repository): `UPPER(display_code) LIKE p OR
+   * 3.14.0's search_by_symbol (storage-sqlite assets repository): `UPPER(display_code) LIKE p OR
    * UPPER(instrument_symbol) LIKE p OR UPPER(name) LIKE p` with p = `%` + the query in capitals
    * (Unicode's rule, untrimmed) + `%`, its own `%` and `_` left as wildcards (only `'` is escaped);
    * SQLite folds ASCII letters only. Ordered by display code, a NULL one first, the first 50.
@@ -798,8 +798,8 @@ export class FakeHost implements HostPort {
   // Wealthfolio's behaviour
 
   /**
-   * The existing asset `import` puts a trade on (3.13.1, build_asset_spec): what the instrument finds
-   * (find_existing_asset_id, assetByKey). 3.13.1 falls back to a sent asset ID still naming the
+   * The existing asset `import` puts a trade on (3.14.0, build_asset_spec): what the instrument finds
+   * (find_existing_asset_id, assetByKey). 3.14.0 falls back to a sent asset ID still naming the
    * row's identity (symbol, exchange and type: resolved_submitted_asset_id), but in this fake the
    * lookup always finds such an asset itself, so the fallback is left out.
    */
@@ -809,14 +809,14 @@ export class FakeHost implements HostPort {
     return this.assetByKey(r.instrumentType, symbol, r.exchangeMic);
   }
 
-  /** An account's currency, or the base currency for an account without one, USD the last fallback (3.13.1's `resolve_currency`). */
+  /** An account's currency, or the base currency for an account without one, USD the last fallback (3.14.0's `resolve_currency`). */
   private accountCurrency(account: { currency?: unknown } | undefined): string {
     for (const c of [account?.currency, this.baseCurrency]) if (typeof c === "string" && rustTrim(c) !== "") return c;
     return "USD";
   }
 
   /**
-   * 3.13.1's find_existing_asset_id for an equity: the instrument key with the symbol upper-cased and
+   * 3.14.0's find_existing_asset_id for an equity: the instrument key with the symbol upper-cased and
    * the exchange trimmed and upper-cased, matched exactly against each asset's stored key (which
    * keeps its asset's own case); then each asset's stored symbol upper-cased against the symbol, and
    * its exchange against the exchange ignoring ASCII case, neither stored field trimmed, the type
@@ -838,7 +838,7 @@ export class FakeHost implements HostPort {
 
   private checkRow(decoded: DecodedRow, row: number): CheckedRow {
     const r = decoded.row as unknown as ImportRow & { quoteMode?: string | null; symbolName?: string | null };
-    // 3.13.1 reads a decimal as decodeDecimal does, and replies with the decimal's float (`to_f64`,
+    // 3.14.0 reads a decimal as decodeDecimal does, and replies with the decimal's float (`to_f64`,
     // the serde-float feature), which isn't one correctly rounded conversion.
     const num = (k: DecimalField) => {
       const d = decoded.decimals[k];
@@ -860,7 +860,7 @@ export class FakeHost implements HostPort {
     const empty = (v: unknown) => v === undefined || v === null || v === "";
     const accountCcy = this.accountCurrency(account);
     if (trade) {
-      // A sent ID as sent, a blank one too: 3.13.1 keeps and returns it so (`existing_id` is the
+      // A sent ID as sent, a blank one too: 3.14.0 keeps and returns it so (`existing_id` is the
       // sent ID first, so a blank one is neither resolved nor looked up by instrument key). Only its
       // hydration reads the asset, by the ID trimmed with Rust's `str::trim` (U+0085 included), and
       // returns early on a blank one.
@@ -879,7 +879,7 @@ export class FakeHost implements HostPort {
         // A blank currency, whitespace-only by Rust's trim too, is this asset's quote currency.
         if (rustTrim(String(out.currency ?? "")) === "") out.currency = named.quoteCcy;
       }
-      // The symbol as 3.13.1's check reads it (activities_service.rs: trimmed, then
+      // The symbol as 3.14.0's check reads it (activities_service.rs: trimmed, then
       // parse_symbol_with_known_exchange): on XNSE or XBOM, a matching suffix stripped (identity.ts).
       if ((out.exchangeMic === "XNSE" || out.exchangeMic === "XBOM") && typeof out.symbol === "string") out.symbol = checkedSymbol(out.symbol, out.exchangeMic);
       // A trade without an ID: metadata enough to skip the resolver (reviewed_metadata_is_sufficient)
@@ -960,14 +960,14 @@ export class FakeHost implements HostPort {
       if (instantSeconds(String(r.date)) === undefined) return failed("Validation errors found");
       if (TRADES.has(String(r.activityType)) && (!r.quoteCcy || !r.instrumentType)) return failed("Validation errors found");
     }
-    // 3.13.1's preparation (activities_service.rs, apply_import_writer_policy), on every row before
+    // 3.14.0's preparation (activities_service.rs, apply_import_writer_policy), on every row before
     // duplicates are set apart: each trade's asset found (the instrument first, a sent ID after) or
     // made, an inactive one made active again; an FX asset for each row's currency other than the
     // account's, cash rows included, and for an asset's quote currency other than both; a quote from
     // each trade on a manually priced asset. All stay, even when no row lands.
     let assetsCreated = 0;
     const assetOf = new Map<Record<string, unknown>, FakeAsset>();
-    // 3.13.1 keeps one asset spec per key, the asset found's ID or else the new asset's instrument
+    // 3.14.0 keeps one asset spec per key, the asset found's ID or else the new asset's instrument
     // key (`{TYPE}:{SYMBOL}@{MIC}`, the symbol as parsed, in capitals), and gives every trade of a
     // key that spec's asset (activities_service.rs, the dedupe before ensure_assets): an existing
     // asset whose ID is another listing's new instrument key takes both listings' trades.
@@ -1027,7 +1027,7 @@ export class FakeHost implements HostPort {
     for (const { r, index } of stored) {
       const trade = TRADES.has(String(r.activityType));
       const assetId = trade ? assetOf.get(r)!.id : null;
-      // 3.13.1 checks a supplied trade amount against quantity × unit price × the asset's contract
+      // 3.14.0 checks a supplied trade amount against quantity × unit price × the asset's contract
       // multiplier, with the charges (the add-on sends none): over half a paisa off, it's flagged.
       const dec = decimalsOf.get(r)!;
       // Each decimal as decoded, its sign dropped (Wealthfolio stores magnitudes), at its own scale.
@@ -1127,12 +1127,12 @@ export class FakeHost implements HostPort {
       }
     }
     // Wealthfolio's holdings are Decimals, sent as floats by rust_decimal 1.43.0's conversion. The
-    // fake converts each at its least scale (rustDecimalOf); 3.13.1 keeps the scale its arithmetic
+    // fake converts each at its least scale (rustDecimalOf); 3.14.0 keeps the scale its arithmetic
     // gives, and `as_f64` can round two scales of one value a unit in the last place apart: well
     // inside the ₹0.0001 the holdings check allows.
     const float = (f: Fraction) => rustDecimalF64(rustDecimalOf(f));
     const out: HostHolding[] = [];
-    // 3.13.1 leaves out cash dust: a balance that rounds to zero at 8 places (holdings_service.rs,
+    // 3.14.0 leaves out cash dust: a balance that rounds to zero at 8 places (holdings_service.rs,
     // `is_cash_dust`, `round_dp(DECIMAL_PRECISION)`, half to even: so up to 0.000000005 either way).
     if (cash.abs().gt(Decimal.parse("0.000000005"))) {
       out.push({
@@ -1155,7 +1155,7 @@ export class FakeHost implements HostPort {
 }
 
 /**
- * 3.13.1's effective contract multiplier for a non-option asset (rust-decimal.ts's reading of
+ * 3.14.0's effective contract multiplier for a non-option asset (rust-decimal.ts's reading of
  * `metadata.contractMultiplier`, the guard's too; both are checked against the crate's own results,
  * tests/host-decimal-pinned.test.ts).
  */

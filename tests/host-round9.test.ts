@@ -213,7 +213,7 @@ const row = (accountId: string, over: Record<string, unknown>) => ({
   amount: "10", fee: "0", tax: "0", currency: "INR", quoteCcy: "INR", isDraft: false, isValid: true, sourceRecordId: "made-up-1", ...over,
 }) as unknown as ImportRow;
 
-test("C8: an import of duplicates only still reactivates, quotes and registers FX, as 3.13.1's preparation does", async () => {
+test("C8: an import of duplicates only still reactivates, quotes and registers FX, as 3.14.0's preparation does", async () => {
   const host = new FakeHost();
   const a = host.addAccount();
   const asset = host.addAsset({ symbol: "EXIND", quoteMode: "MANUAL" });

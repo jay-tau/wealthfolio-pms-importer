@@ -5,7 +5,7 @@
 // Within one add-on instance a lock is an in-memory queue keyed by name. Across instances (two tabs
 // of one Wealthfolio) the same names are taken through the Web Locks API, `navigator.locks.request(
 // name, { mode: "exclusive" }, …)`, named with the add-on's ID, when the page has it. Wealthfolio
-// 3.13.1 runs an add-on in an iframe sandboxed without `allow-same-origin`, whose opaque origin makes
+// 3.14.0 runs an add-on in an iframe sandboxed without `allow-same-origin`, whose opaque origin makes
 // `request` reject with a SecurityError (and would give each instance a lock scope of its own
 // anyway), so there the in-memory queue is all there is: a lock manager that's missing, or that
 // refuses a request before running it, is set aside for the queue alone. What keeps two instances

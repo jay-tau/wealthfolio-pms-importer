@@ -1,4 +1,4 @@
-// An equity symbol on XNSE or XBOM as Wealthfolio 3.13.1 rewrites it (spec §4.1): what its `checkImport`
+// An equity symbol on XNSE or XBOM as Wealthfolio 3.14.0 rewrites it (spec §4.1): what its `checkImport`
 // makes of a trade's symbol (activities_service.rs, check_activities_import_for_account: Rust's
 // trim, then parse_symbol_with_known_exchange), and what its `import` names a new asset
 // (assets_service.rs, new_asset_from_spec → assets_model.rs, canonicalize_market_identity: Rust's
@@ -10,7 +10,7 @@ export const RUST_TRIM = /^\p{White_Space}+|\p{White_Space}+$/gu;
 export const rustTrim = (s: string): string => s.replace(RUST_TRIM, "");
 
 /**
- * 3.13.1's Yahoo exchange suffixes (market-data, exchanges.json: every catalog exchange's YAHOO
+ * 3.14.0's Yahoo exchange suffixes (market-data, exchanges.json: every catalog exchange's YAHOO
  * suffix, sorted and deduplicated as exchange_registry.rs sorts them), each with the one MIC it
  * names (null: two venues share it, so it names none) and that MIC's currency.
  */
@@ -115,7 +115,7 @@ function stripYahooSuffix(symbol: string): string {
 function parseOnIndianExchange(symbol: string, mic: string): string {
   const trimmed = rustTrim(symbol);
   // (Equivalent mutant, step 7 round 11 sweep I2: `.NS` names XNSE in the table below too, so the
-  // general parse strips it just the same; kept as 3.13.1 runs it, strip_yahoo_suffix_for_mic first.)
+  // general parse strips it just the same; kept as 3.14.0 runs it, strip_yahoo_suffix_for_mic first.)
   const own = stripSuffix(trimmed, mic === "XBOM" ? ".BO" : ".NS");
   if (own !== undefined) return own;
   const base = stripYahooSuffix(trimmed);
@@ -126,13 +126,13 @@ function parseOnIndianExchange(symbol: string, mic: string): string {
   return currency !== null && currency !== undefined && currency !== "INR" ? trimmed : base;
 }
 
-/** The symbol 3.13.1's `checkImport` returns for a trade on XNSE or XBOM: trimmed, a matching suffix stripped, its case kept. */
+/** The symbol 3.14.0's `checkImport` returns for a trade on XNSE or XBOM: trimmed, a matching suffix stripped, its case kept. */
 export const checkedSymbol = (symbol: string, mic = "XNSE"): string => parseOnIndianExchange(symbol, mic);
 
-/** The symbol 3.13.1's `import` gives a new equity asset on XNSE or XBOM (canonicalize_market_identity): trimmed and upper-cased, a matching suffix stripped. */
+/** The symbol 3.14.0's `import` gives a new equity asset on XNSE or XBOM (canonicalize_market_identity): trimmed and upper-cased, a matching suffix stripped. */
 export const createdSymbol = (symbol: string, mic = "XNSE"): string => parseOnIndianExchange(rustTrim(symbol).toUpperCase(), mic).toUpperCase();
 
-/** Yahoo's share-class notation as 3.13.1's resolver reads it (`yahoo_equity_provider_base_to_canonical`): `ABC-A` is `ABC.A`. */
+/** Yahoo's share-class notation as 3.14.0's resolver reads it (`yahoo_equity_provider_base_to_canonical`): `ABC-A` is `ABC.A`. */
 export function shareClassSymbol(symbol: string): string {
   const s = symbol.trim();
   const at = s.lastIndexOf("-");

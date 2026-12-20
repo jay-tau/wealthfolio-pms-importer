@@ -1,5 +1,5 @@
 // Round 1 of the step 7 review (Codex and agy), one test per finding's path, against the fake host
-// as it models Wealthfolio v3.13.1. Made-up values only.
+// as it models Wealthfolio v3.14.0. Made-up values only.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -58,7 +58,7 @@ test("review: Forget refuses an archived, inactive or unlisted account, whose ac
     if (change === "archived") a.isArchived = true;
     if (change === "inactive") a.isActive = false;
     if (change === "gone") w.host.accounts = w.host.accounts.filter((x) => x !== a);
-    if (change === "archived") assert.deepEqual(await w.host.listActivities(accountId), [], "3.13.1 lists none of an archived account's activities");
+    if (change === "archived") assert.deepEqual(await w.host.listActivities(accountId), [], "3.14.0 lists none of an archived account's activities");
     const before = w.host.snapshot();
     assert.deepEqual(await forgetAccount(w.deps, accountId), { kind: "account-hidden" }, change);
     assert.equal(w.host.snapshot(), before, `${change}: nothing deleted`);
@@ -125,7 +125,7 @@ test("review: an asset is recorded only while the mapping is the planned one", a
 
 test("review: checkImport resolving a security to an existing asset in another currency imports nothing", async () => {
   const { w, accountId } = await inception();
-  // 3.13.1 resolves EQUITY:EXIND@XNSE to this asset though it's quoted in USD.
+  // 3.14.0 resolves EQUITY:EXIND@XNSE to this asset though it's quoted in USD.
   const usd = w.host.addAsset({ symbol: "EXIND", quoteCcy: "USD" });
   const o = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)));
   assert.ok(o.kind === "failed" && o.error.code === "check-import-asset" && o.batchOpen === true, JSON.stringify(o));
@@ -176,7 +176,7 @@ test("review: a draft flag, forceImport, comment or quote currency from checkImp
   assert.ok(w.host.addonRows(accountId).every((r) => r.status === "POSTED"));
 });
 
-test("review: the fake stores a draft as DRAFT and lets forceImport past the duplicate check, as 3.13.1 does", async () => {
+test("review: the fake stores a draft as DRAFT and lets forceImport past the duplicate check, as 3.14.0 does", async () => {
   const host = new FakeHost();
   const a = host.addAccount();
   const row = (id: string, over: Partial<ImportRow> = {}) => ({
@@ -630,7 +630,7 @@ test("review: ranking puts XNSE INR first (an XNSE USD result ranked first isn't
   const s = await rankResults(host, IND, [r({ canonicalSymbol: "XUSD", currency: "USD" }), r({})]);
   assert.deepEqual(s.options.map((o) => o.listing?.symbol), ["X", "XUSD"]);
   assert.equal(s.preselected, undefined);
-  // 3.13.1 returns an existing ETF as EQUITY and drops the provider's ETF result: the fake does too.
+  // 3.14.0 returns an existing ETF as EQUITY and drops the provider's ETF result: the fake does too.
   const w = world();
   w.host.addAsset({ symbol: "EXETF", name: "EXAMPLE NIFTY ETF" });
   const etf = await suggestListings(w.host, ETF);

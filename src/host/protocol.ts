@@ -3,7 +3,7 @@
 //
 // Locks: the account's, then, inside it and always in that order, LISTINGS_LOCK from the rerun to
 // the recording of the assets, so no mapping changes between the plan and the assets it records.
-// Both are taken through the Web Locks API when the host page has it (lock.ts); 3.13.1's add-on
+// Both are taken through the Web Locks API when the host page has it (lock.ts); 3.14.0's add-on
 // iframe has none that work, so another tab is kept out by the tab rule instead (spec §7.2): every
 // write comes right after a re-read of everything it depends on, with no other awaited call between;
 // a change found stops the run (`record-changed`, `listing-changed`, `activities-changed`,
@@ -18,7 +18,7 @@
 //    duplicates and changed fields; every concrete asset sent re-read (its profile, quote mode and
 //    multiplier, its owner, one asset per ISIN, no asset under two ISINs counting every listing's
 //    own, an earlier attempt's binding kept); the payload is the planned rows with only those
-//    verified asset IDs added, no two ISINs sharing 3.13.1's preparation key. Then, just before
+//    verified asset IDs added, no two ISINs sharing 3.14.0's preparation key. Then, just before
 //    submitting: the account's activities and its C3 settings, every concrete asset's owner, every
 //    storage key step 1 read (mappings, owners, the client's choice, the salt, intervals) and every
 //    concrete asset's profile re-read, and the check-only `checkImport`; the record re-read and the
@@ -37,14 +37,14 @@
 // Recovery is the core's: a drop matching the open batch sends only the missing rows (retimed as the
 // stored ones imply), and nothing at all, with no `import` call, when none are missing.
 //
-// The submitted mark: Wealthfolio 3.13.1's client stops waiting for `import` after 300 s, but the
+// The submitted mark: Wealthfolio 3.14.0's client stops waiting for `import` after 300 s, but the
 // command isn't cancelled, so rows can land after the add-on saw a failure. A batch whose rows were
 // handed to `import` is never released (forget.ts). Once `import` resolves with a summary, the record
 // says the submission settled (a rejection leaves it unsettled); until then, a recovery with rows
 // still to send, and Forget, wait until both ten minutes after the mark (wall clock) and ten minutes
 // on the session's monotonic clock since it marked or first saw it have passed (PendingHolds; a
 // reload starts the wait again). This assumes no write of an import is still pending ten minutes
-// after its mark (nothing in 3.13.1 bounds the command: IMPORT_SETTLED_MS in deps.ts), and that once
+// after its mark (nothing in 3.14.0 bounds the command: IMPORT_SETTLED_MS in deps.ts), and that once
 // `import` has resolved with a summary, none of its writes is pending (spec §7.2).
 //
 // Any error leaves whatever was written as it is: after step 2 the batch stays open, and nothing is
@@ -54,7 +54,7 @@
 // The wait (§6): the host subscribes to `onUpdateComplete` and `onUpdateError` before `import`. An
 // event is only a prompt to read the holdings (events aren't scoped to an account); they're also read
 // on a 2-second poll. A read begun after a completion event that came after this run's `import`
-// decides; without one, a match counts once a read a poll later matches too, since 3.13.1 can return
+// decides; without one, a match counts once a read a poll later matches too, since 3.14.0 can return
 // its last calculated holdings while a recalculation is pending (a drop that changes no compared
 // value can't be told from a stale snapshot, the documented limit). Every read and every pause races
 // the two-minute deadline (on the monotonic clock) and the error event, and a reply that comes after
@@ -221,7 +221,7 @@ async function planAndSend(deps: HostDeps, screen: Evaluation, run: Run): Promis
     expectOwnPreparationKeys(payload, analysis);
     for (const r of payload) if (isTrade(r) && r.assetId !== undefined) sentAssets.set(r.sourceRecordId, r.assetId);
     // The final guard, just before submitting (spec §7.2's tab rule, as far as `import` allows):
-    // the account's activities, its C3 facts (3.13.1's import doesn't apply the add-on's account
+    // the account's activities, its C3 facts (3.14.0's import doesn't apply the add-on's account
     // rules), every concrete asset's owner, then every storage key step 1 read, compared whole
     // (mappings, owners, the salt, intervals: last of all the storage reads, so none of these keys
     // is read again unchecked after it), every concrete asset's profile, and last, so only the mark
@@ -373,7 +373,7 @@ async function reEvaluate(deps: HostDeps, accountId: string, p: Planned, run: Ru
 const checkOnlyId = (n: number) => `check-only:${n}`;
 
 /**
- * The final guard's last call (spec §4.1): one `checkImport` of check-only rows, built so that 3.13.1
+ * The final guard's last call (spec §4.1): one `checkImport` of check-only rows, built so that 3.14.0
  * (activities_service.rs, `check_activities_import_for_account`) asks no market data provider
  * anything, whatever has changed:
  * - every trade going out, without its asset ID and with its quote currency, as `import` resolves a
@@ -383,22 +383,22 @@ const checkOnlyId = (n: number) => `check-only:${n}`;
  *   otherwise pick another listing, and the quote currency it carries skips the provider lookup
  *   for one (`fetch_provider_quote_ccy`). It must resolve, by its instrument key, to exactly the
  *   asset it goes out with (to none, when it goes out without one: `asset-appeared`), and an asset
- *   it resolves to must be priced by the market (MANUAL: `asset-manual`), the quote mode 3.13.1
+ *   it resolves to must be priced by the market (MANUAL: `asset-manual`), the quote mode 3.14.0
  *   fills from the asset;
  * - every trade going out with an asset, again with that asset's ID and a check-only record ID, its
- *   quote currency kept but its currency left blank: 3.13.1 fills the blank from the asset itself
+ *   quote currency kept but its currency left blank: 3.14.0 fills the blank from the asset itself
  *   (`hydrate_import_activity_from_asset_id`), so the asset's own quote currency shows (an asset
  *   that's gone fills nothing, and the account's currency is used: the resolving copy refuses it).
- *   It must come back with its ID, priced by the market (the quote mode hydrated too: 3.13.1 reads
+ *   It must come back with its ID, priced by the market (the quote mode hydrated too: 3.14.0 reads
  *   the asset apart for each row, so the two copies can differ) and in INR: an asset re-quoted in
  *   another currency would have `import` create an FX asset, `ensure_fx_pairs`, before storing the
  *   trades;
- * - one cash row with a check-only record ID and a blank currency, which 3.13.1 fills with the
+ * - one cash row with a check-only record ID and a blank currency, which 3.14.0 fills with the
  *   account's own: it must be INR (`account-changed`), or `import` would create an FX asset for the
  *   account's new currency. Cash-only submissions are checked so too.
  * Every row's verdict must be clean and no field the add-on sent may come back changed (importPayload's
  * checks), but for the currencies left blank to be filled. The payload `import` gets is untouched.
- * 3.13.1's instrument keys are unique (idx_assets_instrument_key), so a correct plan resolves to its
+ * 3.14.0's instrument keys are unique (idx_assets_instrument_key), so a correct plan resolves to its
  * own asset.
  */
 async function expectCheckedAgain(host: HostPort, accountId: string, payload: readonly ImportRow[]): Promise<void> {
@@ -447,14 +447,14 @@ async function expectCheckedAgain(host: HostPort, accountId: string, payload: re
     if (got !== undefined && c.quoteMode === "MANUAL") manual.push(id);
     else if (own.assetId === undefined) {
       if (got !== undefined) appeared.push(id);
-      // Going out to a new asset: 3.13.1 makes it under its canonical identity (assets_model.rs,
+      // Going out to a new asset: 3.14.0 makes it under its canonical identity (assets_model.rs,
       // canonicalize_market_identity: the symbol trimmed, a suffix of an INR venue stripped, in
       // capitals: identity.ts), which must be the confirmed listing, or the read-back couldn't match
       // its trades (a migrated `exind` would become `EXIND`). The confirmed MIC governs suffix parsing (§5).
       else if (createdSymbol(own.symbol, own.exchangeMic) !== own.symbol) respelled.push(id);
     } else if (got !== own.assetId || c.quoteMode !== "MARKET") other.push(id);
   });
-  // The by-ID copy names the same asset, but 3.13.1 reads it apart (one call, two reads): its quote
+  // The by-ID copy names the same asset, but 3.14.0 reads it apart (one call, two reads): its quote
   // mode must be MARKET too.
   planned.forEach((own, i) => {
     const c = back.get(byAsset[i].sourceRecordId)!;
@@ -608,7 +608,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 const none = (v: unknown) => v === undefined || v === null || v === "";
 const same = (a: unknown, b: unknown) => (none(a) && none(b)) || a === b;
 /**
- * A verdict's `errors` or `warnings` (3.13.1: a map of field to messages, or absent): undefined when
+ * A verdict's `errors` or `warnings` (3.14.0: a map of field to messages, or absent): undefined when
  * the shape isn't that, else whether any field has a message.
  */
 function messages(v: unknown): { any: boolean; keys: string[] } | undefined {
@@ -624,7 +624,7 @@ function messages(v: unknown): { any: boolean; keys: string[] } | undefined {
 const isTrade = (r: { activityType: string }) => r.activityType === "BUY" || r.activityType === "SELL";
 
 /**
- * 3.13.1's `import` keeps one asset spec per key before it finds or makes the assets
+ * 3.14.0's `import` keeps one asset spec per key before it finds or makes the assets
  * (activities_service.rs, the spec dedupe after build_asset_spec): a trade's key is the asset ID it
  * goes with, or else the instrument key of the asset it would make (AssetSpec::instrument_key,
  * `{TYPE}:{SYMBOL}@{MIC}`, the symbol as the check reads it, in capitals; the MIC in capitals). Two
@@ -686,7 +686,7 @@ const resolvedAsset = (id: unknown): string | undefined => (typeof id === "strin
 /**
  * `checkImport`'s rows by record ID, once its reply is exactly the record IDs sent (none missing, none
  * that wasn't sent, none twice) and every verdict is clean: valid, no error, verdict fields of the
- * shapes 3.13.1 returns, a resolved asset ID absent, empty or text, and no duplicate marker.
+ * shapes 3.14.0 returns, a resolved asset ID absent, empty or text, and no duplicate marker.
  */
 function cleanChecked(sent: readonly ImportRow[], checked: unknown): Map<string, CheckedRow> {
   if (!Array.isArray(checked)) throw new HostError("check-import-ids", { call: "activities.checkImport" });
@@ -703,7 +703,7 @@ function cleanChecked(sent: readonly ImportRow[], checked: unknown): Map<string,
   const missing = sent.map((r) => r.sourceRecordId).filter((id) => !back.has(id));
   if (unexpected || repeated.length || missing.length) throw new HostError("check-import-ids", { recordIds: [...missing, ...repeated] });
   const rows = [...back.entries()];
-  // Invalid: not `isValid: true`, any error, a verdict field of a shape 3.13.1 doesn't return, or a
+  // Invalid: not `isValid: true`, any error, a verdict field of a shape 3.14.0 doesn't return, or a
   // resolved asset ID that isn't text.
   const invalid = rows.filter(([, c]) => {
     const errors = messages(c.errors);
@@ -711,7 +711,7 @@ function cleanChecked(sent: readonly ImportRow[], checked: unknown): Map<string,
     return c.isValid !== true || !errors || errors.any || !warnings || !(none(c.assetId) || typeof c.assetId === "string");
   }).map(([id]) => id);
   if (invalid.length) throw new HostError("check-import-invalid", { recordIds: invalid });
-  // Every duplicate marker 3.13.1 sets: the existing row's ID, the earlier line of the same
+  // Every duplicate marker 3.14.0 sets: the existing row's ID, the earlier line of the same
   // submission, or the `_duplicate` warning.
   const duplicate = rows.filter(([, c]) => {
     const r = c as unknown as Record<string, unknown>;
@@ -726,7 +726,7 @@ function cleanChecked(sent: readonly ImportRow[], checked: unknown): Map<string,
  * stored, must be on one asset, or all unresolved (a new asset `import` creates); no asset may be
  * under two ISINs, counting every listing's own asset (recorded, or recovered for this drop) as its
  * ISIN's claim; and every concrete asset sent, a mapping's own included, is re-read right after
- * `checkImport`: still the confirmed listing (Wealthfolio 3.13.1 resolves an equity by its instrument
+ * `checkImport`: still the confirmed listing (Wealthfolio 3.14.0 resolves an equity by its instrument
  * key whatever its quote currency), its multiplier 1, priced by the market, and no other ISIN's. An
  * ISIN an earlier attempt of this batch bound to an asset goes out with exactly that one.
  */
@@ -813,7 +813,7 @@ export function checkSummary(result: unknown, sent: number): void {
 /**
  * Each traded ISIN's asset as the read-back shows it: its stored trades in the plan must all be on one
  * asset, the planned one when the listing had it, every trade sent with an asset ID still on that one
- * (3.13.1 can drop a sent ID whose asset is gone and resolve another), and that asset must be the
+ * (3.14.0 can drop a sent ID whose asset is gone and resolve another), and that asset must be the
  * confirmed listing. Nothing is written here: the caller checks the rows first, then records the
  * assets to record (spec §5: recorded from the stored trades) with LISTINGS_LOCK held, each only
  * while its mapping is still the one the drop was planned with. ISINs with no trade stored yet are
@@ -1012,7 +1012,7 @@ async function waitForHoldings(deps: HostDeps, accountId: string, expected: Expe
         const timer = new AbortController();
         try {
           // A read begun after a completion event that came after this run's `import` reads what
-          // that recalculation left: it decides. Without one, 3.13.1 may still return its last
+          // that recalculation left: it decides. Without one, 3.14.0 may still return its last
           // calculated holdings while a recalculation is pending (they can match when the drop
           // changes no compared value, §6), so a match counts once a read a poll later matches too.
           const fresh = recalc.completions > baseline;

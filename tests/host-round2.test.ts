@@ -505,7 +505,7 @@ test("C8: an account archived during checkImport sends nothing; settings changed
 // ---------------------------------------------------------------------------------------------------
 // C9: checkImport's verdicts, by shape
 
-test("C9: a verdict of a shape 3.13.1 doesn't return, or with any duplicate marker, imports nothing", () => {
+test("C9: a verdict of a shape 3.14.0 doesn't return, or with any duplicate marker, imports nothing", () => {
   const sent: ImportRow[] = [
     { activityType: "DEPOSIT", accountId: "a", symbol: "", amount: "1", fee: "0", tax: "0", currency: "INR", date: "2026-11-16T03:30:01Z", sourceRecordId: "r1", isDraft: false, isValid: true } as ImportRow,
   ];
@@ -518,7 +518,7 @@ test("C9: a verdict of a shape 3.13.1 doesn't return, or with any duplicate mark
   for (const dup of [{ duplicateOfLineNumber: 1 }, { duplicateOfLineNumber: 0 }, { duplicateOfId: "x" }, { warnings: { _duplicate: [] } }]) {
     assert.throws(() => importPayload(sent, [{ ...ok, ...dup }]), code("check-import-duplicate"), JSON.stringify(dup));
   }
-  // Shapes 3.13.1 does return: maps of field to messages, empty; no asset.
+  // Shapes 3.14.0 does return: maps of field to messages, empty; no asset.
   assert.equal(importPayload(sent, [{ ...ok, errors: {}, warnings: { amount: [] }, assetId: "" }]).length, 1);
 });
 
@@ -528,7 +528,7 @@ test("C9: a verdict of a shape 3.13.1 doesn't return, or with any duplicate mark
 test("C10: stored trades with no asset (a delete that cleared it) refuse the next drop before anything is staged", async () => {
   const { w, accountId } = await afterS01();
   const assetId = (await readListing(w.host, IND))!.assetId!;
-  // A delete that skipped 3.13.1's guard (a sync, say): ON DELETE SET NULL clears the trades' asset.
+  // A delete that skipped 3.14.0's guard (a sync, say): ON DELETE SET NULL clears the trades' asset.
   w.host.deleteAsset(assetId, true);
   // Even with an asset checkImport would resolve the rows to.
   w.host.addAsset({ symbol: "EXIND" });
@@ -578,7 +578,7 @@ test("C11 (E26): an asset recovered for one ISIN and recorded, without its owner
 // ---------------------------------------------------------------------------------------------------
 // C12: an asset whose contract multiplier isn't 1
 
-test("C12: the contract multiplier: 3.13.1's effective value, and an asset with one other than 1 isn't the listing", async () => {
+test("C12: the contract multiplier: 3.14.0's effective value, and an asset with one other than 1 isn't the listing", async () => {
   const p = (metadata: unknown) => ({ id: "a", metadata }) as never;
   for (const m of [undefined, null, 5, [], {}, { contractMultiplier: 1 }, { contractMultiplier: "1" }, { contractMultiplier: "1.00" }, { contractMultiplier: " 01 " },
     { contractMultiplier: 0 }, { contractMultiplier: -3 }, { contractMultiplier: "-2" }, { contractMultiplier: "0.0" }, { contractMultiplier: null }, { contractMultiplier: true }]) {
@@ -595,7 +595,7 @@ test("C12: the contract multiplier: 3.13.1's effective value, and an asset with 
   const o = await importDrop(w.deps, await evaluateDrop(w.deps, accountId, statementOf(S01)));
   assert.ok(o.kind === "failed" && o.error.code === "check-import-asset", JSON.stringify(o));
   assert.equal(w.host.calls.includes("importActivities"), false);
-  // The fake stores a trade on it flagged for review, as 3.13.1 does.
+  // The fake stores a trade on it flagged for review, as 3.14.0 does.
   const asset = w.host.assets.find((a) => a.symbol === "EXIND")!;
   w.host.addAccount({ id: "acct-x" });
   await w.host.importActivities([{
@@ -656,7 +656,7 @@ async function deletedAsset(build: "web" | "desktop") {
   const { w, accountId } = await afterS01();
   w.host.build = build;
   const old = (await readListing(w.host, IND))!.assetId!;
-  // The user deletes the activities, then the asset (3.13.1 refuses while any activity is on it), then Forgets.
+  // The user deletes the activities, then the asset (3.14.0 refuses while any activity is on it), then Forgets.
   assert.throws(() => w.host.deleteAsset(old), /existing activities/);
   w.host.rows = w.host.rows.filter((r) => r.accountId !== accountId);
   w.host.deleteAsset(old);
@@ -861,7 +861,7 @@ test("C25: one decision on kinds: an index, a mutual fund or a fund of no known 
   assert.deepEqual([existing.options[0].blocked, existing.options[0].kind, existing.preselected], [[], "unknown", undefined]);
 });
 
-test("C26: the fake searches as 3.13.1: existing assets first, then by score; an exchange suffix or an alias finds an existing asset", async () => {
+test("C26: the fake searches as 3.14.0: existing assets first, then by score; an exchange suffix or an alias finds an existing asset", async () => {
   const host = new FakeHost();
   const t = (symbol: string, score: number) => ({ result: { symbol: `${symbol}.NS`, canonicalSymbol: symbol, canonicalExchangeMic: "XNSE", currency: "INR", quoteType: "EQUITY", shortName: `ZQ ${symbol}`, score } });
   host.tickers = [t("LOW", 1), t("HIGH", 9), t("MID", 5)];
@@ -888,7 +888,26 @@ test("C26: the fake's checkImport flags a repeated record ID within one submissi
   assert.throws(() => importPayload([row], checked.slice(0, 2)), (e: unknown) => (e as { code?: string }).code === "check-import-ids");
 });
 
-test("C27: the SDK port forwards includeArchived and each account's scope as 3.13.1's bridge expects", async () => {
+test("3.14: a stored source record ID still matches despite changed notes; distinct IDs with the same notes stay distinct", async () => {
+  const host = new FakeHost();
+  const acct = host.addAccount();
+  const row = { accountId: acct.id, activityType: "DEPOSIT", symbol: "", amount: "1", fee: "0", tax: "0", currency: "INR", date: "2026-11-16T03:30:01Z", isDraft: false, isValid: true, sourceRecordId: "r1", comment: "STT" } as ImportRow;
+  assert.equal((await host.importActivities([row])).summary?.imported, 1);
+  const [stored] = host.addonRows(acct.id);
+  const checked = await host.checkImport([{ ...row, comment: "Rounding" }, { ...row, sourceRecordId: "r2" }]);
+  assert.equal(checked[0].duplicateOfId, stored.id);
+  assert.deepEqual(checked[0].warnings, { _duplicate: ["Duplicate activity already exists"] });
+  const second = checked[1] as Record<string, unknown>;
+  assert.equal(second.duplicateOfId, undefined);
+  assert.equal(second.duplicateOfLineNumber, undefined);
+  assert.equal(second.warnings ?? null, null);
+  assert.equal((await host.importActivities([{ ...row, comment: "Rounding" }, { ...row, sourceRecordId: "r2" }])).summary?.imported, 1);
+  assert.deepEqual(host.addonRows(acct.id).map((r) => [r.sourceRecordId, r.comment]), [
+    ["addon:pms-importer:r1", "STT"], ["addon:pms-importer:r2", "STT"],
+  ]);
+});
+
+test("C27: the SDK port forwards includeArchived and each account's scope as 3.14.0's bridge expects", async () => {
   const seen: [string, unknown[]][] = [];
   const rec = (name: string, value: unknown = []) => async (...args: unknown[]) => {
     seen.push([name, args]);
@@ -908,12 +927,15 @@ test("C27: the SDK port forwards includeArchived and each account's scope as 3.1
   await port.listAccounts();
   await port.listActivities("acct-1");
   await port.holdings("acct-1");
+  // 3.14.0's bridge reads the plain string "TOTAL" as every account; a scope names this one.
+  await port.holdings("TOTAL");
   await port.checkImport([{ sourceRecordId: "r" } as ImportRow]);
   assert.equal(await port.timezone(), "Asia/Kolkata");
   await port.assetProfile("asset-1");
   assert.deepEqual(seen.map(([n, a]) => [n, a.length ? a : null]), [
-    ["accounts.getAll", [true]], ["activities.getAll", ["acct-1"]], ["portfolio.getHoldings", ["acct-1"]], ["activities.checkImport", [[{ sourceRecordId: "r" }]]],
-    ["settings.get", null], ["assets.getProfile", ["asset-1"]],
+    ["accounts.getAll", [true]], ["activities.getAll", ["acct-1"]],
+    ["portfolio.getHoldings", [{ type: "account", accountId: "acct-1" }]], ["portfolio.getHoldings", [{ type: "account", accountId: "TOTAL" }]],
+    ["activities.checkImport", [[{ sourceRecordId: "r" }]]], ["settings.get", null], ["assets.getProfile", ["asset-1"]],
   ]);
 });
 
@@ -959,7 +981,7 @@ test("C4: a record another tab changed during the wait isn't overwritten by the 
   assert.equal(w.host.storage.get(accountKey(accountId)), changed, "the other tab's write stands");
 });
 
-test("C4: the add-on's own queue takes the page's Web Locks (Node has them; 3.13.1's iframe refuses them)", async () => {
+test("C4: the add-on's own queue takes the page's Web Locks (Node has them; 3.14.0's iframe refuses them)", async () => {
   const { accountLocks, pageLocks } = await import("../src/host/lock.ts");
   assert.equal(pageLocks(), (globalThis as { navigator?: { locks?: unknown } }).navigator?.locks);
   assert.ok(pageLocks() !== undefined, "Node 26 has navigator.locks");

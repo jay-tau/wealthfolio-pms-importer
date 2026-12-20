@@ -33,14 +33,14 @@ importers:
         specifier: ^5.0.2
         version: 5.2.0(vite@7.3.8(@types/node@20.19.43)(jiti@2.7.0)(lightningcss@1.33.0))
       '@wealthfolio/addon-dev-tools':
-        specifier: ^3.13.0
-        version: 3.13.1
+        specifier: ^3.14.0
+        version: 3.14.0
       '@wealthfolio/addon-sdk':
-        specifier: ^3.13.0
-        version: 3.13.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: ^3.14.0
+        version: 3.14.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@wealthfolio/ui':
-        specifier: ^3.13.0
-        version: 3.13.1(@date-fns/tz@1.5.0)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(i18next@26.7.2(typescript@5.9.3))(react-dom@19.3.1(react@19.3.1))(react-i18next@17.1.13(i18next@26.7.2(typescript@5.9.3))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3))(react-is@19.3.1)(react@19.3.1)(redux@5.0.1)
+        specifier: ^3.14.0
+        version: 3.14.0(@date-fns/tz@1.5.0)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(i18next@26.7.2(typescript@5.9.3))(react-dom@19.3.1(react@19.3.1))(react-i18next@17.1.13(i18next@26.7.2(typescript@5.9.3))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3))(react-is@19.3.1)(react@19.3.1)(redux@5.0.1)
       date-fns:
         specifier: ^4.1.0
         version: 4.4.0
@@ -1102,20 +1102,20 @@ packages:
     peerDependencies:
       vite: ^4.2.0 || ^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0
 
-  '@wealthfolio/addon-dev-tools@3.13.1':
-    resolution: {integrity: sha512-nKzgNG1uk5/7q9xDrDiNji+0fL2iNmQDrsZ1wfnheneYCeRX6Fk/h1QTT5qTRNbt5aC1BofyGYpWA4YOWTEo+A==}
+  '@wealthfolio/addon-dev-tools@3.14.0':
+    resolution: {integrity: sha512-Os/Qw3OvjIuo7F6JQev/NWYEc9ARHcW8mX0y07iZnm8MTkRyqjT3TbkyXWn8CJbTdJpkYdb0gTPt3l2WuU7Upw==}
     engines: {node: '>=20.0.0'}
     hasBin: true
 
-  '@wealthfolio/addon-sdk@3.13.1':
-    resolution: {integrity: sha512-FghqDpKHvFFLL9tBzIma/bqJckGKQwVZ3inPfRoX5xdpduE80X8NAt4Oj+ieV0S5Gr67zYv5o6szaPxjeMMLBw==}
+  '@wealthfolio/addon-sdk@3.14.0':
+    resolution: {integrity: sha512-c4VKxuMra8sxOjc0e6g49l+QBplxq+Xfbcpl09gz3s6WVpyl/wRlPVetG6XHYB3+u7DQ6dKmGa8bdz/Qj/B/LA==}
     engines: {node: '>=20.0.0'}
     peerDependencies:
       react: ^19.2.4
       react-dom: ^19.2.4
 
-  '@wealthfolio/ui@3.13.1':
-    resolution: {integrity: sha512-BDiBlcJy+EH0wd0bB0kvkQIE+0b6X1Smhrn5ul1tebzUpqUKrJkPB2+16ofMOcXMeCRgBfT+MizU/BUP20Aw0w==}
+  '@wealthfolio/ui@3.14.0':
+    resolution: {integrity: sha512-nkMVEWXzgpZMcgmMT8bglZhIOMJ1ZIahYFipwhAa+PkeEY+SFBCGJKrmRJ1PwCheXMO1M3OXX4shapZkzNLfMg==}
     peerDependencies:
       i18next: ^25.6.0 || ^26.0.0
       react: ^19.2.4
@@ -2995,7 +2995,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@wealthfolio/addon-dev-tools@3.13.1':
+  '@wealthfolio/addon-dev-tools@3.14.0':
     dependencies:
       chokidar: 4.0.3
       commander: 14.0.3
@@ -3004,12 +3004,12 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@wealthfolio/addon-sdk@3.13.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@wealthfolio/addon-sdk@3.14.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
-  '@wealthfolio/ui@3.13.1(@date-fns/tz@1.5.0)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(i18next@26.7.2(typescript@5.9.3))(react-dom@19.3.1(react@19.3.1))(react-i18next@17.1.13(i18next@26.7.2(typescript@5.9.3))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3))(react-is@19.3.1)(react@19.3.1)(redux@5.0.1)':
+  '@wealthfolio/ui@3.14.0(@date-fns/tz@1.5.0)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(i18next@26.7.2(typescript@5.9.3))(react-dom@19.3.1(react@19.3.1))(react-i18next@17.1.13(i18next@26.7.2(typescript@5.9.3))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3))(react-is@19.3.1)(react@19.3.1)(redux@5.0.1)':
     dependencies:
       '@base-ui/react': 1.9.0(@date-fns/tz@1.5.0)(@types/react@19.3.3)(date-fns@4.4.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@internationalized/date': 3.12.4

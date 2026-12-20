@@ -235,7 +235,7 @@ const account = (over: Partial<HostAccount> = {}): HostAccount => ({
   id: "a", name: "n", accountType: "SECURITIES", currency: "INR", isActive: true, isArchived: false, trackingMode: "TRANSACTIONS", ...over,
 });
 
-test("accountFacts: meta.accounting resolved as 3.13.1 resolves it: defaults, aliases, partial objects; anything it can't read fails C3", () => {
+test("accountFacts: meta.accounting resolved as 3.14.0 resolves it: defaults, aliases, partial objects; anything it can't read fails C3", () => {
   const defaults = { costBasisMethod: "FIFO", costBasisProfile: "GENERIC", poolingScope: "ACCOUNT", lotSelectionStrategy: null };
   // No accounting member (serde's `get` finds none in an array, null, a number or a string either),
   // or blank after Rust's trim (U+0085 is white space there, U+FEFF isn't).
@@ -250,10 +250,10 @@ test("accountFacts: meta.accounting resolved as 3.13.1 resolves it: defaults, al
   assert.deepEqual(parseAccounting('{"accounting":{"cost_basis_method":"FIFO"}}'), { ok: true, ...defaults });
   assert.deepEqual(parseAccounting('{"accounting":{"lot_selection_strategy":"HIGHEST_COST"}}'), { ok: true, ...defaults, lotSelectionStrategy: "HIGHEST_COST" });
   assert.deepEqual(parseAccounting('{"accounting":{"costBasisMethod":"WAC","poolingScope":null}}'), { ok: true, ...defaults, costBasisMethod: "WAC" });
-  // Any settings JSON, null timestamps and unknown members are read; a meta that isn't text isn't 3.13.1's.
+  // Any settings JSON, null timestamps and unknown members are read; a meta that isn't text isn't 3.14.0's.
   assert.deepEqual(parseAccounting('{"accounting":{"settings_json":[1],"createdAt":null,"updated_at":"t","other":5}}'), { ok: true, ...defaults });
   assert.deepEqual(parseAccounting({ accounting: {} }), { ok: false });
-  // Errors in 3.13.1: not JSON, accounting null or not an object, a field and its alias both, an unknown or lowercase value.
+  // Errors in 3.14.0: not JSON, accounting null or not an object, a field and its alias both, an unknown or lowercase value.
   // The struct's other fields count too: a timestamp that isn't text, or a field and its alias both.
   for (const meta of ["{", "\ufeff", '{"accounting":null}', '{"accounting":5}', '{"accounting":[]}', '{"accounting":{"costBasisMethod":"FIFO","cost_basis_method":"FIFO"}}',
     '{"accounting":{"costBasisMethod":"fifo"}}', '{"accounting":{"poolingScope":"GLOBAL"}}', '{"accounting":{"costBasisMethod":1}}', '{"accounting":{"createdAt":5}}',
@@ -262,7 +262,7 @@ test("accountFacts: meta.accounting resolved as 3.13.1 resolves it: defaults, al
     assert.deepEqual(parseAccounting(meta), { ok: false }, meta);
     assert.deepEqual(accountFindings(accountFacts(account({ meta }), 0)).map((f) => f.code), ["account-accounting"], meta);
   }
-  // A lot-selection override, by either name, fails C3 (3.13.1's calculator refuses every one).
+  // A lot-selection override, by either name, fails C3 (3.14.0's calculator refuses every one).
   for (const meta of ['{"accounting":{"lotSelectionStrategy":"LOWEST_COST"}}', '{"accounting":{"lot_selection_strategy":"HIGHEST_COST"}}']) {
     assert.deepEqual(accountFindings(accountFacts(account({ meta }), 0)).map((f) => f.code), ["account-accounting"], meta);
   }

@@ -504,7 +504,7 @@ test("protocol: a recovery that sends nothing still listens: an error event duri
   assert.deepEqual([screen.analysis!.toSend.length, screen.analysis!.holdingsCheck], [0, true]);
   let reads = 0;
   r.host.hooks.push((e) => {
-    // On the read's way in: with nothing calculated, 3.13.1's read is refused as pending.
+    // On the read's way in: with nothing calculated, 3.14.0's read is refused as pending.
     if (e.name === "holdings" && e.phase === "before" && ++reads === 1) queueMicrotask(() => r.host.emitError());
   });
   const o = await importDrop(r.deps, screen);

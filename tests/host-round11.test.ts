@@ -18,9 +18,9 @@ const imports = (w: World, base: number) => w.host.calls.slice(base).filter((c) 
 const D = (s: string) => Decimal.parse(s);
 
 // ---------------------------------------------------------------------------------------------------
-// agy 1, agy 2, Codex 8: the symbol as 3.13.1 rewrites it
+// agy 1, agy 2, Codex 8: the symbol as 3.14.0 rewrites it
 
-test("agy 1: an XNSE symbol as 3.13.1's check reads it and as its import names a new asset", () => {
+test("agy 1: an XNSE symbol as 3.14.0's check reads it and as its import names a new asset", () => {
   const cases: [string, string, string][] = [
     ["EXIND", "EXIND", "EXIND"],
     ["exind", "exind", "EXIND"],
@@ -53,7 +53,7 @@ async function migratedThenGone(symbol: string, replacement?: "MARKET" | "MANUAL
   return { w, accountId };
 }
 
-test("agy 1: a migrated listing 3.13.1 would respell (a suffix, a case), its asset gone, is refused before the mark: no row, no asset, no quote", async () => {
+test("agy 1: a migrated listing 3.14.0 would respell (a suffix, a case), its asset gone, is refused before the mark: no row, no asset, no quote", async () => {
   // (U+0085 around a symbol is refused when the listing is confirmed: round 15, agy 1.)
   for (const symbol of ["EXIND.NS", "exind.ns", "EXIND.BO", "exind"]) {
     const { w, accountId } = await migratedThenGone(symbol);
@@ -133,7 +133,7 @@ test("Codex 2, C5 (COST-, QUANTITY-TOLERANCE-EXCLUDES-BOUNDARY): a holding's cos
   assert.ok(!holdingsMatch([sec(1, 1)], expected("1.00010000001", "1")));
 });
 
-test("agy 1: were 3.13.1's check to keep a suffix (agy's reading), the final check's rule still refuses the new asset it would respell", async () => {
+test("agy 1: were 3.14.0's check to keep a suffix (agy's reading), the final check's rule still refuses the new asset it would respell", async () => {
   const { w, accountId } = await migratedThenGone("EXIND.NS");
   // Every check echoes the symbol as sent.
   w.host.tamperCheck = (rows) => rows.map((r) => (r.symbol === "EXIND" ? { ...r, symbol: "EXIND.NS" } : r));

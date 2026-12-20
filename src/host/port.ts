@@ -15,7 +15,7 @@ export interface HostAccount {
   isActive: boolean;
   isArchived: boolean;
   trackingMode: string;
-  /** JSON text (`{"accounting":{…}}` on 3.13.1), or null/absent. */
+  /** JSON text (`{"accounting":{…}}` on 3.14.0), or null/absent. */
   meta?: string | null;
 }
 
@@ -72,7 +72,7 @@ export interface ImportResult {
   [field: string]: unknown;
 }
 
-/** `portfolio.getHoldings(accountId)`: the fields the host check reads (spike item 11). */
+/** `portfolio.getHoldings({ type: "account", accountId })`: the fields the host check reads (spike item 11). */
 export interface HostHolding {
   /** "cash" or "security". */
   holdingType: string;
@@ -99,7 +99,7 @@ export interface SearchResult {
   isExisting?: boolean | null;
   existingAssetId?: string | null;
   score?: number | null;
-  /** An existing asset's quote mode ("MARKET" or "MANUAL"), as 3.13.1's summary of it carries. */
+  /** An existing asset's quote mode ("MARKET" or "MANUAL"), as 3.14.0's summary of it carries. */
   quoteMode?: string | null;
 }
 
@@ -122,14 +122,14 @@ export interface HostAsset {
 export interface HostPort {
   loadExchangeTable?(): Promise<{ date: string; listings: Readonly<Record<string, readonly string[]>> }>;
   /**
-   * accounts.getAll(true): archived accounts included (3.13.1 leaves them out without the flag,
+   * accounts.getAll(true): archived accounts included (3.14.0 leaves them out without the flag,
    * and the bridge forwards it), so an archived account is reported as archived, not as missing.
    */
   listAccounts(): Promise<HostAccount[]>;
   /** accounts.create */
   createAccount(payload: NewAccount): Promise<HostAccount>;
   /**
-   * activities.getAll(accountId). 3.13.1 leaves out the activities of archived accounts (and reads
+   * activities.getAll(accountId). 3.14.0 leaves out the activities of archived accounts (and reads
    * every account for ""), so absence can only be proven for a listed account that isn't archived.
    */
   listActivities(accountId: string): Promise<HostActivity[]>;
@@ -137,7 +137,7 @@ export interface HostPort {
   checkImport(rows: readonly ImportRow[]): Promise<CheckedRow[]>;
   /** activities.import */
   importActivities(rows: readonly ImportRow[]): Promise<ImportResult>;
-  /** portfolio.getHoldings(accountId) */
+  /** portfolio.getHoldings({ type: "account", accountId }) */
   holdings(accountId: string): Promise<HostHolding[]>;
   /**
    * events.portfolio.onUpdateComplete: resolves with the unsubscribe function, which may itself

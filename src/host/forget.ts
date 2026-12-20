@@ -3,7 +3,7 @@
 //
 // Forget:
 // 1. Read the record and note its generation; confirm the account has no add-on activities left.
-//    3.13.1 doesn't list an archived account's activities, so absence can only be shown for an
+//    3.14.0 doesn't list an archived account's activities, so absence can only be shown for an
 //    account Wealthfolio lists, active and not archived, before and after the activities are read
 //    (archiving it in between would hide them); otherwise Forget refuses and the screen says to
 //    unarchive it (or make it active) first. A result that isn't a list of activity objects is a

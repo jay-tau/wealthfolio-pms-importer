@@ -1,7 +1,7 @@
-// The add-on's page in a browser, the way Wealthfolio 3.13.1 runs it, driven through every fixture
+// The add-on's page in a browser, the way Wealthfolio 3.14.0 runs it, driven through every fixture
 // scenario of spec §11 as a user would: the drop, the first-run questions, the check screen, Import
 // and its stages, the read-back and checkpoint, refusals, recovery after an interrupted import, and
-// Forget. The page runs in a sandbox="allow-scripts" srcdoc iframe under 3.13.1's add-on CSP (the
+// Forget. The page runs in a sandbox="allow-scripts" srcdoc iframe under 3.14.0's add-on CSP (the
 // CAS importer's harness approach), with its real analysis worker, on step 7's fake host
 // (tests/browser/harness.tsx); the page is set from a string (no server, no port) in Playwright's
 // headless Chromium. Made-up fixtures only. Skipped where Playwright's Chromium isn't installed
@@ -27,7 +27,7 @@ import { forbiddenFixtureValues } from "../support/fixture-privacy.mjs";
 const { chromium } = await import("playwright-core");
 const skip = existsSync(chromium.executablePath()) ? false : "Playwright's Chromium isn't installed";
 
-// Wealthfolio 3.13.1's add-on CSP (apps/frontend/addon-sandbox.html), its bootstrap script's hash
+// Wealthfolio 3.14.0's add-on CSP (apps/frontend/addon-sandbox.html), its bootstrap script's hash
 // replaced by the harness's.
 const csp = (hash) =>
   `default-src 'none'; script-src 'sha256-${hash}' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; ` +

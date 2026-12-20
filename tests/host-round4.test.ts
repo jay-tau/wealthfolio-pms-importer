@@ -277,7 +277,7 @@ test("C9: a value serde_json refuses counts even when a duplicate key overwrites
   }
 });
 
-test("C10: multiplier text as 3.13.1 reads it: what the crate refuses is the default 1, real exponents and underscores are read", () => {
+test("C10: multiplier text as 3.14.0 reads it: what the crate refuses is the default 1, real exponents and underscores are read", () => {
   const p = (contractMultiplier: unknown) => ({ id: "a", metadata: { contractMultiplier } }) as never;
   for (const v of ["none", "1e", "e1", "1e-29", "_1", "_2", "1e29", "1..0", " 1", "1 ", "", "+-1", "1e+", "1e--1", "1e0", "10E-1", "1_", "1__0E-1", "+1.e0"]) {
     assert.equal(multiplierIsOne(p(v)), true, JSON.stringify(v));

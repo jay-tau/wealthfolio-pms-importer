@@ -134,7 +134,7 @@ test("C1: a check-only row that comes back changed (a by-ID copy's symbol, the c
 });
 
 // ---------------------------------------------------------------------------------------------------
-// C1 point 5: the fake's model of 3.13.1's checkImport paths
+// C1 point 5: the fake's model of 3.14.0's checkImport paths
 
 const trade = (accountId: string, over: Record<string, unknown>) => ({
   accountId, activityType: "BUY", date: "2026-11-16T04:00:00Z", symbol: "EXI-A", exchangeMic: "XNSE", instrumentType: "EQUITY", quantity: "1", unitPrice: "10",
@@ -322,7 +322,7 @@ test("C6 (CASH-MISSING-QUANTITY-ZERO): with no cash expected, no cash row passes
 });
 
 // ---------------------------------------------------------------------------------------------------
-// C8: the fake reactivates an inactive asset as 3.13.1 does
+// C8: the fake reactivates an inactive asset as 3.14.0 does
 
 test("C8: an import reactivates an inactive asset its rows are on before storing any, even when the row on it doesn't land", async () => {
   for (const mode of ["normal", "short"] as const) {

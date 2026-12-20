@@ -35,7 +35,7 @@ add-on without uninstalling it. Installing a new version over the existing add-o
 
 ## Install
 
-Download `wealthfolio-pms-importer-<version>.zip` and its matching `.sha256` file from the GitHub release. In the download directory, run:
+Requires Wealthfolio 3.14.0 or later. Download `wealthfolio-pms-importer-<version>.zip` and its matching `.sha256` file from the GitHub release. In the download directory, run:
 
 ```sh
 sha256sum -c wealthfolio-pms-importer-<version>.zip.sha256
@@ -146,9 +146,12 @@ Symbol mapping**. The table shows which symbols are configured. Keep **Automatic
 to see Symbol mapping, and keep the contract multiplier at **1**. Leave the exchange, currency and
 instrument type as they are. Changing these settings can block imports that use that security.
 
-As a last resort, uninstalling the add-on in Wealthfolio 3.13.1 deletes all of its saved data,
-including every listing, account choice and import history. The imported activities stay in
-Wealthfolio. Use **Install from File** over the existing add-on to upgrade and keep its saved data.
+As a last resort, uninstalling the add-on deletes its saved data from that Wealthfolio's database
+(the server's, on the web version), including every listing, account choice and import history.
+Wealthfolio 3.14.0 does this as a best effort: if the deletion fails, the uninstall still finishes,
+and the deletion isn't passed on to other Wealthfolio installs synced with it. The imported
+activities stay in Wealthfolio. Installing over the existing add-on with **Install from File**
+upgrades it and keeps its saved data.
 
 ### Privacy
 

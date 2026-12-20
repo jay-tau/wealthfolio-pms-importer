@@ -6,10 +6,10 @@ import { type Clock, type HostPort, type Random, realClock, realRandom } from ".
 
 /**
  * How long after a batch's submitted mark none of its writes is assumed still pending, its rows
- * landed or never to land (spec §7.2): twice the 300 s that Wealthfolio 3.13.1's client gives
+ * landed or never to land (spec §7.2): twice the 300 s that Wealthfolio 3.14.0's client gives
  * `import` (its config/timeouts.json). An assumption, not a bound: that budget applies to the
  * request, the native client timer doesn't cancel the Rust command, and aborting a web request
- * doesn't prove the server stopped (3.13.1's docs/self-host/timeouts.md), and `import_activities`
+ * doesn't prove the server stopped (3.14.0's docs/self-host/timeouts.md), and `import_activities`
  * has no deadline of its own. For the add-on's rows the command's work is local: every trade
  * carries its exchange, instrument type and quote currency, so `import` asks no market-data
  * provider anything (no symbol-to-exchange resolution, no quote-currency lookup:
@@ -28,7 +28,7 @@ import { type Clock, type HostPort, type Random, realClock, realRandom } from ".
  */
 export const IMPORT_SETTLED_MS = 600_000;
 
-/** What Wealthfolio 3.13.1's client gives `import` before it stops waiting (config/timeouts.json). */
+/** What Wealthfolio 3.14.0's client gives `import` before it stops waiting (config/timeouts.json). */
 export const IMPORT_CLIENT_BUDGET_MS = 300_000;
 
 /**

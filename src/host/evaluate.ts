@@ -29,7 +29,7 @@ import { type RecordRead, UNREADABLE_RECORD, clientKey, readIntervals, readRecor
  *   certain it's gone, which clearDeletedAsset can clear; `asset-bound-deleted` when only an earlier
  *   attempt of this batch's mark binds it, which nothing can clear; `asset-deleted-meanwhile` when
  *   only a stored trade read before it and the trade were deleted named it, which a new read clears; `asset-changed`), that's priced manually
- *   (`asset-manual`: 3.13.1 would write the trade prices into its quotes), that isn't the one an
+ *   (`asset-manual`: 3.14.0 would write the trade prices into its quotes), that isn't the one an
  *   earlier attempt of this batch sent the ISIN's trades with (`asset-substituted`), that no mapping owns
  *   (`asset-unmapped`), that another ISIN owns (`asset-taken`), that two ISINs' listings name
  *   (`asset-shared`), or two assets under one ISIN's stored trades (`asset-ambiguous`); a stored
@@ -337,7 +337,7 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
     const storedAssetOf = storedAssets(built, stored);
     // An earlier attempt of this batch sent an ISIN's trades with an explicit asset (the batch's
     // bindings, spec §7.2): its trades must be found on exactly that one, and the missing rows go
-    // out with it; 3.13.1 can store them on a substitute with the same profile, never adopted.
+    // out with it; 3.14.0 can store them on a substitute with the same profile, never adopted.
     for (const [security, isin] of isins.entries()) {
       const l = listings[isin];
       if (!l) continue;
@@ -366,7 +366,7 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
       recoveredIds.add(candidate);
       // The listing names no asset here, so there's no binding for clearDeletedAsset to clear: an
       // asset the batch's mark binds, deleted since, leaves it unfinishable. One only a stored trade
-      // named was deleted with that trade after the activities were read (3.13.1 deletes no asset
+      // named was deleted with that trade after the activities were read (3.14.0 deletes no asset
       // an activity is on): read again, it's gone.
       if (issue) {
         const deleted = candidate === bound ? "asset-bound-deleted" : "asset-deleted-meanwhile";

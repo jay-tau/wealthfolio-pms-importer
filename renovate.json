@@ -35,7 +35,7 @@
       "enabled": false
     },
     {
-      "description": "The pinned rust_decimal program must stay at the version Wealthfolio 3.13.1 locks, so its answers match the host",
+      "description": "The pinned rust_decimal program must stay at the version Wealthfolio 3.14.0 locks, so its answers match the host",
       "matchFileNames": [
         "tests/support/pinned-decimal/**"
       ],

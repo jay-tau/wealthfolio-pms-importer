@@ -1,5 +1,5 @@
 // The pinned crate itself: reads one JSON string per line and prints what rust_decimal 1.43.0's
-// `Decimal::from_str` (Wealthfolio 3.13.1's reading of a text contract multiplier) makes of it:
+// `Decimal::from_str` (Wealthfolio 3.14.0's reading of a text contract multiplier) makes of it:
 // "ok <mantissa> <scale> <negative>" or "err". generate.mjs feeds it the corpus and writes
 // ../rust-decimal-pinned.json, which tests/host-decimal-pinned.test.ts checks rust-decimal.ts
 // against. Not built by CI: run `cargo build --locked --release` here (the first build fetches the
