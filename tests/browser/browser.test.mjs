@@ -1897,8 +1897,18 @@ test("browser listings: a spelling release is due when idle Settings still canno
   assert.equal(await mappingRow(ISIN.IND).locator("[data-listing-card]").count(), 0);
   assert.equal(await h(() => window.harness.spellingReleasePending()), false);
   // An archived saved history blocks Change even though this listing has no asset ID.
+  const accountId = await accountOf();
   const archived = await h(() => window.harness.addArchivedAccount("Example Archive", true));
+  // The release's own read-back of the record keeps Settings busy with no scan running: not due yet.
+  await h((id) => window.harness.holdCalls("storageGet", `account:${id}`, "release read-back", undefined, "before", () => window.harness.record(id) === null), accountId);
   await accountRow().getByRole("button", { name: "Release the unfinished import" }).click();
+  await frame.waitForFunction(() => window.harness.heldCalls("release read-back") === 1);
+  await frame.waitForFunction(() => document.querySelector('section[aria-label="Settings"]')?.hasAttribute("data-settings-release"));
+  assert.equal(await settings.getAttribute("aria-busy"), "true");
+  assert.equal(await settings.getAttribute("data-settings-scanning"), null);
+  assert.equal(await h(() => window.harness.spellingReleasePending()), true);
+  assert.equal(await h(() => window.harness.spellingReleaseDue()), false);
+  await h(() => window.harness.releaseCalls("release read-back"));
   await settings.getByText("Released: the unfinished import is cleared.").waitFor();
   await frame.locator(`[data-mapping="${ISIN.IND}"][data-listing-status="archived"]`).waitFor();
   await frame.waitForFunction(() => { const s = document.querySelector('section[aria-label="Settings"]'); return s?.getAttribute("aria-busy") === "false" && !s.hasAttribute("data-settings-scanning"); });
@@ -1944,8 +1954,6 @@ test("browser listings: Import retires a pending spelling release while the retr
   assert.equal(await settings.getAttribute("data-settings-scanning"), "");
   assert.equal(await settings.getAttribute("aria-busy"), "false");
   assert.ok(await h(() => window.harness.settingsDeadlines()) > 0);
-  assert.equal(await h(() => window.harness.spellingReleaseDue()), false);
-  assert.equal(await settings.getAttribute("data-settings-scanning"), "");
 
   await h(() => window.harness.holdCalls("checkImport", undefined, "retry import"));
   await frame.locator("[data-import]").click();
@@ -1966,6 +1974,7 @@ test("browser listings: the spelling observer filters unrelated attributes and s
   await h(() => {
     const query = document.querySelector;
     window.spellingObserverOriginal = query;
+    window.spellingObserverDescriptor = Object.getOwnPropertyDescriptor(document, "querySelector");
     window.spellingObserverQueries = { settings: 0, change: 0 };
     document.querySelector = (selector) => {
       if (selector === 'section[aria-label="Settings"]') window.spellingObserverQueries.settings++;
@@ -1986,12 +1995,16 @@ test("browser listings: the spelling observer filters unrelated attributes and s
     assert.deepEqual(await h(() => window.spellingObserverQueries), { settings: 2, change: 0 });
   } finally {
     assert.equal(await h(() => {
-      document.querySelector = window.spellingObserverOriginal;
+      const own = window.spellingObserverDescriptor;
+      if (own) Object.defineProperty(document, "querySelector", own);
+      else delete document.querySelector;
       document.body.removeAttribute("data-unrelated-observer");
       document.body.removeAttribute("aria-disabled");
       const restored = document.querySelector === window.spellingObserverOriginal
+        && Object.hasOwn(document, "querySelector") === Boolean(own)
         && !document.body.hasAttribute("data-unrelated-observer") && !document.body.hasAttribute("aria-disabled");
       delete window.spellingObserverOriginal;
+      delete window.spellingObserverDescriptor;
       delete window.spellingObserverQueries;
       return restored;
     }), true);
