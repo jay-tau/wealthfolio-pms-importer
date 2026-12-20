@@ -1896,6 +1896,9 @@ test("browser listings: a spelling release is due when idle Settings still canno
   const row = frame.locator(`[data-mapping="${ISIN.IND}"]`);
   assert.equal(await mappingRow(ISIN.IND).locator("[data-listing-card]").count(), 0);
   assert.equal(await h(() => window.harness.spellingReleasePending()), false);
+  // Let the post-import status scan publish first: Release would otherwise abort it and leave it running.
+  await settingsBlock().waitFor();
+  await frame.waitForFunction(() => !document.querySelector('section[aria-label="Settings"]')?.hasAttribute("data-settings-scanning"));
   // An archived saved history blocks Change even though this listing has no asset ID.
   const accountId = await accountOf();
   const archived = await h(() => window.harness.addArchivedAccount("Example Archive", true));
