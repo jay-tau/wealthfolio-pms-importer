@@ -46,6 +46,8 @@ const tamperings = {
   }, ["3.", "5."]],
   "the sent rounding has no title": [(run) => delete run.seen.sent.find((r) => r.sourceRecordId === "ws1:spike-rounding-refund").description, ["3."]],
   "the sent rounding has other notes": [(run) => (run.seen.sent.find((r) => r.sourceRecordId === "ws1:spike-rounding-refund").comment = "Rounding"), ["3."]],
+  "the sent rounding's notes gain a trailing space": [(run) => (run.seen.sent.find((r) => r.sourceRecordId === "ws1:spike-rounding-refund").comment += " "), ["3."]],
+  "the database's rounding notes gain a trailing space": [(run) => (dbRow(run, "ws1:spike-rounding-refund").notes += " "), ["3."]],
   "checkImport drops a rounding's title": [(run) => delete checkedRow(run, "ws1:spike-rounding-refund").description, ["3."]],
   "getAll changes a rounding's title": [(run) => (findSent(run, "ws1:spike-rounding-refund").description = "Cash  rounding"), ["3."]],
   "the database loses a rounding's title": [(run) => (dbRow(run, "ws1:spike-rounding-refund").description = null), ["3."]],

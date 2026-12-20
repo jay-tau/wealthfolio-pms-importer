@@ -79,6 +79,7 @@ test("portfolio comparison passes a full synthetic replay and refuses individual
     ["activities", "description", (x: ReturnType<typeof make>) => x.stored.activities[3].description = null],
     ["activities", "description", (x: ReturnType<typeof make>) => x.stored.activities[3].description = "Cash rounding "],
     ["activities", "notes", (x: ReturnType<typeof make>) => x.stored.activities[3].notes = "Rounding"],
+    ["activities", "notes", (x: ReturnType<typeof make>) => x.stored.activities[3].notes += " "],
     ["lots", "count", (x: ReturnType<typeof make>) => x.stored.lots.pop()],
     ["lots", "open_activity_id", (x: ReturnType<typeof make>) => x.stored.lots[0].open_activity_id = "sale"],
     ["lots", "asset_id", (x: ReturnType<typeof make>) => x.stored.lots[0].asset_id = "wrong"],
