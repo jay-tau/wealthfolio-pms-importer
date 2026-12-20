@@ -68,7 +68,7 @@ export function toggleFilter(filters: Filters, column: FilterColumn, value: stri
   if (selected.has(value)) selected.delete(value);
   else selected.add(value);
   const next = [...selected];
-  return setFilter(filters, column, available.length === next.length && available.every((v) => selected.has(v)) ? undefined : next);
+  return setFilter(filters, column, available.length > 0 && available.length === next.length && available.every((v) => selected.has(v)) ? undefined : next);
 }
 
 export function filterSelection(selected: string[] | undefined, displayed: string[]) {
@@ -78,6 +78,7 @@ export function filterSelection(selected: string[] | undefined, displayed: strin
 }
 
 export function toggleFilterAll(filters: Filters, column: FilterColumn, available: string[], displayed: string[], searching: boolean): Filters {
+  if (!displayed.length) return filters;
   const selected = filters[column];
   const { checked } = filterSelection(selected, displayed);
   if (!searching) return setFilter(filters, column, checked ? [] : displayed.some((value) => !available.includes(value)) ? displayed : undefined);
@@ -86,7 +87,7 @@ export function toggleFilterAll(filters: Filters, column: FilterColumn, availabl
     if (checked) current.delete(value);
     else current.add(value);
   }
-  return setFilter(filters, column, available.length === current.size && available.every((value) => current.has(value)) ? undefined : [...current]);
+  return setFilter(filters, column, available.length > 0 && available.length === current.size && available.every((value) => current.has(value)) ? undefined : [...current]);
 }
 
 export const filterChip = (column: FilterColumn, values: string[]) =>

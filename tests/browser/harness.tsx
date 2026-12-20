@@ -297,6 +297,11 @@ const harness = {
     host.storage.set(INDEX_KEY, JSON.stringify(index.filter((item) => item !== isin)));
     host.storage.delete(listingKey(isin));
   },
+  restoreSettingsListing(isin: string, symbol: string) {
+    const index = JSON.parse(host.storage.get(INDEX_KEY) ?? "[]") as string[];
+    host.storage.set(INDEX_KEY, JSON.stringify([...new Set([...index, isin])].sort()));
+    host.storage.set(listingKey(isin), serializeListing({ symbol, exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" }));
+  },
   claimListing(isin: string, symbol: string, exchangeMic = "XNSE") {
     const key = listingKey(isin);
     host.storage.set(key, JSON.stringify({ ...JSON.parse(host.storage.get(key)!), symbol, exchangeMic }));
@@ -447,6 +452,10 @@ const harness = {
   },
   refusedWrites: () => refusedWrites,
   spellingReleasePending: () => { observeSpellingRelease(); return spelling.pending; },
+  spellingReleaseDue: () => {
+    observeSpellingRelease();
+    return spelling.pending && document.querySelector('section[aria-label="Settings"]')?.getAttribute("aria-busy") === "false";
+  },
   /** Each call to Wealthfolio takes this long (as a real one does), so each stage shows. */
   setLatency(ms: number) {
     host.hooks.push(async (e) => {
@@ -702,11 +711,12 @@ function observeSpellingRelease() {
     spelling.release = release;
     if (spelling.seen) spelling.pending = true;
   }
-  const item = document.querySelector(`[data-change-listing][aria-label="Change listing for ${IND}"]`);
-  const trigger = document.querySelector(`[data-mapping="${IND}"] [data-change-available]`);
-  const card = document.querySelector(`[data-mapping-detail="${IND}"] [data-listing-card]`);
-  const offered = (item && item.getAttribute("aria-disabled") !== "true") || trigger || (card && settings?.getAttribute("aria-busy") !== "true");
-  if (spelling.pending && !refused && offered) spelling.pending = false;
+  if (spelling.pending && !refused) {
+    const item = document.querySelector(`[data-change-listing][aria-label="Change listing for ${IND}"]`);
+    const trigger = document.querySelector(`[data-mapping="${IND}"] [data-change-available]`);
+    const card = document.querySelector(`[data-mapping-detail="${IND}"] [data-listing-card]`);
+    if ((item && item.getAttribute("aria-disabled") !== "true") || trigger || (card && settings?.getAttribute("aria-busy") !== "true")) spelling.pending = false;
+  }
 }
 
 /** Each import stage the page showed, in order (a MutationObserver sees every commit). */
@@ -715,7 +725,10 @@ new MutationObserver(() => {
   const v = document.querySelector("[data-stage]")?.getAttribute("data-stage");
   if (v && stagesSeen.at(-1) !== v) stagesSeen.push(v);
   observeSpellingRelease();
-}).observe(document, { subtree: true, childList: true, attributes: true });
+}).observe(document, {
+  subtree: true, childList: true, attributes: true,
+  attributeFilter: ["data-stage", "data-outcome", "data-error", "data-settings-release", "aria-label", "aria-busy", "aria-disabled", "data-mapping", "data-mapping-detail", "data-change-listing", "data-change-available", "data-listing-card"],
+});
 const withStages = Object.assign(harness, {
   /** The stages seen since the last call. */
   stages: () => stagesSeen.splice(0),

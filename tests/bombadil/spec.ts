@@ -43,6 +43,7 @@ const spellingRefused = extract((s) => s.document.querySelector('[data-outcome="
 const settingsBusy = extract((s) => s.document.querySelector('section[aria-label="Settings"]')?.getAttribute("aria-busy") === "true");
 const releaseOffered = extract((s) => [...s.document.querySelectorAll('section[aria-label="Settings"] button')].some((b) => b.textContent === "Release the unfinished import" && !(b as HTMLButtonElement).disabled));
 const releasePending = extract((s) => (s.window as unknown as { harness: { spellingReleasePending(): boolean } }).harness.spellingReleasePending());
+const releaseDue = extract((s) => (s.window as unknown as { harness: { spellingReleaseDue(): boolean } }).harness.spellingReleaseDue());
 const imported = extract((s) => s.document.querySelector('[data-outcome="imported"]') !== null);
 const spellingIsin = "INE000X01014";
 /** The menu is portalled; its trigger exposes availability when closed, and an open card is usable after the refusal. */
@@ -79,10 +80,11 @@ export const everyRefusalHasAWayOut = always(() => verdict.current !== "differs"
 
 /**
  * listing-spelling's way out (spec §8, Settings): the refusal offers release; after it succeeds,
- * Change becomes available (or is already open), unless the user takes another import path.
+ * Change becomes available (or is already open), unless the user takes another import path. Its
+ * deadline starts when Settings is idle, including after the status scan.
  */
 export const listingSpellingHasAWayOut = always(() => !spellingRefused.current || settingsBusy.current || releaseOffered.current);
-export const releasedSpellingOffersChange = always(now(() => releasePending.current).implies(eventually(() => !releasePending.current || changeOffered.current || importing.current || imported.current).within(10, "seconds")));
+export const releasedSpellingOffersChange = always(now(() => releaseDue.current).implies(eventually(() => !releasePending.current || changeOffered.current || importing.current || imported.current).within(10, "seconds")));
 
 /** An import that starts always ends: its stage gives way to an outcome. */
 export const importsEnd = always(now(() => importing.current).implies(eventually(() => !importing.current).within(150, "seconds")));

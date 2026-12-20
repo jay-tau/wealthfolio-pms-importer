@@ -864,6 +864,7 @@ test("browser listings: a failed refresh hides the filter count but keeps the fi
   await h(() => window.harness.failListingsIndex());
   await settings.getByRole("button", { name: "Refresh", exact: true }).click();
   await settings.getByText("Couldn't read the confirmed listings.", { exact: true }).waitFor();
+  assert.equal(await settings.getAttribute("aria-busy"), "false");
   assert.equal(await settings.getByText(/of 2 listings/).count(), 0);
   assert.equal(await table.isVisible(), false);
   assert.equal(await settings.getByText("Name: Infosys Limited", { exact: true }).isVisible(), true);
@@ -938,6 +939,80 @@ for (const action of ["Change", "Fix"]) test(`browser listings: an initial ${act
   await onlyTicker("EXPOW");
   await outside.getByRole("status").getByText(reason, { exact: false }).waitFor();
   await outside.getByRole("button", { name: "Dismiss" }).click();
+  assert.equal(await settings.getByText(reason, { exact: false }).count(), 0);
+});
+
+test("browser listings: Fix's initial check finds imports gone and reopening the card clears its refusal", { skip }, async () => {
+  await reset();
+  const { accountId } = await imports("s01-inception", "s01");
+  await waitAction(ISIN.IND, "Fix");
+  await h(() => window.harness.holdCalls("listAccounts", undefined, "initial fix guard"));
+  await clickAction(ISIN.IND, "Fix");
+  await frame.waitForFunction(() => window.harness.heldCalls("initial fix guard") === 1);
+  await onlyTicker("EXPOW");
+  assert.equal(await frame.locator(`[data-mapping="${ISIN.IND}"]`).isVisible(), true);
+  await h((id) => window.harness.deleteImportedRows(id), accountId);
+  await h(() => window.harness.releaseCalls("initial fix guard"));
+
+  const settings = frame.getByRole("region", { name: "Settings" });
+  const outside = settings.locator(`[data-mapping-notice="${ISIN.IND}"]`);
+  const reason = "This listing can now be changed. Use Refresh.";
+  await outside.getByRole("status").getByText(reason, { exact: false }).waitFor();
+  assert.equal(await frame.locator(`[data-mapping="${ISIN.IND}"]`).getAttribute("hidden"), "");
+  assert.equal(await frame.locator(`[data-mapping-detail="${ISIN.IND}"]`).getByText(reason, { exact: true }).count(), 0);
+  assert.equal(await settings.getByText(reason, { exact: false }).count(), 1);
+
+  await settings.getByRole("button", { name: "Remove Ticker filter" }).click();
+  await mappingRow(ISIN.IND).getByText(reason, { exact: true }).waitFor();
+  assert.equal(await outside.count(), 0);
+  await h(() => window.harness.addArchivedAccount("Example Archive"));
+  await h(() => window.harness.holdCalls("listAccounts", undefined, "reopened fix guard"));
+  await clickAction(ISIN.IND, "Fix");
+  await frame.waitForFunction(() => window.harness.heldCalls("reopened fix guard") === 1);
+  assert.equal(await settings.getByText(reason, { exact: false }).count(), 0);
+  await h(() => window.harness.releaseCalls("reopened fix guard"));
+  const card = mappingRow(ISIN.IND).locator("[data-listing-card]");
+  await card.waitFor();
+  await mappingRow(ISIN.IND).getByRole("button", { name: "Close", exact: true }).click();
+  await card.waitFor({ state: "detached" });
+  assert.equal(await settings.getByText(reason, { exact: false }).count(), 0);
+  await onlyTicker("EXPOW");
+  assert.equal(await outside.count(), 0);
+});
+
+test("browser listings: a refusal survives a missing listing and clears when a different one returns for its ISIN", { skip }, async () => {
+  await reset();
+  await h((isin) => window.harness.seedSettingsListings([
+    { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD" },
+    { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "EXAMPLE POWER LTD" },
+  ]), ISIN);
+  await waitAction(ISIN.IND);
+  await h(() => window.harness.failNext("listAccounts"));
+  await changeListing(ISIN.IND);
+  await onlyTicker("EXPOW");
+  const settings = frame.getByRole("region", { name: "Settings" });
+  const table = settings.getByRole("table", { name: "Confirmed listings" });
+  const refresh = settings.getByRole("button", { name: "Refresh", exact: true });
+  const outside = settings.locator(`[data-mapping-notice="${ISIN.IND}"]`);
+  const row = table.locator(`[data-mapping="${ISIN.IND}"]`);
+  const reason = "A call to Wealthfolio failed (accounts.getAll).";
+  await outside.getByRole("status").getByText(reason, { exact: false }).waitFor();
+
+  for (const symbol of ["EXIND", "EXOTHER"]) {
+    await h((isin) => window.harness.removeSettingsListing(isin), ISIN.IND);
+    await refresh.click();
+    await settings.getByText("1 of 1 listings", { exact: true }).waitFor();
+    await row.waitFor({ state: "detached" });
+    assert.equal(await outside.getByRole("status").getByText(reason, { exact: false }).isVisible(), true);
+    await h(({ isin, symbol }) => window.harness.restoreSettingsListing(isin, symbol), { isin: ISIN.IND, symbol });
+    await refresh.click();
+    await row.waitFor({ state: "attached" });
+    assert.equal(await row.locator("th").textContent(), symbol);
+    if (symbol === "EXIND") assert.equal(await outside.getByRole("status").getByText(reason, { exact: false }).isVisible(), true);
+  }
+  assert.equal(await outside.count(), 0);
+  await settings.getByRole("button", { name: "Remove Ticker filter" }).click();
+  await row.getByRole("rowheader", { name: "EXOTHER" }).waitFor();
   assert.equal(await settings.getByText(reason, { exact: false }).count(), 0);
 });
 
@@ -1767,10 +1842,13 @@ test("browser listings: spelling release events retire when another import start
     await frame.waitForFunction((index) => document.querySelector('section[aria-label="Settings"]')?.getAttribute("data-settings-release") === String(index), index);
     await frame.waitForFunction((label) => window.harness.heldCalls(label) === 1, label);
     assert.equal(await h(() => window.harness.spellingReleasePending()), true);
+    assert.equal(await h(() => window.harness.spellingReleaseDue()), false);
+    assert.equal(await settings.getAttribute("aria-busy"), "true");
     await h((label) => window.harness.releaseCalls(label), label);
     if (index === 1) {
       await frame.locator('[data-outcome="failed"][data-error="listing-spelling"]').waitFor({ state: "detached" });
       await frame.locator("[data-writing]").waitFor({ state: "detached" });
+      await frame.waitForFunction(() => document.querySelector('section[aria-label="Settings"]')?.getAttribute("aria-busy") === "false");
       assert.equal(await card.isVisible(), true);
       await openActions(ISIN.IND);
       assert.equal(await actionEnabled(actionItem(ISIN.IND)), false);
@@ -1791,6 +1869,74 @@ test("browser listings: spelling release events retire when another import start
     assert.equal(await h(() => window.harness.spellingReleasePending()), false);
     assert.equal(await release.isEnabled(), true);
     assert.equal(await frame.locator(`[data-mapping="${ISIN.IND}"] [data-change-available]`).count(), 0);
+  }
+});
+
+test("browser listings: Import retires a pending spelling release while the retry is still running", { skip }, async () => {
+  await reset();
+  const migrated = await h(() => window.harness.addAsset({ symbol: "exind", name: "EXAMPLE INDUSTRIES LTD" }));
+  await dropFiles(S01());
+  assert.equal(await settle(), "first-run");
+  await firstRunPicking({ [ISIN.IND]: { search: "exind", pick: /\bexind\b/ } });
+  await settleChecked();
+  await h((id) => window.harness.deleteAsset(id), migrated);
+  assert.equal((await pressImport("closed card spelling")).kind, "failed");
+  assert.equal(await frame.locator("[data-outcome]").getAttribute("data-error"), "listing-spelling");
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  const settings = frame.getByRole("region", { name: "Settings" });
+  const accountId = await accountOf();
+  assert.equal(await mappingRow(ISIN.IND).locator("[data-listing-card]").count(), 0);
+  assert.equal(await h(() => window.harness.spellingReleasePending()), false);
+  await h((id) => window.harness.holdCalls("listActivities", id, "release status", undefined, "before", () =>
+    document.querySelector('section[aria-label="Settings"]')?.hasAttribute("data-settings-release") && !document.querySelector("[data-writing]")), accountId);
+  await accountRow().getByRole("button", { name: "Release the unfinished import" }).click();
+  await frame.waitForFunction(() => window.harness.heldCalls("release status") === 1);
+  await frame.waitForFunction(() => { const b = document.querySelector("[data-import]"); return b && !b.disabled; });
+  assert.equal(await h(() => window.harness.spellingReleasePending()), true);
+  assert.equal(await h(() => window.harness.spellingReleaseDue()), false);
+  assert.equal(await settings.getAttribute("aria-busy"), "true");
+  assert.ok(await h(() => window.harness.settingsDeadlines()) > 0);
+  await sleep(11_000);
+  assert.equal(await h(() => window.harness.spellingReleaseDue()), false);
+  assert.equal(await settings.getAttribute("aria-busy"), "true");
+
+  await h(() => window.harness.holdCalls("checkImport", undefined, "retry import"));
+  await frame.locator("[data-import]").click();
+  await frame.waitForFunction(() => window.harness.heldCalls("retry import") === 1);
+  assert.equal(await frame.locator("[data-stage]").count(), 1);
+  assert.equal(await frame.locator('[data-outcome="failed"][data-error="listing-spelling"]').count(), 0);
+  assert.equal(await h(() => window.harness.spellingReleasePending()), false);
+  assert.equal(await h(() => window.harness.spellingReleaseDue()), false);
+  await h(() => { window.harness.releaseCalls("release status"); window.harness.releaseCalls("retry import"); });
+  await frame.locator('[data-outcome="failed"][data-error="listing-spelling"]').waitFor();
+  assert.equal(await h(() => window.harness.spellingReleasePending()), false);
+});
+
+test("browser listings: the spelling observer filters unrelated attributes and skips Change queries without a release", { skip }, async () => {
+  await reset();
+  const settings = frame.getByRole("region", { name: "Settings" });
+  await settings.getByText("No listing is confirmed yet.", { exact: true }).waitFor();
+  await h(() => {
+    const query = document.querySelector.bind(document);
+    window.spellingObserverQueries = { settings: 0, change: 0 };
+    window.restoreSpellingObserver = () => { document.querySelector = query; };
+    document.querySelector = (selector) => {
+      if (selector === 'section[aria-label="Settings"]') window.spellingObserverQueries.settings++;
+      if (selector.includes("[data-change-listing]") || selector.includes("[data-change-available]") || selector.includes("[data-mapping-detail=") && selector.includes("[data-listing-card]")) window.spellingObserverQueries.change++;
+      return query(selector);
+    };
+  });
+  try {
+    await h(() => document.body.setAttribute("data-unrelated-observer", "1"));
+    await sleep(50);
+    assert.deepEqual(await h(() => window.spellingObserverQueries), { settings: 0, change: 0 });
+    assert.equal(await h(() => window.harness.spellingReleasePending()), false);
+    assert.deepEqual(await h(() => window.spellingObserverQueries), { settings: 1, change: 0 });
+    await h(() => document.body.setAttribute("aria-disabled", "false"));
+    await frame.waitForFunction(() => window.spellingObserverQueries.settings === 2, null, { timeout: 2_000 });
+    assert.deepEqual(await h(() => window.spellingObserverQueries), { settings: 2, change: 0 });
+  } finally {
+    await h(() => window.restoreSpellingObserver());
   }
 });
 

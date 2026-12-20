@@ -38,6 +38,7 @@ function fixFailure(reason: FixReason, inGuide = true): string {
 }
 
 type Confirmation = { ok: boolean; text: string; cleanupWarning?: true };
+type Refusal = { listing: StoredListing; text: string };
 type FixNotice = {
   target: StoredListing;
   accounts: ForgottenAccount[];
@@ -578,7 +579,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
   const [outcome, setOutcome] = useState<{ account: string; text: string; dropId: number; releaseId?: number } | undefined>(undefined);
   const releases = useRef(0);
   const [confirmation, setConfirmation] = useState<(Confirmation & { isin: string }) | undefined>(undefined);
-  const [refusals, setRefusals] = useState<Record<string, string>>({});
+  const [refusals, setRefusals] = useState<Record<string, Refusal>>({});
   const [fixNotices, setFixNotices] = useState<Record<string, FixNotice>>({});
   const pendingForgets = useRef<ForgottenAccount[]>([]);
   const [accountReadBackFailed, setAccountReadBackFailed] = useState(false);
@@ -593,11 +594,11 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
     else next.delete(isin);
     return next;
   }), []);
-  const onRefusal = (isin: string, text?: string) => setRefusals((current) => {
-    if (text === current[isin]) return current;
+  const onRefusal = (isin: string, refusal?: Refusal) => setRefusals((current) => {
+    if (refusal?.text === current[isin]?.text && (!refusal || sameListing(refusal.listing, current[isin].listing))) return current;
     const next = { ...current };
-    if (text === undefined) delete next[isin];
-    else next[isin] = text;
+    if (refusal === undefined) delete next[isin];
+    else next[isin] = refusal;
     return next;
   });
   const onFilter = (column: FilterColumn, values: string[] | undefined) =>
@@ -616,6 +617,22 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
     setConfirmation(undefined);
     setRefusals({});
   }, [dropId]);
+
+  useLayoutEffect(() => {
+    if (!base || listingsFailed) return;
+    const listings = new Map(base.mappings.map(({ isin, listing }) => [isin, listing]));
+    setRefusals((current) => {
+      let next = current;
+      for (const [isin, refusal] of Object.entries(current)) {
+        const listing = listings.get(isin);
+        if (listing && !sameListing(refusal.listing, listing)) {
+          if (next === current) next = { ...current };
+          delete next[isin];
+        }
+      }
+      return next;
+    });
+  }, [base, listingsFailed, refusals]);
 
   useLayoutEffect(() => {
     pendingForgets.current = Object.values(fixNotices).flatMap((notice) => notice.pending);
@@ -776,6 +793,8 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
 
   const visibleConfirmation = listingRechecking && confirmation?.ok ? undefined : confirmation;
   const off = disabled || busy || changing;
+  // A failed mappings read leaves no status scan to wait for.
+  const statusReading = !listingsFailed && Boolean(base?.mappings.length) && status === undefined;
   const accountsFailed = rows === null || accountReadBackFailed;
   const plainRows = base?.mappings.map(({ isin, listing }) => ({ isin, listing, locked: listing.assetId !== undefined }));
   const mappings = sortListings(status?.rows ?? plainRows ?? [], sort);
@@ -804,7 +823,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
       })} />;
   };
   return (
-    <section aria-label={TEXT.settingsTitle} aria-busy={disabled || busy || changing} data-settings-release={outcome?.dropId === dropId ? outcome.releaseId : undefined} className="flex flex-col gap-3 border-t pt-4">
+    <section aria-label={TEXT.settingsTitle} aria-busy={disabled || busy || changing || statusReading} data-settings-release={outcome?.dropId === dropId ? outcome.releaseId : undefined} className="flex flex-col gap-3 border-t pt-4">
       <h2 className="font-medium">{TEXT.settingsTitle}</h2>
       <p className="text-sm text-muted-foreground">{TEXT.settingsIntro}</p>
       {accountsFailed && <p role="alert" className="text-destructive text-sm">{TEXT.accountsReadFailed}</p>}
@@ -867,7 +886,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
         </div>
       </div>
       {(listingsFailed || listingReadBackFailed) && <p role="alert" className="text-destructive text-sm">{TEXT.listingsReadFailed}</p>}
-      {Object.entries(refusals).filter(([isin]) => noticeOutside(isin)).map(([isin, text]) => (
+      {Object.entries(refusals).filter(([isin]) => noticeOutside(isin)).map(([isin, { text }]) => (
         <ConfirmationNotice key={isin} result={{ ok: true, text }} isin={isin} mapping={missing(isin)} off={off} onDismiss={() => onRefusal(isin)} />
       ))}
       {visibleConfirmation && noticeOutside(visibleConfirmation.isin) && (
@@ -915,7 +934,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
                 const shown = rowVisible(row);
                 return <MappingRow key={isin} deps={deps} row={row} block={block} blocked={blocked} canFix={!blocked && !block} notChecked={notChecked} off={off || listingsFailed}
                   hidden={listingsFailed || !shown} unavailable={listingsFailed} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} rowReads={rowReads} readSignal={() => lifetime.current?.signal} onReadFailure={() => setListingReadBackFailed(true)}
-                  refusal={shown && !listingsFailed ? refusals[isin] : undefined} onRefusal={(text) => onRefusal(isin, text)}
+                  refusal={shown && !listingsFailed ? refusals[isin]?.text : undefined} onRefusal={(text) => onRefusal(isin, text ? { listing: row.listing, text } : undefined)}
                   confirmation={shown && !listingsFailed && visibleConfirmation?.isin === isin ? visibleConfirmation : undefined}
                   fixNotice={shown && !listingsFailed ? renderFixNotice(isin) : null}
                   onAccountsRead={resolvePending} onPhase={onRowPhase}

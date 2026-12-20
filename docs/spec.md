@@ -730,7 +730,8 @@ without uninstalling it to regain access.
   all three statuses. The row menu holds Change listing (disabled with its reason when unavailable)
   and Fix listing when the existing checks offer it; either opens the same inline card below the
   row. A refusal from opening either card stays visible when a filter hides its row. The ticker,
-  exchange and ISIN never wrap; only the name may wrap in a narrow panel.
+  exchange and ISIN never wrap; only the name may wrap in a narrow panel. The refusal stays when
+  that listing is missing; a different listing returning for the same ISIN clears it.
   An add-on buy or sell on its recorded asset ID, or on an
   asset whose profile has its symbol and exchange, locks a listing. Change and Fix listing check
   visible accounts, including those without an add-on record. An open batch, an unfinished
@@ -1788,6 +1789,7 @@ Step 8's reading of the page:
   cleanup warnings stay visible outside the table when the row is filtered out. Sort and filters are component state only: Refresh
   keeps them, leaving the page resets them, and a filter value that disappears keeps its chip
   and its zero-count option until cleared. A single value's toggle keeps a stale selection; Select all includes it and can clear it.
+  Deselecting the last value keeps an empty filter even when no listings remain.
   On each Settings read, both sections share one read of accounts and their records. Once the turn
   is free, the table reads each applicable account's activities and the profiles of the traded assets.
   When it can still prove which listings can change,
@@ -2092,8 +2094,10 @@ Each is added only with a real export, a made-up fixture in the same layout, and
 - **UI properties with [Bombadil](https://github.com/antithesishq/bombadil)**: it explores the page in
   the CAS importer's browser harness (fake host, made-up fixtures only) and checks: Import is disabled
   whenever a check fails; the verdict never says "Matches" while a cross is shown; first-run questions
-  appear once per account and listing; no statement value reaches the console. Never run against a
-  real Wealthfolio or real data; it uses none of ports 1719, 1720, 1723.
+  appear once per account and listing; no statement value reaches the console. A spelling refusal offers
+  Release while Settings is idle; after a release, Change's ten-second deadline starts only when Settings
+  is idle, including after its status scan. An import start or available Change retires that release's obligation.
+  Never run against a real Wealthfolio or real data; it uses none of ports 1719, 1720, 1723.
 - **Real-host test**: extends the step-1 spike (`pnpm spike`: the official `wealthfolio/wealthfolio`
   Docker image, pinned by digest, on the local Docker daemon, with a throwaway run folder under /var/tmp, headless browser, then the profile's
   database read directly). It imports the fixtures through the add-on and compares Wealthfolio's

@@ -289,6 +289,17 @@ test("confirmed listings: stale filter values survive single toggles and Select 
   assert.deepEqual(toggleFilterAll({ Exchange: ["NSE"] }, "Exchange", available, ["BSE"], true), { Exchange: ["NSE", "BSE"] });
 });
 
+test("confirmed listings: deselecting the last stale value keeps an empty table filtered", () => {
+  const stale = { Exchange: ["BSE"] };
+  const empty = { Exchange: [] };
+  assert.deepEqual(toggleFilter(stale, "Exchange", "BSE", []), empty);
+  assert.deepEqual(toggleFilterAll(stale, "Exchange", [], ["BSE"], false), empty);
+  assert.deepEqual(toggleFilterAll(stale, "Exchange", [], ["BSE"], true), empty);
+  assert.deepEqual(toggleFilterAll(empty, "Exchange", [], [], false), empty);
+  assert.deepEqual(toggleFilterAll(empty, "Exchange", [], [], true), empty);
+  assert.deepEqual(toggleFilterAll({}, "Exchange", [], [], true), {});
+});
+
 test("export guidance names the upload field and C1 points to the settings", () => {
   assert.ok(EXPORT_REPORTS.openLots.settings.some(([name, value]) => name === "Generate Upload File" && value === "Set With Gain / Load."));
   const hint = checkViews(problemReport([problem("unrecognised", { file: 1 })]))[0].hint!;
