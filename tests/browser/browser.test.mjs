@@ -851,7 +851,7 @@ test("browser listings: a click on the detail row's padding keeps its focus requ
   const cell = frame.locator(`[data-mapping-detail="${ISIN.IND}"] > td`);
   const box = await cell.boundingBox();
   await cell.click({ position: { x: box.width - 3, y: box.height - 3 } });
-  assert.equal(await h(() => document.activeElement?.closest("[data-mapping-detail]")?.getAttribute("data-mapping-detail") ?? document.activeElement?.tagName), ISIN.IND);
+  assert.equal(await cell.evaluate((td) => td === document.activeElement), true);
   await h(() => window.harness.releaseCalls("detail click"));
   await mappingRow(ISIN.IND).locator("[data-listing-card]").waitFor();
   assert.equal(await focusTarget(ISIN.IND), "search");
