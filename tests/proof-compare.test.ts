@@ -19,13 +19,19 @@ const make = () => {
     sourceRecordId: prefix + id, activityType: kind[i], assetId: "fake", status: "POSTED", subtype: null, currency: "INR",
     date: dates[i] + "T03:30:01Z", quantity: i === 0 ? "2" : "1", unitPrice: i === 2 ? "125" : "50", amount: amounts[i], fee: "0", tax: "0",
     metadata: { addons: { "pms-importer": { settlementAmount: amounts[i], stt: "0" } } },
-    // One row with a title, so a lost one is caught; the others have none.
-    comment: "WealthSpectrum import", description: i === 1 ? "Cash rounding" : null,
+    comment: "WealthSpectrum import", description: null,
   }));
-  const activities = expectedActivities.map((a, i) => ({
-    id: ids[i], source_record_id: a.sourceRecordId, activity_type: a.activityType, asset_id: "real", status: a.status,
+  // A rounding FEE as the add-on writes one: no asset, no metadata, a title and exact notes.
+  expectedActivities.push({
+    id: "rounding", accountId: "fixture", needsReview: false, createdAt: dates[2], seq: 3,
+    sourceRecordId: prefix + "rounding", activityType: "FEE", assetId: null, status: "POSTED", subtype: null, currency: "INR",
+    date: dates[2] + "T03:30:02Z", quantity: null, unitPrice: null, amount: "0.0011", fee: "0", tax: "0", metadata: null,
+    comment: "−₹0.0011 · brings cash to the PMS Bank Book balance for 03/01/2020", description: "Cash rounding",
+  });
+  const activities = expectedActivities.map((a) => ({
+    id: a.id, source_record_id: a.sourceRecordId, activity_type: a.activityType, asset_id: a.assetId === null ? null : "real", status: a.status,
     needs_review: 0, subtype: a.subtype, currency: a.currency, activity_date: a.date, quantity: a.quantity,
-    unit_price: a.unitPrice, amount: a.amount, fee: a.fee, tax: a.tax, metadata: JSON.stringify(a.metadata), notes: a.comment, description: a.description,
+    unit_price: a.unitPrice, amount: a.amount, fee: a.fee, tax: a.tax, metadata: a.metadata === null ? null : JSON.stringify(a.metadata), notes: a.comment, description: a.description,
   }));
   // The first buy has one of its two units sold. The second open lot helps catch identity swaps.
   const lots = ids.slice(0, 2).map((id, i) => ({
@@ -70,8 +76,9 @@ test("portfolio comparison passes a full synthetic replay and refuses individual
     ["activities", "metadata", (x: ReturnType<typeof make>) => x.stored.activities[0].metadata = "{}"],
     ["activities", "notes", (x: ReturnType<typeof make>) => x.stored.activities[0].notes = "other"],
     ["activities", "description", (x: ReturnType<typeof make>) => x.stored.activities[0].description = "other"],
-    ["activities", "description", (x: ReturnType<typeof make>) => x.stored.activities[1].description = null],
-    ["activities", "description", (x: ReturnType<typeof make>) => x.stored.activities[1].description = "Cash rounding "],
+    ["activities", "description", (x: ReturnType<typeof make>) => x.stored.activities[3].description = null],
+    ["activities", "description", (x: ReturnType<typeof make>) => x.stored.activities[3].description = "Cash rounding "],
+    ["activities", "notes", (x: ReturnType<typeof make>) => x.stored.activities[3].notes = "Rounding"],
     ["lots", "count", (x: ReturnType<typeof make>) => x.stored.lots.pop()],
     ["lots", "open_activity_id", (x: ReturnType<typeof make>) => x.stored.lots[0].open_activity_id = "sale"],
     ["lots", "asset_id", (x: ReturnType<typeof make>) => x.stored.lots[0].asset_id = "wrong"],
