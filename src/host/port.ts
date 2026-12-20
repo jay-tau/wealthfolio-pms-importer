@@ -43,6 +43,7 @@ export interface HostActivity {
   tax?: string | null;
   currency?: string | null;
   needsReview?: boolean | null;
+  description?: string | null;
   /** `addon:<add-on id>:<id as sent>` for the add-on's rows. */
   sourceRecordId?: string | null;
   /** `{ addons: { [id]: … }, flow: { is_external } }`, either part absent, or null. */
@@ -62,6 +63,7 @@ export interface CheckedRow {
   errors?: Record<string, string[]> | null;
   warnings?: Record<string, string[]> | null;
   duplicateOfId?: string | null;
+  description?: string | null;
   [field: string]: unknown;
 }
 

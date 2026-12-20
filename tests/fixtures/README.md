@@ -62,8 +62,9 @@ Conventions in `expected.json`:
   tuple is `"stt"` followed by the trade tuple's elements, flattened:
   `["stt","trade","INE000X01014","2026-11-16","2026-11-16","BUY","NSE","7","100.125","0.0633",0]`.
 - A rounding is `{ "type": "FEE", "rounding": "-0.0011" }` (amount 0.0011) or
-  `{ "type": "CREDIT", "subtype": "REFUND", "isExternal": false, "rounding": "0.0081" }`, comment
-  `Rounding`, tuple `["rounding", date]`.
+  `{ "type": "CREDIT", "subtype": "REFUND", "isExternal": false, "rounding": "0.0081" }`, title
+  `Cash rounding`, notes `−₹0.0011 · brings cash to the PMS Bank Book balance for <DD/MM/YYYY>`
+  or `+₹0.0081 · brings cash to the PMS Bank Book balance for <DD/MM/YYYY>`, tuple `["rounding", date]`.
 - A deposit's tuple is `["deposit", setDate, amount, n]`.
 - `status` is `new` (sent to `import`) or `already-imported` (matched by record ID, not sent).
 - `checks` has `pass`, `fail` (with `why`), `not-applicable` (nothing to check) or `not-evaluated`

@@ -3,8 +3,9 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { checks, summarize } from "../spike/checks.mjs";
 
-// A recorded `pnpm spike` run against wealthfolio/wealthfolio:3.13.1 (made-up data only), trimmed:
-// the holdings' asset classifications dropped and valuations after the last activity day dropped.
+// A recorded `pnpm spike` run (made-up data only), trimmed: the holdings' asset classifications
+// and valuations after the last activity day dropped. The 3.13.1 recording's new 3.14 description
+// fields are projected to match spike/addon.tsx; the source and real host checks are separate.
 const recorded = JSON.parse(await readFile("tests/fixtures/spike-run.json", "utf8"));
 const fresh = () => structuredClone(recorded);
 const verdicts = (run) => Object.fromEntries(checks(run.seen, run.stored).map((r) => [r.item.split(" ")[0], r.verdict]));

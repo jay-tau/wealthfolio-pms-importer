@@ -17,7 +17,7 @@ import type { LocalDate, Source, Statement } from "../wealthspectrum/types.ts";
 import type { ActivityRow, BuildResult, BuiltActivity } from "./build.ts";
 import { timeOf } from "./build.ts";
 import { type BuildProblem, buildProblem } from "./problems.ts";
-import { inDateRange } from "./time.ts";
+import { day, inDateRange } from "./time.ts";
 import type { Pairing } from "./pairing.ts";
 import { type RoundingTuple, recordId } from "./record-id.ts";
 import { type StoredState, isPosted, storedCash, tradeMetadata } from "./stored.ts";
@@ -56,12 +56,15 @@ export function roundingActivity(date: LocalDate, rounding: Decimal, order: numb
   if (!time) return undefined;
   const tuple: RoundingTuple = ["rounding", date];
   const credit = rounding.sign() > 0;
+  const amount = rounding.abs().toString();
   const row: ActivityRow = {
     activityType: credit ? "CREDIT" : "FEE",
     ...(credit ? { subtype: "REFUND" as const } : {}),
-    symbol: "", amount: rounding.abs().toString(), fee: "0", tax: "0",
+    symbol: "", amount, fee: "0", tax: "0",
     ...(credit ? { isExternal: false as const } : {}),
-    currency: "INR", date: time.date, comment: "Rounding", sourceRecordId: recordId(tuple), isDraft: false, isValid: true,
+    currency: "INR", date: time.date, description: "Cash rounding",
+    comment: `${credit ? "+" : "−"}₹${amount} · brings cash to the PMS Bank Book balance for ${day(date)}`,
+    sourceRecordId: recordId(tuple), isDraft: false, isValid: true,
   };
   return { role: "rounding", localDate: date, order, instant: time.instant, tuple, cash: rounding, cashDate: date, source, row };
 }

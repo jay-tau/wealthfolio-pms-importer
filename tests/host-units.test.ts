@@ -464,10 +464,10 @@ test("importPayload: the planned rows, exact decimal strings and all, whatever o
   assert.notEqual(String(checked[0].amount), "2000000030.0000001", "which lose digits");
   const payload = importPayload(sent, [...checked].reverse());
   // Only the planned fields are sent, in the planned order: nothing else checkImport returned (its
-  // row ID, names, a draft flag, forceImport, a comment) reaches import.
+  // row ID, names, a draft flag, forceImport, a comment or an unsolicited description) reaches import.
   assert.deepEqual(payload, sent.map((r) => ({ ...r })));
   assert.deepEqual(payload.map((p) => [p.quantity, p.unitPrice, p.amount, p.fee, p.tax]), [["10000.0001", "200000.001", "2000000030.0000001", "0", "0"], [undefined, undefined, "0.7", "0", "0"]]);
-  const tampered = checked.map((c) => ({ ...c, isDraft: true, forceImport: true, comment: "changed", quoteCcy: "USD", fxRate: 2, quantity: 5 }));
+  const tampered = checked.map((c) => ({ ...c, isDraft: true, forceImport: true, comment: "changed", description: "unsolicited", quoteCcy: "USD", fxRate: 2, quantity: 5 }));
   assert.deepEqual(importPayload(sent, tampered), sent.map((r) => ({ ...r })));
   // A trade sent without an asset takes the one checkImport resolved, and nothing else.
   const resolved = importPayload(sent, checked.map((c, i) => (i === 0 ? { ...c, assetId: "asset-9" } : { ...c, assetId: "asset-8" })));
@@ -523,6 +523,11 @@ test("importPayload: an invalid row, a duplicate flag or a changed field imports
   const reordered = Object.fromEntries(Object.entries(meta).reverse());
   assert.equal(importPayload(withMeta, [{ ...withMeta[0], metadata: reordered }]).length, 1);
   assert.throws(() => importPayload(withMeta, [{ ...withMeta[0], metadata: { ...reordered, stt: "0.70" } }]), (e: unknown) => e instanceof HostError && e.code === "check-import-changed");
+  const described = [row(1, { description: "Cash rounding" })];
+  assert.deepEqual(importPayload(described, [{ ...described[0] }]), described);
+  for (const description of [undefined, null, "", "changed"]) {
+    assert.throws(() => importPayload(described, [{ ...described[0], description }]), (e: unknown) => e instanceof HostError && e.code === "check-import-changed");
+  }
 });
 
 test("checkSummary: a full success only: success, imported and persistedRows all equal to the rows sent", async () => {

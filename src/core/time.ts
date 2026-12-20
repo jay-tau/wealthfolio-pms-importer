@@ -3,6 +3,9 @@
 
 import type { LocalDate } from "../wealthspectrum/types.ts";
 
+/** A day as the check screen shows it: DD/MM/YYYY. */
+export const day = (d: string): string => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
+
 /** The timezone to use: the pinned IANA name, or UTC when it's "" or missing. */
 export function effectiveTimezone(pinned: string | undefined): string {
   return pinned === undefined || pinned === "" ? "UTC" : pinned;

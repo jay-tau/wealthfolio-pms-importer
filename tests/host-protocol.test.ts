@@ -366,6 +366,21 @@ test("protocol: step 1 compares exactly with the screen, and admits only an impo
   assert.equal(w.host.snapshot().length > 0, true);
 });
 
+test("protocol: legacy rounding labels stay stored and do not change the evaluation or get re-sent", async () => {
+  const { w, accountId } = await after()();
+  const before = await evaluateDrop(w.deps, accountId, st(S01));
+  const old = w.host.addonRows(accountId).find((r) => r.description === "Cash rounding")!;
+  old.description = null;
+  old.comment = "Rounding";
+  const screen = await evaluateDrop(w.deps, accountId, st(S01));
+  assert.equal(screen.digest, before.digest);
+  assert.deepEqual(screen.analysis?.overlap.differing, []);
+  assert.deepEqual(screen.analysis?.toSend, []);
+  const outcome = await importDrop(w.deps, screen);
+  assert.ok(outcome.kind === "imported" && outcome.sent === 0);
+  assert.deepEqual([old.description, old.comment], [null, "Rounding"]);
+});
+
 test("protocol: the lock: two imports of one screen run one after the other, the second finds the first's work; Forget waits", async () => {
   const { w, accountId } = await inception();
   const screen = await evaluateDrop(w.deps, accountId, st(S01));

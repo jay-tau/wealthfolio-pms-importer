@@ -58,7 +58,8 @@ function rows(accountId: string): ActivityImport[] {
     // This CREDIT also carries add-on metadata, to see where its flow flag goes beside it.
     {
       ...base, ...cash, activityType: 'CREDIT', subtype: 'REFUND', isExternal: false, date: at('2026-11-16', 4), amount: '0.01',
-      comment: 'Rounding', sourceRecordId: 'ws1:spike-rounding-refund', metadata: { roundingDate: '2026-11-16' },
+      description: 'Cash rounding', comment: '+₹0.01 · brings cash to the PMS Bank Book balance for 16/11/2026',
+      sourceRecordId: 'ws1:spike-rounding-refund', metadata: { roundingDate: '2026-11-16' },
     },
     // Day 2: same-day order. Sent in the order 09:00:02, 09:00:03, 09:00:01; by time, the sale
     // relieves the day-1 lot, then 2 shares of the 300 lot (09:00:01), not the 200 lot. The sale's
@@ -67,12 +68,12 @@ function rows(accountId: string): ActivityImport[] {
     { ...base, ...LISTING, activityType: 'BUY', date: at('2026-11-17', 2), quantity: '5', unitPrice: '200', amount: '1000', comment: 'spike buy 200', sourceRecordId: 'ws1:spike-buy-200' },
     { ...base, ...LISTING, activityType: 'SELL', date: at('2026-11-17', 3), quantity: '9', unitPrice: '109.9341', amount: '989.4096', comment: 'spike sell', sourceRecordId: 'ws1:spike-sell' },
     { ...base, ...LISTING, activityType: 'BUY', date: at('2026-11-17', 1), quantity: '5', unitPrice: '300', amount: '1500', comment: 'spike buy 300', sourceRecordId: 'ws1:spike-buy-300' },
-    // Day 2: a rounding CREDIT with subtype FEE_REFUND.
-    { ...base, ...cash, activityType: 'CREDIT', subtype: 'FEE_REFUND', isExternal: false, date: at('2026-11-17', 4), amount: '0.02', comment: 'Rounding', sourceRecordId: 'ws1:spike-rounding-fee-refund' },
+    // Day 2: a control CREDIT with subtype FEE_REFUND.
+    { ...base, ...cash, activityType: 'CREDIT', subtype: 'FEE_REFUND', isExternal: false, date: at('2026-11-17', 4), amount: '0.02', comment: 'Control', sourceRecordId: 'ws1:spike-rounding-fee-refund' },
     // Days 3 and 4: the same two subtypes without isExternal, to see how Wealthfolio classifies each
     // by itself.
-    { ...base, ...cash, activityType: 'CREDIT', subtype: 'REFUND', date: at('2026-11-18', 0), amount: '0.03', comment: 'Rounding', sourceRecordId: 'ws1:spike-refund-no-flag' },
-    { ...base, ...cash, activityType: 'CREDIT', subtype: 'FEE_REFUND', date: at('2026-11-19', 0), amount: '0.04', comment: 'Rounding', sourceRecordId: 'ws1:spike-fee-refund-no-flag' },
+    { ...base, ...cash, activityType: 'CREDIT', subtype: 'REFUND', date: at('2026-11-18', 0), amount: '0.03', comment: 'Control', sourceRecordId: 'ws1:spike-refund-no-flag' },
+    { ...base, ...cash, activityType: 'CREDIT', subtype: 'FEE_REFUND', date: at('2026-11-19', 0), amount: '0.04', comment: 'Control', sourceRecordId: 'ws1:spike-fee-refund-no-flag' },
     // Days 5 and 6: controls, with isExternal true, to show net contribution sees an external CREDIT.
     { ...base, ...cash, activityType: 'CREDIT', subtype: 'REFUND', isExternal: true, date: at('2026-11-20', 0), amount: '0.05', comment: 'Control', sourceRecordId: 'ws1:spike-refund-external' },
     { ...base, ...cash, activityType: 'CREDIT', subtype: 'FEE_REFUND', isExternal: true, date: at('2026-11-21', 0), amount: '0.06', comment: 'Control', sourceRecordId: 'ws1:spike-fee-refund-external' },

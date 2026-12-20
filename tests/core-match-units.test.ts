@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   type AccountRecord, type Listings, type StoredActivity, type StoredState, batchStatus, build, commit, computeRounding, digestOf, economicOfPlanned, pairSettlements,
-  checkDrop, planHash, recordWithBatch, replaySet, tradeMetadata, timezoneMatches,
+  checkDrop, planHash, recordId, recordWithBatch, replaySet, roundingActivity, tradeMetadata, timezoneMatches,
 } from "../src/core/index.ts";
 
 /** Hand-built statements get footers rebuilt from their rows (refoot), so C5's footers pass (step 6). */
@@ -195,13 +195,34 @@ test("rounding activities: FEE for negative, CREDIT REFUND with isExternal false
     assert.equal(r.row.activityType, credit ? "CREDIT" : "FEE");
     assert.equal(r.row.subtype, credit ? "REFUND" : undefined);
     assert.equal(r.row.isExternal, credit ? false : undefined);
-    assert.equal(r.row.comment, "Rounding");
+    assert.equal(r.row.description, "Cash rounding");
+    assert.equal(r.row.comment, `${credit ? "+" : "−"}₹${r.row.amount} · brings cash to the PMS Bank Book balance for ${r.localDate.slice(8)}/${r.localDate.slice(5, 7)}/${r.localDate.slice(0, 4)}`);
     assert.equal(r.row.symbol, "");
     assert.equal(r.row.amount, r.cash.abs().toString());
     // Sent as a valid, non-draft activity (round 28, Codex 6), so Wealthfolio stores it POSTED.
     assert.deepEqual([r.row.isDraft, r.row.isValid], [false, true]);
     const day = analysis.plan.filter((p) => p.localDate === r.localDate);
     assert.equal(day[day.length - 1], r);
+  }
+});
+
+test("rounding labels keep exact amounts, the date's ID and time, and never enter the plan hash", () => {
+  const source = S01().ledger[0].source;
+  const cases = [
+    ["0.0034", "CREDIT", "REFUND", "+₹0.0034 · brings cash to the PMS Bank Book balance for 16/11/2026"],
+    ["-0.0034", "FEE", undefined, "−₹0.0034 · brings cash to the PMS Bank Book balance for 16/11/2026"],
+    ["12.3456", "CREDIT", "REFUND", "+₹12.3456 · brings cash to the PMS Bank Book balance for 16/11/2026"],
+    ["-12.3456", "FEE", undefined, "−₹12.3456 · brings cash to the PMS Bank Book balance for 16/11/2026"],
+  ] as const;
+  for (const [value, type, subtype, comment] of cases) {
+    const r = roundingActivity("2026-11-16", D(value), 3, TZ, source)!;
+    assert.deepEqual([r.row.description, r.row.comment, r.row.amount, r.row.activityType, r.row.subtype, r.row.isExternal],
+      ["Cash rounding", comment, D(value).abs().toString(), type, subtype, type === "CREDIT" ? false : undefined]);
+    assert.deepEqual([r.row.sourceRecordId, r.row.date, r.instant],
+      [recordId(["rounding", "2026-11-16"]), "2026-11-16T09:00:03+05:30", "2026-11-16T03:30:03+00:00"]);
+    const old = { ...r, row: { ...r.row, description: undefined, comment: "Rounding" } };
+    assert.deepEqual(economicOfPlanned(r), economicOfPlanned(old));
+    assert.equal(planHash([r]), planHash([old]));
   }
 });
 

@@ -16,6 +16,11 @@ and imports them. When you import the same or an overlapping period again on the
 sends only new activities if the overlapping history matches.
 It refuses to import when cash, share counts or costs don't match the statements, and says why.
 
+Roundings show as **Cash rounding** in Wealthfolio, with the exact signed amount in the notes
+(for example, `+₹0.0034 · brings cash to the PMS Bank Book balance for 16/11/2026`).
+Roundings imported before this change keep **Rounding**: Wealthfolio sets a description only when
+it creates an activity, and the add-on never re-sends a stored row.
+
 - Reads WealthSpectrum reports; tested with one PMS. Other PMS firms may customise these reports,
   and firms on other back-office software produce different files.
 - Indian listed shares and ETFs, in INR, with BSE available only when the loaded exchange table shows the security as BSE-only. The bundled snapshot covers NSE equity series EQ, BE and BZ. A missing row or unavailable table leaves manual NSE selection.

@@ -19,12 +19,12 @@ const make = () => {
     sourceRecordId: prefix + id, activityType: kind[i], assetId: "fake", status: "POSTED", subtype: null, currency: "INR",
     date: dates[i] + "T03:30:01Z", quantity: i === 0 ? "2" : "1", unitPrice: i === 2 ? "125" : "50", amount: amounts[i], fee: "0", tax: "0",
     metadata: { addons: { "pms-importer": { settlementAmount: amounts[i], stt: "0" } } },
-    comment: "WealthSpectrum import",
+    comment: "WealthSpectrum import", description: null,
   }));
   const activities = expectedActivities.map((a, i) => ({
     id: ids[i], source_record_id: a.sourceRecordId, activity_type: a.activityType, asset_id: "real", status: a.status,
     needs_review: 0, subtype: a.subtype, currency: a.currency, activity_date: a.date, quantity: a.quantity,
-    unit_price: a.unitPrice, amount: a.amount, fee: a.fee, tax: a.tax, metadata: JSON.stringify(a.metadata), notes: a.comment,
+    unit_price: a.unitPrice, amount: a.amount, fee: a.fee, tax: a.tax, metadata: JSON.stringify(a.metadata), notes: a.comment, description: a.description,
   }));
   // The first buy has one of its two units sold. The second open lot helps catch identity swaps.
   const lots = ids.slice(0, 2).map((id, i) => ({
@@ -68,6 +68,7 @@ test("portfolio comparison passes a full synthetic replay and refuses individual
     ["activities", "activity_date", (x: ReturnType<typeof make>) => x.stored.activities[0].activity_date = "2020-01-01T03:30:02Z"],
     ["activities", "metadata", (x: ReturnType<typeof make>) => x.stored.activities[0].metadata = "{}"],
     ["activities", "notes", (x: ReturnType<typeof make>) => x.stored.activities[0].notes = "other"],
+    ["activities", "description", (x: ReturnType<typeof make>) => x.stored.activities[0].description = "other"],
     ["lots", "count", (x: ReturnType<typeof make>) => x.stored.lots.pop()],
     ["lots", "open_activity_id", (x: ReturnType<typeof make>) => x.stored.lots[0].open_activity_id = "sale"],
     ["lots", "asset_id", (x: ReturnType<typeof make>) => x.stored.lots[0].asset_id = "wrong"],
