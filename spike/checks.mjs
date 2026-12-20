@@ -174,6 +174,11 @@ export function checks(seen, stored) {
         assert.deepEqual([back.isValid, back.errors, back.warnings, back.subtype, back.isExternal], [true, null, null, subtype, external], `${id} from checkImport`);
         const got = byRecord(id);
         assert.deepEqual([got.activityType, got.subtype, got.status, got.amount], ["CREDIT", subtype, "POSTED", amount], `${id} from getAll`);
+        const rounding = id === "ws1:spike-rounding-refund";
+        const description = rounding ? "Cash rounding" : null;
+        const comment = rounding ? "+₹0.01 · brings cash to the PMS Bank Book balance for 16/11/2026" : "Control";
+        assert.deepEqual([row.description ?? null, back.description ?? null, got.description ?? null, dbRow(got).description ?? null], [description, description, description, description], `${id} description`);
+        assert.deepEqual([row.comment, back.comment, got.comment, dbRow(got).notes], [comment, comment, comment, comment], `${id} notes`);
         const metadata = expectedMetadata(row);
         assert.deepEqual(got.metadata, metadata, `${id} getAll metadata`);
         assert.deepEqual(JSON.parse(dbRow(got).metadata ?? "null"), metadata, `${id} stored metadata`);

@@ -10,7 +10,7 @@ export {
   type DepositTuple, type RecordTuple, type RoundingTuple, type SttTuple, type TradeTuple,
 } from "./record-id.ts";
 export { sha256Hex } from "./sha256.ts";
-export { DATE_CEILING, DATE_FLOOR, MAX_ORDER, activityTime, effectiveTimezone, inDateRange, isKnownTimezone, wallTime, type ActivityTime } from "./time.ts";
+export { DATE_CEILING, DATE_FLOOR, MAX_ORDER, activityTime, day, effectiveTimezone, inDateRange, isKnownTimezone, wallTime, type ActivityTime } from "./time.ts";
 export {
   analyseDrop, commit, periodRefusal, recordWithBatch,
   type CommitResult, type DropAnalysis, type DropInput, type PendingTrade, type Refusal,

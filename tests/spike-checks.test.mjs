@@ -3,12 +3,14 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { checks, summarize } from "../spike/checks.mjs";
 
-// A recorded `pnpm spike` run against wealthfolio/wealthfolio:3.13.1 (made-up data only), trimmed:
-// the holdings' asset classifications dropped and valuations after the last activity day dropped.
+// A recorded `pnpm spike` run (made-up data only), trimmed: the holdings' asset classifications
+// and valuations after the last activity day dropped. The 3.13.1 recording's new 3.14 description
+// fields are projected to match spike/addon.tsx; the source and real host checks are separate.
 const recorded = JSON.parse(await readFile("tests/fixtures/spike-run.json", "utf8"));
 const fresh = () => structuredClone(recorded);
 const verdicts = (run) => Object.fromEntries(checks(run.seen, run.stored).map((r) => [r.item.split(" ")[0], r.verdict]));
 const findSent = (run, id) => run.seen.getAll.value.find((r) => r.sourceRecordId === `addon:pms-importer:${id}`);
+const checkedRow = (run, id) => run.seen.checked.value.find((r) => r.sourceRecordId === id);
 const dbRow = (run, id) => run.stored.activities.find((a) => a.source_record_id === `addon:pms-importer:${id}`);
 
 test("the recorded run passes every required check; observations are never PASS", () => {
@@ -42,6 +44,16 @@ const tamperings = {
   "no CREDIT carries both add-on metadata and the flag": [(run) => {
     for (const row of run.seen.sent) if (row.activityType === "CREDIT") delete row.metadata;
   }, ["3.", "5."]],
+  "the sent rounding has no title": [(run) => delete run.seen.sent.find((r) => r.sourceRecordId === "ws1:spike-rounding-refund").description, ["3."]],
+  "the sent rounding has other notes": [(run) => (run.seen.sent.find((r) => r.sourceRecordId === "ws1:spike-rounding-refund").comment = "Rounding"), ["3."]],
+  "the sent rounding's notes gain a trailing space": [(run) => (run.seen.sent.find((r) => r.sourceRecordId === "ws1:spike-rounding-refund").comment += " "), ["3."]],
+  "the database's rounding notes gain a trailing space": [(run) => (dbRow(run, "ws1:spike-rounding-refund").notes += " "), ["3."]],
+  "checkImport drops a rounding's title": [(run) => delete checkedRow(run, "ws1:spike-rounding-refund").description, ["3."]],
+  "getAll changes a rounding's title": [(run) => (findSent(run, "ws1:spike-rounding-refund").description = "Cash  rounding"), ["3."]],
+  "the database loses a rounding's title": [(run) => (dbRow(run, "ws1:spike-rounding-refund").description = null), ["3."]],
+  "checkImport changes a rounding's notes": [(run) => (checkedRow(run, "ws1:spike-rounding-refund").comment = "Rounding"), ["3."]],
+  "getAll changes a rounding's notes": [(run) => (findSent(run, "ws1:spike-rounding-refund").comment = "+₹0.010 · brings cash to the PMS Bank Book balance for 16/11/2026"), ["3."]],
+  "the database changes a rounding's notes": [(run) => (dbRow(run, "ws1:spike-rounding-refund").notes = "Rounding"), ["3."]],
   "the FEE keeps its symbol": [(run) => (dbRow(run, "ws1:spike-stt-with-symbol").asset_id = "x"), ["4."]],
   "getAll's record IDs aren't prefixed": [(run) => {
     for (const r of run.seen.getAll.value) r.sourceRecordId = r.sourceRecordId.replace("addon:pms-importer:", "");

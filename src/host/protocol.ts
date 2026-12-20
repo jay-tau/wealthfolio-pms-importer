@@ -648,14 +648,16 @@ function expectOwnPreparationKeys(payload: readonly ImportRow[], analysis: DropA
 /**
  * Whether `checkImport` changed a field the add-on sent (its resolved fields aside): the type, account,
  * currency, subtype, symbol and exchange, the asset when one was sent (dropped counts), the instant,
- * the external flag and the add-on's metadata (compared with its keys sorted, as the core compares
- * it). Decimals aren't compared: they come back as numbers, and the add-on's own strings are sent.
+ * the external flag, the add-on's metadata (compared with its keys sorted, as the core compares
+ * it), and a description when one was sent. Decimals aren't compared: they come back as numbers,
+ * and the add-on's own strings are sent.
  */
 function changedFields(sent: ImportRow, back: CheckedRow): boolean {
   if (back.activityType !== sent.activityType || back.accountId !== sent.accountId || back.currency !== sent.currency) return true;
   if (!same(back.subtype, sent.subtype) || !same(back.symbol, sent.symbol) || !same(back.exchangeMic, sent.exchangeMic)) return true;
   if (sent.assetId !== undefined && back.assetId !== sent.assetId) return true;
   if (sent.isExternal !== undefined && back.isExternal !== sent.isExternal) return true;
+  if (sent.description !== undefined && back.description !== sent.description) return true;
   const at = typeof back.date === "string" ? instantSeconds(back.date) : undefined;
   if (at === undefined || !at.eq(instantSeconds(sent.date)!)) return true;
   return canonical(back.metadata ?? null) !== canonical(sent.metadata ?? null);
@@ -665,8 +667,8 @@ function changedFields(sent: ImportRow, back: CheckedRow): boolean {
  * The rows to send to `import` (spec §4.1): the planned rows exactly as built (every field the add-on
  * sets, its exact decimal strings, `isDraft: false`), with one resolution of `checkImport`'s added:
  * the asset ID it found for a trade sent without one (verifyAssets checks it before anything is
- * sent). Nothing else it returns is copied: a returned draft flag, `forceImport`, comment or quote
- * currency can't reach `import`. Nothing is imported (a host error) when the returned record IDs
+ * sent). Nothing else it returns is copied: a returned draft flag, `forceImport`, comment, description
+ * or quote currency can't reach `import`. Nothing is imported (a host error) when the returned record IDs
  * aren't exactly the ones sent (one missing, one not sent, one twice), when a row is invalid or
  * flagged a duplicate, or when a field the add-on sent came back changed.
  */

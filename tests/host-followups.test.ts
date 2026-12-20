@@ -121,7 +121,7 @@ test("fake request decoding: checkImport and import refuse a wrongly typed reque
   const manual = trade(acct.id, { symbol: "EXMAN", quoteCcy: "USD", currency: "EUR" });
   const bad: Record<string, unknown>[] = [
     { quantity: [1] }, { quantity: true }, { amount: { v: 1 } }, { isDraft: "false" }, { isValid: undefined }, { forceImport: null },
-    { isExternal: "no" }, { comment: 5 }, { metadata: [] }, { lineNumber: 1.5 }, { date: undefined }, { symbol: null }, { amount: "x" },
+    { isExternal: "no" }, { comment: 5 }, { description: 5 }, { metadata: [] }, { lineNumber: 1.5 }, { date: undefined }, { symbol: null }, { amount: "x" },
   ];
   for (const over of bad) {
     const before = host.snapshot();
@@ -134,6 +134,30 @@ test("fake request decoding: checkImport and import refuse a wrongly typed reque
     assert.deepEqual(host.quotes, []);
   }
   await assert.rejects(host.checkImport({ length: 1 } as unknown as ImportRow[]));
+});
+
+test("fake: descriptions are echoed, stored as given on create, and blank ones read as none", async () => {
+  const host = new FakeHost();
+  const acct = host.addAccount();
+  const rows = [
+    cash(acct.id, { sourceRecordId: "first", activityType: "CREDIT", subtype: "REFUND", isExternal: false, amount: "0.0034", description: "Cash rounding" }),
+    cash(acct.id, { sourceRecordId: "second", activityType: "FEE", amount: "12.3456", description: "Cash rounding" }),
+    cash(acct.id, { sourceRecordId: "third", description: "  " }),
+    cash(acct.id, { sourceRecordId: "fourth", description: " Cash rounding " }),
+    cash(acct.id, { sourceRecordId: "fifth" }),
+    cash(acct.id, { sourceRecordId: "sixth", description: "\u0085\u00a0" }),
+  ];
+  const checked = await host.checkImport(rows);
+  assert.deepEqual(checked.map((r) => r.description), ["Cash rounding", "Cash rounding", "  ", " Cash rounding ", undefined, "\u0085\u00a0"]);
+  assert.deepEqual(checked.map((r) => [r.isValid, r.errors, r.warnings, r.payee]), rows.map(() => [true, null, null, undefined]));
+  await host.importActivities(rows);
+  assert.deepEqual(host.addonRows(acct.id).map((r) => r.description), ["Cash rounding", "Cash rounding", null, " Cash rounding ", null, null]);
+  assert.deepEqual(host.addonRows(acct.id).slice(0, 2).map((r) => [r.activityType, r.subtype, r.amount]), [["CREDIT", "REFUND", "0.0034"], ["FEE", null, "12.3456"]]);
+  assert.deepEqual((await host.listActivities(acct.id)).map((r) => r.description).sort(), [" Cash rounding ", "Cash rounding", "Cash rounding", null, null, null]);
+  const duplicate = await host.checkImport([cash(acct.id, { sourceRecordId: "first", description: "replacement" })]);
+  assert.ok(duplicate[0].duplicateOfId);
+  await host.importActivities([cash(acct.id, { sourceRecordId: "first", description: "replacement" })]);
+  assert.equal(host.addonRows(acct.id)[0].description, "Cash rounding");
 });
 
 test("fake request decoding: scientific and numeric decimals are read as rust_decimal reads them, and stored at their scale", async () => {
