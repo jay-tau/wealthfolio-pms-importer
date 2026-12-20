@@ -61,6 +61,8 @@ const statusIcons = { locked: Lock, change: Pencil, archived: TriangleAlert };
 const statusClasses = { locked: "text-muted-foreground", change: "text-success", archived: "text-warning" };
 const filterColumns = (filters: Filters) => (Object.keys(filters) as FilterColumn[]).filter((column) => filters[column] !== undefined);
 const menuItem = "h-8 w-full justify-start rounded-sm border-0 px-2 text-sm font-normal max-lg:min-h-8";
+const visibleFocus = (element: HTMLElement | null | undefined) =>
+  element && !element.closest("[hidden]") && element.getClientRects().length > 0 ? element : undefined;
 
 function StatusIcon({ row, notChecked, showFix }: { row: MappingStatus; notChecked: boolean; showFix: boolean }) {
   const [open, setOpen] = useState(false);
@@ -153,13 +155,13 @@ function FilterMenu({ column, rows, filters, onFilter, onSort, disabled }: {
   );
 }
 
-function ConfirmationNotice({ result, reimport, isin, mapping = true, off, onDismiss }: { result?: Confirmation; reimport?: string; isin?: string; mapping?: boolean; off: boolean; onDismiss: () => void }) {
+function ConfirmationNotice({ result, reimport, isin, mapping = true, refusal = false, off, onDismiss }: { result?: Confirmation; reimport?: string; isin?: string; mapping?: boolean; refusal?: boolean; off: boolean; onDismiss: () => void }) {
   return (
-    <div data-mapping={mapping ? isin : undefined} data-mapping-notice={isin} className="flex items-baseline gap-2 text-sm">
+    <div data-mapping={mapping ? isin : undefined} data-mapping-notice={isin} data-mapping-refusal={refusal ? isin : undefined} className="flex items-baseline gap-2 text-sm">
       <div>
-        {result && <p role={result.ok ? "status" : "alert"}>{isin ? `${isin} ` : ""}{result.text}</p>}
+        {result && <p role={result.ok ? "status" : "alert"} tabIndex={-1} data-row-notice="">{isin ? `${isin} ` : ""}{result.text}</p>}
         {result?.cleanupWarning && <p role="alert">Ownership records for the old listing or asset may still be saved.</p>}
-        {reimport && <p role="alert">{!result && isin ? `${isin} ` : ""}{reimport}</p>}
+        {reimport && <p role="alert" tabIndex={-1} data-row-notice="">{!result && isin ? `${isin} ` : ""}{reimport}</p>}
       </div>
       <button type="button" className="underline" disabled={off} onClick={onDismiss}>Dismiss</button>
     </div>
@@ -218,46 +220,71 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
   const expected = useRef<StoredListing | undefined>(undefined);
   const retired = useRef(false);
   const actions = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   const detail = useRef<HTMLDivElement>(null);
   const checking = useRef<HTMLParagraphElement>(null);
-  const openedFromMenu = useRef(false);
-  const skipMenuFocus = useRef(false);
-  const returnFocus = useRef(false);
+  const focusRequest = useRef(false);
+  const returnOnIdle = useRef(false);
+  const [skipMenuFocus, setSkipMenuFocus] = useState(false);
   const view = phase === "open" ? (preview ? "preview" : "card") : phase;
   const previousView = useRef(view);
+  const ownsFocus = () => {
+    const active = document.activeElement;
+    return !active || active === document.body || active === actions.current || (active !== null && detail.current?.contains(active));
+  };
+  const moveFocus = (target: HTMLElement | null | undefined) => {
+    if (!focusRequest.current) return;
+    if (!ownsFocus()) { focusRequest.current = false; return; }
+    target?.focus();
+  };
   useLayoutEffect(() => {
     const previous = previousView.current;
     previousView.current = view;
-    if (previous === view || !openedFromMenu.current) return;
-    if (view === "checking") checking.current?.focus();
-    // The card renders its search box inside a search landmark; fall back to the detail row if it ever does not.
-    if (view === "card") (detail.current?.querySelector<HTMLInputElement>('[role="search"] input') ?? detail.current)?.focus();
-    if (view === "preview") detail.current?.querySelector<HTMLElement>('[role="alertdialog"]')?.focus();
-    if (view === "idle") returnFocus.current = true;
+    if (previous === view || !focusRequest.current) return;
+    if (view === "checking") {
+      // Base UI can refocus the selected item after its click; hand it off before checking owns focus.
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && menu.current?.contains(active)) active.blur();
+      moveFocus(checking.current);
+    }
+    if (view === "card") moveFocus(detail.current?.querySelector<HTMLElement>('[role="search"] input'));
+    if (view === "preview") moveFocus(detail.current?.querySelector<HTMLElement>('[role="alertdialog"]'));
+    if (view === "idle") {
+      if (returnOnIdle.current) {
+        const trigger = actions.current;
+        const section = trigger?.closest("section");
+        const target = !filtered && !hidden && trigger && !trigger.disabled ? visibleFocus(trigger) : undefined;
+        const outside = section?.querySelector<HTMLElement>(`[data-mapping-refusal="${isin}"] [data-row-notice]`);
+        const notice = detail.current?.querySelector<HTMLElement>("[data-row-notice]");
+        const table = section?.querySelector<HTMLElement>("table");
+        moveFocus(target ?? visibleFocus(outside) ?? visibleFocus(notice) ?? visibleFocus(table));
+      }
+      focusRequest.current = false;
+      returnOnIdle.current = false;
+    }
   }, [view]);
+  const turn = rowReads.current.signal;
   useLayoutEffect(() => {
-    const trigger = actions.current;
-    // A filtered row stops being visible when its checking phase ends.
-    if (phase !== "idle" || !returnFocus.current || !trigger || trigger.disabled || hidden || filtered) return;
-    trigger.focus();
-    returnFocus.current = false;
-    openedFromMenu.current = false;
-  }, [phase, off, hidden, filtered]);
+    const cancel = () => { focusRequest.current = false; returnOnIdle.current = false; };
+    turn.addEventListener("abort", cancel, { once: true });
+    return () => turn.removeEventListener("abort", cancel);
+  }, [turn]);
   useLayoutEffect(() => {
     retired.current = false;
     return () => {
       retired.current = true;
       latest.current++;
       rowRead.current?.abort();
+      focusRequest.current = false;
+      returnOnIdle.current = false;
     };
   }, []);
   useLayoutEffect(() => {
     latest.current++;
     rowRead.current?.abort();
     expected.current = undefined;
-    openedFromMenu.current = false;
-    skipMenuFocus.current = false;
-    returnFocus.current = false;
+    focusRequest.current = false;
+    returnOnIdle.current = false;
     setPhase("idle");
     setPreview(undefined);
     setCard({ searching: false, search: 0 });
@@ -266,9 +293,11 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
     onPhase(isin, phase !== "idle");
     return () => onPhase(isin, false);
   }, [isin, phase, onPhase]);
-  const close = () => {
+  const close = (returning = false) => {
     latest.current++;
     rowRead.current?.abort();
+    returnOnIdle.current = returning && focusRequest.current;
+    if (!returning) focusRequest.current = false;
     setPhase("idle");
     setPreview(undefined);
   };
@@ -282,9 +311,8 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
     const current = () => !retired.current && isCurrent() && latest.current === id;
     const cancel = () => {
       if (!current()) return;
-      openedFromMenu.current = false;
-      skipMenuFocus.current = false;
-      returnFocus.current = false;
+      focusRequest.current = false;
+      returnOnIdle.current = false;
       close();
     };
     turnSignal.addEventListener("abort", cancel, { once: true });
@@ -299,11 +327,16 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
       (e) => active() && setCard((c) => ({ ...c, suggestions: { options: [], searched: true }, searching: false, problem: errorText(e) })),
     ).finally(finish);
   };
+  const refuse = (text: string) => {
+    onRefusal(text);
+    returnOnIdle.current = focusRequest.current;
+    setPhase("idle");
+  };
   const open = async (mode: "change" | "fix") => {
     if (!canOpen()) return;
-    openedFromMenu.current = true;
-    skipMenuFocus.current = true;
-    returnFocus.current = false;
+    focusRequest.current = true;
+    returnOnIdle.current = false;
+    setSkipMenuFocus(true);
     const { active, finish } = startRead();
     expected.current = listing;
     onRefusal();
@@ -314,16 +347,14 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
       const block = await changeBlock(deps.host, listing, deps, active);
       if (!active()) return;
       if (mode === "fix" ? block !== "imported" && block !== "archived" : block !== undefined) {
-        onRefusal(block ? changeBlockText(block) : "This listing can now be changed. Use Refresh.");
-        setPhase("idle");
+        refuse(block ? changeBlockText(block) : "This listing can now be changed. Use Refresh.");
         return;
       }
       setPhase("open");
       search((active) => suggestListings(deps.host, isin, "", undefined, undefined, active));
     } catch (e) {
       if (!active()) return;
-      onRefusal(errorText(e));
-      setPhase("idle");
+      refuse(errorText(e));
     } finally {
       finish();
     }
@@ -448,15 +479,11 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
         <TableCell className="whitespace-nowrap px-2 py-1.5">{listingValue("Exchange", row)}</TableCell>
         <TableCell className="whitespace-nowrap px-2 py-1.5 font-mono text-xs">{isin}</TableCell>
         <TableCell className="w-8 px-1 py-1 text-end">
-          <DropdownMenu onOpenChange={(open) => { if (open) skipMenuFocus.current = false; }}>
+          <DropdownMenu onOpenChange={(open) => { if (open) setSkipMenuFocus(false); }}>
             <DropdownMenuTrigger ref={actions} disabled={off || phase === "checking"} render={<Button type="button" variant="ghost" size="icon-xs" aria-label={`Actions for ${isin}`} disabled={off || phase === "checking"} data-change-available={canChange ? "" : undefined} className="size-6 rounded-sm p-0 text-muted-foreground max-lg:size-6 max-lg:after:-inset-2" />}>
               <MoreHorizontal aria-hidden="true" className="size-4" />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-60" finalFocus={() => {
-              // The menu's close animation must not pull focus from a checking status or a newly opened card.
-              if (skipMenuFocus.current) { skipMenuFocus.current = false; return false; }
-              return true;
-            }}>
+            <DropdownMenuContent ref={menu} align="end" className="w-60" finalFocus={skipMenuFocus ? false : undefined}>
               <DropdownMenuItem aria-label={`Change listing for ${isin}`} aria-describedby={changeReason ? reasonId : undefined} disabled={!canChange} data-change-listing
                 className="flex-col items-start gap-0 data-disabled:opacity-100" onClick={() => void open("change")}>
                 <span className={canChange ? undefined : "text-muted-foreground"}>Change listing</span>
@@ -519,7 +546,7 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
                       <Button type="button" variant="destructive" disabled={off || card.searching} onClick={() => void confirm(preview.option, preview)}>
                         {history.length > 0 ? "Forget and switch listing" : "Switch listing"}
                       </Button>}
-                    <Button type="button" variant="outline" disabled={off} onClick={close}>Close</Button>
+                    <Button type="button" variant="outline" disabled={off} onClick={() => close(true)}>Close</Button>
                   </div>
                 </div>
               )}
@@ -547,12 +574,12 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
                   <div>
                     <Button type="button" variant="outline" disabled={off || busy} onClick={() => {
                       onConfirmation();
-                      close();
+                      close(true);
                     }}>{TEXT.closeChange}</Button>
                   </div>
                 </div>
               )}
-              {refusal && <p role="status" className="text-sm">{refusal}</p>}
+              {refusal && <p role="status" tabIndex={-1} data-row-notice="" className="text-sm">{refusal}</p>}
               {phase === "idle" && confirmation && <ConfirmationNotice result={confirmation} off={off} onDismiss={() => onConfirmation()} />}
               {fixNotice}
             </div>
@@ -851,6 +878,8 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
   // A filtered row still owns data-mapping; only a missing or unavailable row needs the notice to carry it.
   const missing = (isin: string) => listingsFailed || !mappings.some((row) => row.isin === isin);
   const noticeOutside = (isin: string) => missing(isin) || !visible.some((row) => row.isin === isin);
+  // The checking phase pins the row until the parent observes idle; a refusal must already be outside.
+  const refusalOutside = (isin: string) => missing(isin) || !mappings.some((row) => row.isin === isin && matchesFilters(row, filters));
   const block = listingsFailed ? undefined : status?.block;
   const notChecked = block === "unprovable";
   const blocked = status === undefined || (block !== undefined && !notChecked);
@@ -933,8 +962,8 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
         </div>
       </div>
       {(listingsFailed || listingReadBackFailed) && <p role="alert" className="text-destructive text-sm">{TEXT.listingsReadFailed}</p>}
-      {Object.entries(refusals).filter(([isin]) => noticeOutside(isin)).map(([isin, { text }]) => (
-        <ConfirmationNotice key={isin} result={{ ok: true, text }} isin={isin} mapping={missing(isin)} off={off} onDismiss={() => onRefusal(isin)} />
+      {Object.entries(refusals).filter(([isin]) => refusalOutside(isin)).map(([isin, { text }]) => (
+        <ConfirmationNotice key={isin} result={{ ok: true, text }} isin={isin} mapping={missing(isin)} refusal off={off} onDismiss={() => onRefusal(isin)} />
       ))}
       {visibleConfirmation && noticeOutside(visibleConfirmation.isin) && (
         <ConfirmationNotice result={visibleConfirmation} isin={visibleConfirmation.isin} mapping={missing(visibleConfirmation.isin)} off={off} onDismiss={() => setConfirmation(undefined)} />
@@ -952,7 +981,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
       </div>}
       {(mappings.length > 0 || activeFilters.length > 0) && <div style={{ minWidth: 0, overflowX: "auto" }} hidden={listingsFailed} role="region" aria-label={TEXT.listingsTitle} tabIndex={0}>
         <TooltipProvider>
-          <Table aria-label={TEXT.listingsTitle} className="min-w-[560px]" containerClassName="overflow-x-visible">
+          <Table aria-label={TEXT.listingsTitle} tabIndex={-1} className="min-w-[560px]" containerClassName="overflow-x-visible">
             <TableHeader className="bg-muted">
               <TableRow>
                 {COLUMNS.map((column) => {
@@ -981,7 +1010,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
                 const shown = rowVisible(row);
                 return <MappingRow key={isin} deps={deps} row={row} block={block} blocked={blocked} canFix={!blocked && !block} notChecked={notChecked} off={off || listingsFailed}
                   hidden={listingsFailed || !shown} filtered={!matchesFilters(row, filters)} unavailable={listingsFailed} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} rowReads={rowReads} readSignal={() => lifetime.current?.signal} onReadFailure={() => setListingReadBackFailed(true)}
-                  refusal={shown && !listingsFailed ? refusals[isin]?.text : undefined} onRefusal={(text) => onRefusal(isin, text ? { listing: row.listing, text } : undefined)}
+                  refusal={!refusalOutside(isin) ? refusals[isin]?.text : undefined} onRefusal={(text) => onRefusal(isin, text ? { listing: row.listing, text } : undefined)}
                   confirmation={shown && !listingsFailed && visibleConfirmation?.isin === isin ? visibleConfirmation : undefined}
                   fixNotice={shown && !listingsFailed ? renderFixNotice(isin) : null}
                   onAccountsRead={resolvePending} onPhase={onRowPhase}

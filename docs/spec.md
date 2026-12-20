@@ -1820,8 +1820,12 @@ Step 8's reading of the page:
   An expired or replaced read issues no further calls. The table reads again on reload and on
   the existing refresh after writes. Pressing "Change listing" runs `changeBlock` without the table's
   deadline and either shows its reason or opens the first-run listing card. Change and Fix, opened
-  from the row's menu, focus the checking status, then the card's search box; a refusal or Close
-  returns focus to that row's menu button when it is enabled and visible. A row with a recorded
+  from the row's menu, focus the checking status, then the card's search box; Fix's preview focuses
+  its guide. A refusal of the initial opening check or Close returns focus to that row's menu button
+  when it is enabled and visible; otherwise it focuses the refusal notice above the table for a
+  filtered-out row, the row's detail notice if visible, or the Confirmed listings table. A
+  confirmation refusal stays on the card. Focus is never moved after the user moves it elsewhere.
+  A row with a recorded
   asset shows any price symbol mappings (§5) under the name. One line points to
   **Edit → Market data → Symbol mapping** in Wealthfolio and asks the
   user to keep Automatic updates on and the contract multiplier at 1. Changes to these settings

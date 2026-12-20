@@ -584,11 +584,15 @@ const card = (isin) => frame.locator("[data-listing-card]").filter({ hasText: is
 const mappingRow = (isin) => frame.locator(`[data-mapping="${isin}"], [data-mapping-detail="${isin}"]`);
 const mappingTicker = (isin) => mappingRow(isin).getByRole("rowheader");
 const rowActions = (isin) => frame.locator(`[data-mapping="${isin}"]`).getByRole("button", { name: `Actions for ${isin}`, exact: true });
+const rowMenu = (isin) => frame.getByRole("menu", { name: `Actions for ${isin}`, exact: true });
 const actionItem = (isin, action = "Change") => frame.getByRole("menuitem", { name: `${action} listing for ${isin}`, exact: true });
 const actionEnabled = (item) => item.evaluate((element) => element.getAttribute("aria-disabled") !== "true");
 async function openActions(isin) {
   const trigger = rowActions(isin);
-  if (await trigger.getAttribute("aria-expanded") !== "true") await trigger.click();
+  if (await trigger.getAttribute("aria-expanded") !== "true") {
+    await rowMenu(isin).waitFor({ state: "detached" });
+    await trigger.click();
+  }
 }
 async function clickAction(isin, action = "Change") {
   await openActions(isin);
@@ -604,12 +608,20 @@ async function keyboardAction(isin, action = "Change") {
 }
 const focusTarget = (isin) => h((isin) => {
   const active = document.activeElement;
+  if (!active) return "null";
   const action = active.closest("[data-mapping]")?.getAttribute("data-mapping");
   if (action && active.matches("button[aria-label^='Actions for ']")) return action === isin ? "actions" : `actions:${action}`;
-  if (active.matches('[role="search"] input') && active.closest("[data-listing-card]")) return "search";
-  if (active.matches('[role="alertdialog"]')) return "guide";
-  if (active.closest("[data-listing-card]")) return active.getAttribute("aria-label") ?? active.textContent.trim();
-  if (active.matches('[role="status"]') && active.textContent.startsWith("Checking")) return "checking";
+  const detail = active.closest("[data-mapping-detail]")?.getAttribute("data-mapping-detail");
+  const target = (name) => detail === isin ? name : `${name}:${detail ?? "none"}`;
+  if (active.matches('[role="search"] input') && active.closest("[data-listing-card]")) return target("search");
+  if (active.matches('[role="alertdialog"]')) return target("guide");
+  if (active.closest("[data-listing-card]")) return target(active.getAttribute("aria-label") ?? active.textContent.trim());
+  if (active.matches('[role="status"]') && active.textContent.startsWith("Checking")) return target("checking");
+  if (active.matches("[data-row-notice]") && active.closest("[data-mapping-notice]")) {
+    const notice = active.closest("[data-mapping-notice]").getAttribute("data-mapping-notice");
+    return notice === isin ? "notice" : `notice:${notice}`;
+  }
+  if (active.matches('table[aria-label="Confirmed listings"]')) return "table";
   if (active.closest('[role="menu"]')) return `menu:${active.getAttribute("aria-label") ?? active.textContent.trim()}`;
   return active.tagName;
 }, isin);
@@ -628,7 +640,10 @@ async function waitAction(isin, action = "Change") {
     const item = [...document.querySelectorAll('[role="menuitem"]')].find((item) => item.getAttribute("aria-label") === `${action} listing for ${isin}`);
     return item && item.getAttribute("aria-disabled") !== "true";
   }, { isin, action });
-  if (!opened) await rowActions(isin).click();
+  if (!opened) {
+    await rowActions(isin).click();
+    await rowMenu(isin).waitFor({ state: "detached" });
+  }
   return item;
 }
 async function disabledAction(isin, action = "Change") {
@@ -657,11 +672,17 @@ for (const action of ["Change", "Fix"]) test(`browser listings: keyboard ${actio
   await reset();
   await h(({ isin, action }) => window.harness.seedSettingsListings([
     { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD", locked: action === "Fix" },
-    { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "EXAMPLE POWER LTD" },
+    { isin: isin.POW, symbol: "EXAAA", exchangeMic: "XNSE", name: "EXAMPLE POWER LTD" },
   ]), { isin: ISIN, action });
+  const menu = rowMenu(ISIN.IND);
   await waitAction(ISIN.IND, action);
+  await clickAction(ISIN.POW);
+  const other = mappingRow(ISIN.POW).locator("[data-listing-card]");
+  await other.waitFor();
+  await rowMenu(ISIN.POW).waitFor({ state: "detached" });
+  assert.equal(await focusTarget(ISIN.POW), "search");
+  assert.equal(await focusTarget(ISIN.IND), `search:${ISIN.POW}`);
   const picker = mappingRow(ISIN.IND).locator("[data-listing-card]");
-  const menu = frame.locator('[data-slot="dropdown-menu-content"]');
   const trigger = rowActions(ISIN.IND);
   const focus = {};
 
@@ -672,6 +693,7 @@ for (const action of ["Change", "Fix"]) test(`browser listings: keyboard ${actio
   assert.equal(await trigger.isDisabled(), true);
   assert.equal(await trigger.getAttribute("data-disabled"), "");
   focus.checking = await focusTarget(ISIN.IND);
+  assert.equal(await other.isVisible(), true);
   await h(() => {
     window.harness.failNext("listAccounts");
     window.harness.releaseCalls("focus guard");
@@ -729,6 +751,100 @@ for (const action of ["Change", "Fix"]) test(`browser listings: keyboard ${actio
 
   assert.deepEqual(focus, { checking: "checking", refusal: "actions", open: "search", escapeOpen: "actions", outsideOpen: "actions", close: "actions", escape: "actions", outside: "actions",
     ...(action === "Fix" ? { guide: "guide", guideClose: "actions" } : {}) }, JSON.stringify(focus));
+});
+
+test("browser listings: a slow Change check never steals focus from another open card", { skip }, async () => {
+  for (const refusal of [false, true]) {
+    await reset();
+    await h((isin) => window.harness.seedSettingsListings([
+      { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD" },
+      { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "EXAMPLE POWER LTD" },
+    ]), ISIN);
+    await waitAction(ISIN.POW);
+    await clickAction(ISIN.POW);
+    const other = mappingRow(ISIN.POW).locator("[data-listing-card]");
+    await other.waitFor();
+    await rowMenu(ISIN.POW).waitFor({ state: "detached" });
+    await waitAction(ISIN.IND);
+    await h(() => window.harness.holdCalls("listAccounts", undefined, "slow change"));
+    await keyboardAction(ISIN.IND);
+    await frame.waitForFunction(() => window.harness.heldCalls("slow change") === 1);
+    const checking = mappingRow(ISIN.IND).getByRole("status");
+    await checking.waitFor();
+    assert.equal(await focusTarget(ISIN.IND), "checking");
+    await other.getByRole("textbox").focus();
+    assert.equal(await focusTarget(ISIN.POW), "search");
+    await h((refusal) => {
+      if (refusal) window.harness.failNext("listAccounts");
+      window.harness.releaseCalls("slow change");
+    }, refusal);
+    if (refusal) await mappingRow(ISIN.IND).getByText("A call to Wealthfolio failed (accounts.getAll).", { exact: true }).waitFor();
+    else await mappingRow(ISIN.IND).locator("[data-listing-card]").waitFor();
+    await frame.locator('[data-slot="dropdown-menu-content"]').waitFor({ state: "detached" });
+    assert.equal(await focusTarget(ISIN.POW), "search", refusal ? "refusal" : "success");
+  }
+});
+
+test("browser listings: a slow Fix preview never steals focus from another open card", { skip }, async () => {
+  await reset();
+  await h((isin) => {
+    window.harness.seedSettingsListings([
+      { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD", locked: true },
+      { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "EXAMPLE POWER LTD" },
+    ]);
+    window.harness.addAsset({ symbol: "EXFIXNEW" });
+  }, ISIN);
+  await waitAction(ISIN.POW);
+  await clickAction(ISIN.POW);
+  const other = mappingRow(ISIN.POW).locator("[data-listing-card]");
+  await other.waitFor();
+  await rowMenu(ISIN.POW).waitFor({ state: "detached" });
+  await waitAction(ISIN.IND, "Fix");
+  await clickAction(ISIN.IND, "Fix");
+  const picker = mappingRow(ISIN.IND).locator("[data-listing-card]");
+  await picker.getByRole("textbox").fill("EXFIXNEW");
+  await picker.getByRole("button", { name: "Search", exact: true }).click();
+  await picker.getByRole("radio", { name: /\bEXFIXNEW\b/ }).check();
+  await h(() => window.harness.holdCalls("listAccounts", undefined, "slow preview"));
+  await picker.getByRole("button", { name: "Continue", exact: true }).click();
+  await frame.waitForFunction(() => window.harness.heldCalls("slow preview") === 1);
+  await other.getByRole("textbox").focus();
+  await h(() => window.harness.releaseCalls("slow preview"));
+  await mappingRow(ISIN.IND).getByRole("alertdialog", { name: "Fix listing" }).waitFor();
+  assert.equal(await focusTarget(ISIN.POW), "search");
+});
+
+test("browser listings: ordinary menu dismissal respects focus moved during its close animation", { skip }, async () => {
+  await reset();
+  await h((isin) => window.harness.seedSettingsListings([
+    { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD" },
+  ]), ISIN);
+  await waitAction(ISIN.IND);
+  const menu = frame.locator('[data-slot="dropdown-menu-content"]');
+  const filter = frame.getByRole("button", { name: "Filter Ticker", exact: true });
+  await rowActions(ISIN.IND).press("Enter");
+  await menu.waitFor();
+  await menu.evaluate((element) => {
+    const style = document.createElement("style");
+    style.id = "focus-close-animation";
+    style.textContent = '@keyframes menu-close { from { opacity: 1 } to { opacity: 0 } } [data-slot="dropdown-menu-content"][data-closed] { animation: menu-close 300ms; }';
+    document.head.append(style);
+  });
+  try {
+    await menu.press("Escape");
+    assert.equal(await menu.getAttribute("data-closed"), "");
+    await filter.focus();
+    await menu.waitFor({ state: "detached" });
+    await sleep(300);
+    assert.equal(await filter.evaluate((element) => element === document.activeElement), true);
+    await rowActions(ISIN.IND).press("Enter");
+    await menu.waitFor();
+    await menu.press("Escape");
+    await menu.waitFor({ state: "detached" });
+    assert.equal(await focusTarget(ISIN.IND), "actions");
+  } finally {
+    await h(() => document.getElementById("focus-close-animation")?.remove());
+  }
 });
 
 test("browser listings: tooltip descriptions exist only while open and the price notice is read once", { skip }, async () => {
@@ -1069,23 +1185,58 @@ for (const action of ["Change", "Fix"]) test(`browser listings: an initial ${act
   const settings = frame.getByRole("region", { name: "Settings" });
   const reason = "A call to Wealthfolio failed (accounts.getAll).";
   assert.equal(await frame.locator(`[data-mapping="${ISIN.IND}"]`).isVisible(), true);
+  await mappingRow(ISIN.IND).getByRole("status").focus();
   await h(() => window.harness.failNext("listAccounts"));
   await h(() => window.harness.releaseCalls("initial guard"));
   const outside = settings.locator(`[data-mapping-notice="${ISIN.IND}"]`);
   await frame.waitForFunction((isin) => document.querySelector(`[data-mapping="${isin}"]`)?.hidden === true, ISIN.IND);
   assert.equal(await outside.getByRole("status").count(), 1);
   await outside.getByRole("status").getByText(reason, { exact: false }).waitFor({ timeout: 4_000 });
+  assert.equal(await outside.getByRole("status").getAttribute("tabindex"), "-1");
+  assert.equal(await focusTarget(ISIN.IND), "notice");
   assert.equal(await frame.locator(`[data-mapping="${ISIN.IND}"]`).getAttribute("hidden"), "");
   assert.equal(await frame.locator(`[data-mapping-detail="${ISIN.IND}"]`).getByText(reason, { exact: true }).count(), 0);
   assert.equal(await settings.getByText(reason, { exact: false }).count(), 1);
-  await settings.getByRole("button", { name: "Remove Ticker filter" }).click();
+  const filter = settings.getByRole("button", { name: "Filter Ticker", exact: true });
+  await filter.focus();
+  await settings.getByRole("button", { name: "Remove Ticker filter" }).evaluate((element) => element.click());
   await mappingRow(ISIN.IND).getByText(reason, { exact: true }).waitFor();
-  assert.equal(await focusTarget(ISIN.IND), "actions");
+  assert.equal(await filter.evaluate((element) => element === document.activeElement), true);
+  assert.notEqual(await focusTarget(ISIN.IND), "actions");
   assert.equal(await outside.count(), 0);
   await onlyTicker("EXPOW");
   await outside.getByRole("status").getByText(reason, { exact: false }).waitFor();
+  assert.notEqual(await focusTarget(ISIN.IND), "actions");
   await outside.getByRole("button", { name: "Dismiss" }).click();
   assert.equal(await settings.getByText(reason, { exact: false }).count(), 0);
+});
+
+for (const action of ["Change", "Fix"]) test(`browser listings: closing a filtered ${action} card focuses the table once`, { skip }, async () => {
+  await reset();
+  await h(({ isin, action }) => window.harness.seedSettingsListings([
+    { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD", locked: action === "Fix" },
+    { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "EXAMPLE POWER LTD" },
+  ]), { isin: ISIN, action });
+  await waitAction(ISIN.IND, action);
+  await clickAction(ISIN.IND, action);
+  const picker = mappingRow(ISIN.IND).locator("[data-listing-card]");
+  await picker.waitFor();
+  await onlyTicker("EXPOW");
+  assert.equal(await picker.isVisible(), true);
+  await mappingRow(ISIN.IND).getByRole("button", { name: "Close", exact: true }).click();
+  await frame.waitForFunction((isin) => document.querySelector(`[data-mapping="${isin}"]`)?.hidden === true, ISIN.IND);
+  assert.equal(await focusTarget(ISIN.IND), "table");
+  const settings = frame.getByRole("region", { name: "Settings" });
+  await settings.getByRole("button", { name: "Remove Ticker filter" }).evaluate((element) => element.click());
+  await frame.waitForFunction((isin) => document.querySelector(`[data-mapping="${isin}"]`)?.hidden === false, ISIN.IND);
+  assert.equal(await focusTarget(ISIN.IND), "table");
+  await settings.getByRole("button", { name: "Refresh", exact: true }).evaluate((element) => element.click());
+  await frame.waitForFunction(() => !document.querySelector('section[aria-label="Settings"]')?.hasAttribute("data-settings-scanning"));
+  assert.equal(await focusTarget(ISIN.IND), "table");
+  await clickAction(ISIN.POW);
+  await mappingRow(ISIN.POW).locator("[data-listing-card]").waitFor();
+  assert.equal(await focusTarget(ISIN.POW), "search");
+  assert.notEqual(await focusTarget(ISIN.IND), "actions");
 });
 
 test("browser listings: Fix's initial check finds imports gone and reopening the card clears its refusal", { skip }, async () => {
