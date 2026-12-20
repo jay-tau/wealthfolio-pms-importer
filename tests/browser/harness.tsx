@@ -685,7 +685,7 @@ const harness = {
   },
 };
 
-// ponytail: only the latest spelling release is pending; an import attempt or available Change retires it.
+// Only the latest spelling release is pending; an import attempt or available Change retires it.
 function observeSpellingRelease() {
   const settings = document.querySelector('section[aria-label="Settings"]');
   const refused = document.querySelector('[data-outcome="failed"][data-error="listing-spelling"]') !== null;
