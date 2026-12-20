@@ -11,7 +11,7 @@ type Api = AddonContext["api"];
 
 export function sdkPort(api: Api, assets?: Pick<NonNullable<AddonContext["assets"]>, "has" | "getBlob">): HostPort {
   return {
-    // The SDK's type has no parameter, but 3.13.1's bridge forwards `includeArchived`.
+    // The SDK's type has no parameter, but 3.14.0's bridge forwards `includeArchived`.
     listAccounts: async () => (await (api.accounts.getAll as unknown as (includeArchived: boolean) => Promise<unknown>)(true)) as HostAccount[],
     createAccount: async (payload: NewAccount) => (await api.accounts.create(payload)) as unknown as HostAccount,
     listActivities: async (accountId) => (await api.activities.getAll(accountId)) as unknown as HostActivity[],

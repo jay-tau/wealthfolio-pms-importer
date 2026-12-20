@@ -23,7 +23,7 @@ test("Codex 4: the fake's search matches and orders by display code, and caps th
 });
 
 // ---------------------------------------------------------------------------------------------------
-// Codex 5: the fake's check reads decimals as 3.13.1 deserializes them
+// Codex 5: the fake's check reads decimals as 3.14.0 deserializes them
 
 const trade = (accountId: string, over: Record<string, unknown>) => ({
   accountId, activityType: "BUY", date: "2026-11-16T04:00:00Z", symbol: "EXIND", exchangeMic: "XNSE", instrumentType: "EQUITY", quantity: "1", unitPrice: "10",
@@ -55,7 +55,7 @@ test("Codex 6: the fake's holdings of an account with nothing to calculate are n
 });
 
 // ---------------------------------------------------------------------------------------------------
-// agy 1: a listing symbol 3.13.1 would trim is refused when it's confirmed
+// agy 1: a listing symbol 3.14.0 would trim is refused when it's confirmed
 
 test("agy 1: a listing whose symbol has U+0085 around it is refused at confirmation, not at checkImport", async () => {
   const w = world();

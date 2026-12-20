@@ -1,8 +1,8 @@
-// rust_decimal 1.43.0's conversions that Wealthfolio 3.13.1 applies to values the add-on checks,
+// rust_decimal 1.43.0's conversions that Wealthfolio 3.14.0 applies to values the add-on checks,
 // reproduced exactly over bigint (the crate's source, read-only in the cargo registry):
 //
 // - `Decimal::from_f64` (decimal.rs `from_f64` and `base2_to_decimal`, with `remove_excess_bits`):
-//   3.13.1 reads a numeric `metadata.contractMultiplier` this way;
+//   3.14.0 reads a numeric `metadata.contractMultiplier` this way;
 // - `Decimal::from_str` (str.rs `parse_str_radix_10`, then decimal.rs `from_scientific_lossy` for text
 //   with an exponent), byte for byte, its rounding included (tests/support/pinned-decimal is the
 //   crate itself, run on a corpus the tests compare against);
@@ -288,7 +288,7 @@ function normalize(d: RustDecimal): RustDecimal {
 const ONE: RustDecimal = { mantissa: 1n, scale: 0, negative: false };
 
 /**
- * 3.13.1's contract multiplier for a non-option asset (assets_model.rs,
+ * 3.14.0's contract multiplier for a non-option asset (assets_model.rs,
  * `explicit_contract_multiplier_from_asset_metadata`): `metadata.contractMultiplier` as a JSON number
  * through `Decimal::from_f64`, or as text through `Decimal::from_str`, kept when above zero; anything
  * else (absent, not a number or text, text the crate refuses, zero or less) is the default, 1.

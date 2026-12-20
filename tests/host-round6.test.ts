@@ -242,7 +242,7 @@ test("C11: an interval key the run wrote, deleted or changed before the checkpoi
   }
 });
 
-test("C16: the fake leaves out cash dust, a balance that rounds to zero at 8 places, as 3.13.1 does", async () => {
+test("C16: the fake leaves out cash dust, a balance that rounds to zero at 8 places, as 3.14.0 does", async () => {
   for (const [amount, shown] of [["0.000000005", false], ["0.000000006", true]] as const) {
     const host = new FakeHost();
     const a = host.addAccount();

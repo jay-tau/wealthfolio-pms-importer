@@ -1,4 +1,4 @@
-// Step 7's follow-ups (PR #8's "Follow-ups"): the fake's fidelity to Wealthfolio 3.13.1 and two
+// Step 7's follow-ups (PR #8's "Follow-ups"): the fake's fidelity to Wealthfolio 3.14.0 and two
 // messages. Each test fails against the fake or host as PR #8 left them. Made-up accounts, assets and
 // amounts only.
 

@@ -92,7 +92,7 @@ export const listingOwnerKey = (exchangeMic: string, symbol: string) => `listing
 export const assetOwnerKey = (assetId: string) => `asset:${hex(assetId)}`;
 
 /**
- * Text a field may hold: non-empty, no surrounding whitespace by JavaScript's rule or Rust's (3.13.1
+ * Text a field may hold: non-empty, no surrounding whitespace by JavaScript's rule or Rust's (3.14.0
  * trims a symbol with `str::trim`, U+0085 included, so a symbol it would trim is refused when it's
  * confirmed rather than at `checkImport`).
  */
@@ -239,8 +239,8 @@ export async function listMappings(host: HostPort, signal?: AbortSignal): Promis
  * Why an asset isn't its ISIN's confirmed listing any more: "deleted" when Wealthfolio says for
  * certain it doesn't exist (its web build's `not_found`), "missing" when its profile can't be read
  * for any other reason (the desktop build reports every error alike), "changed" when it's another
- * listing now (or its contract multiplier isn't 1, or it has no quote mode 3.13.1 gives), "manual"
- * when it's priced manually: 3.13.1 writes a quote from every trade's price into a MANUAL asset
+ * listing now (or its contract multiplier isn't 1, or it has no quote mode 3.14.0 gives), "manual"
+ * when it's priced manually: 3.14.0 writes a quote from every trade's price into a MANUAL asset
  * (activities_service.rs, "Create a quote from the activity price … for MANUAL-mode assets").
  */
 export type AssetIssue = "missing" | "deleted" | "changed" | "manual";
@@ -250,7 +250,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 export type ProfileRead = { kind: "ok"; profile: HostAsset } | { kind: "not-found" } | { kind: "unreadable" };
 
 /**
- * An asset's profile. "not-found" only when the call rejects with `code: "not_found"` (3.13.1's web
+ * An asset's profile. "not-found" only when the call rejects with `code: "not_found"` (3.14.0's web
  * build, from the database's own not-found); any other failure, or a reply that isn't an object for
  * that ID, is "unreadable".
  */
@@ -265,11 +265,11 @@ export async function readProfile(host: HostPort, assetId: string): Promise<Prof
 }
 
 /**
- * Whether an asset's contract multiplier is 1, as 3.13.1 reads it (rust-decimal.ts,
+ * Whether an asset's contract multiplier is 1, as 3.14.0 reads it (rust-decimal.ts,
  * effectiveContractMultiplier: a number through `Decimal::from_f64`, which rounds 1.0000000000000002
  * to 1; text through `Decimal::from_str`, which rounds past 28 places, reads underscores and
  * exponents, and refuses what it can't read, which is the default 1). A multiplier other than 1
- * scales a trade's cash, so 3.13.1 stores the add-on's trades flagged for review.
+ * scales a trade's cash, so 3.14.0 stores the add-on's trades flagged for review.
  */
 export function multiplierIsOne(profile: HostAsset): boolean {
   return isOne(effectiveContractMultiplier(profile.metadata));
@@ -396,7 +396,7 @@ export function supportedKind(r: SearchResult): "share" | "fund" | undefined {
 
 /**
  * A search result's class, from the provider's quote type (supportedKind). A result for an existing
- * asset carries that asset's stored type instead (3.13.1 stores an ETF as EQUITY and drops the
+ * asset carries that asset's stored type instead (3.14.0 stores an ETF as EQUITY and drops the
  * provider's result for it), so it's unknown, and can be confirmed only explicitly.
  */
 export function resultClass(r: SearchResult): SecurityClass {
@@ -1117,7 +1117,7 @@ export type ClearResult = { ok: true } | { ok: false; reason: "no-asset" | "not-
 
 /**
  * Clears an ISIN's asset binding once Wealthfolio says for certain the asset is gone (spec §5), on
- * LISTINGS_LOCK, keeping the confirmed listing, so the next import resolves a new asset. 3.13.1
+ * LISTINGS_LOCK, keeping the confirmed listing, so the next import resolves a new asset. 3.14.0
  * deletes an asset only when no activity is on it (its repository refuses otherwise), and its
  * `activities.asset_id` is `ON DELETE SET NULL` with foreign keys on, so no activity can carry the
  * old ID afterwards (one a forced delete left without an asset is refused as `asset-unbound`).

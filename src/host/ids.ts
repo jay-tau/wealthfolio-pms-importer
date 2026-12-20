@@ -9,7 +9,7 @@ export const MAX_ASSET_ID_BYTES = 61;
 
 /**
  * An asset ID the add-on stores and sends: text, non-empty, no surrounding whitespace by JavaScript's
- * rule or Rust's (3.13.1 trims a sent ID with `str::trim`, U+0085 included, so an ID it would trim is
+ * rule or Rust's (3.14.0 trims a sent ID with `str::trim`, U+0085 included, so an ID it would trim is
  * read as another), at most 61 UTF-8 bytes.
  */
 export const validAssetId = (id: unknown): id is string =>

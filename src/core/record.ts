@@ -7,7 +7,7 @@
 // few kilobytes whatever the history; a list of dates would take 13 bytes a date (19,000 ledger
 // dates: about 250 KB).
 //
-// Wealthfolio (v3.13.1, `set_addon_storage_item`) refuses a storage write whose serialized sync
+// Wealthfolio (v3.14.0, `set_addon_storage_item`) refuses a storage write whose serialized sync
 // payload, the JSON text of {addon_id, key, value}, is longer than 250,000 bytes.
 
 import { isIsin } from "../wealthspectrum/csv.ts";
@@ -29,7 +29,7 @@ export const MAX_SUBMISSION_ID_LENGTH = 64;
 
 /**
  * A generation goes into every interval key, so it may use only what Wealthfolio allows in a
- * storage key (letters, digits and `_ . : -`; `validate_storage_key` in v3.13.1's
+ * storage key (letters, digits and `_ . : -`; `validate_storage_key` in v3.14.0's
  * crates/core/src/addons/service.rs), less `:`, which separates the key's parts: 1 to 64 ASCII
  * letters, digits, `_`, `.` or `-`. A UUID qualifies; padded base64 (`=`, `+`, `/`) doesn't.
  */

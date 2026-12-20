@@ -98,7 +98,7 @@ test("C2: the trades' asset re-quoted in USD right before the final checkImport:
   assert.equal(w.host.rows.filter((r) => r.accountId === accountId).length, 0);
 });
 
-test("C2: the fake makes the FX asset 3.13.1 makes for a trade on an asset quoted in another currency, and keeps it", async () => {
+test("C2: the fake makes the FX asset 3.14.0 makes for a trade on an asset quoted in another currency, and keeps it", async () => {
   const host = new FakeHost();
   const a = host.addAccount();
   const asset = host.addAsset({ symbol: "EXUSD", quoteCcy: "USD" });
@@ -249,7 +249,7 @@ test("C3: another tab choosing another account for the statements while the fina
 // ---------------------------------------------------------------------------------------------------
 // C4: the accounting enums, externally tagged
 
-test("C4: accounting enums in serde's externally tagged form are read as 3.13.1 reads them", () => {
+test("C4: accounting enums in serde's externally tagged form are read as 3.14.0 reads them", () => {
   const meta = (a: object) => JSON.stringify({ accounting: a });
   const defaults = { ok: true, costBasisMethod: "FIFO", costBasisProfile: "GENERIC", poolingScope: "ACCOUNT", lotSelectionStrategy: null };
   assert.deepEqual(parseAccounting(meta({ costBasisMethod: { FIFO: null } })), defaults);
@@ -459,7 +459,7 @@ test("C10: a choice's re-read of the record before its write starts a mark anoth
 // ---------------------------------------------------------------------------------------------------
 // C12: the fake's order of activities on one date
 
-test("C12: the fake lists one date's activities by creation time, then ID, each descending, as 3.13.1's repository does", async () => {
+test("C12: the fake lists one date's activities by creation time, then ID, each descending, as 3.14.0's repository does", async () => {
   const host = new FakeHost();
   const a = host.addAccount();
   const date = "2026-11-16T04:00:00+00:00";

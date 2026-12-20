@@ -18,13 +18,13 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 /**
  * An account ID the add-on can name keys with: 1 to 43 of A–Z a–z 0–9 _ . - (a UUID is 36), so
  * `interval:<id>:<generation>:<date>` stays within the host's 128 characters with any generation
- * the add-on makes (up to 64). An empty ID is refused: 3.13.1 reads every account for `getAll("")`.
+ * the add-on makes (up to 64). An empty ID is refused: 3.14.0 reads every account for `getAll("")`.
  */
 export const ACCOUNT_ID = /^[A-Za-z0-9_.-]{1,43}$/;
 export const validAccountId = (id: unknown): id is string => typeof id === "string" && ACCOUNT_ID.test(id);
 
 // ---------------------------------------------------------------------------------------------------
-// meta.accounting, as Wealthfolio v3.13.1 reads it (accounts_model.rs, `accounting_settings` and
+// meta.accounting, as Wealthfolio v3.14.0 reads it (accounts_model.rs, `accounting_settings` and
 // AccountAccountingSettingsMeta)
 
 const ACCOUNTING_FIELDS = [
@@ -41,11 +41,11 @@ const OTHER_FIELDS = [
 ] as const;
 
 
-/** serde_json's recursion limit (1.0.154, the version 3.13.1 pins): the 128th nested array or object is an error. */
+/** serde_json's recursion limit (1.0.154, the version 3.14.0 pins): the 128th nested array or object is an error. */
 const SERDE_MAX_DEPTH = 128;
 
 /**
- * serde_json's reserved key prefix: with its `raw_value` feature, which 3.13.1's build enables (the
+ * serde_json's reserved key prefix: with its `raw_value` feature, which 3.14.0's build enables (the
  * market-data crate asks for it, and Cargo turns it on for every crate), an object whose first key is
  * `$serde_json::private::RawValue` is read as the JSON its string holds, not as an object.
  */
@@ -58,7 +58,7 @@ const SERDE_PRIVATE = "$serde_json::private::";
  * range, a lone surrogate (an escaped high surrogate not followed by an escaped low one, or a low
  * one alone), and the 128th nested array or object. Failing closed, it also refuses any key that
  * starts with serde_json's reserved prefix (SERDE_PRIVATE), at any depth, overwritten or not: such a
- * document isn't read here as 3.13.1 reads it. (Duplicate keys themselves aren't seen here: both
+ * document isn't read here as 3.14.0 reads it. (Duplicate keys themselves aren't seen here: both
  * readers keep a key's last value.)
  */
 function serdeTokensOk(text: string): boolean {
@@ -121,7 +121,7 @@ function serdeTokensOk(text: string): boolean {
 }
 
 /**
- * JSON text as `serde_json::from_str::<Value>` reads it in 3.13.1, or undefined where it refuses:
+ * JSON text as `serde_json::from_str::<Value>` reads it in 3.14.0, or undefined where it refuses:
  * what `JSON.parse` refuses, and what serdeTokensOk finds. Duplicate keys keep the last, in both.
  */
 export function serdeJsonValue(text: string): { value: unknown } | undefined {
@@ -152,7 +152,7 @@ function unitVariant(v: unknown): string | undefined {
 }
 
 /**
- * `meta.accounting` with 3.13.1's rules. `meta` is text: absent, null or blank (after Rust's trim) is
+ * `meta.accounting` with 3.14.0's rules. `meta` is text: absent, null or blank (after Rust's trim) is
  * the defaults (FIFO, GENERIC, ACCOUNT, no lot selection); text that isn't JSON as serde_json reads
  * it (serdeJsonValue: the whole document, before any default applies) is an error; JSON
  * with no `accounting` member (an object without one, or `[]`, `null`, a number or a string, where
@@ -161,7 +161,7 @@ function unitVariant(v: unknown): string | undefined {
  * every field the struct has); a null or absent field is its default; the enums take their exact
  * names, as text or externally tagged (unitVariant: `{"FIFO":null}`); `settingsJson` may be any
  * value and `createdAt`/`updatedAt` must be text; other members are ignored. An error means Wealthfolio can't calculate the account: unreadable here. A `meta`
- * that isn't text isn't one 3.13.1 returns: unreadable too.
+ * that isn't text isn't one 3.14.0 returns: unreadable too.
  */
 export function parseAccounting(meta: unknown): Accounting {
   const defaults = { ok: true as const, costBasisMethod: "FIFO", costBasisProfile: "GENERIC", poolingScope: "ACCOUNT", lotSelectionStrategy: null };
@@ -194,7 +194,7 @@ export function parseAccounting(meta: unknown): Accounting {
 }
 
 /**
- * C3's facts. `meta.accounting` is resolved as 3.13.1 resolves it (parseAccounting); one it can't
+ * C3's facts. `meta.accounting` is resolved as 3.14.0 resolves it (parseAccounting); one it can't
  * read is a cost basis that isn't FIFO, generic and per account, so C3 fails.
  */
 export function accountFacts(account: HostAccount, foreignActivities: number): AccountFacts {
@@ -320,7 +320,7 @@ async function choiceOf(host: HostPort, account: HostAccount, fingerprint: strin
     throw e;
   }
   if (rows.length > 0) return { reason: "not-empty" };
-  // An empty read proves emptiness only for an account still listed, active and not archived (3.13.1
+  // An empty read proves emptiness only for an account still listed, active and not archived (3.14.0
   // hides an archived account's rows) with the facts C3 passed: archived while the rows were read,
   // it would read as empty.
   const again = (await readAccounts(host)).accounts.find((a) => a.id === account.id);
@@ -413,7 +413,7 @@ export type CreateResult =
   | { ok: true; account: HostAccount; chosenBefore?: true }
   /**
    * Wealthfolio didn't confirm the account (no reply, or not a well-formed account): it may exist,
-   * and may still appear (3.13.1's client gives up after 60 s without cancelling). `dispatchedAt`:
+   * and may still appear (3.14.0's client gives up after 60 s without cancelling). `dispatchedAt`:
    * when the create was sent (monotonic).
    */
   | { ok: false; reason: "uncertain"; dispatchedAt: number }
@@ -431,7 +431,7 @@ export type CreateResult =
 
 /**
  * How long after a create whose reply was lost its account may still appear: twice the 60 s that
- * Wealthfolio 3.13.1's client gives `create_account` (the "interactive" budget, config/timeouts.json).
+ * Wealthfolio 3.14.0's client gives `create_account` (the "interactive" budget, config/timeouts.json).
  */
 export const CREATE_SETTLED_MS = 120_000;
 
@@ -463,7 +463,7 @@ export const createPending = (locks: KeyedQueue, fingerprint: string): boolean =
  * After a read of the first-run state begun at `startedAt` (monotonic): a pending create is settled
  * only by this client's saved choice, or by expiry: the read began CREATE_SETTLED_MS or more after
  * the create was sent. A new account with the same name proves nothing (another client may have made it, and
- * 3.13.1 picks an account's ID itself, so none can be matched to this create): it's offered to pick
+ * 3.14.0 picks an account's ID itself, so none can be matched to this create): it's offered to pick
  * like any empty account, while Create stays off. Returns the name of a create still pending.
  */
 export function reconcileCreate(
@@ -479,7 +479,7 @@ export function reconcileCreate(
   return p.name;
 }
 
-/** A trimmed name that fits Wealthfolio 3.13.1's account editor (spec §8). */
+/** A trimmed name that fits Wealthfolio 3.14.0's account editor (spec §8). */
 export function newAccountName(entered: string): string | undefined {
   const name = rustTrim(entered);
   return name.length >= 2 && name.length <= 50 ? name : undefined;

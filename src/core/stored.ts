@@ -69,7 +69,7 @@ export interface Batch {
   submissionId?: string;
   /**
    * The asset each ISIN's trades were handed to `import` with explicitly (ISIN → asset ID), written
-   * with the submitted mark: 3.13.1 drops a sent ID whose asset is gone or no longer that identity
+   * with the submitted mark: 3.14.0 drops a sent ID whose asset is gone or no longer that identity
    * and resolves another, so a recovery must find the batch's trades on exactly these assets, never
    * adopt the substitute (spec §7.2). Only with `submittedAt`.
    */

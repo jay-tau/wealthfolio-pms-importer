@@ -1,7 +1,7 @@
 # Step 1 spike: Wealthfolio behaviour on a real host
 
-Plan step 1 lists behaviours the spec takes from Wealthfolio v3.13.1's source. This report checks
-each of them on a running Wealthfolio. All values are made up.
+Plan step 1 lists behaviours the spec takes from Wealthfolio v3.13.1's source. This historical report
+checks each of them on that running release; the current 3.14.0 audit is source-only. All values are made up.
 
 Repeat it with `pnpm spike` (prerequisites in the README; a run takes about a minute). The script is
 [`spike/run.mjs`](../spike/run.mjs), its guards are in [`spike/safety.mjs`](../spike/safety.mjs), the
@@ -15,13 +15,13 @@ checks and tampers with it, so each check is shown to fail when Wealthfolio beha
 
 ## Host
 
-The host is the official Docker image `wealthfolio/wealthfolio:3.13.1`, pinned by digest
+The host for this recorded run was the official Docker image `wealthfolio/wealthfolio:3.13.1`, pinned by digest
 `sha256:a51bf08440ec3c517b728e4d5a7d9134cc564e1749eec45bd4f0b7f39573336e` (its multi-platform
 index). Its labels say version v3.13.1, revision `e9410048b7291e4c308cf2cceeb66e6570a90f75`, and
 `/api/v1/app/info` reports 3.13.1. Each run prints the image and writes it into its `results.json`.
 It's Wealthfolio's server and its web frontend.
 
-- **Why this host.** It's the released 3.13.1 build, so there's nothing to compile. Building the
+- **Why this host.** It was the released 3.13.1 build at the time, so there was nothing to compile. Building the
   server from source would be a long, memory-heavy cargo build on this laptop. The image runs the
   same Rust core as the desktop app: the import service, lot engine, valuations and database
   migrations. It also runs the same frontend add-on runtime, including the bridge that guards
@@ -75,7 +75,7 @@ The source behaviour behind the spec was first read from a local clone of Wealth
 branch, which is later than v3.13.1. For example, it has a migration that changes how activities
 with the *same* timestamp are ordered, which 3.13.1 doesn't have. The add-on gives every activity
 its own timestamp (spec §3.7), so that doesn't matter here, and this spike tests the released
-3.13.1 image itself. Future source reading should use the v3.13.1 tag.
+3.13.1 image itself. The current spike default is v3.14.0; future source reading should use that tag.
 
 ## Results
 
@@ -203,11 +203,11 @@ None of these change the design; they pin down details. This PR makes them in `d
    the host layer handles both a rejected `import` and a resolved summary that isn't a full success,
    checking `summary.success`, `summary.imported` and `persistedRows` after every `import`. The
    add-on never sends known rows, and calls nothing when none are new.
-3. **§6 C3, `meta.accounting`.** An account created by 3.13.1, through the add-on or the app, never
+3. **§6 C3, `meta.accounting`.** An account created by 3.14.0, through the add-on or the app, never
    has `meta.accounting` absent. It's written in full, with `settingsJson: {}` and its own
    `createdAt`/`updatedAt`. C3 compares only `costBasisMethod` = FIFO, `costBasisProfile` =
    GENERIC, `poolingScope` = ACCOUNT and `lotSelectionStrategy` = null, and ignores the other keys.
-   "Absent" still applies to accounts made before this field existed.
+   "Absent" still applies to accounts made before this field existed; the recorded spike saw this on 3.13.1.
 4. **§4.2, reading back.**
    - `getAll` gives `assetId: ""`, not null, for cash rows.
    - `date` is a UTC RFC 3339 string.
@@ -231,8 +231,8 @@ None of these change the design; they pin down details. This PR makes them in `d
      declared, and nothing in the SDK returns disposals or closed lots. So the release gate
      ("Wealthfolio's stored lots and disposals equal the replay") and the §11 real-host test have to
      read the profile's database, as `spike/run.mjs` does.
-8. **Source reference.** Re-read any cited behaviour at the v3.13.1 tag (revision `e9410048`), or
-   check it with this spike.
+8. **Source reference.** Re-read any cited behaviour at the v3.14.0 tag (revision `b3e9901`), or
+   check it with this spike. The recorded run used v3.13.1 (revision `e9410048`).
 
 ## Not done
 

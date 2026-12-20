@@ -136,7 +136,7 @@ const listingOfIsin = (h: FakeHost, isin: string) => {
 };
 /** The fingerprint of the one client whose choice is saved (the drops' only client). */
 /**
- * A `checkImport` that reads assets: one with a trade (3.13.1 resolves and hydrates a trade's asset;
+ * A `checkImport` that reads assets: one with a trade (3.14.0 resolves and hydrates a trade's asset;
  * a cash row reads none, so a cash-only recovery's final check reads the account alone).
  */
 const tradesChecked = (call: Call) => call.name === "checkImport" && (call.args[0] as { activityType?: string }[]).some((r) => r.activityType === "BUY" || r.activityType === "SELL");
@@ -566,7 +566,7 @@ const CHANGES: { name: string; apply(c: Ctx, t: Targets): void; reads(call: Call
       try {
         c.w.host.deleteAsset(t.asset);
       } catch {
-        // An asset with activities can't be deleted (3.13.1's repository refuses): nothing changes.
+        // An asset with activities can't be deleted (3.14.0's repository refuses): nothing changes.
       }
     },
     reads: (call, t) => (call.name === "assetProfile" && call.args[0] === t.asset) || tradesChecked(call),

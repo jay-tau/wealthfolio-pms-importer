@@ -1,6 +1,6 @@
 // The one-device note (spec §7.2, §8 step 2): shown with the account question, once per client. It
 // says what holds: nothing coordinates two devices; tabs on one device are kept apart by the tab
-// rule (every write right after a re-read of what it depends on), which on Wealthfolio 3.13.1 (whose
+// rule (every write right after a re-read of what it depends on), which on Wealthfolio 3.14.0 (whose
 // add-on iframe can't use Web Locks) leaves a validation group's window, so it says "stops when it
 // detects", not "safe".
 

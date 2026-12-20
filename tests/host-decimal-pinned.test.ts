@@ -41,7 +41,7 @@ test("pinned: the guard's multiplier and the fake's agree with the crate's on ev
   const wrong: string[] = [];
   for (const [text, line] of pinned.cases) {
     const want = answer(line);
-    // 3.13.1 keeps a value above zero, and otherwise (an error, zero or less) uses the default, 1.
+    // 3.14.0 keeps a value above zero, and otherwise (an error, zero or less) uses the default, 1.
     const effective = want && !want.negative && want.mantissa > 0n ? want : { mantissa: 1n, scale: 0, negative: false };
     const asset = { id: "a", symbol: "EXIND", metadata: { contractMultiplier: text } } as never;
     if (multiplierIsOne(asset) !== one(effective)) wrong.push(`guard ${JSON.stringify(text)}`);

@@ -113,7 +113,7 @@ test("Codex 6, agy 1: a submission ID or a mark time the record reader would ref
 });
 
 // ---------------------------------------------------------------------------------------------------
-// Codex 8: an asset ID 3.13.1 would trim to another
+// Codex 8: an asset ID 3.14.0 would trim to another
 
 test("Codex 8: the fake reads a sent asset ID, and a blank symbol, trimmed by Rust's rule (U+0085 too)", async () => {
   const host = new FakeHost();
@@ -125,7 +125,7 @@ test("Codex 8: the fake reads a sent asset ID, and a blank symbol, trimmed by Ru
   assert.equal(c.assetId, sent, "the ID kept and returned as sent");
 });
 
-test("Codex 8: an existing asset whose ID 3.13.1 would trim to another's is refused before the mark, not read as the other's manual pricing", async () => {
+test("Codex 8: an existing asset whose ID 3.14.0 would trim to another's is refused before the mark, not read as the other's manual pricing", async () => {
   const w = world();
   const accountId = await answerFirstRun(w, statementOf(S01));
   const ind = (await readListing(w.host, IND))!;

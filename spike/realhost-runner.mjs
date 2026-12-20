@@ -254,7 +254,7 @@ export const newAsset = (symbol, over = {}) => ({
   instrumentSymbol: symbol, instrumentExchangeMic: "XNSE", ...over,
 });
 
-/** Use the runner's stored fixture binding to save a symbol mapping as the 3.13.1 edit sheet does. */
+/** Use the runner's stored fixture binding to save a symbol mapping as the 3.14.0 edit sheet does. */
 export async function setYahooPriceSymbol(request, query, seededAssetId, choice) {
   const raw = query("SELECT value FROM addon_storage WHERE addon_id = ? AND key = ?", ADDON_ID, listingKey("INE000Y01012"))[0]?.value;
   const listing = typeof raw === "string" ? parseListing(raw) : undefined;
@@ -397,7 +397,7 @@ export async function realhost(work, {
    * A throwaway Wealthfolio server for one phase, in a container of its own (a fresh profile), with
    * the supplied securities as made-up market-priced assets and `zip` installed; `phase` gets what it
    * needs to drive it. The container is removed when the phase ends, however it ends. `timezone`
-   * false leaves the profile's timezone unset (""), as a fresh install has it: 3.13.1 can't set it
+   * false leaves the profile's timezone unset (""), as a fresh install has it: 3.14.0 can't set it
    * back to "" once set ("Timezone cannot be empty").
    */
   async function withServer(name, zip, phase, { timezone = true, symbols = ["EXIND", "EXPOW", "EXETF"], onConsole, onCleanupFailure, consoleSources = false, isins } = {}) {
