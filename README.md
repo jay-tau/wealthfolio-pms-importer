@@ -16,10 +16,10 @@ and imports them. When you import the same or an overlapping period again on the
 sends only new activities if the overlapping history matches.
 It refuses to import when cash, share counts or costs don't match the statements, and says why.
 
-Roundings show as **Cash rounding** in Wealthfolio, with the exact signed amount in the notes
-(for example, `+₹0.0034 · brings cash to the PMS Bank Book balance for 16/11/2026`).
-Roundings imported before this change keep **Rounding**: Wealthfolio sets a description only when
-it creates an activity, and the add-on never re-sends a stored row.
+Each rounding entry is titled **Cash rounding** in Wealthfolio, with its exact amount and reason in
+its notes, for example `+₹0.0034 · brings cash to the PMS Bank Book balance for 16/11/2026`.
+Wealthfolio's activity list shows amounts to 2 decimals, so a rounding of less than half a paisa
+reads ₹0.00 there. Roundings imported by 0.3.0 or earlier keep the title **Rounding**.
 
 - Reads WealthSpectrum reports; tested with one PMS. Other PMS firms may customise these reports,
   and firms on other back-office software produce different files.
