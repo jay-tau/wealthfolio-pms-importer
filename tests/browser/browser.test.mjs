@@ -855,6 +855,7 @@ test("browser listings: a failed refresh hides the filter count but keeps the fi
   const settings = frame.getByRole("region", { name: "Settings" });
   const table = settings.getByRole("table", { name: "Confirmed listings" });
   await table.getByRole("rowheader", { name: "ITC" }).waitFor();
+  await frame.waitForFunction(() => !document.querySelector('section[aria-label="Settings"]')?.hasAttribute("data-settings-scanning"));
   const filter = table.getByRole("button", { name: "Filter Name" });
   await filter.click();
   const menu = frame.getByRole("dialog", { name: "Filter Name" });
@@ -865,6 +866,7 @@ test("browser listings: a failed refresh hides the filter count but keeps the fi
   await settings.getByRole("button", { name: "Refresh", exact: true }).click();
   await settings.getByText("Couldn't read the confirmed listings.", { exact: true }).waitFor();
   assert.equal(await settings.getAttribute("aria-busy"), "false");
+  assert.equal(await settings.getAttribute("data-settings-scanning"), null);
   assert.equal(await settings.getByText(/of 2 listings/).count(), 0);
   assert.equal(await table.isVisible(), false);
   assert.equal(await settings.getByText("Name: Infosys Limited", { exact: true }).isVisible(), true);
@@ -980,7 +982,7 @@ test("browser listings: Fix's initial check finds imports gone and reopening the
   assert.equal(await outside.count(), 0);
 });
 
-test("browser listings: a refusal survives a missing listing and clears when a different one returns for its ISIN", { skip }, async () => {
+for (const replacement of ["symbol", "exchange"]) test(`browser listings: a refusal survives a missing listing and clears when a different listing returns for its ISIN (${replacement})`, { skip }, async () => {
   await reset();
   await h((isin) => window.harness.seedSettingsListings([
     { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD" },
@@ -997,22 +999,29 @@ test("browser listings: a refusal survives a missing listing and clears when a d
   const row = table.locator(`[data-mapping="${ISIN.IND}"]`);
   const reason = "A call to Wealthfolio failed (accounts.getAll).";
   await outside.getByRole("status").getByText(reason, { exact: false }).waitFor();
+  const assetId = await h(() => window.harness.addAsset({ symbol: "EXIND" }));
 
-  for (const symbol of ["EXIND", "EXOTHER"]) {
+  for (const { symbol, exchangeMic, asset } of [
+    { symbol: "EXIND", exchangeMic: "XNSE" },
+    { symbol: "EXIND", exchangeMic: "XNSE", asset: assetId },
+    { symbol: replacement === "symbol" ? "EXOTHER" : "EXIND", exchangeMic: replacement === "exchange" ? "XBOM" : "XNSE" },
+  ]) {
     await h((isin) => window.harness.removeSettingsListing(isin), ISIN.IND);
     await refresh.click();
     await settings.getByText("1 of 1 listings", { exact: true }).waitFor();
     await row.waitFor({ state: "detached" });
     assert.equal(await outside.getByRole("status").getByText(reason, { exact: false }).isVisible(), true);
-    await h(({ isin, symbol }) => window.harness.restoreSettingsListing(isin, symbol), { isin: ISIN.IND, symbol });
+    await h(({ isin, symbol, exchangeMic, asset }) => window.harness.restoreSettingsListing(isin, symbol, exchangeMic, asset), { isin: ISIN.IND, symbol, exchangeMic, asset });
     await refresh.click();
     await row.waitFor({ state: "attached" });
     assert.equal(await row.locator("th").textContent(), symbol);
-    if (symbol === "EXIND") assert.equal(await outside.getByRole("status").getByText(reason, { exact: false }).isVisible(), true);
+    assert.equal(await row.getByRole("cell", { name: exchangeMic === "XNSE" ? "NSE" : "BSE", exact: true, includeHidden: true }).textContent(), exchangeMic === "XNSE" ? "NSE" : "BSE");
+    assert.equal((await h((isin) => window.harness.mapping(isin), ISIN.IND)).assetId, asset ?? null);
+    if (symbol === "EXIND" && exchangeMic === "XNSE") assert.equal(await outside.getByRole("status").getByText(reason, { exact: false }).isVisible(), true);
   }
   assert.equal(await outside.count(), 0);
   await settings.getByRole("button", { name: "Remove Ticker filter" }).click();
-  await row.getByRole("rowheader", { name: "EXOTHER" }).waitFor();
+  await row.getByRole("rowheader", { name: replacement === "symbol" ? "EXOTHER" : "EXIND" }).waitFor();
   assert.equal(await settings.getByText(reason, { exact: false }).count(), 0);
 });
 
@@ -1872,6 +1881,44 @@ test("browser listings: spelling release events retire when another import start
   }
 });
 
+test("browser listings: a spelling release is due when idle Settings still cannot offer Change", { skip }, async () => {
+  await reset();
+  const migrated = await h(() => window.harness.addAsset({ symbol: "exind", name: "EXAMPLE INDUSTRIES LTD" }));
+  await dropFiles(S01());
+  assert.equal(await settle(), "first-run");
+  await firstRunPicking({ [ISIN.IND]: { search: "exind", pick: /\bexind\b/ } });
+  await settleChecked();
+  await h((id) => window.harness.deleteAsset(id), migrated);
+  assert.equal((await pressImport("spelling with archived accounts")).kind, "failed");
+  assert.equal(await frame.locator("[data-outcome]").getAttribute("data-error"), "listing-spelling");
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  const settings = frame.getByRole("region", { name: "Settings" });
+  const row = frame.locator(`[data-mapping="${ISIN.IND}"]`);
+  assert.equal(await mappingRow(ISIN.IND).locator("[data-listing-card]").count(), 0);
+  assert.equal(await h(() => window.harness.spellingReleasePending()), false);
+  // An archived saved history blocks Change even though this listing has no asset ID.
+  const archived = await h(() => window.harness.addArchivedAccount("Example Archive", true));
+  await accountRow().getByRole("button", { name: "Release the unfinished import" }).click();
+  await settings.getByText("Released: the unfinished import is cleared.").waitFor();
+  await frame.locator(`[data-mapping="${ISIN.IND}"][data-listing-status="archived"]`).waitFor();
+  await frame.waitForFunction(() => { const s = document.querySelector('section[aria-label="Settings"]'); return s?.getAttribute("aria-busy") === "false" && !s.hasAttribute("data-settings-scanning"); });
+  await settleChecked();
+  assert.equal(await mappingRow(ISIN.IND).locator("[data-listing-card]").count(), 0);
+  assert.equal(await rowActions(ISIN.IND).getAttribute("data-change-available"), null);
+  await openActions(ISIN.IND);
+  assert.equal(await actionEnabled(actionItem(ISIN.IND)), false);
+  assert.equal(await actionItem(ISIN.IND).getByText(/There are archived accounts that may hold PMS trades/).isVisible(), true);
+  assert.equal(await h(() => window.harness.spellingReleasePending()), true);
+  assert.equal(await h(() => window.harness.spellingReleaseDue()), true);
+  await rowActions(ISIN.IND).click();
+
+  await h((id) => window.harness.setAccountArchived(id, false), archived);
+  await settings.getByRole("button", { name: "Refresh", exact: true }).click();
+  await row.locator("[data-change-available]").waitFor();
+  assert.equal(await h(() => window.harness.spellingReleasePending()), false);
+  assert.equal(await h(() => window.harness.spellingReleaseDue()), false);
+});
+
 test("browser listings: Import retires a pending spelling release while the retry is still running", { skip }, async () => {
   await reset();
   const migrated = await h(() => window.harness.addAsset({ symbol: "exind", name: "EXAMPLE INDUSTRIES LTD" }));
@@ -1897,7 +1944,6 @@ test("browser listings: Import retires a pending spelling release while the retr
   assert.equal(await settings.getAttribute("data-settings-scanning"), "");
   assert.equal(await settings.getAttribute("aria-busy"), "false");
   assert.ok(await h(() => window.harness.settingsDeadlines()) > 0);
-  await sleep(11_000);
   assert.equal(await h(() => window.harness.spellingReleaseDue()), false);
   assert.equal(await settings.getAttribute("data-settings-scanning"), "");
 
@@ -1918,18 +1964,20 @@ test("browser listings: the spelling observer filters unrelated attributes and s
   const settings = frame.getByRole("region", { name: "Settings" });
   await settings.getByText("No listing is confirmed yet.", { exact: true }).waitFor();
   await h(() => {
-    const query = document.querySelector.bind(document);
+    const query = document.querySelector;
+    window.spellingObserverOriginal = query;
     window.spellingObserverQueries = { settings: 0, change: 0 };
-    window.restoreSpellingObserver = () => { document.querySelector = query; };
     document.querySelector = (selector) => {
       if (selector === 'section[aria-label="Settings"]') window.spellingObserverQueries.settings++;
       if (selector.includes("[data-change-listing]") || selector.includes("[data-change-available]") || selector.includes("[data-mapping-detail=") && selector.includes("[data-listing-card]")) window.spellingObserverQueries.change++;
-      return query(selector);
+      return query.call(document, selector);
     };
   });
   try {
-    await h(() => document.body.setAttribute("data-unrelated-observer", "1"));
-    await sleep(50);
+    await h(async () => {
+      document.body.setAttribute("data-unrelated-observer", "1");
+      await Promise.resolve();
+    });
     assert.deepEqual(await h(() => window.spellingObserverQueries), { settings: 0, change: 0 });
     assert.equal(await h(() => window.harness.spellingReleasePending()), false);
     assert.deepEqual(await h(() => window.spellingObserverQueries), { settings: 1, change: 0 });
@@ -1937,7 +1985,16 @@ test("browser listings: the spelling observer filters unrelated attributes and s
     await frame.waitForFunction(() => window.spellingObserverQueries.settings === 2, null, { timeout: 2_000 });
     assert.deepEqual(await h(() => window.spellingObserverQueries), { settings: 2, change: 0 });
   } finally {
-    await h(() => window.restoreSpellingObserver());
+    assert.equal(await h(() => {
+      document.querySelector = window.spellingObserverOriginal;
+      document.body.removeAttribute("data-unrelated-observer");
+      document.body.removeAttribute("aria-disabled");
+      const restored = document.querySelector === window.spellingObserverOriginal
+        && !document.body.hasAttribute("data-unrelated-observer") && !document.body.hasAttribute("aria-disabled");
+      delete window.spellingObserverOriginal;
+      delete window.spellingObserverQueries;
+      return restored;
+    }), true);
   }
 });
 

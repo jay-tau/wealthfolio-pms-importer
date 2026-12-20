@@ -297,10 +297,10 @@ const harness = {
     host.storage.set(INDEX_KEY, JSON.stringify(index.filter((item) => item !== isin)));
     host.storage.delete(listingKey(isin));
   },
-  restoreSettingsListing(isin: string, symbol: string) {
+  restoreSettingsListing(isin: string, symbol: string, exchangeMic = "XNSE", assetId?: string) {
     const index = JSON.parse(host.storage.get(INDEX_KEY) ?? "[]") as string[];
     host.storage.set(INDEX_KEY, JSON.stringify([...new Set([...index, isin])].sort()));
-    host.storage.set(listingKey(isin), serializeListing({ symbol, exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" }));
+    host.storage.set(listingKey(isin), serializeListing({ symbol, exchangeMic, quoteCcy: "INR", instrumentType: "EQUITY", ...(assetId === undefined ? {} : { assetId }) }));
   },
   claimListing(isin: string, symbol: string, exchangeMic = "XNSE") {
     const key = listingKey(isin);
@@ -354,8 +354,12 @@ const harness = {
     const assetId = JSON.parse(host.storage.get(listingKey(isin))!).assetId;
     host.addonRows(accountId).find((row) => row.assetId === assetId)!.accountId = destination;
   },
-  addArchivedAccount(name: string) {
-    host.addAccount({ name, isArchived: true });
+  addArchivedAccount(name: string, saved = false) {
+    const account = host.addAccount({ name, isArchived: true });
+    if (saved) host.storage.set(accountKey(account.id), serializeRecord({
+      fingerprint: "e".repeat(64), timezone: TZ, generation: "archived", to: "2027-01-01", digest: "e".repeat(64), intervalDates: [],
+    }));
+    return account.id;
   },
   setAccountArchived(accountId: string, archived: boolean) {
     host.accounts.find(({ id }) => id === accountId)!.isArchived = archived;
