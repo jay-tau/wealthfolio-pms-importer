@@ -35,13 +35,23 @@ const refusedWrites = extract((s) => (s.window as unknown as { harness: { refuse
 /** The visible text outside the listing details allowed by spec §10. */
 const text = extract((s) => {
   const copy = s.document.body.cloneNode(true) as HTMLElement;
-  for (const e of copy.querySelectorAll("[data-listing-card], [data-mapping], [data-locking-listing-name], script, style")) e.remove();
+  for (const e of copy.querySelectorAll("[data-listing-card], [data-mapping], [data-mapping-detail], [data-mapping-notice], [data-locking-listing-name], [data-listing-filter-value], script, style")) e.remove();
   return copy.textContent ?? "";
 });
 /** An import refused for the listing's spelling, and what Settings offers then. */
 const spellingRefused = extract((s) => s.document.querySelector('[data-outcome="failed"][data-error="listing-spelling"]') !== null);
-const releaseOffered = extract((s) => [...s.document.querySelectorAll('section[aria-label="Settings"] button')].some((b) => /Release the unfinished import/.test(b.textContent ?? "")));
-const changeOffered = extract((s) => s.document.querySelectorAll("[data-change-listing]").length > 0);
+const settingsBusy = extract((s) => s.document.querySelector('section[aria-label="Settings"]')?.getAttribute("aria-busy") === "true");
+const releaseOffered = extract((s) => [...s.document.querySelectorAll('section[aria-label="Settings"] button')].some((b) => b.textContent === "Release the unfinished import" && !(b as HTMLButtonElement).disabled));
+const released = extract((s) => s.document.querySelector('section[aria-label="Settings"][data-settings-release]') !== null);
+const imported = extract((s) => s.document.querySelector('[data-outcome="imported"]') !== null);
+const spellingIsin = "INE000X01014";
+/** The menu is portalled and only mounted when open; its trigger exposes availability when closed. */
+const changeOffered = extract((s) => {
+  const item = s.document.querySelector(`[data-change-listing][aria-label="Change listing for ${spellingIsin}"]`);
+  if (item) return item.getAttribute("aria-disabled") !== "true";
+  return s.document.querySelector(`[data-mapping="${spellingIsin}"] [data-change-available]`) !== null
+    || s.document.querySelector(`[data-mapping-detail="${spellingIsin}"] [data-listing-card]`) !== null;
+});
 const consoleText = extract((s) => s.console.map((c) => JSON.stringify(c.args)).join("\n"));
 
 // ---------------------------------------------------------------------------------------------------
@@ -66,10 +76,11 @@ export const noValueInConsole = always(() => !FORBIDDEN.some((v) => consoleText.
 export const everyRefusalHasAWayOut = always(() => verdict.current !== "differs" || importing.current || (hintless.current === 0 && dropOn.current));
 
 /**
- * listing-spelling's way out (spec §8, Settings): while that refusal shows, Settings offers the unsent
- * import's release and a listing change.
+ * listing-spelling's way out (spec §8, Settings): the refusal offers release; after it succeeds,
+ * Change becomes available (or is already open), unless the user takes another import path.
  */
-export const listingSpellingHasAWayOut = always(() => !spellingRefused.current || (releaseOffered.current && changeOffered.current));
+export const listingSpellingHasAWayOut = always(() => !spellingRefused.current || settingsBusy.current || releaseOffered.current || released.current || changeOffered.current);
+export const releasedSpellingOffersChange = always(now(() => released.current).implies(eventually(() => changeOffered.current || importing.current || imported.current).within(10, "seconds")));
 
 /** An import that starts always ends: its stage gives way to an outcome. */
 export const importsEnd = always(now(() => importing.current).implies(eventually(() => !importing.current).within(150, "seconds")));

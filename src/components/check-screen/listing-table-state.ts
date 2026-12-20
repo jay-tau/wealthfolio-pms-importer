@@ -41,7 +41,7 @@ export const cycleSort = (sort: Sort, column: FilterColumn): Sort =>
   sort?.column === column ? sort.ascending ? { column, ascending: false } : undefined : { column, ascending: true };
 
 export function listingValues(column: FilterColumn, rows: MappingStatus[]) {
-  // ponytail: counts are global; facet them only if cross-filter counts are requested.
+  // Counts cover all listings, not only the rows matching other filters.
   const counts = new Map<string, number>();
   if (column === "Status") for (const status of STATUS_ORDER) counts.set(status, 0);
   for (const row of rows) {

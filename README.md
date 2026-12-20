@@ -91,7 +91,7 @@ Replace `<version>` with the downloaded version in the command for your platform
 5. **Import.** The button is on only when every check shows Passes or Nothing to check and nothing
    else blocks it. Review the check screen's list of traded listings with no recorded imports.
    Check any wrong listing under **Settings → Confirmed listings** before starting a new import.
-   For a listing that already has imported activities, use **Fix listing…** in Settings.
+   For a listing that already has imported activities, use the locked row’s **⋯ → Fix listing…** in Settings.
    Settings blocks listing changes while an import is unfinished. The page shows each stage. When the check screen says it will wait for
    Wealthfolio's holdings, it waits up to two minutes for them to match the statement before it
    saves the import in the account’s import history. Large drops are checked off the page's thread: you can cancel the check before adding other files.
@@ -107,23 +107,24 @@ Replace `<version>` with the downloaded version in the command for your platform
 Under **Settings → Confirmed listings**, the table shows Ticker, Name, Exchange and ISIN. The
 icon before the ticker means **Imported, so locked**, **Can change** or **Check archived accounts**.
 An unfinished import or Forget blocks changes. If a tooltip says **Not checked yet**, choose
-**Change listing** from the row's **⋯** menu to check it directly before the card opens. The menu
+**⋯ → Change listing** on the row to check it directly before the card opens. The same menu
 also offers **Fix listing…** when available.
 
 Click a heading to sort ascending, descending, then back to ticker order (ISIN breaks ties). The
 **▾** beside each heading opens search, checkboxes with counts, **Select all** (search results when
 searching) and **Clear filter**.
-The Ticker menu also sorts and filters by status. Filters combine across columns and show removable
+The Ticker menu also sorts and filters by status; the Ticker header shows Status while that sort is active. Filters combine across columns and show removable
 chips and **N of M listings**; **Clear all filters** resets them. An open Change or Fix card stays
-visible. Sort and filters stay through Refresh but reset when you leave the page.
+visible. Change and Fix results stay visible even when a filter hides their row. Sort and filters
+stay through Refresh but reset when you leave the page.
 
 Before changing a listing with no recorded asset, unarchive any account that holds PMS trades, including after reinstalling the add-on. Wealthfolio hides archived accounts' activities from the add-on.
 
 If you imported on the wrong listing:
 
-1. Under **Settings → Confirmed listings**, choose **Fix listing…**, pick the correct listing,
-   and select **Continue**. A listing with a saved asset needs Fix listing while any account
-   is archived.
+1. Under **Settings → Confirmed listings**, open the row’s **⋯** menu, choose **Fix listing…**,
+   pick the correct listing and select **Continue**. A listing with a saved asset needs Fix
+   listing while any account is archived.
 2. If the guide lists archived accounts, unarchive those holding PMS trades in Wealthfolio and
    select **Check again**. Continue once the list is empty or you can confirm that none of the
    accounts still listed holds PMS trades.
@@ -140,15 +141,15 @@ If you imported on the wrong listing:
 5. Re-import from inception for the accounts whose saved PMS history was forgotten. Accounts
    that only received moved trades have no PMS history to forget or re-import.
 
-If the guide closes, start **Fix listing…** again while the old trades remain. For affected
+If the guide closes, start **⋯ → Fix listing…** again while the old trades remain. For affected
 accounts marked as having saved PMS history, use **Forget this account…** after deleting their
-imports. Use **Change listing** when it becomes available, or open **Fix listing…** again to review archived
+imports. Use **⋯ → Change listing** when it becomes available, or open **⋯ → Fix listing…** again to review archived
 accounts. Resolve any unfinished import before changing the listing. If finishing or releasing it
 fails after you delete the add-on's activities, use **Forget this account…** after any required wait.
 
-Use **Refresh** at the top right of Confirmed listings to reload this page from Wealthfolio:
-your accounts, the saved listings and whether each has imported activities. Press it after
-deleting activities or editing Market data in Wealthfolio. The **ⓘ** beside it explains this.
+Use **Refresh** at the top right of Confirmed listings. The **ⓘ** beside it explains:
+“Reloads Settings from Wealthfolio: your accounts, the saved listings, and whether each has
+imported activities.” Press it after deleting activities or editing Market data in Wealthfolio.
 
 If only the prices are wrong, open it in Wealthfolio and choose **Edit → Market data →
 Symbol mapping**. A configured price symbol appears under the name, with its provider. Keep **Automatic updates** on

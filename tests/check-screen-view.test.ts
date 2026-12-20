@@ -222,7 +222,7 @@ test("texts: durations, days, and every outcome of Forget and release in fixed w
 });
 
 test("listing changes: a block's fixed reason, a change's outcome, in the confirmation's own words", () => {
-  assert.equal(changeBlockText("imported"), "Imported activities may be blocking this change. Use Refresh. Fix listing… appears on locked rows when available.");
+  assert.equal(changeBlockText("imported"), "Imported activities may be blocking this change. Close any open card, then press Refresh and use the locked row’s ⋯ → Fix listing… when available.");
   assert.equal(changeBlockText("open-batch"), CONFIRM_REFUSED["open-batch"]);
   assert.equal(changeBlockText("unprovable"), CONFIRM_REFUSED.unprovable);
   const listing = { symbol: "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" };
@@ -253,6 +253,7 @@ test("confirmed listings: the sort cycle, value counts, and AND/OR filters", () 
   assert.deepEqual(sortListings(rows, { column: "Status", ascending: true }).map(listingStatus), ["change", "change", "change", "archived", "locked"]);
   assert.deepEqual(listingValues("Exchange", rows), [{ value: "BSE", label: "BSE", count: 1 }, { value: "NSE", label: "NSE", count: 4 }]);
   assert.deepEqual(listingValues("Status", rows).map(({ value, count }) => [value, count]), [["locked", 1], ["change", 3], ["archived", 1]]);
+  assert.deepEqual(listingValues("Status", [rows[0], rows[3]]).map(({ value, count }) => [value, count]), [["locked", 0], ["change", 2], ["archived", 0]]);
   assert.deepEqual(listingValues("Name", rows).find(({ value }) => value === ""), { value: "", label: "(Blank)", count: 1 });
   let filters = setFilter({}, "Exchange", ["NSE"]);
   filters = setFilter(filters, "Ticker", ["INFY", "ITC"]);
@@ -262,6 +263,7 @@ test("confirmed listings: the sort cycle, value counts, and AND/OR filters", () 
   assert.deepEqual(toggleFilter({}, "Exchange", "BSE", ["BSE", "NSE"]), { Exchange: ["NSE"] });
   assert.deepEqual(toggleFilter({ Exchange: ["NSE"] }, "Exchange", "BSE", ["BSE", "NSE"]), {});
   assert.deepEqual(toggleFilter({ Exchange: ["BSE"] }, "Exchange", "NSE", ["NSE"]), { Exchange: ["BSE", "NSE"] });
+  assert.deepEqual(toggleFilter({ Exchange: ["BSE"] }, "Exchange", "NSE", ["NSE", "OTHER"]), { Exchange: ["BSE", "NSE"] });
   assert.equal(filterChip("Exchange", ["BSE"]), "Exchange: BSE");
   assert.equal(filterChip("Ticker", ["INFY", "ITC"]), "Ticker: 2 selected");
   assert.equal(filterChip("Status", ["change"]), "Status: Can change");

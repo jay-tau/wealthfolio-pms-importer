@@ -1084,6 +1084,7 @@ test("mounted: a denied first-run lookup can be retried", { skip }, async () => 
       return false;
     });
   }, [CLIENT, IND]);
+  await p.getByRole("alert").getByText("Wait until the current operation finishes, then press Refresh.", { exact: true }).waitFor();
   await p.getByRole("button", { name: "Refresh", exact: true }).click();
   await p.getByRole("button", { name: "Create account" }).waitFor();
   assert.deepEqual(errors, []);

@@ -206,7 +206,7 @@ const screen = () => h(() => ({
 /** On-screen text outside the listing details allowed by spec §10. */
 const screenText = () => h(() => {
   const copy = document.body.cloneNode(true);
-  for (const item of copy.querySelectorAll("[data-listing-card], [data-mapping], [data-mapping-detail], [data-locking-listing-name], script, style")) item.remove();
+  for (const item of copy.querySelectorAll("[data-listing-card], [data-mapping], [data-mapping-detail], [data-mapping-notice], [data-locking-listing-name], [data-listing-filter-value], script, style")) item.remove();
   // innerText needs layout: the copy is measured once attached and hidden.
   copy.style.display = "none";
   document.documentElement.appendChild(copy);
@@ -348,7 +348,7 @@ test("browser s01, s09, s11c–d, s13: inception, first run, check screen, impor
   assert.match(scr.verdictText, /^Matches the statement up to \d\d\/\d\d\/\d{4}$/);
   assert.match(scr.summary, /20 activities to add/);
   assert.match(scr.summary, /NSE · EXIND — EXAMPLE INDUSTRIES LTD/);
-  assert.match(scr.summary, /Fix listing… in Settings guides you through switching a listing after import/);
+  assert.match(scr.summary, /⋯ → Fix listing… guides you through switching a listing after import/);
   assert.match(scr.summary, /Delete all the add-on's activities in the affected accounts in Wealthfolio/);
   assert.match(scr.summary, /Re-import from inception only for accounts whose saved PMS history was forgotten/);
   assert.match(scr.summary, /Settings → Confirmed listings/);
@@ -609,6 +609,22 @@ async function disabledAction(isin, action = "Change") {
   await openActions(isin);
   return !(await actionEnabled(actionItem(isin, action)));
 }
+async function assertChange(isin, enabled = true) {
+  await openActions(isin);
+  const item = actionItem(isin);
+  await item.waitFor();
+  assert.equal(await actionEnabled(item), enabled);
+  await rowActions(isin).click();
+}
+async function onlyTicker(ticker) {
+  const trigger = frame.getByRole("button", { name: "Filter Ticker", exact: true });
+  await trigger.click();
+  const menu = frame.getByRole("dialog", { name: "Filter Ticker" });
+  for (const option of await menu.locator('[role="checkbox"][aria-describedby^="filter-Ticker-"]').all()) {
+    if (await option.getAttribute("aria-label") !== ticker) await option.uncheck();
+  }
+  await trigger.click();
+}
 const settingsBlock = () => frame.getByRole("region", { name: "Settings" }).getByText("An import is unfinished, so listings can't be changed until it's finished or released.", { exact: true });
 
 test("browser listings: every Settings column sorts, off restores ticker order, and the table scrolls at narrow widths", { skip }, async () => {
@@ -648,12 +664,19 @@ test("browser listings: every Settings column sorts, off restores ticker order, 
   assert.equal(await header("Actions").count(), 1);
   await header("Ticker").getByRole("button", { name: "Filter Ticker" }).click();
   await frame.getByRole("button", { name: "Sort by status ascending" }).click();
-  assert.equal(await header("Ticker").getAttribute("aria-sort"), "ascending");
+  assert.equal(await header("Ticker").count(), 0);
+  assert.equal(await header("Status").getAttribute("aria-sort"), "ascending");
+  assert.equal(await header("Status").getByRole("button", { name: "Status", exact: true }).textContent(), "Status ↑");
   assert.deepEqual(await order(), ["EXIND", "EXETF", "EXPOW"]);
-  await header("Ticker").getByRole("button", { name: "Filter Ticker" }).click();
+  await header("Status").getByRole("button", { name: "Filter Ticker" }).click();
   await frame.getByRole("button", { name: "Sort by status descending" }).click();
-  assert.equal(await header("Ticker").getAttribute("aria-sort"), "descending");
+  assert.equal(await header("Status").getAttribute("aria-sort"), "descending");
+  assert.equal(await header("Status").getByRole("button", { name: "Status", exact: true }).textContent(), "Status ↓");
   assert.deepEqual(await order(), ["EXPOW", "EXIND", "EXETF"]);
+  await header("Status").getByRole("button", { name: "Status", exact: true }).click();
+  assert.equal(await header("Status").count(), 0);
+  assert.equal(await header("Ticker").getAttribute("aria-sort"), null);
+  assert.deepEqual(await order(), ["EXETF", "EXIND", "EXPOW"]);
   const viewport = tab.viewportSize();
   try {
     await tab.setViewportSize({ width: 260, height: 640 });
@@ -783,16 +806,54 @@ test("browser listings: filters have search, counts, select all and clear; statu
   await exchange.click();
   assert.equal(await menu.getByRole("checkbox", { name: "BSE" }).isChecked(), true);
   assert.equal(await menu.getByText("0", { exact: true }).isVisible(), true);
+  assert.equal(await menu.getByRole("checkbox", { name: "NSE" }).isChecked(), false);
+  await menu.getByRole("checkbox", { name: "NSE" }).check();
+  assert.equal(await menu.getByRole("checkbox", { name: "Select all" }).isChecked(), true);
+  assert.equal(await menu.getByRole("checkbox", { name: "Select all" }).getAttribute("aria-checked"), "true");
+  await menu.getByRole("checkbox", { name: "Select all" }).uncheck();
+  assert.equal(await menu.getByRole("checkbox", { name: "NSE" }).isChecked(), false);
+  assert.equal(await menu.getByRole("checkbox", { name: "Select all" }).isChecked(), false);
+  assert.equal(await settings.getByText("Exchange: 0 selected", { exact: true }).isVisible(), true);
+  assert.equal(await menu.getByRole("checkbox", { name: "BSE" }).count(), 0);
   await exchange.click();
   await settings.getByRole("button", { name: "Clear all filters" }).click();
   assert.equal(await table.getByRole("rowheader").count(), 3);
   assert.equal(await table.getByRole("columnheader", { name: "Name" }).getAttribute("aria-sort"), "descending");
 
   await settings.getByRole("button", { name: "About Refresh" }).click();
-  const about = frame.getByRole("dialog");
-  await about.getByText("Reloads this page from Wealthfolio: your accounts, the saved listings, and whether each has imported activities.", { exact: true }).waitFor();
+  const about = frame.getByRole("dialog", { name: "About Refresh" });
+  await about.getByText("Reloads Settings from Wealthfolio: your accounts, the saved listings, and whether each has imported activities.", { exact: true }).waitFor();
   assert.equal(await about.getByText("Press it after deleting activities or editing Market data in Wealthfolio.", { exact: true }).isVisible(), true);
   await settings.getByRole("button", { name: "About Refresh" }).click();
+});
+
+test("browser listings: a failed refresh hides the filter count but keeps the filter for retry", { skip }, async () => {
+  await reset();
+  await h((isin) => window.harness.seedSettingsListings([
+    { isin: isin.IND, symbol: "INFY", exchangeMic: "XNSE", name: "Infosys Limited" },
+    { isin: isin.POW, symbol: "ITC", exchangeMic: "XNSE", name: "ITC Limited" },
+  ]), ISIN);
+  const settings = frame.getByRole("region", { name: "Settings" });
+  const table = settings.getByRole("table", { name: "Confirmed listings" });
+  await table.getByRole("rowheader", { name: "ITC" }).waitFor();
+  const filter = table.getByRole("button", { name: "Filter Name" });
+  await filter.click();
+  const menu = frame.getByRole("dialog", { name: "Filter Name" });
+  await menu.getByRole("checkbox", { name: "ITC Limited" }).uncheck();
+  await filter.click();
+  await settings.getByText("1 of 2 listings", { exact: true }).waitFor();
+  await h(() => window.harness.failListingsIndex());
+  await settings.getByRole("button", { name: "Refresh", exact: true }).click();
+  await settings.getByText("Couldn't read the confirmed listings.", { exact: true }).waitFor();
+  assert.equal(await settings.getByText(/of 2 listings/).count(), 0);
+  assert.equal(await table.isVisible(), false);
+  assert.equal(await settings.getByText("Name: Infosys Limited", { exact: true }).isVisible(), true);
+  assert.equal(await settings.getByRole("button", { name: "Remove Name filter" }).isEnabled(), true);
+  assert.equal(await settings.getByRole("button", { name: "Clear all filters" }).isEnabled(), true);
+  await h(() => window.harness.clearHooks());
+  await settings.getByRole("button", { name: "Refresh", exact: true }).click();
+  await settings.getByText("1 of 2 listings", { exact: true }).waitFor();
+  assert.equal(await settings.getByText("Name: Infosys Limited", { exact: true }).isVisible(), true);
 });
 
 test("browser listings: an open card stays visible under filters and a filtered-out row keeps its state", { skip }, async () => {
@@ -828,6 +889,30 @@ test("browser listings: an open card stays visible under filters and a filtered-
   assert.equal(await picker.getByRole("textbox").inputValue(), "EXALT");
 });
 
+test("browser listings: a Change result stays visible when its new ticker no longer matches the filter", { skip }, async () => {
+  await reset();
+  await check(S01(), "filtered Change: first run");
+  await h(() => window.harness.addAsset({ symbol: "EXFIXNEW" }));
+  await onlyTicker("EXIND");
+  await changeListing(ISIN.IND);
+  const settings = frame.getByRole("region", { name: "Settings" });
+  const card = mappingRow(ISIN.IND).locator("[data-listing-card]");
+  await card.getByRole("textbox").fill("EXFIXNEW");
+  await card.getByRole("button", { name: "Search", exact: true }).click();
+  await card.getByRole("radio", { name: /\bEXFIXNEW\b/ }).check();
+  await card.getByRole("button", { name: "Confirm this listing" }).click();
+  const outside = settings.locator(`[data-mapping-notice="${ISIN.IND}"]`);
+  await outside.getByText(/Listing changed\./).waitFor();
+  await settings.getByText("0 of 3 listings", { exact: true }).waitFor();
+  assert.equal(await frame.locator(`[data-mapping="${ISIN.IND}"]`).getAttribute("hidden"), "");
+  assert.equal(await frame.locator(`[data-mapping-detail="${ISIN.IND}"]`).getByText(/Listing changed\./).count(), 0);
+  assert.equal(await settings.getByText(/Listing changed\./).count(), 1);
+  await settings.getByRole("button", { name: "Remove Ticker filter" }).click();
+  await frame.locator(`[data-mapping-detail="${ISIN.IND}"]`).getByText("Listing changed.", { exact: true }).waitFor();
+  assert.equal(await outside.count(), 0);
+  assert.equal(await settings.getByText(/Listing changed\./).count(), 1);
+});
+
 test("browser listings: visual panel in Chromium", { skip: skip || !process.env.PMS_SETTINGS_SHOTS }, async () => {
   const dir = process.env.PMS_SETTINGS_SHOTS;
   mkdirSync(dir, { recursive: true });
@@ -841,6 +926,8 @@ test("browser listings: visual panel in Chromium", { skip: skip || !process.env.
       { isin: "INE000B01010", symbol: "ITC", exchangeMic: "XNSE", name: "ITC Limited" },
       { isin: "INE000C01018", symbol: "RELIANCE", exchangeMic: "XNSE", name: "Reliance Industries Limited" },
       { isin: isin.POW, symbol: "TATAMOTORS", exchangeMic: "XBOM", name: "Tata Motors Limited", recorded: true },
+      { isin: "INE000D01016", symbol: "EXONE", exchangeMic: "XNSE", name: "Example One Limited" },
+      { isin: "INE000E01014", symbol: "EXTWO", exchangeMic: "XNSE", name: "Example Two Limited" },
     ]);
     window.harness.editAssetForSettings(window.harness.mapping(isin.ETF).assetId, "Infosys Limited", {
       preferred_provider: "YAHOO", overrides: { YAHOO: { type: "equity_symbol", symbol: "INFY.NS" } },
@@ -880,6 +967,10 @@ test("browser listings: visual panel in Chromium", { skip: skip || !process.env.
     await section.screenshot({ path: `${dir}/settings-chips-normal-light.png`, animations: "disabled" });
     await section.getByRole("button", { name: "Remove Exchange filter" }).click();
     await section.evaluate((element) => element.scrollIntoView({ block: "start" }));
+    await table.getByRole("button", { name: "Filter Ticker" }).click();
+    await frame.getByRole("dialog", { name: "Filter Ticker" }).waitFor();
+    await tab.screenshot({ path: `${dir}/settings-filter-normal-light.png`, animations: "disabled" });
+    await table.getByRole("button", { name: "Filter Ticker" }).click();
     await rowActions(ISIN.IND).click();
     await actionItem(ISIN.IND).waitFor();
     await tab.screenshot({ path: `${dir}/settings-menu-normal-light.png`, animations: "disabled" });
@@ -892,6 +983,7 @@ test("browser listings: visual panel in Chromium", { skip: skip || !process.env.
     await rowActions(ISIN.IND).click();
     await h(() => document.documentElement.classList.add("dark"));
     await region.evaluate((element) => { element.scrollLeft = 0; });
+    await table.getByRole("columnheader", { name: "Ticker" }).evaluate((element) => element.scrollIntoView({ block: "start" }));
     await table.getByRole("button", { name: "Filter Ticker" }).click();
     const filter = frame.getByRole("dialog", { name: "Filter Ticker" });
     await filter.waitFor();
@@ -899,16 +991,47 @@ test("browser listings: visual panel in Chromium", { skip: skip || !process.env.
     const geometry = await filter.evaluate((element) => ({
       bounds: element.getBoundingClientRect().toJSON(), max: getComputedStyle(element).maxHeight, available: getComputedStyle(element).getPropertyValue("--available-height"),
       anchor: document.querySelector('[aria-label="Filter Ticker"]').getBoundingClientRect().toJSON(), scroll: window.scrollY,
+      list: (() => { const list = element.querySelector("label").parentElement; return { height: list.clientHeight, row: list.querySelector("label").getBoundingClientRect().height, scroll: list.scrollHeight > list.clientHeight }; })(),
     }));
     const { bounds } = geometry;
     assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 320 && bounds.y >= 0 && bounds.y + bounds.height <= 760, JSON.stringify(geometry));
+    assert.equal(geometry.list.scroll, true);
+    assert.equal(geometry.list.height, geometry.list.row * 8);
     await table.getByRole("button", { name: "Filter Ticker" }).click();
+    await tab.setViewportSize({ width: 320, height: 400 });
+    await table.getByRole("button", { name: "Filter Ticker" }).click();
+    await filter.waitFor();
+    assert.equal(await filter.evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+      return element.scrollTop > 0 && getComputedStyle(element).overflowY === "auto";
+    }), true);
+    await filter.getByRole("button", { name: "Clear filter" }).scrollIntoViewIfNeeded();
+    assert.equal(await filter.getByRole("button", { name: "Clear filter" }).isVisible(), true);
+    await table.getByRole("button", { name: "Filter Ticker" }).click();
+    await tab.setViewportSize({ width: 320, height: 760 });
     await section.getByRole("button", { name: "About Refresh" }).click();
-    const about = frame.getByRole("dialog");
+    const about = frame.getByRole("dialog", { name: "About Refresh" });
     await about.getByText("Press it after deleting activities or editing Market data in Wealthfolio.", { exact: true }).waitFor();
     const popover = await about.boundingBox();
     assert.ok(popover.x >= 0 && popover.x + popover.width <= 320 && popover.y >= 0 && popover.y + popover.height <= 760, JSON.stringify(popover));
     await tab.screenshot({ path: `${dir}/settings-refresh-narrow-dark.png`, animations: "disabled" });
+    await section.getByRole("button", { name: "About Refresh" }).click();
+    await h(() => {
+      document.documentElement.classList.remove("dark");
+      window.harness.addAsset({ symbol: "EXFIXNEW" });
+    });
+    await tab.setViewportSize({ width: 900, height: 760 });
+    await region.evaluate((element) => { element.scrollLeft = 0; });
+    await onlyTicker("BAJAJ-AUTO");
+    await changeListing("INE000A01012");
+    const card = frame.locator('[data-mapping-detail="INE000A01012"] [data-listing-card]');
+    await card.getByRole("textbox").fill("EXFIXNEW");
+    await card.getByRole("button", { name: "Search", exact: true }).click();
+    await card.getByRole("radio", { name: /\bEXFIXNEW\b/ }).check();
+    await card.getByRole("button", { name: "Confirm this listing" }).click();
+    await section.locator('[data-mapping-notice="INE000A01012"]').getByText(/Listing changed\./).waitFor();
+    await section.getByText("0 of 8 listings", { exact: true }).waitFor();
+    await section.screenshot({ path: `${dir}/settings-result-filter-normal-light.png`, animations: "disabled" });
   } finally {
     await tab.setViewportSize(viewport);
   }
@@ -1097,6 +1220,8 @@ test("browser listings: Fix listing guides manual deletion, takes the write turn
   await dialog.getByRole("button", { name: "Check again" }).click();
   await dialog.getByText("PMS · 0 imported activities remaining", { exact: true }).waitFor();
   assert.notEqual(await h((id) => window.harness.record(id), accountId), null);
+  await onlyTicker("EXIND");
+  assert.equal(await dialog.isVisible(), true);
   await h((id) => window.harness.holdCalls("storageDelete", `account:${id}`, "forget"), accountId);
   await h((isin) => window.harness.failAssetOwnerCleanup(isin), ISIN.IND);
   await dialog.getByRole("button", { name: "Forget and switch listing" }).click();
@@ -1105,10 +1230,21 @@ test("browser listings: Fix listing guides manual deletion, takes the write turn
   assert.equal(await button("Refresh").isDisabled(), true);
   await h(() => window.harness.releaseCalls("forget"));
   const row = mappingRow(ISIN.IND);
+  const settings = frame.getByRole("region", { name: "Settings" });
+  const outside = settings.locator(`[data-mapping-notice="${ISIN.IND}"]`);
+  await outside.getByText(/Listing fixed\./).waitFor();
+  assert.equal(await outside.getByText("Re-import from inception for PMS.", { exact: true }).isVisible(), true);
+  assert.equal(await outside.getByRole("alert").filter({ hasText: "Ownership records for the old listing or asset may still be saved." }).isVisible(), true);
+  assert.equal(await frame.locator(`[data-mapping="${ISIN.IND}"]`).getAttribute("hidden"), "");
+  assert.equal(await frame.locator(`[data-mapping-detail="${ISIN.IND}"]`).getByText(/Listing fixed\./).count(), 0);
+  assert.equal(await settings.getByText(/Listing fixed\./).count(), 1);
+  await settings.getByRole("button", { name: "Remove Ticker filter" }).click();
   await row.getByText("Listing fixed.", { exact: true }).waitFor();
   await row.getByText("Re-import from inception for PMS.", { exact: true }).waitFor();
   await row.getByRole("alert").filter({ hasText: "Ownership records for the old listing or asset may still be saved." }).waitFor();
   await row.getByRole("rowheader", { name: "EXFIXNEW" }).waitFor();
+  assert.equal(await outside.count(), 0);
+  assert.equal(await settings.getByText(/Listing fixed\./).count(), 1);
   assert.equal(await h((id) => window.harness.record(id), accountId), null);
   await waitAction(ISIN.POW);
   await imports("s01-inception", "s01", { firstRun: false });
@@ -1506,7 +1642,7 @@ test("browser listings: listing-spelling's way out: release the unsent import, c
   const failed = await pressImport("listing-spelling");
   assert.equal(failed.kind, "failed");
   assert.equal(await frame.locator("[data-outcome]").getAttribute("data-error"), "listing-spelling");
-  assert.match(failed.text, /select Change for this security under Settings → Confirmed listings/);
+  assert.match(failed.text, /select the row’s ⋯ → Change listing for this security under Settings → Confirmed listings/);
   // The way out is on the page: the unsent import's release, and the listing's change.
   const accountId = await accountOf();
   const account = accountRow();
@@ -1983,8 +2119,7 @@ test("browser: Settings shows Release and Forget after a fresh listing read fail
   await settings.getByRole("alert").getByText("Couldn't read the accounts with a saved history.").waitFor();
   await settings.getByText("Couldn't check which listings can change.", { exact: false }).waitFor();
   assert.equal(await settings.getByRole("table", { name: "Confirmed listings" }).isVisible(), true);
-  assert.equal(await settings.locator('[data-listing-status="change"]').count(), 3);
-  assert.equal(await settings.getByRole("button", { name: /^Actions for / }).count(), 3);
+  for (const isin of Object.values(ISIN)) await assertChange(isin);
 });
 
 test("browser turns: a failed release read-back clears stale account rows and Change still checks for an unfinished import", { skip }, async () => {
@@ -2066,10 +2201,10 @@ test("browser turns: unavailable listing proof offers retry and Change runs the 
     await proofNotice.waitFor({ timeout: 4_000 });
     assert.equal(await settings.getByRole("table", { name: "Confirmed listings" }).isVisible(), true);
     assert.equal(await proofNotice.count(), 1);
-    assert.equal(await row.getByRole("button", { name: "Can change" }).count(), 1);
-    assert.equal(await settings.locator('[data-listing-status="change"]').count(), 1, `${problem}: only the unlocked row offers Change`);
-    assert.equal(await change.isEnabled(), true);
-    assert.equal(await settings.locator('[data-listing-status="locked"]').count(), 3);
+    await row.getByRole("button", { name: "Can change" }).hover();
+    await frame.getByRole("tooltip").getByText("Not checked yet", { exact: true }).waitFor();
+    await assertChange(extraIsin);
+    await assertChange(ISIN.IND, false);
     if (problem === "expire") {
       const extra = await h(async () => {
         const before = window.harness.calls().length;
@@ -2118,14 +2253,22 @@ test("browser turns: the archive notice offers Fix only after the open Change ca
   assert.equal(await card.isVisible(), true);
   await openActions(ISIN.IND);
   assert.equal(await actionItem(ISIN.IND, "Fix").count(), 0);
+  assert.equal(await actionEnabled(actionItem(ISIN.IND)), false);
+  assert.equal(await actionItem(ISIN.IND).getByText("There are archived accounts that may hold PMS trades.", { exact: true }).isVisible(), true);
+  assert.equal(await actionItem(ISIN.IND).getByText(/Fix listing/).count(), 0);
   await rowActions(ISIN.IND).click();
+  await row.getByRole("button", { name: "Check archived accounts" }).hover();
+  await frame.getByRole("tooltip").getByText("There are archived accounts that may hold PMS trades.", { exact: true }).waitFor();
+  assert.equal(await frame.getByRole("tooltip").getByText(/Fix listing/).count(), 0);
 
   await row.getByRole("button", { name: "Close", exact: true }).click();
   await openActions(ISIN.IND);
   await actionItem(ISIN.IND, "Fix").waitFor();
+  assert.equal(await actionEnabled(actionItem(ISIN.IND)), false);
+  assert.equal(await actionItem(ISIN.IND).getByText(/⋯ → Fix listing…/).isVisible(), true);
   await rowActions(ISIN.IND).click();
   await row.getByRole("button", { name: "Check archived accounts" }).hover();
-  await frame.getByRole("tooltip").getByText(/Use Fix listing in Settings/).waitFor();
+  await frame.getByRole("tooltip").getByText(/Use the row’s ⋯ → Fix listing… in Settings/).waitFor();
 });
 
 test("browser turns: an unfinished import still blocks Change when listing proof expires", { skip }, async () => {
@@ -2203,18 +2346,20 @@ test("browser turns: stalled display data leaves listing proof and other names a
   await change.waitFor({ timeout: 4_000 });
   await mappingRow(ISIN.POW).getByRole("cell", { name: "EXAMPLE READY NAME" }).waitFor({ timeout: 4_000 });
   assert.equal(await h(() => window.harness.heldCalls("late profile")), 1);
-  assert.equal(await rowActions(ISIN.ETF).isVisible(), true);
+  await assertChange(ISIN.ETF);
   await frame.waitForFunction(() => window.harness.settingsDeadlines() === 0);
   await h(async () => {
     window.harness.releaseCalls("late name");
     window.harness.releaseCalls("late profile");
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
-  assert.equal(await change.isEnabled(), true);
+  await assertChange(ISIN.IND);
   const settings = frame.getByRole("region", { name: "Settings" });
   assert.equal(await settings.getByRole("button", { name: "Refresh", exact: true }).count(), 1);
   assert.equal(await settings.getByText(/Couldn't check which listings can change/).count(), 0);
   assert.equal(await settings.getByText(/EXAMPLE LATE|EXETF-FIXTURE/).count(), 0);
+  await mappingRow(ISIN.IND).getByRole("button", { name: "Can change" }).hover();
+  assert.equal(await frame.getByRole("tooltip").getByText("Not checked yet", { exact: true }).count(), 0);
 });
 
 test("browser race: a cancelled check past its analysis, still reading Wealthfolio, shows nothing", { skip }, async () => {
@@ -2258,6 +2403,10 @@ test("browser turns: while an import runs, Settings is off: Close, Keep it and R
   const settings = frame.locator('section[aria-label="Settings"]');
   await settings.getByRole("button", { name: "Refresh", exact: true }).waitFor();
   await settleChecked();
+  const ticker = settings.getByRole("button", { name: "Filter Ticker" });
+  await ticker.click();
+  await frame.getByRole("dialog", { name: "Filter Ticker" }).getByRole("checkbox", { name: "EXPOW" }).uncheck();
+  await ticker.click();
   // The import, slowed: everything in Settings is off while it runs.
   await h(() => window.harness.setLatency(40));
   await frame.locator("[data-import]").click();
@@ -2268,10 +2417,14 @@ test("browser turns: while an import runs, Settings is off: Close, Keep it and R
     for (const b of buttons) assert.equal(await b.isDisabled(), true, name);
   }
   assert.equal(await settings.getByRole("button", { name: "About Refresh" }).isEnabled(), true);
+  assert.equal(await settings.getByRole("button", { name: "Remove Ticker filter" }).isDisabled(), true);
+  assert.equal(await settings.getByRole("button", { name: "Clear all filters" }).isDisabled(), true);
   await frame.locator("[data-outcome]").waitFor({ timeout: 60_000 });
   await h(() => window.harness.clearHooks());
   // The next drop's import, with a Forget confirmation open: Keep it is off too.
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  assert.equal(await settings.getByRole("button", { name: "Remove Ticker filter" }).isEnabled(), true);
+  assert.equal(await settings.getByRole("button", { name: "Clear all filters" }).isEnabled(), true);
   await check(S03(), "off: next", { firstRun: false });
   await accountRow().getByRole("button", { name: "Forget this account…" }).click();
   await settings.getByRole("button", { name: "Keep it" }).waitFor();
@@ -2291,6 +2444,10 @@ test("browser turns: Import waits for Settings' writes: off while a listing chan
   await firstRunPicking({ [ISIN.ETF]: { search: "EXAMC", pick: /\bEXAMC\b/ } });
   await settleChecked();
   const settings = frame.locator('section[aria-label="Settings"]');
+  const ticker = settings.getByRole("button", { name: "Filter Ticker" });
+  await ticker.click();
+  await frame.getByRole("dialog", { name: "Filter Ticker" }).getByRole("checkbox", { name: "EXPOW" }).uncheck();
+  await ticker.click();
   // The write finishes its read-back before the check takes over. Import stays off through both.
   await h(() => window.harness.watchTurnEnds());
   // A listing change, slowed: Import is off while it writes.
@@ -2302,6 +2459,8 @@ test("browser turns: Import waits for Settings' writes: off while a listing chan
   await etf.getByRole("button", { name: "Confirm this listing" }).click();
   await frame.locator("[data-writing]").waitFor();
   assert.equal(await frame.locator("[data-import]").isDisabled(), true, "Import waits for the listing change");
+  assert.equal(await settings.getByRole("button", { name: "Remove Ticker filter" }).isDisabled(), true);
+  assert.equal(await settings.getByRole("button", { name: "Clear all filters" }).isDisabled(), true);
   await frame.waitForFunction(() => window.harness.heldCalls("listing read-back") > 0);
   assert.equal(await frame.getByText("Listing changed; checking the files again.", { exact: true }).count(), 0);
   await h(() => window.harness.releaseCalls("listing read-back"));

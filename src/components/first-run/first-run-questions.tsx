@@ -199,7 +199,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     // A read queued before the screen was retired doesn't start.
     if (retired.current || isCurrent?.() === false) return "read-failed" as const;
     if (!insideTurn && !acting.current && onBusy?.(true) === false) {
-      setLoadProblem("Wait until the current operation finishes, then read Wealthfolio again.");
+      setLoadProblem("Wait until the current operation finishes, then press Refresh.");
       return "read-failed" as const;
     }
     const ownsTurn = !insideTurn && !acting.current;

@@ -468,7 +468,7 @@ multiplier included), and last, one more `checkImport`, of check-only rows (the 
   ports it, with the suffix list). A listing confirmed as a migrated existing asset whose symbol
   isn't that (`exind`, `EXIND.NS`, which a search can return) and whose asset is gone would get
   another asset (`EXIND`), and the read-back couldn't match its trades. It's refused before the mark
-  with `listing-spelling`. Release the unsubmitted import, then select **Change** for the security under
+  with `listing-spelling`. Release the unsubmitted import, then select the row’s **⋯ → Change listing** for the security under
   Settings → Confirmed listings. The add-on checks the selected files again. The open batch blocks a listing change
   until it is released.
   3.14.0's `checkImport` already trims a trade's symbol and strips such a suffix, though it keeps
@@ -766,7 +766,7 @@ without uninstalling it to regain access.
   then the asset's owner key is deleted if it's still this ISIN's (a crash between leaves an owner
   key no mapping names, which isn't believed); the mapping is re-read right before its write. The
   next import resolves a new asset. After clearing a legacy block-deal listing’s asset, choose its replacement with
-  Change under Settings → Confirmed listings. An asset only an unfinished batch's mark names (its bindings,
+  the row’s **⋯ → Change listing** under Settings → Confirmed listings. An asset only an unfinished batch's mark names (its bindings,
   §7.2: the mark was written, and the last zone read stopped the send, say, before the import could
   record it on the mapping) has no binding to clear: once deleted, the drop is refused with
   `asset-bound-deleted` ("An earlier import of these files sent, or was about to send, a security's
@@ -1556,9 +1556,9 @@ PMS trades. A trade moved to an archived account without an add-on record is hid
    or tries to write a mapping does not trigger a Fix notice.
 
 The guide keeps the choice, accounts and acknowledgement on the page. If it closes or the page
-reloads, start Fix listing again while the old trades remain. Keep the names of the accounts
+reloads, start the row’s **⋯ → Fix listing…** again while the old trades remain. Keep the names of the accounts
 marked as having saved PMS history. Once the imports are gone, use **Forget this account…** for
-those accounts. Use **Change** if available, or **Fix listing…** to review archived accounts.
+those accounts. Use **⋯ → Change listing** if available, or **⋯ → Fix listing…** to review archived accounts.
 If a Forget was interrupted, use the same Forget action to finish it. If the mapping write
 already landed, the listing has switched. An old owner key left by a lost reply has no effect
 because the mapping no longer names it. Run Fix listing in one tab. A write from another tab
@@ -1692,8 +1692,8 @@ delete the add-on activities in the account, finish Forget, and import again fro
    A saved asset binding or a stored trade found for this drop counts as a recorded import. An
    asset named only in an unfinished batch does not count. The list shows the exchange and ticker
    ("NSE · TICKER" or "BSE · TICKER") and the name from the statement. Before a new import, it
-   points to Settings → Confirmed listings to check any wrong listing first. Fix listing… in
-   Settings guides the user through switching a listing after import. Delete all the add-on's
+   points to Settings → Confirmed listings to check any wrong listing first. The row’s **⋯ → Fix listing…**
+   in Settings guides the user through switching a listing after import. Delete all the add-on's
    activities in the affected accounts in Wealthfolio. Re-import from inception only for accounts
    whose saved PMS history was forgotten. On recovery the screen explains
    that Settings blocks changes while the import is unfinished. The screen leaves out an empty
@@ -1762,15 +1762,17 @@ Step 8's reading of the page:
   listings table (§5, the `isins` index's mappings), with Ticker, Name, Exchange, ISIN and an
   unlabeled Actions column. It starts in ascending Ticker order. Press a column label to sort
   ascending, descending, then off: off returns to ticker ascending, then ISIN. A new column
-  starts ascending; only one sort is active. The Ticker menu also sorts by status. The table
+  starts ascending; only one sort is active. The Ticker menu also sorts by status; its header then shows Status and its direction. The table
   can scroll sideways in a narrow view and uses Wealthfolio's native header band, hover and borders.
   The ▾ beside each label opens a menu with ascending and descending sort, a search box, sorted
   distinct values with global counts, Select all (search results when searching) and Clear filter. The Ticker menu also lists
   all three statuses and their counts; its Clear filter clears ticker and status filters.
   Filters combine with AND across columns and OR within a column. Active filters show removable
-  chips and "N of M listings"; Clear all filters clears them. A filter with no matches shows
+  chips and "N of M listings"; Clear all filters clears them. The count is hidden while listings
+  are unavailable; chips stay for retry and are off during writes. A filter with no matches shows
   "No listings match the filters." Filtered-out rows stay mounted and hidden; an open Change or
-  Fix card stays visible whatever the filters. Sort and filters are component state only: Refresh
+  Fix card stays visible whatever the filters. Their result notices, re-import instructions and
+  cleanup warnings stay visible outside the table when the row is filtered out. Sort and filters are component state only: Refresh
   keeps them, leaving the page resets them, and a filter value that disappears keeps its chip
   and its zero-count option until cleared.
   On each Settings read, both sections share one read of accounts and their records. Once the turn
@@ -1791,7 +1793,7 @@ Step 8's reading of the page:
   records it already found. Without a known block, rows whose status could not be checked show
   "Not checked yet" in the status tooltip and offer Change listing. The Confirmed listings section
   always offers a small **Refresh** button at the top right. The **ⓘ** beside it opens a popover:
-  "Reloads this page from Wealthfolio: your accounts, the saved listings, and whether each has
+  "Reloads Settings from Wealthfolio: your accounts, the saved listings, and whether each has
   imported activities. Press it after deleting activities or editing Market data in Wealthfolio."
   Refresh reloads Settings alone. Deleting the old trades lets it restore Change listing when
   proof succeeds, including for a recorded asset.
@@ -1814,7 +1816,7 @@ Step 8's reading of the page:
   again and the page checks its drop again, with the same exceptions as for account actions. The confirmation message survives those reads,
   including while its row is unavailable. A search, dismissal, Settings action or new drop
   clears the message. This is `listing-spelling`'s way out: release the
-  unsent import, then select **Change listing** under Settings → Confirmed listings. The panel is off while an import runs,
+  unsent import, then select the row’s **⋯ → Change listing** under Settings → Confirmed listings. The panel is off while an import runs,
   and while a change is being confirmed. A listing card's button or Enter outside input method
   composition starts a search. The iframe's sandbox omits `allow-forms` in 3.14.0.
   **Fix listing…** uses the same card and shows the current ticker as text. **Continue** names the
