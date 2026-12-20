@@ -64,6 +64,20 @@ const menuItem = "h-8 w-full justify-start rounded-sm border-0 px-2 text-sm font
 const visibleFocus = (element: HTMLElement | null | undefined) =>
   element && !element.closest("[hidden]") && element.getClientRects().length > 0 ? element : undefined;
 
+/** The price-symbol notice; its tooltip state lives here, so it resets whenever the notice goes. */
+function PriceNotice({ isin }: { isin: string }) {
+  const [open, setOpen] = useState(false);
+  const id = `listing-price-${isin}`;
+  return (
+    <Tooltip open={open} onOpenChange={setOpen}>
+      <TooltipTrigger render={<button type="button" aria-label="Symbol mapping notice" aria-describedby={open ? id : undefined} className="inline-flex items-center rounded-sm focus-visible:outline-2 focus-visible:outline-ring" />}>
+        <Info aria-hidden="true" className="size-3.5" />
+      </TooltipTrigger>
+      <TooltipContent id={id} role="tooltip">{TEXT.listingPriceSave}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 function StatusIcon({ row, notChecked, showFix }: { row: MappingStatus; notChecked: boolean; showFix: boolean }) {
   const [open, setOpen] = useState(false);
   const status = listingStatus(row);
@@ -214,7 +228,6 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
   const otherActivities = history.filter((account) => account.otherActivities);
   const [card, setCard] = useState<{ suggestions?: ListingSuggestions; pick?: ListingPick; searching: boolean; search: number; problem?: string }>({ searching: false, search: 0 });
   const [busy, setBusy] = useState(false);
-  const [priceOpen, setPriceOpen] = useState(false);
   const latest = useRef(0);
   const rowRead = useRef<AbortController | undefined>(undefined);
   const expected = useRef<StoredListing | undefined>(undefined);
@@ -469,14 +482,7 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
             {prices.symbols.map(({ provider, symbol }) => (
               <span key={provider} className="whitespace-nowrap">{TEXT.listingPrices(symbol)} · {provider === "YAHOO" ? "Yahoo" : provider}</span>
             ))}
-            {prices.needsSave && (
-              <Tooltip open={priceOpen} onOpenChange={setPriceOpen}>
-                <TooltipTrigger render={<button type="button" aria-label="Symbol mapping notice" aria-describedby={priceOpen ? `listing-price-${isin}` : undefined} className="inline-flex items-center rounded-sm focus-visible:outline-2 focus-visible:outline-ring" />}>
-                  <Info aria-hidden="true" className="size-3.5" />
-                </TooltipTrigger>
-                <TooltipContent id={`listing-price-${isin}`} role="tooltip">{TEXT.listingPriceSave}</TooltipContent>
-              </Tooltip>
-            )}
+            {prices.needsSave && <PriceNotice isin={isin} />}
           </div>}
         </TableCell>
         <TableCell className="whitespace-nowrap px-2 py-1.5">{listingValue("Exchange", row)}</TableCell>
@@ -500,7 +506,7 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
       {(bseScrip || phase !== "idle" || refusal || confirmation || fixNotice) && (
         <TableRow data-mapping-detail={unavailable ? undefined : isin} hidden={hidden}>
           <TableCell colSpan={COLUMNS.length + 1} className="px-2 pb-2 pt-0">
-            <div ref={detail} tabIndex={-1} className="flex flex-col gap-2">
+            <div ref={detail} className="flex flex-col gap-2">
               {bseScrip && (
                 <p className="text-sm text-muted-foreground">The current exchange table lists BSE scrip {bseScrip} for this ISIN.</p>
               )}
