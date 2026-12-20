@@ -594,6 +594,25 @@ async function clickAction(isin, action = "Change") {
   await openActions(isin);
   await actionItem(isin, action).click();
 }
+async function keyboardAction(isin, action = "Change") {
+  await rowActions(isin).focus();
+  await rowActions(isin).press("Enter");
+  const item = actionItem(isin, action);
+  await item.waitFor();
+  await item.focus();
+  await item.press("Enter");
+}
+const focusTarget = (isin) => h((isin) => {
+  const active = document.activeElement;
+  const action = active.closest("[data-mapping]")?.getAttribute("data-mapping");
+  if (action && active.matches("button[aria-label^='Actions for ']")) return action === isin ? "actions" : `actions:${action}`;
+  if (active.matches('[role="search"] input') && active.closest("[data-listing-card]")) return "search";
+  if (active.matches('[role="alertdialog"]')) return "guide";
+  if (active.closest("[data-listing-card]")) return active.getAttribute("aria-label") ?? active.textContent.trim();
+  if (active.matches('[role="status"]') && active.textContent.startsWith("Checking")) return "checking";
+  if (active.closest('[role="menu"]')) return `menu:${active.getAttribute("aria-label") ?? active.textContent.trim()}`;
+  return active.tagName;
+}, isin);
 async function clickRowAction(row, action = "Change") {
   const isin = await row.first().getAttribute("data-mapping");
   assert.ok(isin);
@@ -633,6 +652,123 @@ async function onlyTicker(ticker) {
   await trigger.click();
 }
 const settingsBlock = () => frame.getByRole("region", { name: "Settings" }).getByText("An import is unfinished, so listings can't be changed until it's finished or released.", { exact: true });
+
+for (const action of ["Change", "Fix"]) test(`browser listings: keyboard ${action} moves focus into the card and back to its row`, { skip }, async () => {
+  await reset();
+  await h(({ isin, action }) => window.harness.seedSettingsListings([
+    { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD", locked: action === "Fix" },
+    { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "EXAMPLE POWER LTD" },
+  ]), { isin: ISIN, action });
+  await waitAction(ISIN.IND, action);
+  const picker = mappingRow(ISIN.IND).locator("[data-listing-card]");
+  const menu = frame.locator('[data-slot="dropdown-menu-content"]');
+  const trigger = rowActions(ISIN.IND);
+  const focus = {};
+
+  await h(() => window.harness.holdCalls("listAccounts", undefined, "focus guard"));
+  await keyboardAction(ISIN.IND, action);
+  await frame.waitForFunction(() => window.harness.heldCalls("focus guard") === 1);
+  await mappingRow(ISIN.IND).getByText("Checking whether this listing can change…", { exact: true }).waitFor();
+  assert.equal(await trigger.isDisabled(), true);
+  assert.equal(await trigger.getAttribute("data-disabled"), "");
+  focus.checking = await focusTarget(ISIN.IND);
+  await h(() => {
+    window.harness.failNext("listAccounts");
+    window.harness.releaseCalls("focus guard");
+  });
+  await mappingRow(ISIN.IND).getByText("A call to Wealthfolio failed (accounts.getAll).", { exact: true }).waitFor();
+  await menu.waitFor({ state: "detached" });
+  assert.equal(await trigger.isEnabled(), true);
+  focus.refusal = await focusTarget(ISIN.IND);
+
+  await keyboardAction(ISIN.IND, action);
+  await picker.waitFor();
+  await menu.waitFor({ state: "detached" });
+  focus.open = await focusTarget(ISIN.IND);
+  await trigger.press("Enter");
+  await menu.waitFor();
+  await menu.press("Escape");
+  await menu.waitFor({ state: "detached" });
+  focus.escapeOpen = await focusTarget(ISIN.IND);
+  await trigger.press("Enter");
+  await menu.waitFor();
+  await frame.getByRole("heading", { name: "Settings", exact: true }).click({ force: true });
+  await menu.waitFor({ state: "detached" });
+  focus.outsideOpen = await focusTarget(ISIN.IND);
+  await mappingRow(ISIN.IND).getByRole("button", { name: "Close", exact: true }).click();
+  await picker.waitFor({ state: "detached" });
+  focus.close = await focusTarget(ISIN.IND);
+
+  await trigger.focus();
+  await trigger.press("Enter");
+  await actionItem(ISIN.IND, action).waitFor();
+  await actionItem(ISIN.IND, action).press("Escape");
+  await menu.waitFor({ state: "detached" });
+  focus.escape = await focusTarget(ISIN.IND);
+  await trigger.press("Enter");
+  await actionItem(ISIN.IND, action).waitFor();
+  await frame.getByRole("heading", { name: "Settings", exact: true }).click({ force: true });
+  await menu.waitFor({ state: "detached" });
+  focus.outside = await focusTarget(ISIN.IND);
+
+  if (action === "Fix") {
+    await h(() => window.harness.addAsset({ symbol: "EXFIXNEW" }));
+    await keyboardAction(ISIN.IND, action);
+    await picker.waitFor();
+    await picker.getByRole("textbox").fill("EXFIXNEW");
+    await picker.getByRole("button", { name: "Search", exact: true }).click();
+    await picker.getByRole("radio", { name: /\bEXFIXNEW\b/ }).check();
+    await picker.getByRole("button", { name: "Continue", exact: true }).click();
+    const guide = mappingRow(ISIN.IND).getByRole("alertdialog", { name: "Fix listing" });
+    await guide.waitFor();
+    focus.guide = await focusTarget(ISIN.IND);
+    await guide.getByRole("button", { name: "Close", exact: true }).click();
+    await guide.waitFor({ state: "detached" });
+    focus.guideClose = await focusTarget(ISIN.IND);
+  }
+
+  assert.deepEqual(focus, { checking: "checking", refusal: "actions", open: "search", escapeOpen: "actions", outsideOpen: "actions", close: "actions", escape: "actions", outside: "actions",
+    ...(action === "Fix" ? { guide: "guide", guideClose: "actions" } : {}) }, JSON.stringify(focus));
+});
+
+test("browser listings: tooltip descriptions exist only while open and the price notice is read once", { skip }, async () => {
+  await reset();
+  await h((isin) => {
+    window.harness.seedSettingsListings([{ isin, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD", locked: true }]);
+    window.harness.editAssetForSettings(window.harness.mapping(isin).assetId, "EXAMPLE INDUSTRIES LTD", {
+      preferred_provider: "YAHOO", overrides: { YAHOO: { type: "invalid", symbol: "EXIND-PRICES.NS" } },
+    });
+    window.harness.reload();
+  }, ISIN.IND);
+  const row = mappingRow(ISIN.IND);
+  await row.getByText("Price symbol EXIND-PRICES.NS · Yahoo", { exact: true }).waitFor();
+  const status = row.getByRole("button", { name: "Imported, so locked" });
+  const notice = row.getByRole("button", { name: "Symbol mapping notice" });
+  const statusId = `listing-status-${ISIN.IND}`;
+  const priceId = `listing-price-${ISIN.IND}`;
+  assert.equal(await status.getAttribute("aria-describedby"), null);
+  assert.equal(await frame.locator(`[id="${statusId}"]`).count(), 0);
+  assert.equal(await notice.getAttribute("aria-describedby"), null);
+  assert.equal(await frame.locator(`[id="${priceId}"]`).count(), 0);
+
+  await status.hover();
+  const tooltip = frame.getByRole("tooltip");
+  await tooltip.getByText("Locked: has imported activities", { exact: true }).waitFor();
+  assert.equal(await status.getAttribute("aria-describedby"), statusId);
+  assert.equal(await frame.locator(`[id="${statusId}"]`).textContent(), "Locked: has imported activities");
+  await frame.getByRole("columnheader", { name: "Ticker" }).hover();
+  await frame.locator(`[id="${statusId}"]`).waitFor({ state: "detached" });
+  assert.equal(await status.getAttribute("aria-describedby"), null);
+
+  await notice.hover();
+  await tooltip.getByText("Save the symbol mappings again in Market data so Wealthfolio can use them.", { exact: true }).waitFor();
+  assert.equal(await notice.getAttribute("aria-label"), "Symbol mapping notice");
+  assert.equal(await notice.getAttribute("aria-describedby"), priceId);
+  assert.equal(await frame.locator(`[id="${priceId}"]`).textContent(), "Save the symbol mappings again in Market data so Wealthfolio can use them.");
+  await frame.getByRole("columnheader", { name: "Ticker" }).hover();
+  await frame.locator(`[id="${priceId}"]`).waitFor({ state: "detached" });
+  assert.equal(await notice.getAttribute("aria-describedby"), null);
+});
 
 test("browser listings: every Settings column sorts, off restores ticker order, and the table scrolls at narrow widths", { skip }, async () => {
   await reset();
@@ -745,10 +881,16 @@ test("browser listings: filters have search, counts, select all and clear; statu
   const exchange = table.getByRole("button", { name: "Filter Exchange" });
   await exchange.click();
   const menu = frame.getByRole("dialog", { name: "Filter Exchange" });
+  const countDescription = (option) => option.evaluate((element) => {
+    const target = document.getElementById(element.getAttribute("aria-describedby"));
+    return { label: target.getAttribute("aria-label"), visible: target.querySelector('[aria-hidden="true"]').textContent, description: target.querySelector(".sr-only").textContent };
+  });
   assert.equal(await menu.getByRole("button", { name: "Sort ascending" }).isVisible(), true);
   assert.equal(await menu.getByRole("button", { name: "Sort descending" }).isVisible(), true);
   assert.equal(await menu.getByRole("checkbox", { name: "Select all" }).isChecked(), true);
   assert.equal(await menu.getByRole("checkbox", { name: "NSE" }).isChecked(), true);
+  assert.deepEqual(await countDescription(menu.getByRole("checkbox", { name: "NSE" })), { label: null, visible: "3", description: "3 listings" });
+  assert.deepEqual(await countDescription(menu.getByRole("checkbox", { name: "BSE" })), { label: null, visible: "1", description: "1 listing" });
   assert.equal(await menu.getByText("3", { exact: true }).count(), 1);
   assert.equal(await menu.getByText("1", { exact: true }).count(), 1);
   await menu.getByRole("textbox", { name: "Search" }).fill("bs");
@@ -812,6 +954,7 @@ test("browser listings: filters have search, counts, select all and clear; statu
   await table.getByText("No listings match the filters.", { exact: true }).waitFor();
   await exchange.click();
   assert.equal(await menu.getByRole("checkbox", { name: "BSE" }).isChecked(), true);
+  assert.deepEqual(await countDescription(menu.getByRole("checkbox", { name: "BSE" })), { label: null, visible: "0", description: "0 listings" });
   assert.equal(await menu.getByText("0", { exact: true }).isVisible(), true);
   assert.equal(await menu.getByRole("checkbox", { name: "NSE" }).isChecked(), false);
   assert.equal(await menu.getByRole("checkbox", { name: "Select all" }).getAttribute("aria-checked"), "mixed");
@@ -937,6 +1080,7 @@ for (const action of ["Change", "Fix"]) test(`browser listings: an initial ${act
   assert.equal(await settings.getByText(reason, { exact: false }).count(), 1);
   await settings.getByRole("button", { name: "Remove Ticker filter" }).click();
   await mappingRow(ISIN.IND).getByText(reason, { exact: true }).waitFor();
+  assert.equal(await focusTarget(ISIN.IND), "actions");
   assert.equal(await outside.count(), 0);
   await onlyTicker("EXPOW");
   await outside.getByRole("status").getByText(reason, { exact: false }).waitFor();
@@ -1161,6 +1305,7 @@ test("browser listings: visual panel in Chromium", { skip: skip || !process.env.
     await onlyTicker("BAJAJ-AUTO");
     await changeListing("INE000A01012");
     const card = frame.locator('[data-mapping-detail="INE000A01012"] [data-listing-card]');
+    await section.screenshot({ path: `${dir}/settings-focus-normal-light.png`, animations: "disabled" });
     await card.getByRole("textbox").fill("EXFIXNEW");
     await card.getByRole("button", { name: "Search", exact: true }).click();
     await card.getByRole("radio", { name: /\bEXFIXNEW\b/ }).check();
@@ -1284,6 +1429,10 @@ test("browser listings: a wrong listing confirmed in the first run is changed in
   await c.getByRole("button", { name: "Confirm this listing" }).click();
   await frame.waitForFunction(() => document.querySelector('section[aria-label="Settings"]')?.getAttribute("aria-busy") === "true", null, { timeout: 2_000 });
   assert.equal(await rowActions(ISIN.IND).isDisabled(), true);
+  assert.equal(await rowActions(ISIN.IND).getAttribute("data-disabled"), "");
+  const filter = frame.getByRole("button", { name: "Filter Ticker", exact: true });
+  assert.equal(await filter.isDisabled(), true);
+  assert.equal(await filter.getAttribute("data-disabled"), "");
   await mappingRow(ISIN.ETF).getByText("Listing changed.").waitFor();
   await h(() => window.harness.clearHooks());
   assert.equal(await mappingRow(ISIN.ETF).locator("[data-listing-card]").count(), 0, "a change closes its card");

@@ -1819,7 +1819,9 @@ Step 8's reading of the page:
   requested still register any holds they reveal (§7.2, §7.3).
   An expired or replaced read issues no further calls. The table reads again on reload and on
   the existing refresh after writes. Pressing "Change listing" runs `changeBlock` without the table's
-  deadline and either shows its reason or opens the first-run listing card. A row with a recorded
+  deadline and either shows its reason or opens the first-run listing card. Change and Fix, opened
+  from the row's menu, focus the checking status, then the card's search box; a refusal or Close
+  returns focus to that row's menu button when it is enabled and visible. A row with a recorded
   asset shows any price symbol mappings (§5) under the name. One line points to
   **Edit → Market data → Symbol mapping** in Wealthfolio and asks the
   user to keep Automatic updates on and the contract multiplier at 1. Changes to these settings

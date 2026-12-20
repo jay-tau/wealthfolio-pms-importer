@@ -113,7 +113,8 @@ Under **Settings → Confirmed listings**, the table shows Ticker, Name, Exchang
 icon before the ticker means **Imported, so locked**, **Can change** or **Check archived accounts**.
 An unfinished import or Forget blocks changes. If a tooltip says **Not checked yet**, choose
 **⋯ → Change listing** on the row to check it directly before the card opens. The same menu
-also offers **Fix listing…** when available.
+also offers **Fix listing…** when available. Opening either card moves focus into it; Close or a
+refusal returns focus to that row’s **⋯**.
 
 Click a heading to sort ascending, descending, then back to ticker order (ISIN breaks ties). The
 **▾** beside each heading opens search, checkboxes with counts, **Select all** (search results when
