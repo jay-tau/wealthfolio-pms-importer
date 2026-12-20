@@ -8,7 +8,7 @@ export const CREATE_NOT_REMEMBERED =
   `Wealthfolio created the account, but the choice couldn't be saved. If it's still offered, choose the account marked ${JUST_CREATED_ACCOUNT}.`;
 
 export const CREATE_UNCERTAIN = "Wealthfolio didn't confirm the new account.";
-export const CREATE_PENDING = "Two minutes after that attempt, press Read Wealthfolio again to bring Create back.";
+export const CREATE_PENDING = "Two minutes after that attempt, press Refresh to bring Create back.";
 export const unconfirmedCreateWarning = (name: string) =>
   `A new account may still appear. Other accounts can also be named “${name}”. If you choose an account now, make sure it's the one you meant.`;
 
@@ -28,7 +28,7 @@ export const manualListingCount = (count: number) => count === 1 ? "1 security s
   : `${count} securities still need you to pick a listing`;
 
 export const CONFIRM_REFUSED: Record<Refusal, string> = {
-  imported: "Imported activities may be blocking this change. Use Read Wealthfolio again. Fix listing… appears on locked rows when available.",
+  imported: "Imported activities may be blocking this change. Use Refresh. Fix listing… appears on locked rows when available.",
   "open-batch": "An import is unfinished, so listings can't be changed until it's finished or released.",
   forgetting: "Finish the account’s Forget action before changing listings.",
   archived: "There are archived accounts that may hold PMS trades. Use Fix listing in Settings.",

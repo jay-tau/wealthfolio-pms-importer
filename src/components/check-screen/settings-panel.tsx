@@ -6,13 +6,15 @@
 
 import { readWithinDeadline } from "../../host/read-deadline.ts";
 import { type FixReason, type ForgottenAccount, type ListingFixReview, reviewListingFix, runListingFix } from "../../host/fix-listing.ts";
-import { Button } from "@wealthfolio/ui";
+import { Badge, Button, Checkbox, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Popover, PopoverContent, PopoverTrigger, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@wealthfolio/ui";
+import { ChevronDown, Info, Lock, MoreHorizontal, Pencil, TriangleAlert } from "lucide-react";
 import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, type MappingStatus, type RecordRead, type StoredListing, HostError, changeBlock, confirmListing, currentBseScrip, forgetAccount,
+  type ChangeBlock, type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, type MappingStatus, type RecordRead, type StoredListing, HostError, changeBlock, confirmListing, currentBseScrip, forgetAccount,
   listMappings, listingOwnerKey, readListing, readMappingDetails, readMappingStatuses, readRecord, readSettingsAccounts, releaseBatch, sameListing, searchListings, serializeListing, suggestListings,
 } from "../../host/index.ts";
 import { ListingCard, type ListingPick } from "../first-run/listing-card.tsx";
+import { COLUMNS, STATUSES, STATUS_ORDER, type Column, type FilterColumn, type Filters, type Sort, cycleSort, filterChip, filterLabel, listingStatus, listingValue, listingValues, matchesFilters, setFilter, sortListings, toggleFilter } from "./listing-table-state.ts";
 import { TEXT } from "./texts.ts";
 import { changeBlockText, changeText, forgetText, releaseText } from "./view.ts";
 
@@ -35,17 +37,6 @@ function fixFailure(reason: FixReason, inGuide = true): string {
   return changeText({ ok: false, reason });
 }
 
-const exchange = (row: MappingStatus) => row.listing.exchangeMic === "XBOM" ? "BSE" : "NSE";
-const columns = ["Ticker", "Name", "Exchange", "ISIN", "Status/Action"] as const;
-type Column = typeof columns[number];
-const sortValue: Record<Column, (row: MappingStatus) => string> = {
-  Ticker: (row) => row.listing.symbol,
-  Name: (row) => row.name ?? "",
-  Exchange: exchange,
-  ISIN: (row) => row.isin,
-  "Status/Action": (row) => row.locked ? TEXT.lockedListing : row.archiveReview ? "Fix listing" : "Change",
-};
-
 type Confirmation = { ok: boolean; text: string; cleanupWarning?: true };
 type FixNotice = {
   target: StoredListing;
@@ -56,7 +47,7 @@ type FixNotice = {
 };
 
 const fixText = {
-  unknown: "The listing switch may not have been saved. Press Read Wealthfolio again to see the listing.",
+  unknown: "The listing switch may not have been saved. Press Refresh to see the listing.",
   written: "The replacement listing was found. Its final checks are still unverified.",
   other: "The selected replacement wasn’t found. Check the listing before importing.",
   verified: "Listing fixed.",
@@ -64,6 +55,106 @@ const fixText = {
 
 const fixReadState = (target: StoredListing, current: StoredListing | undefined) =>
   current && sameListing(target, current) ? "written" : "other";
+
+const statusIcons = { locked: Lock, change: Pencil, archived: TriangleAlert };
+const statusClasses = { locked: "text-muted-foreground", change: "text-success", archived: "text-warning" };
+const filterColumns = (filters: Filters) => (Object.keys(filters) as FilterColumn[]).filter((column) => filters[column] !== undefined);
+
+function StatusIcon({ row, notChecked, canFix }: { row: MappingStatus; notChecked: boolean; canFix: boolean }) {
+  const status = listingStatus(row);
+  const Icon = statusIcons[status];
+  const text = [
+    ...(row.locked ? [TEXT.lockedListing] : []),
+    ...(row.archiveReview ? [canFix ? changeBlockText("archived") : TEXT.archivedMayHoldTrades] : []),
+    ...(!row.locked && notChecked ? [TEXT.listingNotChecked] : []),
+  ];
+  const lines = text.length ? text : [STATUSES[status]];
+  const id = `listing-status-${row.isin}`;
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<button type="button" aria-label={STATUSES[status]} aria-describedby={id} className={`relative inline-flex shrink-0 items-center justify-center rounded-sm p-0 after:absolute after:-inset-1 focus-visible:outline-2 focus-visible:outline-ring ${statusClasses[status]}`} />}>
+        <Icon aria-hidden="true" className="size-3.5" />
+      </TooltipTrigger>
+      <TooltipContent id={id} role="tooltip">{lines.map((line) => <span key={line} className="block">{line}</span>)}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+function FilterMenu({ column, rows, filters, onFilter, onSort, disabled }: {
+  column: Column; rows: MappingStatus[]; filters: Filters; onFilter: (column: FilterColumn, values: string[] | undefined) => void;
+  onSort: (column: FilterColumn, ascending: boolean) => void; disabled: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const values = listingValues(column, rows);
+  const available = values.map(({ value }) => value);
+  const selected = filters[column];
+  const stale = selected?.filter((value) => !available.includes(value)).map((value) => ({ value, label: filterLabel(column, value), count: 0 })) ?? [];
+  const matches = [...values, ...stale].sort((a, b) => a.label.localeCompare(b.label)).filter(({ label }) => label.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
+  const selectable = search ? matches.map(({ value }) => value) : available;
+  const all = selected === undefined ? selectable.length > 0 || !search : selectable.length > 0 && selectable.every((value) => selected.includes(value)) && (search !== "" || selected.length === available.length);
+  const some = selected === undefined ? selectable.length > 0 : selectable.some((value) => selected.includes(value));
+  const selectAll = () => {
+    if (!search) { onFilter(column, all ? [] : undefined); return; }
+    const current = new Set(selected ?? available);
+    for (const value of selectable) {
+      if (all) current.delete(value);
+      else current.add(value);
+    }
+    onFilter(column, available.length === current.size && available.every((value) => current.has(value)) ? undefined : [...current]);
+  };
+  const filter = (key: FilterColumn, value: string) => onFilter(key, toggleFilter(filters, key, value, key === "Status" ? [...STATUS_ORDER] : available)[key]);
+  const clear = () => {
+    onFilter(column, undefined);
+    if (column === "Ticker") onFilter("Status", undefined);
+    setOpen(false);
+  };
+  const sort = (key: FilterColumn, ascending: boolean) => { onSort(key, ascending); setOpen(false); };
+  const checkbox = (key: FilterColumn, value: string, label: string, count: number) => (
+    <label key={value} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-sm hover:bg-muted">
+      <Checkbox aria-label={label} aria-describedby={`filter-${key}-${encodeURIComponent(value)}`} checked={filters[key] === undefined || filters[key]!.includes(value)} onCheckedChange={() => filter(key, value)} />
+      <span className="min-w-0 flex-1 break-words">{label}</span>
+      <span id={`filter-${key}-${encodeURIComponent(value)}`} className="text-xs text-muted-foreground" aria-label={`${count} ${count === 1 ? "listing" : "listings"}`}>{count}</span>
+    </label>
+  );
+  return (
+    <Popover open={open} onOpenChange={(value) => { setOpen(value); if (!value) setSearch(""); }}>
+      <PopoverTrigger render={<Button type="button" variant="ghost" size="icon-xs" disabled={disabled} aria-label={`Filter ${column}`} aria-pressed={selected !== undefined || (column === "Ticker" && filters.Status !== undefined)}
+        className={`size-5 shrink-0 rounded-sm p-0 max-lg:size-5 max-lg:after:-inset-2 ${selected !== undefined || (column === "Ticker" && filters.Status !== undefined) ? "bg-accent text-primary" : "text-muted-foreground"}`} />}>
+        <ChevronDown aria-hidden="true" className="size-3" />
+      </PopoverTrigger>
+      <PopoverContent aria-label={`Filter ${column}`} align="end" collisionPadding={8} className="w-60 max-w-[calc(100vw-2rem)] p-2 text-sm">
+        <div className="flex flex-col gap-0.5">
+          <Button type="button" variant="ghost" size="xs" className="h-7 justify-start px-2 max-lg:min-h-7" onClick={() => sort(column, true)}>Sort ascending</Button>
+          <Button type="button" variant="ghost" size="xs" className="h-7 justify-start px-2 max-lg:min-h-7" onClick={() => sort(column, false)}>Sort descending</Button>
+        </div>
+        <div className="my-2 border-t pt-2">
+          <Input aria-label="Search" placeholder="Search" value={search} onChange={(event) => setSearch(event.currentTarget.value)} className="h-8" />
+        </div>
+        <div className={`${column === "Ticker" ? "max-h-24" : "max-h-32"} overflow-y-auto`}>
+          <label className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 hover:bg-muted">
+            <Checkbox aria-label="Select all" checked={all} indeterminate={some && !all} disabled={search !== "" && selectable.length === 0} onCheckedChange={selectAll} />
+            <span>Select all</span>
+          </label>
+          {matches.map(({ value, label, count }) => checkbox(column, value, label, count))}
+        </div>
+        {column === "Ticker" && (
+          <div className="sticky bottom-0 mt-2 border-t bg-popover pt-2">
+            <p className="px-2 py-1 font-medium">Status</p>
+            <div className="flex flex-col gap-0.5">
+              <Button type="button" variant="ghost" size="xs" className="h-7 justify-start px-2 max-lg:min-h-7" onClick={() => sort("Status", true)}>Sort by status ascending</Button>
+              <Button type="button" variant="ghost" size="xs" className="h-7 justify-start px-2 max-lg:min-h-7" onClick={() => sort("Status", false)}>Sort by status descending</Button>
+            </div>
+            {listingValues("Status", rows).map(({ value, label, count }) => checkbox("Status", value, label, count))}
+          </div>
+        )}
+        <div className="mt-2 border-t pt-2">
+          <Button type="button" variant="ghost" size="xs" className="h-7 w-full justify-start px-2 max-lg:min-h-7" onClick={clear}>Clear filter</Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 function ConfirmationNotice({ result, reimport, isin, off, onDismiss }: { result?: Confirmation; reimport?: string; isin?: string; off: boolean; onDismiss: () => void }) {
   return (
@@ -84,19 +175,22 @@ function ConfirmationNotice({ result, reimport, isin, off, onDismiss }: { result
  * search too; only the card's latest search shows. A confirmation's refusal stays on the card until
  * the next search or confirmation; a change closes it.
  */
-function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confirmation, fixNotice, onFixNotice, onAccountsRead, onOpen, onConfirmation, onBusy, rowReads, readSignal, onReadFailure, isCurrent, canOpen, dropId }: {
+function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden, unavailable, confirmation, fixNotice, onFixNotice, onAccountsRead, onOpen, onPhase, onConfirmation, onBusy, rowReads, readSignal, onReadFailure, isCurrent, canOpen, dropId }: {
   deps: HostDeps;
   row: MappingStatus;
+  block?: ChangeBlock;
   blocked: boolean;
   canFix: boolean;
   notChecked: boolean;
   off: boolean;
   hidden: boolean;
+  unavailable: boolean;
   confirmation: Confirmation | undefined;
   fixNotice: ReactNode;
   onFixNotice: (notice: FixNotice) => void;
   onAccountsRead: (snapshot: SettingsAccounts, signal: AbortSignal, turnSignal?: AbortSignal) => void;
   onOpen: () => void;
+  onPhase: (isin: string, open: boolean) => void;
   isCurrent: () => boolean;
   canOpen: () => boolean;
   dropId: number;
@@ -140,6 +234,10 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
     setPreview(undefined);
     setCard({ searching: false, search: 0 });
   }, [dropId]);
+  useLayoutEffect(() => {
+    onPhase(isin, phase !== "idle");
+    return () => onPhase(isin, false);
+  }, [isin, phase, onPhase]);
   const close = () => {
     latest.current++;
     rowRead.current?.abort();
@@ -179,7 +277,7 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
       const block = await changeBlock(deps.host, listing, deps, active);
       if (!active()) return;
       if (mode === "fix" ? block !== "imported" && block !== "archived" : block !== undefined) {
-        setSaid(block ? changeBlockText(block) : "This listing can now be changed. Read Wealthfolio again.");
+        setSaid(block ? changeBlockText(block) : "This listing can now be changed. Use Refresh.");
         setPhase("idle");
         return;
       }
@@ -280,36 +378,57 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
     }
   };
 
+  const status = listingStatus(row);
+  const changeReason = locked ? "Locked: it has imported activities" : archiveReview ? changeBlockText("archived") : block && !notChecked ? changeBlockText(block) :
+    phase === "checking" ? TEXT.checkingChange : phase === "open" ? TEXT.changeOpen : blocked ? TEXT.checkingChange : off ? TEXT.settingsBusy : undefined;
+  const canChange = !locked && !archiveReview && !blocked && phase === "idle" && !off;
+  const reasonId = `change-reason-${isin}`;
   return (
-    <tbody data-mapping={hidden ? undefined : isin} className="border-t align-top">
-      <tr>
-        <th scope="row" className="px-2 py-2 text-start font-medium [overflow-wrap:anywhere]">{listing.symbol}</th>
-        <td className="px-2 py-2 [overflow-wrap:anywhere]">{name}</td>
-        <td className="px-2 py-2">{exchange(row)}</td>
-        <td className="px-2 py-2">{isin}</td>
-        <td className="px-2 py-2 [overflow-wrap:anywhere]">
-          {locked && <p>{TEXT.lockedListing}</p>}
-          {archiveReview && <p>{showFix ? changeBlockText("archived") : TEXT.archivedMayHoldTrades}</p>}
-          {!locked && notChecked && <p>{TEXT.listingNotChecked}</p>}
-          {prices?.symbols.map(({ provider, symbol }) => (
-            <p key={provider} className="text-muted-foreground">{TEXT.listingPrices(symbol)} · {provider}</p>
-          ))}
-          {prices?.needsSave && <p className="text-muted-foreground">{TEXT.listingPriceSave}</p>}
-          {!locked && !archiveReview && !blocked && phase !== "open" && (
-            <Button type="button" size="sm" variant="outline" aria-label={`Change listing for ${isin}`}
-              data-change-listing disabled={off || phase === "checking"} onClick={() => void open("change")}>
-              Change
-            </Button>
-          )}
-          {showFix && (
-            <Button type="button" size="sm" variant="outline" aria-label={`Fix listing for ${isin}`}
-              disabled={off || phase === "checking"} onClick={() => void open("fix")}>Fix listing…</Button>
-          )}
-        </td>
-      </tr>
+    <>
+      <TableRow data-mapping={unavailable ? undefined : isin} data-listing-status={status} hidden={hidden}>
+        <TableHead scope="row" aria-label={listing.symbol} className="h-auto whitespace-nowrap px-2 py-1.5 text-foreground font-medium">
+          <span className="flex items-center gap-1.5">
+            <StatusIcon row={row} notChecked={notChecked} canFix={canFix} />
+            <span>{listing.symbol}</span>
+          </span>
+        </TableHead>
+        <TableCell className="min-w-36 px-2 py-1.5">
+          <span className="block break-words sm:whitespace-nowrap">{name}</span>
+          {prices && <div className="flex flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
+            {prices.symbols.map(({ provider, symbol }) => (
+              <span key={provider} className="whitespace-nowrap">{TEXT.listingPrices(symbol)} · {provider === "YAHOO" ? "Yahoo" : provider}</span>
+            ))}
+            {prices.needsSave && (
+              <Tooltip>
+                <TooltipTrigger render={<button type="button" aria-label={TEXT.listingPriceSave} aria-describedby={`listing-price-${isin}`} className="inline-flex items-center rounded-sm focus-visible:outline-2 focus-visible:outline-ring" />}>
+                  <Info aria-hidden="true" className="size-3.5" />
+                </TooltipTrigger>
+                <TooltipContent id={`listing-price-${isin}`} role="tooltip">{TEXT.listingPriceSave}</TooltipContent>
+              </Tooltip>
+            )}
+          </div>}
+        </TableCell>
+        <TableCell className="whitespace-nowrap px-2 py-1.5">{listingValue("Exchange", row)}</TableCell>
+        <TableCell className="whitespace-nowrap px-2 py-1.5 font-mono text-xs">{isin}</TableCell>
+        <TableCell className="w-8 px-1 py-1 text-end">
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon-xs" aria-label={`Actions for ${isin}`} disabled={off || phase === "checking"} className="size-6 rounded-sm p-0 text-muted-foreground max-lg:size-6 max-lg:after:-inset-2" />}>
+              <MoreHorizontal aria-hidden="true" className="size-4" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-60">
+              <DropdownMenuItem aria-label={`Change listing for ${isin}`} aria-describedby={changeReason ? reasonId : undefined} disabled={!canChange} data-change-listing
+                className="flex-col items-start gap-0 data-disabled:opacity-100" onClick={() => void open("change")}>
+                <span className={canChange ? undefined : "text-muted-foreground"}>Change listing</span>
+                {changeReason && <span id={reasonId} className="text-xs text-muted-foreground">{changeReason}</span>}
+              </DropdownMenuItem>
+              {showFix && <DropdownMenuItem aria-label={`Fix listing for ${isin}`} disabled={off || phase === "checking"} onClick={() => void open("fix")}>Fix listing…</DropdownMenuItem>}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </TableCell>
+      </TableRow>
       {(bseScrip || phase !== "idle" || said || confirmation || fixNotice) && (
-        <tr>
-          <td colSpan={columns.length} className="px-2 pb-2">
+        <TableRow data-mapping-detail={unavailable ? undefined : isin} hidden={hidden}>
+          <TableCell colSpan={COLUMNS.length + 1} className="px-2 pb-2 pt-0">
             <div className="flex flex-col gap-2">
               {bseScrip && (
                 <p className="text-sm text-muted-foreground">The current exchange table lists BSE scrip {bseScrip} for this ISIN.</p>
@@ -396,10 +515,10 @@ function MappingRow({ deps, row, blocked, canFix, notChecked, off, hidden, confi
               {phase === "idle" && confirmation && <ConfirmationNotice result={confirmation} off={off} onDismiss={() => onConfirmation()} />}
               {fixNotice}
             </div>
-          </td>
-        </tr>
+          </TableCell>
+        </TableRow>
       )}
-    </tbody>
+    </>
   );
 }
 
@@ -451,7 +570,9 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
   }>();
   const [status, setStatus] = useState<Awaited<ReturnType<typeof readMappingStatuses>>>();
   const [listingsFailed, setListingsFailed] = useState(false);
-  const [sort, setSort] = useState<{ column: Column; ascending: boolean }>({ column: "Ticker", ascending: true });
+  const [sort, setSort] = useState<Sort>({ column: "Ticker", ascending: true });
+  const [filters, setFilters] = useState<Filters>({});
+  const [openRows, setOpenRows] = useState<Set<string>>(new Set());
   /** A listing change is being confirmed: the panel is busy (it writes). */
   const [changing, setChanging] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -470,6 +591,15 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
   const refresh = useRef<AbortController | undefined>(undefined);
   const rowReads = useRef(new AbortController());
   const lifetime = useRef<AbortController | undefined>(undefined);
+  const onRowPhase = useCallback((isin: string, open: boolean) => setOpenRows((current) => {
+    if (current.has(isin) === open) return current;
+    const next = new Set(current);
+    if (open) next.add(isin);
+    else next.delete(isin);
+    return next;
+  }), []);
+  const onFilter = (column: FilterColumn, values: string[] | undefined) =>
+    setFilters((current) => setFilter(current, column, values));
 
   useLayoutEffect(() => {
     const mounted = new AbortController();
@@ -643,10 +773,10 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
   const visibleConfirmation = listingRechecking && confirmation?.ok ? undefined : confirmation;
   const off = disabled || busy || changing;
   const accountsFailed = rows === null || accountReadBackFailed;
-  const value = sortValue[sort.column];
   const plainRows = base?.mappings.map(({ isin, listing }) => ({ isin, listing, locked: listing.assetId !== undefined }));
-  const mappings = [...(status?.rows ?? plainRows ?? [])].sort((a, b) =>
-    (sort.ascending ? 1 : -1) * value(a).localeCompare(value(b)) || a.isin.localeCompare(b.isin));
+  const mappings = sortListings(status?.rows ?? plainRows ?? [], sort);
+  const activeFilters = filterColumns(filters);
+  const visible = mappings.filter((row) => matchesFilters(row, filters) || openRows.has(row.isin));
   const block = listingsFailed ? undefined : status?.block;
   const notChecked = block === "unprovable";
   const blocked = status === undefined || (block !== undefined && !notChecked);
@@ -708,66 +838,106 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
       </ul>
       {/* An outcome for an account the panel no longer lists (forgotten): still said. */}
       {outcome && !(rows ?? []).some((r) => r.account.id === outcome.account) && <p role="status" className="text-sm">{outcome.text}</p>}
-      <h3 className="font-medium">{TEXT.listingsTitle}</h3>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="font-medium">{TEXT.listingsTitle}</h3>
+        <div className="flex items-center gap-1">
+          <Button type="button" variant="outline" size="xs" disabled={off} className="max-lg:min-h-8" onClick={() => {
+            if (!canOpen()) return;
+            setAccountReadBackFailed(false);
+            setListingReadBackFailed(false);
+            void read();
+          }}>{TEXT.readAgain}</Button>
+          <Popover>
+            <PopoverTrigger render={<Button type="button" variant="ghost" size="icon-xs" aria-label="About Refresh" className="size-4 shrink-0 rounded-full p-0 text-muted-foreground max-lg:size-4 max-lg:after:-inset-[0.9375rem]" />}>
+              <Info aria-hidden="true" className="size-3.5" />
+            </PopoverTrigger>
+            <PopoverContent align="end" collisionPadding={8} className="w-72 max-w-[calc(100vw-2rem)] space-y-2 text-sm">
+              <p>{TEXT.refreshAbout}</p>
+              <p>{TEXT.refreshAfter}</p>
+            </PopoverContent>
+          </Popover>
+        </div>
+      </div>
       {(listingsFailed || listingReadBackFailed) && <p role="alert" className="text-destructive text-sm">{TEXT.listingsReadFailed}</p>}
       {visibleConfirmation && (listingsFailed || !mappings.some(({ isin }) => isin === visibleConfirmation.isin)) && (
         <ConfirmationNotice result={visibleConfirmation} isin={visibleConfirmation.isin} off={off} onDismiss={() => setConfirmation(undefined)} />
       )}
       {Object.keys(fixNotices).filter((isin) => listingsFailed || !mappings.some((row) => row.isin === isin)).map((isin) => renderFixNotice(isin, true))}
-      {base && !listingsFailed && mappings.length === 0 && <p className="text-sm">{TEXT.noListings}</p>}
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
-        {block && <p role="status">{notChecked ? TEXT.listingChangesUnproven : changeBlockText(block)}</p>}
-        <button type="button" className="underline" disabled={off} onClick={() => {
-          if (!canOpen()) return;
-          setAccountReadBackFailed(false);
-          setListingReadBackFailed(false);
-          void read();
-        }}>{TEXT.readAgain}</button>
-      </div>
-      {!listingsFailed && mappings.some((row) => row.locked) && <p className="text-sm text-muted-foreground">{TEXT.listingPriceHelp}</p>}
-      {mappings.length > 0 && <div style={{ minWidth: 0, overflowX: "auto" }} hidden={listingsFailed} role="region" aria-label={TEXT.listingsTitle} tabIndex={0}>
-        <table className="w-full text-sm" aria-label={TEXT.listingsTitle}>
-          <thead>
-            <tr>
-              {columns.map((column) => (
-                <th key={column} scope="col" className="whitespace-nowrap px-2 py-2 text-start" aria-sort={sort.column === column ? (sort.ascending ? "ascending" : "descending") : undefined}>
-                  <button type="button" className="font-medium underline underline-offset-2" disabled={off || listingsFailed}
-                    onClick={() => setSort({ column, ascending: sort.column !== column || !sort.ascending })}>
-                    {column}{sort.column === column && <span aria-hidden="true">{sort.ascending ? " ↑" : " ↓"}</span>}
-                  </button>
-                </th>
-              ))}
-            </tr>
-          </thead>
-          {mappings.map((row) => {
-            const { isin } = row;
-            return <MappingRow key={isin} deps={deps} row={row} blocked={blocked} canFix={!blocked && !block} notChecked={notChecked} off={off || listingsFailed} hidden={listingsFailed} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} rowReads={rowReads} readSignal={() => lifetime.current?.signal} onReadFailure={() => setListingReadBackFailed(true)}
-              confirmation={visibleConfirmation?.isin === isin ? visibleConfirmation : undefined}
-              fixNotice={listingsFailed ? null : renderFixNotice(isin)}
-              onAccountsRead={resolvePending}
-              onFixNotice={(notice) => {
-                // The post-write refresh can read before React renders the notice.
-                pendingForgets.current.push(...notice.pending);
-                setFixNotices((current) => {
-                  const prev = current[isin];
-                  const accounts = new Map(prev?.accounts.map((account) => [account.id, account]));
-                  const pending = new Map(prev?.pending.map((account) => [account.id, account]));
-                  for (const account of notice.pending) pending.set(account.id, account);
-                  for (const account of notice.accounts) {
-                    accounts.set(account.id, account);
-                    pending.delete(account.id);
-                  }
-                  return { ...current, [isin]: { ...notice, accounts: [...accounts.values()], pending: [...pending.values()] } };
-                });
-              }}
-              onOpen={() => setConfirmation(undefined)}
-              onConfirmation={(result) => setConfirmation((previous) =>
-                result ? { ...result, isin } : previous?.isin === isin ? undefined : previous
-              )}
-            />;
-          })}
-        </table>
+      {base && !listingsFailed && mappings.length === 0 && activeFilters.length === 0 && <p className="text-sm">{TEXT.noListings}</p>}
+      {block && <p role="status" className="text-sm">{notChecked ? TEXT.listingChangesUnproven : changeBlockText(block)}</p>}
+      {activeFilters.length > 0 && <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span aria-live="polite">{visible.length} of {mappings.length} listings</span>
+        {activeFilters.map((column) => <Badge key={column} variant="outline" className="gap-1">
+          <span>{filterChip(column, filters[column]!)}</span>
+          <button type="button" aria-label={`Remove ${column} filter`} className="rounded-sm focus-visible:outline-2 focus-visible:outline-ring" onClick={() => onFilter(column, undefined)}>×</button>
+        </Badge>)}
+        <Button type="button" variant="ghost" size="xs" onClick={() => setFilters({})}>Clear all filters</Button>
       </div>}
+      {(mappings.length > 0 || activeFilters.length > 0) && <div style={{ minWidth: 0, overflowX: "auto" }} hidden={listingsFailed} role="region" aria-label={TEXT.listingsTitle} tabIndex={0}>
+        <TooltipProvider>
+          <Table aria-label={TEXT.listingsTitle} className="min-w-[560px]" containerClassName="overflow-x-visible">
+            <TableHeader className="bg-muted">
+              <TableRow>
+                {COLUMNS.map((column) => {
+                  const sorted = sort?.column === column || (column === "Ticker" && sort?.column === "Status") ? sort : undefined;
+                  return (
+                    <TableHead key={column} scope="col" aria-label={column} className="h-9 whitespace-nowrap px-2 py-1" aria-sort={sorted ? (sorted.ascending ? "ascending" : "descending") : undefined}
+                      title={column === "Ticker" && sort?.column === "Status" ? "Sorted by status" : undefined}>
+                      <div className="flex items-center justify-between gap-1">
+                        <Button type="button" variant="ghost" size="xs" className="h-7 px-1 font-medium max-lg:min-h-7" disabled={off || listingsFailed}
+                          onClick={() => setSort(cycleSort(sort, column))}>
+                          {column}{sorted && <span aria-hidden="true">{sorted.ascending ? " ↑" : " ↓"}</span>}
+                        </Button>
+                        <FilterMenu column={column} rows={mappings} filters={filters} onFilter={onFilter} disabled={off || listingsFailed}
+                          onSort={(column, ascending) => setSort({ column, ascending })} />
+                      </div>
+                    </TableHead>
+                  );
+                })}
+                <TableHead scope="col" aria-label="Actions" className="h-9 w-8 px-1 py-1" />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {mappings.map((row) => {
+                const { isin } = row;
+                return <MappingRow key={isin} deps={deps} row={row} block={block} blocked={blocked} canFix={!blocked && !block} notChecked={notChecked} off={off || listingsFailed}
+                  hidden={listingsFailed || (!matchesFilters(row, filters) && !openRows.has(isin))} unavailable={listingsFailed} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} rowReads={rowReads} readSignal={() => lifetime.current?.signal} onReadFailure={() => setListingReadBackFailed(true)}
+                  confirmation={visibleConfirmation?.isin === isin ? visibleConfirmation : undefined}
+                  fixNotice={listingsFailed ? null : renderFixNotice(isin)}
+                  onAccountsRead={resolvePending} onPhase={onRowPhase}
+                  onFixNotice={(notice) => {
+                    // The post-write refresh can read before React renders the notice.
+                    pendingForgets.current.push(...notice.pending);
+                    setFixNotices((current) => {
+                      const prev = current[isin];
+                      const accounts = new Map(prev?.accounts.map((account) => [account.id, account]));
+                      const pending = new Map(prev?.pending.map((account) => [account.id, account]));
+                      for (const account of notice.pending) pending.set(account.id, account);
+                      for (const account of notice.accounts) {
+                        accounts.set(account.id, account);
+                        pending.delete(account.id);
+                      }
+                      return { ...current, [isin]: { ...notice, accounts: [...accounts.values()], pending: [...pending.values()] } };
+                    });
+                  }}
+                  onOpen={() => setConfirmation(undefined)}
+                  onConfirmation={(result) => setConfirmation((previous) =>
+                    result ? { ...result, isin } : previous?.isin === isin ? undefined : previous
+                  )}
+                />;
+              })}
+              {visible.length === 0 && activeFilters.length > 0 && <TableRow><TableCell colSpan={COLUMNS.length + 1} className="px-2 py-3 text-muted-foreground">{TEXT.noMatchingListings}</TableCell></TableRow>}
+            </TableBody>
+          </Table>
+        </TooltipProvider>
+      </div>}
+      {!listingsFailed && mappings.length > 0 && <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground" aria-label="Listing status legend">
+        {STATUS_ORDER.map((status) => {
+          const Icon = statusIcons[status];
+          return <span key={status} className="flex items-center gap-1"><Icon aria-hidden="true" className={`size-3.5 ${statusClasses[status]}`} />{STATUSES[status]}</span>;
+        })}
+      </div>}
+      {!listingsFailed && mappings.some((row) => row.locked) && <p className="text-sm text-muted-foreground">{TEXT.listingPriceHelp}</p>}
     </section>
   );
 }

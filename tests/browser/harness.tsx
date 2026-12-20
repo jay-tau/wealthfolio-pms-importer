@@ -290,6 +290,11 @@ const harness = {
     }
     reload();
   },
+  removeSettingsListing(isin: string) {
+    const index = JSON.parse(host.storage.get(INDEX_KEY) ?? "[]") as string[];
+    host.storage.set(INDEX_KEY, JSON.stringify(index.filter((item) => item !== isin)));
+    host.storage.delete(listingKey(isin));
+  },
   claimListing(isin: string, symbol: string, exchangeMic = "XNSE") {
     const key = listingKey(isin);
     host.storage.set(key, JSON.stringify({ ...JSON.parse(host.storage.get(key)!), symbol, exchangeMic }));

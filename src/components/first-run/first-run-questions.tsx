@@ -10,7 +10,7 @@
 // Every answer is a write that can land and lose its reply, so after each one the state is read
 // again, and what storage says wins: a question whose write landed is gone, one storage reopened is
 // asked again. Until a read succeeds after a write, no other answer can be given (a lost create
-// can't become two accounts), the session can't finish, and a "Read Wealthfolio again" button retries
+// can't become two accounts), the session can't finish, and a "Refresh" button retries
 // the read; meanwhile only the answers this screen saw succeed are hidden.
 
 import { Button } from "@wealthfolio/ui";
@@ -37,7 +37,7 @@ export const CREATE_UNUSABLE = (name: string) =>
   `The account named ${name} was created, but it changed in Wealthfolio meanwhile (archived, its settings, or activities added), so it can't be used here. Choose another account, or create one.`;
 export const CREATE_TAKEN = (name: string) =>
   `The account named ${name} was created, but another client's statements were imported into it meanwhile, so it can't be used here. Choose another account, or create one.`;
-export const READ_AGAIN = "Read Wealthfolio again";
+export const READ_AGAIN = "Refresh";
 export const OUT_OF_RANGE = "These files cover dates before 1 January 1990 or after 31 December 2099, outside the dates this add-on handles. Nothing was read or written.";
 export const CREATE_CHANGED = "This client's account choice changed while Create ran (perhaps in another tab), so nothing was created. Choose an account, or create one.";
 export { CREATE_SETTLED_MS } from "../../host/index.ts";
