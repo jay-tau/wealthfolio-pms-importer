@@ -230,7 +230,7 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
     previousView.current = view;
     if (previous === view || !openedFromMenu.current) return;
     if (view === "checking") checking.current?.focus();
-    // ponytail: the card already owns a search landmark; thread a ref if it stops owning that input.
+    // The card renders its search box inside a search landmark; fall back to the detail row if it ever does not.
     if (view === "card") (detail.current?.querySelector<HTMLInputElement>('[role="search"] input') ?? detail.current)?.focus();
     if (view === "preview") detail.current?.querySelector<HTMLElement>('[role="alertdialog"]')?.focus();
     if (view === "idle") returnFocus.current = true;
