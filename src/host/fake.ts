@@ -26,8 +26,8 @@
 //   provider; and a trade still without a quote currency or an asset to take one from asks a
 //   provider for it (`fetch_provider_quote_ccy`). Both provider requests are recorded in
 //   `providerRequests` (no call the add-on makes should ever need one). A blank currency on a row
-//   that ends without one is an error. `isDraft`, `forceImport`, `isExternal`, `metadata` and
-//   `comment` are echoed. Rows whose record ID is stored are flagged duplicates; tests can mark
+//   that ends without one is an error. `isDraft`, `forceImport`, `isExternal`, `metadata`,
+//   `comment` and `description` are echoed. Rows whose record ID is stored are flagged duplicates; tests can mark
 //   rows invalid or tamper;
 // - `import([])` resolves with `success: false` ("Account is required for all activities."); a row
 //   with `isDraft: true` is stored DRAFT; `forceImport: true` skips the duplicate check; decimal
@@ -170,6 +170,7 @@ export interface FakeRow {
   currency: string;
   needsReview: boolean;
   comment: string | null;
+  description?: string | null;
   sourceRecordId: string | null;
   metadata: Record<string, unknown> | null;
   /** When it was stored (3.14.0: `Utc::now().to_rfc3339()` per row, as text): the listing's tie-break after the date, then the ID. */
@@ -279,7 +280,7 @@ const DECIMAL_FIELDS = ["quantity", "unitPrice", "amount", "fee", "tax", "fxRate
 type DecimalField = (typeof DECIMAL_FIELDS)[number];
 /** Its required text fields, and the optional ones (`Option<String>`): null or absent is none. */
 const REQUIRED_TEXT = ["date", "symbol", "activityType", "currency"] as const;
-const OPTIONAL_TEXT = ["id", "accountId", "accountName", "assetId", "subtype", "comment", "sourceRecordId", "sourceSystem", "exchangeMic", "quoteCcy", "instrumentType", "quoteMode", "symbolName", "isin"] as const;
+const OPTIONAL_TEXT = ["id", "accountId", "accountName", "assetId", "subtype", "comment", "description", "sourceRecordId", "sourceSystem", "exchangeMic", "quoteCcy", "instrumentType", "quoteMode", "symbolName", "isin"] as const;
 
 /** A row of a request as 3.14.0 decodes it: the row as sent, and each decimal as rust_decimal reads it (null when absent). */
 interface DecodedRow {
@@ -448,7 +449,7 @@ export class FakeHost implements HostPort {
   addForeignRow(accountId: string, over: Partial<FakeRow> = {}): FakeRow {
     const r: FakeRow = {
       id: this.newId("row"), accountId, assetId: null, activityType: "DEPOSIT", subtype: null, status: "POSTED", date: "2026-11-10T03:30:00+00:00",
-      quantity: null, unitPrice: null, amount: "100", fee: "0", tax: "0", currency: "INR", needsReview: false, comment: null,
+      quantity: null, unitPrice: null, amount: "100", fee: "0", tax: "0", currency: "INR", needsReview: false, comment: null, description: null,
       sourceRecordId: null, metadata: null, createdAt: this.createdAt(), seq: ++this.seq, ...over,
     };
     this.rows.push(r);
@@ -1053,6 +1054,7 @@ export class FakeHost implements HostPort {
         date: canonicalSeconds(seconds).replace(/Z$/, "+00:00"), quantity: trade ? text(dec.quantity) : null, unitPrice: trade ? text(dec.unitPrice) : null,
         amount: text(dec.amount), fee: text(dec.fee) ?? "0", tax: text(dec.tax) ?? "0", currency: currencyOf.get(r)!, needsReview,
         comment: typeof r.comment === "string" ? r.comment : null,
+        description: typeof r.description === "string" && rustTrim(r.description) !== "" ? r.description : null,
         sourceRecordId: typeof r.sourceRecordId === "string" && r.sourceRecordId.trim() ? PREFIX + r.sourceRecordId.trim() : null, metadata, createdAt: this.createdAt(), seq: ++this.seq,
       };
       this.rows.push(row);

@@ -888,22 +888,22 @@ test("C26: the fake's checkImport flags a repeated record ID within one submissi
   assert.throws(() => importPayload([row], checked.slice(0, 2)), (e: unknown) => (e as { code?: string }).code === "check-import-ids");
 });
 
-test("3.14: a stored source record ID still matches despite changed notes; distinct IDs with the same notes stay distinct", async () => {
+test("3.14: a stored source record ID still matches despite changed notes and description; distinct IDs with the same text stay distinct", async () => {
   const host = new FakeHost();
   const acct = host.addAccount();
-  const row = { accountId: acct.id, activityType: "DEPOSIT", symbol: "", amount: "1", fee: "0", tax: "0", currency: "INR", date: "2026-11-16T03:30:01Z", isDraft: false, isValid: true, sourceRecordId: "r1", comment: "STT" } as ImportRow;
+  const row = { accountId: acct.id, activityType: "DEPOSIT", symbol: "", amount: "1", fee: "0", tax: "0", currency: "INR", date: "2026-11-16T03:30:01Z", isDraft: false, isValid: true, sourceRecordId: "r1", comment: "STT", description: "Cash rounding" } as ImportRow;
   assert.equal((await host.importActivities([row])).summary?.imported, 1);
   const [stored] = host.addonRows(acct.id);
-  const checked = await host.checkImport([{ ...row, comment: "Rounding" }, { ...row, sourceRecordId: "r2" }]);
+  const checked = await host.checkImport([{ ...row, comment: "changed notes", description: "changed title" }, { ...row, sourceRecordId: "r2" }]);
   assert.equal(checked[0].duplicateOfId, stored.id);
   assert.deepEqual(checked[0].warnings, { _duplicate: ["Duplicate activity already exists"] });
   const second = checked[1] as Record<string, unknown>;
   assert.equal(second.duplicateOfId, undefined);
   assert.equal(second.duplicateOfLineNumber, undefined);
   assert.equal(second.warnings ?? null, null);
-  assert.equal((await host.importActivities([{ ...row, comment: "Rounding" }, { ...row, sourceRecordId: "r2" }])).summary?.imported, 1);
-  assert.deepEqual(host.addonRows(acct.id).map((r) => [r.sourceRecordId, r.comment]), [
-    ["addon:pms-importer:r1", "STT"], ["addon:pms-importer:r2", "STT"],
+  assert.equal((await host.importActivities([{ ...row, comment: "changed notes", description: "changed title" }, { ...row, sourceRecordId: "r2" }])).summary?.imported, 1);
+  assert.deepEqual(host.addonRows(acct.id).map((r) => [r.sourceRecordId, r.comment, r.description]), [
+    ["addon:pms-importer:r1", "STT", "Cash rounding"], ["addon:pms-importer:r2", "STT", "Cash rounding"],
   ]);
 });
 

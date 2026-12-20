@@ -344,6 +344,13 @@ test("browser s01, s09, s11c–d, s13: inception, first run, check screen, impor
   assert.equal(scr.period, "These files cover 16/11/2026 to 19/11/2026.");
   const accountId = await accountOf();
   assert.equal(await h((id) => window.harness.addonRows(id), accountId), 20);
+  const labels = await h((id) => JSON.parse(window.harness.snapshot()).rows.filter((r) => r.accountId === id && r.description !== null).map((r) => [r.description, r.comment]), accountId);
+  assert.deepEqual(labels.sort(), [
+    ["Cash rounding", "+₹0.001 · brings cash to the PMS Bank Book balance for 18/11/2026"],
+    ["Cash rounding", "+₹0.0081 · brings cash to the PMS Bank Book balance for 17/11/2026"],
+    ["Cash rounding", "−₹0.0003 · brings cash to the PMS Bank Book balance for 19/11/2026"],
+    ["Cash rounding", "−₹0.0011 · brings cash to the PMS Bank Book balance for 16/11/2026"],
+  ].sort());
   // Re-dropping asks nothing again: straight to the check screen, nothing new (the checkpoint stays).
   const { scr: redrop } = await imports("s04-redrop", "s01 again", { files: S01(), firstRun: false, sent: 0, checkpoint: false });
   assert.ok(!redrop.summary.includes(UNIMPORTED_LISTINGS));

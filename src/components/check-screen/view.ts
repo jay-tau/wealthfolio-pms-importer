@@ -5,14 +5,13 @@
 // add-on computes. The list of listings without recorded imports also shows the statement's security
 // names. The view excludes statement figures, ISINs, client codes and file names (spec §10).
 
-import type { CheckId, CheckStatus, Finding } from "../../core/index.ts";
+import { type CheckId, type CheckStatus, type Finding, day } from "../../core/index.ts";
 import { type Blocker, type ChangeBlock, type ConfirmResult, type Evaluation, type ForgetOutcome, type HostDeps, type ReleaseOutcome, PendingHolds, blockerText } from "../../host/index.ts";
 import { CONFIRM_REFUSED } from "../first-run/texts.ts";
 import { type Drop, REPORT_NAMES, type ReportKind } from "../../wealthspectrum/index.ts";
 import { CHECK_HINTS, FINDING_HINTS, FORGET_OUTCOMES, RELEASE_OUTCOMES, STATUS_LABELS, TEXT, plural } from "./texts.ts";
 
-/** A day as the screen shows it: DD/MM/YYYY. */
-export const day = (d: string): string => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
+export { day } from "../../core/index.ts";
 
 /** The reports a drop is made of, in the order the checklist lists them, and when each is needed. */
 export const REPORTS: readonly { kind: ReportKind; need: "required" | "sale" | "pending" | "optional" }[] = [

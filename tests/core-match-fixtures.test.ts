@@ -105,17 +105,19 @@ function tradeIdAnywhere(trade: string): string {
 const planView = (a: DropAnalysis) =>
   a.plan.map((p, i) => ({
     date: p.localDate, order: p.order, instant: p.instant, rowDate: p.row.date, type: p.row.activityType, subtype: p.row.subtype, isExternal: p.row.isExternal,
-    amount: p.row.amount, comment: p.row.comment, recordId: p.row.sourceRecordId, status: a.alreadyImported.includes(i) ? "already-imported" : "new",
+    amount: p.row.amount, comment: p.row.comment, description: p.row.description, recordId: p.row.sourceRecordId, status: a.alreadyImported.includes(i) ? "already-imported" : "new",
   }));
 const expectedPlanView = (d: Drop) => {
   const id = idsOf(d);
   return d.acts.map((a) => {
     const amount = a.rounding !== undefined ? D(a.rounding).abs().toString() : a.sttOf ? d.table[a.sttOf].stt : a.trade ? d.table[a.trade].amount : a.amount!;
-    const comment = a.rounding !== undefined ? "Rounding" : a.sttOf ? "STT" : "WealthSpectrum import";
+    const comment = a.rounding !== undefined
+      ? `${a.rounding.startsWith("-") ? "−" : "+"}₹${amount} · brings cash to the PMS Bank Book balance for ${a.date.slice(8)}/${a.date.slice(5, 7)}/${a.date.slice(0, 4)}`
+      : a.sttOf ? "STT" : "WealthSpectrum import";
     if (a.amount !== undefined) assert.equal(a.amount, amount, `${a.date} ${a.order}: amount`);
     return {
       date: a.date, order: a.order, instant: kolkataInstant(a.date, a.order), rowDate: `${a.date}T09:00:${String(a.order).padStart(2, "0")}+05:30`, type: a.type, subtype: a.subtype, isExternal: a.isExternal,
-      amount, comment, recordId: id(a), status: a.status!,
+      amount, comment, description: a.rounding !== undefined ? "Cash rounding" : undefined, recordId: id(a), status: a.status!,
     };
   });
 };

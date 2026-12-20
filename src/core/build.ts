@@ -57,7 +57,9 @@ export interface ActivityRow {
   date: string;
   /** Rounding CREDITs only: an internal flow (spec §3.4). */
   isExternal?: false;
-  comment: "WealthSpectrum import" | "STT" | "Rounding";
+  /** Rounding only: Wealthfolio's activity list title. */
+  description?: string;
+  comment: string;
   metadata?: TradeMetadata;
   sourceRecordId: string;
   isDraft: false;

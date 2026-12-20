@@ -189,7 +189,16 @@ date d in [from, to]:
 
 If non-zero, it's one activity on d: FEE for a negative value, CREDIT with subtype `REFUND` and
 `isExternal: false` for a positive one (internal, not an external flow; confirmed by the spike),
-comment "Rounding". Amounts are sent as positive magnitudes. It doesn't depend on how the PMS
+description (Wealthfolio's activity list title) `Cash rounding`. Its comment (Wealthfolio's notes)
+is the exact signed amount and the reason: `+₹0.0034 · brings cash to the PMS Bank Book balance for 16/11/2026`
+for a CREDIT, or `−₹0.0034 · brings cash to the PMS Bank Book balance for 16/11/2026` for a FEE.
+The sign is `+` or U+2212 `−`, the amount is the `Decimal`'s own string without rounding or padding,
+and the date is `DD/MM/YYYY`, as on the check screen. Amounts are sent as positive magnitudes.
+Roundings imported before this change keep the title `Rounding`. Imported on 3.14.0, they have no
+description, and the list shows their comment. Imported on 3.13 and upgraded, 3.14.0's migration
+copied their comment into the description (`crates/storage-sqlite/migrations/2026-11-29-000001_activity_description`,
+for CSV-sourced rows, which include add-on imports). Either way 3.14.0's import sets a description only
+when it creates an activity, and the add-on never re-sends a stored row. It doesn't depend on how the PMS
 arrived at its cash: settled(d) is Wealthfolio's exact cash and the Balance is the printed one, so
 after each ledger date's rounding Wealthfolio's cash is the printed Balance. It takes up the day's
 difference between the PMS's cash and the exact amounts (₹0.0248 on the made-up day with both
@@ -397,7 +406,8 @@ check screen says "Matches the statement up to <to>".
 | `isExternal` | — | — | — | false on CREDIT only |
 | `currency` | INR | INR | INR | INR |
 | `date` | §3.7 | §3.7 | §3.7 | §3.7 |
-| `comment` | "WealthSpectrum import" | "STT" | "WealthSpectrum import" | "Rounding" |
+| `description` | — | — | — | "Cash rounding" |
+| `comment` | "WealthSpectrum import" | "STT" | "WealthSpectrum import" | `+₹<amount> · brings cash to the PMS Bank Book balance for <DD/MM/YYYY>` (CREDIT), `−₹<amount> · brings cash to the PMS Bank Book balance for <DD/MM/YYYY>` (FEE); §3.4 |
 | add-on metadata | `{ settlementDate, stt, settlementAmount, nameHash }` | — | — | — |
 | `sourceRecordId` | §4.3 | §4.3 | §4.3 | §4.3 |
 
@@ -415,7 +425,8 @@ used: what's sent is the rule below.
 Before anything is sent, every row `checkImport` returns must still carry what the add-on sent: the
 type, account, currency, subtype, symbol and exchange (absent, null and `""` alike), the asset ID
 when one was sent (dropped or changed alike count), the same instant (the `date` text may be
-written another way), the external flag when one was sent, and the add-on's metadata (compared with
+written another way), the external flag when one was sent, the description when one was sent
+(a missing or changed echo counts), and the add-on's metadata (compared with
 its keys sorted, as the core compares stored metadata: Wealthfolio 3.14.0 keeps JSON keys in the
 order it got them, but nothing here relies on that). A row changed in any of these fails the whole
 import before `import` is called, as an invalid row does: the read-back would only find it after it
@@ -424,7 +435,7 @@ was stored.
 The rows sent to `import` are the planned rows themselves, exact decimal strings, `isDraft: false`
 and all, with one resolution of `checkImport`'s added: the asset ID it found for a trade sent
 without one. Nothing else it returns is copied, so a returned draft flag (3.14.0 stores a draft
-DRAFT), `forceImport` (which skips its duplicate check), comment, quote currency or FX rate never
+DRAFT), `forceImport` (which skips its duplicate check), comment, description, quote currency or FX rate never
 reaches `import`. That resolved asset is checked first (§5): each traded ISIN's rows to send, and its
 trades in the plan already stored, must be on one asset, or all on none yet (a new asset `import`
 creates), no asset may be under two ISINs (every listing's own asset, recorded or recovered,
@@ -1123,7 +1134,8 @@ the `isins` index for the mapped ISINs).
   SHA-256 of the full normalised plan (every row the drop stores or finds already stored, in
   record-ID order, with each row's local date and same-day order rather than its instant, §3.7; a
   trade's asset hashed as its listing's symbol, exchange and instrument type, so it doesn't change
-  when the host learns the asset ID but does when the listing sent with the rows changes). Without
+  when the host learns the asset ID but does when the listing sent with the rows changes).
+  Comments and descriptions are not hashed or compared by C11. Without
   bindings it's small and fixed-size; `assets` grows with the ISINs bound, and the size gate (above)
   budgets every one. `submittedAt` (whole epoch milliseconds) is the submitted mark, `submissionId`
   that submission's own identity (a random UUID; as a generation, 1 to 64 ASCII letters, digits,

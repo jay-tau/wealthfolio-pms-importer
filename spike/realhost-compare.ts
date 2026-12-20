@@ -69,6 +69,8 @@ export function comparePortfolio(
       }
       if (!isDeepStrictEqual(metadata, w.metadata)) return { row, field: "metadata" };
       if (a.notes !== w.comment) return { row, field: "notes" };
+      // 3.14.0 stores a blank description as none (stored_description), so the column is SQL null or exact text.
+      if (a.description !== (w.description ?? null)) return { row, field: "description" };
     }
   });
   const activities = new Map(expected.activities?.map((a) => [a.sourceRecordId?.replace(PREFIX, ""), a]));
