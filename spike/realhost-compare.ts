@@ -3,7 +3,6 @@ import { instantSeconds, type FifoResult } from "../src/core/index.ts";
 import { Fraction } from "../src/core/fraction.ts";
 import { holdingsMatch } from "../src/host/index.ts";
 import type { FakeRow } from "../src/host/fake.ts";
-import { rustTrim } from "../src/host/identity.ts";
 import { Decimal } from "../src/wealthspectrum/index.ts";
 
 type Row = Record<string, unknown>;
@@ -70,8 +69,8 @@ export function comparePortfolio(
       }
       if (!isDeepStrictEqual(metadata, w.metadata)) return { row, field: "metadata" };
       if (a.notes !== w.comment) return { row, field: "notes" };
-      const description = typeof a.description === "string" && rustTrim(a.description) !== "" ? a.description : null;
-      if (description !== (w.description ?? null)) return { row, field: "description" };
+      // 3.14.0 stores a blank description as none (stored_description), so the column is SQL null or exact text.
+      if (a.description !== (w.description ?? null)) return { row, field: "description" };
     }
   });
   const activities = new Map(expected.activities?.map((a) => [a.sourceRecordId?.replace(PREFIX, ""), a]));

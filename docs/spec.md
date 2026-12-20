@@ -197,7 +197,7 @@ and the date is `DD/MM/YYYY`, as on the check screen. Amounts are sent as positi
 Roundings imported before this change keep the title `Rounding`. Imported on 3.14.0, they have no
 description, and the list shows their comment. Imported on 3.13 and upgraded, 3.14.0's migration
 copied their comment into the description (`crates/storage-sqlite/migrations/2026-11-29-000001_activity_description`,
-for CSV-sourced rows, which include add-on imports). Either way 3.14.0 sets a description only
+for CSV-sourced rows, which include add-on imports). Either way 3.14.0's import sets a description only
 when it creates an activity, and the add-on never re-sends a stored row. It doesn't depend on how the PMS
 arrived at its cash: settled(d) is Wealthfolio's exact cash and the Balance is the printed one, so
 after each ledger date's rounding Wealthfolio's cash is the printed Balance. It takes up the day's
