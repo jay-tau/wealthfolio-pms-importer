@@ -53,11 +53,10 @@ test("package.json and manifest.json agree", () => {
   assert.equal(manifest.main, pkg.main);
   assert.equal(manifest.sdkVersion, "3.14.0");
   assert.equal(manifest.minWealthfolioVersion, "3.14.0");
-  for (const [name, range] of Object.entries(manifest.hostDependencies)) {
-    assert.equal(pkg.peerDependencies[name], range, name);
-  }
+  // The host provides every one of these to the add-on at run time; none may go missing from either.
+  assert.deepEqual(manifest.hostDependencies, pkg.peerDependencies);
   for (const name of ["@wealthfolio/addon-sdk", "@wealthfolio/ui"]) {
-    assert.equal(pkg.peerDependencies[name], "^3.14.0", name);
+    assert.equal(manifest.hostDependencies[name], "^3.14.0", name);
     assert.equal(pkg.devDependencies[name], "^3.14.0", name);
   }
   assert.equal(pkg.devDependencies["@wealthfolio/addon-dev-tools"], "^3.14.0");

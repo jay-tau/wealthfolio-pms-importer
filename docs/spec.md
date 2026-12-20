@@ -725,9 +725,10 @@ without uninstalling it to regain access.
   trade that sits, at the moment Change checks, in an archived account with no add-on record is
   invisible to the check, however it got there. Examples: an import stopped before recording the
   asset, and its trade was then moved to an account that is archived, while the source account was
-  forgotten or deleted; or the add-on was reinstalled (which clears its storage, including asset
-  bindings and records), the same listing was confirmed again, and the account holding its trades
-  is archived. Plain Change can then switch the listing while that trade stays on the old asset.
+  forgotten or deleted; or the add-on was reinstalled (which, as a best effort on that device,
+  clears its storage, including asset bindings and records), the same listing was confirmed again,
+  and the account holding its trades is archived. Plain Change can then switch the listing while
+  that trade stays on the old asset.
   The check also reads the accounts one at a time, so a change made in Wealthfolio while it runs
   (an account archived during its activity read, or a trade moved between accounts it reads at
   different times) can go unseen too; it detects archive changes only between its own snapshots.

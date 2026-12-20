@@ -17,7 +17,9 @@ export function sdkPort(api: Api, assets?: Pick<NonNullable<AddonContext["assets
     listActivities: async (accountId) => (await api.activities.getAll(accountId)) as unknown as HostActivity[],
     checkImport: async (rows) => (await api.activities.checkImport(rows as unknown as Parameters<Api["activities"]["checkImport"]>[0])) as unknown as CheckedRow[],
     importActivities: async (rows) => (await api.activities.import(rows as unknown as Parameters<Api["activities"]["import"]>[0])) as unknown as ImportResult,
-    holdings: async (accountId) => (await api.portfolio.getHoldings(accountId)) as unknown as HostHolding[],
+    // 3.14.0's bridge reads the plain string "TOTAL" as every account (addons-runtime-context.ts,
+    // LEGACY_PORTFOLIO_ACCOUNT_ID), so the account is named by an explicit scope.
+    holdings: async (accountId) => (await api.portfolio.getHoldings({ type: "account", accountId })) as unknown as HostHolding[],
     onUpdateComplete: (handler) => api.events.portfolio.onUpdateComplete(() => handler()),
     onUpdateError: (handler) => api.events.portfolio.onUpdateError(() => handler()),
     loadExchangeTable: async () => {

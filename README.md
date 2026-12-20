@@ -146,9 +146,11 @@ Symbol mapping**. The table shows which symbols are configured. Keep **Automatic
 to see Symbol mapping, and keep the contract multiplier at **1**. Leave the exchange, currency and
 instrument type as they are. Changing these settings can block imports that use that security.
 
-As a last resort, uninstalling the add-on in Wealthfolio 3.14.0 deletes all of its saved data,
-including every listing, account choice and import history. The imported activities stay in
-Wealthfolio. Use **Install from File** over the existing add-on to upgrade and keep its saved data.
+As a last resort, uninstalling the add-on deletes its saved data on this device, including every
+listing, account choice and import history. Wealthfolio 3.14.0 does this as a best effort: if the
+deletion fails, the uninstall still finishes, and the deletion isn't synced to other devices. The
+imported activities stay in Wealthfolio. Installing over the existing add-on with **Install from
+File** upgrades it and keeps its saved data.
 
 ### Privacy
 

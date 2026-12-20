@@ -893,10 +893,18 @@ test("3.14: a stored source record ID still matches despite changed notes; disti
   const acct = host.addAccount();
   const row = { accountId: acct.id, activityType: "DEPOSIT", symbol: "", amount: "1", fee: "0", tax: "0", currency: "INR", date: "2026-11-16T03:30:01Z", isDraft: false, isValid: true, sourceRecordId: "r1", comment: "STT" } as ImportRow;
   assert.equal((await host.importActivities([row])).summary?.imported, 1);
+  const [stored] = host.addonRows(acct.id);
   const checked = await host.checkImport([{ ...row, comment: "Rounding" }, { ...row, sourceRecordId: "r2" }]);
-  assert.deepEqual(checked.map((r) => typeof r.duplicateOfId === "string"), [true, false]);
+  assert.equal(checked[0].duplicateOfId, stored.id);
+  assert.deepEqual(checked[0].warnings, { _duplicate: ["Duplicate activity already exists"] });
+  const second = checked[1] as Record<string, unknown>;
+  assert.equal(second.duplicateOfId, undefined);
+  assert.equal(second.duplicateOfLineNumber, undefined);
+  assert.equal(second.warnings ?? null, null);
   assert.equal((await host.importActivities([{ ...row, comment: "Rounding" }, { ...row, sourceRecordId: "r2" }])).summary?.imported, 1);
-  assert.deepEqual(host.addonRows(acct.id).map((r) => r.comment), ["STT", "STT"]);
+  assert.deepEqual(host.addonRows(acct.id).map((r) => [r.sourceRecordId, r.comment]), [
+    ["addon:pms-importer:r1", "STT"], ["addon:pms-importer:r2", "STT"],
+  ]);
 });
 
 test("C27: the SDK port forwards includeArchived and each account's scope as 3.14.0's bridge expects", async () => {
@@ -919,12 +927,15 @@ test("C27: the SDK port forwards includeArchived and each account's scope as 3.1
   await port.listAccounts();
   await port.listActivities("acct-1");
   await port.holdings("acct-1");
+  // 3.14.0's bridge reads the plain string "TOTAL" as every account; a scope names this one.
+  await port.holdings("TOTAL");
   await port.checkImport([{ sourceRecordId: "r" } as ImportRow]);
   assert.equal(await port.timezone(), "Asia/Kolkata");
   await port.assetProfile("asset-1");
   assert.deepEqual(seen.map(([n, a]) => [n, a.length ? a : null]), [
-    ["accounts.getAll", [true]], ["activities.getAll", ["acct-1"]], ["portfolio.getHoldings", ["acct-1"]], ["activities.checkImport", [[{ sourceRecordId: "r" }]]],
-    ["settings.get", null], ["assets.getProfile", ["asset-1"]],
+    ["accounts.getAll", [true]], ["activities.getAll", ["acct-1"]],
+    ["portfolio.getHoldings", [{ type: "account", accountId: "acct-1" }]], ["portfolio.getHoldings", [{ type: "account", accountId: "TOTAL" }]],
+    ["activities.checkImport", [[{ sourceRecordId: "r" }]]], ["settings.get", null], ["assets.getProfile", ["asset-1"]],
   ]);
 });
 
