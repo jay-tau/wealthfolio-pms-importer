@@ -1313,6 +1313,31 @@ for (const action of ["Change", "Fix"]) test(`browser listings: an initial ${act
   assert.equal(await settings.getByText(reason, { exact: false }).count(), 0);
 });
 
+test("browser listings: closing a filtered card skips another row's notice above the table", { skip }, async () => {
+  await reset();
+  await h((isin) => window.harness.seedSettingsListings([
+    { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD" },
+    { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "EXAMPLE POWER LTD" },
+    { isin: isin.ETF, symbol: "EXETF", exchangeMic: "XNSE", name: "EXAMPLE ETF" },
+  ]), ISIN);
+  const settings = frame.getByRole("region", { name: "Settings" });
+  // POW's initial check is refused; once POW is filtered out, its refusal shows above the table.
+  await waitAction(ISIN.POW);
+  await h(() => window.harness.failNext("listAccounts"));
+  await changeListing(ISIN.POW);
+  await mappingRow(ISIN.POW).getByText("A call to Wealthfolio failed (accounts.getAll).", { exact: true }).waitFor();
+  await waitAction(ISIN.IND);
+  await clickAction(ISIN.IND);
+  const picker = mappingRow(ISIN.IND).locator("[data-listing-card]");
+  await picker.waitFor();
+  await onlyTicker("EXETF");
+  await settings.locator(`[data-mapping-refusal="${ISIN.POW}"] [data-row-notice]`).waitFor();
+  assert.equal(await picker.isVisible(), true);
+  await mappingRow(ISIN.IND).getByRole("button", { name: "Close", exact: true }).click();
+  await frame.waitForFunction((isin) => document.querySelector(`[data-mapping="${isin}"]`)?.hidden === true, ISIN.IND);
+  assert.equal(await focusTarget(ISIN.IND), "table");
+});
+
 for (const action of ["Change", "Fix"]) test(`browser listings: closing a filtered card focuses the table once (${action})`, { skip }, async () => {
   await reset();
   if (action === "Change") {

@@ -299,9 +299,8 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
     latest.current++;
     rowRead.current?.abort();
     // Close is a new focus action, even when a write turn ended the menu request.
-    if (returning) focusRequest.current = true;
+    focusRequest.current = returning;
     returnOnIdle.current = returning;
-    if (!returning) focusRequest.current = false;
     setPhase("idle");
     setPreview(undefined);
   };
