@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { HOST_DEPENDENCIES } from "@wealthfolio/addon-sdk/host-dependencies";
 import { PERMISSION_CATEGORIES } from "@wealthfolio/addon-sdk/permissions";
 
 const manifest = JSON.parse(await readFile("manifest.json", "utf8"));
@@ -53,8 +54,10 @@ test("package.json and manifest.json agree", () => {
   assert.equal(manifest.main, pkg.main);
   assert.equal(manifest.sdkVersion, "3.14.0");
   assert.equal(manifest.minWealthfolioVersion, "3.14.0");
-  // The host provides every one of these to the add-on at run time; none may go missing from either.
-  assert.deepEqual(manifest.hostDependencies, pkg.peerDependencies);
+  // The SDK's list of what the host provides at run time, which vite.config.ts keeps out of the
+  // bundle: the manifest and the peer dependencies declare all of it, at the SDK's ranges.
+  assert.deepEqual(manifest.hostDependencies, HOST_DEPENDENCIES);
+  assert.deepEqual(pkg.peerDependencies, HOST_DEPENDENCIES);
   for (const name of ["@wealthfolio/addon-sdk", "@wealthfolio/ui"]) {
     assert.equal(manifest.hostDependencies[name], "^3.14.0", name);
     assert.equal(pkg.devDependencies[name], "^3.14.0", name);
