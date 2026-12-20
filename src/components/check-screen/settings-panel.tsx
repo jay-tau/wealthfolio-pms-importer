@@ -14,7 +14,7 @@ import {
   listMappings, listingOwnerKey, readListing, readMappingDetails, readMappingStatuses, readRecord, readSettingsAccounts, releaseBatch, sameListing, searchListings, serializeListing, suggestListings,
 } from "../../host/index.ts";
 import { ListingCard, type ListingPick } from "../first-run/listing-card.tsx";
-import { COLUMNS, STATUSES, STATUS_ORDER, type Column, type FilterColumn, type Filters, type Sort, cycleSort, filterChip, filterLabel, listingStatus, listingValue, listingValues, matchesFilters, setFilter, sortListings, toggleFilter } from "./listing-table-state.ts";
+import { COLUMNS, STATUSES, STATUS_ORDER, type Column, type FilterColumn, type Filters, type Sort, cycleSort, filterChip, filterLabel, filterSelection, listingStatus, listingValue, listingValues, matchesFilters, setFilter, sortListings, toggleFilter, toggleFilterAll } from "./listing-table-state.ts";
 import { RELEASE_OUTCOMES, TEXT } from "./texts.ts";
 import { changeBlockText, changeText, forgetText, releaseText } from "./view.ts";
 
@@ -94,18 +94,9 @@ function FilterMenu({ column, rows, filters, onFilter, onSort, disabled }: {
   const displayed = [...values, ...stale].sort((a, b) => a.label.localeCompare(b.label));
   const matches = displayed.filter(({ label }) => label.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
   const selectable = matches.map(({ value }) => value);
-  const all = selectable.length > 0 && (selected === undefined || selectable.every((value) => selected.includes(value)));
-  const some = selected === undefined ? selectable.length > 0 : selectable.some((value) => selected.includes(value));
-  const selectAll = () => {
-    if (!search) { onFilter(column, all ? [] : stale.length ? selectable : undefined); return; }
-    const current = new Set(selected ?? available);
-    for (const value of selectable) {
-      if (all) current.delete(value);
-      else current.add(value);
-    }
-    onFilter(column, available.length === current.size && available.every((value) => current.has(value)) ? undefined : [...current]);
-  };
-  const filter = (key: FilterColumn, value: string) => onFilter(key, toggleFilter(filters, key, value, key === "Status" ? [...STATUS_ORDER] : displayed.map(({ value }) => value))[key]);
+  const { checked: all, indeterminate } = filterSelection(selected, selectable);
+  const selectAll = () => onFilter(column, toggleFilterAll(filters, column, available, selectable, Boolean(search))[column]);
+  const filter = (key: FilterColumn, value: string) => onFilter(key, toggleFilter(filters, key, value, key === "Status" ? [...STATUS_ORDER] : available)[key]);
   const clear = () => {
     onFilter(column, undefined);
     if (column === "Ticker") onFilter("Status", undefined);
@@ -135,7 +126,7 @@ function FilterMenu({ column, rows, filters, onFilter, onSort, disabled }: {
         </div>
         <div className="max-h-56 overflow-y-auto">
           <label className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 hover:bg-muted">
-            <Checkbox aria-label="Select all" checked={all} indeterminate={some && !all} disabled={disabled || selectable.length === 0} onCheckedChange={selectAll} />
+            <Checkbox aria-label="Select all" checked={all} indeterminate={indeterminate} disabled={disabled || selectable.length === 0} onCheckedChange={selectAll} />
             <span>Select all</span>
           </label>
           {matches.map(({ value, label, count }) => checkbox(column, value, label, count))}
@@ -177,7 +168,7 @@ function ConfirmationNotice({ result, reimport, isin, mapping = true, off, onDis
  * search too; only the card's latest search shows. A confirmation's refusal stays on the card until
  * the next search or confirmation; a change closes it.
  */
-function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden, unavailable, confirmation, fixNotice, onFixNotice, onAccountsRead, onOpen, onPhase, onConfirmation, onBusy, rowReads, readSignal, onReadFailure, isCurrent, canOpen, dropId }: {
+function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden, unavailable, refusal, confirmation, fixNotice, onRefusal, onFixNotice, onAccountsRead, onOpen, onPhase, onConfirmation, onBusy, rowReads, readSignal, onReadFailure, isCurrent, canOpen, dropId }: {
   deps: HostDeps;
   row: MappingStatus;
   block?: ChangeBlock;
@@ -187,8 +178,10 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
   off: boolean;
   hidden: boolean;
   unavailable: boolean;
+  refusal?: string;
   confirmation: Confirmation | undefined;
   fixNotice: ReactNode;
+  onRefusal: (text?: string) => void;
   onFixNotice: (notice: FixNotice) => void;
   onAccountsRead: (snapshot: SettingsAccounts, signal: AbortSignal, turnSignal?: AbortSignal) => void;
   onOpen: () => void;
@@ -206,7 +199,6 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
   const { isin, listing, name, locked, archiveReview, prices, bseScrip } = row;
   const [phase, setPhase] = useState<"idle" | "checking" | "open">("idle");
   const showFix = (locked || archiveReview === true) && canFix && phase !== "open";
-  const [said, setSaid] = useState<string | undefined>(undefined);
   const [mode, setMode] = useState<"change" | "fix">("change");
   const [preview, setPreview] = useState<ListingFixReview>();
   const needsArchiveReview = preview && preview.archived.length > 0 && !preview.archivedAcknowledged;
@@ -232,7 +224,6 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
     rowRead.current?.abort();
     expected.current = undefined;
     setPhase("idle");
-    setSaid(undefined);
     setPreview(undefined);
     setCard({ searching: false, search: 0 });
   }, [dropId]);
@@ -271,7 +262,7 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
     if (!canOpen()) return;
     const { active, finish } = startRead();
     expected.current = listing;
-    setSaid(undefined);
+    onRefusal();
     setMode(mode);
     setPhase("checking");
     onOpen();
@@ -279,7 +270,7 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
       const block = await changeBlock(deps.host, listing, deps, active);
       if (!active()) return;
       if (mode === "fix" ? block !== "imported" && block !== "archived" : block !== undefined) {
-        setSaid(block ? changeBlockText(block) : "This listing can now be changed. Use Refresh.");
+        onRefusal(block ? changeBlockText(block) : "This listing can now be changed. Use Refresh.");
         setPhase("idle");
         return;
       }
@@ -287,7 +278,7 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
       search((active) => suggestListings(deps.host, isin, "", undefined, undefined, active));
     } catch (e) {
       if (!active()) return;
-      setSaid(errorText(e));
+      onRefusal(errorText(e));
       setPhase("idle");
     } finally {
       finish();
@@ -428,7 +419,7 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
           </DropdownMenu>
         </TableCell>
       </TableRow>
-      {(bseScrip || phase !== "idle" || said || confirmation || fixNotice) && (
+      {(bseScrip || phase !== "idle" || refusal || confirmation || fixNotice) && (
         <TableRow data-mapping-detail={unavailable ? undefined : isin} hidden={hidden}>
           <TableCell colSpan={COLUMNS.length + 1} className="px-2 pb-2 pt-0">
             <div className="flex flex-col gap-2">
@@ -513,7 +504,7 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
                   </div>
                 </div>
               )}
-              {said && <p role="status" className="text-sm">{said}</p>}
+              {refusal && <p role="status" className="text-sm">{refusal}</p>}
               {phase === "idle" && confirmation && <ConfirmationNotice result={confirmation} off={off} onDismiss={() => onConfirmation()} />}
               {fixNotice}
             </div>
@@ -584,8 +575,10 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
    */
   const [confirming, setConfirming] = useState<string | undefined>(undefined);
   /** An outcome, and the account it's about (kept here, never in the page). */
-  const [outcome, setOutcome] = useState<{ account: string; text: string; dropId: number } | undefined>(undefined);
+  const [outcome, setOutcome] = useState<{ account: string; text: string; dropId: number; releaseId?: number } | undefined>(undefined);
+  const releases = useRef(0);
   const [confirmation, setConfirmation] = useState<(Confirmation & { isin: string }) | undefined>(undefined);
+  const [refusals, setRefusals] = useState<Record<string, string>>({});
   const [fixNotices, setFixNotices] = useState<Record<string, FixNotice>>({});
   const pendingForgets = useRef<ForgottenAccount[]>([]);
   const [accountReadBackFailed, setAccountReadBackFailed] = useState(false);
@@ -600,6 +593,13 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
     else next.delete(isin);
     return next;
   }), []);
+  const onRefusal = (isin: string, text?: string) => setRefusals((current) => {
+    if (text === current[isin]) return current;
+    const next = { ...current };
+    if (text === undefined) delete next[isin];
+    else next[isin] = text;
+    return next;
+  });
   const onFilter = (column: FilterColumn, values: string[] | undefined) =>
     setFilters((current) => setFilter(current, column, values));
 
@@ -614,6 +614,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
 
   useLayoutEffect(() => {
     setConfirmation(undefined);
+    setRefusals({});
   }, [dropId]);
 
   useLayoutEffect(() => {
@@ -748,7 +749,8 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
     setConfirming(undefined);
     const signal = lifetime.current?.signal;
     try {
-      setOutcome({ account: accountId, text: await run(), dropId });
+      const text = await run();
+      setOutcome({ account: accountId, text, dropId, releaseId: text === RELEASE_OUTCOMES.released ? ++releases.current : undefined });
     } catch (e) {
       setOutcome({ account: accountId, text: errorText(e), dropId });
     } finally {
@@ -802,7 +804,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
       })} />;
   };
   return (
-    <section aria-label={TEXT.settingsTitle} aria-busy={disabled || busy || changing} data-settings-release={outcome?.dropId === dropId && outcome.text === RELEASE_OUTCOMES.released ? "" : undefined} className="flex flex-col gap-3 border-t pt-4">
+    <section aria-label={TEXT.settingsTitle} aria-busy={disabled || busy || changing} data-settings-release={outcome?.dropId === dropId ? outcome.releaseId : undefined} className="flex flex-col gap-3 border-t pt-4">
       <h2 className="font-medium">{TEXT.settingsTitle}</h2>
       <p className="text-sm text-muted-foreground">{TEXT.settingsIntro}</p>
       {accountsFailed && <p role="alert" className="text-destructive text-sm">{TEXT.accountsReadFailed}</p>}
@@ -865,6 +867,9 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
         </div>
       </div>
       {(listingsFailed || listingReadBackFailed) && <p role="alert" className="text-destructive text-sm">{TEXT.listingsReadFailed}</p>}
+      {Object.entries(refusals).filter(([isin]) => noticeOutside(isin)).map(([isin, text]) => (
+        <ConfirmationNotice key={isin} result={{ ok: true, text }} isin={isin} mapping={missing(isin)} off={off} onDismiss={() => onRefusal(isin)} />
+      ))}
       {visibleConfirmation && noticeOutside(visibleConfirmation.isin) && (
         <ConfirmationNotice result={visibleConfirmation} isin={visibleConfirmation.isin} mapping={missing(visibleConfirmation.isin)} off={off} onDismiss={() => setConfirmation(undefined)} />
       )}
@@ -910,6 +915,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
                 const shown = rowVisible(row);
                 return <MappingRow key={isin} deps={deps} row={row} block={block} blocked={blocked} canFix={!blocked && !block} notChecked={notChecked} off={off || listingsFailed}
                   hidden={listingsFailed || !shown} unavailable={listingsFailed} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} rowReads={rowReads} readSignal={() => lifetime.current?.signal} onReadFailure={() => setListingReadBackFailed(true)}
+                  refusal={shown && !listingsFailed ? refusals[isin] : undefined} onRefusal={(text) => onRefusal(isin, text)}
                   confirmation={shown && !listingsFailed && visibleConfirmation?.isin === isin ? visibleConfirmation : undefined}
                   fixNotice={shown && !listingsFailed ? renderFixNotice(isin) : null}
                   onAccountsRead={resolvePending} onPhase={onRowPhase}

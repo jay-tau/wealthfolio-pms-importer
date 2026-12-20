@@ -729,7 +729,8 @@ without uninstalling it to regain access.
   precedence when both apply, and its tooltip also names the archive review. The legend names
   all three statuses. The row menu holds Change listing (disabled with its reason when unavailable)
   and Fix listing when the existing checks offer it; either opens the same inline card below the
-  row. The ticker, exchange and ISIN never wrap; only the name may wrap in a narrow panel.
+  row. A refusal from opening either card stays visible when a filter hides its row. The ticker,
+  exchange and ISIN never wrap; only the name may wrap in a narrow panel.
   An add-on buy or sell on its recorded asset ID, or on an
   asset whose profile has its symbol and exchange, locks a listing. Change and Fix listing check
   visible accounts, including those without an add-on record. An open batch, an unfinished
@@ -1783,10 +1784,10 @@ Step 8's reading of the page:
   chips and "N of M listings"; Clear all filters clears them. The count is hidden while listings
   are unavailable; chips stay for retry and are off during writes. A filter with no matches shows
   "No listings match the filters." Filtered-out rows stay mounted and hidden; an open Change or
-  Fix card stays visible whatever the filters. Their result notices, re-import instructions and
+  Fix card stays visible whatever the filters. Their result notices, refusals from opening the card, re-import instructions and
   cleanup warnings stay visible outside the table when the row is filtered out. Sort and filters are component state only: Refresh
   keeps them, leaving the page resets them, and a filter value that disappears keeps its chip
-  and its zero-count option until cleared.
+  and its zero-count option until cleared. A single value's toggle keeps a stale selection; Select all includes it and can clear it.
   On each Settings read, both sections share one read of accounts and their records. Once the turn
   is free, the table reads each applicable account's activities and the profiles of the traded assets.
   When it can still prove which listings can change,

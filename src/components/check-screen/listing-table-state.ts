@@ -71,5 +71,23 @@ export function toggleFilter(filters: Filters, column: FilterColumn, value: stri
   return setFilter(filters, column, available.length === next.length && available.every((v) => selected.has(v)) ? undefined : next);
 }
 
+export function filterSelection(selected: string[] | undefined, displayed: string[]) {
+  const checked = displayed.length > 0 && (selected === undefined || displayed.every((value) => selected.includes(value)));
+  const some = selected === undefined ? displayed.length > 0 : displayed.some((value) => selected.includes(value));
+  return { checked, indeterminate: some && !checked };
+}
+
+export function toggleFilterAll(filters: Filters, column: FilterColumn, available: string[], displayed: string[], searching: boolean): Filters {
+  const selected = filters[column];
+  const { checked } = filterSelection(selected, displayed);
+  if (!searching) return setFilter(filters, column, checked ? [] : displayed.some((value) => !available.includes(value)) ? displayed : undefined);
+  const current = new Set(selected ?? available);
+  for (const value of displayed) {
+    if (checked) current.delete(value);
+    else current.add(value);
+  }
+  return setFilter(filters, column, available.length === current.size && available.every((value) => current.has(value)) ? undefined : [...current]);
+}
+
 export const filterChip = (column: FilterColumn, values: string[]) =>
   `${column}: ${values.length === 1 ? filterLabel(column, values[0]) : `${values.length} selected`}`;

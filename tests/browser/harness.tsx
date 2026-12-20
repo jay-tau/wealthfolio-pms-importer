@@ -13,7 +13,7 @@ import { accountKey, parseRecord, serializeRecord } from "../../src/core/index.t
 import { FakeHost, fakeRandom } from "../../src/host/fake.ts";
 import { type HostDeps, INDEX_KEY, KeyedQueue, PendingHolds, assetOwnerKey, confirmListing, forgetAccount, listingKey, listingNameKey, listingOwnerKey, readListing, realClock, releaseBatch, searchListings, serializeListing } from "../../src/host/index.ts";
 import { ImportPage } from "../../src/pages/import-page.tsx";
-import { EXCHANGE_ASSET, TICKERS, TZ } from "../support/tickers.ts";
+import { EXCHANGE_ASSET, IND, TICKERS, TZ } from "../support/tickers.ts";
 
 /** Today, for the fake and the evaluation: after every fixture date, so nothing is future-dated. */
 const BASE = Date.parse("2027-06-01T00:00:00Z");
@@ -23,6 +23,7 @@ let fastSettingsDeadline = false;
 let analysesUntilHang: number | undefined;
 let fastWorkerDeadline = false;
 let settingsDeadlines = 0;
+const spelling = { seen: false, refused: false, release: null as string | null, importing: false, pending: false };
 const clock = {
   now: () => BASE + Math.floor(performance.now()) + skew,
   monotonic: () => performance.now() + skew,
@@ -169,6 +170,7 @@ function reset(): void {
   renderGate.release();
   for (const waiting of gates.values()) for (const open of waiting) open();
   gates.clear();
+  Object.assign(spelling, { seen: false, refused: false, release: null, importing: false, pending: false });
   host = new FakeHost();
   host.timezoneSetting = TZ;
   host.loadExchangeTable = async () => EXCHANGE_ASSET;
@@ -444,6 +446,7 @@ const harness = {
     renderGate.release();
   },
   refusedWrites: () => refusedWrites,
+  spellingReleasePending: () => { observeSpellingRelease(); return spelling.pending; },
   /** Each call to Wealthfolio takes this long (as a real one does), so each stage shows. */
   setLatency(ms: number) {
     host.hooks.push(async (e) => {
@@ -682,12 +685,37 @@ const harness = {
   },
 };
 
+// ponytail: only the latest spelling release is pending; an import attempt or available Change retires it.
+function observeSpellingRelease() {
+  const settings = document.querySelector('section[aria-label="Settings"]');
+  const refused = document.querySelector('[data-outcome="failed"][data-error="listing-spelling"]') !== null;
+  const importing = document.querySelector("[data-stage]") !== null;
+  const release = settings?.getAttribute("data-settings-release") ?? null;
+  if ((importing && !spelling.importing) || (refused && !spelling.refused) || document.querySelector('[data-outcome="imported"]')) {
+    spelling.pending = false;
+    if (importing && !spelling.importing) spelling.seen = false;
+  }
+  spelling.importing = importing;
+  spelling.refused = refused;
+  if (refused) spelling.seen = true;
+  if (release !== null && release !== spelling.release) {
+    spelling.release = release;
+    if (spelling.seen) spelling.pending = true;
+  }
+  const item = document.querySelector(`[data-change-listing][aria-label="Change listing for ${IND}"]`);
+  const trigger = document.querySelector(`[data-mapping="${IND}"] [data-change-available]`);
+  const card = document.querySelector(`[data-mapping-detail="${IND}"] [data-listing-card]`);
+  const offered = (item && item.getAttribute("aria-disabled") !== "true") || trigger || (card && settings?.getAttribute("aria-busy") !== "true");
+  if (spelling.pending && !refused && offered) spelling.pending = false;
+}
+
 /** Each import stage the page showed, in order (a MutationObserver sees every commit). */
 const stagesSeen: string[] = [];
 new MutationObserver(() => {
   const v = document.querySelector("[data-stage]")?.getAttribute("data-stage");
   if (v && stagesSeen.at(-1) !== v) stagesSeen.push(v);
-}).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-stage"] });
+  observeSpellingRelease();
+}).observe(document, { subtree: true, childList: true, attributes: true });
 const withStages = Object.assign(harness, {
   /** The stages seen since the last call. */
   stages: () => stagesSeen.splice(0),

@@ -11,7 +11,7 @@ import { type Evaluation, type ForgetOutcome, IMPORT_SETTLED_MS, type ReleaseOut
 import { problem, readDrop } from "../src/wealthspectrum/index.ts";
 import { LIMITS } from "../src/wealthspectrum/limits.ts";
 import { CHECK_HINTS, FINDING_HINTS, FORGET_OUTCOMES, IMPORT_STAGES, RELEASE_OUTCOMES, STATUS_LABELS, TEXT } from "../src/components/check-screen/texts.ts";
-import { cycleSort, filterChip, listingStatus, listingValues, matchesFilters, setFilter, sortListings, toggleFilter } from "../src/components/check-screen/listing-table-state.ts";
+import { cycleSort, filterChip, filterSelection, listingStatus, listingValues, matchesFilters, setFilter, sortListings, toggleFilter, toggleFilterAll } from "../src/components/check-screen/listing-table-state.ts";
 import {
   blockerViews, changeBlockText, changeText, checkViews, checklist, day, duration, forgetText, holdLeft, otherViews, releaseText, summary, totals, unrecognisedFiles,
   verdict,
@@ -267,6 +267,26 @@ test("confirmed listings: the sort cycle, value counts, and AND/OR filters", () 
   assert.equal(filterChip("Exchange", ["BSE"]), "Exchange: BSE");
   assert.equal(filterChip("Ticker", ["INFY", "ITC"]), "Ticker: 2 selected");
   assert.equal(filterChip("Status", ["change"]), "Status: Can change");
+});
+
+test("confirmed listings: stale filter values survive single toggles and Select all tracks displayed values", () => {
+  const available = ["NSE"];
+  const displayed = ["BSE", "NSE"];
+  const stale = { Exchange: ["BSE"] };
+  assert.deepEqual(filterSelection(stale.Exchange, displayed), { checked: false, indeterminate: true });
+  const both = toggleFilter(stale, "Exchange", "NSE", available);
+  assert.deepEqual(both, { Exchange: ["BSE", "NSE"] });
+  assert.deepEqual(filterSelection(both.Exchange, displayed), { checked: true, indeterminate: false });
+  assert.deepEqual(toggleFilter(both, "Exchange", "NSE", available), stale);
+  assert.deepEqual(toggleFilterAll(stale, "Exchange", available, displayed, false), both);
+  assert.deepEqual(toggleFilterAll(both, "Exchange", available, displayed, false), { Exchange: [] });
+  assert.deepEqual(filterSelection([], displayed), { checked: false, indeterminate: false });
+  assert.deepEqual(filterSelection(undefined, []), { checked: false, indeterminate: false });
+  assert.deepEqual(toggleFilterAll({}, "Exchange", available, available, false), { Exchange: [] });
+  assert.deepEqual(toggleFilterAll({ Exchange: [] }, "Exchange", available, available, false), {});
+  assert.deepEqual(toggleFilterAll(stale, "Exchange", available, ["NSE"], true), both);
+  assert.deepEqual(toggleFilterAll(both, "Exchange", available, ["NSE"], true), stale);
+  assert.deepEqual(toggleFilterAll({ Exchange: ["NSE"] }, "Exchange", available, ["BSE"], true), { Exchange: ["NSE", "BSE"] });
 });
 
 test("export guidance names the upload field and C1 points to the settings", () => {

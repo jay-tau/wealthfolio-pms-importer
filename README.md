@@ -120,8 +120,9 @@ Click a heading to sort ascending, descending, then back to ticker order (ISIN b
 searching) and **Clear filter**.
 The Ticker menu also sorts and filters by status; the Ticker header shows Status while that sort is active. Filters combine across columns and show removable
 chips and **N of M listings**; **Clear all filters** resets them. An open Change or Fix card stays
-visible. Change and Fix results stay visible even when a filter hides their row. Sort and filters
-stay through Refresh but reset when you leave the page.
+visible. Change and Fix results, including a reason they cannot open, stay visible even when a filter
+hides their row. Sort and filters stay through Refresh but reset when you leave the page. A
+selected value that disappears stays checked with count zero until cleared; Select all includes it.
 
 Before changing a listing with no recorded asset, unarchive any account that holds PMS trades, including after reinstalling the add-on. Wealthfolio hides archived accounts' activities from the add-on.
 
