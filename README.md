@@ -96,7 +96,7 @@ Replace `<version>` with the downloaded version in the command for your platform
 5. **Import.** The button is on only when every check shows Passes or Nothing to check and nothing
    else blocks it. Review the check screen's list of traded listings with no recorded imports.
    Check any wrong listing under **Settings → Confirmed listings** before starting a new import.
-   For a listing that already has imported activities, use **Fix listing…** in Settings.
+   For a listing that already has imported activities, use the locked row’s **⋯ → Fix listing…** in Settings.
    Settings blocks listing changes while an import is unfinished. The page shows each stage. When the check screen says it will wait for
    Wealthfolio's holdings, it waits up to two minutes for them to match the statement before it
    saves the import in the account’s import history. Large drops are checked off the page's thread: you can cancel the check before adding other files.
@@ -109,18 +109,37 @@ Replace `<version>` with the downloaded version in the command for your platform
 
 ### Confirmed listings
 
-Under **Settings → Confirmed listings**, click a column heading to sort the table. It starts in
-ticker order. After a security has imported activities, its row shows **Locked: has imported
-activities**. An unfinished import or Forget blocks changes. If a row says **Not checked yet**,
-select **Change** to check that listing directly before the card opens.
+Under **Settings → Confirmed listings**, the table shows Ticker, Name, Exchange and ISIN. The
+icon before the ticker means **Imported, so locked**, **Can change** or **Check archived accounts**.
+An unfinished import or Forget blocks changes. If a tooltip says **Not checked yet**, choose
+**⋯ → Change listing** on the row to check it directly before the card opens. The same menu
+also offers **Fix listing…** when available. Opening either card moves focus into it; Close or a
+refusal of the initial opening check returns focus to that row’s **⋯** when it is visible and
+enabled. Otherwise, focus goes to a notice already above the table (including a refusal), the
+row’s detail notice if visible and not filtered out, or the Confirmed listings table. A refusal
+when confirming stays on the card; Close still returns focus. A pending focus move is
+cancelled when you focus another control outside that row's **⋯**, card and menu (for example
+its status icon), or leave the add-on. Clicking plain text that leaves focus on the page itself,
+such as the Settings heading, doesn't cancel it.
+
+Click a heading to sort ascending, descending, then back to ticker order (ISIN breaks ties). The
+**▾** beside each heading opens search, checkboxes with counts, **Select all** (search results when
+searching) and **Clear filter**.
+The Ticker menu also sorts and filters by status; the Ticker header shows Status while that sort is active. Filters combine across columns and show removable
+chips and **N of M listings**; **Clear all filters** resets them. An open Change or Fix card stays
+visible. Change and Fix results, including a reason they cannot open, stay visible even when a filter
+hides their row. Sort and filters stay through Refresh but reset when you leave the page. A
+selected value that disappears stays checked with count zero until cleared; Select all includes it.
+Deselecting the last value keeps the filter even when no listings remain. A refusal stays if its
+listing is missing, but clears if a different listing returns for that ISIN.
 
 Before changing a listing with no recorded asset, unarchive any account that holds PMS trades, including after reinstalling the add-on. Wealthfolio hides archived accounts' activities from the add-on.
 
 If you imported on the wrong listing:
 
-1. Under **Settings → Confirmed listings**, choose **Fix listing…**, pick the correct listing,
-   and select **Continue**. A listing with a saved asset needs Fix listing while any account
-   is archived.
+1. Under **Settings → Confirmed listings**, open the row’s **⋯** menu, choose **Fix listing…**,
+   pick the correct listing and select **Continue**. A listing with a saved asset needs Fix
+   listing while any account is archived.
 2. If the guide lists archived accounts, unarchive those holding PMS trades in Wealthfolio and
    select **Check again**. Continue once the list is empty or you can confirm that none of the
    accounts still listed holds PMS trades.
@@ -137,17 +156,18 @@ If you imported on the wrong listing:
 5. Re-import from inception for the accounts whose saved PMS history was forgotten. Accounts
    that only received moved trades have no PMS history to forget or re-import.
 
-If the guide closes, start **Fix listing…** again while the old trades remain. For affected
+If the guide closes, start **⋯ → Fix listing…** again while the old trades remain. For affected
 accounts marked as having saved PMS history, use **Forget this account…** after deleting their
-imports. Use **Change** when it becomes available, or open **Fix listing…** again to review archived
+imports. Use **⋯ → Change listing** when it becomes available, or open **⋯ → Fix listing…** again to review archived
 accounts. Resolve any unfinished import before changing the listing. If finishing or releasing it
 fails after you delete the add-on's activities, use **Forget this account…** after any required wait.
 
-Use **Read Wealthfolio again** above the table to refresh Settings, including after deleting
-activities and forgetting the account in another tab.
+Use **Refresh** at the top right of Confirmed listings. The **ⓘ** beside it explains:
+“Reloads Settings from Wealthfolio: your accounts, the saved listings, and whether each has
+imported activities.” Press it after deleting activities or editing Market data in Wealthfolio.
 
 If only the prices are wrong, open it in Wealthfolio and choose **Edit → Market data →
-Symbol mapping**. The table shows which symbols are configured. Keep **Automatic updates** on
+Symbol mapping**. A configured price symbol appears under the name, with its provider. Keep **Automatic updates** on
 to see Symbol mapping, and keep the contract multiplier at **1**. Leave the exchange, currency and
 instrument type as they are. Changing these settings can block imports that use that security.
 

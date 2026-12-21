@@ -17,10 +17,11 @@
 //   takes new files.
 
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { after, before, test } from "node:test";
 import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 import { build } from "vite";
 import { forbiddenFixtureValues } from "../support/fixture-privacy.mjs";
 
@@ -66,7 +67,17 @@ before(async () => {
   });
   const script = (Array.isArray(output) ? output[0] : output).output[0].code.replace(/<\/script/gi, "<\\/script");
   const hash = createHash("sha256").update(script).digest("base64");
-  const doc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp(hash)}"><div id="root"></div><script>${script}</script>`;
+  let css = "";
+  if (process.env.PMS_SETTINGS_SHOTS) {
+    const visual = await build({
+      configFile: false, logLevel: "silent", cacheDir: ".cache/vite-browser-test", plugins: [tailwindcss()],
+      build: { write: false, minify: false, rollupOptions: { input: "tests/browser/visual.css", output: { assetFileNames: "visual.css" } } },
+    });
+    const asset = (Array.isArray(visual) ? visual[0] : visual).output.find((item) => item.type === "asset" && item.fileName.endsWith(".css"));
+    assert.ok(asset, "the native visual theme compiled");
+    css = `<style>${asset.source.toString().replace(/<\/style/gi, "<\\/style")}</style>`;
+  }
+  const doc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp(hash)}">${css}<div id="root"></div><script>${script}</script>`;
   const page = `<!doctype html><meta charset="utf-8"><iframe sandbox="allow-scripts" style="width:100%;height:100vh;border:0"></iframe><script>
 addEventListener("message", ({ data }) => { if (data && data.ready) window.ready = true; });
 document.querySelector("iframe").srcdoc = ${JSON.stringify(doc).replace(/<\//g, "<\\/")};
@@ -195,7 +206,7 @@ const screen = () => h(() => ({
 /** On-screen text outside the listing details allowed by spec §10. */
 const screenText = () => h(() => {
   const copy = document.body.cloneNode(true);
-  for (const item of copy.querySelectorAll("[data-listing-card], [data-mapping], [data-locking-listing-name], script, style")) item.remove();
+  for (const item of copy.querySelectorAll("[data-listing-card], [data-mapping], [data-mapping-detail], [data-mapping-notice], [data-locking-listing-name], [data-listing-filter-value], script, style")) item.remove();
   // innerText needs layout: the copy is measured once attached and hidden.
   copy.style.display = "none";
   document.documentElement.appendChild(copy);
@@ -337,7 +348,7 @@ test("browser s01, s09, s11c–d, s13: inception, first run, check screen, impor
   assert.match(scr.verdictText, /^Matches the statement up to \d\d\/\d\d\/\d{4}$/);
   assert.match(scr.summary, /20 activities to add/);
   assert.match(scr.summary, /NSE · EXIND — EXAMPLE INDUSTRIES LTD/);
-  assert.match(scr.summary, /Fix listing… in Settings guides you through switching a listing after import/);
+  assert.match(scr.summary, /⋯ → Fix listing… guides you through switching a listing after import/);
   assert.match(scr.summary, /Delete all the add-on's activities in the affected accounts in Wealthfolio/);
   assert.match(scr.summary, /Re-import from inception only for accounts whose saved PMS history was forgotten/);
   assert.match(scr.summary, /Settings → Confirmed listings/);
@@ -570,11 +581,561 @@ test("browser s11 a, b: prices that don't reproduce the ledger and a fabricated 
 
 const ISIN = { IND: "INE000X01014", POW: "INE000Y01012", ETF: "INF000Z01018" };
 const card = (isin) => frame.locator("[data-listing-card]").filter({ hasText: isin });
-const mappingRow = (isin) => frame.locator(`[data-mapping="${isin}"]`);
+const mappingRow = (isin) => frame.locator(`[data-mapping="${isin}"], [data-mapping-detail="${isin}"]`);
 const mappingTicker = (isin) => mappingRow(isin).getByRole("rowheader");
+const rowActions = (isin) => frame.locator(`[data-mapping="${isin}"]`).getByRole("button", { name: `Actions for ${isin}`, exact: true });
+const rowMenu = (isin) => frame.getByRole("menu", { name: `Actions for ${isin}`, exact: true });
+const actionItem = (isin, action = "Change") => frame.getByRole("menuitem", { name: `${action} listing for ${isin}`, exact: true });
+const actionEnabled = (item) => item.evaluate((element) => element.getAttribute("aria-disabled") !== "true");
+async function openActions(isin) {
+  const trigger = rowActions(isin);
+  if (await trigger.getAttribute("aria-expanded") !== "true") {
+    await rowMenu(isin).waitFor({ state: "detached" });
+    await trigger.click();
+  }
+}
+async function clickAction(isin, action = "Change") {
+  await openActions(isin);
+  await actionItem(isin, action).click();
+}
+async function keyboardAction(isin, action = "Change") {
+  await rowActions(isin).focus();
+  await rowActions(isin).press("Enter");
+  const item = actionItem(isin, action);
+  await item.waitFor();
+  await item.focus();
+  await item.press("Enter");
+}
+const focusTarget = (isin) => h((isin) => {
+  const active = document.activeElement;
+  if (!active) return "null";
+  const action = active.closest("[data-mapping]")?.getAttribute("data-mapping");
+  if (action && active.matches("button[aria-label^='Actions for ']")) return action === isin ? "actions" : `actions:${action}`;
+  const detail = active.closest("[data-mapping-detail]")?.getAttribute("data-mapping-detail");
+  const target = (name) => detail === isin ? name : `${name}:${detail ?? "none"}`;
+  if (active.matches('[role="search"] input') && active.closest("[data-listing-card]")) return target("search");
+  if (active.matches('[role="alertdialog"]')) return target("guide");
+  if (active.closest("[data-listing-card]")) return target(active.getAttribute("aria-label") ?? active.textContent.trim());
+  if (active.matches('[role="status"]') && active.textContent.startsWith("Checking")) return target("checking");
+  if (active.matches("[data-row-notice]")) {
+    const notice = active.closest("[data-mapping-notice]")?.getAttribute("data-mapping-notice");
+    return notice ? (notice === isin ? "notice" : `notice:${notice}`) : target("detail-notice");
+  }
+  if (active.matches('table[aria-label="Confirmed listings"]')) return "table";
+  if (active.closest('[role="menu"]')) return `menu:${active.getAttribute("aria-label") ?? active.textContent.trim()}`;
+  return active.tagName;
+}, isin);
+async function clickRowAction(row, action = "Change") {
+  const isin = await row.first().getAttribute("data-mapping");
+  assert.ok(isin);
+  await clickAction(isin, action);
+}
+async function waitAction(isin, action = "Change") {
+  await rowActions(isin).waitFor();
+  const opened = await rowActions(isin).getAttribute("aria-expanded") === "true";
+  await openActions(isin);
+  const item = actionItem(isin, action);
+  await item.waitFor();
+  await frame.waitForFunction(({ isin, action }) => {
+    const item = [...document.querySelectorAll('[role="menuitem"]')].find((item) => item.getAttribute("aria-label") === `${action} listing for ${isin}`);
+    return item && item.getAttribute("aria-disabled") !== "true";
+  }, { isin, action });
+  if (!opened) {
+    await rowActions(isin).click();
+    await rowMenu(isin).waitFor({ state: "detached" });
+  }
+  return item;
+}
+async function disabledAction(isin, action = "Change") {
+  await openActions(isin);
+  return !(await actionEnabled(actionItem(isin, action)));
+}
+async function assertChange(isin, enabled = true) {
+  await openActions(isin);
+  const item = actionItem(isin);
+  await item.waitFor();
+  assert.equal(await actionEnabled(item), enabled);
+  await rowActions(isin).click();
+}
+async function onlyTicker(ticker, keepFocus = false) {
+  const trigger = frame.getByRole("button", { name: "Filter Ticker", exact: true });
+  if (keepFocus) await h(() => {
+    // The filter can change without taking focus from the pending row.
+    const focus = HTMLElement.prototype.focus;
+    HTMLElement.prototype.focus = function (...args) {
+      if (this.matches('button[aria-label="Filter Ticker"]') || this.closest('[role="dialog"][aria-label="Filter Ticker"]')) return;
+      focus.apply(this, args);
+    };
+    window.restoreTickerFocus = () => { HTMLElement.prototype.focus = focus; delete window.restoreTickerFocus; };
+  });
+  try {
+    if (keepFocus) await trigger.evaluate((element) => element.click());
+    else await trigger.click();
+    const menu = frame.getByRole("dialog", { name: "Filter Ticker" });
+    for (const option of await menu.locator('[role="checkbox"][aria-describedby^="filter-Ticker-"]').all()) {
+      if (await option.getAttribute("aria-label") !== ticker) {
+        if (keepFocus) {
+          if (await option.getAttribute("aria-checked") !== "false") await option.evaluate((element) => element.click());
+        } else await option.uncheck();
+      }
+    }
+    if (keepFocus) await trigger.evaluate((element) => element.click());
+    else await trigger.click();
+  } finally {
+    if (keepFocus) await h(() => window.restoreTickerFocus());
+  }
+}
 const settingsBlock = () => frame.getByRole("region", { name: "Settings" }).getByText("An import is unfinished, so listings can't be changed until it's finished or released.", { exact: true });
 
-test("browser listings: every Settings column sorts and the table scrolls at narrow widths", { skip }, async () => {
+for (const action of ["Change", "Fix"]) test(`browser listings: keyboard ${action} moves focus into the card and back to its row`, { skip }, async () => {
+  await reset();
+  await h(({ isin, action }) => window.harness.seedSettingsListings([
+    { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD", locked: action === "Fix" },
+    { isin: isin.POW, symbol: "EXAAA", exchangeMic: "XNSE", name: "EXAMPLE POWER LTD" },
+  ]), { isin: ISIN, action });
+  const menu = rowMenu(ISIN.IND);
+  await waitAction(ISIN.IND, action);
+  await clickAction(ISIN.POW);
+  const other = mappingRow(ISIN.POW).locator("[data-listing-card]");
+  await other.waitFor();
+  await rowMenu(ISIN.POW).waitFor({ state: "detached" });
+  assert.equal(await focusTarget(ISIN.POW), "search");
+  assert.equal(await focusTarget(ISIN.IND), `search:${ISIN.POW}`);
+  const picker = mappingRow(ISIN.IND).locator("[data-listing-card]");
+  const trigger = rowActions(ISIN.IND);
+  const focus = {};
+
+  await h(() => window.harness.holdCalls("listAccounts", undefined, "focus guard"));
+  await keyboardAction(ISIN.IND, action);
+  await frame.waitForFunction(() => window.harness.heldCalls("focus guard") === 1);
+  await mappingRow(ISIN.IND).getByText("Checking whether this listing can change…", { exact: true }).waitFor();
+  assert.equal(await trigger.isDisabled(), true);
+  assert.equal(await trigger.getAttribute("data-disabled"), "");
+  focus.checking = await focusTarget(ISIN.IND);
+  assert.equal(await other.isVisible(), true);
+  await h(() => {
+    window.harness.failNext("listAccounts");
+    window.harness.releaseCalls("focus guard");
+  });
+  await mappingRow(ISIN.IND).getByText("A call to Wealthfolio failed (accounts.getAll).", { exact: true }).waitFor();
+  await menu.waitFor({ state: "detached" });
+  assert.equal(await trigger.isEnabled(), true);
+  focus.refusal = await focusTarget(ISIN.IND);
+
+  await keyboardAction(ISIN.IND, action);
+  await picker.waitFor();
+  await menu.waitFor({ state: "detached" });
+  focus.open = await focusTarget(ISIN.IND);
+  await trigger.press("Enter");
+  await menu.waitFor();
+  await menu.press("Escape");
+  await menu.waitFor({ state: "detached" });
+  focus.escapeOpen = await focusTarget(ISIN.IND);
+  await trigger.press("Enter");
+  await menu.waitFor();
+  await frame.getByRole("heading", { name: "Settings", exact: true }).click({ force: true });
+  await menu.waitFor({ state: "detached" });
+  focus.outsideOpen = await focusTarget(ISIN.IND);
+  await mappingRow(ISIN.IND).getByRole("button", { name: "Close", exact: true }).click();
+  await picker.waitFor({ state: "detached" });
+  focus.close = await focusTarget(ISIN.IND);
+
+  await trigger.focus();
+  await trigger.press("Enter");
+  await actionItem(ISIN.IND, action).waitFor();
+  await actionItem(ISIN.IND, action).press("Escape");
+  await menu.waitFor({ state: "detached" });
+  focus.escape = await focusTarget(ISIN.IND);
+  await trigger.press("Enter");
+  await actionItem(ISIN.IND, action).waitFor();
+  await frame.getByRole("heading", { name: "Settings", exact: true }).click({ force: true });
+  await menu.waitFor({ state: "detached" });
+  focus.outside = await focusTarget(ISIN.IND);
+
+  if (action === "Fix") {
+    await h(() => window.harness.addAsset({ symbol: "EXFIXNEW" }));
+    await keyboardAction(ISIN.IND, action);
+    await picker.waitFor();
+    await picker.getByRole("textbox").fill("EXFIXNEW");
+    await picker.getByRole("button", { name: "Search", exact: true }).click();
+    await picker.getByRole("radio", { name: /\bEXFIXNEW\b/ }).check();
+    await picker.getByRole("button", { name: "Continue", exact: true }).click();
+    const guide = mappingRow(ISIN.IND).getByRole("alertdialog", { name: "Fix listing" });
+    await guide.waitFor();
+    focus.guide = await focusTarget(ISIN.IND);
+    await guide.getByRole("button", { name: "Close", exact: true }).click();
+    await guide.waitFor({ state: "detached" });
+    focus.guideClose = await focusTarget(ISIN.IND);
+  }
+
+  assert.deepEqual(focus, { checking: "checking", refusal: "actions", open: "search", escapeOpen: "actions", outsideOpen: "actions", close: "actions", escape: "actions", outside: "actions",
+    ...(action === "Fix" ? { guide: "guide", guideClose: "actions" } : {}) }, JSON.stringify(focus));
+});
+
+for (const action of ["Change", "Fix"]) test(`browser listings: Close returns focus after a ${action} confirmation refusal ends the menu request`, { skip }, async () => {
+  await reset();
+  if (action === "Change") {
+    await h((isin) => window.harness.seedSettingsListings([
+      { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD" },
+      { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "EXAMPLE POWER LTD" },
+    ]), ISIN);
+  } else await imports("s01-inception", "s01");
+  await h(() => window.harness.addAsset({ symbol: "EXFIXNEW" }));
+  await waitAction(ISIN.IND, action);
+  const row = mappingRow(ISIN.IND);
+  const picker = row.locator("[data-listing-card]");
+  const reason = "A call to Wealthfolio failed (accounts.getAll).";
+  let close;
+  let content;
+  if (action === "Change") {
+    await clickAction(ISIN.IND);
+    await picker.getByRole("textbox").fill("EXFIXNEW");
+    await picker.getByRole("button", { name: "Search", exact: true }).click();
+    await picker.getByRole("radio", { name: /\bEXFIXNEW\b/ }).check();
+    await h(() => window.harness.failNext("listAccounts"));
+    await picker.getByRole("button", { name: "Confirm this listing" }).click();
+    await picker.getByRole("alert").getByText(reason, { exact: true }).waitFor();
+    content = picker;
+    close = row.getByRole("button", { name: "Close", exact: true });
+  } else {
+    const dialog = await repairDialog();
+    await clearRepairActivities(dialog, await accountOf());
+    await h(() => window.harness.failNext("listAccounts"));
+    await dialog.getByRole("button", { name: "Forget and switch listing" }).click();
+    await dialog.getByRole("alert").getByText(reason, { exact: true }).waitFor();
+    content = dialog;
+    close = dialog.getByRole("button", { name: "Close", exact: true });
+  }
+  await close.click();
+  await content.waitFor({ state: "detached" });
+  assert.equal(await focusTarget(ISIN.IND), "actions");
+
+  if (action === "Change") {
+    await clickAction(ISIN.POW);
+    const other = mappingRow(ISIN.POW).locator("[data-listing-card]");
+    await other.waitFor();
+    await clickAction(ISIN.IND);
+    await picker.waitFor();
+    await other.getByRole("textbox").focus();
+    await row.getByRole("button", { name: "Close", exact: true }).evaluate((element) => element.click());
+    await picker.waitFor({ state: "detached" });
+    assert.equal(await focusTarget(ISIN.POW), "search");
+    await clickAction(ISIN.IND);
+    await picker.waitFor();
+    await other.getByRole("textbox").focus();
+    await row.getByRole("button", { name: "Close", exact: true }).evaluate((element) => {
+      const other = document.activeElement;
+      element.click();
+      if (other instanceof HTMLElement) other.blur();
+    });
+    await picker.waitFor({ state: "detached" });
+    assert.equal(await focusTarget(ISIN.IND), "BODY");
+  }
+});
+
+test("browser listings: a slow Change check never steals focus from another open card", { skip }, async () => {
+  for (const refusal of [false, true]) {
+    await reset();
+    await h((isin) => window.harness.seedSettingsListings([
+      { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD" },
+      { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "EXAMPLE POWER LTD" },
+    ]), ISIN);
+    await waitAction(ISIN.POW);
+    await clickAction(ISIN.POW);
+    const other = mappingRow(ISIN.POW).locator("[data-listing-card]");
+    await other.waitFor();
+    await rowMenu(ISIN.POW).waitFor({ state: "detached" });
+    await waitAction(ISIN.IND);
+    await h(() => window.harness.holdCalls("listAccounts", undefined, "slow change"));
+    await keyboardAction(ISIN.IND);
+    await frame.waitForFunction(() => window.harness.heldCalls("slow change") === 1);
+    const checking = mappingRow(ISIN.IND).getByRole("status");
+    await checking.waitFor();
+    assert.equal(await focusTarget(ISIN.IND), "checking");
+    await other.getByRole("textbox").focus();
+    assert.equal(await focusTarget(ISIN.POW), "search");
+    await h((refusal) => {
+      if (refusal) window.harness.failNext("listAccounts");
+      window.harness.releaseCalls("slow change");
+    }, refusal);
+    if (refusal) await mappingRow(ISIN.IND).getByText("A call to Wealthfolio failed (accounts.getAll).", { exact: true }).waitFor();
+    else await mappingRow(ISIN.IND).locator("[data-listing-card]").waitFor();
+    await frame.locator('[data-slot="dropdown-menu-content"]').waitFor({ state: "detached" });
+    assert.equal(await focusTarget(ISIN.POW), "search", refusal ? "refusal" : "success");
+  }
+});
+
+for (const [action, refusal] of [["Change", false], ["Change", true], ["Fix", false], ["Fix", true]]) test(`browser listings: a slow ${action} ${refusal ? "refusal" : "success"} leaves focus on the body after the user moves elsewhere`, { skip }, async () => {
+  await reset();
+  await h(({ isin, action }) => window.harness.seedSettingsListings([
+    { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD", locked: action === "Fix" },
+    { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "EXAMPLE POWER LTD" },
+  ]), { isin: ISIN, action });
+  await waitAction(ISIN.POW);
+  await clickAction(ISIN.POW);
+  const other = mappingRow(ISIN.POW).locator("[data-listing-card]");
+  await other.waitFor();
+  await rowMenu(ISIN.POW).waitFor({ state: "detached" });
+  await waitAction(ISIN.IND, action);
+  await h(() => window.harness.holdCalls("listAccounts", undefined, "left the row"));
+  await keyboardAction(ISIN.IND, action);
+  await frame.waitForFunction(() => window.harness.heldCalls("left the row") === 1);
+  await mappingRow(ISIN.IND).getByRole("status").waitFor();
+  assert.equal(await focusTarget(ISIN.IND), "checking");
+  await other.getByRole("textbox").focus();
+  assert.equal(await focusTarget(ISIN.POW), "search");
+  await other.getByRole("textbox").evaluate((element) => element.blur());
+  assert.equal(await focusTarget(ISIN.IND), "BODY");
+  await h((refusal) => {
+    if (refusal) window.harness.failNext("listAccounts");
+    window.harness.releaseCalls("left the row");
+  }, refusal);
+  if (refusal) await mappingRow(ISIN.IND).getByText("A call to Wealthfolio failed (accounts.getAll).", { exact: true }).waitFor();
+  else await mappingRow(ISIN.IND).locator("[data-listing-card]").waitFor();
+  await rowMenu(ISIN.IND).waitFor({ state: "detached" });
+  assert.equal(await focusTarget(ISIN.IND), "BODY");
+});
+
+for (const [action, refusal] of [["Change", false], ["Change", true], ["Fix", false], ["Fix", true]]) test(`browser listings: a slow ${action} ${refusal ? "refusal" : "success"} leaves focus in the host page`, { skip }, async () => {
+  await reset();
+  await h(({ isin, action }) => window.harness.seedSettingsListings([
+    { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD", locked: action === "Fix" },
+    { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "EXAMPLE POWER LTD" },
+  ]), { isin: ISIN, action });
+  await waitAction(ISIN.IND, action);
+  await h(() => window.harness.holdCalls("listAccounts", undefined, "host focus"));
+  await keyboardAction(ISIN.IND, action);
+  await frame.waitForFunction(() => window.harness.heldCalls("host focus") === 1);
+  await mappingRow(ISIN.IND).getByRole("status").waitFor();
+  assert.equal(await focusTarget(ISIN.IND), "checking");
+  // Wealthfolio's own page, outside the add-on's frame, takes focus while the check is held.
+  await tab.evaluate(() => {
+    const input = document.createElement("input");
+    input.id = "host-input";
+    document.body.prepend(input);
+    input.focus();
+  });
+  try {
+    assert.equal(await tab.evaluate(() => document.activeElement?.id), "host-input");
+    await h((refusal) => {
+      if (refusal) window.harness.failNext("listAccounts");
+      window.harness.releaseCalls("host focus");
+    }, refusal);
+    if (refusal) await mappingRow(ISIN.IND).getByText("A call to Wealthfolio failed (accounts.getAll).", { exact: true }).waitFor();
+    else await mappingRow(ISIN.IND).locator("[data-listing-card]").waitFor();
+    await rowMenu(ISIN.IND).waitFor({ state: "detached" });
+    assert.equal(await tab.evaluate(() => document.activeElement?.id), "host-input");
+  } finally {
+    await tab.evaluate(() => document.getElementById("host-input")?.remove());
+  }
+});
+
+for (const [refusal, then] of [[false, "icon"], [true, "icon"], [false, "body"], [true, "body"]]) test(`browser listings: moving to the row's own status icon ends its focus request (${refusal ? "refusal" : "success"}, focus then on ${then})`, { skip }, async () => {
+  await reset();
+  await h((isin) => window.harness.seedSettingsListings([
+    { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD" },
+  ]), ISIN);
+  await waitAction(ISIN.IND);
+  await h(() => window.harness.holdCalls("listAccounts", undefined, "status icon"));
+  await keyboardAction(ISIN.IND);
+  await frame.waitForFunction(() => window.harness.heldCalls("status icon") === 1);
+  await mappingRow(ISIN.IND).getByRole("status").waitFor();
+  await frame.locator('[data-slot="dropdown-menu-content"]').waitFor({ state: "detached" });
+  // Moving to another control, even in the same row, is the user moving on; its tooltip stays open.
+  assert.equal(await focusTarget(ISIN.IND), "checking");
+  // A real Shift+Tab from the focused checking status; the disabled ⋯ is skipped.
+  await tab.keyboard.press("Shift+Tab");
+  const icon = frame.locator(`[data-mapping="${ISIN.IND}"]`).getByRole("button", { name: "Can change", exact: true });
+  await frame.waitForFunction((isin) => document.activeElement?.matches(`[data-mapping="${isin}"] button[aria-label="Can change"]`), ISIN.IND);
+  if (then === "body") {
+    // Then a click on plain text drops focus to the body; the ended request must stay ended.
+    await frame.getByRole("heading", { name: "Settings", exact: true }).click();
+    assert.equal(await focusTarget(ISIN.IND), "BODY");
+  }
+  await h((refusal) => {
+    if (refusal) window.harness.failNext("listAccounts");
+    window.harness.releaseCalls("status icon");
+  }, refusal);
+  if (refusal) await mappingRow(ISIN.IND).getByText("A call to Wealthfolio failed (accounts.getAll).", { exact: true }).waitFor();
+  else await mappingRow(ISIN.IND).locator("[data-listing-card]").waitFor();
+  if (then === "icon") assert.equal(await icon.evaluate((element) => element === document.activeElement), true);
+  else assert.equal(await focusTarget(ISIN.IND), "BODY");
+});
+
+test("browser listings: a click on the detail row's padding keeps its focus request", { skip }, async () => {
+  await reset();
+  await h((isin) => window.harness.seedSettingsListings([
+    { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD" },
+  ]), ISIN);
+  await waitAction(ISIN.IND);
+  await h(() => window.harness.holdCalls("listAccounts", undefined, "detail click"));
+  await keyboardAction(ISIN.IND);
+  await frame.waitForFunction(() => window.harness.heldCalls("detail click") === 1);
+  await mappingRow(ISIN.IND).getByRole("status").waitFor();
+  await frame.locator('[data-slot="dropdown-menu-content"]').waitFor({ state: "detached" });
+  // The cell's bottom-right padding is no control; the table around it is focusable as a fallback.
+  const cell = frame.locator(`[data-mapping-detail="${ISIN.IND}"] > td`);
+  const box = await cell.boundingBox();
+  await cell.click({ position: { x: box.width - 3, y: box.height - 3 } });
+  assert.equal(await cell.evaluate((td) => td === document.activeElement), true);
+  await h(() => window.harness.releaseCalls("detail click"));
+  await mappingRow(ISIN.IND).locator("[data-listing-card]").waitFor();
+  assert.equal(await focusTarget(ISIN.IND), "search");
+});
+
+test("browser listings: a slow Fix check ends its focus request before a later preview", { skip }, async () => {
+  await reset();
+  await h((isin) => {
+    window.harness.seedSettingsListings([
+      { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD", locked: true },
+      { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "EXAMPLE POWER LTD" },
+    ]);
+    window.harness.addAsset({ symbol: "EXFIXNEW" });
+  }, ISIN);
+  await waitAction(ISIN.POW);
+  await clickAction(ISIN.POW);
+  const other = mappingRow(ISIN.POW).locator("[data-listing-card]");
+  await other.waitFor();
+  await rowMenu(ISIN.POW).waitFor({ state: "detached" });
+  await waitAction(ISIN.IND, "Fix");
+  await h(() => window.harness.holdCalls("listAccounts", undefined, "abandoned fix check"));
+  await keyboardAction(ISIN.IND, "Fix");
+  await frame.waitForFunction(() => window.harness.heldCalls("abandoned fix check") === 1);
+  const checking = mappingRow(ISIN.IND).getByRole("status");
+  await checking.waitFor();
+  assert.equal(await focusTarget(ISIN.IND), "checking");
+  await other.getByRole("textbox").focus();
+  await h(() => window.harness.releaseCalls("abandoned fix check"));
+  const picker = mappingRow(ISIN.IND).locator("[data-listing-card]");
+  await picker.waitFor();
+  await rowMenu(ISIN.IND).waitFor({ state: "detached" });
+  assert.equal(await focusTarget(ISIN.POW), "search");
+
+  await picker.getByRole("textbox").fill("EXFIXNEW");
+  await picker.getByRole("button", { name: "Search", exact: true }).click();
+  await picker.getByRole("radio", { name: /\bEXFIXNEW\b/ }).check();
+  await h(() => window.harness.holdCalls("listAccounts", undefined, "abandoned fix preview"));
+  await picker.getByRole("button", { name: "Continue", exact: true }).click();
+  await frame.waitForFunction(() => window.harness.heldCalls("abandoned fix preview") === 1);
+  await other.getByRole("textbox").focus();
+  assert.equal(await focusTarget(ISIN.POW), "search");
+  // Body would own focus again; the earlier move must still have ended the request.
+  await other.getByRole("textbox").evaluate((element) => element.blur());
+  assert.equal(await focusTarget(ISIN.POW), "BODY");
+  await h(() => window.harness.releaseCalls("abandoned fix preview"));
+  await mappingRow(ISIN.IND).getByRole("alertdialog", { name: "Fix listing" }).waitFor();
+  assert.equal(await focusTarget(ISIN.IND), "BODY");
+});
+
+test("browser listings: a slow Fix preview never steals focus from another open card", { skip }, async () => {
+  await reset();
+  await h((isin) => {
+    window.harness.seedSettingsListings([
+      { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD", locked: true },
+      { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "EXAMPLE POWER LTD" },
+    ]);
+    window.harness.addAsset({ symbol: "EXFIXNEW" });
+  }, ISIN);
+  await waitAction(ISIN.POW);
+  await clickAction(ISIN.POW);
+  const other = mappingRow(ISIN.POW).locator("[data-listing-card]");
+  await other.waitFor();
+  await rowMenu(ISIN.POW).waitFor({ state: "detached" });
+  await waitAction(ISIN.IND, "Fix");
+  await clickAction(ISIN.IND, "Fix");
+  const picker = mappingRow(ISIN.IND).locator("[data-listing-card]");
+  await picker.getByRole("textbox").fill("EXFIXNEW");
+  await picker.getByRole("button", { name: "Search", exact: true }).click();
+  await picker.getByRole("radio", { name: /\bEXFIXNEW\b/ }).check();
+  await h(() => window.harness.holdCalls("listAccounts", undefined, "slow preview"));
+  await picker.getByRole("button", { name: "Continue", exact: true }).click();
+  await frame.waitForFunction(() => window.harness.heldCalls("slow preview") === 1);
+  await other.getByRole("textbox").focus();
+  await h(() => window.harness.releaseCalls("slow preview"));
+  await mappingRow(ISIN.IND).getByRole("alertdialog", { name: "Fix listing" }).waitFor();
+  assert.equal(await focusTarget(ISIN.POW), "search");
+});
+
+test("browser listings: ordinary menu dismissal respects focus moved during its close animation", { skip }, async () => {
+  await reset();
+  await h((isin) => window.harness.seedSettingsListings([
+    { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD" },
+  ]), ISIN);
+  await waitAction(ISIN.IND);
+  const menu = frame.locator('[data-slot="dropdown-menu-content"]');
+  const filter = frame.getByRole("button", { name: "Filter Ticker", exact: true });
+  await rowActions(ISIN.IND).press("Enter");
+  await menu.waitFor();
+  await menu.evaluate((element) => {
+    const style = document.createElement("style");
+    style.id = "focus-close-animation";
+    style.textContent = '@keyframes menu-close { from { opacity: 1 } to { opacity: 0 } } [data-slot="dropdown-menu-content"][data-closed] { animation: menu-close 300ms paused; }';
+    document.head.append(style);
+  });
+  try {
+    await menu.press("Escape");
+    await frame.locator('[data-slot="dropdown-menu-content"][data-closed]').waitFor();
+    assert.equal(await menu.evaluate((element) => element.getAnimations().some((animation) => animation.animationName === "menu-close" && animation.playState === "paused")), true);
+    await filter.focus();
+    assert.equal(await menu.isVisible(), true);
+    await menu.evaluate((element) => {
+      const animation = element.getAnimations().find((animation) => animation.animationName === "menu-close");
+      if (!animation) throw new Error("missing menu close animation");
+      animation.finish();
+    });
+    await menu.waitFor({ state: "detached" });
+    assert.equal(await filter.evaluate((element) => element === document.activeElement), true);
+    await h(() => document.getElementById("focus-close-animation")?.remove());
+    await rowActions(ISIN.IND).press("Enter");
+    await menu.waitFor();
+    await menu.press("Escape");
+    await menu.waitFor({ state: "detached" });
+    assert.equal(await focusTarget(ISIN.IND), "actions");
+  } finally {
+    await h(() => document.getElementById("focus-close-animation")?.remove());
+  }
+});
+
+test("browser listings: tooltip descriptions exist only while open and the price notice is read once", { skip }, async () => {
+  await reset();
+  await h((isin) => {
+    window.harness.seedSettingsListings([{ isin, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD", locked: true }]);
+    window.harness.editAssetForSettings(window.harness.mapping(isin).assetId, "EXAMPLE INDUSTRIES LTD", {
+      preferred_provider: "YAHOO", overrides: { YAHOO: { type: "invalid", symbol: "EXIND-PRICES.NS" } },
+    });
+    window.harness.reload();
+  }, ISIN.IND);
+  const row = mappingRow(ISIN.IND);
+  await row.getByText("Price symbol EXIND-PRICES.NS · Yahoo", { exact: true }).waitFor();
+  const status = row.getByRole("button", { name: "Imported, so locked" });
+  const notice = row.getByRole("button", { name: "Symbol mapping notice" });
+  const statusId = `listing-status-${ISIN.IND}`;
+  const priceId = `listing-price-${ISIN.IND}`;
+  assert.equal(await status.getAttribute("aria-describedby"), null);
+  assert.equal(await frame.locator(`[id="${statusId}"]`).count(), 0);
+  assert.equal(await notice.getAttribute("aria-describedby"), null);
+  assert.equal(await frame.locator(`[id="${priceId}"]`).count(), 0);
+
+  await status.hover();
+  const tooltip = frame.getByRole("tooltip");
+  await tooltip.getByText("Locked: has imported activities", { exact: true }).waitFor();
+  assert.equal(await status.getAttribute("aria-describedby"), statusId);
+  assert.equal(await frame.locator(`[id="${statusId}"]`).textContent(), "Locked: has imported activities");
+  await frame.getByRole("columnheader", { name: "Ticker" }).hover();
+  await frame.locator(`[id="${statusId}"]`).waitFor({ state: "detached" });
+  assert.equal(await status.getAttribute("aria-describedby"), null);
+
+  await notice.hover();
+  await tooltip.getByText("Save the symbol mappings again in Market data so Wealthfolio can use them.", { exact: true }).waitFor();
+  assert.equal(await notice.getAttribute("aria-label"), "Symbol mapping notice");
+  assert.equal(await notice.getAttribute("aria-describedby"), priceId);
+  assert.equal(await frame.locator(`[id="${priceId}"]`).textContent(), "Save the symbol mappings again in Market data so Wealthfolio can use them.");
+  await frame.getByRole("columnheader", { name: "Ticker" }).hover();
+  await frame.locator(`[id="${priceId}"]`).waitFor({ state: "detached" });
+  assert.equal(await notice.getAttribute("aria-describedby"), null);
+});
+
+test("browser listings: every Settings column sorts, off restores ticker order, and the table scrolls at narrow widths", { skip }, async () => {
   await reset();
   await h((isin) => window.harness.seedSettingsListings([
     { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE ZETA" },
@@ -587,25 +1148,43 @@ test("browser listings: every Settings column sorts and the table scrolls at nar
   const order = () => table.getByRole("rowheader").allTextContents();
   assert.equal(await header("Ticker").getAttribute("aria-sort"), "ascending");
   assert.deepEqual(await order(), ["EXETF", "EXIND", "EXPOW"]);
-  await header("Ticker").getByRole("button").click();
+  await header("Ticker").getByRole("button", { name: "Ticker", exact: true }).click();
   assert.equal(await header("Ticker").getAttribute("aria-sort"), "descending");
   assert.deepEqual(await order(), ["EXPOW", "EXIND", "EXETF"]);
-  await header("ISIN").getByRole("button").click();
+  await header("Ticker").getByRole("button", { name: "Ticker", exact: true }).click();
+  assert.equal(await header("Ticker").getAttribute("aria-sort"), null);
+  assert.deepEqual(await order(), ["EXETF", "EXIND", "EXPOW"]);
+  await header("ISIN").getByRole("button", { name: "ISIN", exact: true }).click();
   assert.equal(await header("ISIN").getAttribute("aria-sort"), "ascending");
   assert.equal(await header("Ticker").getAttribute("aria-sort"), null);
   assert.deepEqual(await order(), ["EXIND", "EXPOW", "EXETF"]);
   for (const [column, ascending, descending] of [
     ["Name", ["EXPOW", "EXETF", "EXIND"], ["EXIND", "EXETF", "EXPOW"]],
     ["Exchange", ["EXETF", "EXIND", "EXPOW"], ["EXIND", "EXPOW", "EXETF"]],
-    ["Status/Action", ["EXIND", "EXETF", "EXPOW"], ["EXPOW", "EXIND", "EXETF"]],
   ]) {
-    await header(column).getByRole("button").click();
+    await header(column).getByRole("button", { name: column, exact: true }).click();
     assert.equal(await header(column).getAttribute("aria-sort"), "ascending");
     assert.deepEqual(await order(), ascending, column);
-    await header(column).getByRole("button").click();
+    await header(column).getByRole("button", { name: column, exact: true }).click();
     assert.equal(await header(column).getAttribute("aria-sort"), "descending");
     assert.deepEqual(await order(), descending, column);
   }
+  assert.equal(await header("Actions").count(), 1);
+  await header("Ticker").getByRole("button", { name: "Filter Ticker" }).click();
+  await frame.getByRole("button", { name: "Sort by status ascending" }).click();
+  assert.equal(await header("Ticker").count(), 0);
+  assert.equal(await header("Status").getAttribute("aria-sort"), "ascending");
+  assert.equal(await header("Status").getByRole("button", { name: "Status", exact: true }).textContent(), "Status ↑");
+  assert.deepEqual(await order(), ["EXIND", "EXETF", "EXPOW"]);
+  await header("Status").getByRole("button", { name: "Filter Ticker" }).click();
+  await frame.getByRole("button", { name: "Sort by status descending" }).click();
+  assert.equal(await header("Status").getAttribute("aria-sort"), "descending");
+  assert.equal(await header("Status").getByRole("button", { name: "Status", exact: true }).textContent(), "Status ↓");
+  assert.deepEqual(await order(), ["EXPOW", "EXIND", "EXETF"]);
+  await header("Status").getByRole("button", { name: "Status", exact: true }).click();
+  assert.equal(await header("Status").count(), 0);
+  assert.equal(await header("Ticker").getAttribute("aria-sort"), null);
+  assert.deepEqual(await order(), ["EXETF", "EXIND", "EXPOW"]);
   const viewport = tab.viewportSize();
   try {
     await tab.setViewportSize({ width: 260, height: 640 });
@@ -614,6 +1193,601 @@ test("browser listings: every Settings column sorts and the table scrolls at nar
       return region.scrollWidth > region.clientWidth && region.scrollLeft > 0;
     });
     assert.equal(scrolled, true);
+  } finally {
+    await tab.setViewportSize(viewport);
+  }
+});
+
+test("browser listings: filters have search, counts, select all and clear; status, chips and refresh retain selections", { skip }, async () => {
+  await reset();
+  await h((isin) => {
+    window.harness.addArchivedAccount("Example Archive");
+    window.harness.seedSettingsListings([
+      { isin: isin.IND, symbol: "INFY", exchangeMic: "XNSE", name: "Infosys Limited" },
+      { isin: isin.POW, symbol: "HDFCBANK", exchangeMic: "XNSE", name: "HDFC Bank Limited", locked: true },
+      { isin: isin.ETF, symbol: "RELIANCE", exchangeMic: "XBOM", name: "Reliance Industries Limited", recorded: true },
+      { isin: "INE154A01025", symbol: "ITC", exchangeMic: "XNSE", name: "ITC Limited" },
+    ]);
+  }, ISIN);
+  const table = frame.getByRole("table", { name: "Confirmed listings" });
+  const settings = frame.getByRole("region", { name: "Settings" });
+  await table.getByRole("rowheader", { name: "ITC" }).waitFor();
+  await frame.locator(`[data-mapping="${ISIN.ETF}"][data-listing-status="archived"]`).waitFor();
+  assert.equal(await table.locator("tbody").count(), 1);
+  assert.equal(await table.getByRole("columnheader", { name: "Actions" }).count(), 1);
+  assert.equal(await settings.getByText("Imported, so locked", { exact: true }).count(), 1);
+  assert.equal(await settings.getByText("Can change", { exact: true }).count(), 1);
+  assert.equal(await settings.getByText("Check archived accounts", { exact: true }).count(), 1);
+  assert.equal(await table.getByRole("button", { name: "Filter Name" }).count(), 1);
+  assert.equal(await table.getByRole("button", { name: "Filter ISIN" }).count(), 1);
+  await mappingRow(ISIN.POW).getByRole("button", { name: "Imported, so locked" }).hover();
+  await frame.getByRole("tooltip").getByText("Locked: has imported activities", { exact: true }).waitFor();
+  await table.getByRole("columnheader", { name: "Ticker" }).hover();
+  await mappingRow(ISIN.ETF).getByRole("button", { name: "Check archived accounts" }).hover();
+  await frame.getByRole("tooltip").getByText(/There are archived accounts that may hold PMS trades/).waitFor();
+  await table.getByRole("columnheader", { name: "Ticker" }).hover();
+
+  await openActions(ISIN.POW);
+  const locked = actionItem(ISIN.POW);
+  assert.equal(await locked.getAttribute("aria-disabled"), "true");
+  assert.equal(await locked.getByText("Locked: it has imported activities").isVisible(), true);
+  assert.equal(await locked.getAttribute("aria-describedby"), `change-reason-${ISIN.POW}`);
+  assert.equal(await actionEnabled(actionItem(ISIN.POW, "Fix")), true);
+  await rowActions(ISIN.POW).click();
+  await openActions(ISIN.ETF);
+  assert.equal(await actionEnabled(actionItem(ISIN.ETF)), false);
+  assert.equal(await actionEnabled(actionItem(ISIN.ETF, "Fix")), true);
+  await rowActions(ISIN.ETF).click();
+  await openActions(ISIN.IND);
+  assert.equal(await actionEnabled(actionItem(ISIN.IND)), true);
+  assert.equal(await actionItem(ISIN.IND, "Fix").count(), 0);
+  await rowActions(ISIN.IND).click();
+
+  const exchange = table.getByRole("button", { name: "Filter Exchange" });
+  await exchange.click();
+  const menu = frame.getByRole("dialog", { name: "Filter Exchange" });
+  const countDescription = (option) => option.evaluate((element) => {
+    const target = document.getElementById(element.getAttribute("aria-describedby"));
+    return { label: target.getAttribute("aria-label"), visible: target.querySelector('[aria-hidden="true"]').textContent, description: target.querySelector(".sr-only").textContent };
+  });
+  assert.equal(await menu.getByRole("button", { name: "Sort ascending" }).isVisible(), true);
+  assert.equal(await menu.getByRole("button", { name: "Sort descending" }).isVisible(), true);
+  assert.equal(await menu.getByRole("checkbox", { name: "Select all" }).isChecked(), true);
+  assert.equal(await menu.getByRole("checkbox", { name: "NSE" }).isChecked(), true);
+  assert.deepEqual(await countDescription(menu.getByRole("checkbox", { name: "NSE" })), { label: null, visible: "3", description: "3 listings" });
+  assert.deepEqual(await countDescription(menu.getByRole("checkbox", { name: "BSE" })), { label: null, visible: "1", description: "1 listing" });
+  assert.equal(await menu.getByText("3", { exact: true }).count(), 1);
+  assert.equal(await menu.getByText("1", { exact: true }).count(), 1);
+  await menu.getByRole("textbox", { name: "Search" }).fill("bs");
+  assert.equal(await menu.getByRole("checkbox", { name: "NSE" }).count(), 0);
+  assert.equal(await menu.getByRole("checkbox", { name: "BSE" }).count(), 1);
+  await menu.getByRole("checkbox", { name: "Select all" }).uncheck();
+  await settings.getByText("Exchange: NSE", { exact: true }).waitFor();
+  await menu.getByText("Select all", { exact: true }).click();
+  assert.equal(await menu.getByRole("checkbox", { name: "Select all" }).isChecked(), true);
+  assert.equal(await settings.getByText("Exchange: NSE", { exact: true }).count(), 0);
+  await menu.getByRole("textbox").fill("");
+  await menu.getByRole("checkbox", { name: "NSE" }).uncheck();
+  await settings.getByText("Exchange: BSE", { exact: true }).waitFor();
+  assert.equal(await exchange.getAttribute("aria-pressed"), "true");
+  assert.equal(await settings.getByText("1 of 4 listings", { exact: true }).isVisible(), true);
+  assert.deepEqual(await table.getByRole("rowheader").allTextContents(), ["RELIANCE"]);
+  assert.equal(await frame.locator(`[data-mapping="${ISIN.IND}"]`).getAttribute("hidden"), "");
+  await exchange.click();
+
+  const ticker = table.getByRole("button", { name: "Filter Ticker" });
+  await ticker.click();
+  const tickerMenu = frame.getByRole("dialog", { name: "Filter Ticker" });
+  assert.equal(await tickerMenu.getByRole("checkbox", { name: "Imported, so locked" }).isChecked(), true);
+  assert.equal(await tickerMenu.getByRole("checkbox", { name: "Can change" }).isChecked(), true);
+  assert.equal(await tickerMenu.getByRole("checkbox", { name: "Check archived accounts" }).isChecked(), true);
+  assert.equal(await tickerMenu.getByText("2", { exact: true }).count(), 1);
+  await tickerMenu.getByRole("textbox").fill("inf");
+  assert.equal(await tickerMenu.getByRole("checkbox", { name: "INFY" }).count(), 1);
+  assert.equal(await tickerMenu.getByRole("checkbox", { name: "ITC" }).count(), 0);
+  await tickerMenu.getByRole("textbox").fill("");
+  await tickerMenu.getByRole("checkbox", { name: "Select all" }).uncheck();
+  await settings.getByText("Ticker: 0 selected", { exact: true }).waitFor();
+  await table.getByText("No listings match the filters.", { exact: true }).waitFor();
+  await tickerMenu.getByRole("button", { name: "Clear filter" }).click();
+  assert.equal(await settings.getByText("Ticker: 0 selected", { exact: true }).count(), 0);
+  assert.equal(await settings.getByText("1 of 4 listings", { exact: true }).isVisible(), true);
+
+  await settings.getByRole("button", { name: "Remove Exchange filter" }).click();
+  await ticker.click();
+  await tickerMenu.getByRole("checkbox", { name: "Imported, so locked" }).uncheck();
+  await tickerMenu.getByRole("checkbox", { name: "Check archived accounts" }).uncheck();
+  await settings.getByText("Status: Can change", { exact: true }).waitFor();
+  assert.deepEqual(await table.getByRole("rowheader").allTextContents(), ["INFY", "ITC"]);
+  assert.equal(await settings.getByText("2 of 4 listings", { exact: true }).isVisible(), true);
+  await ticker.click();
+  await settings.getByRole("button", { name: "Clear all filters" }).click();
+  assert.equal(await settings.getByText("4 of 4 listings", { exact: true }).count(), 0);
+
+  await table.getByRole("button", { name: "Name", exact: true }).click();
+  await table.getByRole("button", { name: "Name", exact: true }).click();
+  await exchange.click();
+  await menu.getByRole("checkbox", { name: "NSE" }).uncheck();
+  await exchange.click();
+  await settings.getByRole("button", { name: "Refresh", exact: true }).click();
+  await settings.getByText("Exchange: BSE", { exact: true }).waitFor();
+  assert.equal(await table.getByRole("columnheader", { name: "Name" }).getAttribute("aria-sort"), "descending");
+  await h((isin) => window.harness.removeSettingsListing(isin), ISIN.ETF);
+  await settings.getByRole("button", { name: "Refresh", exact: true }).click();
+  await settings.getByText("0 of 3 listings", { exact: true }).waitFor();
+  assert.equal(await settings.getByText("Exchange: BSE", { exact: true }).isVisible(), true);
+  await table.getByText("No listings match the filters.", { exact: true }).waitFor();
+  await exchange.click();
+  assert.equal(await menu.getByRole("checkbox", { name: "BSE" }).isChecked(), true);
+  assert.deepEqual(await countDescription(menu.getByRole("checkbox", { name: "BSE" })), { label: null, visible: "0", description: "0 listings" });
+  assert.equal(await menu.getByText("0", { exact: true }).isVisible(), true);
+  assert.equal(await menu.getByRole("checkbox", { name: "NSE" }).isChecked(), false);
+  assert.equal(await menu.getByRole("checkbox", { name: "Select all" }).getAttribute("aria-checked"), "mixed");
+  await menu.getByText("NSE", { exact: true }).click();
+  assert.equal(await menu.getByRole("checkbox", { name: "BSE" }).isChecked({ timeout: 4_000 }), true);
+  assert.equal(await menu.getByText("0", { exact: true }).isVisible(), true);
+  assert.equal(await settings.getByText("Exchange: 2 selected", { exact: true }).isVisible(), true);
+  assert.equal(await menu.getByRole("checkbox", { name: "Select all" }).isChecked(), true);
+  await menu.getByText("NSE", { exact: true }).click();
+  assert.equal(await menu.getByRole("checkbox", { name: "BSE" }).isChecked(), true);
+  assert.equal(await settings.getByText("Exchange: BSE", { exact: true }).isVisible(), true);
+  assert.equal(await menu.getByRole("checkbox", { name: "Select all" }).getAttribute("aria-checked"), "mixed");
+  await menu.getByText("Select all", { exact: true }).click();
+  assert.equal(await menu.getByRole("checkbox", { name: "BSE" }).isChecked(), true);
+  assert.equal(await settings.getByText("Exchange: 2 selected", { exact: true }).isVisible(), true);
+  assert.equal(await menu.getByRole("checkbox", { name: "Select all" }).isChecked(), true);
+  assert.equal(await menu.getByRole("checkbox", { name: "Select all" }).getAttribute("aria-checked"), "true");
+  await menu.getByRole("checkbox", { name: "Select all" }).uncheck();
+  assert.equal(await menu.getByRole("checkbox", { name: "NSE" }).isChecked(), false);
+  assert.equal(await menu.getByRole("checkbox", { name: "Select all" }).isChecked(), false);
+  assert.equal(await settings.getByText("Exchange: 0 selected", { exact: true }).isVisible(), true);
+  assert.equal(await menu.getByRole("checkbox", { name: "BSE" }).count(), 0);
+  await exchange.click();
+  await settings.getByRole("button", { name: "Clear all filters" }).click();
+  assert.equal(await table.getByRole("rowheader").count(), 3);
+  assert.equal(await table.getByRole("columnheader", { name: "Name" }).getAttribute("aria-sort"), "descending");
+
+  await settings.getByRole("button", { name: "About Refresh" }).click();
+  const about = frame.getByRole("dialog", { name: "About Refresh" });
+  await about.getByText("Reloads Settings from Wealthfolio: your accounts, the saved listings, and whether each has imported activities.", { exact: true }).waitFor();
+  assert.equal(await about.getByText("Press it after deleting activities or editing Market data in Wealthfolio.", { exact: true }).isVisible(), true);
+  await settings.getByRole("button", { name: "About Refresh" }).click();
+});
+
+test("browser listings: a failed refresh hides the filter count but keeps the filter for retry", { skip }, async () => {
+  await reset();
+  await h((isin) => window.harness.seedSettingsListings([
+    { isin: isin.IND, symbol: "INFY", exchangeMic: "XNSE", name: "Infosys Limited" },
+    { isin: isin.POW, symbol: "ITC", exchangeMic: "XNSE", name: "ITC Limited" },
+  ]), ISIN);
+  const settings = frame.getByRole("region", { name: "Settings" });
+  const table = settings.getByRole("table", { name: "Confirmed listings" });
+  await table.getByRole("rowheader", { name: "ITC" }).waitFor();
+  await frame.waitForFunction(() => !document.querySelector('section[aria-label="Settings"]')?.hasAttribute("data-settings-scanning"));
+  const filter = table.getByRole("button", { name: "Filter Name" });
+  await filter.click();
+  const menu = frame.getByRole("dialog", { name: "Filter Name" });
+  await menu.getByRole("checkbox", { name: "ITC Limited" }).uncheck();
+  await filter.click();
+  await settings.getByText("1 of 2 listings", { exact: true }).waitFor();
+  await h(() => window.harness.failListingsIndex());
+  await settings.getByRole("button", { name: "Refresh", exact: true }).click();
+  await settings.getByText("Couldn't read the confirmed listings.", { exact: true }).waitFor();
+  assert.equal(await settings.getAttribute("aria-busy"), "false");
+  assert.equal(await settings.getAttribute("data-settings-scanning"), null);
+  assert.equal(await settings.getByText(/of 2 listings/).count(), 0);
+  assert.equal(await table.isVisible(), false);
+  assert.equal(await settings.getByText("Name: Infosys Limited", { exact: true }).isVisible(), true);
+  assert.equal(await settings.getByRole("button", { name: "Remove Name filter" }).isEnabled(), true);
+  assert.equal(await settings.getByRole("button", { name: "Clear all filters" }).isEnabled(), true);
+  await h(() => window.harness.clearHooks());
+  await settings.getByRole("button", { name: "Refresh", exact: true }).click();
+  await settings.getByText("1 of 2 listings", { exact: true }).waitFor();
+  assert.equal(await settings.getByText("Name: Infosys Limited", { exact: true }).isVisible(), true);
+});
+
+test("browser listings: an open card stays visible under filters and a filtered-out row keeps its state", { skip }, async () => {
+  await reset();
+  await h((isin) => window.harness.seedSettingsListings([
+    { isin: isin.IND, symbol: "INFY", exchangeMic: "XNSE", name: "Infosys Limited" },
+    { isin: isin.POW, symbol: "ITC", exchangeMic: "XNSE", name: "ITC Limited" },
+    { isin: isin.ETF, symbol: "RELIANCE", exchangeMic: "XBOM", name: "Reliance Industries Limited" },
+  ]), ISIN);
+  const settings = frame.getByRole("region", { name: "Settings" });
+  const table = settings.getByRole("table", { name: "Confirmed listings" });
+  await table.getByRole("rowheader", { name: "RELIANCE" }).waitFor();
+  await waitAction(ISIN.POW);
+  await h(() => window.harness.failNext("listAccounts"));
+  await changeListing(ISIN.POW);
+  const failure = settings.getByText("A call to Wealthfolio failed (accounts.getAll).", { exact: false });
+  await failure.waitFor();
+  await changeListing(ISIN.IND);
+  const picker = mappingRow(ISIN.IND).locator("[data-listing-card]");
+  await picker.getByRole("textbox").fill("EXALT");
+  const exchange = table.getByRole("button", { name: "Filter Exchange" });
+  await exchange.click();
+  const menu = frame.getByRole("dialog", { name: "Filter Exchange" });
+  await menu.getByRole("checkbox", { name: "NSE" }).uncheck();
+  await exchange.click();
+  assert.equal(await picker.isVisible(), true);
+  assert.equal(await frame.locator(`[data-mapping="${ISIN.IND}"]`).isVisible(), true);
+  assert.equal(await frame.locator(`[data-mapping="${ISIN.POW}"]`).getAttribute("hidden"), "");
+  assert.equal(await failure.count(), 1);
+  assert.equal(await settings.locator(`[data-mapping-notice="${ISIN.POW}"]`).getByRole("status").isVisible(), true);
+  assert.equal(await settings.getByText("2 of 3 listings", { exact: true }).isVisible(), true);
+  await settings.getByRole("button", { name: "Remove Exchange filter" }).click();
+  assert.equal(await mappingRow(ISIN.POW).getByText("A call to Wealthfolio failed (accounts.getAll).", { exact: true }).isVisible(), true);
+  assert.equal(await settings.locator(`[data-mapping-notice="${ISIN.POW}"]`).count(), 0);
+  assert.equal(await picker.getByRole("textbox").inputValue(), "EXALT");
+});
+
+for (const action of ["Change", "Fix"]) test(`browser listings: an initial ${action} refusal stays visible outside a filtered row`, { skip }, async () => {
+  await reset();
+  if (action === "Change") await check(S01(), "filtered Change guard: first run");
+  else await imports("s01-inception", "s01");
+  await waitAction(ISIN.IND, action);
+  await h(() => window.harness.holdCalls("listAccounts", undefined, "initial guard"));
+  await clickAction(ISIN.IND, action);
+  await frame.waitForFunction(() => window.harness.heldCalls("initial guard") === 1);
+  await mappingRow(ISIN.IND).getByText("Checking whether this listing can change…", { exact: true }).waitFor();
+  await onlyTicker("EXPOW", true);
+  const settings = frame.getByRole("region", { name: "Settings" });
+  const reason = "A call to Wealthfolio failed (accounts.getAll).";
+  assert.equal(await frame.locator(`[data-mapping="${ISIN.IND}"]`).isVisible(), true);
+  assert.equal(await focusTarget(ISIN.IND), "checking");
+  await h(() => window.harness.failNext("listAccounts"));
+  await h(() => window.harness.releaseCalls("initial guard"));
+  const outside = settings.locator(`[data-mapping-notice="${ISIN.IND}"]`);
+  await frame.waitForFunction((isin) => document.querySelector(`[data-mapping="${isin}"]`)?.hidden === true, ISIN.IND);
+  assert.equal(await outside.getByRole("status").count(), 1);
+  await outside.getByRole("status").getByText(reason, { exact: false }).waitFor({ timeout: 4_000 });
+  assert.equal(await outside.getByRole("status").getAttribute("tabindex"), "-1");
+  assert.equal(await focusTarget(ISIN.IND), "notice");
+  assert.equal(await frame.locator(`[data-mapping="${ISIN.IND}"]`).getAttribute("hidden"), "");
+  assert.equal(await frame.locator(`[data-mapping-detail="${ISIN.IND}"]`).getByText(reason, { exact: true }).count(), 0);
+  assert.equal(await settings.getByText(reason, { exact: false }).count(), 1);
+  const filter = settings.getByRole("button", { name: "Filter Ticker", exact: true });
+  await filter.focus();
+  await settings.getByRole("button", { name: "Remove Ticker filter" }).evaluate((element) => element.click());
+  await mappingRow(ISIN.IND).getByText(reason, { exact: true }).waitFor();
+  assert.equal(await filter.evaluate((element) => element === document.activeElement), true);
+  assert.notEqual(await focusTarget(ISIN.IND), "actions");
+  assert.equal(await outside.count(), 0);
+  await onlyTicker("EXPOW");
+  await outside.getByRole("status").getByText(reason, { exact: false }).waitFor();
+  assert.notEqual(await focusTarget(ISIN.IND), "actions");
+  await outside.getByRole("button", { name: "Dismiss" }).click();
+  assert.equal(await settings.getByText(reason, { exact: false }).count(), 0);
+});
+
+test("browser listings: closing a filtered card skips another row's notice above the table", { skip }, async () => {
+  await reset();
+  await h((isin) => window.harness.seedSettingsListings([
+    { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD" },
+    { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "EXAMPLE POWER LTD" },
+    { isin: isin.ETF, symbol: "EXETF", exchangeMic: "XNSE", name: "EXAMPLE ETF" },
+  ]), ISIN);
+  const settings = frame.getByRole("region", { name: "Settings" });
+  // POW's initial check is refused; once POW is filtered out, its refusal shows above the table.
+  await waitAction(ISIN.POW);
+  await h(() => window.harness.failNext("listAccounts"));
+  await changeListing(ISIN.POW);
+  await mappingRow(ISIN.POW).getByText("A call to Wealthfolio failed (accounts.getAll).", { exact: true }).waitFor();
+  await waitAction(ISIN.IND);
+  await clickAction(ISIN.IND);
+  const picker = mappingRow(ISIN.IND).locator("[data-listing-card]");
+  await picker.waitFor();
+  await onlyTicker("EXETF");
+  await settings.locator(`[data-mapping-refusal="${ISIN.POW}"] [data-row-notice]`).waitFor();
+  assert.equal(await picker.isVisible(), true);
+  await mappingRow(ISIN.IND).getByRole("button", { name: "Close", exact: true }).click();
+  await frame.waitForFunction((isin) => document.querySelector(`[data-mapping="${isin}"]`)?.hidden === true, ISIN.IND);
+  assert.equal(await focusTarget(ISIN.IND), "table");
+});
+
+for (const action of ["Change", "Fix"]) test(`browser listings: closing a filtered card focuses the table once (${action})`, { skip }, async () => {
+  await reset();
+  if (action === "Change") {
+    await h((isin) => window.harness.seedSettingsListings([
+      { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD" },
+      { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "EXAMPLE POWER LTD" },
+    ]), ISIN);
+  } else {
+    const { accountId } = await imports("s01-inception", "s01");
+    await waitAction(ISIN.IND, "Fix");
+    await clickAction(ISIN.IND, "Fix");
+    const initial = mappingRow(ISIN.IND).locator("[data-listing-card]");
+    await initial.waitFor();
+    await onlyTicker("EXPOW");
+    assert.equal(await initial.isVisible(), true);
+    await mappingRow(ISIN.IND).getByRole("button", { name: "Close", exact: true }).click();
+    await frame.waitForFunction((isin) => document.querySelector(`[data-mapping="${isin}"]`)?.hidden === true, ISIN.IND);
+    assert.equal(await focusTarget(ISIN.IND), "table");
+    await frame.getByRole("button", { name: "Remove Ticker filter" }).evaluate((element) => element.click());
+    await frame.waitForFunction((isin) => document.querySelector(`[data-mapping="${isin}"]`)?.hidden === false, ISIN.IND);
+    await h(() => window.harness.addAsset({ symbol: "EXFIXNEW" }));
+    const dialog = await repairDialog();
+    await clearRepairActivities(dialog, accountId);
+    await dialog.getByRole("button", { name: "Forget and switch listing" }).click();
+    await mappingRow(ISIN.IND).getByRole("rowheader", { name: "EXFIXNEW" }).waitFor();
+    await mappingRow(ISIN.IND).getByText("Listing fixed.", { exact: true }).waitFor();
+  }
+  await waitAction(ISIN.IND);
+  await clickAction(ISIN.IND);
+  const picker = mappingRow(ISIN.IND).locator("[data-listing-card]");
+  await picker.waitFor();
+  const oldNotice = mappingRow(ISIN.IND).getByText("Listing fixed.", { exact: true });
+  if (action === "Fix") assert.equal(await oldNotice.isVisible(), true);
+  await onlyTicker("EXPOW");
+  assert.equal(await picker.isVisible(), true);
+  if (action === "Fix") {
+    assert.equal(await oldNotice.isVisible(), true);
+    assert.equal(await frame.locator(`[data-mapping-notice="${ISIN.IND}"]`).count(), 0);
+  }
+  await mappingRow(ISIN.IND).getByRole("button", { name: "Close", exact: true }).click();
+  await frame.waitForFunction((isin) => document.querySelector(`[data-mapping="${isin}"]`)?.hidden === true, ISIN.IND);
+  assert.equal(await focusTarget(ISIN.IND), "table");
+  const settings = frame.getByRole("region", { name: "Settings" });
+  if (action === "Fix") {
+    await settings.locator(`[data-mapping-notice="${ISIN.IND}"]`).getByText(/Listing fixed\./).waitFor();
+    assert.equal(await focusTarget(ISIN.IND), "table");
+  }
+  await settings.getByRole("button", { name: "Remove Ticker filter" }).evaluate((element) => element.click());
+  await frame.waitForFunction((isin) => document.querySelector(`[data-mapping="${isin}"]`)?.hidden === false, ISIN.IND);
+  assert.equal(await focusTarget(ISIN.IND), "table");
+  await settings.getByRole("button", { name: "Refresh", exact: true }).evaluate((element) => element.click());
+  await frame.waitForFunction(() => !document.querySelector('section[aria-label="Settings"]')?.hasAttribute("data-settings-scanning"));
+  assert.equal(await focusTarget(ISIN.IND), "table");
+  await clickAction(ISIN.POW);
+  await mappingRow(ISIN.POW).locator("[data-listing-card]").waitFor();
+  assert.equal(await focusTarget(ISIN.POW), "search");
+  assert.notEqual(await focusTarget(ISIN.IND), "actions");
+});
+
+test("browser listings: Fix's initial check finds imports gone and reopening the card clears its refusal", { skip }, async () => {
+  await reset();
+  const { accountId } = await imports("s01-inception", "s01");
+  await waitAction(ISIN.IND, "Fix");
+  await h(() => window.harness.holdCalls("listAccounts", undefined, "initial fix guard"));
+  await clickAction(ISIN.IND, "Fix");
+  await frame.waitForFunction(() => window.harness.heldCalls("initial fix guard") === 1);
+  await onlyTicker("EXPOW");
+  assert.equal(await frame.locator(`[data-mapping="${ISIN.IND}"]`).isVisible(), true);
+  await h((id) => window.harness.deleteImportedRows(id), accountId);
+  await h(() => window.harness.releaseCalls("initial fix guard"));
+
+  const settings = frame.getByRole("region", { name: "Settings" });
+  const outside = settings.locator(`[data-mapping-notice="${ISIN.IND}"]`);
+  const reason = "This listing can now be changed. Use Refresh.";
+  await outside.getByRole("status").getByText(reason, { exact: false }).waitFor();
+  assert.equal(await frame.locator(`[data-mapping="${ISIN.IND}"]`).getAttribute("hidden"), "");
+  assert.equal(await frame.locator(`[data-mapping-detail="${ISIN.IND}"]`).getByText(reason, { exact: true }).count(), 0);
+  assert.equal(await settings.getByText(reason, { exact: false }).count(), 1);
+
+  await settings.getByRole("button", { name: "Remove Ticker filter" }).click();
+  await mappingRow(ISIN.IND).getByText(reason, { exact: true }).waitFor();
+  assert.equal(await outside.count(), 0);
+  await h(() => window.harness.addArchivedAccount("Example Archive"));
+  await h(() => window.harness.holdCalls("listAccounts", undefined, "reopened fix guard"));
+  await clickAction(ISIN.IND, "Fix");
+  await frame.waitForFunction(() => window.harness.heldCalls("reopened fix guard") === 1);
+  assert.equal(await settings.getByText(reason, { exact: false }).count(), 0);
+  await h(() => window.harness.releaseCalls("reopened fix guard"));
+  const card = mappingRow(ISIN.IND).locator("[data-listing-card]");
+  await card.waitFor();
+  await mappingRow(ISIN.IND).getByRole("button", { name: "Close", exact: true }).click();
+  await card.waitFor({ state: "detached" });
+  assert.equal(await settings.getByText(reason, { exact: false }).count(), 0);
+  await onlyTicker("EXPOW");
+  assert.equal(await outside.count(), 0);
+});
+
+for (const replacement of ["symbol", "exchange"]) test(`browser listings: a refusal survives a missing listing and clears when a different listing returns for its ISIN (${replacement})`, { skip }, async () => {
+  await reset();
+  await h((isin) => window.harness.seedSettingsListings([
+    { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD" },
+    { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "EXAMPLE POWER LTD" },
+  ]), ISIN);
+  await waitAction(ISIN.IND);
+  await h(() => window.harness.failNext("listAccounts"));
+  await changeListing(ISIN.IND);
+  await onlyTicker("EXPOW");
+  const settings = frame.getByRole("region", { name: "Settings" });
+  const table = settings.getByRole("table", { name: "Confirmed listings" });
+  const refresh = settings.getByRole("button", { name: "Refresh", exact: true });
+  const outside = settings.locator(`[data-mapping-notice="${ISIN.IND}"]`);
+  const row = table.locator(`[data-mapping="${ISIN.IND}"]`);
+  const reason = "A call to Wealthfolio failed (accounts.getAll).";
+  await outside.getByRole("status").getByText(reason, { exact: false }).waitFor();
+  const assetId = await h(() => window.harness.addAsset({ symbol: "EXIND" }));
+
+  for (const { symbol, exchangeMic, asset } of [
+    { symbol: "EXIND", exchangeMic: "XNSE" },
+    { symbol: "EXIND", exchangeMic: "XNSE", asset: assetId },
+    { symbol: replacement === "symbol" ? "EXOTHER" : "EXIND", exchangeMic: replacement === "exchange" ? "XBOM" : "XNSE" },
+  ]) {
+    await h((isin) => window.harness.removeSettingsListing(isin), ISIN.IND);
+    await refresh.click();
+    await settings.getByText("1 of 1 listings", { exact: true }).waitFor();
+    await row.waitFor({ state: "detached" });
+    assert.equal(await outside.getByRole("status").getByText(reason, { exact: false }).isVisible(), true);
+    await h(({ isin, symbol, exchangeMic, asset }) => window.harness.restoreSettingsListing(isin, symbol, exchangeMic, asset), { isin: ISIN.IND, symbol, exchangeMic, asset });
+    await refresh.click();
+    await row.waitFor({ state: "attached" });
+    assert.equal(await row.locator("th").textContent(), symbol);
+    assert.equal(await row.getByRole("cell", { name: exchangeMic === "XNSE" ? "NSE" : "BSE", exact: true, includeHidden: true }).textContent(), exchangeMic === "XNSE" ? "NSE" : "BSE");
+    assert.equal((await h((isin) => window.harness.mapping(isin), ISIN.IND)).assetId, asset ?? null);
+    if (symbol === "EXIND" && exchangeMic === "XNSE") assert.equal(await outside.getByRole("status").getByText(reason, { exact: false }).isVisible(), true);
+  }
+  assert.equal(await outside.count(), 0);
+  await settings.getByRole("button", { name: "Remove Ticker filter" }).click();
+  await row.getByRole("rowheader", { name: replacement === "symbol" ? "EXOTHER" : "EXIND" }).waitFor();
+  assert.equal(await settings.getByText(reason, { exact: false }).count(), 0);
+});
+
+test("browser listings: a Change result stays visible when its new ticker no longer matches the filter", { skip }, async () => {
+  await reset();
+  await check(S01(), "filtered Change: first run");
+  await h(() => window.harness.addAsset({ symbol: "EXFIXNEW" }));
+  await onlyTicker("EXIND");
+  await changeListing(ISIN.IND);
+  const settings = frame.getByRole("region", { name: "Settings" });
+  const card = mappingRow(ISIN.IND).locator("[data-listing-card]");
+  await card.getByRole("textbox").fill("EXFIXNEW");
+  await card.getByRole("button", { name: "Search", exact: true }).click();
+  await card.getByRole("radio", { name: /\bEXFIXNEW\b/ }).check();
+  await card.getByRole("button", { name: "Confirm this listing" }).click();
+  const outside = settings.locator(`[data-mapping-notice="${ISIN.IND}"]`);
+  await outside.getByText(/Listing changed\./).waitFor();
+  await settings.getByText("0 of 3 listings", { exact: true }).waitFor();
+  assert.equal(await frame.locator(`[data-mapping="${ISIN.IND}"]`).getAttribute("hidden"), "");
+  assert.equal(await frame.locator(`[data-mapping-detail="${ISIN.IND}"]`).getByText(/Listing changed\./).count(), 0);
+  assert.equal(await settings.getByText(/Listing changed\./).count(), 1);
+  await settings.getByRole("button", { name: "Remove Ticker filter" }).click();
+  await frame.locator(`[data-mapping-detail="${ISIN.IND}"]`).getByText("Listing changed.", { exact: true }).waitFor();
+  assert.equal(await outside.count(), 0);
+  assert.equal(await settings.getByText(/Listing changed\./).count(), 1);
+});
+
+test("browser listings: visual panel in Chromium", { skip: skip || !process.env.PMS_SETTINGS_SHOTS }, async () => {
+  const dir = process.env.PMS_SETTINGS_SHOTS;
+  mkdirSync(dir, { recursive: true });
+  await reset();
+  await h((isin) => {
+    window.harness.addArchivedAccount("Example Archive");
+    window.harness.seedSettingsListings([
+      { isin: "INE000A01012", symbol: "BAJAJ-AUTO", exchangeMic: "XNSE", name: "Bajaj Auto Limited" },
+      { isin: isin.IND, symbol: "HDFCBANK", exchangeMic: "XNSE", name: "HDFC Bank Limited", locked: true },
+      { isin: isin.ETF, symbol: "INFY", exchangeMic: "XNSE", name: "Infosys Limited", locked: true },
+      { isin: "INE000B01010", symbol: "ITC", exchangeMic: "XNSE", name: "ITC Limited" },
+      { isin: "INE000C01018", symbol: "RELIANCE", exchangeMic: "XNSE", name: "Reliance Industries Limited" },
+      { isin: isin.POW, symbol: "TATAMOTORS", exchangeMic: "XBOM", name: "Tata Motors Limited", recorded: true },
+      { isin: "INE000D01016", symbol: "EXONE", exchangeMic: "XNSE", name: "Example One Limited" },
+      { isin: "INE000E01014", symbol: "EXTWO", exchangeMic: "XNSE", name: "Example Two Limited" },
+    ]);
+    window.harness.editAssetForSettings(window.harness.mapping(isin.ETF).assetId, "Infosys Limited", {
+      preferred_provider: "YAHOO", overrides: { YAHOO: { type: "equity_symbol", symbol: "INFY.NS" } },
+    });
+  }, ISIN);
+  const section = frame.locator('section[aria-label="Settings"]');
+  const table = section.getByRole("table", { name: "Confirmed listings" });
+  const region = section.getByRole("region", { name: "Confirmed listings" });
+  await table.getByText("Price symbol INFY.NS · Yahoo", { exact: true }).waitFor();
+  await frame.locator(`[data-mapping="${ISIN.POW}"][data-listing-status="archived"]`).waitFor();
+  const viewport = tab.viewportSize();
+  try {
+    for (const width of [900, 320]) {
+      await tab.setViewportSize({ width, height: 760 });
+      for (const dark of [false, true]) {
+        await h((dark) => document.documentElement.classList.toggle("dark", dark), dark);
+        await region.evaluate((element) => { element.scrollLeft = 0; });
+        const metrics = await table.evaluate((element) => ({
+          bodies: element.tBodies.length,
+          header: getComputedStyle(element.tHead).backgroundColor,
+          heights: [...element.tBodies[0].rows].filter((row) => row.hasAttribute("data-mapping")).map((row) => row.getBoundingClientRect().height),
+        }));
+        assert.equal(metrics.bodies, 1);
+        assert.notEqual(metrics.header, "rgba(0, 0, 0, 0)");
+        if (width === 900) assert.ok(metrics.heights.every((height) => height <= 50), JSON.stringify(metrics));
+        await section.screenshot({ path: `${dir}/settings-${width === 900 ? "normal" : "narrow"}-${dark ? "dark" : "light"}.png`, animations: "disabled" });
+      }
+    }
+    await h(() => document.documentElement.classList.remove("dark"));
+    await tab.setViewportSize({ width: 900, height: 760 });
+    const exchange = table.getByRole("button", { name: "Filter Exchange" });
+    await exchange.click();
+    const exchangeMenu = frame.getByRole("dialog", { name: "Filter Exchange" });
+    await exchangeMenu.getByRole("checkbox", { name: "NSE" }).uncheck();
+    await exchange.click();
+    await section.getByText("Exchange: BSE", { exact: true }).waitFor();
+    await section.screenshot({ path: `${dir}/settings-chips-normal-light.png`, animations: "disabled" });
+    await section.getByRole("button", { name: "Remove Exchange filter" }).click();
+    await section.evaluate((element) => element.scrollIntoView({ block: "start" }));
+    await table.getByRole("button", { name: "Filter Ticker" }).click();
+    await frame.getByRole("dialog", { name: "Filter Ticker" }).waitFor();
+    await tab.screenshot({ path: `${dir}/settings-filter-normal-light.png`, animations: "disabled" });
+    await table.getByRole("button", { name: "Filter Ticker" }).click();
+    await rowActions(ISIN.IND).click();
+    await actionItem(ISIN.IND).waitFor();
+    await tab.screenshot({ path: `${dir}/settings-menu-normal-light.png`, animations: "disabled" });
+    await rowActions(ISIN.IND).click();
+    await tab.setViewportSize({ width: 320, height: 760 });
+    await region.evaluate((element) => { element.scrollLeft = element.scrollWidth; });
+    await rowActions(ISIN.IND).click();
+    await actionItem(ISIN.IND).waitFor();
+    await tab.screenshot({ path: `${dir}/settings-menu-narrow-light.png`, animations: "disabled" });
+    await rowActions(ISIN.IND).click();
+    await h(() => document.documentElement.classList.add("dark"));
+    await region.evaluate((element) => { element.scrollLeft = 0; });
+    await table.getByRole("columnheader", { name: "Ticker" }).evaluate((element) => element.scrollIntoView({ block: "start" }));
+    await table.getByRole("button", { name: "Filter Ticker" }).click();
+    const filter = frame.getByRole("dialog", { name: "Filter Ticker" });
+    await filter.waitFor();
+    await tab.screenshot({ path: `${dir}/settings-filter-narrow-dark.png`, animations: "disabled" });
+    const geometry = await filter.evaluate((element) => ({
+      bounds: element.getBoundingClientRect().toJSON(), max: getComputedStyle(element).maxHeight, available: getComputedStyle(element).getPropertyValue("--available-height"),
+      anchor: document.querySelector('[aria-label="Filter Ticker"]').getBoundingClientRect().toJSON(), scroll: window.scrollY,
+      list: (() => { const list = element.querySelector("label").parentElement; return { height: list.clientHeight, row: list.querySelector("label").getBoundingClientRect().height, scroll: list.scrollHeight > list.clientHeight }; })(),
+    }));
+    const { bounds } = geometry;
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 320 && bounds.y >= 0 && bounds.y + bounds.height <= 760, JSON.stringify(geometry));
+    assert.equal(geometry.list.scroll, true);
+    assert.equal(geometry.list.height, geometry.list.row * 8);
+    await table.getByRole("button", { name: "Filter Ticker" }).click();
+    await tab.setViewportSize({ width: 320, height: 400 });
+    await table.getByRole("button", { name: "Filter Ticker" }).click();
+    await filter.waitFor();
+    assert.equal(await filter.evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+      return element.scrollTop > 0 && getComputedStyle(element).overflowY === "auto";
+    }), true);
+    await filter.getByRole("button", { name: "Clear filter" }).scrollIntoViewIfNeeded();
+    assert.equal(await filter.getByRole("button", { name: "Clear filter" }).isVisible(), true);
+    await table.getByRole("button", { name: "Filter Ticker" }).click();
+    await tab.setViewportSize({ width: 320, height: 760 });
+    await section.getByRole("button", { name: "About Refresh" }).click();
+    const about = frame.getByRole("dialog", { name: "About Refresh" });
+    await about.getByText("Press it after deleting activities or editing Market data in Wealthfolio.", { exact: true }).waitFor();
+    const popover = await about.boundingBox();
+    assert.ok(popover.x >= 0 && popover.x + popover.width <= 320 && popover.y >= 0 && popover.y + popover.height <= 760, JSON.stringify(popover));
+    await tab.screenshot({ path: `${dir}/settings-refresh-narrow-dark.png`, animations: "disabled" });
+    await section.getByRole("button", { name: "About Refresh" }).click();
+    await h(() => {
+      document.documentElement.classList.remove("dark");
+      window.harness.addAsset({ symbol: "EXFIXNEW" });
+    });
+    await tab.setViewportSize({ width: 900, height: 760 });
+    await region.evaluate((element) => { element.scrollLeft = 0; });
+    await onlyTicker("BAJAJ-AUTO");
+    await changeListing("INE000A01012");
+    const card = frame.locator('[data-mapping-detail="INE000A01012"] [data-listing-card]');
+    await section.screenshot({ path: `${dir}/settings-focus-normal-light.png`, animations: "disabled" });
+    await card.getByRole("textbox").fill("EXFIXNEW");
+    await card.getByRole("button", { name: "Search", exact: true }).click();
+    await card.getByRole("radio", { name: /\bEXFIXNEW\b/ }).check();
+    await card.getByRole("button", { name: "Confirm this listing" }).click();
+    await section.locator('[data-mapping-notice="INE000A01012"]').getByText(/Listing changed\./).waitFor();
+    await section.getByText("0 of 8 listings", { exact: true }).waitFor();
+    await section.screenshot({ path: `${dir}/settings-result-filter-normal-light.png`, animations: "disabled" });
+    await section.getByRole("button", { name: "Remove Ticker filter" }).click();
+    await section.locator('[data-mapping-detail="INE000A01012"]').getByRole("button", { name: "Dismiss" }).click();
+    await h(() => window.harness.failNext("listAccounts"));
+    await changeListing("INE000B01010");
+    await onlyTicker("EXFIXNEW");
+    await section.locator('[data-mapping-notice="INE000B01010"]').getByRole("status").waitFor();
+    await section.screenshot({ path: `${dir}/settings-refusal-filter-normal-light.png`, animations: "disabled" });
+    await section.locator('[data-mapping-notice="INE000B01010"]').getByRole("button", { name: "Dismiss" }).click();
+    await section.getByRole("button", { name: "Remove Ticker filter" }).click();
+    await exchange.click();
+    await exchangeMenu.getByRole("checkbox", { name: "NSE" }).uncheck();
+    await exchange.click();
+    await h((isin) => window.harness.removeSettingsListing(isin), ISIN.POW);
+    await section.getByRole("button", { name: "Refresh", exact: true }).click();
+    await section.getByText("0 of 7 listings", { exact: true }).waitFor();
+    await exchange.click();
+    await exchangeMenu.getByRole("checkbox", { name: "NSE" }).check();
+    await section.getByText("Exchange: 2 selected", { exact: true }).waitFor();
+    await tab.screenshot({ path: `${dir}/settings-stale-filter-normal-light.png`, animations: "disabled" });
   } finally {
     await tab.setViewportSize(viewport);
   }
@@ -670,9 +1844,9 @@ async function firstRunPicking(picks) {
 
 /** Settings: "Change" on the ISIN's row; the reason it can't, or the open card. */
 async function changeListing(isin) {
-  await mappingRow(isin).getByRole("button", { name: /^Change listing for / }).click();
+  await clickAction(isin);
   await frame.waitForFunction((i) => {
-    const row = document.querySelector(`[data-mapping="${i}"]`);
+    const row = document.querySelector(`[data-mapping-detail="${i}"]`);
     return row && (row.querySelector("[data-listing-card]") || (row.querySelector('[role="status"]') && !/Checking/.test(row.textContent ?? "")));
   }, isin);
 }
@@ -691,7 +1865,7 @@ test("browser listings: a wrong listing confirmed in the first run is changed in
   // button to ask again.
   await h(() => window.harness.failNext("listAccounts"));
   await changeListing(ISIN.ETF);
-  assert.match(await mappingRow(ISIN.ETF).textContent(), /A call to Wealthfolio failed \(accounts\.getAll\)\./);
+  assert.match((await mappingRow(ISIN.ETF).allTextContents()).join(" "), /A call to Wealthfolio failed \(accounts\.getAll\)\./);
   await changeListing(ISIN.ETF);
   const c = mappingRow(ISIN.ETF).locator("[data-listing-card]");
   await c.getByText("If an archived account holds PMS trades, unarchive it first.", { exact: true }).waitFor();
@@ -710,7 +1884,11 @@ test("browser listings: a wrong listing confirmed in the first run is changed in
   await h(() => window.harness.setLatency(150));
   await c.getByRole("button", { name: "Confirm this listing" }).click();
   await frame.waitForFunction(() => document.querySelector('section[aria-label="Settings"]')?.getAttribute("aria-busy") === "true", null, { timeout: 2_000 });
-  assert.equal(await mappingRow(ISIN.IND).getByRole("button", { name: /^Change listing for / }).isDisabled(), true);
+  assert.equal(await rowActions(ISIN.IND).isDisabled(), true);
+  assert.equal(await rowActions(ISIN.IND).getAttribute("data-disabled"), "");
+  const filter = frame.getByRole("button", { name: "Filter Ticker", exact: true });
+  assert.equal(await filter.isDisabled(), true);
+  assert.equal(await filter.getAttribute("data-disabled"), "");
   await mappingRow(ISIN.ETF).getByText("Listing changed.").waitFor();
   await h(() => window.harness.clearHooks());
   assert.equal(await mappingRow(ISIN.ETF).locator("[data-listing-card]").count(), 0, "a change closes its card");
@@ -736,9 +1914,11 @@ test("browser listings: after import a row is locked and shows its Wealthfolio n
   await reset();
   await imports("s01-inception", "s01");
   const row = mappingRow(ISIN.IND);
-  await row.getByText("Locked: has imported activities", { exact: true }).waitFor();
-  assert.equal(await row.getByRole("button", { name: /^Change listing for / }).count(), 0);
-  assert.equal(await row.getByText(/^Configured price symbol:/).count(), 0);
+  await row.getByRole("button", { name: "Imported, so locked" }).waitFor();
+  assert.equal(await disabledAction(ISIN.IND), true);
+  assert.equal(await actionItem(ISIN.IND).getByText("Locked: it has imported activities").isVisible(), true);
+  await rowActions(ISIN.IND).click();
+  assert.equal(await row.getByText(/^Price symbol /).count(), 0);
   const before = await h((isin) => {
     window.harness.editAssetForSettings(window.harness.mapping(isin).assetId, "EXAMPLE RENAMED INDUSTRIES", {
       preferred_provider: "YAHOO", overrides: { YAHOO: { type: "equity_symbol", symbol: "EXIND-PRICES.NS" } },
@@ -748,13 +1928,13 @@ test("browser listings: after import a row is locked and shows its Wealthfolio n
     return snapshot;
   }, ISIN.IND);
   await row.getByRole("cell", { name: "EXAMPLE RENAMED INDUSTRIES" }).waitFor();
-  await row.getByText("Configured price symbol: EXIND-PRICES.NS · YAHOO", { exact: true }).waitFor();
+  await row.getByText("Price symbol EXIND-PRICES.NS · Yahoo", { exact: true }).waitFor();
   assert.equal(await frame.getByText(/Edit → Market data → Symbol mapping/).count(), 1);
   assert.equal(await h(() => window.harness.snapshot()), before, "Settings wrote nothing");
 });
 
 async function repairPicker() {
-  await mappingRow(ISIN.IND).getByRole("button", { name: /^Fix listing for / }).click();
+  await clickAction(ISIN.IND, "Fix");
   const card = mappingRow(ISIN.IND).locator("[data-listing-card]");
   await card.getByRole("textbox").fill("EXFIXNEW");
   await card.getByRole("button", { name: "Search" }).click();
@@ -800,20 +1980,33 @@ test("browser listings: Fix listing guides manual deletion, takes the write turn
   await dialog.getByRole("button", { name: "Check again" }).click();
   await dialog.getByText("PMS · 0 imported activities remaining", { exact: true }).waitFor();
   assert.notEqual(await h((id) => window.harness.record(id), accountId), null);
+  await onlyTicker("EXIND");
+  assert.equal(await dialog.isVisible(), true);
   await h((id) => window.harness.holdCalls("storageDelete", `account:${id}`, "forget"), accountId);
   await h((isin) => window.harness.failAssetOwnerCleanup(isin), ISIN.IND);
   await dialog.getByRole("button", { name: "Forget and switch listing" }).click();
   await frame.waitForFunction(() => window.harness.heldCalls("forget") === 1);
   assert.equal(await frame.locator('input[type="file"]').isDisabled(), true);
-  assert.equal(await button("Read Wealthfolio again").isDisabled(), true);
+  assert.equal(await button("Refresh").isDisabled(), true);
   await h(() => window.harness.releaseCalls("forget"));
   const row = mappingRow(ISIN.IND);
+  const settings = frame.getByRole("region", { name: "Settings" });
+  const outside = settings.locator(`[data-mapping-notice="${ISIN.IND}"]`);
+  await outside.getByText(/Listing fixed\./).waitFor();
+  assert.equal(await outside.getByText("Re-import from inception for PMS.", { exact: true }).isVisible(), true);
+  assert.equal(await outside.getByRole("alert").filter({ hasText: "Ownership records for the old listing or asset may still be saved." }).isVisible(), true);
+  assert.equal(await frame.locator(`[data-mapping="${ISIN.IND}"]`).getAttribute("hidden"), "");
+  assert.equal(await frame.locator(`[data-mapping-detail="${ISIN.IND}"]`).getByText(/Listing fixed\./).count(), 0);
+  assert.equal(await settings.getByText(/Listing fixed\./).count(), 1);
+  await settings.getByRole("button", { name: "Remove Ticker filter" }).click();
   await row.getByText("Listing fixed.", { exact: true }).waitFor();
   await row.getByText("Re-import from inception for PMS.", { exact: true }).waitFor();
   await row.getByRole("alert").filter({ hasText: "Ownership records for the old listing or asset may still be saved." }).waitFor();
   await row.getByRole("rowheader", { name: "EXFIXNEW" }).waitFor();
+  assert.equal(await outside.count(), 0);
+  assert.equal(await settings.getByText(/Listing fixed\./).count(), 1);
   assert.equal(await h((id) => window.harness.record(id), accountId), null);
-  await mappingRow(ISIN.POW).getByRole("button", { name: /^Change listing for / }).waitFor();
+  await waitAction(ISIN.POW);
   await imports("s01-inception", "s01", { firstRun: false });
   assert.equal(await accountOf(), accountId);
   assert.ok((await h((id) => window.harness.tradeSymbols(id), accountId)).includes("EXFIXNEW"));
@@ -836,8 +2029,8 @@ test("browser listings: Fix reports a written switch when its final checks fail"
   await row.getByRole("alert").filter({ hasText: "Re-import from inception for PMS." }).waitFor();
   assert.equal(await frame.getByText(/Listing fixed\./).count(), 0);
   assert.equal(await h((id) => window.harness.record(id), accountId), null);
-  await button("Read Wealthfolio again").click();
-  await row.getByRole("button", { name: /^Change listing for / }).waitFor();
+  await button("Refresh").click();
+  await waitAction(ISIN.IND);
   await notice.waitFor();
 });
 
@@ -854,10 +2047,10 @@ for (const failure of ["verification", "lost reply", "rejected write"]) {
     const row = mappingRow(ISIN.IND);
     const notice = row.getByRole("alert").filter({ hasText: "Re-import from inception for PMS." });
     await row.getByRole("rowheader").waitFor({ state: "detached" });
-    await row.getByRole("alert").filter({ hasText: "The listing switch may not have been saved. Press Read Wealthfolio again to see the listing." }).waitFor({ timeout: 5000 });
+    await row.getByRole("alert").filter({ hasText: "The listing switch may not have been saved. Press Refresh to see the listing." }).waitFor({ timeout: 5000 });
     await notice.waitFor({ timeout: 5000 });
     assert.equal(await h((id) => window.harness.record(id), accountId), null);
-    await button("Read Wealthfolio again").click();
+    await button("Refresh").click();
 
     const written = failure !== "rejected write";
     await row.getByRole("rowheader", { name: written ? "EXFIXNEW" : "EXIND" }).waitFor();
@@ -1013,8 +2206,9 @@ test("browser listings: Fix lists archives first and limits Forget and re-import
     return destination;
   }, { id: accountId, isin: ISIN.IND });
   const row = mappingRow(ISIN.IND);
-  await row.getByText(/There are archived accounts that may hold PMS trades/).waitFor();
-  assert.equal(await row.getByRole("button", { name: /^Change listing for / }).count(), 0);
+  await row.getByRole("button", { name: "Imported, so locked" }).waitFor();
+  assert.equal(await disabledAction(ISIN.IND), true);
+  await rowActions(ISIN.IND).click();
   const dialog = await repairDialog();
   const archives = dialog.getByRole("group", { name: "Archived accounts" });
   await archives.getByText("Example Moved Trade", { exact: true }).waitFor();
@@ -1055,7 +2249,7 @@ test("browser listings: after a guide closes, Forget and Change work after manua
   await button("Forget this account…").click();
   await button("Forget it").click();
   await frame.waitForFunction((id) => window.harness.record(id) === null, accountId);
-  await mappingRow(ISIN.IND).getByRole("button", { name: /^Change listing for / }).click();
+  await clickAction(ISIN.IND);
   const card = mappingRow(ISIN.IND).locator("[data-listing-card]");
   await card.getByRole("textbox").fill("EXFIXNEW");
   assert.equal(await card.getByText("If an archived account holds PMS trades, unarchive it first.", { exact: true }).count(), 0);
@@ -1115,7 +2309,7 @@ test("browser listings: Settings refuses a mapping changed after opening the car
   await mappingRow(ISIN.IND).getByRole("rowheader", { name: "EXOTHER" }).waitFor();
   await card.getByText("Something this confirmation depends on changed").waitFor();
   await frame.waitForFunction(() => {
-    const card = document.querySelector('[data-mapping="INE000X01014"] [data-listing-card]');
+    const card = document.querySelector('[data-mapping-detail="INE000X01014"] [data-listing-card]');
     return [...(card?.querySelectorAll("label") ?? [])].some((label) =>
       label.textContent.includes("EXOTHER") && label.querySelector("input").checked);
   });
@@ -1138,10 +2332,11 @@ test("browser listings: retry clears a cached open-batch block after another tab
   await h(() => window.harness.failNext("checkImport"));
   assert.equal((await pressImport("cached listing block")).batchOpen, "true");
   const block = settingsBlock();
-  const retry = block.locator("..").getByRole("button", { name: "Read Wealthfolio again" });
-  const change = mappingRow(ISIN.IND).getByRole("button", { name: /^Change listing for / });
+  const retry = frame.getByRole("region", { name: "Settings" }).getByRole("button", { name: "Refresh", exact: true });
+  const change = rowActions(ISIN.IND);
   await block.waitFor();
-  assert.equal(await change.count(), 0);
+  assert.equal(await disabledAction(ISIN.IND), true);
+  await change.click();
 
   assert.equal((await h((id) => window.harness.releaseInAnotherTab(id), await accountOf())).kind, "released");
   assert.equal(await block.isVisible(), true, "the panel still has its prior read");
@@ -1150,7 +2345,7 @@ test("browser listings: retry clears a cached open-batch block after another tab
   const dropId = await frame.locator("[data-drop-id]").getAttribute("data-drop-id");
   await retry.click({ timeout: 4_000 });
 
-  await change.waitFor();
+  await waitAction(ISIN.IND);
   assert.equal(await change.isEnabled(), true);
   assert.equal(await block.count(), 0);
   assert.equal(await frame.locator("[data-drop-id]").getAttribute("data-drop-id"), dropId);
@@ -1167,13 +2362,14 @@ test("browser listings: refresh clears a trade-only lock after another tab forge
   ]), ISIN.POW);
   await frame.locator('[data-outcome="imported"]').waitFor({ state: "detached" });
   const settings = frame.getByRole("region", { name: "Settings" });
-  const retry = settings.getByRole("button", { name: "Read Wealthfolio again" });
+  const retry = settings.getByRole("button", { name: "Refresh", exact: true });
   const row = mappingRow(ISIN.POW);
-  const locked = row.getByText("Locked: has imported activities", { exact: true });
-  const change = row.getByRole("button", { name: /^Change listing for / });
+  const locked = row.getByRole("button", { name: "Imported, so locked" });
+  const change = rowActions(ISIN.POW);
   await locked.waitFor();
   assert.equal((await h((isin) => window.harness.mapping(isin), ISIN.POW)).assetId, null);
-  assert.equal(await change.count(), 0);
+  assert.equal(await disabledAction(ISIN.POW), true);
+  await change.click();
   assert.equal(await settings.getByRole("status").count(), 0);
   assert.equal(await settings.getByRole("alert").count(), 0);
 
@@ -1186,7 +2382,7 @@ test("browser listings: refresh clears a trade-only lock after another tab forge
   assert.equal(await retry.count(), 1, "a trade-only lock has a refresh even without a block or failure");
   assert.equal(await retry.isEnabled(), true);
   await retry.click();
-  await change.waitFor();
+  await waitAction(ISIN.POW);
   assert.equal(await locked.count(), 0);
   assert.equal(await change.isEnabled(), true);
   assert.deepEqual(await h(() => ({ snapshot: window.harness.snapshot(), checks: window.harness.checkOwners() })), before);
@@ -1206,14 +2402,15 @@ test("browser listings: listing-spelling's way out: release the unsent import, c
   const failed = await pressImport("listing-spelling");
   assert.equal(failed.kind, "failed");
   assert.equal(await frame.locator("[data-outcome]").getAttribute("data-error"), "listing-spelling");
-  assert.match(failed.text, /select Change for this security under Settings → Confirmed listings/);
+  assert.match(failed.text, /select the row’s ⋯ → Change listing for this security under Settings → Confirmed listings/);
   // The way out is on the page: the unsent import's release, and the listing's change.
   const accountId = await accountOf();
   const account = accountRow();
   await account.getByRole("button", { name: "Release the unfinished import" }).waitFor();
   await settingsBlock().waitFor();
   assert.equal(await settingsBlock().count(), 1);
-  assert.equal(await frame.getByRole("button", { name: /^Change listing for / }).count(), 0);
+  assert.equal(await disabledAction(ISIN.IND), true);
+  await rowActions(ISIN.IND).click();
   await account.getByRole("button", { name: "Release the unfinished import" }).click();
   // Before the first checkpoint the release deletes the record: the account leaves the list, and
   // the outcome is said below it.
@@ -1230,6 +2427,196 @@ test("browser listings: listing-spelling's way out: release the unsent import, c
   const o = await pressImport("after the change");
   assert.equal(o.kind, "imported", o.text);
   assert.ok((await h((id) => window.harness.tradeSymbols(id), accountId)).includes("EXIND"));
+});
+
+test("browser listings: spelling release events retire when another import starts, even with an open Change card", { skip }, async () => {
+  await reset();
+  const migrated = await h(() => window.harness.addAsset({ symbol: "exind", name: "EXAMPLE INDUSTRIES LTD" }));
+  await dropFiles(S01());
+  assert.equal(await settle(), "first-run");
+  await firstRunPicking({ [ISIN.IND]: { search: "exind", pick: /\bexind\b/ } });
+  await settleChecked();
+  await changeListing(ISIN.IND);
+  const card = mappingRow(ISIN.IND).locator("[data-listing-card]");
+  await card.getByRole("radio", { name: /Current/ }).waitFor();
+  await h((id) => window.harness.deleteAsset(id), migrated);
+  const failed = await pressImport("spelling with an open card");
+  assert.equal(failed.kind, "failed");
+  assert.equal(await frame.locator("[data-outcome]").getAttribute("data-error"), "listing-spelling");
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  const settings = frame.getByRole("region", { name: "Settings" });
+  const release = accountRow().getByRole("button", { name: "Release the unfinished import" });
+  assert.equal(await card.isVisible(), true);
+  assert.equal(await release.isEnabled(), true);
+  assert.equal(await h(() => window.harness.spellingReleasePending()), false);
+  const drop = await frame.locator("[data-drop-id]").getAttribute("data-drop-id");
+  for (const [index, label] of [[1, "first release refresh"], [2, "second release refresh"]]) {
+    await h((label) => window.harness.holdCalls("storageGet", "isins", label), label);
+    await release.click();
+    await frame.waitForFunction((index) => document.querySelector('section[aria-label="Settings"]')?.getAttribute("data-settings-release") === String(index), index);
+    await frame.waitForFunction((label) => window.harness.heldCalls(label) === 1, label);
+    assert.equal(await h(() => window.harness.spellingReleasePending()), true);
+    assert.equal(await h(() => window.harness.spellingReleaseDue()), false);
+    assert.equal(await settings.getAttribute("data-settings-scanning"), "");
+    await h((label) => window.harness.releaseCalls(label), label);
+    if (index === 1) {
+      await frame.locator('[data-outcome="failed"][data-error="listing-spelling"]').waitFor({ state: "detached" });
+      await frame.locator("[data-writing]").waitFor({ state: "detached" });
+      await frame.waitForFunction(() => { const s = document.querySelector('section[aria-label="Settings"]'); return s?.getAttribute("aria-busy") === "false" && !s.hasAttribute("data-settings-scanning"); });
+      assert.equal(await card.isVisible(), true);
+      await openActions(ISIN.IND);
+      assert.equal(await actionEnabled(actionItem(ISIN.IND)), false);
+      assert.equal(await h(() => window.harness.spellingReleasePending()), false);
+      await rowActions(ISIN.IND).click();
+      await mappingRow(ISIN.IND).getByRole("button", { name: "Close", exact: true }).click();
+    }
+    await frame.locator(`[data-mapping="${ISIN.IND}"] [data-change-available]`).waitFor();
+    assert.equal(await h(() => window.harness.spellingReleasePending()), false);
+    if (index === 2) break;
+    await settleChecked();
+    const retry = await pressImport("same spelling after release");
+    assert.equal(retry.kind, "failed");
+    assert.equal(await frame.locator("[data-outcome]").getAttribute("data-error"), "listing-spelling");
+    assert.equal(await frame.locator("[data-drop-id]").getAttribute("data-drop-id"), drop);
+    await frame.locator("[data-writing]").waitFor({ state: "detached" });
+    assert.equal(await settings.getAttribute("data-settings-release"), "1");
+    assert.equal(await h(() => window.harness.spellingReleasePending()), false);
+    assert.equal(await release.isEnabled(), true);
+    assert.equal(await frame.locator(`[data-mapping="${ISIN.IND}"] [data-change-available]`).count(), 0);
+  }
+});
+
+test("browser listings: a spelling release is due when idle Settings still cannot offer Change", { skip }, async () => {
+  await reset();
+  const migrated = await h(() => window.harness.addAsset({ symbol: "exind", name: "EXAMPLE INDUSTRIES LTD" }));
+  await dropFiles(S01());
+  assert.equal(await settle(), "first-run");
+  await firstRunPicking({ [ISIN.IND]: { search: "exind", pick: /\bexind\b/ } });
+  await settleChecked();
+  await h((id) => window.harness.deleteAsset(id), migrated);
+  assert.equal((await pressImport("spelling with archived accounts")).kind, "failed");
+  assert.equal(await frame.locator("[data-outcome]").getAttribute("data-error"), "listing-spelling");
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  const settings = frame.getByRole("region", { name: "Settings" });
+  const row = frame.locator(`[data-mapping="${ISIN.IND}"]`);
+  assert.equal(await mappingRow(ISIN.IND).locator("[data-listing-card]").count(), 0);
+  assert.equal(await h(() => window.harness.spellingReleasePending()), false);
+  // Let the post-import status scan publish first, or Release can abort it and leave the scanning attribute set.
+  await settingsBlock().waitFor();
+  await frame.waitForFunction(() => !document.querySelector('section[aria-label="Settings"]')?.hasAttribute("data-settings-scanning"));
+  // An archived saved history blocks Change even though this listing has no asset ID.
+  const accountId = await accountOf();
+  const archived = await h(() => window.harness.addArchivedAccount("Example Archive", true));
+  // The release's own read-back of the record keeps Settings busy with no scan running: not due yet.
+  await h((id) => window.harness.holdCalls("storageGet", `account:${id}`, "release read-back", undefined, "before", () => window.harness.record(id) === null), accountId);
+  await accountRow().getByRole("button", { name: "Release the unfinished import" }).click();
+  await frame.waitForFunction(() => window.harness.heldCalls("release read-back") === 1);
+  await frame.waitForFunction(() => document.querySelector('section[aria-label="Settings"]')?.hasAttribute("data-settings-release"));
+  assert.equal(await settings.getAttribute("aria-busy"), "true");
+  assert.equal(await settings.getAttribute("data-settings-scanning"), null);
+  assert.equal(await h(() => window.harness.spellingReleasePending()), true);
+  assert.equal(await h(() => window.harness.spellingReleaseDue()), false);
+  await h(() => window.harness.releaseCalls("release read-back"));
+  await settings.getByText("Released: the unfinished import is cleared.").waitFor();
+  await frame.locator(`[data-mapping="${ISIN.IND}"][data-listing-status="archived"]`).waitFor();
+  await frame.waitForFunction(() => { const s = document.querySelector('section[aria-label="Settings"]'); return s?.getAttribute("aria-busy") === "false" && !s.hasAttribute("data-settings-scanning"); });
+  await settleChecked();
+  assert.equal(await mappingRow(ISIN.IND).locator("[data-listing-card]").count(), 0);
+  assert.equal(await rowActions(ISIN.IND).getAttribute("data-change-available"), null);
+  await openActions(ISIN.IND);
+  assert.equal(await actionEnabled(actionItem(ISIN.IND)), false);
+  assert.equal(await actionItem(ISIN.IND).getByText(/There are archived accounts that may hold PMS trades/).isVisible(), true);
+  assert.equal(await h(() => window.harness.spellingReleasePending()), true);
+  assert.equal(await h(() => window.harness.spellingReleaseDue()), true);
+  await rowActions(ISIN.IND).click();
+
+  await h((id) => window.harness.setAccountArchived(id, false), archived);
+  await settings.getByRole("button", { name: "Refresh", exact: true }).click();
+  await row.locator("[data-change-available]").waitFor();
+  assert.equal(await h(() => window.harness.spellingReleasePending()), false);
+  assert.equal(await h(() => window.harness.spellingReleaseDue()), false);
+});
+
+test("browser listings: Import retires a pending spelling release while the retry is still running", { skip }, async () => {
+  await reset();
+  const migrated = await h(() => window.harness.addAsset({ symbol: "exind", name: "EXAMPLE INDUSTRIES LTD" }));
+  await dropFiles(S01());
+  assert.equal(await settle(), "first-run");
+  await firstRunPicking({ [ISIN.IND]: { search: "exind", pick: /\bexind\b/ } });
+  await settleChecked();
+  await h((id) => window.harness.deleteAsset(id), migrated);
+  assert.equal((await pressImport("closed card spelling")).kind, "failed");
+  assert.equal(await frame.locator("[data-outcome]").getAttribute("data-error"), "listing-spelling");
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  const settings = frame.getByRole("region", { name: "Settings" });
+  const accountId = await accountOf();
+  assert.equal(await mappingRow(ISIN.IND).locator("[data-listing-card]").count(), 0);
+  assert.equal(await h(() => window.harness.spellingReleasePending()), false);
+  await h((id) => window.harness.holdCalls("listActivities", id, "release status", undefined, "before", () =>
+    document.querySelector('section[aria-label="Settings"]')?.hasAttribute("data-settings-release") && !document.querySelector("[data-writing]")), accountId);
+  await accountRow().getByRole("button", { name: "Release the unfinished import" }).click();
+  await frame.waitForFunction(() => window.harness.heldCalls("release status") === 1);
+  await frame.waitForFunction(() => { const b = document.querySelector("[data-import]"); return b && !b.disabled; });
+  assert.equal(await h(() => window.harness.spellingReleasePending()), true);
+  assert.equal(await h(() => window.harness.spellingReleaseDue()), false);
+  assert.equal(await settings.getAttribute("data-settings-scanning"), "");
+  assert.equal(await settings.getAttribute("aria-busy"), "false");
+  assert.ok(await h(() => window.harness.settingsDeadlines()) > 0);
+
+  await h(() => window.harness.holdCalls("checkImport", undefined, "retry import"));
+  await frame.locator("[data-import]").click();
+  await frame.waitForFunction(() => window.harness.heldCalls("retry import") === 1);
+  assert.equal(await frame.locator("[data-stage]").count(), 1);
+  assert.equal(await frame.locator('[data-outcome="failed"][data-error="listing-spelling"]').count(), 0);
+  assert.equal(await h(() => window.harness.spellingReleasePending()), false);
+  assert.equal(await h(() => window.harness.spellingReleaseDue()), false);
+  await h(() => { window.harness.releaseCalls("release status"); window.harness.releaseCalls("retry import"); });
+  await frame.locator('[data-outcome="failed"][data-error="listing-spelling"]').waitFor();
+  assert.equal(await h(() => window.harness.spellingReleasePending()), false);
+});
+
+test("browser listings: the spelling observer filters unrelated attributes and skips Change queries without a release", { skip }, async () => {
+  await reset();
+  const settings = frame.getByRole("region", { name: "Settings" });
+  await settings.getByText("No listing is confirmed yet.", { exact: true }).waitFor();
+  await h(() => {
+    const query = document.querySelector;
+    window.spellingObserverOriginal = query;
+    window.spellingObserverDescriptor = Object.getOwnPropertyDescriptor(document, "querySelector");
+    window.spellingObserverQueries = { settings: 0, change: 0 };
+    document.querySelector = (selector) => {
+      if (selector === 'section[aria-label="Settings"]') window.spellingObserverQueries.settings++;
+      if (selector.includes("[data-change-listing]") || selector.includes("[data-change-available]") || selector.includes("[data-mapping-detail=") && selector.includes("[data-listing-card]")) window.spellingObserverQueries.change++;
+      return query.call(document, selector);
+    };
+  });
+  try {
+    await h(async () => {
+      document.body.setAttribute("data-unrelated-observer", "1");
+      await Promise.resolve();
+    });
+    assert.deepEqual(await h(() => window.spellingObserverQueries), { settings: 0, change: 0 });
+    assert.equal(await h(() => window.harness.spellingReleasePending()), false);
+    assert.deepEqual(await h(() => window.spellingObserverQueries), { settings: 1, change: 0 });
+    await h(() => document.body.setAttribute("aria-disabled", "false"));
+    await frame.waitForFunction(() => window.spellingObserverQueries.settings === 2, null, { timeout: 2_000 });
+    assert.deepEqual(await h(() => window.spellingObserverQueries), { settings: 2, change: 0 });
+  } finally {
+    assert.equal(await h(() => {
+      const own = window.spellingObserverDescriptor;
+      if (own) Object.defineProperty(document, "querySelector", own);
+      else delete document.querySelector;
+      document.body.removeAttribute("data-unrelated-observer");
+      document.body.removeAttribute("aria-disabled");
+      const restored = document.querySelector === window.spellingObserverOriginal
+        && Object.hasOwn(document, "querySelector") === Boolean(own)
+        && !document.body.hasAttribute("data-unrelated-observer") && !document.body.hasAttribute("aria-disabled");
+      delete window.spellingObserverOriginal;
+      delete window.spellingObserverDescriptor;
+      delete window.spellingObserverQueries;
+      return restored;
+    }), true);
+  }
 });
 
 // ---------------------------------------------------------------------------------------------------
@@ -1344,7 +2731,7 @@ for (const retireBy of ["release", "new drop"]) test(`browser: a listing confirm
   await settings.getByText("Couldn't read the confirmed listings.").waitFor();
   const refusal = /An import is unfinished, so listings can't be changed until it's finished or released/;
   await mappingRow(ISIN.IND).getByRole("alert").filter({ hasText: refusal }).waitFor();
-  assert.equal(await settings.getByRole("button", { name: /^Change listing for / }).count(), 0);
+  assert.equal(await settings.getByRole("table", { name: "Confirmed listings" }).isVisible(), false);
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
   await settleChecked();
   if (retireBy === "new drop") {
@@ -1359,7 +2746,7 @@ for (const retireBy of ["release", "new drop"]) test(`browser: a listing confirm
     window.harness.failAccountRecord(id);
   }, await accountOf());
   // A successful retry restores the same open card and its refusal.
-  const retry = settings.getByRole("button", { name: "Read Wealthfolio again" });
+  const retry = settings.getByRole("button", { name: "Refresh", exact: true });
   await retry.evaluateAll((buttons) => buttons[0]?.click());
   await mappingRow(ISIN.IND).getByRole("button", { name: "Close" }).waitFor();
   assert.equal(await settings.getByText(refusal).count(), 1);
@@ -1381,7 +2768,7 @@ test("browser turns: the old listing row's automatic search leaves the replaceme
   await check(S01(), "listing row race: first run");
   await h(() => window.harness.holdCalls("listAccounts", undefined, "old row"));
   const row = mappingRow(ISIN.IND);
-  await row.getByRole("button", { name: /^Change listing for / }).click();
+  await clickRowAction(row);
   await frame.waitForFunction(() => window.harness.heldCalls("old row") === 1);
   await h(() => window.harness.clearHooks());
   await h(() => window.harness.holdCalls("timezone", undefined, "check"));
@@ -1428,7 +2815,7 @@ for (const refresh of ["retry", "refresh on reload"]) {
       window.harness.holdCalls("storageDelete", `account:${id}`, "release record");
     }, await accountOf());
     if (refresh === "retry") {
-      await settingsBlock().locator("..").getByRole("button", { name: "Read Wealthfolio again" }).click();
+      await frame.getByRole("region", { name: "Settings" }).getByRole("button", { name: "Refresh", exact: true }).click();
     } else {
       await h(() => window.harness.reload());
     }
@@ -1446,7 +2833,8 @@ for (const refresh of ["retry", "refresh on reload"]) {
     await h(() => window.harness.releaseCalls("release record"));
     await frame.getByText("Released: the unfinished import is cleared.", { exact: true }).waitFor();
     await frame.locator("[data-writing]").waitFor({ state: "detached" });
-    assert.equal(await mappingRow(ISIN.IND).getByRole("button", { name: /^Change listing for / }).isEnabled(), true);
+    assert.equal(await rowActions(ISIN.IND).isEnabled(), true);
+    await waitAction(ISIN.IND);
   });
 }
 
@@ -1503,8 +2891,8 @@ test("browser turns: Import cancels pending Settings Change checks and searches"
 
   await h(() => window.harness.holdCalls("listAccounts", undefined, "change accounts"));
   const row = mappingRow(ISIN.IND);
-  const change = row.getByRole("button", { name: /^Change listing for / });
-  await change.click();
+  const change = rowActions(ISIN.IND);
+  await clickAction(ISIN.IND);
   await frame.waitForFunction(() => window.harness.heldCalls("change accounts") === 1);
   await h(() => {
     window.harness.clearHooks();
@@ -1530,10 +2918,10 @@ test("browser turns: Import cancels pending Settings Change checks and searches"
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
   await change.and(frame.locator("button:enabled")).waitFor();
   await h(() => window.harness.holdCalls("listAccounts", undefined, "retry change accounts"));
-  await change.click();
+  await clickAction(ISIN.IND);
   const reopened = row.locator("[data-listing-card]");
   await frame.waitForFunction((isin) => window.harness.heldCalls("retry change accounts") === 1 ||
-    document.querySelector(`[data-mapping="${isin}"] [data-listing-card]`) !== null, ISIN.IND);
+    document.querySelector(`[data-mapping-detail="${isin}"] [data-listing-card]`) !== null, ISIN.IND);
   assert.equal(await h(() => window.harness.heldCalls("retry change accounts")), 1, "the retried Change runs a fresh account check");
   assert.equal(await reopened.count(), 0, "the card waits for the account reply");
   await h(() => window.harness.releaseCalls("retry change accounts"));
@@ -1578,7 +2966,7 @@ test("browser turns: a release read-back can settle while an older Settings retr
   await h(() => window.harness.failListingsIndex());
   await h(() => window.harness.reload());
   const settings = frame.getByRole("region", { name: "Settings" });
-  const retry = settings.getByRole("button", { name: "Read Wealthfolio again" });
+  const retry = settings.getByRole("button", { name: "Refresh", exact: true });
   const release = settings.getByRole("button", { name: "Release the unfinished import" });
   await release.waitFor();
   await h(() => {
@@ -1592,7 +2980,7 @@ test("browser turns: a release read-back can settle while an older Settings retr
   await release.click();
   await release.waitFor({ state: "detached" });
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
-  const listing = settings.getByRole("button", { name: /^Change listing for / }).first();
+  const listing = settings.getByRole("button", { name: /^Actions for / }).first();
   assert.equal(await listing.isEnabled(), true);
   assert.equal(await h(() => window.harness.heldCalls("old retry")), 1);
   await h(() => window.harness.releaseCalls("old retry"));
@@ -1620,7 +3008,7 @@ test("browser turns: a held targeted listing read-back expires and Settings offe
   const settings = frame.getByRole("region", { name: "Settings" });
   await settings.getByText("Couldn't read the confirmed listings.").waitFor();
   assert.equal((await h((isin) => window.harness.mapping(isin), ISIN.ETF)).symbol, "EXETF");
-  await settings.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await settings.getByRole("button", { name: "Refresh", exact: true }).click();
   await settings.getByText("Couldn't read the confirmed listings.").waitFor({ state: "detached" });
   await h(() => window.harness.releaseCalls("targeted read-back"));
 });
@@ -1632,7 +3020,7 @@ test("browser turns: a missing Settings reply expires and late data cannot resto
   assert.equal((await pressImport("missing Settings reply: staged")).batchOpen, "true");
   const settings = frame.getByRole("region", { name: "Settings" });
   const release = settings.getByRole("button", { name: "Release the unfinished import" });
-  const mapping = settings.getByRole("button", { name: /^Change listing for / });
+  const mapping = settings.getByRole("button", { name: /^Actions for / });
   await release.waitFor();
   await settingsBlock().waitFor();
   await h(() => {
@@ -1648,14 +3036,14 @@ test("browser turns: a missing Settings reply expires and late data cannot resto
   await release.click();
   await frame.waitForFunction(() => window.harness.heldCalls() === 1);
   await settings.getByText("Couldn't read the confirmed listings.").waitFor({ timeout: 4_000 });
-  assert.equal(await settings.getByRole("button", { name: "Read Wealthfolio again" }).isEnabled(), true);
+  assert.equal(await settings.getByRole("button", { name: "Refresh", exact: true }).isEnabled(), true);
   assert.equal(await mapping.count(), 0);
   assert.equal(await release.count(), 0);
   assert.equal(await frame.locator('input[type="file"]').isEnabled(), true);
   await h(() => window.harness.releaseCalls());
   await sleep(100);
   assert.equal(await mapping.count(), 0, "the timed-out reply was ignored");
-  await settings.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await settings.getByRole("button", { name: "Refresh", exact: true }).click();
   await mapping.first().waitFor();
 });
 
@@ -1681,8 +3069,7 @@ test("browser: Settings shows Release and Forget after a fresh listing read fail
   await settings.getByRole("alert").getByText("Couldn't read the accounts with a saved history.").waitFor();
   await settings.getByText("Couldn't check which listings can change.", { exact: false }).waitFor();
   assert.equal(await settings.getByRole("table", { name: "Confirmed listings" }).isVisible(), true);
-  assert.equal(await settings.getByText("Not checked yet", { exact: true }).count(), 3);
-  assert.equal(await settings.getByRole("button", { name: /^Change listing for / }).count(), 3);
+  for (const isin of Object.values(ISIN)) await assertChange(isin);
 });
 
 test("browser turns: a failed release read-back clears stale account rows and Change still checks for an unfinished import", { skip }, async () => {
@@ -1706,8 +3093,8 @@ test("browser turns: a failed release read-back clears stale account rows and Ch
   assert.equal(await settings.getByRole("button", { name: "Forget this account…" }).count(), 0);
   await settings.getByText("Couldn't check which listings can change.", { exact: false }).waitFor();
   const row = mappingRow(ISIN.IND);
-  await row.getByText("Not checked yet", { exact: true }).waitFor();
-  await row.getByRole("button", { name: /^Change listing for / }).click();
+  await row.getByRole("button", { name: "Can change" }).waitFor();
+  await clickRowAction(row);
   await settingsBlock().waitFor();
   assert.equal(await row.locator("[data-listing-card]").count(), 0);
 });
@@ -1748,9 +3135,9 @@ test("browser turns: unavailable listing proof offers retry and Change runs the 
   await imports("s01-inception", "s01");
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
   const settings = frame.getByRole("region", { name: "Settings" });
-  const retry = settings.getByRole("button", { name: "Read Wealthfolio again" });
+  const retry = settings.getByRole("button", { name: "Refresh", exact: true });
   const row = mappingRow(extraIsin);
-  const change = row.getByRole("button", { name: /^Change listing for / });
+  const change = rowActions(extraIsin);
   const proofNotice = settings.getByText(/Couldn't check which listings can change/);
   for (const problem of ["reject", "expire"]) {
     await h((problem) => {
@@ -1764,10 +3151,10 @@ test("browser turns: unavailable listing proof offers retry and Change runs the 
     await proofNotice.waitFor({ timeout: 4_000 });
     assert.equal(await settings.getByRole("table", { name: "Confirmed listings" }).isVisible(), true);
     assert.equal(await proofNotice.count(), 1);
-    assert.equal(await row.getByText("Not checked yet", { exact: true }).count(), 1);
-    assert.equal(await settings.getByRole("button", { name: /^Change listing for / }).count(), 1, `${problem}: only the unlocked row offers Change`);
-    assert.equal(await change.isEnabled(), true);
-    assert.equal(await settings.getByText("Locked: has imported activities", { exact: true }).count(), 3);
+    await row.getByRole("button", { name: "Can change" }).hover();
+    await frame.getByRole("tooltip").getByText("Not checked yet", { exact: true }).waitFor();
+    await assertChange(extraIsin);
+    await assertChange(ISIN.IND, false);
     if (problem === "expire") {
       const extra = await h(async () => {
         const before = window.harness.calls().length;
@@ -1777,7 +3164,7 @@ test("browser turns: unavailable listing proof offers retry and Change runs the 
       });
       assert.deepEqual(extra, []);
       await h(() => window.harness.holdCalls("listActivities", undefined, "live change guard"));
-      await change.click();
+      await clickAction(extraIsin);
       await frame.waitForFunction(() => window.harness.heldCalls("live change guard") === 1);
       assert.equal(await row.locator("[data-listing-card]").count(), 0);
       assert.equal(await h(() => window.harness.settingsDeadlines()), 0, "the guard has no Settings deadline");
@@ -1810,16 +3197,28 @@ test("browser turns: the archive notice offers Fix only after the open Change ca
 
   await h((id) => window.harness.setAccountArchived(id, true), accountId);
   await card.getByRole("button", { name: "Confirm this listing" }).click();
-  await card.getByRole("alert").filter({ hasText: "There are archived accounts that may hold PMS trades. Close this card and press Read Wealthfolio again." }).waitFor();
-  await button("Read Wealthfolio again").click();
-  await row.getByText("There are archived accounts that may hold PMS trades.", { exact: true }).waitFor();
+  await card.getByRole("alert").filter({ hasText: "There are archived accounts that may hold PMS trades. Close this card and press Refresh." }).waitFor();
+  await button("Refresh").click();
+  await row.getByRole("button", { name: "Check archived accounts" }).waitFor();
   assert.equal(await card.isVisible(), true);
-  const fix = row.getByRole("button", { name: /^Fix listing for / });
-  assert.equal(await fix.count(), 0);
+  await openActions(ISIN.IND);
+  assert.equal(await actionItem(ISIN.IND, "Fix").count(), 0);
+  assert.equal(await actionEnabled(actionItem(ISIN.IND)), false);
+  assert.equal(await actionItem(ISIN.IND).getByText("There are archived accounts that may hold PMS trades.", { exact: true }).isVisible(), true);
+  assert.equal(await actionItem(ISIN.IND).getByText(/Fix listing/).count(), 0);
+  await rowActions(ISIN.IND).click();
+  await row.getByRole("button", { name: "Check archived accounts" }).hover();
+  await frame.getByRole("tooltip").getByText("There are archived accounts that may hold PMS trades.", { exact: true }).waitFor();
+  assert.equal(await frame.getByRole("tooltip").getByText(/Fix listing/).count(), 0);
 
   await row.getByRole("button", { name: "Close", exact: true }).click();
-  await fix.waitFor();
-  await row.getByText(/Use Fix listing in Settings/).waitFor();
+  await openActions(ISIN.IND);
+  await actionItem(ISIN.IND, "Fix").waitFor();
+  assert.equal(await actionEnabled(actionItem(ISIN.IND)), false);
+  assert.equal(await actionItem(ISIN.IND).getByText(/⋯ → Fix listing…/).isVisible(), true);
+  await rowActions(ISIN.IND).click();
+  await row.getByRole("button", { name: "Check archived accounts" }).hover();
+  await frame.getByRole("tooltip").getByText(/Use the row’s ⋯ → Fix listing… in Settings/).waitFor();
 });
 
 test("browser turns: an unfinished import still blocks Change when listing proof expires", { skip }, async () => {
@@ -1836,8 +3235,8 @@ test("browser turns: an unfinished import still blocks Change when listing proof
   await frame.waitForFunction(() => window.harness.heldCalls("blocked proof") === 1);
   const block = settingsBlock();
   await block.waitFor({ timeout: 4_000 });
-  assert.equal(await block.locator("..").getByRole("button", { name: "Read Wealthfolio again" }).isEnabled(), true);
-  assert.equal(await frame.getByRole("button", { name: /^Change listing for / }).count(), 0);
+  assert.equal(await frame.getByRole("region", { name: "Settings" }).getByRole("button", { name: "Refresh", exact: true }).isEnabled(), true);
+  assert.equal(await disabledAction(ISIN.IND), true);
   await h(() => window.harness.releaseCalls("blocked proof"));
 });
 
@@ -1867,8 +3266,9 @@ test("browser turns: a later account read failure preserves the unfinished impor
     await block.or(settings.getByText("Couldn't check which listings can change.", { exact: false })).waitFor({ timeout: 4_000 });
     assert.equal(await block.count(), 1, `${failure}: the earlier record still blocks Change`);
     assert.equal(await settings.getByRole("table", { name: "Confirmed listings" }).isVisible(), true);
-    assert.equal(await block.locator("..").getByRole("button", { name: "Read Wealthfolio again" }).isEnabled(), true);
-    assert.equal(await settings.getByRole("button", { name: /^Change listing for / }).count(), 0);
+    assert.equal(await settings.getByRole("button", { name: "Refresh", exact: true }).isEnabled(), true);
+    assert.equal(await disabledAction(ISIN.IND), true);
+    await rowActions(ISIN.IND).click();
     if (failure === "expire") {
       assert.equal(await h(() => window.harness.heldCalls("later record")), 1);
       await h(() => window.harness.releaseCalls("later record"));
@@ -1892,22 +3292,25 @@ test("browser turns: stalled display data leaves listing proof and other names a
     });
   }, ISIN);
   await frame.waitForFunction(() => window.harness.heldCalls("late name") === 1);
-  const change = mappingRow(ISIN.IND).getByRole("button", { name: /^Change listing for / });
+  const change = rowActions(ISIN.IND);
   await change.waitFor({ timeout: 4_000 });
   await mappingRow(ISIN.POW).getByRole("cell", { name: "EXAMPLE READY NAME" }).waitFor({ timeout: 4_000 });
   assert.equal(await h(() => window.harness.heldCalls("late profile")), 1);
-  assert.equal(await mappingRow(ISIN.ETF).getByRole("button", { name: /^Change listing for / }).isVisible(), true);
+  await assertChange(ISIN.ETF);
   await frame.waitForFunction(() => window.harness.settingsDeadlines() === 0);
   await h(async () => {
     window.harness.releaseCalls("late name");
     window.harness.releaseCalls("late profile");
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
-  assert.equal(await change.isEnabled(), true);
+  await assertChange(ISIN.IND);
   const settings = frame.getByRole("region", { name: "Settings" });
-  assert.equal(await settings.getByRole("button", { name: "Read Wealthfolio again" }).count(), 1);
+  assert.equal(await settings.getByRole("button", { name: "Refresh", exact: true }).count(), 1);
   assert.equal(await settings.getByText(/Couldn't check which listings can change/).count(), 0);
   assert.equal(await settings.getByText(/EXAMPLE LATE|EXETF-FIXTURE/).count(), 0);
+  await mappingRow(ISIN.IND).getByRole("button", { name: "Can change" }).hover();
+  await frame.getByRole("tooltip").getByText("Can change", { exact: true }).waitFor({ timeout: 4_000 });
+  assert.equal(await frame.getByRole("tooltip").getByText("Not checked yet", { exact: true }).count(), 0);
 });
 
 test("browser race: a cancelled check past its analysis, still reading Wealthfolio, shows nothing", { skip }, async () => {
@@ -1932,12 +3335,12 @@ test("browser race: a cancelled check past its analysis, still reading Wealthfol
   assert.equal(await frame.locator("[data-import]:enabled").count(), 0);
 });
 
-test("browser turns: while an import runs, Settings is off: Close, Keep it and Read Wealthfolio again too", { skip }, async () => {
+test("browser turns: while an import runs, Settings is off: Close, Keep it and Refresh too", { skip }, async () => {
   await reset();
   await check(S01(), "off: first run");
   await changeListing(ISIN.IND);
   await mappingRow(ISIN.IND).getByRole("button", { name: "Close" }).waitFor();
-  // A listing change whose panel account read fails: Read Wealthfolio again shows.
+  // A listing change whose panel account read fails: Refresh shows.
   await changeListing(ISIN.ETF);
   const etf = mappingRow(ISIN.ETF).locator("[data-listing-card]");
   await etf.getByRole("textbox").fill("EXAMC");
@@ -1949,21 +3352,30 @@ test("browser turns: while an import runs, Settings is off: Close, Keep it and R
   }, { account: await accountOf(), isin: ISIN.ETF });
   await etf.getByRole("button", { name: "Confirm this listing" }).click();
   const settings = frame.locator('section[aria-label="Settings"]');
-  await settings.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
+  await settings.getByRole("button", { name: "Refresh", exact: true }).waitFor();
   await settleChecked();
+  const ticker = settings.getByRole("button", { name: "Filter Ticker" });
+  await ticker.click();
+  await frame.getByRole("dialog", { name: "Filter Ticker" }).getByRole("checkbox", { name: "EXPOW" }).uncheck();
+  await ticker.click();
   // The import, slowed: everything in Settings is off while it runs.
   await h(() => window.harness.setLatency(40));
   await frame.locator("[data-import]").click();
   await frame.locator("[data-stage]").waitFor();
-  for (const name of ["Read Wealthfolio again", "Close", "Ticker"]) {
-    const buttons = await settings.getByRole("button", { name }).all();
+  for (const name of ["Refresh", "Close", "Ticker"]) {
+    const buttons = await settings.getByRole("button", { name, exact: true }).all();
     assert.ok(buttons.length > 0, `${name} shows`);
     for (const b of buttons) assert.equal(await b.isDisabled(), true, name);
   }
+  assert.equal(await settings.getByRole("button", { name: "About Refresh" }).isEnabled(), true);
+  assert.equal(await settings.getByRole("button", { name: "Remove Ticker filter" }).isDisabled(), true);
+  assert.equal(await settings.getByRole("button", { name: "Clear all filters" }).isDisabled(), true);
   await frame.locator("[data-outcome]").waitFor({ timeout: 60_000 });
   await h(() => window.harness.clearHooks());
   // The next drop's import, with a Forget confirmation open: Keep it is off too.
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  assert.equal(await settings.getByRole("button", { name: "Remove Ticker filter" }).isEnabled(), true);
+  assert.equal(await settings.getByRole("button", { name: "Clear all filters" }).isEnabled(), true);
   await check(S03(), "off: next", { firstRun: false });
   await accountRow().getByRole("button", { name: "Forget this account…" }).click();
   await settings.getByRole("button", { name: "Keep it" }).waitFor();
@@ -1983,6 +3395,10 @@ test("browser turns: Import waits for Settings' writes: off while a listing chan
   await firstRunPicking({ [ISIN.ETF]: { search: "EXAMC", pick: /\bEXAMC\b/ } });
   await settleChecked();
   const settings = frame.locator('section[aria-label="Settings"]');
+  const ticker = settings.getByRole("button", { name: "Filter Ticker" });
+  await ticker.click();
+  await frame.getByRole("dialog", { name: "Filter Ticker" }).getByRole("checkbox", { name: "EXPOW" }).uncheck();
+  await ticker.click();
   // The write finishes its read-back before the check takes over. Import stays off through both.
   await h(() => window.harness.watchTurnEnds());
   // A listing change, slowed: Import is off while it writes.
@@ -1994,6 +3410,8 @@ test("browser turns: Import waits for Settings' writes: off while a listing chan
   await etf.getByRole("button", { name: "Confirm this listing" }).click();
   await frame.locator("[data-writing]").waitFor();
   assert.equal(await frame.locator("[data-import]").isDisabled(), true, "Import waits for the listing change");
+  assert.equal(await settings.getByRole("button", { name: "Remove Ticker filter" }).isDisabled(), true);
+  assert.equal(await settings.getByRole("button", { name: "Clear all filters" }).isDisabled(), true);
   await frame.waitForFunction(() => window.harness.heldCalls("listing read-back") > 0);
   assert.equal(await frame.getByText("Listing changed; checking the files again.", { exact: true }).count(), 0);
   await h(() => window.harness.releaseCalls("listing read-back"));
@@ -2273,7 +3691,7 @@ test("browser: Clear removes the deleted asset of the security its refusal names
   await frame.getByRole("button", { name: "Clear the deleted asset from this security's listing" }).nth(1).click();
   await frame.locator("[data-writing]").waitFor();
   assert.equal(await frame.getByRole("button", { name: "Clear the deleted asset from this security's listing" }).nth(0).isDisabled(), true, "the other Clear waits");
-  assert.equal(await frame.getByRole("table", { name: "Confirmed listings" }).getByRole("button", { name: "Ticker" }).isDisabled(), true, "Settings waits");
+  assert.equal(await frame.getByRole("table", { name: "Confirmed listings" }).getByRole("button", { name: "Ticker", exact: true }).isDisabled(), true, "Settings waits");
   assert.equal(await frame.locator('input[type="file"]').isDisabled(), true, "the drop zone waits");
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
   await settleChecked();
@@ -2301,7 +3719,7 @@ test("browser turns: Clear refreshes Settings even when the automatic check fail
     window.harness.failNext("timezone");
   });
   await button("Clear the deleted asset from this security's listing").click();
-  await frame.getByRole("alert").getByRole("button", { name: "Read Wealthfolio again", exact: true }).waitFor();
+  await frame.getByRole("alert").getByRole("button", { name: "Refresh", exact: true }).waitFor();
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
   assert.equal(await h(() => window.harness.settingsRefreshes), 1);
   assert.equal((await h((isin) => window.harness.mapping(isin), ISIN.IND)).assetId, null);
@@ -2342,9 +3760,9 @@ test("browser: a failed import says whether its batch is open, closed or unknown
   const unknown = await pressImport("status unknown");
   assert.equal(unknown.batchOpen, "unknown");
   assert.match(unknown.text, /The add-on couldn't read whether the import is unfinished\./);
-  assert.equal(await frame.locator("[data-outcome]").getByRole("button", { name: "Read Wealthfolio again" }).count(), 1);
+  assert.equal(await frame.locator("[data-outcome]").getByRole("button", { name: "Refresh", exact: true }).count(), 1);
   await h(() => window.harness.clearHooks());
-  await frame.locator("[data-outcome]").getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await frame.locator("[data-outcome]").getByRole("button", { name: "Refresh", exact: true }).click();
   await settleChecked();
   const recovery = await screen();
   assert.equal(recovery.importText, "Finish the import");
@@ -2383,7 +3801,7 @@ test("browser: an import whose lock request rejects shows a fixed retry error", 
   const alert = frame.locator("[data-import-error]");
   await alert.getByText("Wealthfolio couldn't be reached. Try again.").waitFor();
   assert.equal(await h(() => window.harness.snapshot()), before);
-  await alert.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await alert.getByRole("button", { name: "Refresh", exact: true }).click();
   await settleChecked();
   assert.equal((await screen()).importEnabled, true);
 });
@@ -2478,7 +3896,7 @@ test("browser: an analysis that fails in its worker says so, not Wealthfolio, an
   const alert = frame.locator('[role="alert"]');
   await alert.getByText("The add-on couldn't finish processing these files.").waitFor();
   assert.equal(await alert.getByRole("button", { name: "Check again" }).count(), 1);
-  assert.equal(await alert.getByRole("button", { name: "Read Wealthfolio again" }).count(), 0);
+  assert.equal(await alert.getByRole("button", { name: "Refresh", exact: true }).count(), 0);
   await alert.getByRole("button", { name: "Check again" }).click();
   await settleChecked();
   assert.equal((await screen()).verdict, "matches");
@@ -2714,7 +4132,7 @@ test("browser turns: a failed listing refresh preserves the open change card", {
   assert.equal(await row.getByRole("textbox").count(), 0);
   await frame.waitForFunction(() => window.harness.listingRefreshFailures >= 1);
   await h(() => window.harness.clearHooks());
-  await frame.getByRole("region", { name: "Settings" }).getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await frame.getByRole("region", { name: "Settings" }).getByRole("button", { name: "Refresh", exact: true }).click();
   await row.getByRole("textbox").waitFor();
   assert.equal(await row.getByRole("textbox").inputValue(), "EXALT");
   assert.equal(await row.getByRole("radio", { name: /\bEXALT\b/ }).isChecked(), true);
@@ -2781,12 +4199,12 @@ for (const heldPhase of ["change check", "discovery"]) {
       window.staleSettingsSearch = window.harness.holdEmptyListingSearch("EXIND");
       if (phase === "change check") window.harness.holdCalls("listAccounts", undefined, "change check");
     }, heldPhase);
-    await row.getByRole("button", { name: /^Change listing for / }).click();
+    await clickRowAction(row);
     await frame.waitForFunction((phase) => phase === "change check"
       ? window.harness.heldCalls("change check") > 0
       : window.staleSettingsSearch.queries.includes("EXIND"), heldPhase);
     await button("Clear all").click();
-    await row.getByRole("button", { name: /^Change listing for / }).waitFor();
+    await waitAction(ISIN.IND);
     const before = (await h(() => window.harness.calls())).length;
     await h(async () => {
       window.harness.releaseCalls("change check");

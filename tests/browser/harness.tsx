@@ -13,7 +13,7 @@ import { accountKey, parseRecord, serializeRecord } from "../../src/core/index.t
 import { FakeHost, fakeRandom } from "../../src/host/fake.ts";
 import { type HostDeps, INDEX_KEY, KeyedQueue, PendingHolds, assetOwnerKey, confirmListing, forgetAccount, listingKey, listingNameKey, listingOwnerKey, readListing, realClock, releaseBatch, searchListings, serializeListing } from "../../src/host/index.ts";
 import { ImportPage } from "../../src/pages/import-page.tsx";
-import { EXCHANGE_ASSET, TICKERS, TZ } from "../support/tickers.ts";
+import { EXCHANGE_ASSET, IND, TICKERS, TZ } from "../support/tickers.ts";
 
 /** Today, for the fake and the evaluation: after every fixture date, so nothing is future-dated. */
 const BASE = Date.parse("2027-06-01T00:00:00Z");
@@ -23,6 +23,7 @@ let fastSettingsDeadline = false;
 let analysesUntilHang: number | undefined;
 let fastWorkerDeadline = false;
 let settingsDeadlines = 0;
+const spelling = { seen: false, refused: false, release: null as string | null, importing: false, pending: false };
 const clock = {
   now: () => BASE + Math.floor(performance.now()) + skew,
   monotonic: () => performance.now() + skew,
@@ -169,6 +170,7 @@ function reset(): void {
   renderGate.release();
   for (const waiting of gates.values()) for (const open of waiting) open();
   gates.clear();
+  Object.assign(spelling, { seen: false, refused: false, release: null, importing: false, pending: false });
   host = new FakeHost();
   host.timezoneSetting = TZ;
   host.loadExchangeTable = async () => EXCHANGE_ASSET;
@@ -290,6 +292,16 @@ const harness = {
     }
     reload();
   },
+  removeSettingsListing(isin: string) {
+    const index = JSON.parse(host.storage.get(INDEX_KEY) ?? "[]") as string[];
+    host.storage.set(INDEX_KEY, JSON.stringify(index.filter((item) => item !== isin)));
+    host.storage.delete(listingKey(isin));
+  },
+  restoreSettingsListing(isin: string, symbol: string, exchangeMic = "XNSE", assetId?: string) {
+    const index = JSON.parse(host.storage.get(INDEX_KEY) ?? "[]") as string[];
+    host.storage.set(INDEX_KEY, JSON.stringify([...new Set([...index, isin])].sort()));
+    host.storage.set(listingKey(isin), serializeListing({ symbol, exchangeMic, quoteCcy: "INR", instrumentType: "EQUITY", ...(assetId === undefined ? {} : { assetId }) }));
+  },
   claimListing(isin: string, symbol: string, exchangeMic = "XNSE") {
     const key = listingKey(isin);
     host.storage.set(key, JSON.stringify({ ...JSON.parse(host.storage.get(key)!), symbol, exchangeMic }));
@@ -342,8 +354,12 @@ const harness = {
     const assetId = JSON.parse(host.storage.get(listingKey(isin))!).assetId;
     host.addonRows(accountId).find((row) => row.assetId === assetId)!.accountId = destination;
   },
-  addArchivedAccount(name: string) {
-    host.addAccount({ name, isArchived: true });
+  addArchivedAccount(name: string, saved = false) {
+    const account = host.addAccount({ name, isArchived: true });
+    if (saved) host.storage.set(accountKey(account.id), serializeRecord({
+      fingerprint: "e".repeat(64), timezone: TZ, generation: "archived", to: "2027-01-01", digest: "e".repeat(64), intervalDates: [],
+    }));
+    return account.id;
   },
   setAccountArchived(accountId: string, archived: boolean) {
     host.accounts.find(({ id }) => id === accountId)!.isArchived = archived;
@@ -439,6 +455,12 @@ const harness = {
     renderGate.release();
   },
   refusedWrites: () => refusedWrites,
+  spellingReleasePending: () => { observeSpellingRelease(); return spelling.pending; },
+  spellingReleaseDue: () => {
+    observeSpellingRelease();
+    const settings = document.querySelector('section[aria-label="Settings"]');
+    return spelling.pending && settings?.getAttribute("aria-busy") === "false" && !settings.hasAttribute("data-settings-scanning");
+  },
   /** Each call to Wealthfolio takes this long (as a real one does), so each stage shows. */
   setLatency(ms: number) {
     host.hooks.push(async (e) => {
@@ -677,12 +699,41 @@ const harness = {
   },
 };
 
+// Only the latest spelling release is pending; an import attempt or available Change retires it.
+function observeSpellingRelease() {
+  const settings = document.querySelector('section[aria-label="Settings"]');
+  const refused = document.querySelector('[data-outcome="failed"][data-error="listing-spelling"]') !== null;
+  const importing = document.querySelector("[data-stage]") !== null;
+  const release = settings?.getAttribute("data-settings-release") ?? null;
+  if ((importing && !spelling.importing) || (refused && !spelling.refused) || document.querySelector('[data-outcome="imported"]')) {
+    spelling.pending = false;
+    if (importing && !spelling.importing) spelling.seen = false;
+  }
+  spelling.importing = importing;
+  spelling.refused = refused;
+  if (refused) spelling.seen = true;
+  if (release !== null && release !== spelling.release) {
+    spelling.release = release;
+    if (spelling.seen) spelling.pending = true;
+  }
+  if (spelling.pending && !refused) {
+    const item = document.querySelector(`[data-change-listing][aria-label="Change listing for ${IND}"]`);
+    const trigger = document.querySelector(`[data-mapping="${IND}"] [data-change-available]`);
+    const card = document.querySelector(`[data-mapping-detail="${IND}"] [data-listing-card]`);
+    if ((item && item.getAttribute("aria-disabled") !== "true") || trigger || (card && settings?.getAttribute("aria-busy") !== "true")) spelling.pending = false;
+  }
+}
+
 /** Each import stage the page showed, in order (a MutationObserver sees every commit). */
 const stagesSeen: string[] = [];
 new MutationObserver(() => {
   const v = document.querySelector("[data-stage]")?.getAttribute("data-stage");
   if (v && stagesSeen.at(-1) !== v) stagesSeen.push(v);
-}).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-stage"] });
+  observeSpellingRelease();
+}).observe(document, {
+  subtree: true, childList: true, attributes: true,
+  attributeFilter: ["data-stage", "data-outcome", "data-error", "data-settings-release", "data-settings-scanning", "aria-label", "aria-busy", "aria-disabled", "data-mapping", "data-mapping-detail", "data-change-listing", "data-change-available", "data-listing-card"],
+});
 const withStages = Object.assign(harness, {
   /** The stages seen since the last call. */
   stages: () => stagesSeen.splice(0),

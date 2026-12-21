@@ -175,7 +175,7 @@ after(async () => {
 
 /** The drops' distinctive made-up values: no console message, of any level, may carry one. */
 const CLIENT = "ZZ0001";
-const CREATE_RETRY_TEXT = /Two minutes after that attempt, press Read Wealthfolio again to bring Create back\./;
+const CREATE_RETRY_TEXT = /Two minutes after that attempt, press Refresh to bring Create back\./;
 const DISTINCTIVE = [CLIENT, "ZQXV", "unreachable", "lost reply"];
 
 async function page() {
@@ -293,8 +293,8 @@ test("mounted: an answered listing is retired even when the refresh after it fai
   await p.evaluate(() => {
     delete window.harness.host.listAccounts;
   });
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor({ state: "detached" });
+  await p.getByRole("button", { name: "Refresh", exact: true }).click();
+  await p.getByRole("button", { name: "Refresh", exact: true }).waitFor({ state: "detached" });
   assert.ok(await p.getByRole("button", { name: "Confirm this listing" }).isEnabled(), "a successful read lets answers go on");
   await quiet();
   await p.close();
@@ -334,13 +334,13 @@ test("mounted: the last answer doesn't finish the questions until a read after i
     window.harness.host.listAccounts = () => Promise.reject(new Error("unreachable"));
   });
   await p.getByRole("button", { name: "Confirm this listing" }).click();
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
+  await p.getByRole("button", { name: "Refresh", exact: true }).waitFor();
   await p.waitForTimeout(50);
   assert.deepEqual(await p.evaluate(() => window.done), [], "not finished on a failed read");
   await p.evaluate(() => {
     delete window.harness.host.listAccounts;
   });
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.getByRole("button", { name: "Refresh", exact: true }).click();
   await p.waitForFunction(() => window.done.length === 1);
   await quiet();
   await p.close();
@@ -357,12 +357,12 @@ test("mounted: a create whose reply is lost keeps Create off across a successful
   // The read after it succeeded, before the account landed: Create stays off.
   await p.getByText(CREATE_RETRY_TEXT).waitFor();
   assert.ok(await p.getByRole("button", { name: "Create account" }).isDisabled());
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.getByRole("button", { name: "Refresh", exact: true }).click();
   await p.waitForTimeout(50);
   assert.ok(await p.getByRole("button", { name: "Create account" }).isDisabled(), "still off: under two minutes, nothing new");
   // The create lands and the next read offers it.
   await p.evaluate(() => window.harness.host.landCreates());
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.getByRole("button", { name: "Refresh", exact: true }).click();
   // Offered to pick, but Create stays off: a new account proves nothing about this create.
   await p.getByLabel(/PMS/).check();
   assert.ok(await p.getByRole("button", { name: "Create account" }).isDisabled());
@@ -389,11 +389,11 @@ test("mounted: after a lost create, Create comes back only with a read two minut
     window.harness.host.lateCreates = [];
     window.harness.advance(119_000);
   });
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.getByRole("button", { name: "Refresh", exact: true }).click();
   await p.waitForTimeout(50);
   assert.ok(await p.getByRole("button", { name: "Create account" }).isDisabled(), "a read under two minutes after it");
   await p.evaluate(() => window.harness.advance(1_000));
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.getByRole("button", { name: "Refresh", exact: true }).click();
   await hold.waitFor({ state: "detached" });
   assert.ok(await p.getByRole("button", { name: "Create account" }).isEnabled());
   assert.equal(await p.getByText(/Other accounts can also be named “PMS”/).count(), 1);
@@ -412,7 +412,7 @@ test("mounted: a refused account choice keeps the unconfirmed create warning aft
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
   const name = p.getByRole("textbox", { name: "New account name" });
   const create = p.getByRole("button", { name: "Create account" });
-  const retry = p.getByRole("button", { name: "Read Wealthfolio again" });
+  const retry = p.getByRole("button", { name: "Refresh", exact: true });
   await name.fill("Made-up portfolio");
   await create.click();
   await retry.waitFor();
@@ -470,7 +470,7 @@ test("mounted: a read's reply that comes after a later answer is dropped", { ski
       return new Promise((resolve) => (window.releaseRead = () => resolve(answer)));
     };
   });
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.getByRole("button", { name: "Refresh", exact: true }).click();
   await p.waitForFunction(() => window.releaseRead !== undefined);
   await p.getByLabel(/Made-up empty/).check();
   const reads = () => p.evaluate(() => window.harness.host.calls.filter((c) => c === "listAccounts").length);
@@ -594,7 +594,7 @@ test("mounted: a lost create's hold survives a new drop's remount on the same pa
   assert.match(await held.getAttribute("class"), /whitespace-pre-wrap/);
   assert.ok(await create.isDisabled(), "still held after the remount");
   await p.evaluate(() => window.harness.advance(120_000));
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.getByRole("button", { name: "Refresh", exact: true }).click();
   await held.waitFor({ state: "detached" });
   assert.equal(await p.getByText(/Other accounts can also be named/).count(), 1);
   assert.match(await p.getByText(/Other accounts can also be named/).textContent(), /Made-up  account & Co\./);
@@ -612,7 +612,7 @@ test("mounted: same-client redrops recover an unconfirmed create before account 
   }, [CLIENT, IND]);
   await p.getByRole("textbox", { name: "New account name" }).fill("Made-up portfolio");
   const create = p.getByRole("button", { name: "Create account" });
-  const retry = p.getByRole("button", { name: "Read Wealthfolio again" });
+  const retry = p.getByRole("button", { name: "Refresh", exact: true });
   await create.click();
   await retry.waitFor();
 
@@ -658,15 +658,15 @@ test("mounted: one read at a time: the retry button waits while a read is in fli
     h.listAccounts = () => Promise.reject(new Error("unreachable"));
   });
   await p.getByRole("button", { name: "Confirm this listing" }).click();
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
+  await p.getByRole("button", { name: "Refresh", exact: true }).waitFor();
   await p.evaluate(() => {
     const h = window.harness.host;
     window.releaseRead = undefined;
     h.listAccounts = () => new Promise((resolve) => (window.releaseRead = () => resolve(Object.getPrototypeOf(h).listAccounts.call(h))));
   });
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.getByRole("button", { name: "Refresh", exact: true }).click();
   await p.waitForFunction(() => window.releaseRead !== undefined);
-  assert.ok(await p.getByRole("button", { name: "Read Wealthfolio again" }).isDisabled(), "a second read can't start");
+  assert.ok(await p.getByRole("button", { name: "Refresh", exact: true }).isDisabled(), "a second read can't start");
   await p.evaluate(() => {
     delete window.harness.host.listAccounts;
     window.releaseRead();
@@ -692,20 +692,20 @@ test("mounted: a create that lands, loses its reply and can't be refreshed can't
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
   await p.getByRole("button", { name: "Create account" }).click();
   await p.getByText(/Wealthfolio didn't confirm the new account/).waitFor();
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
+  await p.getByRole("button", { name: "Refresh", exact: true }).waitFor();
   assert.ok(await p.getByRole("button", { name: "Create account" }).isDisabled(), "no second create before a read");
   assert.ok(await p.getByText(/Wealthfolio couldn't be read after the last answer/).isVisible());
   assert.equal(await p.getByText(CREATE_RETRY_TEXT).count(), 1);
   assert.equal(await p.getByText(/Other accounts can also be named “PMS”/).count(), 1);
   // The retry only reads; while Wealthfolio is still unreachable it changes nothing.
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.getByRole("button", { name: "Refresh", exact: true }).click();
   await p.waitForTimeout(50);
   assert.ok(await p.getByRole("button", { name: "Create account" }).isDisabled());
   assert.equal(await p.evaluate(() => window.harness.host.calls.filter((c) => c === "createAccount").length), 1);
   await p.evaluate(() => {
     delete window.harness.host.listAccounts;
   });
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.getByRole("button", { name: "Refresh", exact: true }).click();
   await p.getByLabel(/PMS/).check();
   await p.getByRole("button", { name: "Use this account" }).click();
   await p.getByText("ISIN INE000X01014").waitFor();
@@ -732,7 +732,7 @@ test("mounted: a listing write whose reply is lost is retired once the read show
   await p.getByRole("button", { name: "Confirm this listing" }).first().click();
   await p.getByText("ISIN INE000X01014").waitFor({ state: "detached" });
   await p.getByText("ISIN INE000Y01012").waitFor();
-  assert.equal(await p.getByRole("button", { name: "Read Wealthfolio again" }).count(), 0, "the read succeeded");
+  assert.equal(await p.getByRole("button", { name: "Refresh", exact: true }).count(), 0, "the read succeeded");
   assert.deepEqual(errors, []);
   await quiet();
   await p.close();
@@ -820,7 +820,7 @@ test("mounted: a lost create's hold runs from when it was sent, not from its lat
   await p.getByText(CREATE_RETRY_TEXT).waitFor();
   // Two minutes and a second after it was sent, a minute and a second after its reply.
   await p.evaluate(() => window.harness.advance(61_000));
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.getByRole("button", { name: "Refresh", exact: true }).click();
   await p.getByText(CREATE_RETRY_TEXT).waitFor({ state: "detached" });
   assert.ok(await p.getByRole("button", { name: "Create account" }).isEnabled());
   assert.deepEqual(errors, []);
@@ -869,7 +869,7 @@ test("mounted: Create reports an earlier pending attempt once and uses its name"
   }, CLIENT);
   assert.equal(earlier.reason, "uncertain");
   await create.click();
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
+  await p.getByRole("button", { name: "Refresh", exact: true }).waitFor();
   const text = await p.locator("#root").innerText();
   assert.equal(text.match(new RegExp(CREATE_RETRY_TEXT, "g"))?.length, 1);
   const warning = p.getByText(/Other accounts can also be named/);
@@ -954,7 +954,7 @@ test("mounted: a read begun before the two minutes doesn't end a lost create's h
       return new Promise((resolve) => (window.releaseRead = () => resolve(answer)));
     };
   });
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.getByRole("button", { name: "Refresh", exact: true }).click();
   await p.waitForFunction(() => window.releaseRead !== undefined);
   await p.evaluate(() => {
     window.harness.advance(2_000);
@@ -1084,7 +1084,8 @@ test("mounted: a denied first-run lookup can be retried", { skip }, async () => 
       return false;
     });
   }, [CLIENT, IND]);
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.getByRole("alert").getByText("Wait until the current operation finishes, then press Refresh.", { exact: true }).waitFor();
+  await p.getByRole("button", { name: "Refresh", exact: true }).click();
   await p.getByRole("button", { name: "Create account" }).waitFor();
   assert.deepEqual(errors, []);
   await quiet();
@@ -1098,11 +1099,11 @@ test("mounted: a first read that fails can be retried without dropping the files
     h.listAccounts = () => Promise.reject(new Error("unreachable"));
   });
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
+  await p.getByRole("button", { name: "Refresh", exact: true }).waitFor();
   await p.evaluate(() => {
     delete window.harness.host.listAccounts;
   });
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.getByRole("button", { name: "Refresh", exact: true }).click();
   await p.getByRole("button", { name: "Create account" }).waitFor();
   assert.deepEqual(errors, []);
   await quiet();
@@ -1142,7 +1143,7 @@ test("mounted: another tab's saved choice hides the expired create advisory even
     return host.addAccount({ name: "Made-up second" }).id;
   });
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
-  const retry = p.getByRole("button", { name: "Read Wealthfolio again" });
+  const retry = p.getByRole("button", { name: "Refresh", exact: true });
   const hold = p.getByText(CREATE_RETRY_TEXT);
   const warning = p.getByText(/Other accounts can also be named/);
   await p.getByRole("button", { name: "Create account" }).click();
@@ -1394,11 +1395,11 @@ test("mounted: a choice found saved when Create looks, the read after it failing
   }, [CLIENT, theirs]);
   await p.getByRole("button", { name: "Create account" }).click();
   await p.waitForFunction(() => window.failed === true);
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
+  await p.getByRole("button", { name: "Refresh", exact: true }).waitFor();
   assert.equal(await p.getByText("Another tab has already chosen an account for these statements, and that choice stands.").count(), 1, "shown while the read can't confirm it");
   // A read that succeeds shows the choice: the notice stands.
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor({ state: "detached" });
+  await p.getByRole("button", { name: "Refresh", exact: true }).click();
+  await p.getByRole("button", { name: "Refresh", exact: true }).waitFor({ state: "detached" });
   assert.equal(await p.getByText("Another tab has already chosen an account for these statements, and that choice stands.").count(), 1);
   assert.deepEqual(errors.filter((x) => !/unreachable/.test(x)), []);
   await quiet();
@@ -1649,7 +1650,7 @@ test("mounted: a read queued behind one in flight doesn't start once its screen 
     // A create whose reply is lost: Create stays off, and the screen offers to read again.
     await p.evaluate(() => (window.harness.host.createMode = "late"));
     await p.getByRole("button", { name: "Create account" }).click();
-    await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
+    await p.getByRole("button", { name: "Refresh", exact: true }).waitFor();
     await p.evaluate(() => {
       window.gate = new Promise((r) => (window.letGo = r));
       // The next read waits for the test, after its salt read.
@@ -1660,7 +1661,7 @@ test("mounted: a read queued behind one in flight doesn't start once its screen 
         }
       });
     });
-    await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+    await p.getByRole("button", { name: "Refresh", exact: true }).click();
     await p.waitForFunction(() => window.held === true);
     // An answer meanwhile: its write lands, and its follow-up read queues behind the one in flight.
     await p.getByLabel(/Made-up empty/).check();
@@ -2032,7 +2033,7 @@ for (const outcome of ["read failed", "second read failed", "mapping replaced", 
     }
     await p.waitForFunction(() => {
       const field = document.querySelector('input[aria-label^="Search for"]');
-      const retry = [...document.querySelectorAll("button")].find((button) => button.textContent === "Read Wealthfolio again");
+      const retry = [...document.querySelectorAll("button")].find((button) => button.textContent === "Refresh");
       return (field && !field.disabled) || (retry && !retry.disabled);
     });
     const saved = await p.evaluate(() => {
@@ -2200,7 +2201,7 @@ test("mounted: a bulk write is acknowledged when another card cannot rerank", { 
   const confirm = p.getByRole("button", { name: "Confirm all matched" });
   assert.equal(await confirm.isDisabled(), true);
   await p.evaluate(() => { window.allowRerank = true; });
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).click();
+  await p.getByRole("button", { name: "Refresh", exact: true }).click();
   await p.waitForFunction(() => [...document.querySelectorAll("button")].some(
     (button) => button.textContent === "Confirm all matched" && !button.disabled));
   await quiet();
@@ -2225,7 +2226,7 @@ test("mounted: cancelling the initial lookup holds the turn until the salt write
   await p.getByRole("button", { name: "Cancel", exact: true }).click();
   assert.deepEqual(await p.evaluate(() => window.turns), [true]);
   await p.evaluate(() => window.releaseSaltWrite());
-  await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
+  await p.getByRole("button", { name: "Refresh", exact: true }).waitFor();
   assert.deepEqual(await p.evaluate(() => window.turns), [true, false]);
   await quiet();
   await p.close();
@@ -2249,7 +2250,7 @@ test("mounted: cancelling the initial lookup offers a retry before the pending r
   await p.getByText("Reading Wealthfolio…").waitFor();
   await p.waitForFunction(() => window.releaseInitialRead);
   await p.getByRole("button", { name: "Cancel", exact: true }).click();
-  const retry = p.getByRole("button", { name: "Read Wealthfolio again" });
+  const retry = p.getByRole("button", { name: "Refresh", exact: true });
   await retry.waitFor();
   assert.equal(await p.getByText("Reading Wealthfolio…").count(), 0);
   assert.deepEqual(await p.evaluate(() => window.turns), [true, false]);
@@ -2281,7 +2282,7 @@ for (const action of ["Confirm this listing", "Confirm all matched"]) {
     });
     await confirm.click();
     await p.getByText("Something this confirmation depends on changed").waitFor();
-    const retry = p.getByRole("button", { name: "Read Wealthfolio again" });
+    const retry = p.getByRole("button", { name: "Refresh", exact: true });
     await retry.click();
     await p.getByText("Wealthfolio couldn't be read after the last answer").waitFor({ state: "detached" });
     assert.equal(await p.getByText("Something this confirmation depends on changed").count(), 1);
@@ -2313,7 +2314,7 @@ test("mounted: cancelling reconciliation stops further host reads", { skip }, as
   await p.getByRole("button", { name: "Confirm this listing" }).first().click();
   await p.waitForFunction(() => window.readHeld);
   await p.getByRole("button", { name: "Cancel", exact: true }).click();
-  const retry = p.getByRole("button", { name: "Read Wealthfolio again" });
+  const retry = p.getByRole("button", { name: "Refresh", exact: true });
   await retry.waitFor();
   assert.equal(await retry.isEnabled(), true);
   const followUpReads = await p.evaluate(async () => {
@@ -2354,7 +2355,7 @@ test("mounted: the final batch verification must succeed before completion", { s
     });
   });
   await confirm.click();
-  const retry = p.getByRole("button", { name: "Read Wealthfolio again" });
+  const retry = p.getByRole("button", { name: "Refresh", exact: true });
   await retry.waitFor();
   assert.equal(await p.evaluate(() => window.verificationFailedBeforeReconciliation), true);
   assert.deepEqual(await p.evaluate(() => window.done), []);
@@ -2385,7 +2386,7 @@ test("mounted: a failed reconciliation locks answers until a reload resolves the
   await p.getByRole("button", { name: "Confirm this listing" }).first().click();
   await p.getByText(/Wealthfolio couldn't be read after the last answer/).waitFor();
   await p.getByText("A call to Wealthfolio failed").last().waitFor();
-  const retry = p.getByRole("button", { name: "Read Wealthfolio again" });
+  const retry = p.getByRole("button", { name: "Refresh", exact: true });
   assert.equal(await p.getByRole("button", { name: "Confirm all matched" }).isDisabled(), true);
   await p.evaluate(() => { window.failReconciliation = false; });
   await retry.click();
@@ -2586,7 +2587,7 @@ for (const failRead of [false, true]) {
     await p.getByRole("button", { name: "Repair EXPOW on BSE" }).click();
     await p.waitForFunction(() => window.repairReadStarted);
     await p.getByText("ISIN INE000Y01012").waitFor({ state: "detached" });
-    if (failRead) await p.getByRole("button", { name: "Read Wealthfolio again" }).waitFor();
+    if (failRead) await p.getByRole("button", { name: "Refresh", exact: true }).waitFor();
     await p.evaluate(async () => {
       window.releasePowerDiscovery();
       await new Promise((resolve) => setTimeout(resolve, 0));

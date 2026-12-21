@@ -264,7 +264,7 @@ export const changeBlockText = (block: ChangeBlock): string => CONFIRM_REFUSED[b
 /** What a listing change's confirmation says: changed, or its refusal's fixed text. */
 export function changeText(r: ConfirmResult): string {
   if (r.ok) return TEXT.listingChanged;
-  if (r.reason === "archived") return `${TEXT.archivedMayHoldTrades} Close this card and press Read Wealthfolio again.`;
+  if (r.reason === "archived") return `${TEXT.archivedMayHoldTrades} Close this card and press Refresh.`;
   return CONFIRM_REFUSED[r.reason];
 }
 

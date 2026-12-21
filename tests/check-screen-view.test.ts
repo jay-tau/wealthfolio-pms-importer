@@ -11,6 +11,7 @@ import { type Evaluation, type ForgetOutcome, IMPORT_SETTLED_MS, type ReleaseOut
 import { problem, readDrop } from "../src/wealthspectrum/index.ts";
 import { LIMITS } from "../src/wealthspectrum/limits.ts";
 import { CHECK_HINTS, FINDING_HINTS, FORGET_OUTCOMES, IMPORT_STAGES, RELEASE_OUTCOMES, STATUS_LABELS, TEXT } from "../src/components/check-screen/texts.ts";
+import { cycleSort, filterChip, filterSelection, listingStatus, listingValues, matchesFilters, setFilter, sortListings, toggleFilter, toggleFilterAll } from "../src/components/check-screen/listing-table-state.ts";
 import {
   blockerViews, changeBlockText, changeText, checkViews, checklist, day, duration, forgetText, holdLeft, otherViews, releaseText, summary, totals, unrecognisedFiles,
   verdict,
@@ -221,15 +222,82 @@ test("texts: durations, days, and every outcome of Forget and release in fixed w
 });
 
 test("listing changes: a block's fixed reason, a change's outcome, in the confirmation's own words", () => {
-  assert.equal(changeBlockText("imported"), "Imported activities may be blocking this change. Use Read Wealthfolio again. Fix listing… appears on locked rows when available.");
+  assert.equal(changeBlockText("imported"), "Imported activities may be blocking this change. Close any open card, then press Refresh and use the locked row’s ⋯ → Fix listing… when available.");
   assert.equal(changeBlockText("open-batch"), CONFIRM_REFUSED["open-batch"]);
   assert.equal(changeBlockText("unprovable"), CONFIRM_REFUSED.unprovable);
   const listing = { symbol: "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" };
   assert.equal(changeText({ ok: true, listing }), TEXT.listingChanged);
-  assert.equal(changeText({ ok: false, reason: "archived" }), "There are archived accounts that may hold PMS trades. Close this card and press Read Wealthfolio again.");
+  assert.equal(changeText({ ok: false, reason: "archived" }), "There are archived accounts that may hold PMS trades. Close this card and press Refresh.");
   for (const reason of ["listing-taken", "changed", "imported", "not-nse"] as const) assert.equal(changeText({ ok: false, reason }), CONFIRM_REFUSED[reason]);
-  assert.equal(TEXT.listingPrices("EXPOW-PRICES.NS"), "Configured price symbol: EXPOW-PRICES.NS");
+  assert.equal(TEXT.listingPrices("EXPOW-PRICES.NS"), "Price symbol EXPOW-PRICES.NS");
   for (const t of Object.values(CONFIRM_REFUSED)) assert.ok(!/\d\.\d|IN[EF]\d|ZZ\d/.test(t), t);
+});
+
+test("confirmed listings: the sort cycle, value counts, and AND/OR filters", () => {
+  const row = (isin: string, symbol: string, exchangeMic = "XNSE", name?: string, locked = false, archiveReview = false) => ({
+    isin, listing: { symbol, exchangeMic, quoteCcy: "INR", instrumentType: "EQUITY" }, name, locked, archiveReview,
+  });
+  const rows = [
+    row("INE009A01021", "INFY", "XNSE", "Infosys", false),
+    row("INE154A01025", "ITC", "XNSE", "ITC", true, true),
+    row("INE002A01018", "RELIANCE", "XBOM", undefined, false, true),
+    row("INE040A01034", "HDFCBANK", "XNSE", "HDFC Bank"),
+    row("INE000A01012", "INFY", "XNSE", "Infosys"),
+  ];
+  const order = (sort: Parameters<typeof sortListings>[1]) => sortListings(rows, sort).map(({ isin }) => isin);
+  assert.deepEqual(order(undefined), ["INE040A01034", "INE000A01012", "INE009A01021", "INE154A01025", "INE002A01018"]);
+  assert.deepEqual(order({ column: "Ticker", ascending: false }), ["INE002A01018", "INE154A01025", "INE000A01012", "INE009A01021", "INE040A01034"]);
+  assert.deepEqual(cycleSort({ column: "Ticker", ascending: true }, "Ticker"), { column: "Ticker", ascending: false });
+  assert.equal(cycleSort({ column: "Ticker", ascending: false }, "Ticker"), undefined);
+  assert.deepEqual(cycleSort(undefined, "Name"), { column: "Name", ascending: true });
+  assert.deepEqual(sortListings(rows, { column: "Status", ascending: true }).map(listingStatus), ["change", "change", "change", "archived", "locked"]);
+  assert.deepEqual(listingValues("Exchange", rows), [{ value: "BSE", label: "BSE", count: 1 }, { value: "NSE", label: "NSE", count: 4 }]);
+  assert.deepEqual(listingValues("Status", rows).map(({ value, count }) => [value, count]), [["locked", 1], ["change", 3], ["archived", 1]]);
+  assert.deepEqual(listingValues("Status", [rows[0], rows[3]]).map(({ value, count }) => [value, count]), [["locked", 0], ["change", 2], ["archived", 0]]);
+  assert.deepEqual(listingValues("Name", rows).find(({ value }) => value === ""), { value: "", label: "(Blank)", count: 1 });
+  let filters = setFilter({}, "Exchange", ["NSE"]);
+  filters = setFilter(filters, "Ticker", ["INFY", "ITC"]);
+  assert.deepEqual(rows.filter((row) => matchesFilters(row, filters)).map(({ isin }) => isin), ["INE009A01021", "INE154A01025", "INE000A01012"]);
+  assert.equal(matchesFilters(rows[2], filters), false);
+  assert.equal(matchesFilters(rows[0], setFilter({}, "Ticker", [])), false);
+  assert.deepEqual(toggleFilter({}, "Exchange", "BSE", ["BSE", "NSE"]), { Exchange: ["NSE"] });
+  assert.deepEqual(toggleFilter({ Exchange: ["NSE"] }, "Exchange", "BSE", ["BSE", "NSE"]), {});
+  assert.deepEqual(toggleFilter({ Exchange: ["BSE"] }, "Exchange", "NSE", ["NSE"]), { Exchange: ["BSE", "NSE"] });
+  assert.deepEqual(toggleFilter({ Exchange: ["BSE"] }, "Exchange", "NSE", ["NSE", "OTHER"]), { Exchange: ["BSE", "NSE"] });
+  assert.equal(filterChip("Exchange", ["BSE"]), "Exchange: BSE");
+  assert.equal(filterChip("Ticker", ["INFY", "ITC"]), "Ticker: 2 selected");
+  assert.equal(filterChip("Status", ["change"]), "Status: Can change");
+});
+
+test("confirmed listings: stale filter values survive single toggles and Select all tracks displayed values", () => {
+  const available = ["NSE"];
+  const displayed = ["BSE", "NSE"];
+  const stale = { Exchange: ["BSE"] };
+  assert.deepEqual(filterSelection(stale.Exchange, displayed), { checked: false, indeterminate: true });
+  const both = toggleFilter(stale, "Exchange", "NSE", available);
+  assert.deepEqual(both, { Exchange: ["BSE", "NSE"] });
+  assert.deepEqual(filterSelection(both.Exchange, displayed), { checked: true, indeterminate: false });
+  assert.deepEqual(toggleFilter(both, "Exchange", "NSE", available), stale);
+  assert.deepEqual(toggleFilterAll(stale, "Exchange", available, displayed, false), both);
+  assert.deepEqual(toggleFilterAll(both, "Exchange", available, displayed, false), { Exchange: [] });
+  assert.deepEqual(filterSelection([], displayed), { checked: false, indeterminate: false });
+  assert.deepEqual(filterSelection(undefined, []), { checked: false, indeterminate: false });
+  assert.deepEqual(toggleFilterAll({}, "Exchange", available, available, false), { Exchange: [] });
+  assert.deepEqual(toggleFilterAll({ Exchange: [] }, "Exchange", available, available, false), {});
+  assert.deepEqual(toggleFilterAll(stale, "Exchange", available, ["NSE"], true), both);
+  assert.deepEqual(toggleFilterAll(both, "Exchange", available, ["NSE"], true), stale);
+  assert.deepEqual(toggleFilterAll({ Exchange: ["NSE"] }, "Exchange", available, ["BSE"], true), { Exchange: ["NSE", "BSE"] });
+});
+
+test("confirmed listings: deselecting the last stale value keeps an empty table filtered", () => {
+  const stale = { Exchange: ["BSE"] };
+  const empty = { Exchange: [] };
+  assert.deepEqual(toggleFilter(stale, "Exchange", "BSE", []), empty);
+  assert.deepEqual(toggleFilterAll(stale, "Exchange", [], ["BSE"], false), empty);
+  assert.deepEqual(toggleFilterAll(stale, "Exchange", [], ["BSE"], true), empty);
+  assert.deepEqual(toggleFilterAll(empty, "Exchange", [], [], false), empty);
+  assert.deepEqual(toggleFilterAll(empty, "Exchange", [], [], true), empty);
+  assert.deepEqual(toggleFilterAll({}, "Exchange", [], [], true), {});
 });
 
 test("export guidance names the upload field and C1 points to the settings", () => {

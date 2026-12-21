@@ -21,14 +21,16 @@ export async function checkListingRepair(
   const prior = storage(listingKey(ISIN));
   const oldAsset = typeof prior === "string" ? parseListing(prior)?.assetId : undefined;
   const mapping = frame.locator(`[data-mapping="${ISIN}"]`);
+  const detail = frame.locator(`[data-mapping-detail="${ISIN}"]`);
   try {
-    await mapping.getByRole("button", { name: `Fix listing for ${ISIN}` }).click();
-    const card = mapping.locator("[data-listing-card]");
+    await mapping.getByRole("button", { name: `Actions for ${ISIN}`, exact: true }).click();
+    await frame.getByRole("menuitem", { name: `Fix listing for ${ISIN}`, exact: true }).click();
+    const card = detail.locator("[data-listing-card]");
     await card.getByRole("textbox").fill(REPLACEMENT);
     await card.getByRole("button", { name: "Search", exact: true }).click();
     await card.locator(`input[data-symbol="${REPLACEMENT}"]`).check();
     await card.getByRole("button", { name: "Continue", exact: true }).click();
-    const guide = mapping.getByRole("alertdialog", { name: "Fix listing" });
+    const guide = detail.getByRole("alertdialog", { name: "Fix listing" });
     await guide.getByText(`PMS · ${original.length} imported activities remaining`, { exact: true }).waitFor();
     for (const { id } of original) {
       if (typeof id !== "string") throw new Error("Missing test activity ID");
@@ -36,11 +38,11 @@ export async function checkListingRepair(
     }
     await guide.getByRole("button", { name: "Check again" }).click();
     await guide.getByRole("button", { name: "Forget and switch listing" }).click();
-    await mapping.getByText("Listing fixed.", { exact: true }).waitFor();
-    await mapping.getByText("Re-import from inception for PMS.", { exact: true }).waitFor();
+    await detail.getByText("Listing fixed.", { exact: true }).waitFor();
+    await detail.getByText("Re-import from inception for PMS.", { exact: true }).waitFor();
   } catch (error) {
     if (!(error instanceof errors.TimeoutError)) throw error;
-    const rowText = (await mapping.allInnerTexts().catch(() => [])).join("\n").trim();
+    const rowText = (await frame.locator(`[data-mapping="${ISIN}"], [data-mapping-detail="${ISIN}"]`).allInnerTexts().catch(() => [])).join("\n").trim();
     throw new Error(`${error.message}\nFix listing fixture row:\n${rowText || "(row unavailable)"}`);
   }
   const empty = rows().length === 0;

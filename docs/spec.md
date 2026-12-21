@@ -479,7 +479,7 @@ multiplier included), and last, one more `checkImport`, of check-only rows (the 
   ports it, with the suffix list). A listing confirmed as a migrated existing asset whose symbol
   isn't that (`exind`, `EXIND.NS`, which a search can return) and whose asset is gone would get
   another asset (`EXIND`), and the read-back couldn't match its trades. It's refused before the mark
-  with `listing-spelling`. Release the unsubmitted import, then select **Change** for the security under
+  with `listing-spelling`. Release the unsubmitted import, then select the row’s **⋯ → Change listing** for the security under
   Settings → Confirmed listings. The add-on checks the selected files again. The open batch blocks a listing change
   until it is released.
   3.14.0's `checkImport` already trims a trade's symbol and strips such a suffix, though it keeps
@@ -723,7 +723,16 @@ without uninstalling it to regain access.
   it) uses that one, once its profile is the confirmed listing; trades of one ISIN on two assets
   refuse the drop. The listings of securities the drop doesn't trade come from the assets of the
   account's stored trades, through their owner keys, so the replay knows every stored trade's ISIN.
-- Settings lists confirmed mappings. An add-on buy or sell on its recorded asset ID, or on an
+- Settings lists confirmed mappings in a native table: Ticker, Name, Exchange, ISIN and an
+  unlabeled actions column. A status icon before the ticker is a lock for imported activities,
+  a pencil when change is available, or a warning for archived-account review; a lock takes
+  precedence when both apply, and its tooltip also names the archive review. The legend names
+  all three statuses. The row menu holds Change listing (disabled with its reason when unavailable)
+  and Fix listing when the existing checks offer it; either opens the same inline card below the
+  row. A refusal from opening either card stays visible when a filter hides its row. The ticker,
+  exchange and ISIN never wrap; only the name may wrap in a narrow panel. The refusal stays when
+  that listing is missing; a different listing returning for the same ISIN clears it.
+  An add-on buy or sell on its recorded asset ID, or on an
   asset whose profile has its symbol and exchange, locks a listing. Change and Fix listing check
   visible accounts, including those without an add-on record. An open batch, an unfinished
   Forget, an unreadable record, an unreadable account entry with a usable ID, a change to the
@@ -751,7 +760,8 @@ without uninstalling it to regain access.
   instrument type, that the contract multiplier is 1, and that quote mode is MARKET. In 3.14.0,
   **Market data** reads symbol mappings from `overrides`, or from the top level of a legacy config,
   taking the `symbol` field or the `isin` field if `symbol` is absent or null. Settings shows these
-  as configured symbols with their provider names, putting the preferred provider first. A custom
+  as "Price symbol <symbol> · <provider>" under the name, putting the preferred provider first;
+  `YAHOO` displays as Yahoo. A custom
   preference uses `CUSTOM:<code>`, as in the edit sheet. The quote resolver accepts only a nested
   map of valid typed entries. One invalid entry makes Wealthfolio ignore the whole map. Settings
   asks the user to save again for a flat legacy config with mappings or an invalid nested map.
@@ -769,7 +779,7 @@ without uninstalling it to regain access.
   then the asset's owner key is deleted if it's still this ISIN's (a crash between leaves an owner
   key no mapping names, which isn't believed); the mapping is re-read right before its write. The
   next import resolves a new asset. After clearing a legacy block-deal listing’s asset, choose its replacement with
-  Change under Settings → Confirmed listings. An asset only an unfinished batch's mark names (its bindings,
+  the row’s **⋯ → Change listing** under Settings → Confirmed listings. An asset only an unfinished batch's mark names (its bindings,
   §7.2: the mark was written, and the last zone read stopped the send, say, before the import could
   record it on the mapping) has no binding to clear: once deleted, the drop is refused with
   `asset-bound-deleted` ("An earlier import of these files sent, or was about to send, a security's
@@ -842,7 +852,7 @@ without uninstalling it to regain access.
   cards with a manual search or pick or an existing mapping, and stops at the first invalidated
   pair, refusal, failed write read-back or failed page read, including reranking cards settled
   when that read landed. Each confirmed pair is reconciled before the next write. A failed batch
-  reconciliation or read-back disables answers until reconciliation succeeds. “Read Wealthfolio again”
+  reconciliation or read-back disables answers until reconciliation succeeds. “Refresh”
   requests reconciliation, as can a later Settings write. Pending searches report failures on their own cards.
   Near Confirm all matched, the page counts securities that still need a manual pick. The count
   includes settled cards that have neither an eligible selection nor a Repair action. It follows the current
@@ -1553,16 +1563,16 @@ PMS trades. A trade moved to an archived account without an add-on record is hid
    the account. It adds the account to the re-import instructions if the record is gone, clears
    the uncertainty if the record is present, and waits for another check if it can't read the
    record. If Fix tried to write the replacement or finished any Forget but could not read back
-   the result, the notice asks the user to press **Read Wealthfolio again** to see whether the
+   the result, the notice asks the user to press **Refresh** to see whether the
    replacement was saved. The next successful listing read resolves that part of the notice.
    If it finds the replacement, the notice says the replacement was found and its final checks
    are still unverified. A listing changed by another tab before this attempt does any Forget
    or tries to write a mapping does not trigger a Fix notice.
 
 The guide keeps the choice, accounts and acknowledgement on the page. If it closes or the page
-reloads, start Fix listing again while the old trades remain. Keep the names of the accounts
+reloads, start the row’s **⋯ → Fix listing…** again while the old trades remain. Keep the names of the accounts
 marked as having saved PMS history. Once the imports are gone, use **Forget this account…** for
-those accounts. Use **Change** if available, or **Fix listing…** to review archived accounts.
+those accounts. Use **⋯ → Change listing** if available, or **⋯ → Fix listing…** to review archived accounts.
 If a Forget was interrupted, use the same Forget action to finish it. If the mapping write
 already landed, the listing has switched. An old owner key left by a lost reply has no effect
 because the mapping no longer names it. Run Fix listing in one tab. A write from another tab
@@ -1665,8 +1675,8 @@ delete the add-on activities in the account, finish Forget, and import again fro
    question storage reopens is asked again, over the answer just given). If a bulk confirmation’s
    targeted read-back times out, reconciliation waits for a retry. Until a read succeeds after
    a write, nothing else can be answered (a lost create can't become two accounts), the questions
-   can't finish, the answers this screen saw succeed are shown as answered, and a "Read Wealthfolio
-   again" button retries the read without writing (also when the very first read fails); a screen a
+   can't finish, the answers this screen saw succeed are shown as answered, and a "Refresh"
+   button retries the read without writing (also when the very first read fails); a screen a
    new drop's questions retire starts no read (one queued behind another, or an answer's follow-up)
    and drops one still in flight, so an older picture can't settle the page's create hold, and it's
    retired in the commit that unmounts it (a layout cleanup), so a search its replacement's own
@@ -1683,7 +1693,7 @@ delete the add-on activities in the account, finish Forget, and import again fro
    any account they choose. The unconfirmed notice and warning stay visible through a refused
    account choice and after the hold expires, until a choice is saved or a new create supersedes
    the attempt. While "that choice stands" is shown, the unconfirmed notice and warning are hidden.
-   The user can still press Read Wealthfolio again if the read failed. A new account is offered like
+   The user can still press Refresh if the read failed. A new account is offered like
    any empty account, while Create stays off. The hold is kept for the page (a new drop's questions
    keep it). A reload forgets it (in-memory only). A create that fails before it's sent holds nothing.
    A new drop starts the questions afresh, that hold aside.
@@ -1696,8 +1706,8 @@ delete the add-on activities in the account, finish Forget, and import again fro
    A saved asset binding or a stored trade found for this drop counts as a recorded import. An
    asset named only in an unfinished batch does not count. The list shows the exchange and ticker
    ("NSE · TICKER" or "BSE · TICKER") and the name from the statement. Before a new import, it
-   points to Settings → Confirmed listings to check any wrong listing first. Fix listing… in
-   Settings guides the user through switching a listing after import. Delete all the add-on's
+   points to Settings → Confirmed listings to check any wrong listing first. The row’s **⋯ → Fix listing…**
+   in Settings guides the user through switching a listing after import. Delete all the add-on's
    activities in the affected accounts in Wealthfolio. Re-import from inception only for accounts
    whose saved PMS history was forgotten. On recovery the screen explains
    that Settings blocks changes while the import is unfinished. The screen leaves out an empty
@@ -1728,14 +1738,14 @@ Step 8's reading of the page:
   with the picker closed. Selection changes retire the previous first-run screen.
   A cancelled check shows nothing of its result and offers to check again,
   and nothing checks that drop again (a Settings change included) until "Check again" or a new drop.
-  A host error while checking shows its fixed text and "Read Wealthfolio again".
+  A host error while checking shows its fixed text and "Refresh".
 - **First run.** Step 7's questions come between reading the files and checking them. The lookup
   holds the page-wide turn through first-run state reads and local re-ranking of cached results.
   Cancel stops the lookup, reconciliation, or follow-up check. If the lookup already dispatched a
   salt write, the turn stays held until the write settles. The page waits up to 30 seconds for a
   targeted read-back after a save.
   A failed initial read, or a failed refresh that
-  leaves an answer awaiting reconciliation, offers "Read Wealthfolio again". A stale session disables
+  leaves an answer awaiting reconciliation, offers "Refresh". A stale session disables
   answers until a retry succeeds. The button also stays available after a
   refresh if account creation is still pending.
   Provider searches run outside the lookup turn. When nothing is left to ask (a remembered account,
@@ -1752,7 +1762,7 @@ Step 8's reading of the page:
   activities, or that nothing new was sent; that the holdings match when they were checked); changed
   or refused on step 1's rerun (the new evaluation shown, with why nothing was imported); failed
   (the host error's fixed text, and whether the batch is open, closed or unknown, with "Check again"
-  or "Read Wealthfolio again"). Check again uses the settled account. If the account choice changed, use Clear all and add the same files to resolve the current choice.
+  or "Refresh"). Check again uses the settled account. If the account choice changed, use Clear all and add the same files to resolve the current choice.
 - **Settings.** A panel lists the accounts Wealthfolio lists that have a record of this add-on, by
   Wealthfolio's name with spaces inside it kept. Each row notes an unfinished import, an unfinished
   Forget or an unreadable record.
@@ -1763,9 +1773,23 @@ Step 8's reading of the page:
   account, whatever rows a later read adds or drops around it. Account and listing results can
   appear at different times. After 30 seconds without an account or mapping result, or on a rejected
   read, the affected section clears its rows. Below the accounts is the confirmed
-  listings table (§5, the `isins` index's mappings), with Ticker, Name, Exchange, ISIN and Status/Action.
-  It starts in ascending Ticker order. Press a column heading to sort by that column, then
-  press it again to reverse the order. The table can scroll sideways in a narrow view.
+  listings table (§5, the `isins` index's mappings), with Ticker, Name, Exchange, ISIN and an
+  unlabeled Actions column. It starts in ascending Ticker order. Press a column label to sort
+  ascending, descending, then off: off returns to ticker ascending, then ISIN. A new column
+  starts ascending; only one sort is active. The Ticker menu also sorts by status; its header then shows Status and its direction. The table
+  can scroll sideways in a narrow view and uses Wealthfolio's native header band, hover and borders.
+  The ▾ beside each label opens a menu with ascending and descending sort, a search box, sorted
+  distinct values with global counts, Select all (search results when searching) and Clear filter. The Ticker menu also lists
+  all three statuses and their counts; its Clear filter clears ticker and status filters.
+  Filters combine with AND across columns and OR within a column. Active filters show removable
+  chips and "N of M listings"; Clear all filters clears them. The count is hidden while listings
+  are unavailable; chips stay for retry and are off during writes. A filter with no matches shows
+  "No listings match the filters." Filtered-out rows stay mounted and hidden; an open Change or
+  Fix card stays visible whatever the filters. Their result notices, refusals from opening the card, re-import instructions and
+  cleanup warnings stay visible outside the table when the row is filtered out. Sort and filters are component state only: Refresh
+  keeps them, leaving the page resets them, and a filter value that disappears keeps its chip
+  and its zero-count option until cleared. A single value's toggle keeps a stale selection; Select all includes it and can clear it.
+  Deselecting the last value keeps an empty filter even when no listings remain.
   On each Settings read, both sections share one read of accounts and their records. Once the turn
   is free, the table reads each applicable account's activities and the profiles of the traded assets.
   When it can still prove which listings can change,
@@ -1775,24 +1799,40 @@ Step 8's reading of the page:
   discrepancies. The statuses can appear while those details are still loading. These display
   reads have their own 30-second deadline. Each result can appear as it arrives. A failure or an
   expired display read leaves only the affected details blank.
-  Rows with a matching imported trade show "Locked: has imported activities". They offer Fix listing
-  when the rest of the checks pass. Rows that need archived accounts reviewed also offer Fix
-  listing. A record showing an unfinished import or Forget hides all Change buttons and shows
+  Rows with a matching imported trade show a lock with the tooltip "Locked: has imported activities".
+  They offer Fix listing when the rest of the checks pass. Rows that need archived accounts reviewed
+  also offer Fix listing. A record showing an unfinished import or Forget disables Change listing in
+  each row menu and shows
   one reason above the table, even if a later account record read fails or expires. If the status
   scan expires or cannot finish its checks, the table keeps the mappings, locks and unfinished
   records it already found. Without a known block, rows whose status could not be checked show
-  "Not checked yet" and offer Change. The Confirmed listings section always offers "Read Wealthfolio
-  again", beside the notice when there is one. It refreshes Settings alone. Deleting the old trades
-  lets the refresh restore Change when proof succeeds, including for a recorded asset.
+  "Not checked yet" in the status tooltip and offer Change listing. The Confirmed listings section
+  always offers a small **Refresh** button at the top right. The **ⓘ** beside it opens a popover:
+  "Reloads Settings from Wealthfolio: your accounts, the saved listings, and whether each has
+  imported activities. Press it after deleting activities or editing Market data in Wealthfolio."
+  Refresh reloads Settings alone. Deleting the old trades lets it restore Change listing when
+  proof succeeds, including for a recorded asset.
   The button is off during a write, and while files are being read or checked. When a write takes the turn, it cancels any Settings refresh
   already running, including status and display reads. It also cancels pending Change checks and
   change-card searches. A cancelled check or search returns the row to idle. The cancelled reads
   send no further requests, and the panel discards their late results. Account records already
   requested still register any holds they reveal (§7.2, §7.3).
   An expired or replaced read issues no further calls. The table reads again on reload and on
-  the existing refresh after writes. Pressing "Change" runs `changeBlock` without the table's
-  deadline and either shows its reason or opens the first-run listing card. A locked row shows any price symbol mappings
-  (§5). One line points to **Edit → Market data → Symbol mapping** in Wealthfolio and asks the
+  the existing refresh after writes. Pressing "Change listing" runs `changeBlock` without the table's
+  deadline and either shows its reason or opens the first-run listing card. Change and Fix, opened
+  from the row's menu, focus the checking status, then the card's search box; Fix's preview focuses
+  its guide. A refusal of the initial opening check or Close returns focus to that row's menu button
+  when it is enabled and visible; otherwise it focuses a notice already above the table (including
+  a refusal for a filtered-out row), the row's detail notice if visible and not filtered out, or the
+  Confirmed listings table. A filtered row's detail notice is skipped as it moves above the table.
+  A confirmation refusal stays on the card; Close still returns focus. A pending focus move is
+  cancelled when the user focuses another element outside that row's menu button, detail row and
+  menu popup (for example the row's status or price-symbol icon, or another row), or leaves the
+  add-on. Clicking plain text that leaves focus on the document body, such as the Settings heading,
+  does not cancel it.
+  A row with a recorded
+  asset shows any price symbol mappings (§5) under the name. One line points to
+  **Edit → Market data → Symbol mapping** in Wealthfolio and asks the
   user to keep Automatic updates on and the contract multiplier at 1. Changes to these settings
   or the exchange, currency or instrument type can block drops that use that security. Settings searches the table symbol or scrip code, then the
   ISIN, then provider-returned symbols, stopping as described in §5. Settings skips name lookup.
@@ -1802,7 +1842,7 @@ Step 8's reading of the page:
   again and the page checks its drop again, with the same exceptions as for account actions. The confirmation message survives those reads,
   including while its row is unavailable. A search, dismissal, Settings action or new drop
   clears the message. This is `listing-spelling`'s way out: release the
-  unsent import, then select **Change** under Settings → Confirmed listings. The panel is off while an import runs,
+  unsent import, then select the row’s **⋯ → Change listing** under Settings → Confirmed listings. The panel is off while an import runs,
   and while a change is being confirmed. A listing card's button or Enter outside input method
   composition starts a search. The iframe's sandbox omits `allow-forms` in 3.14.0.
   **Fix listing…** uses the same card and shows the current ticker as text. **Continue** names the
@@ -2065,8 +2105,10 @@ Each is added only with a real export, a made-up fixture in the same layout, and
 - **UI properties with [Bombadil](https://github.com/antithesishq/bombadil)**: it explores the page in
   the CAS importer's browser harness (fake host, made-up fixtures only) and checks: Import is disabled
   whenever a check fails; the verdict never says "Matches" while a cross is shown; first-run questions
-  appear once per account and listing; no statement value reaches the console. Never run against a
-  real Wealthfolio or real data; it uses none of ports 1719, 1720, 1723.
+  appear once per account and listing; no statement value reaches the console. A spelling refusal offers
+  Release while Settings is idle; after a release, Change's ten-second deadline starts only when Settings
+  is idle, including after its status scan. An import start or available Change retires that release's obligation.
+  Never run against a real Wealthfolio or real data; it uses none of ports 1719, 1720, 1723.
 - **Real-host test**: extends the step-1 spike (`pnpm spike`: the official `wealthfolio/wealthfolio`
   Docker image, pinned by digest, on the local Docker daemon, with a throwaway run folder under /var/tmp, headless browser, then the profile's
   database read directly). It imports the fixtures through the add-on and compares Wealthfolio's
