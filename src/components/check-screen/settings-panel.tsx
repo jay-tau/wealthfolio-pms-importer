@@ -232,7 +232,6 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
   const rowRead = useRef<AbortController | undefined>(undefined);
   const expected = useRef<StoredListing | undefined>(undefined);
   const retired = useRef(false);
-  const mainRow = useRef<HTMLTableRowElement>(null);
   const actions = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const detail = useRef<HTMLTableCellElement>(null);
@@ -242,8 +241,7 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
   const [skipMenuFocus, setSkipMenuFocus] = useState(false);
   const view = phase === "open" ? (preview ? "preview" : "card") : phase;
   const previousView = useRef(view);
-  // The row is its table row (status icon and ⋯ included), its detail cell, and its own menu popup.
-  const inRow = (target: Node | null) => target !== null && (mainRow.current?.contains(target) || actions.current?.contains(target) || detail.current?.contains(target) || menu.current?.contains(target));
+  const inRow = (target: Node | null) => target !== null && (actions.current?.contains(target) || detail.current?.contains(target) || menu.current?.contains(target));
   const ownsFocus = () => {
     const active = document.activeElement;
     return !active || active === document.body || inRow(active);
@@ -489,7 +487,7 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
   const reasonId = `change-reason-${isin}`;
   return (
     <>
-      <TableRow ref={mainRow} data-mapping={unavailable ? undefined : isin} data-listing-status={status} hidden={hidden}>
+      <TableRow data-mapping={unavailable ? undefined : isin} data-listing-status={status} hidden={hidden}>
         <TableHead scope="row" aria-label={listing.symbol} className="h-auto whitespace-nowrap px-2 py-1.5 text-foreground font-medium">
           <span className="flex items-center gap-1.5">
             <StatusIcon row={row} notChecked={notChecked} showFix={showFix} />
