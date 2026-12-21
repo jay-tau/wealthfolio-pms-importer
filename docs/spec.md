@@ -1828,7 +1828,8 @@ Step 8's reading of the page:
   A confirmation refusal stays on the card; Close still returns focus. A pending focus move is
   cancelled when the user focuses another element outside that row's menu button, detail row and
   menu popup (for example the row's status or price-symbol icon, or another row), or leaves the
-  add-on. Clicking plain text alone does not cancel it.
+  add-on. Clicking plain text that leaves focus on the document body, such as the Settings heading,
+  does not cancel it.
   A row with a recorded
   asset shows any price symbol mappings (§5) under the name. One line points to
   **Edit → Market data → Symbol mapping** in Wealthfolio and asks the

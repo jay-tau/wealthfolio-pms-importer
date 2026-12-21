@@ -119,7 +119,8 @@ enabled. Otherwise, focus goes to a notice already above the table (including a 
 row’s detail notice if visible and not filtered out, or the Confirmed listings table. A refusal
 when confirming stays on the card; Close still returns focus. A pending focus move is
 cancelled when you focus another control outside that row's **⋯**, card and menu (for example
-its status icon), or leave the add-on. Clicking plain text alone doesn't cancel it.
+its status icon), or leave the add-on. Clicking plain text that leaves focus on the page itself,
+such as the Settings heading, doesn't cancel it.
 
 Click a heading to sort ascending, descending, then back to ticker order (ISIN breaks ties). The
 **▾** beside each heading opens search, checkboxes with counts, **Select all** (search results when
