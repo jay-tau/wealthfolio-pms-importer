@@ -896,6 +896,40 @@ for (const [action, refusal] of [["Change", false], ["Change", true], ["Fix", fa
   assert.equal(await focusTarget(ISIN.IND), "BODY");
 });
 
+for (const [action, refusal] of [["Change", false], ["Change", true], ["Fix", false], ["Fix", true]]) test(`browser listings: a slow ${action} ${refusal ? "refusal" : "success"} leaves focus in the host page`, { skip }, async () => {
+  await reset();
+  await h(({ isin, action }) => window.harness.seedSettingsListings([
+    { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD", locked: action === "Fix" },
+    { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "EXAMPLE POWER LTD" },
+  ]), { isin: ISIN, action });
+  await waitAction(ISIN.IND, action);
+  await h(() => window.harness.holdCalls("listAccounts", undefined, "host focus"));
+  await keyboardAction(ISIN.IND, action);
+  await frame.waitForFunction(() => window.harness.heldCalls("host focus") === 1);
+  await mappingRow(ISIN.IND).getByRole("status").waitFor();
+  assert.equal(await focusTarget(ISIN.IND), "checking");
+  // Wealthfolio's own page, outside the add-on's frame, takes focus while the check is held.
+  await tab.evaluate(() => {
+    const input = document.createElement("input");
+    input.id = "host-input";
+    document.body.prepend(input);
+    input.focus();
+  });
+  try {
+    assert.equal(await tab.evaluate(() => document.activeElement?.id), "host-input");
+    await h((refusal) => {
+      if (refusal) window.harness.failNext("listAccounts");
+      window.harness.releaseCalls("host focus");
+    }, refusal);
+    if (refusal) await mappingRow(ISIN.IND).getByText("A call to Wealthfolio failed (accounts.getAll).", { exact: true }).waitFor();
+    else await mappingRow(ISIN.IND).locator("[data-listing-card]").waitFor();
+    await rowMenu(ISIN.IND).waitFor({ state: "detached" });
+    assert.equal(await tab.evaluate(() => document.activeElement?.id), "host-input");
+  } finally {
+    await tab.evaluate(() => document.getElementById("host-input")?.remove());
+  }
+});
+
 test("browser listings: a click on the detail row's padding keeps its focus request", { skip }, async () => {
   await reset();
   await h((isin) => window.harness.seedSettingsListings([

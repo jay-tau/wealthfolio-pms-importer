@@ -259,8 +259,16 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
     const leave = (event: FocusEvent) => {
       if (!inRow(event.target instanceof Node ? event.target : null)) endFocusRequest();
     };
+    // Focus moving to Wealthfolio's page, outside this frame, blurs the window and fires no focusin here.
+    const away = (event: FocusEvent) => {
+      if (event.target === window) endFocusRequest();
+    };
     document.addEventListener("focusin", leave);
-    focusRequest.current = () => document.removeEventListener("focusin", leave);
+    window.addEventListener("blur", away);
+    focusRequest.current = () => {
+      document.removeEventListener("focusin", leave);
+      window.removeEventListener("blur", away);
+    };
     returnOnIdle.current = returning;
   };
   const moveFocus = (target: HTMLElement | null | undefined) => {
