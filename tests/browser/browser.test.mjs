@@ -657,14 +657,33 @@ async function assertChange(isin, enabled = true) {
   assert.equal(await actionEnabled(item), enabled);
   await rowActions(isin).click();
 }
-async function onlyTicker(ticker) {
+async function onlyTicker(ticker, keepFocus = false) {
   const trigger = frame.getByRole("button", { name: "Filter Ticker", exact: true });
-  await trigger.click();
-  const menu = frame.getByRole("dialog", { name: "Filter Ticker" });
-  for (const option of await menu.locator('[role="checkbox"][aria-describedby^="filter-Ticker-"]').all()) {
-    if (await option.getAttribute("aria-label") !== ticker) await option.uncheck();
+  if (keepFocus) await h(() => {
+    // The filter can change without taking focus from the pending row.
+    const focus = HTMLElement.prototype.focus;
+    HTMLElement.prototype.focus = function (...args) {
+      if (this.matches('button[aria-label="Filter Ticker"]') || this.closest('[role="dialog"][aria-label="Filter Ticker"]')) return;
+      focus.apply(this, args);
+    };
+    window.restoreTickerFocus = () => { HTMLElement.prototype.focus = focus; delete window.restoreTickerFocus; };
+  });
+  try {
+    if (keepFocus) await trigger.evaluate((element) => element.click());
+    else await trigger.click();
+    const menu = frame.getByRole("dialog", { name: "Filter Ticker" });
+    for (const option of await menu.locator('[role="checkbox"][aria-describedby^="filter-Ticker-"]').all()) {
+      if (await option.getAttribute("aria-label") !== ticker) {
+        if (keepFocus) {
+          if (await option.getAttribute("aria-checked") !== "false") await option.evaluate((element) => element.click());
+        } else await option.uncheck();
+      }
+    }
+    if (keepFocus) await trigger.evaluate((element) => element.click());
+    else await trigger.click();
+  } finally {
+    if (keepFocus) await h(() => window.restoreTickerFocus());
   }
-  await trigger.click();
 }
 const settingsBlock = () => frame.getByRole("region", { name: "Settings" }).getByText("An import is unfinished, so listings can't be changed until it's finished or released.", { exact: true });
 
@@ -801,6 +820,16 @@ for (const action of ["Change", "Fix"]) test(`browser listings: Close returns fo
     await row.getByRole("button", { name: "Close", exact: true }).evaluate((element) => element.click());
     await picker.waitFor({ state: "detached" });
     assert.equal(await focusTarget(ISIN.POW), "search");
+    await clickAction(ISIN.IND);
+    await picker.waitFor();
+    await other.getByRole("textbox").focus();
+    await row.getByRole("button", { name: "Close", exact: true }).evaluate((element) => {
+      const other = document.activeElement;
+      element.click();
+      if (other instanceof HTMLElement) other.blur();
+    });
+    await picker.waitFor({ state: "detached" });
+    assert.equal(await focusTarget(ISIN.IND), "BODY");
   }
 });
 
@@ -834,6 +863,37 @@ test("browser listings: a slow Change check never steals focus from another open
     await frame.locator('[data-slot="dropdown-menu-content"]').waitFor({ state: "detached" });
     assert.equal(await focusTarget(ISIN.POW), "search", refusal ? "refusal" : "success");
   }
+});
+
+for (const [action, refusal] of [["Change", false], ["Change", true], ["Fix", false], ["Fix", true]]) test(`browser listings: a slow ${action} ${refusal ? "refusal" : "success"} leaves focus on the body after the user moves elsewhere`, { skip }, async () => {
+  await reset();
+  await h(({ isin, action }) => window.harness.seedSettingsListings([
+    { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD", locked: action === "Fix" },
+    { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "EXAMPLE POWER LTD" },
+  ]), { isin: ISIN, action });
+  await waitAction(ISIN.POW);
+  await clickAction(ISIN.POW);
+  const other = mappingRow(ISIN.POW).locator("[data-listing-card]");
+  await other.waitFor();
+  await rowMenu(ISIN.POW).waitFor({ state: "detached" });
+  await waitAction(ISIN.IND, action);
+  await h(() => window.harness.holdCalls("listAccounts", undefined, "left the row"));
+  await keyboardAction(ISIN.IND, action);
+  await frame.waitForFunction(() => window.harness.heldCalls("left the row") === 1);
+  await mappingRow(ISIN.IND).getByRole("status").waitFor();
+  assert.equal(await focusTarget(ISIN.IND), "checking");
+  await other.getByRole("textbox").focus();
+  assert.equal(await focusTarget(ISIN.POW), "search");
+  await other.getByRole("textbox").evaluate((element) => element.blur());
+  assert.equal(await focusTarget(ISIN.IND), "BODY");
+  await h((refusal) => {
+    if (refusal) window.harness.failNext("listAccounts");
+    window.harness.releaseCalls("left the row");
+  }, refusal);
+  if (refusal) await mappingRow(ISIN.IND).getByText("A call to Wealthfolio failed (accounts.getAll).", { exact: true }).waitFor();
+  else await mappingRow(ISIN.IND).locator("[data-listing-card]").waitFor();
+  await rowMenu(ISIN.IND).waitFor({ state: "detached" });
+  assert.equal(await focusTarget(ISIN.IND), "BODY");
 });
 
 test("browser listings: a click on the detail row's padding keeps its focus request", { skip }, async () => {
@@ -1304,11 +1364,11 @@ for (const action of ["Change", "Fix"]) test(`browser listings: an initial ${act
   await clickAction(ISIN.IND, action);
   await frame.waitForFunction(() => window.harness.heldCalls("initial guard") === 1);
   await mappingRow(ISIN.IND).getByText("Checking whether this listing can change…", { exact: true }).waitFor();
-  await onlyTicker("EXPOW");
+  await onlyTicker("EXPOW", true);
   const settings = frame.getByRole("region", { name: "Settings" });
   const reason = "A call to Wealthfolio failed (accounts.getAll).";
   assert.equal(await frame.locator(`[data-mapping="${ISIN.IND}"]`).isVisible(), true);
-  await mappingRow(ISIN.IND).getByRole("status").focus();
+  assert.equal(await focusTarget(ISIN.IND), "checking");
   await h(() => window.harness.failNext("listAccounts"));
   await h(() => window.harness.releaseCalls("initial guard"));
   const outside = settings.locator(`[data-mapping-notice="${ISIN.IND}"]`);

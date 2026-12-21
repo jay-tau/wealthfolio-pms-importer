@@ -236,30 +236,46 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
   const menu = useRef<HTMLDivElement>(null);
   const detail = useRef<HTMLTableCellElement>(null);
   const checking = useRef<HTMLParagraphElement>(null);
-  const focusRequest = useRef(false);
+  const focusRequest = useRef<(() => void) | undefined>(undefined);
   const returnOnIdle = useRef(false);
   const [skipMenuFocus, setSkipMenuFocus] = useState(false);
   const view = phase === "open" ? (preview ? "preview" : "card") : phase;
   const previousView = useRef(view);
+  const inRow = (target: Node | null) => target !== null && (actions.current?.contains(target) || detail.current?.contains(target) || menu.current?.contains(target));
   const ownsFocus = () => {
     const active = document.activeElement;
-    return !active || active === document.body || active === actions.current || (active !== null && detail.current?.contains(active));
+    return !active || active === document.body || inRow(active);
+  };
+  const endFocusRequest = () => {
+    focusRequest.current?.();
+    focusRequest.current = undefined;
+    returnOnIdle.current = false;
+  };
+  const startFocusRequest = (returning = false) => {
+    endFocusRequest();
+    const active = document.activeElement;
+    if (active && active !== document.body && !inRow(active)) return;
+    // Blur to the body when our content unmounts fires no focusin; an outside control does.
+    const leave = (event: FocusEvent) => {
+      if (!inRow(event.target instanceof Node ? event.target : null)) endFocusRequest();
+    };
+    document.addEventListener("focusin", leave);
+    focusRequest.current = () => document.removeEventListener("focusin", leave);
+    returnOnIdle.current = returning;
   };
   const moveFocus = (target: HTMLElement | null | undefined) => {
     if (!focusRequest.current) return;
-    if (!ownsFocus()) { focusRequest.current = false; return; }
+    if (!ownsFocus()) { endFocusRequest(); return; }
+    // Base UI can refocus the chosen menu item after its click; hand it off to the new target.
+    const active = document.activeElement;
+    if (target && active instanceof HTMLElement && menu.current?.contains(active)) active.blur();
     target?.focus();
   };
   useLayoutEffect(() => {
     const previous = previousView.current;
     previousView.current = view;
     if (previous === view || !focusRequest.current) return;
-    if (view === "checking") {
-      // Base UI can refocus the selected item after its click; hand it off before checking owns focus.
-      const active = document.activeElement;
-      if (active instanceof HTMLElement && menu.current?.contains(active)) active.blur();
-      moveFocus(checking.current);
-    }
+    if (view === "checking") moveFocus(checking.current);
     if (view === "card") moveFocus(detail.current?.querySelector<HTMLElement>('[role="search"] input'));
     if (view === "preview") moveFocus(detail.current?.querySelector<HTMLElement>('[role="alertdialog"]'));
     if (view === "idle") {
@@ -274,13 +290,12 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
         const table = section?.querySelector<HTMLElement>("table");
         moveFocus(target ?? visibleFocus(outside) ?? visibleFocus(notice) ?? visibleFocus(table));
       }
-      focusRequest.current = false;
-      returnOnIdle.current = false;
+      endFocusRequest();
     }
   }, [view]);
   const turn = rowReads.current.signal;
   useLayoutEffect(() => {
-    const cancel = () => { focusRequest.current = false; returnOnIdle.current = false; };
+    const cancel = endFocusRequest;
     turn.addEventListener("abort", cancel, { once: true });
     return () => turn.removeEventListener("abort", cancel);
   }, [turn]);
@@ -290,16 +305,14 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
       retired.current = true;
       latest.current++;
       rowRead.current?.abort();
-      focusRequest.current = false;
-      returnOnIdle.current = false;
+      endFocusRequest();
     };
   }, []);
   useLayoutEffect(() => {
     latest.current++;
     rowRead.current?.abort();
     expected.current = undefined;
-    focusRequest.current = false;
-    returnOnIdle.current = false;
+    endFocusRequest();
     setPhase("idle");
     setPreview(undefined);
     setCard({ searching: false, search: 0 });
@@ -312,8 +325,8 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
     latest.current++;
     rowRead.current?.abort();
     // Close is a new focus action, even when a write turn ended the menu request.
-    focusRequest.current = returning;
-    returnOnIdle.current = returning;
+    if (returning) startFocusRequest(true);
+    else endFocusRequest();
     setPhase("idle");
     setPreview(undefined);
   };
@@ -327,8 +340,6 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
     const current = () => !retired.current && isCurrent() && latest.current === id;
     const cancel = () => {
       if (!current()) return;
-      focusRequest.current = false;
-      returnOnIdle.current = false;
       close();
     };
     turnSignal.addEventListener("abort", cancel, { once: true });
@@ -345,13 +356,12 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
   };
   const refuse = (text: string) => {
     onRefusal(text);
-    returnOnIdle.current = focusRequest.current;
+    returnOnIdle.current = Boolean(focusRequest.current);
     setPhase("idle");
   };
   const open = async (mode: "change" | "fix") => {
     if (!canOpen()) return;
-    focusRequest.current = true;
-    returnOnIdle.current = false;
+    startFocusRequest();
     setSkipMenuFocus(true);
     const { active, finish } = startRead();
     expected.current = listing;
