@@ -4,7 +4,7 @@ Import the reports a portfolio management service (PMS) gives its clients into
 [Wealthfolio](https://wealthfolio.app), so that Wealthfolio shows the same cash, share counts, lot
 costs and realised gains as the PMS's own statements.
 
-**Early release (0.3.0).** The add-on reads the reports, checks them and imports them; its limits
+**Early release (0.4.0).** The add-on reads the reports, checks them and imports them; its limits
 are listed below. The design is in [docs/spec.md](docs/spec.md) and the build order in
 [docs/plan.md](docs/plan.md).
 
@@ -16,10 +16,12 @@ and imports them. When you import the same or an overlapping period again on the
 sends only new activities if the overlapping history matches.
 It refuses to import when cash, share counts or costs don't match the statements, and says why.
 
-Each rounding entry is titled **Cash rounding** in Wealthfolio, with its exact amount and reason in
-its notes, for example `+₹0.0034 · brings cash to the PMS Bank Book balance for 16/11/2026`.
-Wealthfolio's activity list shows amounts to 2 decimals, so a rounding of less than half a paisa
-reads ₹0.00 there. Roundings imported by 0.3.0 or earlier keep the title **Rounding**.
+Each rounding entry is titled **Cash rounding** in Wealthfolio's full-width activity table, with
+its exact amount and reason in its notes, for example
+`+₹0.0034 · brings cash to the PMS Bank Book balance for 16/11/2026`. In a narrow window,
+Wealthfolio labels every cash entry **Cash**. The activity list shows amounts to 2 decimals, so a
+rounding of less than half a paisa reads ₹0.00 there. Roundings imported by 0.3.0 or earlier keep
+the title **Rounding**.
 
 - Reads WealthSpectrum reports; tested with one PMS. Other PMS firms may customise these reports,
   and firms on other back-office software produce different files.

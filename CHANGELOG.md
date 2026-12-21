@@ -33,6 +33,48 @@ marker lines (`<!--` in a code span is text); no line is only `=` or `-`. Code b
 with ```` ``` ```` or `~~~` at the start of the line, never indented or inside a list item, and end
 at a fence of the same character at the start of a line, at least as long.
 
+## [0.4.0] - 2026-12-21
+
+Fixes from testing 0.3.0: a Settings table you can filter, a Refresh button that says what it
+does, and cash roundings that say what they are. Needs Wealthfolio 3.14.
+
+### Highlights
+
+- **A listings table you can filter.** The Confirmed listings table in Settings now uses
+  Wealthfolio's own table and menus. An icon before each ticker shows whether the listing is
+  imported, can change, or needs a check of archived accounts. Each row's **⋯** menu holds
+  **Change listing** and, when available, **Fix listing…**. Click a heading to sort; its **▾**
+  filters by value, with search and counts. (#30)
+- **Refresh.** "Read Wealthfolio again" is now **Refresh**, and its **ⓘ** explains when to press
+  it. (#30)
+- **Cash roundings say what they are.** In Wealthfolio's full-width activity table, each rounding
+  is titled **Cash rounding**. The table shows amounts to 2 decimals, so its notes give the exact
+  amount and the Bank Book date it matches. (#29)
+
+### Upgrading
+
+- **Keep your saved data.** Use **Install from File** over the existing add-on to keep your
+  confirmed listings, account choices and import history. (#28)
+- **Older roundings.** In the full-width activity table, roundings imported by 0.3.0 or earlier
+  keep the title **Rounding**. (#29)
+
+<!-- begin generated: upgrading -->
+- Require Wealthfolio 3.14 (#28)
+<!-- end generated: upgrading -->
+
+### Improvements
+
+<!-- begin generated: improvements -->
+- Require Wealthfolio 3.14 (#28)
+- Title roundings "Cash rounding" and note their exact amount (#29)
+- Sortable, filterable Settings listings table with a row menu, and Refresh (#30)
+<!-- end generated: improvements -->
+
+### Fixes
+
+<!-- begin generated: fixes -->
+<!-- end generated: fixes -->
+
 ## [0.3.0] - 2026-12-14
 
 Fixes from testing 0.2.1: a name for the new account, clearer listing choices, a Confirmed listings
