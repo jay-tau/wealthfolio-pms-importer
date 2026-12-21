@@ -930,6 +930,34 @@ for (const [action, refusal] of [["Change", false], ["Change", true], ["Fix", fa
   }
 });
 
+for (const refusal of [false, true]) test(`browser listings: focusing the row's own status icon keeps its focus request (${refusal ? "refusal" : "success"})`, { skip }, async () => {
+  await reset();
+  await h((isin) => window.harness.seedSettingsListings([
+    { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD" },
+  ]), ISIN);
+  await waitAction(ISIN.IND);
+  await h(() => window.harness.holdCalls("listAccounts", undefined, "status icon"));
+  await keyboardAction(ISIN.IND);
+  await frame.waitForFunction(() => window.harness.heldCalls("status icon") === 1);
+  await mappingRow(ISIN.IND).getByRole("status").waitFor();
+  await frame.locator('[data-slot="dropdown-menu-content"]').waitFor({ state: "detached" });
+  // The status icon sits in the same table row as ⋯: moving to it doesn't leave the row.
+  const icon = frame.locator(`[data-mapping="${ISIN.IND}"]`).getByRole("button", { name: "Can change", exact: true });
+  await icon.focus();
+  assert.equal(await icon.evaluate((element) => element === document.activeElement), true);
+  await h((refusal) => {
+    if (refusal) window.harness.failNext("listAccounts");
+    window.harness.releaseCalls("status icon");
+  }, refusal);
+  if (refusal) {
+    await mappingRow(ISIN.IND).getByText("A call to Wealthfolio failed (accounts.getAll).", { exact: true }).waitFor();
+    assert.equal(await focusTarget(ISIN.IND), "actions");
+  } else {
+    await mappingRow(ISIN.IND).locator("[data-listing-card]").waitFor();
+    assert.equal(await focusTarget(ISIN.IND), "search");
+  }
+});
+
 test("browser listings: a click on the detail row's padding keeps its focus request", { skip }, async () => {
   await reset();
   await h((isin) => window.harness.seedSettingsListings([
