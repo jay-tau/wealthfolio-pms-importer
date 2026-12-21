@@ -118,7 +118,7 @@ refusal of the initial opening check returns focus to that row’s **⋯** when 
 enabled. Otherwise, focus goes to a notice already above the table (including a refusal), the
 row’s detail notice if visible and not filtered out, or the Confirmed listings table. A refusal
 when confirming stays on the card; Close still returns focus. Focus is never moved after you move
-it elsewhere, even to another control in the same row.
+it off that row's **⋯**, card and menu, for example to its status icon.
 
 Click a heading to sort ascending, descending, then back to ticker order (ISIN breaks ties). The
 **▾** beside each heading opens search, checkboxes with counts, **Select all** (search results when

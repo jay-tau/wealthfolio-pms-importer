@@ -1826,8 +1826,8 @@ Step 8's reading of the page:
   a refusal for a filtered-out row), the row's detail notice if visible and not filtered out, or the
   Confirmed listings table. A filtered row's detail notice is skipped as it moves above the table.
   A confirmation refusal stays on the card; Close still returns focus. Focus is never moved after
-  the user moves it elsewhere, including to another control in the same row such as its status
-  icon, or out of the add-on.
+  the user moves it off that row's menu button, detail row and menu popup (for example to the
+  row's status or price-symbol icon, another row, or out of the add-on).
   A row with a recorded
   asset shows any price symbol mappings (§5) under the name. One line points to
   **Edit → Market data → Symbol mapping** in Wealthfolio and asks the

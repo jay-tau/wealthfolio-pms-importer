@@ -930,7 +930,7 @@ for (const [action, refusal] of [["Change", false], ["Change", true], ["Fix", fa
   }
 });
 
-for (const refusal of [false, true]) test(`browser listings: moving to the row's own status icon ends its focus request (${refusal ? "refusal" : "success"})`, { skip }, async () => {
+for (const [refusal, then] of [[false, "icon"], [true, "icon"], [false, "body"], [true, "body"]]) test(`browser listings: moving to the row's own status icon ends its focus request (${refusal ? "refusal" : "success"}, focus then on ${then})`, { skip }, async () => {
   await reset();
   await h((isin) => window.harness.seedSettingsListings([
     { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD" },
@@ -947,13 +947,19 @@ for (const refusal of [false, true]) test(`browser listings: moving to the row's
   await tab.keyboard.press("Shift+Tab");
   const icon = frame.locator(`[data-mapping="${ISIN.IND}"]`).getByRole("button", { name: "Can change", exact: true });
   await frame.waitForFunction((isin) => document.activeElement?.matches(`[data-mapping="${isin}"] button[aria-label="Can change"]`), ISIN.IND);
+  if (then === "body") {
+    // Then a click on plain text drops focus to the body; the ended request must stay ended.
+    await frame.getByRole("heading", { name: "Settings", exact: true }).click();
+    assert.equal(await focusTarget(ISIN.IND), "BODY");
+  }
   await h((refusal) => {
     if (refusal) window.harness.failNext("listAccounts");
     window.harness.releaseCalls("status icon");
   }, refusal);
   if (refusal) await mappingRow(ISIN.IND).getByText("A call to Wealthfolio failed (accounts.getAll).", { exact: true }).waitFor();
   else await mappingRow(ISIN.IND).locator("[data-listing-card]").waitFor();
-  assert.equal(await icon.evaluate((element) => element === document.activeElement), true);
+  if (then === "icon") assert.equal(await icon.evaluate((element) => element === document.activeElement), true);
+  else assert.equal(await focusTarget(ISIN.IND), "BODY");
 });
 
 test("browser listings: a click on the detail row's padding keeps its focus request", { skip }, async () => {
