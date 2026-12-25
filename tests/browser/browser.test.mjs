@@ -1030,10 +1030,14 @@ async function withStyles(width, run, touch = false) {
     await tab.setViewportSize({ width, height: 760 });
     await run();
   } finally {
-    if (touch) await pointer(false);
-    await emulation.detach();
-    await h((media) => { document.getElementById("visual").media = media; }, media);
-    await tab.setViewportSize(viewport);
+    // Each is put back even if another can't be; the first failure still fails the test.
+    const restored = await Promise.allSettled([
+      (touch ? pointer(false) : Promise.resolve()).finally(() => emulation.detach()),
+      h((media) => { document.getElementById("visual").media = media; }, media),
+      tab.setViewportSize(viewport),
+    ]);
+    const failed = restored.find(({ status }) => status === "rejected");
+    if (failed) throw failed.reason;
   }
 }
 
@@ -1331,9 +1335,9 @@ test("browser listings: every Settings column sorts, off restores ticker order, 
       const before = region.querySelector("button[aria-label^='Actions for ']").getBoundingClientRect().right <= edge;
       region.scrollLeft = region.scrollWidth;
       const after = region.querySelector("button[aria-label^='Actions for ']").getBoundingClientRect().right <= edge;
-      return { before, after, scrolled: region.scrollLeft > 0 };
+      return { before, after, scrolled: region.scrollLeft > 0, overflow: getComputedStyle(region).overflowX };
     });
-    assert.deepEqual(await seen(), { before: false, after: true, scrolled: true });
+    assert.deepEqual(await seen(), { before: false, after: true, scrolled: true, overflow: "auto" });
   });
 });
 
