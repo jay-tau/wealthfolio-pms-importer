@@ -64,7 +64,7 @@ function ImportProgress({ progress, now }: { progress: Progress; now: number }) 
   const left = waited === undefined ? undefined : Math.max(0, Math.ceil((HOLDINGS_TIMEOUT_MS - waited) / 1000));
   return (
     <div className="flex flex-col gap-1 text-sm">
-      <div role="status" aria-busy="true" data-stage={progress.stage} className="flex flex-col gap-1">
+      <div role="status" data-stage={progress.stage} className="flex flex-col gap-1">
         <p>{IMPORT_STAGES[progress.stage]}…</p>
         {waited !== undefined && waited >= SLOW_WAIT_MS && <p data-slow-wait>{TEXT.slowWait}</p>}
       </div>

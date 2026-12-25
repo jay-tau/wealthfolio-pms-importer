@@ -143,7 +143,7 @@ async function settle(timeout = 60_000) {
   const end = Date.now() + timeout;
   while (Date.now() < end) {
     const state = await h(() => {
-      if (document.querySelector('[role="status"][aria-busy="true"]')) return "busy";
+      if (document.querySelector('[role="status"][aria-busy="true"], [data-stage]')) return "busy";
       if (document.querySelector("[data-verdict]")) return "checked";
       if ([...document.querySelectorAll("button")].some((b) => /^(Create account|Confirm this listing|Use this account)$/.test(b.textContent ?? ""))) return "first-run";
       if (document.querySelector('[role="alert"]')) return "alert";
@@ -261,7 +261,7 @@ async function check(files, label, { firstRun = true } = {}) {
 
 /** Waits until nothing is busy and the check screen is shown. */
 async function settleChecked() {
-  await frame.waitForFunction(() => !document.querySelector('[role="status"][aria-busy="true"]') && document.querySelector("[data-verdict]"), null, { timeout: 60_000 });
+  await frame.waitForFunction(() => !document.querySelector('[role="status"][aria-busy="true"], [data-stage]') && document.querySelector("[data-verdict]"), null, { timeout: 60_000 });
 }
 
 /** The statuses expected.json lists for a step. */
@@ -3589,7 +3589,7 @@ test("browser turns: after Cancel, a Settings change checks nothing until Check 
   await sleep(500);
   assert.equal(await frame.getByText("Stopped. Your files are still selected.").count(), 1, "Stopped stays");
   assert.equal(await frame.locator("[data-verdict]").count(), 0, "no check ran");
-  assert.equal(await frame.locator('[role="status"][aria-busy="true"]').count(), 0);
+  assert.equal(await frame.locator('[role="status"][aria-busy="true"], [data-stage]').count(), 0);
   // Check again checks it.
   await button("Check again").click();
   await settleChecked();
@@ -3821,17 +3821,22 @@ test("browser: an import shows how long it has run, and the time left while it w
   await at(29_999, "Importing for 1 min 29 s · stops waiting in 1 min 31 s");
   assert.equal(await slow.count(), 0);
   await at(1, "Importing for 1 min 30 s · stops waiting in 1 min 30 s");
-  assert.equal(await slow.textContent(), "This is taking a while. The activities are stored and checked, but Wealthfolio's holdings aren't confirmed yet. If the time runs out, the page says how to finish the import.");
+  const note = "This is taking a while. The activities are stored and checked, but Wealthfolio's holdings aren't confirmed yet. If the time runs out, the page says how to finish the import.";
+  assert.equal(await slow.textContent(), note);
   // One status region holds the stage and the note, so both are announced; the ticking time is in no live region.
   assert.deepEqual(await h(() => {
     const live = (selector) => document.querySelector(selector).closest("[role], [aria-live]");
     const status = live("[data-stage] > p");
-    return { status: status?.getAttribute("role"), off: status?.getAttribute("aria-live") ?? null, note: live("[data-slow-wait]") === status, time: live("[data-import-elapsed]") === null };
-  }), { status: "status", off: null, note: true, time: true });
+    return { status: status?.getAttribute("role"), off: status?.getAttribute("aria-live") ?? null, busy: status?.closest("[aria-busy='true']") !== null, note: live("[data-slow-wait]") === status, time: live("[data-import-elapsed]") === null };
+  }), { status: "status", off: null, busy: false, note: true, time: true });
   await at(31_000, "Importing for 2 min 01 s · stops waiting in 59 s");
+  assert.equal(await slow.textContent(), note);
   await at(58_000, "Importing for 2 min 59 s · stops waiting in 1 s");
+  // Past the limit, until the wait sees it.
+  await at(2_001, "Importing for 3 min 01 s · stops waiting in 0 s");
+  assert.equal(await slow.textContent(), note);
   // The time runs out while Settings' read after the import is held: the outcome shows alone, its timer stopped.
-  await h(() => { window.harness.holdCalls("storageGet", "isins", "settings after"); window.harness.advance(1_001); window.harness.releaseCalls(); });
+  await h(() => { window.harness.holdCalls("storageGet", "isins", "settings after"); window.harness.releaseCalls(); });
   const failed = frame.locator('[data-outcome="failed"][data-error="holdings-timeout"]');
   await failed.waitFor();
   assert.deepEqual([await time.count(), await frame.locator("[data-stage]").count()], [0, 0]);
@@ -4080,7 +4085,7 @@ test("browser: files accumulate, replace in place, and can be removed or cleared
   await frame.getByText(/Replaced the .* \(file 1\)/).waitFor();
   for (const file of rest) {
     await dropFiles([file], { append: true });
-    await frame.waitForFunction(() => !document.querySelector('[role="status"][aria-busy="true"]'));
+    await frame.waitForFunction(() => !document.querySelector('[role="status"][aria-busy="true"], [data-stage]'));
   }
   if (await settle() === "first-run") await answerFirstRun();
   await settleChecked();

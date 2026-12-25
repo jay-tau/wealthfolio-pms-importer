@@ -891,7 +891,7 @@ export async function driveDrop(frame, files, symbols, { pressImport = true, det
     }
     await sleep(250);
   }
-  await frame.waitForFunction(() => !document.querySelector('[role="status"][aria-busy="true"]') && document.querySelector("[data-verdict]"), null, { timeout: 240_000 });
+  await frame.waitForFunction(() => !document.querySelector('[role="status"][aria-busy="true"], [data-stage]') && document.querySelector("[data-verdict]"), null, { timeout: 240_000 });
   const verdict = await frame.locator("[data-verdict]").getAttribute("data-verdict");
   const check = detail ? undefined : await frame.evaluate(() => ({
     dropId: document.querySelector("[data-drop-id]")?.getAttribute("data-drop-id"),
