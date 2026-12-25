@@ -53,22 +53,22 @@ async function digestFile(file: File, signal: AbortSignal): Promise<string> {
 }
 
 /** The running import's stage; when the import and that stage began, on the clock the holdings wait ends by. */
-type Importing = { stage: ImportStage; since: number; stageSince: number };
+type Progress = { stage: ImportStage; since: number; stageSince: number };
 /** A wait for Wealthfolio's holdings this long gets a line saying so. */
 const SLOW_WAIT_MS = 30_000;
 
 /** The import's stage and running time. The time is outside the status region, so a screen reader
  * hears each stage once, not every second. */
-function ImportProgress({ importing, now }: { importing: Importing; now: number }) {
-  const waited = importing.stage === "wait" ? now - importing.stageSince : undefined;
+function ImportProgress({ progress, now }: { progress: Progress; now: number }) {
+  const waited = progress.stage === "wait" ? now - progress.stageSince : undefined;
   return (
     <div className="flex flex-col gap-1 text-sm">
-      <div role="status" aria-busy="true" data-stage={importing.stage} className="flex flex-col gap-1">
-        <p>{IMPORT_STAGES[importing.stage]}…</p>
+      <div role="status" aria-busy="true" data-stage={progress.stage} className="flex flex-col gap-1">
+        <p>{IMPORT_STAGES[progress.stage]}…</p>
         {waited !== undefined && waited >= SLOW_WAIT_MS && <p data-slow-wait>{TEXT.slowWait}</p>}
       </div>
       <p className="text-muted-foreground tabular-nums" data-import-elapsed>
-        {TEXT.importElapsed(TEXT.elapsed(Math.floor((now - importing.since) / 1000)))}
+        {TEXT.importElapsed(TEXT.elapsed(Math.floor((now - progress.since) / 1000)))}
         {waited !== undefined && ` · ${TEXT.waitLeft(duration(HOLDINGS_TIMEOUT_MS - waited))}`}
       </p>
     </div>
@@ -109,7 +109,10 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
   const [busy, setBusy] = useState<Busy | undefined>(undefined);
   const [notice, setNotice] = useState<string | undefined>(undefined);
   const [problem, setProblem] = useState<Problem | undefined>(undefined);
-  const [importing, setImporting] = useState<Importing | undefined>(undefined);
+  /** An import holds the page's turn, until Settings is read again after it. */
+  const [importing, setImporting] = useState(false);
+  /** The import itself, while it runs. */
+  const [progress, setProgress] = useState<Progress | undefined>(undefined);
   const [outcome, setOutcome] = useState<{ value: ImportOutcome; dropId: number } | undefined>(undefined);
   const [clearText, setClearText] = useState<string | undefined>(undefined);
   /** A Settings action is writing: Import waits for it (and Settings for an import). */
@@ -152,13 +155,14 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
     return workerCompute(spawn, { ...(signal ? { signal } : {}), onStage, sleep: deps.clock.sleep });
   }, [spawn, deps.clock]);
 
-  // The seconds a job or an import has taken, redrawn each second (and with them the hold's time left).
-  const running = importing !== undefined;
+  // The seconds a job or an import has taken, and a hold's time left, redrawn each second while there is one.
+  const left = evaluation ? holdLeft(evaluation, deps) : undefined;
+  const ticking = busy !== undefined || progress !== undefined || (left ?? 0) > 0;
   useEffect(() => {
-    if (!busy && !running && !evaluation?.blockers.some((b) => b.code === "import-pending")) return;
+    if (!ticking) return;
     const timer = setInterval(() => setTick((t) => t + 1), 1000);
     return () => clearInterval(timer);
-  }, [busy, running, evaluation]);
+  }, [ticking]);
 
   // The page goes: its job ends with it (its worker too), and nothing it started lands.
   useLayoutEffect(() => () => {
@@ -357,7 +361,8 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
     if (!evaluation?.importable || !claimTurn("import")) return;
     let followUpDropId = dropId;
     const since = deps.clock.monotonic();
-    const onStage = (stage: ImportStage) => setImporting({ stage, since, stageSince: deps.clock.monotonic() });
+    const onStage = (stage: ImportStage) => setProgress({ stage, since, stageSince: deps.clock.monotonic() });
+    setImporting(true);
     onStage("rerun");
     setOutcome(undefined);
     setNotice(undefined);
@@ -392,8 +397,10 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
         setProblem({ text: errorText(e), retry: "read", importError: true });
       }
     } finally {
+      // The import has settled: its time stops here, not after the Settings read that follows.
+      setProgress(undefined);
       await finishTurn(followUpDropId, { refresh: true });
-      setImporting(undefined);
+      setImporting(false);
     }
   };
 
@@ -428,7 +435,6 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
   // run reads anything from Wealthfolio (the salt included).
   const periodReport = useMemo(() => (statement ? periodGateReport(statement) : undefined), [statement]);
   const parserReport = useMemo(() => (drop && !drop.statement ? problemReport(drop.problems) : undefined), [drop]);
-  const left = evaluation ? holdLeft(evaluation, deps) : undefined;
   const recovery = evaluation?.analysis?.batch.kind === "recovery";
   // The Import button shows with every check screen (disabled unless the drop is importable), and
   // goes once the import has an outcome.
@@ -446,7 +452,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
     }
     return true;
   }, [firstRunCurrent, claimTurn, finishTurn, shownId]);
-  const writingNow = firstRunBusy || importing !== undefined || settingsBusy || clearing;
+  const writingNow = firstRunBusy || importing || settingsBusy || clearing;
   const filesDisabled = writingNow || busy !== undefined;
 
   return (
@@ -513,7 +519,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
         }} />
       )}
       {evaluation && <CheckScreen report={evaluation.report} evaluation={evaluation} onClearAsset={(s) => void onClearAsset(shownId, s)}
-        writing={writingNow} hideLockingListings={importing !== undefined || outcome?.value.kind === "failed"} />}
+        writing={writingNow} hideLockingListings={importing || outcome?.value.kind === "failed"} />}
       {clearText && <p role="status" className="text-sm">{clearText}</p>}
       {evaluation && left !== undefined && (
         <div className="flex flex-col gap-2 text-sm" data-hold>
@@ -532,7 +538,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
           {!importable && <p className="text-sm text-muted-foreground">{TEXT.importDisabled}</p>}
         </div>
       )}
-      {importing && <ImportProgress importing={importing} now={deps.clock.monotonic()} />}
+      {progress && <ImportProgress progress={progress} now={deps.clock.monotonic()} />}
       {outcome && <Outcome outcome={outcome.value} dropId={outcome.dropId} onCheckAgain={checkAgain} writing={filesDisabled} />}
       <SettingsPanel
         deps={deps}

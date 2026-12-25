@@ -494,6 +494,7 @@ test("browser s10 a–c: an interrupted import is held, then recovered by the sa
   await h(() => window.harness.advance(10 * 60_000 + 1_000));
   // Shown over before anyone checks again.
   await frame.locator("[data-hold]").getByText("The wait is over: check again.").waitFor({ timeout: 3_000 });
+  assert.equal(await h(() => window.harness.tickers()), 0, "nothing left to count");
   await button("Check again").click();
   await settleChecked();
   const recovery = await properties("s10 recovery");
@@ -3794,42 +3795,43 @@ test("browser: saved bindings stay out of the listing summary after a holdings t
 test("browser: an import shows how long it has run, and the time left while it waits for the holdings", { skip }, async () => {
   await reset();
   await check(S01(), "import timer: first run");
-  const elapsed = frame.locator("[data-import-elapsed]");
-  const stage = frame.locator("[data-stage]");
-  const advance = (ms) => h((ms) => window.harness.advance(ms), ms);
-  /** "Importing for 1 min 05 s · stops waiting in 0 min 55 s": both times in seconds. */
-  const times = async () => {
-    const match = /^Importing for (?:(\d+) min )?(\d+) s(?: · stops waiting in (\d+) min (\d\d) s)?$/.exec(await elapsed.textContent());
-    assert.ok(match, await elapsed.textContent());
-    const seconds = (min, s) => s === undefined ? undefined : Number(min ?? 0) * 60 + Number(s);
-    return { run: seconds(match[1], match[2]), left: seconds(match[3], match[4]) };
+  assert.equal(await h(() => window.harness.tickers()), 0);
+  // The clock stands still between these steps, so each time shown is exact however slow the machine is.
+  const time = frame.locator("[data-import-elapsed]");
+  const at = async (ms, text) => {
+    await h((ms) => window.harness.advance(ms), ms);
+    await frame.waitForFunction((text) => document.querySelector("[data-import-elapsed]")?.textContent === text, text, { timeout: 5_000 });
   };
-  // Before the wait: the running time alone.
-  await h(() => window.harness.holdCalls("checkImport"));
+  const slow = frame.locator("[data-slow-wait]");
+  await h(() => { window.harness.freezeClock(); window.harness.holdCalls("checkImport"); });
   await button("Import").click();
   await frame.waitForFunction(() => window.harness.heldCalls() > 0);
-  await advance(20_000);
-  await frame.waitForFunction(() => /^Importing for [2-5]\d s$/.test(document.querySelector("[data-import-elapsed]")?.textContent ?? ""), undefined, { timeout: 5_000 });
+  await at(0, "Importing for 0 s");
+  await at(20_000, "Importing for 20 s");
+  await at(39_999, "Importing for 59 s");
+  await at(1, "Importing for 1 min 00 s");
+  assert.equal(await h(() => window.harness.tickers()), 1);
   await h(() => { window.harness.releaseCalls(); window.harness.holdCalls("holdings"); });
   await frame.locator('[data-stage="wait"]').waitFor();
-  // In it: the import's time goes on, and the wait's own two minutes count down.
-  const first = await times();
-  assert.ok(first.run >= 20 && first.left > 100 && first.left <= 120, JSON.stringify(first));
-  assert.equal(await stage.textContent(), "Waiting for Wealthfolio's holdings to match the statement…");
-  assert.equal(await stage.locator("[data-import-elapsed]").count(), 0, "the ticking time isn't announced");
-  await frame.waitForFunction((text) => document.querySelector("[data-import-elapsed]")?.textContent !== text, await elapsed.textContent(), { timeout: 5_000 });
-  assert.equal(await frame.locator("[data-slow-wait]").count(), 0);
-  await advance(45_000);
-  await stage.getByText("This is taking a while.", { exact: false }).waitFor({ timeout: 5_000 });
-  const slow = await times();
-  assert.ok(slow.run >= 65 && slow.left > 40 && slow.left <= 75, JSON.stringify(slow));
-  // The time runs out: Check again then offers to finish the import, as the note says.
-  await h(() => { window.harness.advance(120_000); window.harness.releaseCalls(); });
+  // The wait's own two minutes start with it, a minute into the import, and so do its 30 seconds.
+  await at(0, "Importing for 1 min 00 s · stops waiting in 2 min 00 s");
+  assert.equal(await frame.locator("[data-stage]").textContent(), "Waiting for Wealthfolio's holdings to match the statement…");
+  await at(29_000, "Importing for 1 min 29 s · stops waiting in 1 min 31 s");
+  assert.equal(await slow.count(), 0);
+  await at(1_000, "Importing for 1 min 30 s · stops waiting in 1 min 30 s");
+  assert.match(await slow.textContent(), /^This is taking a while\./);
+  // The stage and the note are announced; the ticking time isn't.
+  const announced = (locator) => locator.evaluate((e) => e.closest('[role="status"], [role="alert"], [role="log"], [aria-live]') !== null);
+  assert.deepEqual([await announced(slow), await announced(time)], [true, false]);
+  // The time runs out while Settings' read after the import is held: the outcome shows alone, its timer stopped.
+  await h(() => { window.harness.holdCalls("storageGet", "isins", "settings after"); window.harness.advance(90_001); window.harness.releaseCalls(); });
   const failed = frame.locator('[data-outcome="failed"][data-error="holdings-timeout"]');
   await failed.waitFor();
+  assert.equal(await frame.locator("[data-writing]").count(), 1, "the turn is still held");
+  assert.deepEqual([await time.count(), await frame.locator("[data-stage]").count(), await h(() => window.harness.tickers())], [0, 0, 0]);
+  await h(() => { window.harness.releaseCalls("settings after"); window.harness.clearHooks(); window.harness.resumeClock(); });
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
-  assert.equal(await elapsed.count(), 0);
-  await h(() => window.harness.clearHooks());
+  // As the note says, the page says how to finish it.
   await failed.getByRole("button", { name: "Check again" }).click();
   await settleChecked();
   await button("Finish the import").click();

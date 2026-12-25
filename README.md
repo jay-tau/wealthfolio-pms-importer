@@ -103,7 +103,7 @@ Replace `<version>` with the downloaded version in the command for your platform
    long the import has run. When the check screen says it will wait for
    Wealthfolio's holdings, it waits up to two minutes for them to match the statement before it
    saves the import in the account’s import history. While it waits, the page counts down the time
-   left, and after 30 seconds says that it's taking a while and what to do if the time runs out. Large drops are checked off the page's thread: you can cancel the check before adding other files.
+   left, and after 30 seconds says that it's taking a while. Large drops are checked off the page's thread: you can cancel the check before adding other files.
 6. **If an import doesn't finish**, drop the same files again: it finishes what's missing. If
    Wealthfolio didn't answer, it waits ten minutes first, and says how long is left.
 7. **Starting over** (a restated period, or an imported activity changed in Wealthfolio): delete the

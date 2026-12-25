@@ -295,8 +295,10 @@ async function waitAndPublish(deps: HostDeps, accountId: string, p: Planned, run
   const { host } = deps;
   const { analysis, staged, resolved } = p;
   if (analysis.holdingsCheck) {
+    // Worked out before the stage begins, so the page's countdown starts with the wait's own deadline.
+    const expected = expectedHoldings(analysis, { ...toCoreListings(p.listings), ...resolved });
     enter(run, "wait");
-    await waitForHoldings(deps, accountId, expectedHoldings(analysis, { ...toCoreListings(p.listings), ...resolved }), run.recalc, run.baseline);
+    await waitForHoldings(deps, accountId, expected, run.recalc, run.baseline);
   }
   // Step 4. Each write comes right after its validation group (spec §7.2's tab rule): the
   // activities read back and verified (`commit`, and no foreign row), the zone, C3's facts, then

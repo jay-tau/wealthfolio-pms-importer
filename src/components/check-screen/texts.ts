@@ -119,7 +119,7 @@ export const TEXT = {
   elapsed: (s: number) => s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s`,
   importElapsed: (time: string) => `Importing for ${time}`,
   waitLeft: (time: string) => `stops waiting in ${time}`,
-  slowWait: "This is taking a while. The activities are in Wealthfolio, but its holdings don't match the statement yet. If the time runs out, press Check again to finish the import.",
+  slowWait: "This is taking a while. The activities are stored and checked, but Wealthfolio's holdings aren't confirmed yet. If the time runs out, the page says how to finish the import.",
   cancel: "Cancel",
   cancelled: "Stopped. Your files are still selected.",
   filesRefused: "These files can't be read as they are, so nothing else was checked:",
