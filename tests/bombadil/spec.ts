@@ -27,6 +27,8 @@ const importOn = extract((s) => {
   return b !== null && !b.disabled;
 });
 const importing = extract((s) => s.document.querySelector("[data-stage]") !== null);
+/** A write, or the Settings read after it, holds the page's turn: the drop zone waits for it. */
+const writing = extract((s) => s.document.querySelector("[data-writing]") !== null);
 /** A failing check with no text saying what to compare or do. */
 const hintless = extract((s) => [...s.document.querySelectorAll('[data-check][data-status="fail"]')].filter((e) => !e.querySelector("[data-hint]")).length);
 const dropOn = extract((s) => !(s.document.querySelector('input[type="file"]') as HTMLInputElement | null)?.disabled);
@@ -75,8 +77,8 @@ export const noValueOnScreen = always(() => !FORBIDDEN.some((v) => text.current.
 /** No statement value or file name reaches the console. */
 export const noValueInConsole = always(() => !FORBIDDEN.some((v) => consoleText.current.includes(v)));
 
-/** Every refusal has a way out: each failing check says what to do, and new files can be dropped. */
-export const everyRefusalHasAWayOut = always(() => verdict.current !== "differs" || importing.current || (hintless.current === 0 && dropOn.current));
+/** Every refusal has a way out: each failing check says what to do, and new files can be dropped once no write runs. */
+export const everyRefusalHasAWayOut = always(() => verdict.current !== "differs" || writing.current || (hintless.current === 0 && dropOn.current));
 
 /**
  * listing-spelling's way out (spec §8, Settings): the refusal offers release; after it succeeds,

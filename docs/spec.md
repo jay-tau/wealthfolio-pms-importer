@@ -729,8 +729,10 @@ without uninstalling it to regain access.
   precedence when both apply, and its tooltip also names the archive review. The legend names
   all three statuses. The row menu holds Change listing (disabled with its reason when unavailable)
   and Fix listing when the existing checks offer it; either opens the same inline card below the
-  row. A refusal from opening either card stays visible when a filter hides its row. The ticker,
-  exchange and ISIN never wrap; only the name may wrap in a narrow panel. The refusal stays when
+  row. The pencil is a button for the same Change listing action, with the same reason in its
+  tooltip when unavailable; the lock and warning only explain themselves. A refusal from opening
+  either card stays visible when a filter hides its row. The ticker, exchange and ISIN never wrap;
+  a name that doesn't fit does, so a long one doesn't widen the table. The refusal stays when
   that listing is missing; a different listing returning for the same ISIN clears it.
   An add-on buy or sell on its recorded asset ID, or on an
   asset whose profile has its symbol and exchange, locks a listing. Change and Fix listing check
@@ -1731,7 +1733,7 @@ Step 8's reading of the page:
 - **Reading and checking.** The page reads file chunks to detect duplicates before passing files to
   the analysis worker (§2). Cancel aborts that read and releases the file controls once it stops.
   The page shows the current stage (reading the files,
-  reading Wealthfolio, pairing and replaying, checking), the seconds taken and Cancel. File controls
+  reading Wealthfolio, pairing and replaying, checking), the time taken and Cancel. File controls
   are disabled while files are read, a check runs, or the page-wide turn is held. A drop during that time shows a wait
   notice. Cancelling a check keeps the committed selection and its Settings picker. Starting a
   replacement read closes the previous picker. Cancelling that read keeps the committed files
@@ -1757,8 +1759,12 @@ Step 8's reading of the page:
   time left on the session's clocks, counting down, and "Check again".
 - **Import.** Shown with every check screen, disabled unless the evaluation is importable. While
   it runs, its stage shows (checking everything again, saving the plan, sending, reading back,
-  waiting for the holdings, saving the import history), and nothing else can be dropped or pressed: it
-  can't be cancelled, since it holds the account's lock and writes. Its outcome: imported (how many
+  waiting for the holdings, saving the import history) with the time since Import was pressed, and
+  nothing else can be dropped or pressed: it can't be cancelled, since it holds the account's lock
+  and writes. That time, like a file check's, reads "59 s", then "1 min 00 s"; it's redrawn each
+  second, and it's outside the status region, so a screen reader hears each stage once. While it waits
+  for the holdings, the page also counts down that wait's two minutes, and from 30 seconds into it
+  says that it's taking a while. The time goes when the import settles. Its outcome: imported (how many
   activities, or that nothing new was sent; that the holdings match when they were checked); changed
   or refused on step 1's rerun (the new evaluation shown, with why nothing was imported); failed
   (the host error's fixed text, and whether the batch is open, closed or unknown, with "Check again"
@@ -1819,16 +1825,16 @@ Step 8's reading of the page:
   requested still register any holds they reveal (§7.2, §7.3).
   An expired or replaced read issues no further calls. The table reads again on reload and on
   the existing refresh after writes. Pressing "Change listing" runs `changeBlock` without the table's
-  deadline and either shows its reason or opens the first-run listing card. Change and Fix, opened
-  from the row's menu, focus the checking status, then the card's search box; Fix's preview focuses
+  deadline and either shows its reason or opens the first-run listing card. Change, opened from the
+  row's menu or its pencil, and Fix, opened from the menu, focus the checking status, then the card's search box; Fix's preview focuses
   its guide. A refusal of the initial opening check or Close returns focus to that row's menu button
   when it is enabled and visible; otherwise it focuses a notice already above the table (including
   a refusal for a filtered-out row), the row's detail notice if visible and not filtered out, or the
   Confirmed listings table. A filtered row's detail notice is skipped as it moves above the table.
   A confirmation refusal stays on the card; Close still returns focus. A pending focus move is
   cancelled when the user focuses another element outside that row's menu button, detail row and
-  menu popup (for example the row's status or price-symbol icon, or another row), or leaves the
-  add-on. Clicking plain text that leaves focus on the document body, such as the Settings heading,
+  menu popup (for example the row's status or price-symbol icon, the pencil that opened the card
+  included, or another row), or leaves the add-on. Clicking plain text that leaves focus on the document body, such as the Settings heading,
   does not cancel it.
   A row with a recorded
   asset shows any price symbol mappings (§5) under the name. One line points to

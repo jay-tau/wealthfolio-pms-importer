@@ -19,14 +19,17 @@ import { EXCHANGE_ASSET, IND, TICKERS, TZ } from "../support/tickers.ts";
 const BASE = Date.parse("2027-06-01T00:00:00Z");
 /** Time the test moved on by hand (harness.advance): both clocks run on from it. */
 let skew = 0;
+/** Both clocks stopped here (harness.freezeClock), so only harness.advance moves them. */
+let frozen: number | undefined;
+const elapsed = () => (frozen ?? performance.now()) + skew;
 let fastSettingsDeadline = false;
 let analysesUntilHang: number | undefined;
 let fastWorkerDeadline = false;
 let settingsDeadlines = 0;
 const spelling = { seen: false, refused: false, release: null as string | null, importing: false, pending: false };
 const clock = {
-  now: () => BASE + Math.floor(performance.now()) + skew,
-  monotonic: () => performance.now() + skew,
+  now: () => BASE + Math.floor(elapsed()),
+  monotonic: elapsed,
   sleep: async (ms: number, signal?: AbortSignal) => {
     if (fastWorkerDeadline && ms === 300_000) return realClock.sleep(750, signal);
     if (ms !== 30_000) return realClock.sleep(ms, signal);
@@ -37,6 +40,18 @@ const clock = {
       settingsDeadlines--;
     }
   },
+};
+const tickers = new Set<number>();
+const startInterval = window.setInterval.bind(window);
+const stopInterval = window.clearInterval.bind(window);
+window.setInterval = ((handler: TimerHandler, ms?: number, ...args: unknown[]) => {
+  const id = startInterval(handler, ms, ...args);
+  if (ms === 1000) tickers.add(id);
+  return id;
+}) as typeof window.setInterval;
+window.clearInterval = (id) => {
+  tickers.delete(id as number);
+  stopInterval(id);
 };
 const readFileBytes = File.prototype.arrayBuffer;
 const sliceFile = File.prototype.slice;
@@ -162,6 +177,7 @@ function reset(): void {
   // Renders a failed test left held go first.
   holdOnResult = undefined;
   fastSettingsDeadline = false;
+  frozen = undefined;
   analysesUntilHang = undefined;
   longAnalyses = 0;
   fastWorkerDeadline = false;
@@ -201,6 +217,16 @@ const harness = {
   advance(ms: number) {
     skew += ms;
   },
+  freezeClock() {
+    frozen = Math.floor(performance.now());
+  },
+  /** The clocks run on from where they stopped. */
+  resumeClock() {
+    skew += frozen! - performance.now();
+    frozen = undefined;
+  },
+  /** The page's one-second timers now running. */
+  tickers: () => tickers.size,
   setTimezone(tz: string) {
     host.timezoneSetting = tz;
   },

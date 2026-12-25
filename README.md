@@ -99,9 +99,11 @@ Replace `<version>` with the downloaded version in the command for your platform
    else blocks it. Review the check screen's list of traded listings with no recorded imports.
    Check any wrong listing under **Settings → Confirmed listings** before starting a new import.
    For a listing that already has imported activities, use the locked row’s **⋯ → Fix listing…** in Settings.
-   Settings blocks listing changes while an import is unfinished. The page shows each stage. When the check screen says it will wait for
+   Settings blocks listing changes while an import is unfinished. The page shows each stage and how
+   long the import has run. When the check screen says it will wait for
    Wealthfolio's holdings, it waits up to two minutes for them to match the statement before it
-   saves the import in the account’s import history. Large drops are checked off the page's thread: you can cancel the check before adding other files.
+   saves the import in the account’s import history. While it waits, the page counts down the time
+   left, and after 30 seconds says that it's taking a while. Large drops are checked off the page's thread: you can cancel the check before adding other files.
 6. **If an import doesn't finish**, drop the same files again: it finishes what's missing. If
    Wealthfolio didn't answer, it waits ten minutes first, and says how long is left.
 7. **Starting over** (a restated period, or an imported activity changed in Wealthfolio): delete the
@@ -113,8 +115,9 @@ Replace `<version>` with the downloaded version in the command for your platform
 
 Under **Settings → Confirmed listings**, the table shows Ticker, Name, Exchange and ISIN. The
 icon before the ticker means **Imported, so locked**, **Can change** or **Check archived accounts**.
-An unfinished import or Forget blocks changes. If a tooltip says **Not checked yet**, choose
-**⋯ → Change listing** on the row to check it directly before the card opens. The same menu
+Click the **Can change** pencil, or choose **⋯ → Change listing**, to pick another listing.
+An unfinished import or Forget blocks changes. If a tooltip says **Not checked yet**, either one
+checks the listing directly before the card opens. The **⋯** menu
 also offers **Fix listing…** when available. Opening either card moves focus into it; Close or a
 refusal of the initial opening check returns focus to that row’s **⋯** when it is visible and
 enabled. Otherwise, focus goes to a notice already above the table (including a refusal), the
