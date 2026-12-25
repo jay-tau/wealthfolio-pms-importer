@@ -113,8 +113,9 @@ Replace `<version>` with the downloaded version in the command for your platform
 
 Under **Settings → Confirmed listings**, the table shows Ticker, Name, Exchange and ISIN. The
 icon before the ticker means **Imported, so locked**, **Can change** or **Check archived accounts**.
-An unfinished import or Forget blocks changes. If a tooltip says **Not checked yet**, choose
-**⋯ → Change listing** on the row to check it directly before the card opens. The same menu
+Click the **Can change** pencil, or choose **⋯ → Change listing**, to pick another listing.
+An unfinished import or Forget blocks changes. If a tooltip says **Not checked yet**, either one
+checks the listing directly before the card opens. The **⋯** menu
 also offers **Fix listing…** when available. Opening either card moves focus into it; Close or a
 refusal of the initial opening check returns focus to that row’s **⋯** when it is visible and
 enabled. Otherwise, focus goes to a notice already above the table (including a refusal), the
