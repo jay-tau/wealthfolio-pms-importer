@@ -78,23 +78,29 @@ function PriceNotice({ isin }: { isin: string }) {
   );
 }
 
-function StatusIcon({ row, notChecked, showFix }: { row: MappingStatus; notChecked: boolean; showFix: boolean }) {
+/** The row's status. The pencil is also a shortcut for ⋯ → Change listing: `change` holds its action,
+ * or why it's unavailable (the button then stays focusable, so its tooltip can say so). */
+function StatusIcon({ row, notChecked, showFix, change }: {
+  row: MappingStatus; notChecked: boolean; showFix: boolean; change: { reason?: string; run?: (button: HTMLElement) => void };
+}) {
   const [open, setOpen] = useState(false);
   const status = listingStatus(row);
   const Icon = statusIcons[status];
-  const text = [
+  const pencil = status === "change";
+  const text = pencil ? [TEXT.changeListing, ...(change.reason ? [change.reason] : notChecked ? [TEXT.listingNotChecked] : [])] : [
     ...(row.locked ? [TEXT.lockedListing] : []),
     ...(row.archiveReview ? [showFix ? changeBlockText("archived") : TEXT.archivedMayHoldTrades] : []),
     ...(!row.locked && notChecked ? [TEXT.listingNotChecked] : []),
   ];
-  const lines = text.length ? text : [STATUSES[status]];
   const id = `listing-status-${row.isin}`;
   return (
     <Tooltip open={open} onOpenChange={setOpen}>
-      <TooltipTrigger render={<button type="button" aria-label={STATUSES[status]} aria-describedby={open ? id : undefined} className={`relative inline-flex shrink-0 items-center justify-center rounded-sm p-0 after:absolute after:-inset-1 focus-visible:outline-2 focus-visible:outline-ring ${statusClasses[status]}`} />}>
+      <TooltipTrigger render={<button type="button" aria-label={pencil ? `${TEXT.changeListing} for ${row.isin}` : STATUSES[status]} aria-describedby={open ? id : undefined}
+        aria-disabled={pencil && !change.run ? true : undefined} onClick={pencil ? (event) => change.run?.(event.currentTarget) : undefined}
+        className={`relative inline-flex shrink-0 items-center justify-center rounded-sm p-0 after:absolute after:-inset-1.5 focus-visible:outline-2 focus-visible:outline-ring ${pencil && change.run ? "cursor-pointer" : "cursor-default"} ${statusClasses[status]}`} />}>
         <Icon aria-hidden="true" className="size-3.5" />
       </TooltipTrigger>
-      <TooltipContent id={id} role="tooltip">{lines.map((line) => <span key={line} className="block">{line}</span>)}</TooltipContent>
+      <TooltipContent id={id} role="tooltip">{text.map((line) => <span key={line} className="block">{line}</span>)}</TooltipContent>
     </Tooltip>
   );
 }
@@ -367,8 +373,10 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
     returnOnIdle.current = Boolean(focusRequest.current);
     setPhase("idle");
   };
-  const open = async (mode: "change" | "fix") => {
+  const open = async (mode: "change" | "fix", pencil?: HTMLElement) => {
     if (!canOpen()) return;
+    // The pencil is outside `inRow`, so moving to it later still ends the request.
+    pencil?.blur();
     startFocusRequest();
     setSkipMenuFocus(true);
     const { active, finish } = startRead();
@@ -490,12 +498,13 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
       <TableRow data-mapping={unavailable ? undefined : isin} data-listing-status={status} hidden={hidden}>
         <TableHead scope="row" aria-label={listing.symbol} className="h-auto whitespace-nowrap px-2 py-1.5 text-foreground font-medium">
           <span className="flex items-center gap-1.5">
-            <StatusIcon row={row} notChecked={notChecked} showFix={showFix} />
+            <StatusIcon row={row} notChecked={notChecked} showFix={showFix}
+              change={{ reason: changeReason, run: canChange ? (pencil) => void open("change", pencil) : undefined }} />
             <span>{listing.symbol}</span>
           </span>
         </TableHead>
         <TableCell className="min-w-36 px-2 py-1.5">
-          <span className="block break-words sm:whitespace-nowrap">{name}</span>
+          <span className="block wrap-anywhere">{name}</span>
           {prices && <div className="flex flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
             {prices.symbols.map(({ provider, symbol }) => (
               <span key={provider} className="whitespace-nowrap">{TEXT.listingPrices(symbol)} · {provider === "YAHOO" ? "Yahoo" : provider}</span>
@@ -507,13 +516,13 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
         <TableCell className="whitespace-nowrap px-2 py-1.5 font-mono text-xs">{isin}</TableCell>
         <TableCell className="w-8 px-1 py-1 text-end">
           <DropdownMenu onOpenChange={(open) => { if (open) setSkipMenuFocus(false); }}>
-            <DropdownMenuTrigger ref={actions} disabled={off || phase === "checking"} render={<Button type="button" variant="ghost" size="icon-xs" aria-label={`Actions for ${isin}`} disabled={off || phase === "checking"} data-change-available={canChange ? "" : undefined} className="size-6 rounded-sm p-0 text-muted-foreground max-lg:size-6 max-lg:after:-inset-2" />}>
+            <DropdownMenuTrigger ref={actions} disabled={off || phase === "checking"} render={<Button type="button" variant="ghost" size="icon-xs" aria-label={`Actions for ${isin}`} disabled={off || phase === "checking"} data-change-available={canChange ? "" : undefined} className="size-6 rounded-sm p-0 text-muted-foreground max-lg:size-6 max-lg:after:-inset-x-1 max-lg:after:-inset-y-2" />}>
               <MoreHorizontal aria-hidden="true" className="size-4" />
             </DropdownMenuTrigger>
             <DropdownMenuContent ref={menu} align="end" className="w-60" finalFocus={skipMenuFocus ? false : undefined}>
               <DropdownMenuItem aria-label={`Change listing for ${isin}`} aria-describedby={changeReason ? reasonId : undefined} disabled={!canChange} data-change-listing
                 className="flex-col items-start gap-0 data-disabled:opacity-100" onClick={() => void open("change")}>
-                <span className={canChange ? undefined : "text-muted-foreground"}>Change listing</span>
+                <span className={canChange ? undefined : "text-muted-foreground"}>{TEXT.changeListing}</span>
                 {changeReason && <span id={reasonId} className="text-xs text-muted-foreground">{changeReason}</span>}
               </DropdownMenuItem>
               {showFix && <DropdownMenuItem aria-label={`Fix listing for ${isin}`} disabled={off || phase === "checking"} onClick={() => void open("fix")}>Fix listing…</DropdownMenuItem>}

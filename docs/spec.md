@@ -729,8 +729,10 @@ without uninstalling it to regain access.
   precedence when both apply, and its tooltip also names the archive review. The legend names
   all three statuses. The row menu holds Change listing (disabled with its reason when unavailable)
   and Fix listing when the existing checks offer it; either opens the same inline card below the
-  row. A refusal from opening either card stays visible when a filter hides its row. The ticker,
-  exchange and ISIN never wrap; only the name may wrap in a narrow panel. The refusal stays when
+  row. The pencil is a button for the same Change listing action, with the same reason in its
+  tooltip when unavailable; the lock and warning only explain themselves. A refusal from opening
+  either card stays visible when a filter hides its row. The ticker, exchange and ISIN never wrap;
+  a name that doesn't fit does, so a long one doesn't widen the table. The refusal stays when
   that listing is missing; a different listing returning for the same ISIN clears it.
   An add-on buy or sell on its recorded asset ID, or on an
   asset whose profile has its symbol and exchange, locks a listing. Change and Fix listing check
