@@ -86,6 +86,8 @@ export const KNOWN = {
   openLotsTotals: ["Shares-Listed Total", "Shares-Equity ETF Total", "Equity Total", "Detailed Total"],
 };
 const num = (dp: number) => new RegExp(`^-?\\d{1,3}(,\\d{3})*${dp ? `\\.\\d{${dp}}` : ""}$`);
+/** 0 to 4 decimals: Open Lots Unit Cost, which can leave out trailing zeros. */
+const UP_TO_4 = /^\d{1,3}(,\d{3})*(\.\d{1,4})?$/;
 const ISIN = /^IN[EF][0-9A-Z]{9}$/;
 /** A percentage to 2 dp, grouped like other numbers: "8.98%", "1,994.21%". */
 const PCT = /^-?\d{1,3}(,\d{3})*\.\d{2}%$/;
@@ -267,7 +269,7 @@ export function validate(text: string): Validation {
       } else if (open !== undefined && v[1] !== "" && DATE.test(v[2] ?? "")) {
         lots++;
         if (n !== (first ? 17 : 16) || (n === 17 && v[16] !== "")) p(i, `lot row has ${n} fields`);
-        fmtCheck(i, [[2, DATE], [3, num(3)], [4, num(4)], [5, num(2)], [6, num(4)], [7, num(2)], [8, num(2)], [14, num(2)]]);
+        fmtCheck(i, [[2, DATE], [3, num(3)], [4, UP_TO_4], [5, num(2)], [6, num(4)], [7, num(2)], [8, num(2)], [14, num(2)]]);
         if (v[0].trim() === "") p(i, "lot row has no security");
         if (!/^\d+$/.test(v[9]) || !/^(ST|LT)$/.test(v[10]) || v[13] !== " " || !ISIN.test(v[15])) p(i, "lot row fields");
       } else if (/ Total$/.test(v[0]) && KNOWN.openLotsTotals.includes(v[0]) && (open !== undefined || !totals.includes(v[0]))) {
