@@ -128,10 +128,13 @@ test("CI's parts together run exactly pnpm test, and the required test check nee
   assert.equal(parts.length, job("tests").match(/^ {10}- /gm).length, "every part is read");
   const whole = parts.filter(({ browser }) => browser === undefined).flatMap((p) => p.leaves);
   const dealt = parts.filter(({ browser }) => browser !== undefined);
+  assert.ok(dealt.length > 0, "the browser tests are in the matrix");
   assert.deepEqual([...whole, ...leaves("test:browser")].sort(), leaves("test").sort());
   for (const { part, leaves: names } of dealt) assert.deepEqual(names, leaves("test:browser"), part);
   assert.deepEqual(dealt.map(({ browser }) => browser), dealt.map((_, i) => `${i + 1}/${dealt.length}`));
   assert.match(job("tests"), /\n {6}- env:\n {10}SCRIPTS: \$\{\{ matrix\.scripts \}\}\n {10}PMS_BROWSER_PART: \$\{\{ matrix\.browser \}\}\n {8}run: for script in \$SCRIPTS; do pnpm "\$script"; done(?:\n|$)/);
+  // No part, and no step of one, runs only on a condition.
+  assert.doesNotMatch(job("tests"), /\bif *:/);
   // Always run, so never skipped (which counts as passed), and it fails unless both results are success.
   assert.match(job("test"), /^ {2}test:\n {4}if: always\(\)\n {4}needs:\n {6}- package\n {6}- tests\n/);
   assert.match(job("test"), /PACKAGE: \$\{\{ needs\.package\.result \}\}\n {10}TESTS: \$\{\{ needs\.tests\.result \}\}\n/);
