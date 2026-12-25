@@ -19,7 +19,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { after, before, test } from "node:test";
+import { after, before, test as nodeTest } from "node:test";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { build } from "vite";
@@ -30,6 +30,14 @@ const skip = existsSync(chromium.executablePath()) ? false : "Playwright's Chrom
 
 // Wealthfolio 3.14.0's add-on CSP (apps/frontend/addon-sandbox.html), its bootstrap script's hash
 // replaced by the harness's.
+/** PMS_BROWSER_PART "2/3": every third test from the second, so CI runs the parts side by side. Unset: all of them. */
+const [, part, parts] = /^([1-9])\/([1-9])$/.exec(process.env.PMS_BROWSER_PART || "1/1")?.map(Number) ?? [];
+if (!(part <= parts)) throw new Error(`PMS_BROWSER_PART is "${process.env.PMS_BROWSER_PART}", not a part like 2/3`);
+let dealt = 0;
+const test = (...args) => {
+  if (dealt++ % parts === part - 1) nodeTest(...args);
+};
+
 const csp = (hash) =>
   `default-src 'none'; script-src 'sha256-${hash}' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; ` +
   "media-src data: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";

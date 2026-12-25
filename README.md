@@ -208,7 +208,8 @@ pnpm test       # node --test: the unit and interaction tests, the browser test,
                 # the crash and stateful replays, then test:host:rest; pnpm test:browser, every
                 # fixture scenario through the page in headless Chromium, skipped without it; and
                 # pnpm test:sweep, three scripts each under two minutes: test:sweep:first, :next
-                # and :rest)
+                # and :rest). CI runs these side by side, with the browser tests dealt out by
+                # PMS_BROWSER_PART (1/3, 2/3, 3/3)
 pnpm bundle     # build dist/wealthfolio-pms-importer-<version>.zip and check it
 pnpm changelog  # refresh CHANGELOG.md's generated lists (see Releasing)
 ```
@@ -343,7 +344,9 @@ data requires authentication. Direct login attempts can exhaust the login rate l
 (`tests/bombadil/spec.ts`) on the browser test's harness in Playwright's Chromium, made-up fixtures
 only, for three minutes by default (`--time-limit 10m` for longer). Bombadil is a dev dependency;
 its npm package carries prebuilt native binaries (Linux x64 and arm64, macOS arm64), so it doesn't
-run on Windows. `pnpm test:browser` checks the same properties after every check screen.
+run on Windows. `pnpm test:browser` checks the same properties after every check screen. GitHub runs
+Bombadil for three minutes on each pull request and ten on `main` every night. That check isn't required:
+it explores at random, so what it finds needn't come from the pull request.
 
 ## Contributing
 
