@@ -1759,8 +1759,8 @@ Step 8's reading of the page:
   it runs, its stage shows (checking everything again, saving the plan, sending, reading back,
   waiting for the holdings, saving the import history) with the time since Import was pressed, and
   nothing else can be dropped or pressed: it can't be cancelled, since it holds the account's lock
-  and writes. Times are in seconds, then minutes and seconds from one minute on, redrawn each
-  second, and outside the status region, so a screen reader hears each stage once. While it waits
+  and writes. That time, like a file check's, reads "59 s", then "1 min 00 s"; it's redrawn each
+  second, and it's outside the status region, so a screen reader hears each stage once. While it waits
   for the holdings, the page also counts down that wait's two minutes, and from 30 seconds into it
   says that it's taking a while. The time goes when the import settles. Its outcome: imported (how many
   activities, or that nothing new was sent; that the holdings match when they were checked); changed

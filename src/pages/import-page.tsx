@@ -61,6 +61,7 @@ const SLOW_WAIT_MS = 30_000;
  * hears each stage once, not every second. */
 function ImportProgress({ progress, now }: { progress: Progress; now: number }) {
   const waited = progress.stage === "wait" ? now - progress.stageSince : undefined;
+  const left = waited === undefined ? undefined : Math.max(0, Math.ceil((HOLDINGS_TIMEOUT_MS - waited) / 1000));
   return (
     <div className="flex flex-col gap-1 text-sm">
       <div role="status" aria-busy="true" data-stage={progress.stage} className="flex flex-col gap-1">
@@ -69,7 +70,7 @@ function ImportProgress({ progress, now }: { progress: Progress; now: number }) 
       </div>
       <p className="text-muted-foreground tabular-nums" data-import-elapsed>
         {TEXT.importElapsed(TEXT.elapsed(Math.floor((now - progress.since) / 1000)))}
-        {waited !== undefined && ` · ${TEXT.waitLeft(duration(HOLDINGS_TIMEOUT_MS - waited))}`}
+        {left !== undefined && ` · ${TEXT.waitLeft(TEXT.elapsed(left))}`}
       </p>
     </div>
   );
