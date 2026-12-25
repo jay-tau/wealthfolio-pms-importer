@@ -1015,36 +1015,51 @@ for (const [refusal, by] of [[false, "click"], [false, "Enter"], [true, "Enter"]
   assert.equal(await frame.locator(`[data-mapping-detail="${ISIN.POW}"]`).count(), 0);
 });
 
-/** Runs `run` with the add-on's styles on, at the given window width. */
-async function withStyles(width, run) {
+/** Runs `run` with the add-on's styles on, at the given window width, with a finger for a pointer if `touch`. */
+async function withStyles(width, run, touch = false) {
   const viewport = tab.viewportSize();
   const media = await h(() => document.getElementById("visual").media);
+  const emulation = await tab.context().newCDPSession(tab);
+  const pointer = async (enabled) => {
+    await emulation.send("Emulation.setTouchEmulationEnabled", { enabled });
+    await frame.waitForFunction((coarse) => matchMedia("(pointer: coarse)").matches === coarse, enabled);
+  };
   try {
+    if (touch) await pointer(true);
     await h(() => { document.getElementById("visual").media = "all"; });
     await tab.setViewportSize({ width, height: 760 });
     await run();
   } finally {
+    if (touch) await pointer(false);
+    await emulation.detach();
     await h((media) => { document.getElementById("visual").media = media; }, media);
     await tab.setViewportSize(viewport);
   }
 }
 
-for (const width of [1700, 700]) test(`browser listings: long names and price symbols wrap, so every column and ⋯ stay in view (${width} px)`, { skip }, async () => {
+for (const [width, touch] of [[1700, false], [700, false], [700, true]]) test(`browser listings: long names and price symbols wrap, so every column and ⋯ stay in view (${width} px${touch ? ", touch" : ""})`, { skip }, async () => {
   await reset();
   const long = "Example India Mutual Fund - Example India ETF Nifty 1D Rate Liquid Fund - Daily Payout Option";
-  await h(({ isin, long }) => {
+  const [unbroken, code] = ["x".repeat(120), "EXAMPLEFUND".repeat(5)];
+  await h(({ isin, long, unbroken, code }) => {
     window.harness.seedSettingsListings([
       { isin: isin.IND, symbol: "EXINDUSTRIES", exchangeMic: "XNSE", name: "Example Hospitals Enterprise Limited" },
       { isin: isin.ETF, symbol: "EXLIQUID", exchangeMic: "XNSE", name: long, locked: true },
-      { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "x".repeat(120) },
+      { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: unbroken },
     ]);
     window.harness.editAssetForSettings(window.harness.mapping(isin.ETF).assetId, long, {
-      preferred_provider: "CUSTOM:etf-nav", overrides: { "CUSTOM:etf-nav": { type: "equity_symbol", symbol: "example-india-etf-nifty-1d-rate-liquid-fund-daily" } },
+      preferred_provider: "CUSTOM:etf-nav", overrides: { "CUSTOM:etf-nav": { type: "equity_symbol", symbol: code } },
     });
     window.harness.addAsset({ symbol: "EXLONG", name: long });
     window.harness.reload();
-  }, { isin: ISIN, long });
-  await mappingRow(ISIN.ETF).getByText(/^Price symbol example-india-etf/).waitFor();
+  }, { isin: ISIN, long, unbroken, code });
+  const texts = {
+    short: mappingRow(ISIN.IND).getByText("Example Hospitals Enterprise Limited", { exact: true }),
+    long: mappingRow(ISIN.ETF).getByText(long, { exact: true }),
+    unbroken: mappingRow(ISIN.POW).getByText(unbroken, { exact: true }),
+    price: mappingRow(ISIN.ETF).getByText(new RegExp(`^Price symbol ${code} · `)),
+  };
+  for (const text of Object.values(texts)) await text.waitFor();
   await waitAction(ISIN.IND);
   const region = frame.getByRole("region", { name: "Confirmed listings", exact: true });
   const assertInView = async (what) => {
@@ -1054,17 +1069,28 @@ for (const width of [1700, 700]) test(`browser listings: long names and price sy
         overflow: region.scrollWidth - region.clientWidth,
         outside: [...region.querySelectorAll("th, tr[data-mapping] > td, button, input, [data-listing-card]")]
           .filter((item) => item.getClientRects().length && item.getBoundingClientRect().right > right + 1).map((item) => item.getAttribute("aria-label") ?? item.textContent),
-        heights: [...region.querySelectorAll("tr[data-mapping]")].map((row) => row.getBoundingClientRect().height),
       };
     });
     assert.deepEqual([layout.overflow, layout.outside], [0, []], `${what}: ${JSON.stringify(layout)}`);
-    return layout.heights;
   };
+  /** Each text's lines, and whether all of it shows. */
+  const lines = async () => Object.fromEntries(await Promise.all(Object.entries(texts).map(async ([key, text]) => [key, await text.evaluate((span) => {
+    const range = document.createRange();
+    range.selectNodeContents(span);
+    const cell = span.closest("td").getBoundingClientRect();
+    const rects = [...range.getClientRects()];
+    return {
+      lines: new Set(rects.map(({ top }) => Math.round(top))).size,
+      whole: getComputedStyle(span).overflow === "visible" && rects.every((r) => r.left >= cell.left && r.right <= cell.right + 1 && r.bottom <= cell.bottom + 1),
+    };
+  })])));
   await withStyles(width, async () => {
-    const [short, wrapped] = await assertInView("closed");
-    // In a full-width window the short name keeps its one line; the long one takes more.
-    if (width === 1700) assert.ok(short <= 40, String(short));
-    assert.ok(wrapped > short, `${short} ${wrapped}`);
+    await assertInView("closed");
+    const shown = await lines();
+    assert.ok(Object.values(shown).every(({ whole }) => whole), JSON.stringify(shown));
+    // In a full-width window the short name keeps its one line.
+    if (width === 1700) assert.equal(shown.short.lines, 1);
+    for (const key of ["long", "unbroken", "price"]) assert.ok(shown[key].lines > 1, `${key}: ${JSON.stringify(shown)}`);
     await pencil(ISIN.IND).click();
     const card = mappingRow(ISIN.IND).locator("[data-listing-card]");
     await card.waitFor();
@@ -1072,7 +1098,7 @@ for (const width of [1700, 700]) test(`browser listings: long names and price sy
     await card.getByRole("search").getByRole("button").click();
     await card.getByText(long, { exact: true }).waitFor();
     await assertInView("a card with a long result");
-  });
+  }, touch);
 });
 
 test("browser listings: a click on the detail row's padding keeps its focus request", { skip }, async () => {
@@ -1298,17 +1324,17 @@ test("browser listings: every Settings column sorts, off restores ticker order, 
   assert.equal(await header("Status").count(), 0);
   assert.equal(await header("Ticker").getAttribute("aria-sort"), null);
   assert.deepEqual(await order(), ["EXETF", "EXIND", "EXPOW"]);
-  const viewport = tab.viewportSize();
-  try {
-    await tab.setViewportSize({ width: 260, height: 640 });
-    const scrolled = await frame.getByRole("region", { name: "Confirmed listings", exact: true }).evaluate((region) => {
+  // The region itself scrolls (it takes the focus, so the arrow keys work), as far as ⋯.
+  await withStyles(260, async () => {
+    const seen = () => frame.getByRole("region", { name: "Confirmed listings", exact: true }).evaluate((region) => {
+      const edge = region.getBoundingClientRect().right + 1;
+      const before = region.querySelector("button[aria-label^='Actions for ']").getBoundingClientRect().right <= edge;
       region.scrollLeft = region.scrollWidth;
-      return region.scrollWidth > region.clientWidth && region.scrollLeft > 0;
+      const after = region.querySelector("button[aria-label^='Actions for ']").getBoundingClientRect().right <= edge;
+      return { before, after, scrolled: region.scrollLeft > 0 };
     });
-    assert.equal(scrolled, true);
-  } finally {
-    await tab.setViewportSize(viewport);
-  }
+    assert.deepEqual(await seen(), { before: false, after: true, scrolled: true });
+  });
 });
 
 test("browser listings: filters have search, counts, select all and clear; status, chips and refresh retain selections", { skip }, async () => {
