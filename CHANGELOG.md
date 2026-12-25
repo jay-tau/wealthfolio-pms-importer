@@ -40,11 +40,11 @@ view, and an import that didn't say how long it was taking.
 
 ### Highlights
 
-- **Open Lots files are read again.** The portal can leave the last zero off a Unit Cost, and
-  the add-on then refused the whole file. The cost is still checked against your Transaction
-  Statement. (#32)
-- **Every Settings column stays in view.** One long name could push Exchange, ISIN and the **⋯**
-  menu off the side of the Confirmed listings table. Long names now wrap. (#33)
+- **Open Lots files with a shortened Unit Cost are read.** The portal can leave the last zero off
+  a Unit Cost, and the add-on refused the whole file. It still checks each lot's cost against your
+  trade history. (#32)
+- **Long names no longer push columns out of view.** In the Confirmed listings table, one long name
+  could push Exchange, ISIN and the **⋯** menu off the side. Long names now wrap. (#33)
 - **Click the pencil to change a listing.** It opens the same card as **⋯ → Change listing**. (#33)
 - **See how long an import takes.** Each step shows the running time, and the wait for
   Wealthfolio's holdings counts down to its two-minute limit. (#34)
