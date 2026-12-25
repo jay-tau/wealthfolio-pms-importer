@@ -74,7 +74,9 @@ before(async () => {
   });
   const asset = (Array.isArray(visual) ? visual[0] : visual).output.find((item) => item.type === "asset" && item.fileName.endsWith(".css"));
   assert.ok(asset, "the native visual theme compiled");
-  const css = `<style id="visual" media="${process.env.PMS_SETTINGS_SHOTS ? "all" : "not all"}">${asset.source.toString().replace(/<\/style/gi, "<\\/style")}</style>`;
+  // PMS_HOST_CSS: the host's own stylesheet (see visual.css) to run the layout tests with instead.
+  const styles = process.env.PMS_HOST_CSS ? readFileSync(process.env.PMS_HOST_CSS, "utf8") : asset.source.toString();
+  const css = `<style id="visual" media="${process.env.PMS_SETTINGS_SHOTS ? "all" : "not all"}">${styles.replace(/<\/style/gi, "<\\/style")}</style>`;
   const doc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp(hash)}">${css}<div id="root"></div><script>${script}</script>`;
   const page = `<!doctype html><meta charset="utf-8"><iframe sandbox="allow-scripts" style="width:100%;height:100vh;border:0"></iframe><script>
 addEventListener("message", ({ data }) => { if (data && data.ready) window.ready = true; });
@@ -962,6 +964,18 @@ for (const [refusal, then] of [[false, "icon"], [true, "icon"], [false, "body"],
   else assert.equal(await focusTarget(ISIN.IND), "BODY");
 });
 
+/** The pencil is off: its tooltip says why, and pressing it calls nothing in Wealthfolio. */
+async function assertPencilOff(isin, reason) {
+  assert.equal(await actionEnabled(pencil(isin)), false);
+  await frame.getByRole("heading", { name: "Settings", exact: true }).hover();
+  await pencil(isin).hover();
+  await frame.getByRole("tooltip").getByText(reason, { exact: true }).waitFor();
+  const calls = await h(() => window.harness.calls().length);
+  await pencil(isin).dispatchEvent("click");
+  await sleep(100);
+  assert.equal(await h(() => window.harness.calls().length), calls, reason);
+}
+
 for (const [refusal, by] of [[false, "click"], [false, "Enter"], [true, "Enter"]]) test(`browser listings: the pencil opens Change listing (${by}, ${refusal ? "refusal" : "success"})`, { skip }, async () => {
   await reset();
   await h((isin) => window.harness.seedSettingsListings([
@@ -979,13 +993,7 @@ for (const [refusal, by] of [[false, "click"], [false, "Enter"], [true, "Enter"]
   await frame.waitForFunction(() => window.harness.heldCalls("pencil") === 1);
   await mappingRow(ISIN.IND).getByRole("status").waitFor();
   assert.equal(await focusTarget(ISIN.IND), "checking");
-  // While it checks, the pencil is off, says why, and does nothing.
-  assert.equal(await actionEnabled(pencil(ISIN.IND)), false);
-  await frame.getByRole("heading", { name: "Settings", exact: true }).hover();
-  await pencil(ISIN.IND).hover();
-  await frame.getByRole("tooltip").getByText("Checking whether this listing can change…", { exact: true }).waitFor();
-  await pencil(ISIN.IND).dispatchEvent("click");
-  assert.equal(await h(() => window.harness.heldCalls("pencil")), 1);
+  await assertPencilOff(ISIN.IND, "Checking whether this listing can change…");
   await h((refusal) => {
     if (refusal) window.harness.failNext("listAccounts");
     window.harness.releaseCalls("pencil");
@@ -994,10 +1002,13 @@ for (const [refusal, by] of [[false, "click"], [false, "Enter"], [true, "Enter"]
   else {
     await mappingRow(ISIN.IND).locator("[data-listing-card]").waitFor();
     assert.equal(await focusTarget(ISIN.IND), "search");
+    await assertPencilOff(ISIN.IND, "Close the open card before changing this listing.");
+    assert.equal(await mappingRow(ISIN.IND).locator("[data-listing-card]").count(), 1);
     await mappingRow(ISIN.IND).getByRole("button", { name: "Close", exact: true }).click();
     await mappingRow(ISIN.IND).locator("[data-listing-card]").waitFor({ state: "detached" });
   }
   assert.equal(await focusTarget(ISIN.IND), "actions");
+  assert.equal(await actionEnabled(pencil(ISIN.IND)), true);
   // A locked row's icon only explains itself.
   assert.equal(await pencil(ISIN.POW).count(), 0);
   await mappingRow(ISIN.POW).getByRole("button", { name: "Imported, so locked" }).click();
@@ -1018,35 +1029,49 @@ async function withStyles(width, run) {
   }
 }
 
-for (const width of [1700, 700]) test(`browser listings: long names wrap, so every column and ⋯ stay in view (${width} px)`, { skip }, async () => {
+for (const width of [1700, 700]) test(`browser listings: long names and price symbols wrap, so every column and ⋯ stay in view (${width} px)`, { skip }, async () => {
   await reset();
   const long = "Example India Mutual Fund - Example India ETF Nifty 1D Rate Liquid Fund - Daily Payout Option";
-  await h(({ isin, long }) => window.harness.seedSettingsListings([
-    { isin: isin.IND, symbol: "EXINDUSTRIES", exchangeMic: "XNSE", name: "Example Hospitals Enterprise Limited" },
-    { isin: isin.ETF, symbol: "EXLIQUID", exchangeMic: "XNSE", name: long },
-    { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "x".repeat(120) },
-  ]), { isin: ISIN, long });
-  await mappingRow(ISIN.ETF).getByText(long, { exact: true }).waitFor();
+  await h(({ isin, long }) => {
+    window.harness.seedSettingsListings([
+      { isin: isin.IND, symbol: "EXINDUSTRIES", exchangeMic: "XNSE", name: "Example Hospitals Enterprise Limited" },
+      { isin: isin.ETF, symbol: "EXLIQUID", exchangeMic: "XNSE", name: long, locked: true },
+      { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "x".repeat(120) },
+    ]);
+    window.harness.editAssetForSettings(window.harness.mapping(isin.ETF).assetId, long, {
+      preferred_provider: "CUSTOM:etf-nav", overrides: { "CUSTOM:etf-nav": { type: "equity_symbol", symbol: "example-india-etf-nifty-1d-rate-liquid-fund-daily" } },
+    });
+    window.harness.addAsset({ symbol: "EXLONG", name: long });
+    window.harness.reload();
+  }, { isin: ISIN, long });
+  await mappingRow(ISIN.ETF).getByText(/^Price symbol example-india-etf/).waitFor();
   await waitAction(ISIN.IND);
   const region = frame.getByRole("region", { name: "Confirmed listings", exact: true });
-  const layout = () => region.evaluate((region) => {
-    const right = region.getBoundingClientRect().right;
-    return {
-      overflow: region.scrollWidth - region.clientWidth,
-      outside: [...region.querySelectorAll("thead th, tr[data-mapping] > *, button")].filter((cell) => cell.getBoundingClientRect().right > right + 1).map((cell) => cell.getAttribute("aria-label") ?? cell.textContent),
-      heights: [...region.querySelectorAll("tr[data-mapping]")].map((row) => row.getBoundingClientRect().height),
-    };
-  });
+  const assertInView = async (what) => {
+    const layout = await region.evaluate((region) => {
+      const right = region.getBoundingClientRect().right;
+      return {
+        overflow: region.scrollWidth - region.clientWidth,
+        outside: [...region.querySelectorAll("th, tr[data-mapping] > td, button, input, [data-listing-card]")]
+          .filter((item) => item.getClientRects().length && item.getBoundingClientRect().right > right + 1).map((item) => item.getAttribute("aria-label") ?? item.textContent),
+        heights: [...region.querySelectorAll("tr[data-mapping]")].map((row) => row.getBoundingClientRect().height),
+      };
+    });
+    assert.deepEqual([layout.overflow, layout.outside], [0, []], `${what}: ${JSON.stringify(layout)}`);
+    return layout.heights;
+  };
   await withStyles(width, async () => {
-    const closed = await layout();
-    assert.deepEqual([closed.overflow, closed.outside], [0, []], JSON.stringify(closed));
-    // Rows are in ticker order: in a full-width window the short name keeps its one line; the long one takes more.
-    if (width === 1700) assert.ok(closed.heights[0] <= 40, JSON.stringify(closed));
-    assert.ok(closed.heights[1] > closed.heights[0], JSON.stringify(closed));
+    const [short, wrapped] = await assertInView("closed");
+    // In a full-width window the short name keeps its one line; the long one takes more.
+    if (width === 1700) assert.ok(short <= 40, String(short));
+    assert.ok(wrapped > short, `${short} ${wrapped}`);
     await pencil(ISIN.IND).click();
-    await mappingRow(ISIN.IND).locator("[data-listing-card]").waitFor();
-    const opened = await layout();
-    assert.deepEqual([opened.overflow, opened.outside], [0, []], JSON.stringify(opened));
+    const card = mappingRow(ISIN.IND).locator("[data-listing-card]");
+    await card.waitFor();
+    await card.getByRole("search").getByRole("textbox").fill("EXLONG");
+    await card.getByRole("search").getByRole("button").click();
+    await card.getByText(long, { exact: true }).waitFor();
+    await assertInView("a card with a long result");
   });
 });
 
@@ -2424,7 +2449,11 @@ test("browser listings: retry clears a cached open-batch block after another tab
   const change = rowActions(ISIN.IND);
   await block.waitFor();
   assert.equal(await disabledAction(ISIN.IND), true);
+  const reason = await actionItem(ISIN.IND).locator("[id^='change-reason-']").textContent();
   await change.click();
+  await rowMenu(ISIN.IND).waitFor({ state: "detached" });
+  // The pencil is off with the menu's item, for the same reason.
+  await assertPencilOff(ISIN.IND, reason);
 
   assert.equal((await h((id) => window.harness.releaseInAnotherTab(id), await accountOf())).kind, "released");
   assert.equal(await block.isVisible(), true, "the panel still has its prior read");

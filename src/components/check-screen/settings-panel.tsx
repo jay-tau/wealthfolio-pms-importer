@@ -61,6 +61,9 @@ const statusIcons = { locked: Lock, change: Pencil, archived: TriangleAlert };
 const statusClasses = { locked: "text-muted-foreground", change: "text-success", archived: "text-warning" };
 const filterColumns = (filters: Filters) => (Object.keys(filters) as FilterColumn[]).filter((column) => filters[column] !== undefined);
 const menuItem = "h-8 w-full justify-start rounded-sm border-0 px-2 text-sm font-normal max-lg:min-h-8";
+/** Inline, like the table's minimum widths: the add-on ships no stylesheet, so a class Wealthfolio's
+ * lacks does nothing, and its rule for spans in narrow windows overrides the class for this. */
+const wrapAnywhere = { overflowWrap: "anywhere" } as const;
 const visibleFocus = (element: HTMLElement | null | undefined) =>
   element && !element.closest("[hidden]") && element.getClientRects().length > 0 ? element : undefined;
 
@@ -97,7 +100,7 @@ function StatusIcon({ row, notChecked, showFix, change }: {
     <Tooltip open={open} onOpenChange={setOpen}>
       <TooltipTrigger render={<button type="button" aria-label={pencil ? `${TEXT.changeListing} for ${row.isin}` : STATUSES[status]} aria-describedby={open ? id : undefined}
         aria-disabled={pencil && !change.run ? true : undefined} onClick={pencil ? (event) => change.run?.(event.currentTarget) : undefined}
-        className={`relative inline-flex shrink-0 items-center justify-center rounded-sm p-0 after:absolute after:-inset-1.5 focus-visible:outline-2 focus-visible:outline-ring ${pencil && change.run ? "cursor-pointer" : "cursor-default"} ${statusClasses[status]}`} />}>
+        className={`inline-flex size-6 shrink-0 items-center justify-center rounded-sm p-0 focus-visible:outline-2 focus-visible:outline-ring ${pencil && change.run ? "cursor-pointer" : "cursor-default"} ${statusClasses[status]}`} />}>
         <Icon aria-hidden="true" className="size-3.5" />
       </TooltipTrigger>
       <TooltipContent id={id} role="tooltip">{text.map((line) => <span key={line} className="block">{line}</span>)}</TooltipContent>
@@ -496,27 +499,27 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
   return (
     <>
       <TableRow data-mapping={unavailable ? undefined : isin} data-listing-status={status} hidden={hidden}>
-        <TableHead scope="row" aria-label={listing.symbol} className="h-auto whitespace-nowrap px-2 py-1.5 text-foreground font-medium">
-          <span className="flex items-center gap-1.5">
+        <TableHead scope="row" aria-label={listing.symbol} className="h-auto whitespace-nowrap px-2 py-1 text-foreground font-medium">
+          <span className="flex items-center gap-1">
             <StatusIcon row={row} notChecked={notChecked} showFix={showFix}
               change={{ reason: changeReason, run: canChange ? (pencil) => void open("change", pencil) : undefined }} />
             <span>{listing.symbol}</span>
           </span>
         </TableHead>
-        <TableCell className="min-w-36 px-2 py-1.5">
-          <span className="block wrap-anywhere">{name}</span>
+        <TableCell className="px-2 py-1.5" style={{ minWidth: "9rem" }}>
+          <span className="block" style={wrapAnywhere}>{name}</span>
           {prices && <div className="flex flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
             {prices.symbols.map(({ provider, symbol }) => (
-              <span key={provider} className="whitespace-nowrap">{TEXT.listingPrices(symbol)} · {provider === "YAHOO" ? "Yahoo" : provider}</span>
+              <span key={provider} style={wrapAnywhere}>{TEXT.listingPrices(symbol)} · {provider === "YAHOO" ? "Yahoo" : provider}</span>
             ))}
             {prices.needsSave && <PriceNotice isin={isin} />}
           </div>}
         </TableCell>
         <TableCell className="whitespace-nowrap px-2 py-1.5">{listingValue("Exchange", row)}</TableCell>
         <TableCell className="whitespace-nowrap px-2 py-1.5 font-mono text-xs">{isin}</TableCell>
-        <TableCell className="w-8 px-1 py-1 text-end">
+        <TableCell className="w-10 px-2 py-1 text-end">
           <DropdownMenu onOpenChange={(open) => { if (open) setSkipMenuFocus(false); }}>
-            <DropdownMenuTrigger ref={actions} disabled={off || phase === "checking"} render={<Button type="button" variant="ghost" size="icon-xs" aria-label={`Actions for ${isin}`} disabled={off || phase === "checking"} data-change-available={canChange ? "" : undefined} className="size-6 rounded-sm p-0 text-muted-foreground max-lg:size-6 max-lg:after:-inset-x-1 max-lg:after:-inset-y-2" />}>
+            <DropdownMenuTrigger ref={actions} disabled={off || phase === "checking"} render={<Button type="button" variant="ghost" size="icon-xs" aria-label={`Actions for ${isin}`} disabled={off || phase === "checking"} data-change-available={canChange ? "" : undefined} className="size-6 rounded-sm p-0 text-muted-foreground max-lg:size-6 max-lg:after:-inset-2" />}>
               <MoreHorizontal aria-hidden="true" className="size-4" />
             </DropdownMenuTrigger>
             <DropdownMenuContent ref={menu} align="end" className="w-60" finalFocus={skipMenuFocus ? false : undefined}>
@@ -534,7 +537,8 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
         <TableRow data-mapping-detail={unavailable ? undefined : isin} hidden={hidden}>
           {/* Focusable so a click on its padding or gaps keeps focus in this row, not the table, while a focus move is pending. */}
           <TableCell ref={detail} tabIndex={-1} colSpan={COLUMNS.length + 1} className="px-2 pb-2 pt-0">
-            <div className="flex flex-col gap-2">
+            {/* Takes the table's width without adding to it, however long a search result's name is. */}
+            <div className="flex flex-col gap-2" style={{ width: 0, minWidth: "100%" }}>
               {bseScrip && (
                 <p className="text-sm text-muted-foreground">The current exchange table lists BSE scrip {bseScrip} for this ISIN.</p>
               )}
@@ -1018,7 +1022,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
       </div>}
       {(mappings.length > 0 || activeFilters.length > 0) && <div style={{ minWidth: 0, overflowX: "auto" }} hidden={listingsFailed} role="region" aria-label={TEXT.listingsTitle} tabIndex={0}>
         <TooltipProvider>
-          <Table aria-label={TEXT.listingsTitle} tabIndex={-1} className="min-w-[560px]" containerClassName="overflow-x-visible">
+          <Table aria-label={TEXT.listingsTitle} tabIndex={-1} style={{ minWidth: 560 }} containerClassName="overflow-visible">
             <TableHeader className="bg-muted">
               <TableRow>
                 {COLUMNS.map((column) => {
@@ -1038,7 +1042,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
                     </TableHead>
                   );
                 })}
-                <TableHead scope="col" aria-label="Actions" className="h-9 w-8 px-1 py-1" />
+                <TableHead scope="col" aria-label="Actions" className="h-9 w-10 px-2 py-1" />
               </TableRow>
             </TableHeader>
             <TableBody>

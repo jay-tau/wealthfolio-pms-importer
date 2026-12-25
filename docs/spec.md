@@ -1821,16 +1821,16 @@ Step 8's reading of the page:
   requested still register any holds they reveal (§7.2, §7.3).
   An expired or replaced read issues no further calls. The table reads again on reload and on
   the existing refresh after writes. Pressing "Change listing" runs `changeBlock` without the table's
-  deadline and either shows its reason or opens the first-run listing card. Change and Fix, opened
-  from the row's menu, focus the checking status, then the card's search box; Fix's preview focuses
+  deadline and either shows its reason or opens the first-run listing card. Change, opened from the
+  row's menu or its pencil, and Fix, opened from the menu, focus the checking status, then the card's search box; Fix's preview focuses
   its guide. A refusal of the initial opening check or Close returns focus to that row's menu button
   when it is enabled and visible; otherwise it focuses a notice already above the table (including
   a refusal for a filtered-out row), the row's detail notice if visible and not filtered out, or the
   Confirmed listings table. A filtered row's detail notice is skipped as it moves above the table.
   A confirmation refusal stays on the card; Close still returns focus. A pending focus move is
   cancelled when the user focuses another element outside that row's menu button, detail row and
-  menu popup (for example the row's status or price-symbol icon, or another row), or leaves the
-  add-on. Clicking plain text that leaves focus on the document body, such as the Settings heading,
+  menu popup (for example the row's status or price-symbol icon, the pencil that opened the card
+  included, or another row), or leaves the add-on. Clicking plain text that leaves focus on the document body, such as the Settings heading,
   does not cancel it.
   A row with a recorded
   asset shows any price symbol mappings (§5) under the name. One line points to
