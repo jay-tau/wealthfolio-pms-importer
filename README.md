@@ -344,9 +344,9 @@ the bridge address directly, where readiness, login and frontend files are publi
 data requires authentication. Direct login attempts can exhaust the login rate limit and fail the run.
 
 `pnpm bombadil` runs [Bombadil](https://github.com/antithesishq/bombadil)'s UI properties
-(`tests/bombadil/spec.ts`) on the browser test's harness in Playwright's Chromium, made-up fixtures
-only, for three minutes by default (`--time-limit 10m` for longer). Bombadil is a dev dependency;
-its npm package carries prebuilt native binaries (Linux x64 and arm64, macOS arm64), so it doesn't
+(`tests/bombadil/spec.ts`) on the browser test's harness, made-up fixtures only, in Playwright's
+Chromium or the Chrome that `CHROME` names, for three minutes by default (`--time-limit 10m` for
+longer). Bombadil is a dev dependency; its npm package carries prebuilt native binaries (Linux x64 and arm64, macOS arm64), so it doesn't
 run on Windows. `pnpm test:browser` checks the same properties after every check screen. GitHub runs
 Bombadil for three minutes on each pull request and ten on `main` every night. That check isn't required:
 it explores at random, so what it finds needn't come from the pull request.

@@ -5,8 +5,8 @@
 // Usage: pnpm bombadil [--time-limit 3m]
 //
 // Needs Bombadil 0.8.1 (a dev dependency: its npm package carries prebuilt native binaries for Linux
-// x64 and arm64 and macOS arm64, with no install script) and a Chromium: Playwright's, which CI
-// already installs (`pnpm exec playwright-core install chromium`), passed to Bombadil as CHROME.
+// x64 and arm64 and macOS arm64, with no install script) and a browser: Playwright's Chromium
+// (`pnpm exec playwright-core install chromium`), or the Chrome that CHROME names, as on GitHub.
 // Exit codes: 0, no property violated within the time limit; 2, a property violated (Bombadil's
 // own); 1, anything else, Bombadil missing included.
 
@@ -20,7 +20,7 @@ const bin = resolve("node_modules/@antithesishq/bombadil/bin/bombadil.js");
 if (!existsSync(bin)) {
   console.error([
     "Bombadil isn't installed (pnpm install --frozen-lockfile installs it), or has no binary for this platform.",
-    "  It also needs Playwright's Chromium: pnpm exec playwright-core install chromium",
+    "  It also needs Playwright's Chromium (pnpm exec playwright-core install chromium), or a Chrome named by CHROME.",
     "The same properties are checked after every check screen by pnpm test:browser.",
   ].join("\n"));
   process.exit(1);
@@ -28,7 +28,7 @@ if (!existsSync(bin)) {
 const limit = process.argv.includes("--time-limit") ? process.argv[process.argv.indexOf("--time-limit") + 1] : "3m";
 
 const { chromium } = await import("playwright-core");
-// Playwright's, or CHROME: Bombadil keeps Chrome's sandbox on, which GitHub's Ubuntu allows only its own Chrome.
+// Bombadil keeps the browser's sandbox on, which Ubuntu's AppArmor rules on GitHub allow its Chrome but not Playwright's.
 const chrome = process.env.CHROME || chromium.executablePath();
 if (!existsSync(chrome)) {
   console.error(process.env.CHROME ? `CHROME names no file: ${chrome}` : "Playwright's Chromium isn't installed: pnpm exec playwright-core install chromium");
