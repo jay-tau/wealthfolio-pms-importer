@@ -121,6 +121,21 @@ test("parse(render(period)) gives back the period's statement fields", () =>
     assert.equal(new Set(bySale.values()).size, bySale.size);
   }));
 
+test("Open Lots Unit Costs printed without their trailing zeros read the same", () => {
+  let trimmed = 0;
+  hegel.test((tc) => {
+    const files = render(tc.draw(periods()));
+    // A lot row's Unit Cost: the field after its Buy Date and Quantity.
+    const openLots = files.openLots!.replace(/^(.*,\d\d\/\d\d\/\d{4},(?:"[^"]*"|[^,]*),)("[^"]*"|[^,]*)/gm, (row: string, before: string, cost: string) => {
+      const short = cost.replace(/\.?0+("?)$/, "$1");
+      if (short !== cost) trimmed++;
+      return short === cost ? row : before + short;
+    });
+    assert.deepEqual(readDrop(Object.values({ ...files, openLots })), readDrop(Object.values(files)));
+  });
+  assert.ok(trimmed > 0, "a Unit Cost ending in 0 was generated");
+});
+
 // ---- discarded fields (spec §2.1, §10)
 
 /** Extra text a synthetic value may carry, so quoting, commas and number-like text are exercised. */

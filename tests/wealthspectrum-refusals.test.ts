@@ -90,6 +90,19 @@ test("a sale's Brkg. must be below its Unit Price (its net unit price > 0); a bu
   assert.deepEqual(edited(path, on("Buy,16/11/2026,16/11/2026,EXAMPLE INDUSTRIES LTD,", "100.1250,0.0633,", "100.1250,100.1250,")), []);
 });
 
+test("Open Lots prints Unit Cost with up to 4 decimals; Unit Price keeps all 4", () => {
+  // Record 11 is the first lot (line 14).
+  const path = "s01-inception/open-lots.csv";
+  const unit = (to: string) => on("EXAMPLE INDUSTRIES LTD,ZZ0001,17/11/2026,3.000,", ",101.3941,", `,${to},`);
+  for (const [to, value] of [["101.394", "101.394"], ["101.39", "101.39"], ["101.3", "101.3"], ["101", "101"], ['"1,101.394"', "1101.394"]]) {
+    const d = s01({ "open-lots": unit(to) });
+    assert.deepEqual([d.problems, d.statement?.openLots[0].unitCost.toString()], [[], value], to);
+  }
+  for (const to of ["101.39410", "101.", "", "1101.394", "0101.394"]) assert.deepEqual(edited(path, unit(to)), [["bad-number", 11, 5]], to);
+  const sell = "Sell,19/11/2026,20/11/2026,EXAMPLE INDUSTRIES LTD,NSE,9.000,";
+  assert.deepEqual(edited("s01-inception/transaction-statement.csv", on(sell, "110.0000,", "110.000,")), [["bad-number", 20, 7]]);
+});
+
 test("a gains row with a Short Position Remark is refused as unsupported, without echoing the remark", () => {
   // The last field of each gains row is the (empty) Short Position Remark.
   const short: Edit = (ls) => ls.map((l, i) => (i === 2 ? `${l}ZQXJ SHORT SALE` : l));
