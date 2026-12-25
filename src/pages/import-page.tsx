@@ -20,7 +20,7 @@ import { AnalysisFailed, Cancelled, type WorkerLike, workerCompute } from "../an
 import { problemReport } from "../core/index.ts";
 import { sha256Bytes } from "../core/sha256.ts";
 import {
-  type Evaluation, type HostDeps, type ImportOutcome, type ImportStage, HostError, clearDeletedAsset, evaluateDrop, importDrop, periodGateReport, readListing,
+  type Evaluation, type HostDeps, type ImportOutcome, type ImportStage, HOLDINGS_TIMEOUT_MS, HostError, clearDeletedAsset, evaluateDrop, importDrop, periodGateReport, readListing,
 } from "../host/index.ts";
 import { LIMITS } from "../wealthspectrum/limits.ts";
 import { readBytes, readSelection } from "../analysis/selection.ts";
@@ -50,6 +50,29 @@ async function digestFile(file: File, signal: AbortSignal): Promise<string> {
     hash = sha256Bytes(block);
   }
   return `${file.size}:${hash.join(",")}`;
+}
+
+/** The running import's stage; when the import and that stage began, on the clock the holdings wait ends by. */
+type Importing = { stage: ImportStage; since: number; stageSince: number };
+/** A wait for Wealthfolio's holdings this long gets a line saying so. */
+const SLOW_WAIT_MS = 30_000;
+
+/** The import's stage and running time. The time is outside the status region, so a screen reader
+ * hears each stage once, not every second. */
+function ImportProgress({ importing, now }: { importing: Importing; now: number }) {
+  const waited = importing.stage === "wait" ? now - importing.stageSince : undefined;
+  return (
+    <div className="flex flex-col gap-1 text-sm">
+      <div role="status" aria-busy="true" data-stage={importing.stage} className="flex flex-col gap-1">
+        <p>{IMPORT_STAGES[importing.stage]}…</p>
+        {waited !== undefined && waited >= SLOW_WAIT_MS && <p data-slow-wait>{TEXT.slowWait}</p>}
+      </div>
+      <p className="text-muted-foreground tabular-nums" data-import-elapsed>
+        {TEXT.importElapsed(TEXT.elapsed(Math.floor((now - importing.since) / 1000)))}
+        {waited !== undefined && ` · ${TEXT.waitLeft(duration(HOLDINGS_TIMEOUT_MS - waited))}`}
+      </p>
+    </div>
+  );
 }
 
 type Entry = { digest: string; file?: File; kind?: ReportKind | undefined };
@@ -86,7 +109,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
   const [busy, setBusy] = useState<Busy | undefined>(undefined);
   const [notice, setNotice] = useState<string | undefined>(undefined);
   const [problem, setProblem] = useState<Problem | undefined>(undefined);
-  const [importing, setImporting] = useState<ImportStage | undefined>(undefined);
+  const [importing, setImporting] = useState<Importing | undefined>(undefined);
   const [outcome, setOutcome] = useState<{ value: ImportOutcome; dropId: number } | undefined>(undefined);
   const [clearText, setClearText] = useState<string | undefined>(undefined);
   /** A Settings action is writing: Import waits for it (and Settings for an import). */
@@ -129,12 +152,13 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
     return workerCompute(spawn, { ...(signal ? { signal } : {}), onStage, sleep: deps.clock.sleep });
   }, [spawn, deps.clock]);
 
-  // The seconds a job has taken, redrawn each second (and with them the hold's time left).
+  // The seconds a job or an import has taken, redrawn each second (and with them the hold's time left).
+  const running = importing !== undefined;
   useEffect(() => {
-    if (!busy && !evaluation?.blockers.some((b) => b.code === "import-pending")) return;
+    if (!busy && !running && !evaluation?.blockers.some((b) => b.code === "import-pending")) return;
     const timer = setInterval(() => setTick((t) => t + 1), 1000);
     return () => clearInterval(timer);
-  }, [busy, evaluation]);
+  }, [busy, running, evaluation]);
 
   // The page goes: its job ends with it (its worker too), and nothing it started lands.
   useLayoutEffect(() => () => {
@@ -332,12 +356,14 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
     if (shown.current.id !== dropId) return;
     if (!evaluation?.importable || !claimTurn("import")) return;
     let followUpDropId = dropId;
-    setImporting("rerun");
+    const since = deps.clock.monotonic();
+    const onStage = (stage: ImportStage) => setImporting({ stage, since, stageSince: deps.clock.monotonic() });
+    onStage("rerun");
     setOutcome(undefined);
     setNotice(undefined);
     setOverFileCap(false);
     try {
-      const o = await importDrop({ ...deps, compute: compute(undefined, () => {}) }, evaluation, setImporting);
+      const o = await importDrop({ ...deps, compute: compute(undefined, () => {}) }, evaluation, onStage);
       // (Equivalent mutant, step 8 sweep round 4: no drop can replace this one while the import
       // holds the turn, the drop zone being off; the guard states the rule all the same.)
       if (shown.current.id !== dropId) return;
@@ -506,9 +532,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
           {!importable && <p className="text-sm text-muted-foreground">{TEXT.importDisabled}</p>}
         </div>
       )}
-      {importing && (
-        <p role="status" aria-busy="true" data-stage={importing} className="text-sm">{IMPORT_STAGES[importing]}…</p>
-      )}
+      {importing && <ImportProgress importing={importing} now={deps.clock.monotonic()} />}
       {outcome && <Outcome outcome={outcome.value} dropId={outcome.dropId} onCheckAgain={checkAgain} writing={filesDisabled} />}
       <SettingsPanel
         deps={deps}

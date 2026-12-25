@@ -3791,6 +3791,51 @@ test("browser: saved bindings stay out of the listing summary after a holdings t
   assert.equal(await unimportedListings.count(), 0);
 });
 
+test("browser: an import shows how long it has run, and the time left while it waits for the holdings", { skip }, async () => {
+  await reset();
+  await check(S01(), "import timer: first run");
+  const elapsed = frame.locator("[data-import-elapsed]");
+  const stage = frame.locator("[data-stage]");
+  const advance = (ms) => h((ms) => window.harness.advance(ms), ms);
+  /** "Importing for 1 min 05 s · stops waiting in 0 min 55 s": both times in seconds. */
+  const times = async () => {
+    const match = /^Importing for (?:(\d+) min )?(\d+) s(?: · stops waiting in (\d+) min (\d\d) s)?$/.exec(await elapsed.textContent());
+    assert.ok(match, await elapsed.textContent());
+    const seconds = (min, s) => s === undefined ? undefined : Number(min ?? 0) * 60 + Number(s);
+    return { run: seconds(match[1], match[2]), left: seconds(match[3], match[4]) };
+  };
+  // Before the wait: the running time alone.
+  await h(() => window.harness.holdCalls("checkImport"));
+  await button("Import").click();
+  await frame.waitForFunction(() => window.harness.heldCalls() > 0);
+  await advance(20_000);
+  await frame.waitForFunction(() => /^Importing for [2-5]\d s$/.test(document.querySelector("[data-import-elapsed]")?.textContent ?? ""), undefined, { timeout: 5_000 });
+  await h(() => { window.harness.releaseCalls(); window.harness.holdCalls("holdings"); });
+  await frame.locator('[data-stage="wait"]').waitFor();
+  // In it: the import's time goes on, and the wait's own two minutes count down.
+  const first = await times();
+  assert.ok(first.run >= 20 && first.left > 100 && first.left <= 120, JSON.stringify(first));
+  assert.equal(await stage.textContent(), "Waiting for Wealthfolio's holdings to match the statement…");
+  assert.equal(await stage.locator("[data-import-elapsed]").count(), 0, "the ticking time isn't announced");
+  await frame.waitForFunction((text) => document.querySelector("[data-import-elapsed]")?.textContent !== text, await elapsed.textContent(), { timeout: 5_000 });
+  assert.equal(await frame.locator("[data-slow-wait]").count(), 0);
+  await advance(45_000);
+  await stage.getByText("This is taking a while.", { exact: false }).waitFor({ timeout: 5_000 });
+  const slow = await times();
+  assert.ok(slow.run >= 65 && slow.left > 40 && slow.left <= 75, JSON.stringify(slow));
+  // The time runs out: Check again then offers to finish the import, as the note says.
+  await h(() => { window.harness.advance(120_000); window.harness.releaseCalls(); });
+  const failed = frame.locator('[data-outcome="failed"][data-error="holdings-timeout"]');
+  await failed.waitFor();
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  assert.equal(await elapsed.count(), 0);
+  await h(() => window.harness.clearHooks());
+  await failed.getByRole("button", { name: "Check again" }).click();
+  await settleChecked();
+  await button("Finish the import").click();
+  await frame.locator('[data-outcome="imported"]').waitFor();
+});
+
 test("browser: an import whose lock request rejects shows a fixed retry error", { skip }, async () => {
   await reset();
   await check(S01(), "import lock failure: first run");
