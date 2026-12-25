@@ -127,7 +127,7 @@ Detailed Total,,,<qty>,,<cost>,,<value>,<gain>,,,,,,,
   against the sum of lots, not imported.
 - The field after No.of Days Held is unlabelled and holds `ST` or `LT`. Price Indicator is a single
   space.
-- Quantity 3 decimals, Unit Cost and Price 4, money 2.
+- Quantity 3 decimals, Unit Cost up to 4 (a trailing zero can be left out), Price 4, money 2.
 
 ## Portfolio Appraisal (Detail, By Asset Class)
 

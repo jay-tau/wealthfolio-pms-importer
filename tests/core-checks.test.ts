@@ -460,6 +460,28 @@ test("C8: lots one-to-one by buy date and quantity; unit cost within half a unit
   assert.deepEqual(codes(date, "C7"), []);
 });
 
+test("C8: one lot's Unit Cost printed without its last digit passes when that digit is 0 and fails when it's 1", () => {
+  // One share bought at `price`; Open Lots prints its Unit Cost one digit short.
+  const short = (price: string, paid: string, balance: string) => {
+    const texts = csvTexts({
+      from: "2026-11-16", to: "2026-11-16", trades: [{ date: "2026-11-16", price }],
+      rows: [{ kind: "dep", date: "2026-11-16", amount: "200", balance: "200" }, { kind: "buy", date: "2026-11-16", amount: paid, balance }],
+    });
+    // The row's first four-decimal price is its Unit Cost, the next its Price.
+    const openLots = texts[2].replace(`,1.000,${price},`, `,1.000,${price.slice(0, -1)},`);
+    assert.notEqual(openLots, texts[2]);
+    const d = readDrop([texts[0], texts[1], openLots]);
+    assert.deepEqual(d.problems, []);
+    return check(run(emptyFake(), d.statement!));
+  };
+  const zero = short("100.0630", "100.06", "99.94");
+  assert.deepEqual(failing(zero), []);
+  assert.equal(zero.importable, true);
+  // The smallest digit there is to lose: ₹0.0001, twice C8's tolerance.
+  const digit = short("100.0631", "100.06", "99.94");
+  assert.deepEqual([failing(digit), codes(digit, "C8")], [["C8"], ["lot-cost"]]);
+});
+
 test("C8: two replayed lots with one buy date and quantity are told apart by cost, in either order", () => {
   const r = s01();
   const a = item({ type: "BUY", localDate: "2026-11-19", isin: "INE000Q01010", quantity: D("2"), amount: D("10"), recordId: "q1", dayOrder: 98 });
