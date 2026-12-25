@@ -460,7 +460,7 @@ test("C8: lots one-to-one by buy date and quantity; unit cost within half a unit
   assert.deepEqual(codes(date, "C7"), []);
 });
 
-test("C8: a Unit Cost printed without its last digit passes only when that digit is 0", () => {
+test("C8: one lot's Unit Cost printed without its last digit passes when that digit is 0 and fails when it's 1", () => {
   // One share bought at `price`; Open Lots prints its Unit Cost one digit short.
   const short = (price: string, paid: string, balance: string) => {
     const texts = csvTexts({

@@ -121,19 +121,27 @@ test("parse(render(period)) gives back the period's statement fields", () =>
     assert.equal(new Set(bySale.values()).size, bySale.size);
   }));
 
-test("Open Lots Unit Costs printed without their trailing zeros read the same", () => {
-  let trimmed = 0;
+/** Open Lots with every lot row's Unit Cost (the field after Buy Date and Quantity) edited. */
+const editUnitCosts = (openLots: string, edit: (cost: string) => string) =>
+  openLots.replace(/^(.*,\d\d\/\d\d\/\d{4},(?:"[^"]*"|[^,]*),)("[^"]*"|[^,]*)/gm, (_, before: string, cost: string) => before + edit(cost));
+const dropLastZero = (cost: string) => cost.replace(/0("?)$/, "$1");
+const dropZeros = (cost: string) => cost.replace(/\.?0+("?)$/, "$1");
+
+test("Open Lots Unit Costs printed without one or all of their trailing zeros read the same", () => {
+  // Generated costs rarely end in 0, so the edits themselves are checked on fixed rows.
+  const row = (qty: string, cost: string) => `EXAMPLE,ZZ0001,17/11/2026,${qty},${cost},304.10,110.5000,`;
+  for (const [cost, one, all] of [["101.3900", "101.390", "101.39"], ["100.0000", "100.000", "100"], ['"1,200.0500"', '"1,200.050"', '"1,200.05"'], ["101.3941", "101.3941", "101.3941"]]) {
+    for (const qty of ["3.000", '"3,000.000"']) {
+      assert.deepEqual([dropLastZero, dropZeros].map((f) => editUnitCosts(row(qty, cost), f)), [row(qty, one), row(qty, all)]);
+    }
+  }
   hegel.test((tc) => {
     const files = render(tc.draw(periods()));
-    // A lot row's Unit Cost: the field after its Buy Date and Quantity.
-    const openLots = files.openLots!.replace(/^(.*,\d\d\/\d\d\/\d{4},(?:"[^"]*"|[^,]*),)("[^"]*"|[^,]*)/gm, (row: string, before: string, cost: string) => {
-      const short = cost.replace(/\.?0+("?)$/, "$1");
-      if (short !== cost) trimmed++;
-      return short === cost ? row : before + short;
-    });
-    assert.deepEqual(readDrop(Object.values({ ...files, openLots })), readDrop(Object.values(files)));
+    const whole = readDrop(Object.values(files));
+    for (const edit of [dropLastZero, dropZeros]) {
+      assert.deepEqual(readDrop(Object.values({ ...files, openLots: editUnitCosts(files.openLots!, edit) })), whole);
+    }
   });
-  assert.ok(trimmed > 0, "a Unit Cost ending in 0 was generated");
 });
 
 // ---- discarded fields (spec §2.1, §10)

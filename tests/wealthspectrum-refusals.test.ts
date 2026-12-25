@@ -94,13 +94,13 @@ test("Open Lots prints Unit Cost with up to 4 decimals; Unit Price keeps all 4",
   // Record 11 is the first lot (line 14).
   const path = "s01-inception/open-lots.csv";
   const unit = (to: string) => on("EXAMPLE INDUSTRIES LTD,ZZ0001,17/11/2026,3.000,", ",101.3941,", `,${to},`);
-  for (const [to, value] of [["101.394", "101.394"], ["101.39", "101.39"], ["101.3", "101.3"], ["101", "101"], ['"1,101.394"', "1101.394"]]) {
+  for (const [to, value] of [["101.394", "101.394"], ["101.390", "101.39"], ["101.39", "101.39"], ["101.3", "101.3"], ["101.000", "101"], ["101.00", "101"], ["101", "101"], ['"1,101.394"', "1101.394"]]) {
     const d = s01({ "open-lots": unit(to) });
     assert.deepEqual([d.problems, d.statement?.openLots[0].unitCost.toString()], [[], value], to);
   }
   for (const to of ["101.39410", "101.", "", "1101.394", "0101.394"]) assert.deepEqual(edited(path, unit(to)), [["bad-number", 11, 5]], to);
   const sell = "Sell,19/11/2026,20/11/2026,EXAMPLE INDUSTRIES LTD,NSE,9.000,";
-  assert.deepEqual(edited("s01-inception/transaction-statement.csv", on(sell, "110.0000,", "110.000,")), [["bad-number", 20, 7]]);
+  for (const to of ["110.000", "110.00000"]) assert.deepEqual(edited("s01-inception/transaction-statement.csv", on(sell, "110.0000,", `${to},`)), [["bad-number", 20, 7]], to);
 });
 
 test("a gains row with a Short Position Remark is refused as unsupported, without echoing the remark", () => {
