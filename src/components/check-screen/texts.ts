@@ -190,6 +190,7 @@ export const TEXT = {
   listingsTitle: "Confirmed listings",
   listingsReadFailed: "Couldn't read the confirmed listings.",
   lockedListing: "Locked: has imported activities",
+  changeListing: "Change listing",
   listingNotChecked: "Not checked yet",
   listingChangesUnproven: "Couldn't check which listings can change. An account or its trades may be unavailable.",
   listingPrices: (symbol: string) => `Price symbol ${symbol}`,

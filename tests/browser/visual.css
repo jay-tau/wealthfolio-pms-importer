@@ -1,6 +1,16 @@
 @import "tailwindcss";
 @source "../../src";
 @source "../../node_modules/@wealthfolio/ui/dist";
+/* The add-on ships no stylesheet: it's styled by the host's (dist/__generated__/addon-sandbox-runtime.css
+ * in Wealthfolio's image). These classes in src/ aren't in 3.14.0's, so they do nothing there. */
+@source not inline("data-disabled:opacity-100");
+@source not inline("max-lg:min-h-7");
+@source not inline("max-lg:min-h-8");
+@source not inline("max-lg:size-6");
+@source not inline("min-h-32");
+@source not inline("ml-2");
+@source not inline("ml-6");
+@source not inline("pl-5");
 
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -91,6 +101,14 @@
   --input: hsl(var(--flexoki-ui-2));
   --button-outline-bg: color-mix(in oklab, var(--input) 30%, transparent);
   --button-outline-hover-bg: color-mix(in oklab, var(--input) 50%, transparent);
+}
+
+/* The host's unlayered rules for narrow windows (globals.css at v3.14.0), which override utilities. */
+@media (max-width: 1024px) {
+  *, *::before, *::after { max-width: 100vw; box-sizing: border-box; }
+  p, span, div { overflow-wrap: break-word; }
+  .grid, .flex { max-width: 100%; }
+  :where(.grid, .flex):not([class*="overflow"]) { overflow-x: clip; }
 }
 
 body { margin: 0; background: var(--background); color: var(--foreground); font-family: var(--font-sans); }

@@ -152,7 +152,8 @@ function lotRow(rec: Rec, r: FileReader, group: string, asOf: LocalDate | undefi
   if (name === "") r.add("bad-cell", rec, 1);
   const buyDate = r.date(rec, 2);
   const quantity = r.num(rec, 3, 3);
-  const unitCost = r.num(rec, 4, 4);
+  // The portal can leave out a trailing zero here, as in Brkg.; C8 still compares it to 4 decimals.
+  const unitCost = r.num(rec, 4, [0, 4]);
   const totalCost = r.num(rec, 5, 2);
   const isin = r.isin(rec, 15);
   if (r.problems.length > before) return undefined;

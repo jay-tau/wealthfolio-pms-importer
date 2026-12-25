@@ -67,16 +67,16 @@ before(async () => {
   });
   const script = (Array.isArray(output) ? output[0] : output).output[0].code.replace(/<\/script/gi, "<\\/script");
   const hash = createHash("sha256").update(script).digest("base64");
-  let css = "";
-  if (process.env.PMS_SETTINGS_SHOTS) {
-    const visual = await build({
-      configFile: false, logLevel: "silent", cacheDir: ".cache/vite-browser-test", plugins: [tailwindcss()],
-      build: { write: false, minify: false, rollupOptions: { input: "tests/browser/visual.css", output: { assetFileNames: "visual.css" } } },
-    });
-    const asset = (Array.isArray(visual) ? visual[0] : visual).output.find((item) => item.type === "asset" && item.fileName.endsWith(".css"));
-    assert.ok(asset, "the native visual theme compiled");
-    css = `<style>${asset.source.toString().replace(/<\/style/gi, "<\\/style")}</style>`;
-  }
+  // The add-on's styles, off by default: withStyles turns them on for the layout tests.
+  const visual = await build({
+    configFile: false, logLevel: "silent", cacheDir: ".cache/vite-browser-test", plugins: [tailwindcss()],
+    build: { write: false, minify: false, rollupOptions: { input: "tests/browser/visual.css", output: { assetFileNames: "visual.css" } } },
+  });
+  const asset = (Array.isArray(visual) ? visual[0] : visual).output.find((item) => item.type === "asset" && item.fileName.endsWith(".css"));
+  assert.ok(asset, "the native visual theme compiled");
+  // PMS_HOST_CSS: the host's own stylesheet (see visual.css) to run the layout tests with instead.
+  const styles = process.env.PMS_HOST_CSS ? readFileSync(process.env.PMS_HOST_CSS, "utf8") : asset.source.toString();
+  const css = `<style id="visual" media="${process.env.PMS_SETTINGS_SHOTS ? "all" : "not all"}">${styles.replace(/<\/style/gi, "<\\/style")}</style>`;
   const doc = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp(hash)}">${css}<div id="root"></div><script>${script}</script>`;
   const page = `<!doctype html><meta charset="utf-8"><iframe sandbox="allow-scripts" style="width:100%;height:100vh;border:0"></iframe><script>
 addEventListener("message", ({ data }) => { if (data && data.ready) window.ready = true; });
@@ -588,6 +588,8 @@ const mappingTicker = (isin) => mappingRow(isin).getByRole("rowheader");
 const rowActions = (isin) => frame.locator(`[data-mapping="${isin}"]`).getByRole("button", { name: `Actions for ${isin}`, exact: true });
 const rowMenu = (isin) => frame.getByRole("menu", { name: `Actions for ${isin}`, exact: true });
 const actionItem = (isin, action = "Change") => frame.getByRole("menuitem", { name: `${action} listing for ${isin}`, exact: true });
+/** The row's status pencil, which also opens Change listing. */
+const pencil = (isin) => frame.locator(`[data-mapping="${isin}"]`).getByRole("button", { name: `Change listing for ${isin}`, exact: true });
 const actionEnabled = (item) => item.evaluate((element) => element.getAttribute("aria-disabled") !== "true");
 async function openActions(isin) {
   const trigger = rowActions(isin);
@@ -947,8 +949,8 @@ for (const [refusal, then] of [[false, "icon"], [true, "icon"], [false, "body"],
   assert.equal(await focusTarget(ISIN.IND), "checking");
   // A real Shift+Tab from the focused checking status; the disabled ⋯ is skipped.
   await tab.keyboard.press("Shift+Tab");
-  const icon = frame.locator(`[data-mapping="${ISIN.IND}"]`).getByRole("button", { name: "Can change", exact: true });
-  await frame.waitForFunction((isin) => document.activeElement?.matches(`[data-mapping="${isin}"] button[aria-label="Can change"]`), ISIN.IND);
+  const icon = pencil(ISIN.IND);
+  await frame.waitForFunction((isin) => document.activeElement?.matches(`[data-mapping="${isin}"] button[aria-label="Change listing for ${isin}"]`), ISIN.IND);
   if (then === "body") {
     // Then a click on plain text drops focus to the body; the ended request must stay ended.
     await frame.getByRole("heading", { name: "Settings", exact: true }).click();
@@ -962,6 +964,153 @@ for (const [refusal, then] of [[false, "icon"], [true, "icon"], [false, "body"],
   else await mappingRow(ISIN.IND).locator("[data-listing-card]").waitFor();
   if (then === "icon") assert.equal(await icon.evaluate((element) => element === document.activeElement), true);
   else assert.equal(await focusTarget(ISIN.IND), "BODY");
+});
+
+/** The pencil is off: its tooltip says why, and pressing it calls nothing in Wealthfolio. */
+async function assertPencilOff(isin, reason) {
+  assert.equal(await actionEnabled(pencil(isin)), false);
+  await frame.getByRole("heading", { name: "Settings", exact: true }).hover();
+  await pencil(isin).hover();
+  await frame.getByRole("tooltip").getByText(reason, { exact: true }).waitFor();
+  const calls = await h(() => window.harness.calls().length);
+  await pencil(isin).dispatchEvent("click");
+  await sleep(100);
+  assert.equal(await h(() => window.harness.calls().length), calls, reason);
+}
+
+for (const [refusal, by] of [[false, "click"], [false, "Enter"], [true, "Enter"]]) test(`browser listings: the pencil opens Change listing (${by}, ${refusal ? "refusal" : "success"})`, { skip }, async () => {
+  await reset();
+  await h((isin) => window.harness.seedSettingsListings([
+    { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD" },
+    { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "EXAMPLE POWER LTD", locked: true },
+  ]), ISIN);
+  await waitAction(ISIN.IND);
+  await h(() => window.harness.holdCalls("listAccounts", undefined, "pencil"));
+  assert.equal(await actionEnabled(pencil(ISIN.IND)), true);
+  if (by === "click") await pencil(ISIN.IND).click();
+  else {
+    await pencil(ISIN.IND).focus();
+    await pencil(ISIN.IND).press(by);
+  }
+  await frame.waitForFunction(() => window.harness.heldCalls("pencil") === 1);
+  await mappingRow(ISIN.IND).getByRole("status").waitFor();
+  assert.equal(await focusTarget(ISIN.IND), "checking");
+  await assertPencilOff(ISIN.IND, "Checking whether this listing can change…");
+  await h((refusal) => {
+    if (refusal) window.harness.failNext("listAccounts");
+    window.harness.releaseCalls("pencil");
+  }, refusal);
+  if (refusal) await mappingRow(ISIN.IND).getByText("A call to Wealthfolio failed (accounts.getAll).", { exact: true }).waitFor();
+  else {
+    await mappingRow(ISIN.IND).locator("[data-listing-card]").waitFor();
+    assert.equal(await focusTarget(ISIN.IND), "search");
+    await assertPencilOff(ISIN.IND, "Close the open card before changing this listing.");
+    assert.equal(await mappingRow(ISIN.IND).locator("[data-listing-card]").count(), 1);
+    await mappingRow(ISIN.IND).getByRole("button", { name: "Close", exact: true }).click();
+    await mappingRow(ISIN.IND).locator("[data-listing-card]").waitFor({ state: "detached" });
+  }
+  assert.equal(await focusTarget(ISIN.IND), "actions");
+  assert.equal(await actionEnabled(pencil(ISIN.IND)), true);
+  // A locked row's icon only explains itself.
+  assert.equal(await pencil(ISIN.POW).count(), 0);
+  await mappingRow(ISIN.POW).getByRole("button", { name: "Imported, so locked" }).click();
+  assert.equal(await frame.locator(`[data-mapping-detail="${ISIN.POW}"]`).count(), 0);
+});
+
+/** Runs `run` with the add-on's styles on, at the given window width, with a finger for a pointer if `touch`. */
+async function withStyles(width, run, touch = false) {
+  const viewport = tab.viewportSize();
+  const media = await h(() => document.getElementById("visual").media);
+  const emulation = await tab.context().newCDPSession(tab);
+  const pointer = async (enabled) => {
+    await emulation.send("Emulation.setTouchEmulationEnabled", { enabled });
+    await frame.waitForFunction((coarse) => matchMedia("(pointer: coarse)").matches === coarse, enabled);
+  };
+  const failures = [];
+  try {
+    if (touch) await pointer(true);
+    await h(() => { document.getElementById("visual").media = "all"; });
+    await tab.setViewportSize({ width, height: 760 });
+    await run();
+  } catch (error) {
+    failures.push(error);
+  }
+  // Each is put back even if another can't be. The first failure is the one reported: the test's own, if it had one.
+  const mouse = touch ? pointer(false) : Promise.resolve();
+  const restored = await Promise.allSettled([
+    mouse,
+    mouse.catch(() => {}).then(() => emulation.detach()),
+    h((media) => { document.getElementById("visual").media = media; }, media),
+    tab.setViewportSize(viewport),
+  ]);
+  failures.push(...restored.filter(({ status }) => status === "rejected").map(({ reason }) => reason));
+  if (failures.length) throw failures[0];
+}
+
+for (const [width, touch] of [[1700, false], [700, false], [700, true]]) test(`browser listings: long names and price symbols wrap, so every column and ⋯ stay in view (${width} px${touch ? ", touch" : ""})`, { skip }, async () => {
+  await reset();
+  const long = "Example India Mutual Fund - Example India ETF Nifty 1D Rate Liquid Fund - Daily Payout Option";
+  const [unbroken, code] = ["x".repeat(120), "EXAMPLEFUND".repeat(5)];
+  await h(({ isin, long, unbroken, code }) => {
+    window.harness.seedSettingsListings([
+      { isin: isin.IND, symbol: "EXINDUSTRIES", exchangeMic: "XNSE", name: "Example Hospitals Enterprise Limited" },
+      { isin: isin.ETF, symbol: "EXLIQUID", exchangeMic: "XNSE", name: long, locked: true },
+      { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: unbroken },
+    ]);
+    window.harness.editAssetForSettings(window.harness.mapping(isin.ETF).assetId, long, {
+      preferred_provider: "CUSTOM:etf-nav", overrides: { "CUSTOM:etf-nav": { type: "equity_symbol", symbol: code } },
+    });
+    window.harness.addAsset({ symbol: `EXLONG${"X".repeat(100)}`, name: long });
+    window.harness.reload();
+  }, { isin: ISIN, long, unbroken, code });
+  const texts = {
+    short: mappingRow(ISIN.IND).getByText("Example Hospitals Enterprise Limited", { exact: true }),
+    long: mappingRow(ISIN.ETF).getByText(long, { exact: true }),
+    unbroken: mappingRow(ISIN.POW).getByText(unbroken, { exact: true }),
+    price: mappingRow(ISIN.ETF).getByText(new RegExp(`^Price symbol ${code} · `)),
+  };
+  for (const text of Object.values(texts)) await text.waitFor();
+  await waitAction(ISIN.IND);
+  const region = frame.getByRole("region", { name: "Confirmed listings", exact: true });
+  const assertInView = async (what) => {
+    const layout = await region.evaluate((region) => {
+      const right = region.getBoundingClientRect().right;
+      return {
+        overflow: region.scrollWidth - region.clientWidth,
+        outside: [...region.querySelectorAll("th, tr[data-mapping] > td, button, input, [data-listing-card]")]
+          .filter((item) => item.getClientRects().length && item.getBoundingClientRect().right > right + 1).map((item) => item.getAttribute("aria-label") ?? item.textContent),
+      };
+    });
+    assert.deepEqual([layout.overflow, layout.outside], [0, []], `${what}: ${JSON.stringify(layout)}`);
+  };
+  /** Each text's lines, and whether all of it shows. */
+  const lines = async () => Object.fromEntries(await Promise.all(Object.entries(texts).map(async ([key, text]) => [key, await text.evaluate((span) => {
+    const range = document.createRange();
+    range.selectNodeContents(span);
+    const cell = span.closest("td").getBoundingClientRect();
+    const rects = [...range.getClientRects()];
+    return {
+      lines: new Set(rects.map(({ top }) => Math.round(top))).size,
+      whole: getComputedStyle(span).overflow === "visible" && rects.every((r) => r.left >= cell.left && r.right <= cell.right + 1 && r.bottom <= cell.bottom + 1),
+    };
+  })])));
+  await withStyles(width, async () => {
+    await assertInView("closed");
+    const shown = await lines();
+    assert.ok(Object.values(shown).every(({ whole }) => whole), JSON.stringify(shown));
+    // In a full-width window the short name keeps its one line.
+    if (width === 1700) assert.equal(shown.short.lines, 1);
+    for (const key of ["long", "unbroken", "price"]) assert.ok(shown[key].lines > 1, `${key}: ${JSON.stringify(shown)}`);
+    await pencil(ISIN.IND).click();
+    const card = mappingRow(ISIN.IND).locator("[data-listing-card]");
+    await card.waitFor();
+    await card.getByRole("search").getByRole("textbox").fill("EXLONG");
+    await card.getByRole("search").getByRole("button").click();
+    // Its symbol is too long to be a listing, so the result is folded away.
+    await card.getByText("Show 1 other result", { exact: true }).click({ timeout: 5_000 });
+    await card.getByText(long, { exact: true }).waitFor({ timeout: 5_000 });
+    await assertInView("a card with a long symbol and name in a result");
+  }, touch);
 });
 
 test("browser listings: a click on the detail row's padding keeps its focus request", { skip }, async () => {
@@ -1187,17 +1336,17 @@ test("browser listings: every Settings column sorts, off restores ticker order, 
   assert.equal(await header("Status").count(), 0);
   assert.equal(await header("Ticker").getAttribute("aria-sort"), null);
   assert.deepEqual(await order(), ["EXETF", "EXIND", "EXPOW"]);
-  const viewport = tab.viewportSize();
-  try {
-    await tab.setViewportSize({ width: 260, height: 640 });
-    const scrolled = await frame.getByRole("region", { name: "Confirmed listings", exact: true }).evaluate((region) => {
+  // The region itself scrolls (it takes the focus, so the arrow keys work), as far as ⋯.
+  await withStyles(260, async () => {
+    const seen = () => frame.getByRole("region", { name: "Confirmed listings", exact: true }).evaluate((region) => {
+      const edge = region.getBoundingClientRect().right + 1;
+      const before = region.querySelector("button[aria-label^='Actions for ']").getBoundingClientRect().right <= edge;
       region.scrollLeft = region.scrollWidth;
-      return region.scrollWidth > region.clientWidth && region.scrollLeft > 0;
+      const after = region.querySelector("button[aria-label^='Actions for ']").getBoundingClientRect().right <= edge;
+      return { before, after, scrolled: region.scrollLeft > 0, overflow: getComputedStyle(region).overflowX };
     });
-    assert.equal(scrolled, true);
-  } finally {
-    await tab.setViewportSize(viewport);
-  }
+    assert.deepEqual(await seen(), { before: false, after: true, scrolled: true, overflow: "auto" });
+  });
 });
 
 test("browser listings: filters have search, counts, select all and clear; status, chips and refresh retain selections", { skip }, async () => {
@@ -2338,7 +2487,11 @@ test("browser listings: retry clears a cached open-batch block after another tab
   const change = rowActions(ISIN.IND);
   await block.waitFor();
   assert.equal(await disabledAction(ISIN.IND), true);
+  const reason = await actionItem(ISIN.IND).locator("[id^='change-reason-']").textContent();
   await change.click();
+  await rowMenu(ISIN.IND).waitFor({ state: "detached" });
+  // The pencil is off with the menu's item, for the same reason.
+  await assertPencilOff(ISIN.IND, reason);
 
   assert.equal((await h((id) => window.harness.releaseInAnotherTab(id), await accountOf())).kind, "released");
   assert.equal(await block.isVisible(), true, "the panel still has its prior read");
@@ -3095,7 +3248,7 @@ test("browser turns: a failed release read-back clears stale account rows and Ch
   assert.equal(await settings.getByRole("button", { name: "Forget this account…" }).count(), 0);
   await settings.getByText("Couldn't check which listings can change.", { exact: false }).waitFor();
   const row = mappingRow(ISIN.IND);
-  await row.getByRole("button", { name: "Can change" }).waitFor();
+  await pencil(ISIN.IND).waitFor();
   await clickRowAction(row);
   await settingsBlock().waitFor();
   assert.equal(await row.locator("[data-listing-card]").count(), 0);
@@ -3153,7 +3306,7 @@ test("browser turns: unavailable listing proof offers retry and Change runs the 
     await proofNotice.waitFor({ timeout: 4_000 });
     assert.equal(await settings.getByRole("table", { name: "Confirmed listings" }).isVisible(), true);
     assert.equal(await proofNotice.count(), 1);
-    await row.getByRole("button", { name: "Can change" }).hover();
+    await pencil(extraIsin).hover();
     await frame.getByRole("tooltip").getByText("Not checked yet", { exact: true }).waitFor();
     await assertChange(extraIsin);
     await assertChange(ISIN.IND, false);
@@ -3310,8 +3463,8 @@ test("browser turns: stalled display data leaves listing proof and other names a
   assert.equal(await settings.getByRole("button", { name: "Refresh", exact: true }).count(), 1);
   assert.equal(await settings.getByText(/Couldn't check which listings can change/).count(), 0);
   assert.equal(await settings.getByText(/EXAMPLE LATE|EXETF-FIXTURE/).count(), 0);
-  await mappingRow(ISIN.IND).getByRole("button", { name: "Can change" }).hover();
-  await frame.getByRole("tooltip").getByText("Can change", { exact: true }).waitFor({ timeout: 4_000 });
+  await pencil(ISIN.IND).hover();
+  await frame.getByRole("tooltip").getByText("Change listing", { exact: true }).waitFor({ timeout: 4_000 });
   assert.equal(await frame.getByRole("tooltip").getByText("Not checked yet", { exact: true }).count(), 0);
 });
 
