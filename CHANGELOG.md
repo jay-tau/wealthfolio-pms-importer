@@ -33,6 +33,40 @@ marker lines (`<!--` in a code span is text); no line is only `=` or `-`. Code b
 with ```` ``` ```` or `~~~` at the start of the line, never indented or inside a list item, and end
 at a fence of the same character at the start of a line, at least as long.
 
+## [0.4.1] - 2026-12-25
+
+Fixes from testing 0.4.0: a valid Open Lots file that was refused, Settings columns pushed out of
+view, and an import that didn't say how long it was taking.
+
+### Highlights
+
+- **Open Lots files are read again.** The portal can leave the last zero off a Unit Cost, and
+  the add-on then refused the whole file. The cost is still checked against your Transaction
+  Statement. (#32)
+- **Every Settings column stays in view.** One long name could push Exchange, ISIN and the **⋯**
+  menu off the side of the Confirmed listings table. Long names now wrap. (#33)
+- **Click the pencil to change a listing.** It opens the same card as **⋯ → Change listing**. (#33)
+- **See how long an import takes.** Each step shows the running time, and the wait for
+  Wealthfolio's holdings counts down to its two-minute limit. (#34)
+
+### Upgrading
+
+<!-- begin generated: upgrading -->
+<!-- end generated: upgrading -->
+
+### Improvements
+
+<!-- begin generated: improvements -->
+- Show how long an import has run, and count down the wait for the holdings (#34)
+<!-- end generated: improvements -->
+
+### Fixes
+
+<!-- begin generated: fixes -->
+- Read Open Lots files whose Unit Cost leaves out a trailing zero (#32)
+- Keep every Settings column in view, and open Change listing from the pencil (#33)
+<!-- end generated: fixes -->
+
 ## [0.4.0] - 2026-12-21
 
 Fixes from testing 0.3.0: a Settings table you can filter, a Refresh button that says what it
