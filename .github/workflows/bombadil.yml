@@ -1,0 +1,46 @@
+name: Bombadil
+
+# Bombadil (https://github.com/antithesishq/bombadil) explores the add-on's page at random, on
+# made-up data, for a state that breaks a property in tests/bombadil/spec.ts. The check isn't
+# required on main, and it's apart from CI, which a release waits for: what a random run finds
+# needn't come from the change it ran on.
+on:
+  pull_request:
+  schedule:
+    # A longer look at main every night.
+    - cron: "17 21 * * *"
+
+permissions:
+  contents: read
+
+# As in ci.yml: a pull request's new run (a push or a reopen) cancels its older run, and every other
+# run gets a group of its own.
+concurrency:
+  group: bombadil-${{ github.event.pull_request.number && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  bombadil:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      # The runner's own Chrome: Ubuntu's AppArmor rules let it set up its sandbox, but not Playwright's.
+      - env:
+          CHROME: /usr/bin/google-chrome
+          TIME_LIMIT: ${{ github.event_name == 'schedule' && '10m' || '3m' }}
+        run: pnpm bombadil --time-limit "$TIME_LIMIT"
+      # What it did, to replay the failure.
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bombadil
+          path: /var/tmp/pms-bombadil-*/out

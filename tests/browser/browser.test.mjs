@@ -19,7 +19,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { after, before, test } from "node:test";
+import { after, before, test as nodeTest } from "node:test";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { build } from "vite";
@@ -27,6 +27,14 @@ import { forbiddenFixtureValues } from "../support/fixture-privacy.mjs";
 
 const { chromium } = await import("playwright-core");
 const skip = existsSync(chromium.executablePath()) ? false : "Playwright's Chromium isn't installed";
+
+/** PMS_BROWSER_PART "2/3": every third test from the second, so CI runs the parts side by side. Unset: all of them. */
+const [, part, parts] = /^([1-9])\/([1-9])$/.exec(process.env.PMS_BROWSER_PART || "1/1")?.map(Number) ?? [];
+if (!(part <= parts)) throw new Error(`PMS_BROWSER_PART is "${process.env.PMS_BROWSER_PART}", not a part like 2/3`);
+let dealt = 0;
+const test = (...args) => {
+  if (dealt++ % parts === part - 1) nodeTest(...args);
+};
 
 // Wealthfolio 3.14.0's add-on CSP (apps/frontend/addon-sandbox.html), its bootstrap script's hash
 // replaced by the harness's.
@@ -4715,9 +4723,6 @@ test("browser turns: first-run writes lock the selected files", { skip }, async 
   assert.equal(await button("Clear all").isEnabled(), true);
 });
 
-test("browser: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);
-test("browser turns: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);
-test("browser s01–s12: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);
 
 for (const typed of [false, true]) {
   test("browser listings: Settings " + (typed ? "typed search supersedes" : "close retires") + " held discovery", { skip }, async () => {
@@ -4826,3 +4831,8 @@ test("browser listings: a mapping owned by another security explains individual 
   assert.equal(await frame.getByRole("button", { name: /^Repair / }).count(), 0);
   await frame.getByText(/The saved listing belongs to another security/).waitFor();
 });
+
+// Last, and in every part: each filtered run (package.json's test:browser:*) checks itself, whatever tests it was dealt.
+nodeTest("browser: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);
+nodeTest("browser turns: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);
+nodeTest("browser s01–s12: no console message carries a value or a file name; every analysis worker ended with its job", { skip }, cleanRun);

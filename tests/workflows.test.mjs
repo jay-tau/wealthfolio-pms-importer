@@ -42,7 +42,8 @@ test("every job that runs steps has a timeout, and every job that runs scripts s
       if (!job.includes("steps:")) continue;
       const name = job.trim().split(":")[0];
       assert.match(job, /timeout-minutes: \d+/, `${file}: ${name}`);
-      if (/^\s+(?:- )?run:/m.test(job)) assert.match(job, /uses: actions\/setup-node@/, `${file}: ${name}`);
+      // CI's test job only reads the other jobs' results.
+      if (/^\s+(?:- )?run:/m.test(job) && !(file === "ci.yml" && name === "test")) assert.match(job, /uses: actions\/setup-node@/, `${file}: ${name}`);
     }
   }
 });
@@ -69,6 +70,7 @@ const FIRST_PR_ATTEMPT_OR_RUN = "github.event.pull_request.number && github.run_
 const ON_PULL_REQUESTS = "${{ github.event_name == 'pull_request' }}";
 const CONCURRENCY = {
   "ci.yml": [`ci-\${{ ${FIRST_PR_ATTEMPT_OR_RUN} }}`, ON_PULL_REQUESTS],
+  "bombadil.yml": [`bombadil-\${{ ${FIRST_PR_ATTEMPT_OR_RUN} }}`, ON_PULL_REQUESTS],
   "arbitre.yml": [`workflow-lint-\${{ ${FIRST_PR_ATTEMPT_OR_RUN} }}`, ON_PULL_REQUESTS],
   "release.yml": ["release-${{ github.ref }}", "false"],
   "pr-title.yml": ["pr-title-${{ github.event.pull_request.number }}", "true"],
@@ -94,11 +96,11 @@ test("a tag run restores no pnpm cache, so a poisoned entry can't reach the publ
   // comments.
   const values = (step, key) => [...step.matchAll(new RegExp(`^\\s*${key}\\s*:\\s*(.*?)\\s*$`, "gim"))].map((m) => m[1]);
   const off = (value) => ["false", "'false'", '"false"'].includes(value);
-  assert.equal(steps(workflow("ci.yml"), "actions/setup-node").length, 2, "both CI jobs set up Node");
+  assert.equal(steps(workflow("ci.yml"), "actions/setup-node").length, 3, "the package, tests and windows jobs set up Node");
   for (const [file, text] of workflows) {
     for (const step of steps(text, "actions/setup-node")) {
-      // CI caches pnpm except on a tag run (the release's call). The release runs only on tags,
-      // and the other workflows install nothing, so they don't cache.
+      // CI caches pnpm except on a tag run (the release's call). The release runs only on tags, and
+      // the others don't need it.
       assert.deepEqual(values(step, "cache"), file === "ci.yml" ? [notOnTags] : [], file);
       assert.ok(values(step, "package-manager-cache").every(off), `${file}: package-manager-cache can only turn caching off`);
       // On the release's path, setup-node's automatic caching (npm only today) is off too, so a
@@ -110,6 +112,39 @@ test("a tag run restores no pnpm cache, so a poisoned entry can't reach the publ
     for (const step of steps(text, "pnpm/action-setup")) assert.ok(values(step, "cache").every(off), `${file}: pnpm/action-setup's cache`);
     assert.doesNotMatch(uncommented(text), /actions\/cache/i, file);
   }
+});
+
+test("CI's parts together run exactly pnpm test, and the required test check needs every one of them to pass", async () => {
+  const { scripts } = JSON.parse(await readFile("package.json", "utf8"));
+  /** The scripts a script comes down to: those that don't only run others. */
+  const leaves = (name) => {
+    assert.ok(scripts[name], `no script ${name}`);
+    const calls = scripts[name].split(" && ").map((command) => /^pnpm ([\w:]+)$/.exec(command)?.[1]);
+    return calls.every(Boolean) ? calls.flatMap(leaves) : [name];
+  };
+  const ci = uncommented(workflow("ci.yml"));
+  const job = (name) => ci.slice(ci.indexOf(`\n  ${name}:\n`) + 1).split(/\n(?= {2}[\w-]+:\n)/)[0];
+  const parts = [...job("tests").matchAll(/^ {10}- part: (.+)\n {12}scripts: (.+)\n(?: {12}browser: (.+)\n)?/gm)].map(([, part, names, browser]) => ({ part, leaves: names.split(" ").flatMap(leaves), browser }));
+  assert.equal(parts.length, job("tests").match(/^ {10}- /gm).length, "every part is read");
+  const whole = parts.filter(({ browser }) => browser === undefined).flatMap((p) => p.leaves);
+  const dealt = parts.filter(({ browser }) => browser !== undefined);
+  assert.ok(dealt.length > 0, "the browser tests are in the matrix");
+  assert.deepEqual([...whole, ...leaves("test:browser")].sort(), leaves("test").sort());
+  for (const { part, leaves: names } of dealt) assert.deepEqual(names, leaves("test:browser"), part);
+  assert.deepEqual(dealt.map(({ browser }) => browser), dealt.map((_, i) => `${i + 1}/${dealt.length}`));
+  assert.match(job("tests"), /\n {6}- env:\n {10}SCRIPTS: \$\{\{ matrix\.scripts \}\}\n {10}PMS_BROWSER_PART: \$\{\{ matrix\.browser \}\}\n {8}run: for script in \$SCRIPTS; do pnpm "\$script"; done(?:\n|$)/);
+  // No part, and no step of one, runs only on a condition.
+  assert.doesNotMatch(job("tests"), /\bif *:/);
+  // Always run, so never skipped (which counts as passed), and it fails unless both results are success.
+  assert.match(job("test"), /^ {2}test:\n {4}if: always\(\)\n {4}needs:\n {6}- package\n {6}- tests\n/);
+  assert.match(job("test"), /PACKAGE: \$\{\{ needs\.package\.result \}\}\n {10}TESTS: \$\{\{ needs\.tests\.result \}\}\n/);
+  const [script] = runScripts(job("test"));
+  for (const results of [["success", "success"], ["failure", "success"], ["success", "failure"], ["cancelled", "success"], ["success", "skipped"], ["", ""]]) {
+    const [PACKAGE, TESTS] = results;
+    const { status } = spawnSync("bash", ["-e", "-c", script], { env: { ...process.env, PACKAGE, TESTS } });
+    assert.equal(status === 0, results.every((r) => r === "success"), results.join());
+  }
+  assert.doesNotMatch(ci, /continue-on-error/i);
 });
 
 test("the workflow lint can only read, keeps the token away from arbitre, and fails on any finding", () => {
