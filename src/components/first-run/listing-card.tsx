@@ -88,7 +88,7 @@ export function ListingCard({
         <input type="radio" name={group} data-mic={o.listing?.exchangeMic} data-symbol={o.listing?.symbol} aria-label={[heading, providerName, status].filter(Boolean).join(" ")} checked={picked === i} disabled={busy || (i !== currentIndex && o.blocked.length > 0)}
           onChange={() => onPick({ search: searchId, result: o.result })} />
         <span className="flex min-w-0 flex-col">
-          <span className="font-medium">{heading}</span>
+          <span className="font-medium" style={{ overflowWrap: "anywhere" }}>{heading}</span>
           {providerName && <span className="truncate text-muted-foreground text-sm" title={providerName}>{providerName}</span>}
           {status && <span className="text-muted-foreground text-sm">{status}</span>}
         </span>

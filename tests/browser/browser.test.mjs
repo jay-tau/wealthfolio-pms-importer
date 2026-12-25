@@ -1024,23 +1024,25 @@ async function withStyles(width, run, touch = false) {
     await emulation.send("Emulation.setTouchEmulationEnabled", { enabled });
     await frame.waitForFunction((coarse) => matchMedia("(pointer: coarse)").matches === coarse, enabled);
   };
+  const failures = [];
   try {
     if (touch) await pointer(true);
     await h(() => { document.getElementById("visual").media = "all"; });
     await tab.setViewportSize({ width, height: 760 });
     await run();
-  } finally {
-    // Each is put back even if another can't be; the first failure still fails the test.
-    const mouse = touch ? pointer(false) : Promise.resolve();
-    const restored = await Promise.allSettled([
-      mouse,
-      mouse.catch(() => {}).then(() => emulation.detach()),
-      h((media) => { document.getElementById("visual").media = media; }, media),
-      tab.setViewportSize(viewport),
-    ]);
-    const failed = restored.find(({ status }) => status === "rejected");
-    if (failed) throw failed.reason;
+  } catch (error) {
+    failures.push(error);
   }
+  // Each is put back even if another can't be. The first failure is the one reported: the test's own, if it had one.
+  const mouse = touch ? pointer(false) : Promise.resolve();
+  const restored = await Promise.allSettled([
+    mouse,
+    mouse.catch(() => {}).then(() => emulation.detach()),
+    h((media) => { document.getElementById("visual").media = media; }, media),
+    tab.setViewportSize(viewport),
+  ]);
+  failures.push(...restored.filter(({ status }) => status === "rejected").map(({ reason }) => reason));
+  if (failures.length) throw failures[0];
 }
 
 for (const [width, touch] of [[1700, false], [700, false], [700, true]]) test(`browser listings: long names and price symbols wrap, so every column and ⋯ stay in view (${width} px${touch ? ", touch" : ""})`, { skip }, async () => {
@@ -1056,7 +1058,7 @@ for (const [width, touch] of [[1700, false], [700, false], [700, true]]) test(`b
     window.harness.editAssetForSettings(window.harness.mapping(isin.ETF).assetId, long, {
       preferred_provider: "CUSTOM:etf-nav", overrides: { "CUSTOM:etf-nav": { type: "equity_symbol", symbol: code } },
     });
-    window.harness.addAsset({ symbol: "EXLONG", name: long });
+    window.harness.addAsset({ symbol: `EXLONG${"X".repeat(100)}`, name: long });
     window.harness.reload();
   }, { isin: ISIN, long, unbroken, code });
   const texts = {
@@ -1102,8 +1104,10 @@ for (const [width, touch] of [[1700, false], [700, false], [700, true]]) test(`b
     await card.waitFor();
     await card.getByRole("search").getByRole("textbox").fill("EXLONG");
     await card.getByRole("search").getByRole("button").click();
-    await card.getByText(long, { exact: true }).waitFor();
-    await assertInView("a card with a long result");
+    // Its symbol is too long to be a listing, so the result is folded away.
+    await card.getByText("Show 1 other result", { exact: true }).click({ timeout: 5_000 });
+    await card.getByText(long, { exact: true }).waitFor({ timeout: 5_000 });
+    await assertInView("a card with a long symbol and name in a result");
   }, touch);
 });
 
