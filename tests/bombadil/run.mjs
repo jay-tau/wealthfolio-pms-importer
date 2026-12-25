@@ -28,9 +28,10 @@ if (!existsSync(bin)) {
 const limit = process.argv.includes("--time-limit") ? process.argv[process.argv.indexOf("--time-limit") + 1] : "3m";
 
 const { chromium } = await import("playwright-core");
-const chrome = chromium.executablePath();
+// Playwright's, or CHROME: Bombadil keeps Chrome's sandbox on, which GitHub's Ubuntu allows only its own Chrome.
+const chrome = process.env.CHROME || chromium.executablePath();
 if (!existsSync(chrome)) {
-  console.error("Playwright's Chromium isn't installed: pnpm exec playwright-core install chromium");
+  console.error(process.env.CHROME ? `CHROME names no file: ${chrome}` : "Playwright's Chromium isn't installed: pnpm exec playwright-core install chromium");
   process.exit(1);
 }
 
