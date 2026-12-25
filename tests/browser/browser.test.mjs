@@ -1031,8 +1031,10 @@ async function withStyles(width, run, touch = false) {
     await run();
   } finally {
     // Each is put back even if another can't be; the first failure still fails the test.
+    const mouse = touch ? pointer(false) : Promise.resolve();
     const restored = await Promise.allSettled([
-      (touch ? pointer(false) : Promise.resolve()).finally(() => emulation.detach()),
+      mouse,
+      mouse.catch(() => {}).then(() => emulation.detach()),
       h((media) => { document.getElementById("visual").media = media; }, media),
       tab.setViewportSize(viewport),
     ]);
