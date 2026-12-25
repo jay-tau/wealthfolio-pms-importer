@@ -187,7 +187,8 @@ try {
     return text ? JSON.parse(text) : undefined;
   };
   const freshSettings = await get("/settings");
-  await api("PUT", "/settings", { baseCurrency: "INR", timezone: "Asia/Kolkata", onboardingCompleted: true });
+  // Without the update check, whose popup about a newer Wealthfolio covers the page.
+  await api("PUT", "/settings", { baseCurrency: "INR", timezone: "Asia/Kolkata", onboardingCompleted: true, autoUpdateCheckEnabled: false });
   const installed = await api("POST", "/addons/install-zip", { zipDataB64: zip.toString("base64"), enableAfterInstall: true });
 
   // 6. The add-on's page. Add-ons run in a sandboxed iframe, so look in every frame.

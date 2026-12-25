@@ -656,7 +656,8 @@ export async function realhost(work, {
         images.push({ phase: name, reference: IMAGE, pinned: (image.repoDigests ?? []).some((d) => d.endsWith(pinnedDigest)), ...image, app: appInfo.version ?? null });
       }
       const fresh = await request("GET", "/settings");
-      await request("PUT", "/settings", { baseCurrency: "INR", ...(timezone ? { timezone: "Asia/Kolkata" } : {}), onboardingCompleted: true });
+      // Without the update check, whose popup about a newer Wealthfolio covers the page.
+      await request("PUT", "/settings", { baseCurrency: "INR", ...(timezone ? { timezone: "Asia/Kolkata" } : {}), onboardingCompleted: true, autoUpdateCheckEnabled: false });
       const seeded = {};
       for (const symbol of symbols) seeded[symbol] = (await request("POST", "/assets", newAsset(symbol))).id;
       const readContainer = (path, optional = false) => docker(
@@ -891,7 +892,7 @@ export async function driveDrop(frame, files, symbols, { pressImport = true, det
     }
     await sleep(250);
   }
-  await frame.waitForFunction(() => !document.querySelector('[role="status"][aria-busy="true"]') && document.querySelector("[data-verdict]"), null, { timeout: 240_000 });
+  await frame.waitForFunction(() => !document.querySelector('[role="status"][aria-busy="true"], [data-stage]') && document.querySelector("[data-verdict]"), null, { timeout: 240_000 });
   const verdict = await frame.locator("[data-verdict]").getAttribute("data-verdict");
   const check = detail ? undefined : await frame.evaluate(() => ({
     dropId: document.querySelector("[data-drop-id]")?.getAttribute("data-drop-id"),

@@ -143,7 +143,7 @@ async function settle(timeout = 60_000) {
   const end = Date.now() + timeout;
   while (Date.now() < end) {
     const state = await h(() => {
-      if (document.querySelector('[role="status"][aria-busy="true"]')) return "busy";
+      if (document.querySelector('[role="status"][aria-busy="true"], [data-stage]')) return "busy";
       if (document.querySelector("[data-verdict]")) return "checked";
       if ([...document.querySelectorAll("button")].some((b) => /^(Create account|Confirm this listing|Use this account)$/.test(b.textContent ?? ""))) return "first-run";
       if (document.querySelector('[role="alert"]')) return "alert";
@@ -261,7 +261,7 @@ async function check(files, label, { firstRun = true } = {}) {
 
 /** Waits until nothing is busy and the check screen is shown. */
 async function settleChecked() {
-  await frame.waitForFunction(() => !document.querySelector('[role="status"][aria-busy="true"]') && document.querySelector("[data-verdict]"), null, { timeout: 60_000 });
+  await frame.waitForFunction(() => !document.querySelector('[role="status"][aria-busy="true"], [data-stage]') && document.querySelector("[data-verdict]"), null, { timeout: 60_000 });
 }
 
 /** The statuses expected.json lists for a step. */
@@ -494,6 +494,8 @@ test("browser s10 a–c: an interrupted import is held, then recovered by the sa
   await h(() => window.harness.advance(10 * 60_000 + 1_000));
   // Shown over before anyone checks again.
   await frame.locator("[data-hold]").getByText("The wait is over: check again.").waitFor({ timeout: 3_000 });
+  // Nothing is left to count (React ends the timer just after it shows that).
+  await frame.waitForFunction(() => window.harness.tickers() === 0, undefined, { timeout: 5_000 });
   await button("Check again").click();
   await settleChecked();
   const recovery = await properties("s10 recovery");
@@ -3740,7 +3742,7 @@ test("browser turns: after Cancel, a Settings change checks nothing until Check 
   await sleep(500);
   assert.equal(await frame.getByText("Stopped. Your files are still selected.").count(), 1, "Stopped stays");
   assert.equal(await frame.locator("[data-verdict]").count(), 0, "no check ran");
-  assert.equal(await frame.locator('[role="status"][aria-busy="true"]').count(), 0);
+  assert.equal(await frame.locator('[role="status"][aria-busy="true"], [data-stage]').count(), 0);
   // Check again checks it.
   await button("Check again").click();
   await settleChecked();
@@ -3942,6 +3944,64 @@ test("browser: saved bindings stay out of the listing summary after a holdings t
   await failed.getByRole("button", { name: "Check again" }).click();
   await settleChecked();
   assert.equal(await unimportedListings.count(), 0);
+});
+
+test("browser: an import shows how long it has run, and the time left while it waits for the holdings", { skip }, async () => {
+  await reset();
+  await check(S01(), "import timer: first run");
+  assert.equal(await h(() => window.harness.tickers()), 0);
+  // The clock stands still between these steps, so each time shown is exact however slow the machine is.
+  const time = frame.locator("[data-import-elapsed]");
+  const at = async (ms, text) => {
+    await h((ms) => window.harness.advance(ms), ms);
+    await frame.waitForFunction((text) => document.querySelector("[data-import-elapsed]")?.textContent === text, text, { timeout: 5_000 });
+  };
+  const slow = frame.locator("[data-slow-wait]");
+  await h(() => { window.harness.freezeClock(); window.harness.holdCalls("checkImport"); });
+  await button("Import").click();
+  await frame.waitForFunction(() => window.harness.heldCalls() > 0);
+  await at(0, "Importing for 0 s");
+  await at(20_000, "Importing for 20 s");
+  await at(39_999, "Importing for 59 s");
+  await at(1, "Importing for 1 min 00 s");
+  assert.equal(await h(() => window.harness.tickers()), 1);
+  await h(() => { window.harness.releaseCalls(); window.harness.holdCalls("holdings"); });
+  await frame.locator('[data-stage="wait"]').waitFor();
+  // The wait's own two minutes start with it, a minute into the import, and so do its 30 seconds.
+  await at(0, "Importing for 1 min 00 s · stops waiting in 2 min 00 s");
+  assert.equal(await frame.locator("[data-stage]").textContent(), "Waiting for Wealthfolio's holdings to match the statement…");
+  // The time run rounds down and the time left rounds up: neither is ever overstated as gone.
+  await at(29_999, "Importing for 1 min 29 s · stops waiting in 1 min 31 s");
+  assert.equal(await slow.count(), 0);
+  await at(1, "Importing for 1 min 30 s · stops waiting in 1 min 30 s");
+  const note = "This is taking a while. The activities are stored and checked, but Wealthfolio's holdings aren't confirmed yet. If the time runs out, the page says how to finish the import.";
+  assert.equal(await slow.textContent(), note);
+  // One status region holds the stage and the note, so both are announced; the ticking time is in no live region.
+  assert.deepEqual(await h(() => {
+    const live = (selector) => document.querySelector(selector).closest("[role], [aria-live]");
+    const status = live("[data-stage] > p");
+    return { status: status?.getAttribute("role"), off: status?.getAttribute("aria-live") ?? null, busy: status?.closest("[aria-busy='true']") !== null, note: live("[data-slow-wait]") === status, time: live("[data-import-elapsed]") === null };
+  }), { status: "status", off: null, busy: false, note: true, time: true });
+  await at(31_000, "Importing for 2 min 01 s · stops waiting in 59 s");
+  assert.equal(await slow.textContent(), note);
+  await at(58_000, "Importing for 2 min 59 s · stops waiting in 1 s");
+  // Past the limit, until the wait sees it.
+  await at(2_001, "Importing for 3 min 01 s · stops waiting in 0 s");
+  assert.equal(await slow.textContent(), note);
+  // The time runs out while Settings' read after the import is held: the outcome shows alone, its timer stopped.
+  await h(() => { window.harness.holdCalls("storageGet", "isins", "settings after"); window.harness.releaseCalls(); });
+  const failed = frame.locator('[data-outcome="failed"][data-error="holdings-timeout"]');
+  await failed.waitFor();
+  assert.deepEqual([await time.count(), await frame.locator("[data-stage]").count()], [0, 0]);
+  await frame.waitForFunction(() => window.harness.tickers() === 0, undefined, { timeout: 5_000 });
+  assert.equal(await frame.locator("[data-writing]").count(), 1, "the turn is still held");
+  await h(() => { window.harness.releaseCalls("settings after"); window.harness.clearHooks(); window.harness.resumeClock(); });
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  // As the note says, the page says how to finish it.
+  await failed.getByRole("button", { name: "Check again" }).click();
+  await settleChecked();
+  await button("Finish the import").click();
+  await frame.locator('[data-outcome="imported"]').waitFor();
 });
 
 test("browser: an import whose lock request rejects shows a fixed retry error", { skip }, async () => {
@@ -4178,7 +4238,7 @@ test("browser: files accumulate, replace in place, and can be removed or cleared
   await frame.getByText(/Replaced the .* \(file 1\)/).waitFor();
   for (const file of rest) {
     await dropFiles([file], { append: true });
-    await frame.waitForFunction(() => !document.querySelector('[role="status"][aria-busy="true"]'));
+    await frame.waitForFunction(() => !document.querySelector('[role="status"][aria-busy="true"], [data-stage]'));
   }
   if (await settle() === "first-run") await answerFirstRun();
   await settleChecked();

@@ -1733,7 +1733,7 @@ Step 8's reading of the page:
 - **Reading and checking.** The page reads file chunks to detect duplicates before passing files to
   the analysis worker (§2). Cancel aborts that read and releases the file controls once it stops.
   The page shows the current stage (reading the files,
-  reading Wealthfolio, pairing and replaying, checking), the seconds taken and Cancel. File controls
+  reading Wealthfolio, pairing and replaying, checking), the time taken and Cancel. File controls
   are disabled while files are read, a check runs, or the page-wide turn is held. A drop during that time shows a wait
   notice. Cancelling a check keeps the committed selection and its Settings picker. Starting a
   replacement read closes the previous picker. Cancelling that read keeps the committed files
@@ -1759,8 +1759,12 @@ Step 8's reading of the page:
   time left on the session's clocks, counting down, and "Check again".
 - **Import.** Shown with every check screen, disabled unless the evaluation is importable. While
   it runs, its stage shows (checking everything again, saving the plan, sending, reading back,
-  waiting for the holdings, saving the import history), and nothing else can be dropped or pressed: it
-  can't be cancelled, since it holds the account's lock and writes. Its outcome: imported (how many
+  waiting for the holdings, saving the import history) with the time since Import was pressed, and
+  nothing else can be dropped or pressed: it can't be cancelled, since it holds the account's lock
+  and writes. That time, like a file check's, reads "59 s", then "1 min 00 s"; it's redrawn each
+  second, and it's outside the status region, so a screen reader hears each stage once. While it waits
+  for the holdings, the page also counts down that wait's two minutes, and from 30 seconds into it
+  says that it's taking a while. The time goes when the import settles. Its outcome: imported (how many
   activities, or that nothing new was sent; that the holdings match when they were checked); changed
   or refused on step 1's rerun (the new evaluation shown, with why nothing was imported); failed
   (the host error's fixed text, and whether the batch is open, closed or unknown, with "Check again"
