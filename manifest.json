@@ -1,7 +1,7 @@
 {
   "id": "pms-importer",
   "name": "PMS Importer (India)",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Import portfolio management service (PMS) reports into Wealthfolio",
   "author": "jay-tau",
   "main": "dist/addon.js",
