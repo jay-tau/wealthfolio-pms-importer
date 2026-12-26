@@ -178,11 +178,12 @@ test("Start over: an account hidden, or with activities again, once everything h
 });
 
 test("Start over: accounts that change while they're read stop it before any history goes", async () => {
-  for (const change of ["deleted", "archived", "landing", "begun"] as const) {
+  for (const change of ["deleted", "archived", "landing", "begun", "staged"] as const) {
     const f = await imported();
     f.deleteImports(f.id);
     const other = f.host.addAccount({ name: "EXAMPLE SECOND PMS" });
-    const batch = { from: "2026-11-01", to: "2026-12-31", planHash: "e".repeat(64), submittedAt: f.deps.clock.now(), submissionId: "example-1" };
+    // Staged only, nothing is on its way: its record has changed all the same.
+    const batch = { from: "2026-11-01", to: "2026-12-31", planHash: "e".repeat(64), ...(change === "staged" ? {} : { submittedAt: f.deps.clock.now(), submissionId: "example-1" }) };
     const record = { fingerprint: "e".repeat(64), timezone: TZ, generation: "other", to: null, digest: digestOf([], null), intervalDates: [], batch };
     if (change === "deleted") f.host.storage.set(accountKey(other.id), f.host.storage.get(accountKey(f.id))!);
     const review = (await reviewStartOver(f.deps))!;
@@ -199,7 +200,7 @@ test("Start over: accounts that change while they're read stop it before any his
     });
     const outcome = await startOver(f.deps, review);
     assert.equal(outcome.kind === "stopped" ? outcome.reason : outcome.kind === "account" ? outcome.outcome.kind : outcome.kind,
-      { deleted: "changed", archived: "archived", landing: "import-pending", begun: "import-pending" }[change]);
+      { deleted: "changed", archived: "archived", landing: "import-pending", begun: "import-pending", staged: "changed" }[change]);
     if (change === "landing") assert.equal(readAfter, 0, "its activities say nothing while more may land");
     assert.equal(f.host.storage.has(accountKey(f.id)), true, change);
   }
