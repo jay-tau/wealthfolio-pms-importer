@@ -3925,7 +3925,7 @@ test("browser: an import lists its steps and how long it has run, its only count
   await h(() => {
     window.heard = [];
     const said = document.querySelector("[data-import-said]");
-    new MutationObserver(() => { if (window.heard.at(-1) !== said.textContent) window.heard.push(said.textContent); }).observe(said, { childList: true, characterData: true, subtree: true });
+    new MutationObserver(() => window.heard.push(said.textContent)).observe(said, { childList: true, characterData: true, subtree: true });
   });
   await h(() => { window.harness.freezeClock(); window.harness.holdCalls("checkImport"); });
   await button("Import").click();
