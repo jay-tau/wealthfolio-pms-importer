@@ -26,7 +26,7 @@ import { type Batch, ConfirmProgress, LateCancel } from "./confirm-progress.tsx"
 import { Fold } from "./fold.tsx";
 import { ListingCard, pickedListingIndex, type ListingPick } from "./listing-card.tsx";
 import { OneDeviceNote } from "./one-device-note.tsx";
-import { ACCOUNT_NAME_LENGTH, CONFIRM_REFUSED, CREATE_NOT_REMEMBERED, CREATE_PENDING, CREATE_UNCERTAIN, SAVING, manualListingCount, unconfirmedCreateWarning } from "./texts.ts";
+import { ACCOUNT_NAME_LENGTH, CONFIRM_REFUSED, CREATE_NOT_REMEMBERED, CREATE_PENDING, CREATE_UNCERTAIN, SAVING, listingsConfirmed, manualListingCount, unconfirmedCreateWarning } from "./texts.ts";
 
 /** An error as the screen says it: a host error's fixed text, or a fixed sentence; never a thrown value's text. */
 export const problemText = (e: unknown) => (e instanceof HostError ? e.message : "Wealthfolio couldn't be reached. Try again.");
@@ -105,13 +105,17 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
   /** Confirm all matched's progress: it takes the cards' place while it runs, and stays if it answered all there was. */
   const [batch, setBatch] = useState<Batch | undefined>(undefined);
   const stopBatch = useRef(false);
+  /** How many listings the running batch has confirmed, and what a screen reader hears once it ends. */
+  const batchDone = useRef<number>(undefined);
+  const [batchSaid, setBatchSaid] = useState("");
   const questions = useRef<HTMLDivElement>(null);
-  /** The progress went while it had the focus: the questions that come back take it. */
+  const recovery = useRef<HTMLParagraphElement>(null);
+  /** The progress went while it had the focus: the questions that come back take it, or with none, the way to read again. */
   const refocus = useRef(false);
   useLayoutEffect(() => {
     if (batch || !refocus.current) return;
     refocus.current = false;
-    questions.current?.focus({ preventScroll: true });
+    (questions.current ?? recovery.current)?.focus({ preventScroll: true });
   }, [batch]);
   /** Answers seen to succeed since the last successful read: shown as answered only until a read succeeds. */
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set());
@@ -397,6 +401,8 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     setBusy(true);
     setStale(true);
     setBatch(undefined);
+    setBatchSaid("");
+    batchDone.current = undefined;
     try {
       await f();
     } finally {
@@ -404,6 +410,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       // not queuing it at all is the plainer rule.)
       if (reconcile && !retired.current) await reload();
       setBusy(false);
+      if (batchDone.current) setBatchSaid(listingsConfirmed(batchDone.current));
       setBatch((b) => b && b.done === b.total && currentQuestions.current.length === 0 ? b : undefined);
       // An answered card folds away now; one still asked is simply shown.
       setClosing((c) => c && !currentQuestions.current.some(({ isin }) => isin === c.question.isin) ? { ...c, saving: false } : undefined);
@@ -558,6 +565,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
 
   return (
     <div className="flex flex-col gap-4">
+      <span role="status" className="sr-only">{batchSaid}</span>
       {reading && !batch && !closing?.saving && <LateCancel onCancel={cancelLookup} />}
       {loadProblem && <p role="alert" className="text-destructive text-sm">{loadProblem}</p>}
       {orphanRefusal &&
@@ -571,7 +579,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       {shownNotice && shownNotice !== CREATE_UNCERTAIN && <p role="status" className="whitespace-pre-wrap break-words text-sm">{shownNotice}</p>}
       {unconfirmedNotice}
       {(showReadAgain || unconfirmedWarning) && (
-        <p className="flex flex-wrap items-center gap-2 text-sm">
+        <p ref={recovery} tabIndex={-1} className="flex flex-wrap items-center gap-2 text-sm outline-none">
           {showReadAgain && stale && STALE}
           {unconfirmedWarning}
           {showReadAgain && (
@@ -652,6 +660,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
             const approved = renderedMatches;
             let reconciled = false;
             stopBatch.current = false;
+            batchDone.current = 0;
             setBatch({ done: 0, total: approved.length });
             for (const { question, option } of approved) {
               if (retired.current || stopBatch.current) break;
@@ -664,7 +673,8 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
               // Each confirmation reconciles once. A failed read needs the user’s retry.
               if (!await confirm(next.question, next.option, true)) break;
               reconciled = true;
-              setBatch((b) => b && { ...b, done: b.done + 1 });
+              const done = ++batchDone.current;
+              setBatch((b) => b && { ...b, done });
             }
           }, false)}>Confirm all matched</Button>
         </Fold>

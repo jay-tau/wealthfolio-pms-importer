@@ -862,11 +862,12 @@ without uninstalling it to regain access.
   result, and picking one by hand also takes the card out of the count.
   While the batch runs, one steady line and bar ("Confirming 12 of 31") take the cards' place, so the
   page doesn't move with each reconciliation. It takes the focus of the button that started it. Stop ends
-  the batch after the listing being confirmed, which is still read back and reconciled. While that
-  reconciliation runs, Stop now ends it, as Cancel does elsewhere; the targeted read-back before it keeps
-  its own 30-second deadline. The cards come back when the batch ends with questions left or an answer
-  unsettled, and take the focus the line had. When it answered every question, the line stays until the
-  check starts or the questions are read again.
+  the batch after the listing being confirmed, which is still read back, then reconciled unless its
+  targeted read-back timed out. While that reconciliation runs, Stop now ends it, as Cancel does elsewhere;
+  the read-back keeps its own 30-second deadline. When the batch ends, a screen reader hears how many
+  listings it confirmed. Questions still open come back and take the focus the line had; with none, but an
+  answer unsettled, the note with "Refresh" takes it. When the batch answered every question, the line
+  stays until the check starts, the next answer, or the questions are read again.
 
 ## 6. Checks
 

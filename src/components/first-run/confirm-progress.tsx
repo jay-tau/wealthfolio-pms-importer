@@ -35,6 +35,7 @@ export function ConfirmProgress({ batch: { done, total, stopping }, running, onS
 }) {
   const box = useRef<HTMLDivElement>(null);
   const leave = useRef(onLeave);
+  const off = !running || (stopping === true && !onStopNow);
   useLayoutEffect(() => { leave.current = onLeave; });
   // It replaces the button that started it, so it takes that button's focus, which also says it has started.
   useLayoutEffect(() => {
@@ -45,11 +46,11 @@ export function ConfirmProgress({ batch: { done, total, stopping }, running, onS
   }, []);
   return (
     <div ref={box} role="group" aria-label={CONFIRMING} tabIndex={-1} data-confirm-progress className="flex flex-col gap-2 outline-none">
-      <span role="status" className="sr-only">{done === total && listingsConfirmed(total)}</span>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        {/* Not a live region: a screen reader hears the start and the end, not every listing. */}
+        {/* Not a live region: a screen reader hears the start (the focus) and the end (the caller's status), not every listing. */}
         <p className="text-sm tabular-nums">{stopping && running ? STOPPING : done < total ? confirmingListing(done + 1, total) : listingsConfirmed(total)}</p>
-        <Button type="button" variant="outline" size="sm" disabled={!running || (stopping && !onStopNow)} style={running ? undefined : { visibility: "hidden" }}
+        {/* Off until there's a read to stop, it keeps the focus. */}
+        <Button type="button" variant="outline" size="sm" focusableWhenDisabled disabled={off} style={{ visibility: running ? undefined : "hidden", opacity: off ? 0.5 : undefined }}
           onClick={stopping ? onStopNow : onStop}>{stopping ? STOP_NOW : STOP}</Button>
       </div>
       <div role="progressbar" aria-label="Listings confirmed" aria-valuemin={0} aria-valuemax={total} aria-valuenow={done} className="h-2 overflow-hidden rounded-full bg-muted">

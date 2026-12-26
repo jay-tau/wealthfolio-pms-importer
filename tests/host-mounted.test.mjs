@@ -2553,7 +2553,7 @@ test("mounted: confirm all shows one steady count in place of the cards", { skip
     window.focused = new Set();
     window.said = new Set();
     document.addEventListener("focusin", ({ target }) => window.focused.add(target.getAttribute("aria-label") ?? target.textContent));
-    new MutationObserver(() => { const text = document.querySelector("[data-confirm-progress] [role=status]")?.textContent; if (text) window.said.add(text); })
+    new MutationObserver(() => { const text = document.querySelector("[role=status].sr-only")?.textContent; if (text) window.said.add(text); })
       .observe(document.body, { subtree: true, childList: true, characterData: true });
   });
   await p.getByRole("button", { name: "Confirm all matched" }).press("Enter");
@@ -2587,10 +2587,13 @@ test("mounted: Stop ends confirm all after the listing being confirmed", { skip 
   await p.getByText("Confirming 2 of 4").waitFor();
   await p.getByRole("button", { name: "Stop", exact: true }).click();
   await p.getByText("Stopping after this listing…").waitFor();
-  assert.equal(await p.getByRole("button", { name: "Stop now" }).isDisabled(), true, "a write isn't cut short");
+  const stopNow = p.getByRole("button", { name: "Stop now" });
+  assert.equal(await stopNow.isDisabled(), true, "a write isn't cut short");
+  assert.equal(await stopNow.evaluate((element) => element === document.activeElement), true, "off, it still has the focus");
   await p.evaluate(() => window.releaseWrite());
   await p.getByRole("button", { name: "Confirm all matched" }).and(p.locator("button:enabled")).waitFor();
-  assert.equal(await p.evaluate(() => document.activeElement.querySelectorAll("[data-listing-card]").length), 2, "the cards that come back take the focus Stop had");
+  assert.deepEqual(await p.evaluate(() => [document.activeElement === document.querySelector("[data-listing-card]").parentElement.parentElement, document.querySelector("[role=status].sr-only").textContent]),
+    [true, "Confirmed 2 listings"], "the cards that come back take the focus Stop had, and the count is said");
   assert.equal(await savedListings(p), 2);
   assert.equal(await p.locator("[data-listing-card]").count(), 2);
   assert.equal(await p.locator("[data-confirm-progress]").count(), 0);
@@ -2671,6 +2674,7 @@ test("mounted: confirm all leaves no count behind when its last answer isn't set
   await p.getByRole("button", { name: "Refresh", exact: true }).waitFor();
   assert.equal(await savedListings(p), 1);
   assert.equal(await p.locator("[data-confirm-progress]").count(), 0);
+  assert.equal(await p.getByRole("button", { name: "Refresh", exact: true }).evaluate((element) => element.parentElement === document.activeElement), true, "the way to read again has the focus");
   await p.getByRole("button", { name: "Refresh", exact: true }).click();
   await p.getByRole("button", { name: "Refresh", exact: true }).waitFor({ state: "detached" });
   assert.equal(await p.locator("[data-confirm-progress]").count(), 0);
